@@ -1,0 +1,35 @@
+# Harness contract
+
+## Events in
+
+Every wake carries exactly one event (`schemas/event.schema.json`). No polling, no sleep loops.
+
+| Event | Sent to | When |
+|---|---|---|
+| `story-ready` | Flow | A story's DoR is fully signed |
+| `sprint-start` / `sprint-end` | Flow | The owner starts or ends a 4h block |
+| `pr-opened` / `pr-updated` | Flow, Rev | A fleet PR opens or its head changes |
+| `review-requested` | Rev | Flow hands a PR to review |
+| `helper-ended` | Rev | A juror run ends |
+| `check-completed` | Flow | Required CI finishes on a head |
+| `review-outcome` | Flow, Cody | Rev posts a verdict |
+| `fleet-paused` / `fleet-resumed` | all | Kill switch toggled |
+
+## Messages and status out
+
+An agent turn ends with one message (`schemas/agent-message.schema.json`): status (`done`, `waiting`, `failed`,
+`refused`), a one or two sentence summary, structured outputs from skills, and the events it asks the harness to
+emit next (hand-offs). A harness must report a turn that did nothing as `waiting` or `failed` with a reason, never
+as `done`.
+
+## Helpers
+
+A harness that supports helpers (subagents) lets Rev start three juror runs on three named models and wakes Rev with
+`helper-ended` for each. A harness without helpers runs the three juror reviews as three separate skill calls.
+
+## Guarantees a harness must give
+
+- Delivers each event at least once; agents are idempotent by the keys skills declare.
+- Applies the access layer: agents never receive raw credentials.
+- Enforces the secrets rule on anything it persists (transcripts, memory, logs).
+- Honors the fleet kill switch.

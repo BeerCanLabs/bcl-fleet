@@ -1,0 +1,48 @@
+id: review
+version: 0.0.1
+summary: One independent juror review of a PR diff against its story and the severity rubric, and Rev's synthesis call.
+needs:
+  access:
+    github: { permissions: { contents: read, pull_requests: read, issues: read } }
+  models: three-distinct
+actions:
+  juror-review:
+    inputs:
+      type: object
+      required: [repo, pr, head_sha, juror]
+      properties:
+        repo: { type: string, pattern: "^[^/]+/[^/]+$" }
+        pr: { type: integer, minimum: 1 }
+        head_sha: { type: string, pattern: "^[0-9a-f]{40}$" }
+        juror: { enum: [juror-1, juror-2, juror-3] }
+        model: { type: string }
+    outputs:
+      type: object
+      required: [juror, model, head_sha, findings]
+      properties:
+        juror: { type: string }
+        model: { type: string }
+        head_sha: { type: string }
+        findings:
+          type: array
+          items:
+            type: object
+            required: [id, severity, file, line, finding]
+            properties:
+              id: { type: string }
+              severity: { enum: [blocker, bug, nit] }
+              file: { type: string }
+              line: { type: integer, minimum: 1 }
+              finding: { type: string }
+              suggested_fix: { type: string }
+  synthesize:
+    summary: Rev merges three juror reviews into one verdict (delegates the decision to tally).
+    inputs: { $ref: "../tally/skill.yaml#/actions/decide/inputs" }
+    outputs: { $ref: "../tally/skill.yaml#/actions/decide/outputs" }
+errors:
+  - incomplete_diff: the diff could not be loaded in full
+  - needs_split: the diff exceeds the review size limit
+  - head_moved: the PR head changed during review
+  - model_reply_invalid: reply still invalid after bounded re-asks
+side_effects: [none for juror-review; synthesize posts nothing, the harness posts the verdict]
+idempotency: keyed by (repo, pr, head_sha, round, juror)

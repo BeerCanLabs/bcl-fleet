@@ -1,0 +1,36 @@
+# access/
+
+How the fleet gets GitHub access and secrets, behind one interface, without ever holding a long-lived credential.
+
+## Interface
+
+```
+token_for(identity, repos, permissions) -> { token, expires_at, repos, permissions }
+```
+
+- `identity`: the fleet role identity (`flow`, `cody`, `rev`), mapped by the instance to a GitHub App.
+- `repos`: repo names; must be claimed by a registered product (portal), otherwise `repo_not_registered`.
+- `permissions`: the minimum the call needs (for example `{contents: write, pull_requests: write}`).
+- Returns a short-lived **installation access token** scoped to exactly those repos and permissions (GitHub:
+  `POST /app/installations/{id}/access_tokens` with `repositories` and `permissions`; about 1 hour).
+- The app's private key is read only from a secret store, used to sign a short JWT in memory, and never written,
+  logged or returned.
+
+Types: [interface.ts](interface.ts).
+
+## Adapters
+
+| Adapter | Used when | Where the private key lives | Who calls GitHub |
+|---|---|---|---|
+| [factory](adapters/factory/) | Running on the Agent Factory | Factory secret store, injected at runtime | Factory gatekeeper (agent sends its run token; the gatekeeper adds the GitHub token) |
+| [standalone](adapters/standalone/) | Any other harness | The adopter's own secrets manager (AWS Secrets Manager, GCP Secret Manager, Vault, 1Password) | The adapter mints the token and the skill calls GitHub with it |
+
+## Secrets rules
+
+See [secrets.md](secrets.md) and `process/secrets-rule.md`.
+
+## Known limits (verify against GitHub docs before building)
+
+- One installation per org: a multi-org product needs one token per org.
+- All actions show as `<app>[bot]`; use separate apps per role so the author and the approver differ.
+- Rate limits are per installation.

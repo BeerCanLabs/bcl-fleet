@@ -1,0 +1,45 @@
+# Minimum Lovable Product (MLP)
+
+The smallest fleet a product owner would actually want to adopt.
+
+## In scope
+
+1. **Product Portal.** A product manager registers a product with the fleet:
+   - product id, name, PM, tech lead, team;
+   - the repo it claims (v1: one repo per product; a repo belongs to exactly one product), recorded by the tech lead;
+   - **DoR signers**: who may sign a story Ready, by role (for example PO signs scope, tech lead signs approach);
+   - which DoR template the product uses;
+   - which optional agents it enables (Archie).
+   Registration is what grants the fleet access: `access/` mints tokens only for repos a registered product claims.
+2. **DoR templates.** Story, epic and sprint templates in `process/templates/` with the required fields and who signs each.
+3. **Agents.**
+   - **Required:** Flow (conductor / Scrum Master), Cody (coder), Rev (reviewer + jury).
+   - **Optional:** Archie (architect: spikes, grooming, deploy gates).
+   - Not in MLP: Thanos (ops), Finley (treasury), Tessa (QA), UX agent. They plug in later through the same contracts.
+4. **GitHub access interface.** `access/token_for()` with a factory adapter and a standalone adapter.
+5. **v1 onboarding flow** ([docs/onboarding.md](docs/onboarding.md)): IT docs separate from product-team docs; PM
+   registers the product and names the tech lead; the tech lead records one repo; the portal links to GitHub's install
+   flow (one approval per agent app); the portal validates each app's installation with a minimal scoped token and
+   shows a green check per identity, storing no secret. Jira follows the same pattern later.
+
+## Out of scope for MLP
+
+- Automated deploy (Thanos) and DRAFT coupling: open question, see `skills/draft/`.
+- Cost accounting (Finley).
+- Multiple repos per product (deferred past v1).
+- Jira integration (same pattern as GitHub, later).
+- Multi-org installs beyond one installation per org.
+
+## Definition of done for the MLP
+
+- A PM registers a product and names a tech lead; the tech lead records one repo; the repo owner approves each app; every identity shows a green check.
+- The product names two DoR signers.
+- A signed-Ready story is picked up by Flow, implemented by Cody, reviewed by Rev, and merged by Flow on green CI.
+- The same run works on the factory harness and on one non-factory harness using only this repo's contracts.
+- No secret appears in any file, comment, log or memory during the run (checked by the secrets scan).
+
+## Portal contract
+
+The existing contract `agentic-sdlc/shared/api/product-portal.openapi.yaml` is the starting point (register,
+lookup by repo, read, edit, claim repo, history, onboarding results). MLP adds DoR signers and enabled agents to the
+product record. The portal UI and storage are harness-specific (on BCL, a factory head); the contract is here.

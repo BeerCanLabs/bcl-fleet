@@ -1,0 +1,66 @@
+# bcl-fleet
+
+The BeerCanLabs SDLC fleet, split into four swappable layers so the same fleet can run on the BCL Agent Factory
+or on any other harness (Claude Desktop, a CI runner, another company's agent platform) without dragging the
+factory along.
+
+> Status: scaffold. Docs, contracts and interface stubs only. No runtime code, no secrets, no credentials.
+
+## Product vs instance
+
+| Thing | What it is | Where it lives |
+|---|---|---|
+| **The fleet product** | Roles, process, skill contracts, access interface, harness contract | **this repo** |
+| **The BCL fleet instance** | BCL's running deployment: board, agent ids, model picks, GitHub Apps, repo list | `BeerCanLabs/submind-aws` `config/sdlc-fleet/` |
+| **The Agent Factory** | One harness that runs the fleet (the reference implementation) | `BeerCanLabs/agent-factory` |
+| **Other adopters** (another company) | Their own instance on their own harness, secrets and board | **their** repos, never BeerCanLabs |
+
+Same pattern as `agent-factory` (platform) vs `submind-aws` (BCL's deployment of it). Nothing in this repo may name
+`dalesackrider.com`, `factory-prod`, a BCL AWS account, a BCL board number, or any adopter's systems.
+Instance facts go in the instance repo.
+
+## The four layers
+
+```
+ process/   who does what, when            (pure docs + machine-readable rules)
+    |
+ skills/    what an agent can do           (portable skill / MCP-tool contracts: inputs, outputs, errors)
+    |
+ access/    how it gets GitHub + secrets   (token_for() interface + adapters; never holds a secret)
+    |
+ harness/   what runs the loop             (events in, messages/status out; factory = reference impl)
+```
+
+Each layer depends only on the layer below through a written contract. A skill never calls the factory; it calls
+`access/` and returns a result the `harness/` contract defines. A harness can be swapped without touching
+`process/` or `skills/`.
+
+| Layer | Owns | Must not contain |
+|---|---|---|
+| [`process/`](process/) | Roles (Flow, Cody, Rev, Archie), workflows, sprint rules, DoR/DoD, quality dial, secrets rule | Code, tool names of a specific harness |
+| [`skills/`](skills/) | Skill definitions: DRAFT, AWS deploy, review, tally, board ops | Credentials, harness API calls, adopter config |
+| [`access/`](access/) | `token_for(identity, repos, permissions)`, secret-store interface, factory and standalone adapters | Private keys, tokens, real app ids |
+| [`harness/`](harness/) | Event schema, agent message/status schema, loop contract | Copied factory code (link to it instead) |
+
+## Hard rules
+
+1. **Secrets never land in text.** Every skill and agent must refuse to write a secret into a file, commit, issue,
+   comment, config, log, memory or any agent-readable store. See [`process/secrets-rule.md`](process/secrets-rule.md).
+2. **The written spec is the source of truth.** If a harness behaves differently from `process/` or `skills/`, the
+   harness is wrong. Specs are plain Markdown and YAML/JSON so external harnesses (Claude Desktop, IDE agents) can read them.
+3. **Merge gate:** green CI plus an approval from a reviewer identity distinct from the author on the current head
+   (see [`process/quality-dial.md`](process/quality-dial.md)). Docs-only PRs merge on green CI.
+4. **One sprint, one sprint issue.** See [`process/sprints.md`](process/sprints.md).
+5. **No adopter blur.** BCL instance details stay in `submind-aws`; other adopters' details never enter BeerCanLabs repos.
+
+## Minimum Lovable Product
+
+See [`MLP.md`](MLP.md): Product Portal (register products and DoR signers), DoR templates, Flow + Cody + Rev required,
+Archie optional, GitHub access through the `access/` interface, and the v1 onboarding flow in
+[`docs/onboarding.md`](docs/onboarding.md) (IT docs and product-team docs are separate).
+
+## Relationship to `agentic-sdlc`
+
+`BeerCanLabs/agentic-sdlc` is the current, factory-coupled implementation and stays as is. This repo is the
+layered successor. [`docs/reuse-audit.md`](docs/reuse-audit.md) maps what moves over as-is, what needs an
+adapter, and what gets rewritten. [`docs/rev-flip.md`](docs/rev-flip.md) designs the change to the review jury.

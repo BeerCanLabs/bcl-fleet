@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "bcl-fleet/harness/agent-message",
+  "type": "object",
+  "required": ["agent", "status", "summary"],
+  "properties": {
+    "agent": { "type": "string" },
+    "status": { "enum": ["done", "waiting", "failed", "refused"] },
+    "summary": { "type": "string", "maxLength": 600 },
+    "reason": { "type": "string" },
+    "outputs": { "type": "object" },
+    "emit": { "type": "array", "items": { "$ref": "event.schema.json" } }
+  },
+  "additionalProperties": false
+}
