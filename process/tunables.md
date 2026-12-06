@@ -14,8 +14,8 @@ this table; this table wins). Hard rule: [hard-rules.md](hard-rules.md#1-no-hard
 | `review.rev_model_tier` | `economy` \| `standard` \| `premium` | `premium` | Model tier for Rev's synthesis (and Rev's own review when `juror_count` is 0). |
 | `review.require_distinct_juror_models` | bool | `true` | Jurors run on different models (cross-vendor where available). |
 | `review.max_retry_loops` | int 1-10 | `3` | Send-backs to Cody before the PR is closed for a rethink. |
-| `review.keep_threshold.blocker` | int 1-`juror_count` | `1` | Jurors who must raise a blocker cluster for it to be kept. |
-| `review.keep_threshold.bug` | int 1-`juror_count` | `2` | Jurors who must raise a bug cluster for it to be kept. |
+| `review.keep_threshold.blocker` | int 1-5 | `1` | Jurors who must raise a blocker cluster for it to be kept (clamped to the juror reviews received). |
+| `review.keep_threshold.bug` | int 1-5 | `2` | Jurors who must raise a bug cluster for it to be kept (clamped to the juror reviews received). |
 | `review.diff_split_limit_bytes` | int | `60000` | Above this, Rev returns `needs-split` instead of reviewing. |
 | `review.juror_timeout_seconds` | int | `600` | A juror that has not answered by then is counted missing. |
 | `review.min_juror_reviews` | int 0-`juror_count` | `juror_count - 1` (`standard`), `juror_count` (`strict`) | Fewest juror reviews that still allow a verdict. |
