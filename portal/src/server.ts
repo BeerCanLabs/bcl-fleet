@@ -1,0 +1,99 @@
+// Minimal HTTP head for the portal (stub). Harness-neutral: no auth here; a deployment puts it behind its own
+// sign-in (on a factory, the shared IdP; elsewhere, the adopter's). Dependencies are injected.
+// Usage: node src/server.ts  (PORTAL_PORT, default 8787; PORTAL_DATA_DIR, default ./.portal-data)
+
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+import { type ConfigStore, FileConfigStore } from './config/store.ts';
+import { resolveConfig, type ConfigOverrides } from './config/schema.ts';
+import { InMemoryProductRegistry } from './registry/product.ts';
+import { type IdentityApp, identitiesFor, installLinks } from './github/identities.ts';
+import { type InstallationInspector, validateRepos } from './github/validate.ts';
+
+export interface PortalDeps {
+  registry: InMemoryProductRegistry;
+  configs: ConfigStore;
+  apps: IdentityApp[];            // from instance config
+  inspector: InstallationInspector;
+  /** Signed-in user; stub returns a fixed id. A real deployment derives it from its IdP session. */
+  actor: (req: IncomingMessage) => string;
+}
+
+const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
+
+async function body(req: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const c of req) { size += (c as Buffer).length; if (size > 64_000) throw new Error('body too large'); chunks.push(c as Buffer); }
+  return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+}
+
+function send(res: ServerResponse, status: number, data: unknown) {
+  res.writeHead(status, { 'content-type': 'application/json' });
+  res.end(JSON.stringify(data));
+}
+
+function errorBody(err: unknown) {
+  const e = err as { code?: string; errors?: string[]; message?: string };
+  return { error: e.code ?? 'error', errors: e.errors ?? [e.message ?? 'error'] };
+}
+
+export function createPortal(deps: PortalDeps) {
+  return createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url ?? '/', 'http://portal.local');
+      const parts = url.pathname.split('/').filter(Boolean);
+      if (req.method === 'GET' && url.pathname === '/') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end(FORM);
+      }
+      if (parts[0] !== 'api' || parts[1] !== 'products') return send(res, 404, { error: 'not_found' });
+
+      if (req.method === 'POST' && parts.length === 2) {
+        const config = resolveConfig((await deps.configs.latest('__defaults__'))?.overrides ?? {});
+        const product = await deps.registry.register((await body(req)) as never, config.repos.max_per_product);
+        const links = installLinks(deps.apps, identitiesFor(config.agents.optional), () => randomUUID());
+        return send(res, 201, { product, installLinks: links });
+      }
+      const id = parts[2] ?? '';
+      const product = await deps.registry.get(id);
+      if (!product) return send(res, 404, { error: 'product_not_found' });
+      const latest = await deps.configs.latest(id);
+      const config = resolveConfig(latest?.overrides ?? {});
+
+      if (req.method === 'GET' && parts[3] === 'config')
+        return send(res, 200, { productId: id, version: latest?.version ?? 0, overrides: latest?.overrides ?? {}, resolved: config });
+      if (req.method === 'PUT' && parts[3] === 'config') {
+        const v = await deps.configs.put(id, (await body(req)) as ConfigOverrides, deps.actor(req));
+        return send(res, 200, { productId: id, version: v.version });
+      }
+      if (req.method === 'GET' && parts[3] === 'install-links')
+        return send(res, 200, installLinks(deps.apps, identitiesFor(config.agents.optional), () => randomUUID()));
+      if (req.method === 'GET' && parts[3] === 'checks')
+        return send(res, 200, await validateRepos(deps.inspector, identitiesFor(config.agents.optional), product.repos));
+      return send(res, 404, { error: 'not_found' });
+    } catch (err) {
+      const code = (err as { code?: string }).code;
+      send(res, code && /invalid|rejected/.test(code) ? 400 : 500, errorBody(err));
+    }
+  });
+}
+
+/** Inspector used when no adapter is configured: everything reports not installed. */
+export const unconfiguredInspector: InstallationInspector = {
+  installation: async () => ({ installed: false }),
+  probe: async () => ({ ok: false, reason: 'no access adapter configured' }),
+};
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  const port = Number(process.env.PORTAL_PORT ?? 8787);
+  createPortal({
+    registry: new InMemoryProductRegistry(),
+    configs: new FileConfigStore(process.env.PORTAL_DATA_DIR ?? '.portal-data'),
+    apps: [], // supply from instance config
+    inspector: unconfiguredInspector,
+    actor: () => 'local-dev',
+  }).listen(port, () => console.log(`portal stub on http://localhost:${port}`));
+}
