@@ -1,0 +1,62 @@
+// Agent identities, their minimum GitHub permissions, and install-link generation.
+// App slugs come from the adopter's instance config, never from this repo.
+
+import type { FleetIdentity, GitHubPermissions } from '../../../access/interface.ts';
+
+/** Process minimum per identity (process/roles.md). An instance may add permissions, never remove these. */
+export const REQUIRED_PERMISSIONS: Record<'flow' | 'cody' | 'rev' | 'archie', GitHubPermissions> = {
+  flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read' },
+  cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read' },
+  rev: { metadata: 'read', contents: 'read', pull_requests: 'write', checks: 'read', statuses: 'read' },
+  archie: { metadata: 'read', contents: 'read', issues: 'write' },
+};
+
+export const REQUIRED_IDENTITIES: FleetIdentity[] = ['flow', 'cody', 'rev'];
+
+export interface IdentityApp {
+  identity: FleetIdentity;
+  /** Public GitHub App slug, e.g. "acme-fleet-flow". Not a secret. */
+  appSlug: string;
+}
+
+export function identitiesFor(optionalAgents: string[]): FleetIdentity[] {
+  return [...REQUIRED_IDENTITIES, ...optionalAgents.filter((a) => a === 'archie')];
+}
+
+export function requiredPermissions(identity: FleetIdentity): GitHubPermissions {
+  const p = (REQUIRED_PERMISSIONS as Record<string, GitHubPermissions>)[identity];
+  if (!p) throw new Error(`identity_unknown: ${identity}`);
+  return p;
+}
+
+/**
+ * GitHub's install flow for one app. The repo owner picks the repo and approves; one link per app.
+ * `state` is echoed back to the portal's setup URL so it can match the install to the product. It must be an
+ * opaque, single-use nonce issued by the portal (not a secret, but not guessable either).
+ */
+export function installLink(app: IdentityApp, state: string): string {
+  if (!/^[a-z0-9][a-z0-9-]{0,99}$/.test(app.appSlug)) throw new Error(`invalid app slug for ${app.identity}`);
+  const u = new URL(`https://github.com/apps/${app.appSlug}/installations/new`);
+  u.searchParams.set('state', state);
+  return u.toString();
+}
+
+export function installLinks(apps: IdentityApp[], identities: FleetIdentity[], nonce: (identity: FleetIdentity) => string) {
+  return identities.map((identity) => {
+    const app = apps.find((a) => a.identity === identity);
+    if (!app) return { identity, error: 'identity_unknown' as const };
+    return { identity, appSlug: app.appSlug, url: installLink(app, nonce(identity)) };
+  });
+}
+
+const RANK = { read: 1, write: 2 } as const;
+
+/** Permissions in `required` that `granted` does not satisfy (write satisfies read). */
+export function missingPermissions(required: GitHubPermissions, granted: GitHubPermissions): string[] {
+  return Object.entries(required)
+    .filter(([k, lvl]) => {
+      const g = granted[k as keyof GitHubPermissions];
+      return !g || RANK[g] < RANK[lvl as 'read' | 'write'];
+    })
+    .map(([k, lvl]) => `${k}:${lvl}`);
+}

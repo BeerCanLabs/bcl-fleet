@@ -1,0 +1,80 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DEFAULTS, effectiveThreshold, minJurorReviews, resolveConfig, validateConfig } from '../src/config/schema.ts';
+import { ConfigResolver, FileConfigStore, InMemoryConfigStore, InMemoryLastResolvedLog, type ConfigStore } from '../src/config/store.ts';
+
+test('defaults are valid and match process/tunables.md headline values', () => {
+  assert.deepEqual(validateConfig(DEFAULTS), []);
+  assert.equal(DEFAULTS.review.juror_count, 3);
+  assert.equal(DEFAULTS.review.max_retry_loops, 3);
+  assert.equal(DEFAULTS.review.diff_split_limit_bytes, 60_000);
+  assert.equal(DEFAULTS.sprint.duration_hours, 4);
+});
+
+test('overrides merge onto defaults; arrays replace', () => {
+  const c = resolveConfig({ review: { juror_count: 0 }, dor: { signers: [{ role: 'lead', lenses: ['product', 'design', 'architecture', 'security', 'testability'], min: 1 }] } });
+  assert.equal(c.review.juror_count, 0);
+  assert.equal(c.review.max_retry_loops, 3);
+  assert.equal(c.dor.signers.length, 1);
+  assert.deepEqual(validateConfig(c), []);
+});
+
+test('rejects bad values, nit thresholds, uncovered lenses, unknown keys', () => {
+  const c = resolveConfig({ review: { juror_count: 9, keep_threshold: { blocker: 1, bug: 2, nit: 1 } as never }, dor: { signers: [{ role: 'po', lenses: ['product'], min: 1 }] } } as never);
+  const errs = validateConfig(c).join('\n');
+  assert.match(errs, /juror_count/);
+  assert.match(errs, /nits never block/);
+  assert.match(errs, /does not cover lens security/);
+  assert.match(validateConfig(resolveConfig({ bogus: 1 } as never)).join(), /unknown key bogus/);
+});
+
+test('min juror reviews derives from dial', () => {
+  assert.equal(minJurorReviews(DEFAULTS), 2);
+  assert.equal(minJurorReviews(resolveConfig({ review: { dial: 'strict' } })), 3);
+  assert.equal(minJurorReviews(resolveConfig({ review: { juror_count: 0 } })), 0);
+});
+
+test('store versions configs and refuses secrets', async () => {
+  const s = new InMemoryConfigStore();
+  const v1 = await s.put('widget-shop', { review: { juror_count: 1, keep_threshold: { blocker: 1, bug: 1 } } }, 'pm');
+  const v2 = await s.put('widget-shop', { sprint: { duration_hours: 8 } }, 'pm');
+  assert.equal(v1.version, 1);
+  assert.equal(v2.version, 2);
+  assert.equal((await s.history('widget-shop')).length, 2);
+  await assert.rejects(s.put('widget-shop', { dor: { template: 'ghp_' + 'a'.repeat(36) } }, 'pm'), /secret_rejected/);
+  await assert.rejects(s.put('widget-shop', { review: { max_retry_loops: 0 } }, 'pm'), /config_invalid/);
+});
+
+test('file store persists across instances', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'portal-'));
+  try {
+    await new FileConfigStore(dir).put('widget-shop', { sprint: { budget_usd: 25 } }, 'pm');
+    const latest = await new FileConfigStore(dir).latest('widget-shop');
+    assert.equal(latest?.overrides.sprint?.budget_usd, 25);
+  } finally { await rm(dir, { recursive: true }); }
+});
+
+test('resolver falls back to last resolved config when portal is down, never to defaults', async () => {
+  const store = new InMemoryConfigStore();
+  await store.put('widget-shop', { review: { juror_count: 5 } }, 'pm');
+  const log = new InMemoryLastResolvedLog();
+  const up = await new ConfigResolver(store, log).resolve('widget-shop');
+  assert.equal(up.source, 'portal');
+  assert.equal(up.version, 1);
+  const down: ConfigStore = { latest: async () => { throw new Error('ECONNREFUSED'); }, put: async () => { throw new Error('x'); }, history: async () => [] };
+  const fb = await new ConfigResolver(down, log).resolve('widget-shop');
+  assert.equal(fb.source, 'last-resolved');
+  assert.equal(fb.config.review.juror_count, 5);
+  await assert.rejects(new ConfigResolver(down, new InMemoryLastResolvedLog()).resolve('widget-shop'), /config_unavailable/);
+});
+
+test('thresholds clamp to juror reviews received', () => {
+  const c = resolveConfig({ review: { juror_count: 1 } });
+  assert.deepEqual(validateConfig(c), []);
+  assert.equal(effectiveThreshold(c, 'bug', 1), 1);
+  assert.equal(effectiveThreshold(DEFAULTS, 'bug', 3), 2);
+  assert.equal(effectiveThreshold(DEFAULTS, 'bug', 2), 2);
+});
