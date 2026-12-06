@@ -1,12 +1,48 @@
 # Sprints
 
-- **On demand, not on a clock.** A sprint is a 4-hour block scheduled around the product owner's availability.
-- **Planning before.** Flow proposes the sprint from Ready stories; the product owner confirms scope.
-- **Live demo after.** Flow demos what merged; the product owner accepts or reopens.
-- **One sprint, one sprint issue.** Each sprint gets its own issue on the product's board:
-  - status *Current Sprint* while running,
-  - *In Review* during the retro,
-  - *Done* when the retro closes.
-  A coordination issue may link sprints but never stands in for a sprint issue.
-- **Board views are the owner's.** Agents move cards and set fields; they do not edit or create board views.
-- Carry-over: a story not merged at sprint end returns to Next Sprint with a note on why.
+## On demand, not on a calendar
+
+A sprint is a **block of time the product owner schedules**, not a recurring calendar slot. There is no sprint
+until the PO starts one. Two sprints can be a day apart or a month apart.
+
+## Duration sizes the stories
+
+- `sprint_duration_hours` (default **4**) is the length of the block.
+- Flow only plans stories it expects to finish (merged and deployed to dev) inside the block, using the story's
+  size estimate. A story too big for one sprint is not Ready: it is split first (Archie or the author).
+- The PO's availability for the demo sets the end of the block, so the demo happens live.
+
+## Budget caps spend
+
+- `sprint_budget_usd` (default **unset** = no cap; a product that sets it gets a hard cap) is the most the fleet may
+  spend on model and compute calls during the sprint.
+- Flow tracks spend against the cap. At `sprint_budget_warn_pct` (default **80**) Flow warns the PO on the sprint
+  issue. At 100% Flow stops assigning new stories; work in flight may finish its current review round, then stops.
+- Raising the cap mid-sprint is a PO decision recorded on the sprint issue.
+
+## One sprint, one sprint issue
+
+Each sprint gets exactly one issue on the product's board ([templates/sprint.md](templates/sprint.md)):
+
+| Phase | Sprint issue status |
+|---|---|
+| Planning and the block itself | *Current Sprint* |
+| Demo and retro | *In Review* |
+| Retro closed | *Done* |
+
+A coordination issue may link several sprints but never stands in for a sprint issue.
+
+## Planning before, demo after
+
+1. **Planning** (start of the block). Flow proposes Ready stories that fit `sprint_duration_hours` and
+   `sprint_budget_usd`. The PO confirms or trims. The confirmed list and the budget go on the sprint issue.
+2. **The block.** Flow runs the delivery loop ([workflow.md](workflow.md)).
+3. **Demo** (end of the block). Flow shows each story that is Done (merged and deployed to dev). The PO accepts or
+   reopens each one.
+4. **Retro.** Carry-overs (with why), spend versus budget, and any process change. Process changes are made by PR to
+   this repo or the product's configuration, never silently.
+
+## Other rules
+
+- **Carry-over:** a story not Done at sprint end returns to the backlog as Next Sprint with a note on why.
+- **Board views are the owner's.** Agents move cards and set fields; they never create or edit board views.
