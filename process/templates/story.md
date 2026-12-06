@@ -1,19 +1,51 @@
+---
+# Machine-readable header. Flow and Cody parse this block; schema: story.schema.json.
+# Replace every <...>. Keep the keys. Lens answers may be short, but none may be empty.
+kind: story
+template: story-v1
+version: 1
+product: "<product-id>"
+repos: ["<org/repo>"]
+title: "<short title>"
+goal: "<As a <user>, I can <do something> so that <benefit>.>"
+size_hours: "<number>"
+scope:
+  in: ["<item>"]
+  out: ["<item>"]
+dependencies: []            # e.g. ["#123"] or ["#124 (stubbed)"]
+acceptance_criteria:
+  - id: AC1
+    given: "<starting state>"
+    when: "<action or event>"
+    then: "<observable result>"
+    verify: "<unit | integration | e2e | manual | doc>"   # how it is checked
+    evidence: "<test name or check to run; filled by Cody on the PR if unknown now>"
+lenses:
+  product: "<why now; smallest useful slice>"
+  design: "<what the user sees; or 'no user-facing change'>"
+  architecture: "<modules touched, data/API changes, rollback>"
+  security: "<none | auth | secrets | personal data | permissions | egress | deploy: which rule>"
+  testability: "<how each AC is verified; smoke check in dev>"
+signatures: []              # filled by the portal / signers; agents never edit
+---
+
 # Story: <title>
 
-**Product:** <product id>  **Repo(s):** <org/repo>
-**Goal:** <one sentence, user-facing>
+**Goal:** <same as the header, in a sentence>
 
 ## Acceptance criteria
-- [ ] <checkable against a diff or test>
 
-## Dependencies
-- <none | #issue>
+- **AC1.** Given <state>, when <action>, then <observable result>. *(verify: <how>)*
 
-## Security note
-<none | touches auth / secrets / data / deploy: which rule applies>
+## Notes
 
-## Signatures (version <n>)
-| Role | Signer | Signed |
-|---|---|---|
-| Product owner (scope) | | |
-| Tech lead (approach) | | |
+<anything that helps Cody; not part of the DoR check>
+
+## Signatures (story version <n>)
+
+Rendered from the product's `dor.signers` configuration. Example with the default signers:
+
+| Role | Lenses | Signer | Signed (version, time) |
+|---|---|---|---|
+| Product owner | product, design | | |
+| Tech lead | architecture, security, testability | | |

@@ -1,0 +1,154 @@
+// Per-product configuration: types, code defaults and validation.
+// Source of truth is process/tunables.md; this file must match it.
+
+export const LENSES = ['product', 'design', 'architecture', 'security', 'testability'] as const;
+export type Lens = (typeof LENSES)[number];
+export type ModelTier = 'economy' | 'standard' | 'premium';
+export type Dial = 'docs' | 'standard' | 'strict';
+
+export interface SignerRule { role: string; lenses: Lens[]; min: number }
+
+export interface ProductConfig {
+  review: {
+    dial: Dial;
+    juror_count: number;
+    juror_model_tier: ModelTier;
+    rev_model_tier: ModelTier;
+    require_distinct_juror_models: boolean;
+    max_retry_loops: number;
+    keep_threshold: { blocker: number; bug: number };
+    diff_split_limit_bytes: number;
+    juror_timeout_seconds: number;
+    /** null = derive from dial: juror_count - 1 (standard) or juror_count (strict). */
+    min_juror_reviews: number | null;
+    fast_path: 'off' | 'small_diff' | 'risk_based';
+    round_budget_usd: number | null;
+  };
+  sprint: { duration_hours: number; budget_usd: number | null; budget_warn_pct: number };
+  dor: { template: string; signers: SignerRule[]; allow_same_person_multiple_roles: boolean };
+  dod: { require_dev_deploy: boolean };
+  repos: { max_per_product: number };
+  agents: { optional: string[] };
+}
+
+export type DeepPartial<T> = { [K in keyof T]?: T[K] extends Array<unknown> ? T[K] : T[K] extends object | null ? DeepPartial<T[K]> : T[K] };
+export type ConfigOverrides = DeepPartial<ProductConfig>;
+
+export const DEFAULTS: ProductConfig = Object.freeze({
+  review: {
+    dial: 'standard',
+    juror_count: 3,
+    juror_model_tier: 'economy',
+    rev_model_tier: 'premium',
+    require_distinct_juror_models: true,
+    max_retry_loops: 3,
+    keep_threshold: { blocker: 1, bug: 2 },
+    diff_split_limit_bytes: 60_000,
+    juror_timeout_seconds: 600,
+    min_juror_reviews: null,
+    fast_path: 'risk_based',
+    round_budget_usd: null,
+  },
+  sprint: { duration_hours: 4, budget_usd: null, budget_warn_pct: 80 },
+  dor: {
+    template: 'story-v1',
+    signers: [
+      { role: 'product_owner', lenses: ['product', 'design'], min: 1 },
+      { role: 'tech_lead', lenses: ['architecture', 'security', 'testability'], min: 1 },
+    ],
+    allow_same_person_multiple_roles: false,
+  },
+  dod: { require_dev_deploy: true },
+  repos: { max_per_product: 1 },
+  agents: { optional: [] },
+}) as ProductConfig;
+
+const TIERS: ModelTier[] = ['economy', 'standard', 'premium'];
+const DIALS: Dial[] = ['docs', 'standard', 'strict'];
+const KNOWN_OPTIONAL_AGENTS = ['archie'];
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+/** Overrides on top of defaults. Arrays replace, objects merge. Unknown keys are kept so validation can reject them. */
+export function resolveConfig(overrides: ConfigOverrides = {}, base: ProductConfig = DEFAULTS): ProductConfig {
+  const merge = (a: unknown, b: unknown): unknown => {
+    if (b === undefined) return structuredClone(a);
+    if (isPlainObject(a) && isPlainObject(b)) {
+      const out: Record<string, unknown> = {};
+      for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) out[k] = merge(a[k], b[k]);
+      return out;
+    }
+    return structuredClone(b);
+  };
+  return merge(base, overrides) as ProductConfig;
+}
+
+/** Keep threshold actually applied: clamped to the juror reviews received (never below 1). */
+export function effectiveThreshold(c: ProductConfig, severity: 'blocker' | 'bug', reviewsReceived: number): number {
+  return Math.max(1, Math.min(c.review.keep_threshold[severity], reviewsReceived));
+}
+
+/** Effective minimum juror reviews for a verdict. */
+export function minJurorReviews(c: ProductConfig): number {
+  if (c.review.min_juror_reviews !== null) return c.review.min_juror_reviews;
+  if (c.review.juror_count === 0) return 0;
+  return c.review.dial === 'strict' ? c.review.juror_count : Math.max(1, c.review.juror_count - 1);
+}
+
+export function validateConfig(c: ProductConfig): string[] {
+  const e: string[] = [];
+  const int = (v: unknown, lo: number, hi: number, name: string) => {
+    if (!Number.isInteger(v) || (v as number) < lo || (v as number) > hi) e.push(`${name} must be an integer ${lo}-${hi}`);
+  };
+  const numOrNull = (v: unknown, name: string) => {
+    if (v !== null && (typeof v !== 'number' || !(v > 0))) e.push(`${name} must be a positive number or null`);
+  };
+  // reject unknown keys against DEFAULTS shape
+  const walk = (obj: unknown, ref: unknown, path: string) => {
+    if (!isPlainObject(obj) || !isPlainObject(ref)) return;
+    for (const k of Object.keys(obj)) {
+      if (!(k in ref)) e.push(`unknown key ${path}${k}`);
+      else walk(obj[k], ref[k], `${path}${k}.`);
+    }
+  };
+  walk(c, DEFAULTS, '');
+
+  const r = c.review;
+  if (!DIALS.includes(r.dial)) e.push(`review.dial must be one of ${DIALS.join(', ')}`);
+  int(r.juror_count, 0, 5, 'review.juror_count');
+  if (!TIERS.includes(r.juror_model_tier)) e.push('review.juror_model_tier invalid');
+  if (!TIERS.includes(r.rev_model_tier)) e.push('review.rev_model_tier invalid');
+  int(r.max_retry_loops, 1, 10, 'review.max_retry_loops');
+  int(r.keep_threshold?.blocker, 1, 5, 'review.keep_threshold.blocker');
+  int(r.keep_threshold?.bug, 1, 5, 'review.keep_threshold.bug');
+  if ('nit' in (r.keep_threshold ?? {})) e.push('review.keep_threshold.nit is not allowed: nits never block');
+  int(r.diff_split_limit_bytes, 1_000, 10_000_000, 'review.diff_split_limit_bytes');
+  int(r.juror_timeout_seconds, 30, 7_200, 'review.juror_timeout_seconds');
+  if (r.min_juror_reviews !== null) int(r.min_juror_reviews, 0, r.juror_count, 'review.min_juror_reviews');
+  if (!['off', 'small_diff', 'risk_based'].includes(r.fast_path)) e.push('review.fast_path invalid');
+  numOrNull(r.round_budget_usd, 'review.round_budget_usd');
+
+  if (typeof c.sprint.duration_hours !== 'number' || c.sprint.duration_hours < 1 || c.sprint.duration_hours > 40)
+    e.push('sprint.duration_hours must be 1-40');
+  numOrNull(c.sprint.budget_usd, 'sprint.budget_usd');
+  int(c.sprint.budget_warn_pct, 1, 100, 'sprint.budget_warn_pct');
+
+  if (!Array.isArray(c.dor.signers) || c.dor.signers.length === 0) e.push('dor.signers must list at least one signer');
+  else {
+    const covered = new Set<string>();
+    c.dor.signers.forEach((s, i) => {
+      if (!s.role || typeof s.role !== 'string') e.push(`dor.signers[${i}].role required`);
+      if (!Number.isInteger(s.min) || s.min < 1) e.push(`dor.signers[${i}].min must be >= 1`);
+      for (const l of s.lenses ?? []) {
+        if (!(LENSES as readonly string[]).includes(l)) e.push(`dor.signers[${i}] unknown lens ${l}`);
+        covered.add(l);
+      }
+    });
+    for (const l of LENSES) if (!covered.has(l)) e.push(`dor.signers does not cover lens ${l}`);
+  }
+  int(c.repos.max_per_product, 1, 50, 'repos.max_per_product');
+  for (const a of c.agents.optional ?? []) if (!KNOWN_OPTIONAL_AGENTS.includes(a)) e.push(`agents.optional unknown agent ${a}`);
+  return e;
+}

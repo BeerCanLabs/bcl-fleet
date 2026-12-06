@@ -1,0 +1,39 @@
+# Hard rules
+
+These hold for every product, every harness and every agent. No configuration can turn them off.
+
+## 1. No hard-coded tunables
+
+Every number or choice a product might reasonably want different is a **tunable**: juror count and model tiers,
+retry loops, keep thresholds, diff split limit, sprint duration and budget, DoR signers, and the rest listed in
+[tunables.md](tunables.md).
+
+- Tunables live in the **Product Portal** as per-product configuration, validated against one schema
+  (`portal/src/config/schema.ts`).
+- Code ships **defaults** (the values in tunables.md) and reads the **resolved** configuration at runtime:
+  product overrides on top of the code defaults.
+- Every run records the configuration version it used (on the round report or sprint issue).
+- If the portal is unreachable, agents use the **last resolved configuration they logged** for that product, never
+  silently the code defaults. If there is none, the agent stops and reports `config_unavailable`.
+- A constant in code that changes behavior and is not in tunables.md is a bug.
+
+## 2. Secrets never land in text
+
+Skills and agents reject any write of a secret to files, commits, config, issues, comments, logs, memory or any
+agent-readable store, returning `secret_rejected` and naming the location without echoing the value. Secrets live
+only in the adopter's secret store and are read at runtime by the access layer. Full rule: [secrets-rule.md](secrets-rule.md).
+The Product Portal applies the same rule: its config store refuses any value that looks like a secret.
+
+## 3. Nits never block
+
+A nit is posted as a note. It never sends a PR back to Cody, never withholds an approval, and never counts toward
+`max_retry_loops`. Only kept blockers and bugs block.
+
+## 4. Author and approver are different identities
+
+Each role that writes to GitHub has its own identity. Cody never approves or merges its own PR; jurors never approve.
+
+## 5. The written spec wins
+
+If a harness or skill behaves differently from `process/` or `skills/`, the code is wrong and gets fixed (or the spec
+is changed by a reviewed PR first).

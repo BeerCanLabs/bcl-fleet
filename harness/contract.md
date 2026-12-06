@@ -7,12 +7,13 @@ Every wake carries exactly one event (`schemas/event.schema.json`). No polling, 
 | Event | Sent to | When |
 |---|---|---|
 | `story-ready` | Flow | A story's DoR is fully signed |
-| `sprint-start` / `sprint-end` | Flow | The owner starts or ends a 4h block |
+| `sprint-start` / `sprint-end` | Flow | The owner starts or ends an on-demand sprint block (`sprint.duration_hours`) |
 | `pr-opened` / `pr-updated` | Flow, Rev | A fleet PR opens or its head changes |
 | `review-requested` | Rev | Flow hands a PR to review |
 | `helper-ended` | Rev | A juror run ends |
 | `check-completed` | Flow | Required CI finishes on a head |
 | `review-outcome` | Flow, Cody | Rev posts a verdict |
+| `deploy-completed` | Flow | The deploy to dev after a merge finishes (success or failure, with smoke-check result) |
 | `fleet-paused` / `fleet-resumed` | all | Kill switch toggled |
 
 ## Messages and status out
@@ -24,8 +25,13 @@ as `done`.
 
 ## Helpers
 
-A harness that supports helpers (subagents) lets Rev start three juror runs on three named models and wakes Rev with
-`helper-ended` for each. A harness without helpers runs the three juror reviews as three separate skill calls.
+A harness that supports helpers (subagents) lets Rev start `review.juror_count` juror runs on distinct models of
+`review.juror_model_tier` and wakes Rev with `helper-ended` for each. A harness without helpers runs the juror reviews
+as separate skill calls.
+
+A juror run must be able to receive the **whole diff** up to `review.diff_split_limit_bytes` plus about 10 KB of
+framing. A harness whose helper prompt limit is smaller must run jurors as full agents that fetch the diff
+themselves (docs/rev-flip.md, Q5).
 
 ## Guarantees a harness must give
 
@@ -33,3 +39,6 @@ A harness that supports helpers (subagents) lets Rev start three juror runs on t
 - Applies the access layer: agents never receive raw credentials.
 - Enforces the secrets rule on anything it persists (transcripts, memory, logs).
 - Honors the fleet kill switch.
+- Gives agents the product's **resolved configuration** (portal overrides on code defaults) and its version, and
+  keeps the last resolved configuration per product so a portal outage never falls back to code defaults
+  (process/hard-rules.md).

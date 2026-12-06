@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Product Portal: register a product</title>
+  <style>
+    body { font: 15px/1.4 system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; }
+    label { display: block; margin-top: 1rem; font-weight: 600; }
+    input { width: 100%; padding: .4rem; font: inherit; }
+    small { color: #555; font-weight: 400; }
+    button { margin-top: 1.5rem; padding: .5rem 1rem; font: inherit; }
+    #result { margin-top: 1rem; white-space: pre-wrap; }
+    .ok { color: #0a7d32; } .err { color: #b00020; }
+  </style>
+</head>
+<body>
+  <h1>Register a product</h1>
+  <p>The PM registers the product and names the tech lead. Registration is what lets the fleet's agents work on the repo.</p>
+  <form id="f">
+    <label>Product name <input name="name" required minlength="2"></label>
+    <label>Cost center <small>(optional)</small> <input name="costCenter"></label>
+    <label>Repo <small>(owner/name; v1: one repo per product)</small> <input name="repos" required pattern="[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"></label>
+    <label>Tech lead <small>(GitHub login or directory id)</small> <input name="techLead" required></label>
+    <label>Product manager <input name="pm" required></label>
+    <button type="submit">Register</button>
+  </form>
+  <div id="result"></div>
+  <script>
+    document.getElementById('f').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const d = Object.fromEntries(new FormData(ev.target));
+      const body = { ...d, repos: d.repos.split(',').map((s) => s.trim()).filter(Boolean) };
+      const res = await fetch('/api/products', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const out = await res.json();
+      const el = document.getElementById('result');
+      if (res.ok) {
+        el.className = 'ok';
+        el.textContent = 'Registered ' + out.product.productId + '. Next: open each install link and approve.\n' +
+          out.installLinks.map((l) => l.identity + ': ' + (l.url || l.error)).join('\n');
+      } else {
+        el.className = 'err';
+        el.textContent = (out.errors || [out.error]).join('\n');
+      }
+    });
+  </script>
+</body>
+</html>

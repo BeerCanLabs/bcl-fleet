@@ -1,58 +1,173 @@
 # The Rev flip: jurors review the diff, Rev synthesizes
 
-## Today (agentic-sdlc sdlc-reviewer 1.9.0)
+Status: **spec, ready to build**. The process-level summary lives in `process/quality-dial.md`; the tunables in
+`process/tunables.md`. This file is the detailed design. Where it says "recommended" the choice is made but Dale can
+overrule it (listed again at the end).
 
-Rev reviews the PR and produces findings. If there are none, Rev approves with no jury. Otherwise three jurors on
-three different models vote keep/drop on **Rev's** findings (blocker/bug kept at 2 of 3, nit at 3 of 3; kept nits
-are notes only). Jurors cannot add findings, so anything Rev misses is never seen.
+## 1. Today (agentic-sdlc sdlc-reviewer 1.9.0)
 
-## Target
+Rev reviews the PR and produces findings. If there are none, Rev approves with no jury ("no-jury path"). Otherwise
+three jurors on three different models vote keep/drop on **Rev's** findings (`THRESHOLDS = {blocker: 2, bug: 2,
+nit: 3}`); kept nits are notes only. Diffs over `MAX_DIFF_BYTES = 60_000` get `needs-split`. After
+`SEND_BACK_LIMIT = 3` send-backs the PR is closed for a rethink. Juror prompts are capped at `JUROR_PROMPT_BUDGET =
+19_000` characters with a shortened diff. Rev never uses REQUEST_CHANGES.
 
-1. **Three independent juror reviews.** Each juror (different model, cross-vendor where available) reviews the full
-   diff against the story and rubric and returns its own findings. Jurors never see each other or Rev's opinion.
-2. **Rev synthesizes.** Rev clusters duplicate findings across jurors (same file, nearby line, same problem),
-   decides each cluster by agreement, and writes one verdict and round report.
-3. **Decision.** A blocker/bug cluster is kept when raised by 2 or more jurors (or raised by 1 and confirmed in an
-   optional confirm pass; open question). Nits are notes only. Clean plus green CI means Rev approves the reviewed head.
+Weakness: jurors cannot add findings, so anything Rev misses is never seen, and every number above is a code constant.
 
-## What survives from sdlc_reviewer
+## 2. Target in one paragraph
 
-| Piece | Fate |
+`juror_count` jurors (default 3, lower-tier models, different vendors where available) each review the **full PR
+diff** against the story and the severity rubric, independently and without seeing each other or Rev. Rev (higher
+tier) **synthesizes**: clusters duplicates, applies the keep thresholds by severity, verifies each kept blocker
+against the diff, and writes one verdict. Kept blockers and bugs go back to Cody; nits are posted as notes and never
+go back. With `juror_count: 0`, Rev reviews alone. Every number comes from the product's resolved configuration.
+
+## 3. Quality dial: runtime variables
+
+All read from the resolved product configuration (portal overrides on code defaults). Defaults:
+
+```yaml
+review:
+  dial: standard                 # docs | standard | strict
+  juror_count: 3                 # 0 = Rev alone; 1..5 = jurors + Rev synthesis
+  juror_model_tier: economy      # economy | standard | premium
+  rev_model_tier: premium
+  require_distinct_juror_models: true
+  max_retry_loops: 3             # send-backs before close-for-rethink
+  keep_threshold:
+    blocker: 1                   # jurors raising it; Rev must verify a blocker kept on 1 raise
+    bug: 2
+  diff_split_limit_bytes: 60000
+  juror_timeout_seconds: 600
+  min_juror_reviews: null        # null = juror_count - 1 (standard), juror_count (strict)
+  fast_path: risk_based          # off | small_diff | risk_based
+  round_budget_usd: null
+```
+
+Rules on the variables:
+
+- **Nits have no threshold.** They can never block (hard rule). The schema rejects `keep_threshold.nit`.
+- Thresholds are **clamped** to the juror reviews actually received: `effective = max(1, min(threshold, received))`.
+- `dial: strict` (set by the story's security lens or the product) forces `fast_path: off` and
+  `min_juror_reviews = juror_count`.
+- `dial: docs`: a docs-only PR merges on green CI with no review.
+- Model **tiers** are abstract; the instance maps a tier to concrete models and vendors. The process never names a model.
+
+Reference implementation of schema, defaults and clamp: `portal/src/config/schema.ts`.
+
+## 4. The round, step by step
+
+1. **Trigger.** PR opened or updated (event), CI started. Rev loads the resolved config and records its version.
+2. **Size gate.** Formatted diff over `diff_split_limit_bytes` (UTF-8 bytes, headers included): post `needs-split`,
+   no review, no send-back count.
+3. **Fast path** (skipped under `strict`):
+   - `risk_based` (recommended): docs-only diffs skip review (as `dial: docs`); diffs under 200 changed lines that
+     touch no path the story's security lens flags run **one** juror first; if it returns no blocker or bug, Rev
+     approves on that review; otherwise the remaining jurors run.
+   - `small_diff`: the one-juror-first rule for any diff under 200 changed lines.
+   - `off`: all jurors always run.
+4. **Juror reviews.** Each juror gets the same input: story header (goal, acceptance criteria, lenses), the severity
+   rubric, the full diff, and the PR body. It returns findings `{id, severity, file, line, finding, suggested_fix}`
+   (schema: `skills/review/skill.yaml`). Jurors run in parallel, read-only, with a token that cannot approve.
+5. **Cluster** (deterministic first): same file, line within +/-5, after normalizing whitespace. Rev may then merge
+   clusters it judges to be the same problem, and every merge is written into the report with a one-line reason.
+   Rev may not delete a juror finding; it can only merge it or mark it not-kept with a reason.
+6. **Severity.** A cluster's support at severity S is the number of distinct jurors who raised it at S **or higher**.
+   It is kept at the highest severity whose support meets the effective threshold. Example: bug + nit from two jurors
+   = bug support 1 (not kept under threshold 2), shown as a note.
+7. **Blocker verification.** A blocker kept on fewer than 2 raises must be confirmed by Rev against the diff. Rev
+   either confirms (kept), or downgrades with a written reason (shown in the report, and the PR author may ask Flow
+   for a re-review).
+8. **Verdict.**
+   - No kept blocker or bug, CI green on the reviewed head: Rev **approves** pinned to the head SHA.
+   - Kept blocker or bug: Rev posts the findings as a comment (never REQUEST_CHANGES), Flow sends the PR back to Cody,
+     send-back count + 1. At `max_retry_loops` Cody closes the PR and writes a rethink note.
+   - Nits: posted in the report as notes. They never send back, never withhold approval, never count.
+   - Not enough juror reviews (see failures): verdict `incomplete`, no approval and no send-back.
+9. **Head check.** If the head moved during the round, the verdict is discarded and a new round starts.
+
+`juror_count: 0`: Rev reviews alone at `rev_model_tier` (steps 4-7 collapse into Rev's own findings; thresholds do
+not apply; every blocker or bug Rev raises is kept).
+
+## 5. Output: the verdict record
+
+The round report is Markdown for people plus one machine-readable marker the merge gate parses (replacing the regex
+parse in `check-juror-tally.mjs` and `sdlc-merge tallied()`):
+
+```html
+<!-- fleet-verdict {"v":1,"pr":12,"head_sha":"<40 hex>","round":2,"config_version":7,
+  "outcome":"approve|send_back|incomplete|needs_split|close_rethink",
+  "jurors":[{"id":"juror-1","tier":"economy","model":"<instance model id>","status":"ok|timeout|invalid"}],
+  "kept":[{"cluster":"c1","severity":"bug","support":2,"raised_by":["juror-1","juror-3"]}],
+  "notes":3,"send_backs":1} -->
+```
+
+The marker holds no secret and no model output text. The merge gate requires `outcome: approve` with `head_sha` equal
+to the PR head, posted by the Rev identity.
+
+## 6. Failure modes
+
+| Failure | Behavior |
 |---|---|
-| `review()` | Becomes `juror-review`: same prompt build, diff loading and fail-closed checks, run 3x on 3 models |
-| `diff_of`, `fence`, size limit / `needs-split` | As-is |
-| `ask_findings`, `parse_findings`, tolerant JSON parsing, re-ask, model fallback (cross-vendor first) | As-is, per juror |
-| `juror_task`, `juror_contract`, `parse_votes`, `_prose_votes` | Replaced: jurors return findings, not votes |
-| `THRESHOLDS` | Re-interpreted: count of jurors raising a cluster. blocker/bug 2; nit note-only |
-| `tally()` | Rewritten as `cluster()` + `decide()`; abstention logic becomes "juror review missing" |
-| `kept_nits`, `blocking_kept`, `outcome_of`, send-back limit 3 | As-is |
+| Juror timeout (`juror_timeout_seconds`) | Retry once on the next model in the instance's fallback list (cross-vendor first). Still missing: counted missing. |
+| Juror reply invalid | Bounded re-asks (implementation default 2), then fallback model, then counted missing. |
+| Fewer than `min_juror_reviews` reviews | Verdict `incomplete`; Flow re-runs the round once, then flags the PR for a human. No approval, no send-back. |
+| All jurors fail, `dial: standard` | Same as above; Rev does **not** silently fall back to reviewing alone. |
+| Portal unreachable | Use the last resolved config logged for the product; record `config_source: last-resolved`. None logged: stop with `config_unavailable`. Never silent code defaults. |
+| Round over `round_budget_usd` | Finish in-flight calls, then `incomplete` with reason `budget`; Flow tells the PO. |
+| Head moved mid-round | Discard, start a new round on the new head. |
+| Diff could not load in full | `incomplete` with `incomplete_diff`; never review a partial diff. |
+| Secret-shaped text in a finding | The finding text is redacted to its location before posting (secrets rule). |
+
+## 7. Answers to the 8 open questions (recommended; Dale can overrule)
+
+1. **Thresholds when jurors originate findings.** Blocker kept on 1 raise **with Rev verification**; bug kept on 2
+   raises. Both are per-product tunables.
+2. **Clustering.** Deterministic first (file, +/-5 lines), then auditable Rev merges with a written reason; Rev can
+   never delete a finding.
+3. **Severity disagreement.** Support counts raises at that severity or higher; the cluster is kept at the highest
+   severity that meets its threshold.
+4. **Cost.** Jurors default to the economy tier; `fast_path: risk_based`; optional `round_budget_usd`. Expected cost
+   is close to today's for small PRs (one juror) and about 3 economy reviews plus one premium synthesis for large ones.
+5. **Prompt budget.** The harness must give a juror the whole diff up to `diff_split_limit_bytes` plus about 10 KB of
+   framing. A harness that cannot must run jurors as full agents that fetch the diff themselves. Added to the harness
+   contract as a requirement.
+6. **Self-approval.** Rev's approving identity differs from Cody's; jurors get read-only tokens that cannot approve;
+   the merge gate accepts the marker only from the Rev identity (`isAuthorizedReviewer` keyed on identity, not text).
+7. **Missing juror.** Allowed down to `min_juror_reviews` (default `juror_count - 1` under standard, all under strict).
+8. **Rev's own review.** Rev only synthesizes when `juror_count >= 1`, to keep it independent; it reviews alone only
+   at `juror_count: 0`. Blocker verification (step 7) is the one place Rev judges the code itself.
+
+## 8. Migration from sdlc-reviewer 1.9.0
+
+| 1.9.0 piece | Becomes |
+|---|---|
+| `review()` | `juror-review`: same prompt build, diff loading and fail-closed checks, run `juror_count` times |
+| `diff_of`, `fence`, `MAX_DIFF_BYTES` / `needs-split` | As-is; limit read from `diff_split_limit_bytes` |
+| `ask_findings`, `parse_findings`, re-ask, model fallback | As-is, per juror; models chosen by tier |
+| `juror_task`, `juror_contract`, `parse_votes`, `_prose_votes` | Removed: jurors return findings, not votes |
+| `THRESHOLDS` | Removed; `keep_threshold` from config, nits note-only |
+| `tally()` | `cluster()` + `decide()` (skills/tally) |
+| `SEND_BACK_LIMIT` | `max_retry_loops` from config |
+| `JUROR_PROMPT_BUDGET`, `JUROR_PR_BODY_CAP` | Harness requirement (Q5); PR body cap stays an implementation default |
+| No-jury path (`NO_JURY_LINE`) | Replaced by `fast_path` and `juror_count: 0` |
 | `conclude()` | Mostly as-is: head re-check, required checks, APPROVE pinned to SHA, labels, send-back/close |
-| No-jury path (`NO_JURY_LINE`) | Changes: see fast path below |
-| `render()` round report | Adapt: rows become clusters with "raised by juror-n (model)" |
-| Event-driven rounds (`sdlc-jury` marker, `helper-ended`, resume) | As-is; the marker records reviews instead of votes |
-| `check-juror-tally.mjs` (agent-factory) | Update parser to a new verdict marker (prefer a machine-readable marker over regex on markdown) |
-| `sdlc-merge` `tallied()` | Update to the same marker; other gate checks unchanged |
+| `render()` | Rows become clusters with "raised by juror-n (tier)" plus Rev's merge and downgrade reasons |
+| Event-driven rounds, `sdlc-jury` marker, resume | As-is; the marker records reviews instead of votes |
+| `check-juror-tally.mjs`, `sdlc-merge tallied()` | Parse the `fleet-verdict` marker |
 
-## Fast path (replaces "zero findings, no jury")
+Rollout:
 
-Option A: one juror reviews first; if it finds nothing and the dial is `standard`, approve (cheap, weaker).
-Option B: run all three always; clean only if all three return no blocker/bug (strong, 3x cost).
-Option C: risk-based: docs PRs skip; small PRs use A; `strict` dial and large diffs use B. Recommended.
+1. **Shadow.** Run the new path alongside 1.9.0 on each PR, post its report as a collapsed comment, keep 1.9.0 as the
+   gate. Compare kept findings for about 20 PRs.
+2. **Dual marker.** The merge gate accepts either marker.
+3. **Switch.** New path is the gate; 1.9.0 code removed; gate accepts only `fleet-verdict`.
 
-## Open questions
+Product configs start with the defaults above; no product needs to change anything to adopt the flip.
 
-1. **Thresholds when jurors originate findings.** Is "2 of 3 raised it" too strict, since independent reviewers
-   rarely flag the identical issue? Options: 2-of-3 raise; 1 raise plus a confirm vote by the other two; or any
-   blocker raised by one juror is kept.
-2. **Clustering.** Deterministic (file + line window + severity) or a model-assisted dedupe by Rev? A model dedupe is a
-   new place to get it wrong; it must be auditable in the report.
-3. **Severity disagreement.** Two jurors raise the same issue as bug and nit: which severity wins?
-4. **Cost.** Three full reviews per PR is about 3x today's review spend (today's jury reads Rev's findings plus a
-   shortened diff). Needs a per-round budget and the fast path.
-5. **Prompt budget.** Today's juror prompt is capped near 20,000 characters, with the diff shortened. A full
-   review needs the whole diff (up to the 60 KB limit), so the harness helper limit must rise or jurors run as full agents.
-6. **Self-approval.** GitHub ignores an approval from the PR author. Rev's approving identity must differ from Cody's
-   (separate apps), and juror runs must not approve. Check `isAuthorizedReviewer` still holds for the new marker.
-7. **Missing juror.** If one juror review fails after fallback, is a 2-review verdict allowed under `standard`?
-8. **Rev's own review.** Does Rev also review (a 4th voice) or only synthesize? Recommendation: only synthesize, to
-   keep it independent of the jurors.
+## 9. Still open for Dale
+
+- Confirm blocker-on-1-raise with Rev verification (Q1), or prefer 2 of 3 for blockers too.
+- Fast-path line count (200) as a tunable, or fixed?
+- Naming: this spec uses snake_case keys (`review.juror_count`); draft PR #2 uses camelCase (`juryCount`, 1-3, no 0).
+  Pick one before the code lands; mapping in `process/tunables.md`.

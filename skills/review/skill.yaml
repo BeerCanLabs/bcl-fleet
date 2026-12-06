@@ -1,10 +1,11 @@
 id: review
-version: 0.0.1
-summary: One independent juror review of a PR diff against its story and the severity rubric, and Rev's synthesis call.
+version: 0.1.0
+summary: One independent juror review of a PR diff against its story and the severity rubric, and Rev's synthesis call. Design in docs/rev-flip.md.
 needs:
   access:
     github: { permissions: { contents: read, pull_requests: read, issues: read } }
-  models: three-distinct
+  models: juror_count distinct models at review.juror_model_tier; synthesis at review.rev_model_tier (product config)
+  config: [review.juror_count, review.juror_model_tier, review.rev_model_tier, review.diff_split_limit_bytes, review.juror_timeout_seconds]
 actions:
   juror-review:
     inputs:
@@ -14,8 +15,9 @@ actions:
         repo: { type: string, pattern: "^[^/]+/[^/]+$" }
         pr: { type: integer, minimum: 1 }
         head_sha: { type: string, pattern: "^[0-9a-f]{40}$" }
-        juror: { enum: [juror-1, juror-2, juror-3] }
-        model: { type: string }
+        juror: { type: string, pattern: "^juror-[1-5]$" }
+        model_tier: { enum: [economy, standard, premium] }
+        model: { type: string, description: "instance model id chosen for the tier" }
     outputs:
       type: object
       required: [juror, model, head_sha, findings]
@@ -36,7 +38,7 @@ actions:
               finding: { type: string }
               suggested_fix: { type: string }
   synthesize:
-    summary: Rev merges three juror reviews into one verdict (delegates the decision to tally).
+    summary: Rev merges juror_count juror reviews into one verdict (clusters, applies keep thresholds, verifies blockers; delegates the decision to tally). Nits are notes only.
     inputs: { $ref: "../tally/skill.yaml#/actions/decide/inputs" }
     outputs: { $ref: "../tally/skill.yaml#/actions/decide/outputs" }
 errors:

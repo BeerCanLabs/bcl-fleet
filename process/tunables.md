@@ -1,0 +1,66 @@
+# Tunables (per-product configuration)
+
+Every setting below lives in the Product Portal as per-product configuration. The **default** column is what code
+ships; a product overrides any of them. Schema and defaults in code: `portal/src/config/schema.ts` (which must match
+this table; this table wins). Hard rule: [hard-rules.md](hard-rules.md#1-no-hard-coded-tunables).
+
+## Quality dial (Rev gate)
+
+| Key | Type / range | Default | Meaning |
+|---|---|---|---|
+| `review.dial` | `docs` \| `standard` \| `strict` | `standard` | Base review level. The DoR security lens forces `strict` for that story's PR. |
+| `review.juror_count` | int 0-5 | `3` | `0` = Rev reviews alone. `1+` = that many jurors review the diff and Rev synthesizes. |
+| `review.juror_model_tier` | `economy` \| `standard` \| `premium` | `economy` | Model tier for jurors (lower tier by design; diversity comes from count and vendors). |
+| `review.rev_model_tier` | `economy` \| `standard` \| `premium` | `premium` | Model tier for Rev's synthesis (and Rev's own review when `juror_count` is 0). |
+| `review.require_distinct_juror_models` | bool | `true` | Jurors run on different models (cross-vendor where available). |
+| `review.max_retry_loops` | int 1-10 | `3` | Send-backs to Cody before the PR is closed for a rethink. |
+| `review.keep_threshold.blocker` | int 1-5 | `1` | Jurors who must raise a blocker cluster for it to be kept (clamped to the juror reviews received). |
+| `review.keep_threshold.bug` | int 1-5 | `2` | Jurors who must raise a bug cluster for it to be kept (clamped to the juror reviews received). |
+| `review.diff_split_limit_bytes` | int | `60000` | Above this, Rev returns `needs-split` instead of reviewing. |
+| `review.juror_timeout_seconds` | int | `600` | A juror that has not answered by then is counted missing. |
+| `review.min_juror_reviews` | int 0-`juror_count` | `juror_count - 1` (`standard`), `juror_count` (`strict`) | Fewest juror reviews that still allow a verdict. |
+| `review.fast_path` | `off` \| `small_diff` \| `risk_based` | `risk_based` | See docs/rev-flip.md. Always `off` under `strict`. |
+| `review.round_budget_usd` | number \| unset | unset | Spend cap per review round. |
+
+Nits have no threshold: they are always notes and never block (hard rule 3).
+
+## Sprints
+
+| Key | Type / range | Default | Meaning |
+|---|---|---|---|
+| `sprint.duration_hours` | number 1-40 | `4` | Length of an on-demand sprint block; sizes what planning accepts. |
+| `sprint.budget_usd` | number \| unset | unset | Hard spend cap for the sprint. |
+| `sprint.budget_warn_pct` | int 1-100 | `80` | Flow warns the PO at this share of the budget. |
+
+## Definition of Ready and Done
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `dor.template` | string | `story-v1` | Which story template the product uses. |
+| `dor.signers` | list of `{role, lenses[], min}` | PO: product, design; tech lead: architecture, security, testability | Who signs which lens. Every lens must be covered. |
+| `dor.allow_same_person_multiple_roles` | bool | `false` | One person may sign as two roles. |
+| `dod.require_dev_deploy` | bool | `true` | Done requires deployed to dev plus smoke check. |
+
+## Access and repos
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `repos.max_per_product` | int | `1` | v1 limit; raise when multi-repo is supported. |
+| `agents.optional` | list | `[]` | Optional agents enabled, e.g. `archie`. |
+
+## Name mapping to draft PR #2
+
+Draft PR #2 (`process/runtime-config.md`) uses camelCase names with partly different meanings. Until one naming is
+chosen, this is the mapping:
+
+| This file | PR #2 | Difference |
+|---|---|---|
+| `review.dial` | `qualityDial` | same |
+| `review.juror_count` | `juryCount` (1-3) | here 0 is allowed (Rev alone) and up to 5 |
+| `review.juror_model_tier` | `juryModelTier` (`base`/`standard`/`premium`) | tier names |
+| `review.max_retry_loops` | none | PR #2's `retryLoopCount` is malformed-reply re-asks, not send-backs |
+| (implementation detail) | `retryLoopCount` | re-asks stay a code constant-with-default, `review.model_reask_limit` (default 2) if exposed |
+| `review.keep_threshold.blocker` / `.bug` | `juryThresholdBlocker` / `juryThresholdBug` | default for blocker here is 1 (see rev-flip.md Q1) |
+| nits never block | `juryThresholdNit` = 0 | here not configurable at all |
+| `sprint.duration_hours`, `sprint.budget_usd` | `sprintDuration`, `sprintBudget` | same |
+| `dor.signers` | `definitionOfReadySigners` | same idea, lens-based here |

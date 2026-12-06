@@ -43,3 +43,7 @@ The smallest fleet a product owner would actually want to adopt.
 The existing contract `agentic-sdlc/shared/api/product-portal.openapi.yaml` is the starting point (register,
 lookup by repo, read, edit, claim repo, history, onboarding results). MLP adds DoR signers and enabled agents to the
 product record. The portal UI and storage are harness-specific (on BCL, a factory head); the contract is here.
+
+Reference skeleton: [`portal/`](portal/) (registration model and UI stub, per-product config store with schema
+validation and last-resolved fallback, DoR checker, install links and per-identity green checks behind factory and
+standalone adapters). Every tunable it stores is listed in [`process/tunables.md`](process/tunables.md).
