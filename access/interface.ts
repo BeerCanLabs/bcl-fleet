@@ -1,4 +1,5 @@
 // Access layer interface (stub). No implementation and no credentials in this repo layer.
+// See access/factory-standalone-adapter-spec.md for adapter implementations.
 
 export type FleetIdentity = 'flow' | 'cody' | 'rev' | 'archie' | (string & {});
 

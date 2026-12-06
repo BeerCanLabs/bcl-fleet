@@ -5,6 +5,8 @@ or on any other harness (Claude Desktop, a CI runner, another company's agent pl
 factory along.
 
 > Status: scaffold. Docs, contracts and interface stubs only. No runtime code, no secrets, no credentials.
+>
+> Story #1 implementation: Rev jury-first flip + runtime config (Phase 1 complete: config schemas and documentation).
 
 ## Product vs instance
 

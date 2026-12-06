@@ -34,7 +34,8 @@ actions:
               kept: { type: boolean }
               note_only: { type: boolean }
 rules:
-  thresholds: { blocker: 2, bug: 2, nit: note-only }
+  thresholds_from_config: "Read juryThresholdBlocker, juryThresholdBug, juryThresholdNit from runtime config (process/runtime-config.md); never hardcode."
+  default_thresholds: { blocker: 2, bug: 2, nit: 0 }
   severity_of_cluster: highest severity raised by any agreeing juror, capped by majority (open question)
 errors:
   - not_enough_reviews: fewer reviews than the decision needs
