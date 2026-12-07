@@ -1,7 +1,18 @@
 # Definition of Done
 
-A story is Done only when **all** of these hold. Flow checks them after the deploy to dev; any failure reopens the
-story.
+A story is Done only when **all** of the items that apply hold. Flow checks them after merge (and after deploy, when
+the product deploys); any failure reopens the story.
+
+The question is whether the product **has a deploy environment at all**, not whether it skips a step.
+
+- **If the product deploys** (`deploy.enabled`, default `true`): Done includes deployed to its **configured
+  environment** (`deploy.environment`, v1 default `devspace`) with the story's smoke check (from its testability
+  lens) passing against that environment.
+- **If the product does not deploy** (`deploy.enabled: false`): Done ends at merged with green CI, plus the remaining
+  items below. The demo records that the product does not deploy.
+
+v1 assumes DevSpace as the deploy environment. **Promotion from a lower environment to an upper environment is a
+future capability, explicitly out of v1.**
 
 1. **Criteria met.** Every acceptance criterion is met and evidenced on the PR (test name, CI link, screenshot or
    doc link), one piece of evidence per criterion.
@@ -9,9 +20,9 @@ story.
    blockers.
 3. **CI green** on the PR head that merged, and the default branch is not red after the merge.
 4. **Merged** by Flow at the reviewed head SHA.
-5. **Deployed to dev.** The merge deployed to the product's dev environment, and the story's smoke check (from its
-   testability lens) passed against dev. A product with no dev environment must set
-   `dod.require_dev_deploy: false` in its configuration, and that choice shows on every demo.
+5. **Deployed** (only if `deploy.enabled`). The merge deployed to `deploy.environment`, and the smoke check passed
+   there. A failed deploy or smoke check means the story is not Done: Flow reopens it and files a fix-forward or
+   revert story.
 6. **Docs updated** where behavior changed (user docs, runbook, or API reference).
 7. **No secret** in the diff, PR text, comments, logs or memory (secrets scan green). See [secrets-rule.md](secrets-rule.md).
 8. **Closed and shown.** The story is closed by the merge and shown at the sprint demo, where the PO accepts it.

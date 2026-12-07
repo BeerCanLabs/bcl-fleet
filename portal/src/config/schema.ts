@@ -25,7 +25,8 @@ export interface ProductConfig {
   };
   sprint: { duration_hours: number; budget_usd: number | null; budget_warn_pct: number };
   dor: { template: string; signers: SignerRule[]; allow_same_person_multiple_roles: boolean };
-  dod: { require_dev_deploy: boolean };
+  /** Whether the product deploys, and to which single environment (v1 default: DevSpace). Promotion is out of v1. */
+  deploy: { enabled: boolean; environment: string };
   repos: { max_per_product: number };
   agents: { optional: string[] };
 }
@@ -56,7 +57,7 @@ export const DEFAULTS: ProductConfig = Object.freeze({
     ],
     allow_same_person_multiple_roles: false,
   },
-  dod: { require_dev_deploy: true },
+  deploy: { enabled: true, environment: 'devspace' },
   repos: { max_per_product: 1 },
   agents: { optional: [] },
 }) as ProductConfig;
@@ -145,6 +146,14 @@ export function validateConfig(c: ProductConfig): string[] {
     });
     for (const l of LENSES) if (!covered.has(l)) e.push(`dor.signers does not cover lens ${l}`);
   }
+  if (typeof c.deploy.enabled !== 'boolean') e.push('deploy.enabled must be a boolean');
+  // Environment is always a lowercase slug so toggling enabled later stays valid.
+  // v1 default is 'devspace'; other slugs name the product's single environment. Promotion is out of v1.
+  if (typeof c.deploy.environment !== 'string' || !/^[a-z][a-z0-9-]{0,62}$/.test(c.deploy.environment))
+    e.push('deploy.environment must be a lowercase slug (e.g. devspace)');
+  if (c.deploy.enabled && (typeof c.deploy.environment !== 'string' || c.deploy.environment.length === 0))
+    e.push('deploy.environment is required when deploy.enabled is true');
+
   int(c.repos.max_per_product, 1, 50, 'repos.max_per_product');
   for (const a of c.agents.optional ?? []) if (!KNOWN_OPTIONAL_AGENTS.includes(a)) e.push(`agents.optional unknown agent ${a}`);
   return e;

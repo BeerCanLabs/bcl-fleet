@@ -20,9 +20,13 @@ One row per agent (Flow, Cody, Rev, and Archie if your product enabled it):
 
 ## Your product's settings
 
-Your product's settings (review strictness, number of reviewers, sprint length and budget, who signs stories) all
-have sensible defaults. Change them in the portal; you never edit code. The full list is in
-[`process/tunables.md`](../../process/tunables.md).
+Your product's settings (review strictness, number of reviewers, sprint length and budget, who signs stories, and
+whether the product deploys) all have sensible defaults. Change them in the portal; you never edit code. The full
+list is in [`process/tunables.md`](../../process/tunables.md).
+
+If your product deploys (the default), a story is not Done until it is deployed to the configured environment (v1
+default: DevSpace) with a passing smoke check. If it does not deploy, turn `deploy.enabled` off; Done then ends at
+merged with green CI. Promoting a build from one environment to another is not in v1.
 
 ## Writing a story
 

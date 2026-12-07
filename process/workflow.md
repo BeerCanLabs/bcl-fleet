@@ -1,4 +1,4 @@
-# Delivery workflow: Ready story to deployed in dev
+# Delivery workflow: Ready story to Done
 
 This file is the source of truth for how a story moves. Any harness (an agent platform, a CI runner, an IDE agent,
 Claude Desktop) follows it; code that behaves differently is a bug in the code. Every number below that a product
@@ -29,9 +29,11 @@ flowchart TD
   I -- clean, nits are notes --> M{CI green on<br/>reviewed head?}
   M -- no --> K
   M -- yes --> N[Flow merges at the<br/>reviewed head SHA]
-  N --> O[Deploy to dev<br/>on merge]
+  N --> D1{Product deploys?<br/>deploy.enabled}
+  D1 -- no --> Q[DoD checked]
+  D1 -- yes --> O[Deploy to configured<br/>environment on merge]
   O -- deploy or smoke fails --> P[Flow reopens story,<br/>files fix-forward or revert] --> F
-  O -- smoke check passes --> Q[DoD checked]
+  O -- smoke check passes --> Q
   Q --> R[Story Done]
   R --> S[Shown at sprint demo]
 ```
@@ -59,19 +61,23 @@ flowchart TD
 11. **Merge.** On a clean verdict and green required checks on the same head SHA, Flow merges at that SHA. Nobody
     merges an unreviewed head. A clean rebase keeps the approval; a conflict resolution that changes code needs a
     fresh review.
-12. **Deploy to dev.** Merging to the default branch deploys the product to its **dev** environment (the product's
-    configured deploy path; the process does not care which tool runs it). A smoke check proves the deploy is live.
+12. **Deploy** (only if `deploy.enabled`). Merging to the default branch deploys the product to its configured
+    environment (`deploy.environment`; v1 default is DevSpace). A smoke check proves the deploy is live. The process
+    does not care which tool runs the deploy. If the product does not deploy, this step is skipped and Done is
+    judged from the merge onward.
 13. **Done.** Flow checks [definition-of-done.md](definition-of-done.md). A failed deploy or smoke check means the
     story is **not** Done: Flow reopens it and files a fix-forward or revert story.
 14. **Demo.** Done stories are shown at the sprint demo; the PO accepts or reopens them.
 
-Promotion beyond dev (staging, production) is outside this loop. It is a separate, human-approved step.
+**Promotion from a lower environment to an upper environment is a future capability, explicitly out of v1.** v1
+deploys only to the product's single configured environment.
 
 ## Events, not polling
 
 Every step is started by an event (story labeled, PR opened or updated, check completed, review submitted, helper
-finished, deploy finished, sprint started). Event names are defined in [harness/contract.md](../harness/contract.md).
-A harness that can only poll must still behave as if driven by these events.
+finished, deploy finished when the product deploys, sprint started). Event names are defined in
+[harness/contract.md](../harness/contract.md). A harness that can only poll must still behave as if driven by these
+events.
 
 ## Work outside the loop
 

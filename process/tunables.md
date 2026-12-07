@@ -38,7 +38,16 @@ Nits have no threshold: they are always notes and never block (hard rule 3).
 | `dor.template` | string | `story-v1` | Which story template the product uses. |
 | `dor.signers` | list of `{role, lenses[], min}` | PO: product, design; tech lead: architecture, security, testability | Who signs which lens. Every lens must be covered. |
 | `dor.allow_same_person_multiple_roles` | bool | `false` | One person may sign as two roles. |
-| `dod.require_dev_deploy` | bool | `true` | Done requires deployed to dev plus smoke check. |
+
+## Deploy
+
+The Definition of Done asks whether the product has a deploy environment, not whether it skips a step. v1 assumes
+DevSpace as that environment. Promotion from a lower environment to an upper environment is out of v1.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `deploy.enabled` | bool | `true` | The product deploys. If `true`, Done includes deploy to `deploy.environment` plus a passing smoke check. If `false`, Done ends at merged with green CI and the remaining DoD items. |
+| `deploy.environment` | lowercase slug | `devspace` | The product's (single) deploy environment. Required and must match `^[a-z][a-z0-9-]{0,62}$` when `deploy.enabled` is true; ignored for Done when disabled, but still stored as a slug. |
 
 ## Access and repos
 

@@ -28,7 +28,7 @@ signature and from which role; the lenses themselves are fixed by the process.
 | **Design / UX** | What does the user see or do differently? Screens, copy, states (empty, error, loading), accessibility. "No user-facing change" is a valid answer. | Designer or product owner |
 | **Architecture** | Which modules or services change? New dependencies, data model or API changes, and the rollback path. | Tech lead (or Archie, then a human) |
 | **Security** | Does it touch auth, secrets, personal data, permissions, network egress or deploy? If yes, which rule applies; this sets the quality dial to `strict` for its PR. | Tech lead or security reviewer |
-| **Testability** | How each criterion is verified, what test data is needed, and the smoke check that proves it in dev. | Tech lead or QA |
+| **Testability** | How each criterion is verified, what test data is needed, and, if the product deploys, the smoke check that proves it in the configured environment. | Tech lead or QA |
 
 ## Signers are configurable per product
 

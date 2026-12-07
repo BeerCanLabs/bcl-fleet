@@ -29,12 +29,13 @@ The smallest fleet a product owner would actually want to adopt.
 - Multiple repos per product (deferred past v1).
 - Jira integration (same pattern as GitHub, later).
 - Multi-org installs beyond one installation per org.
+- Promotion from a lower environment to an upper environment. v1 deploys only to the product's single configured environment (default DevSpace), and only when `deploy.enabled` is true.
 
 ## Definition of done for the MLP
 
 - A PM registers a product and names a tech lead; the tech lead records one repo; the repo owner approves each app; every identity shows a green check.
 - The product names two DoR signers.
-- A signed-Ready story is picked up by Flow, implemented by Cody, reviewed by Rev, and merged by Flow on green CI.
+- A signed-Ready story is picked up by Flow, implemented by Cody, reviewed by Rev, and merged by Flow on green CI. If the product deploys, it is also deployed to the configured environment with a passing smoke check.
 - The same run works on the factory harness and on one non-factory harness using only this repo's contracts.
 - No secret appears in any file, comment, log or memory during the run (checked by the secrets scan).
 

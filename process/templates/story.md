@@ -25,7 +25,7 @@ lenses:
   design: "<what the user sees; or 'no user-facing change'>"
   architecture: "<modules touched, data/API changes, rollback>"
   security: "<none | auth | secrets | personal data | permissions | egress | deploy: which rule>"
-  testability: "<how each AC is verified; smoke check in dev>"
+  testability: "<how each AC is verified; smoke check in the product's deploy environment if it deploys>"
 signatures: []              # filled by the portal / signers; agents never edit
 ---
 

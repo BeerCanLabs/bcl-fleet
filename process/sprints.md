@@ -8,8 +8,9 @@ until the PO starts one. Two sprints can be a day apart or a month apart.
 ## Duration sizes the stories
 
 - `sprint_duration_hours` (default **4**) is the length of the block.
-- Flow only plans stories it expects to finish (merged and deployed to dev) inside the block, using the story's
-  size estimate. A story too big for one sprint is not Ready: it is split first (Archie or the author).
+- Flow only plans stories it expects to finish (reach Done: merged, and deployed to the configured environment when
+  the product deploys) inside the block, using the story's size estimate. A story too big for one sprint is not
+  Ready: it is split first (Archie or the author).
 - The PO's availability for the demo sets the end of the block, so the demo happens live.
 
 ## Budget caps spend
@@ -37,8 +38,8 @@ A coordination issue may link several sprints but never stands in for a sprint i
 1. **Planning** (start of the block). Flow proposes Ready stories that fit `sprint_duration_hours` and
    `sprint_budget_usd`. The PO confirms or trims. The confirmed list and the budget go on the sprint issue.
 2. **The block.** Flow runs the delivery loop ([workflow.md](workflow.md)).
-3. **Demo** (end of the block). Flow shows each story that is Done (merged and deployed to dev). The PO accepts or
-   reopens each one.
+3. **Demo** (end of the block). Flow shows each story that is Done (merged, and deployed with a passing smoke check
+   when the product deploys). The PO accepts or reopens each one.
 4. **Retro.** Carry-overs (with why), spend versus budget, and any process change. Process changes are made by PR to
    this repo or the product's configuration, never silently.
 

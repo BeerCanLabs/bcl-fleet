@@ -17,7 +17,7 @@
 - At close: $<amount> of $<budget>
 
 ## Demo (right after the block)
-| Story | Merged | Deployed to dev + smoke | PO accepted |
+| Story | Merged | Deployed + smoke (or n/a if the product does not deploy) | PO accepted |
 |---|---|---|---|
 | #<story> | | | |
 

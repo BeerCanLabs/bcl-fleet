@@ -33,7 +33,7 @@ lenses:
   design: New list section under the profile card; empty and loading states per design file v3.
   architecture: Reads existing GET /orders?limit=20; no schema change; rollback is reverting the UI commit.
   security: personal data (order history); only the owner's orders, enforced server-side. Strict review.
-  testability: Two e2e specs and one integration test; dev smoke check opens /account as the seeded test user.
+  testability: Two e2e specs and one integration test; smoke check in DevSpace opens /account as the seeded test user.
 signatures:
   - role: product_owner
     signer: pat.po
