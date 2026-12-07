@@ -108,11 +108,12 @@ Resources:
               commands:
                 - git config --global --add safe.directory "$CODEBUILD_SRC_DIR"
                 - node --version
-                - cd portal && npm install
+                # Each command inherits cwd from the previous one, so always use an absolute path.
+                - npm install --prefix "$CODEBUILD_SRC_DIR/portal"
             build:
               commands:
-                - cd portal && npm test
-                - cd portal && npm run typecheck
+                - npm test --prefix "$CODEBUILD_SRC_DIR/portal"
+                - npm run typecheck --prefix "$CODEBUILD_SRC_DIR/portal"
         GitCloneDepth: 0
         ReportBuildStatus: true
         BuildStatusConfig:
