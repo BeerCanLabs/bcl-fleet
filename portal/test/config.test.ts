@@ -78,3 +78,34 @@ test('thresholds clamp to juror reviews received', () => {
   assert.equal(effectiveThreshold(DEFAULTS, 'bug', 3), 2);
   assert.equal(effectiveThreshold(DEFAULTS, 'bug', 2), 2);
 });
+
+test('rejects a stale review.fast_path key', () => {
+  const errs = validateConfig(resolveConfig({ review: { fast_path: 'risk_based' } } as never)).join('\n');
+  assert.match(errs, /unknown key review.fast_path/);
+});
+
+test('deploy defaults to enabled on devspace; disabling deploy is valid', () => {
+  assert.equal(DEFAULTS.deploy.enabled, true);
+  assert.equal(DEFAULTS.deploy.environment, 'devspace');
+  const off = resolveConfig({ deploy: { enabled: false } });
+  assert.equal(off.deploy.enabled, false);
+  assert.equal(off.deploy.environment, 'devspace');
+  assert.deepEqual(validateConfig(off), []);
+  assert.deepEqual(validateConfig(resolveConfig({ deploy: { environment: 'devspace' } })), []);
+});
+
+test('deploy.environment must be a lowercase slug; stale require_dev_deploy is rejected', () => {
+  const bad = (env: string) => validateConfig(resolveConfig({ deploy: { environment: env } })).join('\n');
+  assert.match(bad(''), /deploy.environment/);
+  assert.match(bad('DevSpace'), /deploy.environment/);
+  assert.match(bad('dev space'), /deploy.environment/);
+  assert.match(bad('/prod'), /deploy.environment/);
+  const stale = validateConfig(resolveConfig({ dod: { require_dev_deploy: false } } as never)).join('\n');
+  assert.match(stale, /unknown key dod/);
+});
+
+test('rejects a stale review.dial of docs', () => {
+  const errs = validateConfig(resolveConfig({ review: { dial: 'docs' } } as never)).join('\n');
+  assert.match(errs, /stale/);
+  assert.match(errs, /docs-only/);
+});

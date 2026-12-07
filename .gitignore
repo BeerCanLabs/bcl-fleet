@@ -4,5 +4,9 @@ node_modules/
 *.pem
 *.key
 *.p12
-secrets/
+*.secret
+# Real secret material only. Do not ignore source under a directory named secrets/
+# (portal/src/secrets/detect.ts is code).
+/secrets/
+/portal/secrets/
 .DS_Store

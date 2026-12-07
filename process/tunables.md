@@ -8,7 +8,7 @@ this table; this table wins). Hard rule: [hard-rules.md](hard-rules.md#1-no-hard
 
 | Key | Type / range | Default | Meaning |
 |---|---|---|---|
-| `review.dial` | `docs` \| `standard` \| `strict` | `standard` | Base review level. The DoR security lens forces `strict` for that story's PR. |
+| `review.dial` | `standard` \| `strict` | `standard` | Base review level. The DoR security lens forces `strict` for that story's PR. There is no `docs` value: docs-only PRs use the same review plan. |
 | `review.juror_count` | int 0-5 | `3` | `0` = Rev reviews alone. `1+` = that many jurors review the diff and Rev synthesizes. |
 | `review.juror_model_tier` | `economy` \| `standard` \| `premium` | `economy` | Model tier for jurors (lower tier by design; diversity comes from count and vendors). |
 | `review.rev_model_tier` | `economy` \| `standard` \| `premium` | `premium` | Model tier for Rev's synthesis (and Rev's own review when `juror_count` is 0). |
@@ -19,12 +19,14 @@ this table; this table wins). Hard rule: [hard-rules.md](hard-rules.md#1-no-hard
 | `review.diff_split_limit_bytes` | int | `60000` | Above this, Rev returns `needs-split` instead of reviewing. |
 | `review.juror_timeout_seconds` | int | `600` | A juror that has not answered by then is counted missing. |
 | `review.min_juror_reviews` | int 0-`juror_count` | `juror_count - 1` (`standard`), `juror_count` (`strict`) | Fewest juror reviews that still allow a verdict. |
-| `review.fast_path` | `off` \| `small_diff` \| `risk_based` | `risk_based` | See docs/rev-flip.md. Always `off` under `strict`. |
 | `review.round_budget_usd` | number \| unset | unset | Spend cap per review round. |
 
 Nits have no threshold: they are always notes and never block (hard rule 3).
 
 ## Sprints
+
+A sprint is a **shippable timebox** (see [sprint-breakdown.md](sprint-breakdown.md)). Duration and budget are read from these keys only; they are never hard-coded in process or code.
+
 
 | Key | Type / range | Default | Meaning |
 |---|---|---|---|
@@ -39,7 +41,16 @@ Nits have no threshold: they are always notes and never block (hard rule 3).
 | `dor.template` | string | `story-v1` | Which story template the product uses. |
 | `dor.signers` | list of `{role, lenses[], min}` | PO: product, design; tech lead: architecture, security, testability | Who signs which lens. Every lens must be covered. |
 | `dor.allow_same_person_multiple_roles` | bool | `false` | One person may sign as two roles. |
-| `dod.require_dev_deploy` | bool | `true` | Done requires deployed to dev plus smoke check. |
+
+## Deploy
+
+The Definition of Done asks whether the product has a deploy environment, not whether it skips a step. v1 assumes
+DevSpace as that environment. Promotion from a lower environment to an upper environment is out of v1.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `deploy.enabled` | bool | `true` | The product deploys. If `true`, Done includes deploy to `deploy.environment` plus a passing smoke check. If `false`, Done ends at merged with green CI and the remaining DoD items. |
+| `deploy.environment` | lowercase slug | `devspace` | The product's (single) deploy environment. Required and must match `^[a-z][a-z0-9-]{0,62}$` when `deploy.enabled` is true; ignored for Done when disabled, but still stored as a slug. |
 
 ## Access and repos
 

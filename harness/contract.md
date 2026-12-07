@@ -13,7 +13,7 @@ Every wake carries exactly one event (`schemas/event.schema.json`). No polling, 
 | `helper-ended` | Rev | A juror run ends |
 | `check-completed` | Flow | Required CI finishes on a head |
 | `review-outcome` | Flow, Cody | Rev posts a verdict |
-| `deploy-completed` | Flow | The deploy to dev after a merge finishes (success or failure, with smoke-check result) |
+| `deploy-completed` | Flow | A deploy to the product's configured environment after a merge finishes (success or failure, with smoke-check result). Emitted only when `deploy.enabled` is true. |
 | `fleet-paused` / `fleet-resumed` | all | Kill switch toggled |
 
 ## Messages and status out

@@ -4,7 +4,7 @@
 export const LENSES = ['product', 'design', 'architecture', 'security', 'testability'] as const;
 export type Lens = (typeof LENSES)[number];
 export type ModelTier = 'economy' | 'standard' | 'premium';
-export type Dial = 'docs' | 'standard' | 'strict';
+export type Dial = 'standard' | 'strict';
 
 export interface SignerRule { role: string; lenses: Lens[]; min: number }
 
@@ -21,12 +21,12 @@ export interface ProductConfig {
     juror_timeout_seconds: number;
     /** null = derive from dial: juror_count - 1 (standard) or juror_count (strict). */
     min_juror_reviews: number | null;
-    fast_path: 'off' | 'small_diff' | 'risk_based';
     round_budget_usd: number | null;
   };
   sprint: { duration_hours: number; budget_usd: number | null; budget_warn_pct: number };
   dor: { template: string; signers: SignerRule[]; allow_same_person_multiple_roles: boolean };
-  dod: { require_dev_deploy: boolean };
+  /** Whether the product deploys, and to which single environment (v1 default: DevSpace). Promotion is out of v1. */
+  deploy: { enabled: boolean; environment: string };
   repos: { max_per_product: number };
   agents: { optional: string[] };
 }
@@ -46,7 +46,6 @@ export const DEFAULTS: ProductConfig = Object.freeze({
     diff_split_limit_bytes: 60_000,
     juror_timeout_seconds: 600,
     min_juror_reviews: null,
-    fast_path: 'risk_based',
     round_budget_usd: null,
   },
   sprint: { duration_hours: 4, budget_usd: null, budget_warn_pct: 80 },
@@ -58,13 +57,13 @@ export const DEFAULTS: ProductConfig = Object.freeze({
     ],
     allow_same_person_multiple_roles: false,
   },
-  dod: { require_dev_deploy: true },
+  deploy: { enabled: true, environment: 'devspace' },
   repos: { max_per_product: 1 },
   agents: { optional: [] },
 }) as ProductConfig;
 
 const TIERS: ModelTier[] = ['economy', 'standard', 'premium'];
-const DIALS: Dial[] = ['docs', 'standard', 'strict'];
+const DIALS: Dial[] = ['standard', 'strict'];
 const KNOWN_OPTIONAL_AGENTS = ['archie'];
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -116,7 +115,8 @@ export function validateConfig(c: ProductConfig): string[] {
   walk(c, DEFAULTS, '');
 
   const r = c.review;
-  if (!DIALS.includes(r.dial)) e.push(`review.dial must be one of ${DIALS.join(', ')}`);
+  if ((r.dial as string) === 'docs') e.push('review.dial "docs" is stale: docs-only PRs use the same review plan as every other PR');
+  else if (!DIALS.includes(r.dial)) e.push(`review.dial must be one of ${DIALS.join(', ')}`);
   int(r.juror_count, 0, 5, 'review.juror_count');
   if (!TIERS.includes(r.juror_model_tier)) e.push('review.juror_model_tier invalid');
   if (!TIERS.includes(r.rev_model_tier)) e.push('review.rev_model_tier invalid');
@@ -127,7 +127,6 @@ export function validateConfig(c: ProductConfig): string[] {
   int(r.diff_split_limit_bytes, 1_000, 10_000_000, 'review.diff_split_limit_bytes');
   int(r.juror_timeout_seconds, 30, 7_200, 'review.juror_timeout_seconds');
   if (r.min_juror_reviews !== null) int(r.min_juror_reviews, 0, r.juror_count, 'review.min_juror_reviews');
-  if (!['off', 'small_diff', 'risk_based'].includes(r.fast_path)) e.push('review.fast_path invalid');
   numOrNull(r.round_budget_usd, 'review.round_budget_usd');
 
   if (typeof c.sprint.duration_hours !== 'number' || c.sprint.duration_hours < 1 || c.sprint.duration_hours > 40)
@@ -148,6 +147,14 @@ export function validateConfig(c: ProductConfig): string[] {
     });
     for (const l of LENSES) if (!covered.has(l)) e.push(`dor.signers does not cover lens ${l}`);
   }
+  if (typeof c.deploy.enabled !== 'boolean') e.push('deploy.enabled must be a boolean');
+  // Environment is always a lowercase slug so toggling enabled later stays valid.
+  // v1 default is 'devspace'; other slugs name the product's single environment. Promotion is out of v1.
+  if (typeof c.deploy.environment !== 'string' || !/^[a-z][a-z0-9-]{0,62}$/.test(c.deploy.environment))
+    e.push('deploy.environment must be a lowercase slug (e.g. devspace)');
+  if (c.deploy.enabled && (typeof c.deploy.environment !== 'string' || c.deploy.environment.length === 0))
+    e.push('deploy.environment is required when deploy.enabled is true');
+
   int(c.repos.max_per_product, 1, 50, 'repos.max_per_product');
   for (const a of c.agents.optional ?? []) if (!KNOWN_OPTIONAL_AGENTS.includes(a)) e.push(`agents.optional unknown agent ${a}`);
   return e;
