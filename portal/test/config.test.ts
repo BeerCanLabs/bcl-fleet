@@ -78,3 +78,8 @@ test('thresholds clamp to juror reviews received', () => {
   assert.equal(effectiveThreshold(DEFAULTS, 'bug', 3), 2);
   assert.equal(effectiveThreshold(DEFAULTS, 'bug', 2), 2);
 });
+
+test('rejects a stale review.fast_path key', () => {
+  const errs = validateConfig(resolveConfig({ review: { fast_path: 'risk_based' } } as never)).join('\n');
+  assert.match(errs, /unknown key review.fast_path/);
+});

@@ -19,7 +19,6 @@ this table; this table wins). Hard rule: [hard-rules.md](hard-rules.md#1-no-hard
 | `review.diff_split_limit_bytes` | int | `60000` | Above this, Rev returns `needs-split` instead of reviewing. |
 | `review.juror_timeout_seconds` | int | `600` | A juror that has not answered by then is counted missing. |
 | `review.min_juror_reviews` | int 0-`juror_count` | `juror_count - 1` (`standard`), `juror_count` (`strict`) | Fewest juror reviews that still allow a verdict. |
-| `review.fast_path` | `off` \| `small_diff` \| `risk_based` | `risk_based` | See docs/rev-flip.md. Always `off` under `strict`. |
 | `review.round_budget_usd` | number \| unset | unset | Spend cap per review round. |
 
 Nits have no threshold: they are always notes and never block (hard rule 3).

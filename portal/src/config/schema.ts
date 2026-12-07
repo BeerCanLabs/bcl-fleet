@@ -21,7 +21,6 @@ export interface ProductConfig {
     juror_timeout_seconds: number;
     /** null = derive from dial: juror_count - 1 (standard) or juror_count (strict). */
     min_juror_reviews: number | null;
-    fast_path: 'off' | 'small_diff' | 'risk_based';
     round_budget_usd: number | null;
   };
   sprint: { duration_hours: number; budget_usd: number | null; budget_warn_pct: number };
@@ -46,7 +45,6 @@ export const DEFAULTS: ProductConfig = Object.freeze({
     diff_split_limit_bytes: 60_000,
     juror_timeout_seconds: 600,
     min_juror_reviews: null,
-    fast_path: 'risk_based',
     round_budget_usd: null,
   },
   sprint: { duration_hours: 4, budget_usd: null, budget_warn_pct: 80 },
@@ -127,7 +125,6 @@ export function validateConfig(c: ProductConfig): string[] {
   int(r.diff_split_limit_bytes, 1_000, 10_000_000, 'review.diff_split_limit_bytes');
   int(r.juror_timeout_seconds, 30, 7_200, 'review.juror_timeout_seconds');
   if (r.min_juror_reviews !== null) int(r.min_juror_reviews, 0, r.juror_count, 'review.min_juror_reviews');
-  if (!['off', 'small_diff', 'risk_based'].includes(r.fast_path)) e.push('review.fast_path invalid');
   numOrNull(r.round_budget_usd, 'review.round_budget_usd');
 
   if (typeof c.sprint.duration_hours !== 'number' || c.sprint.duration_hours < 1 || c.sprint.duration_hours > 40)

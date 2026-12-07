@@ -9,7 +9,7 @@ external ones (Claude Desktop, IDE agents), reads these files directly; nothing 
 |---|---|---|
 | **docs** | PR changes only docs | Green CI merges; no review required |
 | **standard** | Default for code PRs | Rev quality gate (below) |
-| **strict** | Security, auth, secrets, deploy or data paths (DoR security note) | Rev gate with every juror required and no fast path |
+| **strict** | Security, auth, secrets, deploy or data paths (DoR security note) | Rev gate with every juror required (`min_juror_reviews` = `juror_count`) |
 
 ## Rev quality gate (target design, see docs/rev-flip.md)
 
