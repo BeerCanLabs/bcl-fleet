@@ -1,5 +1,7 @@
 # Sprints
 
+How a PRD is broken into the work that fills these timeboxes is in [sprint-breakdown.md](sprint-breakdown.md). A sprint here is a **shippable timebox**; its length is `sprint.duration_hours` ([tunables.md](tunables.md)).
+
 ## On demand, not on a calendar
 
 A sprint is a **block of time the product owner schedules**, not a recurring calendar slot. There is no sprint

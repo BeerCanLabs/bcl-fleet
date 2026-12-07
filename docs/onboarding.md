@@ -26,3 +26,11 @@ Docs are split by audience. **Product teams never see the IT docs.**
 ## Portal states per identity
 
 `not-installed` -> `install-pending` -> `installed` -> `validated` (green) | `failed: <reason>`
+
+
+## Brand-new repo
+
+A product needs a GitHub repository before the tech lead can record it in the portal (step 3). Two paths:
+
+- **Path A (works now).** IT or the tech lead creates the repo outside the portal, then the tech lead links it in the portal as usual.
+- **Path B (v1 gap, not built).** Archie creates the repo during onboarding. That needs org repo-create rights on Archie's GitHub App, and the portal flow to create then record the repo. Tracked in [#5](https://github.com/BeerCanLabs/bcl-fleet/issues/5).

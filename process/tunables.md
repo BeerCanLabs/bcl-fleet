@@ -25,6 +25,9 @@ Nits have no threshold: they are always notes and never block (hard rule 3).
 
 ## Sprints
 
+A sprint is a **shippable timebox** (see [sprint-breakdown.md](sprint-breakdown.md)). Duration and budget are read from these keys only; they are never hard-coded in process or code.
+
+
 | Key | Type / range | Default | Meaning |
 |---|---|---|---|
 | `sprint.duration_hours` | number 1-40 | `4` | Length of an on-demand sprint block; sizes what planning accepts. |
