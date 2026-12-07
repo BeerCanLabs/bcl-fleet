@@ -1,0 +1,160 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  bcl-fleet PR and main CI on AWS CodeBuild (docs/CODEBUILD_CI.md). One project, a least-privilege
+  service role, and its log group. A GitHub webhook starts a build on pull requests against main and
+  on pushes to main. The build runs npm install, npm test, and npm run typecheck in portal/ and reports
+  a GitHub commit status named test. The role has no AWS rights beyond its own logs and the GitHub
+  connection. Costs nothing while idle.
+
+Parameters:
+  ConnectionArn:
+    Type: String
+    Description: ARN of an AVAILABLE AWS CodeConnections GitHub connection that can read BeerCanLabs/bcl-fleet.
+    AllowedPattern: "^arn:aws:(codeconnections|codestar-connections):[a-z0-9-]+:[0-9]{12}:connection/[0-9a-f-]+$"
+  RepositoryUrl:
+    Type: String
+    Default: https://github.com/BeerCanLabs/bcl-fleet.git
+  ProjectName:
+    Type: String
+    Default: bcl-fleet-ci
+  StatusContext:
+    Type: String
+    Default: test
+    Description: The GitHub commit status context the build reports (required_checks name is test).
+  LogRetentionDays:
+    Type: Number
+    Default: 90
+    AllowedValues: [30, 60, 90, 180, 365]
+
+Resources:
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub /aws/codebuild/${ProjectName}
+      RetentionInDays: !Ref LogRetentionDays
+
+  ServiceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ${ProjectName}
+      Description: >-
+        Service role of the bcl-fleet CodeBuild CI project. Its own logs plus the GitHub connection
+        used to clone the repo and report commit status. No other AWS rights.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: codebuild.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+                aws:SourceArn: !Sub arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/${ProjectName}
+      Policies:
+        - PolicyName: ci
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Logs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/${ProjectName}
+                  - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/${ProjectName}:*
+              - Sid: GitHubConnection
+                Effect: Allow
+                Action:
+                  - codeconnections:GetConnection
+                  - codeconnections:GetConnectionToken
+                  - codeconnections:UseConnection
+                  - codestar-connections:GetConnection
+                  - codestar-connections:GetConnectionToken
+                  - codestar-connections:UseConnection
+                Resource: !Ref ConnectionArn
+      Tags:
+        - { Key: App, Value: bcl-fleet }
+        - { Key: ManagedBy, Value: bcl-fleet }
+
+  Project:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: !Ref ProjectName
+      Description: >-
+        PR and main CI for BeerCanLabs/bcl-fleet (portal npm install, npm test, npm run typecheck).
+        Webhook on pull requests against main and pushes to main; reports a GitHub commit status named test.
+      ServiceRole: !GetAtt ServiceRole.Arn
+      ConcurrentBuildLimit: 3
+      TimeoutInMinutes: 20
+      QueuedTimeoutInMinutes: 20
+      Source:
+        Type: GITHUB
+        Location: !Ref RepositoryUrl
+        # Inline, so the same build runs on any branch, including ones cut before this template existed.
+        BuildSpec: |
+          version: 0.2
+          env:
+            shell: bash
+          phases:
+            install:
+              runtime-versions:
+                nodejs: 22
+            pre_build:
+              commands:
+                - git config --global --add safe.directory "$CODEBUILD_SRC_DIR"
+                - node --version
+                - cd portal && npm install
+            build:
+              commands:
+                - cd portal && npm test
+                - cd portal && npm run typecheck
+        GitCloneDepth: 0
+        ReportBuildStatus: true
+        BuildStatusConfig:
+          Context: !Ref StatusContext
+        Auth:
+          Type: CODECONNECTIONS
+          Resource: !Ref ConnectionArn
+      SourceVersion: refs/heads/main
+      Triggers:
+        Webhook: true
+        BuildType: BUILD
+        PullRequestBuildPolicy:
+          RequiresCommentApproval: DISABLED
+        FilterGroups:
+          - - Type: EVENT
+              Pattern: PULL_REQUEST_CREATED,PULL_REQUEST_UPDATED,PULL_REQUEST_REOPENED
+            - Type: BASE_REF
+              Pattern: "^refs/heads/main$"
+          - - Type: EVENT
+              Pattern: PUSH
+            - Type: HEAD_REF
+              Pattern: "^refs/heads/main$"
+      Artifacts:
+        Type: NO_ARTIFACTS
+      Environment:
+        Type: LINUX_CONTAINER
+        ComputeType: BUILD_GENERAL1_SMALL
+        Image: aws/codebuild/standard:7.0
+        ImagePullCredentialsType: CODEBUILD
+        PrivilegedMode: false
+      LogsConfig:
+        CloudWatchLogs:
+          Status: ENABLED
+          GroupName: !Ref LogGroup
+        S3Logs:
+          Status: DISABLED
+      Tags:
+        - { Key: App, Value: bcl-fleet }
+        - { Key: ManagedBy, Value: bcl-fleet }
+
+Outputs:
+  ProjectName:
+    Value: !Ref Project
+  ServiceRoleArn:
+    Value: !GetAtt ServiceRole.Arn
