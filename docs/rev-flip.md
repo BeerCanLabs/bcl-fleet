@@ -28,7 +28,7 @@ All read from the resolved product configuration (portal overrides on code defau
 
 ```yaml
 review:
-  dial: standard                 # docs | standard | strict
+  dial: standard                 # standard | strict
   juror_count: 3                 # 0 = Rev alone; 1..5 = jurors + Rev synthesis
   juror_model_tier: economy      # economy | standard | premium
   rev_model_tier: premium
@@ -48,7 +48,7 @@ Rules on the variables:
 - **Nits have no threshold.** They can never block (hard rule). The schema rejects `keep_threshold.nit`.
 - Thresholds are **clamped** to the juror reviews actually received: `effective = max(1, min(threshold, received))`.
 - `dial: strict` (set by the story's security lens or the product) forces `min_juror_reviews = juror_count`.
-- `dial: docs`: a docs-only PR merges on green CI with no review.
+- There is no docs-only exception: every PR that enters the gate uses `review.juror_count` (`0` = Rev alone).
 - Model **tiers** are abstract; the instance maps a tier to concrete models and vendors. The process never names a model.
 
 Reference implementation of schema, defaults and clamp: `portal/src/config/schema.ts`.

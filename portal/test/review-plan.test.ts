@@ -29,3 +29,15 @@ test('a diff over diff_split_limit_bytes is needs-split, even when juror_count i
   assert.deepEqual(reviewPlan(resolveConfig({ review: { juror_count: 0 } }), overLimit), { mode: 'needs-split' });
   assert.deepEqual(reviewPlan(DEFAULTS, { bytes: DEFAULTS.review.diff_split_limit_bytes, lines: 9_999 }), { mode: 'jury', jurors: 3 });
 });
+
+test('a docs-only diff gets the same plan as a code diff, including juror_count 0', () => {
+  const docsOnly = { bytes: 2_000, lines: 40, files: ['docs/README.md', 'docs/onboarding.md'] };
+  const code = { bytes: 2_000, lines: 40, files: ['portal/src/config/schema.ts'] };
+  const configured = resolveConfig();
+  const expected = { mode: 'jury' as const, jurors: configured.review.juror_count };
+  assert.deepEqual(reviewPlan(configured, docsOnly), expected);
+  assert.deepEqual(reviewPlan(configured, code), expected);
+  const alone = resolveConfig({ review: { juror_count: 0 } });
+  assert.deepEqual(reviewPlan(alone, docsOnly), { mode: 'rev-alone', jurors: 0 });
+  assert.deepEqual(reviewPlan(alone, code), { mode: 'rev-alone', jurors: 0 });
+});

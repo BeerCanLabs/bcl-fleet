@@ -7,16 +7,23 @@ external ones (Claude Desktop, IDE agents), reads these files directly; nothing 
 
 | Position | When | What runs |
 |---|---|---|
-| **docs** | PR changes only docs | Green CI merges; no review required |
-| **standard** | Default for code PRs | Rev quality gate (below) |
+| **standard** | Default | Rev quality gate (below) |
 | **strict** | Security, auth, secrets, deploy or data paths (DoR security note) | Rev gate with every juror required (`min_juror_reviews` = `juror_count`) |
 
-## Rev quality gate (target design, see docs/rev-flip.md)
+Every PR, including a docs-only change, takes this path. Juror count comes only from `review.juror_count` (`0` = Rev
+reviews alone). There is no docs-only merge exception.
 
-1. Three jurors on three different models review the PR diff **independently** against the story and the severity rubric, each producing its own findings.
-2. Rev synthesizes: dedupes findings across jurors, keeps a finding by agreement (thresholds below), and writes one verdict.
-3. Severity thresholds: blocker and bug kept when 2 of 3 jurors raise or confirm them; nits are notes only and never block.
-4. Clean (no kept blocker or bug) plus green CI: Rev approves on the reviewed head SHA. Otherwise the PR goes back to Cody.
+## Rev quality gate (see docs/rev-flip.md)
+
+1. `review.juror_count` jurors review the PR diff **directly** and independently against the story and the severity
+   rubric, each producing its own findings. When the count is 0, Rev reviews alone. Jurors use
+   `review.juror_model_tier`; Rev uses `review.rev_model_tier`.
+2. Rev synthesizes: dedupes findings across jurors, applies `review.keep_threshold` by severity, and writes one
+   verdict.
+3. A blocker or bug cluster is kept when the number of jurors who raised it meets `review.keep_threshold` for that
+   severity (see docs/rev-flip.md). Nits are notes only and never block.
+4. Clean (no kept blocker or bug) plus green CI: Rev approves on the reviewed head SHA. Otherwise the PR goes back
+   to Cody.
 
 ## Merge gate
 

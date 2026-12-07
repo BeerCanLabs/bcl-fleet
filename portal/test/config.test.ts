@@ -103,3 +103,9 @@ test('deploy.environment must be a lowercase slug; stale require_dev_deploy is r
   const stale = validateConfig(resolveConfig({ dod: { require_dev_deploy: false } } as never)).join('\n');
   assert.match(stale, /unknown key dod/);
 });
+
+test('rejects a stale review.dial of docs', () => {
+  const errs = validateConfig(resolveConfig({ review: { dial: 'docs' } } as never)).join('\n');
+  assert.match(errs, /stale/);
+  assert.match(errs, /docs-only/);
+});

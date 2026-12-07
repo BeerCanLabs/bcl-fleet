@@ -49,7 +49,7 @@ Each layer depends only on the layer below through a written contract. A skill n
 2. **The written spec is the source of truth.** If a harness behaves differently from `process/` or `skills/`, the
    harness is wrong. Specs are plain Markdown and YAML/JSON so external harnesses (Claude Desktop, IDE agents) can read them.
 3. **Merge gate:** green CI plus an approval from a reviewer identity distinct from the author on the current head
-   (see [`process/quality-dial.md`](process/quality-dial.md)). Docs-only PRs merge on green CI.
+   (see [`process/quality-dial.md`](process/quality-dial.md)). Docs-only PRs take the same review path as every other PR.
 4. **One sprint, one sprint issue.** See [`process/sprints.md`](process/sprints.md).
 5. **No adopter blur.** BCL instance details stay in `submind-aws`; other adopters' details never enter BeerCanLabs repos.
 

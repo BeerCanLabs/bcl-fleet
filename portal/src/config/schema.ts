@@ -4,7 +4,7 @@
 export const LENSES = ['product', 'design', 'architecture', 'security', 'testability'] as const;
 export type Lens = (typeof LENSES)[number];
 export type ModelTier = 'economy' | 'standard' | 'premium';
-export type Dial = 'docs' | 'standard' | 'strict';
+export type Dial = 'standard' | 'strict';
 
 export interface SignerRule { role: string; lenses: Lens[]; min: number }
 
@@ -63,7 +63,7 @@ export const DEFAULTS: ProductConfig = Object.freeze({
 }) as ProductConfig;
 
 const TIERS: ModelTier[] = ['economy', 'standard', 'premium'];
-const DIALS: Dial[] = ['docs', 'standard', 'strict'];
+const DIALS: Dial[] = ['standard', 'strict'];
 const KNOWN_OPTIONAL_AGENTS = ['archie'];
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -115,7 +115,8 @@ export function validateConfig(c: ProductConfig): string[] {
   walk(c, DEFAULTS, '');
 
   const r = c.review;
-  if (!DIALS.includes(r.dial)) e.push(`review.dial must be one of ${DIALS.join(', ')}`);
+  if ((r.dial as string) === 'docs') e.push('review.dial "docs" is stale: docs-only PRs use the same review plan as every other PR');
+  else if (!DIALS.includes(r.dial)) e.push(`review.dial must be one of ${DIALS.join(', ')}`);
   int(r.juror_count, 0, 5, 'review.juror_count');
   if (!TIERS.includes(r.juror_model_tier)) e.push('review.juror_model_tier invalid');
   if (!TIERS.includes(r.rev_model_tier)) e.push('review.rev_model_tier invalid');

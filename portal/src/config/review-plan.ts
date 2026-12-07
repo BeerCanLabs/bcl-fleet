@@ -1,8 +1,7 @@
 // Reference planner for the Rev quality gate (docs/rev-flip.md §4).
-// Every PR that enters the gate takes the same path: juror count comes only from review.juror_count.
+// Every PR takes the same path: juror count comes only from review.juror_count (0 = Rev alone).
 // Diff size is used solely for the 60 KB (configurable) needs-split check, never to shorten the jury.
-// dial: docs (docs-only PRs merge on green CI with no review) is a prior, separate rule and is not
-// decided here; call this only for a PR that has already entered the review gate.
+// File type does not change the plan: a docs-only diff uses the same juror_count as a code diff.
 
 import type { ProductConfig } from './schema.ts';
 
@@ -11,6 +10,8 @@ export interface DiffStats {
   bytes: number;
   /** Changed-line count, if known. Ignored: line count does not change the plan. */
   lines?: number;
+  /** Paths in the diff, if known. Ignored: docs-only changes take the same path as code. */
+  files?: string[];
 }
 
 export type ReviewPlan =

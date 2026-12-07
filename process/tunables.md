@@ -8,7 +8,7 @@ this table; this table wins). Hard rule: [hard-rules.md](hard-rules.md#1-no-hard
 
 | Key | Type / range | Default | Meaning |
 |---|---|---|---|
-| `review.dial` | `docs` \| `standard` \| `strict` | `standard` | Base review level. The DoR security lens forces `strict` for that story's PR. |
+| `review.dial` | `standard` \| `strict` | `standard` | Base review level. The DoR security lens forces `strict` for that story's PR. There is no `docs` value: docs-only PRs use the same review plan. |
 | `review.juror_count` | int 0-5 | `3` | `0` = Rev reviews alone. `1+` = that many jurors review the diff and Rev synthesizes. |
 | `review.juror_model_tier` | `economy` \| `standard` \| `premium` | `economy` | Model tier for jurors (lower tier by design; diversity comes from count and vendors). |
 | `review.rev_model_tier` | `economy` \| `standard` \| `premium` | `premium` | Model tier for Rev's synthesis (and Rev's own review when `juror_count` is 0). |
