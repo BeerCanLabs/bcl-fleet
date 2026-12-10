@@ -55,4 +55,7 @@ dor:
 ## Epics
 
 An epic is Ready when it has an outcome, out-of-scope list, success measure and the product lens signed. Its
-stories each need their own DoR. Template: [templates/epic.md](templates/epic.md).
+stories each need their own DoR. Once stories and their dependencies are defined, Archie (or the author) groups
+`stories` into demonstrable `slices` — each with an observable `demo` moment and acyclic slice dependencies — and
+publishes the visual slice map on the epic ([sprint-breakdown.md](sprint-breakdown.md)). Template:
+[templates/epic.md](templates/epic.md).

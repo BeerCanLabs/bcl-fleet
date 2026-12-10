@@ -6,6 +6,8 @@ import { resolveConfig } from '../src/config/schema.ts';
 
 const example = readFileSync(new URL('../../process/templates/examples/story.example.md', import.meta.url), 'utf8');
 const blank = readFileSync(new URL('../../process/templates/story.md', import.meta.url), 'utf8');
+const epicExample = readFileSync(new URL('../../process/templates/examples/epic.example.md', import.meta.url), 'utf8');
+const epicBlank = readFileSync(new URL('../../process/templates/epic.md', import.meta.url), 'utf8');
 
 test('the example story is Ready under default signers', () => {
   const r = checkStoryMarkdown(example);
@@ -49,4 +51,28 @@ test('one person in two roles is refused unless allowed', () => {
   for (const s of h.signatures as Array<Record<string, unknown>>) s.signer = 'same.person';
   assert.ok(checkStory(h).errors.some((e) => e.includes('two roles')));
   assert.equal(checkStory(h, resolveConfig({ dor: { allow_same_person_multiple_roles: true } })).ready, true);
+});
+
+test('the example epic is Ready and the blank epic template fails with placeholder errors', () => {
+  const ok = checkStoryMarkdown(epicExample);
+  assert.deepEqual(ok.errors, []);
+  assert.equal(ok.ready, true);
+
+  const notReady = checkStoryMarkdown(epicBlank);
+  assert.equal(notReady.ready, false);
+  assert.ok(notReady.errors.some((e) => e.includes('placeholders')));
+});
+
+test('epic slices with vague demo, missing story coverage, or cycle are rejected', () => {
+  const vague = parseFrontMatter(epicExample);
+  (vague.slices as Array<Record<string, unknown>>)[0]!.demo = 'it works properly';
+  assert.ok(checkStory(vague).errors.some((e) => e.includes('vague')));
+
+  const unassigned = parseFrontMatter(epicExample);
+  (unassigned.slices as Array<Record<string, unknown>>)[0]!.stories = ['#41'];
+  assert.ok(checkStory(unassigned).errors.some((e) => e.includes('#42') && e.includes('unassigned')));
+
+  const cyclic = parseFrontMatter(epicExample);
+  (cyclic.slices as Array<Record<string, unknown>>)[0]!.depends_on = ['S4'];
+  assert.ok(checkStory(cyclic).errors.some((e) => e.includes('slice dependency cycle')));
 });

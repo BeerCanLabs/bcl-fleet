@@ -11,6 +11,7 @@ See [SKILL_SPEC.md](SKILL_SPEC.md) for the format.
 | [review/](review/) | Juror review of one PR diff (independent findings) and Rev's synthesis | contract draft |
 | [tally/](tally/) | Dedupe and decide findings across jurors; produce the verdict record | contract draft |
 | [board-ops/](board-ops/) | Sprint issue lifecycle, card moves, field updates on the product board | contract draft |
+| [epic-map/](epic-map/) | Group an epic's stories into demonstrable slices, size in minimum sprints, and render the visual slice map (Archie) | contract draft |
 | [aws-deploy/](aws-deploy/) | Deploy a merged head to an AWS target the adopter declares | contract draft |
 | [draft/](draft/) | DRAFT (Deployable Reference Architecture Framework) integration | open question |
 

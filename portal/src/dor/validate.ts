@@ -20,11 +20,93 @@ export function parseFrontMatter(markdown: string): Record<string, unknown> {
   return data as Record<string, unknown>;
 }
 
-const VAGUE = /\b(works?|properly|correctly|fast|quickly|user[- ]friendly|intuitive|robust|seamless(ly)?|etc\.?|as expected|appropriate(ly)?)\b/i;
-const MEASURE = /\d|"[^"]+"|'[^']+'|\b(shows?|lists?|returns?|redirect(s|ed)?|displays?|rejects?|logs?|status|error|disabled|enabled|visible|hidden|created|deleted|sent)\b/i;
-const PLACEHOLDER = /<[^>]+>/;
+export const VAGUE = /\b(works?|properly|correctly|fast|quickly|user[- ]friendly|intuitive|robust|seamless(ly)?|etc\.?|as expected|appropriate(ly)?)\b/i;
+export const MEASURE = /\d|"[^"]+"|'[^']+'|\b(shows?|lists?|returns?|redirect(s|ed)?|displays?|rejects?|logs?|status|error|disabled|enabled|visible|hidden|created|deleted|sent)\b/i;
+export const DEMO_MEASURE = new RegExp(`${MEASURE.source}|\\b(opens?|sees?|views?|clicks?|downloads?|uploads?|filters?|selects?|renders?|displayed)\\b|/[a-z0-9/_-]+`, 'i');
+export const PLACEHOLDER = /<[^>]+>/;
 
 interface Signature { role: string; signer: string; lenses: string[]; version: number }
+
+function normalizeRef(raw: string): string {
+  return /^\s*([^\s(]+)/.exec(raw)?.[1] ?? '';
+}
+
+function checkEpicSlices(header: Record<string, unknown>, errors: string[], warnings: string[]): void {
+  const rawSlices = header.slices as Array<Record<string, unknown>> | undefined;
+  if (!Array.isArray(rawSlices) || rawSlices.length === 0) return;
+
+  const rawStories = Array.isArray(header.stories) ? (header.stories as unknown[]).map((s) => normalizeRef(String(s ?? ''))) : [];
+  const epicStories = new Set(rawStories.filter(Boolean));
+  if (epicStories.size === 0) {
+    errors.push('slices: cannot define slices when epic stories list is empty');
+    return;
+  }
+
+  const sliceIds = new Set<string>();
+  const sliceMap = new Map<string, Record<string, unknown>>();
+  for (const s of rawSlices) {
+    if (!s || typeof s !== 'object') continue;
+    const id = String(s.id ?? '');
+    if (!id) continue;
+    if (sliceIds.has(id)) errors.push(`slice ${id}: duplicate slice id`);
+    sliceIds.add(id);
+    sliceMap.set(id, s);
+
+    const demo = String(s.demo ?? '');
+    if (demo && !PLACEHOLDER.test(demo)) {
+      if (VAGUE.test(demo) && !DEMO_MEASURE.test(demo.replace(VAGUE, ''))) {
+        errors.push(`slice ${id}: "demo" is vague; state an observable, demonstrable result`);
+      } else if (!DEMO_MEASURE.test(demo)) {
+        warnings.push(`slice ${id}: "demo" may not be observable; name what the product team sees at sprint review`);
+      }
+    }
+  }
+
+  const assigned = new Map<string, string>();
+  for (const s of rawSlices) {
+    if (!s || typeof s !== 'object') continue;
+    const id = String(s.id ?? '');
+    for (const rawRef of (s.stories as unknown[] | undefined) ?? []) {
+      const ref = normalizeRef(String(rawRef ?? ''));
+      if (!ref) continue;
+      if (!epicStories.has(ref)) errors.push(`slice ${id}: story ${ref} is not listed in epic.stories`);
+      else if (assigned.has(ref)) errors.push(`story ${ref}: assigned to multiple slices (${assigned.get(ref)}, ${id})`);
+      else assigned.set(ref, id);
+    }
+    for (const dep of (s.depends_on as unknown[] | undefined) ?? []) {
+      const depId = String(dep ?? '');
+      if (!depId) continue;
+      if (depId === id) errors.push(`slice ${id}: cannot depend on itself`);
+      else if (!sliceIds.has(depId)) errors.push(`slice ${id}: depends_on unknown slice ${depId}`);
+    }
+  }
+
+  for (const ref of epicStories) {
+    if (!assigned.has(ref)) errors.push(`story ${ref}: unassigned; every epic story must belong to a slice`);
+  }
+
+  // Cycle check on explicit slice depends_on.
+  const state = new Map<string, 1 | 2>();
+  const visit = (id: string, stack: string[]): void => {
+    state.set(id, 1);
+    stack.push(id);
+    const deps = ((sliceMap.get(id)?.depends_on as unknown[] | undefined) ?? []).map((d) => String(d ?? ''));
+    for (const dep of deps) {
+      if (!sliceIds.has(dep) || dep === id) continue;
+      const st = state.get(dep);
+      if (st === 1) {
+        const idx = stack.indexOf(dep);
+        const cycle = [...stack.slice(idx), dep].reverse();
+        errors.push(`slice dependency cycle: ${cycle.join(' -> ')}`);
+        continue;
+      }
+      if (!st) visit(dep, stack);
+    }
+    stack.pop();
+    state.set(id, 2);
+  };
+  for (const id of sliceIds) if (!state.get(id)) visit(id, []);
+}
 
 export function checkStory(header: Record<string, unknown>, config: ProductConfig = DEFAULTS): DorResult {
   const errors: string[] = [];
@@ -42,6 +124,8 @@ export function checkStory(header: Record<string, unknown>, config: ProductConfi
       if (VAGUE.test(then) && !MEASURE.test(then.replace(VAGUE, ''))) errors.push(`${ac.id}: "then" is vague; state an observable, measurable result`);
       else if (!MEASURE.test(then)) warnings.push(`${ac.id}: "then" may not be observable; name what a person or test sees`);
     }
+  } else if (!placeholders) {
+    checkEpicSlices(header, errors, warnings);
   }
 
   // Signers: every lens the config assigns must be signed by enough people in that role, on the current version.

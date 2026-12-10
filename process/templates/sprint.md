@@ -5,9 +5,9 @@
 **Budget:** <sprint.budget_usd or "no cap">  **Warn at:** <sprint.budget_warn_pct>%
 
 ## Planned (all Ready, sized to fit the block)
-| Story | Size (h) | Signed version |
-|---|---|---|
-| #<story> | | |
+| Story | Slice (or —) | Size (h) | Signed version |
+|---|---|---|---|
+| #<story> | | | |
 
 **Planned hours:** <sum> of <sprint.duration_hours>
 
@@ -17,9 +17,9 @@
 - At close: $<amount> of $<budget>
 
 ## Demo (right after the block)
-| Story | Merged | Deployed + smoke (or n/a if the product does not deploy) | PO accepted |
-|---|---|---|---|
-| #<story> | | | |
+| Slice (or standalone story) | Demonstrable moment | Stories | Merged | Deployed + smoke (or n/a if the product does not deploy) | PO accepted / course correction |
+|---|---|---|---|---|---|
+| | | #<story> | | | |
 
 ## Retro
 - Carried over and why:
