@@ -33,5 +33,56 @@ test('register, configure, links and checks over HTTP', async () => {
     assert.equal(secret.status, 400);
     const checks = (await (await fetch(base + '/api/products/widget-shop/checks')).json()) as Array<{ allGreen: boolean }>;
     assert.equal(checks[0]?.allGreen, false);
+
+    const mapOk = await fetch(base + '/api/products/widget-shop/epic-map', {
+      method: 'POST',
+      body: JSON.stringify({
+        epic: {
+          title: 'Order tracking',
+          stories: ['#1', '#2', '#3'],
+          slices: [
+            { id: 'S1', title: 'Core API', demo: 'GET /orders returns 200 with order list.', stories: ['#1'] },
+            { id: 'S2', title: 'Filter UI', demo: 'Customer selects status on /account and sees filtered rows.', stories: ['#2'] },
+            { id: 'S3', title: 'Track page', demo: 'Customer opens /track and sees carrier checkpoints.', stories: ['#3'] },
+          ],
+        },
+        stories: [
+          { id: '#1', size_hours: 2, status: 'planned' },
+          { id: '#2', size_hours: 2, dependencies: ['#1'], status: 'planned' },
+          { id: '#3', size_hours: 2, status: 'planned' },
+        ],
+      }),
+    });
+    assert.equal(mapOk.status, 200);
+    const mapBody = (await mapOk.json()) as { min_sprints: number; markdown: string };
+    assert.equal(mapBody.min_sprints, 2);
+    assert.match(mapBody.markdown, /<!-- fleet-epic-map:start -->/);
+
+    const mapCycle = await fetch(base + '/api/products/widget-shop/epic-map', {
+      method: 'POST',
+      body: JSON.stringify({
+        epic: {
+          title: 'Cycle',
+          stories: ['#1', '#2'],
+          slices: [
+            { id: 'S1', title: 'One', demo: 'Page shows #1 items.', stories: ['#1'], depends_on: ['S2'] },
+            { id: 'S2', title: 'Two', demo: 'Page shows #2 items.', stories: ['#2'], depends_on: ['S1'] },
+          ],
+        },
+      }),
+    });
+    assert.equal(mapCycle.status, 400);
+
+    const mapSecret = await fetch(base + '/api/products/widget-shop/epic-map', {
+      method: 'POST',
+      body: JSON.stringify({
+        epic: {
+          title: 'Secret',
+          stories: ['#1'],
+          slices: [{ id: 'S1', title: 'Leak', demo: `Displays AKIA${'A'.repeat(16)} on /home`, stories: ['#1'] }],
+        },
+      }),
+    });
+    assert.equal(mapSecret.status, 400);
   } finally { server.close(); }
 });

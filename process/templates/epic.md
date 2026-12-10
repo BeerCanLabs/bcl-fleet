@@ -11,6 +11,7 @@ scope:
   in: ["<item>"]
   out: ["<item>"]
 stories: []                 # issue refs, each meeting the story DoR on its own
+slices: []                  # demonstrable story groupings; populated by Archie (skills/epic-map)
 lenses:
   product: "<why this epic, why now>"
 signatures: []
@@ -20,6 +21,9 @@ signatures: []
 
 **Outcome:** <...>
 **Success measure:** <...>
+
+## Slice map
+<!-- Rendered by Archie (skills/epic-map) once stories are broken down -->
 
 ## Stories
 - #<n> <title>

@@ -14,6 +14,20 @@
     "success_measure": { "type": "string", "minLength": 5 },
     "scope": { "type": "object", "required": ["in", "out"] },
     "stories": { "type": "array", "items": { "type": "string" } },
+    "slices": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "demo", "stories"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$" },
+          "title": { "type": "string", "minLength": 3, "maxLength": 80 },
+          "demo": { "type": "string", "minLength": 10 },
+          "stories": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+          "depends_on": { "type": "array", "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$" } }
+        }
+      }
+    },
     "lenses": { "type": "object", "required": ["product"], "properties": { "product": { "type": "string", "minLength": 3 } } },
     "signatures": { "type": "array" }
   }

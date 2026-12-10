@@ -37,11 +37,9 @@ A coordination issue may link several sprints but never stands in for a sprint i
 
 ## Planning before, demo after
 
-1. **Planning** (start of the block). Flow proposes Ready stories that fit `sprint_duration_hours` and
-   `sprint_budget_usd`. The PO confirms or trims. The confirmed list and the budget go on the sprint issue.
+1. **Planning** (start of the block). Flow proposes Ready stories — across one or more slices that have **no undelivered upstream slice dependencies** (plus any standalone stories), see [sprint-breakdown.md](sprint-breakdown.md) — that fit `sprint_duration_hours` and `sprint_budget_usd`. Multiple unblocked slices can be worked on in the same sprint. The PO confirms or trims. The confirmed list and the budget go on the sprint issue.
 2. **The block.** Flow runs the delivery loop ([workflow.md](workflow.md)).
-3. **Demo** (end of the block). Flow shows each story that is Done (merged, and deployed with a passing smoke check
-   when the product deploys). The PO accepts or reopens each one.
+3. **Demo** (end of the block). Flow shows every **slice** whose stories all reached Done during the sprint (plus any standalone Done stories, merged and deployed with a passing smoke check when the product deploys). The PO accepts or reopens them and uses the demo to course-correct upcoming slices on the epic map. When every story in an epic reaches Done, the epic is delivered.
 4. **Retro.** Carry-overs (with why), spend versus budget, and any process change. Process changes are made by PR to
    this repo or the product's configuration, never silently.
 

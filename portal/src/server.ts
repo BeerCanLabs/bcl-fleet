@@ -11,6 +11,7 @@ import { resolveConfig, type ConfigOverrides } from './config/schema.ts';
 import { InMemoryProductRegistry } from './registry/product.ts';
 import { type IdentityApp, identitiesFor, installLinks } from './github/identities.ts';
 import { type InstallationInspector, validateRepos } from './github/validate.ts';
+import { analyzeEpicMap, EpicMapError, type EpicMapInput } from './epic-map/map.ts';
 
 export interface PortalDeps {
   registry: InMemoryProductRegistry;
@@ -73,10 +74,13 @@ export function createPortal(deps: PortalDeps) {
         return send(res, 200, installLinks(deps.apps, identitiesFor(config.agents.optional), () => randomUUID()));
       if (req.method === 'GET' && parts[3] === 'checks')
         return send(res, 200, await validateRepos(deps.inspector, identitiesFor(config.agents.optional), product.repos));
+      if (req.method === 'POST' && parts[3] === 'epic-map')
+        return send(res, 200, analyzeEpicMap((await body(req)) as EpicMapInput, config));
       return send(res, 404, { error: 'not_found' });
     } catch (err) {
       const code = (err as { code?: string }).code;
-      send(res, code && /invalid|rejected/.test(code) ? 400 : 500, errorBody(err));
+      const badRequest = err instanceof EpicMapError || (typeof code === 'string' && /invalid|rejected/.test(code));
+      send(res, badRequest ? 400 : 500, errorBody(err));
     }
   });
 }

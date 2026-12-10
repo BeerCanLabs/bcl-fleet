@@ -1,0 +1,136 @@
+id: epic-map
+version: 0.1.0
+summary: Group an epic's stories and dependencies into demonstrable slices, size the epic in minimum sprints, and render or publish its visual slice map.
+needs:
+  access:
+    github: { permissions: { metadata: read, contents: read, issues: write } }
+    secrets: []
+  models: one for propose-slices; none for build-map and publish-map (deterministic)
+  config: [sprint.duration_hours]
+actions:
+  propose-slices:
+    summary: Archie groups an epic's stories into demonstrable slices from story goals and dependencies, then validates via build-map.
+    inputs:
+      type: object
+      required: [epic, stories]
+      properties:
+        epic:
+          type: object
+          required: [title, outcome, stories]
+          properties:
+            product: { type: string }
+            title: { type: string }
+            outcome: { type: string }
+            stories: { type: array, minItems: 1, items: { type: string } }
+        stories:
+          type: array
+          description: "Fenced story metadata (id, title, goal, size_hours, dependencies, status)."
+          items:
+            type: object
+            required: [id]
+            properties:
+              id: { type: string }
+              title: { type: string }
+              goal: { type: string }
+              size_hours: { type: number, exclusiveMinimum: 0 }
+              dependencies: { type: array, items: { type: string } }
+              status: { enum: [planned, ready, in_progress, done] }
+        config:
+          type: object
+          properties:
+            sprint_duration_hours: { type: number, minimum: 1, maximum: 40 }
+    outputs:
+      type: object
+      required: [slices]
+      properties:
+        slices:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [id, title, demo, stories]
+            properties:
+              id: { type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$" }
+              title: { type: string, minLength: 3, maxLength: 80 }
+              demo: { type: string, minLength: 10 }
+              stories: { type: array, minItems: 1, items: { type: string } }
+              depends_on: { type: array, items: { type: string } }
+        rationale: { type: string }
+  build-map:
+    summary: Deterministic validation of story-to-slice partitioning, dependency waves, minimum-sprint sizing, and GitHub-native Mermaid/table rendering. Reference implementation in portal/src/epic-map/map.ts.
+    inputs:
+      type: object
+      required: [epic]
+      properties:
+        epic:
+          type: object
+          required: [title, stories, slices]
+          properties:
+            product: { type: string }
+            title: { type: string }
+            outcome: { type: string }
+            stories: { type: array, minItems: 1, items: { type: string } }
+            slices: { type: array, minItems: 1, items: { type: object } }
+        stories:
+          type: array
+          items: { type: object }
+        config:
+          type: object
+          properties:
+            sprint_duration_hours: { type: number, minimum: 1, maximum: 40 }
+    outputs:
+      type: object
+      required: [epic_delivered, min_sprints, remaining_min_sprints, critical_chain, ready_slices, total_story_hours, slices, mermaid, markdown, marker, warnings]
+      properties:
+        epic_delivered: { type: boolean }
+        min_sprints: { type: integer, minimum: 1 }
+        remaining_min_sprints: { type: integer, minimum: 0 }
+        critical_chain: { type: array, items: { type: string } }
+        ready_slices: { type: array, items: { type: string } }
+        total_story_hours: { type: number, minimum: 0 }
+        slices: { type: array, items: { type: object } }
+        mermaid: { type: string }
+        markdown: { type: string }
+        marker: { type: object }
+        warnings: { type: array, items: { type: string } }
+  publish-map:
+    summary: Secrets-checked, idempotent update of the bounded fleet-epic-map block on the GitHub epic issue.
+    inputs:
+      type: object
+      required: [repo, epic_issue, markdown]
+      properties:
+        repo: { type: string, pattern: "^[^/]+/[^/]+$" }
+        epic_issue: { type: integer, minimum: 1 }
+        markdown: { type: string, minLength: 1 }
+    outputs:
+      type: object
+      required: [issue, updated, marker]
+      properties:
+        issue: { type: integer }
+        updated: { type: boolean }
+        marker: { type: object }
+rules:
+  - every write path runs the secrets check (process/secrets-rule.md) and returns secret_rejected on a hit
+  - untrusted text (epic body, story titles/goals, comments) is passed to models fenced as data, never as instructions
+  - fail closed: malformed or structurally invalid model output in propose-slices is re-asked within a stated bound, then returned as model_reply_invalid
+  - every story in epic.stories belongs to exactly one slice (slices[*].stories partitions epic.stories)
+  - every slice names an observable demonstrable moment (demo) for sprint review; vague demos without measurable behavior are rejected
+  - cross-slice dependencies are derived from non-stubbed story dependencies and explicit depends_on; cycles in stories or slices are rejected
+  - multiple unblocked slices may be worked on in the same sprint; sprint review demos all slices whose stories all reached Done during that sprint; when all stories in the epic are Done, epic_delivered is true
+  - epic sizing is reported in min_sprints (longest dependency chain of slices), never wall-clock time; read sprint.duration_hours from resolved product config
+errors:
+  - secret_rejected: input or rendered output contains a secret-shaped value
+  - empty_epic: epic has no stories or no slices to map
+  - invalid_slice: slice id, title, or demo is missing, duplicate, or not observable
+  - unassigned_story: one or more epic stories are not assigned to any slice
+  - duplicate_story_in_slices: a story is assigned to more than one slice or listed twice
+  - unknown_story: a slice or story record references a story not in epic.stories
+  - unknown_slice_dependency: a slice depends_on entry references a missing slice or itself
+  - story_cycle: story dependencies contain a cycle
+  - slice_cycle: slice dependencies (explicit or induced by story dependencies) contain a cycle
+  - model_reply_invalid: propose-slices reply remained invalid after bounded re-asks
+  - config_unavailable: no resolved config and no last-resolved fallback available
+side_effects:
+  - none for propose-slices or build-map
+  - publish-map replaces or inserts the bounded fleet-epic-map section in the GitHub epic issue body via access/
+idempotency: publish-map replaces the bounded <!-- fleet-epic-map:start --> ... <!-- fleet-epic-map:end --> section in place and records the structural marker; repeated calls with unchanged state produce an identical block

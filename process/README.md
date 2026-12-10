@@ -10,7 +10,7 @@ against it. It has no code and names no harness.
 | [roles.md](roles.md) | Flow, Cody, Rev (required), Archie (optional), and later roles |
 | [workflow.md](workflow.md) | The delivery loop: Ready story to Done (with diagram) |
 | [sprints.md](sprints.md) | On-demand sprints: duration sizes stories, budget caps spend, one sprint issue, planning before and demo after |
-| [sprint-breakdown.md](sprint-breakdown.md) | PRD to epics to stories to shippable timeboxes; critical path and system demo for the product trio |
+| [sprint-breakdown.md](sprint-breakdown.md) | PRD to epics to stories to demonstrable slices; epic visual maps, minimum-sprint sizing, and sprint review demos |
 | [definition-of-ready.md](definition-of-ready.md) | Required fields, the five lenses, configurable signers |
 | [definition-of-done.md](definition-of-done.md) | When a story is finished: deploy to the configured environment if the product deploys, otherwise merged with green CI |
 | [quality-dial.md](quality-dial.md) | Review levels, jury, merge gate |
