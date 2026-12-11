@@ -29,9 +29,9 @@ export const storiesText = (s: Slice) => s.stories.join(', ') + (s.note ? ` (${s
 
 // ---- SVG ----------------------------------------------------------------------------------------------------
 
-const C = { text: '#1f2328', sub: '#57606a', faint: '#6e7781', line: '#d0d7de', strong: '#8c959f', blue: '#1d4ed8', green: '#15803d', bg: '#ffffff' };
+const C = { text: '#1f2328', sub: '#57606a', faint: '#6e7781', line: '#d0d7de', strong: '#8c959f', blue: '#1d4ed8', bg: '#ffffff' };
 const FONT = "-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif";
-const M = 24, COL_W = 288, GAP = 40, PAD = 12, CARD_PAD = 10, FULL_W = 128, CARD_GAP = 10;
+const M = 24, COL_W = 288, GAP = 40, PAD = 12, CARD_PAD = 10, CARD_GAP = 10;
 const CARD_W = COL_W - 2 * PAD, INNER = CARD_W - 2 * CARD_PAD;
 
 interface CardLayout { s: Slice; h: number; name: string[]; stories: string[]; demo: string[]; chips: Array<{ id: string; x: number; y: number; w: number }>; chipRows: number }
@@ -69,7 +69,7 @@ export function renderSvg(map: EpicMap): string {
   const bodyH = Math.max(...cols.map((c) => c.cards.reduce((a, c2) => a + c2.h, 0) + (c.cards.length - 1) * CARD_GAP));
   const HEAD_H = 34;
   const colH = HEAD_H + bodyH + 12 + workH + PAD;
-  const width = Math.max(760, 2 * M + n * COL_W + n * GAP + FULL_W);
+  const width = Math.max(760, 2 * M + n * COL_W + (n - 1) * GAP);
   const top = M + 78;
   const height = top + colH + M;
   const out: string[] = [];
@@ -119,16 +119,13 @@ export function renderSvg(map: EpicMap): string {
       else p(`<text x="${x + PAD}" y="${ly}" font-size="12" fill="${C.text}">${esc(l)}</text>`);
     });
     p(`</g>`);
-    // arrow to the next column (or to the full-epic box)
-    const ax = x + COL_W + 6;
-    const ay = top + Math.round(colH / 2);
-    p(`<line x1="${ax}" y1="${ay}" x2="${ax + GAP - 12}" y2="${ay}" stroke="${C.sub}" stroke-width="2" marker-end="url(#ah)"/>`);
+    // arrow to the next column (none after the last phase)
+    if (i < n - 1) {
+      const ax = x + COL_W + 6;
+      const ay = top + Math.round(colH / 2);
+      p(`<line x1="${ax}" y1="${ay}" x2="${ax + GAP - 12}" y2="${ay}" stroke="${C.sub}" stroke-width="2" marker-end="url(#ah)"/>`);
+    }
   });
-  const fx = M + n * (COL_W + GAP);
-  const fy = top + Math.round(colH / 2) - 34;
-  p(`<rect x="${fx}" y="${fy}" width="${FULL_W - 8}" height="68" rx="8" fill="none" stroke="${C.green}" stroke-width="2.5"/>`);
-  p(`<text x="${fx + (FULL_W - 8) / 2}" y="${fy + 30}" font-size="14" font-weight="700" text-anchor="middle" fill="${C.text}">Full epic</text>`);
-  p(`<text x="${fx + (FULL_W - 8) / 2}" y="${fy + 50}" font-size="11" text-anchor="middle" fill="${C.sub}">after ${map.slices.length} demos</text>`);
   p(`</svg>`);
   return out.join('\n') + '\n';
 }

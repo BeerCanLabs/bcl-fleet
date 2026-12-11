@@ -35,7 +35,7 @@ Everything the product team looks at is **generated from it with no model in the
 
 | File | What it is |
 |---|---|
-| `epic-<number>.svg` | The picture: headline, phase columns, slice cards with "depends on" chips, a "Working at end of phase N" line under each column, and a "Full epic" box. Renders inline on GitHub. |
+| `epic-<number>.svg` | The picture: headline, phase columns, slice cards with "depends on" chips, a "Working at end of phase N" line under each column. Renders inline on GitHub. |
 | `epic-<number>.md` | The headline, the SVG, the slice table, the "working at end" lines, related issues, and a Mermaid fallback. |
 
 ```bash
