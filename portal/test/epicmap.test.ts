@@ -30,7 +30,7 @@ test('rendering is deterministic', () => {
   assert.equal(renderSvg(load()), renderSvg(load()));
 });
 
-test('the SVG carries the headline, phase headers, cards, chips, working lines and the Full epic box', () => {
+test('the SVG carries the headline, phase headers, cards, chips, working lines', () => {
   const svg = renderSvg(load());
   assert.match(svg, /10 slices \(demos\) · 4 phases/);
   assert.match(svg, /Phase 1 · 4 demos, in parallel/);
@@ -39,8 +39,10 @@ test('the SVG carries the headline, phase headers, cards, chips, working lines a
   assert.match(svg, /Depends on/);
   assert.match(svg, /No dependencies/);
   assert.match(svg, /Working at end of phase 4:/);
-  assert.match(svg, />Full epic</);
-  assert.match(svg, /after 10 demos/);
+  assert.ok(!/>Full epic<\/text>/.test(svg), 'no Full epic box');
+  assert.ok(!/after 10 demos/.test(svg));
+  // arrows only between phase columns: 4 phases -> 3 arrows
+  assert.equal((svg.match(/marker-end="url\(#ah\)"/g) ?? []).length, 3);
   assert.ok(!/sprint/i.test(svg));
 });
 
@@ -148,4 +150,8 @@ test('every committed epic map under docs/epic-maps and the examples renders to 
 
 test('no sprint wording in the generated artifacts', () => {
   assert.ok(!/sprint/i.test(renderMarkdown(load(), 'x.svg')));
+});
+
+test('the Mermaid fallback has no Full epic node', () => {
+  assert.ok(!/full epic/i.test(renderMermaid(load())));
 });
