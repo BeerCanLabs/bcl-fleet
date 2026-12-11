@@ -6,8 +6,9 @@ that Flow and Cody parse; the Markdown body is for people. The header must match
 | Template | Header schema | Example |
 |---|---|---|
 | [story.md](story.md) | [story.schema.json](story.schema.json) | [examples/story.example.md](examples/story.example.md) |
-| [epic.md](epic.md) | [epic.schema.json](epic.schema.json) | |
-| [sprint.md](sprint.md) | (none yet) | |
+| [epic.md](epic.md) | [epic.schema.json](epic.schema.json) | [examples/epic.example.md](examples/epic.example.md) |
+| [epic-map.yaml](epic-map.yaml) | [epic-map.schema.json](epic-map.schema.json) | [examples/epic-map-986.yaml](examples/epic-map-986.yaml) (with generated [.svg](examples/epic-map-986.svg) and [.md](examples/epic-map-986.md)) |
+| [phase.md](phase.md) | (none yet) | |
 
 ## How a story is checked
 
@@ -17,7 +18,11 @@ that Flow and Cody parse; the Markdown body is for people. The header must match
    "fast", "user-friendly", "etc.") without a measurable value are rejected.
 3. **Signers:** every lens is covered by a signature from a role the product's `dor.signers` configuration requires,
    on the current `version`, with enough signers per role (`min`).
+4. **Epic gate:** the story's epic uses the epic template with an outcome, its epic map passes the epic-map validator
+   and is approved at its current version, and the story is in a slice of that map
+   ([definition-of-ready.md](../definition-of-ready.md#the-epic-gate)).
 
 A reference checker lives in the portal package (`portal/src/dor/validate.ts`, CLI:
-`node portal/src/dor/cli.ts <story.md> [product-config.yaml]`). Any harness may reimplement it; these rules and the
+`node portal/src/dor/cli.ts <story.md> [product-config.yaml] --epic <epic.md> --map <epic-map.yaml> --map-label <epic-map:approved|epic-map:proposed|none> --map-approved-version <n>`;
+the epic map checker and renderer: `node portal/src/epicmap/cli.ts <check|render> <epic-map.yaml>`). Any harness may reimplement it; these rules and the
 schema are the contract.

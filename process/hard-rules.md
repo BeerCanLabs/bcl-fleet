@@ -5,14 +5,14 @@ These hold for every product, every harness and every agent. No configuration ca
 ## 1. No hard-coded tunables
 
 Every number or choice a product might reasonably want different is a **tunable**: juror count and model tiers,
-retry loops, keep thresholds, diff split limit, sprint duration and budget, DoR signers, and the rest listed in
+retry loops, keep thresholds, diff split limit, phase duration and budget, DoR signers, and the rest listed in
 [tunables.md](tunables.md).
 
 - Tunables live in the **Product Portal** as per-product configuration, validated against one schema
   (`portal/src/config/schema.ts`).
 - Code ships **defaults** (the values in tunables.md) and reads the **resolved** configuration at runtime:
   product overrides on top of the code defaults.
-- Every run records the configuration version it used (on the round report or sprint issue).
+- Every run records the configuration version it used (on the round report or phase issue).
 - If the portal is unreachable, agents use the **last resolved configuration they logged** for that product, never
   silently the code defaults. If there is none, the agent stops and reports `config_unavailable`.
 - A constant in code that changes behavior and is not in tunables.md is a bug.
@@ -33,7 +33,13 @@ A nit is posted as a note. It never sends a PR back to Cody, never withholds an 
 
 Each role that writes to GitHub has its own identity. Cody never approves or merges its own PR; jurors never approve.
 
-## 5. The written spec wins
+## 5. Epic maps are approved by people
+
+A story is Ready only inside an epic whose epic map passes the validator and is approved, at its current version, by
+a person on the product team. Agents draw and render maps; they never approve one, and no configuration turns the
+gate off ([definition-of-ready.md](definition-of-ready.md#the-epic-gate)).
+
+## 6. The written spec wins
 
 If a harness or skill behaves differently from `process/` or `skills/`, the code is wrong and gets fixed (or the spec
 is changed by a reviewed PR first).

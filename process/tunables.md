@@ -23,16 +23,16 @@ this table; this table wins). Hard rule: [hard-rules.md](hard-rules.md#1-no-hard
 
 Nits have no threshold: they are always notes and never block (hard rule 3).
 
-## Sprints
+## Phases
 
-A sprint is a **shippable timebox** (see [sprint-breakdown.md](sprint-breakdown.md)). Duration and budget are read from these keys only; they are never hard-coded in process or code.
+A phase is one dependency layer of an approved epic map and ends with a demo (see [phases.md](phases.md) and [phase-breakdown.md](phase-breakdown.md)). The time box and budget of a phase are read from these keys only; they are never hard-coded in process or code. A stored block under the keys' earlier name is rejected with a pointer to `phase.*`.
 
 
 | Key | Type / range | Default | Meaning |
 |---|---|---|---|
-| `sprint.duration_hours` | number 1-40 | `4` | Length of an on-demand sprint block; sizes what planning accepts. |
-| `sprint.budget_usd` | number \| unset | unset | Hard spend cap for the sprint. |
-| `sprint.budget_warn_pct` | int 1-100 | `80` | Flow warns the PO at this share of the budget. |
+| `phase.duration_hours` | number 1-40 | `4` | Length of an on-demand phase block; sizes what planning accepts. |
+| `phase.budget_usd` | number \| unset | unset | Hard spend cap for the phase. |
+| `phase.budget_warn_pct` | int 1-100 | `80` | Flow warns the PO at this share of the budget. |
 
 ## Definition of Ready and Done
 
@@ -73,5 +73,5 @@ chosen, this is the mapping:
 | (implementation detail) | `retryLoopCount` | re-asks stay a code constant-with-default, `review.model_reask_limit` (default 2) if exposed |
 | `review.keep_threshold.blocker` / `.bug` | `juryThresholdBlocker` / `juryThresholdBug` | default for blocker here is 1 (see rev-flip.md Q1) |
 | nits never block | `juryThresholdNit` = 0 | here not configurable at all |
-| `sprint.duration_hours`, `sprint.budget_usd` | `sprintDuration`, `sprintBudget` | same |
+| `phase.duration_hours`, `phase.budget_usd` | `sprintDuration`, `sprintBudget` | renamed here; PR #2 keeps the old names |
 | `dor.signers` | `definitionOfReadySigners` | same idea, lens-based here |

@@ -1,14 +1,26 @@
 // Usage: node portal/src/dor/cli.ts <story.md> [product-config-overrides.yaml]
+//          --epic <epic.md> --map <epic-map.yaml> --map-label <epic-map:approved|epic-map:proposed|none> --map-approved-version <n>
 // Exit 0 when Ready, 1 when not. Prints errors and warnings; never prints file contents.
+// The epic, the map and the approval (the epic issue's label and the version the product team approved) come from the
+// harness; without them a story is never Ready.
 
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
 import { resolveConfig, validateConfig, type ConfigOverrides } from '../config/schema.ts';
-import { checkStoryMarkdown } from './validate.ts';
+import { parseEpicMap } from '../epicmap/validate.ts';
+import { checkStoryMarkdown, parseFrontMatter, type EpicContext } from './validate.ts';
 
-const [storyPath, configPath] = process.argv.slice(2);
+const argv = process.argv.slice(2);
+const flags = new Map<string, string>();
+const pos: string[] = [];
+for (let i = 0; i < argv.length; i++) {
+  const a = argv[i]!;
+  if (a.startsWith('--')) flags.set(a, argv[++i] ?? '');
+  else pos.push(a);
+}
+const [storyPath, configPath] = pos;
 if (!storyPath) {
-  console.error('usage: node src/dor/cli.ts <story.md> [product-config-overrides.yaml]');
+  console.error('usage: node src/dor/cli.ts <story.md> [product-config-overrides.yaml] --epic <epic.md> --map <epic-map.yaml> --map-label <label|none> --map-approved-version <n>');
   process.exit(2);
 }
 const config = resolveConfig(configPath ? (parse(readFileSync(configPath, 'utf8')) as ConfigOverrides) : {});
@@ -17,7 +29,15 @@ if (cfgErrors.length) {
   console.error(`config invalid:\n  ${cfgErrors.join('\n  ')}`);
   process.exit(2);
 }
-const r = checkStoryMarkdown(readFileSync(storyPath, 'utf8'), config);
+const ctx: EpicContext = {};
+if (flags.get('--epic')) ctx.epic = parseFrontMatter(readFileSync(flags.get('--epic')!, 'utf8'));
+if (flags.get('--map')) ctx.map = parseEpicMap(readFileSync(flags.get('--map')!, 'utf8'));
+const label = flags.get('--map-label');
+ctx.approval = {
+  label: label === 'epic-map:approved' || label === 'epic-map:proposed' ? label : null,
+  approved_version: flags.has('--map-approved-version') ? Number(flags.get('--map-approved-version')) : null,
+};
+const r = checkStoryMarkdown(readFileSync(storyPath, 'utf8'), config, ctx);
 for (const e of r.errors) console.log(`ERROR  ${e}`);
 for (const w of r.warnings) console.log(`WARN   ${w}`);
 console.log(r.ready ? 'READY' : 'NOT READY');

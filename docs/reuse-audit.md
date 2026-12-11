@@ -32,7 +32,7 @@ Legend: **as-is** = copy with path changes only; **adapt** = keep logic, move fa
 | `skills/sdlc-merge` | skills | adapt | Gate checks survive; `tallied()` changes to the new verdict marker; GitHub via TokenBroker |
 | `skills/sdlc-conductor` | skills (Flow) | adapt | Gate logic reusable; factory holds/wakes behind harness |
 | `skills/sdlc-coder` | skills (Cody) | adapt | |
-| `skills/sdlc-backlog-github` | skills/board-ops | adapt | Add one-sprint-one-issue lifecycle; no view edits |
+| `skills/sdlc-backlog-github` | skills/board-ops | adapt | Add one-phase-one-issue lifecycle; no view edits |
 | `skills/sdlc-dor-checker` | skills | as-is | Checks against process/ rules |
 | `skills/sdlc-story-breaker`, `sdlc-submit-plan`, `sdlc-triage` | skills (Archie/Flow) | adapt | |
 | `skills/sdlc-onboard` | skills/portal | rewrite | v1 onboarding flow (docs/onboarding.md) |

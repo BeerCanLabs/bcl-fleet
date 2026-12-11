@@ -1,0 +1,100 @@
+# Worked example: the epic map for an adopter multi-environment release pipeline (10 slices, 4 phases).
+# Generated beside it: epic-map-986.svg and epic-map-986.md (node portal/src/epicmap/cli.ts render <this file>).
+kind: epic-map
+template: epic-map-v1
+version: 1
+epic:
+  number: 986
+  repo: BeerCanLabs/agent-factory
+  title: Adopter multi-environment release pipeline
+stories: ["#987", "#988", "#989", "#990", "#991", "#992", "#993", "#994"]
+related:
+  - { refs: ["#984", "#866"], about: "config store" }
+  - { refs: ["#983"], about: "deploy trust" }
+  - { refs: ["#864"], about: "release feed" }
+  - { refs: ["#602", "#626", "#670", "#671", "#672", "#673", "#674"], about: "promotion and rollback" }
+phases:
+  - phase: 1
+    working: "Each environment keeps its config in its own cloud account or project, on AWS and on GCP. A dev job cannot deploy to prod. Each BCL release says whether it breaks anything."
+  - phase: 2
+    working: "The adopter's pipeline deploys one pinned release to a named environment, reading that environment's config from the cloud, with the same image digests everywhere."
+  - phase: 3
+    working: "A new BCL release opens a bump PR. After merge, dev updates on its own. The adopter's agent and skill checks run and show failures. One action rolls an environment back."
+  - phase: 4
+    working: "Stage and prod wait for checks and approval. The adopter's agents and skills promote from dev to stage to prod without changing the factory release. The full epic is delivered."
+slices:
+  - id: A
+    demo: 1
+    name: Config in the cloud (AWS)
+    phase: 1
+    stories: ["#987"]
+    note: "AWS part; #987 split by cloud"
+    demo_line: "the factory reads and writes an environment's config in SSM; the wrong account is refused"
+    depends_on: []
+  - id: B
+    demo: 2
+    name: Config in the cloud (GCP)
+    phase: 1
+    stories: ["#987"]
+    note: "GCP part; #987 split by cloud"
+    demo_line: "the same on GCP, in the project's parameter store"
+    depends_on: []
+  - id: C
+    demo: 3
+    name: Environment-scoped deploy trust
+    phase: 1
+    stories: ["#993"]
+    demo_line: "a dev job cannot assume the prod deploy identity (AWS and GCP)"
+    depends_on: []
+  - id: D
+    demo: 4
+    name: Release compatibility contract
+    phase: 1
+    stories: ["#994"]
+    demo_line: "a release shows its semver, breaking-change flags and its upgrade path"
+    depends_on: []
+  - id: E
+    demo: 5
+    name: Pipeline deploys a pinned release
+    phase: 2
+    stories: ["#988"]
+    demo_line: "the ops-repo workflow deploys the same digests to a named environment from its cloud config"
+    depends_on: [A, B, C]
+  - id: F
+    demo: 6
+    name: Release-bump PR
+    phase: 3
+    stories: ["#989", "#988"]
+    note: "plan-on-PR item moved here from #988"
+    demo_line: "a new BCL release opens a 'bump to vX' PR with notes, flags and the dev plan"
+    depends_on: [E, D]
+  - id: G
+    demo: 7
+    name: Regression harness
+    phase: 3
+    stories: ["#991"]
+    demo_line: "adopter checks run after deploy; a failure is shown and blocks promotion"
+    depends_on: [E]
+  - id: I
+    demo: 8
+    name: One-click rollback
+    phase: 3
+    stories: ["#990"]
+    note: "rollback part; #990 split"
+    demo_line: "one action returns an environment to its previous release digests"
+    depends_on: [E]
+  - id: H
+    demo: 9
+    name: Promotion gates
+    phase: 4
+    stories: ["#990"]
+    note: "gates part; #990 split"
+    demo_line: "dev deploys on merge; stage and prod wait for tests and approval"
+    depends_on: [E, G, C, D]
+  - id: J
+    demo: 10
+    name: Promote adopter agents and skills
+    phase: 4
+    stories: ["#992"]
+    demo_line: "an agent built in dev is promoted to stage; the factory release is unchanged"
+    depends_on: [A, B, G]

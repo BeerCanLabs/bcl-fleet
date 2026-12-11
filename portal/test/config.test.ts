@@ -11,7 +11,7 @@ test('defaults are valid and match process/tunables.md headline values', () => {
   assert.equal(DEFAULTS.review.juror_count, 3);
   assert.equal(DEFAULTS.review.max_retry_loops, 3);
   assert.equal(DEFAULTS.review.diff_split_limit_bytes, 60_000);
-  assert.equal(DEFAULTS.sprint.duration_hours, 4);
+  assert.equal(DEFAULTS.phase.duration_hours, 4);
 });
 
 test('overrides merge onto defaults; arrays replace', () => {
@@ -40,7 +40,7 @@ test('min juror reviews derives from dial', () => {
 test('store versions configs and refuses secrets', async () => {
   const s = new InMemoryConfigStore();
   const v1 = await s.put('widget-shop', { review: { juror_count: 1, keep_threshold: { blocker: 1, bug: 1 } } }, 'pm');
-  const v2 = await s.put('widget-shop', { sprint: { duration_hours: 8 } }, 'pm');
+  const v2 = await s.put('widget-shop', { phase: { duration_hours: 8 } }, 'pm');
   assert.equal(v1.version, 1);
   assert.equal(v2.version, 2);
   assert.equal((await s.history('widget-shop')).length, 2);
@@ -51,9 +51,9 @@ test('store versions configs and refuses secrets', async () => {
 test('file store persists across instances', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'portal-'));
   try {
-    await new FileConfigStore(dir).put('widget-shop', { sprint: { budget_usd: 25 } }, 'pm');
+    await new FileConfigStore(dir).put('widget-shop', { phase: { budget_usd: 25 } }, 'pm');
     const latest = await new FileConfigStore(dir).latest('widget-shop');
-    assert.equal(latest?.overrides.sprint?.budget_usd, 25);
+    assert.equal(latest?.overrides.phase?.budget_usd, 25);
   } finally { await rm(dir, { recursive: true }); }
 });
 
@@ -108,4 +108,10 @@ test('rejects a stale review.dial of docs', () => {
   const errs = validateConfig(resolveConfig({ review: { dial: 'docs' } } as never)).join('\n');
   assert.match(errs, /stale/);
   assert.match(errs, /docs-only/);
+});
+
+test('the old sprint.* keys are refused with a pointer to phase.*', () => {
+  const c = resolveConfig({ sprint: { duration_hours: 8 } } as never);
+  const errs = validateConfig(c).join('\n');
+  assert.match(errs, /sprint\.\* was renamed phase\.\*/);
 });

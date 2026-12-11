@@ -2,6 +2,9 @@
 kind: story
 template: story-v1
 version: 2
+ref: "#42"
+epic: "#40"
+slice: B
 product: widget-shop
 repos: [example-org/widget-shop]
 title: Show order history on the account page

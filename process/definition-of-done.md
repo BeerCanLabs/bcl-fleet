@@ -25,4 +25,4 @@ future capability, explicitly out of v1.**
    revert story.
 6. **Docs updated** where behavior changed (user docs, runbook, or API reference).
 7. **No secret** in the diff, PR text, comments, logs or memory (secrets scan green). See [secrets-rule.md](secrets-rule.md).
-8. **Closed and shown.** The story is closed by the merge and shown at the sprint demo, where the PO accepts it.
+8. **Closed and shown.** The story is closed by the merge and shown at the phase demo, where the PO accepts it.

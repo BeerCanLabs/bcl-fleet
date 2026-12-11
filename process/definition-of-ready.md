@@ -12,10 +12,27 @@ form: [templates/story.schema.json](templates/story.schema.json) (checked by `pr
    test can see it happen) and **testable** (it names how it is verified: unit, integration, e2e, manual check, or
    doc link). "Works well" or "is fast" is not a criterion; "Given 1,000 rows, when the page loads, then it renders
    in under 2 s (e2e timing test)" is.
-4. **Scope.** In scope and out of scope. Fits one PR (under the review split limit) and one sprint.
-5. **Size.** An estimate in hours, used by sprint planning.
+4. **Scope.** In scope and out of scope. Fits one PR (under the review split limit) and one phase.
+5. **Size.** An estimate in hours, used by phase planning.
 6. **Dependencies.** Each named and either done or explicitly stubbed.
 7. **Version.** A version number, bumped on every edit to goal, criteria or scope.
+8. **Epic and slice.** The story names its own issue (`ref`), the epic it belongs to (`epic`) and the slice of that
+   epic's map it is assigned to (`slice`). See [the epic gate](#the-epic-gate).
+
+## The epic gate
+
+A story is Ready only when **all** of these hold, on top of the fields, lenses and signatures:
+
+1. **It belongs to an epic** that uses the [epic template](templates/epic.md) and states a business outcome.
+2. **The epic has an epic map** ([epic-map.md](epic-map.md)) that passes the validator.
+3. **The product team approved that map**: the epic issue carries `epic-map:approved`, and the version approved is the
+   map's current version.
+4. **The story is assigned to a slice** in that map, and that slice lists the story.
+
+A map changed after approval loses Ready for every story of the epic until the product team approves it again.
+Flow re-checks the gate on every `epic-map-changed` and `epic-map-approved` event, and the reference checker applies
+it with the epic, the map and the approval it is given; with none of them, a story is **not** Ready (fail closed).
+Nothing here defines how the product team grooms or collaborates on a map; only that its approval is required.
 
 ## The five lenses
 
@@ -54,5 +71,6 @@ dor:
 
 ## Epics
 
-An epic is Ready when it has an outcome, out-of-scope list, success measure and the product lens signed. Its
-stories each need their own DoR. Template: [templates/epic.md](templates/epic.md).
+An epic is Ready when it has an outcome, out-of-scope list, success measure and the product lens signed, **and** an
+epic map that passes the validator and is approved by the product team at its current version. Its stories each need
+their own DoR, including [the epic gate](#the-epic-gate). Template: [templates/epic.md](templates/epic.md).

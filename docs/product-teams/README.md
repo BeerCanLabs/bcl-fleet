@@ -20,13 +20,21 @@ One row per agent (Flow, Cody, Rev, and Archie if your product enabled it):
 
 ## Your product's settings
 
-Your product's settings (review strictness, number of reviewers, sprint length and budget, who signs stories, and
+Your product's settings (review strictness, number of reviewers, phase length and budget, who signs stories, and
 whether the product deploys) all have sensible defaults. Change them in the portal; you never edit code. The full
 list is in [`process/tunables.md`](../../process/tunables.md).
 
 If your product deploys (the default), a story is not Done until it is deployed to the configured environment (v1
 default: DevSpace) with a passing smoke check. If it does not deploy, turn `deploy.enabled` off; Done then ends at
 merged with green CI. Promoting a build from one environment to another is not in v1.
+
+## Approving an epic map
+
+Before any story of an epic can be Ready, the epic needs an epic map: how many slices (demos) it has and how many
+phases it takes, with a plain "Working at end of phase N" line for each phase. You will find it as a picture on the
+epic issue, with the label `epic-map:proposed`. Read it, then apply `epic-map:approved` if it is right. If the map
+changes later, the label goes back to `proposed` and the epic's stories wait until you approve again. Details:
+[`process/epic-map.md`](../../process/epic-map.md).
 
 ## Writing a story
 

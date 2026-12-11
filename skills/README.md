@@ -10,7 +10,8 @@ See [SKILL_SPEC.md](SKILL_SPEC.md) for the format.
 |---|---|---|
 | [review/](review/) | Juror review of one PR diff (independent findings) and Rev's synthesis | contract draft |
 | [tally/](tally/) | Dedupe and decide findings across jurors; produce the verdict record | contract draft |
-| [board-ops/](board-ops/) | Sprint issue lifecycle, card moves, field updates on the product board | contract draft |
+| [board-ops/](board-ops/) | Phase issue lifecycle, card moves, field updates on the product board | contract draft |
+| [epic-map/](epic-map/) | Check and render an epic map data file; propose it for product-team approval | contract draft |
 | [aws-deploy/](aws-deploy/) | Deploy a merged head to an AWS target the adopter declares | contract draft |
 | [draft/](draft/) | DRAFT (Deployable Reference Architecture Framework) integration | open question |
 

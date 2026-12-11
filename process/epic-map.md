@@ -1,0 +1,125 @@
+# Epic map
+
+An epic map lets the product team see **how many slices an epic has** and **how many phases it needs** before any
+work starts, and approve that picture. This file is the procedure for Archie (or whoever breaks work down when Archie
+is not enabled) and the rules the validator enforces.
+
+```mermaid
+flowchart LR
+  A["Archie writes<br/>the data file"] --> B["Validator<br/>checks the rules"]
+  B --> C["Renderer<br/>makes SVG + table"]
+  C --> D["Product team<br/>approves the map"]
+  D --> E["Stories become Ready"]
+  E --> F["Phases run,<br/>one demo per slice"]
+```
+
+## The three words
+
+| Word | Meaning |
+|---|---|
+| **Slice** | The smallest cluster of work that can be demonstrated. One slice = one demo. |
+| **Phase** | One dependency layer. Slices in a phase depend only on earlier phases, so they can run in parallel. A phase ends with a demo of what is working. |
+| **Demo N** | The slice's number, counted in phase order. The map's headline is `N slices (demos) · M phases`. |
+
+A phase is one block of work and one phase issue ([phases.md](phases.md)). Do not estimate phases separately: the
+number of phases comes only from the dependencies.
+
+## What Archie writes, and what is generated
+
+Archie writes **one file**: the data file `docs/epic-maps/epic-<number>.yaml` in the product repo
+(template: [templates/epic-map.yaml](templates/epic-map.yaml), schema: [templates/epic-map.schema.json](templates/epic-map.schema.json)).
+It holds the epic number and title, the epic's stories, the slices (id, demo number, short name, stories, demo line,
+depends on), the phases (each with its "working at end" line) and related issues.
+
+Everything the product team looks at is **generated from it with no model in the loop**:
+
+| File | What it is |
+|---|---|
+| `epic-<number>.svg` | The picture: headline, phase columns, slice cards with "depends on" chips, a "Working at end of phase N" line under each column, and a "Full epic" box. Renders inline on GitHub. |
+| `epic-<number>.md` | The headline, the SVG, the slice table, the "working at end" lines, related issues, and a Mermaid fallback. |
+
+```bash
+node portal/src/epicmap/cli.ts check  docs/epic-maps/epic-<number>.yaml   # rules + generated files are current
+node portal/src/epicmap/cli.ts render docs/epic-maps/epic-<number>.yaml   # writes the .svg and .md beside it
+```
+
+Archie never writes or edits the `.svg` or `.md`. `check` fails when they are not exactly what the data file renders
+to, so a stale picture cannot be committed. Run `check` in the product repo's CI on every file under `docs/epic-maps/`.
+
+## How to cut the map
+
+1. **List the epic's stories** and the outcome the epic delivers.
+2. **Cut slices.** For each story ask: can part of it be shown on its own? If so it is more than one slice (for
+   example one story split into an AWS slice and a GCP slice). Keep cutting until each slice has one thing a person can
+   see. If two stories are only demonstrable together, they are one slice. Write the demo line as something visible.
+3. **Write the dependencies.** For each slice, list the slices it needs working first.
+4. **Derive the phases.** A slice with no dependencies is in phase 1. Every other slice is in phase
+   `1 + the latest phase among its dependencies`. Do not move a slice later "to balance the load".
+5. **Number the demos** 1..N in phase order.
+6. **Write one "working at end of phase N" line per phase**: a plain sentence saying what the product team will see
+   working.
+7. **Run `check`**, fix every error, then `render`.
+
+A story that lands in more than one slice makes the validator warn: split that issue so each slice has its own story
+before phase planning.
+
+## Rule check (what `check` enforces)
+
+| Rule | Message starts with |
+|---|---|
+| Every slice has a demo line | `demo_line` |
+| No slice depends on a slice in its own phase | `slice X depends on slice Y in the same phase` |
+| A slice's phase is exactly 1 + its latest dependency's phase (phases come from dependencies only) | `slice X is in phase N but its dependencies only require phase M` |
+| No dependency points forward, to an unknown slice, or in a cycle | `later phase`, `unknown slice`, `cycle` |
+| Every story of the epic is in some slice, and slices hold only the epic's stories | `story #N is not in any slice` |
+| Demos are numbered 1..N, once each, in phase order | `demos must be numbered in phase order` |
+| Phases are numbered 1..M, each has at least one slice and a "working at end" line | `phases must be numbered` |
+| With `--epic-stories`, the map and the epic issue list the same stories | `the epic issue does not list` |
+| The generated `.svg` and `.md` are current | `is not what the data file renders to` |
+
+## Showing it on the epic issue
+
+Flow posts one comment on the epic issue that embeds the picture and links the table:
+
+```markdown
+![Epic map](https://github.com/<org>/<repo>/blob/<commit>/docs/epic-maps/epic-<number>.svg?raw=true)
+[Table and text version](https://github.com/<org>/<repo>/blob/<commit>/docs/epic-maps/epic-<number>.md)
+```
+
+The links use the **commit** the map was proposed at, so the version the product team approved never changes under
+them. Flow also sets the label `epic-map:proposed`.
+
+## Approval gate
+
+```mermaid
+flowchart LR
+  P["epic-map:proposed"] -- "a human on the product team<br/>applies the label" --> A["epic-map:approved"]
+  A -- "map changed<br/>(new version on main)" --> P
+  A --> R["Stories can be Ready"]
+  P --> N["Stories are not Ready"]
+```
+
+- The epic issue carries exactly one of `epic-map:proposed` or `epic-map:approved`.
+- **Only a human approves**: the person who applies `epic-map:approved` must hold a role that signs the product lens
+  in the product's `dor.signers`. Flow reverts the label if an agent identity, or someone without that role, applies it.
+  Agents never approve a map.
+- When the label is applied Flow comments the record: map version, commit, approver.
+- **A change after approval needs re-approval.** Any change to the data file on the default branch bumps its `version`;
+  Flow then sets the label back to `epic-map:proposed` and re-checks the epic's stories. A story is Ready only while
+  the label is approved **and** the approved version equals the map's current version, so every story of that epic
+  loses Ready until the product team approves again. Work already merged is not undone; no new story is assigned
+  until the map is approved again.
+- Stories are never planned into a phase unless they are Ready, so this gate sits in front of phase planning
+  ([definition-of-ready.md](definition-of-ready.md#the-epic-gate)).
+
+## Worked example
+
+[`templates/examples/epic-map-986.yaml`](templates/examples/epic-map-986.yaml) is a real epic: 8 stories become
+**10 slices in 4 phases**. Three stories were split because each half can be demoed alone. Its generated output:
+
+![Epic map example](templates/examples/epic-map-986.svg)
+
+The table version, with the Mermaid fallback, is [epic-map-986.md](templates/examples/epic-map-986.md). The test
+suite renders the data file and compares it byte for byte with the committed SVG and Markdown (a golden test), so
+the picture cannot drift from the data. A smaller example used by the Definition of Ready tests is
+[epic-map-40.yaml](templates/examples/epic-map-40.yaml).

@@ -37,7 +37,7 @@ Each layer depends only on the layer below through a written contract. A skill n
 
 | Layer | Owns | Must not contain |
 |---|---|---|
-| [`process/`](process/) | Roles (Flow, Cody, Rev, Archie), workflows, sprint rules, DoR/DoD, quality dial, secrets rule | Code, tool names of a specific harness |
+| [`process/`](process/) | Roles (Flow, Cody, Rev, Archie), workflows, epic maps, phase rules, DoR/DoD, quality dial, secrets rule | Code, tool names of a specific harness |
 | [`skills/`](skills/) | Skill definitions: DRAFT, AWS deploy, review, tally, board ops | Credentials, harness API calls, adopter config |
 | [`access/`](access/) | `token_for(identity, repos, permissions)`, secret-store interface, factory and standalone adapters | Private keys, tokens, real app ids |
 | [`harness/`](harness/) | Event schema, agent message/status schema, loop contract | Copied factory code (link to it instead) |
@@ -50,8 +50,9 @@ Each layer depends only on the layer below through a written contract. A skill n
    harness is wrong. Specs are plain Markdown and YAML/JSON so external harnesses (Claude Desktop, IDE agents) can read them.
 3. **Merge gate:** green CI plus an approval from a reviewer identity distinct from the author on the current head
    (see [`process/quality-dial.md`](process/quality-dial.md)). Docs-only PRs take the same review path as every other PR.
-4. **One sprint, one sprint issue.** See [`process/sprints.md`](process/sprints.md).
-5. **No adopter blur.** BCL instance details stay in `submind-aws`; other adopters' details never enter BeerCanLabs repos.
+4. **One phase, one phase issue.** A phase is one dependency layer of an approved epic map and ends with a demo. See [`process/phases.md`](process/phases.md).
+5. **No story is Ready without an approved epic map.** See [`process/epic-map.md`](process/epic-map.md).
+6. **No adopter blur.** BCL instance details stay in `submind-aws`; other adopters' details never enter BeerCanLabs repos.
 
 ## Minimum Lovable Product
 

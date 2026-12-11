@@ -1,14 +1,14 @@
 id: board-ops
 version: 0.0.1
-summary: Sprint issue lifecycle and card moves on the product's board. Never edits board views.
+summary: Phase issue lifecycle and card moves on the product's board. Never edits board views.
 needs:
   access:
     github: { permissions: { issues: write, organization_projects: write } }
 actions:
-  open-sprint:   { inputs: { required: [product, start, end, stories] }, outputs: { required: [sprint_issue] } }
+  open-phase:    { inputs: { required: [product, epic, phase, start, end, stories] }, outputs: { required: [phase_issue] } }
   move-card:     { inputs: { required: [item, status] }, outputs: { required: [item, status] } }
-  close-sprint:  { inputs: { required: [sprint_issue] }, outputs: { required: [carried_over] } }
+  close-phase:   { inputs: { required: [phase_issue] }, outputs: { required: [carried_over] } }
 rules:
-  - one sprint issue per sprint; statuses Current Sprint -> In Review -> Done
+  - one phase issue per phase; status moves in progress -> In Review -> Done (status option names are the adopter's board; never renamed)
   - never create, edit or delete board views
 errors: [board_not_found, status_unknown, view_edit_refused]

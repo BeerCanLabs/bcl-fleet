@@ -1,0 +1,180 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1488" height="901" viewBox="0 0 1488 901" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="t">Epic map: Adopter multi-environment release pipeline (#986)</title>
+<desc id="d">10 slices (demos) · 4 phases. Phases run left to right; each slice card is one demo and lists the slices it depends on.</desc>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#57606a"/></marker></defs>
+<rect width="1488" height="901" fill="#ffffff"/>
+<text x="24" y="42" font-size="20" font-weight="700" fill="#1f2328">Epic map: Adopter multi-environment release pipeline (#986)</text>
+<text x="24" y="70" font-size="16" font-weight="600" fill="#1d4ed8">10 slices (demos) · 4 phases</text>
+<text x="24" y="88" font-size="12" fill="#57606a">Map version 1. Phases run left to right; slices in one column are independent and can run in parallel.</text>
+<g>
+<rect x="24" y="102" width="288" height="775" rx="10" fill="none" stroke="#d0d7de" stroke-width="1.5"/>
+<text x="36" y="124" font-size="13" font-weight="600" fill="#57606a">Phase 1 · 4 demos, in parallel</text>
+<rect x="36" y="136" width="264" height="148" rx="7" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="46" y="158" font-size="13" font-weight="600" fill="#1d4ed8">Demo 1</text>
+<text x="290" y="158" font-size="11" text-anchor="end" fill="#6e7781">Slice A</text>
+<text x="46" y="179" font-size="13" font-weight="600" fill="#1f2328">Config in the cloud (AWS)</text>
+<text x="46" y="194" font-size="11" fill="#57606a">#987 (AWS part; #987 split by cloud)</text>
+<text x="46" y="214" font-size="12" fill="#1f2328">Demo: the factory reads and writes</text>
+<text x="46" y="230" font-size="12" fill="#1f2328">an environment's config in SSM; the</text>
+<text x="46" y="246" font-size="12" fill="#1f2328">wrong account is refused</text>
+<text x="46" y="268" font-size="11" fill="#6e7781">No dependencies</text>
+<rect x="36" y="294" width="264" height="132" rx="7" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="46" y="316" font-size="13" font-weight="600" fill="#1d4ed8">Demo 2</text>
+<text x="290" y="316" font-size="11" text-anchor="end" fill="#6e7781">Slice B</text>
+<text x="46" y="337" font-size="13" font-weight="600" fill="#1f2328">Config in the cloud (GCP)</text>
+<text x="46" y="352" font-size="11" fill="#57606a">#987 (GCP part; #987 split by cloud)</text>
+<text x="46" y="372" font-size="12" fill="#1f2328">Demo: the same on GCP, in the</text>
+<text x="46" y="388" font-size="12" fill="#1f2328">project's parameter store</text>
+<text x="46" y="410" font-size="11" fill="#6e7781">No dependencies</text>
+<rect x="36" y="436" width="264" height="149" rx="7" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="46" y="458" font-size="13" font-weight="600" fill="#1d4ed8">Demo 3</text>
+<text x="290" y="458" font-size="11" text-anchor="end" fill="#6e7781">Slice C</text>
+<text x="46" y="479" font-size="13" font-weight="600" fill="#1f2328">Environment-scoped deploy</text>
+<text x="46" y="496" font-size="13" font-weight="600" fill="#1f2328">trust</text>
+<text x="46" y="511" font-size="11" fill="#57606a">#993</text>
+<text x="46" y="531" font-size="12" fill="#1f2328">Demo: a dev job cannot assume the</text>
+<text x="46" y="547" font-size="12" fill="#1f2328">prod deploy identity (AWS and GCP)</text>
+<text x="46" y="569" font-size="11" fill="#6e7781">No dependencies</text>
+<rect x="36" y="595" width="264" height="148" rx="7" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="46" y="617" font-size="13" font-weight="600" fill="#1d4ed8">Demo 4</text>
+<text x="290" y="617" font-size="11" text-anchor="end" fill="#6e7781">Slice D</text>
+<text x="46" y="638" font-size="13" font-weight="600" fill="#1f2328">Release compatibility contract</text>
+<text x="46" y="653" font-size="11" fill="#57606a">#994</text>
+<text x="46" y="673" font-size="12" fill="#1f2328">Demo: a release shows its semver,</text>
+<text x="46" y="689" font-size="12" fill="#1f2328">breaking-change flags and its</text>
+<text x="46" y="705" font-size="12" fill="#1f2328">upgrade path</text>
+<text x="46" y="727" font-size="11" fill="#6e7781">No dependencies</text>
+<line x1="36" y1="759" x2="300" y2="759" stroke="#d0d7de"/>
+<text x="36" y="777" font-size="12" fill="#1f2328"><tspan font-weight="700">Working at end of phase 1:</tspan> Each</text>
+<text x="36" y="793" font-size="12" fill="#1f2328">environment keeps its config in its</text>
+<text x="36" y="809" font-size="12" fill="#1f2328">own cloud account or project, on AWS</text>
+<text x="36" y="825" font-size="12" fill="#1f2328">and on GCP. A dev job cannot deploy</text>
+<text x="36" y="841" font-size="12" fill="#1f2328">to prod. Each BCL release says</text>
+<text x="36" y="857" font-size="12" fill="#1f2328">whether it breaks anything.</text>
+</g>
+<line x1="318" y1="490" x2="346" y2="490" stroke="#57606a" stroke-width="2" marker-end="url(#ah)"/>
+<g>
+<rect x="352" y="102" width="288" height="775" rx="10" fill="none" stroke="#d0d7de" stroke-width="1.5"/>
+<text x="364" y="124" font-size="13" font-weight="600" fill="#57606a">Phase 2 · 1 demo</text>
+<rect x="364" y="136" width="264" height="165" rx="7" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="374" y="158" font-size="13" font-weight="600" fill="#1d4ed8">Demo 5</text>
+<text x="618" y="158" font-size="11" text-anchor="end" fill="#6e7781">Slice E</text>
+<text x="374" y="179" font-size="13" font-weight="600" fill="#1f2328">Pipeline deploys a pinned</text>
+<text x="374" y="196" font-size="13" font-weight="600" fill="#1f2328">release</text>
+<text x="374" y="211" font-size="11" fill="#57606a">#988</text>
+<text x="374" y="231" font-size="12" fill="#1f2328">Demo: the ops-repo workflow deploys</text>
+<text x="374" y="247" font-size="12" fill="#1f2328">the same digests to a named</text>
+<text x="374" y="263" font-size="12" fill="#1f2328">environment from its cloud config</text>
+<text x="374" y="285" font-size="11" fill="#6e7781">Depends on</text>
+<rect x="446" y="271" width="21" height="19" rx="4" fill="none" stroke="#8c959f"/>
+<text x="456.5" y="285" font-size="11" text-anchor="middle" fill="#1f2328">A</text>
+<rect x="472" y="271" width="21" height="19" rx="4" fill="none" stroke="#8c959f"/>
+<text x="482.5" y="285" font-size="11" text-anchor="middle" fill="#1f2328">B</text>
+<rect x="498" y="271" width="21" height="19" rx="4" fill="none" stroke="#8c959f"/>
+<text x="508.5" y="285" font-size="11" text-anchor="middle" fill="#1f2328">C</text>
+<line x1="364" y1="759" x2="628" y2="759" stroke="#d0d7de"/>
+<text x="364" y="777" font-size="12" fill="#1f2328"><tspan font-weight="700">Working at end of phase 2:</tspan> The</text>
+<text x="364" y="793" font-size="12" fill="#1f2328">adopter's pipeline deploys one pinned</text>
+<text x="364" y="809" font-size="12" fill="#1f2328">release to a named environment,</text>
+<text x="364" y="825" font-size="12" fill="#1f2328">reading that environment's config</text>
+<text x="364" y="841" font-size="12" fill="#1f2328">from the cloud, with the same image</text>
+<text x="364" y="857" font-size="12" fill="#1f2328">digests everywhere.</text>
+</g>
+<line x1="646" y1="490" x2="674" y2="490" stroke="#57606a" stroke-width="2" marker-end="url(#ah)"/>
+<g>
+<rect x="680" y="102" width="288" height="775" rx="10" fill="none" stroke="#d0d7de" stroke-width="1.5"/>
+<text x="692" y="124" font-size="13" font-weight="600" fill="#57606a">Phase 3 · 3 demos, in parallel</text>
+<rect x="692" y="136" width="264" height="163" rx="7" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="702" y="158" font-size="13" font-weight="600" fill="#1d4ed8">Demo 6</text>
+<text x="946" y="158" font-size="11" text-anchor="end" fill="#6e7781">Slice F</text>
+<text x="702" y="179" font-size="13" font-weight="600" fill="#1f2328">Release-bump PR</text>
+<text x="702" y="194" font-size="11" fill="#57606a">#989, #988 (plan-on-PR item moved here</text>
+<text x="702" y="209" font-size="11" fill="#57606a">from #988)</text>
+<text x="702" y="229" font-size="12" fill="#1f2328">Demo: a new BCL release opens a</text>
+<text x="702" y="245" font-size="12" fill="#1f2328">'bump to vX' PR with notes, flags</text>
+<text x="702" y="261" font-size="12" fill="#1f2328">and the dev plan</text>
+<text x="702" y="283" font-size="11" fill="#6e7781">Depends on</text>
+<rect x="774" y="269" width="21" height="19" rx="4" fill="none" stroke="#8c959f"/>
+<text x="784.5" y="283" font-size="11" text-anchor="middle" fill="#1f2328">E</text>
+<rect x="800" y="269" width="21" height="19" rx="4" fill="none" stroke="#8c959f"/>
+<text x="810.5" y="283" font-size="11" text-anchor="middle" fill="#1f2328">D</text>
+<rect x="692" y="309" width="264" height="148" rx="7" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="702" y="331" font-size="13" font-weight="600" fill="#1d4ed8">Demo 7</text>
+<text x="946" y="331" font-size="11" text-anchor="end" fill="#6e7781">Slice G</text>
+<text x="702" y="352" font-size="13" font-weight="600" fill="#1f2328">Regression harness</text>
+<text x="702" y="367" font-size="11" fill="#57606a">#991</text>
+<text x="702" y="387" font-size="12" fill="#1f2328">Demo: adopter checks run after</text>
+<text x="702" y="403" font-size="12" fill="#1f2328">deploy; a failure is shown and</text>
+<text x="702" y="419" font-size="12" fill="#1f2328">blocks promotion</text>
+<text x="702" y="441" font-size="11" fill="#6e7781">Depends on</text>
+<rect x="774" y="427" width="21" height="19" rx="4" fill="none" stroke="#8c959f"/>
+<text x="784.5" y="441" font-size="11" text-anchor="middle" fill="#1f2328">E</text>
+<rect x="692" y="467" width="264" height="148" rx="7" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="702" y="489" font-size="13" font-weight="600" fill="#1d4ed8">Demo 8</text>
+<text x="946" y="489" font-size="11" text-anchor="end" fill="#6e7781">Slice I</text>
+<text x="702" y="510" font-size="13" font-weight="600" fill="#1f2328">One-click rollback</text>
+<text x="702" y="525" font-size="11" fill="#57606a">#990 (rollback part; #990 split)</text>
+<text x="702" y="545" font-size="12" fill="#1f2328">Demo: one action returns an</text>
+<text x="702" y="561" font-size="12" fill="#1f2328">environment to its previous release</text>
+<text x="702" y="577" font-size="12" fill="#1f2328">digests</text>
+<text x="702" y="599" font-size="11" fill="#6e7781">Depends on</text>
+<rect x="774" y="585" width="21" height="19" rx="4" fill="none" stroke="#8c959f"/>
+<text x="784.5" y="599" font-size="11" text-anchor="middle" fill="#1f2328">E</text>
+<line x1="692" y1="759" x2="956" y2="759" stroke="#d0d7de"/>
+<text x="692" y="777" font-size="12" fill="#1f2328"><tspan font-weight="700">Working at end of phase 3:</tspan> A new BCL</text>
+<text x="692" y="793" font-size="12" fill="#1f2328">release opens a bump PR. After merge,</text>
+<text x="692" y="809" font-size="12" fill="#1f2328">dev updates on its own. The adopter's</text>
+<text x="692" y="825" font-size="12" fill="#1f2328">agent and skill checks run and show</text>
+<text x="692" y="841" font-size="12" fill="#1f2328">failures. One action rolls an</text>
+<text x="692" y="857" font-size="12" fill="#1f2328">environment back.</text>
+</g>
+<line x1="974" y1="490" x2="1002" y2="490" stroke="#57606a" stroke-width="2" marker-end="url(#ah)"/>
+<g>
+<rect x="1008" y="102" width="288" height="775" rx="10" fill="none" stroke="#d0d7de" stroke-width="1.5"/>
+<text x="1020" y="124" font-size="13" font-weight="600" fill="#57606a">Phase 4 · 2 demos, in parallel</text>
+<rect x="1020" y="136" width="264" height="148" rx="7" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="1030" y="158" font-size="13" font-weight="600" fill="#1d4ed8">Demo 9</text>
+<text x="1274" y="158" font-size="11" text-anchor="end" fill="#6e7781">Slice H</text>
+<text x="1030" y="179" font-size="13" font-weight="600" fill="#1f2328">Promotion gates</text>
+<text x="1030" y="194" font-size="11" fill="#57606a">#990 (gates part; #990 split)</text>
+<text x="1030" y="214" font-size="12" fill="#1f2328">Demo: dev deploys on merge; stage</text>
+<text x="1030" y="230" font-size="12" fill="#1f2328">and prod wait for tests and</text>
+<text x="1030" y="246" font-size="12" fill="#1f2328">approval</text>
+<text x="1030" y="268" font-size="11" fill="#6e7781">Depends on</text>
+<rect x="1102" y="254" width="21" height="19" rx="4" fill="none" stroke="#8c959f"/>
+<text x="1112.5" y="268" font-size="11" text-anchor="middle" fill="#1f2328">E</text>
+<rect x="1128" y="254" width="21" height="19" rx="4" fill="none" stroke="#8c959f"/>
+<text x="1138.5" y="268" font-size="11" text-anchor="middle" fill="#1f2328">G</text>
+<rect x="1154" y="254" width="21" height="19" rx="4" fill="none" stroke="#8c959f"/>
+<text x="1164.5" y="268" font-size="11" text-anchor="middle" fill="#1f2328">C</text>
+<rect x="1180" y="254" width="21" height="19" rx="4" fill="none" stroke="#8c959f"/>
+<text x="1190.5" y="268" font-size="11" text-anchor="middle" fill="#1f2328">D</text>
+<rect x="1020" y="294" width="264" height="165" rx="7" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="1030" y="316" font-size="13" font-weight="600" fill="#1d4ed8">Demo 10</text>
+<text x="1274" y="316" font-size="11" text-anchor="end" fill="#6e7781">Slice J</text>
+<text x="1030" y="337" font-size="13" font-weight="600" fill="#1f2328">Promote adopter agents and</text>
+<text x="1030" y="354" font-size="13" font-weight="600" fill="#1f2328">skills</text>
+<text x="1030" y="369" font-size="11" fill="#57606a">#992</text>
+<text x="1030" y="389" font-size="12" fill="#1f2328">Demo: an agent built in dev is</text>
+<text x="1030" y="405" font-size="12" fill="#1f2328">promoted to stage; the factory</text>
+<text x="1030" y="421" font-size="12" fill="#1f2328">release is unchanged</text>
+<text x="1030" y="443" font-size="11" fill="#6e7781">Depends on</text>
+<rect x="1102" y="429" width="21" height="19" rx="4" fill="none" stroke="#8c959f"/>
+<text x="1112.5" y="443" font-size="11" text-anchor="middle" fill="#1f2328">A</text>
+<rect x="1128" y="429" width="21" height="19" rx="4" fill="none" stroke="#8c959f"/>
+<text x="1138.5" y="443" font-size="11" text-anchor="middle" fill="#1f2328">B</text>
+<rect x="1154" y="429" width="21" height="19" rx="4" fill="none" stroke="#8c959f"/>
+<text x="1164.5" y="443" font-size="11" text-anchor="middle" fill="#1f2328">G</text>
+<line x1="1020" y1="759" x2="1284" y2="759" stroke="#d0d7de"/>
+<text x="1020" y="777" font-size="12" fill="#1f2328"><tspan font-weight="700">Working at end of phase 4:</tspan> Stage and</text>
+<text x="1020" y="793" font-size="12" fill="#1f2328">prod wait for checks and approval.</text>
+<text x="1020" y="809" font-size="12" fill="#1f2328">The adopter's agents and skills</text>
+<text x="1020" y="825" font-size="12" fill="#1f2328">promote from dev to stage to prod</text>
+<text x="1020" y="841" font-size="12" fill="#1f2328">without changing the factory release.</text>
+<text x="1020" y="857" font-size="12" fill="#1f2328">The full epic is delivered.</text>
+</g>
+<line x1="1302" y1="490" x2="1330" y2="490" stroke="#57606a" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="1336" y="456" width="120" height="68" rx="8" fill="none" stroke="#15803d" stroke-width="2.5"/>
+<text x="1396" y="486" font-size="14" font-weight="700" text-anchor="middle" fill="#1f2328">Full epic</text>
+<text x="1396" y="506" font-size="11" text-anchor="middle" fill="#57606a">after 10 demos</text>
+</svg>
