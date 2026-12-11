@@ -1,0 +1,36 @@
+# Worked example for the Definition of Ready: a small epic (3 slices, 2 phases).
+kind: epic-map
+template: epic-map-v1
+version: 1
+epic:
+  number: 40
+  repo: example-org/widget-shop
+  title: Customers can self-serve their orders
+stories: ["#41", "#42", "#43"]
+phases:
+  - phase: 1
+    working: "A signed-in customer's orders can be fetched from the orders API, and only the owner's orders come back."
+  - phase: 2
+    working: "A signed-in customer sees their last 20 orders on the account page and can reorder any of them with one click."
+slices:
+  - id: A
+    demo: 1
+    name: Orders API
+    phase: 1
+    stories: ["#41"]
+    demo_line: "a signed-in customer's request returns only their own orders, newest first"
+    depends_on: []
+  - id: B
+    demo: 2
+    name: Order history page
+    phase: 2
+    stories: ["#42"]
+    demo_line: "the account page lists the customer's 20 newest orders with date, total and status"
+    depends_on: [A]
+  - id: C
+    demo: 3
+    name: Reorder from history
+    phase: 2
+    stories: ["#43"]
+    demo_line: "clicking reorder on a past order puts the same items in the cart"
+    depends_on: [A]

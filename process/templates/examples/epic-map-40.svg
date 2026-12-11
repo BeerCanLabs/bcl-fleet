@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="832" height="568" viewBox="0 0 832 568" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="t">Epic map: Customers can self-serve their orders (#40)</title>
+<desc id="d">3 slices (demos) · 2 phases. Phases run left to right; each slice card is one demo and lists the slices it depends on.</desc>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#57606a"/></marker></defs>
+<rect width="832" height="568" fill="#ffffff"/>
+<text x="24" y="42" font-size="20" font-weight="700" fill="#1f2328">Epic map: Customers can self-serve their orders (#40)</text>
+<text x="24" y="70" font-size="16" font-weight="600" fill="#1d4ed8">3 slices (demos) · 2 phases</text>
+<text x="24" y="88" font-size="12" fill="#57606a">Map version 1. Phases run left to right; slices in one column are independent and can run in parallel.</text>
+<g>
+<rect x="24" y="102" width="288" height="442" rx="10" fill="none" stroke="#d0d7de" stroke-width="1.5"/>
+<text x="36" y="124" font-size="13" font-weight="600" fill="#57606a">Phase 1 · 1 demo</text>
+<rect x="36" y="136" width="264" height="148" rx="7" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="46" y="158" font-size="13" font-weight="600" fill="#1d4ed8">Demo 1</text>
+<text x="290" y="158" font-size="11" text-anchor="end" fill="#6e7781">Slice A</text>
+<text x="46" y="179" font-size="13" font-weight="600" fill="#1f2328">Orders API</text>
+<text x="46" y="194" font-size="11" fill="#57606a">#41</text>
+<text x="46" y="214" font-size="12" fill="#1f2328">Demo: a signed-in customer's</text>
+<text x="46" y="230" font-size="12" fill="#1f2328">request returns only their own</text>
+<text x="46" y="246" font-size="12" fill="#1f2328">orders, newest first</text>
+<text x="46" y="268" font-size="11" fill="#6e7781">No dependencies</text>
+<line x1="36" y1="458" x2="300" y2="458" stroke="#d0d7de"/>
+<text x="36" y="476" font-size="12" fill="#1f2328"><tspan font-weight="700">Working at end of phase 1:</tspan> A</text>
+<text x="36" y="492" font-size="12" fill="#1f2328">signed-in customer's orders can be</text>
+<text x="36" y="508" font-size="12" fill="#1f2328">fetched from the orders API, and only</text>
+<text x="36" y="524" font-size="12" fill="#1f2328">the owner's orders come back.</text>
+</g>
+<line x1="318" y1="323" x2="346" y2="323" stroke="#57606a" stroke-width="2" marker-end="url(#ah)"/>
+<g>
+<rect x="352" y="102" width="288" height="442" rx="10" fill="none" stroke="#d0d7de" stroke-width="1.5"/>
+<text x="364" y="124" font-size="13" font-weight="600" fill="#57606a">Phase 2 · 2 demos, in parallel</text>
+<rect x="364" y="136" width="264" height="148" rx="7" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="374" y="158" font-size="13" font-weight="600" fill="#1d4ed8">Demo 2</text>
+<text x="618" y="158" font-size="11" text-anchor="end" fill="#6e7781">Slice B</text>
+<text x="374" y="179" font-size="13" font-weight="600" fill="#1f2328">Order history page</text>
+<text x="374" y="194" font-size="11" fill="#57606a">#42</text>
+<text x="374" y="214" font-size="12" fill="#1f2328">Demo: the account page lists the</text>
+<text x="374" y="230" font-size="12" fill="#1f2328">customer's 20 newest orders with</text>
+<text x="374" y="246" font-size="12" fill="#1f2328">date, total and status</text>
+<text x="374" y="268" font-size="11" fill="#6e7781">Depends on</text>
+<rect x="446" y="254" width="21" height="19" rx="4" fill="none" stroke="#8c959f"/>
+<text x="456.5" y="268" font-size="11" text-anchor="middle" fill="#1f2328">A</text>
+<rect x="364" y="294" width="264" height="148" rx="7" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+<text x="374" y="316" font-size="13" font-weight="600" fill="#1d4ed8">Demo 3</text>
+<text x="618" y="316" font-size="11" text-anchor="end" fill="#6e7781">Slice C</text>
+<text x="374" y="337" font-size="13" font-weight="600" fill="#1f2328">Reorder from history</text>
+<text x="374" y="352" font-size="11" fill="#57606a">#43</text>
+<text x="374" y="372" font-size="12" fill="#1f2328">Demo: clicking reorder on a past</text>
+<text x="374" y="388" font-size="12" fill="#1f2328">order puts the same items in the</text>
+<text x="374" y="404" font-size="12" fill="#1f2328">cart</text>
+<text x="374" y="426" font-size="11" fill="#6e7781">Depends on</text>
+<rect x="446" y="412" width="21" height="19" rx="4" fill="none" stroke="#8c959f"/>
+<text x="456.5" y="426" font-size="11" text-anchor="middle" fill="#1f2328">A</text>
+<line x1="364" y1="458" x2="628" y2="458" stroke="#d0d7de"/>
+<text x="364" y="476" font-size="12" fill="#1f2328"><tspan font-weight="700">Working at end of phase 2:</tspan> A</text>
+<text x="364" y="492" font-size="12" fill="#1f2328">signed-in customer sees their last 20</text>
+<text x="364" y="508" font-size="12" fill="#1f2328">orders on the account page and can</text>
+<text x="364" y="524" font-size="12" fill="#1f2328">reorder any of them with one click.</text>
+</g>
+<line x1="646" y1="323" x2="674" y2="323" stroke="#57606a" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="680" y="289" width="120" height="68" rx="8" fill="none" stroke="#15803d" stroke-width="2.5"/>
+<text x="740" y="319" font-size="14" font-weight="700" text-anchor="middle" fill="#1f2328">Full epic</text>
+<text x="740" y="339" font-size="11" text-anchor="middle" fill="#57606a">after 3 demos</text>
+</svg>

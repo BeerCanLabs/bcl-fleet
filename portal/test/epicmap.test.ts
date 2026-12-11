@@ -1,0 +1,151 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { renderMarkdown, renderMermaid, renderSvg } from '../src/epicmap/render.ts';
+import { checkEpicMap, checkEpicMapText, parseEpicMap, type EpicMap } from '../src/epicmap/validate.ts';
+
+const EX = new URL('../../process/templates/examples/', import.meta.url);
+const read = (n: string) => readFileSync(new URL(n, EX), 'utf8');
+const yaml = read('epic-map-986.yaml');
+const load = (): EpicMap => parseEpicMap(yaml);
+const errs = (m: EpicMap) => checkEpicMap(m).errors.join('\n');
+
+test('the worked example has 10 slices in 4 phases and passes every rule', () => {
+  const m = load();
+  const r = checkEpicMap(m, ['#987', '#988', '#989', '#990', '#991', '#992', '#993', '#994']);
+  assert.deepEqual(r.errors, []);
+  assert.equal(m.slices.length, 10);
+  assert.equal(m.phases.length, 4);
+  assert.equal(r.warnings.length, 3); // #987, #988, #990 each span two slices
+});
+
+test('golden: the committed SVG and Markdown are exactly what the renderer produces', () => {
+  const m = load();
+  assert.equal(renderSvg(m), read('epic-map-986.svg'));
+  assert.equal(renderMarkdown(m, 'epic-map-986.svg'), read('epic-map-986.md'));
+});
+
+test('rendering is deterministic', () => {
+  assert.equal(renderSvg(load()), renderSvg(load()));
+});
+
+test('the SVG carries the headline, phase headers, cards, chips, working lines and the Full epic box', () => {
+  const svg = renderSvg(load());
+  assert.match(svg, /10 slices \(demos\) · 4 phases/);
+  assert.match(svg, /Phase 1 · 4 demos, in parallel/);
+  assert.match(svg, /Phase 2 · 1 demo</);
+  assert.match(svg, /Demo 10/);
+  assert.match(svg, /Depends on/);
+  assert.match(svg, /No dependencies/);
+  assert.match(svg, /Working at end of phase 4:/);
+  assert.match(svg, />Full epic</);
+  assert.match(svg, /after 10 demos/);
+  assert.ok(!/sprint/i.test(svg));
+});
+
+test('the Markdown has the table and a Mermaid fallback with phase subgraphs', () => {
+  const md = renderMarkdown(load(), 'epic-map-986.svg');
+  assert.match(md, /\| Slice \| Phase \| Name \| Stories \| Demo \| Depends on \|/);
+  assert.match(md, /```mermaid\nflowchart LR\n {2}subgraph P1\["Phase 1"\]/);
+  assert.match(md, /D1\["Demo 1 · Config in the cloud \(AWS\)"\]/);
+  assert.match(md, /D5 --> D9/);
+  assert.match(md, /\*\*Working at end of phase 2:\*\*/);
+  assert.ok(renderMermaid(load()).includes('D1 --> D5'));
+});
+
+test('a slice with no demo line is refused', () => {
+  const m = load();
+  (m.slices[0] as { demo_line: string }).demo_line = '';
+  assert.match(errs(m), /demo_line/);
+});
+
+test('a dependency inside the same phase is refused, with a fix', () => {
+  const m = load();
+  m.slices.find((s) => s.id === 'B')!.depends_on = ['A'];
+  assert.match(errs(m), /slice B depends on slice A in the same phase 1/);
+});
+
+test('a slice that could run earlier is refused: phases come from dependencies', () => {
+  const m = load();
+  m.slices.find((s) => s.id === 'J')!.depends_on = ['A', 'B'];
+  assert.match(errs(m), /slice J is in phase 4 but its dependencies only require phase 2/);
+});
+
+test('a slice placed before its dependencies is refused', () => {
+  const m = load();
+  m.slices.find((s) => s.id === 'E')!.phase = 1;
+  m.phases = m.phases.filter((p) => p.phase !== 2);
+  assert.match(errs(m), /phases must be numbered|same phase|later phase/);
+});
+
+test('a story that is in no slice is refused', () => {
+  const m = load();
+  m.stories.push('#999');
+  assert.match(errs(m), /story #999 is not in any slice/);
+});
+
+test('a slice that holds a story outside the epic is refused', () => {
+  const m = load();
+  m.slices[0]!.stories = ['#555'];
+  assert.match(errs(m), /#555, which is not one of the epic's stories/);
+});
+
+test('demos must be numbered in phase order', () => {
+  const m = load();
+  const e = m.slices.find((s) => s.id === 'E')!;
+  const d = m.slices.find((s) => s.id === 'D')!;
+  [e.demo, d.demo] = [d.demo, e.demo]; // Demo 4 now in phase 2, Demo 5 in phase 1
+  assert.match(errs(m), /numbered in phase order/);
+});
+
+test('demo numbers must be unique and gapless', () => {
+  const m = load();
+  m.slices[1]!.demo = 1;
+  assert.match(errs(m), /Demo 1 is used by both/);
+  const m2 = load();
+  m2.slices[9]!.demo = 12;
+  assert.match(errs(m2), /expected Demo 10, found Demo 12/);
+});
+
+test('a dependency cycle, an unknown slice and a missing working line are refused', () => {
+  const m = load();
+  m.slices.find((s) => s.id === 'A')!.depends_on = ['J'];
+  assert.match(errs(m), /later phase|cycle/);
+  const m2 = load();
+  m2.slices[0]!.depends_on = ['Z'];
+  assert.match(errs(m2), /unknown slice Z/);
+  const m3 = load();
+  m3.phases = m3.phases.filter((p) => p.phase !== 3);
+  assert.match(errs(m3), /phases must be numbered|no "working at end" line/);
+});
+
+test('the epic issue story list is cross-checked when given', () => {
+  const r = checkEpicMap(load(), ['#987', '#988']);
+  assert.match(r.errors.join('\n'), /#989, which the epic issue does not list/);
+});
+
+test('the blank template is parsed but not valid', () => {
+  const blank = readFileSync(new URL('../../process/templates/epic-map.yaml', import.meta.url), 'utf8');
+  const r = checkEpicMapText(blank);
+  assert.equal(r.ok, false);
+});
+
+test('every committed epic map under docs/epic-maps and the examples renders to its committed files', () => {
+  const roots = [fileURLToPath(EX), fileURLToPath(new URL('../../docs/epic-maps/', import.meta.url))];
+  for (const root of roots) {
+    let files: string[] = [];
+    try { files = readdirSync(root).filter((f) => (f.endsWith(".yaml") && f.startsWith("epic-map-")) || /^epic-\d+\.yaml$/.test(f)); } catch { continue; }
+    for (const f of files) {
+      const m = parseEpicMap(readFileSync(root + f, 'utf8'));
+      assert.deepEqual(checkEpicMap(m).errors, [], f);
+      const base = f.replace(/\.yaml$/, '');
+      assert.equal(readFileSync(`${root}${base}.svg`, 'utf8'), renderSvg(m), `${base}.svg is stale`);
+      assert.equal(readFileSync(`${root}${base}.md`, 'utf8'), renderMarkdown(m, `${base}.svg`), `${base}.md is stale`);
+    }
+  }
+});
+
+test('no sprint wording in the generated artifacts', () => {
+  assert.ok(!/sprint/i.test(renderMarkdown(load(), 'x.svg')));
+});

@@ -11,7 +11,7 @@ The smallest fleet a product owner would actually want to adopt.
    - which DoR template the product uses;
    - which optional agents it enables (Archie).
    Registration is what grants the fleet access: `access/` mints tokens only for repos a registered product claims.
-2. **DoR templates.** Story, epic and sprint templates in `process/templates/` with the required fields and who signs each.
+2. **DoR templates.** Story, epic, epic-map and phase templates in `process/templates/` with the required fields and who signs each.
 3. **Agents.**
    - **Required:** Flow (conductor / Scrum Master), Cody (coder), Rev (reviewer + jury).
    - **Optional:** Archie (architect: spikes, grooming, deploy gates).

@@ -4,6 +4,9 @@
 kind: story
 template: story-v1
 version: 1
+ref: "#<n>"                 # this story's own issue
+epic: "#<n>"                # the epic it belongs to; the epic needs an approved epic map
+slice: "<slice id>"         # the slice of that map this story is assigned to
 product: "<product-id>"
 repos: ["<org/repo>"]
 title: "<short title>"

@@ -6,9 +6,20 @@ import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import { type ProductConfig, DEFAULTS, LENSES } from '../config/schema.ts';
 import { type Schema, validateSchema } from './jsonschema.ts';
+import { type EpicMap, checkEpicMap } from '../epicmap/validate.ts';
 
 const TEMPLATES = new URL('../../../process/templates/', import.meta.url);
 const loadSchema = (name: string) => JSON.parse(readFileSync(fileURLToPath(new URL(name, TEMPLATES)), 'utf8')) as Schema;
+
+/** What the harness knows about the story's epic. Without it a story cannot be Ready (fail closed). */
+export interface EpicContext {
+  /** Parsed header of the epic (process/templates/epic.md). */
+  epic?: Record<string, unknown>;
+  /** The epic's map data file, parsed. */
+  map?: EpicMap;
+  /** Approval state of the map: the epic issue's label and the map version the product team approved. */
+  approval?: { label: 'epic-map:approved' | 'epic-map:proposed' | null; approved_version: number | null };
+}
 
 export interface DorResult { ready: boolean; errors: string[]; warnings: string[] }
 
@@ -26,7 +37,7 @@ const PLACEHOLDER = /<[^>]+>/;
 
 interface Signature { role: string; signer: string; lenses: string[]; version: number }
 
-export function checkStory(header: Record<string, unknown>, config: ProductConfig = DEFAULTS): DorResult {
+export function checkStory(header: Record<string, unknown>, config: ProductConfig = DEFAULTS, ctx: EpicContext = {}): DorResult {
   const errors: string[] = [];
   const warnings: string[] = [];
   const kind = header.kind === 'epic' ? 'epic' : 'story';
@@ -34,6 +45,8 @@ export function checkStory(header: Record<string, unknown>, config: ProductConfi
 
   const placeholders = JSON.stringify(header).match(/<[^<>"]+>/g);
   if (placeholders) errors.push(`unfilled template placeholders: ${[...new Set(placeholders)].slice(0, 5).join(' ')}`);
+
+  errors.push(...checkEpicGate(kind, header, ctx));
 
   if (kind === 'story') {
     for (const ac of (header.acceptance_criteria as Array<Record<string, string>> | undefined) ?? []) {
@@ -66,7 +79,44 @@ export function checkStory(header: Record<string, unknown>, config: ProductConfi
   return { ready: errors.length === 0, errors, warnings };
 }
 
-export function checkStoryMarkdown(markdown: string, config?: ProductConfig): DorResult {
-  try { return checkStory(parseFrontMatter(markdown), config); }
+const refNumber = (ref: unknown): number | null => { const m = /^#(\d+)$/.exec(String(ref ?? '')); return m ? Number(m[1]) : null; };
+
+/**
+ * Epic gate of the Definition of Ready (process/definition-of-ready.md). A story is Ready only if its epic uses the epic
+ * template with a business outcome, the epic's map passes the epic-map validator and the product team approved this
+ * version of it, and the story sits in a slice of that map. An epic is Ready only with an approved, valid map.
+ */
+export function checkEpicGate(kind: 'story' | 'epic', header: Record<string, unknown>, ctx: EpicContext): string[] {
+  const e: string[] = [];
+  const epic = kind === 'epic' ? header : ctx.epic;
+  const epicRef = kind === 'epic' ? `#${String(header.number)}` : String(header.epic ?? '');
+  if (!epic) { e.push(`epic ${epicRef || '(none)'} was not found: a story is Ready only inside an epic that uses the epic template`); return e; }
+  if (kind === 'story') {
+    const epicErrors = validateSchema(loadSchema('epic.schema.json'), epic);
+    for (const x of epicErrors) e.push(`epic ${epicRef}: ${x}`);
+    const ph = JSON.stringify(epic).match(/<[^<>"]+>/g);
+    if (ph) e.push(`epic ${epicRef}: unfilled template placeholders ${[...new Set(ph)].slice(0, 3).join(' ')}`);
+    if (refNumber(header.epic) !== epic.number) e.push(`story says it belongs to epic ${epicRef} but the epic found is #${String(epic.number)}`);
+  }
+  const map = ctx.map;
+  if (!map) { e.push(`epic ${epicRef} has no epic map: write one (process/epic-map.md) and get it approved`); return e; }
+  const r = checkEpicMap(map, Array.isArray(epic.stories) ? (epic.stories as string[]) : undefined);
+  for (const x of r.errors) e.push(`epic map: ${x}`);
+  if (map.epic?.number !== epic.number) e.push(`epic map is for epic #${String(map.epic?.number)}, not ${epicRef}`);
+  const ap = ctx.approval;
+  if (ap?.label !== 'epic-map:approved') e.push(`epic map is not approved (label ${ap?.label ?? 'none'}): the product team must approve it first`);
+  else if (ap.approved_version !== map.version) e.push(`epic map changed after approval (approved version ${ap.approved_version ?? 'none'}, map is version ${map.version}): not Ready until the product team approves it again`);
+  if (kind === 'story') {
+    const ref = String(header.ref ?? '');
+    if (!map.stories.includes(ref)) e.push(`story ${ref} is not one of the epic map's stories`);
+    const slice = map.slices.find((s) => s.id === header.slice);
+    if (!slice) e.push(`story is assigned to slice ${String(header.slice)}, which is not in the epic map`);
+    else if (!slice.stories.includes(ref)) e.push(`slice ${slice.id} of the epic map does not include story ${ref}`);
+  }
+  return e;
+}
+
+export function checkStoryMarkdown(markdown: string, config?: ProductConfig, ctx?: EpicContext): DorResult {
+  try { return checkStory(parseFrontMatter(markdown), config, ctx); }
   catch (err) { return { ready: false, errors: [(err as Error).message], warnings: [] }; }
 }

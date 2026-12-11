@@ -23,7 +23,7 @@ export interface ProductConfig {
     min_juror_reviews: number | null;
     round_budget_usd: number | null;
   };
-  sprint: { duration_hours: number; budget_usd: number | null; budget_warn_pct: number };
+  phase: { duration_hours: number; budget_usd: number | null; budget_warn_pct: number };
   dor: { template: string; signers: SignerRule[]; allow_same_person_multiple_roles: boolean };
   /** Whether the product deploys, and to which single environment (v1 default: DevSpace). Promotion is out of v1. */
   deploy: { enabled: boolean; environment: string };
@@ -48,7 +48,7 @@ export const DEFAULTS: ProductConfig = Object.freeze({
     min_juror_reviews: null,
     round_budget_usd: null,
   },
-  sprint: { duration_hours: 4, budget_usd: null, budget_warn_pct: 80 },
+  phase: { duration_hours: 4, budget_usd: null, budget_warn_pct: 80 },
   dor: {
     template: 'story-v1',
     signers: [
@@ -113,6 +113,7 @@ export function validateConfig(c: ProductConfig): string[] {
     }
   };
   walk(c, DEFAULTS, '');
+  if ('sprint' in (c as object)) e.push('sprint.* was renamed phase.* (duration_hours, budget_usd, budget_warn_pct)');
 
   const r = c.review;
   if ((r.dial as string) === 'docs') e.push('review.dial "docs" is stale: docs-only PRs use the same review plan as every other PR');
@@ -129,10 +130,10 @@ export function validateConfig(c: ProductConfig): string[] {
   if (r.min_juror_reviews !== null) int(r.min_juror_reviews, 0, r.juror_count, 'review.min_juror_reviews');
   numOrNull(r.round_budget_usd, 'review.round_budget_usd');
 
-  if (typeof c.sprint.duration_hours !== 'number' || c.sprint.duration_hours < 1 || c.sprint.duration_hours > 40)
-    e.push('sprint.duration_hours must be 1-40');
-  numOrNull(c.sprint.budget_usd, 'sprint.budget_usd');
-  int(c.sprint.budget_warn_pct, 1, 100, 'sprint.budget_warn_pct');
+  if (typeof c.phase.duration_hours !== 'number' || c.phase.duration_hours < 1 || c.phase.duration_hours > 40)
+    e.push('phase.duration_hours must be 1-40');
+  numOrNull(c.phase.budget_usd, 'phase.budget_usd');
+  int(c.phase.budget_warn_pct, 1, 100, 'phase.budget_warn_pct');
 
   if (!Array.isArray(c.dor.signers) || c.dor.signers.length === 0) e.push('dor.signers must list at least one signer');
   else {
