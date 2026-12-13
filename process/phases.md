@@ -1,3 +1,4 @@
+<!-- rule-owner: agent -->
 # Phases
 
 A **phase** is one dependency layer of an **approved epic map** ([epic-map.md](epic-map.md)). It ends with a demo of what
@@ -35,6 +36,7 @@ Ready includes the epic gate ([definition-of-ready.md](definition-of-ready.md#th
 - The PO's availability for the demo sets the end of the block, so the demo happens live.
 
 ## Budget caps spend
+<!-- rule-owner: dale -->
 
 - `phase.budget_usd` (default **unset** = no cap; a product that sets it gets a hard cap) is the most the fleet may
   spend on model and compute calls during the phase.

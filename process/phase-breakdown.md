@@ -1,3 +1,4 @@
+<!-- rule-owner: agent -->
 # Phase breakdown
 
 How a PRD or product roadmap becomes a map the product trio (tech lead, PM, UX designer) can read at a glance. AI writes the code; humans have to be able to say what is shipping.

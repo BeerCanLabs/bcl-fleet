@@ -1,3 +1,4 @@
+<!-- rule-owner: agent -->
 # Quality dial
 
 The **written spec is the source of truth**: the story's acceptance criteria plus this file. Any harness, including
@@ -14,6 +15,7 @@ Every PR, including a docs-only change, takes this path. Juror count comes only 
 reviews alone). There is no docs-only merge exception.
 
 ## Rev quality gate (see docs/rev-flip.md)
+<!-- rule-owner: dale -->
 
 1. `review.juror_count` jurors review the PR diff **directly** and independently against the story and the severity
    rubric, each producing its own findings. When the count is 0, Rev reviews alone. Jurors use
@@ -26,6 +28,7 @@ reviews alone). There is no docs-only merge exception.
    to Cody.
 
 ## Merge gate
+<!-- rule-owner: dale -->
 
 Green required checks plus an approval on the current head from a reviewer identity distinct from the author,
 carrying the verdict record. A clean rebase keeps the approval; a code-changing conflict needs a fresh review.

@@ -1,3 +1,4 @@
+<!-- rule-owner: agent -->
 # Delivery workflow: Ready story to Done
 
 This file is the source of truth for how a story moves. Any harness (an agent platform, a CI runner, an IDE agent,

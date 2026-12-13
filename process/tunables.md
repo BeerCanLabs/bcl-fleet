@@ -1,3 +1,4 @@
+<!-- rule-owner: agent -->
 # Tunables (per-product configuration)
 
 Every setting below lives in the Product Portal as per-product configuration. The **default** column is what code
@@ -43,6 +44,7 @@ A phase is one dependency layer of an approved epic map and ends with a demo (se
 | `dor.allow_same_person_multiple_roles` | bool | `false` | One person may sign as two roles. |
 
 ## Deploy
+<!-- rule-owner: dale -->
 
 The Definition of Done asks whether the product has a deploy environment, not whether it skips a step. v1 assumes
 DevSpace as that environment. Promotion from a lower environment to an upper environment is out of v1.
@@ -53,6 +55,7 @@ DevSpace as that environment. Promotion from a lower environment to an upper env
 | `deploy.environment` | lowercase slug | `devspace` | The product's (single) deploy environment. Required and must match `^[a-z][a-z0-9-]{0,62}$` when `deploy.enabled` is true; ignored for Done when disabled, but still stored as a slug. |
 
 ## Access and repos
+<!-- rule-owner: dale -->
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
