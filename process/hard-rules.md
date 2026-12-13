@@ -1,3 +1,4 @@
+<!-- rule-owner: dale -->
 # Hard rules
 
 These hold for every product, every harness and every agent. No configuration can turn them off.

@@ -1,3 +1,4 @@
+<!-- rule-owner: agent -->
 # Epic map
 
 An epic map lets the product team see **how many slices an epic has** and **how many phases it needs** before any
@@ -90,6 +91,7 @@ The links use the **commit** the map was proposed at, so the version the product
 them. Flow also sets the label `epic-map:proposed`.
 
 ## Approval gate
+<!-- rule-owner: dale -->
 
 ```mermaid
 flowchart LR

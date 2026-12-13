@@ -1,3 +1,4 @@
+<!-- rule-owner: agent -->
 # Definition of Ready
 
 A story may start only when it passes every **required field** and every **lens** below, and every signer the product
@@ -20,6 +21,7 @@ form: [templates/story.schema.json](templates/story.schema.json) (checked by `pr
    epic's map it is assigned to (`slice`). See [the epic gate](#the-epic-gate).
 
 ## The epic gate
+<!-- rule-owner: dale -->
 
 A story is Ready only when **all** of these hold, on top of the fields, lenses and signatures:
 
@@ -48,6 +50,7 @@ signature and from which role; the lenses themselves are fixed by the process.
 | **Testability** | How each criterion is verified, what test data is needed, and, if the product deploys, the smoke check that proves it in the configured environment. | Tech lead or QA |
 
 ## Signers are configurable per product
+<!-- rule-owner: dale -->
 
 The Product Portal stores, per product, a `dor.signers` list (see [tunables.md](tunables.md)):
 

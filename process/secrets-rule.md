@@ -1,3 +1,4 @@
+<!-- rule-owner: dale -->
 # Secrets rule (hard rule)
 
 **Skills and agents must reject any write of a secret to text files, config or agent-accessible storage.**
