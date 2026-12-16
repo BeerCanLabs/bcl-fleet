@@ -1,39 +1,62 @@
 <!-- rule-owner: agent -->
 # Phases
 
-A **phase** is one dependency layer of an **approved epic map** ([epic-map.md](epic-map.md)). It ends with a demo of what
-is working. The phase's time box is `phase.duration_hours` ([tunables.md](tunables.md)). How a PRD becomes epics and
-maps is in [phase-breakdown.md](phase-breakdown.md).
+A **phase** is one dependency layer of an **approved epic map** ([epic-map.md](epic-map.md)). It is the grouping
+and the demo unit for the slices the map places there. It is not a time box and not a calendar slot. The minimum
+number of phases in an epic equals the longest chain of dependent slices on that map. That count is derived from
+the chain (`phase = 1 + the latest phase among a slice's dependencies`; a slice with none is phase 1), never from
+a calendar or an estimate. An epic may be one demonstrable chunk (one phase) or many.
+
+Each slice ends with a live demo the product owner accepts. A slice may start once every slice it depends on has
+been demoed and accepted. It does not wait for unrelated slices, including other slices in an earlier phase.
+Independent slices can be worked and demonstrated at any time without waiting. Dependent slices are a chain and
+are demonstrated in order: each demo is accepted before the slice that depends on it starts.
+
+How a PRD becomes epics and maps is in [phase-breakdown.md](phase-breakdown.md). An optional time box, set only
+when the product owner wants one for this phase, is `phase.duration_hours` ([tunables.md](tunables.md)).
 
 ```mermaid
 flowchart LR
   A[Epic map<br/>approved by the product team] --> B[Phase planning]
   B --> C[The phase<br/>Flow runs the delivery loop]
-  C --> D[Phase demo<br/>what is working now]
+  C --> D[Slice demos<br/>owner accepts each one]
   D --> E[Retro]
-  E -- next layer --> B
+  E -- next slices whose<br/>dependencies are accepted --> B
 ```
 
 ## On demand, not on a calendar
 
-A phase is a **block of time the product owner schedules**, not a recurring calendar slot. There is no phase until the
-PO starts one. Two phases can be a day apart or a month apart. Phase N of a map can start only when phase N-1 has been
-demoed and accepted, because phase N's slices depend on what phase N-1 delivers.
+There is no phase until the product owner starts one. The owner chooses when. Two phases can be a day apart or a
+month apart. Nothing on a clock opens the next phase.
+
+A slice may be assigned only after every slice in its `depends_on` list has been demoed and accepted. Slices with
+no dependency between them do not wait for each other. The phase stays the grouping the map computed and the unit
+the phase issue tracks. It is not a gate that holds every later slice until every slice in the previous phase is
+accepted.
 
 ## What goes in a phase
 
 The phase holds the slices the approved epic map puts in that phase, and the stories behind them. The map decides
-the scope; planning does not move a slice to another phase. If a slice does not fit, the slice is cut smaller on the
-map and the map is approved again ([epic-map.md](epic-map.md#approval-gate)). Only Ready stories enter a phase, and
-Ready includes the epic gate ([definition-of-ready.md](definition-of-ready.md#the-epic-gate)).
+the scope; planning does not move a slice to another phase to balance a clock or a load. Only Ready stories enter
+a phase, and Ready includes the epic gate ([definition-of-ready.md](definition-of-ready.md#the-epic-gate)).
 
-## Duration sizes the stories
+When this phase has no time box, a slice is not cut smaller, refused, or split to fit a duration. When the owner
+has set a time box and a slice does not fit it, the slice is cut smaller on the map and the map is approved again
+([epic-map.md](epic-map.md#approval-gate)).
 
-- `phase.duration_hours` (default **4**) is the length of the block.
-- Flow only plans stories it expects to finish (reach Done: merged, and deployed to the configured environment when
-  the product deploys) inside the block, using the story's size estimate. A story too big for one phase is not
-  Ready: it is split first (Archie or the author), and the epic map is updated to match.
-- The PO's availability for the demo sets the end of the block, so the demo happens live.
+## Time box is optional
+
+- `phase.duration_hours` has no default. It stays unset unless the product owner sets a time box for this phase
+  at phase start. Flow records the value, or that it is unset, on the phase issue. Code reads that record and
+  never fills in a duration.
+- When it is unset, the phase runs until each of its slices has been demoed and the owner has accepted the demo.
+  Flow may add up the stories' size estimates and tell the owner roughly how long those slices should take. It
+  does not refuse, trim, or split work to fit a time box that was not set.
+- When the owner sets one, Flow only plans stories it expects to finish (reach Done: merged, and deployed to the
+  configured environment when the product deploys) inside that box, using each story's size estimate. A story too
+  big for that box is not Ready: it is split first (Archie or the author), and the epic map is updated to match.
+- The demo is live either way. The owner's availability is when the demo happens. A time box, if set, limits what
+  planning accepts. It does not replace the demo, and it does not make the next slice wait for unrelated work.
 
 ## Budget caps spend
 <!-- rule-owner: dale -->
@@ -47,12 +70,14 @@ Ready includes the epic gate ([definition-of-ready.md](definition-of-ready.md#th
 ## One phase, one phase issue
 
 Each phase gets exactly one tracking issue on the product's board ([templates/phase.md](templates/phase.md)). Flow
-opens it at phase start and closes it after the retro. Its board status moves through three stages:
+opens it when the owner starts the phase and closes it after the retro. The time box, if the owner set one, is
+recorded on this issue at phase start. Unset means the phase has no time box. Its board status moves through three
+stages:
 
 | Stage | Phase issue status |
 |---|---|
-| Planning and the block itself | in progress (the board's "current" status) |
-| Demo and retro | *In Review* |
+| Planning and the work itself | in progress (the board's "current" status) |
+| Demos and retro | *In Review* |
 | Retro closed | *Done* |
 
 The board's status option names belong to the adopter's board; the fleet maps them and never renames them. A
@@ -61,18 +86,23 @@ the epic issue are named on the phase issue.
 
 ## Planning before, demo after
 
-1. **Phase planning** (start of the block). Flow takes the approved map's slices for this phase, checks every story is
-   Ready, and checks the stories fit `phase.duration_hours` and `phase.budget_usd`. The PO confirms or sends a slice
-   back to be cut smaller. The confirmed list and the budget go on the phase issue.
-2. **The block.** Flow runs the delivery loop ([workflow.md](workflow.md)).
-3. **Phase demo** (end of the block). Flow shows each slice's demo: what the map's "Working at end of phase" line
-   promised, running. Each story that is Done is shown (merged, and deployed with a passing smoke check when the
-   product deploys). The PO accepts or reopens each one.
+1. **Phase planning** (when the owner starts the phase). Flow takes the approved map's slices for this phase,
+   checks every story is Ready, and checks the stories against `phase.budget_usd`. If the phase issue records a
+   time box, Flow also checks the stories fit `phase.duration_hours`, and the owner confirms or sends a slice back
+   to be cut smaller. If no time box is set, Flow reports the sum of the size estimates and does not drop, trim,
+   or split stories to fit a clock. The confirmed list, the estimate, the time box or "unset", and the budget go
+   on the phase issue.
+2. **The work.** Flow runs the delivery loop ([workflow.md](workflow.md)). A slice is assigned only once the
+   slices it depends on are demoed and accepted.
+3. **Demos.** Flow shows each slice's demo: what the map's "Working at end of phase" line promised for this layer,
+   running. Each story that is Done is shown (merged, and deployed with a passing smoke check when the product
+   deploys). The owner accepts or reopens each slice. With no time box, the phase runs until those demos are
+   accepted. With a time box, the demos are still live; planning had already kept the stories inside the box.
 4. **Retro.** Carry-overs (with why), spend versus budget, and any process change. Process changes are made by PR to
    this repo or the product's configuration, never silently.
 
 ## Other rules
 
-- **Carry-over:** a story not Done at phase end returns to the backlog with a note on why. If the
+- **Carry-over:** a story not Done when its slice's demo is due returns to the backlog with a note on why. If the
   carry-over moves a slice's demo to a later phase, the epic map changes and needs approval again.
 - **Board views are the owner's.** Agents move cards and set fields; they never create or edit board views.

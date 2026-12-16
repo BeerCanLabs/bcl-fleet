@@ -1,4 +1,4 @@
-# Worked example: the epic map for an adopter multi-environment release pipeline (10 slices, 4 phases).
+# Worked example: the epic map for an adopter multi-environment release pipeline (10 slices, 4 phases, the longest chain).
 # Generated beside it: epic-map-986.svg and epic-map-986.md (node portal/src/epicmap/cli.ts render <this file>).
 kind: epic-map
 template: epic-map-v1

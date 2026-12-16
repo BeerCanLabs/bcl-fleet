@@ -20,8 +20,10 @@ One row per agent (Flow, Cody, Rev, and Archie if your product enabled it):
 
 ## Your product's settings
 
-Your product's settings (review strictness, number of reviewers, phase length and budget, who signs stories, and
-whether the product deploys) all have sensible defaults. Change them in the portal; you never edit code. The full
+Your product's settings (review strictness, number of reviewers, phase budget, who signs stories, and
+whether the product deploys) have defaults. A phase has no preset length: it runs until its slices are demoed
+and accepted unless you set a time box for that phase. The number of phases is the longest chain of dependent
+slices on the epic map, not a clock. Change settings in the portal; you never edit code. The full
 list is in [`process/tunables.md`](../../process/tunables.md).
 
 If your product deploys (the default), a story is not Done until it is deployed to the configured environment (v1
@@ -31,7 +33,8 @@ merged with green CI. Promoting a build from one environment to another is not i
 ## Approving an epic map
 
 Before any story of an epic can be Ready, the epic needs an epic map: how many slices (demos) it has and how many
-phases it takes, with a plain "Working at end of phase N" line for each phase. You will find it as a picture on the
+phases it takes. That phase count is the longest chain of dependent slices, not a time box, with a plain
+"Working at end of phase N" line for each phase. You will find it as a picture on the
 epic issue, with the label `epic-map:proposed`. Read it, then apply `epic-map:approved` if it is right. If the map
 changes later, the label goes back to `proposed` and the epic's stories wait until you approve again. Details:
 [`process/epic-map.md`](../../process/epic-map.md).

@@ -19,11 +19,14 @@ flowchart LR
 | Word | Meaning |
 |---|---|
 | **Slice** | The smallest cluster of work that can be demonstrated. One slice = one demo. |
-| **Phase** | One dependency layer. Slices in a phase depend only on earlier phases, so they can run in parallel. A phase ends with a demo of what is working. |
-| **Demo N** | The slice's number, counted in phase order. The map's headline is `N slices (demos) · M phases`. |
+| **Phase** | One dependency layer, not a time box. The minimum number of phases equals the longest chain of dependent slices. A slice with no dependencies is phase 1; every other slice is in phase `1 + the latest phase among its dependencies`. Slices in a phase depend only on earlier phases, so slices that do not depend on each other can run without waiting. Each slice is demoed and accepted before any slice that depends on it starts. The phase is the grouping and the demo unit. |
+| **Demo N** | The slice's number, counted in phase order. The map's headline is `N slices (demos) · M phases (longest chain)`. |
 
-A phase is one block of work and one phase issue ([phases.md](phases.md)). Do not estimate phases separately: the
-number of phases comes only from the dependencies.
+A phase is the grouping and the demo unit, and one phase issue ([phases.md](phases.md)). It is not a time box. Do
+not estimate phases and do not add phases to fill a calendar: the number of phases is the longest chain of
+dependent slices. An epic may be one demonstrable chunk (one phase) or many. A slice waits only for the slices it
+depends on, not for unrelated slices in an earlier phase. Independent slices can be worked and demonstrated at any
+time without waiting.
 
 ## What Archie writes, and what is generated
 
@@ -54,8 +57,11 @@ to, so a stale picture cannot be committed. Run `check` in the product repo's CI
    example one story split into an AWS slice and a GCP slice). Keep cutting until each slice has one thing a person can
    see. If two stories are only demonstrable together, they are one slice. Write the demo line as something visible.
 3. **Write the dependencies.** For each slice, list the slices it needs working first.
-4. **Derive the phases.** A slice with no dependencies is in phase 1. Every other slice is in phase
-   `1 + the latest phase among its dependencies`. Do not move a slice later "to balance the load".
+4. **Derive the phases.** The minimum number of phases equals the longest chain of dependent slices. A slice with
+   no dependencies is in phase 1. Every other slice is in phase `1 + the latest phase among its dependencies`.
+   That derivation is the chain: do not add a phase for a calendar or an estimate, and do not move a slice later
+   "to balance the load". An epic may be one phase or many. Dependent slices are demonstrated in order; independent
+   slices do not wait on each other.
 5. **Number the demos** 1..N in phase order.
 6. **Write one "working at end of phase N" line per phase**: a plain sentence saying what the product team will see
    working.
@@ -70,7 +76,8 @@ before phase planning.
 |---|---|
 | Every slice has a demo line | `demo_line` |
 | No slice depends on a slice in its own phase | `slice X depends on slice Y in the same phase` |
-| A slice's phase is exactly 1 + its latest dependency's phase (phases come from dependencies only) | `slice X is in phase N but its dependencies only require phase M` |
+| A slice's phase is exactly 1 + its latest dependency's phase. The phase count is the longest chain of dependent slices, not a calendar or an estimate | `slice X is in phase N but its dependencies only require phase M` |
+| The number of phases equals that longest chain | `longest chain of dependent slices is` |
 | No dependency points forward, to an unknown slice, or in a cycle | `later phase`, `unknown slice`, `cycle` |
 | Every story of the epic is in some slice, and slices hold only the epic's stories | `story #N is not in any slice` |
 | Demos are numbered 1..N, once each, in phase order | `demos must be numbered in phase order` |
@@ -117,7 +124,7 @@ flowchart LR
 ## Worked example
 
 [`templates/examples/epic-map-986.yaml`](templates/examples/epic-map-986.yaml) is a real epic: 8 stories become
-**10 slices in 4 phases**. Three stories were split because each half can be demoed alone. Its generated output:
+**10 slices in 4 phases**, and 4 is the longest chain of dependent slices, not a time box. Three stories were split because each half can be demoed alone. Its generated output:
 
 ![Epic map example](templates/examples/epic-map-986.svg)
 

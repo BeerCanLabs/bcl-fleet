@@ -2,8 +2,9 @@
 # Commit it at docs/epic-maps/epic-<number>.yaml in the product repo. The SVG and Markdown beside it are generated:
 #   node portal/src/epicmap/cli.ts render docs/epic-maps/epic-<number>.yaml
 # Rules (checked by `cli.ts check`, see process/epic-map.md): every slice has a demo line; no slice depends on a slice
-# in its own phase; each slice's phase is 1 + the latest phase among its dependencies (1 when it has none); every
-# story of the epic is in some slice; demos are numbered 1..N in phase order. Replace every <...>.
+# in its own phase; each slice's phase is 1 + the latest phase among its dependencies (1 when it has none). The
+# number of phases is that longest chain, not a calendar or an estimate. Every story of the epic is in some slice;
+# demos are numbered 1..N in phase order. Replace every <...>.
 kind: epic-map
 template: epic-map-v1
 version: 1                      # bump on every change to a slice, phase, dependency, demo line or story

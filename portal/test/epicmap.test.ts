@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { renderMarkdown, renderMermaid, renderSvg } from '../src/epicmap/render.ts';
-import { checkEpicMap, checkEpicMapText, parseEpicMap, type EpicMap } from '../src/epicmap/validate.ts';
+import { checkEpicMap, checkEpicMapText, longestChain, parseEpicMap, type EpicMap } from '../src/epicmap/validate.ts';
 
 const EX = new URL('../../process/templates/examples/', import.meta.url);
 const read = (n: string) => readFileSync(new URL(n, EX), 'utf8');
@@ -17,6 +17,7 @@ test('the worked example has 10 slices in 4 phases and passes every rule', () =>
   assert.deepEqual(r.errors, []);
   assert.equal(m.slices.length, 10);
   assert.equal(m.phases.length, 4);
+  assert.equal(longestChain(m.slices), 4);
   assert.equal(r.warnings.length, 3); // #987, #988, #990 each span two slices
 });
 
@@ -32,7 +33,8 @@ test('rendering is deterministic', () => {
 
 test('the SVG carries the headline, phase headers, cards, chips, working lines', () => {
   const svg = renderSvg(load());
-  assert.match(svg, /10 slices \(demos\) · 4 phases/);
+  assert.match(svg, /10 slices \(demos\) · 4 phases \(longest chain\)/);
+  assert.match(svg, /A slice waits only on its dependencies/);
   assert.match(svg, /Phase 1 · 4 demos, in parallel/);
   assert.match(svg, /Phase 2 · 1 demo</);
   assert.match(svg, /Demo 10/);
@@ -68,10 +70,21 @@ test('a dependency inside the same phase is refused, with a fix', () => {
   assert.match(errs(m), /slice B depends on slice A in the same phase 1/);
 });
 
-test('a slice that could run earlier is refused: phases come from dependencies', () => {
+test('a slice that could run earlier is refused: phase count is the longest chain', () => {
   const m = load();
   m.slices.find((s) => s.id === 'J')!.depends_on = ['A', 'B'];
   assert.match(errs(m), /slice J is in phase 4 but its dependencies only require phase 2/);
+  assert.match(errs(m), /longest chain of dependent slices/);
+  assert.match(errs(m), /not a calendar or an estimate/);
+});
+
+test('phase count must equal the longest dependency chain', () => {
+  const m = load();
+  for (const s of m.slices) s.depends_on = [];
+  const text = errs(m);
+  assert.match(text, /this map has 4 phases but the longest chain of dependent slices is 1/);
+  assert.match(text, /not a calendar or an estimate/);
+  assert.equal(longestChain(m.slices), 1);
 });
 
 test('a slice placed before its dependencies is refused', () => {

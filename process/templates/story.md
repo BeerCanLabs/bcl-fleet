@@ -11,7 +11,7 @@ product: "<product-id>"
 repos: ["<org/repo>"]
 title: "<short title>"
 goal: "<As a <user>, I can <do something> so that <benefit>.>"
-size_hours: "<number>"
+size_hours: "<number>"      # estimate for the owner; limits the story only when this phase has a time box
 scope:
   in: ["<item>"]
   out: ["<item>"]

@@ -13,8 +13,11 @@ form: [templates/story.schema.json](templates/story.schema.json) (checked by `pr
    test can see it happen) and **testable** (it names how it is verified: unit, integration, e2e, manual check, or
    doc link). "Works well" or "is fast" is not a criterion; "Given 1,000 rows, when the page loads, then it renders
    in under 2 s (e2e timing test)" is.
-4. **Scope.** In scope and out of scope. Fits one PR (under the review split limit) and one phase.
-5. **Size.** An estimate in hours, used by phase planning.
+4. **Scope.** In scope and out of scope. Fits one PR (under the review split limit) and one phase of the map
+   (one dependency layer). A phase is not a clock. Split a story to fit a time box only when the product owner
+   set one for that phase.
+5. **Size.** An estimate in hours. Flow uses it to tell the owner how long the phase's slices should take, and
+   to fit stories into a time box only when one was set for that phase.
 6. **Dependencies.** Each named and either done or explicitly stubbed.
 7. **Version.** A version number, bumped on every edit to goal, criteria or scope.
 8. **Epic and slice.** The story names its own issue (`ref`), the epic it belongs to (`epic`) and the slice of that

@@ -31,6 +31,39 @@ export function inDemoOrder(map: Pick<EpicMap, 'slices'>): Slice[] {
   return [...map.slices].sort((a, b) => a.demo - b.demo);
 }
 
+/**
+ * Longest chain of dependent slices. A slice with no dependencies is a chain of 1.
+ * Returns 0 when the graph is empty or has a cycle (a cycle is not a chain).
+ * Phase count of a valid map equals this number: phase = 1 + the latest dependency's phase.
+ */
+export function longestChain(slices: Array<Pick<Slice, 'id' | 'depends_on'>>): number {
+  const walked = walkDependencies(slices);
+  if (walked.cyclic || walked.depth.size === 0) return 0;
+  return Math.max(...walked.depth.values());
+}
+
+function walkDependencies(slices: Array<Pick<Slice, 'id' | 'depends_on'>>): { cyclic: boolean; depth: Map<string, number> } {
+  const byId = new Map(slices.map((s) => [s.id, s]));
+  const state = new Map<string, 'visiting' | 'done'>();
+  const depth = new Map<string, number>();
+  let cyclic = false;
+  const visit = (id: string): number => {
+    const known = depth.get(id);
+    if (known !== undefined) return known;
+    if (state.get(id) === 'visiting') { cyclic = true; return 1; }
+    state.set(id, 'visiting');
+    let d = 1;
+    for (const dep of byId.get(id)?.depends_on ?? []) {
+      if (byId.has(dep) && dep !== id) d = Math.max(d, visit(dep) + 1);
+    }
+    state.set(id, 'done');
+    depth.set(id, d);
+    return d;
+  };
+  for (const s of slices) visit(s.id);
+  return { cyclic, depth };
+}
+
 export function checkEpicMap(map: EpicMap, epicStories?: string[]): MapResult {
   const errors: string[] = [];
   const warnings: string[] = [];
@@ -78,27 +111,18 @@ export function checkEpicMap(map: EpicMap, epicStories?: string[]): MapResult {
     }
   }
 
-  // phases come from dependencies only: phase = 1 + the latest phase among dependencies
-  const state = new Map<string, 'visiting' | 'done'>();
-  const depth = new Map<string, number>();
-  let cyclic = false;
-  const visit = (id: string): number => {
-    const known = depth.get(id);
-    if (known !== undefined) return known;
-    if (state.get(id) === 'visiting') { cyclic = true; return 1; }
-    state.set(id, 'visiting');
-    let d = 1;
-    for (const dep of byId.get(id)!.depends_on) if (byId.has(dep) && dep !== id) d = Math.max(d, visit(dep) + 1);
-    state.set(id, 'done');
-    depth.set(id, d);
-    return d;
-  };
-  for (const s of map.slices) visit(s.id);
-  if (cyclic) errors.push('slices depend on each other in a cycle');
+  // Phase count is the longest chain of dependent slices, not a calendar or an estimate.
+  // phase = 1 + the latest phase among dependencies (1 when a slice has none).
+  const walked = walkDependencies(map.slices);
+  if (walked.cyclic) errors.push('slices depend on each other in a cycle');
   else {
+    const chain = walked.depth.size ? Math.max(...walked.depth.values()) : 0;
+    if (map.slices.length > 0 && map.phases.length !== chain) {
+      errors.push(`this map has ${map.phases.length} phases but the longest chain of dependent slices is ${chain}: phase count is that chain, not a calendar or an estimate`);
+    }
     for (const s of map.slices) {
-      const want = depth.get(s.id)!;
-      if (s.phase > want) errors.push(`slice ${s.id} is in phase ${s.phase} but its dependencies only require phase ${want}: phases come from dependencies, so move it to phase ${want}, or add the dependency that holds it back`);
+      const want = walked.depth.get(s.id)!;
+      if (s.phase > want) errors.push(`slice ${s.id} is in phase ${s.phase} but its dependencies only require phase ${want}: the phase count is the longest chain of dependent slices, not a calendar or an estimate, so move it to phase ${want}, or add the dependency that holds it back`);
     }
   }
 

@@ -24,7 +24,8 @@ function wrap(text: string, widthPx: number, size: number, bold = false): string
 }
 
 export const phaseHeader = (phase: number, demos: number) => `Phase ${phase} · ${demos === 1 ? '1 demo' : `${demos} demos, in parallel`}`;
-export const headline = (map: EpicMap) => `${map.slices.length} slices (demos) · ${map.phases.length} phases`;
+/** Phase count is the longest chain of dependent slices, not a time box. */
+export const headline = (map: EpicMap) => `${map.slices.length} slices (demos) · ${map.phases.length} phases (longest chain)`;
 export const storiesText = (s: Slice) => s.stories.join(', ') + (s.note ? ` (${s.note})` : '');
 
 // ---- SVG ----------------------------------------------------------------------------------------------------
@@ -77,12 +78,12 @@ export function renderSvg(map: EpicMap): string {
 
   p(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-labelledby="t d" font-family="${esc(FONT)}">`);
   p(`<title id="t">Epic map: ${esc(map.epic.title)} (#${map.epic.number})</title>`);
-  p(`<desc id="d">${esc(headline(map))}. Phases run left to right; each slice card is one demo and lists the slices it depends on.</desc>`);
+  p(`<desc id="d">${esc(headline(map))}. Phases are the longest chain of dependent slices, not a time box. Each slice card is one demo. A slice waits only for the slices it depends on.</desc>`);
   p(`<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${C.sub}"/></marker></defs>`);
   p(`<rect width="${width}" height="${height}" fill="${C.bg}"/>`);
   p(`<text x="${M}" y="${M + 18}" font-size="20" font-weight="700" fill="${C.text}">${esc(`Epic map: ${map.epic.title} (#${map.epic.number})`)}</text>`);
   p(`<text x="${M}" y="${M + 46}" font-size="16" font-weight="600" fill="${C.blue}">${esc(headline(map))}</text>`);
-  p(`<text x="${M}" y="${M + 64}" font-size="12" fill="${C.sub}">${esc(`Map version ${map.version}. Phases run left to right; slices in one column are independent and can run in parallel.`)}</text>`);
+  p(`<text x="${M}" y="${M + 64}" font-size="12" fill="${C.sub}">${esc(`Map version ${map.version}. Longest chain, left to right. A slice waits only on its dependencies.`)}</text>`);
 
   cols.forEach((c, i) => {
     const x = M + i * (COL_W + GAP);

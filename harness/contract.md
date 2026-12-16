@@ -9,7 +9,7 @@ Every wake carries exactly one event (`schemas/event.schema.json`). No polling, 
 | `story-ready` | Flow | A story's DoR is fully signed and its epic gate holds (approved epic map, story in a slice) |
 | `epic-map-changed` | Flow | An epic map data file changes on the default branch. Flow sets `epic-map:proposed`, posts the new map on the epic, and re-checks the epic's stories: they lose Ready until the map is approved again |
 | `epic-map-approved` | Flow | The label `epic-map:approved` is applied. Flow accepts it only from a human whose role signs the product lens; otherwise it reverts the label |
-| `phase-start` / `phase-end` | Flow | The owner starts or ends an on-demand phase block (`phase.duration_hours`) |
+| `phase-start` / `phase-end` | Flow | The owner starts a phase, or the phase ends when each of its slices has been demoed and accepted. `phase.duration_hours` is unset unless the owner set a time box for this phase at start. A slice starts only after the slices it depends on are accepted, not after the whole previous phase |
 | `pr-opened` / `pr-updated` | Flow, Rev | A fleet PR opens or its head changes |
 | `review-requested` | Rev | Flow hands a PR to review |
 | `helper-ended` | Rev | A juror run ends |
