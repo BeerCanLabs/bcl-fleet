@@ -52,8 +52,12 @@ flowchart TD
    acceptance criteria or scope after signing voids the signatures for the lenses it touches.
 4. **Ready.** The story is Ready. Only Ready stories can enter a phase. If the epic map later changes, the story loses
    Ready until the product team approves the new version.
-5. **Plan.** At phase planning ([phases.md](phases.md)) Flow proposes the Ready stories of the next phase of the
-   epic map that fit the phase's duration and budget; the PO confirms. The confirmed list goes on the phase issue.
+5. **Plan.** At phase planning ([phases.md](phases.md)) the product owner has chosen to start the phase. Flow
+   proposes the Ready stories of this phase's slices whose dependencies are already demoed and accepted. Flow
+   checks `phase.budget_usd`. Flow checks `phase.duration_hours` only when the owner set a time box for this phase
+   at start and that value is on the phase issue; otherwise Flow reports the sum of story estimates and does not
+   refuse, trim, or split work to fit a clock. The PO confirms. The confirmed list, the estimate, and the time box
+   (or unset) go on the phase issue. A slice is not held until the whole previous phase is accepted.
 6. **Assign.** Flow assigns one story at a time to Cody. Cody never picks up work on its own.
 7. **Implement.** Cody works on a branch, opens one PR that says `Closes #<story>`, and links the evidence for each
    acceptance criterion in the PR body.
@@ -72,7 +76,9 @@ flowchart TD
     judged from the merge onward.
 13. **Done.** Flow checks [definition-of-done.md](definition-of-done.md). A failed deploy or smoke check means the
     story is **not** Done: Flow reopens it and files a fix-forward or revert story.
-14. **Demo.** Done stories are shown at the phase demo; the PO accepts or reopens them.
+14. **Demo.** Each slice is shown in a live demo; the PO accepts or reopens it. A later slice may start once the
+    slices it depends on are accepted. It does not wait for unrelated slices. With no time box, the phase runs
+    until its slice demos are accepted.
 
 **Promotion from a lower environment to an upper environment is a future capability, explicitly out of v1.** v1
 deploys only to the product's single configured environment.

@@ -10,7 +10,7 @@ against it. It has no code and names no harness.
 | [roles.md](roles.md) | Flow, Cody, Rev (required), Archie (optional), and later roles |
 | [workflow.md](workflow.md) | The delivery loop: Ready story to Done (with diagram) |
 | [epic-map.md](epic-map.md) | Epic maps: slices (= demos) and phases from dependencies, the data file Archie writes, the validator and renderer, and the product-team approval gate |
-| [phases.md](phases.md) | On-demand phases: a phase is one dependency layer of an approved epic map and ends with a demo; duration sizes stories, budget caps spend, one phase issue |
+| [phases.md](phases.md) | On-demand phases: a phase is one dependency layer (the longest chain of dependent slices), not a time box; an optional time box has no default; a slice starts when its dependencies are accepted; budget caps spend; one phase issue |
 | [phase-breakdown.md](phase-breakdown.md) | PRD to epics to stories to an approved epic map to phases |
 | [definition-of-ready.md](definition-of-ready.md) | Required fields, the five lenses, configurable signers, the epic gate (approved epic map) |
 | [definition-of-done.md](definition-of-done.md) | When a story is finished: deploy to the configured environment if the product deploys, otherwise merged with green CI |

@@ -26,12 +26,12 @@ Nits have no threshold: they are always notes and never block (hard rule 3).
 
 ## Phases
 
-A phase is one dependency layer of an approved epic map and ends with a demo (see [phases.md](phases.md) and [phase-breakdown.md](phase-breakdown.md)). The time box and budget of a phase are read from these keys only; they are never hard-coded in process or code. A stored block under the keys' earlier name is rejected with a pointer to `phase.*`.
+A phase is one dependency layer of an approved epic map: the longest chain of dependent slices, not a time box (see [phases.md](phases.md) and [phase-breakdown.md](phase-breakdown.md)). An optional time box and the budget are read from these keys only; they are never hard-coded in process or code. `phase.duration_hours` has no preset. A time box exists only when the product owner sets one for that phase at phase start, and Flow records it on the phase issue. A stored block under the keys' earlier name is rejected with a pointer to `phase.*`.
 
 
 | Key | Type / range | Default | Meaning |
 |---|---|---|---|
-| `phase.duration_hours` | number 1-40 | `4` | Length of an on-demand phase block; sizes what planning accepts. |
+| `phase.duration_hours` | number 1-40 or unset | unset | Optional time box for one phase. Unset unless the product owner sets it for that phase at phase start; recorded on the phase issue. When unset, planning does not fit, trim, or split work to a clock. When set, it sizes what planning accepts for that phase. |
 | `phase.budget_usd` | number \| unset | unset | Hard spend cap for the phase. |
 | `phase.budget_warn_pct` | int 1-100 | `80` | Flow warns the PO at this share of the budget. |
 

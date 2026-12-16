@@ -1,4 +1,4 @@
-# Worked example for the Definition of Ready: a small epic (3 slices, 2 phases).
+# Worked example for the Definition of Ready: a small epic (3 slices, 2 phases, the longest chain).
 kind: epic-map
 template: epic-map-v1
 version: 1

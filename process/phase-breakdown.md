@@ -8,12 +8,19 @@ How a PRD or product roadmap becomes a map the product trio (tech lead, PM, UX d
 | Term | Meaning |
 |---|---|
 | **Slice** | The smallest cluster of work that can be demonstrated. One slice, one demo. |
-| **Phase** | One dependency layer of an epic: every slice whose dependencies are all in earlier phases. A phase ends with a demo of what is working. |
+| **Phase** | One dependency layer of an epic, not a time box. The minimum number of phases equals the longest chain of dependent slices. A slice with no dependencies is phase 1; every other slice is in phase `1 + the latest phase among its dependencies`. |
 | **Epic map** | The picture of an epic's slices, phases and dependencies, approved by the product team. See [epic-map.md](epic-map.md). |
 | **Phase demo** | The human checkpoint at the end of each phase. |
 
-A phase is not a calendar slot. Slices in the same phase are independent of each other and may be worked in parallel,
-each branch on its own fleet instantiation. They join at the phase demo.
+A phase is not a calendar slot and not a time box. It is the ordering the dependency graph forces. The minimum
+number of phases for an epic equals the longest chain of dependent slices on its map. An epic may be one
+demonstrable chunk (one phase) or many. Phase count never comes from a calendar or an estimate.
+
+Dependent slices are a chain and must be demonstrated in order: each demo is accepted before the slice that
+depends on it starts. Independent slices can be worked and demonstrated at any time without waiting. A slice does
+not wait for an unrelated slice in an earlier phase. Slices in the same phase have no dependency between them and
+may be worked in parallel, each branch on its own fleet instantiation. The phase stays the grouping and the demo
+unit: each slice is one demo the product owner accepts.
 
 ## Pipeline
 
@@ -22,16 +29,33 @@ each branch on its own fleet instantiation. They join at the phase demo.
 3. **Each epic becomes user stories**, split into:
    - **Asked-for value**: what the client asked to see.
    - **Prerequisites**: work the client needs but did not ask for (for example, sign-in). These sit on the map explicitly so they are not a surprise.
-4. **Archie draws the epic map**: stories are cut into slices, dependencies are written down, and phases fall out of the dependencies ([epic-map.md](epic-map.md)).
+4. **Archie draws the epic map**: stories are cut into slices, dependencies are written down, and phases fall out of the dependencies ([epic-map.md](epic-map.md)). The minimum number of phases is the longest chain of dependent slices (`phase = 1 + the latest phase among a slice's dependencies`). Do not add a phase to fill a calendar or to match an estimate.
 5. **The product team approves the map.** Until then, none of the epic's stories can be planned into a phase.
-6. **Each phase runs** ([phases.md](phases.md)): phase planning, the block, then the phase demo.
+6. **Each phase runs** ([phases.md](phases.md)): the owner starts it, Flow plans the slices whose dependencies are already accepted, the work runs, and each slice is demoed and accepted. A later slice does not wait for unrelated slices in an earlier phase.
 7. **Human checkpoint.** At every phase demo, product leadership sees what is working and decides whether delivery is on track.
 
 Output: the epic map. Each node is one slice and one demo, labelled with something someone can see, not the technical
 work behind it. Edges are dependencies. Audience: tech lead, PM, UX designer.
 
-## Duration is a tunable
+## Phases are the longest chain
 
-The length of a phase's block is `phase.duration_hours` in the product's configuration. The default and range live in [tunables.md](tunables.md) and `portal/src/config/schema.ts` (that table wins). Code must not hard-code a duration; it reads the setting. Spend caps use `phase.budget_usd` and `phase.budget_warn_pct` the same way.
+The minimum number of phases for an epic equals the longest chain of dependent slices on its epic map. Phases are
+not time boxes. They are the ordering the dependency graph forces. A slice with no dependencies is phase 1. Every
+other slice is in phase `1 + the latest phase among its dependencies`. That derivation is the longest chain. An
+epic may be one demonstrable chunk (one phase) or many. The count never comes from a calendar or an estimate.
+
+Dependent slices are demonstrated in order. A slice starts only once every slice it depends on has been demoed and
+accepted. Independent slices can be worked and demonstrated at any time without waiting. A slice does not wait for
+an unrelated slice in an earlier phase. The phase stays the grouping and the demo unit.
+
+## Time box is optional
+
+`phase.duration_hours` has no default. It is unset unless the product owner sets a time box for that phase at
+phase start, recorded on the phase issue. The range, when a number is set, lives in [tunables.md](tunables.md) and
+`portal/src/config/schema.ts` (that table wins). Code must not hard-code a duration. When the value is unset, the
+phase runs until its slices are demoed and accepted. Story estimates may be summed for the owner, and work is not
+refused, trimmed, or split to fit a clock. When the owner sets a time box, planning accepts only stories expected
+to finish inside it. Spend caps use `phase.budget_usd` and `phase.budget_warn_pct` the same way as before (a cap
+only when the product sets one).
 
 How an on-demand phase is scheduled, planned, demoed and retro'd is in [phases.md](phases.md). This file is the breakdown method that feeds that loop.

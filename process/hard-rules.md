@@ -6,7 +6,7 @@ These hold for every product, every harness and every agent. No configuration ca
 ## 1. No hard-coded tunables
 
 Every number or choice a product might reasonably want different is a **tunable**: juror count and model tiers,
-retry loops, keep thresholds, diff split limit, phase duration and budget, DoR signers, and the rest listed in
+retry loops, keep thresholds, diff split limit, an optional phase time box (unset unless the owner sets one for that phase) and the phase budget, DoR signers, and the rest listed in
 [tunables.md](tunables.md).
 
 - Tunables live in the **Product Portal** as per-product configuration, validated against one schema

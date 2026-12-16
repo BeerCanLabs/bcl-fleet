@@ -23,7 +23,8 @@ export interface ProductConfig {
     min_juror_reviews: number | null;
     round_budget_usd: number | null;
   };
-  phase: { duration_hours: number; budget_usd: number | null; budget_warn_pct: number };
+  /** duration_hours is null unless the product owner set a time box for one phase. There is no preset length. */
+  phase: { duration_hours: number | null; budget_usd: number | null; budget_warn_pct: number };
   dor: { template: string; signers: SignerRule[]; allow_same_person_multiple_roles: boolean };
   /** Whether the product deploys, and to which single environment (v1 default: DevSpace). Promotion is out of v1. */
   deploy: { enabled: boolean; environment: string };
@@ -48,7 +49,7 @@ export const DEFAULTS: ProductConfig = Object.freeze({
     min_juror_reviews: null,
     round_budget_usd: null,
   },
-  phase: { duration_hours: 4, budget_usd: null, budget_warn_pct: 80 },
+  phase: { duration_hours: null, budget_usd: null, budget_warn_pct: 80 },
   dor: {
     template: 'story-v1',
     signers: [
@@ -130,8 +131,9 @@ export function validateConfig(c: ProductConfig): string[] {
   if (r.min_juror_reviews !== null) int(r.min_juror_reviews, 0, r.juror_count, 'review.min_juror_reviews');
   numOrNull(r.round_budget_usd, 'review.round_budget_usd');
 
-  if (typeof c.phase.duration_hours !== 'number' || c.phase.duration_hours < 1 || c.phase.duration_hours > 40)
-    e.push('phase.duration_hours must be 1-40');
+  // null means this phase has no time box. A number is a time box the owner set for one phase.
+  if (c.phase.duration_hours !== null && (typeof c.phase.duration_hours !== 'number' || !Number.isFinite(c.phase.duration_hours) || c.phase.duration_hours < 1 || c.phase.duration_hours > 40))
+    e.push('phase.duration_hours must be a number from 1 to 40, or null when no time box is set');
   numOrNull(c.phase.budget_usd, 'phase.budget_usd');
   int(c.phase.budget_warn_pct, 1, 100, 'phase.budget_warn_pct');
 

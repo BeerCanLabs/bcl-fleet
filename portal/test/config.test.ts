@@ -11,7 +11,8 @@ test('defaults are valid and match process/tunables.md headline values', () => {
   assert.equal(DEFAULTS.review.juror_count, 3);
   assert.equal(DEFAULTS.review.max_retry_loops, 3);
   assert.equal(DEFAULTS.review.diff_split_limit_bytes, 60_000);
-  assert.equal(DEFAULTS.phase.duration_hours, 4);
+  assert.equal(DEFAULTS.phase.duration_hours, null);
+  assert.equal(DEFAULTS.phase.budget_usd, null);
 });
 
 test('overrides merge onto defaults; arrays replace', () => {
@@ -108,6 +109,20 @@ test('rejects a stale review.dial of docs', () => {
   const errs = validateConfig(resolveConfig({ review: { dial: 'docs' } } as never)).join('\n');
   assert.match(errs, /stale/);
   assert.match(errs, /docs-only/);
+});
+
+test('phase.duration_hours has no default; a time box is optional and still ranged when set', () => {
+  assert.equal(DEFAULTS.phase.duration_hours, null);
+  assert.deepEqual(validateConfig(resolveConfig({ phase: { duration_hours: null } })), []);
+  assert.deepEqual(validateConfig(resolveConfig({ phase: { duration_hours: 8 } })), []);
+  assert.deepEqual(validateConfig(resolveConfig({ phase: { duration_hours: 1 } })), []);
+  assert.deepEqual(validateConfig(resolveConfig({ phase: { duration_hours: 40 } })), []);
+  const bad = (n: number) => validateConfig(resolveConfig({ phase: { duration_hours: n } })).join('\n');
+  assert.match(bad(0), /phase.duration_hours/);
+  assert.match(bad(41), /phase.duration_hours/);
+  assert.equal(resolveConfig({}).phase.budget_usd, null);
+  assert.equal(resolveConfig({ phase: { budget_usd: 25 } }).phase.budget_usd, 25);
+  assert.equal(resolveConfig({ phase: { budget_usd: 25 } }).phase.duration_hours, null);
 });
 
 test('the old sprint.* keys are refused with a pointer to phase.*', () => {

@@ -5,10 +5,12 @@ needs:
   access:
     github: { permissions: { issues: write, organization_projects: write } }
 actions:
-  open-phase:    { inputs: { required: [product, epic, phase, start, end, stories] }, outputs: { required: [phase_issue] } }
+  open-phase:    { inputs: { required: [product, epic, phase, start, stories] }, outputs: { required: [phase_issue] } }
   move-card:     { inputs: { required: [item, status] }, outputs: { required: [item, status] } }
   close-phase:   { inputs: { required: [phase_issue] }, outputs: { required: [carried_over] } }
 rules:
   - one phase issue per phase; status moves in progress -> In Review -> Done (status option names are the adopter's board; never renamed)
+  - record duration_hours on the phase issue only when the owner set a time box for this phase at start; do not invent one, and do not require an end time when none was set
+  - a slice may start once every slice it depends on is demoed and accepted; do not wait for unrelated slices in an earlier phase
   - never create, edit or delete board views
 errors: [board_not_found, status_unknown, view_edit_refused]

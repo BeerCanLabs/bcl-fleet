@@ -12,7 +12,7 @@ actions:
     rules:
       - every slice has a demo line
       - no slice depends on a slice in its own phase
-      - a slice's phase is 1 + the latest phase among its dependencies (phases come from dependencies only)
+      - a slice's phase is 1 + the latest phase among its dependencies (phase count is the longest chain of dependent slices, not a calendar or an estimate)
       - every story of the epic is in some slice
       - demos are numbered 1..N, once each, in phase order
       - the generated svg and md beside the data file are exactly what the data file renders to
