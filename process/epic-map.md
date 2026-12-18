@@ -28,6 +28,19 @@ dependent slices. An epic may be one demonstrable chunk (one phase) or many. A s
 depends on, not for unrelated slices in an earlier phase. Independent slices can be worked and demonstrated at any
 time without waiting.
 
+## Initiative
+
+The hierarchy is Initiative, then Epics, then Slices and their Demos. Phases are the order the dependencies force, never sprints.
+
+- **Trigger.** Create an Initiative only when a body of work needs **2 or more Epics** to deliver one coherent outcome.
+- **One epic, no Initiative.** If a PRD or request fits cleanly inside 1 Epic, skip the Initiative entirely and create the Epic directly. Do not add a wrapper layer for its own sake.
+- **PRD mapping.** By default, a well-scoped PRD maps 1:1 to either an Epic (single-epic scope) or an Initiative (multi-epic scope).
+- **Splitting.** Archie proposes splitting one PRD or document into **multiple Initiatives** only when it bundles genuinely unrelated outcomes with separate dependency graphs: different goals, independent release tracks, and no shared dependency chain.
+
+An Initiative Map uses the same rows-and-columns swim-lane picture as an epic map: epics are the boxes, dependency layers are the columns, and parallel tracks and merge rows are the swim lanes. Each epic box links to that epic's Epic Map, and each Epic Map that belongs to an Initiative carries a link back to its parent Initiative Map.
+
+An Initiative Map is informational only and has no approval gate. Only the nested Epics and their Epic Maps require product-team approval.
+
 ## What Archie writes, and what is generated
 
 Archie writes **one file**: the data file `docs/epic-maps/epic-<number>.yaml` in the product repo
