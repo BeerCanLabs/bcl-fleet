@@ -22,10 +22,23 @@ not wait for an unrelated slice in an earlier phase. Slices in the same phase ha
 may be worked in parallel, each branch on its own fleet instantiation. The phase stays the grouping and the demo
 unit: each slice is one demo the product owner accepts.
 
+## Initiative
+
+The hierarchy is Initiative, then Epics, then Slices and their Demos. Phases are the order the dependencies force, never sprints.
+
+- **Trigger.** Create an Initiative only when a body of work needs **2 or more Epics** to deliver one coherent outcome.
+- **One epic, no Initiative.** If a PRD or request fits cleanly inside 1 Epic, skip the Initiative entirely and create the Epic directly. Do not add a wrapper layer for its own sake.
+- **PRD mapping.** By default, a well-scoped PRD maps 1:1 to either an Epic (single-epic scope) or an Initiative (multi-epic scope).
+- **Splitting.** Archie proposes splitting one PRD or document into **multiple Initiatives** only when it bundles genuinely unrelated outcomes with separate dependency graphs: different goals, independent release tracks, and no shared dependency chain.
+
+An Initiative Map uses the same rows-and-columns swim-lane picture as an epic map: epics are the boxes, dependency layers are the columns, and parallel tracks and merge rows are the swim lanes. Each epic box links to that epic's Epic Map, and each Epic Map that belongs to an Initiative carries a link back to its parent Initiative Map.
+
+An Initiative Map is informational only and has no approval gate. Only the nested Epics and their Epic Maps require product-team approval.
+
 ## Pipeline
 
 1. **PRD or roadmap arrives.** The product team brings intent, not a task list.
-2. **Archie breaks it into epics.** The team agrees on each epic and on the **client-facing business outcome** that epic delivers. No epic without that outcome.
+2. **Archie breaks it into epics.** The team agrees on each epic and on the **client-facing business outcome** that epic delivers. No epic without that outcome. If the work needs 2 or more epics for one coherent outcome, Archie names an Initiative above them; if it fits in 1 epic, there is no Initiative ([Initiative](#initiative)).
 3. **Each epic becomes user stories**, split into:
    - **Asked-for value**: what the client asked to see.
    - **Prerequisites**: work the client needs but did not ask for (for example, sign-in). These sit on the map explicitly so they are not a surprise.
