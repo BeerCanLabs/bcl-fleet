@@ -10,6 +10,9 @@ const TEMPLATES = new URL('../../../process/templates/', import.meta.url);
 const schema = JSON.parse(readFileSync(fileURLToPath(new URL('epic-map.schema.json', TEMPLATES)), 'utf8')) as Schema;
 
 export interface Slice { id: string; demo: number; name: string; phase: number; stories: string[]; note?: string; demo_line: string; depends_on: string[] }
+export const SHARED_CONTRACT_KINDS = ['setting', 'variable', 'config_key', 'schema_field', 'api_contract', 'terraform_input', 'terraform_output'] as const;
+export type SharedContractKind = (typeof SHARED_CONTRACT_KINDS)[number];
+export interface SharedContractEntry { name: string; kind: SharedContractKind; about: string; slices: string[] }
 export interface EpicMap {
   kind: 'epic-map'; template: 'epic-map-v1'; version: number;
   epic: { number: number; repo?: string; title: string };
@@ -17,6 +20,7 @@ export interface EpicMap {
   related?: Array<{ refs: string[]; about: string }>;
   phases: Array<{ phase: number; working: string }>;
   slices: Slice[];
+  shared_contract?: SharedContractEntry[];
 }
 export interface MapResult { ok: boolean; errors: string[]; warnings: string[] }
 
@@ -139,6 +143,20 @@ export function checkEpicMap(map: EpicMap, epicStories?: string[]): MapResult {
     const issue = new Set(epicStories);
     for (const st of map.stories) if (!issue.has(st)) errors.push(`the map lists ${st}, which the epic issue does not list`);
     for (const st of epicStories) if (!epicSet.has(st)) errors.push(`the epic issue lists ${st}, which the map does not cover`);
+  }
+
+  // shared_contract is optional. When present, names are unique and every slice id exists.
+  const names = new Map<string, number>();
+  for (const [i, entry] of (map.shared_contract ?? []).entries()) {
+    const seen = names.get(entry.name);
+    if (seen !== undefined) errors.push(`shared_contract name ${entry.name} is used twice (entries ${seen} and ${i})`);
+    else names.set(entry.name, i);
+    const sliceSeen = new Set<string>();
+    for (const id of entry.slices) {
+      if (!byId.has(id)) errors.push(`shared_contract ${entry.name} lists unknown slice ${id}`);
+      if (sliceSeen.has(id)) errors.push(`shared_contract ${entry.name} lists slice ${id} twice`);
+      sliceSeen.add(id);
+    }
   }
   return { ok: errors.length === 0, errors, warnings };
 }

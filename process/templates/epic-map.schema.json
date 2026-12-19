@@ -59,6 +59,21 @@
           "depends_on": { "type": "array", "items": { "type": "string" } }
         }
       }
+    },
+    "shared_contract": {
+      "type": "array",
+      "description": "Optional. Canonical names pinned before parallel fan-out. Omit or leave empty when nothing is shared across slices.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "kind", "about", "slices"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[^\"<>&\\r\\n|\\\\]+$" },
+          "kind": { "enum": ["setting", "variable", "config_key", "schema_field", "api_contract", "terraform_input", "terraform_output"] },
+          "about": { "type": "string", "minLength": 3, "maxLength": 200, "pattern": "^[^<>&\\r\\n|\\\\]+$" },
+          "slices": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^[A-Za-z0-9]{1,5}$" } }
+        }
+      }
     }
   }
 }

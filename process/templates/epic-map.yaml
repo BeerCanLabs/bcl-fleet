@@ -4,7 +4,8 @@
 # Rules (checked by `cli.ts check`, see process/epic-map.md): every slice has a demo line; no slice depends on a slice
 # in its own phase; each slice's phase is 1 + the latest phase among its dependencies (1 when it has none). The
 # number of phases is that longest chain, not a calendar or an estimate. Every story of the epic is in some slice;
-# demos are numbered 1..N in phase order. Replace every <...>.
+# demos are numbered 1..N in phase order. Before parallel fan-out, pin every shared cross-slice name in
+# shared_contract (reuse an existing codebase name, or pick one canonical spelling and keep it). Replace every <...>.
 kind: epic-map
 template: epic-map-v1
 version: 1                      # bump on every change to a slice, phase, dependency, demo line or story
@@ -26,3 +27,13 @@ slices:
     note: "<optional: for example 'AWS part of a split story'>"
     demo_line: "<what gets shown, as something a person can see>"
     depends_on: []              # slice ids, all in earlier phases
+# Optional. Pin shared names before two or more slices run in parallel. Omit this key, or leave the list empty,
+# when nothing crosses a slice boundary. Each name is unique and binding; slices lists the slice ids that must
+# use that spelling verbatim. kind is one of: setting, variable, config_key, schema_field, api_contract,
+# terraform_input, terraform_output.
+# shared_contract:
+#   - name: vpc_endpoints_mode
+#     kind: terraform_input
+#     about: "How VPC interface endpoints are enabled"
+#     slices: [A, B]
+shared_contract: []

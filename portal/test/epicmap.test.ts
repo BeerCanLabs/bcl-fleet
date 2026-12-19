@@ -1,9 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stringify } from 'yaml';
 import { renderMarkdown, renderMermaid, renderSvg } from '../src/epicmap/render.ts';
-import { checkEpicMap, checkEpicMapText, longestChain, parseEpicMap, type EpicMap } from '../src/epicmap/validate.ts';
+import { checkEpicMap, checkEpicMapText, longestChain, parseEpicMap, type EpicMap, type SharedContractEntry } from '../src/epicmap/validate.ts';
 
 const EX = new URL('../../process/templates/examples/', import.meta.url);
 const read = (n: string) => readFileSync(new URL(n, EX), 'utf8');
@@ -167,4 +171,118 @@ test('no sprint wording in the generated artifacts', () => {
 
 test('the Mermaid fallback has no Full epic node', () => {
   assert.ok(!/full epic/i.test(renderMermaid(load())));
+});
+
+// ---- shared_contract: pin names before parallel fan-out -------------------------------------------------------
+
+const pin = (over: Partial<SharedContractEntry> = {}): SharedContractEntry => ({
+  name: 'vpc_endpoints_mode',
+  kind: 'terraform_input',
+  about: 'How VPC interface endpoints are enabled',
+  slices: ['A', 'B'],
+  ...over,
+});
+
+test('a map without shared_contract stays valid and the Markdown omits the table', () => {
+  const m = load();
+  assert.equal(m.shared_contract, undefined);
+  assert.deepEqual(checkEpicMap(m).errors, []);
+  const md = renderMarkdown(m, 'epic-map-986.svg');
+  assert.ok(!/## Shared contract/.test(md));
+  assert.ok(!/\| Name \| Kind \| Slices \| About \|/.test(md));
+});
+
+test('an empty shared_contract is valid and the Markdown omits the table', () => {
+  const m = load();
+  m.shared_contract = [];
+  assert.deepEqual(checkEpicMap(m).errors, []);
+  assert.ok(!/## Shared contract/.test(renderMarkdown(m, 'x.svg')));
+});
+
+test('a valid shared_contract passes and renders as a Markdown table', () => {
+  const m = load();
+  m.shared_contract = [
+    pin(),
+    pin({ name: 'enable_cloudflare_tunnel', kind: 'config_key', about: 'Whether the Cloudflare tunnel is on', slices: ['A', 'C'] }),
+  ];
+  assert.deepEqual(checkEpicMap(m).errors, []);
+  const md = renderMarkdown(m, 'epic-map-986.svg');
+  assert.match(md, /## Shared contract/);
+  assert.match(md, /Pinned names for parallel slices. Use these spellings verbatim./);
+  assert.match(md, /\| Name \| Kind \| Slices \| About \|/);
+  assert.match(md, /\| `vpc_endpoints_mode` \| terraform_input \| A, B \| How VPC interface endpoints are enabled \|/);
+  assert.match(md, /\| `enable_cloudflare_tunnel` \| config_key \| A, C \| Whether the Cloudflare tunnel is on \|/);
+  assert.equal(renderSvg(m), renderSvg(load()), 'SVG stays the slice picture; the contract lives in the Markdown table');
+});
+
+test('shared_contract entries are validated strictly', () => {
+  const missing = load();
+  missing.shared_contract = [{ name: 'vpc_endpoints_mode', kind: 'terraform_input', slices: ['A'] } as SharedContractEntry];
+  assert.match(errs(missing), /shared_contract\[0\]\.about: required/);
+
+  const badKind = load();
+  badKind.shared_contract = [pin({ kind: 'flag' as SharedContractEntry['kind'] })];
+  assert.match(errs(badKind), /must be one of/);
+
+  const extra = load();
+  extra.shared_contract = [{ ...pin(), note: 'nope' } as SharedContractEntry];
+  assert.match(errs(extra), /shared_contract\[0\]\.note: unknown property/);
+
+  const emptySlices = load();
+  emptySlices.shared_contract = [pin({ slices: [] })];
+  assert.match(errs(emptySlices), /needs at least 1 item/);
+});
+
+test('duplicate shared_contract names are refused', () => {
+  const m = load();
+  m.shared_contract = [pin(), pin({ about: 'A second spelling of the same pin', slices: ['C'] })];
+  assert.match(errs(m), /shared_contract name vpc_endpoints_mode is used twice/);
+});
+
+test('shared_contract slice references must name slices on the map', () => {
+  const unknown = load();
+  unknown.shared_contract = [pin({ slices: ['A', 'Z'] })];
+  assert.match(errs(unknown), /shared_contract vpc_endpoints_mode lists unknown slice Z/);
+
+  const twice = load();
+  twice.shared_contract = [pin({ slices: ['A', 'A'] })];
+  assert.match(errs(twice), /shared_contract vpc_endpoints_mode lists slice A twice/);
+});
+
+const CLI = fileURLToPath(new URL('../src/epicmap/cli.ts', import.meta.url));
+const runCli = (args: string[]) => spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8' });
+
+function writeTempMap(map: EpicMap): string {
+  const dir = mkdtempSync(join(tmpdir(), 'epic-map-'));
+  const file = join(dir, 'epic-map-986.yaml');
+  writeFileSync(file, stringify(map));
+  return file;
+}
+
+test('cli check accepts a map with a valid shared_contract and refuses a bad one', () => {
+  const good = load();
+  good.shared_contract = [pin()];
+  const goodFile = writeTempMap(good);
+  const rendered = runCli(['render', goodFile]);
+  assert.equal(rendered.status, 0, rendered.stdout + rendered.stderr);
+  const checked = runCli(['check', goodFile]);
+  assert.equal(checked.status, 0, checked.stdout + checked.stderr);
+  assert.match(checked.stdout, /MAP OK/);
+  assert.match(readFileSync(goodFile.replace(/\.yaml$/, '.md'), 'utf8'), /## Shared contract/);
+
+  const bad = load();
+  bad.shared_contract = [pin(), pin({ slices: ['Z'] })];
+  const badFile = writeTempMap(bad);
+  const refused = runCli(['check', badFile]);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stdout, /shared_contract name vpc_endpoints_mode is used twice/);
+  assert.match(refused.stdout, /unknown slice Z/);
+  assert.match(refused.stdout, /MAP NOT OK/);
+});
+
+test('cli check still accepts the committed example with shared_contract omitted', () => {
+  const example = fileURLToPath(new URL('../../process/templates/examples/epic-map-986.yaml', import.meta.url));
+  const r = runCli(['check', example]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /MAP OK/);
 });
