@@ -1,5 +1,6 @@
-// Tiny JSON Schema subset validator (type, required, properties, items, minItems, minLength, maxLength, pattern,
-// enum, const, minimum, exclusiveMinimum). Enough for process/templates/*.schema.json; avoids a dependency.
+// Tiny JSON Schema subset validator (type, required, properties, additionalProperties, items, minItems, minLength,
+// maxLength, pattern, enum, const, minimum, exclusiveMinimum). Enough for process/templates/*.schema.json; avoids a
+// dependency.
 
 export type Schema = Record<string, unknown>;
 
@@ -38,6 +39,9 @@ export function validateSchema(schema: Schema, value: unknown, path = '$'): stri
     for (const r of (schema.required as string[] | undefined) ?? []) if (!(r in obj) || obj[r] === null) e.push(`${path}.${r}: required`);
     const props = (schema.properties as Record<string, Schema> | undefined) ?? {};
     for (const [k, s] of Object.entries(props)) if (k in obj && obj[k] !== null) e.push(...validateSchema(s, obj[k], `${path}.${k}`));
+    if (schema.additionalProperties === false) {
+      for (const k of Object.keys(obj)) if (!(k in props)) e.push(`${path}.${k}: unknown property`);
+    }
   }
   return e;
 }

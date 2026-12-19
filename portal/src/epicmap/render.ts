@@ -168,6 +168,13 @@ export function renderMarkdown(map: EpicMap, svgFile: string): string {
     L.push('', '## Related issues', '', 'Linked, not part of the slice count:', '');
     for (const r of map.related) L.push(`- ${r.refs.join(', ')}: ${r.about}`);
   }
+  if (map.shared_contract?.length) {
+    L.push('', '## Shared contract', '', 'Pinned names for parallel slices. Use these spellings verbatim.', '');
+    L.push('| Name | Kind | Slices | About |', '|---|---|---|---|');
+    for (const e of map.shared_contract) {
+      L.push(`| \`${cell(e.name)}\` | ${cell(e.kind)} | ${e.slices.join(', ')} | ${cell(e.about)} |`);
+    }
+  }
   L.push('', '<details><summary>Diagram as text (Mermaid fallback)</summary>', '', '```mermaid', renderMermaid(map), '```', '', '</details>', '');
   return L.join('\n');
 }

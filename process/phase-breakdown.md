@@ -19,8 +19,9 @@ demonstrable chunk (one phase) or many. Phase count never comes from a calendar 
 Dependent slices are a chain and must be demonstrated in order: each demo is accepted before the slice that
 depends on it starts. Independent slices can be worked and demonstrated at any time without waiting. A slice does
 not wait for an unrelated slice in an earlier phase. Slices in the same phase have no dependency between them and
-may be worked in parallel, each branch on its own fleet instantiation. The phase stays the grouping and the demo
-unit: each slice is one demo the product owner accepts.
+may be worked in parallel, each branch on its own fleet instantiation. Before that fan-out, pin every shared
+cross-slice name in the epic map's `shared_contract` ([epic-map.md](epic-map.md#parallel-build-naming-consistency)).
+The phase stays the grouping and the demo unit: each slice is one demo the product owner accepts.
 
 ## Initiative
 

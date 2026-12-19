@@ -46,14 +46,15 @@ An Initiative Map is informational only and has no approval gate. Only the neste
 Archie writes **one file**: the data file `docs/epic-maps/epic-<number>.yaml` in the product repo
 (template: [templates/epic-map.yaml](templates/epic-map.yaml), schema: [templates/epic-map.schema.json](templates/epic-map.schema.json)).
 It holds the epic number and title, the epic's stories, the slices (id, demo number, short name, stories, demo line,
-depends on), the phases (each with its "working at end" line) and related issues.
+depends on), the phases (each with its "working at end" line), related issues, and, when parallel slices share a
+name, the optional `shared_contract` list of pinned names.
 
 Everything the product team looks at is **generated from it with no model in the loop**:
 
 | File | What it is |
 |---|---|
 | `epic-<number>.svg` | The picture: headline, phase columns, slice cards with "depends on" chips, a "Working at end of phase N" line under each column. Renders inline on GitHub. |
-| `epic-<number>.md` | The headline, the SVG, the slice table, the "working at end" lines, related issues, and a Mermaid fallback. |
+| `epic-<number>.md` | The headline, the SVG, the slice table, the "working at end" lines, related issues, the shared-contract table when that list is present and non-empty, and a Mermaid fallback. |
 
 ```bash
 node portal/src/epicmap/cli.ts check  docs/epic-maps/epic-<number>.yaml   # rules + generated files are current
@@ -78,7 +79,10 @@ to, so a stale picture cannot be committed. Run `check` in the product repo's CI
 5. **Number the demos** 1..N in phase order.
 6. **Write one "working at end of phase N" line per phase**: a plain sentence saying what the product team will see
    working.
-7. **Run `check`**, fix every error, then `render`.
+7. **Pin shared names** when two or more slices will run in parallel and share a setting, variable, config key,
+   schema field, API contract, or Terraform input/output. Write them in `shared_contract` (see
+   [Parallel-build naming consistency](#parallel-build-naming-consistency)).
+8. **Run `check`**, fix every error, then `render`.
 
 A story that lands in more than one slice makes the validator warn: split that issue so each slice has its own story
 before phase planning.
@@ -97,6 +101,27 @@ before phase planning.
 | Phases are numbered 1..M, each has at least one slice and a "working at end" line | `phases must be numbered` |
 | With `--epic-stories`, the map and the epic issue list the same stories | `the epic issue does not list` |
 | The generated `.svg` and `.md` are current | `is not what the data file renders to` |
+| Each `shared_contract` entry has a unique canonical name, required fields, and only known slice ids | `shared_contract` |
+
+## Parallel-build naming consistency
+<!-- rule-owner: agent -->
+
+When an epic map splits work into two or more slices that can run at the same time and later meet at a Merge row,
+every shared setting, variable, config key, schema field, API contract, or Terraform input/output that crosses
+those slices is pinned to **one identical name** before the parallel workers start. The exact spelling matters
+less than guaranteeing that parallel workers cannot invent divergent names for the same concept and fail at merge.
+
+1. **Pin shared names before parallel fan-out.** In a repo that uses epic-map YAML, write those names in
+   `shared_contract` inside `docs/epic-maps/epic-<number>.yaml` before any parallel slice starts. Each entry has a
+   unique `name`, a `kind`, a short `about` line, and the `slices` that must use that spelling. Omit the key, or
+   leave the list empty, when nothing is shared. The renderer then omits the table.
+2. **Consistency over bike-shedding.** If the codebase already has a name for the concept, reuse it. If a new
+   shared name is needed, pick one clear canonical name once and treat it as binding across every parallel slice.
+3. **Enforcement.** Validators (`cli.ts check`), slice prompts, and PR reviews verify that parallel slice PRs match
+   the pinned names verbatim before Merge-row integration begins. `check` catches a malformed `shared_contract`, a
+   duplicate name, or an unknown slice id locally and in CI, with no scraping of issue comments.
+4. **Fallback.** A repo that does not yet use `docs/epic-maps/epic-<number>.yaml` keeps a single updating table
+   directly in the Epic GitHub issue body. The table is never scattered across issue comments.
 
 ## Showing it on the epic issue
 

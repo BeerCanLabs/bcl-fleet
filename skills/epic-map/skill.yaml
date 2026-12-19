@@ -1,6 +1,6 @@
 id: epic-map
-version: 0.0.1
-summary: Check and render an epic map data file (slices = demos, phases from dependencies). Deterministic, no model. Archie writes the data file; this skill makes and verifies everything the product team reads.
+version: 0.1.0
+summary: Check and render an epic map data file (slices = demos, phases from dependencies, optional shared_contract of pinned parallel-build names). Deterministic, no model. Archie writes the data file; this skill makes and verifies everything the product team reads.
 needs:
   access:
     github: { permissions: { contents: write, pull_requests: write, issues: write } }   # PR with the map; comment and label on the epic
@@ -15,12 +15,15 @@ actions:
       - a slice's phase is 1 + the latest phase among its dependencies (phase count is the longest chain of dependent slices, not a calendar or an estimate)
       - every story of the epic is in some slice
       - demos are numbered 1..N, once each, in phase order
+      - optional shared_contract entries have unique canonical names, required fields, and only known slice ids
+      - maps without shared_contract remain valid
       - the generated svg and md beside the data file are exactly what the data file renders to
   render:
     inputs:  { type: object, required: [path], properties: { path: { type: string } } }
     outputs: { type: object, required: [svg, md], properties: { svg: { type: string }, md: { type: string } } }
     rules:
       - refuses an invalid map; same input gives the same bytes
+      - renders shared_contract as a Markdown table when the list is present and non-empty; omits the table when the key is absent or empty
   propose:
     inputs:  { type: object, required: [epic_issue, path, commit], properties: { epic_issue: { type: integer }, path: { type: string }, commit: { type: string } } }
     outputs: { type: object, required: [comment_url, label] }
