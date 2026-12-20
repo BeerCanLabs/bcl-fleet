@@ -1,0 +1,68 @@
+// PRD intake for a registered product. Submitting a PRD opens a session with Archie only.
+// This slice stores the pasted PRD and opens the session. It does not draft epics or maps.
+
+import { randomUUID } from 'node:crypto';
+import { assertNoSecrets } from '../secrets/detect.ts';
+
+export interface ArchieMessage {
+  from: 'member' | 'archie';
+  text: string;
+}
+
+export interface ArchieSession {
+  id: string;
+  productId: string;
+  actor: string;
+  prd: string;
+  createdAt: string;
+  agent: 'archie';
+  participants: ['archie'];
+  messages: ArchieMessage[];
+}
+
+export class IntakeError extends Error {
+  readonly code: string;
+  readonly errors: string[];
+  constructor(code: string, errors: string[]) {
+    super(`${code}: ${errors.join('; ')}`);
+    this.code = code;
+    this.errors = errors;
+  }
+}
+
+export class ArchieIntakeStore {
+  private sessions = new Map<string, ArchieSession>();
+
+  open(opts: { productId: string; productName: string; actor: string; prd: string }): ArchieSession {
+    const prd = opts.prd.replace(/^\uFEFF/, '').trim();
+    if (!prd) throw new IntakeError('prd_required', ['paste a PRD to open a session with Archie']);
+    if (prd.length > 400_000) throw new IntakeError('prd_invalid', ['the PRD is too large']);
+    assertNoSecrets({ prd });
+    const session: ArchieSession = {
+      id: randomUUID(),
+      productId: opts.productId,
+      actor: opts.actor,
+      prd,
+      createdAt: new Date().toISOString(),
+      agent: 'archie',
+      participants: ['archie'],
+      messages: [
+        { from: 'member', text: prd },
+        {
+          from: 'archie',
+          text: `Hi, I'm Archie. I received your PRD for ${opts.productName}. This session is with me.`,
+        },
+      ],
+    };
+    this.sessions.set(session.id, session);
+    return session;
+  }
+
+  get(sessionId: string): ArchieSession | null {
+    return this.sessions.get(sessionId) ?? null;
+  }
+
+  listForProduct(productId: string, actor: string): ArchieSession[] {
+    return [...this.sessions.values()].filter((s) => s.productId === productId && s.actor === actor);
+  }
+}

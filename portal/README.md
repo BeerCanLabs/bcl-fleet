@@ -9,6 +9,7 @@ npm test          # node --test
 npm run typecheck # tsc --noEmit
 node src/server.ts                          # UI + JSON API stub on :8787
 # Sign in at /auth/login, then open /ui/setup for Flow's guided setup.
+# After a product is registered, a team member opens /ui/products, pastes a PRD, and a session with Archie opens.
 # Admin settings: http://localhost:8787/ui/admin/settings
 # Save stores the product and starts a Flow run. For a brand-new product that run creates the repo and board.
 # GET /api/products/:id shows the repo, board, sdlc.yaml commit, Cody/Rev visibility, and Flow's progress.
@@ -41,6 +42,7 @@ node src/quality/cli.ts --product widget-shop --team team.yaml story.md  # quali
 | Save hands the product to Flow | `src/setup/flow-run.ts` | Save stores the product and starts a Flow run with the signed-in person's authorization. The product shows progress, result, or a plain failure |
 | Admin settings and new-product plan | `src/ui/html.ts`, `/ui/admin/settings` | Admin saves settings and sees them; a missing setting is named on brand-new product setup. Save uses those saved settings |
 | Approval counting (required role + current version) | `src/approval/` | Done; rule in `process/approval.md` |
+| Submit a PRD and open a session with Archie | `src/intake/`, `src/ui/intake.ts` | A signed-in team member opens a registered product, pastes a PRD, and a session with Archie opens. Flow and Rev are not in that session. Drafting, map review, and approval are later slices |
 
 Rules this package follows: no secrets in files or config (writes with secret-shaped values return `secret_rejected`),
 no harness host names or ids, every tunable comes from config with code defaults.
