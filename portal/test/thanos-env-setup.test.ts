@@ -71,7 +71,7 @@ test('guided setup records a product environment in the record Thanos reads, ref
     // A keymaster reference cannot be read by the commands: Not checked, never Ready.
     r = await readiness(base, cookie);
     assert.equal(r.thanos!.state, 'not-checked');
-    assert.match(r.thanos!.detail, /notes: gcp notes-project-1/);
+    assert.match(r.thanos!.detail, /notes: Not checked: gcp notes-project-1/);
 
   } finally { server.close(); }
 });
@@ -88,7 +88,7 @@ test('a product whose credential the cloud accepts is Ready', async () => {
     await registry.register({ name: 'Shop', repos: ['acme/shop'], techLead: 'user:admin', pm: 'user:admin', owner: 'user:admin', productId: 'shop' }, 5);
     r = await readiness(base, cookie);
     assert.equal(r.thanos!.state, 'not-configured', 'one product without an environment keeps the item Not configured');
-    assert.match(r.thanos!.detail, /shop: no environment is recorded/);
+    assert.match(r.thanos!.detail, /shop: Not configured: no environment is recorded/);
   } finally { server.close(); }
 });
 
@@ -169,5 +169,26 @@ test('the environment questions in the chat use buttons and labelled name fields
     assert.match(js, /Set up later/);
     assert.match(js, /Keymaster secret for Thanos/);
     assert.doesNotMatch(js, /Type your answer/);
+  } finally { server.close(); }
+});
+
+test('review #118: each product keeps its own state in the Thanos readiness detail, and a wrong-cloud reference is refused with the accepted forms, not the value', async () => {
+  const { server, base, registry } = await withPortal({ check: async (env: EnvironmentRecord) => (env.product === 'notes'
+    ? { status: 'not-checked' as const, detail: 'the AWS CLI is not installed where Thanos runs' }
+    : { status: 'not-reachable' as const, detail: 'GCP refused the credential' }) });
+  try {
+    const cookie = await signIn(base, 'user:admin');
+    for (const id of ['notes', 'shop']) await registry.register({ name: id, repos: ['acme/' + id], techLead: 'user:admin', pm: 'user:admin', owner: 'user:admin', productId: id }, 5);
+    assert.equal((await put(base, cookie, 'notes', { cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'test', credentialRef: 'aws-default' })).status, 200);
+    assert.equal((await put(base, cookie, 'shop', { cloud: 'gcp', account: 'notes-project-1', region: 'us-central1', environment: 'test', credentialRef: 'gcp-default' })).status, 200);
+    const r = await readiness(base, cookie);
+    assert.equal(r.thanos!.state, 'not-reachable');
+    assert.match(r.thanos!.detail, /notes: Not checked: /);
+    assert.match(r.thanos!.detail, /shop: Not reachable: /);
+    const bad = await put(base, cookie, 'notes', { cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'test', credentialRef: 'gcp-account:someone' });
+    assert.equal(bad.status, 400);
+    const text = JSON.stringify(await bad.json());
+    assert.match(text, /Accepted forms: keymaster:thanos\/<name>, aws-profile:<profile>/);
+    assert.doesNotMatch(text, /someone/);
   } finally { server.close(); }
 });

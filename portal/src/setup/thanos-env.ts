@@ -67,7 +67,10 @@ export async function saveProductEnvironment(stateDir: string, product: string, 
   });
   if (!record) {
     // Validation messages name fields and accepted forms, never the refused value; still, drop anything secret-shaped.
-    const safe = errors.map((e) => (findSecretKinds(e).length ? 'an answer was refused because it looks like a secret' : e));
+    // A reference for the other cloud is named in Thanos's message; say the accepted forms instead, without the value.
+    const safe = errors.map((e) => (/^credentialRef \S+ is not a \w+ credential reference$/.test(e)
+      ? `The credential reference is not one for this cloud. Accepted forms: ${cloud === 'aws' ? 'keymaster:thanos/<name>, aws-profile:<profile>, env:<PREFIX>, aws-default' : 'keymaster:thanos/<name>, gcp-account:<account>, env:<PREFIX>, gcp-default'}.`
+      : e)).map((e) => (findSecretKinds(e).length ? 'an answer was refused because it looks like a secret' : e));
     return { status: 400, body: { error: 'environment_invalid', errors: safe } };
   }
   if (!credentialRefValid(record.credentialRef) || !credentialRefFitsCloud(record.cloud, record.credentialRef)) {
@@ -152,8 +155,9 @@ export async function thanosAndTessaReadiness(
     };
   } else {
     const worst = perProduct.reduce((w, p) => ((WORST[p.thanos.state] ?? 1) > (WORST[w] ?? 1) ? p.thanos.state : w), 'ready');
-    // Each product's detail already starts with its state ("Ready: ..."); name the product in front of it.
-    const lines = perProduct.map((p) => `${p.product}: ${p.thanos.detail.replace(/^(Ready|Not reachable|Not checked|Not configured|Not set up): /, '')}`).join(' ');
+    // Name the product, then keep its own state ("Ready: ..."), so a product whose check could not run is not
+    // read as having the item's overall state.
+    const lines = perProduct.map((p) => `${p.product}: ${p.thanos.detail}`).join(' ');
     const label = worst === 'ready' ? 'Ready' : worst === 'not-reachable' ? 'Not reachable' : worst === 'not-configured' ? 'Not configured' : 'Not checked';
     thanos = { ...thanosBase, state: worst as ReadinessItem['state'], detail: `${label}: ${lines}` };
   }
