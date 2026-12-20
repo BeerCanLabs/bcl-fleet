@@ -1,0 +1,99 @@
+id: ux-verdict
+version: 0.1.0
+summary: On a pull request that changes a screen, gather browser tests, desktop and mobile screenshots, and an accessibility check, then return approve or changes requested with the checklist rows that failed. Does not replace Rev.
+needs:
+  access:
+    github: { permissions: { contents: read, pull_requests: write, issues: read } }
+  models: one
+  config: [fleet.uxDesigner]
+actions:
+  plan:
+    summary: Decide whether this pull request gets a UX verdict. Rev's review plan is independent and unchanged.
+    inputs:
+      type: object
+      required: [files]
+      properties:
+        files: { type: array, items: { type: string } }
+        uxDesignerEnabled: { type: boolean, description: "true when fleet.uxDesigner is set; false or omitted when unset" }
+    outputs:
+      type: object
+      required: [run]
+      properties:
+        run: { type: boolean }
+        reason: { enum: [ux-designer-unset, no-screen-change] }
+  verdict:
+    summary: Score the UX checklist from the evidence gathered on the current head and return the verdict record. The harness posts the comment.
+    inputs:
+      type: object
+      required: [repo, pr, head_sha, evidence]
+      properties:
+        repo: { type: string, pattern: "^[^/]+/[^/]+$" }
+        pr: { type: integer, minimum: 1 }
+        head_sha: { type: string, pattern: "^[0-9a-f]{40}$" }
+        evidence:
+          type: object
+          required: [browserTests, desktopScreenshots, mobileScreenshots, accessibility]
+          properties:
+            browserTests:
+              type: object
+              required: [ran, passed]
+              properties:
+                ran: { type: boolean }
+                passed: { type: boolean }
+                details: { type: string }
+            desktopScreenshots:
+              type: object
+              required: [captured, passed]
+              properties:
+                captured: { type: boolean }
+                passed: { type: boolean }
+                paths: { type: array, items: { type: string } }
+                details: { type: string }
+            mobileScreenshots:
+              type: object
+              required: [captured, passed]
+              properties:
+                captured: { type: boolean }
+                passed: { type: boolean }
+                paths: { type: array, items: { type: string } }
+                details: { type: string }
+            accessibility:
+              type: object
+              required: [ran, passed]
+              properties:
+                ran: { type: boolean }
+                passed: { type: boolean }
+                details: { type: string }
+    outputs:
+      type: object
+      required: [outcome, head_sha, rows, failed, comment]
+      properties:
+        outcome: { enum: [approve, changes_requested] }
+        head_sha: { type: string }
+        rows:
+          type: array
+          items:
+            type: object
+            required: [id, title, passed]
+            properties:
+              id: { enum: [browser-tests, desktop-screenshot, mobile-screenshot, accessibility] }
+              title: { type: string }
+              passed: { type: boolean }
+              evidence: { type: string }
+        failed:
+          type: array
+          items:
+            type: object
+            required: [id, title]
+            properties:
+              id: { type: string }
+              title: { type: string }
+              evidence: { type: string }
+        comment: { type: string, description: "PR comment body the harness posts as the UX Designer identity" }
+errors:
+  - ux_designer_unset: fleet.uxDesigner is unset; do not run
+  - no_screen_change: the diff does not change a screen
+  - head_moved: the PR head changed during the run
+  - secret_rejected: evidence or comment text contained a secret-shaped value
+side_effects: [none for plan and verdict; the harness posts the verdict comment as the UX Designer identity]
+idempotency: keyed by (repo, pr, head_sha)

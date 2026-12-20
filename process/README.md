@@ -15,6 +15,7 @@ against it. It has no code and names no harness.
 | [definition-of-ready.md](definition-of-ready.md) | Required fields, the five lenses, configurable signers, the epic gate (approved epic map) |
 | [definition-of-done.md](definition-of-done.md) | When a story is finished: deploy to the configured environment if the product deploys, otherwise merged with green CI |
 | [quality-dial.md](quality-dial.md) | Review levels, jury, merge gate |
+| [ux-verdict.md](ux-verdict.md) | Optional UX Designer verdict on pull requests that change a screen |
 | [tunables.md](tunables.md) | Every per-product setting and its default |
 | [secrets-rule.md](secrets-rule.md) | The hard rule: never write a secret to text or agent-readable storage |
 | [../docs/RULE_OWNERS.md](../docs/RULE_OWNERS.md) | Which rules an agent may adjust without asking (rule-owner markers) |

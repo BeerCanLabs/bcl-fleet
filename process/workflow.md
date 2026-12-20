@@ -8,8 +8,9 @@ the Product Portal, with the default shown here.
 
 ## Actors
 
-Flow (conductor / Scrum Master), Cody (coder), Rev (reviewer, with jurors), and optionally Archie (architect).
-See [roles.md](roles.md). The product owner (PO) and the product's DoR signers are people.
+Flow (conductor / Scrum Master), Cody (coder), Rev (reviewer, with jurors), optionally Archie (architect), and
+optionally the UX Designer when `fleet.uxDesigner` is set. See [roles.md](roles.md). The product owner (PO) and
+the product's DoR signers are people.
 
 ## The loop
 
@@ -24,6 +25,8 @@ flowchart TD
   F --> G[Cody branches and opens PR<br/>'Closes #story']
   G --> H[CI runs]
   H --> I[Rev quality gate<br/>jurors review, Rev synthesizes]
+  H --> UX{fleet.uxDesigner set<br/>and PR changes a screen?}
+  UX -- yes --> UV[UX Designer verdict<br/>browser tests, screenshots, a11y]
   I -- kept blocker or bug --> J{send-backs<br/>< max_retry_loops?}
   J -- yes --> K[Cody fixes on same PR] --> H
   J -- no --> L[Cody closes PR,<br/>writes rethink note] --> F
@@ -64,12 +67,18 @@ flowchart TD
 8. **CI.** The repo's required checks run on every push.
 9. **Review.** Rev runs the quality gate ([quality-dial.md](quality-dial.md), full design in
    [docs/rev-flip.md](../docs/rev-flip.md)). Jurors review the diff directly; Rev synthesizes one verdict.
+9a. **UX verdict** (only when `fleet.uxDesigner` is set and the PR changes a screen). The UX Designer runs browser
+    tests, desktop and mobile screenshots, and an accessibility check, then posts approve, or changes requested
+    with the checklist rows that failed ([ux-verdict.md](ux-verdict.md)). This sits next to Rev's review and does
+    not replace it. Whether the verdict is required or advisory is still open, so this step does not change the
+    merge gate.
 10. **Send-back loop.** A kept blocker or bug returns the PR to Cody with the findings. Nits are posted as notes and
     never return the PR. After `max_retry_loops` send-backs (default 3) Cody closes the PR, writes a rethink note on
-    the story, and the story goes back to step 6.
+    the story, and the story goes back to step 6. A UX verdict is not a Rev send-back.
 11. **Merge.** On a clean verdict and green required checks on the same head SHA, Flow merges at that SHA. Nobody
     merges an unreviewed head. A clean rebase keeps the approval; a conflict resolution that changes code needs a
-    fresh review.
+    fresh review. The UX verdict is posted separately; this step still follows Rev and CI until the open
+    required-or-advisory choice is decided.
 12. **Deploy** (only if `deploy.enabled`). Merging to the default branch deploys the product to its configured
     environment (`deploy.environment`; v1 default is DevSpace). A smoke check proves the deploy is live. The process
     does not care which tool runs the deploy. If the product does not deploy, this step is skipped and Done is
