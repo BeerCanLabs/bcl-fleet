@@ -38,7 +38,8 @@ Education, budgets, and spending money.
 | quality-dial.md | agent | Rev quality gate; Merge gate |
 | pin-pull-requests.md | agent | none |
 | tunables.md | agent | Deploy; Access and repos |
-| definition-of-done.md, phase-breakdown.md, roles.md, workflow.md | agent | none |
+| definition-of-done.md, phase-breakdown.md, roles.md, workflow.md, grooming.md | agent | Recording a decision |
+| approval-comment.md | dale | the whole file |
 | README.md, templates/ | not marked, so Dale's | |
 
 The first split (what is agent-owned) is the fleet's best reading. Dale can move any rule either way by changing its marker.

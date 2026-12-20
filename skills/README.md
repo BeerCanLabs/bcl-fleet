@@ -13,6 +13,7 @@ See [SKILL_SPEC.md](SKILL_SPEC.md) for the format.
 | [tally/](tally/) | Dedupe and decide findings across jurors; produce the verdict record | contract draft |
 | [board-ops/](board-ops/) | Phase issue lifecycle, card moves, field updates on the product board | contract draft |
 | [epic-map/](epic-map/) | Check and render an epic map data file; propose it for product-team approval | contract draft |
+| [sdlc-trio/](sdlc-trio/) | Show a product-team member the grooming view for their role; post an approval only after explicit instruction | contract draft |
 | [aws-deploy/](aws-deploy/) | Deploy a merged head to an AWS target the adopter declares | contract draft |
 | [draft/](draft/) | DRAFT (Deployable Reference Architecture Framework) integration | open question |
 
