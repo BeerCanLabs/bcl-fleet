@@ -7,6 +7,7 @@
 - [layering.md](layering.md): product vs instance vs harness vs adopter.
 - Optional packages live in [`modules/`](../modules/); the cost module is listed in fleet configuration when an adopter wants cost center, biller, and FinOps. The FinOps engine, skill, agent registration and name setting live in that module.
 - [onboarding.md](onboarding.md): v1 onboarding flow; [it/](it/) for IT, [product-teams/](product-teams/) for product teams.
+- [flow-handoff.md](flow-handoff.md): owner approves the map and tells Flow to go; the portal starts Flow in the factory.
 - [ga.md](ga.md): GA intent, the GA acceptance test, working rules for reaching GA, and the remaining GA gaps.
 - [it/install-path.md](it/install-path.md): the one install path that puts the six fleet agents on a factory.
 - [../installer/README.md](../installer/README.md): `factory fleet install | upgrade | status`, which runs the same install.
