@@ -431,6 +431,7 @@ export function defaultsFromAdmin(settings: FleetAdminSettings): NewProductDefau
     board_template_project: p.board_template_project,
     base_branch: p.base_branch,
     required_checks: p.required_checks,
+    backlog_tool: p.backlog_tool,
   };
 }
 
@@ -1631,7 +1632,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     boardCreator: unconfiguredBoardCreator,
     firstCommit: unconfiguredFirstCommitWriter,
     visibility: unconfiguredRepoVisibility,
-    newProductDefaults: () => ({}),
+    // No override: Flow's run for a brand-new product uses the fleet configuration saved in the chat (#103).
     sessions: new MemorySessionStore(),
     factorySignIn: factorySignInFromEnv(),
     devTypedLogin: devTypedLoginFromEnv(),

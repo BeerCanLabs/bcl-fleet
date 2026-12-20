@@ -852,13 +852,13 @@
       if (btn) { btn.disabled = true; btn.textContent = 'Saved'; }
       progress('saved');
       say('Saved! ' + a.name + ' is registered. Flow is starting.', product.productId ? { links: [{ label: 'Open this product', url: '/ui/products/' + encodeURIComponent(product.productId) }] } : undefined);
-      if (run.progress) say(run.progress);
+      if (run.progress && run.state !== 'succeeded' && run.state !== 'failed') say(run.progress);
       if (run.state === 'succeeded') say(run.result || 'Flow finished onboarding.');
       else if (run.state === 'failed') say(run.failure || 'Flow could not finish onboarding.', { cls: 'warn' });
       else if (product.productId) {
         var poll = await api('GET', '/portal-api/products/' + encodeURIComponent(product.productId));
         var later = (poll.body && (poll.body.flowRun || (poll.body.product && poll.body.product.flowRun))) || {};
-        if (later.progress) say(later.progress);
+        if (later.progress && later.state !== 'succeeded' && later.state !== 'failed') say(later.progress);
         if (later.state === 'succeeded') say(later.result || 'Flow finished onboarding.');
         else if (later.state === 'failed') say(later.failure || 'Flow could not finish onboarding.', { cls: 'warn' });
       }

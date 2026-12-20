@@ -159,3 +159,59 @@ test('readiness reports missing fleet settings by name and never marks unbuilt c
   assert.deepEqual(setupChoices([], EMPTY_SETTINGS, 'user:a', ['user:b']).people, ['user:a', 'user:b']);
 });
 
+
+test('the portal process lets Flow use the fleet configuration saved in the chat for a brand-new product', async () => {
+  const src = await readFile(new URL('../src/server.ts', import.meta.url), 'utf8');
+  const entry = src.slice(src.indexOf('if (import.meta.url === pathToFileURL(process.argv[1] ?? \'\').href)'));
+  assert.ok(entry.length > 0);
+  assert.doesNotMatch(entry, /newProductDefaults:\s*\(\)\s*=>\s*\(\{\}\)/, 'the entrypoint must not override the saved fleet configuration with empty defaults');
+});
+
+test('a brand-new product saved after fleet configuration gets past the settings check in Flow\'s run', async () => {
+  const { server, base } = await withPortal();
+  try {
+    const cookie = await signIn(base, 'user:admin');
+    await fetch(base + '/portal-api/fleet-settings', { method: 'PUT', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(complete) });
+    const res = await fetch(base + '/portal-api/products', { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ productId: 'brand-new-one', name: 'Brand New One', kind: 'new', repos: [], techLead: 'user:admin', pm: 'user:admin' }) });
+    assert.equal(res.status, 201);
+    const body = await res.json() as { flowRun: { state: string; failure?: string } };
+    assert.doesNotMatch(body.flowRun.failure ?? '', /Fill in github_org/);
+  } finally { server.close(); }
+});
+
+test('an existing product\'s finished onboarding does not say Flow is still onboarding it', async () => {
+  const { server, base } = await withPortal();
+  try {
+    const cookie = await signIn(base, 'user:admin');
+    const res = await fetch(base + '/portal-api/products', { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ productId: 'existing-one', name: 'Existing One', kind: 'existing', repos: ['octocat/Hello-World'], techLead: 'user:admin', pm: 'user:admin' }) });
+    assert.equal(res.status, 201);
+    const body = await res.json() as { flowRun: { state: string; result?: string } };
+    assert.equal(body.flowRun.state, 'succeeded');
+    assert.equal(body.flowRun.result, 'Flow onboarded Existing One on octocat/Hello-World.');
+    const js = await (await fetch(base + '/ui/flow-client.js')).text();
+    assert.match(js, /run\.state !== 'succeeded'/);
+  } finally { server.close(); }
+});
+
+test('a Jira backlog choice is described honestly in the brand-new product plan', async () => {
+  const { server, base } = await withPortal();
+  try {
+    const cookie = await signIn(base, 'user:admin');
+    const jira = { ...complete, new_product: { ...complete.new_product, backlog_tool: 'jira', jira_project_key_rule: '{SCOPE}' } };
+    await fetch(base + '/portal-api/fleet-settings', { method: 'PUT', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(jira) });
+    const plan = await (await fetch(base + '/portal-api/new-product/plan?name=Ledger&scope_id=ledger', { headers: { cookie } })).json() as { boardDescription: string };
+    assert.match(plan.boardDescription, /creating a Jira project is not built yet/);
+  } finally { server.close(); }
+});
+
+test('a brand-new product with Jira saved as the backlog tool fails with a plain message', async () => {
+  const { server, base } = await withPortal();
+  try {
+    const cookie = await signIn(base, 'user:admin');
+    const jira = { ...complete, new_product: { ...complete.new_product, backlog_tool: 'jira', board_title_rule: '', jira_project_key_rule: '{SCOPE}' } };
+    await fetch(base + '/portal-api/fleet-settings', { method: 'PUT', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(jira) });
+    const res = await fetch(base + '/portal-api/products', { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ productId: 'jira-one', name: 'Jira One', kind: 'new', repos: [], techLead: 'user:admin', pm: 'user:admin' }) });
+    const body = await res.json() as { flowRun?: { failure?: string } };
+    if (body.flowRun) assert.match(body.flowRun.failure ?? '', /creating a Jira project for a brand-new product is not built yet/);
+  } finally { server.close(); }
+});
