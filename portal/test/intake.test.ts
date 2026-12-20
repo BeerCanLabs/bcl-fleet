@@ -117,6 +117,12 @@ test('a team member signs in, opens a registered product, pastes a PRD, and meet
     assert.match(sessionHtml, /Session with Archie/);
     assert.match(sessionHtml, /I(?:'|&#39;)m Archie/);
     assert.match(sessionHtml, /Customers can self-serve their orders/);
+    assert.match(sessionHtml, /Success measure/);
+    assert.match(sessionHtml, /Orders API/);
+    assert.match(sessionHtml, /Out of scope/);
+    assert.match(sessionHtml, /Order cancellation/);
+    assert.doesNotMatch(sessionHtml, /kind: prd/);
+    assert.doesNotMatch(sessionHtml, /template: prd-v1/);
     assert.match(sessionHtml, /Draft revision 1 is published/);
     assert.match(sessionHtml, /Open the draft epic map/);
     assert.match(sessionHtml, /Epic #1: Customers can self-serve their orders/);

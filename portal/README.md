@@ -43,7 +43,7 @@ node src/quality/cli.ts --product widget-shop --team team.yaml story.md  # quali
 | Save hands the product to Flow | `src/setup/flow-run.ts` | Save stores the product and starts a Flow run with the signed-in person's authorization. The product shows progress, result, or a plain failure |
 | Admin settings and new-product plan | `src/ui/html.ts`, `/ui/admin/settings` | Admin saves settings and sees them; a missing setting is named on brand-new product setup. Save uses those saved settings |
 | Approval counting (required role + current version) | `src/approval/` | Done; rule in `process/approval.md` |
-| Submit a PRD and open a session with Archie | `src/intake/`, `src/ui/intake.ts` | A signed-in team member opens a registered product, pastes a PRD, and a session with Archie opens. Flow and Rev are not in that session |
+| Submit a PRD and open a session with Archie | `src/intake/`, `src/ui/intake.ts`, `src/ui/prd.ts` | A signed-in team member opens a registered product, pastes a PRD, and a session with Archie opens. The session shows the PRD as readable formatted text. Flow and Rev are not in that session |
 | Archie drafts epics and the epic map | `src/intake/drafts.ts`, `src/intake/maps.ts` | After the PRD is submitted, Archie publishes draft epics and an epic map, stored with revision history. The map is rendered with the map design system. Team comments, revised maps, and approval are later slices |
 
 Rules this package follows: no secrets in files or config (writes with secret-shaped values return `secret_rejected`),

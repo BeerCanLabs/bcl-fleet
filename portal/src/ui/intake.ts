@@ -4,6 +4,7 @@ import { escapeHtml, wordmarkHtml } from './html.ts';
 import type { Product } from '../registry/product.ts';
 import type { ArchieSession } from '../intake/store.ts';
 import type { DraftRevision } from '../intake/drafts.ts';
+import { readablePrdHtml } from './prd.ts';
 
 const PAGE_CSS = `
   *{box-sizing:border-box}
@@ -37,7 +38,17 @@ const PAGE_CSS = `
   .log{flex:1;padding:18px;display:flex;flex-direction:column;gap:10px}
   .msg{max-width:92%;padding:12px 14px;border-radius:14px;white-space:pre-wrap}
   .msg.member{align-self:flex-end;background:#12344a;color:#e8f1f5}
+  .msg.member.prd-msg{align-self:stretch;max-width:100%;white-space:normal}
   .msg.archie{align-self:flex-start;background:#0f3d38;color:#e8f1f5}
+  .prd h2{font-size:20px;line-height:1.3;margin:0 0 6px;color:#fff}
+  .prd h3{font-size:13px;text-transform:uppercase;letter-spacing:1px;color:#8fd8cd;margin:16px 0 8px}
+  .prd h4{font-size:14px;margin:12px 0 6px;color:#d5eef3}
+  .prd p,.prd li{margin:0 0 6px}
+  .prd ul{margin:0;padding-left:1.2rem}
+  .prd .prd-meta{color:#9fd4cc;font-size:13px}
+  .prd .outcome{margin:0 0 12px}
+  .prd .caps{list-style:none;padding:0}
+  .prd .cap{padding:10px 0;border-top:1px solid rgba(56,189,248,.12)}
   .meta{color:#8fb3c2;font-size:13px;margin:0 0 16px}
   .draft a{font-weight:700}
   .epics{margin:0;padding-left:1.2rem}
@@ -158,8 +169,12 @@ export function archieSessionPage(opts: {
   draft?: DraftRevision | null;
   history?: DraftRevision[];
 }): string {
-  const messages = opts.session.messages.map((m) =>
-    `<div class="msg ${m.from}">${escapeHtml(m.text)}</div>`).join('');
+  const messages = opts.session.messages.map((m) => {
+    if (m.from === 'member') {
+      return `<div class="msg member prd-msg">${readablePrdHtml(m.text)}</div>`;
+    }
+    return `<div class="msg ${m.from}">${escapeHtml(m.text)}</div>`;
+  }).join('');
   const draft = opts.draft ? draftCards(opts.product.productId, opts.draft, opts.history ?? [opts.draft]) : '';
   return shell({
     title: `Archie · ${opts.product.name}`,
