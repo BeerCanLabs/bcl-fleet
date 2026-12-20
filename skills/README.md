@@ -8,7 +8,7 @@ See [SKILL_SPEC.md](SKILL_SPEC.md) for the format.
 
 | Skill | Purpose | Status |
 |---|---|---|
-| [triage/](triage/) | Ad hoc small-work intake: record the product that owns the request's repo, then Archie's size check; a request too big for one story goes to grooming and stays in the backlog | contract draft |
+| [triage/](triage/) | Ad hoc small-work intake: record the product that owns the request's repo, Archie's size check, and Flow's start check before the work starts; a refusal is recorded on the request | contract draft |
 | [review/](review/) | Juror review of one PR diff (independent findings) and Rev's synthesis | contract draft |
 | [tally/](tally/) | Dedupe and decide findings across jurors; produce the verdict record | contract draft |
 | [board-ops/](board-ops/) | Phase issue lifecycle, card moves, field updates on the product board | contract draft |

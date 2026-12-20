@@ -14,8 +14,10 @@ import { type IdentityApp, identitiesFor, installLinks } from './github/identiti
 import { type InstallationInspector, validateRepos } from './github/validate.ts';
 import type { ProductRegistry } from '../../access/interface.ts';
 import { InMemorySmallWorkStore } from './triage/store.ts';
-import { DEFAULT_FALLBACK_PRODUCT_ID, recordSizeCheck, submitSmallWork } from './triage/triage.ts';
+import { InMemoryProductStartState } from './triage/product-state.ts';
+import { DEFAULT_FALLBACK_PRODUCT_ID, recordSizeCheck, startSmallWork, submitSmallWork } from './triage/triage.ts';
 import type { SizeAssessment } from './triage/size.ts';
+import type { StartCheckModule } from './triage/start.ts';
 
 export interface PortalDeps {
   registry: InMemoryProductRegistry;
@@ -30,6 +32,10 @@ export interface PortalDeps {
   productLookup?: ProductRegistry;
   /** Instance id of the product recorded when no registered product claims the repo. Default: fallback. */
   fallbackProductId?: string;
+  /** Optional start-check modules. Empty means the start check allows a sized request. */
+  startCheckModules?: StartCheckModule[];
+  /** Per-product deploy freeze. Defaults to an in-memory store with no product frozen. */
+  productStartState?: InMemoryProductStartState;
 }
 
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
@@ -55,6 +61,8 @@ export function createPortal(deps: PortalDeps) {
   const smallWork = deps.smallWork ?? new InMemorySmallWorkStore();
   const productLookup = deps.productLookup ?? deps.registry;
   const fallbackProductId = deps.fallbackProductId ?? DEFAULT_FALLBACK_PRODUCT_ID;
+  const startCheckModules = deps.startCheckModules ?? [];
+  const productStartState = deps.productStartState ?? new InMemoryProductStartState();
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://portal.local');
@@ -83,6 +91,26 @@ export function createPortal(deps: PortalDeps) {
         if (req.method === 'POST' && parts.length === 4 && parts[3] === 'size-check') {
           const recorded = await recordSizeCheck(smallWork, parts[2] ?? '', (await body(req)) as SizeAssessment);
           return send(res, 200, recorded);
+        }
+        if (req.method === 'POST' && parts.length === 4 && parts[3] === 'start') {
+          const recorded = await startSmallWork(
+            { store: smallWork, modules: startCheckModules, productState: productStartState },
+            parts[2] ?? '',
+          );
+          return send(res, 200, recorded);
+        }
+        return send(res, 404, { error: 'not_found' });
+      }
+      if (parts[0] === 'api' && parts[1] === 'start-state' && parts.length === 3) {
+        const productId = parts[2] ?? '';
+        if (!productId) return send(res, 404, { error: 'not_found' });
+        if (req.method === 'GET') return send(res, 200, productStartState.get(productId));
+        if (req.method === 'PUT') {
+          const payload = (await body(req)) as { deployFreeze?: unknown };
+          if (typeof payload.deployFreeze !== 'boolean') {
+            return send(res, 400, { error: 'start_state_invalid', errors: ['deployFreeze must be a boolean'] });
+          }
+          return send(res, 200, productStartState.setDeployFreeze(productId, payload.deployFreeze));
         }
         return send(res, 404, { error: 'not_found' });
       }
@@ -136,5 +164,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     actor: () => 'local-dev',
     smallWork: new InMemorySmallWorkStore(),
     fallbackProductId: process.env.PORTAL_FALLBACK_PRODUCT_ID ?? DEFAULT_FALLBACK_PRODUCT_ID,
+    productStartState: new InMemoryProductStartState(),
   }).listen(port, () => console.log(`portal stub on http://localhost:${port}`));
 }

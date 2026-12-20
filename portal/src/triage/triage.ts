@@ -1,10 +1,11 @@
-// Deterministic triage for ad hoc small work: find the product from the repo, then
-// record Archie's size check. Start check is a later slice and is not performed here.
+// Deterministic triage for ad hoc small work: find the product from the repo,
+// record Archie's size check, then run Flow's start check before the work starts.
 
 import { randomUUID } from 'node:crypto';
 import type { ProductRegistry } from '../../../access/interface.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
 import { checkSize, type SizeAssessment, type SizeCheck } from './size.ts';
+import { runStartCheck, type ProductStartState, type StartCheckModule } from './start.ts';
 import type { InMemorySmallWorkStore, SmallWorkRequest } from './store.ts';
 
 export const DEFAULT_FALLBACK_PRODUCT_ID = 'fallback';
@@ -117,5 +118,49 @@ export async function recordSizeCheck(
     status: sizeCheck.fitsOneStory ? 'sized' : 'grooming',
     inBacklog: true,
   };
+  delete updated.startCheck;
   return store.put(updated);
+}
+
+export interface StartDeps {
+  store: InMemorySmallWorkStore;
+  modules?: StartCheckModule[];
+  productState?: ProductStartState;
+}
+
+/**
+ * Flow runs the start check, then starts the work only when the check allows.
+ * A refusal or a wait is recorded on the request and the work does not start.
+ * Idempotent: a request that already started returns that record unchanged.
+ * A waiting or refused request is checked again, so a lifted freeze or a later allow can start it.
+ */
+export async function startSmallWork(deps: StartDeps, id: string): Promise<SmallWorkRequest> {
+  const existing = await deps.store.get(id);
+  if (!existing) throw new SmallWorkError('request_not_found', ['no request with that id']);
+  if (existing.status === 'started' && existing.startCheck?.verdict === 'allow') return existing;
+
+  const startCheck = await runStartCheck(existing, {
+    modules: deps.modules,
+    productState: deps.productState,
+  });
+
+  if (startCheck.verdict === 'allow') {
+    const started: SmallWorkRequest = {
+      ...existing,
+      startCheck,
+      status: 'started',
+      inBacklog: false,
+      startedAt: startCheck.checkedAt,
+    };
+    return deps.store.put(started);
+  }
+
+  const held: SmallWorkRequest = {
+    ...existing,
+    startCheck,
+    status: startCheck.verdict === 'wait' ? 'waiting' : 'refused',
+    inBacklog: true,
+  };
+  delete held.startedAt;
+  return deps.store.put(held);
 }
