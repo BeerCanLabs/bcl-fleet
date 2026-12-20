@@ -18,7 +18,7 @@
   <p>The PM registers the product and names the tech lead. Registration is what lets the fleet's agents work on the repo.</p>
   <form id="f">
     <label>Product name <input name="name" required minlength="2"></label>
-    <label>Cost center <small>(optional)</small> <input name="costCenter"></label>
+<!--COST_FIELDS-->
     <label>Repo <small>(owner/name; v1: one repo per product)</small> <input name="repos" required pattern="[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"></label>
     <label>Tech lead <small>(GitHub login or directory id)</small> <input name="techLead" required></label>
     <label>Product manager <input name="pm" required></label>
@@ -36,7 +36,8 @@
       if (res.ok) {
         el.className = 'ok';
         el.textContent = 'Registered ' + out.product.productId + '. Next: open each install link and approve.\n' +
-          out.installLinks.map((l) => l.identity + ': ' + (l.url || l.error)).join('\n');
+          out.installLinks.map((l) => l.identity + ': ' + (l.url || l.error)).join('\n') +
+          '\nProduct record:\n' + JSON.stringify(out.product, null, 2);
       } else {
         el.className = 'err';
         el.textContent = (out.errors || [out.error]).join('\n');

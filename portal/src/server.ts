@@ -1,6 +1,7 @@
 // Minimal HTTP head for the portal (stub). Harness-neutral: no auth here; a deployment puts it behind its own
 // sign-in (on a factory, the shared IdP; elsewhere, the adopter's). Dependencies are injected.
 // Usage: node src/server.ts  (PORTAL_PORT, default 8787; PORTAL_DATA_DIR, default ./.portal-data)
+// List the cost module with FLEET_MODULES=cost or FLEET_CONFIG pointing at { "modules": ["cost"] }.
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFileSync } from 'node:fs';
@@ -8,9 +9,22 @@ import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { type ConfigStore, FileConfigStore } from './config/store.ts';
 import { resolveConfig, type ConfigOverrides } from './config/schema.ts';
-import { InMemoryProductRegistry } from './registry/product.ts';
+import {
+  coreRegistration,
+  InMemoryProductRegistry,
+  RegistrationError,
+  unknownRegistrationKeys,
+} from './registry/product.ts';
 import { type IdentityApp, identitiesFor, installLinks } from './github/identities.ts';
 import { type InstallationInspector, validateRepos } from './github/validate.ts';
+import {
+  applyModuleFields,
+  COST_PRODUCT_FIELDS,
+  presentProduct,
+  readFleetConfig,
+  startFleet,
+  type StartedFleet,
+} from '../../harness/fleet.ts';
 
 export interface PortalDeps {
   registry: InMemoryProductRegistry;
@@ -19,9 +33,20 @@ export interface PortalDeps {
   inspector: InstallationInspector;
   /** Signed-in user; stub returns a fixed id. A real deployment derives it from its IdP session. */
   actor: (req: IncomingMessage) => string;
+  /** Modules loaded at fleet start. Default: none listed, so the cost module stays off. */
+  fleet?: StartedFleet;
 }
 
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
+const MODULE_OFF: StartedFleet = { modules: new Map(), moduleNames: [], costEnabled: false };
+
+const COST_FIELDS_HTML = `    <label>Cost center <small>(optional; cost module)</small> <input name="costCenter"></label>
+    <label>Biller <small>(optional; cost module)</small> <input name="biller"></label>
+`;
+
+function registrationForm(fleet: StartedFleet): string {
+  return FORM.replace('<!--COST_FIELDS-->', fleet.costEnabled ? COST_FIELDS_HTML : '');
+}
 
 async function body(req: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];
@@ -41,21 +66,29 @@ function errorBody(err: unknown) {
 }
 
 export function createPortal(deps: PortalDeps) {
+  const fleet = deps.fleet ?? MODULE_OFF;
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://portal.local');
       const parts = url.pathname.split('/').filter(Boolean);
       if (req.method === 'GET' && url.pathname === '/') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-        return res.end(FORM);
+        return res.end(registrationForm(fleet));
+      }
+      if (req.method === 'GET' && url.pathname === '/api/fleet') {
+        return send(res, 200, { modules: fleet.moduleNames, costEnabled: fleet.costEnabled });
       }
       if (parts[0] !== 'api' || parts[1] !== 'products') return send(res, 404, { error: 'not_found' });
 
       if (req.method === 'POST' && parts.length === 2) {
         const config = resolveConfig((await deps.configs.latest('__defaults__'))?.overrides ?? {});
-        const product = await deps.registry.register((await body(req)) as never, config.repos.max_per_product);
+        const raw = (await body(req)) as Record<string, unknown>;
+        const errors = unknownRegistrationKeys(raw, COST_PRODUCT_FIELDS).map((k) => `unknown field ${k}`);
+        const extra = applyModuleFields(fleet, raw, errors);
+        if (errors.length) throw new RegistrationError(errors);
+        const product = await deps.registry.register(coreRegistration(raw), config.repos.max_per_product, extra);
         const links = installLinks(deps.apps, identitiesFor(config.agents.optional), () => randomUUID());
-        return send(res, 201, { product, installLinks: links });
+        return send(res, 201, { product: presentProduct(fleet, product as unknown as Record<string, unknown>), installLinks: links });
       }
       const id = parts[2] ?? '';
       const product = await deps.registry.get(id);
@@ -63,6 +96,8 @@ export function createPortal(deps: PortalDeps) {
       const latest = await deps.configs.latest(id);
       const config = resolveConfig(latest?.overrides ?? {});
 
+      if (req.method === 'GET' && parts.length === 3)
+        return send(res, 200, presentProduct(fleet, product as unknown as Record<string, unknown>));
       if (req.method === 'GET' && parts[3] === 'config')
         return send(res, 200, { productId: id, version: latest?.version ?? 0, overrides: latest?.overrides ?? {}, resolved: config });
       if (req.method === 'PUT' && parts[3] === 'config') {
@@ -89,11 +124,13 @@ export const unconfiguredInspector: InstallationInspector = {
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const port = Number(process.env.PORTAL_PORT ?? 8787);
+  const fleet = await startFleet(await readFleetConfig());
   createPortal({
     registry: new InMemoryProductRegistry(),
     configs: new FileConfigStore(process.env.PORTAL_DATA_DIR ?? '.portal-data'),
     apps: [], // supply from instance config
     inspector: unconfiguredInspector,
     actor: () => 'local-dev',
+    fleet,
   }).listen(port, () => console.log(`portal stub on http://localhost:${port}`));
 }

@@ -17,7 +17,8 @@ test('register, configure, links and checks over HTTP', async () => {
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   try {
     const html = await (await fetch(base + '/')).text();
-    assert.match(html, /Cost center/);
+    assert.doesNotMatch(html, /Cost center/);
+    assert.doesNotMatch(html, /Biller/);
     const reg = await fetch(base + '/api/products', { method: 'POST', body: JSON.stringify({ name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'tl', pm: 'pm' }) });
     assert.equal(reg.status, 201);
     const out = (await reg.json()) as { installLinks: Array<{ url: string }> };

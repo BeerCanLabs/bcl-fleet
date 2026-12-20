@@ -29,6 +29,8 @@ Instance facts go in the instance repo.
  access/    how it gets GitHub + secrets   (token_for() interface + adapters; never holds a secret)
     |
  harness/   what runs the loop             (events in, messages/status out; factory = reference impl)
+    |
+ modules/   optional packages              (loaded only when fleet configuration lists them)
 ```
 
 Each layer depends only on the layer below through a written contract. A skill never calls the factory; it calls

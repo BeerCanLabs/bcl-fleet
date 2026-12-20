@@ -1,0 +1,66 @@
+// Optional cost module. Loaded only when the fleet configuration lists "cost".
+// This package adds the cost center and biller to the product record. Charging, approvals and
+// estimates belong to later slices and are not implemented here.
+
+export const name = 'cost';
+
+export const productFieldNames = ['costCenter', 'biller'] as const;
+
+const COST_CENTER = /^[A-Za-z0-9 _.-]{1,40}$/;
+const BILLER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
+
+export interface CostProductFields {
+  costCenter?: string;
+  biller?: string;
+}
+
+function optionalId(
+  value: unknown,
+  field: 'costCenter' | 'biller',
+  pattern: RegExp,
+  message: string,
+  errors: string[],
+): string | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (typeof value !== 'string' || !pattern.test(value)) {
+    errors.push(message);
+    return undefined;
+  }
+  return value;
+}
+
+/** Validate and pick cost fields from a registration or edit body. */
+export function applyProductFields(input: Record<string, unknown>, errors: string[]): CostProductFields {
+  const out: CostProductFields = {};
+  const costCenter = optionalId(
+    input.costCenter,
+    'costCenter',
+    COST_CENTER,
+    'costCenter must be 1-40 letters, digits, spaces, dot, dash or underscore',
+    errors,
+  );
+  const biller = optionalId(
+    input.biller,
+    'biller',
+    BILLER,
+    'biller must be an id of 1-63 letters, digits, dot, dash or underscore',
+    errors,
+  );
+  if (costCenter !== undefined) out.costCenter = costCenter;
+  if (biller !== undefined) out.biller = biller;
+  return out;
+}
+
+/** Product record as the portal shows it while the module is on: both fields are present. */
+export function presentProduct(product: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ...product,
+    costCenter: typeof product.costCenter === 'string' ? product.costCenter : null,
+    biller: typeof product.biller === 'string' ? product.biller : null,
+  };
+}
+
+/** True when a body names a cost field, used to refuse those fields with the module off. */
+export function namesCostFields(input: Record<string, unknown>): boolean {
+  return Object.hasOwn(input, 'costCenter') || Object.hasOwn(input, 'biller');
+}
