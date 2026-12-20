@@ -1,6 +1,10 @@
 // In-memory store of ad hoc small-work requests after triage has recorded a product.
+// Size check updates the same record. Start check is a later slice.
+
+import type { SizeCheck } from './size.ts';
 
 export type ProductSource = 'registered' | 'fallback';
+export type SmallWorkStatus = 'triaged' | 'sized' | 'grooming';
 
 export interface SmallWorkRequest {
   id: string;
@@ -9,8 +13,11 @@ export interface SmallWorkRequest {
   body?: string;
   productId: string;
   productSource: ProductSource;
-  status: 'triaged';
+  status: SmallWorkStatus;
+  /** Every request stays in the backlog until a later start check allows work to begin. */
+  inBacklog: true;
   createdAt: string;
+  sizeCheck?: SizeCheck;
 }
 
 export class InMemorySmallWorkStore {
@@ -29,5 +36,9 @@ export class InMemorySmallWorkStore {
 
   async list(): Promise<SmallWorkRequest[]> {
     return [...this.requests.values()].map((r) => structuredClone(r));
+  }
+
+  async listBacklog(): Promise<SmallWorkRequest[]> {
+    return (await this.list()).filter((r) => r.inBacklog);
   }
 }

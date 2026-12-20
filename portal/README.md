@@ -17,7 +17,7 @@ node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
 | Config store (versioned) + resolver with last-resolved fallback | `src/config/store.ts` | In-memory and JSON-file stores done; a database store is the deployment's job |
 | Secret-shape rejection on every write | `src/secrets/detect.ts` | Done (pattern list; extend per adopter) |
 | Product registration model + registry (`ProductRegistry` from `access/interface.ts`) | `src/registry/product.ts` | In-memory only |
-| Ad hoc small-work triage: record the product that owns the request's repo | `src/triage/` | In-memory; fallback product when the repo is unclaimed |
+| Ad hoc small-work triage: record the product that owns the request's repo, then Archie's size check | `src/triage/` | In-memory; fallback product when the repo is unclaimed; a request too big for one story is sent to grooming and stays in the backlog |
 | DoR checker (schema, observable criteria, signers per config) | `src/dor/` | Done |
 | Install links per agent identity (Flow, Cody, Rev, Archie if enabled) | `src/github/identities.ts` | Done; `state` nonce issuing/verification is stubbed (random UUID, not stored) |
 | Green check per identity per repo | `src/github/validate.ts` | Done against the `InstallationInspector` interface |

@@ -9,7 +9,7 @@ against it. It has no code and names no harness.
 | [hard-rules.md](hard-rules.md) | Rules no configuration can turn off: no hard-coded tunables, secrets never in text, nits never block |
 | [roles.md](roles.md) | Flow, Cody, Rev (required), Archie (optional), and later roles |
 | [workflow.md](workflow.md) | The delivery loop: Ready story to Done (with diagram) |
-| [small-work.md](small-work.md) | Ad hoc small work: a one-story request enters through triage, which records the product from the repo |
+| [small-work.md](small-work.md) | Ad hoc small work: a one-story request enters through triage, which records the product from the repo; Archie checks the size and sends a request that is too big for one story to grooming |
 | [epic-map.md](epic-map.md) | Epic maps: slices (= demos) and phases from dependencies, when to name an Initiative and its informational Initiative Map, the data file Archie writes, the validator and renderer, and the product-team approval gate |
 | [phases.md](phases.md) | On-demand phases: a phase is one dependency layer (the longest chain of dependent slices), not a time box; an optional time box has no default; a slice starts when its dependencies are accepted; budget caps spend; one phase issue |
 | [phase-breakdown.md](phase-breakdown.md) | PRD to epics (with an Initiative only when one outcome needs 2 or more epics) to stories to an approved epic map to phases |

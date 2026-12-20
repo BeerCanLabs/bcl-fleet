@@ -14,7 +14,8 @@ import { type IdentityApp, identitiesFor, installLinks } from './github/identiti
 import { type InstallationInspector, validateRepos } from './github/validate.ts';
 import type { ProductRegistry } from '../../access/interface.ts';
 import { InMemorySmallWorkStore } from './triage/store.ts';
-import { DEFAULT_FALLBACK_PRODUCT_ID, submitSmallWork } from './triage/triage.ts';
+import { DEFAULT_FALLBACK_PRODUCT_ID, recordSizeCheck, submitSmallWork } from './triage/triage.ts';
+import type { SizeAssessment } from './triage/size.ts';
 
 export interface PortalDeps {
   registry: InMemoryProductRegistry;
@@ -70,9 +71,17 @@ export function createPortal(deps: PortalDeps) {
           );
           return send(res, 201, recorded);
         }
+        if (req.method === 'GET' && parts.length === 2) {
+          const backlogOnly = url.searchParams.get('backlog') === '1' || url.searchParams.get('backlog') === 'true';
+          return send(res, 200, backlogOnly ? await smallWork.listBacklog() : await smallWork.list());
+        }
         if (req.method === 'GET' && parts.length === 3) {
           const recorded = await smallWork.get(parts[2] ?? '');
           if (!recorded) return send(res, 404, { error: 'request_not_found' });
+          return send(res, 200, recorded);
+        }
+        if (req.method === 'POST' && parts.length === 4 && parts[3] === 'size-check') {
+          const recorded = await recordSizeCheck(smallWork, parts[2] ?? '', (await body(req)) as SizeAssessment);
           return send(res, 200, recorded);
         }
         return send(res, 404, { error: 'not_found' });
@@ -105,6 +114,7 @@ export function createPortal(deps: PortalDeps) {
     } catch (err) {
       const code = (err as { code?: string }).code;
       if (code === 'lookup_unavailable') return send(res, 503, errorBody(err));
+      if (code === 'request_not_found') return send(res, 404, errorBody(err));
       send(res, code && /invalid|rejected/.test(code) ? 400 : 500, errorBody(err));
     }
   });

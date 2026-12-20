@@ -97,4 +97,5 @@ quality gate.
 
 A single-story request against one repo can also enter ad hoc, without a planned batch of work. It goes through
 triage first: triage finds the product from the repo and records it on the request. A repo in no registered
-product records the fallback product. See [small-work.md](small-work.md).
+product records the fallback product. Archie then checks the size. A request that is too big for one story is
+sent to grooming and stays in the backlog. See [small-work.md](small-work.md).
