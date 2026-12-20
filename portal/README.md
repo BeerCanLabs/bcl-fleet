@@ -26,6 +26,7 @@ npm run qa-gate -- ../harness/schemas/examples/qa-result.pass.json   # Flow gate
 | Quality settings UI (per product) | `src/ui/quality-settings.html` | Done; served at `/settings` |
 | Secret-shape rejection on every write | `src/secrets/detect.ts` | Done (pattern list; extend per adopter) |
 | Product registration model + registry (`ProductRegistry` from `access/interface.ts`) | `src/registry/product.ts` | In-memory only |
+| Ad hoc small-work triage: record the product that owns the request's repo | `src/triage/` | In-memory; fallback product when the repo is unclaimed |
 | DoR checker (schema, observable criteria, signers per config) | `src/dor/` | Done |
 | Grooming role views and explicit-instruction approval posting | `src/grooming/` | Done; counting approvals is the approve slice |
 | UX grooming (new-screen classify, UX criteria, mockup request) | `src/uxgroom/` | Done; runs only when `fleet.uxDesigner` is set |

@@ -9,6 +9,7 @@ See [SKILL_SPEC.md](SKILL_SPEC.md) for the format.
 | Skill | Purpose | Status |
 |---|---|---|
 | [qa/](qa/) | Tessa's independent acceptance-criteria run; returns one `qa-result` | contract draft |
+| [triage/](triage/) | Ad hoc small-work intake: record the product that owns the request's repo | contract draft |
 | [review/](review/) | Juror review of one PR diff (independent findings) and Rev's synthesis | contract draft |
 | [pin-check/](pin-check/) | Rev's mechanical check of a pin-only deploy pull request; no jurors | contract draft |
 | [ux-verdict/](ux-verdict/) | UX verdict on a pull request that changes a screen (checklist, evidence, approve or changes requested) | contract draft |

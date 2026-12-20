@@ -1,0 +1,51 @@
+id: triage
+version: 0.1.0
+summary: Accept a single-story request against one repo and record the product that owns that repo. Deterministic lookup; no model. A repo in no registered product records the fallback product.
+needs:
+  access:
+    github: { permissions: { issues: read } }
+  models: none
+  registry: productForRepo   # access/interface.ts ProductRegistry; exact repo, case-insensitive
+actions:
+  submit:
+    inputs:
+      type: object
+      required: [repo, title]
+      properties:
+        repo: { type: string, pattern: "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        body: { type: string, maxLength: 8000 }
+    outputs:
+      type: object
+      required: [id, repo, title, productId, productSource, status]
+      properties:
+        id: { type: string }
+        repo: { type: string }
+        title: { type: string }
+        productId: { type: string }
+        productSource: { enum: [registered, fallback] }
+        status: { const: triaged }
+    rules:
+      - the requester does not name the product; triage finds it from the repo
+      - a registered product that claims the repo is recorded with productSource registered
+      - a repo in no registered product records the fallback product (instance id, default fallback)
+      - lookup is by exact owner/name, matched case-insensitively, and returns only the product id
+      - if the registry lookup is unavailable, record nothing and start nothing (lookup_unavailable)
+      - this action does not size the request and does not start the work
+  get:
+    inputs:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string }
+    outputs:
+      type: object
+      required: [id, repo, title, productId, productSource, status]
+errors:
+  - request_invalid: repo is not owner/name, title is missing, or the body is not a single-story request against one repo
+  - secret_rejected: a secret-shaped value was present; the location is named, the value is not echoed
+  - lookup_unavailable: the product registry could not be read; nothing was recorded
+  - request_not_found: no request with that id
+side_effects: [records the request and the product triage found]
+idempotency: submit creates a new request id; get is a read of that id
+reference_implementation: portal/src/triage (POST /api/small-work, GET /api/small-work/:id)
