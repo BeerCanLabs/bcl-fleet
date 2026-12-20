@@ -1,6 +1,6 @@
-// Minimal HTTP head for the portal (stub). Harness-neutral: no auth here; a deployment puts it behind its own
-// sign-in (on a factory, the shared IdP; elsewhere, the adopter's). Dependencies are injected.
-// Local and test runs use an in-memory session cookie so guided setup can require a signed-in owner.
+// Minimal HTTP head for the portal. Sign-in goes through the BCL Agent Factory (docs/portal-sign-in.md):
+// the portal is an OAuth client of the factory and creates a session only for a person the factory verified.
+// Dependencies are injected. A development typed-name stub exists, off by default (PORTAL_DEV_TYPED_LOGIN).
 // Usage: node src/server.ts  (PORTAL_PORT, default 8787; PORTAL_DATA_DIR, default ./.portal-data;
 // PORTAL_FALLBACK_PRODUCT_ID, default fallback)
 
@@ -55,8 +55,11 @@ import type { BoardCreator, FirstCommitWriter, RepoCreator, RepoVisibilityChecke
 import { AccessLayerError } from '../../access/errors.ts';
 import { confirmNewProduct, planNewProduct, type ConfirmNewProductInput, type NewProductDefaults } from './setup/new-product.ts';
 import {
-  MemorySessionStore, type SessionStore, clearSessionCookie, sessionCookie, sessionFromRequest,
+  MemorySessionStore, type SessionStore, clearSessionCookie, cookieValue, sessionCookie, sessionFromRequest,
 } from './session.ts';
+import {
+  FactorySignIn, LOGIN_COOKIE, devTypedLoginFromEnv, factorySignInFromEnv,
+} from './factory-signin.ts';
 import { checkRepo, isRepoName } from './setup/repo-check.ts';
 import { assertNoSecrets } from './secrets/detect.ts';
 import { type AdminSettingsStore, FileAdminSettingsStore, InMemoryAdminSettingsStore } from './admin/store.ts';
@@ -152,6 +155,13 @@ export interface PortalDeps {
   comments?: MapCommentStore;
   revisions?: MapRevisionStore;
   locks?: MapLockStore;
+  /** Factory sign-in (#104). Default: none. The process entrypoint sets it from PORTAL_FACTORY_URL and PORTAL_PUBLIC_URL. */
+  factorySignIn?: FactorySignIn | null;
+  /**
+   * Development typed-name sign-in (#104). Off unless true. Default: on only inside the Node test runner.
+   * The process entrypoint sets it from PORTAL_DEV_TYPED_LOGIN, and never when PORTAL_FACTORY_URL is set.
+   */
+  devTypedLogin?: boolean;
 }
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
 const MODULE_OFF: StartedFleet = {
@@ -198,12 +208,12 @@ function send(res: ServerResponse, status: number, data: unknown, headers: Recor
   res.end(JSON.stringify(data));
 }
 
-function html(res: ServerResponse, status: number, page: string, headers: Record<string, string> = {}) {
+function sendHtml(res: ServerResponse, status: number, page: string, headers: Record<string, string | string[]> = {}) {
   res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', ...headers });
   res.end(page);
 }
 
-function redirect(res: ServerResponse, location: string, headers: Record<string, string> = {}) {
+function redirect(res: ServerResponse, location: string, headers: Record<string, string | string[]> = {}) {
   res.writeHead(303, { location, ...headers });
   res.end();
 }
@@ -251,11 +261,52 @@ class ModuleOffWork {
 }
 
 function safeReturnTo(value: string | null): string {
+  // Same-portal paths only. Browsers treat "\" like "/" and drop tabs and newlines, so "/\\evil.example"
+  // or "/<tab>/evil.example" would otherwise leave the portal (open redirect).
   if (!value || !value.startsWith('/') || value.startsWith('//')) return '/ui/setup';
-  return value;
+  if (/[\\\u0000-\u001f\u007f]/.test(value)) return '/ui/setup';
+  try {
+    const base = 'http://portal.local';
+    const u = new URL(value, base);
+    if (u.origin !== base) return '/ui/setup';
+    return u.pathname + u.search + u.hash;
+  } catch {
+    return '/ui/setup';
+  }
 }
-function loginPage(returnTo: string): string {
-  return LOGIN.replace('value="/ui/setup"', `value="${escapeHtml(safeReturnTo(returnTo))}"`);
+const SIGNOUT_FORM = '<form method="post" action="/auth/logout" style="display:inline;margin-left:.6rem"><button type="submit" style="background:none;border:1px solid rgba(56,189,248,.35);color:inherit;border-radius:8px;padding:2px 10px;font:inherit;cursor:pointer">Sign out</button></form>';
+
+function loginPage(
+  returnTo: string,
+  opts: { factory: boolean; typed: boolean; error?: string },
+): string {
+  const to = encodeURIComponent(safeReturnTo(returnTo));
+  const parts: string[] = [];
+  if (opts.factory) {
+    parts.push(`<div class="card"><p>Use your Agent Factory account. The factory checks who you are.</p><a class="btn" href="/auth/factory/start?returnTo=${to}">Sign in with the Agent Factory</a></div>`);
+  }
+  if (opts.typed) {
+    parts.push(`<form class="card" method="post" action="/auth/login">
+      <input type="hidden" name="returnTo" value="${escapeHtml(safeReturnTo(returnTo))}">
+      <p class="sub">Development sign-in: type a name. Not available on a deployed portal.</p>
+      <label>Your name <input name="principal" required maxlength="100" autocomplete="username"></label>
+      <button type="submit">Sign in</button>
+    </form>`);
+  }
+  if (!opts.factory && !opts.typed) {
+    parts.push('<div class="card"><p>Sign-in is not configured on this portal. Whoever deployed it needs to set the factory URL and the portal URL.</p></div>');
+  }
+  const error = opts.error ? `<p class="error" role="alert">${escapeHtml(opts.error)}</p>` : '';
+  return LOGIN.replace('<!--ERROR-->', error).replace('<!--SIGNIN-->', parts.join('\n    '));
+}
+
+/** Adds a Sign out button after the signed-in person in a page header. */
+function withSignOut(page: string, principal: string): string {
+  const end = page.indexOf('</header>');
+  if (end < 0 || page.includes('action="/auth/logout"')) return page;
+  const header = page.slice(0, end);
+  const who = /<span class="who"/.test(header) ? '' : `<span class="who">${escapeHtml(principal)}</span>`;
+  return `${header}${who}${SIGNOUT_FORM}${page.slice(end)}`;
 }
 
 function mapLinks(productId: string, draft: DraftRevision, kind: 'initiative' | 'epic'): PageLinks {
@@ -407,6 +458,10 @@ export function createPortal(deps: PortalDeps) {
     return fleetReady;
   };
   const sessions = deps.sessions ?? new MemorySessionStore();
+  const factorySignIn = deps.factorySignIn ?? null;
+  const devTypedLogin = deps.devTypedLogin ?? Boolean(process.env.NODE_TEST_CONTEXT);
+  const signInPage = (returnTo: string, error?: string) =>
+    loginPage(returnTo, { factory: Boolean(factorySignIn), typed: devTypedLogin, error });
   const grooming = deps.grooming ?? new GroomingWorkspace({ approvals: deps.approvals });
   const approvals = deps.approvals ?? grooming.approvals;
   const intake = deps.intake ?? new ArchieIntakeStore();
@@ -465,6 +520,8 @@ export function createPortal(deps: PortalDeps) {
       const url = new URL(req.url ?? '/', 'http://portal.local');
       const parts = url.pathname.split('/').filter(Boolean);
       const session = sessionFromRequest(sessions, req);
+      const html = (r: ServerResponse, status: number, page: string, headers: Record<string, string | string[]> = {}) =>
+        sendHtml(r, status, session && !page.includes('<h1>Sign in</h1>') ? withSignOut(page, session.principal) : page, headers);
       const settings = await adminStore.get();
       const admin = Boolean(session) && isAdmin(req);
       const defaults = async () => (await deps.newProductDefaults?.()) ?? defaultsFromAdmin(settings);
@@ -535,9 +592,35 @@ export function createPortal(deps: PortalDeps) {
         });
       }
       if (req.method === 'GET' && url.pathname === '/auth/login') {
-        return html(res, 200, loginPage(url.searchParams.get('returnTo') ?? '/ui/setup'));
+        const error = url.searchParams.get('error') === 'signin_failed'
+          ? 'Sign-in did not complete. Try again.' : undefined;
+        return html(res, 200, signInPage(url.searchParams.get('returnTo') ?? '/ui/setup', error));
+      }
+      if (req.method === 'GET' && url.pathname === '/auth/factory/start') {
+        if (!factorySignIn) return send(res, 404, { error: 'not_found' });
+        try {
+          const started = await factorySignIn.start(safeReturnTo(url.searchParams.get('returnTo')));
+          res.writeHead(302, { location: started.location, 'cache-control': 'no-store', 'set-cookie': factorySignIn.loginCookie(started.browser) });
+          return res.end();
+        } catch {
+          return html(res, 503, signInPage('/ui/setup', 'The Agent Factory sign-in could not be reached. Try again later.'));
+        }
+      }
+      if (req.method === 'GET' && url.pathname === '/auth/callback') {
+        if (!factorySignIn) return send(res, 404, { error: 'not_found' });
+        const done = await factorySignIn.finish(url.searchParams, cookieValue(req, LOGIN_COOKIE));
+        if (!done) {
+          return redirect(res, '/auth/login?error=signin_failed', { 'set-cookie': factorySignIn.clearLoginCookie(), 'cache-control': 'no-store' });
+        }
+        const created = sessions.create(done.actor);
+        return redirect(res, safeReturnTo(done.returnTo), {
+          'set-cookie': [sessionCookie(created.id, factorySignIn.secureCookies), factorySignIn.clearLoginCookie()],
+          'cache-control': 'no-store',
+        });
       }
       if (req.method === 'POST' && url.pathname === '/auth/login') {
+        // #104: a typed name never creates a session unless the development stub is on.
+        if (!devTypedLogin) return send(res, 404, { error: 'not_found' });
         const raw = await rawBody(req);
         const ctype = String(req.headers['content-type'] ?? '');
         let principal = '';
@@ -569,7 +652,7 @@ export function createPortal(deps: PortalDeps) {
         return res.end(FLOW_MASCOT);
       }
       if (req.method === 'GET' && (url.pathname === '/ui/setup' || url.pathname === '/ui/register')) {
-        if (!session) return html(res, 401, LOGIN);
+        if (!session) return html(res, 401, signInPage(url.pathname));
         if (url.pathname === '/ui/register') return redirect(res, '/ui/setup');
         // Admin settings (#64): name a missing new-product setting on the guided setup page.
         const setupName = url.searchParams.get('name') ?? '';
@@ -755,8 +838,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
 
       if (req.method === 'GET' && parts[0] === 'ui' && parts[1] === 'products' && parts[3] === 'maps') {
         if (!session) {
-          const login = loginPage(url.pathname);
-          return html(res, 401, login);
+          return html(res, 401, signInPage(url.pathname));
         }
         const product = await deps.registry.get(parts[2] ?? '');
         if (!product) return send(res, 404, { error: 'product_not_found' });
@@ -801,7 +883,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       }
 
       if (req.method === 'GET' && url.pathname === '/ui/products') {
-        if (!session) return html(res, 401, loginPage('/ui/products'));
+        if (!session) return html(res, 401, signInPage('/ui/products'));
         const products = (await deps.registry.list()).filter((p) => isProductMember(p, session.principal));
         return html(res, 200, productsPage({
           company: settings.company_name,
@@ -811,7 +893,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         }));
       }
       if (parts[0] === 'ui' && parts[1] === 'products' && parts[2]) {
-        if (!session) return html(res, 401, loginPage(url.pathname));
+        if (!session) return html(res, 401, signInPage(url.pathname));
         const product = await deps.registry.get(parts[2]);
         if (!product) return send(res, 404, { error: 'product_not_found' });
         if (!isProductMember(product, session.principal)) {
@@ -893,7 +975,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       }
 
       if (req.method === 'GET' && url.pathname === '/ui/admin/settings') {
-        if (!session) return html(res, 401, LOGIN);
+        if (!session) return html(res, 401, signInPage(url.pathname));
         if (!admin) return html(res, 403, forbiddenPage(settings.company_name));
         return html(res, 200, adminSettingsPage({
           settings,
@@ -902,7 +984,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         }));
       }
       if (req.method === 'POST' && url.pathname === '/ui/admin/settings') {
-        if (!session) return html(res, 401, LOGIN);
+        if (!session) return html(res, 401, signInPage(url.pathname));
         if (!admin) return html(res, 403, forbiddenPage(settings.company_name));
         const text = await rawBody(req);
         const submitted = isForm(req) ? settingsFromForm(new URLSearchParams(text)) : JSON.parse(text || '{}');
@@ -1535,6 +1617,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     visibility: unconfiguredRepoVisibility,
     newProductDefaults: () => ({}),
     sessions: new MemorySessionStore(),
+    factorySignIn: factorySignInFromEnv(),
+    devTypedLogin: devTypedLoginFromEnv(),
     settings: new MemoryFleetSettingsStore(),
     adminSettings: new FileAdminSettingsStore(dataDir),
     isAdmin: () => true, // local stub; a deployment checks its admin list
