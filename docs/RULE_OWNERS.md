@@ -38,7 +38,7 @@ Education, budgets, and spending money.
 | quality-dial.md | agent | Rev quality gate; Merge gate |
 | pin-pull-requests.md | agent | none |
 | tunables.md | agent | Deploy; Access and repos |
-| definition-of-done.md, phase-breakdown.md, roles.md, workflow.md, grooming.md, qa-contract.md, frontend.md | agent | Recording a decision |
+| definition-of-done.md, phase-breakdown.md, roles.md, workflow.md, grooming.md, qa-contract.md, frontend.md, working-agreement.md, dor.epic.yaml | agent | Recording a decision |
 | approval-comment.md | dale | the whole file |
 | README.md, templates/ | not marked, so Dale's | |
 

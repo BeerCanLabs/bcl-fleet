@@ -13,3 +13,4 @@
 - [scale.md](scale.md): GitHub-call budget for one story start and one review round at 1 repo and at 300 repos.
 - Work happens online: [`process/work-online.md`](../process/work-online.md).
 - [../process/frontend.md](../process/frontend.md): Cody's front-end conventions, layer tags, and front-end Done checks.
+- [fleet-installer.md](fleet-installer.md): fleet setup, including the DRAFT question and the optional DRAFT add-on.

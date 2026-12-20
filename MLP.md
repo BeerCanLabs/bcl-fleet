@@ -25,7 +25,7 @@ The smallest fleet a product owner would actually want to adopt.
 
 ## Out of scope for MLP
 
-- Automated deploy (Thanos) and DRAFT coupling: open question, see `skills/draft/`.
+- Automated deploy (Thanos). DRAFT is an optional installer add-on, see `skills/draft/` and `addons/draft/`.
 - Cost accounting (Finley).
 - Multiple repos per product (deferred past v1).
 - Jira integration (same pattern as GitHub, later).

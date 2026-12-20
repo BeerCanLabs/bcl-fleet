@@ -1,0 +1,29 @@
+<!-- rule-owner: agent -->
+# Working agreement
+
+This is the base working agreement a fleet install writes for the adopting company. Product teams
+and the fleet follow it while work moves from a Ready story to Done. Optional add-on rules are
+appended only when fleet setup turns that add-on on.
+
+## How work starts
+
+1. A story starts only when it meets the Definition of Ready and every required signer has signed
+   its current version.
+2. No story is Ready without an approved epic map.
+3. Flow assigns Ready stories. Cody implements one story per pull request.
+
+## How work is reviewed and merged
+
+1. Every pull request takes the product's configured review path.
+2. The author and the approver are different identities.
+3. Flow merges only on a clean review and green required checks on the reviewed head.
+
+## How work finishes
+
+1. Done follows the Definition of Done, including deploy and a passing smoke check when the product
+   deploys.
+2. Each slice ends with a demo the product owner accepts or reopens.
+
+## Secrets
+
+Secrets never land in text: files, commits, issues, comments, config, logs, or agent memory.

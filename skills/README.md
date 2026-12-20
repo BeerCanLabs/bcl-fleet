@@ -22,7 +22,7 @@ See [SKILL_SPEC.md](SKILL_SPEC.md) for the format.
 | [ux-groom/](ux-groom/) | At grooming, add UX acceptance criteria and a mockup request for a new-screen story | contract draft |
 | [aws-deploy/](aws-deploy/) | Deploy a merged head to an AWS target the adopter declares | contract draft |
 | [frontend/](frontend/) | Front-end conventions Cody follows, plus the preview-link and visual-check Done gate | contract draft |
-| [draft/](draft/) | DRAFT (Deployable Reference Architecture Framework) integration | open question |
+| [draft/](draft/) | DRAFT (Deployable Reference Architecture Framework Toolkit) optional add-on | add-on |
 | [qa-load/](qa-load/) | Tessa smoke, load and performance checks against a preview endpoint | reference implementation in `portal/src/qa-load` |
 | [ux-designer/](ux-designer/) | UX Designer: add UX criteria, ask for mockups, post UX verdicts. Cannot merge, deploy, or make product decisions | contract draft |
 | [qa-browser/](qa-browser/) | Browser and UI acceptance checks against a preview, with screenshots | implementation |

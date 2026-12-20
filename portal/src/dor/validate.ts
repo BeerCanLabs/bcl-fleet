@@ -9,6 +9,7 @@ import { type Schema, validateSchema } from './jsonschema.ts';
 import { type EpicMap, checkEpicMap } from '../epicmap/validate.ts';
 import { checkUxGrooming } from '../uxgroom/groom.ts';
 import { checkStoryLayer } from './frontend.ts';
+import { type FleetConfig, FLEET_DEFAULTS, isDraftAddonOn } from '../setup/fleet-config.ts';
 
 const TEMPLATES = new URL('../../../process/templates/', import.meta.url);
 const loadSchema = (name: string) => JSON.parse(readFileSync(fileURLToPath(new URL(name, TEMPLATES)), 'utf8')) as Schema;
@@ -39,7 +40,7 @@ const PLACEHOLDER = /<[^>]+>/;
 
 interface Signature { role: string; signer: string; lenses: string[]; version: number }
 
-export function checkStory(header: Record<string, unknown>, config: ProductConfig = DEFAULTS, ctx: EpicContext = {}): DorResult {
+export function checkStory(header: Record<string, unknown>, config: ProductConfig = DEFAULTS, ctx: EpicContext = {}, fleet: FleetConfig = FLEET_DEFAULTS): DorResult {
   const errors: string[] = [];
   const warnings: string[] = [];
   const kind = header.kind === 'epic' ? 'epic' : 'story';
@@ -49,6 +50,7 @@ export function checkStory(header: Record<string, unknown>, config: ProductConfi
   if (placeholders) errors.push(`unfilled template placeholders: ${[...new Set(placeholders)].slice(0, 5).join(' ')}`);
 
   errors.push(...checkEpicGate(kind, header, ctx));
+  errors.push(...checkDraftArchitecture(kind, header, ctx, fleet));
 
   if (kind === 'story') {
     for (const ac of (header.acceptance_criteria as Array<Record<string, string>> | undefined) ?? []) {
@@ -120,7 +122,19 @@ export function checkEpicGate(kind: 'story' | 'epic', header: Record<string, unk
   return e;
 }
 
-export function checkStoryMarkdown(markdown: string, config?: ProductConfig, ctx?: EpicContext): DorResult {
-  try { return checkStory(parseFrontMatter(markdown), config, ctx); }
+/** When the DRAFT add-on is on, the epic records the architecture check against DRAFT, with gaps listed. */
+export function checkDraftArchitecture(kind: 'story' | 'epic', header: Record<string, unknown>, ctx: EpicContext, fleet: FleetConfig): string[] {
+  if (!isDraftAddonOn(fleet)) return [];
+  const epic = kind === 'epic' ? header : ctx.epic;
+  if (!epic) return [];
+  const recorded = epic.draft_architecture_check;
+  if (typeof recorded !== 'string' || recorded.trim().length < 5 || PLACEHOLDER.test(recorded)) {
+    return ['epic records the architecture check against DRAFT, with gaps listed'];
+  }
+  return [];
+}
+
+export function checkStoryMarkdown(markdown: string, config?: ProductConfig, ctx?: EpicContext, fleet?: FleetConfig): DorResult {
+  try { return checkStory(parseFrontMatter(markdown), config, ctx, fleet); }
   catch (err) { return { ready: false, errors: [(err as Error).message], warnings: [] }; }
 }

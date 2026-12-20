@@ -99,6 +99,16 @@ default that pretends the decision is already made.
 |---|---|---|---|
 | `qa.browser.check_timeout_seconds` | int 1-300 | `30` | Longest a single UI criterion may run before it fails. |
 | `qa.browser.run_timeout_seconds` | int 1-1800 | `180` | Longest a whole browser run may take. Remaining UI criteria fail with a timeout. |
+## Fleet setup: DRAFT add-on
+
+DRAFT is fleet-level, not per-product. Defaults are off. Setup writes `fleet.yaml`.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `draft.enabled` | bool | `false` | DRAFT add-on. When true, the Epic Definition of Ready and working agreement include the DRAFT architecture check. |
+| `draft.adoption` | `none` \| `already-adopted` \| `want-to-adopt` | `none` | Answer given at fleet setup. |
+| `draft.drafting_table` | `org/name` \| null | `null` | The company's drafting table repository. Required when the add-on is on. |
+| `draft.install_dir` | path \| null | `null` | Local DRAFT installation pulled in when the company wants to adopt. |
 
 ## Access and repos
 <!-- rule-owner: dale -->

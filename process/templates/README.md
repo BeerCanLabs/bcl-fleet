@@ -22,6 +22,8 @@ that Flow and Cody parse; the Markdown body is for people. The header must match
 4. **Epic gate:** the story's epic uses the epic template with an outcome, its epic map passes the epic-map validator
    and is approved at its current version, and the story is in a slice of that map
    ([definition-of-ready.md](../definition-of-ready.md#the-epic-gate)).
+5. **DRAFT add-on (optional):** when fleet setup turned the DRAFT add-on on, the epic also records the architecture
+   check against DRAFT, with gaps listed. When the add-on is off, this check is absent.
 
 A reference checker lives in the portal package (`portal/src/dor/validate.ts`, CLI:
 `node portal/src/dor/cli.ts <story.md> [product-config.yaml] --epic <epic.md> --map <epic-map.yaml> --map-label <epic-map:approved|epic-map:proposed|none> --map-approved-version <n>`;

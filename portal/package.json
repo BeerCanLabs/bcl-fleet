@@ -17,7 +17,8 @@
     "qa-load": "node src/qa-load/cli.ts",
     "qa-gate": "node src/qa/cli.ts",
     "ux-verdict": "node src/ux/cli.ts",
-    "work-online": "node src/workonline/cli.ts"
+    "work-online": "node src/workonline/cli.ts",
+    "setup:draft": "node src/setup/cli.ts"
   },
   "dependencies": {
     "yaml": "^2.6.0"

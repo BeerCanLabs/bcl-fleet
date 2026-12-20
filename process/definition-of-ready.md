@@ -89,3 +89,8 @@ dor:
 An epic is Ready when it has an outcome, out-of-scope list, success measure and the product lens signed, **and** an
 epic map that passes the validator and is approved by the product team at its current version. Its stories each need
 their own DoR, including [the epic gate](#the-epic-gate). Template: [templates/epic.md](templates/epic.md).
+The base default list is [dor.epic.yaml](dor.epic.yaml).
+
+The DRAFT architecture check is **not** part of the base default Epic Definition of Ready. Fleet setup asks whether
+the company uses DRAFT. Only when the DRAFT add-on is on does an epic also need to record the architecture check
+against DRAFT, with gaps listed ([addons/draft/](../addons/draft/)). When the add-on is off, that rule is absent.

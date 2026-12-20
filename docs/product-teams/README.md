@@ -64,3 +64,8 @@ Write each acceptance criterion as Given / When / Then with something a person o
 story names accessibility, a preview, and a visual or browser check. Your signers sign in the portal; a
 change to the goal, criteria or scope after signing needs new signatures. Cody stays one coder for both layers
 ([`process/frontend.md`](../../process/frontend.md)).
+
+change to the goal, criteria or scope after signing needs new signatures.
+
+If fleet setup turned the DRAFT add-on on, each epic also records the architecture check against DRAFT, with gaps
+listed. If the company chose no DRAFT, that rule is not part of your Definition of Ready.

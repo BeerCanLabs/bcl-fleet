@@ -1,0 +1,17 @@
+# rule-owner: agent
+# Base default Epic Definition of Ready. A fresh fleet install uses this list.
+# The DRAFT architecture check is not part of the base default. It is added only
+# when the DRAFT add-on is on (addons/draft/).
+definition_of_ready:
+  level: epic
+  items:
+    - id: epic-outcome
+      text: "A business outcome in one or two sentences, written as an outcome rather than a task"
+    - id: epic-success
+      text: "A success measure that is observable"
+    - id: epic-scope
+      text: "In scope and out of scope listed"
+    - id: epic-product-lens
+      text: "The product lens is signed on the current epic version"
+    - id: epic-map
+      text: "The epic has an epic map that passes the validator and is approved by the product team at its current version"

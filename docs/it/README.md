@@ -9,7 +9,7 @@ Not for product teams.
    pastes a key into the portal.
 2. **Secrets manager.** Store each app's private key in your secrets manager. The harness reads it at runtime with
    workload identity. Never put a key in a file, config, env file, ticket or chat. On the Agent Factory, use the
-   factory's **Keymaster** credentials API (BeerCanLabs/agent-factory: `packages/control-plane/src/credentials.ts`, `packages/keymaster`).
+   factory's **Keymaster** credentials API (`packages/control-plane/src/credentials.ts`, `packages/keymaster`).
 3. **Harness.** Run on the Agent Factory (reference) or another harness that meets `harness/contract.md`.
 4. **Fleet installer.** On an existing factory, run `factory fleet install --url <factory>` (see [`installer/README.md`](../../installer/README.md)). Sign in as an admin, confirm the plan, and let the installer apply through the factory API. No cloud credentials and no Terraform.
 5. **Portal.** Deploy the Product Portal and point it at the access layer for validation.
@@ -17,3 +17,8 @@ Not for product teams.
    wordmark), the cloud section (target, region, environment), and the new-product GitHub and board rules.
    Settings hold names and rules only. Never put a key, token or other secret in them. Cloud provisioning is out
    of scope.
+7. **DRAFT add-on.** During fleet setup, answer whether the company uses DRAFT (already adopted, want to adopt, or
+   no DRAFT). Already adopted: name the drafting table repository. Want to adopt: setup pulls in the DRAFT
+   installation. No DRAFT: the add-on stays off and the DRAFT rule is absent from the Definition of Ready and the
+   working agreement. A deployment that already uses DRAFT keeps the architecture check by turning the add-on on
+   (`--keep-existing-draft`). See [fleet-installer.md](../fleet-installer.md).

@@ -21,6 +21,7 @@ node src/qa-load/cli.ts suite --url http://127.0.0.1:PORT/health --allow-host 12
 npm run qa-gate -- ../harness/schemas/examples/qa-result.pass.json   # Flow gate on a qa-result
 node src/workonline/cli.ts check-docs                               # work-online rules in process docs
 node src/workonline/cli.ts check test/fixtures/workonline-run.json  # board, resume, push gate
+node src/setup/cli.ts --answer no-draft --out-dir /tmp/fleet-setup   # DRAFT add-on setup step
 ```
 
 | Area | File | Status |

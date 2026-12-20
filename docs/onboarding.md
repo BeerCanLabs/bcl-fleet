@@ -12,7 +12,12 @@ Docs are split by audience. **Product teams never see the IT docs.**
 1. **IT sets up the fleet once.** One GitHub App per agent identity (Flow, Cody, Rev, Archie if enabled, and the
    UX Designer if `fleet.uxDesigner` is set), private keys in the secrets manager, portal deployed. (IT docs only.) A fleet admin then saves company name, cloud
    defaults, and new-product GitHub and board settings in the portal (`/ui/admin/settings`). Those settings hold
-   names and rules only, never secrets.
+   names and rules only, never secrets. During fleet setup the installer asks whether the
+   company uses DRAFT (the Deployable Reference Architecture Framework Toolkit), with three answers: already adopted,
+   want to adopt, or no DRAFT. Already adopted: setup asks for the drafting table repository, points fleet
+   configuration at it, and turns the DRAFT add-on on. Want to adopt: setup pulls in the DRAFT installation so the
+   company can set up a drafting table, and turns the add-on on. No DRAFT: the DRAFT rule is absent from the
+   Definition of Ready and the working agreement. See [fleet-installer.md](fleet-installer.md).
 2. **PM registers the product** in the portal and names the **tech lead**. The PM does not need to know the repos.
 3. **Tech lead signs in**, sees the products they lead, and records the repo. **v1: one repo per product.**
    Multiple repos per product are deferred.
