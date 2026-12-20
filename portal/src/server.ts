@@ -12,7 +12,10 @@ import { InMemoryProductRegistry, slugify } from './registry/product.ts';
 import { type IdentityApp, identitiesFor, installLinks } from './github/identities.ts';
 import { type InstallationInspector, validateRepos } from './github/validate.ts';
 import { unconfiguredRepoCreator } from '../../access/create-repo.ts';
-import type { RepoCreator } from '../../access/interface.ts';
+import { unconfiguredBoardCreator } from '../../access/create-board.ts';
+import { unconfiguredFirstCommitWriter } from '../../access/first-commit.ts';
+import { unconfiguredRepoVisibility } from '../../access/visibility.ts';
+import type { BoardCreator, FirstCommitWriter, RepoCreator, RepoVisibilityChecker } from '../../access/interface.ts';
 import { AccessLayerError } from '../../access/errors.ts';
 import { confirmNewProduct, planNewProduct, type ConfirmNewProductInput, type NewProductDefaults } from './setup/new-product.ts';
 
@@ -25,7 +28,13 @@ export interface PortalDeps {
   actor: (req: IncomingMessage) => string;
   /** Creates a brand-new product repo through an app installation token. */
   repoCreator?: RepoCreator;
-  /** New-product GitHub defaults (admin settings). Empty until the admin slice fills them. */
+  /** Creates and links the product's project board in the repo that was just created. */
+  boardCreator?: BoardCreator;
+  /** Writes sdlc.yaml as the first commit on that repo. */
+  firstCommit?: FirstCommitWriter;
+  /** Records whether Cody and Rev can see the new repo. */
+  visibility?: RepoVisibilityChecker;
+  /** New-product GitHub and board defaults (admin settings). Empty until the admin slice fills them. */
   newProductDefaults?: () => NewProductDefaults | Promise<NewProductDefaults>;
 }
 
@@ -67,6 +76,9 @@ export function createPortal(deps: PortalDeps) {
 
       const defaults = async () => (await deps.newProductDefaults?.()) ?? {};
       const creator = deps.repoCreator ?? unconfiguredRepoCreator;
+      const boards = deps.boardCreator ?? unconfiguredBoardCreator;
+      const commits = deps.firstCommit ?? unconfiguredFirstCommitWriter;
+      const visibility = deps.visibility ?? unconfiguredRepoVisibility;
 
       if (req.method === 'GET' && url.pathname === '/api/setup/new-product/plan') {
         const plan = planNewProduct(await defaults(), {
@@ -80,6 +92,9 @@ export function createPortal(deps: PortalDeps) {
         const out = await confirmNewProduct({
           registry: deps.registry,
           repoCreator: creator,
+          boardCreator: boards,
+          firstCommit: commits,
+          visibility,
           defaults: await defaults(),
           input: (await body(req)) as ConfirmNewProductInput,
           maxRepos: config.repos.max_per_product,
@@ -134,6 +149,9 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     inspector: unconfiguredInspector,
     actor: () => 'local-dev',
     repoCreator: unconfiguredRepoCreator,
+    boardCreator: unconfiguredBoardCreator,
+    firstCommit: unconfiguredFirstCommitWriter,
+    visibility: unconfiguredRepoVisibility,
     newProductDefaults: () => ({}),
   }).listen(port, () => console.log(`portal stub on http://localhost:${port}`));
 }

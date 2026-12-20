@@ -7,13 +7,14 @@ import type { CreateOrgRepoInput, CreatedRepo, FleetIdentity, RepoCreator, Token
 const REPO_NAME = /^[A-Za-z0-9_.-]{1,100}$/;
 
 function createdFrom(body: unknown): CreatedRepo {
-  const b = body as { full_name?: string; html_url?: string; default_branch?: string; private?: boolean } | null;
+  const b = body as { full_name?: string; html_url?: string; default_branch?: string; private?: boolean; node_id?: string } | null;
   if (!b?.full_name) throw new AccessLayerError('github_failed', 'GitHub created the repo but did not return its name', 502);
   return {
     fullName: b.full_name,
     htmlUrl: b.html_url ?? `https://github.com/${b.full_name}`,
     defaultBranch: b.default_branch ?? 'main',
     private: b.private ?? true,
+    nodeId: b.node_id ?? '',
   };
 }
 
