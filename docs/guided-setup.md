@@ -82,8 +82,8 @@ includes"). Each line says what the portal can actually tell:
 | Fleet agents running with LLM access (Flow, Archie, Cody, Rev, Tessa, Thanos) | **Not checked yet:** nothing confirms the six agents are running with LLM access. Lists the GitHub Apps the portal has configured, per agent. |
 | Chuck Finley available (factory house staff) | **Not checked yet:** nothing checks that Chuck Finley is available. |
 | One GitHub App per fleet agent | **Partly configured** or **Not configured:** lists which agents have a configured app, Thanos included. |
-| Thanos cloud credentials and environment | **Not checked yet:** nothing checks Thanos's credentials. Shows the saved cloud target, region and environment as names only. |
-| Tessa Playwright and test infrastructure | **Not checked yet:** nothing sets up Tessa's test infrastructure. |
+| Thanos cloud credentials and environment | From `thanos readiness` for each registered product (see "Thanos environment questions for a product" below): **Ready**, **Not configured**, **Not reachable** or **Not checked**, with the reason. |
+| Tessa Playwright and test infrastructure | From Tessa's recorded setup state (`node qa/src/setup.ts`): **Ready**, **Not set up** or **Not checked**, with the reason. |
 
 Each unfinished item names the GA gap it belongs to. The step ends with buttons: **Check again**,
 **Change fleet configuration**, **Set up a product**.
@@ -114,7 +114,8 @@ After **Save**, the chat shows Flow's run in time order and never contradicts it
 it shows the progress text, and when the run has finished it shows the result (or the failure). For an existing project the result says that Flow onboarded <product> on <repo>, not that it is still onboarding it.
 
 The signed-in person's GitHub repositories are not listed yet. Sign-in now identifies a real factory
-person, but the portal does not keep that person's factory access after sign-in, and it has no GitHub
+person, and the portal keeps that person's factory access token with their session on the server (never
+sent to the browser), but that token is for the factory API, not for GitHub, and the portal has no GitHub
 sign-in of its own. Until then the repository list is the repositories already registered in the portal,
 plus the name field.
 
@@ -129,3 +130,62 @@ to a stub that treats every signed-in person as a fleet admin, so on a portal st
 signed-in person can see and change fleet configuration in the chat. The routes themselves refuse unsigned
 requests (401) and refuse a signed-in person the check rejects (403). A real fleet admin list is not part
 of this slice.
+
+## Thanos environment questions for a product
+
+Thanos needs cloud credentials and an identified environment where he can create cloud infrastructure, and
+that environment can be per product ([ga.md](ga.md), "What setup includes";
+[thanos-environments.md](thanos-environments.md)). Guided setup asks for it with structured answers only, in
+Flow's chat, when a product is registered. The answers are written to the same per-product environment record
+that `node thanos/cli.ts env set` writes, so Thanos's commands and the portal read one record.
+
+After **Save** on a product (P8), once the chat has shown Flow's status for the run it started (started, running, finished or failed), the chat continues for a fleet admin. It does not wait for Flow's run to finish:
+
+| # | Question | Structured answers | Saves |
+|---|---|---|---|
+| E1 | Where should Thanos create the cloud infrastructure for <product>? | Buttons: **The fleet default: <cloud> / <region> / <environment>** (only when the fleet default names an AWS or Google Cloud cloud, a region and an environment), **Choose this product's cloud, region and environment**, **Set up later**. | nothing yet |
+| E2 (choose) | Which cloud should Thanos use for <product>? | Buttons: **AWS**, **Google Cloud (GCP)**. | environment `cloud` |
+| E3 (choose) | Which region should Thanos use for <product>? | Buttons with the common regions for the chosen cloud, as in F3, plus a name field "Another region". | environment `region` |
+| E4 (choose) | What is the environment name for <product>? | Buttons: **devspace**, **dev**, **test**, **staging**, **prod**, plus a name field "Another environment name". | environment `environment` |
+| E5 | Which <AWS account / Google Cloud project> should Thanos create <product>'s infrastructure in? | A name field "AWS account ID" (12 digits) or "Google Cloud project ID", for that one name only. | environment `account` |
+| E6 | Which credential should Thanos use for <cloud>? Only a reference is stored, never the credential itself. | Buttons for the reference forms of that cloud: AWS **Keymaster secret for Thanos**, **Default AWS credentials where Thanos runs**, **A named AWS profile**, **AWS keys in environment variables with a prefix**; GCP **Keymaster secret for Thanos**, **Default Google credentials where Thanos runs**, **A named gcloud account**, **A service account key file named by an environment variable prefix**. A choice that needs a name shows a name field for that one name: "Keymaster secret name", "AWS profile name", "gcloud account", or "Environment variable prefix". | environment `credentialRef` (`keymaster:thanos/<name>`, `aws-default`, `aws-profile:<name>`, `gcp-default`, `gcp-account:<name>`, `env:<PREFIX>`) |
+| E7 | Recap of the environment. | Buttons: **Save environment**, **Change** for each answer, **Set up later**. | writes the environment record |
+
+Rules:
+
+- A signed-in person who is not a fleet admin is not asked these questions; the chat says a fleet admin sets up
+  Thanos's environment for the product.
+- **Set up later** records nothing and says that Thanos cannot create infrastructure for the product until an
+  environment is recorded. Readiness then shows **Not configured** for that product.
+- The account or project and any credential name are names. Every other answer is a button.
+- The record holds names and a credential reference only. If any answer looks like a secret (an AWS key id, a
+  private key, a token, a URL with a password), the save is refused, the chat says a secret-shaped value was
+  refused, and the value is not repeated, stored or logged. A reference that belongs to the other cloud, or is
+  not a recognised reference form, is refused with the accepted forms.
+- If Thanos has already created infrastructure for the product, changing its cloud, account or environment name
+  is refused until that infrastructure is destroyed, as `env set` refuses it.
+- The local cloud fake (`local`) is for testing Thanos himself and is never offered in the chat.
+
+When a product is saved, the chat shows whether an environment is recorded for it, so a fleet admin can see
+that Thanos has somewhere to create infrastructure.
+
+### How readiness reports Thanos and Tessa
+
+The readiness list uses the real checks, never a fixed "Not checked yet":
+
+- **Thanos cloud credentials and environment.** For every product registered in the portal, the portal runs the
+  same check as `node thanos/cli.ts readiness --product <product>`. Each product is listed with its state and
+  reason, each starting with that product's own state (for example `notes-site: Not checked: ...`). The item's own state is **Not configured** when no product is registered or some registered product has
+  no environment recorded; otherwise the worst state among the products: **Not reachable** before
+  **Not checked** before **Ready**. It is **Ready** only when every registered product has an environment
+  recorded, its credential reference resolves and the cloud accepts it.
+- **Tessa Playwright and test infrastructure.** The portal reads Tessa's recorded setup state in the same state
+  directory. **Ready** when her setup ran and the browser launches; **Not set up** when it has not run or the
+  browser does not launch, with the reason; **Not checked** when the recorded state cannot be read. It also says,
+  for each product, whether a test environment deployed by Thanos is recorded.
+- Nothing is reported **Ready** unless its check ran and passed. A check that fails to run is **Not checked**,
+  with the reason.
+
+The state directory is `BCL_FLEET_STATE_DIR`, the same variable Thanos's and Tessa's commands use (default
+`.bcl-fleet-state/`), so the portal, Thanos and Tessa share the environment records, deployment records and
+Tessa's setup state.

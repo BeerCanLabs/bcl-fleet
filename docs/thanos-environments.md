@@ -212,8 +212,42 @@ shape as the portal's fleet readiness list (label, state, detail):
 | Thanos cloud credentials and environment | **Ready**: an environment is recorded, the credential reference resolves and the cloud accepts it. **Not configured**: no environment is recorded. **Not reachable**: an environment is recorded but the credential is missing or refused, with the reason. **Not checked**: the check could not run. |
 | Tessa Playwright and test infrastructure | **Ready**: Tessa's setup ran and the browser launches. **Not set up**: setup has not run or the browser does not launch, with the reason. Also says whether a test environment deployed by Thanos is recorded for the product. |
 
-It never reports **Ready** for something it did not check. The portal readiness list (guided setup, [guided-setup.md](guided-setup.md)) shows these two items as
-"Not checked yet" today; wiring this report into that list is a follow-up.
+It never reports **Ready** for something it did not check.
+
+### Guided setup records the environment
+
+Guided setup in the Product Portal chat ([guided-setup.md](guided-setup.md), "Thanos environment questions for a
+product") asks a fleet admin, after a product is saved, where Thanos should create that product's infrastructure:
+the fleet default cloud, region and environment or the product's own; the AWS account or GCP project; and which
+credential Thanos uses, offered as the reference forms in section 1 for that cloud. Every answer is a button or a
+labelled name field. It writes the same record `env set` writes, with the same validation, secret refusal (the
+value is never repeated), cloud-specific reference check, and refusal to move a product whose infrastructure
+exists. **Set up later** writes nothing, and readiness then shows **Not configured** for that product.
+
+### The portal readiness list
+
+The portal readiness list (guided setup) shows these two items from the real checks:
+
+- **Thanos cloud credentials and environment:** for each product registered in the portal, the same check as
+  `thanos readiness --product <product>`, listed per product with its reason. The item is **Not configured** when
+  no product is registered or a registered product has no environment; otherwise the worst state among the
+  products (**Not reachable**, then **Not checked**, then **Ready**). **Ready** only when every registered product
+  is Ready.
+- **Tessa Playwright and test infrastructure:** Tessa's recorded setup state (`tessa/setup.json`), **Ready**,
+  **Not set up**, or **Not checked** when the state cannot be read, plus, per product, whether a test environment
+  deployed by Thanos is recorded.
+
+The portal uses the state directory `BCL_FLEET_STATE_DIR` (default `.bcl-fleet-state/`), the same as these
+commands.
+
+### Tessa's skills use the environment run
+
+Tessa's QA skill (`skills/qa`) runs her against the test environment Thanos deployed for the product, through
+the environment run in section 6 (`node qa/src/environment-cli.ts`), not against a preview URL given by hand.
+When no environment or deployment is recorded, the deploy failed, or the recorded or running commit is not the
+pull request head, the result fails every criterion and says why. Her browser skill (`skills/qa-browser`) runs
+the checks against that recorded URL. Tessa's combined runner (`node qa/src/tessa-cli.ts`) takes `--product <product>`
+and then uses the environment run instead of `--target-url`, and prints Flow's gate decision on that result.
 
 ## What is verified
 
@@ -232,8 +266,7 @@ Run on December 20, 2026 on the build machine, on this branch:
   gcloud account and reported 12 resources to create. Nothing was created.
 - **AWS, local only:** the AWS credentials on the build machine were refused (`InvalidClientTokenId`), so `plan`
   generated the CloudFormation template and validated it as JSON locally. AWS itself did not validate it.
-- **Not run:** no real `apply`, `deploy` or `destroy` on AWS or GCP; no CodeBuild or Cloud Build deploy; the
-  portal readiness list is not yet wired to `thanos readiness`.
+- **Not run:** no real `apply`, `deploy` or `destroy` on AWS or GCP; no CodeBuild or Cloud Build deploy.
 
 ## Review fixes (December 20, 2026)
 

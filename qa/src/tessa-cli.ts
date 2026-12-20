@@ -2,11 +2,18 @@
 //   node src/tessa-cli.ts --story <story.md> --story-number <n> --target-url <url>
 //     --allowed-hosts <h1,h2> --repo <org/repo> --pr <n> --head-sha <40 hex>
 //     [--load-url <url>] [--out <dir>]
+//   node src/tessa-cli.ts --product <id> --story <story.md> --story-number <n>
+//     --repo <org/repo> --pr <n> --head-sha <40 hex> [--environment <name>] [--state-dir <dir>] [--out <dir>]
+// With --product, Tessa tests the test environment Thanos deployed for that product (docs/thanos-environments.md
+// section 6) instead of a preview URL given by hand, and fails every criterion, saying why, when no matching
+// environment is recorded.
 // Prints the contract qa-result and Flow's gate decision. Never prints a token.
 
 import { mkdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { flowQaStory } from './flow.ts';
+import { runTessaOnEnvironment } from './environment.ts';
+import { defaultStateDir } from './setup.ts';
 import type { TargetKind } from './types.ts';
 
 const argv = process.argv.slice(2);
@@ -26,8 +33,9 @@ function need(name: string): string {
 }
 
 const storyPath = need('--story');
-const target_url = need('--target-url');
-const allowed_hosts = need('--allowed-hosts').split(',').map((s) => s.trim()).filter(Boolean);
+const product = flags.get('--product');
+const target_url = product ? '' : need('--target-url');
+const allowed_hosts = product ? [] : need('--allowed-hosts').split(',').map((s) => s.trim()).filter(Boolean);
 const repo = need('--repo');
 const pr = Number(need('--pr'));
 const head_sha = need('--head-sha');
@@ -46,6 +54,25 @@ if (!/^[0-9a-f]{40}$/.test(head_sha)) {
 }
 
 mkdirSync(out, { recursive: true });
+if (product) {
+  const envRun = await runTessaOnEnvironment({
+    stateDir: resolve(flags.get('--state-dir') ?? defaultStateDir()),
+    product,
+    environment: flags.get('--environment') || undefined,
+    storyMarkdown: readFileSync(storyPath, 'utf8'),
+    story,
+    repo,
+    pr,
+    head_sha,
+    artifact_dir: out,
+  });
+  const gate = await import(new URL('../../portal/src/qa/gate.ts', import.meta.url).href) as {
+    gateQaResult: (input: { result: unknown; current_head_sha?: string }) => { action: string };
+  };
+  const decision = gate.gateQaResult({ result: envRun.result, current_head_sha: head_sha });
+  console.log(JSON.stringify({ environment: envRun.environment, result: envRun.result, decision }, null, 2));
+  process.exit(decision.action === 'hold' ? 1 : 0);
+}
 const outcome = await flowQaStory({
   repo,
   pr,

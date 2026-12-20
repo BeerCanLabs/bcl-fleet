@@ -65,7 +65,10 @@ import { assertNoSecrets } from './secrets/detect.ts';
 import { type AdminSettingsStore, FileAdminSettingsStore, InMemoryAdminSettingsStore } from './admin/store.ts';
 import { MemoryFleetSettingsStore, type FleetSettingsStore } from './setup/settings.ts';
 import { fillSettings } from './admin/schema.ts';
-import { fleetReadiness, setupChoices } from './setup/guided.ts';
+import { fleetReadiness, setupChoices, type ReadinessItem } from './setup/guided.ts';
+import { fleetStateDir, productEnvironmentView, saveProductEnvironment, thanosAndTessaReadiness } from './setup/thanos-env.ts';
+import type { EnvironmentRecord } from '../../thanos/src/record.ts';
+import type { CredentialCheck } from '../../thanos/src/provision.ts';
 import { type KnownPeopleStore, FileKnownPeopleStore, InMemoryKnownPeopleStore } from './setup/known-people.ts';
 import { newProductPlan } from './admin/plan.ts';
 import { forbiddenPage, withPortalChrome } from './ui/html.ts';
@@ -144,6 +147,10 @@ export interface PortalDeps {
   isAdmin?: (req: IncomingMessage) => boolean;
   /** People who have signed in, offered as picks for team members in guided setup (#103). Default: in memory. */
   knownPeople?: KnownPeopleStore;
+  /** Fleet state directory shared with Thanos and Tessa (#108, #111). Default: BCL_FLEET_STATE_DIR or .bcl-fleet-state/. */
+  fleetStateDir?: string;
+  /** Credential check used by the readiness list. Default: Thanos's check against the cloud. Tests inject one. */
+  thanosCredentialCheck?: (env: EnvironmentRecord) => Promise<CredentialCheck>;
   /** Optional start-check modules. Empty means the start check allows a sized request. */
   startCheckModules?: StartCheckModule[];
   /** Per-product deploy freeze. Defaults to an in-memory store with no product frozen. */
@@ -554,6 +561,14 @@ export function createPortal(deps: PortalDeps) {
         sendHtml(r, status, session && !page.includes('<h1>Sign in</h1>') ? withSignOut(page, session.principal) : page, headers);
       const settings = await adminStore.get();
       const admin = Boolean(session) && isAdmin(req);
+  const stateDir = deps.fleetStateDir ?? fleetStateDir();
+  // Readiness list with Thanos and Tessa from the real checks (#108, #111).
+  const readinessFor = async (st: typeof settings): Promise<ReadinessItem[]> => {
+    const items = fleetReadiness(st, deps.apps);
+    const ids = (await deps.registry.list()).map((p) => p.productId).sort();
+    const real = await thanosAndTessaReadiness(stateDir, ids, deps.thanosCredentialCheck);
+    return items.map((i) => (i.id === 'thanos' ? real.thanos : i.id === 'tessa' ? real.tessa : i));
+  };
       const defaults = async () => (await deps.newProductDefaults?.()) ?? defaultsFromAdmin(settings);
 
       if (req.method === 'GET' && url.pathname === '/') {
@@ -752,16 +767,16 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             newProductConfigured: plan.configured,
             missing: plan.configured ? [] : plan.missing.filter((m) => m.key !== 'name'),
             choices: setupChoices(products, settings, session.principal, await knownPeople.list()),
-            ...(admin ? { settings, readiness: fleetReadiness(settings, deps.apps) } : {}),
+            ...(admin ? { settings, readiness: await readinessFor(settings) } : {}),
           });
         }
         if (url.pathname === '/portal-api/fleet-settings') {
           if (!admin) return send(res, 403, { error: 'forbidden', errors: ['only a fleet admin can read or change the fleet configuration'] });
-          if (req.method === 'GET') return send(res, 200, { settings, readiness: fleetReadiness(settings, deps.apps) });
+          if (req.method === 'GET') return send(res, 200, { settings, readiness: await readinessFor(settings) });
           if (req.method === 'PUT') {
             try {
               const saved = await adminStore.put(await jsonBody(req), session.principal);
-              return send(res, 200, { settings: saved, readiness: fleetReadiness(saved, deps.apps) });
+              return send(res, 200, { settings: saved, readiness: await readinessFor(saved) });
             } catch (err) {
               const e = err as { code?: string; errors?: string[]; message?: string };
               if (e.code === 'settings_invalid' || e.code === 'secret_rejected') {
@@ -769,6 +784,20 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
               }
               throw err;
             }
+          }
+          return send(res, 405, { error: 'method_not_allowed' });
+        }
+        // Thanos environment for a product, recorded from guided setup (#108). Fleet admin only.
+        if (parts[1] === 'thanos-environments' && parts[2] && parts.length === 3) {
+          if (!admin) return send(res, 403, { error: 'forbidden', errors: ["only a fleet admin can see or set up Thanos's environment for a product"] });
+          const productId = decodeURIComponent(parts[2]);
+          if (!(await deps.registry.get(productId))) return send(res, 404, { error: 'product_not_found' });
+          if (req.method === 'GET') return send(res, 200, await productEnvironmentView(stateDir, productId));
+          if (req.method === 'PUT') {
+            let bodyJson: unknown;
+            try { bodyJson = await jsonBody(req); } catch { return send(res, 400, { error: 'environment_invalid', errors: ['the request body must be JSON'] }); }
+            const out = await saveProductEnvironment(stateDir, productId, bodyJson);
+            return send(res, out.status, out.body);
           }
           return send(res, 405, { error: 'method_not_allowed' });
         }

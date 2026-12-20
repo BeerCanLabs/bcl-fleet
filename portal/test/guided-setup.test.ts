@@ -108,8 +108,9 @@ test('a fleet admin saves fleet configuration, including the DRAFT answer, from 
     assert.equal(state.agents, 'not-checked');
     assert.equal(state.finley, 'not-checked');
     assert.equal(state['github-apps'], 'not-configured');
-    assert.equal(state.thanos, 'not-checked');
-    assert.equal(state.tessa, 'not-checked');
+    // Thanos and Tessa come from the real checks (#108, #111): no product is registered, and Tessa's setup has not run.
+    assert.equal(state.thanos, 'not-configured');
+    assert.equal(state.tessa, 'not-set-up');
 
     // An older settings client that leaves out the DRAFT answer does not erase it.
     const { draft, ...withoutDraft } = complete;
