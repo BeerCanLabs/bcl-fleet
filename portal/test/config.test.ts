@@ -55,6 +55,7 @@ test('file store persists across instances', async () => {
     await new FileConfigStore(dir).put('widget-shop', { phase: { budget_usd: 25 } }, 'pm');
     const latest = await new FileConfigStore(dir).latest('widget-shop');
     assert.equal(latest?.overrides.phase?.budget_usd, 25);
+    assert.equal(await new FileConfigStore(dir).latest('__defaults__'), null);
   } finally { await rm(dir, { recursive: true }); }
 });
 
