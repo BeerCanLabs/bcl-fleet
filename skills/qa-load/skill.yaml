@@ -1,0 +1,84 @@
+id: qa-load
+version: 0.1.0
+summary: Run smoke, load and performance checks against a preview endpoint and post p95 latency and error rate against the thresholds on the pull request.
+needs:
+  access:
+    github: { permissions: { contents: read, pull_requests: write, issues: write } }
+  models: none
+  config:
+    - qa.load.smoke_vus
+    - qa.load.smoke_duration_seconds
+    - qa.load.load_vus
+    - qa.load.load_duration_seconds
+    - qa.load.performance_vus
+    - qa.load.performance_duration_seconds
+    - qa.load.max_vus
+    - qa.load.max_duration_seconds
+    - qa.load.max_rps
+    - qa.load.p95_ms
+    - qa.load.error_rate
+    - qa.load.allowed_hosts
+actions:
+  run:
+    summary: Run one mode (smoke, load or performance) against a preview URL and return a structured summary.
+    inputs:
+      type: object
+      required: [target_url, mode]
+      properties:
+        target_url: { type: string }
+        mode: { enum: [smoke, load, performance] }
+        allowed_hosts: { type: array, items: { type: string } }
+        thresholds:
+          type: object
+          properties:
+            p95_ms: { type: number }
+            error_rate: { type: number }
+        vus: { type: integer }
+        duration_seconds: { type: number }
+        rps: { type: number }
+    outputs:
+      type: object
+      required: [mode, target_url, request_count, error_rate, latency_ms, thresholds, verdict]
+      properties:
+        mode: { enum: [smoke, load, performance] }
+        target_url: { type: string }
+        request_count: { type: integer }
+        error_rate: { type: number }
+        latency_ms:
+          type: object
+          required: [p50, p95, p99]
+          properties:
+            p50: { type: number }
+            p95: { type: number }
+            p99: { type: number }
+        thresholds:
+          type: object
+          required: [p95_ms, error_rate]
+        verdict: { enum: [pass, fail, blocked] }
+  suite:
+    summary: Run smoke, then load, then performance against the same preview URL.
+    inputs:
+      type: object
+      required: [target_url]
+      properties:
+        target_url: { type: string }
+        allowed_hosts: { type: array, items: { type: string } }
+        thresholds: { type: object }
+    outputs:
+      type: object
+      required: [runs, verdict]
+  post-summary:
+    summary: Post the load-check summary on the pull request, including p95 latency and error rate against the thresholds.
+    inputs:
+      type: object
+      required: [repo, pr, head_sha, summary]
+    outputs:
+      type: object
+      required: [comment_url]
+errors:
+  - blocked: target host is not on the preview/non-prod allow-list, or no preview URL was given
+  - cap_exceeded: requested VUs, duration or rate was above a hard cap and was lowered or refused
+  - secret_rejected: a write contained a secret-shaped value
+side_effects: [posts or updates a Tessa load-check comment on the pull request]
+idempotency: keyed by (repo, pr, head_sha, mode, target_url)
+reference_implementation: portal/src/qa-load (node portal/src/qa-load/cli.ts suite --url <preview> --allow-host <host>)

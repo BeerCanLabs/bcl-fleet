@@ -1,0 +1,47 @@
+id: pin-check
+version: 0.1.0
+summary: Rev's mechanical check of a deploy-repo pin pull request. Approves a pin-only head with no jurors; any other diff answers full-review. Design in process/pin-pull-requests.md.
+needs:
+  access:
+    github: { permissions: { contents: read, pull_requests: write, checks: read } }
+  models: none
+  config: [deploy.repo, deploy.pin_path]
+actions:
+  check:
+    inputs:
+      type: object
+      required: [repo, pr, head_sha]
+      properties:
+        repo: { type: string, pattern: "^[^/]+/[^/]+$" }
+        pr: { type: integer, minimum: 1 }
+        head_sha: { type: string, pattern: "^[0-9a-f]{40}$" }
+    outputs:
+      type: object
+      required: [outcome, jurors, head_sha]
+      properties:
+        outcome: { enum: [approve, full-review] }
+        jurors: { const: 0 }
+        head_sha: { type: string }
+        reason: { type: string, description: "set when outcome is full-review" }
+        record:
+          type: object
+          description: "pin-check marker fields; present only on approve"
+          required: [v, pr, head_sha, repo, pin_path, pinned_sha, outcome]
+          properties:
+            v: { const: 1 }
+            pr: { type: integer }
+            head_sha: { type: string }
+            repo: { type: string }
+            pin_path: { type: string }
+            pinned_sha: { type: string }
+            outcome: { const: approve }
+rules:
+  - read the pinned commit from the pin file at head_sha; never from the pull request title, body, or comments
+  - approve only when the diff changes nothing but deploy.pin_path, the pinned commit is on the source repo default branch, and that commit's required checks are green
+  - otherwise answer full-review, start no jurors, and post no approval
+  - a pin-check approval is accepted for merge only in deploy.repo, only from the Rev identity, and only on the reviewed head
+errors:
+  - incomplete_diff: the diff could not be loaded in full
+  - head_moved: the pull request head changed during the check
+side_effects: [on approve, Rev posts the fleet-pin-check marker and approves the head SHA]
+idempotency: keyed by (repo, pr, head_sha)

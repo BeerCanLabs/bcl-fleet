@@ -1,0 +1,59 @@
+// Fleet admin settings store: in-memory and JSON-file implementations.
+// One record for the fleet. Writes refuse secrets and invalid names/rules.
+
+import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
+import { join } from 'node:path';
+import { checkedSettings, EMPTY_SETTINGS, fillSettings, type FleetAdminSettings } from './schema.ts';
+
+export interface AdminSettingsRecord extends FleetAdminSettings {
+  updated: { by: string; at: string } | null;
+}
+
+export interface AdminSettingsStore {
+  get(): Promise<AdminSettingsRecord>;
+  put(settings: unknown, updatedBy: string): Promise<AdminSettingsRecord>;
+}
+
+function record(settings: FleetAdminSettings, updated: AdminSettingsRecord['updated']): AdminSettingsRecord {
+  return { ...structuredClone(settings), updated };
+}
+
+export class InMemoryAdminSettingsStore implements AdminSettingsStore {
+  private current: AdminSettingsRecord = record(EMPTY_SETTINGS, null);
+  async get() { return structuredClone(this.current); }
+  async put(settings: unknown, updatedBy: string) {
+    const clean = checkedSettings(settings);
+    this.current = record(clean, { by: updatedBy, at: new Date().toISOString() });
+    return structuredClone(this.current);
+  }
+}
+
+/** One JSON file holding the fleet admin settings. Suitable for local and single-node use. */
+export class FileAdminSettingsStore implements AdminSettingsStore {
+  private readonly dir: string;
+  private readonly file: string;
+  constructor(dir: string) {
+    this.dir = dir;
+    this.file = join(dir, 'fleet-settings.json');
+  }
+
+  async get(): Promise<AdminSettingsRecord> {
+    try {
+      const raw = JSON.parse(await readFile(this.file, 'utf8')) as AdminSettingsRecord;
+      return record(fillSettings(raw), raw.updated ?? null);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return record(EMPTY_SETTINGS, null);
+      throw err;
+    }
+  }
+
+  async put(settings: unknown, updatedBy: string): Promise<AdminSettingsRecord> {
+    const clean = checkedSettings(settings);
+    await mkdir(this.dir, { recursive: true });
+    const next = record(clean, { by: updatedBy, at: new Date().toISOString() });
+    const tmp = `${this.file}.tmp`;
+    await writeFile(tmp, JSON.stringify(next, null, 2));
+    await rename(tmp, this.file);
+    return next;
+  }
+}

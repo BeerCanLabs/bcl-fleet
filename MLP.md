@@ -15,7 +15,8 @@ The smallest fleet a product owner would actually want to adopt.
 3. **Agents.**
    - **Required:** Flow (conductor / Scrum Master), Cody (coder), Rev (reviewer + jury).
    - **Optional:** Archie (architect: spikes, grooming, deploy gates).
-   - Not in MLP: Thanos (ops), Finley (treasury), Tessa (QA), UX agent. They plug in later through the same contracts.
+   - **Optional:** UX Designer (`fleet.uxDesigner`, off unless configured: UX criteria, mockups, UX verdicts; never merges, deploys, or makes product decisions).
+   - Not in MLP: Thanos (ops), Finley (treasury), Tessa (QA). They plug in later through the same contracts.
 4. **GitHub access interface.** `access/token_for()` with a factory adapter and a standalone adapter.
 5. **v1 onboarding flow** ([docs/onboarding.md](docs/onboarding.md)): IT docs separate from product-team docs; PM
    registers the product and names the tech lead; the tech lead records one repo; the portal links to GitHub's install
@@ -24,7 +25,7 @@ The smallest fleet a product owner would actually want to adopt.
 
 ## Out of scope for MLP
 
-- Automated deploy (Thanos) and DRAFT coupling: open question, see `skills/draft/`.
+- Automated deploy (Thanos). DRAFT is an optional installer add-on, see `skills/draft/` and `addons/draft/`.
 - Cost accounting (Finley).
 - Multiple repos per product (deferred past v1).
 - Jira integration (same pattern as GitHub, later).

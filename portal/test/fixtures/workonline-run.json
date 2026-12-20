@@ -1,0 +1,41 @@
+{
+  "repo": "example-org/widget-shop",
+  "remote": "origin",
+  "canPush": true,
+  "items": [
+    {
+      "number": 40,
+      "kind": "epic",
+      "title": "Order history",
+      "body": "## Status\n\n**Done:** Epic map approved.\n**Next:** Finish story #42.\n**Branch:** none\n",
+      "labels": ["epic"],
+      "boardColumn": "Ready",
+      "ready": true,
+      "assigned": false,
+      "branch": null,
+      "branchPushed": false,
+      "done": false,
+      "pull": null
+    },
+    {
+      "number": 42,
+      "kind": "story",
+      "title": "Show order history on the account page",
+      "body": "## Status\n\n**Done:** Account page lists the last 20 orders.\n**Next:** Wait for review.\n**Branch:** cody/42-order-history\n",
+      "labels": ["story"],
+      "boardColumn": "In review",
+      "ready": true,
+      "assigned": true,
+      "branch": "cody/42-order-history",
+      "branchPushed": true,
+      "done": false,
+      "pull": {
+        "number": 7,
+        "draft": false,
+        "state": "open",
+        "head": "cody/42-order-history",
+        "body": "Closes #42\n\n## Status\n\n**Done:** Account page lists the last 20 orders.\n**Next:** Wait for review.\n**Branch:** cody/42-order-history\n"
+      }
+    }
+  ]
+}

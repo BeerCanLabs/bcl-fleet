@@ -4,8 +4,8 @@ Standing CI for this repo. The project is `bcl-fleet-ci` in AWS account `5663328
 `us-east-1`. A GitHub webhook starts a build on pull requests against `main` and on pushes to
 `main`. Each build reports a commit status named **`test`**.
 
-The build runs `npm install`, `npm test`, and `npm run typecheck` in `portal/` on Node 22. Costs
-nothing while idle.
+The build runs `npm install`, `npm test`, and `npm run typecheck` in `portal/`, in `installer/`, in `qa/`, and the fleet name and install tests in `fleet/` on Node 22.
+The `qa/` package also installs Playwright Chromium for the browser-check tests. Costs nothing while idle.
 
 This follows the same CloudFormation pattern as `BeerCanLabs/submind-aws` and
 `BeerCanLabs/agentic-sdlc`. GitHub Actions is what those repos also use, but this repo's write

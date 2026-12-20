@@ -1,0 +1,57 @@
+id: archie-groom
+version: 0.1.0
+summary: Take a product team's PRD, propose epics and an epic map, and send the proposals to the team for approval through the role views. Archie never approves.
+needs:
+  access:
+    github: { permissions: { contents: write, issues: write } }
+  models: one
+actions:
+  propose:
+    inputs:
+      type: object
+      required: [prd]
+      properties:
+        prd: { type: object, description: "PRD header from process/templates/prd.md, or the Markdown file that holds it" }
+        start_number: { type: integer, description: "first provisional epic number; default 1" }
+    outputs:
+      type: object
+      required: [status, packet, epics, maps, sent_to]
+      properties:
+        status: { const: proposed }
+        packet: { type: string }
+        initiative: { type: [object, "null"] }
+        epics: { type: array }
+        maps: { type: array }
+        sent_to: { type: array, items: { enum: [product, design, engineering] } }
+    rules:
+      - each outcome becomes one epic with a client-facing business outcome
+      - one epic means no Initiative; two or more epics for one coherent outcome name an Initiative
+      - each capability becomes a story and a slice with a demo line a person can see
+      - phases are the longest chain of dependent slices
+      - every proposed map passes the epic-map validator
+      - status is proposed; never approved
+      - Archie never approves a proposal
+  present:
+    inputs:
+      type: object
+      required: [proposal]
+      properties:
+        proposal: { type: object }
+        role: { enum: [product, design, engineering] }
+    outputs:
+      type: object
+      required: [views]
+      properties:
+        views: { type: array, items: { type: object, required: [role, item, text] } }
+    rules:
+      - each proposed epic and epic map is shown through the role views in process/grooming.md
+      - product sees outcome, scope, and acceptance criteria
+      - design sees the user-facing change, or that there is none
+      - engineering sees architecture, dependencies, tests, and security
+errors:
+  - prd_invalid: the PRD is missing an outcome, a capability, or a required field
+  - secret_rejected: the PRD or proposal would write a secret
+  - map_invalid: a proposed epic map failed the validator
+side_effects: [writes proposed epic and epic map files when an output directory is given; never sets approved]
+idempotency: the same PRD and start_number produce the same proposed epics, maps, and packet
+reference_implementation: portal/src/grooming (node portal/src/grooming/cli.ts propose)

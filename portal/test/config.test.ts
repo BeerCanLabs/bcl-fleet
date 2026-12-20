@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULTS, effectiveThreshold, minJurorReviews, resolveConfig, validateConfig } from '../src/config/schema.ts';
+import { DEFAULTS, effectiveThreshold, minJurorReviews, resolveConfig, uxDesignerEnabled, validateConfig } from '../src/config/schema.ts';
 import { ConfigResolver, FileConfigStore, InMemoryConfigStore, InMemoryLastResolvedLog, type ConfigStore } from '../src/config/store.ts';
 
 test('defaults are valid and match process/tunables.md headline values', () => {
@@ -13,6 +13,9 @@ test('defaults are valid and match process/tunables.md headline values', () => {
   assert.equal(DEFAULTS.review.diff_split_limit_bytes, 60_000);
   assert.equal(DEFAULTS.phase.duration_hours, null);
   assert.equal(DEFAULTS.phase.budget_usd, null);
+  assert.equal(DEFAULTS.fleet.uxDesigner, null);
+  assert.equal(DEFAULTS.recovery.products_per_run, 1);
+  assert.equal(DEFAULTS.recovery.prs_per_repo, 20);
 });
 
 test('overrides merge onto defaults; arrays replace', () => {
@@ -32,10 +35,11 @@ test('rejects bad values, nit thresholds, uncovered lenses, unknown keys', () =>
   assert.match(validateConfig(resolveConfig({ bogus: 1 } as never)).join(), /unknown key bogus/);
 });
 
-test('min juror reviews derives from dial', () => {
-  assert.equal(minJurorReviews(DEFAULTS), 2);
+test('min juror reviews never shrinks the panel', () => {
+  assert.equal(minJurorReviews(DEFAULTS), 3);
   assert.equal(minJurorReviews(resolveConfig({ review: { dial: 'strict' } })), 3);
   assert.equal(minJurorReviews(resolveConfig({ review: { juror_count: 0 } })), 0);
+  assert.equal(minJurorReviews(resolveConfig({ review: { min_juror_reviews: 2 } })), 3);
 });
 
 test('store versions configs and refuses secrets', async () => {
@@ -55,6 +59,7 @@ test('file store persists across instances', async () => {
     await new FileConfigStore(dir).put('widget-shop', { phase: { budget_usd: 25 } }, 'pm');
     const latest = await new FileConfigStore(dir).latest('widget-shop');
     assert.equal(latest?.overrides.phase?.budget_usd, 25);
+    assert.equal(await new FileConfigStore(dir).latest('__defaults__'), null);
   } finally { await rm(dir, { recursive: true }); }
 });
 
@@ -125,8 +130,62 @@ test('phase.duration_hours has no default; a time box is optional and still rang
   assert.equal(resolveConfig({ phase: { budget_usd: 25 } }).phase.duration_hours, null);
 });
 
+test('qa.load defaults match tunables.md and reject an out-of-range error rate', () => {
+  assert.equal(DEFAULTS.qa.load.p95_ms, 500);
+  assert.equal(DEFAULTS.qa.load.error_rate, 0.01);
+  assert.equal(DEFAULTS.qa.load.max_vus, 20);
+  assert.deepEqual(DEFAULTS.qa.load.allowed_hosts, []);
+  assert.deepEqual(validateConfig(DEFAULTS), []);
+  const bad = validateConfig(resolveConfig({ qa: { load: { error_rate: 1.5 } } })).join('\n');
+  assert.match(bad, /qa.load.error_rate/);
+});
+
 test('the old sprint.* keys are refused with a pointer to phase.*', () => {
   const c = resolveConfig({ sprint: { duration_hours: 8 } } as never);
   const errs = validateConfig(c).join('\n');
   assert.match(errs, /sprint\.\* was renamed phase\.\*/);
+});
+
+test('UX Designer is off unless fleet.uxDesigner is configured; model and verdict stay undecided', () => {
+  assert.equal(DEFAULTS.fleet.uxDesigner, null);
+  assert.equal(uxDesignerEnabled(DEFAULTS), false);
+  assert.equal(uxDesignerEnabled(resolveConfig({})), false);
+  assert.deepEqual(validateConfig(DEFAULTS), []);
+
+  const on = resolveConfig({ fleet: { uxDesigner: {} } });
+  assert.equal(uxDesignerEnabled(on), true);
+  assert.equal(on.fleet.uxDesigner?.name, 'UX Designer');
+  assert.equal(on.fleet.uxDesigner?.model, null);
+  assert.equal(on.fleet.uxDesigner?.verdict, null);
+  assert.deepEqual(validateConfig(on), []);
+
+  const named = resolveConfig({ fleet: { uxDesigner: { name: 'Pat' } } });
+  assert.equal(named.fleet.uxDesigner?.name, 'Pat');
+  assert.equal(named.fleet.uxDesigner?.model, null);
+  assert.equal(named.fleet.uxDesigner?.verdict, null);
+
+  const chosen = resolveConfig({ fleet: { uxDesigner: { model: 'example-model', verdict: 'advisory' } } });
+  assert.deepEqual(validateConfig(chosen), []);
+  assert.equal(chosen.fleet.uxDesigner?.verdict, 'advisory');
+
+  // Integration: #46 spells "on" as `true` or an agent id, so resolveConfig accepts that spelling
+  // and turns it into the object form from #49. Values that are neither are still rejected.
+  const legacyOn = resolveConfig({ fleet: { uxDesigner: true } } as never);
+  assert.equal(uxDesignerEnabled(legacyOn), true);
+  assert.equal(legacyOn.fleet.uxDesigner?.name, 'UX Designer');
+  assert.deepEqual(validateConfig(legacyOn), []);
+  assert.equal(uxDesignerEnabled(resolveConfig({ fleet: { uxDesigner: false } } as never)), false);
+  assert.match(validateConfig(resolveConfig({ fleet: { uxDesigner: 3 } } as never)).join('\n'), /fleet.uxDesigner/);
+  assert.match(validateConfig(resolveConfig({ fleet: { uxDesigner: { verdict: 'blocking' } } } as never)).join('\n'), /verdict/);
+  assert.match(validateConfig(resolveConfig({ fleet: { uxDesigner: { wake: true } } } as never)).join('\n'), /unknown key fleet.uxDesigner.wake/);
+});
+
+test('QA tunables default to unset; decided values validate; invented keys fail', () => {
+  assert.equal(DEFAULTS.qa.relative_to_review, null);
+  assert.equal(DEFAULTS.qa.failure_counts_toward_send_back_limit, null);
+  assert.equal(DEFAULTS.qa.model_tier, null);
+  assert.deepEqual(validateConfig(DEFAULTS), []);
+  assert.deepEqual(validateConfig(resolveConfig({ qa: { relative_to_review: 'before-review', failure_counts_toward_send_back_limit: false, model_tier: 'standard' } })), []);
+  assert.match(validateConfig(resolveConfig({ qa: { relative_to_review: 'during-review' } } as never)).join('\n'), /qa.relative_to_review/);
+  assert.match(validateConfig(resolveConfig({ qa: { model: 'gpt' } } as never)).join('\n'), /unknown key qa.model/);
 });

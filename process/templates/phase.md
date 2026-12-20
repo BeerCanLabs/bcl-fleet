@@ -35,3 +35,9 @@ With no time box, the phase runs until these demos are accepted.
 - Carried over and why:
 - Spend versus budget:
 - Change to process or config (link the PR or config version):
+
+## Status
+
+**Done:** <what is finished, in plain words>
+**Next:** <what the next session should do>
+**Branch:** <branch name, or none>

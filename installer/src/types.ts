@@ -1,0 +1,140 @@
+export type ModelTier = 'economy' | 'standard' | 'premium';
+export type GitHubLevel = 'read' | 'write';
+
+export interface SecretRef {
+  name: string;
+  purpose: string;
+}
+
+export interface FleetRole {
+  role: string;
+  identity: string;
+  name: string;
+  required: boolean;
+  kind: 'config-only';
+  soul: string;
+  skills: Array<{ id: string; version: string }>;
+  routes: string[];
+  wakeAgents: string[];
+  subagents: string[];
+  env: string[];
+  modelTier: ModelTier;
+  github: { required: Record<string, GitHubLevel>; optional: Record<string, GitHubLevel> } | null;
+  secretRefs: SecretRef[];
+}
+
+export interface FleetHelper {
+  id: string;
+  name: string;
+  soul: string;
+}
+
+export interface ChatSurface {
+  id: string;
+  route: string;
+  secretRefs: SecretRef[];
+}
+
+export interface FleetDefinition {
+  schema: 1;
+  version: string;
+  bclFleetCommit: string;
+  roles: FleetRole[];
+  helpers: FleetHelper[];
+  repoListRoles: string[];
+  chatSurfaces: ChatSurface[];
+  defaults: Record<string, string | number | boolean>;
+  compat: { min_factory_release: string; min_cli_version: string };
+}
+
+export interface Answers {
+  company: string;
+  agents: string[];
+  repos: string[];
+  githubApps: Record<string, { installRepos: string[] }>;
+  models: Record<string, string>;
+  chatSurfaces: string[];
+}
+
+export interface CatalogModel {
+  id: string;
+  tier?: ModelTier;
+  approved?: boolean;
+  blocked?: boolean;
+  price?: { outputPerMTok?: number };
+}
+
+export interface LiveAgent {
+  record: { id: string; name?: string; soul?: string };
+  policy: Record<string, unknown>;
+  models?: { currentModel?: string; models?: string[] };
+  skills: Array<{ id: string; version: string }>;
+}
+
+export interface LiveApp {
+  installedRepos: string[];
+  permissions: Record<string, string>;
+}
+
+export interface LiveState {
+  agents: Record<string, LiveAgent>;
+  helpers: string[];
+  apps: Record<string, LiveApp>;
+  secrets: Record<string, string[]>;
+}
+
+export interface LastApplied {
+  agents: Record<string, { routes?: string[]; wakeAgents?: string[]; subagents?: string[]; env?: Record<string, string>; model?: string }>;
+}
+
+export interface PlanItem {
+  op: 'create' | 'update' | 'keep' | 'needs' | 'skip';
+  kind: string;
+  id: string;
+  summary: string;
+  approver?: string;
+  detail?: unknown;
+}
+
+export interface PlanCheck {
+  id: string;
+  status: 'ok' | 'warn' | 'fail';
+  detail: string;
+}
+
+export interface PlanWrite {
+  kind: 'agent-create' | 'policy' | 'models' | 'helper-create' | 'skill-adopt';
+  id: string;
+  role?: string;
+  record?: Record<string, unknown>;
+  policy?: Record<string, unknown>;
+  models?: { currentModel: string; models: string[] };
+  helper?: FleetHelper;
+  skill?: { id: string; version: string };
+}
+
+export interface FleetPlan {
+  version: 1;
+  company: string;
+  factory: string;
+  definition: { version: string; commit: string };
+  actor: string;
+  items: PlanItem[];
+  checks: PlanCheck[];
+  humanSteps: PlanItem[];
+  secretRefs: Array<{ agentId: string; name: string; purpose: string; present: boolean }>;
+  approvals: Array<{ kind: string; id: string; summary: string; approver: string }>;
+  writes: PlanWrite[];
+  nextApplied: LastApplied;
+  summary: { creates: number; updates: number; humanSteps: number; blocked: boolean };
+}
+
+export interface InstallRecord {
+  company: string;
+  factory: string;
+  answers: Answers;
+  definitionVersion: string;
+  lastApplied: LastApplied;
+}
+
+export const EXIT = { ok: 0, error: 1, usage: 2, check: 3, parked: 4, verify: 5 } as const;

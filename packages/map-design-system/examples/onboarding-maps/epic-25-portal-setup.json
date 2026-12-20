@@ -1,0 +1,251 @@
+{
+  "kind": "epic-map",
+  "template": "epic-map-v3",
+  "version": 1,
+  "epic": {
+    "id": "bcl-fleet-25-flow-led-portal",
+    "number": 25,
+    "repo": "BeerCanLabs/bcl-fleet",
+    "title": "Flow-led product portal setup",
+    "outcome": "A product owner sets up a new or existing product by chatting with Flow in the Product Portal, and for a brand-new product the fleet creates its repo and board and hands it to Flow."
+  },
+  "approval": {
+    "required": true,
+    "state": "proposed"
+  },
+  "lanes": [
+    {
+      "id": "guided",
+      "kind": "slice",
+      "name": "Guided setup and look"
+    },
+    {
+      "id": "newprod",
+      "kind": "slice",
+      "name": "Brand-new product repo and board"
+    },
+    {
+      "id": "admin",
+      "kind": "slice",
+      "name": "Admin settings during setup"
+    },
+    {
+      "id": "save",
+      "kind": "merge",
+      "name": "Portal Save hands the product to Flow",
+      "span": [
+        1,
+        3
+      ],
+      "span_label": "Joins guided setup, new-product creation and admin settings"
+    }
+  ],
+  "phases": [
+    {
+      "phase": 1,
+      "working": "Phase 1 delivers: Guided setup works while signed in; Flow creates the repo for a new product; Admin settings completed during setup."
+    },
+    {
+      "phase": 2,
+      "working": "Phase 2 delivers: Setup page matches the v3 mockup; Board, sdlc.yaml and app visibility."
+    },
+    {
+      "phase": 3,
+      "working": "Phase 3 delivers: Save hands the product to Flow."
+    }
+  ],
+  "demos": [
+    {
+      "id": "ps-guided",
+      "demo": 1,
+      "name": "Guided setup works while signed in",
+      "lane_id": "guided",
+      "phase": 1,
+      "value_statement": "A signed-in product owner can talk setup through with Flow without portal errors.",
+      "demo_line": "A signed-in product owner opens setup, Flow's chat loads, and every portal call it makes succeeds with their session.",
+      "observable": "Sign in and open setup. Flow's chat loads, and setup context, scope check, repo check, Save and new-product plan calls all succeed with the owner's session. (Landed on agentic-sdlc main in PR #421.)",
+      "actions": [
+        {
+          "id": "ps-guided-a1",
+          "summary": "Open the setup page, chat with Flow, and see each portal call succeed",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "ui"
+          ],
+          "intervention": "person"
+        }
+      ],
+      "stories": [
+        "#352",
+        "#353",
+        "#354"
+      ],
+      "status": "Landed",
+      "status_tone": "success"
+    },
+    {
+      "id": "ps-mockup",
+      "demo": 4,
+      "name": "Setup page matches the v3 mockup",
+      "lane_id": "guided",
+      "phase": 2,
+      "value_statement": "The setup page looks like the approved design.",
+      "demo_line": "The setup page matches the approved v3 mockup.",
+      "observable": "Compare the setup page side by side with the v3 mockup at 1280x800: layout, spacing, type, Flow character, chat window and controls match. (Landed in PR #426.)",
+      "actions": [
+        {
+          "id": "ps-mockup-a1",
+          "summary": "Compare the setup page with the v3 mockup side by side",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "display"
+          ],
+          "intervention": "person"
+        }
+      ],
+      "stories": [
+        "#355"
+      ],
+      "status": "Landed",
+      "status_tone": "success"
+    },
+    {
+      "id": "ps-repo",
+      "demo": 2,
+      "name": "Flow creates the repo for a new product",
+      "lane_id": "newprod",
+      "phase": 1,
+      "value_statement": "A team starting a brand-new product does not have to create the repo by hand.",
+      "demo_line": "For a brand-new product, Archie or Flow creates the repo through the access layer and records it as the product's repo.",
+      "observable": "Confirm a brand-new product in setup. The repo appears in the org, created with an app installation token rather than a pasted key, and the product record shows it.",
+      "actions": [
+        {
+          "id": "ps-repo-a1",
+          "summary": "Confirm a brand-new product and assert its repo is created and recorded on the product",
+          "driver": "harness-driven",
+          "execution": "DETERMINISTIC",
+          "surfaces": [
+            "api"
+          ],
+          "intervention": "none"
+        }
+      ],
+      "stories": [
+        "#5",
+        "#356"
+      ]
+    },
+    {
+      "id": "ps-board",
+      "demo": 5,
+      "name": "Board, sdlc.yaml and app visibility",
+      "lane_id": "newprod",
+      "phase": 2,
+      "value_statement": "The new repo is ready for the fleet: it has a board, its settings file, and Cody and Rev can see it.",
+      "demo_line": "The new repo gets a linked project board, sdlc.yaml as its first commit, and a record of whether Cody and Rev can see the repo.",
+      "observable": "After the new repo exists, see its linked project board with the admin columns, sdlc.yaml as the first commit on the base branch, and the product record showing repo, board, commit and app visibility.",
+      "actions": [
+        {
+          "id": "ps-board-a1",
+          "summary": "Assert the new repo has a linked board, sdlc.yaml as first commit, and recorded app visibility",
+          "driver": "harness-driven",
+          "execution": "DETERMINISTIC",
+          "surfaces": [
+            "api"
+          ],
+          "intervention": "none"
+        }
+      ],
+      "stories": [
+        "#27",
+        "#357"
+      ]
+    },
+    {
+      "id": "ps-admin",
+      "demo": 3,
+      "name": "Admin settings completed during setup",
+      "lane_id": "admin",
+      "phase": 1,
+      "value_statement": "Fleet admins fill in company name, cloud and new-product defaults while setting up, and missing settings are named plainly.",
+      "demo_line": "A fleet admin saves company name, cloud, and new-product GitHub and board settings, and a missing setting is named instead of failing silently.",
+      "observable": "Save the admin settings and see the saved values. Set up a brand-new product with one setting missing and see which setting to fill in. The portal wordmark and new-product plan use the saved values.",
+      "actions": [
+        {
+          "id": "ps-admin-a1",
+          "summary": "Save admin settings in the portal and see the saved values and any missing-setting notice",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "ui"
+          ],
+          "intervention": "person"
+        }
+      ],
+      "stories": [
+        "#31",
+        "#359"
+      ]
+    },
+    {
+      "id": "ps-save",
+      "demo": 6,
+      "name": "Save hands the product to Flow",
+      "lane_id": "save",
+      "phase": 3,
+      "value_statement": "Pressing Save starts onboarding without manual steps.",
+      "demo_line": "Pressing Save stores the product and the factory starts a Flow run for it; for a brand-new product that run creates the repo and board.",
+      "observable": "Finish Flow's setup and press Save. The product is stored, a Flow run starts using the signed-in person's factory authorization, and the product shows Flow's progress and result, with failures shown plainly. The portal makes no direct GitHub calls to create repos or boards.",
+      "actions": [
+        {
+          "id": "ps-save-a1",
+          "summary": "Press Save in the portal and see the product stored and Flow's progress shown",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "ui"
+          ],
+          "intervention": "person"
+        }
+      ],
+      "stories": [
+        "#29",
+        "#358"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "ps-guided",
+      "to": "ps-mockup",
+      "label": "working setup page",
+      "intent": "The visual match is checked on the working signed-in setup page."
+    },
+    {
+      "from": "ps-repo",
+      "to": "ps-board",
+      "label": "new repo",
+      "intent": "The board and sdlc.yaml are created in the repo that was just created."
+    },
+    {
+      "from": "ps-mockup",
+      "to": "ps-save",
+      "label": "finished setup",
+      "intent": "Save is pressed at the end of the guided setup."
+    },
+    {
+      "from": "ps-board",
+      "to": "ps-save",
+      "label": "new product ready",
+      "intent": "For a brand-new product the Flow run started by Save creates the repo and board."
+    },
+    {
+      "from": "ps-admin",
+      "to": "ps-save",
+      "label": "admin defaults",
+      "intent": "The new-product plan started by Save uses the saved admin settings."
+    }
+  ]
+}

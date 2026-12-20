@@ -1,0 +1,378 @@
+/**
+ * Two-pass review of one epic ticket. Reuses the story round: three juror reviews,
+ * Rev's merge without adding or dropping a finding, three new jurors voting, Rev's tally.
+ * Findings name a section of the epic. A clean round passes the epic to the team for approval.
+ */
+import { mergeReviews, MergeInvalidError, voterList } from '../../tally/src/merge.ts';
+import { tallyVotes } from '../../tally/src/tally.ts';
+import { parseTicketFindings, refuseOutOfScope } from './parse.ts';
+import { fillPanel } from './panel.ts';
+import { artifactOf, renderReport } from './report.ts';
+import { buildEpicReviewTask, buildEpicVoteTask } from './task.ts';
+import { changedSections, hashTicketText, ticketSections } from './ticket.ts';
+import type {
+  Ballot,
+  EpicReviewTask,
+  EpicVoteTask,
+  JurorReview,
+  MergedFinding,
+  ReviewConfig,
+  RoundKind,
+  RoundRecord,
+} from './types.ts';
+
+export type { EpicReviewTask, EpicVoteTask };
+
+export type EpicRoundOutcome = 'pass_to_approval' | 'send_back' | 'review_error' | 'needs_human' | 'not_ready';
+
+export interface EpicJurorRuntime {
+  models: string[];
+  review(task: EpicReviewTask, model: string): Promise<unknown>;
+  vote(task: EpicVoteTask, model: string): Promise<unknown>;
+  mergeGroups?(reviews: JurorReview[]): Promise<string[][] | undefined>;
+}
+
+export interface EpicRoundInput {
+  repo: string;
+  epic: number;
+  epic_text: string;
+  map_text: string;
+  round: number;
+  prior_send_backs: number;
+  config: ReviewConfig;
+  config_version: number;
+  previous_text?: string;
+  previous_kept: MergedFinding[];
+  ready_for_review: boolean;
+  readiness_errors?: string[];
+  current_text?: string;
+}
+
+export interface EpicReviewRecord {
+  v: 1;
+  epic: number;
+  text_sha256: string;
+  round: number;
+  config_version: number;
+  outcome: EpicRoundOutcome;
+  kind: RoundKind;
+  author: 'rev';
+}
+
+export interface EpicRoundResult {
+  outcome: EpicRoundOutcome;
+  kind: RoundKind;
+  record: RoundRecord;
+  report: string;
+  marker: string;
+  review: EpicReviewRecord;
+  send_backs: number;
+  kept: MergedFinding[];
+  text_sha256: string;
+  reason?: string;
+}
+
+function parseBallot(reply: unknown, voter: string, mergedIds: string[]): Ballot['votes'] {
+  const list = Array.isArray(reply) ? reply : (reply && typeof reply === 'object' && Array.isArray((reply as { votes?: unknown }).votes) ? (reply as { votes: unknown[] }).votes : null);
+  if (!list) throw new Error('vote reply is not a list');
+  const votes = list.map((raw) => {
+    if (!raw || typeof raw !== 'object') throw new Error('vote is not an object');
+    const o = raw as Record<string, unknown>;
+    if (typeof o.finding_id !== 'string' || (o.vote !== 'keep' && o.vote !== 'drop')) throw new Error('vote missing finding_id or vote');
+    if (!mergedIds.includes(o.finding_id)) throw new Error(`vote names unknown finding ${o.finding_id}`);
+    return { voter, finding_id: o.finding_id, vote: o.vote as 'keep' | 'drop' };
+  });
+  for (const id of mergedIds) {
+    if (!votes.some((v) => v.finding_id === id)) throw new Error(`ballot missing vote for ${id}`);
+  }
+  return votes;
+}
+
+async function mergeWithRetry(reviews: JurorReview[], runtime: EpicJurorRuntime): Promise<MergedFinding[]> {
+  const attempt = async () => {
+    const groups = runtime.mergeGroups ? await runtime.mergeGroups(reviews) : undefined;
+    return mergeReviews(reviews, groups).merged;
+  };
+  try {
+    return await attempt();
+  } catch (err) {
+    if (!(err instanceof MergeInvalidError) && !(err instanceof Error)) throw err;
+    try {
+      return await attempt();
+    } catch (again) {
+      throw new MergeInvalidError(again instanceof Error ? again.message : 'merge failed');
+    }
+  }
+}
+
+export function renderEpicMarker(review: EpicReviewRecord, reviews: JurorReview[], ballots: Ballot[], merged: MergedFinding[], send_backs: number): string {
+  const body = {
+    v: 1,
+    epic: review.epic,
+    text_sha256: review.text_sha256,
+    round: review.round,
+    config_version: review.config_version,
+    outcome: review.outcome,
+    kind: review.kind,
+    jurors: reviews.map((r) => ({ id: r.juror, pass: 1, status: r.status })),
+    voters: ballots.map((b) => ({ id: b.voter, pass: 2, status: b.status })),
+    kept: merged
+      .filter((m) => (m.kept_by ?? []).length > 0 && m.severity !== 'nit')
+      .map((m) => ({ id: m.id, severity: m.severity, section: m.section ?? m.file, raised_by: m.raised_by, kept_by: m.kept_by ?? [] })),
+    notes: merged.filter((m) => m.severity === 'nit').length,
+    send_backs,
+  };
+  return `<!-- fleet-epic-verdict ${JSON.stringify(body)} -->`;
+}
+
+const EPIC_MARKER = /<!-- fleet-epic-verdict (\{.*\}) -->/;
+
+export function parseEpicMarker(text: string): EpicReviewRecord | null {
+  const m = text.match(EPIC_MARKER);
+  if (!m?.[1]) return null;
+  try {
+    const raw = JSON.parse(m[1]) as Record<string, unknown>;
+    if (typeof raw.epic !== 'number' || typeof raw.text_sha256 !== 'string' || typeof raw.outcome !== 'string') return null;
+    return {
+      v: 1,
+      epic: raw.epic,
+      text_sha256: raw.text_sha256,
+      round: typeof raw.round === 'number' ? raw.round : 1,
+      config_version: typeof raw.config_version === 'number' ? raw.config_version : 0,
+      outcome: raw.outcome as EpicRoundOutcome,
+      kind: (raw.kind as RoundKind) ?? 'error',
+      author: 'rev',
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** A story or approval step trusts a clean record only from Rev, for the epic's current text. */
+export function acceptEpicReview(input: {
+  comment: string;
+  epic_text: string;
+  author: string;
+  rev_identity: string;
+}): { ok: boolean; reason?: string; record?: EpicReviewRecord } {
+  if (input.author !== input.rev_identity) return { ok: false, reason: 'review record is not from the Rev identity' };
+  const record = parseEpicMarker(input.comment);
+  if (!record) return { ok: false, reason: 'missing fleet-epic-verdict marker' };
+  if (record.text_sha256 !== hashTicketText(input.epic_text)) return { ok: false, reason: 'review is not for the current epic text' };
+  if (record.outcome !== 'pass_to_approval') return { ok: false, reason: `outcome is ${record.outcome}` };
+  if (record.kind !== 'no_findings' && record.kind !== 'tally') return { ok: false, reason: 'clean round kind missing' };
+  return { ok: true, record };
+}
+
+function fail(input: EpicRoundInput, record: RoundRecord, text_sha256: string, reason: string, outcome: EpicRoundOutcome = 'review_error'): EpicRoundResult {
+  const artifact = artifactOf({
+    pr: input.epic,
+    head_sha: text_sha256.slice(0, 40),
+    round: input.round,
+    config_version: input.config_version,
+    outcome: 'review_error',
+    kind: 'error',
+    reviews: record.reviews,
+    merged: record.merged,
+    votes: record.ballots.flatMap((b) => b.votes),
+    send_backs: input.prior_send_backs,
+  });
+  const review: EpicReviewRecord = {
+    v: 1, epic: input.epic, text_sha256, round: input.round, config_version: input.config_version,
+    outcome, kind: 'error', author: 'rev',
+  };
+  const report = renderReport({
+    ...artifact, reviews: record.reviews, ballots: record.ballots, reason,
+    later_scope: input.round > 1 ? 'Scope: previous kept findings and only the sections changed since the last reviewed text.' : undefined,
+  });
+  const marker = renderEpicMarker(review, record.reviews, record.ballots, record.merged, input.prior_send_backs);
+  return {
+    outcome,
+    kind: 'error',
+    record: { ...record, stage: 'done' },
+    report: `${report}\n\n${marker}`,
+    marker,
+    review,
+    send_backs: input.prior_send_backs,
+    kept: [],
+    text_sha256,
+    reason,
+  };
+}
+
+export async function runEpicRound(input: EpicRoundInput, runtime: EpicJurorRuntime): Promise<EpicRoundResult> {
+  const text_sha256 = hashTicketText(input.epic_text);
+  const sections = ticketSections(input.epic_text);
+  const record: RoundRecord = {
+    repo: input.repo,
+    pr: input.epic,
+    head_sha: text_sha256.slice(0, 40),
+    round: input.round,
+    stage: 'reviewing',
+    pass1_runs: [],
+    pass2_runs: [],
+    reviews: [],
+    merged: [],
+    ballots: [],
+  };
+
+  if (!input.ready_for_review) {
+    return fail(input, record, text_sha256, input.readiness_errors?.join('; ') || 'epic is not ready for review', 'not_ready');
+  }
+
+  const count = input.config.juror_count;
+  if (count < 1) {
+    return fail(input, record, text_sha256, 'this slice runs the jury path; juror_count 0 is Rev alone and is not started here');
+  }
+
+  const changed = input.round > 1 && input.previous_text
+    ? changedSections(input.previous_text, input.epic_text)
+    : sections;
+
+  const pass1 = await fillPanel(count, 'juror', {
+    models: runtime.models,
+    run: async (id, model) => {
+      const task = buildEpicReviewTask({
+        repo: input.repo,
+        epic: input.epic,
+        text_sha256,
+        round: input.round,
+        juror: id,
+        epic_text: input.epic_text,
+        map_text: input.map_text,
+        sections,
+        previous_kept: input.previous_kept,
+        changed_sections: changed,
+      });
+      const reply = await runtime.review(task, model);
+      const parsed = parseTicketFindings(reply, id, sections);
+      const scoped = refuseOutOfScope(
+        parsed,
+        input.round,
+        changed.map((section) => ({ file: section, line: 1 })),
+        input.previous_kept,
+      );
+      const review: JurorReview = { juror: id, model, head_sha: record.head_sha, findings: scoped, status: 'ok', pass: 1 };
+      return review;
+    },
+  }, (review) => review.status === 'ok');
+
+  record.reviews = pass1.members.map((m) => m.value ?? {
+    juror: m.id, model: m.model, head_sha: record.head_sha, findings: [], status: m.status, pass: 1 as const,
+  });
+  record.pass1_runs = pass1.members.map((m) => `${input.repo}#${input.epic}:r${input.round}:${m.id}`);
+
+  if (!pass1.complete || record.reviews.length !== count) {
+    return fail(input, record, text_sha256, pass1.reason ?? 'panel incomplete');
+  }
+
+  if (input.current_text !== undefined && hashTicketText(input.current_text) !== text_sha256) {
+    return fail(input, record, text_sha256, 'epic text changed during the round');
+  }
+
+  const anyFindings = record.reviews.some((r) => r.findings.length > 0);
+  if (!anyFindings) {
+    const review: EpicReviewRecord = {
+      v: 1, epic: input.epic, text_sha256, round: input.round, config_version: input.config_version,
+      outcome: 'pass_to_approval', kind: 'no_findings', author: 'rev',
+    };
+    const artifact = artifactOf({
+      pr: input.epic, head_sha: record.head_sha, round: input.round, config_version: input.config_version,
+      outcome: 'approve', kind: 'no_findings', reviews: record.reviews, merged: [], votes: [], send_backs: input.prior_send_backs,
+    });
+    const marker = renderEpicMarker(review, record.reviews, [], [], input.prior_send_backs);
+    const report = renderReport({
+      ...artifact, reviews: record.reviews, ballots: [],
+      later_scope: input.round > 1 ? 'Scope: previous kept findings and only the sections changed since the last reviewed text.' : undefined,
+    });
+    return {
+      outcome: 'pass_to_approval',
+      kind: 'no_findings',
+      record: { ...record, stage: 'done' },
+      report: `${report}\n\nPassed to the team for approval.\n\n${marker}`,
+      marker,
+      review,
+      send_backs: input.prior_send_backs,
+      kept: [],
+      text_sha256,
+    };
+  }
+
+  record.stage = 'merging';
+  let merged: MergedFinding[];
+  try {
+    merged = await mergeWithRetry(record.reviews, runtime);
+  } catch (err) {
+    return fail(input, record, text_sha256, err instanceof Error ? err.message : 'merge failed');
+  }
+  record.merged = merged;
+
+  record.stage = 'voting';
+  const voters = voterList(merged);
+  const mergedIds = merged.map((m) => m.id);
+  const pass2Models = [...runtime.models].reverse();
+  const pass2 = await fillPanel(count, 'voter', {
+    models: pass2Models.length ? pass2Models : runtime.models,
+    run: async (id, model) => {
+      const task = buildEpicVoteTask({
+        repo: input.repo, epic: input.epic, text_sha256, round: input.round, voter: id, epic_text: input.epic_text, merged: voters,
+      });
+      const reply = await runtime.vote(task, model);
+      const votes = parseBallot(reply, id, mergedIds);
+      const ballot: Ballot = { voter: id, model, head_sha: record.head_sha, votes, status: 'ok', pass: 2 };
+      return ballot;
+    },
+  }, (ballot) => ballot.status === 'ok');
+
+  record.ballots = pass2.members.map((m) => m.value ?? {
+    voter: m.id, model: m.model, head_sha: record.head_sha, votes: [], status: m.status, pass: 2 as const,
+  });
+  record.pass2_runs = pass2.members.map((m) => `${input.repo}#${input.epic}:r${input.round}:${m.id}`);
+
+  if (!pass2.complete || record.ballots.length !== count) {
+    return fail(input, record, text_sha256, pass2.reason ?? 'vote panel incomplete');
+  }
+
+  if (input.current_text !== undefined && hashTicketText(input.current_text) !== text_sha256) {
+    return fail(input, record, text_sha256, 'epic text changed during the round');
+  }
+
+  const tallied = tallyVotes(merged, record.ballots, input.config, input.prior_send_backs);
+  const mergedWithVotes = merged.map((m) => ({
+    ...m,
+    kept_by: record.ballots.filter((b) => b.votes.some((v) => v.finding_id === m.id && v.vote === 'keep')).map((b) => b.voter),
+  }));
+  let outcome: EpicRoundOutcome = tallied.outcome === 'approve' ? 'pass_to_approval' : tallied.outcome === 'close_rethink' ? 'needs_human' : tallied.outcome === 'send_back' ? 'send_back' : 'review_error';
+  const kind: RoundKind = outcome === 'review_error' ? 'error' : 'tally';
+  const review: EpicReviewRecord = {
+    v: 1, epic: input.epic, text_sha256, round: input.round, config_version: input.config_version,
+    outcome, kind, author: 'rev',
+  };
+  const artifact = artifactOf({
+    pr: input.epic, head_sha: record.head_sha, round: input.round, config_version: input.config_version,
+    outcome: tallied.outcome, kind, reviews: record.reviews, merged: mergedWithVotes, votes: tallied.votes, send_backs: tallied.send_backs,
+  });
+  const marker = renderEpicMarker(review, record.reviews, record.ballots, mergedWithVotes, tallied.send_backs);
+  const report = renderReport({
+    ...artifact, reviews: record.reviews, ballots: record.ballots,
+    later_scope: input.round > 1 ? 'Scope: previous kept findings and only the sections changed since the last reviewed text.' : undefined,
+  });
+  const handoff = outcome === 'pass_to_approval'
+    ? '\n\nPassed to the team for approval.'
+    : outcome === 'send_back'
+      ? '\n\nSent back to Archie with the surviving findings.'
+      : outcome === 'needs_human'
+        ? '\n\nHeld for a person after the send-back limit.'
+        : '';
+  return {
+    outcome,
+    kind,
+    record: { ...record, merged: mergedWithVotes, stage: 'done' },
+    report: `${report}${handoff}\n\n${marker}`,
+    marker,
+    review,
+    send_backs: tallied.send_backs,
+    kept: tallied.kept,
+    text_sha256,
+  };
+}

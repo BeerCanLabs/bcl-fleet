@@ -1,16 +1,80 @@
 // Minimal HTTP head for the portal (stub). Harness-neutral: no auth here; a deployment puts it behind its own
 // sign-in (on a factory, the shared IdP; elsewhere, the adopter's). Dependencies are injected.
-// Usage: node src/server.ts  (PORTAL_PORT, default 8787; PORTAL_DATA_DIR, default ./.portal-data)
+// Local and test runs use an in-memory session cookie so guided setup can require a signed-in owner.
+// Usage: node src/server.ts  (PORTAL_PORT, default 8787; PORTAL_DATA_DIR, default ./.portal-data;
+// PORTAL_FALLBACK_PRODUCT_ID, default fallback)
+
+// List the cost module with FLEET_MODULES=cost or FLEET_CONFIG pointing at { "modules": ["cost"] }.
+// Core never imports the cost module; listed modules arrive through the fleet loader.
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { type ConfigStore, FileConfigStore } from './config/store.ts';
-import { resolveConfig, type ConfigOverrides } from './config/schema.ts';
-import { InMemoryProductRegistry } from './registry/product.ts';
+import { type ConfigStore, ConfigResolver, FileConfigStore, InMemoryLastResolvedLog, type LastResolvedLog } from './config/store.ts';
+import { resolveConfig, uxDesignerEnabled, type ConfigOverrides } from './config/schema.ts';
+import { gateQaResult } from './qa/gate.ts';
+import { type ReviewRoundRecord, startReviewRound } from './config/review-round.ts';
+import { InMemoryProductRegistry, slugify } from './registry/product.ts';
 import { type IdentityApp, identitiesFor, installLinks } from './github/identities.ts';
 import { type InstallationInspector, validateRepos } from './github/validate.ts';
+import type { ProductRegistry } from '../../access/interface.ts';
+import { InMemorySmallWorkStore } from './triage/store.ts';
+import { InMemoryProductStartState } from './triage/product-state.ts';
+import { DEFAULT_FALLBACK_PRODUCT_ID, recordSizeCheck, startSmallWork, submitSmallWork } from './triage/triage.ts';
+import type { SizeAssessment } from './triage/size.ts';
+import {
+  coreRegistration,
+  RegistrationError,
+  unknownRegistrationKeys,
+} from './registry/product.ts';
+import {
+  applyModuleFields,
+  COST_PRODUCT_FIELDS,
+  presentProduct,
+  readFleetConfig,
+  startFleet,
+  type StartedFleet,
+} from '../../harness/fleet.ts';
+import { fleetAgents } from '../../harness/registration.ts';
+import { unconfiguredRepoCreator } from '../../access/create-repo.ts';
+import { unconfiguredBoardCreator } from '../../access/create-board.ts';
+import { unconfiguredFirstCommitWriter } from '../../access/first-commit.ts';
+import { unconfiguredRepoVisibility } from '../../access/visibility.ts';
+import type { BoardCreator, FirstCommitWriter, RepoCreator, RepoVisibilityChecker } from '../../access/interface.ts';
+import { AccessLayerError } from '../../access/errors.ts';
+import { confirmNewProduct, planNewProduct, type ConfirmNewProductInput, type NewProductDefaults } from './setup/new-product.ts';
+import {
+  MemorySessionStore, type SessionStore, clearSessionCookie, sessionCookie, sessionFromRequest,
+} from './session.ts';
+import { checkRepo, isRepoName } from './setup/repo-check.ts';
+import { assertNoSecrets } from './secrets/detect.ts';
+import { type AdminSettingsStore, FileAdminSettingsStore, InMemoryAdminSettingsStore } from './admin/store.ts';
+import { MemoryFleetSettingsStore, type FleetSettingsStore } from './setup/settings.ts';
+import { fillSettings, settingsFromForm } from './admin/schema.ts';
+import { newProductPlan } from './admin/plan.ts';
+import { adminSettingsPage, forbiddenPage, withPortalChrome } from './ui/html.ts';
+import type { StartCheckModule } from './triage/start.ts';
+
+type CostFn = (...args: never[]) => unknown;
+
+interface ChargeLedgerLike {
+  listByCostCenter(costCenter: string): Promise<unknown[]>;
+}
+
+interface EstimateStoreLike {
+  latest(productId: string): Promise<{ estimateId: string; totalExpectedUsd: number } | null>;
+}
+
+interface BillingStoreLike {
+  getWork(productId: string): Promise<{ productId: string; active: boolean; activatedAt: string | null; lastRefusal: unknown }>;
+  putWork(state: { productId: string; active: boolean; activatedAt: string | null; lastRefusal: unknown }): Promise<unknown>;
+  getRun(runId: string): Promise<{ runId: string; productId: string; startedAt: string } | null>;
+  putRun(run: { runId: string; productId: string; startedAt: string }): Promise<unknown>;
+}
+import { LocalFlowRunner, type FlowRunner } from './setup/flow-run.ts';
+import type { RepoVisibility } from '../../access/interface.ts';
+import { type FleetAdminSettings } from './admin/schema.ts';
 
 export interface PortalDeps {
   registry: InMemoryProductRegistry;
@@ -19,64 +83,759 @@ export interface PortalDeps {
   inspector: InstallationInspector;
   /** Signed-in user; stub returns a fixed id. A real deployment derives it from its IdP session. */
   actor: (req: IncomingMessage) => string;
+  /** Last resolved settings per product, used when the store is unreachable. */
+  lastResolved?: LastResolvedLog;
+  /** Listed optional modules. Cost charging runs only when this includes `cost`. Default: none. */
+  modules?: string[];
+  charges?: ChargeLedgerLike;
+  /** Ad hoc small-work requests after triage. Defaults to an in-memory store. */
+  smallWork?: InMemorySmallWorkStore;
+  /** Repo-to-product lookup used by triage. Defaults to the registry. */
+  productLookup?: ProductRegistry;
+  /** Instance id of the product recorded when no registered product claims the repo. Default: fallback. */
+  fallbackProductId?: string;
+  /** Modules loaded at fleet start. Default: none listed, so the cost module stays off. */
+  fleet?: StartedFleet;
+  /** Creates a brand-new product repo through an app installation token. */
+  repoCreator?: RepoCreator;
+  /** Creates and links the product's project board in the repo that was just created. */
+  boardCreator?: BoardCreator;
+  /** Writes sdlc.yaml as the first commit on that repo. */
+  firstCommit?: FirstCommitWriter;
+  /** Records whether Cody and Rev can see the new repo. */
+  visibility?: RepoVisibilityChecker;
+  /** New-product GitHub and board defaults. When omitted, saved admin settings are used. */
+  newProductDefaults?: () => NewProductDefaults | Promise<NewProductDefaults>;
+  sessions?: SessionStore;
+  settings?: FleetSettingsStore;
+  fetch?: typeof fetch;
+  /** Fleet admin settings store (#64). Default: in memory. */
+  adminSettings?: AdminSettingsStore;
+  /** Fleet admin check (#64); stub treats the local actor as admin. A real deployment uses its admin list. */
+  isAdmin?: (req: IncomingMessage) => boolean;
+  /** Optional start-check modules. Empty means the start check allows a sized request. */
+  startCheckModules?: StartCheckModule[];
+  /** Per-product deploy freeze. Defaults to an in-memory store with no product frozen. */
+  productStartState?: InMemoryProductStartState;
+  billing?: BillingStoreLike;
+  estimates?: EstimateStoreLike;
+  factory?: unknown;
+  roleAgents?: unknown;
+  /** Starts a Flow run with the signed-in person's authorization. The portal never creates repos or boards. */
+  flowRunner?: FlowRunner;
 }
-
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
+const MODULE_OFF: StartedFleet = {
+  modules: new Map(),
+  moduleNames: [],
+  costEnabled: false,
+  contributedAgents: [],
+  config: { modules: [] },
+};
 
-async function body(req: IncomingMessage): Promise<unknown> {
+const SETTINGS = readFileSync(new URL('./ui/quality-settings.html', import.meta.url), 'utf8');
+const COST_FIELDS_HTML = `    <label>Cost center <small>(optional; cost module)</small> <input name="costCenter"></label>
+    <label>Cost center owner <small>(optional; same as PM auto-approves billing when the cost module is on)</small> <input name="costCenterOwner"></label>
+    <label>Biller <small>(optional; cost module)</small> <input name="biller"></label>
+`;
+
+function registrationForm(fleet: StartedFleet): string {
+  return FORM.replace('<!--COST_FIELDS-->', fleet.costEnabled ? COST_FIELDS_HTML : '');
+}
+const LOGIN = readFileSync(new URL('./ui/login.html', import.meta.url), 'utf8');
+const SETUP = readFileSync(new URL('./ui/setup.html', import.meta.url), 'utf8');
+const FLOW_CLIENT = readFileSync(new URL('./ui/flow-client.js', import.meta.url), 'utf8');
+const FLOW_MASCOT = readFileSync(new URL('./ui/flow-mascot.webp', import.meta.url));
+
+const HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9._@:-]{0,99}$/;
+const SCOPE_RE = /^[a-z0-9][a-z0-9-]*$/;
+
+async function rawBody(req: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const c of req) { size += (c as Buffer).length; if (size > 64_000) throw new Error('body too large'); chunks.push(c as Buffer); }
-  return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+  return chunks.length ? Buffer.concat(chunks).toString('utf8') : '';
 }
 
-function send(res: ServerResponse, status: number, data: unknown) {
-  res.writeHead(status, { 'content-type': 'application/json' });
+const jsonBody = (req: IncomingMessage) => body(req);
+async function body(req: IncomingMessage): Promise<unknown> {
+  const text = await rawBody(req);
+  return text ? JSON.parse(text) : {};
+}
+
+
+function send(res: ServerResponse, status: number, data: unknown, headers: Record<string, string> = {}) {
+  res.writeHead(status, { 'content-type': 'application/json', ...headers });
   res.end(JSON.stringify(data));
 }
 
+function html(res: ServerResponse, status: number, page: string, headers: Record<string, string> = {}) {
+  res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', ...headers });
+  res.end(page);
+}
+
+function redirect(res: ServerResponse, location: string, headers: Record<string, string> = {}) {
+  res.writeHead(303, { location, ...headers });
+  res.end();
+}
+
 function errorBody(err: unknown) {
-  const e = err as { code?: string; errors?: string[]; message?: string };
-  return { error: e.code ?? 'error', errors: e.errors ?? [e.message ?? 'error'] };
+  const e = err as { code?: string; errors?: string[]; message?: string; report?: unknown };
+  return { error: e.code ?? 'error', errors: e.errors ?? [e.message ?? 'error'], ...(e.report ? { report: e.report } : {}) };
+}
+
+function costNs(fleet: StartedFleet): Record<string, unknown> | null {
+  if (!fleet.costEnabled) return null;
+  return fleet.modules.get('cost') ?? null;
+}
+
+function costFn(ns: Record<string, unknown>, name: string): CostFn {
+  const fn = ns[name];
+  if (typeof fn !== 'function') throw new Error(`module "cost" must export ${name}`);
+  return fn as CostFn;
+}
+
+function costCtor<T>(ns: Record<string, unknown>, name: string): new () => T {
+  const ctor = ns[name];
+  if (typeof ctor !== 'function') throw new Error(`module "cost" must export ${name}`);
+  return ctor as new () => T;
+}
+
+class ModuleOffWork {
+  private work = new Map<string, { productId: string; active: boolean; activatedAt: string | null; lastRefusal: null }>();
+  private runs = new Map<string, { runId: string; productId: string; startedAt: string }>();
+
+  activate(productId: string) {
+    const state = { productId, active: true, activatedAt: new Date().toISOString(), lastRefusal: null };
+    this.work.set(productId, state);
+    return state;
+  }
+
+  start(runId: string, productId: string) {
+    const existing = this.runs.get(runId);
+    if (existing) return existing;
+    const run = { runId, productId, startedAt: new Date().toISOString() };
+    this.runs.set(runId, run);
+    if (!this.work.get(productId)?.active) this.activate(productId);
+    return run;
+  }
+}
+
+function safeReturnTo(value: string | null): string {
+  if (!value || !value.startsWith('/') || value.startsWith('//')) return '/ui/setup';
+  return value;
+}
+function isForm(req: IncomingMessage): boolean {
+  return String(req.headers['content-type'] ?? '').includes('application/x-www-form-urlencoded');
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] ?? ch));
+}
+
+function wordmark(company: string): string {
+  const name = company.trim();
+  if (!name) return '<a class="wordmark" id="wordmark" href="/ui/setup">Product portal</a>';
+  return `<a class="wordmark" id="wordmark" href="/ui/setup"><span class="co">${escapeHtml(name)}</span><span class="sep" aria-hidden="true">|</span><span class="portal">Product portal</span></a>`;
+}
+
+function renderSetup(company: string, principal: string): string {
+  return SETUP.replace('<!--WORDMARK-->', wordmark(company)).replace('<!--WHO-->', escapeHtml(principal));
+}
+
+
+export function defaultsFromAdmin(settings: FleetAdminSettings): NewProductDefaults {
+  const p = settings.new_product;
+  const visibility: RepoVisibility | '' = p.repo_visibility === 'public' || p.repo_visibility === 'internal' || p.repo_visibility === 'private'
+    ? p.repo_visibility
+    : '';
+  return {
+    github_org: p.github_org,
+    repo_name_rule: p.repo_name_rule,
+    repo_visibility: visibility,
+    repo_template: p.repo_template,
+    board_title_rule: p.board_title_rule,
+    board_columns: p.board_columns,
+    board_template_project: p.board_template_project,
+    base_branch: p.base_branch,
+    required_checks: p.required_checks,
+  };
+}
+
+function chatPlan(settings: FleetAdminSettings, input: { name: string; scope_id: string }) {
+  const plan = newProductPlan(settings, input);
+  if (!plan.configured) return plan;
+  return {
+    ...plan,
+    boardDescription: plan.boardDescription,
+  };
 }
 
 export function createPortal(deps: PortalDeps) {
+  const resolver = new ConfigResolver(deps.configs, deps.lastResolved ?? new InMemoryLastResolvedLog());
+  const rounds = new Map<string, ReviewRoundRecord[]>();
+
+  const smallWork = deps.smallWork ?? new InMemorySmallWorkStore();
+  const productLookup = deps.productLookup ?? deps.registry;
+  const fallbackProductId = deps.fallbackProductId ?? DEFAULT_FALLBACK_PRODUCT_ID;
+  // Two drafts switch the optional cost module on differently: #59 loads it through the fleet module list
+  // (deps.fleet), #52 lists it in deps.modules. Either switch turns it on.
+  let fleetReady: Promise<StartedFleet> | undefined;
+  const fleetFor = (): Promise<StartedFleet> => {
+    fleetReady ??= (async () => {
+      const base = deps.fleet ?? MODULE_OFF;
+      if (base.costEnabled || !(deps.modules ?? []).includes('cost')) return base;
+      return startFleet({ modules: [...base.moduleNames, 'cost'] });
+    })();
+    return fleetReady;
+  };
+  const sessions = deps.sessions ?? new MemorySessionStore();
+  const settings = deps.settings ?? new MemoryFleetSettingsStore();
+  const adminStore = deps.adminSettings ?? new InMemoryAdminSettingsStore();
+  const fetchFn = deps.fetch ?? globalThis.fetch;
+  const startCheckModules = deps.startCheckModules ?? [];
+  const productStartState = deps.productStartState ?? new InMemoryProductStartState();
+  // #89: cost code is reached only through the loaded cost module, so with the module off none of it runs.
+  let costState: Promise<{ fleet: StartedFleet; ns: Record<string, unknown> | null; charges: ChargeLedgerLike | null; billing: BillingStoreLike | null; estimates: EstimateStoreLike | null }> | undefined;
+  const costStateFor = () => {
+    costState ??= (async () => {
+      const fleet = await fleetFor();
+      const ns = costNs(fleet);
+      return {
+        fleet,
+        ns,
+        charges: ns ? ((deps.charges as ChargeLedgerLike | undefined) ?? new (costCtor<ChargeLedgerLike>(ns, 'InMemoryChargeLedger'))()) : null,
+        billing: ns ? ((deps.billing as BillingStoreLike | undefined) ?? new (costCtor<BillingStoreLike>(ns, 'InMemoryBillingStore'))()) : null,
+        estimates: ns ? ((deps.estimates as EstimateStoreLike | undefined) ?? new (costCtor<EstimateStoreLike>(ns, 'InMemoryEstimateStore'))()) : null,
+      };
+    })();
+    return costState;
+  };
+  const moduleOffWork = new ModuleOffWork();
+
+  async function billingDeps(productId?: string) {
+    const st = await costStateFor();
+    const latest = productId && st.estimates ? await st.estimates.latest(productId) : null;
+    return {
+      registry: deps.registry,
+      store: st.billing,
+      modules: st.fleet.moduleNames,
+      estimate: latest ? { estimateId: latest.estimateId, totalExpectedUsd: latest.totalExpectedUsd } : null,
+    };
+  }
+  const creator = deps.repoCreator ?? unconfiguredRepoCreator;
+  const boards = deps.boardCreator ?? unconfiguredBoardCreator;
+  const commits = deps.firstCommit ?? unconfiguredFirstCommitWriter;
+  const visibility = deps.visibility ?? unconfiguredRepoVisibility;
+  const isAdmin = (req: IncomingMessage) => Boolean(sessionFromRequest(sessions, req)) && (deps.isAdmin ?? (() => false))(req);
+  const flowRunner = deps.flowRunner ?? new LocalFlowRunner({
+    registry: deps.registry,
+    repoCreator: creator,
+    boardCreator: boards,
+    firstCommit: commits,
+    visibility,
+  });
+
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://portal.local');
       const parts = url.pathname.split('/').filter(Boolean);
-      if (req.method === 'GET' && url.pathname === '/') {
-        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-        return res.end(FORM);
-      }
-      if (parts[0] !== 'api' || parts[1] !== 'products') return send(res, 404, { error: 'not_found' });
+      const session = sessionFromRequest(sessions, req);
+      const settings = await adminStore.get();
+      const admin = Boolean(session) && isAdmin(req);
+      const defaults = async () => (await deps.newProductDefaults?.()) ?? defaultsFromAdmin(settings);
 
+      if (req.method === 'GET' && url.pathname === '/') {
+        const adm = await adminStore.get();
+        return html(res, 200, withPortalChrome(registrationForm(await fleetFor()), adm.company_name, (deps.isAdmin ?? (() => true))(req)));
+      }
+      if (req.method === 'GET' && url.pathname === '/api/fleet') {
+        const f = await fleetFor();
+        return send(res, 200, { modules: f.moduleNames, costEnabled: f.costEnabled, agents: fleetAgents(f) });
+      }
+      if (parts[0] === 'api' && parts[1] === 'small-work') {
+        if (req.method === 'POST' && parts.length === 2) {
+          const recorded = await submitSmallWork(
+            { registry: productLookup, store: smallWork, fallbackProductId },
+            (await body(req)) as never,
+          );
+          return send(res, 201, recorded);
+        }
+        if (req.method === 'GET' && parts.length === 2) {
+          const backlogOnly = url.searchParams.get('backlog') === '1' || url.searchParams.get('backlog') === 'true';
+          return send(res, 200, backlogOnly ? await smallWork.listBacklog() : await smallWork.list());
+        }
+        if (req.method === 'GET' && parts.length === 3) {
+          const recorded = await smallWork.get(parts[2] ?? '');
+          if (!recorded) return send(res, 404, { error: 'request_not_found' });
+          return send(res, 200, recorded);
+        }
+        if (req.method === 'POST' && parts.length === 4 && parts[3] === 'size-check') {
+          const recorded = await recordSizeCheck(smallWork, parts[2] ?? '', (await body(req)) as SizeAssessment);
+          return send(res, 200, recorded);
+        }
+        if (req.method === 'POST' && parts.length === 4 && parts[3] === 'start') {
+          const recorded = await startSmallWork(
+            { store: smallWork, modules: startCheckModules, productState: productStartState },
+            parts[2] ?? '',
+          );
+          return send(res, 200, recorded);
+        }
+        return send(res, 404, { error: 'not_found' });
+      }
+      if (parts[0] === 'api' && parts[1] === 'start-state' && parts.length === 3) {
+        const productId = parts[2] ?? '';
+        if (!productId) return send(res, 404, { error: 'not_found' });
+        if (req.method === 'GET') return send(res, 200, productStartState.get(productId));
+        if (req.method === 'PUT') {
+          const payload = (await body(req)) as { deployFreeze?: unknown };
+          if (typeof payload.deployFreeze !== 'boolean') {
+            return send(res, 400, { error: 'start_state_invalid', errors: ['deployFreeze must be a boolean'] });
+          }
+          return send(res, 200, productStartState.setDeployFreeze(productId, payload.deployFreeze));
+        }
+        return send(res, 404, { error: 'not_found' });
+      }
+      if (parts[0] === 'api' && parts[1] === 'repos' && req.method === 'GET' && parts.length === 4) {
+        const repo = `${decodeURIComponent(parts[2] ?? '')}/${decodeURIComponent(parts[3] ?? '')}`;
+        const owner = await deps.registry.productForRepo(repo);
+        if (!owner) return send(res, 404, { error: 'repo_not_registered' });
+        const product = await deps.registry.get(owner.productId);
+        const latest = await deps.configs.latest(owner.productId);
+        return send(res, 200, {
+          repo,
+          productId: owner.productId,
+          product,
+          version: latest?.version ?? 0,
+          resolved: resolveConfig(latest?.overrides ?? {}),
+        });
+      }
+      if (req.method === 'GET' && url.pathname === '/auth/login') {
+        return html(res, 200, LOGIN);
+      }
+      if (req.method === 'POST' && url.pathname === '/auth/login') {
+        const raw = await rawBody(req);
+        const ctype = String(req.headers['content-type'] ?? '');
+        let principal = '';
+        let returnTo = '/ui/setup';
+        if (ctype.includes('application/json')) {
+          const parsed = raw ? JSON.parse(raw) as { principal?: string; returnTo?: string } : {};
+          principal = String(parsed.principal ?? '').trim();
+          returnTo = safeReturnTo(parsed.returnTo ?? null);
+        } else {
+          const form = new URLSearchParams(raw);
+          principal = String(form.get('principal') ?? '').trim();
+          returnTo = safeReturnTo(form.get('returnTo'));
+        }
+        assertNoSecrets({ principal });
+        if (!HANDLE_RE.test(principal)) return send(res, 400, { error: 'validation_failed', message: 'principal is required' });
+        const created = sessions.create(principal);
+        return redirect(res, returnTo, { 'set-cookie': sessionCookie(created.id) });
+      }
+      if (req.method === 'POST' && url.pathname === '/auth/logout') {
+        if (session) sessions.delete(session.id);
+        return redirect(res, '/auth/login', { 'set-cookie': clearSessionCookie() });
+      }
+      if (req.method === 'GET' && url.pathname === '/ui/flow-client.js') {
+        res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' });
+        return res.end(FLOW_CLIENT);
+      }
+      if (req.method === 'GET' && url.pathname === '/ui/flow-mascot.webp') {
+        res.writeHead(200, { 'content-type': 'image/webp', 'cache-control': 'no-cache' });
+        return res.end(FLOW_MASCOT);
+      }
+      if (req.method === 'GET' && (url.pathname === '/ui/setup' || url.pathname === '/ui/register')) {
+        if (!session) return html(res, 401, LOGIN);
+        if (url.pathname === '/ui/register') return redirect(res, '/ui/setup');
+        // Admin settings (#64): name a missing new-product setting on the guided setup page.
+        const setupName = url.searchParams.get('name') ?? '';
+        const setupAdm = await adminStore.get();
+        const setupPlan = setupName ? newProductPlan(setupAdm, { name: setupName, scope_id: url.searchParams.get('scope_id') ?? undefined }) : null;
+        let setupPageHtml = renderSetup(settings.company_name, session!.principal);
+        if (setupPlan && setupPlan.configured) {
+          const esc = (v: string) => v.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch] as string));
+          const notice = `<div class="notice">New-product plan from the saved admin settings</div>
+       <div class="plan">Company: ${esc(setupPlan.company_name)}
+Cloud: ${esc(setupPlan.cloud.target)} / ${esc(setupPlan.cloud.region)} / ${esc(setupPlan.cloud.environment)}
+Repo: ${esc(setupPlan.repo)} (${esc(setupPlan.visibility)})
+Board: ${esc(setupPlan.boardDescription)}</div>`;
+          setupPageHtml = setupPageHtml.replace('<div class="log" id="flow-log"', notice + '\n      <div class="log" id="flow-log"');
+        }
+        if (setupPlan && !setupPlan.configured) {
+          const esc = (v: string) => v.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch] as string));
+          const isAdm = (deps.isAdmin ?? (() => true))(req);
+          const alert = `<div class="alert" role="alert"><p>${esc(setupPlan.message)}</p><ul>${setupPlan.missing.map((m) => `<li>${esc(m.label)}</li>`).join('')}</ul>${isAdm ? '<p><a href="/ui/admin/settings">Open fleet admin settings</a></p>' : ''}</div>`;
+          setupPageHtml = setupPageHtml.replace('<div class="log" id="flow-log"', alert + '\n      <div class="log" id="flow-log"');
+        }
+        return html(res, 200, setupPageHtml);
+      }
+      if (req.method === 'GET' && url.pathname === '/api/new-product/plan') {
+        const plan = newProductPlan(settings, {
+          name: url.searchParams.get('name') ?? '',
+          scope_id: url.searchParams.get('scope_id') ?? undefined,
+        });
+        return send(res, plan.configured ? 200 : 409, plan);
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/setup-context') {
+        const plan = newProductPlan(settings, { name: 'Example', scope_id: 'example' });
+        return send(res, 200, {
+          company_name: settings.company_name,
+          wordmark: settings.company_name.trim() ? `${settings.company_name.trim()} | Product portal` : 'Product portal',
+          isAdmin: admin,
+          newProductConfigured: plan.configured,
+          missing: plan.configured ? [] : plan.missing.filter((m) => m.key !== 'name'),
+          message: plan.configured ? '' : plan.message,
+        });
+      }
+
+      if (parts[0] === 'portal-api') {
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (req.method === 'GET' && url.pathname === '/portal-api/setup-context') {
+          const plan = newProductPlan(settings, { name: 'Example', scope_id: 'example' });
+          return send(res, 200, {
+            principal: session.principal,
+            company: settings.company_name,
+            newProductConfigured: plan.configured,
+            missing: plan.configured ? [] : plan.missing.filter((m) => m.key !== 'name'),
+            message: plan.configured ? '' : plan.message,
+          });
+        }
+        if (req.method === 'GET' && url.pathname === '/portal-api/scope-available') {
+          const id = url.searchParams.get('id') ?? '';
+          if (!SCOPE_RE.test(id)) return send(res, 200, { id, available: false, reason: 'invalid' });
+          return send(res, 200, { id, available: (await deps.registry.get(id)) === null });
+        }
+        if (req.method === 'POST' && url.pathname === '/portal-api/repo-check') {
+          const repo = String(((await jsonBody(req)) as { repo?: string }).repo ?? '').trim();
+          if (!isRepoName(repo)) return send(res, 400, { error: 'validation_failed', message: 'repo must be owner/name' });
+          const config = resolveConfig();
+          return send(res, 200, await checkRepo({
+            repo, inspector: deps.inspector, apps: deps.apps, optionalAgents: config.agents.optional, fetch: fetchFn,
+          }));
+        }
+        if (req.method === 'GET' && url.pathname === '/portal-api/new-product/plan') {
+          const plan = chatPlan(settings, {
+            name: url.searchParams.get('name') ?? '',
+            scope_id: url.searchParams.get('scope_id') ?? '',
+          });
+          return send(res, 200, plan);
+        }
+        if (req.method === 'POST' && url.pathname === '/portal-api/products') {
+          const input = (await jsonBody(req)) as Record<string, unknown>;
+          const config = resolveConfig();
+          const kind = input.kind === 'new' || input.kind === 'existing' ? input.kind : undefined;
+          if (kind === 'new') {
+            const plan = newProductPlan(settings, {
+              name: String(input.name ?? ''),
+              scope_id: typeof input.productId === 'string' ? input.productId : undefined,
+            });
+            if (!plan.configured) return send(res, 409, { error: 'new_product_not_configured', errors: [plan.message], missing: plan.missing });
+          }
+          const product = await deps.registry.register({
+            name: String(input.name ?? ''),
+            repos: Array.isArray(input.repos) ? input.repos.map(String) : [],
+            techLead: String(input.techLead ?? ''),
+            pm: String(input.pm ?? session.principal),
+            productId: typeof input.productId === 'string' ? input.productId : undefined,
+            purpose: typeof input.purpose === 'string' ? input.purpose : undefined,
+            kind,
+            owner: session.principal,
+            costCenter: typeof input.costCenter === 'string' ? input.costCenter : undefined,
+          }, config.repos.max_per_product);
+          const flowRun = await flowRunner.start({
+            product,
+            authorization: { principal: session.principal, sessionId: session.id },
+            defaults: await defaults(),
+          });
+          const saved = await deps.registry.get(product.productId) ?? product;
+          return send(res, 201, { product: saved, flowRun });
+        }
+        if (req.method === 'GET' && parts[1] === 'products' && parts[2]) {
+          const saved = await deps.registry.get(parts[2]);
+          if (!saved) return send(res, 404, { error: 'product_not_found' });
+          return send(res, 200, { product: saved, flowRun: saved.flowRun ?? null });
+        }
+        return send(res, 404, { error: 'not_found' });
+      }
+
+
+      if (req.method === 'GET' && url.pathname === '/ui/admin/settings') {
+        if (!session) return html(res, 401, LOGIN);
+        if (!admin) return html(res, 403, forbiddenPage(settings.company_name));
+        return html(res, 200, adminSettingsPage({
+          settings,
+          notice: url.searchParams.get('saved') === '1' ? 'Saved.' : null,
+          isAdmin: true,
+        }));
+      }
+      if (req.method === 'POST' && url.pathname === '/ui/admin/settings') {
+        if (!session) return html(res, 401, LOGIN);
+        if (!admin) return html(res, 403, forbiddenPage(settings.company_name));
+        const text = await rawBody(req);
+        const submitted = isForm(req) ? settingsFromForm(new URLSearchParams(text)) : JSON.parse(text || '{}');
+        try {
+          await adminStore.put(submitted, session.principal);
+          res.writeHead(303, { location: '/ui/admin/settings?saved=1' });
+          return res.end();
+        } catch (err) {
+          const e = err as { errors?: string[]; message?: string };
+          return html(res, 400, adminSettingsPage({
+            settings: fillSettings(submitted),
+            error: (e.errors ?? [e.message ?? 'error']).join(' '),
+            isAdmin: true,
+          }));
+        }
+      }
+
+      if (parts[0] === 'api' && parts[1] === 'admin' && parts[2] === 'settings' && parts.length === 3) {
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!admin) return send(res, 403, { error: 'forbidden', errors: ['only a fleet admin can read or change the settings'] });
+        if (req.method === 'GET') return send(res, 200, settings);
+        if (req.method === 'PUT') {
+          const saved = await adminStore.put(await jsonBody(req), session.principal);
+          return send(res, 200, saved);
+        }
+        return send(res, 404, { error: 'not_found' });
+      }
+
+      const creator = deps.repoCreator ?? unconfiguredRepoCreator;
+      const boards = deps.boardCreator ?? unconfiguredBoardCreator;
+      const commits = deps.firstCommit ?? unconfiguredFirstCommitWriter;
+      const visibility = deps.visibility ?? unconfiguredRepoVisibility;
+
+      if (req.method === 'GET' && url.pathname === '/api/setup/new-product/plan') {
+        const plan = planNewProduct(await defaults(), {
+          name: url.searchParams.get('name') ?? '',
+          scope_id: url.searchParams.get('scope_id') ?? slugify(url.searchParams.get('name') ?? ''),
+        });
+        return send(res, 200, plan);
+      }
+      if (req.method === 'POST' && url.pathname === '/api/setup/new-product/confirm') {
+        return send(res, 409, {
+          error: 'save_starts_flow',
+          errors: ['Save stores the product and starts a Flow run. The portal does not create repos or boards.'],
+        });
+      }
+
+      if (req.method === 'GET' && url.pathname === '/settings') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end(SETTINGS);
+      }
+      if (req.method === 'POST' && url.pathname === '/api/qa/gate') {
+        const payload = (await body(req)) as { result?: unknown; current_head_sha?: string; productId?: string };
+        let config: ReturnType<typeof resolveConfig> | undefined;
+        if (payload.productId) {
+          const latest = await deps.configs.latest(payload.productId);
+          config = resolveConfig(latest?.overrides ?? {});
+        }
+        const decision = gateQaResult({
+          result: payload.result,
+          current_head_sha: payload.current_head_sha,
+          config,
+        });
+        return send(res, decision.action === 'hold' ? 400 : 200, decision);
+      }
+      if (parts[0] !== 'api') return send(res, 404, { error: 'not_found' });
+      const st = await costStateFor();
+
+      if (parts[1] === 'runs' && req.method === 'POST' && parts[2] === 'start' && parts.length === 3) {
+        const payload = (await body(req)) as { runId?: string; productId?: string };
+        if (!st.ns) {
+          if (!payload.productId) return send(res, 400, { error: 'run_invalid', errors: ['productId is required'] });
+          const product = await deps.registry.get(payload.productId);
+          if (!product) return send(res, 404, { error: 'product_not_found', errors: [`product ${payload.productId} not found`] });
+          if (!payload.runId) return send(res, 400, { error: 'run_invalid', errors: ['runId is required'] });
+          const run = moduleOffWork.start(payload.runId, product.productId);
+          return send(res, 200, { run, charged: false });
+        }
+        const result = await (costFn(st.ns, 'startWork') as (input: unknown, d: unknown) => Promise<unknown>)(
+          payload,
+          await billingDeps(),
+        );
+        return send(res, 200, result);
+      }
+      if (parts[1] === 'runs' && req.method === 'POST' && parts[2] === 'finish' && parts.length === 3) {
+        const payload = (await body(req)) as { runId?: string; productId?: string; costUsd?: number };
+        if (!st.ns) {
+          if (!payload.productId) return send(res, 400, { error: 'run_invalid', errors: ['productId is required'] });
+          const product = await deps.registry.get(payload.productId);
+          if (!product) return send(res, 404, { error: 'product_not_found', errors: [`product ${payload.productId} not found`] });
+          return send(res, 200, {
+            run: { runId: payload.runId, productId: payload.productId, costUsd: payload.costUsd },
+            charged: false,
+            charge: null,
+          });
+        }
+        const result = await (costFn(st.ns, 'finishRun') as (input: unknown, d: unknown) => Promise<{
+          charge: { productId: string } | null;
+        }>)(payload, {
+          registry: deps.registry,
+          ledger: st.charges,
+          modules: st.fleet.moduleNames,
+        });
+        if (result.charge) {
+          await (costFn(st.ns, 'noteChargeForApproval') as (charge: unknown, d: unknown) => Promise<unknown>)(
+            result.charge,
+            await billingDeps(result.charge.productId),
+          );
+        }
+        return send(res, 200, result);
+      }
+      if (parts[1] === 'cost-centers' && req.method === 'GET' && parts[3] === 'charges' && parts.length === 4) {
+        if (!st.ns || !st.charges) return send(res, 404, { error: 'not_found' });
+        const costCenter = decodeURIComponent(parts[2] ?? '');
+        return send(res, 200, { costCenter, charges: await st.charges.listByCostCenter(costCenter) });
+      }
+      if (parts[1] !== 'products') return send(res, 404, { error: 'not_found' });
+
+      if (req.method === 'GET' && parts.length === 2)
+        return send(res, 200, await deps.registry.list());
       if (req.method === 'POST' && parts.length === 2) {
-        const config = resolveConfig((await deps.configs.latest('__defaults__'))?.overrides ?? {});
-        const product = await deps.registry.register((await body(req)) as never, config.repos.max_per_product);
-        const links = installLinks(deps.apps, identitiesFor(config.agents.optional), () => randomUUID());
-        return send(res, 201, { product, installLinks: links });
+        // File-backed stores only accept slug product ids, so a missing or unreadable
+        // __defaults__ record falls back to the shipped defaults.
+        let defaultOverrides: ConfigOverrides = {};
+        try { defaultOverrides = (await deps.configs.latest('__defaults__'))?.overrides ?? {}; }
+        catch { defaultOverrides = {}; }
+        const config = resolveConfig(defaultOverrides);
+        const raw = (await body(req)) as Record<string, unknown>;
+        const errors = unknownRegistrationKeys(raw, COST_PRODUCT_FIELDS).map((k) => `unknown field ${k}`);
+        const extra = applyModuleFields(await fleetFor(), raw, errors);
+        if (errors.length) throw new RegistrationError(errors);
+        const product = await deps.registry.register(coreRegistration(raw), config.repos.max_per_product, extra);
+        if (st.ns) {
+          await (costFn(st.ns, 'requestBilling') as (input: unknown, d: unknown) => Promise<unknown>)(
+            { productId: product.productId, requestedBy: product.pm },
+            await billingDeps(product.productId),
+          );
+        }
+        const links = installLinks(deps.apps, identitiesFor(config.agents.optional, uxDesignerEnabled(config)), () => randomUUID());
+        return send(res, 201, { product: presentProduct(await fleetFor(), product as unknown as Record<string, unknown>), installLinks: links });
       }
       const id = parts[2] ?? '';
       const product = await deps.registry.get(id);
       if (!product) return send(res, 404, { error: 'product_not_found' });
       const latest = await deps.configs.latest(id);
       const config = resolveConfig(latest?.overrides ?? {});
+      const shown = presentProduct(st.fleet, product as unknown as Record<string, unknown>);
 
+      if (req.method === 'GET' && parts.length === 3) {
+        if (!st.ns) return send(res, 200, { ...shown, product: shown });
+        const view = await (costFn(st.ns, 'productCostView') as (productId: string, d: unknown) => Promise<Record<string, unknown>>)(
+          id,
+          await billingDeps(id),
+        );
+        return send(res, 200, { ...shown, product: shown, work: view.work, billing: view.billing, costs: view.costs, estimate: view.estimate });
+      }
+      if (req.method === 'POST' && parts[3] === 'activate' && parts.length === 4) {
+        if (!st.ns) {
+          const work = moduleOffWork.activate(id);
+          return send(res, 200, { product: shown, work, billing: null });
+        }
+        return send(res, 200, await (costFn(st.ns, 'activateProduct') as (input: unknown, d: unknown) => Promise<unknown>)(
+          { productId: id },
+          await billingDeps(id),
+        ));
+      }
+      if (st.ns && req.method === 'GET' && parts[3] === 'billing' && parts.length === 4) {
+        return send(res, 200, await (costFn(st.ns, 'productCostView') as (productId: string, d: unknown) => Promise<unknown>)(
+          id,
+          await billingDeps(id),
+        ));
+      }
+      if (st.ns && req.method === 'POST' && parts[3] === 'billing' && parts[4] === 'approve' && parts.length === 5) {
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        await body(req);
+        const record = await (costFn(st.ns, 'approveBilling') as (input: unknown, d: unknown) => Promise<unknown>)(
+          { productId: id, approvedBy: session.principal },
+          await billingDeps(id),
+        );
+        return send(res, 200, record);
+      }
+      if (st.ns && req.method === 'POST' && parts[3] === 'billing' && parts[4] === 'withdraw' && parts.length === 5) {
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        await body(req);
+        const record = await (costFn(st.ns, 'withdrawBilling') as (input: unknown, d: unknown) => Promise<unknown>)(
+          { productId: id, withdrawnBy: session.principal },
+          await billingDeps(id),
+        );
+        return send(res, 200, record);
+      }
+      if (st.ns && st.estimates && req.method === 'GET' && parts[3] === 'estimates' && parts.length === 4) {
+        return send(res, 200, { productId: id, estimate: await st.estimates.latest(id) });
+      }
+      if (st.ns && st.estimates && req.method === 'POST' && parts[3] === 'estimates' && parts.length === 4) {
+        const payload = (await body(req)) as { stories?: number; deployPoints?: number; jurorCount?: number };
+        const estimate = await (costFn(st.ns, 'askFinleyEstimate') as (input: unknown, d: unknown) => Promise<unknown>)(
+          {
+            productId: id,
+            stories: payload.stories ?? 1,
+            deployPoints: payload.deployPoints,
+            jurorCount: payload.jurorCount,
+          },
+          {
+            registry: deps.registry,
+            factory: deps.factory,
+            roleAgents: deps.roleAgents,
+            store: st.estimates,
+            modules: st.fleet.moduleNames,
+            nextId: () => randomUUID(),
+          },
+        );
+        return send(res, 200, estimate);
+      }
+      if (st.ns && req.method === 'GET' && parts[3] === 'costs' && parts.length === 4) {
+        return send(res, 200, await (costFn(st.ns, 'productCostView') as (productId: string, d: unknown) => Promise<unknown>)(
+          id,
+          await billingDeps(id),
+        ));
+      }
+      if (st.ns && req.method === 'POST' && parts[3] === 'costs' && parts[5] === 'approve' && parts.length === 6) {
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        await body(req);
+        const approval = await (costFn(st.ns, 'approveCost') as (input: unknown, d: unknown) => Promise<unknown>)(
+          { productId: id, runId: decodeURIComponent(parts[4] ?? ''), approvedBy: session.principal },
+          await billingDeps(id),
+        );
+        return send(res, 200, approval);
+      }
       if (req.method === 'GET' && parts[3] === 'config')
         return send(res, 200, { productId: id, version: latest?.version ?? 0, overrides: latest?.overrides ?? {}, resolved: config });
       if (req.method === 'PUT' && parts[3] === 'config') {
-        const v = await deps.configs.put(id, (await body(req)) as ConfigOverrides, deps.actor(req));
+        const v = await deps.configs.put(id, (await body(req)) as ConfigOverrides, session?.principal ?? deps.actor(req));
         return send(res, 200, { productId: id, version: v.version });
       }
+      if (req.method === 'POST' && parts[3] === 'review-rounds') {
+        const payload = (await body(req)) as { bytes?: number; lines?: number; files?: string[]; round?: number };
+        const history = rounds.get(id) ?? [];
+        const record = await startReviewRound(
+          resolver,
+          id,
+          { bytes: payload.bytes ?? 4_000, lines: payload.lines, files: payload.files },
+          payload.round ?? history.length + 1,
+        );
+        history.push(record);
+        rounds.set(id, history);
+        return send(res, 201, record);
+      }
+      if (req.method === 'GET' && parts[3] === 'review-rounds')
+        return send(res, 200, rounds.get(id) ?? []);
       if (req.method === 'GET' && parts[3] === 'install-links')
-        return send(res, 200, installLinks(deps.apps, identitiesFor(config.agents.optional), () => randomUUID()));
+        return send(res, 200, installLinks(deps.apps, identitiesFor(config.agents.optional, uxDesignerEnabled(config)), () => randomUUID()));
       if (req.method === 'GET' && parts[3] === 'checks')
-        return send(res, 200, await validateRepos(deps.inspector, identitiesFor(config.agents.optional), product.repos));
+        return send(res, 200, await validateRepos(deps.inspector, identitiesFor(config.agents.optional, uxDesignerEnabled(config)), product.repos));
       return send(res, 404, { error: 'not_found' });
     } catch (err) {
+      if (err instanceof AccessLayerError) return send(res, err.status, errorBody(err));
       const code = (err as { code?: string }).code;
-      send(res, code && /invalid|rejected/.test(code) ? 400 : 500, errorBody(err));
+      if (code === 'lookup_unavailable') return send(res, 503, errorBody(err));
+      if (code === 'request_not_found') return send(res, 404, errorBody(err));
+      const status =
+        code === 'product_not_found' || code === 'cost_not_found' ? 404
+        : code && /billing_not_approved|billing_withdrawn|product_not_active|billing_forbidden/.test(code) ? 409
+        : code && /invalid|rejected|required|module_off|forbidden|unpriced|unavailable|missing/.test(code) ? 400
+        : 500;
+      send(res, status, errorBody(err));
     }
   });
 }
@@ -89,11 +848,34 @@ export const unconfiguredInspector: InstallationInspector = {
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const port = Number(process.env.PORTAL_PORT ?? 8787);
+  const fleet = await startFleet(await readFleetConfig());
+  const dataDir = process.env.PORTAL_DATA_DIR ?? '.portal-data';
   createPortal({
     registry: new InMemoryProductRegistry(),
-    configs: new FileConfigStore(process.env.PORTAL_DATA_DIR ?? '.portal-data'),
+    configs: new FileConfigStore(dataDir),
     apps: [], // supply from instance config
     inspector: unconfiguredInspector,
     actor: () => 'local-dev',
+    modules: (process.env.PORTAL_MODULES ?? '').split(',').map((s) => s.trim()).filter(Boolean),
+    smallWork: new InMemorySmallWorkStore(),
+    fallbackProductId: process.env.PORTAL_FALLBACK_PRODUCT_ID ?? DEFAULT_FALLBACK_PRODUCT_ID,
+    fleet,
+    repoCreator: unconfiguredRepoCreator,
+    boardCreator: unconfiguredBoardCreator,
+    firstCommit: unconfiguredFirstCommitWriter,
+    visibility: unconfiguredRepoVisibility,
+    newProductDefaults: () => ({}),
+    sessions: new MemorySessionStore(),
+    settings: new MemoryFleetSettingsStore(),
+    adminSettings: new FileAdminSettingsStore(dataDir),
+    isAdmin: () => true, // local stub; a deployment checks its admin list
+    productStartState: new InMemoryProductStartState(),
+    roleAgents: (() => {
+      const costNsLoaded = fleet.modules.get('cost');
+      const parse = costNsLoaded && typeof costNsLoaded.parseRoleAgents === 'function'
+        ? costNsLoaded.parseRoleAgents as (raw: unknown) => unknown
+        : null;
+      return parse ? parse(process.env.PORTAL_ROLE_AGENTS ? JSON.parse(process.env.PORTAL_ROLE_AGENTS) : null) ?? undefined : undefined;
+    })(),
   }).listen(port, () => console.log(`portal stub on http://localhost:${port}`));
 }

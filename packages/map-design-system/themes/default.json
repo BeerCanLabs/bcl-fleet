@@ -1,0 +1,27 @@
+{
+  "kind": "map-theme",
+  "template": "map-theme-v1",
+  "name": "default",
+  "colors": {
+    "background": "#f7f4ef",
+    "text": "#1c1917",
+    "phaseHeaderInk": "#1c1917",
+    "arrow": "#44403c",
+    "boxFill": "#ffffff",
+    "lanes": {
+      "slice": ["#0f766e", "#1d4ed8", "#b45309", "#6d28d9"],
+      "track": ["#0f766e", "#1d4ed8", "#b45309", "#6d28d9"],
+      "merge": "#78716c"
+    },
+    "badges": {
+      "INTERACTIVE": { "fill": "#7c2d12", "ink": "#fff7ed", "icon": "eye" },
+      "DETERMINISTIC": { "fill": "#134e4a", "ink": "#f0fdfa", "icon": "gear" }
+    }
+  },
+  "shapes": {
+    "boxRadius": 10,
+    "borderWidth": 2,
+    "mergeBarDash": "6 4",
+    "phaseHeaderWeight": 700
+  }
+}

@@ -10,16 +10,16 @@ this table; this table wins). Hard rule: [hard-rules.md](hard-rules.md#1-no-hard
 | Key | Type / range | Default | Meaning |
 |---|---|---|---|
 | `review.dial` | `standard` \| `strict` | `standard` | Base review level. The DoR security lens forces `strict` for that story's PR. There is no `docs` value: docs-only PRs use the same review plan. |
-| `review.juror_count` | int 0-5 | `3` | `0` = Rev reviews alone. `1+` = that many jurors review the diff and Rev synthesizes. |
+| `review.juror_count` | int 0-5 | `3` | `0` = Rev reviews alone. `1+` = that many jurors review the diff, Rev merges, and that many new jurors vote. |
 | `review.juror_model_tier` | `economy` \| `standard` \| `premium` | `economy` | Model tier for jurors (lower tier by design; diversity comes from count and vendors). |
-| `review.rev_model_tier` | `economy` \| `standard` \| `premium` | `premium` | Model tier for Rev's synthesis (and Rev's own review when `juror_count` is 0). |
+| `review.rev_model_tier` | `economy` \| `standard` \| `premium` | `premium` | Model tier for Rev's merge (and Rev's own review when `juror_count` is 0). |
 | `review.require_distinct_juror_models` | bool | `true` | Jurors run on different models (cross-vendor where available). |
 | `review.max_retry_loops` | int 1-10 | `3` | Send-backs to Cody before the PR is closed for a rethink. |
-| `review.keep_threshold.blocker` | int 1-5 | `1` | Jurors who must raise a blocker cluster for it to be kept (clamped to the juror reviews received). |
-| `review.keep_threshold.bug` | int 1-5 | `2` | Jurors who must raise a bug cluster for it to be kept (clamped to the juror reviews received). |
+| `review.keep_threshold.blocker` | int 1-5 | `1` | Pass 2 jurors who must vote keep on a blocker for it to be kept (clamped to the votes received). |
+| `review.keep_threshold.bug` | int 1-5 | `2` | Pass 2 jurors who must vote keep on a bug for it to be kept (clamped to the votes received). |
 | `review.diff_split_limit_bytes` | int | `60000` | Above this, Rev returns `needs-split` instead of reviewing. |
 | `review.juror_timeout_seconds` | int | `600` | A juror that has not answered by then is counted missing. |
-| `review.min_juror_reviews` | int 0-`juror_count` | `juror_count - 1` (`standard`), `juror_count` (`strict`) | Fewest juror reviews that still allow a verdict. |
+| `review.min_juror_reviews` | int 0-`juror_count` | `juror_count` | A failed juror review never shrinks the panel: the round needs a full panel of usable reviews, or it fails closed. |
 | `review.round_budget_usd` | number \| unset | unset | Spend cap per review round. |
 
 Nits have no threshold: they are always notes and never block (hard rule 3).
@@ -43,6 +43,12 @@ A phase is one dependency layer of an approved epic map: the longest chain of de
 | `dor.signers` | list of `{role, lenses[], min}` | PO: product, design; tech lead: architecture, security, testability | Who signs which lens. Every lens must be covered. |
 | `dor.allow_same_person_multiple_roles` | bool | `false` | One person may sign as two roles. |
 
+## Fleet roles
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `fleet.uxDesigner` | bool, agent id, or unset | unset | Optional UX Designer. Off when unset. When set, Flow brings the UX Designer into grooming for a story that adds a new screen ([ux-grooming.md](ux-grooming.md)). |
+
 ## Deploy
 <!-- rule-owner: dale -->
 
@@ -54,6 +60,56 @@ DevSpace as that environment. Promotion from a lower environment to an upper env
 | `deploy.enabled` | bool | `true` | The product deploys. If `true`, Done includes deploy to `deploy.environment` plus a passing smoke check. If `false`, Done ends at merged with green CI and the remaining DoD items. |
 | `deploy.environment` | lowercase slug | `devspace` | The product's (single) deploy environment. Required and must match `^[a-z][a-z0-9-]{0,62}$` when `deploy.enabled` is true; ignored for Done when disabled, but still stored as a slug. |
 
+## QA load checks
+<!-- rule-owner: agent -->
+
+Tessa's smoke, load and performance checks read these defaults. A story may state tighter p95 or error-rate
+thresholds; the hard caps still apply. `qa.load.allowed_hosts` is empty until the product names its preview
+hosts. An empty list refuses every target.
+
+| Key | Type / range | Default | Meaning |
+|---|---|---|---|
+| `qa.load.smoke_vus` | int 1-`max_vus` | `1` | Virtual users for smoke. |
+| `qa.load.smoke_duration_seconds` | number | `2` | Smoke window. Smoke also stops after a short fixed request count. |
+| `qa.load.load_vus` | int 1-`max_vus` | `5` | Virtual users for load. |
+| `qa.load.load_duration_seconds` | number | `5` | Load window. |
+| `qa.load.performance_vus` | int 1-`max_vus` | `8` | Virtual users for the performance threshold check. |
+| `qa.load.performance_duration_seconds` | number | `8` | Performance window. |
+| `qa.load.max_vus` | int 1-100 | `20` | Hard cap on virtual users. A request above the cap is lowered. |
+| `qa.load.max_duration_seconds` | number 1-120 | `30` | Hard cap on run duration. |
+| `qa.load.max_rps` | int 1-500 | `50` | Hard cap on requests per second. |
+| `qa.load.p95_ms` | number | `500` | Default p95 latency threshold in milliseconds. |
+| `qa.load.error_rate` | number 0-1 | `0.01` | Default HTTP error-rate threshold. |
+| `qa.load.allowed_hosts` | list of host names | `[]` | Preview and non-prod hosts the checks may call. Production hosts are refused. |
+
+## QA (Tessa)
+<!-- rule-owner: agent -->
+
+These keys stay **unset** (`null`) until a person decides them. See [qa-contract.md](qa-contract.md). Code ships no
+default that pretends the decision is already made.
+
+| Key | Type / range | Default | Meaning |
+|---|---|---|---|
+| `qa.relative_to_review` | `before-review` \| `after-review` \| `parallel` \| unset | unset | Where Tessa's QA run sits relative to Rev. Open. |
+| `qa.failure_counts_toward_send_back_limit` | bool \| unset | unset | Whether a QA failure increments the send-back counter. Open. While unset, Flow still sends a failing result back to Cody and does not increment `review.max_retry_loops`. |
+| `qa.model_tier` | `economy` \| `standard` \| `premium` \| unset | unset | Model tier for Tessa. Open. The instance picks the model id after a tier is chosen. |
+## QA browser checks
+
+| Key | Type / range | Default | Meaning |
+|---|---|---|---|
+| `qa.browser.check_timeout_seconds` | int 1-300 | `30` | Longest a single UI criterion may run before it fails. |
+| `qa.browser.run_timeout_seconds` | int 1-1800 | `180` | Longest a whole browser run may take. Remaining UI criteria fail with a timeout. |
+## Fleet setup: DRAFT add-on
+
+DRAFT is fleet-level, not per-product. Defaults are off. Setup writes `fleet.yaml`.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `draft.enabled` | bool | `false` | DRAFT add-on. When true, the Epic Definition of Ready and working agreement include the DRAFT architecture check. |
+| `draft.adoption` | `none` \| `already-adopted` \| `want-to-adopt` | `none` | Answer given at fleet setup. |
+| `draft.drafting_table` | `org/name` \| null | `null` | The company's drafting table repository. Required when the add-on is on. |
+| `draft.install_dir` | path \| null | `null` | Local DRAFT installation pulled in when the company wants to adopt. |
+
 ## Access and repos
 <!-- rule-owner: dale -->
 
@@ -61,6 +117,12 @@ DevSpace as that environment. Promotion from a lower environment to an upper env
 |---|---|---|---|
 | `repos.max_per_product` | int | `1` | v1 limit; raise when multi-repo is supported. |
 | `agents.optional` | list | `[]` | Optional agents enabled, e.g. `archie`. |
+| `fleet.uxDesigner` | object \| unset | unset | Optional UX Designer role. Unset or `null` means the role is off. An object turns it on. |
+| `fleet.uxDesigner.name` | string | `UX Designer` | Display name when the role is on. |
+| `fleet.uxDesigner.model` | string \| unset | unset | Model the UX Designer runs on. The instance picks; this product does not invent a choice. |
+| `fleet.uxDesigner.verdict` | `required` \| `advisory` \| unset | unset | Whether a UX verdict is required or advisory. Still undecided; leave unset until the product owner chooses. |
+| `recovery.products_per_run` | int 1-20 | `1` | Products one recovery wake may touch after an un-pause. |
+| `recovery.prs_per_repo` | int 1-100 | `20` | Open pull requests one recovery wake may list in one repo. |
 
 ## Name mapping to draft PR #2
 

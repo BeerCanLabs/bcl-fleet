@@ -1,0 +1,174 @@
+// Versioned fleet definition: the shape of the fleet as data the installer downloads and applies.
+// Built from process/roles.md, access identities, and skills/*.yaml. No secrets, no instance host names.
+
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { FleetDefinition, FleetRole } from './types.ts';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+export const INSTALLER_ROOT = join(HERE, '..');
+export const REPO_ROOT = join(INSTALLER_ROOT, '..');
+export const DEFINITION_VERSION = '0.1.0';
+
+const READ = { checks: 'read', statuses: 'read', metadata: 'read' } as const;
+
+function skillVersion(id: string): string {
+  const text = readFileSync(join(REPO_ROOT, 'skills', id, 'skill.yaml'), 'utf8');
+  const m = /^version: *(\S+)/m.exec(text);
+  if (!m) throw new Error(`skills/${id}/skill.yaml has no version`);
+  return m[1]!.replace(/^['"]|['"]$/g, '');
+}
+
+function skill(id: string) {
+  return { id, version: skillVersion(id) };
+}
+
+const githubAppSecrets = (identity: string) => [
+  { name: `github-app-${identity}-id`, purpose: 'GitHub App id for this identity; stored in the factory Keymaster' },
+  { name: `github-app-${identity}-private-key`, purpose: 'GitHub App private key for this identity; stored in the factory Keymaster' },
+];
+
+function roles(): FleetRole[] {
+  return [
+    {
+      role: 'flow', identity: 'flow', name: 'Flow', required: true, kind: 'config-only',
+      soul: 'You are Flow, the conductor of this fleet. You move work through gates on events, assign Cody, hand pull requests to Rev, and merge when the gate passes. You never write code, review, or approve a map. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.',
+      skills: [skill('board-ops'), skill('epic-map')],
+      routes: ['github', 'models'],
+      wakeAgents: ['cody', 'rev', 'archie'],
+      subagents: [],
+      env: ['SDLC_FLEET_CONFIG'],
+      modelTier: 'economy',
+      github: { required: { ...READ, contents: 'write', pull_requests: 'write', issues: 'write' }, optional: { organization_projects: 'write', workflows: 'write' } },
+      secretRefs: githubAppSecrets('flow'),
+    },
+    {
+      role: 'cody', identity: 'cody', name: 'Cody', required: true, kind: 'config-only',
+      soul: 'You are Cody, the coder of this fleet. You implement one Ready story per pull request and fix kept findings. You never approve or merge your own pull request. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.',
+      skills: [skill('board-ops')],
+      routes: ['github', 'models'],
+      wakeAgents: [],
+      subagents: [],
+      env: ['SDLC_FLEET_CONFIG'],
+      modelTier: 'standard',
+      github: { required: { ...READ, contents: 'write', pull_requests: 'write', issues: 'read' }, optional: { workflows: 'write' } },
+      secretRefs: githubAppSecrets('cody'),
+    },
+    {
+      role: 'rev', identity: 'rev', name: 'Rev', required: true, kind: 'config-only',
+      soul: 'You are Rev, the reviewer of this fleet. You run the quality gate, post the verdict, and approve on a clean review. You never write the code you review. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.',
+      skills: [skill('review'), skill('tally')],
+      routes: ['github', 'models'],
+      wakeAgents: [],
+      subagents: ['juror'],
+      env: ['SDLC_FLEET_CONFIG', 'SDLC_JUROR_ID'],
+      modelTier: 'standard',
+      github: { required: { ...READ, contents: 'read', pull_requests: 'write', issues: 'write' }, optional: { workflows: 'write' } },
+      secretRefs: githubAppSecrets('rev'),
+    },
+    {
+      role: 'archie', identity: 'archie', name: 'Archie', required: false, kind: 'config-only',
+      soul: 'You are Archie, the architect of this fleet. You spike, groom, and write epic map data files. You never merge or approve a map. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.',
+      skills: [skill('epic-map')],
+      routes: ['github', 'models'],
+      wakeAgents: ['flow', 'rev'],
+      subagents: [],
+      env: ['SDLC_FLEET_CONFIG'],
+      modelTier: 'standard',
+      github: { required: { ...READ, contents: 'read', issues: 'write' }, optional: { organization_projects: 'write' } },
+      secretRefs: githubAppSecrets('archie'),
+    },
+  ];
+}
+
+export function buildDefinition(opts: { version?: string; commit: string }): FleetDefinition {
+  const def: FleetDefinition = {
+    schema: 1,
+    version: opts.version ?? DEFINITION_VERSION,
+    bclFleetCommit: opts.commit,
+    roles: roles(),
+    helpers: [{
+      id: 'juror',
+      name: 'Juror',
+      soul: 'You are a review juror. You review one pull request diff and return findings. You never approve, merge, or write code.',
+    }],
+    repoListRoles: ['flow', 'rev', 'archie'],
+    chatSurfaces: [
+      { id: 'discord', route: 'discord', secretRefs: [{ name: 'discord-bot-token', purpose: 'Discord bot token; stored in the factory Keymaster' }] },
+      { id: 'slack', route: 'slack', secretRefs: [{ name: 'slack-bot-token', purpose: 'Slack bot token; stored in the factory Keymaster' }] },
+      { id: 'teams', route: 'teams', secretRefs: [{ name: 'teams-bot-token', purpose: 'Teams bot token; stored in the factory Keymaster' }] },
+      { id: 'buzz', route: 'buzz', secretRefs: [] },
+    ],
+    defaults: {
+      'fleet.definition.channel': 'stable',
+      'fleet.env.warn_pct': 80,
+      'fleet.models.economy_max_output_usd_per_mtok': 2,
+      'fleet.models.premium_min_output_usd_per_mtok': 25,
+      'fleet.verify.wake_timeout_seconds': 300,
+      'fleet.verify.smoke_timeout_seconds': 1800,
+      'fleet.verify.close_smoke_pr': true,
+      'ci.status_context': 'test',
+    },
+    compat: { min_factory_release: '2026.12', min_cli_version: '0.1.0' },
+  };
+  const errors = validateDefinition(def);
+  if (errors.length) throw new Error(`fleet definition is invalid: ${errors.join('; ')}`);
+  return def;
+}
+
+export function gitCommit(cwd = REPO_ROOT): string {
+  try {
+    return execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim();
+  } catch {
+    return 'unknown';
+  }
+}
+
+/** Lightweight schema check: required fields, role ids, no model ids, no secret-shaped values. */
+export function validateDefinition(def: unknown): string[] {
+  const errors: string[] = [];
+  if (!def || typeof def !== 'object') return ['definition is not an object'];
+  const d = def as Record<string, unknown>;
+  if (d.schema !== 1) errors.push('schema must be 1');
+  if (typeof d.version !== 'string' || !/^[0-9]+\.[0-9]+\.[0-9]+/.test(d.version)) errors.push('version must be semver');
+  if (typeof d.bclFleetCommit !== 'string' || d.bclFleetCommit.length < 7) errors.push('bclFleetCommit is required');
+  if (!Array.isArray(d.roles) || d.roles.length < 3) errors.push('roles must list at least Flow, Cody and Rev');
+  const ids = new Set<string>();
+  for (const role of (d.roles as FleetRole[] | undefined) ?? []) {
+    if (!role?.role) errors.push('a role is missing role');
+    else if (ids.has(role.role)) errors.push(`duplicate role ${role.role}`);
+    else ids.add(role.role);
+    if (role?.kind !== 'config-only') errors.push(`${role?.role}: kind must be config-only`);
+    if (!Array.isArray(role?.secretRefs)) errors.push(`${role?.role}: secretRefs must be a list of names`);
+    for (const s of role?.secretRefs ?? []) {
+      if (!s?.name || /BEGIN |fk_|ghp_/.test(s.name)) errors.push(`${role?.role}: secretRefs hold names only`);
+    }
+  }
+  for (const need of ['flow', 'cody', 'rev']) if (!ids.has(need)) errors.push(`required role missing: ${need}`);
+  if (!Array.isArray(d.helpers)) errors.push('helpers must be a list');
+  if (!Array.isArray(d.repoListRoles)) errors.push('repoListRoles must be a list');
+  if (!Array.isArray(d.chatSurfaces)) errors.push('chatSurfaces must be a list');
+  if (!d.defaults || typeof d.defaults !== 'object') errors.push('defaults must be an object');
+  const compat = d.compat as FleetDefinition['compat'] | undefined;
+  if (!compat?.min_factory_release || !compat?.min_cli_version) errors.push('compat is required');
+  const text = JSON.stringify(def);
+  if (/"model"\s*:/.test(text) && /gpt-|claude-|grok-/.test(text)) errors.push('definition must not name a model id');
+  return errors;
+}
+
+export function loadDefinitionFile(path: string): FleetDefinition {
+  const def = JSON.parse(readFileSync(path, 'utf8')) as FleetDefinition;
+  const errors = validateDefinition(def);
+  if (errors.length) throw new Error(`definition ${path} is invalid: ${errors.join('; ')}`);
+  return def;
+}
+
+export function publishedDefinitionPath(version = DEFINITION_VERSION): string {
+  return join(INSTALLER_ROOT, 'artifacts', `fleet-definition-${version}.json`);
+}
+
+export function loadPublishedDefinition(version = DEFINITION_VERSION): FleetDefinition {
+  return loadDefinitionFile(publishedDefinitionPath(version));
+}

@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "bcl-fleet/skills/review/vote",
+  "type": "object",
+  "required": ["voter", "finding_id", "vote"],
+  "additionalProperties": false,
+  "properties": {
+    "voter": { "type": "string", "pattern": "^voter-[1-5]$" },
+    "finding_id": { "type": "string", "minLength": 1 },
+    "vote": { "enum": ["keep", "drop"] }
+  }
+}

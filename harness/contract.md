@@ -6,17 +6,27 @@ Every wake carries exactly one event (`schemas/event.schema.json`). No polling, 
 
 | Event | Sent to | When |
 |---|---|---|
+| `story-grooming` | Flow | A drafted story enters grooming. When `fleet.uxDesigner` is set and the story adds a new screen, Flow wakes the UX Designer ([process/ux-grooming.md](../process/ux-grooming.md)) |
+| `ux-designer-wake` | UX Designer | Flow wakes the optional UX Designer when `fleet.uxDesigner` is set. The agent starts, loads `skills/ux-designer`, and replies. It cannot merge or deploy ([process/ux-designer-live.md](../process/ux-designer-live.md)) |
 | `story-ready` | Flow | A story's DoR is fully signed and its epic gate holds (approved epic map, story in a slice) |
 | `epic-map-changed` | Flow | An epic map data file changes on the default branch. Flow sets `epic-map:proposed`, posts the new map on the epic, and re-checks the epic's stories: they lose Ready until the map is approved again |
+| `epic-ready-for-review` | Flow | An epic passes the rest of its readiness check (fields, product lens, valid map). Flow asks Rev for the two-pass epic review |
+| `epic-review-outcome` | Flow, Archie | Rev posts the epic round report. A send-back goes to Archie with the surviving findings; a clean round passes the epic to the team for approval |
 | `epic-map-approved` | Flow | The label `epic-map:approved` is applied. Flow accepts it only from a human whose role signs the product lens; otherwise it reverts the label |
 | `phase-start` / `phase-end` | Flow | The owner starts a phase, or the phase ends when each of its slices has been demoed and accepted. `phase.duration_hours` is unset unless the owner set a time box for this phase at start. A slice starts only after the slices it depends on are accepted, not after the whole previous phase |
-| `pr-opened` / `pr-updated` | Flow, Rev | A fleet PR opens or its head changes |
-| `review-requested` | Rev | Flow hands a PR to review |
+| `pr-opened` / `pr-updated` | Flow, Rev | A fleet PR opens or its head changes. A pull request in the product's deploy repo goes to Rev's pin check first (`process/pin-pull-requests.md`) |
+| `qa-requested` | Tessa | Flow asks Tessa to QA a story PR head |
+| `qa-result` | Flow | Tessa reports a `qa-result` (`schemas/qa-result.schema.json`). Flow moves the story to review on pass, or sends it back to Cody with the failing criteria on fail |
+| `review-requested` | Rev | Flow hands a PR to review, or to the pin check when the pull request is in the deploy repo |
+| `ux-review-requested` | UX Designer | Flow hands a screen-changing PR to the UX Designer, only when `fleet.uxDesigner` is set |
 | `helper-ended` | Rev | A juror run ends |
 | `check-completed` | Flow | Required CI finishes on a head |
 | `review-outcome` | Flow, Cody | Rev posts a verdict |
+| `ux-verdict` | Flow | The UX Designer posts approve, or changes requested with the failed checklist rows. This is not a `review-outcome` and does not start a Rev round |
+| `pr-comment` | Flow | A comment lands on a fleet pull request. A person's comment on a blocked story's pull request wakes the story and resets its round count ([process/review-loop.md](../process/review-loop.md)) |
 | `deploy-completed` | Flow | A deploy to the product's configured environment after a merge finishes (success or failure, with smoke-check result). Emitted only when `deploy.enabled` is true. |
 | `fleet-paused` / `fleet-resumed` | all | Kill switch toggled |
+| `recovery-scan` | Flow | Catch-up after un-pause. Names one product (or a resume `cursor`) and a `limit`. Touches only that bound, then emits the next cursor if work remains |
 
 ## Messages and status out
 
@@ -31,9 +41,16 @@ A harness that supports helpers (subagents) lets Rev start `review.juror_count` 
 `review.juror_model_tier` and wakes Rev with `helper-ended` for each. A harness without helpers runs the juror reviews
 as separate skill calls.
 
+A `helper-ended` event carries `repo`, `pr`, `head_sha` and `helper_run`. Rev reads that one pull request's round
+record and confirms the pointer before acting. It does not list pull requests in every configured repo to find the
+round.
+The same helper support lets Cody start helpers inside one story for separable work (for example browser tests
+alongside UI). Helpers do not open their own pull requests and do not create a second coder. Cody stays one coder
+([process/frontend.md](../process/frontend.md)).
+
 A juror run must be able to receive the **whole diff** up to `review.diff_split_limit_bytes` plus about 10 KB of
 framing. A harness whose helper prompt limit is smaller must run jurors as full agents that fetch the diff
-themselves (docs/rev-flip.md, Q5).
+themselves.
 
 ## Guarantees a harness must give
 
@@ -44,3 +61,15 @@ themselves (docs/rev-flip.md, Q5).
 - Gives agents the product's **resolved configuration** (portal overrides on code defaults) and its version, and
   keeps the last resolved configuration per product so a portal outage never falls back to code defaults
   (process/hard-rules.md).
+- Scopes every pull-request, story, or product event to the repo named on that event. The harness does not hand
+  agents a fleet-wide repo list or a fleet-wide config blob, and it does not wake an agent to scan every fleet
+  repo because one pull request changed ([process/scale.md](../process/scale.md)).
+- On `fleet-resumed`, starts recovery per product or as bounded, resumable `recovery-scan` deliveries. One wake
+  never walks the whole fleet in a single serial pass.
+- Lets agents read a repo's settings for that repo when needed (product record, resolved portal config, that
+  repo's `sdlc.yaml`). Adding a registered repo does not require redeploying the agents.
+- Lets agents push to the product repo, or reports `push_unavailable`. If there is no remote or no permission to
+  push, the harness stops and asks. It never falls back to local-only (process/work-online.md).
+- Treats GitHub as the system of record: issues, pull requests, pushed branches, board columns and handoff notes.
+  A new session with no local files can resume a run from GitHub alone.
+- During a run, keeps every item's board column matched to its real state.

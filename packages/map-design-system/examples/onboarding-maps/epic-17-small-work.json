@@ -1,0 +1,73 @@
+{
+  "kind": "epic-map",
+  "template": "epic-map-v3",
+  "version": 1,
+  "epic": {
+    "id": "bcl-fleet-17-small-work",
+    "number": 17,
+    "repo": "BeerCanLabs/bcl-fleet",
+    "title": "Small ad hoc work",
+    "outcome": "A one-story ad hoc request is triaged to the product that owns its repo, checked for size, and started only when the start check allows."
+  },
+  "approval": { "required": true, "state": "proposed" },
+  "lanes": [
+    { "id": "triage", "kind": "slice", "name": "Triage to the owning product" },
+    { "id": "start", "kind": "slice", "name": "Size check and start check" }
+  ],
+  "phases": [
+    { "phase": 1, "working": "Phase 1 delivers: A one-story request is triaged to the product that owns its repo." },
+    { "phase": 2, "working": "Phase 2 delivers: Archie checks the size and the start check runs before work starts." }
+  ],
+  "demos": [
+    {
+      "id": "sw-triage",
+      "demo": 1,
+      "name": "Triage finds the product from the repo",
+      "lane_id": "triage",
+      "phase": 1,
+      "value_statement": "A small request lands with the product that owns the repo.",
+      "demo_line": "A one-story request against one repo enters through triage and is routed to that product.",
+      "observable": "File a one-story request against a registered repo. Triage names the product that owns the repo.",
+      "actions": [
+        {
+          "id": "sw-triage-a1",
+          "summary": "File a one-story request and see triage name the owning product",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": ["ui"],
+          "intervention": "person"
+        }
+      ],
+      "stories": ["#17"]
+    },
+    {
+      "id": "sw-start",
+      "demo": 2,
+      "name": "Start check runs before work starts",
+      "lane_id": "start",
+      "phase": 2,
+      "value_statement": "Work that is too big, or not ready, does not start.",
+      "demo_line": "Archie checks the size, and the start check runs before the work starts.",
+      "observable": "Send a one-story request that passes triage. See the size check and the start check before any work is assigned.",
+      "actions": [
+        {
+          "id": "sw-start-a1",
+          "summary": "Watch the size check and start check run before work starts",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": ["display"],
+          "intervention": "person"
+        }
+      ],
+      "stories": ["#17"]
+    }
+  ],
+  "edges": [
+    {
+      "from": "sw-triage",
+      "to": "sw-start",
+      "label": "owning product",
+      "intent": "The size check and start check run only after triage names the product."
+    }
+  ]
+}

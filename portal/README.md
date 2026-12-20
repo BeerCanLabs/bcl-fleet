@@ -5,24 +5,69 @@ dependency (`yaml`). Runs on Node 22.18+ with native type stripping; no build st
 
 ```
 npm install
-npm test          # node --test, 23 tests
+npm test          # portal tests plus the two-pass round tests
+npm run sandbox:round   # send-back round, clean round, failed-juror panel
+npm run sandbox:epic    # epic readiness, send-back once, then pass to the team
 npm run typecheck # tsc --noEmit
 node src/server.ts                          # UI + JSON API stub on :8787
+# Quality settings UI: http://localhost:8787/settings
+FLEET_MODULES=cost node src/server.ts       # same, with the optional cost module listed (FinOps included)
+# Brand-new product: POST /api/setup/new-product/confirm then GET /api/products/:id
+# Sign in at /auth/login, then open /ui/setup for Flow's guided setup.
+# Admin settings: http://localhost:8787/ui/admin/settings
+# Save stores the product and starts a Flow run. For a brand-new product that run creates the repo and board.
+# GET /api/products/:id shows the repo, board, sdlc.yaml commit, Cody/Rev visibility, and Flow's progress.
 node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
+node src/grooming/cli.ts view ../process/templates/examples/story.example.md --role design
+node src/uxgroom/cli.ts groom ../process/templates/examples/story-new-screen.example.md --ux-designer
+node src/qa-load/cli.ts suite --url http://127.0.0.1:PORT/health --allow-host 127.0.0.1
+npm run qa-gate -- ../harness/schemas/examples/qa-result.pass.json   # Flow gate on a qa-result
+node src/workonline/cli.ts check-docs                               # work-online rules in process docs
+node src/workonline/cli.ts check test/fixtures/workonline-run.json  # board, resume, push gate
+node src/setup/cli.ts --answer no-draft --out-dir /tmp/fleet-setup   # DRAFT add-on setup step
+node src/uxdesigner/cli.ts demo             # Flow wakes the UX Designer; it loads its skill and replies
+node src/uxoptional/cli.ts demo             # Fleet without UX Designer unchanged
+node src/grooming/cli.ts propose ../process/templates/examples/prd.example.md --role product
 ```
 
 | Area | File | Status |
 |---|---|---|
 | Per-product config: schema, defaults, validation, clamp | `src/config/schema.ts` | Done; must match `process/tunables.md` |
+| Pin check, Flow routing, and merge on pin-check approval | `src/review/pin.ts` | Done; must match `process/pin-pull-requests.md` |
+| QA result check and Flow gate (`qa-result` → review or send-back) | `src/qa/` | Done; `POST /api/qa/gate` and `npm run qa-gate` |
+| Review loop: owner questions, contradicting rounds, blocked-story wake | `src/review/loop.ts` | Done; matches `process/review-loop.md` |
 | Config store (versioned) + resolver with last-resolved fallback | `src/config/store.ts` | In-memory and JSON-file stores done; a database store is the deployment's job |
+| Review round reads juror count, juror model tier and retry loop count, and records the settings version | `src/config/review-round.ts` | Done |
+| Quality settings UI (per product) | `src/ui/quality-settings.html` | Done; served at `/settings` |
 | Secret-shape rejection on every write | `src/secrets/detect.ts` | Done (pattern list; extend per adopter) |
-| Product registration model + registry (`ProductRegistry` from `access/interface.ts`) | `src/registry/product.ts` | In-memory only |
-| DoR checker (schema, observable criteria, signers per config) | `src/dor/` | Done |
-| Install links per agent identity (Flow, Cody, Rev, Archie if enabled) | `src/github/identities.ts` | Done; `state` nonce issuing/verification is stubbed (random UUID, not stored) |
+| Product registration model + registry (`ProductRegistry` from `access/interface.ts`) | `src/registry/product.ts` | In-memory only. Cost center and biller appear only when the cost module is listed |
+| Ad hoc small-work triage: record the product that owns the request's repo, Archie's size check, then Flow's start check | `src/triage/` | In-memory; fallback product when the repo is unclaimed; a request too big for one story is sent to grooming; the start check runs before work starts and a refusal is recorded on the request |
+| DoR checker (schema, observable criteria, signers per config) | `src/dor/` | Done; checks layer tags and front-end Ready/Done checks |
+| Grooming role views and explicit-instruction approval posting | `src/grooming/` | Done; counting approvals is the approve slice |
+| UX grooming (new-screen classify, UX criteria, mockup request) | `src/uxgroom/` | Done; runs only when `fleet.uxDesigner` is set |
+| Work-online checker (board column vs real state, resume from GitHub, stop if nowhere to push) | `src/workonline/` | Done |
+| Archie proposes epics and an epic map from a PRD | `src/grooming/propose.ts` | Done; proposals stay `proposed` and are shown through the role views |
+| Install links per agent identity (Flow, Cody, Rev, Archie or Tessa if enabled) | `src/github/identities.ts` | Done; `state` nonce issuing/verification is stubbed (random UUID, not stored) |
 | Green check per identity per repo | `src/github/validate.ts` | Done against the `InstallationInspector` interface |
 | Standalone adapter (app JWT client + `TokenBroker` probe) | `src/github/adapters/standalone.ts` | Wiring done; `AppClient` (JWT signing) is a stub interface for the adopter |
 | Factory adapter (gatekeeper delegates) | `src/github/adapters/factory.ts` | Wiring done; `GatekeeperClient` supplied by the harness |
-| Registration UI + JSON API | `src/ui/registration.html`, `src/server.ts` | Stub: no auth (deployment adds its sign-in), no setup-URL callback, in-memory registry |
+| Registration UI + JSON API | `src/ui/registration.html`, `src/server.ts` | Stub: no auth (deployment adds its sign-in), no setup-URL callback, in-memory registry. `GET /api/repos/{owner}/{name}` returns that repo's product and resolved config |
+| Quality settings + review-round API | `src/ui/quality-settings.html`, `src/server.ts` | `PUT /api/products/:id/config` saves juror count, juror model tier and retry loop count; `POST /api/products/:id/review-rounds` starts a round that uses those values and records `config_version` |
+| Tessa smoke, load and performance checks | `src/qa-load/` | Runs against a preview URL; posts p95 and error rate against thresholds |
+| Finished-run charges to a product cost center (cost module on) | `src/cost/charges.ts` | In-memory ledger. `POST /api/runs/finish` charges when `modules` lists `cost`; `GET /api/cost-centers/:id/charges` reads them. Module off charges nothing. Approval and estimates are later slices. |
+| Single-repo fleet paths, bounded recovery, GitHub-call budget | `src/fleet/` | Reference paths for story start, review round, and recovery-scan; budget in `docs/scale.md` |
+| UX verdict planner, checklist and comment | `src/ux/` | Reference implementation of `process/ux-verdict.md` |
+| Brand-new product confirm: create repo, linked board, `sdlc.yaml` first commit, Cody/Rev visibility | `src/setup/new-product.ts` | Done for this slice |
+| Guided setup while signed in | `src/ui/setup.html`, `src/ui/flow-client.js`, `src/session.ts`, `src/setup/` | Flow's chat at `/ui/setup`; setup-context, scope check, repo check, new-product plan and Save require the session cookie |
+| Fleet admin settings (company name, cloud, new-product GitHub and board rules) | `src/admin/` | Done; names and rules only, never secrets |
+| Admin settings and new-product plan pages | `src/ui/html.ts`, `/ui/admin/settings`, `/ui/setup` | Admin saves settings and sees them; a missing setting is named on brand-new product setup |
+| UX Designer live wake (Flow wakes the agent; it loads its skill and replies; no merge or deploy) | `src/uxdesigner/` | Done for the live-agent demo; model stays unset until chosen |
+| UX Designer optionality check (fleet without the role grooms and reviews a UI story as today) | `src/uxoptional/` | Done for the merge demo; model and verdict policy stay unset |
+| Billing approval, activation, start check, team cost approval | `src/cost/billing.ts` | With `cost` listed: `POST /api/products/:id/billing/approve`, `POST .../activate`, `POST /api/runs/start`, `POST .../costs/:runId/approve`. Activation and start require approved billing on the product cost center. Module off skips those checks. Estimates are a later slice. |
+| Finley estimates from live factory models and catalog prices | `src/cost/estimates.ts`, `src/cost/factory.ts` | `POST /api/products/:id/estimates` asks Finley. Role models come from each agent's live factory configuration; prices come from the factory model list; the estimate names those sources. A missing price fails and names the model. Tests inject a factory double. |
+| Brand-new product onboarding: create repo, linked board, `sdlc.yaml` first commit, Cody/Rev visibility | `src/setup/new-product.ts` | Flow's run does this after Save. The portal does not create repos or boards |
+| Save hands the product to Flow | `src/setup/flow-run.ts` | Save stores the product and starts a Flow run with the signed-in person's authorization. The product shows progress, result, or a plain failure |
+| Admin settings and new-product plan | `src/ui/html.ts`, `/ui/admin/settings` | Admin saves settings and sees them; a missing setting is named on brand-new product setup. Save uses those saved settings |
 
 Rules this package follows: no secrets in files or config (writes with secret-shaped values return `secret_rejected`),
 no harness host names or ids, every tunable comes from config with code defaults.

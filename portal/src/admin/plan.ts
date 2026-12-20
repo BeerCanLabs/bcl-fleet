@@ -1,0 +1,96 @@
+// New-product plan built from the saved fleet admin settings. No GitHub calls and no secrets.
+
+import { slugify } from '../registry/product.ts';
+import {
+  type FleetAdminSettings,
+  missingNewProductSettings,
+  missingSettingsMessage,
+  type MissingSetting,
+} from './schema.ts';
+
+export interface NewProductPlanInput {
+  name: string;
+  scope_id?: string;
+}
+
+export type NewProductPlan =
+  | {
+      configured: false;
+      missing: MissingSetting[];
+      message: string;
+    }
+  | {
+      configured: true;
+      missing: [];
+      message: '';
+      company_name: string;
+      cloud: FleetAdminSettings['cloud'];
+      org: string;
+      repo: string;
+      repoName: string;
+      visibility: string;
+      template: string;
+      base_branch: string;
+      required_checks: string[];
+      tool: string;
+      title: string;
+      columns: string[];
+      boardTemplate: string;
+      boardDescription: string;
+    };
+
+export function expandRule(rule: string, { scope_id, name }: { scope_id: string; name: string }): string {
+  return String(rule)
+    .split('{scope_id}').join(scope_id)
+    .split('{name}').join(name)
+    .split('{SCOPE}').join(scope_id.replace(/-/g, '').toUpperCase());
+}
+
+function repoNameFromRule(rule: string, ids: { scope_id: string; name: string }): string {
+  return expandRule(rule, ids).replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 100);
+}
+
+/** Plan the repo, board and cloud defaults for a brand-new product, or name every missing setting. */
+export function newProductPlan(settings: FleetAdminSettings, input: NewProductPlanInput): NewProductPlan {
+  const name = String(input.name ?? '').trim();
+  const scope_id = (input.scope_id && String(input.scope_id).trim()) || slugify(name);
+  const missing = missingNewProductSettings(settings);
+  if (!name || slugify(name).length < 2) {
+    missing.push({ key: 'name', label: 'Product name' });
+  }
+  if (missing.length) {
+    return { configured: false, missing, message: missingSettingsMessage(missing) };
+  }
+
+  const p = settings.new_product;
+  const repoName = repoNameFromRule(p.repo_name_rule, { scope_id, name });
+  const visibility = p.repo_visibility || 'private';
+  const title = p.backlog_tool === 'github'
+    ? expandRule(p.board_title_rule || '{name}', { scope_id, name }).slice(0, 120)
+    : expandRule(p.jira_project_key_rule, { scope_id, name });
+  const boardDescription = p.backlog_tool === 'github'
+    ? 'a GitHub Projects board "' + title + '" in ' + p.github_org
+      + (p.board_template_project ? ', copied from ' + p.board_template_project : (p.board_columns.length ? ', with columns ' + p.board_columns.join(', ') : ''))
+      + ', linked to the repo'
+    : 'a Jira project with key ' + title;
+
+  return {
+    configured: true,
+    missing: [],
+    message: '',
+    company_name: settings.company_name,
+    cloud: { ...settings.cloud },
+    org: p.github_org,
+    repo: p.github_org + '/' + repoName,
+    repoName,
+    visibility,
+    template: p.repo_template || '',
+    base_branch: p.base_branch || '',
+    required_checks: [...p.required_checks],
+    tool: p.backlog_tool,
+    title,
+    columns: [...p.board_columns],
+    boardTemplate: p.board_template_project || '',
+    boardDescription,
+  };
+}

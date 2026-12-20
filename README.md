@@ -4,7 +4,10 @@ The BeerCanLabs SDLC fleet, split into four swappable layers so the same fleet c
 or on any other harness (Claude Desktop, a CI runner, another company's agent platform) without dragging the
 factory along.
 
-> Status: scaffold. Docs, contracts and interface stubs only. No runtime code, no secrets, no credentials.
+> Status: scaffold plus the Product Portal and the factory fleet installer. No secrets, no credentials.
+
+**GA intent:** what "GA" means for the fleet, the GA acceptance test, and where the fleet stands today are in
+[`docs/ga.md`](docs/ga.md).
 
 ## Product vs instance
 
@@ -29,6 +32,8 @@ Instance facts go in the instance repo.
  access/    how it gets GitHub + secrets   (token_for() interface + adapters; never holds a secret)
     |
  harness/   what runs the loop             (events in, messages/status out; factory = reference impl)
+    |
+ modules/   optional packages              (loaded only when fleet configuration lists them)
 ```
 
 Each layer depends only on the layer below through a written contract. A skill never calls the factory; it calls
@@ -37,10 +42,13 @@ Each layer depends only on the layer below through a written contract. A skill n
 
 | Layer | Owns | Must not contain |
 |---|---|---|
-| [`process/`](process/) | Roles (Flow, Cody, Rev, Archie), workflows, epic maps, phase rules, DoR/DoD, quality dial, secrets rule | Code, tool names of a specific harness |
-| [`skills/`](skills/) | Skill definitions: DRAFT, AWS deploy, review, tally, board ops | Credentials, harness API calls, adopter config |
+| [`process/`](process/) | Roles (Flow, Cody, Rev, Archie, Tessa, UX Designer), workflows, QA contract, epic maps, phase rules, DoR/DoD, quality dial, secrets rule, work-online rule | Code, tool names of a specific harness |
+| [`skills/`](skills/) | Skill definitions: DRAFT, AWS deploy, review, UX verdict, tally, board ops, work online, front-end conventions, QA, UX Designer | Credentials, harness API calls, adopter config |
 | [`access/`](access/) | `token_for(identity, repos, permissions)`, secret-store interface, factory and standalone adapters | Private keys, tokens, real app ids |
-| [`harness/`](harness/) | Event schema, agent message/status schema, loop contract | Copied factory code (link to it instead) |
+| [`harness/`](harness/) | Event schema, agent message/status schema, loop contract, module loader | Copied factory code (link to it instead) |
+| [`installer/`](installer/) | `factory fleet install`, `upgrade` and `status` against an existing factory, plus the Tessa install path | Cloud credentials, Terraform, secret values |
+| [`qa/`](qa/) | Reference runner for Tessa's browser checks | Secrets, production targets, merge or deploy actions |
+| [`modules/cost/`](modules/cost/) | Optional cost module, including FinOps (engine, skill, registration and name setting) | Secrets, spending money |
 
 ## Hard rules
 
@@ -50,18 +58,24 @@ Each layer depends only on the layer below through a written contract. A skill n
    harness is wrong. Specs are plain Markdown and YAML/JSON so external harnesses (Claude Desktop, IDE agents) can read them.
 3. **Merge gate:** green CI plus an approval from a reviewer identity distinct from the author on the current head
    (see [`process/quality-dial.md`](process/quality-dial.md)). Docs-only PRs take the same review path as every other PR.
+   A pin-only pull request in the deploy repo may merge on Rev's pin-check approval
+   ([`process/pin-pull-requests.md`](process/pin-pull-requests.md)).
 4. **One phase, one phase issue.** A phase is one dependency layer of an approved epic map (the longest chain of dependent slices), not a time box. A slice starts once the slices it depends on are accepted, and each slice ends with a demo. See [`process/phases.md`](process/phases.md).
-5. **No story is Ready without an approved epic map.** See [`process/epic-map.md`](process/epic-map.md).
+5. **No story is Ready without a clean epic review and an approved epic map.** See [`process/epic-map.md`](process/epic-map.md) and [`process/quality-dial.md`](process/quality-dial.md).
 6. **No adopter blur.** BCL instance details stay in `submind-aws`; other adopters' details never enter BeerCanLabs repos.
+7. **Work happens online.** Committed means pushed, with a draft pull request on the first push. Issues are the
+   backlog. Every item moves on the project board as the work moves. If there is no remote or no permission to
+   push, stop and ask. See [`process/work-online.md`](process/work-online.md).
 
 ## Minimum Lovable Product
 
 See [`MLP.md`](MLP.md): Product Portal (register products and DoR signers), DoR templates, Flow + Cody + Rev required,
 Archie optional, GitHub access through the `access/` interface, and the v1 onboarding flow in
-[`docs/onboarding.md`](docs/onboarding.md) (IT docs and product-team docs are separate).
+[`docs/onboarding.md`](docs/onboarding.md) (IT docs and product-team docs are separate). Install on an existing
+factory with one command: [`docs/it/install.md`](docs/it/install.md).
 
 ## Relationship to `agentic-sdlc`
 
 `BeerCanLabs/agentic-sdlc` is the current, factory-coupled implementation and stays as is. This repo is the
 layered successor. [`docs/reuse-audit.md`](docs/reuse-audit.md) maps what moves over as-is, what needs an
-adapter, and what gets rewritten. [`docs/rev-flip.md`](docs/rev-flip.md) designs the change to the review jury.
+adapter, and what gets rewritten. [`docs/rev-flip.md`](docs/rev-flip.md) designs the two-pass review round.
