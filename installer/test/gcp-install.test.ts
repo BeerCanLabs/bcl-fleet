@@ -135,3 +135,38 @@ test('real Keymaster shapes: GitHub App references stored under the factory name
     assert.ok(status.status.apps.find((a: { id: string }) => a.id === 'acme-flow').installedRepos.includes('acme/web'));
   });
 });
+
+// Review #119.
+test('review #119: --cloud is used when the factory does not say, even if a local deployment record names another cloud', async () => {
+  await withFactory({ realKeymasterShapes: true }, async (f) => {
+    const e = env();
+    const dir = e.BCL_FACTORY_DEPLOYMENTS_DIR!;
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'rec.json'), JSON.stringify({ deployment_id: 'rec', cloud: 'aws', network: { api_hostname: new URL(f.url).host } }));
+    const io = captureIo();
+    await runFleet(['install', '--url', f.url, '--yes', '--cloud', 'gcp'], io.io, { env: e, request: factoryRequest(f.url) });
+    assert.match(io.stdout, /Factory cloud: GCP \(given with --cloud\)/);
+    assert.match(io.stdout, /deployment record rec says aws, but --cloud gcp was given/);
+    const st = captureIo();
+    await runFleet(['status', '--url', f.url, '--json'], st.io, { env: e, request: factoryRequest(f.url) });
+    assert.equal(JSON.parse(st.stdout).cloud.cloud, 'aws', 'without --cloud the record is used');
+  });
+});
+
+test('review #119: a configured GitHub App counts its id and private key references as present, though the credentials list omits them', async () => {
+  await withFactory({ cloudProviders: GCP, realKeymasterShapes: true }, async (f) => {
+    const e = env();
+    await oneCommand(f.url, e);
+    // Real factory: the credentials list holds declared credentials only; GitHub App secrets are not declared.
+    f.agents.get('acme-flow')!.app = { installedRepos: ['acme/web'], permissions: {} };
+    const io = captureIo();
+    await runFleet(['upgrade', '--url', f.url, '--plan-only', '--json'], io.io, { env: e, request: factoryRequest(f.url) });
+    const plan = JSON.parse(io.stdout).plan as { secretRefs: Array<{ agentId: string; name: string; present: boolean }>; items: Array<{ kind: string; id: string; detail?: { name?: string } }> };
+    const ref = (id: string, name: string) => plan.secretRefs.find((s) => s.agentId === id && s.name === name);
+    assert.equal(ref('acme-flow', 'github-app-flow-id')?.present, true);
+    assert.equal(ref('acme-flow', 'github-app-flow-private-key')?.present, true);
+    assert.equal(ref('acme-cody', 'github-app-cody-id')?.present, false);
+    assert.ok(!plan.items.some((i) => i.kind === 'credential' && i.id === 'acme-flow'), 'no store step for Flow');
+    assert.ok(plan.items.some((i) => i.kind === 'credential' && i.id === 'acme-cody'), 'store step for Cody');
+  });
+});

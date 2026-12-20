@@ -84,6 +84,13 @@ export async function detectCloud(opts: {
     }
     return done(fromFactory.cloud, 'reported by the factory at GET /api/v1/models/cloud-providers');
   }
+  if (opts.given) {
+    const local = cloudFromDeploymentRecords(opts.factoryUrl, opts.env);
+    if (local.cloud && local.cloud !== opts.given) {
+      notes.push(`the local factory deployment record ${local.id} says ${local.cloud}, but --cloud ${opts.given} was given; --cloud is used`);
+    }
+    return done(opts.given, 'given with --cloud');
+  }
   const local = cloudFromDeploymentRecords(opts.factoryUrl, opts.env);
   if (local.cloud) {
     if (opts.given && opts.given !== local.cloud) {

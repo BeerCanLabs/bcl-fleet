@@ -1,6 +1,7 @@
 // Factory REST client. Every call uses the signed-in person's session. No cloud credentials.
 
 import type { CatalogModel, LiveAgent, LiveApp, LiveState } from './types.ts';
+import { factoryGithubAppSecretNames } from './cloud.ts';
 
 export type FactoryResponse = { status: number; body: unknown };
 export type RequestFn = (method: string, path: string, body?: unknown) => Promise<FactoryResponse>;
@@ -195,6 +196,12 @@ export async function readLive(t: FactoryTransport, agentIds: string[]): Promise
     const app = await readApp(t, id);
     if (app) apps[id] = app;
     secrets[id] = await readSecrets(t, id);
+    // The factory lists only declared credentials, and GitHub App secrets are not declared, so a configured
+    // GitHub App (its slug is stored with the id and private key) counts its id and private key as present.
+    if (app) {
+      const n = factoryGithubAppSecretNames(id);
+      for (const name of [n.id, n.privateKey]) if (!secrets[id]!.includes(name)) secrets[id]!.push(name);
+    }
   }
   const helpersR = await t.request('GET', '/api/v1/registry/subagents');
   const helpers = helpersR.status === 200 ? listOf(helpersR.body).map((h) => String(rec(h).id ?? h)).filter(Boolean) : [];
