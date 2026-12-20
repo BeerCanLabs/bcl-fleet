@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "bcl-fleet/harness/qa-result",
+  "title": "qa-result",
+  "description": "Tessa's structured QA result: pass/fail per acceptance criterion with evidence. Flow gates on this object. Pinned shared-contract name: qa-result.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "story", "repo", "pr", "head_sha", "overall", "criteria"],
+  "properties": {
+    "schema": { "const": "qa-result" },
+    "story": { "type": "integer", "minimum": 1 },
+    "repo": { "type": "string", "pattern": "^[^/]+/[^/]+$" },
+    "pr": { "type": "integer", "minimum": 1 },
+    "head_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "overall": { "enum": ["pass", "fail"] },
+    "criteria": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "criterion", "result", "evidence"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1, "maxLength": 40 },
+          "criterion": { "type": "string", "minLength": 1, "maxLength": 500 },
+          "result": { "enum": ["pass", "fail"] },
+          "evidence": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "summary"],
+              "properties": {
+                "kind": { "enum": ["browser", "load", "smoke", "log", "screenshot", "other"] },
+                "summary": { "type": "string", "minLength": 1, "maxLength": 500 },
+                "ref": { "type": "string", "minLength": 1, "maxLength": 500 }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
