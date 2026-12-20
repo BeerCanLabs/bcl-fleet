@@ -52,3 +52,4 @@ errors:
   - secret_rejected: the comment would write a secret
 side_effects: [posts one approval comment on the grooming item, as the signed-in person, only after explicit instruction]
 idempotency: keyed by (item, role, actor, version, decision); a later comment from the same person for the same item and role replaces the earlier one
+reference_implementation: portal/src/grooming (node portal/src/grooming/cli.ts view|record)

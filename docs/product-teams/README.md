@@ -30,6 +30,13 @@ If your product deploys (the default), a story is not Done until it is deployed 
 default: DevSpace) with a passing smoke check. If it does not deploy, turn `deploy.enabled` off; Done then ends at
 merged with green CI. Promoting a build from one environment to another is not in v1.
 
+## Reviewing a grooming item
+
+Open the epic, story, or epic map as your role. Product sees outcome, scope, and acceptance criteria. Design sees
+the user-facing change, or that there is none. Engineering sees architecture, dependencies, tests, and security.
+Your assistant posts an approval only after you explicitly tell it to record that decision. Details:
+[`process/grooming.md`](../../process/grooming.md).
+
 ## Approving an epic map
 
 Before any story of an epic can be Ready, the epic needs an epic map: how many slices (demos) it has and how many
