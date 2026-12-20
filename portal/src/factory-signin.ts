@@ -1,0 +1,246 @@
+// Product Portal sign-in through the BCL Agent Factory (docs/portal-sign-in.md, #104).
+// The portal is an OAuth 2.1 public client of the factory: authorization code + PKCE (S256).
+// After the code exchange the portal asks the factory who signed in (GET /api/v1/whoami) and creates a
+// portal session only for the actor the factory returns. Tokens are never logged or stored.
+
+import { createHash, randomBytes } from 'node:crypto';
+
+export interface FactorySignInConfig {
+  /** Factory URL, for example https://factory-dashboard.example.com */
+  factoryUrl: string;
+  /** The portal's own public URL; the callback is <publicUrl>/auth/callback */
+  publicUrl: string;
+  /** Optional client id registered with the factory. Otherwise the portal registers itself once. */
+  clientId?: string;
+  fetch?: typeof fetch;
+  now?: () => number;
+}
+
+interface Endpoints {
+  issuer: string;
+  authorizationEndpoint: string;
+  tokenEndpoint: string;
+  registrationEndpoint: string;
+  resource: string;
+}
+
+interface Pending {
+  verifier: string;
+  returnTo: string;
+  browser: string;
+  expiresAt: number;
+}
+
+const PENDING_TTL_MS = 10 * 60 * 1000;
+export const LOGIN_COOKIE = 'portal_login';
+
+const b64url = (b: Buffer) => b.toString('base64url');
+const random = (n = 32) => b64url(randomBytes(n));
+
+function originOf(raw: string): string {
+  const u = new URL(raw);
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('URL must be http or https');
+  return u.origin;
+}
+
+async function getJson(fetchImpl: typeof fetch, url: string): Promise<Record<string, unknown> | null> {
+  try {
+    const res = await fetchImpl(url, { method: 'GET', redirect: 'manual', headers: { accept: 'application/json' }, signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) return null;
+    const body = await res.json();
+    return body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null;
+  } catch {
+    return null;
+  }
+}
+
+const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
+
+export class FactorySignIn {
+  readonly factoryOrigin: string;
+  readonly publicOrigin: string;
+  readonly redirectUri: string;
+  readonly secureCookies: boolean;
+  private fetchImpl: typeof fetch;
+  private now: () => number;
+  private configuredClientId?: string;
+  private clientId?: string;
+  private endpoints?: Promise<Endpoints>;
+  private pending = new Map<string, Pending>();
+
+  constructor(config: FactorySignInConfig) {
+    this.factoryOrigin = originOf(config.factoryUrl);
+    this.publicOrigin = originOf(config.publicUrl);
+    this.redirectUri = this.publicOrigin + '/auth/callback';
+    this.secureCookies = this.publicOrigin.startsWith('https:');
+    this.fetchImpl = config.fetch ?? globalThis.fetch;
+    this.now = config.now ?? Date.now;
+    this.configuredClientId = config.clientId?.trim() || undefined;
+  }
+
+  private discover(): Promise<Endpoints> {
+    this.endpoints ??= (async () => {
+      const pr = await getJson(this.fetchImpl, this.factoryOrigin + '/.well-known/oauth-protected-resource');
+      const servers = Array.isArray(pr?.authorization_servers) ? pr!.authorization_servers : [];
+      const hint = (str(servers[0]) ?? this.factoryOrigin).replace(/\/$/, '');
+      const meta = await getJson(this.fetchImpl, hint + '/.well-known/oauth-authorization-server')
+        ?? await getJson(this.fetchImpl, hint + '/.well-known/openid-configuration');
+      const issuer = (str(meta?.issuer) ?? hint).replace(/\/$/, '');
+      const authorizationEndpoint = str(meta?.authorization_endpoint);
+      const tokenEndpoint = str(meta?.token_endpoint);
+      if (!authorizationEndpoint || !tokenEndpoint) throw new Error('factory sign-in could not be discovered');
+      return {
+        issuer,
+        authorizationEndpoint,
+        tokenEndpoint,
+        registrationEndpoint: str(meta?.registration_endpoint) ?? issuer + '/api/v1/auth/register',
+        resource: str(pr?.resource) ?? issuer + '/api',
+      };
+    })().catch((err) => { this.endpoints = undefined; throw err; });
+    return this.endpoints;
+  }
+
+  private async client(ep: Endpoints): Promise<string> {
+    if (this.configuredClientId) return this.configuredClientId;
+    if (this.clientId) return this.clientId;
+    const res = await this.fetchImpl(ep.registrationEndpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({
+        client_name: 'BCL Fleet Product Portal',
+        redirect_uris: [this.redirectUri],
+        grant_types: ['authorization_code'],
+        response_types: ['code'],
+        token_endpoint_auth_method: 'none',
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    const body = await res.json().catch(() => null) as Record<string, unknown> | null;
+    const id = str(body?.client_id);
+    if (!res.ok || !id) throw new Error('the factory refused client registration');
+    this.clientId = id;
+    return id;
+  }
+
+  private sweep(): void {
+    const now = this.now();
+    for (const [k, p] of this.pending) if (p.expiresAt <= now) this.pending.delete(k);
+  }
+
+  /** Begin a sign-in: returns the factory URL to send the browser to and the browser-binding cookie value. */
+  async start(returnTo: string): Promise<{ location: string; browser: string }> {
+    this.sweep();
+    const ep = await this.discover();
+    const clientId = await this.client(ep);
+    const state = random();
+    const verifier = random(48);
+    const browser = random();
+    this.pending.set(state, {
+      verifier,
+      returnTo,
+      browser,
+      expiresAt: this.now() + PENDING_TTL_MS,
+    });
+    const u = new URL(ep.authorizationEndpoint);
+    u.search = new URLSearchParams({
+      response_type: 'code',
+      client_id: clientId,
+      redirect_uri: this.redirectUri,
+      state,
+      code_challenge: b64url(createHash('sha256').update(verifier).digest()),
+      code_challenge_method: 'S256',
+      resource: ep.resource,
+    }).toString();
+    return { location: u.toString(), browser };
+  }
+
+  /**
+   * Finish a sign-in. Returns the verified factory actor and where to go next, or null when the answer
+   * is not a sign-in this browser started or the factory does not confirm the person.
+   */
+  async finish(params: URLSearchParams, browserCookie: string | null): Promise<{ actor: string; returnTo: string } | null> {
+    this.sweep();
+    const state = params.get('state') ?? '';
+    const pending = state ? this.pending.get(state) : undefined;
+    if (!pending) return null;
+    // Only the browser that started this sign-in can use or cancel it. A callback from another
+    // browser leaves the pending sign-in alone, so it cannot cancel the real person's sign-in.
+    if (!browserCookie || browserCookie !== pending.browser) return null;
+    this.pending.delete(state); // one use only
+    if (params.get('error')) return null;
+    const code = params.get('code') ?? '';
+    if (!code) return null;
+    try {
+      const ep = await this.discover();
+      const clientId = await this.client(ep);
+      const tokenRes = await this.fetchImpl(ep.tokenEndpoint, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
+        body: new URLSearchParams({
+          grant_type: 'authorization_code',
+          code,
+          client_id: clientId,
+          redirect_uri: this.redirectUri,
+          code_verifier: pending.verifier,
+          resource: ep.resource,
+        }).toString(),
+        signal: AbortSignal.timeout(10_000),
+      });
+      const token = str(((await tokenRes.json().catch(() => null)) as Record<string, unknown> | null)?.access_token);
+      if (!tokenRes.ok || !token) return null;
+      // whoami lives on the factory API; the resource names it (<issuer>/api). Try the resource origin, then the factory URL.
+      const actor = await this.whoami(token, ep.resource);
+      return actor ? { actor, returnTo: pending.returnTo } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async whoami(token: string, resource: string): Promise<string | null> {
+    const bases = [...new Set([originOf(resource), this.factoryOrigin])];
+    for (const base of bases) {
+      let res: Response;
+      try {
+        res = await this.fetchImpl(base + '/api/v1/whoami', {
+          method: 'GET',
+          headers: { authorization: 'Bearer ' + token, accept: 'application/json' },
+          redirect: 'manual',
+          signal: AbortSignal.timeout(10_000),
+        });
+      } catch {
+        continue;
+      }
+      if (res.status === 404) continue;
+      if (res.status !== 200) return null;
+      const body = await res.json().catch(() => null) as Record<string, unknown> | null;
+      const actor = str(body?.actor) ?? str(body?.principal);
+      return actor && actor.trim() && !/\[bot\]$/i.test(actor.trim()) ? actor.trim() : null;
+    }
+    return null;
+  }
+
+  loginCookie(browser: string): string {
+    return LOGIN_COOKIE + '=' + encodeURIComponent(browser) + '; HttpOnly; SameSite=Lax; Path=/auth' + (this.secureCookies ? '; Secure' : '') + '; Max-Age=' + PENDING_TTL_MS / 1000;
+  }
+
+  clearLoginCookie(): string {
+    return LOGIN_COOKIE + '=; HttpOnly; SameSite=Lax; Path=/auth' + (this.secureCookies ? '; Secure' : '') + '; Max-Age=0';
+  }
+}
+
+/** Reads the sign-in settings for a deployed portal. Null when the factory or the portal URL is not configured. */
+export function factorySignInFromEnv(env: NodeJS.ProcessEnv = process.env, fetchImpl?: typeof fetch): FactorySignIn | null {
+  const factoryUrl = env.PORTAL_FACTORY_URL?.trim();
+  const publicUrl = env.PORTAL_PUBLIC_URL?.trim();
+  if (!factoryUrl || !publicUrl) return null;
+  try {
+    return new FactorySignIn({ factoryUrl, publicUrl, clientId: env.PORTAL_FACTORY_CLIENT_ID, fetch: fetchImpl });
+  } catch {
+    return null;
+  }
+}
+
+/** The development typed-name stub: only when asked for, and never when a factory is configured. */
+export function devTypedLoginFromEnv(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.PORTAL_DEV_TYPED_LOGIN === '1' && !env.PORTAL_FACTORY_URL?.trim();
+}
