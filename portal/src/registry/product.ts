@@ -21,6 +21,17 @@ export interface AppVisibilityRecord {
   rev: boolean;
 }
 
+export type FlowRunState = 'queued' | 'running' | 'succeeded' | 'failed';
+
+export interface FlowRunRecord {
+  runId: string;
+  state: FlowRunState;
+  progress: string;
+  result?: string;
+  failure?: string;
+  startedBy: string;
+}
+
 export interface Product extends RegistrationInput {
   productId: string;
   createdAt: string;
@@ -31,6 +42,8 @@ export interface Product extends RegistrationInput {
   sdlcCommit?: string;
   /** Whether the Cody and Rev apps can see the product repo. */
   appVisibility?: AppVisibilityRecord;
+  /** Flow run started when the product was saved. */
+  flowRun?: FlowRunRecord;
 }
 
 export interface NewProductSetupRecord {
@@ -54,11 +67,12 @@ export function validateRegistration(input: Partial<RegistrationInput>, maxRepos
   else if (slugify(input.name).length < 2) e.push('name must contain letters or digits');
   if (input.costCenter !== undefined && input.costCenter !== '' && !/^[A-Za-z0-9 _.-]{1,40}$/.test(input.costCenter))
     e.push('costCenter must be 1-40 letters, digits, spaces, dot, dash or underscore');
-  if (!Array.isArray(input.repos) || input.repos.length === 0) e.push('at least one repo is required');
-  else {
-    if (input.repos.length > maxRepos) e.push(`at most ${maxRepos} repo(s) per product`);
-    for (const r of input.repos) if (!REPO_RE.test(r)) e.push(`repo "${r}" must be owner/name`);
-    if (new Set(input.repos.map((r) => r.toLowerCase())).size !== input.repos.length) e.push('repos must be unique');
+  const repos = Array.isArray(input.repos) ? input.repos : [];
+  if (repos.length === 0 && input.kind !== 'new') e.push('at least one repo is required');
+  else if (repos.length > 0) {
+    if (repos.length > maxRepos) e.push(`at most ${maxRepos} repo(s) per product`);
+    for (const r of repos) if (!REPO_RE.test(r)) e.push(`repo "${r}" must be owner/name`);
+    if (new Set(repos.map((r) => r.toLowerCase())).size !== repos.length) e.push('repos must be unique');
   }
   if (!input.techLead || !HANDLE_RE.test(input.techLead)) e.push('techLead is required');
   if (!input.pm || !HANDLE_RE.test(input.pm)) e.push('pm is required');
@@ -109,6 +123,28 @@ export class InMemoryProductRegistry implements ProductRegistry {
     const current = this.products.get(productId);
     if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
     const next: Product = { ...current, ...setup };
+    this.products.set(productId, next);
+    return next;
+  }
+
+  /** Claims the repo Flow created for a saved brand-new product. */
+  async claimRepo(productId: string, repo: string): Promise<Product> {
+    assertNoSecrets({ repo });
+    const current = this.products.get(productId);
+    if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
+    if (!REPO_RE.test(repo)) throw new RegistrationError([`repo "${repo}" must be owner/name`]);
+    const owner = await this.productForRepo(repo);
+    if (owner && owner.productId !== productId) throw new RegistrationError([`repo ${repo} is already claimed by ${owner.productId}`]);
+    const next: Product = { ...current, repos: [repo] };
+    this.products.set(productId, next);
+    return next;
+  }
+
+  async recordFlowRun(productId: string, flowRun: FlowRunRecord): Promise<Product> {
+    assertNoSecrets(flowRun);
+    const current = this.products.get(productId);
+    if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
+    const next: Product = { ...current, flowRun: structuredClone(flowRun) };
     this.products.set(productId, next);
     return next;
   }

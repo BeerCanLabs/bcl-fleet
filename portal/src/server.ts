@@ -22,7 +22,8 @@ import { unconfiguredFirstCommitWriter } from '../../access/first-commit.ts';
 import { unconfiguredRepoVisibility } from '../../access/visibility.ts';
 import type { BoardCreator, FirstCommitWriter, RepoCreator, RepoVisibility, RepoVisibilityChecker } from '../../access/interface.ts';
 import { AccessLayerError } from '../../access/errors.ts';
-import { confirmNewProduct, planNewProduct, type ConfirmNewProductInput, type NewProductDefaults } from './setup/new-product.ts';
+import { planNewProduct, type NewProductDefaults } from './setup/new-product.ts';
+import { LocalFlowRunner, type FlowRunner } from './setup/flow-run.ts';
 import { type AdminSettingsStore, FileAdminSettingsStore, InMemoryAdminSettingsStore } from './admin/store.ts';
 import { fillSettings, settingsFromForm, type FleetAdminSettings } from './admin/schema.ts';
 import { newProductPlan } from './admin/plan.ts';
@@ -50,6 +51,8 @@ export interface PortalDeps {
   visibility?: RepoVisibilityChecker;
   /** New-product GitHub and board defaults. When omitted, saved admin settings are used. */
   newProductDefaults?: () => NewProductDefaults | Promise<NewProductDefaults>;
+  /** Starts a Flow run with the signed-in person's authorization. The portal never creates repos or boards. */
+  flowRunner?: FlowRunner;
 }
 
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
@@ -159,6 +162,13 @@ export function createPortal(deps: PortalDeps) {
   const commits = deps.firstCommit ?? unconfiguredFirstCommitWriter;
   const visibility = deps.visibility ?? unconfiguredRepoVisibility;
   const isAdmin = deps.isAdmin ?? (() => false);
+  const flowRunner = deps.flowRunner ?? new LocalFlowRunner({
+    registry: deps.registry,
+    repoCreator: creator,
+    boardCreator: boards,
+    firstCommit: commits,
+    visibility,
+  });
 
   return createServer(async (req, res) => {
     try {
@@ -306,6 +316,14 @@ export function createPortal(deps: PortalDeps) {
         if (req.method === 'POST' && url.pathname === '/portal-api/products') {
           const input = (await jsonBody(req)) as Record<string, unknown>;
           const config = resolveConfig();
+          const kind = input.kind === 'new' || input.kind === 'existing' ? input.kind : undefined;
+          if (kind === 'new') {
+            const plan = newProductPlan(settings, {
+              name: String(input.name ?? ''),
+              scope_id: typeof input.productId === 'string' ? input.productId : undefined,
+            });
+            if (!plan.configured) return send(res, 409, { error: 'new_product_not_configured', errors: [plan.message], missing: plan.missing });
+          }
           const product = await deps.registry.register({
             name: String(input.name ?? ''),
             repos: Array.isArray(input.repos) ? input.repos.map(String) : [],
@@ -313,11 +331,22 @@ export function createPortal(deps: PortalDeps) {
             pm: String(input.pm ?? session.principal),
             productId: typeof input.productId === 'string' ? input.productId : undefined,
             purpose: typeof input.purpose === 'string' ? input.purpose : undefined,
-            kind: input.kind === 'new' || input.kind === 'existing' ? input.kind : undefined,
+            kind,
             owner: session.principal,
             costCenter: typeof input.costCenter === 'string' ? input.costCenter : undefined,
           }, config.repos.max_per_product);
-          return send(res, 201, { product });
+          const flowRun = await flowRunner.start({
+            product,
+            authorization: { principal: session.principal, sessionId: session.id },
+            defaults: await defaults(),
+          });
+          const saved = await deps.registry.get(product.productId) ?? product;
+          return send(res, 201, { product: saved, flowRun });
+        }
+        if (req.method === 'GET' && parts[1] === 'products' && parts[2]) {
+          const saved = await deps.registry.get(parts[2]);
+          if (!saved) return send(res, 404, { error: 'product_not_found' });
+          return send(res, 200, { product: saved, flowRun: saved.flowRun ?? null });
         }
         return send(res, 404, { error: 'not_found' });
       }
@@ -330,18 +359,10 @@ export function createPortal(deps: PortalDeps) {
         return send(res, 200, plan);
       }
       if (req.method === 'POST' && url.pathname === '/api/setup/new-product/confirm') {
-        const config = resolveConfig((await deps.configs.latest('__defaults__'))?.overrides ?? {});
-        const out = await confirmNewProduct({
-          registry: deps.registry,
-          repoCreator: creator,
-          boardCreator: boards,
-          firstCommit: commits,
-          visibility,
-          defaults: await defaults(),
-          input: (await jsonBody(req)) as ConfirmNewProductInput,
-          maxRepos: config.repos.max_per_product,
+        return send(res, 409, {
+          error: 'save_starts_flow',
+          errors: ['Save stores the product and starts a Flow run. The portal does not create repos or boards.'],
         });
-        return send(res, 201, out);
       }
 
       if (parts[0] !== 'api' || parts[1] !== 'products') return send(res, 404, { error: 'not_found' });
