@@ -10,6 +10,7 @@ against it. It has no code and names no harness.
 | [roles.md](roles.md) | Flow, Cody, Rev (required), Archie and UX Designer (optional, off unless configured), and later roles |
 | [ux-designer-live.md](ux-designer-live.md) | Flow wakes the UX Designer; the agent starts, loads its skill, replies, and cannot merge or deploy |
 | [workflow.md](workflow.md) | The delivery loop: Ready story to Done (with diagram) |
+| [ux-grooming.md](ux-grooming.md) | When `fleet.uxDesigner` is set: Flow brings the UX Designer into grooming for a new-screen story; UX criteria and a mockup request land on the story |
 | [epic-map.md](epic-map.md) | Epic maps: slices (= demos) and phases from dependencies, when to name an Initiative and its informational Initiative Map, the data file Archie writes, the validator and renderer, and the product-team approval gate |
 | [phases.md](phases.md) | On-demand phases: a phase is one dependency layer (the longest chain of dependent slices), not a time box; an optional time box has no default; a slice starts when its dependencies are accepted; budget caps spend; one phase issue |
 | [phase-breakdown.md](phase-breakdown.md) | PRD to epics (with an Initiative only when one outcome needs 2 or more epics) to stories to an approved epic map to phases |

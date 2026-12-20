@@ -13,6 +13,7 @@ test('defaults are valid and match process/tunables.md headline values', () => {
   assert.equal(DEFAULTS.review.diff_split_limit_bytes, 60_000);
   assert.equal(DEFAULTS.phase.duration_hours, null);
   assert.equal(DEFAULTS.phase.budget_usd, null);
+  assert.equal(DEFAULTS.fleet.uxDesigner, null);
 });
 
 test('overrides merge onto defaults; arrays replace', () => {

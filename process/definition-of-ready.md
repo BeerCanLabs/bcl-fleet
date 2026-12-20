@@ -22,6 +22,9 @@ form: [templates/story.schema.json](templates/story.schema.json) (checked by `pr
 7. **Version.** A version number, bumped on every edit to goal, criteria or scope.
 8. **Epic and slice.** The story names its own issue (`ref`), the epic it belongs to (`epic`) and the slice of that
    epic's map it is assigned to (`slice`). See [the epic gate](#the-epic-gate).
+9. **UX grooming** (only when `fleet.uxDesigner` is set). A story that adds a new screen has Given / When / Then
+   UX acceptance criteria that map to browser tests (`verify: e2e`) and a request for a mockup of that screen
+   ([ux-grooming.md](ux-grooming.md)). When `fleet.uxDesigner` is unset, this field is not required.
 
 ## The epic gate
 <!-- rule-owner: dale -->

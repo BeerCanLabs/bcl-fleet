@@ -11,7 +11,8 @@
     "test": "node --test 'test/**/*.test.ts'",
     "validate:story": "node src/dor/cli.ts",
     "epic-map": "node src/epicmap/cli.ts",
-    "ux-designer-live": "node src/uxdesigner/cli.ts demo"
+    "ux-designer-live": "node src/uxdesigner/cli.ts demo",
+    "ux-groom": "node src/uxgroom/cli.ts"
   },
   "dependencies": {
     "yaml": "^2.6.0"

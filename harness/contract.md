@@ -7,6 +7,7 @@ Every wake carries exactly one event (`schemas/event.schema.json`). No polling, 
 | Event | Sent to | When |
 |---|---|---|
 | `ux-designer-wake` | UX Designer | Flow wakes the optional UX Designer when `fleet.uxDesigner` is set. The agent starts, loads `skills/ux-designer`, and replies. It cannot merge or deploy ([process/ux-designer-live.md](../process/ux-designer-live.md)) |
+| `story-grooming` | Flow | A drafted story enters grooming. When `fleet.uxDesigner` is set and the story adds a new screen, Flow wakes the UX Designer ([process/ux-grooming.md](../process/ux-grooming.md)) |
 | `story-ready` | Flow | A story's DoR is fully signed and its epic gate holds (approved epic map, story in a slice) |
 | `epic-map-changed` | Flow | An epic map data file changes on the default branch. Flow sets `epic-map:proposed`, posts the new map on the epic, and re-checks the epic's stories: they lose Ready until the map is approved again |
 | `epic-map-approved` | Flow | The label `epic-map:approved` is applied. Flow accepts it only from a human whose role signs the product lens; otherwise it reverts the label |
