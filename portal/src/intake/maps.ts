@@ -134,12 +134,15 @@ export function epicMapJson(opts: {
         execution: 'INTERACTIVE',
       }],
     })),
-    edges: ordered.flatMap((slice) => slice.depends_on.map((dep) => ({
-      from: dep,
-      to: slice.id,
-      label: 'depends on',
-      intent: `${slice.name} starts after ${dep} is demonstrated.`,
-    }))),
+    edges: ordered.flatMap((slice) => slice.depends_on.map((dep) => {
+      const prior = ordered.find((item) => item.id === dep);
+      return {
+        from: dep,
+        to: slice.id,
+        label: prior?.name ?? dep,
+        intent: `${slice.name} starts after ${prior?.name ?? dep} is demonstrated.`,
+      };
+    })),
   };
   const checked = validateMap(map);
   if (!checked.ok) throw new MapDraftError(checked.errors);
