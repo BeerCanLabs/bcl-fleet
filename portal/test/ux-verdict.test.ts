@@ -22,16 +22,23 @@ test('UI files count as a screen change; docs and server files do not', () => {
   assert.equal(isScreenPath('portal/src/ui/theme.css'), true);
   assert.equal(isScreenPath('docs/README.md'), false);
   assert.equal(isScreenPath('docs/epic-maps/epic-14.svg'), false);
+  assert.equal(isScreenPath('docs/guide.html'), false);
+  assert.equal(isScreenPath('docs/components/Example.tsx'), false);
+  assert.equal(isScreenPath('Docs/page.html'), false);
+  assert.equal(isScreenPath('portal/docs/preview.tsx'), false);
   assert.equal(isScreenPath('portal/src/server.ts'), false);
   assert.equal(changesScreen(['docs/README.md', 'portal/src/config/schema.ts']), false);
+  assert.equal(changesScreen(['docs/guide.html', 'docs/components/Example.tsx']), false);
   assert.equal(changesScreen(['docs/README.md', 'portal/src/ui/registration.html']), true);
 });
 
 test('UX verdict runs only when fleet.uxDesigner is set and the PR changes a screen', () => {
   const screen = ['portal/src/ui/registration.html'];
   const docs = ['docs/README.md'];
+  const docsUi = ['docs/guide.html', 'Docs/components/Example.tsx'];
   assert.deepEqual(uxVerdictPlan({ uxDesignerEnabled: true, files: screen }), { run: true });
   assert.deepEqual(uxVerdictPlan({ uxDesignerEnabled: true, files: docs }), { run: false, reason: 'no-screen-change' });
+  assert.deepEqual(uxVerdictPlan({ uxDesignerEnabled: true, files: docsUi }), { run: false, reason: 'no-screen-change' });
   assert.deepEqual(uxVerdictPlan({ uxDesignerEnabled: false, files: screen }), { run: false, reason: 'ux-designer-unset' });
   assert.deepEqual(uxVerdictPlan({ uxDesignerEnabled: false, files: docs }), { run: false, reason: 'ux-designer-unset' });
 });

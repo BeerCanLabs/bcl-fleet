@@ -22,8 +22,10 @@ function segments(path: string): string[] {
 export function isScreenPath(path: string): boolean {
   const n = normalize(path);
   if (!n || n.endsWith('/')) return false;
-  if (UI_EXTENSIONS.has(extension(n))) return true;
   const parts = segments(n);
+  // Docs-only diffs do not qualify, even when a docs file has a UI extension.
+  if (parts.some((p) => p === 'docs')) return false;
+  if (UI_EXTENSIONS.has(extension(n))) return true;
   // A file under a UI directory counts even when the extension is .ts/.js (client behavior).
   if (parts.some((p) => UI_SEGMENTS.has(p))) {
     const ext = extension(n);
