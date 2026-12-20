@@ -1,0 +1,75 @@
+{
+  "kind": "initiative-map",
+  "template": "initiative-map-v1",
+  "version": 1,
+  "initiative": {
+    "id": "client-export",
+    "title": "Client export program",
+    "summary": "Several epics that together let a client export their own data."
+  },
+  "approval": { "required": false },
+  "layers": [
+    { "layer": 1, "summary": "Format and review epics start together." },
+    { "layer": 2, "summary": "Delivery waits on both of those epics." },
+    { "layer": 3, "summary": "The tracks converge on one ready epic." }
+  ],
+  "tracks": [
+    { "id": "formats", "kind": "track", "name": "Formats" },
+    { "id": "review", "kind": "track", "name": "Review" },
+    { "id": "converge", "kind": "merge", "name": "Merge 1", "span": [1, 3] }
+  ],
+  "epics": [
+    {
+      "id": "export-formats",
+      "title": "Export formats",
+      "track_id": "formats",
+      "layer": 1,
+      "summary": "One file format at a time.",
+      "epic_map": "epic-maps/export-formats.json"
+    },
+    {
+      "id": "export-review",
+      "title": "Export review",
+      "track_id": "review",
+      "layer": 1,
+      "summary": "A person can see a refusal.",
+      "epic_map": "epic-maps/export-review.json"
+    },
+    {
+      "id": "export-delivery",
+      "title": "Export delivery",
+      "track_id": "formats",
+      "layer": 2,
+      "summary": "Deliver a file both earlier epics produced.",
+      "epic_map": "epic-maps/export-delivery.json"
+    },
+    {
+      "id": "export-ready",
+      "title": "Export ready",
+      "track_id": "converge",
+      "layer": 3,
+      "summary": "The tracks meet on one ready epic.",
+      "epic_map": "epic-maps/export-ready.json"
+    }
+  ],
+  "edges": [
+    {
+      "from": "export-formats",
+      "to": "export-delivery",
+      "label": "feeds",
+      "intent": "Delivery sends a file the formats epic produced."
+    },
+    {
+      "from": "export-review",
+      "to": "export-delivery",
+      "label": "feeds",
+      "intent": "Delivery waits until the review epic has been demonstrated."
+    },
+    {
+      "from": "export-delivery",
+      "to": "export-ready",
+      "label": "joins",
+      "intent": "The ready epic waits until delivery has been demonstrated."
+    }
+  ]
+}
