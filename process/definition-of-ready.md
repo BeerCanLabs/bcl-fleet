@@ -30,9 +30,11 @@ A story is Ready only when **all** of these hold, on top of the fields, lenses a
 
 1. **It belongs to an epic** that uses the [epic template](templates/epic.md) and states a business outcome.
 2. **The epic has an epic map** ([epic-map.md](epic-map.md)) that passes the validator.
-3. **The product team approved that map**: the epic issue carries `epic-map:approved`, and the version approved is the
+3. **The epic's current text has a clean two-pass review** from Rev ([quality-dial.md](quality-dial.md#epic-review)).
+   The record carries the sha256 of the reviewed text. An edit to the epic makes the review stale.
+4. **The product team approved that map**: the epic issue carries `epic-map:approved`, and the version approved is the
    map's current version.
-4. **The story is assigned to a slice** in that map, and that slice lists the story.
+5. **The story is assigned to a slice** in that map, and that slice lists the story.
 
 A map changed after approval loses Ready for every story of the epic until the product team approves it again.
 Flow re-checks the gate on every `epic-map-changed` and `epic-map-approved` event, and the reference checker applies
@@ -77,6 +79,8 @@ dor:
 
 ## Epics
 
-An epic is Ready when it has an outcome, out-of-scope list, success measure and the product lens signed, **and** an
-epic map that passes the validator and is approved by the product team at its current version. Its stories each need
-their own DoR, including [the epic gate](#the-epic-gate). Template: [templates/epic.md](templates/epic.md).
+An epic may start review when it has an outcome, out-of-scope list, success measure and the product lens signed,
+**and** an epic map that passes the validator. Team approval is not required to start the review. After a clean
+two-pass review the epic is passed to the team. An epic is Ready when that review is clean for its current text
+**and** the map is approved by the product team at its current version. Its stories each need their own DoR,
+including [the epic gate](#the-epic-gate). Template: [templates/epic.md](templates/epic.md).

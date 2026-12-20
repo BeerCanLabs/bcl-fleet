@@ -7,6 +7,7 @@ dependency (`yaml`). Runs on Node 22.18+ with native type stripping; no build st
 npm install
 npm test          # portal tests plus the two-pass round tests
 npm run sandbox:round   # send-back round, clean round, failed-juror panel
+npm run sandbox:epic    # epic readiness, send-back once, then pass to the team
 npm run typecheck # tsc --noEmit
 node src/server.ts                          # UI + JSON API stub on :8787
 node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check

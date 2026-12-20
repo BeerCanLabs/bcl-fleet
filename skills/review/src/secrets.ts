@@ -7,6 +7,7 @@ const PATTERNS: RegExp[] = [
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/,
 ];
 
-export function redactFindingText(text: string, file: string, line: number): string {
-  return PATTERNS.some((re) => re.test(text)) ? `[redacted secret-shaped text at ${file}:${line}]` : text;
+export function redactFindingText(text: string, file: string, line: number, section?: string): string {
+  const where = section ? `section ${section}` : `${file}:${line}`;
+  return PATTERNS.some((re) => re.test(text)) ? `[redacted secret-shaped text at ${where}]` : text;
 }

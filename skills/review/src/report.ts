@@ -1,6 +1,10 @@
 import { redactFindingText } from './secrets.ts';
 import type { Ballot, JurorReview, MergedFinding, RoundArtifact, RoundKind, RoundOutcome, Vote } from './types.ts';
 
+function locationOf(finding: { file: string; line: number; section?: string }): string {
+  return finding.section ? `section ${finding.section}` : `${finding.file}:${finding.line}`;
+}
+
 export function renderReport(input: {
   pr: number;
   head_sha: string;
@@ -12,6 +16,7 @@ export function renderReport(input: {
   ballots: Ballot[];
   send_backs: number;
   reason?: string;
+  later_scope?: string;
 }): string {
   const lines = [
     `## Round ${input.round} report`,
@@ -21,14 +26,14 @@ export function renderReport(input: {
     `Send-backs: ${input.send_backs}`,
   ];
   if (input.round > 1) {
-    lines.push('Scope: previous kept findings and only the lines changed since the last reviewed head.');
+    lines.push(input.later_scope ?? 'Scope: previous kept findings and only the lines changed since the last reviewed head.');
   }
   if (input.reason) lines.push(`Reason: ${input.reason}`);
   lines.push('', '### Pass 1 reviews', '');
   for (const review of input.reviews) {
     lines.push(`- ${review.juror} (${review.status}): ${review.findings.length} finding(s)`);
     for (const f of review.findings) {
-      lines.push(`  - ${f.severity} ${f.file}:${f.line} — ${redactFindingText(f.finding, f.file, f.line)}`);
+      lines.push(`  - ${f.severity} ${locationOf(f)} — ${redactFindingText(f.finding, f.file, f.line, f.section)}`);
     }
   }
   if (input.kind === 'no_findings') {
@@ -37,7 +42,7 @@ export function renderReport(input: {
     lines.push('', '### Merged findings', '');
     for (const m of input.merged) {
       const votes = input.ballots.flatMap((b) => b.votes.filter((v) => v.finding_id === m.id).map((v) => `${v.voter}=${v.vote}`));
-      lines.push(`- ${m.id} ${m.severity} ${m.file}:${m.line} — ${redactFindingText(m.finding, m.file, m.line)}`);
+      lines.push(`- ${m.id} ${m.severity} ${locationOf(m)} — ${redactFindingText(m.finding, m.file, m.line, m.section)}`);
       lines.push(`  - raised by: ${m.raised_by.join(', ')}`);
       lines.push(`  - votes: ${votes.join(', ') || 'none'}`);
       lines.push(`  - kept by: ${(m.kept_by ?? []).join(', ') || 'nobody'}`);

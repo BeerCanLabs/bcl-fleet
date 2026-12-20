@@ -44,7 +44,9 @@ An Initiative Map is informational only and has no approval gate. Only the neste
    - **Asked-for value**: what the client asked to see.
    - **Prerequisites**: work the client needs but did not ask for (for example, sign-in). These sit on the map explicitly so they are not a surprise.
 4. **Archie draws the epic map**: stories are cut into slices, dependencies are written down, and phases fall out of the dependencies ([epic-map.md](epic-map.md)). The minimum number of phases is the longest chain of dependent slices (`phase = 1 + the latest phase among a slice's dependencies`). Do not add a phase to fill a calendar or to match an estimate.
-5. **The product team approves the map.** Until then, none of the epic's stories can be planned into a phase.
+5. **Rev reviews the epic, then the product team approves the map.** The review is the same two-pass round as a
+   story pull request. Until the review is clean and the team approves, none of the epic's stories can be planned
+   into a phase.
 6. **Each phase runs** ([phases.md](phases.md)): the owner starts it, Flow plans the slices whose dependencies are already accepted, the work runs, and each slice is demoed and accepted. A later slice does not wait for unrelated slices in an earlier phase.
 7. **Human checkpoint.** At every phase demo, product leadership sees what is working and decides whether delivery is on track.
 

@@ -1,15 +1,31 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "bcl-fleet/skills/review/finding",
-  "type": "object",
-  "required": ["id", "severity", "file", "line", "finding"],
-  "additionalProperties": false,
-  "properties": {
-    "id": { "type": "string", "minLength": 1 },
-    "severity": { "enum": ["blocker", "bug", "nit"] },
-    "file": { "type": "string", "minLength": 1 },
-    "line": { "type": "integer", "minimum": 1 },
-    "finding": { "type": "string", "minLength": 1 },
-    "suggested_fix": { "type": "string" }
-  }
+  "oneOf": [
+    {
+      "type": "object",
+      "required": ["id", "severity", "file", "line", "finding"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "severity": { "enum": ["blocker", "bug", "nit"] },
+        "file": { "type": "string", "minLength": 1 },
+        "line": { "type": "integer", "minimum": 1 },
+        "finding": { "type": "string", "minLength": 1 },
+        "suggested_fix": { "type": "string" }
+      }
+    },
+    {
+      "type": "object",
+      "required": ["id", "severity", "section", "finding"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "severity": { "enum": ["blocker", "bug", "nit"] },
+        "section": { "type": "string", "minLength": 1 },
+        "finding": { "type": "string", "minLength": 1 },
+        "suggested_fix": { "type": "string" }
+      }
+    }
+  ]
 }

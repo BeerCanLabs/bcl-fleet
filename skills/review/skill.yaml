@@ -1,6 +1,6 @@
 id: review
 version: 0.2.0
-summary: Two-pass story PR round. Pass 1 jurors review independently; Rev merges without adding or dropping a finding; pass 2 new jurors vote; Rev tallies. Design in docs/rev-flip.md.
+summary: Two-pass review round for a story pull request or an epic ticket. Pass 1 jurors review independently; Rev merges without adding or dropping a finding; pass 2 new jurors vote; Rev tallies. Design in docs/rev-flip.md.
 needs:
   access:
     github: { permissions: { contents: read, pull_requests: read, issues: read } }
@@ -86,6 +86,14 @@ actions:
     outputs:
       type: object
       required: [outcome, report, marker]
+  run-epic-round:
+    summary: Drive one two-pass round on an epic ticket. Findings name a section. A clean round passes the epic to the team for approval. The record carries the sha256 of the reviewed text.
+    inputs:
+      type: object
+      required: [repo, epic, epic_text, round]
+    outputs:
+      type: object
+      required: [outcome, report, marker, text_sha256]
 errors:
   - incomplete_diff: the diff could not be loaded in full
   - needs_split: the diff exceeds the review size limit

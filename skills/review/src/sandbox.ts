@@ -145,7 +145,7 @@ export async function runSandboxDemo(): Promise<{ sendBack: RoundResult; clean: 
   return { sendBack, clean, failedPanel };
 }
 
-const isMain = process.argv[1]?.includes('sandbox.ts');
+const isMain = process.argv[1]?.endsWith('/sandbox.ts') || process.argv[1]?.endsWith('\\sandbox.ts');
 if (isMain) {
   const demo = await runSandboxDemo();
   console.log(demo.sendBack.report);
