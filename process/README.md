@@ -31,6 +31,10 @@ against it. It has no code and names no harness.
 | [severity-rubric.md](severity-rubric.md) | Blocker, bug and nit; later-round scope |
 | [frontend.md](frontend.md) | Cody's front-end conventions (component structure, accessibility, preview deploys), layer tags, API-contract-first order, and the extra Ready/Done checks. Cody stays one coder |
 | [review-loop.md](review-loop.md) | Owner-decision findings, contradicting rounds, blocked-story wake, digest |
+| [definition-of-ready.md](definition-of-ready.md) | Required fields, the five lenses, configurable signers, the epic gate (approved epic map) |
+| [approval.md](approval.md) | When a grooming approval counts: required role on the product team, and the item's current version |
+| [definition-of-done.md](definition-of-done.md) | When a story is finished: deploy to the configured environment if the product deploys, otherwise merged with green CI |
+| [quality-dial.md](quality-dial.md) | Review levels, jury, merge gate |
 | [tunables.md](tunables.md) | Every per-product setting and its default |
 | [secrets-rule.md](secrets-rule.md) | The hard rule: never write a secret to text or agent-readable storage |
 | [scale.md](scale.md) | One pull request, story, or product event stays on that repo; recovery is per product or bounded |

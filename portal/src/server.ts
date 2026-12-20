@@ -16,6 +16,9 @@ import { resolveConfig, uxDesignerEnabled, type ConfigOverrides } from './config
 import { gateQaResult } from './qa/gate.ts';
 import { type ReviewRoundRecord, startReviewRound } from './config/review-round.ts';
 import { InMemoryProductRegistry, slugify } from './registry/product.ts';
+import { type TeamMember } from './registry/product.ts';
+import { InMemoryApprovalStore } from './approval/store.ts';
+import type { ApprovalInput } from './approval/count.ts';
 import { type IdentityApp, identitiesFor, installLinks } from './github/identities.ts';
 import { type InstallationInspector, validateRepos } from './github/validate.ts';
 import type { ProductRegistry } from '../../access/interface.ts';
@@ -123,6 +126,7 @@ export interface PortalDeps {
   roleAgents?: unknown;
   /** Starts a Flow run with the signed-in person's authorization. The portal never creates repos or boards. */
   flowRunner?: FlowRunner;
+  approvals?: InMemoryApprovalStore;
 }
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
 const MODULE_OFF: StartedFleet = {
@@ -290,6 +294,7 @@ export function createPortal(deps: PortalDeps) {
     return fleetReady;
   };
   const sessions = deps.sessions ?? new MemorySessionStore();
+  const approvals = deps.approvals ?? new InMemoryApprovalStore();
   const settings = deps.settings ?? new MemoryFleetSettingsStore();
   const adminStore = deps.adminSettings ?? new InMemoryAdminSettingsStore();
   const fetchFn = deps.fetch ?? globalThis.fetch;
@@ -799,6 +804,63 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         );
         return send(res, 200, approval);
       }
+      if (req.method === 'GET' && parts[3] === 'team' && parts.length === 4)
+        return send(res, 200, { productId: id, team: product.team });
+      if (req.method === 'PUT' && parts[3] === 'team' && parts.length === 4) {
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        const bodyTeam = (await body(req)) as { team?: TeamMember[] };
+        const updated = await deps.registry.setTeam(id, bodyTeam.team ?? []);
+        return send(res, 200, { productId: id, team: updated.team });
+      }
+
+      if (parts[3] === 'items') {
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        const team = product.team ?? [];
+        const roles = config.approval_rule.roles;
+        if (req.method === 'POST' && parts.length === 4) {
+          const input = (await body(req)) as { id?: string; version?: number };
+          const item = approvals.putItem(id, String(input.id ?? ''), Number(input.version ?? 1));
+          return send(res, 201, item);
+        }
+        const itemId = parts[4] ?? '';
+        if (!itemId) return send(res, 404, { error: 'not_found' });
+        if (req.method === 'GET' && parts.length === 5) {
+          const item = approvals.getItem(id, itemId);
+          if (!item) return send(res, 404, { error: 'item_not_found' });
+          return send(res, 200, item);
+        }
+        if (req.method === 'PUT' && parts.length === 5) {
+          const input = (await body(req)) as { version?: number };
+          const item = approvals.putItem(id, itemId, Number(input.version));
+          return send(res, 200, item);
+        }
+        if (parts[5] === 'approvals' && parts.length === 6) {
+          if (req.method === 'POST') {
+            const input = (await body(req)) as ApprovalInput;
+            // The approver is the signed-in person. A memberId in the body is ignored.
+            const rec = approvals.record(id, itemId, {
+              memberId: session.principal,
+              role: input.role,
+              version: Number(input.version),
+            }, team, roles);
+            return send(res, 201, rec);
+          }
+          if (req.method === 'GET') {
+            const item = approvals.getItem(id, itemId);
+            if (!item) return send(res, 404, { error: 'item_not_found' });
+            const list = approvals.list(id, itemId, team, roles);
+            return send(res, 200, {
+              productId: id,
+              itemId,
+              version: item.version,
+              approval_rule: { roles },
+              approvals: list,
+              counting: list.filter((a) => a.decision.counts),
+            });
+          }
+        }
+      }
+
       if (req.method === 'GET' && parts[3] === 'config')
         return send(res, 200, { productId: id, version: latest?.version ?? 0, overrides: latest?.overrides ?? {}, resolved: config });
       if (req.method === 'PUT' && parts[3] === 'config') {
@@ -831,7 +893,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (code === 'lookup_unavailable') return send(res, 503, errorBody(err));
       if (code === 'request_not_found') return send(res, 404, errorBody(err));
       const status =
-        code === 'product_not_found' || code === 'cost_not_found' ? 404
+        code === 'product_not_found' || code === 'cost_not_found' || code === 'item_not_found' ? 404
         : code && /billing_not_approved|billing_withdrawn|product_not_active|billing_forbidden/.test(code) ? 409
         : code && /invalid|rejected|required|module_off|forbidden|unpriced|unavailable|missing/.test(code) ? 400
         : 500;
