@@ -6,7 +6,8 @@ screen. The story then carries Given / When / Then UX acceptance criteria that m
 request for a mockup of the new screen. This file is the grooming path only. The optional role itself, and the
 UX verdict on pull requests, are separate.
 
-The shared config key is `fleet.uxDesigner` (optional, off when unset). See [tunables.md](tunables.md).
+The shared config key is `fleet.uxDesigner` (optional, off when unset or `null`). An object turns the role on.
+See [tunables.md](tunables.md) and [roles.md](roles.md).
 
 ## When Flow wakes the UX Designer
 
@@ -15,7 +16,7 @@ Grooming sits after a story is drafted and before the Definition of Ready check
 
 Flow wakes the UX Designer when **both** of these hold:
 
-1. `fleet.uxDesigner` is set (a truthy value: `true`, or a non-empty agent id).
+1. `fleet.uxDesigner` is set (an object; unset or `null` means the role is off).
 2. The story **adds a new screen**.
 
 A story adds a new screen when any of these is true:

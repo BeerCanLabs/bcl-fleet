@@ -23,6 +23,7 @@ node src/workonline/cli.ts check-docs                               # work-onlin
 node src/workonline/cli.ts check test/fixtures/workonline-run.json  # board, resume, push gate
 node src/setup/cli.ts --answer no-draft --out-dir /tmp/fleet-setup   # DRAFT add-on setup step
 node src/uxdesigner/cli.ts demo             # Flow wakes the UX Designer; it loads its skill and replies
+node src/uxoptional/cli.ts demo             # Fleet without UX Designer unchanged
 ```
 
 | Area | File | Status |
@@ -56,6 +57,7 @@ node src/uxdesigner/cli.ts demo             # Flow wakes the UX Designer; it loa
 | Fleet admin settings (company name, cloud, new-product GitHub and board rules) | `src/admin/` | Done; names and rules only, never secrets |
 | Admin settings and new-product plan pages | `src/ui/html.ts`, `/ui/admin/settings`, `/ui/setup` | Admin saves settings and sees them; a missing setting is named on brand-new product setup |
 | UX Designer live wake (Flow wakes the agent; it loads its skill and replies; no merge or deploy) | `src/uxdesigner/` | Done for the live-agent demo; model stays unset until chosen |
+| UX Designer optionality check (fleet without the role grooms and reviews a UI story as today) | `src/uxoptional/` | Done for the merge demo; model and verdict policy stay unset |
 
 Rules this package follows: no secrets in files or config (writes with secret-shaped values return `secret_rejected`),
 no harness host names or ids, every tunable comes from config with code defaults.

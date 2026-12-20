@@ -62,3 +62,6 @@ On a fleet with `fleet.uxDesigner` set (model left unset):
 3. The reply and the permission report show it cannot merge or deploy.
 
 Reference runtime: `portal/src/uxdesigner/` (`node portal/src/uxdesigner/cli.ts demo`).
+
+A fleet that does not set `fleet.uxDesigner` is checked separately: grooming and review stay as they are
+today ([ux-designer-optional.md](ux-designer-optional.md)).

@@ -7,7 +7,7 @@
 
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
-import { resolveConfig, validateConfig, uxDesignerConfigured, type ConfigOverrides } from '../config/schema.ts';
+import { resolveConfig, validateConfig, uxDesignerEnabled, type ConfigOverrides } from '../config/schema.ts';
 import { parseFrontMatter } from '../dor/validate.ts';
 import { addsNewScreen, applyUxGrooming, checkUxGrooming, shouldWakeUxDesigner } from './groom.ts';
 
@@ -21,7 +21,7 @@ if (!cmd || !storyPath || !['classify', 'groom', 'check'].includes(cmd)) {
 }
 
 const overrides: ConfigOverrides = configPath ? (parse(readFileSync(configPath, 'utf8')) as ConfigOverrides) : {};
-if (flags.has('--ux-designer')) overrides.fleet = { ...(overrides.fleet ?? {}), uxDesigner: true };
+if (flags.has('--ux-designer')) overrides.fleet = { ...(overrides.fleet ?? {}), uxDesigner: {} };
 const config = resolveConfig(overrides);
 const cfgErrors = validateConfig(config);
 if (cfgErrors.length) {
@@ -35,7 +35,7 @@ const header = parseFrontMatter(markdown);
 if (cmd === 'classify') {
   const wake = shouldWakeUxDesigner(header, config);
   console.log(JSON.stringify({
-    uxDesigner: uxDesignerConfigured(config),
+    uxDesigner: uxDesignerEnabled(config),
     new_screen: addsNewScreen(header),
     wake,
   }));

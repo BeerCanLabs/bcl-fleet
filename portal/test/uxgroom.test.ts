@@ -10,7 +10,7 @@ const existing = readFileSync(new URL('../../process/templates/examples/story.ex
 const neu = readFileSync(new URL('../../process/templates/examples/story-new-screen.example.md', import.meta.url), 'utf8');
 const epicMd = readFileSync(new URL('../../process/templates/examples/epic.example.md', import.meta.url), 'utf8');
 const mapYaml = readFileSync(new URL('../../process/templates/examples/epic-map-40.yaml', import.meta.url), 'utf8');
-const withUx = resolveConfig({ fleet: { uxDesigner: true } });
+const withUx = resolveConfig({ fleet: { uxDesigner: {} } });
 const ctx = (): EpicContext => ({
   epic: parseFrontMatter(epicMd),
   map: parseEpicMap(mapYaml),

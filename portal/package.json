@@ -20,7 +20,8 @@
     "work-online": "node src/workonline/cli.ts",
     "setup:draft": "node src/setup/cli.ts",
     "sdlc-map": "node ../packages/map-design-system/src/cli.ts",
-    "ux-designer-live": "node src/uxdesigner/cli.ts demo"
+    "ux-designer-live": "node src/uxdesigner/cli.ts demo",
+    "ux-optional": "node src/uxoptional/cli.ts demo"
   },
   "dependencies": {
     "yaml": "^2.6.0"

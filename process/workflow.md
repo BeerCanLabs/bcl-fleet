@@ -12,7 +12,9 @@ Flow (conductor / Scrum Master), Cody (coder), Rev (reviewer, with jurors), opti
 optionally the UX Designer. The UX Designer is off unless `fleet.uxDesigner` is set ([roles.md](roles.md)).
 When `fleet.uxDesigner` is set, Flow also brings the UX Designer into grooming for a story that adds a new
 screen ([ux-grooming.md](ux-grooming.md)). When it is on, Flow can wake it; the agent starts, loads its skill, and replies, with no merge or deploy rights
-([ux-designer-live.md](ux-designer-live.md)). Tessa (QA engineer) is defined in [qa-contract.md](qa-contract.md);
+([ux-designer-live.md](ux-designer-live.md)), and wakes it for a UX verdict on a pull request that changes a
+screen ([ux-verdict.md](ux-verdict.md)). When `fleet.uxDesigner` is unset, grooming and review stay as they
+are today ([ux-designer-optional.md](ux-designer-optional.md)). Tessa (QA engineer) is defined in [qa-contract.md](qa-contract.md);
 she is not in the MLP required set.
 See [roles.md](roles.md). The product owner (PO) and the product's DoR signers are people.
 
@@ -108,7 +110,7 @@ flowchart TD
     tests, desktop and mobile screenshots, and an accessibility check, then posts approve, or changes requested
     with the checklist rows that failed ([ux-verdict.md](ux-verdict.md)). This sits next to Rev's review and does
     not replace it. Whether the verdict is required or advisory is still open, so this step does not change the
-    merge gate.
+    merge gate. When `fleet.uxDesigner` is unset, this step is skipped.
 12. **Send-back loop.** A kept blocker or bug returns the PR to Cody with the findings. Nits are posted as notes and
     never return the PR. An `owner-decision` finding never returns the PR: Cody writes the safe placeholder and
     lists the question on the PR ([review-loop.md](review-loop.md)). A finding that contradicts the previous round

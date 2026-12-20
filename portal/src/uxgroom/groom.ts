@@ -2,7 +2,7 @@
 // fleet.uxDesigner is set, and write Given/When/Then UX criteria plus a mockup request onto the story.
 
 import { parse, stringify } from 'yaml';
-import { type ProductConfig, DEFAULTS, uxDesignerConfigured } from '../config/schema.ts';
+import { type ProductConfig, DEFAULTS, uxDesignerEnabled } from '../config/schema.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
 
 export interface UxCriterion {
@@ -61,7 +61,7 @@ export function screenName(header: Record<string, unknown>): string {
 
 /** Flow wakes the UX Designer only when the role is configured and the story adds a new screen. */
 export function shouldWakeUxDesigner(header: Record<string, unknown>, config: ProductConfig = DEFAULTS): boolean {
-  return uxDesignerConfigured(config) && addsNewScreen(header);
+  return uxDesignerEnabled(config) && addsNewScreen(header);
 }
 
 function nextAcId(existing: Array<Record<string, unknown>>): string {
@@ -165,7 +165,7 @@ function renderMarkdown(header: Record<string, unknown>, body: string): string {
 export function applyUxGrooming(markdown: string, config: ProductConfig = DEFAULTS): GroomResult {
   const { header, body } = splitMarkdown(markdown);
   assertNoSecrets(header);
-  if (!uxDesignerConfigured(config)) {
+  if (!uxDesignerEnabled(config)) {
     return { woke: false, skipped: 'fleet.uxDesigner is unset', markdown, criteria: [], mockup_request: null };
   }
   if (!addsNewScreen(header)) {
@@ -202,7 +202,7 @@ export function applyUxGrooming(markdown: string, config: ProductConfig = DEFAUL
 
 /** DoR errors for UX grooming. Empty when the UX Designer is unset or the story is not a new screen. */
 export function checkUxGrooming(header: Record<string, unknown>, config: ProductConfig = DEFAULTS): string[] {
-  if (!uxDesignerConfigured(config) || !addsNewScreen(header)) return [];
+  if (!uxDesignerEnabled(config) || !addsNewScreen(header)) return [];
   const e: string[] = [];
   const ux = asRecord(header.ux);
   const criteria = Array.isArray(ux?.criteria) ? (ux!.criteria as Array<Record<string, unknown>>) : [];
