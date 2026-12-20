@@ -267,6 +267,57 @@ factory's checks, so it cannot be adopted on a real factory. Neither change belo
 adoption cannot succeed, Archie still receives the intent map skill's `SKILL.md` with each PRD from the Product
 Portal ([archie-intent-map.md](../archie-intent-map.md)).
 
+### Intent Map as a core skill, and how it updates automatically
+
+Dale said on December 20, 2026, at about 1:02 PM MST: "the fleet ships with Intent Map as a core skill for the
+planning work with Archie" and "it should auto update to the latest intent map". At 12:58 PM MST he said to use
+the latest version of the intent-map skill moving forward.
+
+**Core skill.** The fleet ships the whole intent map skill, unchanged, in `skills/intent-map`. It is the skill
+Archie plans with: the Product Portal sends its `SKILL.md` to Archie with each PRD, the install gives Archie
+`intent-map`, and the factory package is built from it.
+
+**How auto-update works.** The fleet gets the newest intent map without a person copying files:
+
+1. **Sync into the repo.** `node scripts/sync-intent-map.mjs` reads the latest commit on `main` of
+   `BeerCanLabs/intent-map`, replaces `skills/intent-map` with that commit's whole tree, unchanged, and records
+   the full commit and time in `skills/intent-map/SOURCE.md`. It also updates the commit and skill version
+   recorded in the installer's definition, the published fleet definition and `factory/intent-map/skill.yaml`.
+   `--check` only reports whether the vendored copy is the latest. The sync never changes a file of the skill.
+2. **Resolve at install time.** The one command, `factory fleet install`, `factory fleet upgrade` and
+   `factory fleet status` each look up the latest commit on `main` of `BeerCanLabs/intent-map` from GitHub.
+   - When it is the vendored commit, the vendored copy is used.
+   - When it is newer, the run downloads that commit's archive from GitHub, checks that the archive is that
+     commit, and uses it. The downloaded copy is kept in the fleet's local state folder, and the factory package
+     for `intent-map` is built from it next to that copy. The repo's own files are not changed by an install.
+   - The Product Portal sends Archie the `SKILL.md` of the copy resolved this way, so Archie plans with the latest
+     intent map even when the repo's vendored copy is older.
+3. **When it runs.** On every install, upgrade and status run, and every time the Product Portal starts an Archie
+   run for a PRD (a lookup is reused for a few minutes). The sync into the repo runs when someone or a scheduled
+   job runs it; the fleet's CI has no schedule, so it is not what keeps an installed fleet current. The install-time
+   resolution is.
+4. **When the latest version can't be fetched.** When GitHub cannot be reached, refuses, or returns something that
+   is not the commit it named, the run uses the newest copy it already has: a copy downloaded by an earlier run
+   when that is newer than the vendored copy, otherwise the vendored copy. The run carries on and reports that the
+   latest intent map could not be checked, with the reason. `BCL_INTENT_MAP_UPDATE=off` turns the lookup off and
+   uses the vendored copy. `BCL_INTENT_MAP_SOURCE=<folder>` points at a local clone of `BeerCanLabs/intent-map`
+   instead of GitHub.
+5. **How the version in use is reported.** Install, upgrade and status print one line, for example
+   `Intent Map skill (Archie): intent-map 3.0.0 from BeerCanLabs/intent-map main at 1525ddb (latest on main,
+   downloaded at install; the repo vendors 14bf61e)`, or say that the latest could not be checked and which copy is
+   used. `--json` includes it as `intentMap`. The Product Portal records the intent-map commit on each Archie run.
+   `node scripts/sync-intent-map.mjs --check` reports the vendored commit and the latest on `main`.
+
+**Registering the package on the factory.** Checked in the factory repository (`BeerCanLabs` agent factory,
+`origin/main` at `ed9591f`, December 20, 2026): a skill package is registered with `POST /api/v1/registry/skills`
+(`application/gzip`). Registration needs `skills.register`, which admins hold, and which a person who owns an agent
+or has the `skills.register` group role also holds. A registered version is `pending` until the factory's skill
+checks pass, and only a factory admin can approve it (`skills.decide`). A version number can be registered only
+once; versions are immutable. The intent map skill keeps its own version `3.0.0` across commits, so a newer commit
+cannot be registered as `intent-map` 3.0.0 once 3.0.0 is registered. While the factory's skill check refuses the
+package (below), registering it cannot lead to an adoption, so the install does not register it. The install
+reports the resolved intent-map commit and builds its package.
+
 ### An earlier install
 
 An install records the definition it used. A later run of the one command, or `factory fleet upgrade`, uses the
