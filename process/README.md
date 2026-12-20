@@ -34,6 +34,6 @@ against it. It has no code and names no harness.
 | [tunables.md](tunables.md) | Every per-product setting and its default |
 | [secrets-rule.md](secrets-rule.md) | The hard rule: never write a secret to text or agent-readable storage |
 | [scale.md](scale.md) | One pull request, story, or product event stays on that repo; recovery is per product or bounded |
-| [cost.md](cost.md) | Optional cost module: billing approval, activation, start check, charges, team cost approval |
+| [cost.md](cost.md) | Optional cost module: billing approval, activation, start check, charges, estimates, team cost approval |
 | [../docs/RULE_OWNERS.md](../docs/RULE_OWNERS.md) | Which rules an agent may adjust without asking (rule-owner markers) |
 | [templates/](templates/) | DoR templates (story, epic, epic map, phase), JSON Schemas and a validator |

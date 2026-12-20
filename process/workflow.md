@@ -80,7 +80,8 @@ flowchart TD
    proposes the Ready stories of this phase's slices whose dependencies are already demoed and accepted. Flow
    checks `phase.budget_usd`. Flow checks `phase.duration_hours` only when the owner set a time box for this phase
    at start and that value is on the phase issue; otherwise Flow reports the sum of story estimates and does not
-   refuse, trim, or split work to fit a clock. The PO confirms. The confirmed list, the estimate, and the time box
+   refuse, trim, or split work to fit a clock. When the optional cost module is listed, Finley estimates the plan
+   from each agent's live factory model and the factory model list ([cost.md](cost.md)). The PO confirms. The confirmed list, the estimate, and the time box
    (or unset) go on the phase issue. A slice is not held until the whole previous phase is accepted.
 7. **Assign.** Flow assigns one story at a time to Cody. Cody never picks up work on its own. When the optional cost module is listed, Flow starts the work only if the product is active and billing is approved on that cost center ([cost.md](cost.md)). Cody is one coder
    for both layers. Independent stories (no dependency between them) may be assigned without waiting on each

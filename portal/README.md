@@ -60,6 +60,7 @@ node src/uxoptional/cli.ts demo             # Fleet without UX Designer unchange
 | UX Designer live wake (Flow wakes the agent; it loads its skill and replies; no merge or deploy) | `src/uxdesigner/` | Done for the live-agent demo; model stays unset until chosen |
 | UX Designer optionality check (fleet without the role grooms and reviews a UI story as today) | `src/uxoptional/` | Done for the merge demo; model and verdict policy stay unset |
 | Billing approval, activation, start check, team cost approval | `src/cost/billing.ts` | With `cost` listed: `POST /api/products/:id/billing/approve`, `POST .../activate`, `POST /api/runs/start`, `POST .../costs/:runId/approve`. Activation and start require approved billing on the product cost center. Module off skips those checks. Estimates are a later slice. |
+| Finley estimates from live factory models and catalog prices | `src/cost/estimates.ts`, `src/cost/factory.ts` | `POST /api/products/:id/estimates` asks Finley. Role models come from each agent's live factory configuration; prices come from the factory model list; the estimate names those sources. A missing price fails and names the model. Tests inject a factory double. |
 
 Rules this package follows: no secrets in files or config (writes with secret-shaped values return `secret_rejected`),
 no harness host names or ids, every tunable comes from config with code defaults.
