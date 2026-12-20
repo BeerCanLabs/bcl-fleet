@@ -102,6 +102,15 @@ Each unfinished item names the GA gap it belongs to. The step ends with buttons:
 | P7 | Who is the product manager? | Same as P6. | product `pm`, as the factory identity |
 | P8 | Recap. | Buttons: **Save**, and **Change** for each answer. | registers the product and starts Flow's run, as today |
 
+After **Save**, Flow's run for a brand-new product uses the fleet configuration saved in the chat (GitHub
+organization, repo naming rule, visibility, template, base branch, required checks, board naming rule,
+columns and board to copy). The portal process uses those saved settings unless a deployment supplies its
+own defaults. When the saved backlog tool is **Jira**, the plan says so, and also says that Flow creates a
+GitHub Projects board for a brand-new product today; creating a Jira project is not built yet.
+
+After **Save**, the chat shows Flow's run in time order and never contradicts itself: while the run is going
+it shows the progress text, and when the run has finished it shows the result (or the failure). For an existing project the result says that Flow onboarded <product> on <repo>, not that it is still onboarding it.
+
 The signed-in person's GitHub repositories are not listed yet. Sign-in now identifies a real factory
 person, but the portal does not keep that person's factory access after sign-in, and it has no GitHub
 sign-in of its own. Until then the repository list is the repositories already registered in the portal,

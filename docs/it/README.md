@@ -21,7 +21,7 @@ Not for product teams.
    means `https:`, or `http:` on `127.0.0.1` or `localhost`. Optionally set `PORTAL_FACTORY_CLIENT_ID` to a client
    registered with the factory; otherwise the portal registers itself. Do not set `PORTAL_DEV_TYPED_LOGIN` on a
    deployed portal; it is ignored anyway once `PORTAL_FACTORY_URL` is set. See [portal-sign-in.md](../portal-sign-in.md).
-6. **Fleet admin settings.** A fleet admin opens `/ui/admin/settings` and saves the company name (the portal
+6. **Fleet admin settings.** A fleet admin answers Flow's fleet configuration questions in the guided chat at `/ui/setup` and saves the company name (the portal
    wordmark), the cloud section (target, region, environment), and the new-product GitHub and board rules.
    Settings hold names and rules only. Never put a key, token or other secret in them. Thanos, the fleet's
    CloudOps agent, provisions the cloud infrastructure a product needs, using cloud credentials and an environment
