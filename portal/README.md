@@ -27,6 +27,7 @@ node src/workonline/cli.ts check test/fixtures/workonline-run.json  # board, res
 node src/setup/cli.ts --answer no-draft --out-dir /tmp/fleet-setup   # DRAFT add-on setup step
 node src/uxdesigner/cli.ts demo             # Flow wakes the UX Designer; it loads its skill and replies
 node src/uxoptional/cli.ts demo             # Fleet without UX Designer unchanged
+node src/grooming/cli.ts propose ../process/templates/examples/prd.example.md --role product
 ```
 
 | Area | File | Status |
@@ -45,6 +46,7 @@ node src/uxoptional/cli.ts demo             # Fleet without UX Designer unchange
 | Grooming role views and explicit-instruction approval posting | `src/grooming/` | Done; counting approvals is the approve slice |
 | UX grooming (new-screen classify, UX criteria, mockup request) | `src/uxgroom/` | Done; runs only when `fleet.uxDesigner` is set |
 | Work-online checker (board column vs real state, resume from GitHub, stop if nowhere to push) | `src/workonline/` | Done |
+| Archie proposes epics and an epic map from a PRD | `src/grooming/propose.ts` | Done; proposals stay `proposed` and are shown through the role views |
 | Install links per agent identity (Flow, Cody, Rev, Archie if enabled) | `src/github/identities.ts` | Done; `state` nonce issuing/verification is stubbed (random UUID, not stored) |
 | Green check per identity per repo | `src/github/validate.ts` | Done against the `InstallationInspector` interface |
 | Standalone adapter (app JWT client + `TokenBroker` probe) | `src/github/adapters/standalone.ts` | Wiring done; `AppClient` (JWT signing) is a stub interface for the adopter |

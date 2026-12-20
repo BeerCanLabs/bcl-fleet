@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/BeerCanLabs/bcl-fleet/process/templates/prd.schema.json",
+  "title": "Product requirements document handed to Archie",
+  "type": "object",
+  "required": ["kind", "template", "product", "title", "scope", "outcomes"],
+  "properties": {
+    "kind": { "const": "prd" },
+    "template": { "const": "prd-v1" },
+    "product": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,62}$" },
+    "repo": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" },
+    "title": { "type": "string", "minLength": 3, "maxLength": 120 },
+    "scope": {
+      "type": "object",
+      "required": ["in", "out"],
+      "properties": {
+        "in": { "type": "array", "items": { "type": "string" } },
+        "out": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "outcomes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "outcome", "success_measure", "capabilities"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1, "maxLength": 32 },
+          "title": { "type": "string", "minLength": 3, "maxLength": 120 },
+          "outcome": { "type": "string", "minLength": 10 },
+          "success_measure": { "type": "string", "minLength": 5 },
+          "why": { "type": "string" },
+          "capabilities": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["id", "title", "story", "demo_line", "depends_on"],
+              "properties": {
+                "id": { "type": "string", "minLength": 1, "maxLength": 32 },
+                "title": { "type": "string", "minLength": 3, "maxLength": 48 },
+                "story": { "type": "string", "minLength": 10 },
+                "demo_line": { "type": "string", "minLength": 10, "maxLength": 200 },
+                "depends_on": { "type": "array", "items": { "type": "string" } },
+                "user_facing": { "type": "boolean" },
+                "design": { "type": "string" },
+                "architecture": { "type": "string" },
+                "security": { "type": "string" },
+                "testability": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "description": "YAML front matter of a PRD. Archie proposes epics and an epic map from this file (process/grooming.md)."
+}

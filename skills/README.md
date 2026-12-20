@@ -22,6 +22,7 @@ See [SKILL_SPEC.md](SKILL_SPEC.md) for the format.
 | [sdlc-trio/](sdlc-trio/) | Show a product-team member the grooming view for their role; post an approval only after explicit instruction | contract draft |
 | [ux-groom/](ux-groom/) | At grooming, add UX acceptance criteria and a mockup request for a new-screen story | contract draft |
 | [initiative-map/](initiative-map/) | Check and render an initiative map folder with the same CLI and design system | JSON render via sdlc-map |
+| [archie-groom/](archie-groom/) | Take a PRD, propose epics and an epic map, and send the proposals to the team through the role views | contract draft |
 | [aws-deploy/](aws-deploy/) | Deploy a merged head to an AWS target the adopter declares | contract draft |
 | [frontend/](frontend/) | Front-end conventions Cody follows, plus the preview-link and visual-check Done gate | contract draft |
 | [draft/](draft/) | DRAFT (Deployable Reference Architecture Framework Toolkit) optional add-on | add-on |
