@@ -4,3 +4,4 @@
 - [rev-flip.md](rev-flip.md): jurors review the diff directly; Rev synthesizes.
 - [layering.md](layering.md): product vs instance vs harness vs adopter.
 - [onboarding.md](onboarding.md): v1 onboarding flow; [it/](it/) for IT, [product-teams/](product-teams/) for product teams.
+- Cost charges: with the optional `cost` module listed, a finished run's cost is charged to the product's `costCenter`. See `portal/src/cost/charges.ts`. Approval and estimates are later slices.

@@ -23,6 +23,7 @@ node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
 | Standalone adapter (app JWT client + `TokenBroker` probe) | `src/github/adapters/standalone.ts` | Wiring done; `AppClient` (JWT signing) is a stub interface for the adopter |
 | Factory adapter (gatekeeper delegates) | `src/github/adapters/factory.ts` | Wiring done; `GatekeeperClient` supplied by the harness |
 | Registration UI + JSON API | `src/ui/registration.html`, `src/server.ts` | Stub: no auth (deployment adds its sign-in), no setup-URL callback, in-memory registry |
+| Finished-run charges to a product cost center (cost module on) | `src/cost/charges.ts` | In-memory ledger. `POST /api/runs/finish` charges when `modules` lists `cost`; `GET /api/cost-centers/:id/charges` reads them. Module off charges nothing. Approval and estimates are later slices. |
 
 Rules this package follows: no secrets in files or config (writes with secret-shaped values return `secret_rejected`),
 no harness host names or ids, every tunable comes from config with code defaults.
