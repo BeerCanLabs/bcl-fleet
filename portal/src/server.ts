@@ -24,6 +24,12 @@ import {
   startWork,
   withdrawBilling,
 } from './cost/billing.ts';
+import { type FactoryEstimateSource, parseRoleAgents, type RoleAgents } from './cost/factory.ts';
+import {
+  askFinleyEstimate,
+  type EstimateStore,
+  InMemoryEstimateStore,
+} from './cost/estimates.ts';
 
 export interface PortalDeps {
   registry: InMemoryProductRegistry;
@@ -36,6 +42,9 @@ export interface PortalDeps {
   modules?: string[];
   charges?: ChargeLedger;
   billing?: BillingStore;
+  estimates?: EstimateStore;
+  factory?: FactoryEstimateSource;
+  roleAgents?: RoleAgents;
 }
 
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
@@ -57,13 +66,20 @@ function errorBody(err: unknown) {
   return { error: e.code ?? 'error', errors: e.errors ?? [e.message ?? 'error'], ...(e.report ? { report: e.report } : {}) };
 }
 
-function billingDeps(deps: PortalDeps, billing: BillingStore) {
-  return { registry: deps.registry, store: billing, modules: deps.modules };
+async function billingDeps(deps: PortalDeps, billing: BillingStore, estimates: EstimateStore, productId?: string) {
+  const latest = productId ? await estimates.latest(productId) : null;
+  return {
+    registry: deps.registry,
+    store: billing,
+    modules: deps.modules,
+    estimate: latest ? { estimateId: latest.estimateId, totalExpectedUsd: latest.totalExpectedUsd } : null,
+  };
 }
 
 export function createPortal(deps: PortalDeps) {
   const charges = deps.charges ?? new InMemoryChargeLedger();
   const billing = deps.billing ?? new InMemoryBillingStore();
+  const estimates = deps.estimates ?? new InMemoryEstimateStore();
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://portal.local');
@@ -75,7 +91,7 @@ export function createPortal(deps: PortalDeps) {
       if (parts[0] !== 'api') return send(res, 404, { error: 'not_found' });
 
       if (parts[1] === 'runs' && req.method === 'POST' && parts[2] === 'start' && parts.length === 3) {
-        const result = await startWork((await body(req)) as never, billingDeps(deps, billing));
+        const result = await startWork((await body(req)) as never, await billingDeps(deps, billing, estimates));
         return send(res, 200, result);
       }
       if (parts[1] === 'runs' && req.method === 'POST' && parts[2] === 'finish' && parts.length === 3) {
@@ -84,7 +100,12 @@ export function createPortal(deps: PortalDeps) {
           ledger: charges,
           modules: deps.modules,
         });
-        if (result.charge) await noteChargeForApproval(result.charge, billingDeps(deps, billing));
+        if (result.charge) {
+          await noteChargeForApproval(
+            result.charge,
+            await billingDeps(deps, billing, estimates, result.charge.productId),
+          );
+        }
         return send(res, 200, result);
       }
       if (parts[1] === 'cost-centers' && req.method === 'GET' && parts[3] === 'charges' && parts.length === 4) {
@@ -98,7 +119,10 @@ export function createPortal(deps: PortalDeps) {
         const input = (await body(req)) as { pm?: string };
         const product = await deps.registry.register(input as never, config.repos.max_per_product);
         if (costModuleOn(deps.modules)) {
-          await requestBilling({ productId: product.productId, requestedBy: product.pm }, billingDeps(deps, billing));
+          await requestBilling(
+            { productId: product.productId, requestedBy: product.pm },
+            await billingDeps(deps, billing, estimates, product.productId),
+          );
         }
         const links = installLinks(deps.apps, identitiesFor(config.agents.optional), () => randomUUID());
         return send(res, 201, { product, installLinks: links });
@@ -110,18 +134,18 @@ export function createPortal(deps: PortalDeps) {
       const config = resolveConfig(latest?.overrides ?? {});
 
       if (req.method === 'GET' && parts.length === 3)
-        return send(res, 200, { product, ...(await productCostView(id, billingDeps(deps, billing))) });
+        return send(res, 200, { product, ...(await productCostView(id, await billingDeps(deps, billing, estimates, id))) });
       if (req.method === 'POST' && parts[3] === 'activate' && parts.length === 4) {
-        return send(res, 200, await activateProduct({ productId: id }, billingDeps(deps, billing)));
+        return send(res, 200, await activateProduct({ productId: id }, await billingDeps(deps, billing, estimates, id)));
       }
       if (req.method === 'GET' && parts[3] === 'billing' && parts.length === 4) {
-        return send(res, 200, await productCostView(id, billingDeps(deps, billing)));
+        return send(res, 200, await productCostView(id, await billingDeps(deps, billing, estimates, id)));
       }
       if (req.method === 'POST' && parts[3] === 'billing' && parts[4] === 'approve' && parts.length === 5) {
         const payload = (await body(req)) as { approvedBy?: string };
         const record = await approveBilling(
           { productId: id, approvedBy: payload.approvedBy ?? deps.actor(req) },
-          billingDeps(deps, billing),
+          await billingDeps(deps, billing, estimates, id),
         );
         return send(res, 200, record);
       }
@@ -129,18 +153,41 @@ export function createPortal(deps: PortalDeps) {
         const payload = (await body(req)) as { withdrawnBy?: string };
         const record = await withdrawBilling(
           { productId: id, withdrawnBy: payload.withdrawnBy ?? deps.actor(req) },
-          billingDeps(deps, billing),
+          await billingDeps(deps, billing, estimates, id),
         );
         return send(res, 200, record);
       }
+      if (req.method === 'GET' && parts[3] === 'estimates' && parts.length === 4) {
+        return send(res, 200, { productId: id, estimate: await estimates.latest(id) });
+      }
+      if (req.method === 'POST' && parts[3] === 'estimates' && parts.length === 4) {
+        const payload = (await body(req)) as { stories?: number; deployPoints?: number; jurorCount?: number };
+        const estimate = await askFinleyEstimate(
+          {
+            productId: id,
+            stories: payload.stories ?? 1,
+            deployPoints: payload.deployPoints,
+            jurorCount: payload.jurorCount,
+          },
+          {
+            registry: deps.registry,
+            factory: deps.factory,
+            roleAgents: deps.roleAgents,
+            store: estimates,
+            modules: deps.modules,
+            nextId: () => randomUUID(),
+          },
+        );
+        return send(res, 200, estimate);
+      }
       if (req.method === 'GET' && parts[3] === 'costs' && parts.length === 4) {
-        return send(res, 200, await productCostView(id, billingDeps(deps, billing)));
+        return send(res, 200, await productCostView(id, await billingDeps(deps, billing, estimates, id)));
       }
       if (req.method === 'POST' && parts[3] === 'costs' && parts[5] === 'approve' && parts.length === 6) {
         const payload = (await body(req)) as { approvedBy?: string };
         const approval = await approveCost(
           { productId: id, runId: decodeURIComponent(parts[4] ?? ''), approvedBy: payload.approvedBy ?? deps.actor(req) },
-          billingDeps(deps, billing),
+          await billingDeps(deps, billing, estimates, id),
         );
         return send(res, 200, approval);
       }
@@ -160,7 +207,7 @@ export function createPortal(deps: PortalDeps) {
       const status =
         code === 'product_not_found' || code === 'cost_not_found' ? 404
         : code && /billing_not_approved|billing_withdrawn|product_not_active|billing_forbidden/.test(code) ? 409
-        : code && /invalid|rejected|required|module_off|forbidden/.test(code) ? 400
+        : code && /invalid|rejected|required|module_off|forbidden|unpriced|unavailable|missing/.test(code) ? 400
         : 500;
       send(res, status, errorBody(err));
     }
@@ -184,5 +231,9 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     modules: (process.env.PORTAL_MODULES ?? '').split(',').map((s) => s.trim()).filter(Boolean),
     charges: new InMemoryChargeLedger(),
     billing: new InMemoryBillingStore(),
+    estimates: new InMemoryEstimateStore(),
+    roleAgents: parseRoleAgents(
+      process.env.PORTAL_ROLE_AGENTS ? JSON.parse(process.env.PORTAL_ROLE_AGENTS) : null,
+    ) ?? undefined,
   }).listen(port, () => console.log(`portal stub on http://localhost:${port}`));
 }

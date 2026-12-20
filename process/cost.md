@@ -26,4 +26,18 @@ same cost center that later receives the product's charges.
 4. Starting work is refused when billing is missing or withdrawn. The refusal is reported on the product.
 5. After a run finishes, its cost is charged to the product's cost center. The team then approves that cost.
 
-Estimates on a PRD or a phase ticket are a later slice and are not part of this rule yet.
+### Estimates
+
+Finley estimates a plan from live factory configuration and the factory model list. There is no hard-coded
+default model table and no hard-coded price table.
+
+1. Ask Finley for an estimate.
+2. Each role's model is that agent's live factory configuration. The estimate names that source, and names the
+   ledger sighting when the factory ledger has one.
+3. Prices come from the factory model list, the same catalog the ledger bills from. The estimate names that source.
+4. Jurors are priced as the models Rev actually picks jurors from.
+5. A subscription model priced at $0 counts as $0.
+6. If a model has no price in the factory model list, the estimate fails and names the model. It does not guess
+   or fall back to a default price.
+7. Changing an agent's configured model changes the estimate.
+8. The latest estimate feeds the cost approval the team signs off.

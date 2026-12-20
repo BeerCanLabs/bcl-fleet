@@ -1,6 +1,7 @@
 // Billing approval, product activation, work start, and team cost approval for the optional cost module.
 // Charges land on the product's cost center (see charges.ts). Billing approval is for that same cost center:
-// a product activates and starts work only when billing on that center is approved. Estimates are a later demo.
+// a product activates and starts work only when billing on that center is approved.
+// Finley estimates feed the cost approval the team signs off (see estimates.ts).
 
 import { assertNoSecrets } from '../secrets/detect.ts';
 import type { Product } from '../registry/product.ts';
@@ -28,6 +29,9 @@ export interface CostApproval {
   status: CostApprovalStatus;
   approvedBy: string | null;
   updatedAt: string;
+  /** Latest Finley estimate the team saw when this cost was recorded or approved. */
+  estimateId: string | null;
+  estimateUsd: number | null;
 }
 
 export interface ProductWorkState {
@@ -144,6 +148,8 @@ export interface BillingDeps {
   store: BillingStore;
   modules?: readonly string[];
   now?: () => string;
+  /** Latest Finley estimate for the product; feeds the cost the team signs off. */
+  estimate?: { estimateId: string; totalExpectedUsd: number } | null;
 }
 
 function nowOf(deps: BillingDeps): string {
@@ -406,6 +412,8 @@ export async function noteChargeForApproval(charge: CostCharge, deps: BillingDep
     status: 'pending',
     approvedBy: null,
     updatedAt: nowOf(deps),
+    estimateId: deps.estimate?.estimateId ?? null,
+    estimateUsd: deps.estimate?.totalExpectedUsd ?? null,
   });
 }
 
@@ -437,6 +445,8 @@ export async function approveCost(
     status: 'approved',
     approvedBy,
     updatedAt: nowOf(deps),
+    estimateId: deps.estimate?.estimateId ?? approval.estimateId ?? null,
+    estimateUsd: deps.estimate?.totalExpectedUsd ?? approval.estimateUsd ?? null,
   });
 }
 
@@ -445,6 +455,7 @@ export async function productCostView(productId: string, deps: BillingDeps): Pro
   work: ProductWorkState;
   billing: BillingRecord | null;
   costs: CostApproval[];
+  estimate: { estimateId: string; totalExpectedUsd: number } | null;
 }> {
   await loadProduct(deps, productId);
   return {
@@ -452,5 +463,6 @@ export async function productCostView(productId: string, deps: BillingDeps): Pro
     work: await deps.store.getWork(productId),
     billing: await deps.store.getBilling(productId),
     costs: await deps.store.listCostApprovals(productId),
+    estimate: deps.estimate ?? null,
   };
 }
