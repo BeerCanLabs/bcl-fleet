@@ -1,0 +1,111 @@
+# Product Portal sign-in
+
+This page is the sign-in design for the Product Portal. It closes GA gap 10 in [ga.md](ga.md):
+"Sign-in to the Product Portal, which setup, registration and approvals depend on, identifies a real person."
+Ticket: BeerCanLabs/bcl-fleet#104.
+
+## Intent
+
+A portal session is created only for a person whose identity the BCL Agent Factory has verified.
+A name typed into the portal proves nothing and must never create a session on a deployed portal.
+
+The portal is deployed with the factory, so it trusts the factory's sign-in. The portal has no
+passwords, no user list and no identity provider of its own.
+
+## How the factory authenticates people
+
+Checked in `BeerCanLabs/agent-factory` at `6a19d5c` and against the running factory on December 20, 2026.
+
+- **People sign in at the factory's `/login` page** with one of the identity providers the factory
+  admin configured: Google, Meta, Cloudflare, Microsoft Entra or a generic OIDC provider
+  (`packages/control-plane/src/login.ts`). The factory accepts only a verified email.
+- **Browser sessions** are the factory's own `factory_session` cookie. It is host-only (it names no
+  domain), so a browser never sends it to another host such as `portal.<domain>`.
+- **The factory is an OAuth 2.1 authorization server** (`packages/control-plane/src/mcp-oauth.ts`).
+  Its metadata is at `/.well-known/oauth-authorization-server` and `/.well-known/openid-configuration`.
+  Public clients register themselves (`POST /api/v1/auth/register`, dynamic client registration).
+  Registered redirect URIs may be any `https:` URL, or `http:` on `127.0.0.1` or `localhost`.
+  PKCE with S256 is required. The authorize step sends a person who is not signed in to `/login`,
+  and asks the person to approve access for the client (consent) unless an admin marked the client
+  trusted.
+- **Access tokens** are bound to a resource: `<issuer>/api` for the factory API, or `<issuer>/mcp`.
+  When the client names no resource, the token is for `<issuer>/mcp` only and the API refuses it.
+- **No ID token and no userinfo endpoint.** The factory's own design note
+  (`docs/design/fleet-installer-factory-contract.md`, section 6, in `agent-factory`) says a client
+  learns who signed in by calling `GET /api/v1/whoami` with the person's access token for
+  `<issuer>/api`. `200` means the token is valid and `actor` is the person.
+- **The CLI and the fleet installers** sign in through the same factory login (loopback PKCE) or a
+  device code, and then call the API with the token they received.
+
+## Design
+
+The portal is an OAuth 2.1 public client of the factory, using the authorization code flow with PKCE.
+
+1. A person who is not signed in opens a portal page and is sent to `/auth/login`.
+2. `/auth/login` shows one button, **Sign in with the Agent Factory**. There is no name field.
+3. The button goes to `GET /auth/factory/start`. The portal makes a random `state` and a PKCE
+   verifier, keeps them on the server with the page to return to, binds them to the browser with a
+   short-lived `HttpOnly` cookie, and redirects the browser to the factory's authorization endpoint
+   with `response_type=code`, the portal's client id, `redirect_uri=<portal>/auth/callback`,
+   `state`, the S256 challenge and `resource=<issuer>/api`.
+4. The factory signs the person in with its own login page if needed, and asks them to approve
+   access. It redirects back to `GET /auth/callback?code=...&state=...`.
+5. The callback accepts the answer only when `state` matches a pending sign-in started by this
+   browser, and only once. The portal exchanges the code and the verifier at the factory's token
+   endpoint, then calls `GET /api/v1/whoami` on the factory API with the access token.
+6. Only a `200` from whoami with a non-empty `actor` creates a portal session. The session's
+   principal is that `actor` (for example `user:dale.sackrider`). The portal does not keep the
+   factory access token after this check.
+7. Any failure (refused sign-in, wrong or reused state, failed exchange, whoami not `200`) creates no
+   session and shows the sign-in page again with a plain message.
+
+The portal client id comes from `PORTAL_FACTORY_CLIENT_ID` when the deploying team registered one.
+Otherwise the portal registers itself once with the factory's dynamic client registration, for the
+redirect URI `<portal>/auth/callback`.
+
+### Configuration
+
+| Setting | Meaning |
+|---|---|
+| `PORTAL_FACTORY_URL` | The factory URL. The portal discovers the authorization server from it. Required for sign-in on a deployed portal. |
+| `PORTAL_PUBLIC_URL` | The portal's own public URL, used to build the callback `<portal>/auth/callback`. Required for sign-in. |
+| `PORTAL_FACTORY_CLIENT_ID` | Optional. A client id registered with the factory for this portal. |
+| `PORTAL_DEV_TYPED_LOGIN` | Development only. See below. |
+
+When `PORTAL_FACTORY_URL` or `PORTAL_PUBLIC_URL` is missing, the portal creates no sessions at all
+and the sign-in page says sign-in is not configured.
+
+### What stays the same
+
+Setup, registration, approvals, team and config routes keep reading the signed-in person from the
+portal session. They now record the factory `actor` of a verified person.
+
+The portal shows who is signed in, and a **Sign out** button ends the portal session.
+
+### Development stub
+
+The old typed-name sign-in (`POST /auth/login` with a `principal`) stays only as a development and
+test stub:
+
+- It is **off by default**.
+- The portal process turns it on only when `PORTAL_DEV_TYPED_LOGIN=1` **and** `PORTAL_FACTORY_URL`
+  is not set. A deployed portal is configured with its factory, so the stub cannot be reached there
+  even if the flag is set by mistake.
+- The automated tests turn it on inside the test process only.
+
+When the stub is off, `POST /auth/login` creates no session and answers `404`.
+
+## Team member ids
+
+Approvals and product access compare the signed-in principal with the ids on the product team.
+With real sign-in the principal is the factory `actor`, so team members must be listed by their
+factory `actor`. Setup already offers the signed-in person as the product manager. Other people
+are still typed by name in setup today, which is part of guided setup (GA gap 9), not this change.
+
+## Factory platform
+
+This design uses only factory endpoints that exist today: discovery, dynamic client registration,
+authorize, token and whoami. It needs no change to the factory platform. Two deployment facts are
+for whoever deploys the portal: the portal needs a public URL whose callback the factory accepts
+(`https:`, or loopback `http:`), and the first sign-in shows the factory's consent screen unless an
+admin marks the portal client trusted.
