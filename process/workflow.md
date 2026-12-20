@@ -58,9 +58,13 @@ flowchart TD
    at start and that value is on the phase issue; otherwise Flow reports the sum of story estimates and does not
    refuse, trim, or split work to fit a clock. The PO confirms. The confirmed list, the estimate, and the time box
    (or unset) go on the phase issue. A slice is not held until the whole previous phase is accepted.
-6. **Assign.** Flow assigns one story at a time to Cody. Cody never picks up work on its own.
+6. **Assign.** Flow assigns one story at a time to Cody. Cody never picks up work on its own. Cody is one coder
+   for both layers. Independent stories (no dependency between them) may be assigned without waiting on each
+   other; a front-end story that consumes an API contract waits until that contract story is done or stubbed
+   ([frontend.md](frontend.md)).
 7. **Implement.** Cody works on a branch, opens one PR that says `Closes #<story>`, and links the evidence for each
-   acceptance criterion in the PR body.
+   acceptance criterion in the PR body. On a front-end story Cody follows [frontend.md](frontend.md): component
+   structure, accessibility, a preview link (`Preview: https://…`), and a visual or browser check.
 8. **CI.** The repo's required checks run on every push.
 9. **Review.** Rev runs the quality gate ([quality-dial.md](quality-dial.md), full design in
    [docs/rev-flip.md](../docs/rev-flip.md)). Jurors review the diff directly; Rev synthesizes one verdict.

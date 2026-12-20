@@ -31,6 +31,10 @@ A harness that supports helpers (subagents) lets Rev start `review.juror_count` 
 `review.juror_model_tier` and wakes Rev with `helper-ended` for each. A harness without helpers runs the juror reviews
 as separate skill calls.
 
+The same helper support lets Cody start helpers inside one story for separable work (for example browser tests
+alongside UI). Helpers do not open their own pull requests and do not create a second coder. Cody stays one coder
+([process/frontend.md](../process/frontend.md)).
+
 A juror run must be able to receive the **whole diff** up to `review.diff_split_limit_bytes` plus about 10 KB of
 framing. A harness whose helper prompt limit is smaller must run jurors as full agents that fetch the diff
 themselves (docs/rev-flip.md, Q5).

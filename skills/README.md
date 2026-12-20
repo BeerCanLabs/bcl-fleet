@@ -13,6 +13,7 @@ See [SKILL_SPEC.md](SKILL_SPEC.md) for the format.
 | [board-ops/](board-ops/) | Phase issue lifecycle, card moves, field updates on the product board | contract draft |
 | [epic-map/](epic-map/) | Check and render an epic map data file; propose it for product-team approval | contract draft |
 | [aws-deploy/](aws-deploy/) | Deploy a merged head to an AWS target the adopter declares | contract draft |
+| [frontend/](frontend/) | Front-end conventions Cody follows, plus the preview-link and visual-check Done gate | contract draft |
 | [draft/](draft/) | DRAFT (Deployable Reference Architecture Framework) integration | open question |
 
 Shared rule files used by skills live in `process/` (severity rubric, DoR, quality dial).

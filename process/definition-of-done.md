@@ -27,3 +27,6 @@ future capability, explicitly out of v1.**
 6. **Docs updated** where behavior changed (user docs, runbook, or API reference).
 7. **No secret** in the diff, PR text, comments, logs or memory (secrets scan green). See [secrets-rule.md](secrets-rule.md).
 8. **Closed and shown.** The story is closed by the merge and shown at the phase demo, where the PO accepts it.
+9. **Front-end evidence** (only when the story's `layer` is `frontend`). A visual or browser check ran against the
+   PR head, and the pull request body contains the preview link (`Preview: https://…`). Missing either item means
+   the story is not Done. See [frontend.md](frontend.md).

@@ -13,7 +13,8 @@ against it. It has no code and names no harness.
 | [phases.md](phases.md) | On-demand phases: a phase is one dependency layer (the longest chain of dependent slices), not a time box; an optional time box has no default; a slice starts when its dependencies are accepted; budget caps spend; one phase issue |
 | [phase-breakdown.md](phase-breakdown.md) | PRD to epics (with an Initiative only when one outcome needs 2 or more epics) to stories to an approved epic map to phases |
 | [definition-of-ready.md](definition-of-ready.md) | Required fields, the five lenses, configurable signers, the epic gate (approved epic map) |
-| [definition-of-done.md](definition-of-done.md) | When a story is finished: deploy to the configured environment if the product deploys, otherwise merged with green CI |
+| [definition-of-done.md](definition-of-done.md) | When a story is finished: deploy to the configured environment if the product deploys, otherwise merged with green CI; front-end stories also need a visual or browser check and a preview link |
+| [frontend.md](frontend.md) | Cody's front-end conventions (component structure, accessibility, preview deploys), layer tags, API-contract-first order, and the extra Ready/Done checks. Cody stays one coder |
 | [quality-dial.md](quality-dial.md) | Review levels, jury, merge gate |
 | [tunables.md](tunables.md) | Every per-product setting and its default |
 | [secrets-rule.md](secrets-rule.md) | The hard rule: never write a secret to text or agent-readable storage |

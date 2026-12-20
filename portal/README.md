@@ -17,7 +17,7 @@ node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
 | Config store (versioned) + resolver with last-resolved fallback | `src/config/store.ts` | In-memory and JSON-file stores done; a database store is the deployment's job |
 | Secret-shape rejection on every write | `src/secrets/detect.ts` | Done (pattern list; extend per adopter) |
 | Product registration model + registry (`ProductRegistry` from `access/interface.ts`) | `src/registry/product.ts` | In-memory only |
-| DoR checker (schema, observable criteria, signers per config) | `src/dor/` | Done |
+| DoR checker (schema, observable criteria, signers per config, layer tags and front-end Ready/Done checks) | `src/dor/` | Done |
 | Install links per agent identity (Flow, Cody, Rev, Archie if enabled) | `src/github/identities.ts` | Done; `state` nonce issuing/verification is stubbed (random UUID, not stored) |
 | Green check per identity per repo | `src/github/validate.ts` | Done against the `InstallationInspector` interface |
 | Standalone adapter (app JWT client + `TokenBroker` probe) | `src/github/adapters/standalone.ts` | Wiring done; `AppClient` (JWT signing) is a stub interface for the adopter |

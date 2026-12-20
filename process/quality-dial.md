@@ -26,6 +26,8 @@ reviews alone). There is no docs-only merge exception.
    severity (see docs/rev-flip.md). Nits are notes only and never block.
 4. Clean (no kept blocker or bug) plus green CI: Rev approves on the reviewed head SHA. Otherwise the PR goes back
    to Cody.
+5. On a front-end story, Rev also requires a visual or browser check and a preview link in the PR body
+   ([frontend.md](frontend.md)). A missing preview or visual check is a kept bug: the PR goes back to Cody.
 
 ## Merge gate
 <!-- rule-owner: dale -->

@@ -10,8 +10,8 @@ form: [templates/story.schema.json](templates/story.schema.json) (checked by `pr
 1. **Product and repo.** The product id, and the repo(s), each claimed by that product in the Product Portal.
 2. **Goal.** One user-facing sentence: who gets what, and why.
 3. **Acceptance criteria.** At least one, each written as **Given / When / Then**, each **observable** (a person or a
-   test can see it happen) and **testable** (it names how it is verified: unit, integration, e2e, manual check, or
-   doc link). "Works well" or "is fast" is not a criterion; "Given 1,000 rows, when the page loads, then it renders
+   test can see it happen) and **testable** (it names how it is verified: unit, integration, e2e, visual, manual
+   check, or doc link). "Works well" or "is fast" is not a criterion; "Given 1,000 rows, when the page loads, then it renders
    in under 2 s (e2e timing test)" is.
 4. **Scope.** In scope and out of scope. Fits one PR (under the review split limit) and one phase of the map
    (one dependency layer). A phase is not a clock. Split a story to fit a time box only when the product owner
@@ -22,6 +22,12 @@ form: [templates/story.schema.json](templates/story.schema.json) (checked by `pr
 7. **Version.** A version number, bumped on every edit to goal, criteria or scope.
 8. **Epic and slice.** The story names its own issue (`ref`), the epic it belongs to (`epic`) and the slice of that
    epic's map it is assigned to (`slice`). See [the epic gate](#the-epic-gate).
+9. **Layer and API contract.** The story is tagged `layer: frontend` or `layer: backend`, and records
+   `api_contract` (`defines`, `consumes`, or `none`). A story that consumes a contract names the back-end story
+   that defines it and lists that story in `dependencies` (API contract first). Independent stories, including a
+   front-end story and an unrelated back-end story, have no dependency between them and can run in parallel. A
+   front-end story also names accessibility, a preview, and a visual or browser check. See
+   [frontend.md](frontend.md).
 
 ## The epic gate
 <!-- rule-owner: dale -->

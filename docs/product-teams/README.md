@@ -41,6 +41,9 @@ changes later, the label goes back to `proposed` and the epic's stories wait unt
 
 ## Writing a story
 
-Copy [`process/templates/story.md`](../../process/templates/story.md). Fill in every `<...>`. Write each acceptance
-criterion as Given / When / Then with something a person or a test can see. Your signers sign in the portal; a
-change to the goal, criteria or scope after signing needs new signatures.
+Copy [`process/templates/story.md`](../../process/templates/story.md). Fill in every `<...>`. Tag the story
+`frontend` or `backend`. If the UI needs an API, write the contract story first and point the UI story at it.
+Write each acceptance criterion as Given / When / Then with something a person or a test can see. A front-end
+story names accessibility, a preview, and a visual or browser check. Your signers sign in the portal; a
+change to the goal, criteria or scope after signing needs new signatures. Cody stays one coder for both layers
+([`process/frontend.md`](../../process/frontend.md)).

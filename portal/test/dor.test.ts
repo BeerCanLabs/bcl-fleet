@@ -6,6 +6,7 @@ import { parseEpicMap } from '../src/epicmap/validate.ts';
 import { resolveConfig } from '../src/config/schema.ts';
 
 const example = readFileSync(new URL('../../process/templates/examples/story.example.md', import.meta.url), 'utf8');
+const backendExample = readFileSync(new URL('../../process/templates/examples/story-backend.example.md', import.meta.url), 'utf8');
 const epicMd = readFileSync(new URL('../../process/templates/examples/epic.example.md', import.meta.url), 'utf8');
 const mapYaml = readFileSync(new URL('../../process/templates/examples/epic-map-40.yaml', import.meta.url), 'utf8');
 /** The epic, its map and the product team's approval of version 1, as the harness would hand them over. */
@@ -21,6 +22,30 @@ test('the example story is Ready under default signers', () => {
   const r = checkStoryMarkdown(example, undefined, ctx());
   assert.deepEqual(r.errors, []);
   assert.equal(r.ready, true);
+});
+
+test('the backend contract example is Ready under default signers', () => {
+  const r = checkStoryMarkdown(backendExample, undefined, ctx());
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.ready, true);
+});
+
+test('a story without a layer tag is not Ready', () => {
+  const h = parseFrontMatter(example);
+  delete h.layer;
+  assert.ok(checkStory(h, undefined, ctx()).errors.some((e) => e.includes('layer')));
+});
+
+test('a frontend story that consumes a contract must depend on the defining story', () => {
+  const h = parseFrontMatter(example);
+  h.dependencies = [];
+  assert.ok(checkStory(h, undefined, ctx()).errors.some((e) => e.includes('API contract first')));
+});
+
+test('a frontend story needs a visual or browser acceptance criterion', () => {
+  const h = parseFrontMatter(example);
+  for (const ac of h.acceptance_criteria as Array<Record<string, string>>) ac.verify = 'unit';
+  assert.ok(checkStory(h, undefined, ctx()).errors.some((e) => e.includes('visual, e2e, or manual')));
 });
 
 test('the blank template parses but is not Ready', () => {

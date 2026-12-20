@@ -1,6 +1,6 @@
 id: review
 version: 0.1.0
-summary: One independent juror review of a PR diff against its story and the severity rubric, and Rev's synthesis call. Design in docs/rev-flip.md.
+summary: One independent juror review of a PR diff against its story and the severity rubric, and Rev's synthesis call. Design in docs/rev-flip.md. Front-end PRs also need a preview link and a visual or browser check (process/frontend.md).
 needs:
   access:
     github: { permissions: { contents: read, pull_requests: read, issues: read } }
