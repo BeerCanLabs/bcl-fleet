@@ -1,0 +1,102 @@
+{
+  "kind": "epic-map",
+  "template": "epic-map-v3",
+  "version": 1,
+  "epic": {
+    "id": "bcl-fleet-40-engagement-loop",
+    "number": 40,
+    "repo": "BeerCanLabs/bcl-fleet",
+    "title": "Product Portal engagement loop",
+    "outcome": "Product teams submit a PRD and debate, revise and approve epics and epic maps with Archie inside the Product Portal; Flow takes over after approval."
+  },
+  "approval": { "required": true, "state": "proposed" },
+  "lanes": [
+    { "id": "intake", "kind": "slice", "name": "PRD intake with Archie" },
+    { "id": "review", "kind": "slice", "name": "Review the interactive epic map" },
+    { "id": "handoff", "kind": "merge", "name": "Approval hands the map to Flow", "span": [1, 3] }
+  ],
+  "phases": [
+    { "phase": 1, "working": "Phase 1 delivers: A product team submits a PRD and opens a session with Archie." },
+    { "phase": 2, "working": "Phase 2 delivers: The team reviews the interactive epic map and sends feedback." },
+    { "phase": 3, "working": "Phase 3 delivers: Approval locks the map and hands it to Flow." }
+  ],
+  "demos": [
+    {
+      "id": "el-intake",
+      "demo": 1,
+      "name": "Submit a PRD and meet Archie",
+      "lane_id": "intake",
+      "phase": 1,
+      "value_statement": "The team starts planning in the portal, not in GitHub issues.",
+      "demo_line": "A product team member submits a PRD in the portal and opens a session with Archie.",
+      "observable": "Paste a PRD in the portal for a registered product. A session with Archie opens.",
+      "actions": [
+        {
+          "id": "el-intake-a1",
+          "summary": "Submit a PRD in the portal and see the Archie session open",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": ["ui"],
+          "intervention": "person"
+        }
+      ],
+      "stories": ["#40"]
+    },
+    {
+      "id": "el-review",
+      "demo": 2,
+      "name": "Review the interactive epic map",
+      "lane_id": "review",
+      "phase": 2,
+      "value_statement": "The team can comment on the map they will approve.",
+      "demo_line": "The team reviews the interactive epic map in the portal and comments on epics, slices, and demos.",
+      "observable": "Open the interactive epic map in the portal. Comment on a demo and see the comment on that demo.",
+      "actions": [
+        {
+          "id": "el-review-a1",
+          "summary": "Open the interactive epic map and leave a comment on a demo",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": ["ui"],
+          "intervention": "person"
+        }
+      ],
+      "stories": ["#40"]
+    },
+    {
+      "id": "el-handoff",
+      "demo": 3,
+      "name": "Approval hands the map to Flow",
+      "lane_id": "handoff",
+      "phase": 3,
+      "value_statement": "Approved work moves to Flow without a second review in GitHub.",
+      "demo_line": "A required product-team role approves the map, which locks it and hands it to Flow.",
+      "observable": "Approve the current epic map as a required role. The map locks and Flow takes over.",
+      "actions": [
+        {
+          "id": "el-handoff-a1",
+          "summary": "Approve the map and see it lock and hand off to Flow",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": ["ui"],
+          "intervention": "person"
+        }
+      ],
+      "stories": ["#40"]
+    }
+  ],
+  "edges": [
+    {
+      "from": "el-intake",
+      "to": "el-review",
+      "label": "draft map",
+      "intent": "The team reviews the epic map Archie drafted from the PRD."
+    },
+    {
+      "from": "el-review",
+      "to": "el-handoff",
+      "label": "reviewed map",
+      "intent": "Approval runs on the map the team has reviewed."
+    }
+  ]
+}

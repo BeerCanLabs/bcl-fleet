@@ -1,0 +1,73 @@
+{
+  "kind": "epic-map",
+  "template": "epic-map-v3",
+  "version": 1,
+  "epic": {
+    "id": "bcl-fleet-18-grooming",
+    "number": 18,
+    "repo": "BeerCanLabs/bcl-fleet",
+    "title": "Grooming: PRD to approved epics and maps",
+    "outcome": "A PRD becomes approved epics and epic maps, and approvals count only from the right product-team members."
+  },
+  "approval": { "required": true, "state": "proposed" },
+  "lanes": [
+    { "id": "propose", "kind": "slice", "name": "Propose epics from a PRD" },
+    { "id": "approve", "kind": "slice", "name": "Approvals that count" }
+  ],
+  "phases": [
+    { "phase": 1, "working": "Phase 1 delivers: A product team can turn a PRD into proposed epics and an epic map." },
+    { "phase": 2, "working": "Phase 2 delivers: Only approved epics and epic maps move on." }
+  ],
+  "demos": [
+    {
+      "id": "gr-propose",
+      "demo": 1,
+      "name": "Archie proposes epics from a PRD",
+      "lane_id": "propose",
+      "phase": 1,
+      "value_statement": "A product team starts from a PRD instead of a blank epic list.",
+      "demo_line": "A product team hands over a PRD and Archie proposes epics and an epic map.",
+      "observable": "Give Archie a PRD. Proposed epics and an epic map come back for the team to review.",
+      "actions": [
+        {
+          "id": "gr-propose-a1",
+          "summary": "Hand Archie a PRD and read the proposed epics and epic map",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": ["ui"],
+          "intervention": "person"
+        }
+      ],
+      "stories": ["#18"]
+    },
+    {
+      "id": "gr-approve",
+      "demo": 2,
+      "name": "Only approved epics move on",
+      "lane_id": "approve",
+      "phase": 2,
+      "value_statement": "Work starts only after the right people approve the current map.",
+      "demo_line": "An approval counts only from a required role, and only approved epics move on.",
+      "observable": "Approve a proposed epic map as a required product-team role. The epic can move on. An approval from the wrong role does not count.",
+      "actions": [
+        {
+          "id": "gr-approve-a1",
+          "summary": "Approve a map as a required role and see only that approval count",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": ["ui"],
+          "intervention": "person"
+        }
+      ],
+      "stories": ["#18"]
+    }
+  ],
+  "edges": [
+    {
+      "from": "gr-propose",
+      "to": "gr-approve",
+      "label": "proposed map",
+      "intent": "Approval runs on the epics and epic map Archie proposed."
+    }
+  ]
+}
