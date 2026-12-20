@@ -1,0 +1,52 @@
+id: ux-groom
+version: 0.1.0
+summary: At grooming, add Given/When/Then UX acceptance criteria that map to browser tests, and request a mockup of any new screen. Flow wakes this skill only when fleet.uxDesigner is set and the story adds a new screen (process/ux-grooming.md).
+needs:
+  access:
+    github: { permissions: { contents: read, issues: write } }
+  models: one
+  config: [fleet.uxDesigner]
+actions:
+  classify:
+    inputs:  { type: object, required: [story], properties: { story: { type: string }, config: { type: object } } }
+    outputs: { type: object, required: [new_screen, wake], properties: { new_screen: { type: boolean }, wake: { type: boolean }, skipped: { type: string } } }
+    rules:
+      - wake is true only when fleet.uxDesigner is set and the story adds a new screen
+      - when fleet.uxDesigner is unset, wake is false and grooming is unchanged
+  groom:
+    inputs:  { type: object, required: [story], properties: { story: { type: string }, config: { type: object } } }
+    outputs:
+      type: object
+      required: [story, criteria, mockup_request]
+      properties:
+        story: { type: string }
+        criteria:
+          type: array
+          items:
+            type: object
+            required: [id, given, when, then, verify]
+            properties:
+              id: { type: string }
+              given: { type: string }
+              when: { type: string }
+              then: { type: string }
+              verify: { const: e2e }
+        mockup_request:
+          type: object
+          required: [screen, reason, status]
+          properties:
+            screen: { type: string }
+            reason: { type: string }
+            status: { enum: [requested, fulfilled] }
+    rules:
+      - each UX criterion is Given/When/Then and verify is e2e so it maps to a browser test
+      - a story that adds a new screen gets a mockup request for that screen
+      - a second groom on the same story updates the UX section in place and does not duplicate criteria
+      - does not sign the story, mark it Ready, merge, deploy, or make product decisions
+errors:
+  - ux_designer_unset: fleet.uxDesigner is unset; Flow must not wake this skill
+  - not_new_screen: the story does not add a new screen
+  - secret_rejected: a write would have placed a secret in text
+side_effects: [writes UX criteria and a mockup request onto the story]
+idempotency: keyed by (story ref, story version); a second groom updates in place
+reference_implementation: portal/src/uxgroom (node portal/src/uxgroom/cli.ts <classify|groom|check> <story.md>)

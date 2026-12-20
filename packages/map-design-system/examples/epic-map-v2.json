@@ -1,0 +1,166 @@
+{
+  "kind": "epic-map",
+  "template": "epic-map-v2",
+  "version": 2,
+  "epic": {
+    "id": "client-export",
+    "title": "Client export",
+    "outcome": "A client can download an export and can see a refusal when the request is not allowed."
+  },
+  "approval": { "required": true, "state": "proposed", "approver": "product-team" },
+  "lanes": [
+    { "id": "slice-formats", "kind": "slice", "name": "Slice 1" },
+    { "id": "slice-delivery", "kind": "slice", "name": "Slice 2" },
+    { "id": "merge-ready", "kind": "merge", "name": "Merge 1", "span": [1, 3] }
+  ],
+  "phases": [
+    { "phase": 1, "working": "The first export and the refusal path can each be shown on their own." },
+    { "phase": 2, "working": "The delivery API accepts the captured export." },
+    { "phase": 3, "working": "The archive check and the watched walkthrough both run." }
+  ],
+  "demos": [
+    {
+      "id": "csv-export",
+      "demo": 1,
+      "name": "CSV export",
+      "lane_id": "slice-formats",
+      "phase": 1,
+      "demo_line": "The harness downloads the CSV export.",
+      "observable": "What you see when you watch this demo: the file bytes come back from the export API with no person at the keyboard.",
+      "actions": [
+        {
+          "id": "post-csv",
+          "summary": "POST the export configuration and return the file bytes from the response.",
+          "driver": "harness-driven",
+          "execution": "DETERMINISTIC",
+          "surfaces": ["api", "config"],
+          "intervention": "none"
+        }
+      ]
+    },
+    {
+      "id": "status-badge",
+      "demo": 2,
+      "name": "Status badge",
+      "lane_id": "slice-formats",
+      "phase": 1,
+      "demo_line": "A person reads the export status badge.",
+      "observable": "What you see when you watch this demo: a status badge on the export screen, which a person reads.",
+      "actions": [
+        {
+          "id": "read-badge",
+          "summary": "A person reads the status badge on the export screen.",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": ["ui", "badge"],
+          "intervention": "person",
+          "human_eyes": true
+        }
+      ]
+    },
+    {
+      "id": "refusal-console",
+      "demo": 3,
+      "name": "Refusal console",
+      "lane_id": "slice-delivery",
+      "phase": 1,
+      "demo_line": "The console shows a refusal the person must read.",
+      "observable": "What you see when you watch this demo: the console displays a rendered refusal message.",
+      "actions": [
+        {
+          "id": "read-refusal",
+          "summary": "The console displays a rendered refusal message for a person to read.",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": ["console", "message"],
+          "intervention": "person",
+          "human_eyes": true
+        }
+      ]
+    },
+    {
+      "id": "deliver-api",
+      "demo": 4,
+      "name": "Deliver API",
+      "lane_id": "slice-delivery",
+      "phase": 2,
+      "demo_line": "The harness delivers the captured export.",
+      "observable": "What you see when you watch this demo: the delivery API returns a receipt and no screen is read.",
+      "actions": [
+        {
+          "id": "post-delivery",
+          "summary": "POST the delivery configuration and return the accepted receipt bytes.",
+          "driver": "harness-driven",
+          "execution": "DETERMINISTIC",
+          "surfaces": ["api", "config"],
+          "intervention": "none"
+        }
+      ]
+    },
+    {
+      "id": "watched-export",
+      "demo": 5,
+      "name": "Watched export",
+      "lane_id": "merge-ready",
+      "phase": 3,
+      "demo_line": "A person watches the finished export on screen.",
+      "observable": "What you see when you watch this demo: the finished export rendered on screen for a person.",
+      "actions": [
+        {
+          "id": "watch-screen",
+          "summary": "A person watches the finished export rendered on screen.",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": ["ui", "display"],
+          "intervention": "person",
+          "human_eyes": true
+        }
+      ]
+    },
+    {
+      "id": "archive-check",
+      "demo": 6,
+      "name": "Archive check",
+      "lane_id": "slice-delivery",
+      "phase": 3,
+      "demo_line": "The harness confirms the stored archive.",
+      "observable": "What you see when you watch this demo: the archive bytes match the stored configuration.",
+      "actions": [
+        {
+          "id": "get-archive",
+          "summary": "GET the archive from the API using only the stored configuration.",
+          "driver": "harness-driven",
+          "execution": "DETERMINISTIC",
+          "surfaces": ["api", "config"],
+          "intervention": "none"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "csv-export",
+      "to": "deliver-api",
+      "label": "feeds",
+      "intent": "Delivery sends the file the CSV export produced."
+    },
+    {
+      "from": "deliver-api",
+      "to": "watched-export",
+      "label": "joins",
+      "intent": "The watched export waits until delivery has been demonstrated."
+    },
+    {
+      "from": "refusal-console",
+      "to": "watched-export",
+      "label": "joins",
+      "intent": "The watched export waits until the refusal path has been shown."
+    },
+    {
+      "from": "deliver-api",
+      "to": "archive-check",
+      "label": "feeds",
+      "intent": "The archive check reads the receipt delivery returned."
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "name": "bcl-fleet",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Fleet product: process, skills, access, harness, and one-command install.",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "bin": { "fleet-install": "./fleet/cli.ts" },
+  "scripts": {
+    "test": "npm test --prefix portal",
+    "typecheck": "npm run typecheck --prefix portal",
+    "fleet-install": "node fleet/cli.ts"
+  }
+}

@@ -1,11 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { checkStory, checkStoryMarkdown, parseFrontMatter, type EpicContext } from '../src/dor/validate.ts';
+import { checkEpicReadyForReview, checkStory, checkStoryMarkdown, parseFrontMatter, type EpicContext } from '../src/dor/validate.ts';
 import { parseEpicMap } from '../src/epicmap/validate.ts';
 import { resolveConfig } from '../src/config/schema.ts';
+import { hashTicketText } from '../../skills/review/src/ticket.ts';
 
 const example = readFileSync(new URL('../../process/templates/examples/story.example.md', import.meta.url), 'utf8');
+const backendExample = readFileSync(new URL('../../process/templates/examples/story-backend.example.md', import.meta.url), 'utf8');
 const epicMd = readFileSync(new URL('../../process/templates/examples/epic.example.md', import.meta.url), 'utf8');
 const mapYaml = readFileSync(new URL('../../process/templates/examples/epic-map-40.yaml', import.meta.url), 'utf8');
 const team = [
@@ -15,10 +17,12 @@ const team = [
 /** The epic, its map, the product team, and the product team's approval of version 1, as the harness would hand them over. */
 const ctx = (over: Partial<EpicContext> = {}): EpicContext => ({
   epic: parseFrontMatter(epicMd),
+  epic_markdown: epicMd,
   map: parseEpicMap(mapYaml),
   approval: { label: 'epic-map:approved', approved_version: 1 },
   team,
   productId: 'widget-shop',
+  review: { outcome: 'pass_to_approval', text_sha256: hashTicketText(epicMd), author: 'rev' },
   ...over,
 });
 const blank = readFileSync(new URL('../../process/templates/story.md', import.meta.url), 'utf8');
@@ -27,6 +31,30 @@ test('the example story is Ready under default signers', () => {
   const r = checkStoryMarkdown(example, undefined, ctx());
   assert.deepEqual(r.errors, []);
   assert.equal(r.ready, true);
+});
+
+test('the backend contract example is Ready under default signers', () => {
+  const r = checkStoryMarkdown(backendExample, undefined, ctx());
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.ready, true);
+});
+
+test('a story without a layer tag is not Ready', () => {
+  const h = parseFrontMatter(example);
+  delete h.layer;
+  assert.ok(checkStory(h, undefined, ctx()).errors.some((e) => e.includes('layer')));
+});
+
+test('a frontend story that consumes a contract must depend on the defining story', () => {
+  const h = parseFrontMatter(example);
+  h.dependencies = [];
+  assert.ok(checkStory(h, undefined, ctx()).errors.some((e) => e.includes('API contract first')));
+});
+
+test('a frontend story needs a visual or browser acceptance criterion', () => {
+  const h = parseFrontMatter(example);
+  for (const ac of h.acceptance_criteria as Array<Record<string, string>>) ac.verify = 'unit';
+  assert.ok(checkStory(h, undefined, ctx()).errors.some((e) => e.includes('visual, e2e, or manual')));
 });
 
 test('the blank template parses but is not Ready', () => {
@@ -129,4 +157,31 @@ test('an epic itself is Ready only with an approved, valid map', () => {
   const r = checkStory(epic, undefined, ctx({ approval: { label: 'epic-map:proposed', approved_version: null } }));
   assert.equal(r.ready, false);
   assert.ok(r.errors.some((e) => e.includes('epic map is not approved')));
+});
+
+test('an epic can start review before the team approves the map', () => {
+  const epic = parseFrontMatter(epicMd);
+  const r = checkEpicReadyForReview(epic, undefined, ctx({
+    approval: { label: 'epic-map:proposed', approved_version: null },
+    review: undefined,
+  }));
+  assert.equal(r.ready, true);
+});
+
+test('a story is not Ready until the epic has a clean review of its current text', () => {
+  const header = parseFrontMatter(example);
+  const missing = checkStory(header, undefined, ctx({ review: undefined }));
+  assert.equal(missing.ready, false);
+  assert.ok(missing.errors.some((e) => e.includes('no clean review record')));
+  const stale = checkStory(header, undefined, ctx({
+    review: { outcome: 'pass_to_approval', text_sha256: hashTicketText(epicMd + '\nchanged'), author: 'rev' },
+  }));
+  assert.equal(stale.ready, false);
+  assert.ok(stale.errors.some((e) => e.includes('review is stale')));
+  const foreign = checkStory(header, undefined, ctx({
+    review: { outcome: 'pass_to_approval', text_sha256: hashTicketText(epicMd), author: 'archie' },
+  }));
+  assert.equal(foreign.ready, false);
+  assert.ok(foreign.errors.some((e) => e.includes('not from the Rev identity')));
+  assert.equal(checkStory(header, undefined, ctx()).ready, true);
 });

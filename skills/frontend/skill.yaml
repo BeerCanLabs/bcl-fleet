@@ -1,0 +1,76 @@
+id: frontend
+version: 0.1.0
+summary: Front-end conventions and done-criteria Cody follows on a frontend story. One coder; no second coder role. Process rules in process/frontend.md.
+needs:
+  access:
+    github: { permissions: { contents: write, pull_requests: write, issues: read } }
+  models: one
+  config: [deploy.enabled, deploy.environment]
+actions:
+  conventions:
+    summary: Return the front-end conventions for this product (component structure, accessibility, preview deploys).
+    inputs:
+      type: object
+      required: [product, repo]
+      properties:
+        product: { type: string }
+        repo: { type: string, pattern: "^[^/]+/[^/]+$" }
+        component_library: { type: string, description: "optional; for example shadcn/ui. Omit to use the product default." }
+    outputs:
+      type: object
+      required: [component_structure, accessibility, preview]
+      properties:
+        component_structure: { type: string }
+        accessibility: { type: string }
+        preview: { type: string }
+    rules:
+      - reuse an existing primitive before adding a new one; shadcn/ui is an example structure, not a required vendor
+      - user-facing changes meet WCAG 2.2 AA unless the signed Design / UX lens records a narrower bar
+      - preview host is declared by the product or adopter; this skill never names a required vendor
+  implement-frontend:
+    summary: Implement one Ready frontend story on one PR, with a preview link and visual or browser evidence.
+    inputs:
+      type: object
+      required: [repo, story, head_branch]
+      properties:
+        repo: { type: string }
+        story: { type: string, pattern: "^#[0-9]+$" }
+        head_branch: { type: string }
+    outputs:
+      type: object
+      required: [pr, preview_url, visual_or_browser_evidence]
+      properties:
+        pr: { type: integer, minimum: 1 }
+        preview_url: { type: string, pattern: "^https://" }
+        visual_or_browser_evidence: { type: string }
+    rules:
+      - the story layer is frontend; a backend story is out of scope for this action
+      - a consumes contract is implemented only after the defining story is done or stubbed
+      - the PR body contains a line Preview: https://… and links the visual or browser check
+      - Cody remains the author; helpers inside the story do not open a second PR
+  check-done:
+    summary: Fail closed unless a frontend story's PR has a preview link and visual or browser evidence.
+    inputs:
+      type: object
+      required: [layer, pr_body]
+      properties:
+        layer: { enum: [frontend, backend] }
+        pr_body: { type: string }
+    outputs:
+      type: object
+      required: [ok, errors]
+      properties:
+        ok: { type: boolean }
+        errors: { type: array, items: { type: string } }
+    rules:
+      - backend stories skip the preview and visual checks
+      - frontend stories need Preview: https://… and evidence of a visual or browser check
+errors:
+  - not_frontend: the story layer is not frontend
+  - contract_unmet: the API contract this story consumes is not done or stubbed
+  - preview_missing: the PR body has no Preview: https:// link
+  - visual_check_missing: the PR body has no visual or browser check evidence
+  - secret_rejected: a write would have placed a secret in text
+side_effects: [opens or updates one PR; writes the preview link and evidence into the PR body]
+idempotency: keyed by (repo, story, head SHA)
+reference_implementation: portal/src/dor/frontend.ts

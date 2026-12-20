@@ -86,7 +86,7 @@ Resources:
     Properties:
       Name: !Ref ProjectName
       Description: >-
-        PR and main CI for BeerCanLabs/bcl-fleet (portal npm install, npm test, npm run typecheck).
+        PR and main CI for BeerCanLabs/bcl-fleet (portal and installer: npm install, npm test, npm run typecheck).
         Webhook on pull requests against main and pushes to main; reports a GitHub commit status named test.
       ServiceRole: !GetAtt ServiceRole.Arn
       ConcurrentBuildLimit: 3
@@ -110,10 +110,19 @@ Resources:
                 - node --version
                 # Each command inherits cwd from the previous one, so always use an absolute path.
                 - npm install --prefix "$CODEBUILD_SRC_DIR/portal"
+                - npm install --prefix "$CODEBUILD_SRC_DIR/installer"
+                - npm install --prefix "$CODEBUILD_SRC_DIR/qa"
+                - npm install --prefix "$CODEBUILD_SRC_DIR/installer"
+                - npx --prefix "$CODEBUILD_SRC_DIR/qa" playwright install chromium
             build:
               commands:
                 - npm test --prefix "$CODEBUILD_SRC_DIR/portal"
                 - npm run typecheck --prefix "$CODEBUILD_SRC_DIR/portal"
+                - npm test --prefix "$CODEBUILD_SRC_DIR/installer"
+                - npm run typecheck --prefix "$CODEBUILD_SRC_DIR/installer"
+                - npm test --prefix "$CODEBUILD_SRC_DIR/qa"
+                - npm run typecheck --prefix "$CODEBUILD_SRC_DIR/qa"
+                - node --test "$CODEBUILD_SRC_DIR/fleet/test/"*.test.ts
         GitCloneDepth: 0
         ReportBuildStatus: true
         BuildStatusConfig:

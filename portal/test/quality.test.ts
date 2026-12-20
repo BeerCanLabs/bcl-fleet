@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { parseFrontMatter, type EpicContext } from '../src/dor/validate.ts';
 import { parseEpicMap } from '../src/epicmap/validate.ts';
+import { hashTicketText } from '../../skills/review/src/ticket.ts';
 import { resolveConfig } from '../src/config/schema.ts';
 import { checkStories } from '../src/quality/loop.ts';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
@@ -21,8 +22,10 @@ const team = [
 
 const epicCtx = (): EpicContext => ({
   epic: parseFrontMatter(epicMd),
+  epic_markdown: epicMd,
   map: parseEpicMap(mapYaml),
   approval: { label: 'epic-map:approved', approved_version: 1 },
+  review: { outcome: 'pass_to_approval', text_sha256: hashTicketText(epicMd), author: 'rev' },
 });
 
 const productA = {
@@ -170,6 +173,9 @@ test('API: quality loop applies each product Ready rules', async () => {
         map: mapYaml,
         mapLabel: 'epic-map:approved',
         mapApprovedVersion: 1,
+        epicReviewOutcome: 'pass_to_approval',
+        epicReviewSha256: hashTicketText(epicMd),
+        epicReviewAuthor: 'rev',
       }],
     });
 
@@ -190,8 +196,8 @@ test('API: quality loop applies each product Ready rules', async () => {
       method: 'POST',
       body: JSON.stringify({
         stories: [
-          { markdown: example, epic: epicMd, map: mapYaml, mapLabel: 'epic-map:approved', mapApprovedVersion: 1 },
-          { markdown: storySignedOnlyByPo(), epic: epicMd, map: mapYaml, mapLabel: 'epic-map:approved', mapApprovedVersion: 1 },
+          { markdown: example, epic: epicMd, map: mapYaml, mapLabel: 'epic-map:approved', mapApprovedVersion: 1, epicReviewOutcome: 'pass_to_approval', epicReviewSha256: hashTicketText(epicMd), epicReviewAuthor: 'rev' },
+          { markdown: storySignedOnlyByPo(), epic: epicMd, map: mapYaml, mapLabel: 'epic-map:approved', mapApprovedVersion: 1, epicReviewOutcome: 'pass_to_approval', epicReviewSha256: hashTicketText(epicMd), epicReviewAuthor: 'rev' },
         ],
       }),
     })).json()) as { ready: boolean; stories: Array<{ ready: boolean }> };

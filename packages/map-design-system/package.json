@@ -1,0 +1,9 @@
+{
+  "name": "@bcl-fleet/map-design-system",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Deterministic design system and sdlc-map CLI that validate, build, and upgrade initiative-map and epic-map JSON as self-contained HTML pages.",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "bin": { "sdlc-map": "../../sdlc-map" }
+}

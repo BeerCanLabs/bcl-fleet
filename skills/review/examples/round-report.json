@@ -1,0 +1,42 @@
+{
+  "v": 1,
+  "pr": 12,
+  "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "round": 1,
+  "config_version": 1,
+  "outcome": "send_back",
+  "kind": "tally",
+  "reviews": [
+    {
+      "juror": "juror-1",
+      "findings": [
+        { "id": "j1-1", "severity": "bug", "file": "src/add.ts", "line": 2, "finding": "add subtracts instead of adding" }
+      ]
+    },
+    {
+      "juror": "juror-2",
+      "findings": [
+        { "id": "j2-1", "severity": "bug", "file": "src/add.ts", "line": 2, "finding": "returns a - b" }
+      ]
+    },
+    { "juror": "juror-3", "findings": [] }
+  ],
+  "merged": [
+    {
+      "id": "m1",
+      "severity": "bug",
+      "file": "src/add.ts",
+      "line": 2,
+      "finding": "add subtracts instead of adding",
+      "source_ids": ["j1-1", "j2-1"],
+      "raised_by": ["juror-1", "juror-2"],
+      "kept_by": ["voter-1", "voter-2"]
+    }
+  ],
+  "votes": [
+    { "voter": "voter-1", "finding_id": "m1", "vote": "keep" },
+    { "voter": "voter-2", "finding_id": "m1", "vote": "keep" },
+    { "voter": "voter-3", "finding_id": "m1", "vote": "drop" }
+  ],
+  "send_backs": 1
+}

@@ -1,0 +1,4 @@
+# Optional DRAFT add-on item. Appended to the Epic Definition of Ready only when
+# fleet setup turns the DRAFT add-on on.
+id: epic-draft-architecture-check
+text: "The ticket records the architecture check against DRAFT, with gaps listed"

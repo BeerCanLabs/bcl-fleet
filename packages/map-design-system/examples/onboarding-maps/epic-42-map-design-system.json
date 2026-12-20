@@ -1,0 +1,128 @@
+{
+  "kind": "epic-map",
+  "template": "epic-map-v3",
+  "version": 1,
+  "epic": {
+    "id": "bcl-fleet-42-map-design-system",
+    "number": 42,
+    "repo": "BeerCanLabs/bcl-fleet",
+    "title": "Map design system and sdlc-map CLI",
+    "outcome": "Anyone reading a plan sees the same polished, interactive initiative and epic maps, whichever model or tool produced the map data."
+  },
+  "approval": {
+    "required": true,
+    "state": "proposed"
+  },
+  "lanes": [
+    {
+      "id": "design",
+      "kind": "slice",
+      "name": "Design system, CLI and skill packaging"
+    }
+  ],
+  "phases": [
+    {
+      "phase": 1,
+      "working": "Phase 1 delivers: Design system renders both map types."
+    },
+    {
+      "phase": 2,
+      "working": "Phase 2 delivers: sdlc-map CLI validates and builds."
+    },
+    {
+      "phase": 3,
+      "working": "Phase 3 delivers: Skills and local users share the CLI."
+    }
+  ],
+  "demos": [
+    {
+      "id": "md-design",
+      "demo": 1,
+      "name": "Design system renders both map types",
+      "lane_id": "design",
+      "phase": 1,
+      "value_statement": "Maps look the same and stay readable even with long names.",
+      "demo_line": "Existing valid initiative and epic map data renders in the new design system unchanged, with long labels and titles wrapped and nothing overlapping.",
+      "observable": "Render existing initiative and epic map files. The pages are self-contained, show wrapped lane labels and demo titles, and a demo detail panel. The same input renders byte-identical HTML.",
+      "actions": [
+        {
+          "id": "md-design-a1",
+          "summary": "Open the rendered map page and check wrapped labels, titles and the detail panel",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "display"
+          ],
+          "intervention": "person"
+        }
+      ],
+      "stories": [
+        "#42"
+      ]
+    },
+    {
+      "id": "md-cli",
+      "demo": 2,
+      "name": "sdlc-map CLI validates and builds",
+      "lane_id": "design",
+      "phase": 2,
+      "value_statement": "Any tool can check and build maps with one command.",
+      "demo_line": "The sdlc-map CLI validates map data, builds the pages with drill-down from an initiative to its epic maps, and re-renders old maps with a newer design version.",
+      "observable": "Run sdlc-map validate on a folder of maps, then sdlc-map build. The initiative page links to each epic map with breadcrumbs and keyboard navigation. Run sdlc-map upgrade and see pages rebuilt without changing the data.",
+      "actions": [
+        {
+          "id": "md-cli-a1",
+          "summary": "Run the CLI validate, build and upgrade commands and assert the output pages and unchanged data",
+          "driver": "harness-driven",
+          "execution": "DETERMINISTIC",
+          "surfaces": [
+            "api"
+          ],
+          "intervention": "none"
+        }
+      ],
+      "stories": [
+        "#42"
+      ]
+    },
+    {
+      "id": "md-skills",
+      "demo": 3,
+      "name": "Skills and local users share the CLI",
+      "lane_id": "design",
+      "phase": 3,
+      "value_statement": "Fleet agents and people running maps locally get identical maps.",
+      "demo_line": "The epic-map and initiative-map skills, and local command-line users, all use the same package and CLI.",
+      "observable": "Render the same map through a fleet skill and from a local command line. The two pages are identical, and the packaged skills include the design system.",
+      "actions": [
+        {
+          "id": "md-skills-a1",
+          "summary": "Render one map through a skill and locally and assert identical output",
+          "driver": "harness-driven",
+          "execution": "DETERMINISTIC",
+          "surfaces": [
+            "api"
+          ],
+          "intervention": "none"
+        }
+      ],
+      "stories": [
+        "#42"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "md-design",
+      "to": "md-cli",
+      "label": "design system",
+      "intent": "The CLI builds pages with the design system."
+    },
+    {
+      "from": "md-cli",
+      "to": "md-skills",
+      "label": "CLI",
+      "intent": "The skills and local users call the CLI."
+    }
+  ]
+}

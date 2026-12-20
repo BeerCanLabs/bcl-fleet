@@ -5,10 +5,11 @@
 - **Repo owner:** approve each fleet app's install (one approval per app).
 - **Done when:** every agent shows a green check.
 - Then: write stories with the DoR template and get them signed by your product's DoR signers.
+- If your fleet lists the optional cost module: record the product's cost center, get billing approved on that cost center, then activate. Work starts only while that billing stays approved. After a run finishes, its cost lands on the cost center and the team approves it.
 
 ## Reading the checks
 
-One row per agent (Flow, Cody, Rev, and Archie if your product enabled it):
+One row per agent (Flow, Cody, Rev, Archie if your product enabled it, and the UX Designer if `fleet.uxDesigner` is set):
 
 | You see | Meaning | What to do |
 |---|---|---|
@@ -20,11 +21,13 @@ One row per agent (Flow, Cody, Rev, and Archie if your product enabled it):
 
 ## Your product's settings
 
-Your product's settings (review strictness, number of reviewers, phase budget, who signs stories, and
-whether the product deploys) have defaults. A phase has no preset length: it runs until its slices are demoed
-and accepted unless you set a time box for that phase. The number of phases is the longest chain of dependent
-slices on the epic map, not a clock. Change settings in the portal; you never edit code. The full
-list is in [`process/tunables.md`](../../process/tunables.md).
+Your product's settings (review strictness, number of reviewers, juror model tier, retry loop count, phase
+budget, who signs stories, and whether the product deploys) have defaults. A phase has no preset length: it
+runs until its slices are demoed and accepted unless you set a time box for that phase. The number of phases
+is the longest chain of dependent slices on the epic map, not a clock. Change juror count, juror model tier
+and retry loop count on the portal's quality settings page; you never edit code. The next review round uses
+the saved values and records the settings version. A product you have not changed keeps the shipped defaults.
+The full list is in [`process/tunables.md`](../../process/tunables.md).
 
 If your product deploys (the default), a story is not Done until it is deployed to the configured environment (v1
 default: DevSpace) with a passing smoke check. If it does not deploy, turn `deploy.enabled` off; Done then ends at
@@ -54,8 +57,24 @@ epic issue, with the label `epic-map:proposed`. Read it, then apply `epic-map:ap
 changes later, the label goes back to `proposed` and the epic's stories wait until you approve again. Details:
 [`process/epic-map.md`](../../process/epic-map.md).
 
+## Following the work
+
+The fleet works online. Every epic and story is a GitHub issue. A project board shows each item, and the card
+moves when the work moves: not ready, ready, in progress, in review, done. Issues, pull requests and the board
+are written in plain words. Each issue and pull request says what is done, what is next and where the branch is,
+so anyone on the team can see the state of the work without asking an agent. Details:
+[`process/work-online.md`](../../process/work-online.md).
+
 ## Writing a story
 
-Copy [`process/templates/story.md`](../../process/templates/story.md). Fill in every `<...>`. Write each acceptance
-criterion as Given / When / Then with something a person or a test can see. Your signers sign in the portal; a
+Copy [`process/templates/story.md`](../../process/templates/story.md). Fill in every `<...>`. Tag the story
+`frontend` or `backend`. If the UI needs an API, write the contract story first and point the UI story at it.
+Write each acceptance criterion as Given / When / Then with something a person or a test can see. A front-end
+story names accessibility, a preview, and a visual or browser check. Your signers sign in the portal; a
+change to the goal, criteria or scope after signing needs new signatures. Cody stays one coder for both layers
+([`process/frontend.md`](../../process/frontend.md)).
+
 change to the goal, criteria or scope after signing needs new signatures.
+
+If fleet setup turned the DRAFT add-on on, each epic also records the architecture check against DRAFT, with gaps
+listed. If the company chose no DRAFT, that rule is not part of your Definition of Ready.

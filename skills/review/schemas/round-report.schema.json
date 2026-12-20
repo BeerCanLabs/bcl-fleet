@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "bcl-fleet/skills/review/round-report",
+  "type": "object",
+  "required": ["v", "pr", "head_sha", "round", "outcome", "kind", "reviews", "merged", "votes"],
+  "additionalProperties": false,
+  "properties": {
+    "v": { "const": 1 },
+    "pr": { "type": "integer", "minimum": 1 },
+    "head_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "round": { "type": "integer", "minimum": 1 },
+    "config_version": { "type": "integer", "minimum": 0 },
+    "outcome": { "enum": ["approve", "send_back", "review_error", "needs_split", "close_rethink"] },
+    "kind": { "enum": ["no_findings", "tally", "error"] },
+    "reviews": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["juror", "findings"],
+        "properties": {
+          "juror": { "type": "string" },
+          "findings": { "type": "array" }
+        }
+      }
+    },
+    "merged": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "severity", "file", "line", "finding", "source_ids", "raised_by"],
+        "properties": {
+          "id": { "type": "string" },
+          "severity": { "enum": ["blocker", "bug", "nit"] },
+          "file": { "type": "string" },
+          "line": { "type": "integer", "minimum": 1 },
+          "finding": { "type": "string" },
+          "source_ids": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+          "raised_by": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+          "kept_by": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "votes": { "type": "array" },
+    "send_backs": { "type": "integer", "minimum": 0 }
+  }
+}

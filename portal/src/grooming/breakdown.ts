@@ -50,10 +50,21 @@ function storyMarkdown(opts: {
     })
     : [];
   const verify = story.user_facing ? 'e2e' : 'integration';
-  const design = story.design?.trim() || (story.user_facing ? 'See the demo line.' : 'No user-facing change.');
+  const layer = story.user_facing ? 'frontend' : 'backend';
+  const definedBy = deps[0];
+  const contract = !story.user_facing
+    ? `api_contract:\n  role: defines\n  name: ${yamlQuote(story.title)}`
+    : definedBy
+      ? `api_contract:\n  role: consumes\n  name: ${yamlQuote(story.title)}\n  defined_by: ${yamlQuote(definedBy)}`
+      : `api_contract:\n  role: none`;
+  const designBase = story.design?.trim() || (story.user_facing ? 'See the demo line.' : 'No user-facing change.');
+  const design = story.user_facing && !/\baccessib/i.test(designBase) ? `${designBase} Keyboard accessible.` : designBase;
   const architecture = story.architecture?.trim() || 'See the approved epic map.';
   const security = story.security?.trim() || 'No security impact listed.';
-  const testability = story.testability?.trim() || `Verify the demo line with ${verify}.`;
+  const testBase = story.testability?.trim() || `Verify the demo line with ${verify}.`;
+  const testability = story.user_facing && !/\bpreview\b/i.test(testBase)
+    ? `${testBase} Preview and e2e browser check.`
+    : testBase;
   const outScope = opts.scopeOut.length ? opts.scopeOut.map(yamlQuote).join(', ') : '';
   const depList = deps.map(yamlQuote).join(', ');
   return `---
@@ -63,6 +74,8 @@ version: 1
 ref: ${yamlQuote(story.ref)}
 epic: ${yamlQuote(`#${opts.epic.number}`)}
 slice: ${yamlQuote(story.slice)}
+layer: ${layer}
+${contract}
 product: ${yamlQuote(opts.product)}
 repos: [${yamlQuote(opts.repo)}]
 title: ${yamlQuote(story.title)}

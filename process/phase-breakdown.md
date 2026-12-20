@@ -44,9 +44,14 @@ An Initiative Map is informational only and has no approval gate. Only the neste
 4. **Each approved epic becomes user stories**, split into:
    - **Asked-for value**: what the client asked to see.
    - **Prerequisites**: work the client needs but did not ask for (for example, sign-in). These sit on the map explicitly so they are not a surprise.
-5. **Archie draws the epic map**: stories are cut into slices, dependencies are written down, and phases fall out of the dependencies ([epic-map.md](epic-map.md)). The minimum number of phases is the longest chain of dependent slices (`phase = 1 + the latest phase among a slice's dependencies`). Do not add a phase to fill a calendar or to match an estimate. Until the product team approves the map, none of the epic's stories can be planned into a phase.
-6. **Each phase runs** ([phases.md](phases.md)): the owner starts it, Flow plans the slices whose dependencies are already accepted, the work runs, and each slice is demoed and accepted. A later slice does not wait for unrelated slices in an earlier phase.
-7. **Human checkpoint.** At every phase demo, product leadership sees what is working and decides whether delivery is on track.
+   Each story is tagged `frontend` or `backend`. When a feature needs both an API and a UI, the contract story
+   comes first and the UI story depends on it. Independent stories can run in parallel. See [frontend.md](frontend.md).
+5. **Archie draws the epic map**: stories are cut into slices, dependencies are written down, and phases fall out of the dependencies ([epic-map.md](epic-map.md)). The minimum number of phases is the longest chain of dependent slices (`phase = 1 + the latest phase among a slice's dependencies`). Do not add a phase to fill a calendar or to match an estimate.
+6. **Rev reviews the epic, then the product team approves the map.** The review is the same two-pass round as a
+   story pull request. Until the review is clean and the team approves, none of the epic's stories can be planned
+   into a phase. Until the epic and its map are approved at their current versions, Archie refuses to break the epic into stories.
+7. **Each phase runs** ([phases.md](phases.md)): the owner starts it, Flow plans the slices whose dependencies are already accepted, the work runs, and each slice is demoed and accepted. A later slice does not wait for unrelated slices in an earlier phase.
+8. **Human checkpoint.** At every phase demo, product leadership sees what is working and decides whether delivery is on track.
 
 Output: the epic map. Each node is one slice and one demo, labelled with something someone can see, not the technical
 work behind it. Edges are dependencies. Audience: tech lead, PM, UX designer.

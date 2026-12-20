@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "pr": 12,
+  "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "round": 1,
+  "outcome": "send_back",
+  "kind": "tally",
+  "reviews": [
+    { "juror": "juror-1", "findings": [{ "id": "j1-1", "severity": "bug", "file": "src/add.ts", "line": 2, "finding": "wrong operator" }] }
+  ],
+  "merged": [
+    {
+      "id": "m1",
+      "severity": "bug",
+      "file": "src/add.ts",
+      "line": 2,
+      "finding": "invented by Rev",
+      "source_ids": [],
+      "raised_by": []
+    }
+  ],
+  "votes": []
+}

@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Broken preview</title>
+    <script>
+      console.error('registration panel failed to render');
+      fetch('/missing-asset.json');
+    </script>
+  </head>
+  <body>
+    <h1>Something went wrong</h1>
+    <p>The registration panel is missing.</p>
+  </body>
+</html>

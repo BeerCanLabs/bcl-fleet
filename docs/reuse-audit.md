@@ -27,7 +27,7 @@ Legend: **as-is** = copy with path changes only; **adapt** = keep logic, move fa
 | `engine/conductor-loop.mjs` | harness | adapt | Event dispatch maps to harness/contract.md |
 | `engine/extension-points.mjs`, `modules.mjs` | harness | as-is | Clean plug-in seam |
 | `engine/agent-names.mjs`, `fleet-ids.mjs` | process/instance | adapt | Fixed names are process; ids are instance |
-| `engine/finops.mjs`, `skills/sdlc-finops` | skills | as-is, post-MLP | Finley is not in MLP |
+| `engine/finops.mjs`, `skills/sdlc-finops` | modules/cost | adapted, post-MLP | FinOps engine and skill live in the optional cost module; core does not import them |
 | `skills/sdlc-reviewer` | skills/review + tally | adapt (big) | See rev-flip.md; robust JSON parsing, re-ask, fallback and fail-closed logic survive |
 | `skills/sdlc-merge` | skills | adapt | Gate checks survive; `tallied()` changes to the new verdict marker; GitHub via TokenBroker |
 | `skills/sdlc-conductor` | skills (Flow) | adapt | Gate logic reusable; factory holds/wakes behind harness |

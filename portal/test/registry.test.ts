@@ -4,11 +4,12 @@ import { InMemoryProductRegistry, validateRegistration } from '../src/registry/p
 
 const ok = { name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'tl.lee', pm: 'pat.po' };
 
-test('registers a product; cost center optional; repo lookup works', async () => {
+test('registers a product; repo lookup works; core record has no cost fields', async () => {
   const r = new InMemoryProductRegistry();
   const p = await r.register(ok);
   assert.equal(p.productId, 'widget-shop');
-  assert.equal(p.costCenter, undefined);
+  assert.equal('costCenter' in p, false);
+  assert.equal('biller' in p, false);
   assert.deepEqual(p.team, [{ id: 'pat.po', role: 'product_owner' }, { id: 'tl.lee', role: 'tech_lead' }]);
   assert.deepEqual(await r.productForRepo('Example-Org/Widget-Shop'), { productId: 'widget-shop' });
   assert.equal(await r.productForRepo('example-org/other'), null);

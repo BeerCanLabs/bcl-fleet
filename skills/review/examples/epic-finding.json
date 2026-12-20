@@ -1,0 +1,7 @@
+{
+  "id": "j1-1",
+  "severity": "bug",
+  "section": "Success measure",
+  "finding": "success measure is not observable",
+  "suggested_fix": "Name the dashboard metric and the drop that counts as success."
+}

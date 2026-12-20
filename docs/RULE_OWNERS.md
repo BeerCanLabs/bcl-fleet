@@ -31,13 +31,14 @@ Education, budgets, and spending money.
 
 | File | Owner | Dale's sections inside it |
 |---|---|---|
-| hard-rules.md, secrets-rule.md | dale | the whole file |
+| hard-rules.md, secrets-rule.md, scale.md, work-online.md | dale | the whole file |
 | definition-of-ready.md | agent | The epic gate; Signers are configurable per product |
 | epic-map.md | agent | Approval gate |
 | phases.md | agent | Budget caps spend |
 | quality-dial.md | agent | Rev quality gate; Merge gate |
+| pin-pull-requests.md | agent | none |
 | tunables.md | agent | Deploy; Access and repos |
-| definition-of-done.md, phase-breakdown.md, roles.md, workflow.md, grooming.md | agent | Recording a decision; Only approved epics move on |
+| definition-of-done.md, phase-breakdown.md, roles.md, workflow.md, grooming.md, qa-contract.md, frontend.md, review-loop.md, severity-rubric.md, working-agreement.md, dor.epic.yaml | agent | Recording a decision; Only approved epics move on |
 | approval-comment.md | dale | the whole file |
 | README.md, templates/ | not marked, so Dale's | |
 

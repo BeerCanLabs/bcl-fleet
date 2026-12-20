@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Product Portal: quality settings</title>
+  <style>
+    body { font: 15px/1.35 system-ui, sans-serif; max-width: 640px; margin: 1.25rem auto; padding: 0 1rem; }
+    h1 { margin: .4rem 0; font-size: 1.6rem; }
+    h2 { margin: 1rem 0 .3rem; font-size: 1.15rem; }
+    p { margin: .4rem 0 .6rem; }
+    label { display: block; margin-top: .7rem; font-weight: 600; }
+    input, select { width: 100%; padding: .35rem; font: inherit; }
+    small { color: #555; font-weight: 400; }
+    button { margin-top: .8rem; margin-right: .5rem; padding: .4rem .8rem; font: inherit; }
+    nav { margin-bottom: .6rem; }
+    #result, #saved, #round { margin-top: .6rem; white-space: pre-wrap; }
+    .ok { color: #0a7d32; } .err { color: #b00020; }
+    .muted { color: #555; }
+    .actions { display: flex; flex-wrap: wrap; align-items: center; }
+  </style>
+</head>
+<body>
+  <nav><a href="/">Register a product</a></nav>
+  <h1>Quality settings</h1>
+  <p>Set juror count, juror model tier and retry loop count for one product. The next review round uses those values and records the settings version. A product with no saved settings keeps the shipped defaults.</p>
+
+  <label>Product
+    <select id="product"></select>
+  </label>
+
+  <form id="f">
+    <label>Juror count <small>(0–5; 0 = Rev reviews alone; default 3)</small>
+      <input name="juror_count" type="number" min="0" max="5" step="1" required>
+    </label>
+    <label>Juror model tier <small>(default economy)</small>
+      <select name="juror_model_tier">
+        <option value="economy">economy</option>
+        <option value="standard">standard</option>
+        <option value="premium">premium</option>
+      </select>
+    </label>
+    <label>Retry loop count <small>(1–10 send-backs; default 3)</small>
+      <input name="max_retry_loops" type="number" min="1" max="10" step="1" required>
+    </label>
+    <div class="actions">
+      <button type="submit">Save settings</button>
+      <button type="button" id="start-round">Start review round</button>
+    </div>
+  </form>
+
+  <div id="saved" class="muted"></div>
+  <div id="result"></div>
+  <div id="round"></div>
+
+  <script>
+    const productSelect = document.getElementById('product');
+    const form = document.getElementById('f');
+    const savedEl = document.getElementById('saved');
+    const resultEl = document.getElementById('result');
+    const roundEl = document.getElementById('round');
+    let current = null;
+
+    function productIdFromQuery() {
+      return new URLSearchParams(location.search).get('product') || '';
+    }
+
+    function showSaved(cfg) {
+      current = cfg;
+      form.juror_count.value = cfg.resolved.review.juror_count;
+      form.juror_model_tier.value = cfg.resolved.review.juror_model_tier;
+      form.max_retry_loops.value = cfg.resolved.review.max_retry_loops;
+      savedEl.textContent =
+        'Saved settings version ' + cfg.version +
+        ': juror count ' + cfg.resolved.review.juror_count +
+        ', juror model tier ' + cfg.resolved.review.juror_model_tier +
+        ', retry loop count ' + cfg.resolved.review.max_retry_loops + '.';
+    }
+
+    async function loadConfig(productId) {
+      resultEl.textContent = '';
+      roundEl.textContent = '';
+      if (!productId) {
+        savedEl.textContent = 'Register a product first, then choose it here.';
+        return;
+      }
+      const res = await fetch('/api/products/' + encodeURIComponent(productId) + '/config');
+      const cfg = await res.json();
+      if (!res.ok) {
+        savedEl.className = 'err';
+        savedEl.textContent = (cfg.errors || [cfg.error]).join('\n');
+        return;
+      }
+      savedEl.className = 'muted';
+      showSaved(cfg);
+      const url = new URL(location.href);
+      url.searchParams.set('product', productId);
+      history.replaceState(null, '', url);
+    }
+
+    async function loadProducts() {
+      const res = await fetch('/api/products');
+      const products = await res.json();
+      productSelect.innerHTML = '';
+      if (!Array.isArray(products) || products.length === 0) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = 'No products registered';
+        productSelect.appendChild(opt);
+        await loadConfig('');
+        return;
+      }
+      for (const p of products) {
+        const opt = document.createElement('option');
+        opt.value = p.productId;
+        opt.textContent = p.name + ' (' + p.productId + ')';
+        productSelect.appendChild(opt);
+      }
+      const wanted = productIdFromQuery();
+      productSelect.value = products.some((p) => p.productId === wanted) ? wanted : products[0].productId;
+      await loadConfig(productSelect.value);
+    }
+
+    productSelect.addEventListener('change', () => loadConfig(productSelect.value));
+
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const productId = productSelect.value;
+      if (!productId || !current) return;
+      const overrides = structuredClone(current.overrides || {});
+      overrides.review = {
+        ...(overrides.review || {}),
+        juror_count: Number(form.juror_count.value),
+        juror_model_tier: form.juror_model_tier.value,
+        max_retry_loops: Number(form.max_retry_loops.value),
+      };
+      const res = await fetch('/api/products/' + encodeURIComponent(productId) + '/config', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(overrides),
+      });
+      const out = await res.json();
+      if (!res.ok) {
+        resultEl.className = 'err';
+        resultEl.textContent = (out.errors || [out.error]).join('\n');
+        return;
+      }
+      const cfg = await (await fetch('/api/products/' + encodeURIComponent(productId) + '/config')).json();
+      showSaved(cfg);
+      resultEl.className = 'ok';
+      resultEl.textContent = 'Saved. Settings version is now ' + cfg.version + '.';
+    });
+
+    document.getElementById('start-round').addEventListener('click', async () => {
+      const productId = productSelect.value;
+      if (!productId) return;
+      const res = await fetch('/api/products/' + encodeURIComponent(productId) + '/review-rounds', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ bytes: 4000 }),
+      });
+      const round = await res.json();
+      if (!res.ok) {
+        roundEl.className = 'err';
+        roundEl.textContent = (round.errors || [round.error]).join('\n');
+        return;
+      }
+      roundEl.className = 'ok';
+      roundEl.textContent =
+        'Round ' + round.round + ' used juror count ' + round.juror_count +
+        ', juror model tier ' + round.juror_model_tier +
+        ', retry loop count ' + round.max_retry_loops +
+        ', settings version ' + round.config_version + '.';
+    });
+
+    loadProducts();
+  </script>
+</body>
+</html>

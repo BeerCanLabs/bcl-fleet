@@ -1,0 +1,27 @@
+id: initiative-map
+version: 0.1.0
+summary: Check and render an initiative map folder with the shared sdlc-map CLI and map design system. Informational only; no approval gate. Deterministic, no model.
+needs:
+  access:
+    github: { permissions: { contents: write, pull_requests: write } }
+  models: none
+actions:
+  validate:
+    inputs:  { type: object, required: [path], properties: { path: { type: string } } }
+    outputs: { type: object, required: [ok, errors], properties: { ok: { type: boolean }, errors: { type: array, items: { type: string } } } }
+    rules:
+      - JSON maps are validated with sdlc-map validate
+      - each epic_map path names a valid epic map in the same folder
+  render:
+    inputs:  { type: object, required: [path], properties: { path: { type: string }, out: { type: string }, theme: { type: string } } }
+    outputs: { type: object, required: [html], properties: { html: { type: string } } }
+    rules:
+      - pages are built with sdlc-map build and the map design system
+      - same input gives the same bytes as a local sdlc-map build
+      - clicking an epic on the initiative page opens that epic map
+      - headings say Phase; the page uses a wide desktop layout
+errors:
+  - map_invalid: validate failed; the errors say what to change
+side_effects: [writes HTML pages through sdlc-map]
+idempotency: render is a pure function of the map folder and theme
+reference_implementation: skills/initiative-map/cli.ts (./sdlc-map)
