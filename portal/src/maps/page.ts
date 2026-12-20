@@ -8,7 +8,7 @@ import type { TeamMember } from '../registry/product.ts';
 import { getCatalogMap, type CatalogMap } from './catalog.ts';
 import { listProductMaps, parentProductInitiative, resolveProductMap } from './resolve.ts';
 import { MapLockStore, type MapLock } from './lock.ts';
-import { MapRevisionStore, revisionMap, type MapRevision } from './revisions.ts';
+import { MapRevisionStore, RevisionError, revisionMap, type MapRevision } from './revisions.ts';
 
 export function mapsIndexPage(opts: {
   productId: string;
@@ -96,10 +96,14 @@ export function renderPortalMap(opts: {
   let data = found.data;
   let revision: MapRevision | null = null;
   let history: MapRevision[] = [];
-  if (found.map.kind === 'epic-map') {
-    history = revisions.list(opts.productId, opts.mapId, found.data);
+  const storedInitiative = found.map.kind === 'initiative-map' && revisions.has(opts.productId, opts.mapId);
+  if (found.map.kind === 'epic-map' || storedInitiative) {
+    history = storedInitiative ? revisions.stored(opts.productId, opts.mapId) : revisions.list(opts.productId, opts.mapId, found.data);
     const current = history[history.length - 1]!;
-    revision = opts.revision == null ? current : revisions.get(opts.productId, opts.mapId, opts.revision, found.data);
+    revision = opts.revision == null ? current
+      : storedInitiative ? history.find((r) => r.revision === opts.revision) ?? null
+      : revisions.get(opts.productId, opts.mapId, opts.revision, found.data);
+    if (!revision) throw new RevisionError('revision_not_found', [`revision ${opts.revision} is not available`]);
     data = lockedData(revision.data, lock && revision.revision === lock.revision ? lock : null);
   }
   const currentRevision = history[history.length - 1]?.revision;
@@ -113,7 +117,7 @@ export function renderPortalMap(opts: {
       commentsUrl: revision
         ? `/api/products/${opts.productId}/maps/${opts.mapId}/comments?revision=${revision.revision}`
         : `/api/products/${opts.productId}/maps/${opts.mapId}/comments`,
-      sendUrl: revision && viewingCurrent && !lock
+      sendUrl: revision && viewingCurrent && !lock && found.map.kind === 'epic-map' 
         ? `/api/products/${opts.productId}/maps/${opts.mapId}/send-to-archie`
         : undefined,
       revision: revision?.revision,
@@ -153,7 +157,7 @@ export function renderPortalMap(opts: {
   const map = revision ? revisionMap({ ...revision, data }) : found.map;
   if (map.kind === 'initiative-map') {
     const epicHrefs: Record<string, string> = {};
-    const raw = found.data as { epics?: Array<{ id?: string; epic_map?: string; number?: number }> };
+    const raw = data as { epics?: Array<{ id?: string; epic_map?: string; number?: number }> };
     for (const epic of raw.epics ?? []) {
       if (!epic.id) continue;
       const child = String(epic.epic_map ?? '').replace(/\.json$/i, '') || (epic.number ? `epic-${epic.number}` : '');

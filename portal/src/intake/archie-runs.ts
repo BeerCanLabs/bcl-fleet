@@ -1,0 +1,74 @@
+// Archie runs started by a submitted PRD (docs/archie-intent-map.md). One record per session with Archie.
+// Records hold run ids and plain progress, never a token. Kept on disk under the portal data folder.
+
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { ArchieRunRecord } from './factory-archie.ts';
+
+export class ArchieRunStore {
+  private runs = new Map<string, ArchieRunRecord>();
+  private readonly dataDir?: string;
+
+  constructor(opts: { dataDir?: string } = {}) {
+    this.dataDir = opts.dataDir;
+    const path = this.file();
+    if (!path) return;
+    try {
+      const snap = JSON.parse(readFileSync(path, 'utf8')) as { runs?: ArchieRunRecord[] };
+      for (const run of snap.runs ?? []) this.runs.set(run.sessionId, run);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
+  }
+
+  private file(): string | null {
+    return this.dataDir ? join(this.dataDir, 'archie-runs.json') : null;
+  }
+
+  private save(): void {
+    const path = this.file();
+    if (!path || !this.dataDir) return;
+    mkdirSync(this.dataDir, { recursive: true });
+    writeFileSync(path, JSON.stringify({ runs: [...this.runs.values()] }, null, 2));
+  }
+
+  put(record: ArchieRunRecord): ArchieRunRecord {
+    const next = { ...record, updatedAt: new Date().toISOString() };
+    this.runs.set(next.sessionId, next);
+    this.save();
+    return structuredClone(next);
+  }
+
+  get(sessionId: string): ArchieRunRecord | null {
+    const r = this.runs.get(sessionId);
+    return r ? structuredClone(r) : null;
+  }
+
+  listForProduct(productId: string): ArchieRunRecord[] {
+    return [...this.runs.values()]
+      .filter((r) => r.productId === productId)
+      .sort((a, b) => a.submittedAt.localeCompare(b.submittedAt))
+      .map((r) => structuredClone(r));
+  }
+
+  latestForProduct(productId: string): ArchieRunRecord | null {
+    return this.listForProduct(productId).at(-1) ?? null;
+  }
+}
+
+export function publicArchieRun(run: ArchieRunRecord) {
+  return {
+    sessionId: run.sessionId,
+    productId: run.productId,
+    runner: run.runner,
+    ...(run.runner === 'factory' ? { archieAgentId: run.archieAgentId } : {}),
+    runId: run.runId,
+    state: run.state,
+    progress: run.progress,
+    ...(run.failure ? { failure: run.failure } : {}),
+    ...(run.draftRevision ? { draftRevision: run.draftRevision } : {}),
+    submittedBy: run.submittedBy,
+    submittedAt: run.submittedAt,
+    updatedAt: run.updatedAt,
+  };
+}

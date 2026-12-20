@@ -15,13 +15,17 @@ import { type ConfigStore, ConfigResolver, FileConfigStore, InMemoryLastResolved
 import { resolveConfig, uxDesignerEnabled, type ConfigOverrides } from './config/schema.ts';
 import { gateQaResult } from './qa/gate.ts';
 import { type ReviewRoundRecord, startReviewRound } from './config/review-round.ts';
-import { InMemoryProductRegistry, slugify, type FlowRunRecord } from './registry/product.ts';
+import { InMemoryProductRegistry, slugify, type FlowRunRecord, type Product } from './registry/product.ts';
 import { type TeamMember } from './registry/product.ts';
 import { GroomingWorkspace } from './grooming/workspace.ts';
 import { formatBreakdown } from './grooming/breakdown.ts';
 import { isProductMember } from './intake/access.ts';
-import { ArchieIntakeStore, IntakeError } from './intake/store.ts';
+import { ArchieIntakeStore, IntakeError, type ArchieSession } from './intake/store.ts';
+import { parsePrd } from './grooming/prd.ts';
 import { DraftError, DraftStore, publicDraft, type DraftRevision } from './intake/drafts.ts';
+import { ArchieRunStore, publicArchieRun } from './intake/archie-runs.ts';
+import { ARCHIE_END_FAILED, FactoryArchieRunner, archieAgentIdFromEnv, type ArchieRunRecord } from './intake/factory-archie.ts';
+import { IntentMapResultError, intentMapFromResult } from './intake/archie-result.ts';
 import { archieSessionPage, draftPage, intakeForbiddenPage, productPage, productsPage } from './ui/intake.ts';
 import { renderMapHtml, type PageLinks } from '../../packages/map-design-system/src/render.ts';
 import { InMemoryApprovalStore } from './approval/store.ts';
@@ -170,6 +174,10 @@ export interface PortalDeps {
   grooming?: GroomingWorkspace;
   intake?: ArchieIntakeStore;
   drafts?: DraftStore;
+  /** Archie runs started by submitted PRDs (docs/archie-intent-map.md). */
+  archieRuns?: ArchieRunStore;
+  /** Starts Archie in the factory for a submitted PRD. Default: the factory runner when a factory is known. */
+  archieRunner?: FactoryArchieRunner;
   comments?: MapCommentStore;
   revisions?: MapRevisionStore;
   locks?: MapLockStore;
@@ -377,7 +385,7 @@ function publishAfterSubmit(opts: {
           productId: opts.productId,
           mapId: `epic-${map.epicNumber}`,
           data: map.json,
-          summary: [`Archie published draft epic map revision ${draft.revision}.`],
+          summary: [`Local stand-in published draft epic map revision ${draft.revision}.`],
         });
       }
     }
@@ -386,6 +394,161 @@ function publishAfterSubmit(opts: {
     opts.intake.drop(opened.id);
     throw err;
   }
+}
+
+/** A title for a PRD: its structured title, else its first heading, else its first line. */
+function prdTitleOf(prd: string): string {
+  try {
+    return parsePrd(prd).title;
+  } catch { /* plain-language PRD */ }
+  const heading = prd.split(/\r?\n/).map((l) => l.replace(/^#+\s*/, '').replace(/^PRD:\s*/i, '').trim()).find(Boolean);
+  return (heading ?? 'PRD').slice(0, 120);
+}
+
+function archieReplyText(run: ArchieRunRecord, productId: string): string {
+  const head = run.runner === 'factory'
+    ? 'The Product Portal handed your PRD to Archie in the factory.'
+    : 'Local stand-in: no factory is configured, so the portal drafted this map itself.';
+  const lines = [head, run.progress];
+  if (run.failure && !run.progress.includes(run.failure)) lines.push(run.failure);
+  if (run.state === 'failed' && run.runner === 'factory') lines.push('No map was published. Go back to the product page to submit the PRD again.');
+  return lines.join(' ');
+}
+
+/**
+ * Refresh an unfinished factory run of Archie and, when it finished, store Archie's intent map as a draft
+ * revision the owner can review (docs/archie-intent-map.md, section 3).
+ */
+async function refreshArchieRun(opts: {
+  run: ArchieRunRecord;
+  runner: FactoryArchieRunner | null;
+  auth: { principal: string; sessionId: string };
+  intake: ArchieIntakeStore;
+  drafts: DraftStore;
+  runs: ArchieRunStore;
+  revisions: MapRevisionStore;
+  locks: MapLockStore;
+  productName: string;
+}): Promise<ArchieRunRecord> {
+  const { run } = opts;
+  if (run.runner !== 'factory' || !opts.runner || !run.runId) return run;
+  if (run.state !== 'queued' && run.state !== 'running') return run;
+  const read = await opts.runner.readRun(run.runId, opts.auth);
+  if (!read.ok) return run;
+  const id = run.runId;
+  let next: ArchieRunRecord = run;
+  if (read.state === 'DONE') {
+    try {
+      const map = intentMapFromResult(read.result);
+      const ids = [...map.epics.map((e) => e.mapId), ...(map.initiative ? ['initiative'] : [])];
+      if (ids.length && ids.every((mapId) => opts.locks.isLocked(run.productId, mapId))) {
+        // Every map in Archie's intent map is locked by approval: publish no new draft revision.
+        const saved = opts.runs.put({
+          ...run,
+          state: 'succeeded',
+          progress: 'Archie finished in the factory (run ' + id + '). ' + ids.join(', ') + ' ' + (ids.length === 1 ? 'is' : 'are') +
+            ' locked by approval, so no new draft revision was published and the approved revision is unchanged.',
+        });
+        opts.intake.setArchieReply(run.sessionId, archieReplyText(saved, run.productId));
+        return saved;
+      }
+      const session = opts.intake.get(run.sessionId);
+      const draft = opts.drafts.publishFromArchie({
+        productId: run.productId,
+        sessionId: run.sessionId,
+        actor: run.submittedBy,
+        prdTitle: prdTitleOf(session?.prd ?? ''),
+        runId: id,
+        initiative: map.initiative,
+        epics: map.epics.map((e) => ({ epicNumber: e.epicNumber, json: e.json })),
+      });
+      const locked: string[] = [];
+      const store = (mapId: string, data: unknown) => {
+        if (opts.locks.isLocked(run.productId, mapId)) { locked.push(mapId); return; }
+        opts.revisions.record({
+          productId: run.productId,
+          mapId,
+          data,
+          summary: ['Archie published draft revision ' + draft.revision + ' from the factory (run ' + id + ').'],
+          publishedBy: 'archie',
+        });
+      };
+      for (const e of map.epics) store(e.mapId, e.json);
+      if (map.initiative) store('initiative', map.initiative);
+      const count = map.epics.length;
+      const what = map.initiative
+        ? 'an initiative map with ' + count + ' epic map' + (count === 1 ? '' : 's')
+        : count + ' epic map' + (count === 1 ? '' : 's');
+      const lockNote = locked.length ? ' ' + locked.join(', ') + ' ' + (locked.length === 1 ? 'is' : 'are') + ' locked by approval, so the approved revision is unchanged.' : '';
+      next = {
+        ...run,
+        state: 'succeeded',
+        draftRevision: draft.revision,
+        progress: 'Archie finished in the factory (run ' + id + ') and published draft revision ' + draft.revision + ': ' + what + '.' + lockNote,
+      };
+    } catch (err) {
+      const reason = err instanceof IntentMapResultError || err instanceof DraftError
+        ? (err instanceof IntentMapResultError ? err.reason : err.errors.join('; '))
+        : 'the result could not be read';
+      next = {
+        ...run,
+        state: 'failed',
+        progress: 'Archie\'s run ' + id + ' finished without a valid intent map: ' + reason + '.',
+        failure: 'Archie\'s run ' + id + ' finished without a valid intent map: ' + reason + '.',
+      };
+    }
+  } else if (ARCHIE_END_FAILED.has(read.state)) {
+    const err = read.error ? ' ' + read.error.replace(/[.]?$/, '.') : '';
+    next = { ...run, state: 'failed', progress: 'Archie\'s run ' + id + ' in the factory ended ' + read.state + '.' + err, failure: 'Archie\'s run ' + id + ' in the factory ended ' + read.state + '.' + err };
+  } else if (read.state === 'QUEUED') {
+    next = { ...run, state: 'queued', progress: 'Archie is queued in the factory (run ' + id + ').' };
+  } else if (read.state) {
+    next = { ...run, state: 'running', progress: 'Archie is running in the factory (run ' + id + ', ' + read.state + ').' };
+  }
+  const saved = next === run ? run : opts.runs.put(next);
+  opts.intake.setArchieReply(run.sessionId, archieReplyText(saved, run.productId));
+  return saved;
+}
+
+/** Submit a PRD to Archie in the factory. The portal does not draft the map on this path. */
+async function submitPrdToFactoryArchie(opts: {
+  intake: ArchieIntakeStore;
+  runs: ArchieRunStore;
+  runner: FactoryArchieRunner;
+  product: Product;
+  actor: string;
+  sessionId: string;
+  prd: string;
+}): Promise<{ session: ArchieSession; run: ArchieRunRecord }> {
+  const opened = opts.intake.open({
+    productId: opts.product.productId,
+    productName: opts.product.name,
+    actor: opts.actor,
+    prd: opts.prd,
+    runner: 'factory',
+    archieReply: 'The Product Portal is handing your PRD to Archie in the factory.',
+  });
+  const started = await opts.runner.start({
+    product: opts.product,
+    prd: opened.prd,
+    authorization: { principal: opts.actor, sessionId: opts.sessionId },
+  });
+  const now = new Date().toISOString();
+  const run = opts.runs.put({
+    sessionId: opened.id,
+    productId: opts.product.productId,
+    submittedBy: opts.actor,
+    runner: 'factory',
+    archieAgentId: opts.runner.archieAgentId,
+    runId: started.runId,
+    state: started.state,
+    progress: started.progress,
+    ...(started.failure ? { failure: started.failure } : {}),
+    submittedAt: now,
+    updatedAt: now,
+  });
+  const session = opts.intake.setArchieReply(opened.id, archieReplyText(run, opts.product.productId)) ?? opened;
+  return { session, run };
 }
 
 function renderDraftMap(productId: string, draft: DraftRevision, which: string): string | null {
@@ -485,6 +648,7 @@ export function createPortal(deps: PortalDeps) {
   const approvals = deps.approvals ?? grooming.approvals;
   const intake = deps.intake ?? new ArchieIntakeStore();
   const drafts = deps.drafts ?? new DraftStore();
+  const archieRuns = deps.archieRuns ?? new ArchieRunStore();
   const settings = deps.settings ?? new MemoryFleetSettingsStore();
   const adminStore = deps.adminSettings ?? new InMemoryAdminSettingsStore();
   const knownPeople = deps.knownPeople ?? new InMemoryKnownPeopleStore();
@@ -552,6 +716,18 @@ export function createPortal(deps: PortalDeps) {
   const comments = deps.comments ?? new MapCommentStore();
   const revisions = deps.revisions ?? new MapRevisionStore();
   const locks = deps.locks ?? new MapLockStore();
+  // With a factory configured, a submitted PRD starts Archie in the factory (docs/archie-intent-map.md).
+  // The local stand-in drafts the map itself only when no factory is configured.
+  const archieRunner: FactoryArchieRunner | null = deps.archieRunner ?? (factoryUrl
+    ? new FactoryArchieRunner({ archieAgentId: archieAgentIdFromEnv(process.env, factoryUrl), factoryUrl, sessions, ...(deps.fetch ? { fetch: deps.fetch } : {}) })
+    : null);
+  const refreshArchie = (run: ArchieRunRecord, session: { principal: string; id: string }, productName: string) =>
+    refreshArchieRun({ run, runner: archieRunner, auth: { principal: session.principal, sessionId: session.id }, intake, drafts, runs: archieRuns, revisions, locks, productName });
+  const refreshProductArchieRuns = async (productId: string, session: { principal: string; id: string }, productName: string) => {
+    for (const run of archieRuns.listForProduct(productId)) {
+      if (run.runner === 'factory' && (run.state === 'queued' || run.state === 'running')) await refreshArchie(run, session, productName);
+    }
+  };
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://portal.local');
@@ -871,6 +1047,25 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const saved = await deps.registry.get(parts[2]);
           if (!saved) return send(res, 404, { error: 'product_not_found' });
           if (!isProductMember(saved, session.principal)) return send(res, 404, { error: 'product_not_found' });
+          if (archieRunner) {
+            try {
+              const submitted = await submitPrdToFactoryArchie({
+                intake, runs: archieRuns, runner: archieRunner, product: saved,
+                actor: session.principal, sessionId: session.id, prd: await readPrd(req),
+              });
+              return send(res, submitted.run.state === 'failed' ? 502 : 202, {
+                session: submitted.session,
+                archieRun: publicArchieRun(submitted.run),
+                runner: 'factory',
+                draft: null,
+                url: `/ui/products/${saved.productId}/archie/${submitted.session.id}`,
+              });
+            } catch (err) {
+              if (err instanceof IntakeError) return send(res, 400, { error: err.code, errors: err.errors });
+              if ((err as { code?: string }).code === 'secret_rejected') return send(res, 400, { error: 'secret_rejected', errors: ['the PRD looks like it contains a secret'] });
+              throw err;
+            }
+          }
           try {
             const published = publishAfterSubmit({
               intake,
@@ -898,12 +1093,17 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const saved = await deps.registry.get(parts[2]);
           if (!saved) return send(res, 404, { error: 'product_not_found' });
           if (!isProductMember(saved, session.principal)) return send(res, 404, { error: 'product_not_found' });
-          const opened = intake.get(parts[4]);
+          let opened = intake.get(parts[4]);
           if (!opened || opened.productId !== saved.productId || opened.actor !== session.principal) {
             return send(res, 404, { error: 'session_not_found' });
           }
+          const run = archieRuns.get(opened.id);
+          if (run) await refreshArchie(run, session, saved.name);
+          opened = intake.get(parts[4]) ?? opened;
           const current = drafts.current(saved.productId);
+          const freshRun = archieRuns.get(opened.id);
           return send(res, 200, {
+            archieRun: freshRun ? publicArchieRun(freshRun) : null,
             session: opened,
             draft: current ? publicDraft(current) : null,
             history: drafts.history(saved.productId).map(publicDraft),
@@ -913,9 +1113,12 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const saved = await deps.registry.get(parts[2]);
           if (!saved) return send(res, 404, { error: 'product_not_found' });
           if (!isProductMember(saved, session.principal)) return send(res, 404, { error: 'product_not_found' });
+          await refreshProductArchieRuns(saved.productId, session, saved.name);
           const current = drafts.current(saved.productId);
-          if (!current) return send(res, 404, { error: 'draft_not_found' });
+          const latestRun = archieRuns.latestForProduct(saved.productId);
+          if (!current) return send(res, 404, { error: 'draft_not_found', ...(latestRun ? { archieRun: publicArchieRun(latestRun) } : {}) });
           return send(res, 200, {
+            ...(latestRun ? { archieRun: publicArchieRun(latestRun) } : {}),
             draft: publicDraft(current),
             history: drafts.history(saved.productId).map(publicDraft),
           });
@@ -940,6 +1143,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (!product) return send(res, 404, { error: 'product_not_found' });
         if (!(product.team ?? []).some((m) => m.id === session.principal))
           return send(res, 404, { error: 'comment_forbidden' });
+        await refreshProductArchieRuns(product.productId, session, product.name);
         if (parts.length === 4) {
           return html(res, 200, mapsIndexPage({
             productId: product.productId,
@@ -1017,15 +1221,39 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           }));
         }
         if (req.method === 'GET' && parts.length === 3) {
+          await refreshProductArchieRuns(product.productId, session, product.name);
           return html(res, 200, productPage({
             company: settings.company_name,
             principal: session.principal,
             isAdmin: admin,
             product,
             draft: drafts.current(product.productId),
+            archieRun: archieRuns.latestForProduct(product.productId),
+            factoryArchie: Boolean(archieRunner),
           }));
         }
         if (req.method === 'POST' && parts[3] === 'prd' && parts.length === 4) {
+          if (archieRunner) {
+            try {
+              const submitted = await submitPrdToFactoryArchie({
+                intake, runs: archieRuns, runner: archieRunner, product,
+                actor: session.principal, sessionId: session.id, prd: await readPrd(req),
+              });
+              return redirect(res, `/ui/products/${product.productId}/archie/${submitted.session.id}`);
+            } catch (err) {
+              const e = err as { errors?: string[]; message?: string; code?: string };
+              return html(res, 400, productPage({
+                company: settings.company_name,
+                principal: session.principal,
+                isAdmin: admin,
+                product,
+                draft: drafts.current(product.productId),
+                archieRun: archieRuns.latestForProduct(product.productId),
+                factoryArchie: true,
+                error: e.code === 'secret_rejected' ? 'The PRD looks like it contains a secret.' : (e.errors ?? [e.message ?? 'error']).join(' '),
+              }));
+            }
+          }
           try {
             const published = publishAfterSubmit({
               intake,
@@ -1050,10 +1278,13 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           }
         }
         if (req.method === 'GET' && parts[3] === 'archie' && parts[4] && parts.length === 5) {
-          const opened = intake.get(parts[4]);
+          let opened = intake.get(parts[4]);
           if (!opened || opened.productId !== product.productId || opened.actor !== session.principal) {
             return send(res, 404, { error: 'session_not_found' });
           }
+          const run = archieRuns.get(opened.id);
+          if (run) await refreshArchie(run, session, product.name);
+          opened = intake.get(parts[4]) ?? opened;
           const current = drafts.current(product.productId);
           return html(res, 200, archieSessionPage({
             company: settings.company_name,
@@ -1061,11 +1292,13 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             isAdmin: admin,
             product,
             session: opened,
+            archieRun: archieRuns.get(opened.id),
             draft: current,
             history: drafts.history(product.productId),
           }));
         }
         if (req.method === 'GET' && parts[3] === 'drafts' && parts.length === 4) {
+          await refreshProductArchieRuns(product.productId, session, product.name);
           const current = drafts.current(product.productId);
           if (!current) return send(res, 404, { error: 'draft_not_found' });
           return html(res, 200, draftPage({
@@ -1781,6 +2014,9 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     comments: new MapCommentStore({ dataDir }),
     revisions: new MapRevisionStore({ dataDir }),
     locks: new MapLockStore({ dataDir }),
+    intake: new ArchieIntakeStore({ dataDir }),
+    drafts: new DraftStore({ dataDir }),
+    archieRuns: new ArchieRunStore({ dataDir }),
     apps: [], // supply from instance config
     inspector: unconfiguredInspector,
     actor: () => 'local-dev',

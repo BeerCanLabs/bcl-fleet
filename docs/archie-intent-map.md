@@ -108,7 +108,12 @@ Each epic map is stored as a map revision the owner can review at `/ui/products/
 and the initiative map, when there is one, at `/ui/products/:id/maps/initiative`. Epics on an initiative
 map link to their epic maps. A new map from Archie for an epic map that already has revisions is stored as
 the next revision of that map, unless that map is locked by approval; then the portal records that the map
-is locked and does not change it.
+is locked and does not change it. When every map in Archie's intent map is locked, no new draft revision is
+published. A session that did not publish a draft shows the product's latest draft marked as an earlier draft
+from a previous PRD.
+
+The draft links for a map Archie published in the factory open the review pages (`/ui/products/:id/maps/...`),
+where the stored revision, comments and approval are.
 
 Drafts and Archie runs are kept on disk under the portal data folder, so a restart keeps them.
 

@@ -3,6 +3,7 @@
 import { escapeHtml, wordmarkHtml } from './html.ts';
 import type { Product } from '../registry/product.ts';
 import type { ArchieSession } from '../intake/store.ts';
+import type { ArchieRunRecord } from '../intake/factory-archie.ts';
 import type { DraftRevision } from '../intake/drafts.ts';
 import { readablePrdHtml } from './prd.ts';
 
@@ -100,6 +101,24 @@ export function productsPage(opts: {
   });
 }
 
+function runnerLabel(runner: 'factory' | 'local-stand-in' | undefined): string {
+  return runner === 'factory' ? 'Archie in the factory' : 'local stand-in (no factory configured; the portal drafted this map itself)';
+}
+
+/** The latest Archie run for the product, shown on the product page. */
+export function archieRunCard(productId: string, run: ArchieRunRecord | null | undefined): string {
+  if (!run) return '';
+  const state = run.state === 'succeeded' ? 'finished' : run.state;
+  const link = `<a href="/ui/products/${escapeHtml(productId)}/archie/${escapeHtml(run.sessionId)}">Open the session with Archie</a>`;
+  return `<div class="card archie-run" data-archie-state="${escapeHtml(run.state)}">
+        <h2>Latest PRD for Archie</h2>
+        <p class="archie-runner">${run.runner === 'factory' ? `Archie in the factory${run.archieAgentId ? ` (${escapeHtml(run.archieAgentId)})` : ''}` : 'Local stand-in (no factory configured)'}</p>
+        <p>Status: ${escapeHtml(state)}. ${escapeHtml(run.progress)}</p>
+        ${run.failure && !run.progress.includes(run.failure) ? `<div class="alert" role="alert">${escapeHtml(run.failure)}</div>` : ''}
+        <p>${link}</p>
+      </div>`;
+}
+
 export function productPage(opts: {
   company: string;
   principal: string;
@@ -108,10 +127,13 @@ export function productPage(opts: {
   error?: string | null;
   prd?: string;
   draft?: DraftRevision | null;
+  archieRun?: ArchieRunRecord | null;
+  factoryArchie?: boolean;
 }): string {
   const draft = opts.draft
     ? `<div class="card draft">
         <h2>Draft from Archie</h2>
+        <p class="draft-runner">Published by ${runnerLabel(opts.draft.runner)}.</p>
         <p>Revision ${opts.draft.revision} is published for the team. ${opts.draft.epics.length} draft epic${opts.draft.epics.length === 1 ? '' : 's'}.</p>
         <p><a href="/ui/products/${escapeHtml(opts.product.productId)}/drafts">Open the draft epics and map</a></p>
         <p><a href="/ui/products/${escapeHtml(opts.product.productId)}/maps">Review, comment, and approve the maps</a></p>
@@ -127,8 +149,10 @@ export function productPage(opts: {
       <p class="sub">Paste a PRD to open a session with Archie. Planning starts here, with Archie.</p>
       ${opts.error ? `<div class="alert" role="alert">${escapeHtml(opts.error)}</div>` : ''}
       ${draft}
+      ${archieRunCard(opts.product.productId, opts.archieRun)}
       <div class="card">
         <h2>Submit a PRD</h2>
+        <p class="sub">${opts.factoryArchie ? 'Submitting the PRD starts Archie in the factory with the intent map skill. Archie turns it into an intent map, which is published here as a draft for the team to review.' : 'No factory is configured, so a local stand-in drafts the map. It needs the structured PRD header.'}</p>
         <form method="post" action="/ui/products/${escapeHtml(opts.product.productId)}/prd">
           <label for="prd">PRD<textarea id="prd" name="prd" required placeholder="Paste the PRD here">${escapeHtml(opts.prd ?? '')}</textarea></label>
           <button type="submit">Submit PRD to Archie</button>
@@ -139,19 +163,20 @@ export function productPage(opts: {
 
 function mapHref(productId: string, draft: DraftRevision): string {
   return draft.initiative
-    ? `/ui/products/${productId}/drafts/maps/initiative`
-    : `/ui/products/${productId}/drafts/maps/epic-${draft.maps[0]?.epicNumber ?? 1}`;
+    ? `/ui/products/${productId}/${draft.runner === 'factory' ? 'maps' : 'drafts/maps'}/initiative`
+    : `/ui/products/${productId}/${draft.runner === 'factory' ? 'maps' : 'drafts/maps'}/epic-${draft.maps[0]?.epicNumber ?? 1}`;
 }
 
 function draftCards(productId: string, draft: DraftRevision, history: DraftRevision[]): string {
   const epics = draft.epics.map((epic) =>
-    `<li><strong>Epic #${epic.number}: ${escapeHtml(epic.title)}</strong><br>${escapeHtml(epic.outcome)} · <a href="/ui/products/${escapeHtml(productId)}/drafts/maps/epic-${epic.number}">Open epic map</a></li>`).join('');
+    `<li><strong>Epic #${epic.number}: ${escapeHtml(epic.title)}</strong><br>${escapeHtml(epic.outcome)} · <a href="/ui/products/${escapeHtml(productId)}/${draft.runner === 'factory' ? 'maps' : 'drafts/maps'}/epic-${epic.number}">Open epic map</a></li>`).join('');
   const revisions = history.map((item) =>
-    `<li>Revision ${item.revision} · draft · ${escapeHtml(item.prdTitle)} · published by Archie</li>`).join('');
+    `<li>Revision ${item.revision} · draft · ${escapeHtml(item.prdTitle)} · published by ${item.runner === 'factory' ? 'Archie in the factory' : 'the local stand-in'}</li>`).join('');
   return `
       <div class="card draft">
         <h2>Draft epics and map</h2>
         <p>Archie published draft revision ${draft.revision} for the team. Status: draft.</p>
+        <p class="draft-runner">Published by ${runnerLabel(draft.runner)}${draft.archieRunId ? ` (run ${escapeHtml(draft.archieRunId)})` : ''}.</p>
         <p><a href="${escapeHtml(mapHref(productId, draft))}">${draft.initiative ? 'Open the draft initiative map' : 'Open the draft epic map'}</a></p>
         <p><a href="/ui/products/${escapeHtml(productId)}/maps">Review, comment, and approve the maps</a></p>
         <ul class="epics">${epics}</ul>
@@ -170,6 +195,7 @@ export function archieSessionPage(opts: {
   session: ArchieSession;
   draft?: DraftRevision | null;
   history?: DraftRevision[];
+  archieRun?: ArchieRunRecord | null;
 }): string {
   const messages = opts.session.messages.map((m) => {
     if (m.from === 'member') {
@@ -177,7 +203,11 @@ export function archieSessionPage(opts: {
     }
     return `<div class="msg ${m.from}">${escapeHtml(m.text)}</div>`;
   }).join('');
-  const draft = opts.draft ? draftCards(opts.product.productId, opts.draft, opts.history ?? [opts.draft]) : '';
+  const run = opts.archieRun;
+  const fromThisSession = !run || run.runner !== 'factory' || (run.state === 'succeeded' && run.draftRevision === opts.draft?.revision);
+  const draft = opts.draft
+    ? (fromThisSession ? '' : '<p class="meta earlier-draft">Earlier draft for this product, from a previous PRD:</p>') + draftCards(opts.product.productId, opts.draft, opts.history ?? [opts.draft])
+    : '';
   return shell({
     title: `Archie · ${opts.product.name}`,
     company: opts.company,
@@ -186,6 +216,8 @@ export function archieSessionPage(opts: {
     body: `
       <h1>Session with Archie</h1>
       <p class="meta">${escapeHtml(opts.product.name)} · opened by ${escapeHtml(opts.session.actor)}</p>
+      ${opts.archieRun ? `<p class="archie-runner" data-archie-state="${escapeHtml(opts.archieRun.state)}">${opts.archieRun.runner === 'factory' ? `Archie in the factory (${escapeHtml(opts.archieRun.archieAgentId)})` : 'Local stand-in (no factory configured)'} · status: ${escapeHtml(opts.archieRun.state)}</p>` : ''}
+      ${opts.archieRun && (opts.archieRun.state === 'queued' || opts.archieRun.state === 'running') ? '<p class="meta"><a href="">Refresh to check Archie\'s run</a></p>' : ''}
       <section class="chat" aria-label="Session with Archie">
         <div class="chat-head">
           <div>
@@ -195,6 +227,7 @@ export function archieSessionPage(opts: {
         </div>
         <div class="log" id="archie-log">${messages}</div>
       </section>
+      ${opts.archieRun?.state === 'failed' ? `<p><a href="/ui/products/${escapeHtml(opts.product.productId)}">Back to the product page to submit the PRD again</a></p>` : ''}
       ${draft}`,
   });
 }

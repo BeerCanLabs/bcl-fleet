@@ -1,0 +1,42 @@
+# Execution Classification: DETERMINISTIC vs INTERACTIVE
+
+Every Demo is classified strictly from its `actions[]` by `core/classify.py` (`classify_action` and `demo_execution`).
+
+## Required Action Schema (`schemas/epic-map-v3.schema.json`)
+Every entry in `demos[].actions[]` must carry these 6 required fields (plus optional `ambiguous` / `human_eyes` booleans):
+
+```json
+{
+  "id": "d1-a1",
+  "summary": "Publish an order.paid event and assert HTTP 200 with a valid HMAC signature",
+  "driver": "harness-driven",
+  "execution": "DETERMINISTIC",
+  "surfaces": ["api"],
+  "intervention": "none"
+}
+```
+
+## Rules Enforced by `core/classify.py`
+1. **Action-level classification (`classify_action`):**
+   - **`DETERMINISTIC`** ONLY when ALL of the following hold:
+     - `driver == "harness-driven"`
+     - `intervention == "none"`
+     - `surfaces` is a non-empty subset of `{"api", "config"}`
+     - `summary` is at least 10 characters and contains no human-eyes interaction cues
+     - Neither `ambiguous: true` nor `human_eyes: true` is set
+   - **`INTERACTIVE`** if ANY of the following holds:
+     - `driver == "human-driven"` or `intervention == "person"`
+     - `surfaces` includes any UI surface (`"ui"`, `"display"`) or human-eyes surface (`"badge"`, `"console"`, `"message"`, `"display"`)
+     - `human_eyes: true` or `ambiguous: true`
+     - `summary` contains explicit human-eyes/UI cues (`status badge`, `badge`, `rendered`, `refusal message`, `browser console`, `console display/output/view/screen/ui/switcher`, `on screen`, `click`, `button`, `form`, `human eyes`, `for a person`, `a person`). Note: a bare product or service noun like `"console"` in an automated CLI/API/config check (e.g. `"Assert the staging cluster has no console service"`) does **not** force `INTERACTIVE`.
+   - **Gray-area tie-breaker:** Any missing/unknown field, unknown surface, empty `surfaces`, short `summary` (<10 chars), or `ambiguous: true` defaults to **`INTERACTIVE`**.
+
+2. **Demo-level rollup (`demo_execution`):**
+   - `demo_execution` inspects `actions[]` only (it does not parse `observable` text).
+   - If **any** action in `actions[]` is `INTERACTIVE` (or `actions[]` is empty) → the Demo is **`INTERACTIVE`**.
+   - Only when **every** action is `DETERMINISTIC` → the Demo is **`DETERMINISTIC`**.
+
+## Examples
+- `driver: "harness-driven"`, `surfaces: ["config"]`, `intervention: "none"`, `summary: "Assert the staging cluster has no legacy console service running"` → **`DETERMINISTIC`**
+- `driver: "human-driven"`, `surfaces: ["ui", "badge"]`, `intervention: "person"`, `summary: "Open the Endpoint Health page, click Pause, and confirm the badge changes to Paused"` → **`INTERACTIVE`**
+- `driver: "harness-driven"`, `surfaces: ["console"]`, `intervention: "none"`, `summary: "Print formatted cost table for a person to review before continuing"` → **`INTERACTIVE`** (`console` surface + human-eyes cue)

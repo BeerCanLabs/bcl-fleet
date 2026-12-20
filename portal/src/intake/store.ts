@@ -2,6 +2,8 @@
 // After the PRD is accepted, Archie publishes draft epics and an epic map for the team.
 
 import { randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { assertNoSecrets } from '../secrets/detect.ts';
 
 export interface ArchieMessage {
@@ -18,6 +20,8 @@ export interface ArchieSession {
   agent: 'archie';
   participants: ['archie'];
   messages: ArchieMessage[];
+  /** factory: Archie runs in the factory. local-stand-in: the portal drafts the map itself (no factory configured). */
+  runner?: 'factory' | 'local-stand-in';
 }
 
 export class IntakeError extends Error {
@@ -32,6 +36,35 @@ export class IntakeError extends Error {
 
 export class ArchieIntakeStore {
   private sessions = new Map<string, ArchieSession>();
+  private readonly dataDir?: string;
+
+  constructor(opts: { dataDir?: string } = {}) {
+    this.dataDir = opts.dataDir;
+    if (!this.dataDir) return;
+    try {
+      const snap = JSON.parse(readFileSync(join(this.dataDir, 'archie-sessions.json'), 'utf8')) as { sessions?: ArchieSession[] };
+      for (const s of snap.sessions ?? []) this.sessions.set(s.id, s);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
+  }
+
+  private save(): void {
+    if (!this.dataDir) return;
+    mkdirSync(this.dataDir, { recursive: true });
+    writeFileSync(join(this.dataDir, 'archie-sessions.json'), JSON.stringify({ sessions: [...this.sessions.values()] }, null, 2));
+  }
+
+  /** Replace Archie's reply in a session, for example to show the factory run's state. */
+  setArchieReply(sessionId: string, text: string): ArchieSession | null {
+    const session = this.sessions.get(sessionId);
+    if (!session) return null;
+    const reply = session.messages.find((m) => m.from === 'archie');
+    if (reply) reply.text = text;
+    else session.messages.push({ from: 'archie', text });
+    this.save();
+    return session;
+  }
 
   open(opts: {
     productId: string;
@@ -39,6 +72,8 @@ export class ArchieIntakeStore {
     actor: string;
     prd: string;
     draft?: { revision: number; epicCount: number; hasInitiative: boolean };
+    runner?: 'factory' | 'local-stand-in';
+    archieReply?: string;
   }): ArchieSession {
     const prd = opts.prd.replace(/^\uFEFF/, '').trim();
     if (!prd) throw new IntakeError('prd_required', ['paste a PRD to open a session with Archie']);
@@ -55,15 +90,17 @@ export class ArchieIntakeStore {
       createdAt: new Date().toISOString(),
       agent: 'archie',
       participants: ['archie'],
+      runner: opts.runner ?? 'local-stand-in',
       messages: [
         { from: 'member', text: prd },
         {
           from: 'archie',
-          text: `Hi, I'm Archie. I received your PRD for ${opts.productName}. This session is with me.${draftLine}`,
+          text: opts.archieReply ?? `Hi, I'm Archie (local stand-in: no factory is configured, so the portal drafted this map itself). I received your PRD for ${opts.productName}. This session is with me.${draftLine}`,
         },
       ],
     };
     this.sessions.set(session.id, session);
+    this.save();
     return session;
   }
 
@@ -73,13 +110,15 @@ export class ArchieIntakeStore {
     const reply = session.messages.find((m) => m.from === 'archie');
     if (reply && !/Draft revision \d+ is published/.test(reply.text)) {
       const mapWord = draft.hasInitiative ? 'an initiative map with epic maps' : 'an epic map';
-      reply.text += ` I drafted ${draft.epicCount} epic${draft.epicCount === 1 ? '' : 's'} and ${mapWord} for the team. Draft revision ${draft.revision} is published.`;
+      reply.text += `${session.runner === 'local-stand-in' ? ' The local stand-in drafted' : ' I drafted'} ${draft.epicCount} epic${draft.epicCount === 1 ? '' : 's'} and ${mapWord} for the team. Draft revision ${draft.revision} is published.`;
     }
+    this.save();
     return session;
   }
 
   drop(sessionId: string): void {
     this.sessions.delete(sessionId);
+    this.save();
   }
 
   get(sessionId: string): ArchieSession | null {
