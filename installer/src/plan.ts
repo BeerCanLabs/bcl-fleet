@@ -116,6 +116,10 @@ export function planFleet(opts: {
       } else {
         items.push({ op: 'keep', kind: 'agent', id, summary: `${id} already matches the definition` });
       }
+      if (liveAgent.record.soul !== undefined && liveAgent.record.soul !== role.soul) {
+        items.push({ op: 'update', kind: 'soul', id, summary: `set the fleet soul on ${id}` });
+        writes.push({ kind: 'soul', id, role: role.role, soul: role.soul });
+      }
       if (liveAgent.record.name !== undefined && liveAgent.record.name !== role.name) {
         items.push({ op: 'update', kind: 'name', id, summary: `set display name ${role.name} on ${id}` });
         writes.push({ kind: 'name', id, role: role.role, name: role.name });

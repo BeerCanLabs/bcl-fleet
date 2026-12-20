@@ -13,7 +13,7 @@ import { companyOf } from '../../fleet/company.ts';
 import { agentId, planFleet, renderPlan, selectedRoles } from './plan.ts';
 import { collectAnswers, parseAnswers, type PromptIo } from './prompts.ts';
 import { redact } from './secrets.ts';
-import { loadRecord, loadSavedDefinition, saveDefinition, saveRecord, saveSnapshot } from './store.ts';
+import { loadRecord, saveDefinition, saveRecord, saveSnapshot } from './store.ts';
 import { renderStatus, statusFleet } from './status.ts';
 import type { Answers, FleetDefinition, InstallRecord } from './types.ts';
 import { EXIT } from './types.ts';
@@ -46,22 +46,27 @@ export interface CommandCtx {
 function out(io: CommandIo, text: string) { io.stdout.write(redact(text)); }
 function err(io: CommandIo, text: string) { io.stderr.write(redact(text)); }
 
-const SIX_ROLES = ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'];
 
-async function resolveDefinition(o: FleetArgs, record: InstallRecord | null, factory: string, env?: NodeJS.ProcessEnv): Promise<FleetDefinition> {
+async function resolveDefinition(o: FleetArgs, _record: InstallRecord | null, factory: string, env?: NodeJS.ProcessEnv): Promise<FleetDefinition> {
   if (o.definition) return loadDefinitionFile(resolve(o.definition));
-  if (record) {
-    const saved = loadSavedDefinition(factory, record.definitionVersion, env);
-    // A definition saved by an earlier install may list fewer agents; the one install path always uses all six.
-    if (saved && SIX_ROLES.every((r) => saved.roles.some((x) => x.role === r))) return saved;
-  }
+  // An earlier install saved the definition it used. A later run uses the definition this copy of the fleet ships,
+  // so a changed fleet (for example Archie moving from epic-map to intent-map) reaches a factory installed earlier.
+  // The saved copy is used only when this copy ships no published definition.
   try { return loadPublishedDefinition(); } catch {
     return buildDefinition({ commit: gitCommit() });
   }
 }
 
+/** A token held in the environment, the same one the one-command install uses. Never printed. */
+function envToken(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const raw = env.FACTORY_TOKEN || env.FACTORY_OPERATOR_TOKEN;
+  return raw && raw.trim() ? raw.trim() : undefined;
+}
+
 async function sessionTransport(factory: string, o: FleetArgs, io: CommandIo, ctx: CommandCtx): Promise<FactoryTransport> {
   if (ctx.request) return { request: ctx.request, waitRun: ctx.waitRun };
+  const held = envToken(ctx.env);
+  if (held) return httpTransport(factory, held, ctx.fetch ?? fetch);
   const discovery = await discoverAuth(factory, { fetch: ctx.fetch, say: (t) => err(io, `${t}\n`) });
   err(io, `Factory auth: ${discovery.methods.join(', ')}\n`);
   const authDeps: AuthDeps = {
