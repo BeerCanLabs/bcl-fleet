@@ -197,6 +197,7 @@ test('looks good is not an explicit instruction; naming the decision is', () => 
 
 test('the sdlc-trio skill pack names the role views and the no-unprompted-approval rule', () => {
   assert.match(skillYaml, /^id: sdlc-trio$/m);
+  assert.match(skillYaml, /required: \[item, role, decision, actor, explicit_instruction\]/);
   assert.match(skillYaml, /never post an approval/);
   assert.match(skillYaml, /product.approval_rule/);
   assert.match(skillMd, /explicit instruction/);
