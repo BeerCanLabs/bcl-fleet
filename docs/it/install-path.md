@@ -130,3 +130,77 @@ tracked separately.
 
 The installer plans Thanos's app like the other five. The Product Portal's per-repo green check includes Thanos
 with the other fleet agents, and shows whether his app is installed with these permissions on each product repo.
+
+## Installing on a factory in GCP or in AWS (#107)
+
+GA means the fleet installs on a BCL Agent Factory that runs in either AWS or GCP ([ga.md](../ga.md)).
+This section says how a factory on GCP differs from one on AWS, and what the one install path does about it.
+
+### What differs between the two clouds, and what does not
+
+Read in `BeerCanLabs/agent-factory` at `50cf1694` (December 20, 2026):
+
+| Concern | Factory on AWS | Factory on GCP | Source |
+|---|---|---|---|
+| Where secrets are stored | AWS Secrets Manager, names under a prefix | GCP Secret Manager, names under a prefix | `docs/adopting/aws-gcp-mapping.md`, "Data, secrets and identity" |
+| How the factory reaches its secret store | `FACTORY_SECRETS_AWS_PREFIX` turns on the AWS Secrets Manager provider | `FACTORY_SECRETS_GCP_PROJECT` turns on the GCP Secret Manager provider (`FACTORY_SECRETS_GCP_PREFIX` is its prefix) | `packages/secrets-bind/src/index.ts`, `providersFromEnv` |
+| Secret names in the store | The logical name as it is | A GCP secret id allows only letters, digits, `_` and `-`, so each `/` in a logical name becomes `---` | `packages/secrets-bind/src/index.ts`, `toGcpSecretId` |
+| How an operator or tool handles a secret | Through **Keymaster**, the factory credentials API, by name. A value can be written and is never read back. | The same Keymaster API and the same names | `packages/control-plane/src/credentials.ts`; [access/secrets.md](../../access/secrets.md) |
+| Names of an agent's GitHub App secrets | `GITHUB_APP_<AGENT_ID>_ID`, `GITHUB_APP_<AGENT_ID>_PRIVATE_KEY` (and `_SLUG`, `_WEBHOOK_SECRET`), with the agent id upper-cased and every character that is not a letter or digit replaced by `_` | The same names | `packages/control-plane/src/github-app-names.ts`, `githubAppSecretNames` |
+| Hosting | ECS Fargate services; agents are Fargate tasks | Cloud Run services; agents are Cloud Run Jobs | `docs/adopting/aws-gcp-mapping.md`, "Compute" |
+| Front door | ALB, TLS from ACM | Global external Application Load Balancer, TLS from Certificate Manager | `docs/adopting/aws-gcp-mapping.md`, "Front door" |
+| Telling which cloud the factory runs on | `GET /api/v1/models/cloud-providers` lists AWS Bedrock and Google Vertex AI; the cloud the factory runs on is first and marked `native: true`. Needs `models.manage` (held by an admin). | The same route | `packages/executive/src/cloud-models.ts`, `detectCloudProviders`; `packages/control-plane/src/route-registry.ts` |
+| Local install record of the factory installer | `~/.config/beercanlabs-factory/deployments/<id>.json` records `cloud: aws` and the `api.` host name | The same file records `cloud: gcp` and the `api.` host name | `docs/adopting/aws-gcp-mapping.md`, opening paragraph |
+
+The factory's HTTP API (sign-in discovery, registry, agents, models, skills, Keymaster) is the same code on both
+clouds. `GET /api/v1/health` returns only `status` and `privateHealthPort`, so it does not say which cloud.
+
+### What the one install path does
+
+- **Same command on both clouds.** `node fleet/cli.ts <factory-url>` works the same on a factory in GCP and on one
+  in AWS. It uses only the factory's HTTP API, never calls a cloud provider and never needs cloud credentials.
+- **Cloud detection.** After sign-in, the install finds out which cloud the factory runs on, in this order:
+  1. The cloud given by the operator: `--cloud gcp` or `--cloud aws` on `factory fleet install`, `upgrade` and
+     `status`. The one command takes only the factory URL, so it has no such option.
+  2. `GET /api/v1/models/cloud-providers`: the provider marked `native: true` names the cloud.
+  3. A local factory installer deployment record under `~/.config/beercanlabs-factory/deployments/` whose `api.`
+     host name is the factory host. Only the `cloud` field and the host names are read.
+  4. Otherwise the cloud is reported as **unknown**. The install still runs, because nothing it does depends on
+     the cloud.
+
+  When the operator gives a cloud and the factory reports a different one, the install says so and uses the cloud
+  the factory reports.
+- **Secrets by reference, never by value.** The fleet agents' credentials are referenced by their Keymaster names.
+  The install never reads, writes or prints a secret value, and never calls AWS Secrets Manager or GCP Secret
+  Manager itself. On a factory in GCP the report says the references are kept in GCP Secret Manager behind
+  Keymaster; on AWS, in AWS Secrets Manager behind Keymaster.
+- **GitHub App credential references.** The factory keeps an agent's GitHub App id and private key under
+  `GITHUB_APP_<AGENT_ID>_ID` and `GITHUB_APP_<AGENT_ID>_PRIVATE_KEY`. The install checks those names for each
+  fleet agent's own id (for example `GITHUB_APP_ACME_FLOW_ID` for `acme-flow`), and also accepts the fleet
+  definition's names `github-app-<agent>-id` and `github-app-<agent>-private-key`. The plan and the report show
+  the fleet name, the factory name it maps to, and whether the reference is present.
+- **Presence.** `GET /api/v1/keymaster/agents/<id>/credentials` answers
+  `{ agentId, summary, credentials: [...] }`, and each entry has a `status` (`present`, `missing`,
+  `needs_consent`, `missing_scopes` or `needs_reconsent`). A reference counts as present only when its status is
+  `present`. A factory that lists only present names counts each listed name as present.
+- **GitHub App state.** `GET /api/v1/keymaster/agents/<id>/github-app/installations` answers
+  `{ agentId, configured, owners: [{ org, installed, repositories, permissions }] }`. The app counts as created
+  when `configured` is true, and the installed repos are the repos listed under each owner. The older answer
+  shape `{ repositories, permissions }` is still read.
+- **Report.** The install, and `factory fleet status`, report the factory cloud, how it was found, and the secret
+  store behind Keymaster.
+
+### Thanos's skill and GCP
+
+The install gives Thanos the skill `aws-deploy`, whose contract is "Deploy a merged head SHA to an AWS target"
+(`skills/aws-deploy/skill.yaml`). That skill assumes AWS. On a factory in GCP the install still sets it up, and
+the report says that `aws-deploy` is an AWS skill and that Thanos's cloud-neutral provisioning and deploy are the
+`thanos/` commands, which support GCP ([thanos-environments.md](../thanos-environments.md)). A cloud-neutral
+Thanos skill is not part of this change.
+
+### What is not verified
+
+No install has run on a deployed factory in GCP or in AWS. The GCP test factory recorded on the build machine
+(`gcp-test`, `api.gcp.dalesackrider.com`) did not answer on December 20, 2026: the TLS handshake failed and the
+project listed no Cloud Run services. The GCP path is tested against a local factory fake that answers like a
+factory whose secrets are in GCP Secret Manager.
