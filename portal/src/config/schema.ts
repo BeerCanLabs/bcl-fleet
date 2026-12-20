@@ -30,6 +30,8 @@ export interface ProductConfig {
   deploy: { enabled: boolean; environment: string };
   repos: { max_per_product: number };
   agents: { optional: string[] };
+  /** Optional UX Designer. Off when unset (`null`). When set, grooming uses process/ux-grooming.md. */
+  fleet: { uxDesigner: boolean | string | null };
 }
 
 export type DeepPartial<T> = { [K in keyof T]?: T[K] extends Array<unknown> ? T[K] : T[K] extends object | null ? DeepPartial<T[K]> : T[K] };
@@ -61,7 +63,16 @@ export const DEFAULTS: ProductConfig = Object.freeze({
   deploy: { enabled: true, environment: 'devspace' },
   repos: { max_per_product: 1 },
   agents: { optional: [] },
+  fleet: { uxDesigner: null },
 }) as ProductConfig;
+
+/** True when the product has a UX Designer configured (`fleet.uxDesigner` is on). Off when unset. */
+export function uxDesignerConfigured(c: ProductConfig): boolean {
+  const v = c.fleet?.uxDesigner;
+  if (v === true) return true;
+  if (typeof v === 'string' && v.trim().length > 0) return true;
+  return false;
+}
 
 const TIERS: ModelTier[] = ['economy', 'standard', 'premium'];
 const DIALS: Dial[] = ['standard', 'strict'];
@@ -160,5 +171,8 @@ export function validateConfig(c: ProductConfig): string[] {
 
   int(c.repos.max_per_product, 1, 50, 'repos.max_per_product');
   for (const a of c.agents.optional ?? []) if (!KNOWN_OPTIONAL_AGENTS.includes(a)) e.push(`agents.optional unknown agent ${a}`);
+  const ux = c.fleet?.uxDesigner;
+  if (!(ux === null || ux === false || ux === true || (typeof ux === 'string' && ux.trim().length > 0)))
+    e.push('fleet.uxDesigner must be true, false, a non-empty agent id, or null when unset');
   return e;
 }

@@ -7,6 +7,7 @@ import { parse } from 'yaml';
 import { type ProductConfig, DEFAULTS, LENSES } from '../config/schema.ts';
 import { type Schema, validateSchema } from './jsonschema.ts';
 import { type EpicMap, checkEpicMap } from '../epicmap/validate.ts';
+import { checkUxGrooming } from '../uxgroom/groom.ts';
 
 const TEMPLATES = new URL('../../../process/templates/', import.meta.url);
 const loadSchema = (name: string) => JSON.parse(readFileSync(fileURLToPath(new URL(name, TEMPLATES)), 'utf8')) as Schema;
@@ -55,6 +56,7 @@ export function checkStory(header: Record<string, unknown>, config: ProductConfi
       if (VAGUE.test(then) && !MEASURE.test(then.replace(VAGUE, ''))) errors.push(`${ac.id}: "then" is vague; state an observable, measurable result`);
       else if (!MEASURE.test(then)) warnings.push(`${ac.id}: "then" may not be observable; name what a person or test sees`);
     }
+    errors.push(...checkUxGrooming(header, config));
   }
 
   // Signers: every lens the config assigns must be signed by enough people in that role, on the current version.
