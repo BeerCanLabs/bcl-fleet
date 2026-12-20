@@ -116,7 +116,7 @@ export class LocalFlowRunner implements FlowRunner {
         runId,
         state: 'succeeded',
         progress: 'Flow finished onboarding.',
-        result: repo ? `Flow is onboarding ${input.product.name} on ${repo}.` : `Flow is onboarding ${input.product.name}.`,
+        result: repo ? `Flow onboarded ${input.product.name} on ${repo}.` : `Flow onboarded ${input.product.name}.`,
         startedBy,
       };
       await this.registry.recordFlowRun(input.product.productId, done);

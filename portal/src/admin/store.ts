@@ -5,6 +5,14 @@ import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { checkedSettings, EMPTY_SETTINGS, fillSettings, type FleetAdminSettings } from './schema.ts';
 
+/** A write that leaves out the DRAFT answer keeps the saved one, so older settings clients do not erase it. */
+function keepDraft(input: unknown, current: FleetAdminSettings): unknown {
+  if (input && typeof input === 'object' && !Array.isArray(input) && !('draft' in input)) {
+    return { ...(input as Record<string, unknown>), draft: { ...current.draft } };
+  }
+  return input;
+}
+
 export interface AdminSettingsRecord extends FleetAdminSettings {
   updated: { by: string; at: string } | null;
 }
@@ -22,7 +30,7 @@ export class InMemoryAdminSettingsStore implements AdminSettingsStore {
   private current: AdminSettingsRecord = record(EMPTY_SETTINGS, null);
   async get() { return structuredClone(this.current); }
   async put(settings: unknown, updatedBy: string) {
-    const clean = checkedSettings(settings);
+    const clean = checkedSettings(keepDraft(settings, this.current));
     this.current = record(clean, { by: updatedBy, at: new Date().toISOString() });
     return structuredClone(this.current);
   }
@@ -48,7 +56,7 @@ export class FileAdminSettingsStore implements AdminSettingsStore {
   }
 
   async put(settings: unknown, updatedBy: string): Promise<AdminSettingsRecord> {
-    const clean = checkedSettings(settings);
+    const clean = checkedSettings(keepDraft(settings, await this.get()));
     await mkdir(this.dir, { recursive: true });
     const next = record(clean, { by: updatedBy, at: new Date().toISOString() });
     const tmp = `${this.file}.tmp`;

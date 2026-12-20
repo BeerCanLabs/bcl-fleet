@@ -36,10 +36,19 @@ export interface NewProductSettings {
   jira_project_key_rule: string;
 }
 
+export const DRAFT_SETTING_ANSWERS = ['already-adopted', 'want-to-adopt', 'no-draft'] as const;
+
+/** DRAFT add-on answer recorded by guided fleet setup. Empty answer: not answered yet. */
+export interface DraftSettings {
+  answer: string;
+  drafting_table: string;
+}
+
 export interface FleetAdminSettings {
   company_name: string;
   cloud: CloudSettings;
   new_product: NewProductSettings;
+  draft: DraftSettings;
 }
 
 export interface MissingSetting {
@@ -63,6 +72,7 @@ export const EMPTY_SETTINGS: FleetAdminSettings = Object.freeze({
     board_template_project: '',
     jira_project_key_rule: '',
   },
+  draft: { answer: '', drafting_table: '' },
 }) as FleetAdminSettings;
 
 /** Human labels used when a brand-new product setup names a missing setting. */
@@ -128,6 +138,7 @@ export function fillSettings(input: unknown): FleetAdminSettings {
   const src = isPlainObject(input) ? input : {};
   const cloud = isPlainObject(src.cloud) ? src.cloud : {};
   const np = isPlainObject(src.new_product) ? src.new_product : {};
+  const draft = isPlainObject(src.draft) ? src.draft : {};
   const out: FleetAdminSettings = {
     company_name: str(src.company_name).slice(0, 80),
     cloud: {
@@ -147,6 +158,10 @@ export function fillSettings(input: unknown): FleetAdminSettings {
       board_columns: list(np.board_columns),
       board_template_project: str(np.board_template_project),
       jira_project_key_rule: str(np.jira_project_key_rule),
+    },
+    draft: {
+      answer: str(draft.answer),
+      drafting_table: str(draft.drafting_table),
     },
   };
   return out;
@@ -171,7 +186,7 @@ export function validateSettings(input: unknown): string[] {
     return errors;
   }
   const src = isPlainObject(input) ? input : {};
-  rejectUnknown(src, ['company_name', 'cloud', 'new_product'], '', errors);
+  rejectUnknown(src, ['company_name', 'cloud', 'new_product', 'draft'], '', errors);
   if (src.cloud !== undefined) rejectUnknown(src.cloud, ['target', 'region', 'environment'], 'cloud.', errors);
   if (src.new_product !== undefined) {
     rejectUnknown(src.new_product, Object.keys(EMPTY_SETTINGS.new_product), 'new_product.', errors);
@@ -201,6 +216,12 @@ export function validateSettings(input: unknown): string[] {
     errors.push('The board naming rule must use {scope_id} or {name}.');
   if (p.jira_project_key_rule && !/\{scope_id\}|\{name\}|\{SCOPE\}/.test(p.jira_project_key_rule))
     errors.push('The Jira project key rule must use {scope_id}, {name} or {SCOPE}.');
+  if (src.draft !== undefined) rejectUnknown(src.draft, ['answer', 'drafting_table'], 'draft.', errors);
+  const d = s.draft;
+  if (d.answer && !(DRAFT_SETTING_ANSWERS as readonly string[]).includes(d.answer))
+    errors.push('The DRAFT answer must be already-adopted, want-to-adopt or no-draft.');
+  if (d.drafting_table && !REPO.test(d.drafting_table)) errors.push('The drafting table repository must be owner/name.');
+  if (d.answer === 'no-draft' && d.drafting_table) errors.push('The drafting table repository must be empty when the answer is no DRAFT.');
   return errors;
 }
 

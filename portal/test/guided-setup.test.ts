@@ -1,0 +1,217 @@
+// Guided fleet setup and product setup in Flow's chat (#103, docs/guided-setup.md).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import { mkdtemp, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createPortal, unconfiguredInspector } from '../src/server.ts';
+import { InMemoryConfigStore } from '../src/config/store.ts';
+import { InMemoryProductRegistry } from '../src/registry/product.ts';
+import { InMemoryAdminSettingsStore } from '../src/admin/store.ts';
+import { FileKnownPeopleStore } from '../src/setup/known-people.ts';
+import { fleetReadiness, setupChoices } from '../src/setup/guided.ts';
+import { EMPTY_SETTINGS } from '../src/admin/schema.ts';
+
+async function withPortal(opts: { admin?: boolean; registry?: InMemoryProductRegistry; settings?: InMemoryAdminSettingsStore; people?: FileKnownPeopleStore } = {}) {
+  const registry = opts.registry ?? new InMemoryProductRegistry();
+  const settings = opts.settings ?? new InMemoryAdminSettingsStore();
+  const server = createPortal({
+    registry,
+    configs: new InMemoryConfigStore(),
+    adminSettings: settings,
+    knownPeople: opts.people,
+    apps: [],
+    inspector: unconfiguredInspector,
+    actor: () => 'tester',
+    isAdmin: () => opts.admin ?? true,
+  });
+  await new Promise<void>((r) => server.listen(0, r));
+  const base = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
+  return { server, base, registry, settings };
+}
+
+async function signIn(base: string, principal: string) {
+  const res = await fetch(base + '/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ principal, returnTo: '/ui/setup' }),
+    redirect: 'manual',
+  });
+  assert.equal(res.status, 303);
+  return res.headers.get('set-cookie')!.split(';')[0]!;
+}
+
+const complete = {
+  company_name: 'Acme',
+  cloud: { target: 'aws', region: 'us-east-1', environment: 'devspace' },
+  new_product: {
+    github_org: 'acme', repo_name_rule: 'app-{scope_id}', repo_visibility: 'private', repo_template: '', base_branch: 'main',
+    required_checks: ['test'], backlog_tool: 'github', board_title_rule: '{name} board',
+    board_columns: ['Backlog', 'Ready', 'In progress', 'In review', 'Done'], board_template_project: '', jira_project_key_rule: '',
+  },
+  draft: { answer: 'already-adopted', drafting_table: 'acme/drafting-table' },
+};
+
+test('the setup chat has no free-text answer box and offers structured answers only', async () => {
+  const { server, base } = await withPortal();
+  try {
+    const cookie = await signIn(base, 'user:pat');
+    const html = await (await fetch(base + '/ui/setup', { headers: { cookie } })).text();
+    assert.doesNotMatch(html, /Type your answer here/);
+    assert.doesNotMatch(html, /id="flow-input"/);
+    assert.match(html, /id="flow-answers"/);
+    assert.match(html, /id="fleet-card"/);
+    const js = await (await fetch(base + '/ui/flow-client.js')).text();
+    assert.doesNotMatch(js, /Azure/);
+    assert.doesNotMatch(js, /Another login/);
+  } finally { server.close(); }
+});
+
+test('unsigned guided setup calls are rejected', async () => {
+  const { server, base } = await withPortal();
+  try {
+    assert.equal((await fetch(base + '/portal-api/guided-setup')).status, 401);
+    assert.equal((await fetch(base + '/portal-api/fleet-settings')).status, 401);
+    assert.equal((await fetch(base + '/portal-api/fleet-settings', { method: 'PUT', body: JSON.stringify(complete) })).status, 401);
+    assert.equal((await fetch(base + '/ui/admin/settings', { redirect: 'manual' })).status, 401);
+  } finally { server.close(); }
+});
+
+test('a signed-in person the admin check rejects cannot read or change fleet configuration', async () => {
+  const { server, base, settings } = await withPortal({ admin: false });
+  try {
+    const cookie = await signIn(base, 'user:member');
+    const ctx = await (await fetch(base + '/portal-api/guided-setup', { headers: { cookie } })).json() as Record<string, unknown>;
+    assert.equal(ctx.isAdmin, false);
+    assert.equal(ctx.settings, undefined, 'fleet settings are not sent to a non-admin');
+    assert.equal(ctx.readiness, undefined);
+    assert.equal((await fetch(base + '/portal-api/fleet-settings', { headers: { cookie } })).status, 403);
+    assert.equal((await fetch(base + '/portal-api/fleet-settings', { method: 'PUT', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(complete) })).status, 403);
+    assert.equal((await fetch(base + '/ui/admin/settings', { headers: { cookie }, redirect: 'manual' })).status, 403);
+    assert.equal((await settings.get()).company_name, '');
+  } finally { server.close(); }
+});
+
+test('a fleet admin saves fleet configuration, including the DRAFT answer, from the chat', async () => {
+  const { server, base } = await withPortal();
+  try {
+    const cookie = await signIn(base, 'user:admin');
+    const put = await fetch(base + '/portal-api/fleet-settings', { method: 'PUT', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(complete) });
+    assert.equal(put.status, 200);
+    const body = await put.json() as { settings: typeof complete; readiness: { id: string; state: string }[] };
+    assert.equal(body.settings.company_name, 'Acme');
+    assert.deepEqual(body.settings.draft, { answer: 'already-adopted', drafting_table: 'acme/drafting-table' });
+    const state = Object.fromEntries(body.readiness.map((r) => [r.id, r.state]));
+    assert.equal(state['fleet-config'], 'done');
+    assert.equal(state.draft, 'answered');
+    assert.equal(state.agents, 'not-checked');
+    assert.equal(state.finley, 'not-checked');
+    assert.equal(state['github-apps'], 'not-configured');
+    assert.equal(state.thanos, 'not-checked');
+    assert.equal(state.tessa, 'not-checked');
+
+    // An older settings client that leaves out the DRAFT answer does not erase it.
+    const { draft, ...withoutDraft } = complete;
+    const put2 = await fetch(base + '/api/admin/settings', { method: 'PUT', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ ...withoutDraft, company_name: 'Acme 2' }) });
+    assert.equal(put2.status, 200);
+    const got = await (await fetch(base + '/api/admin/settings', { headers: { cookie } })).json() as typeof complete;
+    assert.equal(got.company_name, 'Acme 2');
+    assert.deepEqual(got.draft, draft);
+
+    const secret = await fetch(base + '/portal-api/fleet-settings', { method: 'PUT', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ ...complete, company_name: 'AKIA' + 'A'.repeat(16) }) });
+    assert.equal(secret.status, 400);
+    const bad = await fetch(base + '/portal-api/fleet-settings', { method: 'PUT', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ ...complete, draft: { answer: 'maybe', drafting_table: '' } }) });
+    assert.equal(bad.status, 400);
+
+    const old = await fetch(base + '/ui/admin/settings', { headers: { cookie }, redirect: 'manual' });
+    assert.equal(old.status, 303);
+    assert.equal(old.headers.get('location'), '/ui/setup?fleet=1');
+  } finally { server.close(); }
+});
+
+test('team member picks are factory identities of people who signed in or are on a product team', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'known-people-'));
+  const people = new FileKnownPeopleStore(dir);
+  const registry = new InMemoryProductRegistry();
+  const { server, base } = await withPortal({ registry, people });
+  try {
+    const pat = await signIn(base, 'user:pat');
+    await signIn(base, 'user:sam');
+    await registry.register({ name: 'Widget Shop', repos: ['octocat/Hello-World'], techLead: 'user:lee', pm: 'user:pat', owner: 'user:pat' }, 1);
+    const ctx = await (await fetch(base + '/portal-api/guided-setup', { headers: { cookie: pat } })).json() as { choices: { people: string[]; repos: string[]; orgs: string[] } };
+    assert.deepEqual(ctx.choices.people, ['user:lee', 'user:pat', 'user:sam']);
+    assert.deepEqual(ctx.choices.repos, ['octocat/Hello-World']);
+    assert.deepEqual(ctx.choices.orgs, ['octocat']);
+    assert.deepEqual(JSON.parse(await readFile(join(dir, 'known-people.json'), 'utf8')), ['user:pat', 'user:sam']);
+    assert.deepEqual(await new FileKnownPeopleStore(dir).list(), ['user:pat', 'user:sam'], 'known people survive a restart');
+  } finally { server.close(); }
+});
+
+test('readiness reports missing fleet settings by name and never marks unbuilt checks done', () => {
+  const r = fleetReadiness(EMPTY_SETTINGS, [{ identity: 'flow', appSlug: 'acme-flow' }]);
+  const by = Object.fromEntries(r.map((x) => [x.id, x]));
+  assert.equal(by['fleet-config']!.state, 'missing');
+  assert.match(by['fleet-config']!.detail, /Company name/);
+  assert.equal(by['github-apps']!.state, 'partly-configured');
+  assert.match(by['github-apps']!.detail, /No app configured for: Archie, Cody, Rev, Tessa, Thanos/);
+  for (const id of ['agents', 'finley', 'thanos', 'tessa']) assert.equal(by[id]!.state, 'not-checked');
+  assert.deepEqual(setupChoices([], EMPTY_SETTINGS, 'user:a', ['user:b']).people, ['user:a', 'user:b']);
+});
+
+
+test('the portal process lets Flow use the fleet configuration saved in the chat for a brand-new product', async () => {
+  const src = await readFile(new URL('../src/server.ts', import.meta.url), 'utf8');
+  const entry = src.slice(src.indexOf('if (import.meta.url === pathToFileURL(process.argv[1] ?? \'\').href)'));
+  assert.ok(entry.length > 0);
+  assert.doesNotMatch(entry, /newProductDefaults:\s*\(\)\s*=>\s*\(\{\}\)/, 'the entrypoint must not override the saved fleet configuration with empty defaults');
+});
+
+test('a brand-new product saved after fleet configuration gets past the settings check in Flow\'s run', async () => {
+  const { server, base } = await withPortal();
+  try {
+    const cookie = await signIn(base, 'user:admin');
+    await fetch(base + '/portal-api/fleet-settings', { method: 'PUT', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(complete) });
+    const res = await fetch(base + '/portal-api/products', { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ productId: 'brand-new-one', name: 'Brand New One', kind: 'new', repos: [], techLead: 'user:admin', pm: 'user:admin' }) });
+    assert.equal(res.status, 201);
+    const body = await res.json() as { flowRun: { state: string; failure?: string } };
+    assert.doesNotMatch(body.flowRun.failure ?? '', /Fill in github_org/);
+  } finally { server.close(); }
+});
+
+test('an existing product\'s finished onboarding does not say Flow is still onboarding it', async () => {
+  const { server, base } = await withPortal();
+  try {
+    const cookie = await signIn(base, 'user:admin');
+    const res = await fetch(base + '/portal-api/products', { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ productId: 'existing-one', name: 'Existing One', kind: 'existing', repos: ['octocat/Hello-World'], techLead: 'user:admin', pm: 'user:admin' }) });
+    assert.equal(res.status, 201);
+    const body = await res.json() as { flowRun: { state: string; result?: string } };
+    assert.equal(body.flowRun.state, 'succeeded');
+    assert.equal(body.flowRun.result, 'Flow onboarded Existing One on octocat/Hello-World.');
+    const js = await (await fetch(base + '/ui/flow-client.js')).text();
+    assert.match(js, /run\.state !== 'succeeded'/);
+  } finally { server.close(); }
+});
+
+test('a Jira backlog choice is described honestly in the brand-new product plan', async () => {
+  const { server, base } = await withPortal();
+  try {
+    const cookie = await signIn(base, 'user:admin');
+    const jira = { ...complete, new_product: { ...complete.new_product, backlog_tool: 'jira', jira_project_key_rule: '{SCOPE}' } };
+    await fetch(base + '/portal-api/fleet-settings', { method: 'PUT', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(jira) });
+    const plan = await (await fetch(base + '/portal-api/new-product/plan?name=Ledger&scope_id=ledger', { headers: { cookie } })).json() as { boardDescription: string };
+    assert.match(plan.boardDescription, /creating a Jira project is not built yet/);
+  } finally { server.close(); }
+});
+
+test('a brand-new product with Jira saved as the backlog tool fails with a plain message', async () => {
+  const { server, base } = await withPortal();
+  try {
+    const cookie = await signIn(base, 'user:admin');
+    const jira = { ...complete, new_product: { ...complete.new_product, backlog_tool: 'jira', board_title_rule: '', jira_project_key_rule: '{SCOPE}' } };
+    await fetch(base + '/portal-api/fleet-settings', { method: 'PUT', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(jira) });
+    const res = await fetch(base + '/portal-api/products', { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ productId: 'jira-one', name: 'Jira One', kind: 'new', repos: [], techLead: 'user:admin', pm: 'user:admin' }) });
+    const body = await res.json() as { flowRun?: { failure?: string } };
+    if (body.flowRun) assert.match(body.flowRun.failure ?? '', /creating a Jira project for a brand-new product is not built yet/);
+  } finally { server.close(); }
+});
