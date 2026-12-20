@@ -13,3 +13,7 @@ Not for product teams.
 3. **Harness.** Run on the Agent Factory (reference) or another harness that meets `harness/contract.md`.
 4. **Fleet installer.** On an existing factory, run `factory fleet install --url <factory>` (see [`installer/README.md`](../../installer/README.md)). Sign in as an admin, confirm the plan, and let the installer apply through the factory API. No cloud credentials and no Terraform.
 5. **Portal.** Deploy the Product Portal and point it at the access layer for validation.
+6. **Fleet admin settings.** A fleet admin opens `/ui/admin/settings` and saves the company name (the portal
+   wordmark), the cloud section (target, region, environment), and the new-product GitHub and board rules.
+   Settings hold names and rules only. Never put a key, token or other secret in them. Cloud provisioning is out
+   of scope.

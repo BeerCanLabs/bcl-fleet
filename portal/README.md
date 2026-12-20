@@ -13,6 +13,7 @@ node src/server.ts                          # UI + JSON API stub on :8787
 FLEET_MODULES=cost node src/server.ts       # same, with the optional cost module listed
 # Brand-new product: POST /api/setup/new-product/confirm then GET /api/products/:id
 # Sign in at /auth/login, then open /ui/setup for Flow's guided setup.
+# Admin settings: http://localhost:8787/ui/admin/settings
 node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
 node src/grooming/cli.ts view ../process/templates/examples/story.example.md --role design
 node src/uxgroom/cli.ts groom ../process/templates/examples/story-new-screen.example.md --ux-designer
@@ -49,6 +50,8 @@ node src/workonline/cli.ts check test/fixtures/workonline-run.json  # board, res
 | UX verdict planner, checklist and comment | `src/ux/` | Reference implementation of `process/ux-verdict.md` |
 | Brand-new product confirm: create repo through `access/`, record it on the product | `src/setup/new-product.ts` | Done for phase 1. Board and `sdlc.yaml` are a later slice |
 | Guided setup while signed in | `src/ui/setup.html`, `src/ui/flow-client.js`, `src/session.ts`, `src/setup/` | Flow's chat at `/ui/setup`; setup-context, scope check, repo check, new-product plan and Save require the session cookie |
+| Fleet admin settings (company name, cloud, new-product GitHub and board rules) | `src/admin/` | Done; names and rules only, never secrets |
+| Admin settings and new-product plan pages | `src/ui/html.ts`, `/ui/admin/settings`, `/ui/setup` | Admin saves settings and sees them; a missing setting is named on brand-new product setup |
 
 Rules this package follows: no secrets in files or config (writes with secret-shaped values return `secret_rejected`),
 no harness host names or ids, every tunable comes from config with code defaults.

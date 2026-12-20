@@ -44,6 +44,10 @@ import {
 import { checkRepo, isRepoName } from './setup/repo-check.ts';
 import { MemoryFleetSettingsStore, type FleetSettingsStore, newProductPlan } from './setup/settings.ts';
 import { assertNoSecrets } from './secrets/detect.ts';
+import { type AdminSettingsStore, FileAdminSettingsStore, InMemoryAdminSettingsStore } from './admin/store.ts';
+import { fillSettings, settingsFromForm } from './admin/schema.ts';
+import { newProductPlan as adminNewProductPlan } from './admin/plan.ts';
+import { adminSettingsPage, forbiddenPage, withPortalChrome } from './ui/html.ts';
 
 export interface PortalDeps {
   registry: InMemoryProductRegistry;
@@ -72,6 +76,10 @@ export interface PortalDeps {
   sessions?: SessionStore;
   settings?: FleetSettingsStore;
   fetch?: typeof fetch;
+  /** Fleet admin settings store (#64). Default: in memory. */
+  adminSettings?: AdminSettingsStore;
+  /** Fleet admin check (#64); stub treats the local actor as admin. A real deployment uses its admin list. */
+  isAdmin?: (req: IncomingMessage) => boolean;
 }
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
 const SETTINGS = readFileSync(new URL('./ui/quality-settings.html', import.meta.url), 'utf8');
@@ -91,19 +99,18 @@ const FLOW_CLIENT = readFileSync(new URL('./ui/flow-client.js', import.meta.url)
 const HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9._@:-]{0,99}$/;
 const SCOPE_RE = /^[a-z0-9][a-z0-9-]*$/;
 
-async function body(req: IncomingMessage): Promise<unknown> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const c of req) { size += (c as Buffer).length; if (size > 64_000) throw new Error('body too large'); chunks.push(c as Buffer); }
-  return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
-}
-
 async function rawBody(req: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const c of req) { size += (c as Buffer).length; if (size > 64_000) throw new Error('body too large'); chunks.push(c as Buffer); }
-  return Buffer.concat(chunks).toString('utf8');
+  return chunks.length ? Buffer.concat(chunks).toString('utf8') : '';
 }
+
+async function body(req: IncomingMessage): Promise<unknown> {
+  const text = await rawBody(req);
+  return text ? JSON.parse(text) : {};
+}
+
 
 function send(res: ServerResponse, status: number, data: unknown, headers: Record<string, string> = {}) {
   res.writeHead(status, { 'content-type': 'application/json', ...headers });
@@ -129,6 +136,9 @@ function safeReturnTo(value: string | null): string {
   if (!value || !value.startsWith('/') || value.startsWith('//')) return '/ui/setup';
   return value;
 }
+function isForm(req: IncomingMessage): boolean {
+  return String(req.headers['content-type'] ?? '').includes('application/x-www-form-urlencoded');
+}
 
 export function createPortal(deps: PortalDeps) {
   const resolver = new ConfigResolver(deps.configs, deps.lastResolved ?? new InMemoryLastResolvedLog());
@@ -151,6 +161,7 @@ export function createPortal(deps: PortalDeps) {
   };
   const sessions = deps.sessions ?? new MemorySessionStore();
   const settings = deps.settings ?? new MemoryFleetSettingsStore();
+  const adminStore = deps.adminSettings ?? new InMemoryAdminSettingsStore();
   const fetchFn = deps.fetch ?? globalThis.fetch;
   return createServer(async (req, res) => {
     try {
@@ -159,8 +170,8 @@ export function createPortal(deps: PortalDeps) {
       const session = sessionFromRequest(sessions, req);
 
       if (req.method === 'GET' && url.pathname === '/') {
-        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-        return res.end(registrationForm(await fleetFor()));
+        const adm = await adminStore.get();
+        return html(res, 200, withPortalChrome(registrationForm(await fleetFor()), adm.company_name, (deps.isAdmin ?? (() => true))(req)));
       }
       if (req.method === 'GET' && url.pathname === '/api/fleet') {
         const f = await fleetFor();
@@ -228,8 +239,86 @@ export function createPortal(deps: PortalDeps) {
       if (req.method === 'GET' && (url.pathname === '/ui/setup' || url.pathname === '/ui/register')) {
         if (!session) return html(res, 401, LOGIN);
         if (url.pathname === '/ui/register') return redirect(res, '/ui/setup');
-        return html(res, 200, SETUP);
+        // Admin settings (#64): name a missing new-product setting on the guided setup page.
+        const setupName = url.searchParams.get('name') ?? '';
+        const setupAdm = await adminStore.get();
+        const setupPlan = setupName ? adminNewProductPlan(setupAdm, { name: setupName, scope_id: url.searchParams.get('scope_id') ?? undefined }) : null;
+        let setupPageHtml = SETUP;
+        if (setupPlan && setupPlan.configured) {
+          const esc = (v: string) => v.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch] as string));
+          const notice = `<div class="notice">New-product plan from the saved admin settings</div>
+       <div class="plan">Company: ${esc(setupPlan.company_name)}
+Cloud: ${esc(setupPlan.cloud.target)} / ${esc(setupPlan.cloud.region)} / ${esc(setupPlan.cloud.environment)}
+Repo: ${esc(setupPlan.repo)} (${esc(setupPlan.visibility)})
+Board: ${esc(setupPlan.boardDescription)}</div>`;
+          setupPageHtml = SETUP.replace('<div class="log" id="flow-log"', notice + '\n      <div class="log" id="flow-log"');
+        }
+        if (setupPlan && !setupPlan.configured) {
+          const esc = (v: string) => v.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch] as string));
+          const isAdm = (deps.isAdmin ?? (() => true))(req);
+          const alert = `<div class="alert" role="alert"><p>${esc(setupPlan.message)}</p><ul>${setupPlan.missing.map((m) => `<li>${esc(m.label)}</li>`).join('')}</ul>${isAdm ? '<p><a href="/ui/admin/settings">Open fleet admin settings</a></p>' : ''}</div>`;
+          setupPageHtml = SETUP.replace('<div class="log" id="flow-log"', alert + '\n      <div class="log" id="flow-log"');
+        }
+        return html(res, 200, setupPageHtml);
       }
+      const adm = await adminStore.get();
+      const admin = (deps.isAdmin ?? (() => true))(req);
+      if (req.method === 'GET' && url.pathname === '/ui/admin/settings') {
+        if (!admin) return html(res, 403, forbiddenPage(adm.company_name));
+        return html(res, 200, adminSettingsPage({
+          settings: adm,
+          notice: url.searchParams.get('saved') === '1' ? 'Saved.' : null,
+          isAdmin: true,
+        }));
+      }
+      if (req.method === 'POST' && url.pathname === '/ui/admin/settings') {
+        if (!admin) return html(res, 403, forbiddenPage(adm.company_name));
+        const text = await rawBody(req);
+        const submitted = isForm(req) ? settingsFromForm(new URLSearchParams(text)) : JSON.parse(text || '{}');
+        try {
+          await adminStore.put(submitted, deps.actor(req));
+          res.writeHead(303, { location: '/ui/admin/settings?saved=1' });
+          return res.end();
+        } catch (err) {
+          const e = err as { errors?: string[]; message?: string };
+          return html(res, 400, adminSettingsPage({
+            settings: fillSettings(submitted),
+            error: (e.errors ?? [e.message ?? 'error']).join(' '),
+            isAdmin: true,
+          }));
+        }
+      }
+
+      if (parts[0] === 'api' && parts[1] === 'admin' && parts[2] === 'settings' && parts.length === 3) {
+        if (!admin) return send(res, 403, { error: 'forbidden', errors: ['only a fleet admin can read or change the settings'] });
+        if (req.method === 'GET') return send(res, 200, adm);
+        if (req.method === 'PUT') {
+          const saved = await adminStore.put(await body(req), deps.actor(req));
+          return send(res, 200, saved);
+        }
+        return send(res, 404, { error: 'not_found' });
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/new-product/plan') {
+        const plan = adminNewProductPlan(adm, {
+          name: url.searchParams.get('name') ?? '',
+          scope_id: url.searchParams.get('scope_id') ?? undefined,
+        });
+        return send(res, plan.configured ? 200 : 409, plan);
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/setup-context') {
+        const plan = adminNewProductPlan(adm, { name: 'Example', scope_id: 'example' });
+        return send(res, 200, {
+          company_name: adm.company_name,
+          wordmark: adm.company_name.trim() ? `${adm.company_name.trim()} | Product portal` : 'Product portal',
+          isAdmin: admin,
+          newProductConfigured: plan.configured,
+          missing: plan.configured ? [] : plan.missing.filter((m) => m.key !== 'name'),
+          message: plan.configured ? '' : plan.message,
+        });
+      }
+
 
       if (parts[0] === 'portal-api') {
         if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
@@ -407,9 +496,10 @@ export const unconfiguredInspector: InstallationInspector = {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const port = Number(process.env.PORTAL_PORT ?? 8787);
   const fleet = await startFleet(await readFleetConfig());
+  const dataDir = process.env.PORTAL_DATA_DIR ?? '.portal-data';
   createPortal({
     registry: new InMemoryProductRegistry(),
-    configs: new FileConfigStore(process.env.PORTAL_DATA_DIR ?? '.portal-data'),
+    configs: new FileConfigStore(dataDir),
     apps: [], // supply from instance config
     inspector: unconfiguredInspector,
     actor: () => 'local-dev',
@@ -422,5 +512,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     newProductDefaults: () => ({}),
     sessions: new MemorySessionStore(),
     settings: new MemoryFleetSettingsStore(),
+    adminSettings: new FileAdminSettingsStore(dataDir),
+    isAdmin: () => true, // local stub; a deployment checks its admin list
   }).listen(port, () => console.log(`portal stub on http://localhost:${port}`));
 }

@@ -8,14 +8,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FileConfigStore, InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
+import { InMemoryAdminSettingsStore } from '../src/admin/store.ts';
 
 test('register, configure, links and checks over HTTP', async () => {
   const server = createPortal({
     registry: new InMemoryProductRegistry(),
     configs: new InMemoryConfigStore(),
+    adminSettings: new InMemoryAdminSettingsStore(),
     apps: [{ identity: 'flow', appSlug: 'acme-flow' }, { identity: 'cody', appSlug: 'acme-cody' }, { identity: 'rev', appSlug: 'acme-rev' }],
     inspector: unconfiguredInspector,
     actor: () => 'tester',
+    isAdmin: () => true,
   });
   await new Promise<void>((r) => server.listen(0, r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
