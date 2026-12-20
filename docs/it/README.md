@@ -8,4 +8,5 @@ Not for product teams.
    workload identity. Never put a key in a file, config, env file, ticket or chat. On the Agent Factory, use the
    factory's **Keymaster** credentials API (BeerCanLabs/agent-factory: `packages/control-plane/src/credentials.ts`, `packages/keymaster`).
 3. **Harness.** Run on the Agent Factory (reference) or another harness that meets `harness/contract.md`.
-4. **Portal.** Deploy the Product Portal and point it at the access layer for validation.
+4. **Fleet installer.** On an existing factory, run `factory fleet install --url <factory>` (see [`installer/README.md`](../../installer/README.md)). Sign in as an admin, confirm the plan, and let the installer apply through the factory API. No cloud credentials and no Terraform.
+5. **Portal.** Deploy the Product Portal and point it at the access layer for validation.

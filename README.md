@@ -4,7 +4,7 @@ The BeerCanLabs SDLC fleet, split into four swappable layers so the same fleet c
 or on any other harness (Claude Desktop, a CI runner, another company's agent platform) without dragging the
 factory along.
 
-> Status: scaffold. Docs, contracts and interface stubs only. No runtime code, no secrets, no credentials.
+> Status: scaffold plus the Product Portal and the factory fleet installer. No secrets, no credentials.
 
 ## Product vs instance
 
@@ -41,6 +41,7 @@ Each layer depends only on the layer below through a written contract. A skill n
 | [`skills/`](skills/) | Skill definitions: DRAFT, AWS deploy, review, tally, board ops | Credentials, harness API calls, adopter config |
 | [`access/`](access/) | `token_for(identity, repos, permissions)`, secret-store interface, factory and standalone adapters | Private keys, tokens, real app ids |
 | [`harness/`](harness/) | Event schema, agent message/status schema, loop contract | Copied factory code (link to it instead) |
+| [`installer/`](installer/) | `factory fleet install`, `upgrade` and `status` against an existing factory | Cloud credentials, Terraform, secret values |
 
 ## Hard rules
 
