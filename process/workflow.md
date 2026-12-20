@@ -64,12 +64,15 @@ flowchart TD
 8. **CI.** The repo's required checks run on every push.
 9. **Review.** Rev runs the quality gate ([quality-dial.md](quality-dial.md), full design in
    [docs/rev-flip.md](../docs/rev-flip.md)). Jurors review the diff directly; Rev synthesizes one verdict.
+   A pull request in the product's deploy repo goes to Rev's pin check first
+   ([pin-pull-requests.md](pin-pull-requests.md)): a pin-only head is approved with no jurors; any extra change
+   takes the full jury round.
 10. **Send-back loop.** A kept blocker or bug returns the PR to Cody with the findings. Nits are posted as notes and
     never return the PR. After `max_retry_loops` send-backs (default 3) Cody closes the PR, writes a rethink note on
     the story, and the story goes back to step 6.
-11. **Merge.** On a clean verdict and green required checks on the same head SHA, Flow merges at that SHA. Nobody
-    merges an unreviewed head. A clean rebase keeps the approval; a conflict resolution that changes code needs a
-    fresh review.
+11. **Merge.** On a clean verdict and green required checks on the same head SHA, Flow merges at that SHA. A
+    pin-only pull request merges on Rev's pin-check approval of that head. Nobody merges an unreviewed head. A
+    clean rebase keeps the approval; a conflict resolution that changes code needs a fresh review.
 12. **Deploy** (only if `deploy.enabled`). Merging to the default branch deploys the product to its configured
     environment (`deploy.environment`; v1 default is DevSpace). A smoke check proves the deploy is live. The process
     does not care which tool runs the deploy. If the product does not deploy, this step is skipped and Done is

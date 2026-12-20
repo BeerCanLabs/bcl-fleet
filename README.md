@@ -50,6 +50,8 @@ Each layer depends only on the layer below through a written contract. A skill n
    harness is wrong. Specs are plain Markdown and YAML/JSON so external harnesses (Claude Desktop, IDE agents) can read them.
 3. **Merge gate:** green CI plus an approval from a reviewer identity distinct from the author on the current head
    (see [`process/quality-dial.md`](process/quality-dial.md)). Docs-only PRs take the same review path as every other PR.
+   A pin-only pull request in the deploy repo may merge on Rev's pin-check approval
+   ([`process/pin-pull-requests.md`](process/pin-pull-requests.md)).
 4. **One phase, one phase issue.** A phase is one dependency layer of an approved epic map (the longest chain of dependent slices), not a time box. A slice starts once the slices it depends on are accepted, and each slice ends with a demo. See [`process/phases.md`](process/phases.md).
 5. **No story is Ready without an approved epic map.** See [`process/epic-map.md`](process/epic-map.md).
 6. **No adopter blur.** BCL instance details stay in `submind-aws`; other adopters' details never enter BeerCanLabs repos.
