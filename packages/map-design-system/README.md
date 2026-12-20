@@ -26,7 +26,9 @@ Layout and page behavior:
 - A merge point is a centered choke among the lanes that feed it.
 - Lane labels and titles wrap.
 - Clicking a demo shows its text in the visible sidebar and does not scroll the page.
+- Clicking a slice or a dependency arrow shows that text in the same sidebar.
 - Clicking an epic on a built initiative page opens that epic's map.
 - Displayed headings use initiatives, epics, phases, slices, merge points, and demos.
+- In the Product Portal, any team member can comment on an epic, slice, demo, or dependency. Each comment stays anchored to the target it names.
 
 The epic-map and initiative-map skills call this same CLI. Pack a skill with `node scripts/pack-skill.mjs epic-map` or `node scripts/pack-skill.mjs initiative-map`. Each tarball includes `sdlc-map` and this design system, so a skill render matches a local `./sdlc-map build`.

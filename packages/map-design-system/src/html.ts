@@ -6,10 +6,19 @@ import { canonicalTheme } from './theme.ts';
 import { DESIGN_SYSTEM_VERSION } from './version.ts';
 import { FONT, esc } from './wrap.ts';
 
+export interface PageComments {
+  productId: string;
+  mapId: string;
+  actor: string;
+  commentsUrl: string;
+}
+
 export interface PageLinks {
   initiativeHref?: string;
   initiativeTitle?: string;
   epicHrefs?: Record<string, string>;
+  comments?: PageComments;
+  mapsHref?: string;
 }
 
 function linesHtml(lines: string[], cls: string): string {
@@ -32,8 +41,9 @@ function cardHtml(c: MapLayout['cards'][number], theme: MapTheme, href?: string)
     `<span class="kicker">${esc(c.kicker)}</span>${mergeTag}` +
     `<span class="title">${linesHtml(c.title, 'title-line')}</span>` +
     status + badge;
+  const kind = c.card.kind === 'demo' ? 'demo' : 'epic';
   const common =
-    `class="card${c.merge ? ' card-merge' : ''}" data-card="${esc(c.card.id)}" data-phase="${c.card.phase}" ` +
+    `class="card${c.merge ? ' card-merge' : ''}" data-card="${esc(c.card.id)}" data-kind="${kind}" data-phase="${c.card.phase}" ` +
     `style="${style}"`;
   if (href) {
     return `<a ${common} href="${esc(href)}">${inner}</a>`;
@@ -74,21 +84,72 @@ function detailArticle(map: NormalizedMap, card: MapCard, href?: string): string
   bits.push('</ul><h3>Unlocks</h3><ul>');
   if (!outgoing.length) bits.push('<li>Nothing after this.</li>');
   for (const e of outgoing) bits.push(`<li>${esc(e.to)} · ${esc(e.label)}: ${esc(e.intent)}</li>`);
-  bits.push('</ul></article>');
+  bits.push('</ul>');
+  bits.push(`<div class="thread" data-thread-kind="${card.kind === 'demo' ? 'demo' : 'epic'}" data-thread-id="${esc(card.id)}"></div>`);
+  bits.push('</article>');
   return bits.join('');
 }
 
+function sliceArticle(map: NormalizedMap, lane: NormalizedMap['lanes'][number]): string {
+  const cards = map.cards.filter((c) => c.lane_id === lane.id);
+  const word = lane.kind === 'merge' ? 'Merge point' : map.kind === 'epic-map' ? 'Slice' : 'Lane';
+  const bits: string[] = [];
+  bits.push(`<article class="detail" id="detail-slice-${esc(lane.id)}" hidden>`);
+  bits.push(`<h2>${esc(word)}: ${esc(lane.name)}</h2>`);
+  bits.push(`<p class="meta">${esc(word)} on this map</p>`);
+  if (lane.span_label) bits.push(`<p>${esc(lane.span_label)}</p>`);
+  bits.push('<h3>On this lane</h3><ul>');
+  if (!cards.length) bits.push('<li>Nothing on this lane yet.</li>');
+  for (const c of cards) bits.push(`<li>${esc(c.kind === 'demo' ? `Demo ${c.index}. ${c.title}` : c.title)}</li>`);
+  bits.push('</ul>');
+  bits.push(`<div class="thread" data-thread-kind="slice" data-thread-id="${esc(lane.id)}"></div>`);
+  bits.push('</article>');
+  return bits.join('');
+}
+
+function dependencyArticle(map: NormalizedMap, edge: NormalizedMap['edges'][number]): string {
+  const from = map.cards.find((c) => c.id === edge.from);
+  const to = map.cards.find((c) => c.id === edge.to);
+  const id = `${edge.from}->${edge.to}`;
+  return (
+    `<article class="detail" id="detail-dep-${esc(edge.from)}-${esc(edge.to)}" hidden>` +
+    `<h2>Dependency</h2>` +
+    `<p class="meta">${esc(from?.title ?? edge.from)} → ${esc(to?.title ?? edge.to)}</p>` +
+    `<p><strong>Label.</strong> ${esc(edge.label)}</p>` +
+    `<p><strong>Intent.</strong> ${esc(edge.intent)}</p>` +
+    `<div class="thread" data-thread-kind="dependency" data-thread-id="${esc(id)}"></div>` +
+    `</article>`
+  );
+}
+
+function epicArticle(map: NormalizedMap): string {
+  const source = map.source as { epic?: { id?: string; title?: string; outcome?: string } };
+  const id = source.epic?.id ?? map.title;
+  return (
+    `<article class="detail" id="detail-epic-root" hidden>` +
+    `<h2>${esc(map.title)}</h2>` +
+    `<p class="meta">Epic</p>` +
+    (map.subtitle ? `<p>${esc(map.subtitle)}</p>` : '') +
+    `<div class="thread" data-thread-kind="epic" data-thread-id="${esc(id)}"></div>` +
+    `</article>`
+  );
+}
+
 function crumbs(map: NormalizedMap, links: PageLinks): string {
+  const maps = links.mapsHref
+    ? `<a href="${esc(links.mapsHref)}">Maps</a><span aria-hidden="true">/</span>`
+    : '';
   if (map.kind === 'epic-map' && links.initiativeHref) {
     return (
       `<nav class="crumbs" aria-label="Breadcrumb">` +
+      maps +
       `<a href="${esc(links.initiativeHref)}">${esc(links.initiativeTitle ?? 'Initiative')}</a>` +
       `<span aria-hidden="true">/</span>` +
       `<span>${esc(map.title)}</span></nav>`
     );
   }
   const label = map.kind === 'initiative-map' ? 'Initiative' : 'Epic';
-  return `<nav class="crumbs" aria-label="Breadcrumb"><span>${esc(label)}: ${esc(map.title)}</span></nav>`;
+  return `<nav class="crumbs" aria-label="Breadcrumb">${maps}<span>${esc(label)}: ${esc(map.title)}</span></nav>`;
 }
 
 function css(theme: MapTheme, kind: NormalizedMap['kind']): string {
@@ -105,6 +166,17 @@ html, body { margin: 0; padding: 0; background: ${c.background}; color: ${c.text
 .panel h3 { margin: 16px 0 6px; font-size: 13px; }
 .panel p, .panel li { font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
 .panel .hint { color: #57534e; }
+.thread { margin-top: 16px; }
+.thread h3 { margin-top: 0; }
+.comment { border: 1px solid #e7e5e4; border-radius: 8px; padding: 8px 10px; margin: 0 0 8px; background: #fafaf9; }
+.comment .who { font-size: 12px; font-weight: 700; }
+.comment .when { font-size: 11px; color: #57534e; }
+.comment p { margin: 4px 0 0; }
+.comment-form { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.comment-form textarea { width: 100%; min-height: 72px; font: inherit; padding: 8px; }
+.comment-form button, .epic-comment { font: inherit; cursor: pointer; }
+.comment-error { color: #b91c1c; font-size: 12px; }
+.anchor { position: absolute; z-index: 3; min-width: 18px; height: 18px; border-radius: 999px; background: #0f766e; color: #fff; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; padding: 0 5px; pointer-events: none; }
 .crumbs { display: flex; gap: 8px; align-items: center; margin: 0 0 12px; font-size: 13px; }
 .crumbs a { color: ${c.arrow}; }
 .kicker-page { font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; color: #57534e; margin: 0 0 4px; }
@@ -119,7 +191,7 @@ h1 { margin: 0 0 8px; font-size: 24px; line-height: 1.25; overflow-wrap: anywher
 .phase-title { display: block; font-size: 14px; font-weight: ${theme.shapes.phaseHeaderWeight}; color: ${c.phaseHeaderInk}; }
 .phase-sum, .label-line, .title-line { display: block; overflow-wrap: anywhere; }
 .phase-sum { font-size: 11px; line-height: ${PHASE_SUM_LH}px; color: #57534e; }
-.label { position: absolute; font-size: 13px; font-weight: 700; line-height: ${LABEL_LH}px; }
+.label { position: absolute; font-size: 13px; font-weight: 700; line-height: ${LABEL_LH}px; background: transparent; border: 0; padding: 0; text-align: left; cursor: pointer; font-family: inherit; }
 .card { position: absolute; text-align: left; padding: ${CARD_PAD}px; cursor: pointer; display: flex; flex-direction: column; gap: 4px; font: inherit; color: inherit; text-decoration: none; }
 .card:hover, .card:focus { outline: 2px solid ${c.arrow}; outline-offset: 2px; }
 .card .kicker { font-size: 11px; color: #57534e; }
@@ -131,7 +203,10 @@ h1 { margin: 0 0 8px; font-size: 24px; line-height: 1.25; overflow-wrap: anywher
 .merge-tag { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: ${c.lanes.merge}; }
 .arrows { position: absolute; inset: 0; pointer-events: none; }
 .arrows path { fill: none; stroke: ${c.arrow}; stroke-width: 1.6; }
+.arrows path.hit { stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
 .arrows path.is-hot { stroke-width: 2.6; }
+.map .epic-comment { position: absolute; z-index: 2; font-size: 11px; padding: 2px 6px; }
+#comment-epic { margin: 0 0 12px; }
 .epic-link { font-weight: 700; }
 @media (max-width: 960px) {
   html, body { min-width: 0; }
@@ -146,28 +221,166 @@ const SCRIPT = `
   var panel = document.getElementById('detail-panel');
   var hint = document.getElementById('detail-hint');
   var cards = Array.prototype.slice.call(document.querySelectorAll('.card'));
+  var commentsCfg = null;
+  var commentsNode = document.getElementById('map-comments');
+  if (commentsNode) {
+    try { commentsCfg = JSON.parse(commentsNode.textContent || 'null'); } catch (e) { commentsCfg = null; }
+  }
+  var comments = [];
   function cardId(node) { return node.getAttribute('data-card'); }
-  function show(id, updateHash) {
+  function hideDetails() {
     var articles = panel.querySelectorAll('.detail');
     for (var i = 0; i < articles.length; i++) articles[i].hidden = true;
-    var article = id ? document.getElementById('detail-' + id) : null;
-    if (article) { article.hidden = false; if (hint) hint.hidden = true; }
-    else if (hint) hint.hidden = false;
-    var paths = document.querySelectorAll('.arrows path');
-    for (var j = 0; j < paths.length; j++) {
-      var p = paths[j];
-      var hot = id && (p.getAttribute('data-from') === id || p.getAttribute('data-to') === id);
-      if (hot) p.classList.add('is-hot'); else p.classList.remove('is-hot');
-    }
+  }
+  function setPressed(id) {
     for (var k = 0; k < cards.length; k++) {
       if (id && cardId(cards[k]) === id) cards[k].setAttribute('aria-pressed', 'true');
       else cards[k].setAttribute('aria-pressed', 'false');
     }
-    if (updateHash) {
-      if (!id) {
-        if (history.replaceState) history.replaceState(null, '', location.pathname + location.search);
-      } else if (history.replaceState) history.replaceState(null, '', '#' + id);
+  }
+  function hotPaths(from, to, card) {
+    var paths = document.querySelectorAll('.arrows path');
+    for (var j = 0; j < paths.length; j++) {
+      var p = paths[j];
+      var hot = (from && to && p.getAttribute('data-from') === from && p.getAttribute('data-to') === to)
+        || (card && (p.getAttribute('data-from') === card || p.getAttribute('data-to') === card));
+      if (hot) p.classList.add('is-hot'); else p.classList.remove('is-hot');
     }
+  }
+  function setHash(value, updateHash) {
+    if (!updateHash) return;
+    if (!value) {
+      if (history.replaceState) history.replaceState(null, '', location.pathname + location.search);
+    } else if (history.replaceState) history.replaceState(null, '', '#' + value);
+  }
+  function showArticle(article, updateHash, hash) {
+    hideDetails();
+    if (article) { article.hidden = false; if (hint) hint.hidden = true; }
+    else if (hint) hint.hidden = false;
+    setHash(hash, updateHash);
+    if (article) fillThread(article);
+  }
+  function show(id, updateHash) {
+    var article = id ? document.getElementById('detail-' + id) : null;
+    hotPaths('', '', id);
+    setPressed(id);
+    showArticle(article, updateHash, id);
+  }
+  function showSlice(id, updateHash) {
+    hotPaths('', '', '');
+    setPressed('');
+    showArticle(document.getElementById('detail-slice-' + id), updateHash, 'slice:' + id);
+  }
+  function showDep(from, to, updateHash) {
+    hotPaths(from, to, '');
+    setPressed('');
+    showArticle(document.getElementById('detail-dep-' + from + '-' + to), updateHash, 'dep:' + from + '->' + to);
+  }
+  function showEpic(updateHash) {
+    hotPaths('', '', '');
+    setPressed('');
+    showArticle(document.getElementById('detail-epic-root'), updateHash, 'epic');
+  }
+  function commentsFor(kind, id) {
+    return comments.filter(function (c) { return c.target && c.target.kind === kind && c.target.id === id; });
+  }
+  function fillThread(article) {
+    var thread = article.querySelector('.thread');
+    if (!thread) return;
+    var kind = thread.getAttribute('data-thread-kind');
+    var id = thread.getAttribute('data-thread-id');
+    var list = commentsFor(kind, id);
+    var html = '<h3>Comments</h3>';
+    if (!list.length) html += '<p class="hint">No comments on this yet.</p>';
+    for (var i = 0; i < list.length; i++) {
+      var c = list[i];
+      html += '<div class="comment" data-comment="' + c.id + '"><div class="who">' + escapeHtml(c.author) +
+        '</div><div class="when">' + escapeHtml(c.createdAt) + '</div><p>' + escapeHtml(c.text) + '</p></div>';
+    }
+    if (commentsCfg) {
+      html += '<form class="comment-form"><label>Leave a comment<textarea name="text" required maxlength="2000"></textarea></label>' +
+        '<button type="submit">Comment</button><p class="comment-error" hidden></p></form>';
+    }
+    thread.innerHTML = html;
+    var form = thread.querySelector('form');
+    if (form) form.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var text = form.querySelector('textarea').value;
+      var err = form.querySelector('.comment-error');
+      fetch(commentsCfg.commentsUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ target: { kind: kind, id: id }, text: text })
+      }).then(function (res) { return res.json().then(function (body) { return { ok: res.ok, body: body }; }); })
+        .then(function (out) {
+          if (!out.ok) {
+            err.hidden = false;
+            err.textContent = (out.body && (out.body.errors || [out.body.error])) ? (out.body.errors || [out.body.error]).join(' ') : 'Could not save the comment.';
+            return;
+          }
+          return loadComments().then(function () { fillThread(article); paintAnchors(); });
+        });
+    });
+  }
+  function escapeHtml(value) {
+    return String(value || '').replace(/[&<>"']/g, function (ch) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch];
+    });
+  }
+  function paintAnchors() {
+    var map = document.querySelector('.map');
+    if (!map) return;
+    var old = map.querySelectorAll('.anchor');
+    for (var i = 0; i < old.length; i++) old[i].remove();
+    var counts = {};
+    comments.forEach(function (c) {
+      var key = c.target.kind + ':' + c.target.id;
+      counts[key] = (counts[key] || 0) + 1;
+    });
+    Object.keys(counts).forEach(function (key) {
+      var parts = key.split(':');
+      var kind = parts[0];
+      var id = parts.slice(1).join(':');
+      var n = counts[key];
+      var pin = document.createElement('span');
+      pin.className = 'anchor';
+      pin.setAttribute('data-anchor', key);
+      pin.textContent = String(n);
+      if (kind === 'demo' || kind === 'epic') {
+        var card = document.querySelector('.card[data-card="' + id + '"]');
+        if (!card && kind === 'epic') {
+          pin.style.left = '8px';
+          pin.style.top = '8px';
+          map.appendChild(pin);
+          return;
+        }
+        if (!card) return;
+        pin.style.left = (parseFloat(card.style.left) + parseFloat(card.style.width) - 10) + 'px';
+        pin.style.top = (parseFloat(card.style.top) - 8) + 'px';
+        map.appendChild(pin);
+      } else if (kind === 'slice') {
+        var label = document.querySelector('.label[data-lane="' + id + '"]');
+        if (!label) return;
+        pin.style.left = (parseFloat(label.style.left) + parseFloat(label.style.width) - 8) + 'px';
+        pin.style.top = (parseFloat(label.style.top) - 8) + 'px';
+        map.appendChild(pin);
+      } else if (kind === 'dependency') {
+        var ends = id.split('->');
+        var path = document.querySelector('.arrows path[data-from="' + ends[0] + '"][data-to="' + ends[1] + '"]:not(.hit)');
+        if (!path || !path.getPointAtLength) return;
+        var pt = path.getPointAtLength(path.getTotalLength() / 2);
+        pin.style.left = (pt.x - 8) + 'px';
+        pin.style.top = (pt.y - 8) + 'px';
+        map.appendChild(pin);
+      }
+    });
+  }
+  function loadComments() {
+    if (!commentsCfg) return Promise.resolve();
+    return fetch(commentsCfg.commentsUrl, { credentials: 'same-origin' })
+      .then(function (res) { return res.ok ? res.json() : { comments: [] }; })
+      .then(function (body) { comments = body.comments || []; paintAnchors(); });
   }
   function sorted() {
     return cards.slice().sort(function (a, b) {
@@ -225,6 +438,33 @@ const SCRIPT = `
       show(cardId(node), true);
     });
   });
+  Array.prototype.slice.call(document.querySelectorAll('.label')).forEach(function (node) {
+    node.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      showSlice(node.getAttribute('data-lane'), true);
+    });
+  });
+  Array.prototype.slice.call(document.querySelectorAll('.arrows path.hit')).forEach(function (node) {
+    node.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      showDep(node.getAttribute('data-from'), node.getAttribute('data-to'), true);
+    });
+  });
+  Array.prototype.slice.call(document.querySelectorAll('.epic-comment')).forEach(function (node) {
+    node.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      var kind = node.getAttribute('data-kind');
+      if (kind === 'epic-root') showEpic(true);
+      else show(node.getAttribute('data-card'), true);
+    });
+  });
+  var epicBtn = document.getElementById('comment-epic');
+  if (epicBtn) epicBtn.addEventListener('click', function (ev) {
+    ev.preventDefault();
+    showEpic(true);
+  });
   document.addEventListener('keydown', function (ev) {
     var tag = (ev.target && ev.target.tagName) || '';
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
@@ -254,30 +494,46 @@ const SCRIPT = `
   function fromHash() {
     var id = (location.hash || '').replace(/^#/, '');
     if (!id) return;
+    if (id.indexOf('slice:') === 0) { showSlice(id.slice(6), false); return; }
+    if (id.indexOf('dep:') === 0) {
+      var pair = id.slice(4).split('->');
+      if (pair.length === 2) showDep(pair[0], pair[1], false);
+      return;
+    }
+    if (id === 'epic') { showEpic(false); return; }
     var node = document.querySelector('.card[data-card="' + id + '"]');
     if (!node || node.tagName === 'A') return;
     show(id, false);
     node.focus({ preventScroll: true });
   }
   window.addEventListener('hashchange', fromHash);
-  fromHash();
+  loadComments().then(fromHash);
 })();
 `.trim();
 
 export function renderHtml(map: NormalizedMap, layout: MapLayout, theme: MapTheme, links: PageLinks = {}): string {
   const arrows = layout.edges.map((e) =>
-    `<path data-edge="${esc(e.from)}-${esc(e.to)}" data-from="${esc(e.from)}" data-to="${esc(e.to)}" d="${e.d}" marker-end="url(#arrowhead)"/>`,
+    `<path data-edge="${esc(e.from)}-${esc(e.to)}" data-from="${esc(e.from)}" data-to="${esc(e.to)}" d="${e.d}" marker-end="url(#arrowhead)"/>` +
+    `<path class="hit" data-edge="${esc(e.from)}-${esc(e.to)}" data-from="${esc(e.from)}" data-to="${esc(e.to)}" d="${e.d}"/>`,
   ).join('');
   const labels = layout.labels.map((l) =>
-    `<div class="label" data-lane="${esc(l.lane_id)}" style="left:${l.x}px;top:${l.y}px;width:${l.w}px;color:${l.color}">${linesHtml(l.lines, 'label-line')}</div>`,
+    `<button type="button" class="label" data-lane="${esc(l.lane_id)}" style="left:${l.x}px;top:${l.y}px;width:${l.w}px;color:${l.color}">${linesHtml(l.lines, 'label-line')}</button>`,
   ).join('');
   const phases = layout.phases.map((p) =>
     `<div class="phase" data-phase="${p.phase}" style="left:${p.x}px;top:${p.y}px;width:${p.w}px;height:${p.h}px">` +
     `<span class="phase-title">${esc(p.title)}</span>${linesHtml(p.summary, 'phase-sum')}</div>`,
   ).join('');
   const cards = layout.cards.map((c) => cardHtml(c, theme, links.epicHrefs?.[c.card.id])).join('');
+  const commentPins = links.comments
+    ? layout.cards.filter((c) => !!links.epicHrefs?.[c.card.id]).map((c) =>
+      `<button type="button" class="epic-comment" data-kind="epic" data-card="${esc(c.card.id)}" style="left:${c.x + c.w - 72}px;top:${c.y + c.h - 22}px">Comment</button>`,
+    ).join('')
+    : '';
   const details = [...map.cards].sort((a, b) => a.index - b.index || a.id.localeCompare(b.id))
-    .map((c) => detailArticle(map, c, links.epicHrefs?.[c.id])).join('');
+    .map((c) => detailArticle(map, c, links.epicHrefs?.[c.id])).join('')
+    + map.lanes.map((lane) => sliceArticle(map, lane)).join('')
+    + map.edges.map((edge) => dependencyArticle(map, edge)).join('')
+    + (map.kind === 'epic-map' ? epicArticle(map) : '');
   const legend = map.kind === 'epic-map'
     ? `<div class="legend"><span><i class="swatch" style="background:${theme.colors.badges.INTERACTIVE.fill}"></i>Interactive</span>` +
       `<span><i class="swatch" style="background:${theme.colors.badges.DETERMINISTIC.fill}"></i>Deterministic</span>` +
@@ -286,11 +542,17 @@ export function renderHtml(map: NormalizedMap, layout: MapLayout, theme: MapThem
   const embed = (value: string) => value.replace(/</g, '\\u003c');
   const source = embed(JSON.stringify(map.source, null, 2));
   const themeJson = embed(canonicalTheme(theme));
+  const commentsJson = links.comments ? embed(JSON.stringify(links.comments)) : '';
   const hint = map.kind === 'epic-map'
-    ? 'Select a demo to read it in the sidebar.'
+    ? (links.comments
+      ? 'Select a demo, slice, or dependency to read it in the sidebar and leave a comment.'
+      : 'Select a demo to read it in the sidebar.')
     : links.epicHrefs && Object.keys(links.epicHrefs).length
       ? 'Select an epic to open its epic map.'
       : 'Select an epic to read it in the sidebar.';
+  const epicComment = map.kind === 'epic-map'
+    ? `<p><button type="button" class="epic-comment" id="comment-epic">Comment on this epic</button></p>`
+    : '';
   const bodyClass = map.kind === 'initiative-map' ? 'initiative-map' : 'epic-map';
   return (
     `<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n` +
@@ -303,18 +565,20 @@ export function renderHtml(map: NormalizedMap, layout: MapLayout, theme: MapThem
     `<p class="kicker-page">${esc(map.kicker)}</p>\n<h1>${esc(map.title)}</h1>\n` +
     (map.subtitle ? `<p class="subtitle">${esc(map.subtitle)}</p>\n` : '') +
     (map.banner ? `<p class="banner">${esc(map.banner)}</p>\n` : '') +
+    epicComment +
     legend +
     `<div class="map" style="width:${layout.width}px;height:${layout.height}px">\n` +
     `<svg class="arrows" width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}" aria-hidden="true">` +
     `<defs><marker id="arrowhead" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">` +
     `<path d="M0 0 L8 4 L0 8 Z" fill="${theme.colors.arrow}"/></marker></defs>${arrows}</svg>\n` +
-    labels + phases + cards +
+    labels + phases + cards + commentPins +
     `\n</div>\n</main>\n<aside class="panel" id="detail-panel" aria-live="polite">\n` +
     `<p class="hint" id="detail-hint">${hint}</p>\n` +
     details +
     `\n</aside>\n</div>\n` +
     `<script type="application/json" id="source-map">${source}</script>\n` +
     `<script type="application/json" id="source-theme">${themeJson}</script>\n` +
+    (commentsJson ? `<script type="application/json" id="map-comments">${commentsJson}</script>\n` : '') +
     `<script>\n${SCRIPT}\n</script>\n</body>\n</html>\n`
   );
 }

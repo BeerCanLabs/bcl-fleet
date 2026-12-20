@@ -86,6 +86,9 @@ import { type FleetAdminSettings } from './admin/schema.ts';
 import { parseEpicMap } from './epicmap/validate.ts';
 import { parseFrontMatter, type EpicContext } from './dor/validate.ts';
 import { checkStories, type StoryToCheck } from './quality/loop.ts';
+import { MapCommentStore, type CommentTarget } from './maps/comments.ts';
+import { getCatalogMap, targetExists } from './maps/catalog.ts';
+import { mapsIndexPage, renderPortalMap } from './maps/page.ts';
 
 export interface PortalDeps {
   registry: InMemoryProductRegistry;
@@ -137,6 +140,7 @@ export interface PortalDeps {
   approvals?: InMemoryApprovalStore;
   grooming?: GroomingWorkspace;
   intake?: ArchieIntakeStore;
+  comments?: MapCommentStore;
 }
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
 const MODULE_OFF: StartedFleet = {
@@ -368,6 +372,7 @@ export function createPortal(deps: PortalDeps) {
     visibility,
   });
 
+  const comments = deps.comments ?? new MapCommentStore();
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://portal.local');
@@ -492,6 +497,8 @@ Cloud: ${esc(setupPlan.cloud.target)} / ${esc(setupPlan.cloud.region)} / ${esc(s
 Repo: ${esc(setupPlan.repo)} (${esc(setupPlan.visibility)})
 Board: ${esc(setupPlan.boardDescription)}</div>`;
           setupPageHtml = setupPageHtml.replace('<div class="log" id="flow-log"', notice + '\n      <div class="log" id="flow-log"');
+
+
         }
         if (setupPlan && !setupPlan.configured) {
           const esc = (v: string) => v.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch] as string));
@@ -627,6 +634,27 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         return send(res, 404, { error: 'not_found' });
       }
 
+
+      if (req.method === 'GET' && parts[0] === 'ui' && parts[1] === 'products' && parts[3] === 'maps') {
+        if (!session) {
+          const login = loginPage(url.pathname);
+          return html(res, 401, login);
+        }
+        const product = await deps.registry.get(parts[2] ?? '');
+        if (!product) return send(res, 404, { error: 'product_not_found' });
+        if (!(product.team ?? []).some((m) => m.id === session.principal))
+          return send(res, 404, { error: 'comment_forbidden' });
+        if (parts.length === 4) {
+          return html(res, 200, mapsIndexPage({
+            productId: product.productId,
+            productName: product.name,
+            actor: session.principal,
+          }));
+        }
+        const page = renderPortalMap({ productId: product.productId, mapId: parts[4] ?? '', actor: session.principal });
+        if (!page) return send(res, 404, { error: 'not_found' });
+        return html(res, 200, page);
+      }
 
       if (req.method === 'GET' && url.pathname === '/ui/products') {
         if (!session) return html(res, 401, loginPage('/ui/products'));
@@ -932,6 +960,38 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         );
         return send(res, 200, approval);
       }
+
+      if (parts[3] === 'maps' && parts[5] === 'comments' && parts.length === 6) {
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        const actor = session.principal;
+        const team = product.team ?? [];
+        const mapId = parts[4] ?? '';
+        const catalog = getCatalogMap(mapId);
+        if (!catalog) return send(res, 404, { error: 'not_found' });
+        if (req.method === 'GET') {
+          const list = comments.list(id, mapId, team, actor);
+          return send(res, 200, { productId: id, mapId, comments: list });
+        }
+        if (req.method === 'POST') {
+          const input = (await jsonBody(req)) as { target?: CommentTarget; text?: string };
+          const target = {
+            kind: String(input.target?.kind ?? '') as CommentTarget['kind'],
+            id: String(input.target?.id ?? ''),
+          };
+          if (!targetExists(catalog.map, target.kind, target.id))
+            return send(res, 400, { error: 'comment_invalid', errors: ['comment target is not on this map'] });
+          const comment = comments.add({
+            productId: id,
+            mapId,
+            team,
+            actor,
+            target,
+            text: String(input.text ?? ''),
+          });
+          return send(res, 201, comment);
+        }
+      }
+
       if (req.method === 'GET' && parts[3] === 'team' && parts.length === 4)
         return send(res, 200, { productId: id, team: product.team });
       if (req.method === 'PUT' && parts[3] === 'team' && parts.length === 4) {
@@ -1115,7 +1175,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (code === 'lookup_unavailable') return send(res, 503, errorBody(err));
       if (code === 'request_not_found') return send(res, 404, errorBody(err));
       const status =
-        code === 'product_not_found' || code === 'cost_not_found' || code === 'item_not_found' || code === 'grooming_not_found' || code === 'grooming_forbidden' ? 404
+        code === 'product_not_found' || code === 'cost_not_found' || code === 'item_not_found' || code === 'grooming_not_found' || code === 'grooming_forbidden' || code === 'comment_forbidden' || code === 'comment_not_found' ? 404
         : code && /billing_not_approved|billing_withdrawn|product_not_active|billing_forbidden|epic_unapproved/.test(code) ? 409
         : code && /invalid|rejected|required|module_off|forbidden|unpriced|unavailable|missing/.test(code) ? 400
         : 500;
@@ -1137,6 +1197,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   createPortal({
     registry: new InMemoryProductRegistry(),
     configs: new FileConfigStore(dataDir),
+    comments: new MapCommentStore({ dataDir }),
     apps: [], // supply from instance config
     inspector: unconfiguredInspector,
     actor: () => 'local-dev',
