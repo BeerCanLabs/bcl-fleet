@@ -40,6 +40,11 @@ import { getCatalogMap, targetExists } from './maps/catalog.ts';
 import { mapsIndexPage, portalMapForComments, renderPortalMap } from './maps/page.ts';
 import { MapRevisionStore } from './maps/revisions.ts';
 import { reviseEpicMapFromComments } from './maps/revise.ts';
+import { isProductMember } from './intake/access.ts';
+import { ArchieIntakeStore, IntakeError } from './intake/store.ts';
+import { DraftError, DraftStore, publicDraft, type DraftRevision } from './intake/drafts.ts';
+import { archieSessionPage, draftPage, intakeForbiddenPage, productPage, productsPage } from './ui/intake.ts';
+import { renderMapHtml, type PageLinks } from '../../packages/map-design-system/src/render.ts';
 
 export interface PortalDeps {
   registry: InMemoryProductRegistry;
@@ -69,6 +74,8 @@ export interface PortalDeps {
   grooming?: GroomingWorkspace;
   comments?: MapCommentStore;
   revisions?: MapRevisionStore;
+  intake?: ArchieIntakeStore;
+  drafts?: DraftStore;
 }
 
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
@@ -83,7 +90,7 @@ const SCOPE_RE = /^[a-z0-9][a-z0-9-]*$/;
 async function rawBody(req: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
-  for await (const c of req) { size += (c as Buffer).length; if (size > 64_000) throw new Error('body too large'); chunks.push(c as Buffer); }
+  for await (const c of req) { size += (c as Buffer).length; if (size > 512_000) throw new Error('body too large'); chunks.push(c as Buffer); }
   return chunks.length ? Buffer.concat(chunks).toString('utf8') : '';
 }
 
@@ -140,6 +147,82 @@ function renderSetup(company: string, principal: string): string {
   return SETUP.replace('<!--WORDMARK-->', wordmark(company)).replace('<!--WHO-->', escapeHtml(principal));
 }
 
+function loginPage(returnTo: string): string {
+  return LOGIN.replace('value="/ui/setup"', `value="${escapeHtml(safeReturnTo(returnTo))}"`);
+}
+
+function mapLinks(productId: string, draft: DraftRevision, kind: 'initiative' | 'epic'): PageLinks {
+  if (kind === 'initiative' && draft.initiative) {
+    const epicHrefs: Record<string, string> = {};
+    for (const epic of draft.initiative.epics) {
+      epicHrefs[epic.id] = `/ui/products/${productId}/drafts/maps/epic-${epic.number}`;
+    }
+    return { epicHrefs };
+  }
+  if (draft.initiative) {
+    return {
+      initiativeHref: `/ui/products/${productId}/drafts/maps/initiative`,
+      initiativeTitle: draft.initiative.initiative.title,
+    };
+  }
+  return {};
+}
+
+function publishAfterSubmit(opts: {
+  intake: ArchieIntakeStore;
+  drafts: DraftStore;
+  productId: string;
+  productName: string;
+  actor: string;
+  prd: string;
+}): { session: ReturnType<ArchieIntakeStore['open']>; draft: DraftRevision } {
+  const opened = opts.intake.open({
+    productId: opts.productId,
+    productName: opts.productName,
+    actor: opts.actor,
+    prd: opts.prd,
+  });
+  try {
+    const draft = opts.drafts.publish({
+      productId: opts.productId,
+      sessionId: opened.id,
+      actor: opts.actor,
+      prd: opened.prd,
+    });
+    const session = opts.intake.attachDraft(opened.id, {
+      revision: draft.revision,
+      epicCount: draft.epics.length,
+      hasInitiative: Boolean(draft.initiative),
+    }) ?? opened;
+    return { session, draft };
+  } catch (err) {
+    opts.intake.drop(opened.id);
+    throw err;
+  }
+}
+
+function renderDraftMap(productId: string, draft: DraftRevision, which: string): string | null {
+  if (which === 'initiative') {
+    if (!draft.initiative) return null;
+    return renderMapHtml(draft.initiative, undefined, mapLinks(productId, draft, 'initiative'));
+  }
+  const match = /^epic-(\d+)$/.exec(which);
+  if (!match) return null;
+  const found = draft.maps.find((map) => map.epicNumber === Number(match[1]));
+  if (!found) return null;
+  return renderMapHtml(found.json, undefined, mapLinks(productId, draft, 'epic'));
+}
+
+async function readPrd(req: IncomingMessage): Promise<string> {
+  const raw = await rawBody(req);
+  const ctype = String(req.headers['content-type'] ?? '');
+  if (ctype.includes('application/json')) {
+    const parsed = raw ? JSON.parse(raw) as { prd?: string } : {};
+    return String(parsed.prd ?? '');
+  }
+  return String(new URLSearchParams(raw).get('prd') ?? '');
+}
+
 function isForm(req: IncomingMessage): boolean {
   return String(req.headers['content-type'] ?? '').includes('application/x-www-form-urlencoded');
 }
@@ -191,6 +274,9 @@ export function createPortal(deps: PortalDeps) {
   const approvals = deps.approvals ?? grooming.approvals;
   const comments = deps.comments ?? new MapCommentStore();
   const revisions = deps.revisions ?? new MapRevisionStore();
+  const intake = deps.intake ?? new ArchieIntakeStore();
+  const drafts = deps.drafts ?? new DraftStore();
+
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://portal.local');
@@ -204,8 +290,7 @@ export function createPortal(deps: PortalDeps) {
         return html(res, 200, withPortalChrome(FORM, settings.company_name, admin));
       }
       if (req.method === 'GET' && url.pathname === '/auth/login') {
-        const returnTo = safeReturnTo(url.searchParams.get('returnTo'));
-        return html(res, 200, LOGIN.replace('value="/ui/setup"', `value="${escapeHtml(returnTo)}"`));
+        return html(res, 200, loginPage(url.searchParams.get('returnTo') ?? '/ui/setup'));
       }
       if (req.method === 'POST' && url.pathname === '/auth/login') {
         const raw = await rawBody(req);
@@ -282,6 +367,97 @@ export function createPortal(deps: PortalDeps) {
           if (code === 'revision_not_found' || code === 'revision_invalid') return send(res, 404, { error: 'not_found' });
           throw err;
         }
+      }
+
+      if (req.method === 'GET' && url.pathname === '/ui/products') {
+        if (!session) return html(res, 401, loginPage('/ui/products'));
+        const products = (await deps.registry.list()).filter((p) => isProductMember(p, session.principal));
+        return html(res, 200, productsPage({
+          company: settings.company_name,
+          principal: session.principal,
+          isAdmin: admin,
+          products,
+        }));
+      }
+      if (parts[0] === 'ui' && parts[1] === 'products' && parts[2]) {
+        if (!session) return html(res, 401, loginPage(url.pathname));
+        const product = await deps.registry.get(parts[2]);
+        if (!product) return send(res, 404, { error: 'product_not_found' });
+        if (!isProductMember(product, session.principal)) {
+          return html(res, 404, intakeForbiddenPage({
+            company: settings.company_name,
+            principal: session.principal,
+            isAdmin: admin,
+          }));
+        }
+        if (req.method === 'GET' && parts.length === 3) {
+          return html(res, 200, productPage({
+            company: settings.company_name,
+            principal: session.principal,
+            isAdmin: admin,
+            product,
+            draft: drafts.current(product.productId),
+          }));
+        }
+        if (req.method === 'POST' && parts[3] === 'prd' && parts.length === 4) {
+          try {
+            const published = publishAfterSubmit({
+              intake,
+              drafts,
+              productId: product.productId,
+              productName: product.name,
+              actor: session.principal,
+              prd: await readPrd(req),
+            });
+            return redirect(res, `/ui/products/${product.productId}/archie/${published.session.id}`);
+          } catch (err) {
+            const e = err as { errors?: string[]; message?: string };
+            return html(res, 400, productPage({
+              company: settings.company_name,
+              principal: session.principal,
+              isAdmin: admin,
+              product,
+              draft: drafts.current(product.productId),
+              error: (e.errors ?? [e.message ?? 'error']).join(' '),
+            }));
+          }
+        }
+        if (req.method === 'GET' && parts[3] === 'archie' && parts[4] && parts.length === 5) {
+          const opened = intake.get(parts[4]);
+          if (!opened || opened.productId !== product.productId || opened.actor !== session.principal) {
+            return send(res, 404, { error: 'session_not_found' });
+          }
+          const current = drafts.current(product.productId);
+          return html(res, 200, archieSessionPage({
+            company: settings.company_name,
+            principal: session.principal,
+            isAdmin: admin,
+            product,
+            session: opened,
+            draft: current,
+            history: drafts.history(product.productId),
+          }));
+        }
+        if (req.method === 'GET' && parts[3] === 'drafts' && parts.length === 4) {
+          const current = drafts.current(product.productId);
+          if (!current) return send(res, 404, { error: 'draft_not_found' });
+          return html(res, 200, draftPage({
+            company: settings.company_name,
+            principal: session.principal,
+            isAdmin: admin,
+            product,
+            draft: current,
+            history: drafts.history(product.productId),
+          }));
+        }
+        if (req.method === 'GET' && parts[3] === 'drafts' && parts[4] === 'maps' && parts[5] && parts.length === 6) {
+          const current = drafts.current(product.productId);
+          if (!current) return send(res, 404, { error: 'draft_not_found' });
+          const page = renderDraftMap(product.productId, current, parts[5]);
+          if (!page) return send(res, 404, { error: 'map_not_found' });
+          return html(res, 200, page);
+        }
+        return send(res, 404, { error: 'not_found' });
       }
 
       if (req.method === 'GET' && url.pathname === '/ui/admin/settings') {
@@ -405,10 +581,75 @@ export function createPortal(deps: PortalDeps) {
           const saved = await deps.registry.get(product.productId) ?? product;
           return send(res, 201, { product: saved, flowRun });
         }
-        if (req.method === 'GET' && parts[1] === 'products' && parts[2]) {
+        if (req.method === 'GET' && parts[1] === 'products' && !parts[2]) {
+          const products = (await deps.registry.list()).filter((p) => isProductMember(p, session.principal));
+          return send(res, 200, { products });
+        }
+        if (req.method === 'GET' && parts[1] === 'products' && parts[2] && parts.length === 3) {
           const saved = await deps.registry.get(parts[2]);
           if (!saved) return send(res, 404, { error: 'product_not_found' });
+          if (!isProductMember(saved, session.principal)) return send(res, 404, { error: 'product_not_found' });
           return send(res, 200, { product: saved, flowRun: saved.flowRun ?? null });
+        }
+        if (req.method === 'POST' && parts[1] === 'products' && parts[2] && parts[3] === 'prd' && parts.length === 4) {
+          const saved = await deps.registry.get(parts[2]);
+          if (!saved) return send(res, 404, { error: 'product_not_found' });
+          if (!isProductMember(saved, session.principal)) return send(res, 404, { error: 'product_not_found' });
+          try {
+            const published = publishAfterSubmit({
+              intake,
+              drafts,
+              productId: saved.productId,
+              productName: saved.name,
+              actor: session.principal,
+              prd: await readPrd(req),
+            });
+            return send(res, 201, {
+              session: published.session,
+              draft: publicDraft(published.draft),
+              history: drafts.history(saved.productId).map((item) => item.revision),
+              url: `/ui/products/${saved.productId}/archie/${published.session.id}`,
+            });
+          } catch (err) {
+            if (err instanceof IntakeError || err instanceof DraftError) {
+              return send(res, 400, { error: err.code, errors: err.errors });
+            }
+            throw err;
+          }
+        }
+        if (req.method === 'GET' && parts[1] === 'products' && parts[2] && parts[3] === 'archie' && parts[4] && parts.length === 5) {
+          const saved = await deps.registry.get(parts[2]);
+          if (!saved) return send(res, 404, { error: 'product_not_found' });
+          if (!isProductMember(saved, session.principal)) return send(res, 404, { error: 'product_not_found' });
+          const opened = intake.get(parts[4]);
+          if (!opened || opened.productId !== saved.productId || opened.actor !== session.principal) {
+            return send(res, 404, { error: 'session_not_found' });
+          }
+          const current = drafts.current(saved.productId);
+          return send(res, 200, {
+            session: opened,
+            draft: current ? publicDraft(current) : null,
+            history: drafts.history(saved.productId).map(publicDraft),
+          });
+        }
+        if (req.method === 'GET' && parts[1] === 'products' && parts[2] && parts[3] === 'drafts' && parts.length === 4) {
+          const saved = await deps.registry.get(parts[2]);
+          if (!saved) return send(res, 404, { error: 'product_not_found' });
+          if (!isProductMember(saved, session.principal)) return send(res, 404, { error: 'product_not_found' });
+          const current = drafts.current(saved.productId);
+          if (!current) return send(res, 404, { error: 'draft_not_found' });
+          return send(res, 200, {
+            draft: publicDraft(current),
+            history: drafts.history(saved.productId).map(publicDraft),
+          });
+        }
+        if (req.method === 'GET' && parts[1] === 'products' && parts[2] && parts[3] === 'drafts' && parts[4] && parts.length === 5) {
+          const saved = await deps.registry.get(parts[2]);
+          if (!saved) return send(res, 404, { error: 'product_not_found' });
+          if (!isProductMember(saved, session.principal)) return send(res, 404, { error: 'product_not_found' });
+          const revision = drafts.get(saved.productId, Number(parts[4]));
+          if (!revision) return send(res, 404, { error: 'draft_not_found' });
+          return send(res, 200, { draft: publicDraft(revision) });
         }
         return send(res, 404, { error: 'not_found' });
       }
@@ -683,6 +924,9 @@ export function createPortal(deps: PortalDeps) {
       }
       return send(res, 404, { error: 'not_found' });
     } catch (err) {
+      if (err instanceof AccessLayerError) return send(res, err.status, errorBody(err));
+      const code = (err as { code?: string }).code;
+      if (code === 'draft_not_found' || code === 'map_not_found') return send(res, 404, errorBody(err));
       send(res, statusFor(err), errorBody(err));
     }
   });
