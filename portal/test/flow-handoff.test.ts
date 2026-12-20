@@ -1,0 +1,328 @@
+// Owner approves the map and tells Flow to go; the portal starts Flow in the factory (docs/flow-handoff.md, #105, #29).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer, type Server } from 'node:http';
+import { createHash } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
+import { createPortal, unconfiguredInspector } from '../src/server.ts';
+import { InMemoryConfigStore } from '../src/config/store.ts';
+import { InMemoryProductRegistry } from '../src/registry/product.ts';
+import { FactorySignIn } from '../src/factory-signin.ts';
+import { flowAgentIdFromEnv } from '../src/setup/factory-flow.ts';
+
+type Call = { method: string; path: string; auth: string; body: unknown };
+
+interface FactoryOpts {
+  wakeStatus?: number;
+  wakeState?: string;
+  unreachable?: boolean;
+  noRunId?: boolean;
+  runState?: string;
+  expireFirstToken?: boolean;
+}
+
+/** Stand-in for the factory authorization server and API. Records every call; never a real factory. */
+async function fakeFactory(opts: FactoryOpts = {}) {
+  const codes = new Map<string, { challenge: string; redirect: string }>();
+  const tokens = new Set<string>();
+  const refresh = new Map<string, string>();
+  const calls: Call[] = [];
+  const runs = new Map<string, Record<string, unknown>>();
+  let n = 0;
+  const server = createServer(async (req, res) => {
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const url = new URL(req.url ?? '/', base);
+    const json = (status: number, body: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
+    let raw = '';
+    for await (const c of req) raw += c;
+    if (url.pathname === '/.well-known/oauth-protected-resource') return json(200, { resource: `${base}/api`, authorization_servers: [base] });
+    if (url.pathname === '/.well-known/oauth-authorization-server') {
+      return json(200, { issuer: base, authorization_endpoint: `${base}/authorize`, token_endpoint: `${base}/token`, registration_endpoint: `${base}/api/v1/auth/register` });
+    }
+    if (url.pathname === '/api/v1/auth/register' && req.method === 'POST') return json(201, { client_id: 'mcpc_portal' });
+    if (url.pathname === '/authorize') {
+      const back = new URL(url.searchParams.get('redirect_uri')!);
+      back.searchParams.set('state', url.searchParams.get('state') ?? '');
+      const code = 'code-' + Math.random().toString(36).slice(2);
+      codes.set(code, { challenge: url.searchParams.get('code_challenge')!, redirect: url.searchParams.get('redirect_uri')! });
+      back.searchParams.set('code', code);
+      res.writeHead(302, { location: back.toString() });
+      return res.end();
+    }
+    if (url.pathname === '/token' && req.method === 'POST') {
+      const form = new URLSearchParams(raw);
+      n += 1;
+      if (form.get('grant_type') === 'refresh_token') {
+        const rt = form.get('refresh_token') ?? '';
+        if (!refresh.has(rt)) return json(400, { error: 'invalid_grant' });
+        refresh.delete(rt);
+        const t = `tok-refreshed-${n}`;
+        const r2 = `rt-${n}`;
+        tokens.add(t);
+        refresh.set(r2, t);
+        return json(200, { access_token: t, refresh_token: r2, expires_in: 600 });
+      }
+      const code = form.get('code') ?? '';
+      const entry = codes.get(code);
+      codes.delete(code);
+      const challenge = createHash('sha256').update(form.get('code_verifier') ?? '').digest('base64url');
+      if (!entry || entry.challenge !== challenge) return json(400, { error: 'invalid_grant' });
+      const t = `tok-${n}`;
+      const rt = `rt-${n}`;
+      tokens.add(t);
+      refresh.set(rt, t);
+      return json(200, { access_token: t, refresh_token: rt, expires_in: opts.expireFirstToken ? -100 : 600 });
+    }
+    const bearer = String(req.headers.authorization ?? '').replace(/^Bearer /, '');
+    if (url.pathname === '/api/v1/whoami') {
+      if (!tokens.has(bearer)) return json(401, { error: 'unauthorized' });
+      return json(200, { actor: 'user:pat.po', roles: [] });
+    }
+    const wake = url.pathname.match(/^\/api\/v1\/agents\/([^/]+)\/wake$/);
+    if (wake && req.method === 'POST') {
+      calls.push({ method: 'POST', path: url.pathname, auth: bearer, body: raw ? JSON.parse(raw) : null });
+      if (!tokens.has(bearer)) return json(401, { error: 'unauthorized' });
+      if (opts.wakeStatus && opts.wakeStatus !== 202) return json(opts.wakeStatus, { error: 'refused' });
+      const runId = `run-${calls.length}`;
+      const run = { runId, agentId: wake[1], state: opts.wakeState ?? 'STARTING' };
+      runs.set(runId, { ...run, state: opts.runState ?? 'WORKING' });
+      return json(202, opts.noRunId ? { agentId: wake[1] } : run);
+    }
+    const get = url.pathname.match(/^\/api\/v1\/runs\/([^/]+)$/);
+    if (get && req.method === 'GET') {
+      calls.push({ method: 'GET', path: url.pathname, auth: bearer, body: null });
+      if (!tokens.has(bearer)) return json(401, { error: 'unauthorized' });
+      const run = runs.get(get[1]!);
+      return run ? json(200, run) : json(404, { error: 'not_found' });
+    }
+    return json(404, { error: 'not_found' });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return { server, url, calls, runs, unreachable: Boolean(opts.unreachable) };
+}
+
+const cookieOf = (res: Response, name: string) =>
+  (res.headers.getSetCookie() ?? []).map((c) => (c.split(';')[0] ?? '')).find((c) => c.startsWith(name + '=')) ?? '';
+
+async function startPortal(factoryUrl: string | null, registry = new InMemoryProductRegistry()) {
+  const port = await new Promise<number>((resolve) => {
+    const p = createServer();
+    p.listen(0, '127.0.0.1', () => { const n = (p.address() as AddressInfo).port; p.close(() => resolve(n)); });
+  });
+  const base = `http://127.0.0.1:${port}`;
+  const app = createPortal({
+    registry,
+    configs: new InMemoryConfigStore(),
+    apps: [],
+    inspector: unconfiguredInspector,
+    actor: () => 'unused',
+    devTypedLogin: !factoryUrl,
+    factorySignIn: factoryUrl ? new FactorySignIn({ factoryUrl, publicUrl: base }) : null,
+    ...(factoryUrl ? { factoryUrl } : {}),
+  });
+  await new Promise<void>((r) => app.listen(port, '127.0.0.1', r));
+  return { app, base, registry };
+}
+
+async function factorySignIn(base: string): Promise<string> {
+  const start = await fetch(`${base}/auth/factory/start?returnTo=%2Fui%2Fproducts`, { redirect: 'manual' });
+  const login = cookieOf(start, 'portal_login');
+  const auth = await fetch(start.headers.get('location')!, { redirect: 'manual' });
+  const cb = new URL(auth.headers.get('location')!);
+  const back = await fetch(base + cb.pathname + cb.search, { redirect: 'manual', headers: { cookie: login } });
+  const session = cookieOf(back, 'portal_session');
+  assert.ok(session, 'factory sign-in creates a portal session');
+  return session;
+}
+
+async function typedSignIn(base: string, principal: string): Promise<string> {
+  const res = await fetch(base + '/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ principal, returnTo: '/ui/products' }),
+    redirect: 'manual',
+  });
+  return (res.headers.get('set-cookie') ?? '').split(';')[0]!;
+}
+
+const team = [
+  { id: 'user:pat.po', role: 'product_owner' },
+  { id: 'user:dee.design', role: 'design' },
+];
+const MAP = 'epic-40-engagement-loop';
+
+async function registerAndApprove(base: string, cookie: string, members = team) {
+  const reg = await fetch(base + '/portal-api/products', {
+    method: 'POST',
+    headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'user:pat.po', pm: 'user:pat.po', team: members }),
+  });
+  const regBody = await reg.json() as { flowRun?: { runId: string; state: string; progress: string; failure?: string } };
+  const approve = await fetch(base + `/api/products/widget-shop/maps/${MAP}/approve`, {
+    method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ revision: 1 }),
+  });
+  return { reg, regBody, approve };
+}
+
+const go = (base: string, cookie: string) =>
+  fetch(base + `/api/products/widget-shop/maps/${MAP}/go`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' } });
+
+async function closeAll(...servers: Server[]) {
+  for (const s of servers) await new Promise<void>((r) => s.close(() => r()));
+}
+
+test('Flow agent id follows the installer company rule', () => {
+  assert.equal(flowAgentIdFromEnv({}, 'https://factory-dashboard.dalesackrider.com'), 'factory-dashboard-flow');
+  assert.equal(flowAgentIdFromEnv({ PORTAL_FLEET_COMPANY: 'acme' }, 'https://x.example'), 'acme-flow');
+  assert.equal(flowAgentIdFromEnv({ PORTAL_FLOW_AGENT_ID: 'beercanlabs-flow' }, 'https://x.example'), 'beercanlabs-flow');
+});
+
+test('approval locks the map without starting Flow; the owner go wakes Flow in the factory with product, map and repo, and records the run id', async () => {
+  const ff = await fakeFactory();
+  const { app, base, registry } = await startPortal(ff.url);
+  try {
+    const cookie = await factorySignIn(base);
+    const { regBody, approve } = await registerAndApprove(base, cookie);
+    assert.equal(approve.status, 201);
+    const approved = await approve.json() as { flow: { state: string; runId: string; progress: string } };
+    assert.equal(approved.flow.runId, '');
+    assert.match(approved.flow.progress, /Tell Flow to go/);
+    // Save started Flow in the factory, approval started nothing.
+    assert.equal(ff.calls.length, 1);
+    assert.equal(regBody.flowRun?.runId, 'run-1');
+    const saveInput = (ff.calls[0]!.body as { input: Record<string, unknown> }).input;
+    assert.deepEqual(saveInput.event, { type: 'product-saved', product: 'widget-shop' });
+
+    const page = await (await fetch(base + `/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
+    assert.match(page, /id="flow-go"/);
+    assert.match(page, /Flow runs in the factory/);
+
+    const res = await go(base, cookie);
+    assert.equal(res.status, 200);
+    const body = await res.json() as { flow: { runId: string; state: string; progress: string }; runner: string };
+    assert.equal(body.runner, 'factory');
+    assert.equal(body.flow.runId, 'run-2');
+    assert.equal(body.flow.state, 'running');
+    assert.equal(ff.calls.length, 2);
+    const call = ff.calls[1]!;
+    assert.match(call.path, /-flow\/wake$/);
+    assert.ok(call.auth.startsWith('tok-'), 'wake uses the signed-in person\'s factory token');
+    const input = (call.body as { input: Record<string, any> }).input;
+    assert.equal(input.event.type, 'phase-start');
+    assert.equal(input.event.repo, 'example-org/widget-shop');
+    assert.equal(input.go.by, 'user:pat.po');
+    assert.equal(input.product.id, 'widget-shop');
+    assert.deepEqual(input.product.repos, ['example-org/widget-shop']);
+    assert.equal(input.map.id, MAP);
+    assert.equal(input.map.revision, 1);
+    assert.equal(input.map.approvedBy, 'user:pat.po');
+    assert.ok(input.map.data, 'the approved map data is handed to Flow');
+    assert.match(input.message, /told Flow to go/);
+    assert.equal((await registry.get('widget-shop'))?.flowRun?.runId, 'run-2');
+
+    // A second go starts nothing new.
+    const again = await go(base, cookie);
+    assert.equal(((await again.json()) as { alreadyStarted: boolean }).alreadyStarted, true);
+    assert.equal(ff.calls.filter((c) => c.method === 'POST').length, 2);
+
+    // Progress is refreshed from the factory run.
+    ff.runs.set('run-2', { runId: 'run-2', state: 'DONE', result: 'Slice 1 demo ready.' });
+    const after = await (await fetch(base + `/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
+    assert.match(after, /run run-2 in the factory finished/);
+    assert.match(after, /Slice 1 demo ready/);
+    const prod = await (await fetch(base + '/portal-api/products/widget-shop', { headers: { cookie } })).json() as { flowRun: { state: string } };
+    assert.equal(prod.flowRun.state, 'succeeded');
+    const locked = await (await fetch(base + `/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
+    assert.doesNotMatch(locked, /id="flow-go"/);
+    assert.ok(!JSON.stringify([...ff.runs.values()]).includes('tok-'));
+  } finally { await closeAll(app, ff.server); }
+});
+
+test('go is refused before approval, and for a team member without decision authority', async () => {
+  const ff = await fakeFactory();
+  const { app, base } = await startPortal(ff.url);
+  try {
+    const cookie = await factorySignIn(base);
+    const reg = await fetch(base + '/portal-api/products', {
+      method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'user:pat.po', pm: 'user:pat.po', team }),
+    });
+    assert.equal(reg.status, 201);
+    assert.equal((await go(base, cookie)).status, 409);
+    assert.equal((await fetch(base + `/api/products/widget-shop/maps/${MAP}/go`, { method: 'POST' })).status, 401);
+    assert.equal(ff.calls.filter((c) => c.path.includes(MAP)).length, 0);
+  } finally { await closeAll(app, ff.server); }
+});
+
+for (const [status, pattern] of [
+  [403, /not allowed to start Flow/],
+  [404, /is not installed on the factory/],
+  [409, /paused or isolated/],
+  [402, /budget is exceeded/],
+  [412, /secret is not bound/],
+  [500, /HTTP 500/],
+] as Array<[number, RegExp]>) {
+  test(`factory answers ${status}: the failure is shown plainly, the map stays locked, and go can be retried`, async () => {
+    const ff = await fakeFactory({ wakeStatus: status });
+    const { app, base } = await startPortal(ff.url);
+    try {
+      const cookie = await factorySignIn(base);
+      await registerAndApprove(base, cookie);
+      const res = await go(base, cookie);
+      assert.equal(res.status, 502);
+      const body = await res.json() as { flow: { state: string; failure: string } };
+      assert.equal(body.flow.state, 'failed');
+      assert.match(body.flow.failure, pattern);
+      const page = await (await fetch(base + `/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
+      assert.match(page, /locked at revision 1/);
+      assert.match(page, /Tell Flow to go again/);
+      assert.match(page, pattern);
+    } finally { await closeAll(app, ff.server); }
+  });
+}
+
+test('factory unreachable: the go fails plainly and nothing falls back to the local stand-in', async () => {
+  const ff = await fakeFactory();
+  const { app, base } = await startPortal(ff.url);
+  try {
+    const cookie = await factorySignIn(base);
+    await registerAndApprove(base, cookie);
+    await new Promise<void>((r) => ff.server.close(() => r()));
+    const res = await go(base, cookie);
+    assert.equal(res.status, 502);
+    const body = await res.json() as { runner: string; flow: { state: string; runId: string; failure: string } };
+    assert.equal(body.runner, 'factory');
+    assert.equal(body.flow.state, 'failed');
+    assert.equal(body.flow.runId, '');
+    assert.match(body.flow.failure, /factory could not be reached, so Flow was not started/);
+    const page = await (await fetch(base + `/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
+    assert.match(page, /could not be reached/);
+    assert.doesNotMatch(page, /Local stand-in/);
+  } finally { await closeAll(app); }
+});
+
+test('an expired factory token is refreshed before Flow is started', async () => {
+  const ff = await fakeFactory({ expireFirstToken: true });
+  const { app, base } = await startPortal(ff.url);
+  try {
+    const cookie = await factorySignIn(base);
+    const { regBody } = await registerAndApprove(base, cookie);
+    assert.equal(regBody.flowRun?.state, 'running', regBody.flowRun?.failure);
+    assert.ok(ff.calls[0]!.auth.startsWith('tok-refreshed-'), 'refreshed token used');
+  } finally { await closeAll(app, ff.server); }
+});
+
+test('without a factory, the local stand-in handles go and says so', async () => {
+  const { app, base } = await startPortal(null);
+  try {
+    const cookie = await typedSignIn(base, 'user:pat.po');
+    await registerAndApprove(base, cookie);
+    const res = await go(base, cookie);
+    const body = await res.json() as { runner: string; flow: { progress: string } };
+    assert.equal(body.runner, 'local-stand-in');
+    assert.match(body.flow.progress, /Local stand-in/);
+    const page = await (await fetch(base + `/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
+    assert.match(page, /local stand-in for development/);
+  } finally { await closeAll(app); }
+});

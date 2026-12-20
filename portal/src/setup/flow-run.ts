@@ -25,11 +25,17 @@ export interface MapHandoffInput {
   mapId: string;
   revision: number;
   authorization: FlowRunAuthorization;
+  /** Who approved the locked revision, their role, and when it was locked (docs/flow-handoff.md). */
+  approvedBy?: string;
+  approvedRole?: string;
+  lockedAt?: string;
 }
 
 export interface FlowRunner {
   start(input: StartFlowRunInput): Promise<FlowRunRecord>;
-  /** After an authorized approval, Flow takes over the locked map revision. */
+  /** After the owner tells Flow to go on a locked map, Flow takes over that map revision. */
+  /** Refresh a recorded run from the harness, when the runner can. */
+  refreshRun?(record: FlowRunRecord, authorization: FlowRunAuthorization): Promise<FlowRunRecord>;
   takeOverApprovedMap?(input: MapHandoffInput): Promise<FlowRunRecord>;
 }
 
@@ -78,7 +84,7 @@ export class LocalFlowRunner implements FlowRunner {
     const runId = randomUUID();
     const startedBy = input.authorization.principal;
     await this.registry.recordFlowRun(input.product.productId, {
-      runId, state: 'running', progress: 'Flow is onboarding this product.', startedBy,
+      runId, state: 'running', progress: 'Local stand-in: Flow is onboarding this product.', startedBy,
     });
 
     if (this.failWith) {
@@ -103,7 +109,7 @@ export class LocalFlowRunner implements FlowRunner {
         const done: FlowRunRecord = {
           runId,
           state: 'succeeded',
-          progress: 'Flow finished onboarding.',
+          progress: 'Local stand-in: Flow finished onboarding.',
           result: `Created ${out.repo} and board ${out.board}. sdlc.yaml is commit ${out.sdlcCommit}.`,
           startedBy,
         };
@@ -115,7 +121,7 @@ export class LocalFlowRunner implements FlowRunner {
       const done: FlowRunRecord = {
         runId,
         state: 'succeeded',
-        progress: 'Flow finished onboarding.',
+        progress: 'Local stand-in: Flow finished onboarding.',
         result: repo ? `Flow is onboarding ${input.product.name} on ${repo}.` : `Flow is onboarding ${input.product.name}.`,
         startedBy,
       };
@@ -148,7 +154,7 @@ export class LocalFlowRunner implements FlowRunner {
     return {
       runId,
       state: 'succeeded',
-      progress: 'Flow has taken over the approved epic map.',
+      progress: 'Local stand-in: Flow has taken over the approved epic map.',
       result: `Flow is running ${input.product.name} from epic map ${input.mapId} revision ${input.revision}.`,
       startedBy,
     };

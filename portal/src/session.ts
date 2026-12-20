@@ -6,14 +6,30 @@ import type { IncomingMessage } from 'node:http';
 
 export const SESSION_COOKIE = 'portal_session';
 
+/**
+ * The signed-in person's own factory authorization, kept on the server for the life of the portal session
+ * (docs/flow-handoff.md). Used to start Flow in the factory as that person. Never sent to the browser, never
+ * written to disk, never logged.
+ */
+export interface FactoryGrant {
+  accessToken: string;
+  refreshToken?: string;
+  /** Epoch ms when the access token expires, when the factory said. */
+  expiresAt?: number;
+  clientId: string;
+  tokenEndpoint: string;
+  resource: string;
+}
+
 export interface PortalSession {
   id: string;
   principal: string;
   createdAt: string;
+  factoryGrant?: FactoryGrant;
 }
 
 export interface SessionStore {
-  create(principal: string): PortalSession;
+  create(principal: string, factoryGrant?: FactoryGrant): PortalSession;
   get(id: string): PortalSession | null;
   delete(id: string): void;
 }
@@ -21,8 +37,8 @@ export interface SessionStore {
 export class MemorySessionStore implements SessionStore {
   private sessions = new Map<string, PortalSession>();
 
-  create(principal: string): PortalSession {
-    const session: PortalSession = { id: randomUUID(), principal, createdAt: new Date().toISOString() };
+  create(principal: string, factoryGrant?: FactoryGrant): PortalSession {
+    const session: PortalSession = { id: randomUUID(), principal, createdAt: new Date().toISOString(), ...(factoryGrant ? { factoryGrant } : {}) };
     this.sessions.set(session.id, session);
     return session;
   }

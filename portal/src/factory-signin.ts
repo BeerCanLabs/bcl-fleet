@@ -4,6 +4,7 @@
 // portal session only for the actor the factory returns. Tokens are never logged or stored.
 
 import { createHash, randomBytes } from 'node:crypto';
+import type { FactoryGrant } from './session.ts';
 
 export interface FactorySignInConfig {
   /** Factory URL, for example https://factory-dashboard.example.com */
@@ -158,7 +159,7 @@ export class FactorySignIn {
    * Finish a sign-in. Returns the verified factory actor and where to go next, or null when the answer
    * is not a sign-in this browser started or the factory does not confirm the person.
    */
-  async finish(params: URLSearchParams, browserCookie: string | null): Promise<{ actor: string; returnTo: string } | null> {
+  async finish(params: URLSearchParams, browserCookie: string | null): Promise<{ actor: string; returnTo: string; grant?: FactoryGrant } | null> {
     this.sweep();
     const state = params.get('state') ?? '';
     const pending = state ? this.pending.get(state) : undefined;
@@ -186,11 +187,24 @@ export class FactorySignIn {
         }).toString(),
         signal: AbortSignal.timeout(10_000),
       });
-      const token = str(((await tokenRes.json().catch(() => null)) as Record<string, unknown> | null)?.access_token);
+      const tb = ((await tokenRes.json().catch(() => null)) as Record<string, unknown> | null);
+      const token = str(tb?.access_token);
       if (!tokenRes.ok || !token) return null;
       // whoami lives on the factory API; the resource names it (<issuer>/api). Try the resource origin, then the factory URL.
       const actor = await this.whoami(token, ep.resource);
-      return actor ? { actor, returnTo: pending.returnTo } : null;
+      if (!actor) return null;
+      // Keep the person's factory authorization for the portal session, so the portal can start Flow as them.
+      const refresh = str(tb?.refresh_token);
+      const expiresIn = typeof tb?.expires_in === 'number' ? tb.expires_in : undefined;
+      const grant: FactoryGrant = {
+        accessToken: token,
+        ...(refresh ? { refreshToken: refresh } : {}),
+        ...(expiresIn ? { expiresAt: this.now() + expiresIn * 1000 } : {}),
+        clientId: await this.client(ep),
+        tokenEndpoint: ep.tokenEndpoint,
+        resource: ep.resource,
+      };
+      return { actor, returnTo: pending.returnTo, grant };
     } catch {
       return null;
     }
