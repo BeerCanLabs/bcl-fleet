@@ -9,8 +9,8 @@ It is the intent the code is built to match. Work on the fleet follows this orde
 4. Fix the bugs and the missed expectations found in that testing.
 5. Repeat until the fleet is fully GA (or the subscription runs out).
 
-This page changes no code. Where today's code or open pull requests disagree with the intent, the
-disagreement is written down here and left for later work to settle.
+Where today's code disagrees with the intent, the disagreement is written down under
+[Remaining GA gaps](#remaining-ga-gaps), with the current state checked in the code on `main`.
 
 ## What GA means
 
@@ -33,6 +33,9 @@ LLM-backed agent, and the experience should still feel smart. In practice that m
 - The guide asks questions and offers **structured answers**: choices, buttons, lists and picks.
 - It does not rely on free-form typed text that then has to be read and interpreted.
 
+Guided setup covers **fleet** setup and configuration as well as product setup. Fleet configuration is not a
+separate admin form outside the guided flow.
+
 ## What "setup" includes
 
 Setup is complete when all of the following are true:
@@ -50,13 +53,11 @@ Setup is complete when all of the following are true:
   testing. That includes browser-based UI tests, and integration tests against real builds that Thanos
   deploys to test environments through CI/CD tools.
 
-### Open conflict: Finley
+### Finley
 
-Open pull request [#67](https://github.com/BeerCanLabs/bcl-fleet/pull/67) (for issue
-[#35](https://github.com/BeerCanLabs/bcl-fleet/issues/35)) treats Finley as one of seven fleet agents with
-fixed names, "Finley (Fleet FinOps)", and registers that agent during install. Dale's December 20 wording,
-recorded above, is that **Chuck Finley is factory house staff for budget governance**, and setup confirms he
-is available. This page records Dale's wording. It does not change #67, #35 or any code.
+Dale's December 20 wording, recorded above, is that **Chuck Finley is factory house staff for budget
+governance**, and setup confirms he is available. He is not one of the fleet agents the fleet installs.
+Where other docs or code list Finley as a fleet agent, this page is the intent they must match.
 
 ## GA acceptance test
 
@@ -81,40 +82,25 @@ Dale set these rules on the morning of December 20, 2026. They apply until he sa
 - **All fleet tickets belong only in `BeerCanLabs/bcl-fleet`**, not scattered across older repos.
 - **Repeat the cycle**: update the docs, build the code, deploy and test, fix, and repeat until GA.
 
-## Current state
+## Remaining GA gaps
 
-Checked read-only against `BeerCanLabs/bcl-fleet` on December 20, 2026, at about 8:15 AM MST.
+Checked in the code on `main` at `6ae4b45` (December 20, 2026), which includes #100 and #101. Each gap says what GA needs and what the code does today.
 
-**On `main`** (latest commit `3de285a`, merged December 19):
+| # | Gap | GA intent | Current state on main |
+|---|---|---|---|
+| 1 | Installers | One install path puts the fleet on a BCL Agent Factory. | **Not met.** There are two installers: `installer/` (`factory fleet install`, fleet definition with Flow, Cody, Rev and optional Archie) and `fleet/` (one-command install). `installer/` also has a separate Tessa install path (`installer/src/tessa*.ts`, `tessa-definition.json`). |
+| 2 | GCP install | The fleet installs on a factory in AWS or GCP. | **Not met.** Neither installer mentions GCP. GCP appears only as an admin cloud target name (`portal/src/admin/schema.ts`), an example secrets manager (`access/README.md`), and in map examples. |
+| 3 | Fleet agents running with access to LLMs | Flow, Archie, Cody, Rev, Tessa and Thanos are running in the factory and have access to LLMs. | **Not met.** `installer/` creates Flow, Cody and Rev, and Archie only if chosen (Archie is optional), and sets each a model from the factory catalog. Its separate Tessa path installs Tessa but leaves her model unset (`qa.model_tier` is open). `installer/` does not install Thanos. `fleet/` registers all six plus Finley, but sets no models, skills or routes. Nothing confirms that all six are running with LLM access. |
+| 4 | GitHub Apps per agent | Each fleet agent has its own GitHub App, with the permission levels correct for its job. | **Partly met.** `installer/` plans a separate GitHub App for Flow, Cody, Rev and Archie, and lists per-agent app secret references for them and for Tessa; creating each app is a human step the installer parks on (`installer/src/plan.ts`). Per-agent minimum permissions exist for Flow, Cody, Rev, Archie, Tessa and the optional UX Designer (`portal/src/github/identities.ts`, `installer/artifacts/`), and the portal checks them per repo. Thanos has no GitHub App, secret reference or permission set. `fleet/` sets up no GitHub Apps. |
+| 5 | Thanos infrastructure creation | Thanos has cloud credentials and an identified environment, possibly per product, where he can create cloud infrastructure. | **Not met.** Nothing creates cloud infrastructure. The only deploy skill is `skills/aws-deploy`, which deploys to an AWS target the adopter already declared. Admin cloud settings hold only names (target, region, environment). Thanos is registered by `fleet/` as "Thanos (Fleet CloudOps)" and described in `process/roles.md` as deploy, watchdog and diagnose. |
+| 6 | Tessa testing skills and infrastructure | Tessa has Playwright skills and whatever infrastructure is needed to set up and run testing, including browser UI tests and integration tests against real builds that Thanos deploys to test environments through CI/CD. | **Partly met.** Tessa's Playwright QA skills exist (`skills/qa`, `skills/qa-browser`, `skills/qa-load`), and the Tessa install path adopts them. Her runner (`qa/`, Playwright) runs browser and load checks against a preview URL, but the browser itself is installed by hand (`npx playwright install chromium`, `qa/README.md`). Nothing sets up test infrastructure for her in the factory, and nothing ties her tests to an environment Thanos deployed through CI/CD. |
+| 7 | Chuck Finley availability | Setup confirms Chuck Finley is available from the factory house staff for budget governance. | **Not met.** Nothing checks that Chuck Finley is available. The optional cost module asks "Finley" for estimates (`modules/cost/`), but setup never confirms he is there. |
+| 8 | Finley registered as a fleet agent | Chuck Finley is factory house staff, not a fleet agent the fleet installs. | **Not met.** `fleet/names.ts` lists seven agents including "Finley (Fleet FinOps)", and `fleet/` registers it during install. |
+| 9 | Guided setup answers and scope | Guided setup uses the robot chat and asks deterministic questions with structured answers (choices, buttons, lists, picks). It covers fleet setup and configuration, not only product setup. | **Not met.** Flow's chat at `/ui/setup` (`portal/src/ui/flow-client.js`, "Fixed questions, no model") covers product setup: project type, name and purpose, repo, tech lead and product manager. The first question offers buttons, but the chat keeps a "Type your answer here..." box, and a typed answer to that question is matched by keywords. Name, purpose, repo, tech lead and product manager are typed (the product manager question also offers the signed-in person as a button). Fleet configuration is a separate admin form at `/ui/admin/settings`. The DRAFT fleet-setup question, which has three fixed answers, is a command-line prompt (`portal/src/setup/cli.ts`), not the portal chat. |
+| 10 | Sign-in | Sign-in to the Product Portal, which setup, registration and approvals depend on, identifies a real person. | **Not met.** `POST /auth/login` (`portal/src/server.ts`) accepts any typed name that looks like a handle and sets a session cookie. Setup, registration, approval, team and config routes require that session, but the session does not prove identity. |
+| 11 | Archie turns a PRD into an intent map | Given a PRD, Archie turns it into an intent map using the intent map skill. | **Partly met.** A product member submits a PRD on the product page, and the portal itself drafts epics and an epic map from it (`portal/src/intake/`, `portal/src/grooming/propose.ts`). The draft is made by portal code, not by the Archie agent running in the factory. The map skills (`skills/epic-map`, `skills/initiative-map`) say their authoring source is `BeerCanLabs/intent-map`. Whether this is the "intent map" in step 4 of the acceptance test is settled by running the test, which has not happened. |
+| 12 | Owner approves and tells Flow to go | The owner approves the map and tells Flow to go, the same way a human would; Flow then runs in the factory and uses Cody, Rev, Thanos and Tessa. | **Not met.** Map approval locks the map and calls `takeOverApprovedMap` on `LocalFlowRunner` (`portal/src/setup/flow-run.ts`, the default in `portal/src/server.ts`), a local stand-in that records "Flow has taken over the approved epic map." It does not start Flow in the factory, and nothing hands work to Cody, Rev, Thanos or Tessa. There is no separate "go" step. |
+| 13 | GA acceptance test and test product | The GA acceptance test above passes on a deployed factory, building a test product that is a database-backed website a user can use. | **Not run.** The fleet has not been deployed to a factory and taken through the acceptance test. No test product is defined in this repo. |
 
-- `main` is a scaffold: docs, contracts and interface stubs. There is no installer directory.
-- The Product Portal has a product registration page (`portal/src/ui/registration.html`).
-- Thanos appears only as a role marked "later" (`process/roles.md`, `MLP.md`). The only deploy skill is
-  `skills/aws-deploy`, which deploys a merged commit to an AWS target the adopter has already declared.
-  Nothing creates cloud infrastructure.
-- GCP appears only as an example secrets manager in `access/README.md` and as an example in the epic map
-  docs. There is no GCP install path.
-- Finley appears as the Treasurer role ("later") and in the optional cost module. Nothing checks that
-  Chuck Finley is available as house staff.
-
-**In open pull requests:**
-
-- The overnight build is in 48 open pull requests, numbered #44 to #98 (not every number in that range is a
-  pull request). None of them is merged. The older pull requests #2 and #6 are also still open.
-- Fleet installers exist only in open pull requests: #57 (`installer/`, for an existing factory through the
-  factory API) and #67 (`fleet/`, one-command install). The #57 fleet definition lists Flow, Cody, Rev and
-  Archie. #87 adds a path to install Tessa. Neither installer mentions GCP.
-- Guided setup exists only in open pull requests (#63, then #84 and #88). It is Flow's chat at
-  `/ui/setup`, described in its code as "Fixed questions, no model", and it covers **product** setup:
-  project type, product name and purpose, repo, tech lead and product manager. Some answers are buttons,
-  but the chat keeps a "Type your answer here..." box, and the product name, purpose, repo, tech lead and
-  product manager are typed. A typed answer to the first question is matched by keywords. Fleet
-  configuration by an admin is a separate form page (`/ui/admin/settings`, #64), not the chat.
-- Tessa's Playwright browser checks exist in open pull requests #51 and #87, run against a preview URL.
-  Nothing ties those tests to environments that Thanos creates.
-- The admin settings in #64 record a cloud target, region and environment as names. The IT docs in those
-  pull requests say "Cloud provisioning is out of scope."
-
-**Not covered anywhere yet:** no code on `main`, no open pull request, and no issue in `bcl-fleet` covers
-Thanos creating cloud infrastructure, installing the fleet on GCP, checking that Chuck Finley is available
-from the factory house staff, or the end-to-end GA acceptance test above.
+One earlier docs gap is closed by this change and is not listed above: `docs/it/README.md` said "Cloud provisioning is
+out of scope." It now says Thanos provisions cloud infrastructure. The code still does not provision anything (gap 5).

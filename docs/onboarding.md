@@ -19,7 +19,9 @@ Docs are split by audience. **Product teams never see the IT docs.**
    company can set up a drafting table, and turns the add-on on. No DRAFT: the DRAFT rule is absent from the
    Definition of Ready and the working agreement. See [fleet-installer.md](fleet-installer.md).
    The one-command installer in `fleet/` ([it/install.md](it/install.md)) is a second install path; it registers
-   seven agents, including Tessa, Thanos and Finley.
+   seven agents, including Tessa, Thanos and Finley. The GA intent ([ga.md](ga.md)) is that the fleet installs
+   Flow, Archie, Cody, Rev, Tessa and Thanos, and that Chuck Finley is factory house staff for budget governance,
+   not a fleet agent the fleet installs.
 2. **PM registers the product** in the portal and names the **tech lead**. The PM does not need to know the repos.
 3. **Tech lead signs in**, sees the products they lead, and records the repo. **v1: one repo per product.**
    Multiple repos per product are deferred.

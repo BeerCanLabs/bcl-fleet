@@ -22,6 +22,8 @@ No module-path setup. No extra flags. The installer discovers how the factory au
 
 Finley is FinOps. You do not name that role. An old per-agent FinOps name setting is ignored, with one deprecation warning.
 
+The GA intent ([ga.md](../ga.md)) is that the fleet installs Flow, Archie, Cody, Rev, Tessa and Thanos, and that Chuck Finley is factory house staff for budget governance, not a fleet agent the fleet installs. Setup confirms he is available. This installer still registers Finley today.
+
 If the factory already has the fleet, the same command sets the display names. A role bound to an agent that already exists is left alone. Bindings live in an optional local `fleet.json` (`existing_agents`); the command itself still takes only the factory URL.
 
 GitHub Apps, secrets, and the Product Portal stay in the [IT setup notes](README.md).

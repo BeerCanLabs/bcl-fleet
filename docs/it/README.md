@@ -18,8 +18,9 @@ Not for product teams.
 5. **Portal.** Deploy the Product Portal and point it at the access layer for validation.
 6. **Fleet admin settings.** A fleet admin opens `/ui/admin/settings` and saves the company name (the portal
    wordmark), the cloud section (target, region, environment), and the new-product GitHub and board rules.
-   Settings hold names and rules only. Never put a key, token or other secret in them. Cloud provisioning is out
-   of scope.
+   Settings hold names and rules only. Never put a key, token or other secret in them. Thanos, the fleet's
+   CloudOps agent, provisions the cloud infrastructure a product needs, using cloud credentials and an environment
+   where he can create it (possibly per product). See [ga.md](../ga.md). Today no code creates infrastructure.
 7. **DRAFT add-on.** During fleet setup, answer whether the company uses DRAFT (already adopted, want to adopt, or
    no DRAFT). Already adopted: name the drafting table repository. Want to adopt: setup pulls in the DRAFT
    installation. No DRAFT: the add-on stays off and the DRAFT rule is absent from the Definition of Ready and the
@@ -28,4 +29,7 @@ Not for product teams.
 8. **One-command install (second installer).** `fleet/` also installs the fleet on an existing factory with one command ([install.md](install.md)).
    It registers seven agents: Flow (Fleet Scrum Master), Archie (Fleet Architect), Cody (Fleet Software Engineer),
    Rev (Fleet Code Reviewer), Tessa (Fleet QA Engineer), Thanos (Fleet CloudOps), and Finley (Fleet FinOps).
-   This overlaps the installer in step 4; see the integration notes.
+   This overlaps the installer in step 4; see the integration notes. The GA intent ([ga.md](../ga.md)) is that
+   the fleet installs Flow, Archie, Cody, Rev, Tessa and Thanos, and that Chuck Finley is factory house staff for
+   budget governance, not a fleet agent the fleet installs. Setup confirms he is available. The code in `fleet/`
+   still registers Finley.
