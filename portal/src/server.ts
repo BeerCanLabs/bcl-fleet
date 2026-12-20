@@ -1300,19 +1300,18 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         });
       }
 
-      // Team and config changes: a signed-in member of this product's team. If the product has no team yet,
-      // the signed-in person who registered it, when that is recorded.
+      // Team and config changes: the product owner on this product's team, or the recorded owner of the
+      // product (the signed-in person who registered it), even when they are not on the team.
       const mayManageTeam = (who: string): boolean => {
-        const members = product.team ?? [];
-        if (members.length > 0) return members.some((m) => m.id === who);
-        return Boolean(product.owner) && product.owner === who;
+        if (Boolean(product.owner) && product.owner === who) return true;
+        return (product.team ?? []).some((m) => m.id === who && m.role === 'product_owner');
       };
       if (req.method === 'GET' && parts[3] === 'team' && parts.length === 4)
         return send(res, 200, { productId: id, team: product.team });
       if (req.method === 'PUT' && parts[3] === 'team' && parts.length === 4) {
         if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
         if (!mayManageTeam(session.principal))
-          return send(res, 403, { error: 'forbidden', errors: ['only a member of this product team may change the team'] });
+          return send(res, 403, { error: 'forbidden', errors: ['only the product owner or the recorded owner of this product may change the team'] });
         const bodyTeam = (await body(req)) as { team?: TeamMember[] };
         const updated = await deps.registry.setTeam(id, bodyTeam.team ?? []);
         return send(res, 200, { productId: id, team: updated.team });
@@ -1433,7 +1432,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (req.method === 'PUT' && parts[3] === 'config') {
         if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
         if (!mayManageTeam(session.principal))
-          return send(res, 403, { error: 'forbidden', errors: ['only a member of this product team may change the product config'] });
+          return send(res, 403, { error: 'forbidden', errors: ['only the product owner or the recorded owner of this product may change the product config'] });
         const v = await deps.configs.put(id, (await body(req)) as ConfigOverrides, session.principal);
         return send(res, 200, { productId: id, version: v.version });
       }

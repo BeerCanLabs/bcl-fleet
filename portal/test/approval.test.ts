@@ -224,7 +224,7 @@ test('API: grooming approvals and team changes need a signed-in session, and the
   } finally { server.close(); }
 });
 
-test('API: only a signed-in member of the product team may change the team or the approval rule', async () => {
+test('API: only the product owner or the recorded owner may change the team or the approval rule', async () => {
   const registry = new InMemoryProductRegistry();
   const configs = new InMemoryConfigStore();
   const server = createPortal({
@@ -265,7 +265,7 @@ test('API: only a signed-in member of the product team may change the team or th
     assert.equal(fake.status, 201);
     assert.equal(((await fake.json()) as { decision: { counts: boolean } }).decision.counts, false);
 
-    // A signed-in team member may change both.
+    // The signed-in product owner may change both.
     assert.equal((await fetch(base + '/api/products/widget-shop/config', { method: 'PUT', headers: po, body: JSON.stringify({ approval_rule: { roles: ['tech_lead'] } }) })).status, 200);
     assert.deepEqual(await ruleOf(), ['tech_lead']);
     assert.equal((await fetch(base + '/api/products/widget-shop/team', { method: 'PUT', headers: po, body: JSON.stringify({ team }) })).status, 200);
@@ -319,5 +319,67 @@ test('API: unsigned registration cannot set the team; a signed-in person sets on
       body: JSON.stringify({ name: 'Mallory Shop', repos: ['example-org/mallory-shop'], techLead: 'mallory', pm: 'mallory', team: [{ id: 'mallory', role: 'product_owner' }] }),
     });
     assert.equal(own.status, 201);
+  } finally { server.close(); }
+});
+
+test('API: a designer or tech lead cannot change the team or approval rule; the product owner and the recorded owner can', async () => {
+  const server = createPortal({
+    registry: new InMemoryProductRegistry(),
+    configs: new InMemoryConfigStore(),
+    apps: [],
+    inspector: unconfiguredInspector,
+    actor: () => 'tester',
+  });
+  await new Promise<void>((r) => server.listen(0, r));
+  const base = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
+  const ruleOf = async (id: string) => ((await (await fetch(base + '/api/products/' + id + '/config')).json()) as { resolved: { approval_rule: { roles: string[] } } }).resolved.approval_rule.roles;
+  const teamOf = async (id: string) => ((await (await fetch(base + '/api/products/' + id + '/team')).json()) as { team: Array<{ id: string; role: string }> }).team;
+  try {
+    const po = await signIn(base, 'pat.po');
+    const reg = await fetch(base + '/api/products', {
+      method: 'POST',
+      headers: po,
+      body: JSON.stringify({ name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'tl.lee', pm: 'pat.po', team }),
+    });
+    assert.equal(reg.status, 201);
+
+    // Designer des.kim: 403 on both.
+    const dee = await signIn(base, 'des.kim');
+    assert.equal((await fetch(base + '/api/products/widget-shop/config', { method: 'PUT', headers: dee, body: JSON.stringify({ approval_rule: { roles: ['designer'] } }) })).status, 403);
+    assert.equal((await fetch(base + '/api/products/widget-shop/team', { method: 'PUT', headers: dee, body: JSON.stringify({ team: [...team, { id: 'des.kim', role: 'product_owner' }] }) })).status, 403);
+    assert.deepEqual(await ruleOf('widget-shop'), ['product_owner']);
+
+    // Tech lead tl.lee: 403 on both, and cannot make himself product owner.
+    const tl = await signIn(base, 'tl.lee');
+    const leadTeam = [{ id: 'tl.lee', role: 'product_owner' }, { id: 'des.kim', role: 'designer' }];
+    assert.equal((await fetch(base + '/api/products/widget-shop/team', { method: 'PUT', headers: tl, body: JSON.stringify({ team: leadTeam }) })).status, 403);
+    assert.equal((await fetch(base + '/api/products/widget-shop/config', { method: 'PUT', headers: tl, body: JSON.stringify({ approval_rule: { roles: ['tech_lead'] } }) })).status, 403);
+    assert.ok((await teamOf('widget-shop')).some((m) => m.id === 'pat.po' && m.role === 'product_owner'));
+    assert.deepEqual(await ruleOf('widget-shop'), ['product_owner']);
+
+    // The designer's approval does not count.
+    await fetch(base + '/api/products/widget-shop/items', { method: 'POST', headers: dee, body: JSON.stringify({ id: 'epic-18', version: 1 }) });
+    const deeApproval = await fetch(base + '/api/products/widget-shop/items/epic-18/approvals', { method: 'POST', headers: dee, body: JSON.stringify({ version: 1 }) });
+    assert.equal(((await deeApproval.json()) as { decision: { counts: boolean } }).decision.counts, false);
+
+    // Product owner succeeds.
+    assert.equal((await fetch(base + '/api/products/widget-shop/config', { method: 'PUT', headers: po, body: JSON.stringify({ approval_rule: { roles: ['product_owner'] } }) })).status, 200);
+    assert.equal((await fetch(base + '/api/products/widget-shop/team', { method: 'PUT', headers: po, body: JSON.stringify({ team }) })).status, 200);
+
+    // Recorded owner who named someone else as PM, through the signed-in portal registration.
+    const dale = await signIn(base, 'dale.owner');
+    const saved = await fetch(base + '/portal-api/products', {
+      method: 'POST',
+      headers: { ...dale, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Portal Shop', productId: 'portal-shop', repos: ['example-org/portal-shop'], techLead: 'tl.lee', pm: 'pat.po' }),
+    });
+    assert.equal(saved.status, 201);
+    const portalTeam = await teamOf('portal-shop');
+    assert.ok(!portalTeam.some((m) => m.id === 'dale.owner'));
+    assert.equal((await fetch(base + '/api/products/portal-shop/team', { method: 'PUT', headers: dale, body: JSON.stringify({ team: [...portalTeam, { id: 'dale.owner', role: 'product_owner' }] }) })).status, 200);
+    assert.equal((await fetch(base + '/api/products/portal-shop/config', { method: 'PUT', headers: dale, body: JSON.stringify({ approval_rule: { roles: ['product_owner'] } }) })).status, 200);
+    // The PM, who is the product owner on that team, also succeeds; the tech lead does not.
+    assert.equal((await fetch(base + '/api/products/portal-shop/config', { method: 'PUT', headers: po, body: JSON.stringify({ review: { juror_count: 2 } }) })).status, 200);
+    assert.equal((await fetch(base + '/api/products/portal-shop/team', { method: 'PUT', headers: tl, body: JSON.stringify({ team: portalTeam }) })).status, 403);
   } finally { server.close(); }
 });
