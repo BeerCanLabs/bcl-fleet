@@ -1,4 +1,15 @@
 import { test } from 'node:test';
+
+async function signIn(base: string, principal = 'pat.po') {
+  const res = await fetch(base + '/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ principal, returnTo: '/ui/setup' }),
+    redirect: 'manual',
+  });
+  assert.equal(res.status, 303);
+  return res.headers.get('set-cookie')!.split(';')[0]!;
+}
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
@@ -45,7 +56,7 @@ function seedFactory(): InMemoryFactorySource {
 async function withPortal(
   fleet: Awaited<ReturnType<typeof startFleet>>,
   extra: Record<string, unknown>,
-  fn: (base: string) => Promise<void>,
+  fn: (base: string, cookie: string) => Promise<void>,
 ) {
   const server = createPortal({
     registry: new InMemoryProductRegistry(),
@@ -58,7 +69,8 @@ async function withPortal(
   });
   await new Promise<void>((r) => server.listen(0, r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  try { await fn(base); } finally { server.close(); }
+  const cookie = await signIn(base);
+  try { await fn(base, cookie); } finally { server.close(); }
 }
 
 test('module off: a product runs end to end with no estimate, billing approval or charge', async () => {
@@ -67,7 +79,7 @@ test('module off: a product runs end to end with no estimate, billing approval o
   assert.equal(fleet.costEnabled, false);
   assert.equal(fleet.modules.size, 0);
 
-  await withPortal(fleet, {}, async (base) => {
+  await withPortal(fleet, {}, async (base, cookie) => {
     const html = await (await fetch(base + '/')).text();
     assert.doesNotMatch(html, /Cost center/);
     assert.doesNotMatch(html, /Biller/);
@@ -104,6 +116,7 @@ test('module off: a product runs end to end with no estimate, billing approval o
 
     const billing = await fetch(base + '/api/products/widget-shop/billing/approve', {
       method: 'POST',
+      headers: { cookie },
       body: JSON.stringify({ approvedBy: 'pat.po' }),
     });
     assert.equal(billing.status, 404);
@@ -145,7 +158,7 @@ test('module on: estimate, billing approval and charge appear for the same produ
     charges: new InMemoryChargeLedger(),
     billing: new InMemoryBillingStore(),
     estimates: new InMemoryEstimateStore(),
-  }, async (base) => {
+  }, async (base, cookie) => {
     const html = await (await fetch(base + '/')).text();
     assert.match(html, /Cost center/);
 
@@ -176,6 +189,7 @@ test('module on: estimate, billing approval and charge appear for the same produ
 
     const approved = await fetch(base + '/api/products/widget-shop/billing/approve', {
       method: 'POST',
+      headers: { cookie },
       body: JSON.stringify({ approvedBy: 'pat.po' }),
     });
     assert.equal(approved.status, 200);

@@ -745,17 +745,19 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         ));
       }
       if (st.ns && req.method === 'POST' && parts[3] === 'billing' && parts[4] === 'approve' && parts.length === 5) {
-        const payload = (await body(req)) as { approvedBy?: string };
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        await body(req);
         const record = await (costFn(st.ns, 'approveBilling') as (input: unknown, d: unknown) => Promise<unknown>)(
-          { productId: id, approvedBy: payload.approvedBy ?? deps.actor(req) },
+          { productId: id, approvedBy: session.principal },
           await billingDeps(id),
         );
         return send(res, 200, record);
       }
       if (st.ns && req.method === 'POST' && parts[3] === 'billing' && parts[4] === 'withdraw' && parts.length === 5) {
-        const payload = (await body(req)) as { withdrawnBy?: string };
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        await body(req);
         const record = await (costFn(st.ns, 'withdrawBilling') as (input: unknown, d: unknown) => Promise<unknown>)(
-          { productId: id, withdrawnBy: payload.withdrawnBy ?? deps.actor(req) },
+          { productId: id, withdrawnBy: session.principal },
           await billingDeps(id),
         );
         return send(res, 200, record);
@@ -790,9 +792,10 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         ));
       }
       if (st.ns && req.method === 'POST' && parts[3] === 'costs' && parts[5] === 'approve' && parts.length === 6) {
-        const payload = (await body(req)) as { approvedBy?: string };
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        await body(req);
         const approval = await (costFn(st.ns, 'approveCost') as (input: unknown, d: unknown) => Promise<unknown>)(
-          { productId: id, runId: decodeURIComponent(parts[4] ?? ''), approvedBy: payload.approvedBy ?? deps.actor(req) },
+          { productId: id, runId: decodeURIComponent(parts[4] ?? ''), approvedBy: session.principal },
           await billingDeps(id),
         );
         return send(res, 200, approval);

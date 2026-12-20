@@ -1,4 +1,15 @@
 import { test } from 'node:test';
+
+async function signIn(base: string, principal = 'pat.po') {
+  const res = await fetch(base + '/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ principal, returnTo: '/ui/setup' }),
+    redirect: 'manual',
+  });
+  assert.equal(res.status, 303);
+  return res.headers.get('set-cookie')!.split(';')[0]!;
+}
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
@@ -137,6 +148,7 @@ test('HTTP: activate and start only after billing approval; team approves the la
   });
   await new Promise<void>((r) => server.listen(0, r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const cookie = await signIn(base);
   try {
     const reg = await fetch(base + '/api/products', { method: 'POST', body: JSON.stringify(productInput) });
     assert.equal(reg.status, 201);
@@ -149,6 +161,7 @@ test('HTTP: activate and start only after billing approval; team approves the la
 
     const approved = await fetch(base + '/api/products/widget-shop/billing/approve', {
       method: 'POST',
+      headers: { cookie },
       body: JSON.stringify({ approvedBy: 'pat.po' }),
     });
     assert.equal(approved.status, 200);
@@ -184,6 +197,7 @@ test('HTTP: activate and start only after billing approval; team approves the la
 
     const costApproved = await fetch(base + '/api/products/widget-shop/costs/run-http-bill-1/approve', {
       method: 'POST',
+      headers: { cookie },
       body: JSON.stringify({ approvedBy: 'pat.po' }),
     });
     assert.equal(costApproved.status, 200);
@@ -193,6 +207,7 @@ test('HTTP: activate and start only after billing approval; team approves the la
 
     const withdrawn = await fetch(base + '/api/products/widget-shop/billing/withdraw', {
       method: 'POST',
+      headers: { cookie },
       body: JSON.stringify({ withdrawnBy: 'casey.owner' }),
     });
     assert.equal(withdrawn.status, 200);
@@ -208,6 +223,41 @@ test('HTTP: activate and start only after billing approval; team approves the la
       work: { lastRefusal: { code: string } | null };
     };
     assert.equal(productView.work.lastRefusal?.code, 'billing_withdrawn');
+  } finally {
+    server.close();
+  }
+});
+
+test('HTTP: billing and cost approvals need a signed-in session and record the signed-in person, not a name in the body', async () => {
+  resetModuleCache();
+  const fleet = await startFleet({ modules: ['cost'] });
+  const server = createPortal({
+    registry: new InMemoryProductRegistry(),
+    configs: new InMemoryConfigStore(),
+    apps: [],
+    inspector: unconfiguredInspector,
+    actor: () => 'pat.po',
+    fleet,
+    charges: new InMemoryChargeLedger(),
+    billing: new InMemoryBillingStore(),
+  });
+  await new Promise<void>((r) => server.listen(0, r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const reg = await fetch(base + '/api/products', { method: 'POST', body: JSON.stringify(productInput) });
+    assert.equal(reg.status, 201);
+    for (const path of ['/api/products/widget-shop/billing/approve', '/api/products/widget-shop/billing/withdraw', '/api/products/widget-shop/costs/run-x/approve']) {
+      const anon = await fetch(base + path, { method: 'POST', body: JSON.stringify({ approvedBy: 'someone.else', withdrawnBy: 'someone.else' }) });
+      assert.equal(anon.status, 401, path);
+    }
+    const cookie = await signIn(base, 'casey.owner');
+    const approved = await fetch(base + '/api/products/widget-shop/billing/approve', {
+      method: 'POST', headers: { cookie }, body: JSON.stringify({ approvedBy: 'someone.else' }),
+    });
+    assert.equal(approved.status, 200);
+    const body = (await approved.json()) as { status: string; approvedBy: string };
+    assert.equal(body.status, 'approved');
+    assert.equal(body.approvedBy, 'casey.owner');
   } finally {
     server.close();
   }

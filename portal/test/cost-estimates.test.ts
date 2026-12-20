@@ -1,4 +1,15 @@
 import { test } from 'node:test';
+
+async function signIn(base: string, principal = 'pat.po') {
+  const res = await fetch(base + '/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ principal, returnTo: '/ui/setup' }),
+    redirect: 'manual',
+  });
+  assert.equal(res.status, 303);
+  return res.headers.get('set-cookie')!.split(';')[0]!;
+}
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
@@ -212,6 +223,7 @@ test('HTTP: ask Finley, change a model, then fail when a price is missing', asyn
   });
   await new Promise<void>((r) => server.listen(0, r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const cookie = await signIn(base);
   try {
     const reg = await fetch(base + '/api/products', { method: 'POST', body: JSON.stringify(productInput) });
     assert.equal(reg.status, 201);
@@ -244,6 +256,7 @@ test('HTTP: ask Finley, change a model, then fail when a price is missing', asyn
 
     await fetch(base + '/api/products/widget-shop/billing/approve', {
       method: 'POST',
+      headers: { cookie },
       body: JSON.stringify({ approvedBy: 'pat.po' }),
     });
     await fetch(base + '/api/products/widget-shop/activate', { method: 'POST', body: '{}' });
@@ -264,6 +277,7 @@ test('HTTP: ask Finley, change a model, then fail when a price is missing', asyn
 
     const approved = await fetch(base + '/api/products/widget-shop/costs/run-http-est-1/approve', {
       method: 'POST',
+      headers: { cookie },
       body: JSON.stringify({ approvedBy: 'pat.po' }),
     });
     assert.equal(approved.status, 200);
