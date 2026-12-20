@@ -42,7 +42,7 @@ Docs are split by audience. **Product teams never see the IT docs.**
 A product needs a GitHub repository before the tech lead can record it in the portal (step 3). Two paths:
 
 - **Path A (works now).** IT or the tech lead creates the repo outside the portal, then the tech lead links it in the portal as usual.
-- **Path B.** Confirming a brand-new product in setup creates the repo in the org through the access layer. Flow's GitHub App needs Administration (write) on the org so the access layer can mint an installation token and create the repo. The product record then shows that repo. The portal never takes a pasted key. Board creation and `sdlc.yaml` are a later step. Tracked in [#5](https://github.com/BeerCanLabs/bcl-fleet/issues/5).
+- **Path B.** Confirming a brand-new product in setup creates the repo in the org through the access layer. Flow's GitHub App needs Administration (write) on the org so the access layer can mint an installation token and create the repo. The same confirm then creates a linked Projects board in that repo, writes `sdlc.yaml` as the first commit, and records whether the Cody and Rev apps can see the repo. The product record shows the repo, board, commit and those visibility results. The portal never takes a pasted key. Flow's app also needs Organization projects (write) and Contents (write). Tracked in [#5](https://github.com/BeerCanLabs/bcl-fleet/issues/5) and [#27](https://github.com/BeerCanLabs/bcl-fleet/issues/27).
   Before a brand-new product is planned, the fleet admin settings must include company name, cloud target, region
   and environment, and the new-product GitHub and board rules. If one is missing, setup names that setting instead
   of failing silently. The new-product plan uses the saved values.

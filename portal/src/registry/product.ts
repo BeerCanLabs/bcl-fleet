@@ -21,12 +21,31 @@ export interface RegistrationInput {
   owner?: string;
 }
 
+export interface AppVisibilityRecord {
+  cody: boolean;
+  rev: boolean;
+}
+
 export interface Product extends RegistrationInput {
   productId: string;
   createdAt: string;
   costCenter?: string;
   costCenterOwner?: string;
   biller?: string;
+  /** `org/projects/N` of the board linked to the product repo. */
+  board?: string;
+  boardUrl?: string;
+  /** SHA of the first commit that wrote sdlc.yaml. */
+  sdlcCommit?: string;
+  /** Whether the Cody and Rev apps can see the product repo. */
+  appVisibility?: AppVisibilityRecord;
+}
+
+export interface NewProductSetupRecord {
+  board: string;
+  boardUrl: string;
+  sdlcCommit: string;
+  appVisibility: AppVisibilityRecord;
 }
 
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -123,6 +142,16 @@ export class InMemoryProductRegistry implements ProductRegistry {
 
   /** Product ids in registration order. Recovery walks this with a cursor; it does not load every product's GitHub state. */
   async listIds(): Promise<string[]> { return [...this.products.keys()]; }
+
+  /** Records the board, first sdlc.yaml commit, and Cody/Rev visibility after a brand-new product repo is set up. */
+  async recordNewProductSetup(productId: string, setup: NewProductSetupRecord): Promise<Product> {
+    assertNoSecrets(setup);
+    const current = this.products.get(productId);
+    if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
+    const next: Product = { ...current, ...setup };
+    this.products.set(productId, next);
+    return next;
+  }
 
   async productForRepo(repo: string): Promise<{ productId: string } | null> {
     const productId = this.byRepo.get(repo.toLowerCase());

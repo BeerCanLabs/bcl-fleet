@@ -33,3 +33,20 @@ export async function githubJson(
   try { body = await res.json(); } catch { /* empty */ }
   return { status: res.status, body };
 }
+
+/** GitHub GraphQL. The token stays in the Authorization header and is never logged. */
+export async function githubGraphql(
+  fetchFn: GitHubFetch,
+  apiBase: string,
+  token: string,
+  query: string,
+  variables: Record<string, unknown>,
+): Promise<{ status: number; data: unknown; errors: unknown }> {
+  const { status, body } = await githubJson(fetchFn, `${apiBase.replace(/\/$/, '')}/graphql`, {
+    method: 'POST',
+    token,
+    body: { query, variables },
+  });
+  const envelope = body as { data?: unknown; errors?: unknown } | null;
+  return { status, data: envelope?.data ?? null, errors: envelope?.errors ?? null };
+}

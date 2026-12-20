@@ -57,11 +57,68 @@ export interface CreatedRepo {
   htmlUrl: string;
   defaultBranch: string;
   private: boolean;
+  /** GraphQL node id, used to link a project board to the repo. */
+  nodeId: string;
 }
 
 /** Creates a repo in an org through an app installation token. Callers never see the token. */
 export interface RepoCreator {
   createOrgRepo(identity: FleetIdentity, input: CreateOrgRepoInput): Promise<CreatedRepo>;
+}
+
+export interface CreateLinkedBoardInput {
+  org: string;
+  repo: string;
+  repoNodeId: string;
+  title: string;
+  columns?: string[];
+  /** Optional `org/projects/N` board to copy instead of building columns. */
+  templateProject?: string;
+}
+
+export interface CreatedBoard {
+  /** `org/projects/N` */
+  board: string;
+  url: string;
+  number: number;
+  title: string;
+  columns: string[];
+}
+
+/** Creates a Projects v2 board and links it to the repo that was just created. */
+export interface BoardCreator {
+  createLinkedBoard(identity: FleetIdentity, input: CreateLinkedBoardInput): Promise<CreatedBoard>;
+}
+
+export interface FirstCommitInput {
+  repo: string;
+  path: string;
+  content: string;
+  message: string;
+  branch?: string;
+}
+
+export interface FirstCommit {
+  repo: string;
+  path: string;
+  sha: string;
+  branch: string;
+}
+
+/** Writes the first commit on a brand-new repo through a repo-scoped installation token. */
+export interface FirstCommitWriter {
+  writeFirstCommit(identity: FleetIdentity, input: FirstCommitInput): Promise<FirstCommit>;
+}
+
+export interface AppVisibility {
+  identity: FleetIdentity;
+  canSee: boolean;
+  reason?: string;
+}
+
+/** Records whether an identity's app installation covers the repo. Never returns a token. */
+export interface RepoVisibilityChecker {
+  canSeeRepo(identity: FleetIdentity, repo: string): Promise<AppVisibility>;
 }
 
 /** Reads a named secret at runtime. Implementations must never cache to disk or log values. */

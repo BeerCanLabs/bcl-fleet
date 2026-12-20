@@ -9,6 +9,8 @@ For harnesses without the factory:
 5. Cache the token in memory only until shortly before expiry. Never write it to disk, logs or model context.
 6. To create a brand-new product repo, mint an org installation token (`tokenForOrg`) with `administration: write`
    and call `POST /orgs/{org}/repos`. The new repo is not registered yet, so this token is not scoped to a claimed repo.
+7. After the product claims that repo, create and link its Projects board (`organization_projects: write`), write
+   `sdlc.yaml` as the first commit (`contents: write`), and record whether the Cody and Rev apps can see the repo.
 
 Config the adopter supplies (in their own instance repo, never here): app ids per identity, installation ids per
 org, the secret names. No values.

@@ -15,6 +15,7 @@ FLEET_MODULES=cost node src/server.ts       # same, with the optional cost modul
 # Brand-new product: POST /api/setup/new-product/confirm then GET /api/products/:id
 # Sign in at /auth/login, then open /ui/setup for Flow's guided setup.
 # Admin settings: http://localhost:8787/ui/admin/settings
+# The product record then shows the repo, linked board, sdlc.yaml commit, and Cody/Rev visibility.
 node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
 node src/grooming/cli.ts view ../process/templates/examples/story.example.md --role design
 node src/uxgroom/cli.ts groom ../process/templates/examples/story-new-screen.example.md --ux-designer
@@ -53,7 +54,7 @@ node src/uxoptional/cli.ts demo             # Fleet without UX Designer unchange
 | Finished-run charges to a product cost center (cost module on) | `src/cost/charges.ts` | In-memory ledger. `POST /api/runs/finish` charges when `modules` lists `cost`; `GET /api/cost-centers/:id/charges` reads them. Module off charges nothing. Approval and estimates are later slices. |
 | Single-repo fleet paths, bounded recovery, GitHub-call budget | `src/fleet/` | Reference paths for story start, review round, and recovery-scan; budget in `docs/scale.md` |
 | UX verdict planner, checklist and comment | `src/ux/` | Reference implementation of `process/ux-verdict.md` |
-| Brand-new product confirm: create repo through `access/`, record it on the product | `src/setup/new-product.ts` | Done for phase 1. Board and `sdlc.yaml` are a later slice |
+| Brand-new product confirm: create repo, linked board, `sdlc.yaml` first commit, Cody/Rev visibility | `src/setup/new-product.ts` | Done for this slice |
 | Guided setup while signed in | `src/ui/setup.html`, `src/ui/flow-client.js`, `src/session.ts`, `src/setup/` | Flow's chat at `/ui/setup`; setup-context, scope check, repo check, new-product plan and Save require the session cookie |
 | Fleet admin settings (company name, cloud, new-product GitHub and board rules) | `src/admin/` | Done; names and rules only, never secrets |
 | Admin settings and new-product plan pages | `src/ui/html.ts`, `/ui/admin/settings`, `/ui/setup` | Admin saves settings and sees them; a missing setting is named on brand-new product setup |
