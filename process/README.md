@@ -8,6 +8,7 @@ against it. It has no code and names no harness.
 |---|---|
 | [hard-rules.md](hard-rules.md) | Rules no configuration can turn off: no hard-coded tunables, secrets never in text, nits never block |
 | [roles.md](roles.md) | Flow, Cody, Rev (required), Archie and UX Designer (optional, off unless configured), and later roles |
+| [ux-designer-live.md](ux-designer-live.md) | Flow wakes the UX Designer; the agent starts, loads its skill, replies, and cannot merge or deploy |
 | [workflow.md](workflow.md) | The delivery loop: Ready story to Done (with diagram) |
 | [epic-map.md](epic-map.md) | Epic maps: slices (= demos) and phases from dependencies, when to name an Initiative and its informational Initiative Map, the data file Archie writes, the validator and renderer, and the product-team approval gate |
 | [phases.md](phases.md) | On-demand phases: a phase is one dependency layer (the longest chain of dependent slices), not a time box; an optional time box has no default; a slice starts when its dependencies are accepted; budget caps spend; one phase issue |

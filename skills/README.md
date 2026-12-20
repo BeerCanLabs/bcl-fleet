@@ -14,6 +14,6 @@ See [SKILL_SPEC.md](SKILL_SPEC.md) for the format.
 | [epic-map/](epic-map/) | Check and render an epic map data file; propose it for product-team approval | contract draft |
 | [aws-deploy/](aws-deploy/) | Deploy a merged head to an AWS target the adopter declares | contract draft |
 | [draft/](draft/) | DRAFT (Deployable Reference Architecture Framework) integration | open question |
-| [ux-designer/](ux-designer/) | UX Designer: add UX criteria, ask for mockups, post UX verdicts. Cannot merge, deploy, or make product decisions | contract draft |
+| [ux-designer/](ux-designer/) | UX Designer: add UX criteria, ask for mockups, post UX verdicts. Cannot merge, deploy, or make product decisions. Live wake loads this skill and replies | contract draft |
 
 Shared rule files used by skills live in `process/` (severity rubric, DoR, quality dial).

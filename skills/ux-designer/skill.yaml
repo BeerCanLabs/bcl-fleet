@@ -9,6 +9,21 @@ needs:
   config: [fleet.uxDesigner]
 enabled_when: fleet.uxDesigner is set (unset or null means the role is off)
 actions:
+  ready:
+    summary: Start, load this skill, and reply that the UX Designer is live. Does not merge or deploy.
+    inputs:
+      type: object
+      properties:
+        message: { type: string }
+    outputs:
+      type: object
+      required: [skill, can_merge, can_deploy]
+      properties:
+        skill: { const: ux-designer }
+        model: { type: [string, "null"] }
+        can_merge: { const: false }
+        can_deploy: { const: false }
+        permissions: { type: object }
   add-ux-criteria:
     summary: Add Given/When/Then UX acceptance criteria to a UI-touching story.
     inputs:
@@ -63,6 +78,8 @@ actions:
         failed_rows: { type: array, items: { type: string } }
 rules:
   - off unless fleet.uxDesigner is configured
+  - on wake: start, load this skill, and reply
+  - permissions cannot merge or deploy
   - add UX acceptance criteria on UI-touching stories
   - ask for a mockup of any new screen
   - post a UX verdict; never replace Rev's code review
@@ -73,6 +90,8 @@ rules:
   - verdict required vs advisory is unset until the product owner chooses
 errors:
   - role_disabled: fleet.uxDesigner is unset; the role is off
+  - merge_refused: the UX Designer cannot merge
+  - deploy_refused: the UX Designer cannot deploy
   - secret_rejected: a write contained a secret
   - product_decision_refused: the call asked the UX Designer to make a product-owner decision
 side_effects: [comments UX criteria and mockup requests on the story; posts a UX verdict on the pull request]
