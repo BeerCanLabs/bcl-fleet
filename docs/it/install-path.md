@@ -318,6 +318,12 @@ Archie plans with: the Product Portal sends its `SKILL.md` to Archie with each P
    - Every Archie run the portal starts for a PRD uses the copy the latest check found, and records its commit
      on the Archie run. A PRD submitted after a background check has picked up a newer commit gets that commit,
      even when no one has run install, upgrade, status or the sync script.
+   - The check does not hold up the portal. Looking up `main` and unpacking a download run `git` and `tar` without
+     blocking the portal process, so pages and PRD submissions are answered while a check is slow or GitHub is slow
+     to answer. A lookup of `main` that takes longer than 20 seconds is given up, and the copy already held stays in
+     use.
+   - `0` turns off the repeating check, but the portal still checks once when it starts. While the repeating check
+     is off, a PRD still looks up the latest `main` itself, reusing a lookup made in the last 5 minutes.
    - The portal logs one line when the intent-map commit in use changes, for example
      `Intent Map skill (Archie): updated to 6efa0a2 (was 1525ddb)`, and one line when a check fails and which
      copy stays in use.

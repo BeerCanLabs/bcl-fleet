@@ -67,18 +67,44 @@ Flow handoff use. A wrong id is reported plainly as "Archie (`<archie>`) is not 
 - `product`: `{ "id", "name", "kind", "purpose", "repos", "board" }`
 - `prd`: the PRD text as submitted
 - `skill`: `{ "id": "intent-map", "source": "BeerCanLabs/intent-map", "commit": <intent-map commit>,
-  "instructions": <the intent map skill's SKILL.md>, "files": { <path>: <content>, ... } }`.
+  "instructions": <the intent map skill's SKILL.md>, "files": { <path>: <content>, ... },
+  "filesArchive": { "format", "paths", "sha256", "data" } }`.
   The instructions travel with the request so Archie has the skill for this run even when the skill is not
   adopted on Archie in the factory. `SKILL.md` sends the agent to `references/` for the breakdown rules,
   classification, data contract, lanes, phases and visual standards, and to `python3 cli/map.py` to classify,
   derive, validate, convert and render maps. So `files` carries those files unchanged, by their path in the
   skill: every file in `references/` and `cli/`. The files `cli/map.py` runs (`core/`, `render/` and
-  `schemas/`) are not sent: together with `SKILL.md` they are about 260 KiB as JSON, and the factory accepts a
-  wake body of up to 256 KiB (`MAX_BODY`, factory `packages/control-plane/src/app.ts`), even with no PRD. When a
-  large PRD leaves no room for `cli/` as well, the portal leaves out `cli/`, keeps `SKILL.md` and `references/`,
-  and names the files it left out in `skill.filesOmitted`. Archie can read the references and the CLI source
-  either way; running `python3 cli/map.py` needs `core/`, `render/` and `schemas/`, which reach Archie only if
-  the skill is adopted on it in the factory.
+  `schemas/`) are also sent, unchanged, but not as text: together with `SKILL.md` they are about 260 KiB as
+  JSON, and the factory accepts a wake body of up to 256 KiB (`MAX_BODY`, factory
+  `packages/control-plane/src/app.ts`), even with no PRD. Instead they travel in `skill.filesArchive`:
+  `{ "format": "json-map-gzip-base64", "paths": [...], "sha256": <hex>, "data": <base64> }`. `data` is the
+  base64 of the gzip of a JSON object that maps each path (`core/validate.py`, `render/themes/default.json`, ...)
+  to that file's unchanged text; `paths` lists those paths and `sha256` is the SHA-256 of the JSON object before
+  gzip. Compressed this way, those 17 files are about 61 KiB, and a wake with `SKILL.md`, `references/`, `cli/`
+  and the archive is about 120 KiB with the GA test PRD. Archie unpacks it with Python 3 standard library only,
+  into the folder where it writes `SKILL.md` and `files`:
+
+  ```python
+  import base64, gzip, hashlib, json, os
+  archive = skill["filesArchive"]
+  raw = gzip.decompress(base64.b64decode(archive["data"]))
+  assert hashlib.sha256(raw).hexdigest() == archive["sha256"]
+  for path, text in json.loads(raw).items():
+      os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+      with open(path, "w", encoding="utf-8") as f:
+          f.write(text)
+  ```
+
+  `message` tells Archie this, and the files it writes are the skill's files byte for byte. The fleet does not
+  change any file of the skill to make it fit.
+  When a large PRD leaves less room, the portal leaves parts out in this order, and names every file it left out
+  in `skill.filesOmitted`: first `filesArchive` (the files `cli/map.py` runs), then `cli/`, then `references/`.
+  `SKILL.md` is always sent. If the PRD is so large that even `SKILL.md` and the PRD do not fit under the limit,
+  the portal does not call the factory, and the Archie run is recorded as failed: "The PRD and the intent map
+  skill are too large to send to Archie: the factory accepts at most 256 KiB."
+  Without `filesArchive`, Archie can read the references and the CLI source, but running `python3 cli/map.py`
+  fails (`No module named 'core'`). Those files then reach Archie only if the skill is adopted on it in the
+  factory, or if Archie fetches the public `BeerCanLabs/intent-map` repository at `skill.commit` itself.
 - `reply`: how to return the map (section 2)
 - `message`: a plain sentence saying the member gave Archie this PRD and asking Archie to turn it into an
   intent map with the intent map skill and return the map data in its final reply.
