@@ -18,9 +18,10 @@ See [SKILL_SPEC.md](SKILL_SPEC.md) for the format.
 | [open-questions/](open-questions/) | Owner questions, safe placeholders, PR listing, and the owner digest | contract draft |
 | [board-ops/](board-ops/) | Phase issue lifecycle, card moves, field updates on the product board | contract draft |
 | [work-online/](work-online/) | Push as you go, handoff notes, resume from GitHub, stop if nowhere to push | contract draft |
-| [epic-map/](epic-map/) | Check and render an epic map data file; propose it for product-team approval | contract draft |
+| [epic-map/](epic-map/) | Check and render an epic map; JSON maps use the shared `sdlc-map` CLI and map design system | JSON render via sdlc-map |
 | [sdlc-trio/](sdlc-trio/) | Show a product-team member the grooming view for their role; post an approval only after explicit instruction | contract draft |
 | [ux-groom/](ux-groom/) | At grooming, add UX acceptance criteria and a mockup request for a new-screen story | contract draft |
+| [initiative-map/](initiative-map/) | Check and render an initiative map folder with the same CLI and design system | JSON render via sdlc-map |
 | [aws-deploy/](aws-deploy/) | Deploy a merged head to an AWS target the adopter declares | contract draft |
 | [frontend/](frontend/) | Front-end conventions Cody follows, plus the preview-link and visual-check Done gate | contract draft |
 | [draft/](draft/) | DRAFT (Deployable Reference Architecture Framework Toolkit) optional add-on | add-on |

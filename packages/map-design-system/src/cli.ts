@@ -1,7 +1,7 @@
 // Usage:
 //   sdlc-map validate <dir-or-file>
-//   sdlc-map build <dir> [--theme <file>] [--out <dir>]
-//   sdlc-map upgrade <dir> [--theme <file>] [--out <dir>]
+//   sdlc-map build <dir-or-file> [--theme <file>] [--out <dir>]
+//   sdlc-map upgrade <dir-or-file> [--theme <file>] [--out <dir>]
 // JSON map files are never rewritten.
 
 import { readFileSync, statSync } from 'node:fs';

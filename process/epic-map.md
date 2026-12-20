@@ -61,6 +61,13 @@ node portal/src/epicmap/cli.ts check  docs/epic-maps/epic-<number>.yaml   # rule
 node portal/src/epicmap/cli.ts render docs/epic-maps/epic-<number>.yaml   # writes the .svg and .md beside it
 ```
 
+JSON initiative and epic maps use the shared design system instead. Fleet skills and local command-line users run the same CLI:
+
+```bash
+./sdlc-map validate docs/maps
+./sdlc-map build docs/maps --out docs/maps/html
+```
+
 Archie never writes or edits the `.svg` or `.md`. `check` fails when they are not exactly what the data file renders
 to, so a stale picture cannot be committed. Run `check` in the product repo's CI on every file under `docs/epic-maps/`.
 

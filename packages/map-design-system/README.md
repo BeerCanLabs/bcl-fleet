@@ -2,7 +2,7 @@
 
 Renders existing valid `initiative-map` and `epic-map` JSON as self-contained HTML. The same JSON and theme produce byte-identical pages.
 
-This package is epic #42. Phase 1 renders both map types. Phase 2 adds the `sdlc-map` CLI: validate a folder of maps, build the pages, and upgrade pages without changing the JSON.
+This package is epic #42. Phase 1 renders both map types. Phase 2 adds the `sdlc-map` CLI: validate a folder of maps, build the pages, and upgrade pages without changing the JSON. Phase 3 packages the epic-map and initiative-map skills so fleet agents and local command-line users share that CLI.
 
 ```bash
 ./sdlc-map validate packages/map-design-system/examples/onboarding-maps
@@ -29,4 +29,4 @@ Layout and page behavior:
 - Clicking an epic on a built initiative page opens that epic's map.
 - Displayed headings use initiatives, epics, phases, slices, merge points, and demos.
 
-Skill packaging is the later demo and is not part of this slice.
+The epic-map and initiative-map skills call this same CLI. Pack a skill with `node scripts/pack-skill.mjs epic-map` or `node scripts/pack-skill.mjs initiative-map`. Each tarball includes `sdlc-map` and this design system, so a skill render matches a local `./sdlc-map build`.
