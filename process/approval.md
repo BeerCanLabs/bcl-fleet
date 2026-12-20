@@ -36,6 +36,10 @@ Ready checks use this same count. A story signature counts toward Ready only whe
 for the product team and the current story version. The roles that may sign Ready are the product's
 `dor.signers` roles ([definition-of-ready.md](definition-of-ready.md)).
 
+The gate that only approved epics move on uses this same count
+([grooming.md](grooming.md#only-approved-epics-move-on)). An epic or epic map with no counting approval for its
+current version cannot be broken into stories.
+
 ## Reference implementation
 
 `portal/src/approval/count.ts` classifies one approval. The portal API records items and approvals and reports

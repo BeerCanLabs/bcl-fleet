@@ -90,4 +90,22 @@ export class InMemoryApprovalStore {
       ),
     }));
   }
+
+  /** Snapshot for a file-backed grooming store. Keys stay product-scoped. */
+  exportProduct(productId: string): { items: GroomingItem[]; approvals: Record<string, RecordedApproval[]> } {
+    const prefix = `${productId}\0`;
+    const items = [...this.items.values()].filter((item) => item.productId === productId);
+    const approvals: Record<string, RecordedApproval[]> = {};
+    for (const [k, list] of this.approvals) {
+      if (k.startsWith(prefix)) approvals[k.slice(prefix.length)] = structuredClone(list);
+    }
+    return { items: structuredClone(items), approvals };
+  }
+
+  importProduct(productId: string, snapshot: { items: GroomingItem[]; approvals: Record<string, RecordedApproval[]> }): void {
+    for (const item of snapshot.items) this.putItem(productId, item.id, item.version);
+    for (const [itemId, list] of Object.entries(snapshot.approvals ?? {})) {
+      this.approvals.set(this.key(productId, itemId), structuredClone(list));
+    }
+  }
 }

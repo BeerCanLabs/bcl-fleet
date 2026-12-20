@@ -13,7 +13,8 @@
     "ready-check": "node src/quality/cli.ts",
     "epic-map": "node src/epicmap/cli.ts",
     "grooming": "node src/grooming/cli.ts",
-    "propose": "node src/grooming/cli.ts propose"
+    "propose": "node src/grooming/cli.ts propose",
+    "breakdown": "node src/grooming/cli.ts breakdown"
   },
   "dependencies": {
     "yaml": "^2.6.0"

@@ -11,6 +11,7 @@ node src/server.ts                          # UI + JSON API stub on :8787
 node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
 node src/grooming/cli.ts view ../process/templates/examples/story.example.md --role design
 node src/grooming/cli.ts propose ../process/templates/examples/prd.example.md --role product
+node src/grooming/cli.ts breakdown --product widget-shop --epic 1 --data .portal-data   # refused until approved
 node src/quality/cli.ts --product widget-shop --team team.yaml story.md  # quality loop Ready check
 ```
 
@@ -22,8 +23,9 @@ node src/quality/cli.ts --product widget-shop --team team.yaml story.md  # quali
 | Product registration model + registry (`ProductRegistry` from `access/interface.ts`) | `src/registry/product.ts` | In-memory only |
 | DoR checker (schema, observable criteria, signers per config) | `src/dor/` | Done |
 | Quality loop Ready check (each story against the product's own DoR; signatures use the approval count) | `src/quality/` | Done |
-| Grooming role views and explicit-instruction approval posting | `src/grooming/` | Done; counting approvals is the approve slice |
+| Grooming role views and explicit-instruction approval posting | `src/grooming/` | Done |
 | Archie proposes epics and an epic map from a PRD | `src/grooming/propose.ts` | Done; proposals stay `proposed` and are shown through the role views |
+| Only approved epics move on; per-product grooming isolation | `src/grooming/gate.ts`, `src/grooming/workspace.ts` | Done; uses the approval count; other teams cannot see a product's grooming |
 | Install links per agent identity (Flow, Cody, Rev, Archie if enabled) | `src/github/identities.ts` | Done; `state` nonce issuing/verification is stubbed (random UUID, not stored) |
 | Green check per identity per repo | `src/github/validate.ts` | Done against the `InstallationInspector` interface |
 | Standalone adapter (app JWT client + `TokenBroker` probe) | `src/github/adapters/standalone.ts` | Wiring done; `AppClient` (JWT signing) is a stub interface for the adopter |

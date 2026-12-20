@@ -16,6 +16,8 @@ import type { ApprovalInput } from './approval/count.ts';
 import { parseEpicMap } from './epicmap/validate.ts';
 import { parseFrontMatter, type EpicContext } from './dor/validate.ts';
 import { checkStories, type StoryToCheck } from './quality/loop.ts';
+import { GroomingWorkspace } from './grooming/workspace.ts';
+import { formatBreakdown } from './grooming/breakdown.ts';
 
 export interface PortalDeps {
   registry: InMemoryProductRegistry;
@@ -25,6 +27,7 @@ export interface PortalDeps {
   /** Signed-in user; stub returns a fixed id. A real deployment derives it from its IdP session. */
   actor: (req: IncomingMessage) => string;
   approvals?: InMemoryApprovalStore;
+  grooming?: GroomingWorkspace;
 }
 
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
@@ -47,7 +50,8 @@ function errorBody(err: unknown) {
 }
 
 export function createPortal(deps: PortalDeps) {
-  const approvals = deps.approvals ?? new InMemoryApprovalStore();
+  const grooming = deps.grooming ?? new GroomingWorkspace({ approvals: deps.approvals });
+  const approvals = deps.approvals ?? grooming.approvals;
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://portal.local');
@@ -134,6 +138,64 @@ export function createPortal(deps: PortalDeps) {
           }
         }
       }
+      if (parts[3] === 'grooming') {
+        const actor = deps.actor(req);
+        if (req.method === 'POST' && parts[4] === 'propose' && parts.length === 5) {
+          const input = (await body(req)) as { prd?: string; start_number?: number };
+          const record = grooming.propose({
+            productId: id,
+            prd: String(input.prd ?? ''),
+            team: product.team ?? [],
+            approval_rule: config.approval_rule,
+            start_number: input.start_number,
+          });
+          return send(res, 201, {
+            productId: id,
+            status: record.proposal.status,
+            packet: record.proposal.packet,
+            epics: record.proposal.epics.map((e) => e.number),
+          });
+        }
+        if (req.method === 'GET' && parts.length === 4) {
+          try {
+            const record = grooming.view(id, actor);
+            return send(res, 200, {
+              productId: id,
+              status: record.proposal.status,
+              packet: record.proposal.packet,
+              epics: record.proposal.epics.map((e) => ({ number: e.number, title: e.title })),
+              breakdowns: record.breakdowns,
+            });
+          } catch (err) {
+            const code = (err as { code?: string }).code;
+            if (code === 'grooming_forbidden' || code === 'grooming_not_found')
+              return send(res, 404, { error: 'grooming_not_found' });
+            throw err;
+          }
+        }
+        if (req.method === 'POST' && parts[4] === 'epics' && parts[6] === 'approve' && parts.length === 7) {
+          const epicNumber = Number(parts[5]);
+          const input = (await body(req)) as { actor?: string; role?: string };
+          const result = grooming.approveEpic({
+            productId: id,
+            epicNumber,
+            actor: String(input.actor ?? actor),
+            role: input.role,
+          });
+          return send(res, 201, result);
+        }
+        if (req.method === 'POST' && parts[4] === 'epics' && parts[6] === 'breakdown' && parts.length === 7) {
+          const epicNumber = Number(parts[5]);
+          try {
+            const breakdown = grooming.breakdown(id, epicNumber);
+            return send(res, 200, { ...breakdown, text: formatBreakdown(breakdown) });
+          } catch (err) {
+            const code = (err as { code?: string }).code;
+            if (code === 'epic_unapproved') return send(res, 409, errorBody(err));
+            throw err;
+          }
+        }
+      }
       if (req.method === 'POST' && parts[3] === 'ready' && parts.length === 4) {
         const input = (await body(req)) as {
           stories?: Array<{
@@ -167,7 +229,10 @@ export function createPortal(deps: PortalDeps) {
       return send(res, 404, { error: 'not_found' });
     } catch (err) {
       const code = (err as { code?: string }).code;
-      const status = code === 'item_not_found' ? 404 : code && /invalid|rejected|not_found/.test(code) ? 400 : 500;
+      const status = code === 'item_not_found' || code === 'grooming_not_found' ? 404
+        : code === 'epic_unapproved' ? 409
+        : code === 'grooming_forbidden' ? 404
+        : code && /invalid|rejected|not_found/.test(code) ? 400 : 500;
       send(res, status, errorBody(err));
     }
   });

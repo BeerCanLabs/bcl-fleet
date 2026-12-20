@@ -40,11 +40,11 @@ An Initiative Map is informational only and has no approval gate. Only the neste
 
 1. **PRD or roadmap arrives.** The product team brings intent, not a task list. The structured form is [templates/prd.md](templates/prd.md).
 2. **Archie breaks it into epics.** Archie proposes each epic and its epic map and sends the packet to the team for approval ([grooming.md](grooming.md#archie-proposes-epics-from-a-prd)). The team agrees on each epic and on the **client-facing business outcome** that epic delivers. No epic without that outcome. If the work needs 2 or more epics for one coherent outcome, Archie names an Initiative above them; if it fits in 1 epic, there is no Initiative ([Initiative](#initiative)).
-3. **Each epic becomes user stories**, split into:
+3. **The product team approves the epic and the map.** An approval counts only under [approval.md](approval.md). Until the epic and its map are approved at their current versions, Archie refuses to break the epic into stories ([grooming.md](grooming.md#only-approved-epics-move-on)).
+4. **Each approved epic becomes user stories**, split into:
    - **Asked-for value**: what the client asked to see.
    - **Prerequisites**: work the client needs but did not ask for (for example, sign-in). These sit on the map explicitly so they are not a surprise.
-4. **Archie draws the epic map**: stories are cut into slices, dependencies are written down, and phases fall out of the dependencies ([epic-map.md](epic-map.md)). The minimum number of phases is the longest chain of dependent slices (`phase = 1 + the latest phase among a slice's dependencies`). Do not add a phase to fill a calendar or to match an estimate.
-5. **The product team approves the map.** Until then, none of the epic's stories can be planned into a phase.
+5. **Archie draws the epic map**: stories are cut into slices, dependencies are written down, and phases fall out of the dependencies ([epic-map.md](epic-map.md)). The minimum number of phases is the longest chain of dependent slices (`phase = 1 + the latest phase among a slice's dependencies`). Do not add a phase to fill a calendar or to match an estimate. Until the product team approves the map, none of the epic's stories can be planned into a phase.
 6. **Each phase runs** ([phases.md](phases.md)): the owner starts it, Flow plans the slices whose dependencies are already accepted, the work runs, and each slice is demoed and accepted. A later slice does not wait for unrelated slices in an earlier phase.
 7. **Human checkpoint.** At every phase demo, product leadership sees what is working and decides whether delivery is on track.
 

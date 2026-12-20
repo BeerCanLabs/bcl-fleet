@@ -37,7 +37,7 @@ Education, budgets, and spending money.
 | phases.md | agent | Budget caps spend |
 | quality-dial.md | agent | Rev quality gate; Merge gate |
 | tunables.md | agent | Deploy; Access and repos |
-| definition-of-done.md, phase-breakdown.md, roles.md, workflow.md, grooming.md | agent | Recording a decision |
+| definition-of-done.md, phase-breakdown.md, roles.md, workflow.md, grooming.md | agent | Recording a decision; Only approved epics move on |
 | approval-comment.md | dale | the whole file |
 | README.md, templates/ | not marked, so Dale's | |
 

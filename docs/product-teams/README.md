@@ -34,7 +34,9 @@ merged with green CI. Promoting a build from one environment to another is not i
 
 Give Archie a PRD ([process/templates/prd.md](../../process/templates/prd.md)). Archie proposes epics and an epic
 map and sends that packet to your team for approval. Each proposed item is shown in your role view. Nothing is
-approved until a person on the team records a decision. Details: [`process/grooming.md`](../../process/grooming.md).
+approved until a person on the team records a decision. Archie will not break an unapproved epic into stories.
+After the right role approves the current version, Archie writes the draft stories. Another product team cannot
+see your grooming. Details: [`process/grooming.md`](../../process/grooming.md).
 
 ## Reviewing a grooming item
 
