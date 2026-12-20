@@ -11,7 +11,7 @@ Docs are split by audience. **Product teams never see the IT docs.**
 
 1. **IT sets up the fleet once.** One GitHub App per agent identity (Flow, Cody, Rev, Archie if enabled, and the
    UX Designer if `fleet.uxDesigner` is set), private keys in the secrets manager, portal deployed. (IT docs only.) A fleet admin then saves company name, cloud
-   defaults, and new-product GitHub and board settings in the portal (`/ui/admin/settings`). Those settings hold
+   defaults, and new-product GitHub and board settings by answering Flow's fleet configuration questions in the guided chat at `/ui/setup` (the old `/ui/admin/settings` address leads there). Those settings hold
    names and rules only, never secrets. During fleet setup the installer asks whether the
    company uses DRAFT (the Deployable Reference Architecture Framework Toolkit), with three answers: already adopted,
    want to adopt, or no DRAFT. Already adopted: setup asks for the drafting table repository, points fleet

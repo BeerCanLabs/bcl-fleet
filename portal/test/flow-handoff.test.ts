@@ -105,7 +105,7 @@ async function fakeFactory(opts: FactoryOpts = {}) {
 const cookieOf = (res: Response, name: string) =>
   (res.headers.getSetCookie() ?? []).map((c) => (c.split(';')[0] ?? '')).find((c) => c.startsWith(name + '=')) ?? '';
 
-async function startPortal(factoryUrl: string | null, registry = new InMemoryProductRegistry()) {
+async function startPortal(factoryUrl: string | null, registry = new InMemoryProductRegistry(), admin = false) {
   const port = await new Promise<number>((resolve) => {
     const p = createServer();
     p.listen(0, '127.0.0.1', () => { const n = (p.address() as AddressInfo).port; p.close(() => resolve(n)); });
@@ -118,6 +118,7 @@ async function startPortal(factoryUrl: string | null, registry = new InMemoryPro
     inspector: unconfiguredInspector,
     actor: () => 'unused',
     devTypedLogin: !factoryUrl,
+    isAdmin: () => admin,
     factorySignIn: factoryUrl ? new FactorySignIn({ factoryUrl, publicUrl: base }) : null,
     ...(factoryUrl ? { factoryUrl } : {}),
   });
@@ -361,5 +362,34 @@ test('review #117: two goes that arrive together start Flow once', async () => {
     assert.equal(a.status, 200);
     assert.equal(b.status, 200);
     assert.equal(ff.calls.filter((c) => c.path.endsWith('/wake')).length, before + 1);
+  } finally { await closeAll(app, ff.server); }
+});
+
+test('merge with guided setup: Save of a brand-new product wakes Flow in the factory with the saved fleet configuration', async () => {
+  const ff = await fakeFactory();
+  const { app, base } = await startPortal(ff.url, new InMemoryProductRegistry(), true);
+  try {
+    const cookie = await factorySignIn(base);
+    const settings = await fetch(base + '/portal-api/fleet-settings', {
+      method: 'PUT', headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        company_name: 'Acme', cloud: { target: 'aws', region: 'us-east-1', environment: 'devspace' },
+        new_product: { github_org: 'example-org', repo_name_rule: '{scope_id}', repo_visibility: 'private', board_title_rule: '{name} board', backlog_tool: 'github', board_columns: ['Backlog', 'Done'] },
+        draft: { answer: 'already-adopted', drafting_table: 'acme/drafting-table' },
+      }),
+    });
+    assert.ok(settings.status < 300, `settings saved (${settings.status})`);
+    const reg = await fetch(base + '/portal-api/products', {
+      method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Brand New Notes', kind: 'new', techLead: 'user:pat.po', pm: 'user:pat.po' }),
+    });
+    assert.equal(reg.status, 201, await reg.clone().text());
+    const wake = ff.calls.find((c) => c.path.endsWith('/wake'));
+    assert.ok(wake, 'Save woke Flow in the factory');
+    const input = (wake!.body as { input: Record<string, any> }).input;
+    assert.equal(input.event.type, 'product-saved');
+    assert.equal(input.fleetConfiguration.github_org, 'example-org');
+    assert.equal(input.fleetConfiguration.repo_name_rule, '{scope_id}');
+    assert.equal(input.fleetConfiguration.board_title_rule, '{name} board');
   } finally { await closeAll(app, ff.server); }
 });

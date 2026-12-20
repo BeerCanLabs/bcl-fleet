@@ -21,6 +21,8 @@ export interface NewProductDefaults {
   board_template_project?: string;
   base_branch?: string;
   required_checks?: string[];
+  /** Saved backlog tool. Jira project creation is not built yet (#103). */
+  backlog_tool?: string;
 }
 
 export interface ConfirmNewProductInput {
@@ -35,6 +37,7 @@ export interface ConfirmNewProductInput {
 export interface NewProductPlan {
   configured: boolean;
   missing: string[];
+  jiraNotBuilt?: boolean;
   org?: string;
   repo?: string;
   repoName?: string;
@@ -68,6 +71,9 @@ export function expandBoardTitle(rule: string, vars: { scope_id: string; name: s
 }
 
 export function planNewProduct(defaults: NewProductDefaults, input: { name: string; scope_id: string }): NewProductPlan {
+  if ((defaults.backlog_tool ?? '').trim() === 'jira') {
+    return { configured: false, missing: ['jira'], jiraNotBuilt: true };
+  }
   const missing: string[] = [];
   const org = (defaults.github_org ?? '').trim();
   const rule = (defaults.repo_name_rule ?? '').trim();
@@ -135,6 +141,8 @@ export async function confirmNewProduct(opts: {
   const productId = slugify(name);
   const scope_id = (opts.input.scope_id ?? productId).trim() || productId;
   const plan = planNewProduct(opts.defaults, { name, scope_id });
+  if (!plan.configured && plan.jiraNotBuilt)
+    throw new AccessLayerError('new_product_not_configured', 'Jira is saved as the backlog tool, but creating a Jira project for a brand-new product is not built yet. Change the backlog tool to GitHub Projects in fleet configuration, or use an existing repo.', 409);
   if (!plan.configured)
     throw new AccessLayerError('new_product_not_configured', `Fill in ${plan.missing.join(', ')} before creating a brand-new product repo`, 409);
   if (await opts.registry.get(productId))
@@ -239,6 +247,8 @@ export async function onboardSavedNewProduct(opts: {
   const product = await opts.registry.get(opts.productId);
   if (!product) throw new AccessLayerError('product_not_found', `product id ${opts.productId} does not exist`, 404);
   const plan = planNewProduct(opts.defaults, { name: product.name, scope_id: product.productId });
+  if (!plan.configured && plan.jiraNotBuilt)
+    throw new AccessLayerError('new_product_not_configured', 'Jira is saved as the backlog tool, but creating a Jira project for a brand-new product is not built yet. Change the backlog tool to GitHub Projects in fleet configuration, or use an existing repo.', 409);
   if (!plan.configured)
     throw new AccessLayerError('new_product_not_configured', `Fill in ${plan.missing.join(', ')} before creating a brand-new product repo`, 409);
   if (plan.repo && await opts.registry.productForRepo(plan.repo)) {

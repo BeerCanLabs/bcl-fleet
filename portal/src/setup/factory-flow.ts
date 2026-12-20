@@ -201,6 +201,8 @@ export class FactoryFlowRunner implements FlowRunner {
       source: 'product-portal',
       savedBy: input.authorization.principal,
       product: { ...productContext(p), techLead: p.techLead, pm: p.pm },
+      // docs/guided-setup.md: a brand-new product is onboarded with the fleet configuration saved in the chat.
+      ...(p.kind === 'new' ? { fleetConfiguration: { ...input.defaults } } : {}),
       message: `${input.authorization.principal} saved the product ${p.name} in the Product Portal. Onboard it for the fleet` +
         (p.kind === 'new' ? ': create its repo and board and commit sdlc.yaml.' : '.'),
     };

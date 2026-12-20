@@ -92,7 +92,10 @@ The factory runner calls `POST /api/v1/agents/<flow>/wake` on the factory API.
 - **Context for Save** (`input`): `event` `{ "type": "product-saved", "product": <product id> }`, `source`,
   `savedBy`, the same `product` block plus the team's tech lead and product manager, and a plain message
   asking Flow to onboard the product. For a brand-new product, Flow creates the repo and board; the portal
-  does not.
+  does not. For a brand-new product, the Save context also carries `fleetConfiguration`: the fleet
+  configuration saved in guided setup (GitHub organization, repo naming rule, visibility, template, base
+  branch, required checks, board naming rule, columns, board to copy and backlog tool), the same settings
+  the local stand-in uses, so the saved configuration drives Flow's onboarding in the factory too.
 
 ### 4. What the portal records
 
