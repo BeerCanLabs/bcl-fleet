@@ -61,9 +61,10 @@ import { checkRepo, isRepoName } from './setup/repo-check.ts';
 import { assertNoSecrets } from './secrets/detect.ts';
 import { type AdminSettingsStore, FileAdminSettingsStore, InMemoryAdminSettingsStore } from './admin/store.ts';
 import { MemoryFleetSettingsStore, type FleetSettingsStore } from './setup/settings.ts';
-import { fillSettings, settingsFromForm } from './admin/schema.ts';
+import { fillSettings } from './admin/schema.ts';
+import { fleetReadiness, setupChoices } from './setup/guided.ts';
 import { newProductPlan } from './admin/plan.ts';
-import { adminSettingsPage, forbiddenPage, withPortalChrome } from './ui/html.ts';
+import { forbiddenPage, withPortalChrome } from './ui/html.ts';
 import type { StartCheckModule } from './triage/start.ts';
 
 type CostFn = (...args: never[]) => unknown;
@@ -590,7 +591,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (setupPlan && !setupPlan.configured) {
           const esc = (v: string) => v.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch] as string));
           const isAdm = (deps.isAdmin ?? (() => true))(req);
-          const alert = `<div class="alert" role="alert"><p>${esc(setupPlan.message)}</p><ul>${setupPlan.missing.map((m) => `<li>${esc(m.label)}</li>`).join('')}</ul>${isAdm ? '<p><a href="/ui/admin/settings">Open fleet admin settings</a></p>' : ''}</div>`;
+          const alert = `<div class="alert" role="alert"><p>${esc(setupPlan.message)}</p><ul>${setupPlan.missing.map((m) => `<li>${esc(m.label)}</li>`).join('')}</ul>${isAdm ? '<p><a href="/ui/setup?fleet=1">Set up fleet configuration in the guided chat</a></p>' : ''}</div>`;
           setupPageHtml = setupPageHtml.replace('<div class="log" id="flow-log"', alert + '\n      <div class="log" id="flow-log"');
         }
         return html(res, 200, setupPageHtml);
@@ -626,6 +627,36 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             missing: plan.configured ? [] : plan.missing.filter((m) => m.key !== 'name'),
             message: plan.configured ? '' : plan.message,
           });
+        }
+        if (req.method === 'GET' && url.pathname === '/portal-api/guided-setup') {
+          const products = await deps.registry.list();
+          const plan = newProductPlan(settings, { name: 'Example', scope_id: 'example' });
+          return send(res, 200, {
+            principal: session.principal,
+            isAdmin: admin,
+            company: settings.company_name,
+            newProductConfigured: plan.configured,
+            missing: plan.configured ? [] : plan.missing.filter((m) => m.key !== 'name'),
+            choices: setupChoices(products, settings, session.principal),
+            ...(admin ? { settings, readiness: fleetReadiness(settings, deps.apps) } : {}),
+          });
+        }
+        if (url.pathname === '/portal-api/fleet-settings') {
+          if (!admin) return send(res, 403, { error: 'forbidden', errors: ['only a fleet admin can read or change the fleet configuration'] });
+          if (req.method === 'GET') return send(res, 200, { settings, readiness: fleetReadiness(settings, deps.apps) });
+          if (req.method === 'PUT') {
+            try {
+              const saved = await adminStore.put(await jsonBody(req), session.principal);
+              return send(res, 200, { settings: saved, readiness: fleetReadiness(saved, deps.apps) });
+            } catch (err) {
+              const e = err as { code?: string; errors?: string[]; message?: string };
+              if (e.code === 'settings_invalid' || e.code === 'secret_rejected') {
+                return send(res, 400, { error: e.code, errors: e.errors ?? [e.message ?? 'invalid settings'] });
+              }
+              throw err;
+            }
+          }
+          return send(res, 405, { error: 'method_not_allowed' });
         }
         if (req.method === 'GET' && url.pathname === '/portal-api/scope-available') {
           const id = url.searchParams.get('id') ?? '';
@@ -892,32 +923,11 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         return send(res, 404, { error: 'not_found' });
       }
 
-      if (req.method === 'GET' && url.pathname === '/ui/admin/settings') {
+      // Fleet configuration lives in the guided chat (#103). The old admin form address leads there.
+      if (url.pathname === '/ui/admin/settings' && (req.method === 'GET' || req.method === 'POST')) {
         if (!session) return html(res, 401, LOGIN);
         if (!admin) return html(res, 403, forbiddenPage(settings.company_name));
-        return html(res, 200, adminSettingsPage({
-          settings,
-          notice: url.searchParams.get('saved') === '1' ? 'Saved.' : null,
-          isAdmin: true,
-        }));
-      }
-      if (req.method === 'POST' && url.pathname === '/ui/admin/settings') {
-        if (!session) return html(res, 401, LOGIN);
-        if (!admin) return html(res, 403, forbiddenPage(settings.company_name));
-        const text = await rawBody(req);
-        const submitted = isForm(req) ? settingsFromForm(new URLSearchParams(text)) : JSON.parse(text || '{}');
-        try {
-          await adminStore.put(submitted, session.principal);
-          res.writeHead(303, { location: '/ui/admin/settings?saved=1' });
-          return res.end();
-        } catch (err) {
-          const e = err as { errors?: string[]; message?: string };
-          return html(res, 400, adminSettingsPage({
-            settings: fillSettings(submitted),
-            error: (e.errors ?? [e.message ?? 'error']).join(' '),
-            isAdmin: true,
-          }));
-        }
+        return redirect(res, '/ui/setup?fleet=1');
       }
 
       if (parts[0] === 'api' && parts[1] === 'admin' && parts[2] === 'settings' && parts.length === 3) {

@@ -1,0 +1,140 @@
+// Guided setup (#103): the lists the chat offers as picks, and the honest fleet readiness status.
+// Nothing here checks agents, LLMs, Finley, Thanos credentials or Tessa infrastructure, because none of
+// those checks exist yet (docs/ga.md, remaining GA gaps). Those items are reported as not checked.
+
+import type { IdentityApp } from '../github/identities.ts';
+import { type FleetAdminSettings, missingNewProductSettings } from '../admin/schema.ts';
+
+export interface KnownProduct {
+  repos?: string[];
+  pm?: string;
+  techLead?: string;
+  owner?: string;
+  team?: { id: string; role: string }[];
+}
+
+export interface SetupChoices {
+  repos: string[];
+  orgs: string[];
+  people: string[];
+}
+
+const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+function unique(values: (string | undefined)[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const v of values) {
+    const s = String(v ?? '').trim();
+    if (!s || seen.has(s.toLowerCase())) continue;
+    seen.add(s.toLowerCase());
+    out.push(s);
+  }
+  return out.sort((a, b) => a.localeCompare(b));
+}
+
+/** Repos, repo owners and people the portal already knows, for the chat's pick lists. */
+export function setupChoices(products: KnownProduct[], settings: FleetAdminSettings, principal: string): SetupChoices {
+  const repos = unique(products.flatMap((p) => p.repos ?? [])).filter((r) => REPO.test(r));
+  const orgs = unique([
+    settings.new_product.github_org,
+    ...repos.map((r) => r.split('/')[0]),
+    settings.new_product.repo_template ? settings.new_product.repo_template.split('/')[0] : '',
+  ]);
+  const people = unique([
+    principal,
+    ...products.flatMap((p) => [p.pm, p.techLead, p.owner, ...(p.team ?? []).map((m) => m.id)]),
+  ]);
+  return { repos, orgs, people };
+}
+
+export type ReadinessState = 'done' | 'missing' | 'answered' | 'not-answered' | 'partly-configured' | 'not-configured' | 'not-checked';
+
+export interface ReadinessItem {
+  id: string;
+  label: string;
+  state: ReadinessState;
+  detail: string;
+  gap?: string;
+}
+
+export const DRAFT_ANSWER_LABELS: Record<string, string> = {
+  'already-adopted': 'Already adopted DRAFT',
+  'want-to-adopt': 'Want to adopt DRAFT',
+  'no-draft': 'No DRAFT',
+};
+
+const FLEET_AGENTS = ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'] as const;
+const AGENT_NAMES: Record<string, string> = {
+  flow: 'Flow', archie: 'Archie', cody: 'Cody', rev: 'Rev', tessa: 'Tessa', thanos: 'Thanos',
+};
+
+export function fleetReadiness(settings: FleetAdminSettings, apps: IdentityApp[]): ReadinessItem[] {
+  const missing = missingNewProductSettings(settings);
+  const configured = new Set(apps.map((a) => String(a.identity)));
+  const withApp = FLEET_AGENTS.filter((a) => configured.has(a));
+  const withoutApp = FLEET_AGENTS.filter((a) => !configured.has(a));
+  const names = (xs: readonly string[]) => xs.map((a) => AGENT_NAMES[a] ?? a).join(', ');
+  const cloud = settings.cloud;
+  const cloudText = cloud.target || cloud.region || cloud.environment
+    ? `Saved cloud names: ${cloud.target || '(not set)'} / ${cloud.region || '(not set)'} / ${cloud.environment || '(not set)'}.`
+    : 'No cloud target, region or environment is saved yet.';
+  const draft = settings.draft?.answer ?? '';
+  return [
+    {
+      id: 'fleet-config',
+      label: 'Fleet configuration',
+      state: missing.length ? 'missing' : 'done',
+      detail: missing.length
+        ? 'Missing: ' + missing.map((m) => m.label).join(', ') + '.'
+        : 'Every setting a brand-new product needs is saved.',
+    },
+    {
+      id: 'draft',
+      label: 'DRAFT add-on',
+      state: draft ? 'answered' : 'not-answered',
+      detail: draft
+        ? 'Answered: ' + (DRAFT_ANSWER_LABELS[draft] ?? draft) + (settings.draft.drafting_table ? `. Drafting table: ${settings.draft.drafting_table}.` : '.')
+          + (draft === 'want-to-adopt' ? ' Pulling in the DRAFT installation is still done by the command-line DRAFT setup step.' : '')
+        : 'Not answered yet.',
+    },
+    {
+      id: 'agents',
+      label: 'Fleet agents running with LLM access (Flow, Archie, Cody, Rev, Tessa, Thanos)',
+      state: 'not-checked',
+      detail: 'Not checked yet: nothing confirms the six fleet agents are running with LLM access.',
+      gap: 'GA gap: fleet agents running with access to LLMs',
+    },
+    {
+      id: 'finley',
+      label: 'Chuck Finley available (factory house staff, budget governance)',
+      state: 'not-checked',
+      detail: 'Not checked yet: nothing checks that Chuck Finley is available.',
+      gap: 'GA gap: Chuck Finley availability',
+    },
+    {
+      id: 'github-apps',
+      label: 'One GitHub App per fleet agent',
+      state: withApp.length ? 'partly-configured' : 'not-configured',
+      detail: (withApp.length
+        ? `Apps configured in the portal for: ${names(withApp)}. No app configured for: ${names(withoutApp) || 'none'}.`
+        : 'No per-agent GitHub App is configured in the portal.')
+        + ' Nothing checks yet that each app has the permissions correct for its agent.',
+      gap: 'GA gap: GitHub Apps per agent',
+    },
+    {
+      id: 'thanos',
+      label: 'Thanos cloud credentials and environment',
+      state: 'not-checked',
+      detail: 'Not checked yet: nothing checks that Thanos has cloud credentials or can create infrastructure. ' + cloudText,
+      gap: 'GA gap: Thanos infrastructure creation',
+    },
+    {
+      id: 'tessa',
+      label: 'Tessa Playwright and test infrastructure',
+      state: 'not-checked',
+      detail: 'Not checked yet: nothing sets up Tessa\'s Playwright browser or test infrastructure.',
+      gap: 'GA gap: Tessa testing skills and infrastructure',
+    },
+  ];
+}

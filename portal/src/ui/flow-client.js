@@ -1,19 +1,33 @@
-// Flow's guided setup chat. Fixed questions, no model. Every portal call uses the signed-in session cookie.
+// Flow's guided setup chat. Fixed questions, no model. Every answer is a structured control:
+// buttons, pick lists, multi-selects, a confirm button, or a labelled name field for one name.
+// There is no free-text answer box. Every portal call uses the signed-in session cookie.
 (function () {
   var REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
   var HANDLE = /^[A-Za-z0-9][A-Za-z0-9._@:-]{0,99}$/;
+  var ORG = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+  var SLUG = /^[a-z][a-z0-9-]{0,62}$/;
+  var BRANCH = /^[A-Za-z0-9][A-Za-z0-9._\/-]{0,99}$/;
+  var BOARD = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/projects\/[1-9][0-9]{0,8}$/;
   var STEPS = ['kind', 'name', 'code', 'people'];
 
   function slugify(name) {
     return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63);
   }
+  function expand(rule, id, name) {
+    return String(rule).split('{scope_id}').join(id).split('{name}').join(name).split('{SCOPE}').join(id.replace(/-/g, '').toUpperCase());
+  }
 
   var $ = function (id) { return document.getElementById(id); };
-  var log = $('flow-log'), chipsEl = $('flow-chips'), form = $('flow-form'), input = $('flow-input'), who = $('who');
+  var log = $('flow-log'), chipsEl = $('flow-chips'), answersEl = $('flow-answers'), who = $('who');
   var bar = $('flow-bar'), stepEl = $('flow-step'), mark = document.getElementById('wordmark');
   var ctx = null;
-  var a = { repos: [], kind: '', name: '', purpose: '', scope_id: '', techLead: '', pm: '', plannedRepo: '' };
-  var step = null, sub = null, busy = false;
+  var a = freshProduct();
+  var f = null; // fleet configuration draft (admin only)
+  var step = null, sub = null, busy = false, changing = false;
+
+  function freshProduct() {
+    return { repos: [], kind: '', name: '', purposeFor: null, purposeKind: null, scope_id: '', techLead: '', pm: '', plannedRepo: '' };
+  }
 
   function el(tag, cls, text) {
     var e = document.createElement(tag);
@@ -59,23 +73,88 @@
     return b;
   }
   function me(text) { clearAsk(); log.appendChild(el('div', 'msg me', text)); scroll(); }
-  function chips(list) {
+
+  // Structured answers. chips(list) shows buttons; nameField adds a labelled field for one name.
+  function clearAnswers() {
     chipsEl.textContent = '';
+    answersEl.querySelectorAll('.nameform').forEach(function (n) { n.remove(); });
+  }
+  function chips(list) {
+    clearAnswers();
     (list || []).forEach(function (c) {
-      var b = el('button', 'chip', c.label);
+      var b = el('button', 'chip' + (c.cls ? ' ' + c.cls : ''), c.label);
       b.type = 'button';
-      b.addEventListener('click', function () { if (busy) return; me(c.label); c.go(); });
+      b.setAttribute('data-answer', c.value !== undefined ? String(c.value) : c.label);
+      if (c.pressed !== undefined) b.setAttribute('aria-pressed', c.pressed ? 'true' : 'false');
+      b.addEventListener('click', function () {
+        if (busy) return;
+        if (!c.silent) me(c.said || c.label);
+        Promise.resolve(c.go()).catch(function () { say('Something went wrong on my side. Pick that again.'); busy = false; });
+      });
       chipsEl.appendChild(b);
     });
+    scroll();
+  }
+  function nameField(opts) {
+    var form = el('form', 'nameform');
+    form.setAttribute('autocomplete', 'off');
+    var id = 'name-' + Math.random().toString(36).slice(2, 8);
+    var label = el('label', '', opts.label);
+    label.htmlFor = id;
+    var input = el('input');
+    input.id = id;
+    input.type = 'text';
+    input.maxLength = opts.max || 100;
+    if (opts.placeholder) input.placeholder = opts.placeholder;
+    input.setAttribute('data-name-field', opts.label);
+    var btn = el('button', '', opts.button || 'Use this');
+    btn.type = 'submit';
+    var err = el('div', 'err');
+    err.hidden = true;
+    form.appendChild(label);
+    form.appendChild(input);
+    form.appendChild(btn);
+    form.appendChild(err);
+    form.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      if (busy) return;
+      var v = input.value.trim();
+      if (opts.stripAt) v = v.replace(/^@/, '');
+      if (opts.repo) v = v.replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/, '').replace(/\/$/, '');
+      var problem = !v ? 'Enter ' + opts.label.toLowerCase() + '.' : (opts.check ? opts.check(v) : '');
+      if (problem) { err.textContent = problem; err.hidden = false; return; }
+      me(v);
+      Promise.resolve(opts.go(v)).catch(function () { say('Something went wrong on my side. Try that again.'); busy = false; });
+    });
+    answersEl.appendChild(form);
     scroll();
   }
   function tick(key, done) {
     var li = document.querySelector('[data-check="' + key + '"]');
     if (li) li.classList.toggle('done', !!done);
   }
+  var STATE_TEXT = {
+    done: 'Done', missing: 'Missing', answered: 'Answered', 'not-answered': 'Not answered yet',
+    'partly-configured': 'Partly configured', 'not-configured': 'Not configured', 'not-checked': 'Not checked yet',
+  };
+  function paintFleetCard() {
+    var card = $('fleet-card');
+    if (!card) return;
+    if (!ctx || !ctx.isAdmin || !ctx.readiness) { card.hidden = true; return; }
+    card.hidden = false;
+    ctx.readiness.forEach(function (r) {
+      var li = card.querySelector('[data-fleet="' + r.id + '"]');
+      if (li) li.classList.toggle('done', r.state === 'done' || r.state === 'answered');
+    });
+  }
   function progress(key) {
-    var i = STEPS.indexOf(key);
     if (!stepEl || !bar) return;
+    if (String(key).indexOf('fleet') === 0 || key === 'start' || key === 'readiness') {
+      stepEl.textContent = key === 'readiness' ? 'Fleet readiness' : 'Fleet setup';
+      bar.style.width = key === 'readiness' ? '100%' : '50%';
+      return;
+    }
+    var i = STEPS.indexOf(key);
     if (i < 0) {
       stepEl.textContent = key === 'saved' ? 'Saved' : 'Ready to save';
       bar.style.width = '100%';
@@ -100,7 +179,7 @@
   }
   function storeKey() { return 'portal-setup:' + ((ctx && ctx.principal) || ''); }
   function saveAnswers() {
-    try { sessionStorage.setItem(storeKey(), JSON.stringify({ a: a, step: step, sub: sub })); } catch (e) { /* private mode */ }
+    try { sessionStorage.setItem(storeKey(), JSON.stringify({ a: a, step: step, sub: sub, f: f })); } catch (e) { /* private mode */ }
   }
   function loadAnswers() {
     try { return JSON.parse(sessionStorage.getItem(storeKey()) || 'null'); } catch (e) { return null; }
@@ -123,18 +202,410 @@
     }
     return { status: r.status, body: j };
   }
+  async function refreshContext() {
+    var r = await api('GET', '/portal-api/guided-setup');
+    if (r.status === 200) { ctx = r.body; paintFleetCard(); }
+    return r;
+  }
+
+  // ---------------------------------------------------------------- fleet configuration (admin)
+
+  var REGIONS = {
+    aws: ['us-east-1', 'us-east-2', 'us-west-2', 'eu-west-1', 'eu-central-1'],
+    gcp: ['us-central1', 'us-east1', 'us-west1', 'europe-west1'],
+    azure: ['eastus', 'westus2', 'westeurope'],
+  };
+  var CLOUD_NAMES = { aws: 'AWS', gcp: 'Google Cloud (GCP)', azure: 'Azure' };
+  var DRAFT_LABELS = { 'already-adopted': 'Already adopted DRAFT', 'want-to-adopt': 'Want to adopt DRAFT', 'no-draft': 'No DRAFT' };
+
+  function fleetQuestions() {
+    var q = ['company', 'cloud', 'region', 'environment', 'org', 'repoRule', 'visibility', 'template', 'branch', 'checks', 'boardTool'];
+    var tool = f.new_product.backlog_tool;
+    if (tool === 'jira') q.push('jiraKey');
+    else q.push('boardTitle', 'boardColumns', 'boardCopy');
+    q.push('draft');
+    if (f.draft.answer === 'already-adopted' || f.draft.answer === 'want-to-adopt') q.push('draftingTable');
+    return q;
+  }
+  function fleetNext(after) {
+    if (changing) { changing = false; return fleetRecap(); }
+    var qs = fleetQuestions();
+    var i = qs.indexOf(after);
+    if (i < 0 || i === qs.length - 1) return fleetRecap();
+    askFleet(qs[i + 1]);
+  }
+  function askFleet(key) {
+    step = 'fleet:' + key;
+    sub = null;
+    progress('fleet');
+    saveAnswers();
+    FLEET[key].ask();
+    markAsk();
+  }
+  function keepButton(value, label, go) {
+    return value ? [{ label: 'Keep "' + (label || value) + '"', value: value, cls: 'keep', go: go }] : [];
+  }
+  function get(path) {
+    return path.split('.').reduce(function (o, k) { return o ? o[k] : undefined; }, f);
+  }
+  function set(path, v) {
+    var ks = path.split('.'), o = f;
+    for (var i = 0; i < ks.length - 1; i++) o = o[ks[i]];
+    o[ks[ks.length - 1]] = v;
+  }
+  // A question answered by picking one of a fixed set, optionally with "Keep" and a name field.
+  function pickQuestion(key, path, text, options, name) {
+    return {
+      ask: function () {
+        say(text);
+        var cur = get(path);
+        var list = keepButton(cur, name && name.keepLabel ? name.keepLabel(cur) : cur, function () { fleetNext(key); });
+        options().forEach(function (o) {
+          if (cur && o.value === cur) return;
+          list.push({ label: o.label, value: o.value, go: function () { set(path, o.value); if (o.after) o.after(); fleetNext(key); } });
+        });
+        (name && name.extra ? name.extra() : []).forEach(function (c) { list.push(c); });
+        chips(list);
+        if (name && name.field) nameField({ label: name.field, check: name.check, repo: name.repo, go: function (v) { set(path, v); fleetNext(key); } });
+        markAsk();
+      },
+    };
+  }
+  function listPick(values, go, exclude) {
+    return (values || []).filter(function (v) { return v && v !== exclude; }).map(function (v) {
+      return { label: v, value: v, go: function () { go(v); } };
+    });
+  }
+
+  var FLEET = {};
+  FLEET.company = {
+    ask: function () {
+      say('What is the company\'s name? It shows at the top of every portal page.');
+      chips(keepButton(f.company_name, '', function () { fleetNext('company'); }));
+      nameField({ label: 'Company name', max: 80, go: function (v) { f.company_name = v; fleetNext('company'); } });
+      markAsk();
+    },
+  };
+  // Changing the cloud can leave a region from the old cloud, so ask the region again in that case.
+  function cloudChanged(c) {
+    var before = f.cloud.target;
+    f.cloud.target = c;
+    if (before !== c && f.cloud.region && REGIONS[c] && REGIONS[c].indexOf(f.cloud.region) < 0) {
+      changing = false;
+      f.cloud.region = '';
+      return askFleet('region');
+    }
+    fleetNext('cloud');
+  }
+  FLEET.cloud = {
+    ask: function () {
+      say('Which cloud does the fleet use for new products?');
+      var cur = f.cloud.target;
+      var list = keepButton(cur, CLOUD_NAMES[cur] || cur, function () { fleetNext('cloud'); });
+      ['aws', 'gcp', 'azure'].forEach(function (c) {
+        if (c === cur) return;
+        list.push({ label: CLOUD_NAMES[c], value: c, go: function () { cloudChanged(c); } });
+      });
+      chips(list);
+      markAsk();
+    },
+  };
+  FLEET.region = pickQuestion('region', 'cloud.region', 'Which region should new products use by default?', function () {
+    var t = f.cloud.target;
+    return (REGIONS[t] || [].concat(REGIONS.aws, REGIONS.gcp, REGIONS.azure)).map(function (r) { return { label: r, value: r }; });
+  }, { field: 'Another region', check: function (v) { return SLUG.test(v) ? '' : 'A region is a lowercase slug, like us-east-1.'; } });
+  FLEET.environment = pickQuestion('environment', 'cloud.environment', 'What is the default environment name for new products?', function () {
+    return ['devspace', 'dev', 'test', 'staging', 'prod'].map(function (e) { return { label: e, value: e }; });
+  }, { field: 'Another environment name', check: function (v) { return SLUG.test(v) ? '' : 'An environment name is a lowercase slug, like devspace.'; } });
+  FLEET.org = {
+    ask: function () {
+      say('In which GitHub organization should new products\' repos be created?');
+      var cur = f.new_product.github_org;
+      var list = keepButton(cur, '', function () { fleetNext('org'); });
+      list = list.concat(listPick(ctx.choices.orgs, function (v) { f.new_product.github_org = v; fleetNext('org'); }, cur));
+      chips(list);
+      nameField({ label: ctx.choices.orgs.length ? 'Another organization' : 'GitHub organization', check: function (v) { return ORG.test(v) ? '' : 'Just the organization name, like acme.'; },
+        go: function (v) { f.new_product.github_org = v; fleetNext('org'); } });
+      markAsk();
+    },
+  };
+  FLEET.repoRule = pickQuestion('repoRule', 'new_product.repo_name_rule', 'How should new repos be named?', function () {
+    return [['{scope_id}', 'Product ID'], ['app-{scope_id}', 'app- prefix'], ['{name}', 'Product name']].map(function (r) {
+      return { label: r[1] + ': ' + expand(r[0], 'widget-shop', 'widget-shop').toLowerCase() + ' (rule ' + r[0] + ')', value: r[0] };
+    });
+  });
+  FLEET.visibility = pickQuestion('visibility', 'new_product.repo_visibility', 'How visible should new repos be?', function () {
+    return [{ label: 'Private', value: 'private' }, { label: 'Internal', value: 'internal' }, { label: 'Public', value: 'public' }];
+  });
+  FLEET.template = {
+    ask: function () {
+      say('Should new repos start from a template?');
+      var cur = f.new_product.repo_template;
+      var list = keepButton(cur, '', function () { fleetNext('template'); });
+      if (cur) list.push({ label: 'No template (empty repo)', value: '', go: function () { f.new_product.repo_template = ''; fleetNext('template'); } });
+      else list.push({ label: 'No template (empty repo)', value: '', cls: 'primary', go: function () { f.new_product.repo_template = ''; fleetNext('template'); } });
+      list = list.concat(listPick(ctx.choices.repos, function (v) { f.new_product.repo_template = v; fleetNext('template'); }, cur));
+      chips(list);
+      nameField({ label: (ctx.choices.repos.length ? 'Another template repo' : 'Template repo') + ' (owner/name)', repo: true, check: function (v) { return REPO.test(v) ? '' : 'A repo is owner/name, like acme/template.'; },
+        go: function (v) { f.new_product.repo_template = v; fleetNext('template'); } });
+      markAsk();
+    },
+  };
+  FLEET.branch = pickQuestion('branch', 'new_product.base_branch', 'Which branch is the base branch for new products?', function () {
+    return [{ label: 'main', value: 'main' }, { label: 'master', value: 'master' }];
+  }, {
+    extra: function () {
+      return [{ label: "The new repo's default branch", value: '', go: function () { f.new_product.base_branch = ''; fleetNext('branch'); } }];
+    },
+    field: 'Another branch name', check: function (v) { return BRANCH.test(v) ? '' : 'A branch name has no spaces.'; },
+  });
+  FLEET.checks = {
+    ask: function () {
+      say('Which CI checks must pass before a change merges? Pick any that apply.');
+      var chosen = (f.new_product.required_checks || []).slice();
+      function paint() {
+        var list = [];
+        if ((f.new_product.required_checks || []).length) {
+          list.push({ label: 'Keep "' + f.new_product.required_checks.join(', ') + '"', cls: 'keep', silent: true, go: function () { fleetNext('checks'); } });
+        }
+        ['test', 'build', 'lint'].concat(chosen.filter(function (c) { return ['test', 'build', 'lint'].indexOf(c) < 0; })).forEach(function (c) {
+          var on = chosen.indexOf(c) >= 0;
+          list.push({ label: c, value: c, cls: on ? 'on' : '', pressed: on, silent: true, go: function () {
+            if (on) chosen.splice(chosen.indexOf(c), 1); else chosen.push(c);
+            paint();
+          } });
+        });
+        list.push({ label: chosen.length ? 'Use these checks: ' + chosen.join(', ') : 'None', cls: 'primary', said: chosen.length ? chosen.join(', ') : 'None', go: function () {
+          f.new_product.required_checks = chosen.slice();
+          fleetNext('checks');
+        } });
+        chips(list);
+      }
+      paint();
+      markAsk();
+    },
+  };
+  FLEET.boardTool = pickQuestion('boardTool', 'new_product.backlog_tool', 'Where does a new product\'s backlog live?', function () {
+    return [{ label: 'GitHub Projects', value: 'github' }, { label: 'Jira', value: 'jira' }];
+  }, { keepLabel: function (v) { return v === 'jira' ? 'Jira' : 'GitHub Projects'; } });
+  FLEET.boardTitle = pickQuestion('boardTitle', 'new_product.board_title_rule', 'How should a new product\'s board be named?', function () {
+    return [['{name}', 'Product name'], ['{name} board', 'Product name + " board"'], ['{scope_id}', 'Product ID']].map(function (r) {
+      return { label: r[1] + ': "' + expand(r[0], 'widget-shop', 'Widget Shop') + '" (rule ' + r[0] + ')', value: r[0] };
+    });
+  });
+  FLEET.boardColumns = {
+    ask: function () {
+      say('Which columns should a new board have?');
+      var cur = f.new_product.board_columns || [];
+      var presets = [
+        ['Backlog', 'Ready', 'In progress', 'In review', 'Done'],
+        ['Backlog', 'In progress', 'Done'],
+      ];
+      var list = [];
+      if (cur.length && !presets.some(function (p) { return p.join('|') === cur.join('|'); })) {
+        list.push({ label: 'Keep "' + cur.join(', ') + '"', cls: 'keep', go: function () { fleetNext('boardColumns'); } });
+      }
+      presets.forEach(function (p) {
+        list.push({ label: 'Default: ' + p.join(', '), value: p.join(', '), go: function () { f.new_product.board_columns = p.slice(); fleetNext('boardColumns'); } });
+      });
+      chips(list);
+      markAsk();
+    },
+  };
+  FLEET.boardCopy = {
+    ask: function () {
+      say('Should new boards be copied from an existing board?');
+      var cur = f.new_product.board_template_project;
+      var list = keepButton(cur, '', function () { fleetNext('boardCopy'); });
+      list.push({ label: 'Don\'t copy a board', value: '', go: function () { f.new_product.board_template_project = ''; fleetNext('boardCopy'); } });
+      chips(list);
+      nameField({ label: 'Board to copy (org/projects/number)', check: function (v) { return BOARD.test(v) ? '' : 'A board is org/projects/number, like acme/projects/3.'; },
+        go: function (v) { f.new_product.board_template_project = v; fleetNext('boardCopy'); } });
+      markAsk();
+    },
+  };
+  FLEET.jiraKey = pickQuestion('jiraKey', 'new_product.jira_project_key_rule', 'How should a new Jira project key be formed?', function () {
+    return [['{SCOPE}', 'Product ID in capitals'], ['{scope_id}', 'Product ID']].map(function (r) {
+      return { label: r[1] + ': ' + expand(r[0], 'widget-shop', 'Widget Shop') + ' (rule ' + r[0] + ')', value: r[0] };
+    });
+  });
+  FLEET.draft = pickQuestion('draft', 'draft.answer', 'Does this company use DRAFT (the Deployable Reference Architecture Framework Toolkit)?', function () {
+    return [
+      { label: 'Already adopted DRAFT', value: 'already-adopted' },
+      { label: 'Want to adopt DRAFT', value: 'want-to-adopt' },
+      { label: 'No DRAFT', value: 'no-draft', after: function () { f.draft.drafting_table = ''; } },
+    ];
+  }, { keepLabel: function (v) { return DRAFT_LABELS[v] || v; } });
+  FLEET.draftingTable = {
+    ask: function () {
+      say('Which repository is the company\'s drafting table?');
+      var cur = f.draft.drafting_table;
+      var list = keepButton(cur, '', function () { fleetNext('draftingTable'); });
+      list = list.concat(listPick(ctx.choices.repos, function (v) { f.draft.drafting_table = v; fleetNext('draftingTable'); }, cur));
+      chips(list);
+      nameField({ label: (ctx.choices.repos.length ? 'Another repository' : 'Repository') + ' (owner/name)', repo: true, check: function (v) { return REPO.test(v) ? '' : 'A repo is owner/name, like acme/drafting-table.'; },
+        go: function (v) { f.draft.drafting_table = v; fleetNext('draftingTable'); } });
+      markAsk();
+    },
+  };
+
+  var FLEET_LABELS = {
+    company: 'Company name', cloud: 'Cloud', region: 'Cloud region', environment: 'Cloud environment', org: 'GitHub organization',
+    repoRule: 'Repo naming rule', visibility: 'Repo visibility', template: 'Template repo', branch: 'Base branch', checks: 'Required checks',
+    boardTool: 'Board tool', boardTitle: 'Board naming rule', boardColumns: 'Board columns', boardCopy: 'Board to copy',
+    jiraKey: 'Jira project key rule', draft: 'DRAFT add-on', draftingTable: 'Drafting table',
+  };
+  function fleetValue(key) {
+    var n = f.new_product;
+    switch (key) {
+      case 'company': return f.company_name || '(not set)';
+      case 'cloud': return CLOUD_NAMES[f.cloud.target] || f.cloud.target || '(not set)';
+      case 'region': return f.cloud.region || '(not set)';
+      case 'environment': return f.cloud.environment || '(not set)';
+      case 'org': return n.github_org || '(not set)';
+      case 'repoRule': return n.repo_name_rule || '(not set)';
+      case 'visibility': return n.repo_visibility || '(new repo default)';
+      case 'template': return n.repo_template || 'No template';
+      case 'branch': return n.base_branch || 'The new repo\'s default branch';
+      case 'checks': return (n.required_checks || []).join(', ') || 'None';
+      case 'boardTool': return n.backlog_tool === 'jira' ? 'Jira' : (n.backlog_tool ? 'GitHub Projects' : '(not set)');
+      case 'boardTitle': return n.board_title_rule || '(not set)';
+      case 'boardColumns': return (n.board_columns || []).join(', ') || '(not set)';
+      case 'boardCopy': return n.board_template_project || 'Don\'t copy a board';
+      case 'jiraKey': return n.jira_project_key_rule || '(not set)';
+      case 'draft': return DRAFT_LABELS[f.draft.answer] || '(not answered)';
+      case 'draftingTable': return f.draft.drafting_table || '(not set)';
+    }
+    return '';
+  }
+
+  function startFleetConfig() {
+    f = JSON.parse(JSON.stringify(ctx.settings));
+    if (!f.draft) f.draft = { answer: '', drafting_table: '' };
+    changing = false;
+    say('Let\'s set up the fleet configuration. Names and rules only, never secrets.');
+    askFleet('company');
+  }
+
+  function fleetRecap() {
+    step = 'fleet:recap';
+    progress('fleet');
+    saveAnswers();
+    var card = el('div', 'msg flow recap');
+    card.appendChild(el('div', '', 'Here is the fleet configuration. Check it, then save. Use Change to pick a different answer.'));
+    var dl = el('dl');
+    fleetQuestions().forEach(function (k) {
+      dl.appendChild(el('dt', '', FLEET_LABELS[k]));
+      var dd = el('dd', '', fleetValue(k) + ' ');
+      var ch = el('button', 'chip', 'Change');
+      ch.type = 'button';
+      ch.setAttribute('data-change', k);
+      ch.style.padding = '2px 10px';
+      ch.style.fontSize = '12px';
+      ch.addEventListener('click', function () { if (busy) return; changing = true; askFleet(k); });
+      dd.appendChild(ch);
+      dl.appendChild(dd);
+    });
+    card.appendChild(dl);
+    var save = el('button', 'save', 'Save fleet configuration');
+    save.type = 'button';
+    save.addEventListener('click', saveFleet);
+    card.appendChild(save);
+    log.appendChild(card);
+    clearAnswers();
+    scroll();
+  }
+
+  async function saveFleet(ev) {
+    if (busy) return;
+    busy = true;
+    var btn = ev && ev.currentTarget;
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+    var payload = JSON.parse(JSON.stringify(f));
+    delete payload.updated;
+    var r = await api('PUT', '/portal-api/fleet-settings', payload);
+    busy = false;
+    if (r.status === 200) {
+      if (btn) { btn.disabled = true; btn.textContent = 'Saved'; }
+      ctx.settings = r.body.settings;
+      ctx.readiness = r.body.readiness;
+      f = null;
+      try { sessionStorage.removeItem(storeKey()); } catch (e) { /* ignore */ }
+      await refreshContext();
+      paintBrand(ctx.company);
+      say('Saved the fleet configuration.');
+      return showReadiness();
+    }
+    if (btn) { btn.disabled = false; btn.textContent = 'Save fleet configuration'; }
+    if (r.status === 403) { say('Only a fleet admin can change the fleet configuration.', { cls: 'warn' }); return; }
+    var msg = (r.body && (r.body.errors || [r.body.message || r.body.error]).join(' ')) || 'Save didn\'t work.';
+    say(msg, { cls: 'warn' });
+  }
+
+  function showReadiness() {
+    step = 'readiness';
+    progress('readiness');
+    saveAnswers();
+    var card = el('div', 'msg flow recap');
+    card.appendChild(el('div', '', 'Here is where fleet setup stands. I only mark something done when the portal can confirm it.'));
+    var ul = el('ul', 'status');
+    (ctx.readiness || []).forEach(function (r) {
+      var li = el('li');
+      var st = el('span', 'st' + (r.state === 'done' || r.state === 'answered' ? ' ok' : ''), STATE_TEXT[r.state] || r.state);
+      li.appendChild(st);
+      li.appendChild(el('strong', '', r.label));
+      li.appendChild(el('small', '', r.detail + (r.gap ? ' (' + r.gap + ')' : '')));
+      ul.appendChild(li);
+    });
+    card.appendChild(ul);
+    log.appendChild(card);
+    paintFleetCard();
+    chips([
+      { label: 'Check again', go: async function () { await refreshContext(); showReadiness(); } },
+      { label: 'Change fleet configuration', go: startFleetConfig },
+      { label: 'Set up a product', go: startProduct },
+    ]);
+    scroll();
+  }
+
+  function startMenu() {
+    step = 'start';
+    progress('start');
+    saveAnswers();
+    say('What would you like to do?');
+    chips([
+      { label: 'Set up or change fleet configuration', go: startFleetConfig },
+      { label: 'Check fleet readiness', go: async function () { await refreshContext(); showReadiness(); } },
+      { label: 'Set up a product', go: startProduct },
+    ]);
+    markAsk();
+  }
+
+  function fleetConfigDone() {
+    var r = (ctx.readiness || []).filter(function (x) { return x.id === 'fleet-config'; })[0];
+    return !!r && r.state === 'done';
+  }
+
+  // ---------------------------------------------------------------- product setup
+
+  function startProduct() {
+    a = freshProduct();
+    changing = false;
+    ask('kind');
+  }
 
   var handlers = {};
   function ask(key, s) {
     step = key;
     sub = s || null;
     progress(key);
-    chips([]);
+    clearAnswers();
     saveAnswers();
     handlers[key].ask();
     markAsk();
   }
   function next(after) {
+    if (changing) { changing = false; return recap(); }
     var n = STEPS[STEPS.indexOf(after) + 1];
     if (!n) return recap();
     ask(n);
@@ -144,44 +615,36 @@
     ask: function () {
       say('Is this an existing project, with code already in GitHub, or a brand-new one?');
       chips([
-        { label: 'Existing project', go: function () { a.kind = 'existing'; tick('kind', true); next('kind'); } },
-        { label: 'Brand-new project', go: function () { a.kind = 'new'; tick('kind', true); next('kind'); } },
+        { label: 'Existing project', go: function () { a.kind = 'existing'; a.repos = []; a.plannedRepo = ''; tick('kind', true); next('kind'); } },
+        { label: 'Brand-new project', go: function () { a.kind = 'new'; a.repos = []; tick('kind', true); next('kind'); } },
       ]);
-      markAsk();
-    },
-    text: function (t) {
-      if (/new|fresh|scratch/i.test(t)) { a.kind = 'new'; tick('kind', true); return next('kind'); }
-      if (/exist|have|already|old/i.test(t)) { a.kind = 'existing'; tick('kind', true); return next('kind'); }
-      say('Just tell me "existing" or "new".');
       markAsk();
     },
   };
 
   handlers.name = {
     ask: function () {
-      if (sub === 'purpose') {
-        say('And who is ' + a.name + ' for? One sentence on what it does and for whom.');
+      if (sub === 'confirm') {
+        say('Its short ID will be "' + a.scope_id + '".' + (a.scopeNote || ''));
+        chips([{ label: 'Use "' + a.scope_id + '"', cls: 'primary', go: function () { a.scopeNote = ''; tick('name', true); next('name'); } }]);
         markAsk();
         return;
       }
-      say("What's the product, and who is it for?");
+      say('What is the product called?');
+      chips(keepButton(a.name, '', function () { next('name'); }));
+      nameField({ label: 'Product name', max: 100, go: async function (v) {
+        if (!slugify(v)) { say('I need a name with at least one letter or digit.'); return handlers.name.ask(); }
+        a.name = v;
+        await proposeId();
+      } });
       markAsk();
-    },
-    text: async function (t) {
-      if (sub === 'purpose') { a.purpose = t; sub = null; return showId(); }
-      var m = /^(.+?)\s*(?:,\s+|\s+(?:-|\u2013|\u2014|:)\s+)(.+)$/.exec(t.trim());
-      a.name = (m ? m[1] : t).trim();
-      if (!slugify(a.name)) { say('I need a name with at least one letter or digit.'); markAsk(); return; }
-      if (m) { a.purpose = m[2].trim(); return showId(); }
-      sub = 'purpose';
-      handlers.name.ask();
     },
   };
 
-  async function showId() {
+  async function proposeId() {
     var base = slugify(a.name), id = base, n = 1, r = null;
     busy = true;
-    chips([]);
+    clearAnswers();
     for (;;) {
       r = await api('GET', '/portal-api/scope-available?id=' + encodeURIComponent(id));
       if (r.status !== 200 || (r.body && r.body.available) || n >= 20) break;
@@ -190,58 +653,96 @@
     }
     busy = false;
     a.scope_id = id;
-    say('Its short ID will be "' + id + '".' + (r && r.status !== 200 ? " (I couldn't confirm it's free just now; I'll check again when you save.)" : ''));
-    tick('name', true);
-    next('name');
+    a.scopeNote = r && r.status !== 200 ? ' (I couldn\'t confirm it\'s free just now; I\'ll check again when you save.)' : '';
+    ask('name', 'confirm');
   }
+
+  var PURPOSE_FOR = [
+    ['customers', 'Our customers', 'For our customers.'],
+    ['staff', 'Our own staff', 'For our own staff.'],
+    ['both', 'Our customers and staff', 'For our customers and staff.'],
+    ['teams', 'Other teams in the company', 'For other teams in the company.'],
+  ];
+  var PURPOSE_KIND = [
+    ['website', 'A website people use', 'A website people use.'],
+    ['webapp', 'A web app with accounts', 'A web app with accounts.'],
+    ['store', 'An online store', 'An online store.'],
+    ['internal', 'An internal tool', 'An internal tool.'],
+    ['api', 'An API or service', 'An API or service.'],
+  ];
+  function composePurpose() {
+    var parts = [];
+    var k = PURPOSE_KIND.filter(function (x) { return x[0] === a.purposeKind; })[0];
+    var w = PURPOSE_FOR.filter(function (x) { return x[0] === a.purposeFor; })[0];
+    if (k) parts.push(k[2]);
+    if (w) parts.push(w[2]);
+    return parts.join(' ');
+  }
+  handlers.purpose = {
+    ask: function () {
+      if (sub === 'kind') {
+        say('What kind of product is ' + a.name + '?');
+        var kl = PURPOSE_KIND.map(function (x) { return { label: x[1], value: x[0], go: function () { a.purposeKind = x[0]; next('name'); } }; });
+        kl.push({ label: 'Skip this', go: function () { a.purposeKind = null; next('name'); } });
+        chips(kl);
+        markAsk();
+        return;
+      }
+      say('Who is ' + a.name + ' for?');
+      var list = PURPOSE_FOR.map(function (x) { return { label: x[1], value: x[0], go: function () { a.purposeFor = x[0]; ask('purpose', 'kind'); } }; });
+      list.push({ label: 'Skip this', go: function () { a.purposeFor = null; ask('purpose', 'kind'); } });
+      chips(list);
+      markAsk();
+    },
+  };
 
   handlers.code = {
     ask: function () {
-      if (a.kind === 'new') return askNew();
-      say('Where does the code live? Give me the GitHub repo as owner/name.');
+      if (a.kind === 'new' && sub !== 'repos') return askNew();
+      say('Where does the code live? Pick the GitHub repo.');
+      var repos = (ctx.choices && ctx.choices.repos) || [];
+      chips(repos.map(function (r) { return { label: r, value: r, go: function () { a.repos = [r]; return checkRepos(); } }; }));
+      nameField({ label: (repos.length ? 'Another repository' : 'Repository') + ' (owner/name)', repo: true, check: function (v) { return REPO.test(v) ? '' : 'A repo is owner/name, like acme/web-app.'; },
+        go: function (v) { a.repos = [v]; return checkRepos(); } });
       markAsk();
-    },
-    text: async function (t) {
-      if (a.kind === 'new' && sub !== 'repos') { say('Use the buttons above, or name a repo you already have.'); markAsk(); return; }
-      var repo = String(t || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/, '').replace(/\/$/, '');
-      if (!REPO.test(repo)) { say("That doesn't look like a GitHub repo. I need it as owner/name, like acme/web-app."); markAsk(); return; }
-      a.repos = [repo];
-      checkRepos();
     },
   };
 
   async function askNew() {
     busy = true;
-    var r = await api('GET', '/portal-api/new-product/plan?' + new URLSearchParams({ name: a.name, scope_id: a.scope_id, purpose: a.purpose || '' }));
+    var r = await api('GET', '/portal-api/new-product/plan?' + new URLSearchParams({ name: a.name, scope_id: a.scope_id, purpose: composePurpose() }));
     busy = false;
     var p = r.body || {};
     if (r.status !== 200) {
-      say("I couldn't load the new-product plan just now.");
+      say('I couldn\'t load the new-product plan just now.');
       markAsk();
-      return chips([{ label: 'Try again', go: askNew }, { label: 'Use an existing repo instead', go: function () { a.kind = 'existing'; ask('code'); } }]);
+      return chips([{ label: 'Try again', go: askNew }, { label: 'Use an existing repo instead', go: useExisting }]);
     }
     if (!p.configured) {
-      say((p.message || "Your fleet admin hasn't set up the defaults for new products yet, so I can't plan a repo for you.") + '\nIf you already have a repo, we can carry on as an existing project.');
+      say((p.message || 'Your fleet admin hasn\'t set up the defaults for new products yet, so I can\'t plan a repo for you.') + '\nIf you already have a repo, we can carry on as an existing project.');
       markAsk();
-      return chips([{ label: 'Use an existing repo instead', go: function () { a.kind = 'existing'; ask('code'); } }]);
+      var list = [];
+      if (ctx.isAdmin) list.push({ label: 'Set up fleet configuration now', cls: 'primary', go: function () { startFleetConfig(); } });
+      list.push({ label: 'Use an existing repo instead', go: useExisting });
+      return chips(list);
     }
-    say("Here's what Flow would create after you save:\n- Repo: " + p.repo + ' (' + p.visibility + ')' + (p.template ? ', from the template ' + p.template : '') + '\n- Board: ' + p.boardDescription + '\nSave hands this product to Flow. Flow creates the repo and board. If the repo already exists, name it now.');
+    say('Here\'s what Flow would create after you save:\n- Repo: ' + p.repo + ' (' + p.visibility + ')' + (p.template ? ', from the template ' + p.template : '') + '\n- Board: ' + p.boardDescription + '\nSave hands this product to Flow. Flow creates the repo and board.');
     markAsk();
     chips([
-      { label: 'Use this plan', go: function () { a.repos = []; a.plannedRepo = p.repo; tick('code', true); next('code'); } },
-      { label: 'Use an existing repo instead', go: function () { a.kind = 'existing'; sub = 'repos'; ask('code'); } },
+      { label: 'Use this plan', cls: 'primary', go: function () { a.repos = []; a.plannedRepo = p.repo; tick('code', true); next('code'); } },
+      { label: 'Use an existing repo instead', go: useExisting },
     ]);
-    sub = 'repos';
   }
+  function useExisting() { a.kind = 'existing'; ask('code', 'repos'); }
 
   async function checkRepos() {
     busy = true;
-    chips([]);
+    clearAnswers();
     say('Let me check I can reach ' + a.repos[0] + '...');
     var r = await api('POST', '/portal-api/repo-check', { repo: a.repos[0] });
     busy = false;
     if (r.status !== 200) {
-      say("I couldn't run the check on " + a.repos[0] + ' just now.');
+      say('I couldn\'t run the check on ' + a.repos[0] + ' just now.');
       markAsk();
       return chips([{ label: 'Check again', go: checkRepos }, { label: 'Change the repo', go: function () { ask('code'); } }]);
     }
@@ -263,24 +764,28 @@
     ]);
   }
 
+  function peopleButtons(go, current) {
+    var people = (ctx.choices && ctx.choices.people) || [];
+    if (ctx.principal && people.indexOf(ctx.principal) < 0) people = [ctx.principal].concat(people);
+    return people.map(function (p) {
+      return { label: p === ctx.principal ? p + ' (you)' : p, value: p, said: p, cls: p === current ? 'keep' : '', go: function () { go(p); } };
+    });
+  }
   handlers.people = {
     ask: function () {
       if (sub === 'pm') {
-        say("Who is the product manager? Use a GitHub login or directory id.");
-        if (ctx && ctx.principal) chips([{ label: ctx.principal, go: function () { a.pm = ctx.principal; finishPeople(); } }]);
+        say('Who is the product manager?');
+        chips(peopleButtons(function (p) { a.pm = p; finishPeople(); }, a.pm));
+        nameField({ label: 'Another login or directory id', stripAt: true, check: function (v) { return HANDLE.test(v) ? '' : 'A login or directory id, like sam or pat.lee.'; },
+          go: function (v) { a.pm = v; finishPeople(); } });
         markAsk();
         return;
       }
-      say("Who is the tech lead? Use a GitHub login or directory id.");
+      say('Who is the tech lead?');
+      chips(peopleButtons(function (p) { a.techLead = p; sub = 'pm'; handlers.people.ask(); saveAnswers(); }, a.techLead));
+      nameField({ label: 'Another login or directory id', stripAt: true, check: function (v) { return HANDLE.test(v) ? '' : 'A login or directory id, like sam or pat.lee.'; },
+        go: function (v) { a.techLead = v; sub = 'pm'; handlers.people.ask(); saveAnswers(); } });
       markAsk();
-    },
-    text: function (t) {
-      var v = t.trim().replace(/^@/, '');
-      if (!HANDLE.test(v)) { say('I need a login or directory id, like sam or pat.lee.'); markAsk(); return; }
-      if (sub === 'pm') { a.pm = v; return finishPeople(); }
-      a.techLead = v;
-      sub = 'pm';
-      handlers.people.ask();
     },
   };
   function finishPeople() {
@@ -292,20 +797,34 @@
   function recap() {
     step = 'recap';
     progress('recap');
-    chips([]);
+    clearAnswers();
     saveAnswers();
     var card = el('div', 'msg flow recap');
-    card.appendChild(el('div', '', "Here's everything. Check it, then save."));
+    card.appendChild(el('div', '', 'Here\'s everything. Check it, then save. Use Change to pick a different answer.'));
     var dl = el('dl');
     [
-      ['Project', a.kind === 'new' ? 'Brand-new' : 'Existing'],
-      ['Name and ID', a.name + ' (' + a.scope_id + ')' + (a.purpose ? ' - ' + a.purpose : '')],
-      ['Code', a.repos.join(', ') || a.plannedRepo || 'Flow will create the repo'],
-      ['Tech lead', a.techLead],
-      ['Product manager', a.pm],
+      ['kind', 'Project', a.kind === 'new' ? 'Brand-new' : 'Existing'],
+      ['name', 'Name and ID', a.name + ' (' + a.scope_id + ')'],
+      ['purpose', 'Who it\'s for', composePurpose() || '(skipped)'],
+      ['code', 'Code', a.repos.join(', ') || a.plannedRepo || 'Flow will create the repo'],
+      ['people', 'Tech lead', a.techLead],
+      ['people', 'Product manager', a.pm],
     ].forEach(function (row) {
-      dl.appendChild(el('dt', '', row[0]));
-      dl.appendChild(el('dd', '', row[1]));
+      dl.appendChild(el('dt', '', row[1]));
+      var dd = el('dd', '', row[2] + ' ');
+      var ch = el('button', 'chip', 'Change');
+      ch.type = 'button';
+      ch.setAttribute('data-change', row[0]);
+      ch.style.padding = '2px 10px';
+      ch.style.fontSize = '12px';
+      ch.addEventListener('click', function () {
+        if (busy) return;
+        changing = true;
+        if (row[0] === 'people' && row[1] === 'Product manager') ask('people', 'pm');
+        else ask(row[0]);
+      });
+      dd.appendChild(ch);
+      dl.appendChild(dd);
     });
     card.appendChild(dl);
     var save = el('button', 'save', 'Save');
@@ -324,7 +843,7 @@
     var r = await api('POST', '/portal-api/products', {
       productId: a.scope_id,
       name: a.name,
-      purpose: a.purpose || '',
+      purpose: composePurpose(),
       kind: a.kind,
       repos: a.repos,
       techLead: a.techLead,
@@ -348,43 +867,65 @@
         if (later.state === 'succeeded') say(later.result || 'Flow finished onboarding.');
         else if (later.state === 'failed') say(later.failure || 'Flow could not finish onboarding.', { cls: 'warn' });
       }
-      chips([]);
+      clearAnswers();
       return;
     }
     if (btn) { btn.disabled = false; btn.textContent = 'Save'; }
-    var msg = (r.body && (r.body.errors || [r.body.message || r.body.error]).join(' ')) || "Save didn't work.";
+    var msg = (r.body && (r.body.errors || [r.body.message || r.body.error]).join(' ')) || 'Save didn\'t work.';
     say(msg, { cls: 'warn' });
   }
 
-  form.addEventListener('submit', function (ev) {
-    ev.preventDefault();
-    var t = input.value.trim();
-    if (!t || busy || !step || step === 'recap') return;
-    input.value = '';
-    me(t);
-    Promise.resolve(handlers[step].text(t)).catch(function () { say('Something went wrong on my side. Try that again.'); busy = false; });
-  });
+  // The name question is followed by the two purpose questions; STEPS keeps 'name' as one checklist item.
+  var realNext = next;
+  next = function (after) {
+    if (after === 'name' && step === 'name' && !changing) {
+      return ask('purpose');
+    }
+    return realNext(after);
+  };
+
+  function resume(saved) {
+    a = saved.a || freshProduct();
+    f = saved.f || null;
+    say('I still have the answers from this session.');
+    var s = saved.step || '';
+    if (s.indexOf('fleet:') === 0 && ctx.isAdmin && f) {
+      var k = s.slice(6);
+      if (k === 'recap' || !FLEET[k]) return fleetRecap();
+      return askFleet(k);
+    }
+    if (s === 'readiness' && ctx.isAdmin) return showReadiness();
+    if (s === 'start' && ctx.isAdmin) return startMenu();
+    if (handlers[s]) return ask(s, saved.sub);
+    if (s === 'recap') return recap();
+    return begin();
+  }
+
+  function begin() {
+    var wantsFleet = /[?&]fleet=1/.test(location.search);
+    if (ctx.isAdmin && (wantsFleet || !fleetConfigDone())) {
+      say('Hi, I\'m Flow. First, let\'s make sure the fleet is set up.');
+      return startFleetConfig();
+    }
+    say('Hi, I\'m Flow and I\'ll be your scrum master.');
+    if (ctx.isAdmin) return startMenu();
+    say('Let\'s talk about your project.');
+    return ask('kind');
+  }
 
   (async function start() {
-    var r = await api('GET', '/portal-api/setup-context');
+    var r = await refreshContext();
     if (r.status !== 200) {
-      say("I can't start right now: " + (r.status === 401 ? 'your sign-in has expired. Sign in again to continue.' : "the portal didn't answer. Reload the page in a moment."),
+      say('I can\'t start right now: ' + (r.status === 401 ? 'your sign-in has expired. Sign in again to continue.' : 'the portal didn\'t answer. Reload the page in a moment.'),
         r.status === 401 ? { links: [{ label: 'Sign in', url: '/auth/login' }] } : undefined);
       return;
     }
-    ctx = r.body;
     if (who) who.textContent = ctx.principal || '';
     paintBrand(ctx.company);
     document.body.classList.add('flow-in');
     var saved = loadAnswers();
-    say("Hi, I'm Flow and I'll be your scrum master. Let's talk about your project.");
-    if (saved && saved.a) {
-      a = saved.a;
-      say('I still have the answers from this session.');
-      if (saved.step && saved.step !== 'recap' && handlers[saved.step]) ask(saved.step, saved.sub);
-      else recap();
-      return;
-    }
-    ask('kind');
+    if (saved && saved.step) return resume(saved);
+    begin();
   })();
 })();
+

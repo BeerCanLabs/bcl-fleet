@@ -84,13 +84,13 @@ test('signed-in owner can open setup and every chat portal call succeeds', async
     const html = await page.text();
     assert.match(html, /Flow - your scrum master/);
     assert.match(html, /\/ui\/flow-client\.js/);
-    assert.match(html, /Let's get your project set up/);
-    assert.match(html, /Flow will ask a few quick questions\. No forms\./);
+    assert.match(html, /Let's get set up/);
+    assert.match(html, /Flow will ask a few quick questions\. Pick an answer each time\. No forms\./);
     assert.match(html, /class="mascot"/);
     assert.match(html, /\/ui\/flow-mascot\.webp/);
     assert.match(html, /id="flow-step"/);
     assert.match(html, /id="wordmark"/);
-    assert.match(html, /paper-plane|send-ico/);
+    assert.match(html, /id="flow-answers"/);
     assert.match(html, /#040c18/);
 
     const mascot = await fetch(base + '/ui/flow-mascot.webp');
@@ -101,7 +101,9 @@ test('signed-in owner can open setup and every chat portal call succeeds', async
     const script = await fetch(base + '/ui/flow-client.js');
     assert.equal(script.status, 200);
     const js = await script.text();
-    assert.match(js, /\/portal-api\/setup-context/);
+    assert.match(js, /\/portal-api\/guided-setup/);
+    assert.doesNotMatch(html, /Type your answer here/);
+    assert.doesNotMatch(js, /Type your answer/);
     assert.match(js, /\/portal-api\/scope-available/);
     assert.match(js, /\/portal-api\/repo-check/);
     assert.match(js, /\/portal-api\/new-product\/plan/);
