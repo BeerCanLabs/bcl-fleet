@@ -1,0 +1,415 @@
+// Submitting a PRD starts Archie in the factory with the intent map skill; Archie's intent map becomes a
+// draft map revision the owner reviews (docs/archie-intent-map.md, gap 11). The factory here is a local fake.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer, type Server } from 'node:http';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { createPortal, unconfiguredInspector } from '../src/server.ts';
+import { InMemoryConfigStore } from '../src/config/store.ts';
+import { InMemoryProductRegistry } from '../src/registry/product.ts';
+import { FactorySignIn } from '../src/factory-signin.ts';
+import { ArchieIntakeStore } from '../src/intake/store.ts';
+import { DraftStore } from '../src/intake/drafts.ts';
+import { ArchieRunStore } from '../src/intake/archie-runs.ts';
+import { MapRevisionStore } from '../src/maps/revisions.ts';
+import { archieAgentIdFromEnv } from '../src/intake/factory-archie.ts';
+import { intentMapFromResult } from '../src/intake/archie-result.ts';
+
+type Call = { method: string; path: string; auth: string; body: unknown };
+
+interface FactoryOpts { wakeStatus?: number; wakeState?: string; noRunId?: boolean }
+
+async function fakeFactory(opts: FactoryOpts = {}) {
+  const codes = new Map<string, { challenge: string; redirect: string }>();
+  const tokens = new Set<string>();
+  const calls: Call[] = [];
+  const runs = new Map<string, Record<string, unknown>>();
+  let n = 0;
+  const server = createServer(async (req, res) => {
+    const base = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
+    const url = new URL(req.url ?? '/', base);
+    const json = (status: number, body: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
+    let raw = '';
+    for await (const c of req) raw += c;
+    if (url.pathname === '/.well-known/oauth-protected-resource') return json(200, { resource: base + '/api', authorization_servers: [base] });
+    if (url.pathname === '/.well-known/oauth-authorization-server') {
+      return json(200, { issuer: base, authorization_endpoint: base + '/authorize', token_endpoint: base + '/token', registration_endpoint: base + '/api/v1/auth/register' });
+    }
+    if (url.pathname === '/api/v1/auth/register' && req.method === 'POST') return json(201, { client_id: 'mcpc_portal' });
+    if (url.pathname === '/authorize') {
+      const back = new URL(url.searchParams.get('redirect_uri')!);
+      back.searchParams.set('state', url.searchParams.get('state') ?? '');
+      const code = 'code-' + Math.random().toString(36).slice(2);
+      codes.set(code, { challenge: url.searchParams.get('code_challenge')!, redirect: url.searchParams.get('redirect_uri')! });
+      back.searchParams.set('code', code);
+      res.writeHead(302, { location: back.toString() });
+      return res.end();
+    }
+    if (url.pathname === '/token' && req.method === 'POST') {
+      const form = new URLSearchParams(raw);
+      const code = form.get('code') ?? '';
+      const entry = codes.get(code);
+      codes.delete(code);
+      const challenge = createHash('sha256').update(form.get('code_verifier') ?? '').digest('base64url');
+      if (!entry || entry.challenge !== challenge) return json(400, { error: 'invalid_grant' });
+      n += 1;
+      const t = 'tok-' + n;
+      tokens.add(t);
+      return json(200, { access_token: t, refresh_token: 'rt-' + n, expires_in: 600 });
+    }
+    const bearer = String(req.headers.authorization ?? '').replace(/^Bearer /, '');
+    if (url.pathname === '/api/v1/whoami') {
+      if (!tokens.has(bearer)) return json(401, { error: 'unauthorized' });
+      return json(200, { actor: 'user:pat.po', roles: [] });
+    }
+    const wake = url.pathname.match(/^\/api\/v1\/agents\/([^/]+)\/wake$/);
+    if (wake && req.method === 'POST') {
+      calls.push({ method: 'POST', path: url.pathname, auth: bearer, body: raw ? JSON.parse(raw) : null });
+      if (!tokens.has(bearer)) return json(401, { error: 'unauthorized' });
+      if (opts.wakeStatus && opts.wakeStatus !== 202) return json(opts.wakeStatus, { error: 'refused' });
+      const runId = 'run-' + calls.filter((c) => c.method === 'POST').length;
+      const run = { runId, agentId: wake[1], state: opts.wakeState ?? 'STARTING' };
+      runs.set(runId, { ...run, state: 'WORKING' });
+      return json(202, opts.noRunId ? { agentId: wake[1] } : run);
+    }
+    const get = url.pathname.match(/^\/api\/v1\/runs\/([^/]+)$/);
+    if (get && req.method === 'GET') {
+      calls.push({ method: 'GET', path: url.pathname, auth: bearer, body: null });
+      if (!tokens.has(bearer)) return json(401, { error: 'unauthorized' });
+      const run = runs.get(get[1]!);
+      return run ? json(200, run) : json(404, { error: 'not_found' });
+    }
+    return json(404, { error: 'not_found' });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const url = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
+  return { server, url, calls, runs };
+}
+
+const cookieOf = (res: Response, name: string) =>
+  (res.headers.getSetCookie() ?? []).map((c) => (c.split(';')[0] ?? '')).find((c) => c.startsWith(name + '=')) ?? '';
+
+async function freePort(): Promise<number> {
+  return new Promise<number>((resolve) => {
+    const p = createServer();
+    p.listen(0, '127.0.0.1', () => { const n = (p.address() as AddressInfo).port; p.close(() => resolve(n)); });
+  });
+}
+
+async function startPortal(factoryUrl: string | null, dataDir?: string) {
+  const port = await freePort();
+  const base = 'http://127.0.0.1:' + port;
+  const registry = new InMemoryProductRegistry();
+  const stores = {
+    intake: new ArchieIntakeStore({ dataDir }),
+    drafts: new DraftStore({ dataDir }),
+    archieRuns: new ArchieRunStore({ dataDir }),
+    revisions: new MapRevisionStore({ dataDir }),
+  };
+  const app = createPortal({
+    registry,
+    configs: new InMemoryConfigStore(),
+    apps: [],
+    inspector: unconfiguredInspector,
+    actor: () => 'unused',
+    devTypedLogin: !factoryUrl,
+    isAdmin: () => false,
+    factorySignIn: factoryUrl ? new FactorySignIn({ factoryUrl, publicUrl: base }) : null,
+    ...(factoryUrl ? { factoryUrl } : {}),
+    ...stores,
+  });
+  await new Promise<void>((r) => app.listen(port, '127.0.0.1', r));
+  return { app, base, registry, ...stores };
+}
+
+async function factorySignIn(base: string): Promise<string> {
+  const start = await fetch(base + '/auth/factory/start?returnTo=%2Fui%2Fproducts', { redirect: 'manual' });
+  const login = cookieOf(start, 'portal_login');
+  const auth = await fetch(start.headers.get('location')!, { redirect: 'manual' });
+  const cb = new URL(auth.headers.get('location')!);
+  const back = await fetch(base + cb.pathname + cb.search, { redirect: 'manual', headers: { cookie: login } });
+  const session = cookieOf(back, 'portal_session');
+  assert.ok(session, 'factory sign-in creates a portal session');
+  return session;
+}
+
+async function typedSignIn(base: string, principal: string): Promise<string> {
+  const res = await fetch(base + '/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ principal, returnTo: '/ui/products' }),
+    redirect: 'manual',
+  });
+  return (res.headers.get('set-cookie') ?? '').split(';')[0]!;
+}
+
+async function register(base: string, cookie: string) {
+  const reg = await fetch(base + '/portal-api/products', {
+    method: 'POST',
+    headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Pantry List', repos: ['example-org/pantry-list'], techLead: 'user:pat.po', pm: 'user:pat.po',
+      team: [{ id: 'user:pat.po', role: 'product_owner' }],
+    }),
+  });
+  assert.ok(reg.status < 300, 'product registered: ' + reg.status);
+}
+
+const PRD = readFileSync(new URL('../../docs/ga-test-product/PRD.md', import.meta.url), 'utf8');
+const epicExample = () => JSON.parse(readFileSync(new URL('../../packages/map-design-system/examples/onboarding-maps/epic-18-grooming.json', import.meta.url), 'utf8'));
+const epic = (n: number, title: string) => {
+  const e = epicExample();
+  e.epic.number = n;
+  e.epic.title = title;
+  return e;
+};
+const initiativeExample = () => JSON.parse(readFileSync(new URL('../../packages/map-design-system/examples/onboarding-maps/initiative-onboarding-planning.json', import.meta.url), 'utf8'));
+
+function archieReply(block: unknown): { reply: string } {
+  return { reply: 'Here is the intent map for Pantry List.\n\n```json\n' + JSON.stringify(block, null, 2) + '\n```\n' };
+}
+
+const submitForm = (base: string, cookie: string, prd: string) =>
+  fetch(base + '/ui/products/pantry-list/prd', {
+    method: 'POST', headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ prd }), redirect: 'manual',
+  });
+
+async function closeAll(...servers: Server[]) {
+  for (const s of servers) await new Promise<void>((r) => s.close(() => r()));
+}
+
+test('Archie agent id follows the installer company rule', () => {
+  assert.equal(archieAgentIdFromEnv({}, 'https://factory-dashboard.dalesackrider.com'), 'factory-dashboard-archie');
+  assert.equal(archieAgentIdFromEnv({ PORTAL_FLEET_COMPANY: 'acme', PORTAL_FLOW_AGENT_ID: 'other-flow' }, 'https://x.example'), 'acme-archie');
+  assert.equal(archieAgentIdFromEnv({ PORTAL_ARCHIE_AGENT_ID: 'beercanlabs-archie' }, 'https://x.example'), 'beercanlabs-archie');
+});
+
+test('the intent map is read from Archie reply block, an object result, or a bare map, and invalid maps are refused', () => {
+  const e1 = epic(1, 'Pantry list');
+  const fromReply = intentMapFromResult(archieReply({ intentMap: { initiative: null, epics: [e1] } }));
+  assert.equal(fromReply.epics.length, 1);
+  assert.equal(fromReply.epics[0]!.mapId, 'epic-1');
+  assert.equal(fromReply.initiative, null);
+  const bare = intentMapFromResult({ result: e1 });
+  assert.equal(bare.epics[0]!.json.kind, 'epic-map');
+  const init = initiativeExample();
+  const multi = intentMapFromResult({ content: [{ type: 'text', text: archieReply({ intentMap: { initiative: init, epics: [epic(25, 'A'), epic(18, 'B'), epic(42, 'C'), epic(40, 'D')] } }).reply }] });
+  assert.ok(multi.initiative);
+  assert.equal(multi.epics.length, 4);
+  assert.throws(() => intentMapFromResult({ reply: 'I could not read the PRD.' }), /no intent map/);
+  assert.throws(() => intentMapFromResult(archieReply({ intentMap: { initiative: null, epics: [{ kind: 'epic-map', version: 1 }] } })), /not valid/);
+});
+
+test('submitting a PRD starts Archie in the factory with the PRD and the intent map skill, using the person factory token; the portal drafts nothing', async () => {
+  const ff = await fakeFactory();
+  const p = await startPortal(ff.url);
+  try {
+    const cookie = await factorySignIn(p.base);
+    await register(p.base, cookie);
+    const wakesBefore = ff.calls.filter((c) => c.method === 'POST').length;
+    const res = await submitForm(p.base, cookie, PRD);
+    assert.equal(res.status, 303);
+    const sessionUrl = res.headers.get('location')!;
+    assert.match(sessionUrl, /\/ui\/products\/pantry-list\/archie\//);
+    const wakes = ff.calls.filter((c) => c.method === 'POST');
+    assert.equal(wakes.length, wakesBefore + 1);
+    const call = wakes.at(-1)!;
+    assert.match(call.path, /\/api\/v1\/agents\/[^/]*-archie\/wake$/);
+    assert.ok(call.auth.startsWith('tok-'), 'wake uses the signed-in person factory token');
+    const input = (call.body as { input: Record<string, any> }).input;
+    assert.deepEqual(input.event, { type: 'prd-submitted', product: 'pantry-list' });
+    assert.equal(input.prd.trim(), PRD.trim());
+    assert.equal(input.skill.id, 'intent-map');
+    assert.equal(input.skill.source, 'BeerCanLabs/intent-map');
+    assert.match(input.skill.instructions, /Intent Map/);
+    assert.equal(input.submittedBy, 'user:pat.po');
+    assert.equal(p.drafts.history('pantry-list').length, 0, 'the portal does not draft the map itself');
+
+    const page = await (await fetch(p.base + sessionUrl, { headers: { cookie } })).text();
+    assert.match(page, /Archie (started|is running) in the factory \(run run-/);
+    assert.match(page, /data-archie-state="running"/);
+    assert.doesNotMatch(page, /local stand-in drafted/);
+
+    const runId = [...ff.runs.keys()].at(-1)!;
+    const init = initiativeExample();
+    ff.runs.set(runId, { runId, state: 'DONE', result: archieReply({ intentMap: { initiative: init, epics: [epic(25, 'A'), epic(18, 'B'), epic(42, 'C'), epic(40, 'D')] } }) });
+    const done = await (await fetch(p.base + sessionUrl, { headers: { cookie } })).text();
+    assert.match(done, /Archie finished in the factory \(run run-\d+\) and published draft revision 1: an initiative map with 4 epic maps\./);
+    assert.match(done, /data-archie-state="succeeded"/);
+    const draft = p.drafts.current('pantry-list')!;
+    assert.equal(draft.runner, 'factory');
+    assert.equal(draft.archieRunId, runId);
+    assert.ok(draft.initiative);
+    assert.equal(p.revisions.stored('pantry-list', 'epic-18').length, 1);
+    assert.equal(p.revisions.stored('pantry-list', 'initiative').length, 1);
+
+    const maps = await (await fetch(p.base + '/ui/products/pantry-list/maps', { headers: { cookie } })).text();
+    assert.match(maps, /\/ui\/products\/pantry-list\/maps\/initiative/);
+    const initPage = await fetch(p.base + '/ui/products/pantry-list/maps/initiative', { headers: { cookie } });
+    assert.equal(initPage.status, 200);
+    const epicPage = await (await fetch(p.base + '/ui/products/pantry-list/maps/epic-18', { headers: { cookie } })).text();
+    assert.match(epicPage, /Archie published draft revision 1 from the factory/);
+
+    const posts = ff.calls.filter((c) => c.method === 'POST').length;
+    const approve = await fetch(p.base + '/api/products/pantry-list/maps/epic-18/approve', {
+      method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ revision: 1 }),
+    });
+    assert.equal(approve.status, 201);
+    assert.equal(ff.calls.filter((c) => c.method === 'POST').length, posts);
+    const locked = await (await fetch(p.base + '/ui/products/pantry-list/maps/epic-18', { headers: { cookie } })).text();
+    assert.match(locked, /id="flow-go"/);
+  } finally {
+    await closeAll(p.app, ff.server);
+  }
+});
+
+test('a plain-language PRD is accepted for Archie in the factory; API answers 202 with the run', async () => {
+  const ff = await fakeFactory({ wakeState: 'QUEUED' });
+  const p = await startPortal(ff.url);
+  try {
+    const cookie = await factorySignIn(p.base);
+    await register(p.base, cookie);
+    const res = await fetch(p.base + '/portal-api/products/pantry-list/prd', {
+      method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ prd: 'Pantry List: a website where a household keeps its pantry list, stored in a database.' }),
+    });
+    assert.equal(res.status, 202);
+    const body = await res.json() as { archieRun: { state: string; runId: string; runner: string }; draft: unknown };
+    assert.equal(body.archieRun.state, 'queued');
+    assert.equal(body.archieRun.runner, 'factory');
+    assert.equal(body.draft, null);
+  } finally {
+    await closeAll(p.app, ff.server);
+  }
+});
+
+for (const [status, pattern] of [
+  [403, /not allowed to start Archie/],
+  [404, /Archie \([^)]*-archie\) is not installed on the factory/],
+  [409, /paused or isolated/],
+  [402, /budget is exceeded/],
+  [412, /required secret is not bound/],
+] as Array<[number, RegExp]>) {
+  test('a refused start (' + status + ') is recorded plainly, publishes no map and does not fall back to the local stand-in', async () => {
+    const ff = await fakeFactory({ wakeStatus: status });
+    const p = await startPortal(ff.url);
+    try {
+      const cookie = await factorySignIn(p.base);
+      await register(p.base, cookie);
+      const res = await submitForm(p.base, cookie, PRD);
+      assert.equal(res.status, 303);
+      const page = await (await fetch(p.base + res.headers.get('location')!, { headers: { cookie } })).text();
+      assert.match(page, pattern);
+      assert.match(page, /data-archie-state="failed"/);
+      assert.match(page, /submit the PRD again/);
+      assert.equal(p.drafts.history('pantry-list').length, 0);
+      const product = await (await fetch(p.base + '/ui/products/pantry-list', { headers: { cookie } })).text();
+      assert.match(product, pattern);
+    } finally {
+      await closeAll(p.app, ff.server);
+    }
+  });
+}
+
+test('a start the factory accepts without a run id is a failure', async () => {
+  const ff = await fakeFactory({ noRunId: true });
+  const p = await startPortal(ff.url);
+  try {
+    const cookie = await factorySignIn(p.base);
+    await register(p.base, cookie);
+    const res = await fetch(p.base + '/portal-api/products/pantry-list/prd', {
+      method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ prd: PRD }),
+    });
+    assert.equal(res.status, 502);
+    const body = await res.json() as { archieRun: { state: string; failure: string } };
+    assert.equal(body.archieRun.state, 'failed');
+    assert.match(body.archieRun.failure, /returned no run id/);
+  } finally {
+    await closeAll(p.app, ff.server);
+  }
+});
+
+test('an unreachable factory is recorded as a failed start', async () => {
+  const ff = await fakeFactory();
+  const q = await startPortal(ff.url);
+  try {
+    const cookie = await factorySignIn(q.base);
+    await register(q.base, cookie);
+    await closeAll(ff.server);
+    const res = await submitForm(q.base, cookie, PRD);
+    const page = await (await fetch(q.base + res.headers.get('location')!, { headers: { cookie } })).text();
+    assert.match(page, /factory could not be reached, so Archie was not started/);
+    assert.equal(q.drafts.history('pantry-list').length, 0);
+  } finally {
+    await closeAll(q.app);
+  }
+});
+
+for (const [name, finish, pattern] of [
+  ['a failed run', { state: 'FAILED', error: 'model unavailable' }, /ended FAILED\. model unavailable/],
+  ['a finished run without a map', { state: 'DONE', result: { reply: 'Sorry, I cannot help with that.' } }, /finished without a valid intent map: the result holds no intent map/],
+  ['a finished run with an invalid map', { state: 'DONE', result: { reply: '```json\n{"intentMap":{"initiative":null,"epics":[{"kind":"epic-map","version":1}]}}\n```' } }, /finished without a valid intent map: epic map 1 is not valid/],
+] as Array<[string, Record<string, unknown>, RegExp]>) {
+  test(name + ' is recorded as failed and publishes no map', async () => {
+    const ff = await fakeFactory();
+    const p = await startPortal(ff.url);
+    try {
+      const cookie = await factorySignIn(p.base);
+      await register(p.base, cookie);
+      const res = await submitForm(p.base, cookie, PRD);
+      const runId = [...ff.runs.keys()].at(-1)!;
+      ff.runs.set(runId, { runId, ...finish });
+      const page = await (await fetch(p.base + res.headers.get('location')!, { headers: { cookie } })).text();
+      assert.match(page, pattern);
+      assert.match(page, /data-archie-state="failed"/);
+      assert.equal(p.drafts.history('pantry-list').length, 0);
+    } finally {
+      await closeAll(p.app, ff.server);
+    }
+  });
+}
+
+test('without a factory the local stand-in drafts the map and says so', async () => {
+  const p = await startPortal(null);
+  try {
+    const cookie = await typedSignIn(p.base, 'user:pat.po');
+    await register(p.base, cookie);
+    const res = await submitForm(p.base, cookie, PRD);
+    assert.equal(res.status, 303);
+    const page = await (await fetch(p.base + res.headers.get('location')!, { headers: { cookie } })).text();
+    assert.match(page, /local stand-in/);
+    assert.equal(p.drafts.current('pantry-list')?.runner, 'local-stand-in');
+  } finally {
+    await closeAll(p.app);
+  }
+});
+
+test('sessions, drafts and Archie runs survive a portal restart when a data folder is set', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'archie-'));
+  const ff = await fakeFactory();
+  const p = await startPortal(ff.url, dir);
+  let sessionUrl = '';
+  try {
+    const cookie = await factorySignIn(p.base);
+    await register(p.base, cookie);
+    sessionUrl = (await submitForm(p.base, cookie, PRD)).headers.get('location')!;
+    const runId = [...ff.runs.keys()].at(-1)!;
+    ff.runs.set(runId, { runId, state: 'DONE', result: archieReply({ intentMap: { initiative: null, epics: [epic(1, 'Pantry list')] } }) });
+    await fetch(p.base + sessionUrl, { headers: { cookie } });
+  } finally {
+    await closeAll(p.app);
+  }
+  const again = await startPortal(ff.url, dir);
+  try {
+    assert.equal(again.drafts.current('pantry-list')?.runner, 'factory');
+    assert.equal(again.archieRuns.latestForProduct('pantry-list')?.state, 'succeeded');
+    assert.ok(again.intake.get(sessionUrl.split('/').at(-1)!));
+  } finally {
+    await closeAll(again.app, ff.server);
+  }
+});

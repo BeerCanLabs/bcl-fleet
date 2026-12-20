@@ -121,6 +121,47 @@ export class MapRevisionStore {
     return found;
   }
 
+  /** Stored revisions of a map, without seeding one. */
+  stored(productId: string, mapId: string): MapRevision[] {
+    this.load(productId);
+    return structuredClone(this.revisions.get(key(productId, mapId)) ?? []);
+  }
+
+  /** True when this product map already has a stored revision. */
+  has(productId: string, mapId: string): boolean {
+    this.load(productId);
+    return Boolean(this.revisions.get(key(productId, mapId))?.length);
+  }
+
+  /**
+   * Store a map Archie published: the first revision when none exists, else the next revision.
+   * Unlike seed, a later map from Archie is kept as a new revision.
+   */
+  record(opts: {
+    productId: string;
+    mapId: string;
+    data: unknown;
+    summary: string[];
+    publishedBy?: string;
+  }): MapRevision {
+    this.load(opts.productId);
+    const k = key(opts.productId, opts.mapId);
+    const list = this.revisions.get(k) ?? [];
+    const next: MapRevision = {
+      productId: opts.productId,
+      mapId: opts.mapId,
+      revision: (list[list.length - 1]?.revision ?? 0) + 1,
+      data: structuredClone(opts.data),
+      summary: opts.summary.slice(),
+      publishedBy: opts.publishedBy ?? 'archie',
+      publishedAt: new Date().toISOString(),
+    };
+    list.push(next);
+    this.revisions.set(k, list);
+    this.save(opts.productId);
+    return structuredClone(next);
+  }
+
   publish(opts: {
     productId: string;
     mapId: string;
