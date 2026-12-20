@@ -16,6 +16,11 @@ Not for product teams.
 3. **Harness.** Run on the Agent Factory (reference) or another harness that meets `harness/contract.md`.
 4. **Fleet installer.** On an existing factory, run `factory fleet install --url <factory>` (see [`installer/README.md`](../../installer/README.md)). Sign in as an admin, confirm the plan, and let the installer apply through the factory API. No cloud credentials and no Terraform.
 5. **Portal.** Deploy the Product Portal and point it at the access layer for validation.
+   Set `PORTAL_FACTORY_URL` (the factory URL) and `PORTAL_PUBLIC_URL` (the portal's own public URL) so people
+   sign in through the factory. The factory must accept the callback `<PORTAL_PUBLIC_URL>/auth/callback`, which
+   means `https:`, or `http:` on `127.0.0.1` or `localhost`. Optionally set `PORTAL_FACTORY_CLIENT_ID` to a client
+   registered with the factory; otherwise the portal registers itself. Do not set `PORTAL_DEV_TYPED_LOGIN` on a
+   deployed portal; it is ignored anyway once `PORTAL_FACTORY_URL` is set. See [portal-sign-in.md](../portal-sign-in.md).
 6. **Fleet admin settings.** A fleet admin opens `/ui/admin/settings` and saves the company name (the portal
    wordmark), the cloud section (target, region, environment), and the new-product GitHub and board rules.
    Settings hold names and rules only. Never put a key, token or other secret in them. Thanos, the fleet's

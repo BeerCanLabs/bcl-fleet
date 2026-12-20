@@ -1,4 +1,4 @@
-// Harness-neutral portal session. A deployment puts a real IdP in front; this store keeps the signed-in
+// Harness-neutral portal session. The person is verified by the factory sign-in (factory-signin.ts); this store keeps the signed-in
 // principal on the server and hands the browser only an opaque cookie. Session ids are never logged.
 
 import { randomUUID } from 'node:crypto';
@@ -52,8 +52,8 @@ export function sessionFromRequest(store: SessionStore, req: IncomingMessage): P
   return store.get(id);
 }
 
-export function sessionCookie(id: string): string {
-  return `${SESSION_COOKIE}=${encodeURIComponent(id)}; HttpOnly; SameSite=Lax; Path=/`;
+export function sessionCookie(id: string, secure = false): string {
+  return `${SESSION_COOKIE}=${encodeURIComponent(id)}; HttpOnly; SameSite=Lax; Path=/${secure ? '; Secure' : ''}`;
 }
 
 export function clearSessionCookie(): string {

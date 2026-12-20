@@ -17,6 +17,8 @@
     label{display:block;margin-top:1rem;font-weight:600;color:#bfe9e3}
     input{width:100%;margin-top:.4rem;background:#071422;border:1px solid rgba(56,189,248,.22);border-radius:10px;padding:12px 14px;color:#fff;font:inherit}
     input:focus{outline:2px solid #14b8a6;border-color:transparent}
+    .btn{display:inline-block;margin-top:1.25rem;background:#14b8a6;color:#04131c;border-radius:12px;padding:12px 22px;font-weight:700;text-decoration:none}
+    .error{color:#fca5a5}
     button{margin-top:1.25rem;background:#14b8a6;color:#04131c;border:0;border-radius:12px;padding:12px 22px;font:inherit;font-weight:700;cursor:pointer}
   </style>
 </head>
@@ -26,12 +28,9 @@
   </header>
   <main class="wrap">
     <h1>Sign in</h1>
-    <p class="sub">Sign in to set up a product or open a registered product. A deployment replaces this form with its own sign-in.</p>
-    <form class="card" method="post" action="/auth/login">
-      <input type="hidden" name="returnTo" value="/ui/setup">
-      <label>Your name <input name="principal" required maxlength="100" autocomplete="username"></label>
-      <button type="submit">Sign in</button>
-    </form>
+    <p class="sub">Sign in to set up a product or open a registered product.</p>
+    <!--ERROR-->
+    <!--SIGNIN-->
   </main>
 </body>
 </html>
