@@ -1,5 +1,5 @@
 // Product registration model and an in-memory registry. Registration is what lets access/ mint tokens for a repo.
-// Cost center and biller are not core fields: the optional cost module adds them when it is listed.
+// Cost center, cost-center owner and biller are not core fields: the optional cost module adds them when it is listed.
 
 import type { ProductRegistry } from '../../../access/interface.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';

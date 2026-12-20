@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
-import { COST_MODULE, finishRun, InMemoryChargeLedger } from '../src/cost/charges.ts';
+import { COST_MODULE, finishRun, InMemoryChargeLedger } from '../../modules/cost/charges.ts';
 import {
   activateProduct,
   approveBilling,
@@ -14,16 +14,22 @@ import {
   requestBilling,
   startWork,
   withdrawBilling,
-} from '../src/cost/billing.ts';
+} from '../../modules/cost/billing.ts';
+import { resetModuleCache } from '../../harness/modules.ts';
+import { startFleet } from '../../harness/fleet.ts';
 
-const productInput = {
+const core = {
   name: 'Widget Shop',
-  costCenter: 'CC-100',
-  costCenterOwner: 'casey.owner',
   repos: ['example-org/widget-shop'],
   techLead: 'tl.lee',
   pm: 'pat.po',
 };
+const extra = { costCenter: 'CC-100', costCenterOwner: 'casey.owner' };
+const productInput = { ...core, ...extra };
+
+async function registerCostProduct(registry: InMemoryProductRegistry, owner = extra.costCenterOwner) {
+  return registry.register(core, 1, { ...extra, costCenterOwner: owner });
+}
 
 function depsFor(registry: InMemoryProductRegistry, store: InMemoryBillingStore, modules: string[] = [COST_MODULE]) {
   return { registry, store, modules, now: () => '2026-12-20T00:00:00.000Z' };
@@ -32,7 +38,7 @@ function depsFor(registry: InMemoryProductRegistry, store: InMemoryBillingStore,
 test('module on: activation is refused until billing on the cost center is approved', async () => {
   const registry = new InMemoryProductRegistry();
   const store = new InMemoryBillingStore();
-  const product = await registry.register(productInput);
+  const product = await registerCostProduct(registry);
   const deps = depsFor(registry, store);
   await requestBilling({ productId: product.productId, requestedBy: product.pm }, deps);
   await assert.rejects(activateProduct({ productId: product.productId }, deps), /billing_not_approved/);
@@ -49,7 +55,7 @@ test('module on: activation is refused until billing on the cost center is appro
 test('module on: work starts only with approved billing, and withdrawn billing is reported on the product', async () => {
   const registry = new InMemoryProductRegistry();
   const store = new InMemoryBillingStore();
-  const product = await registry.register(productInput);
+  const product = await registerCostProduct(registry);
   const deps = depsFor(registry, store);
   await requestBilling({ productId: product.productId, requestedBy: product.pm }, deps);
   await approveBilling({ productId: product.productId, approvedBy: product.pm }, deps);
@@ -66,7 +72,7 @@ test('module on: work starts only with approved billing, and withdrawn billing i
 test('product owner who is also the cost-center owner gets billing auto-approved', async () => {
   const registry = new InMemoryProductRegistry();
   const store = new InMemoryBillingStore();
-  const product = await registry.register({ ...productInput, costCenterOwner: 'pat.po' });
+  const product = await registerCostProduct(registry, 'pat.po');
   const deps = depsFor(registry, store);
   const billing = await requestBilling({ productId: product.productId, requestedBy: product.pm }, deps);
   assert.equal(billing?.status, 'approved');
@@ -79,7 +85,7 @@ test('product owner who is also the cost-center owner gets billing auto-approved
 test('module off: a product activates and starts work with no billing step', async () => {
   const registry = new InMemoryProductRegistry();
   const store = new InMemoryBillingStore();
-  const product = await registry.register(productInput);
+  const product = await registerCostProduct(registry);
   const deps = depsFor(registry, store, []);
   const billing = await requestBilling({ productId: product.productId, requestedBy: product.pm }, deps);
   assert.equal(billing, null);
@@ -94,7 +100,7 @@ test('team approves a cost after the charge lands on the product cost center', a
   const registry = new InMemoryProductRegistry();
   const store = new InMemoryBillingStore();
   const ledger = new InMemoryChargeLedger();
-  const product = await registry.register(productInput);
+  const product = await registerCostProduct(registry);
   const deps = depsFor(registry, store);
   await approveBilling({ productId: product.productId, approvedBy: 'tl.lee' }, deps);
   await activateProduct({ productId: product.productId }, deps);
@@ -114,6 +120,8 @@ test('team approves a cost after the charge lands on the product cost center', a
 });
 
 test('HTTP: activate and start only after billing approval; team approves the landed cost', async () => {
+  resetModuleCache();
+  const fleet = await startFleet({ modules: ['cost'] });
   const registry = new InMemoryProductRegistry();
   const ledger = new InMemoryChargeLedger();
   const billing = new InMemoryBillingStore();
@@ -123,7 +131,7 @@ test('HTTP: activate and start only after billing approval; team approves the la
     apps: [],
     inspector: unconfiguredInspector,
     actor: () => 'pat.po',
-    modules: [COST_MODULE],
+    fleet,
     charges: ledger,
     billing,
   });

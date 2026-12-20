@@ -1,6 +1,7 @@
 // Optional cost module. Loaded only when the fleet configuration lists "cost".
-// Product-record fields, the FinOps engine, the FinOps skill, agent registration and the
-// FinOps name setting all live here. Core reaches them only through the module loader.
+// Product-record fields, the FinOps engine, the FinOps skill, agent registration, the
+// FinOps name setting, charges, billing approval and live-factory estimates all live here.
+// Core reaches them only through the module loader.
 
 export const name = 'cost';
 
@@ -15,9 +16,35 @@ export {
 export { DEFAULT_FINOPS_NAME, finopsName } from './names.ts';
 export { registration } from './registration.ts';
 export { estimate as estimateSkill, id as skillId } from './skills/finops/index.ts';
+export {
+  COST_MODULE,
+  costModuleOn,
+  finishRun,
+  InMemoryChargeLedger,
+} from './charges.ts';
+export {
+  activateProduct,
+  approveBilling,
+  approveCost,
+  InMemoryBillingStore,
+  noteChargeForApproval,
+  productCostView,
+  requestBilling,
+  startWork,
+  withdrawBilling,
+} from './billing.ts';
+export {
+  askFinleyEstimate,
+  InMemoryEstimateStore,
+} from './estimates.ts';
+export {
+  InMemoryFactorySource,
+  parseRoleAgents,
+} from './factory.ts';
 
 const COST_CENTER = /^[A-Za-z0-9 _.-]{1,40}$/;
 const BILLER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
+const HANDLE = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,99}$/;
 
 export interface CostProductFields {
   costCenter?: string;
@@ -27,7 +54,6 @@ export interface CostProductFields {
 
 function optionalId(
   value: unknown,
-  field: 'costCenter' | 'biller',
   pattern: RegExp,
   message: string,
   errors: string[],
@@ -45,14 +71,18 @@ export function applyProductFields(input: Record<string, unknown>, errors: strin
   const out: CostProductFields = {};
   const costCenter = optionalId(
     input.costCenter,
-    'costCenter',
     COST_CENTER,
     'costCenter must be 1-40 letters, digits, spaces, dot, dash or underscore',
     errors,
   );
+  const costCenterOwner = optionalId(
+    input.costCenterOwner,
+    HANDLE,
+    'costCenterOwner must be a person handle',
+    errors,
+  );
   const biller = optionalId(
     input.biller,
-    'biller',
     BILLER,
     'biller must be an id of 1-63 letters, digits, dot, dash or underscore',
     errors,
@@ -63,15 +93,17 @@ export function applyProductFields(input: Record<string, unknown>, errors: strin
     else out.costCenterOwner = owner;
   }
   if (costCenter !== undefined) out.costCenter = costCenter;
+  if (costCenterOwner !== undefined) out.costCenterOwner = costCenterOwner;
   if (biller !== undefined) out.biller = biller;
   return out;
 }
 
-/** Product record as the portal shows it while the module is on: both fields are present. */
+/** Product record as the portal shows it while the module is on: cost fields are present. */
 export function presentProduct(product: Record<string, unknown>): Record<string, unknown> {
   return {
     ...product,
     costCenter: typeof product.costCenter === 'string' ? product.costCenter : null,
+    costCenterOwner: typeof product.costCenterOwner === 'string' ? product.costCenterOwner : null,
     biller: typeof product.biller === 'string' ? product.biller : null,
     ...(typeof product.costCenterOwner === 'string' ? { costCenterOwner: product.costCenterOwner } : {}),
   };

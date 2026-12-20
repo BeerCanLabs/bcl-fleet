@@ -27,6 +27,12 @@ actions:
                   deploy_point: { type: boolean }
         moduleConfig: { type: object, description: "module_config.cost, including finops.name" }
         stories: { type: integer, minimum: 1 }
+        options:
+          type: object
+          required: [roleModels, modelRates]
+          properties:
+            roleModels: { type: object, description: "Each role's model from live configuration. No default table." }
+            modelRates: { type: object, description: "Prices from the factory model list. No default table." }
     outputs:
       type: object
       required: [finops, ledger, markdown]
@@ -37,6 +43,8 @@ actions:
 errors:
   - invalid_plan: the plan is missing epics or has a bad story_count
   - invalid_name: module_config.cost.finops.name is not a display name
+  - model_unpriced: a role model has no price in the supplied model list
+  - models_required: roleModels or modelRates were omitted; the skill does not guess defaults
 side_effects: [none; posting the cost table is the harness's job]
 idempotency: keyed by (plan id, stories, module_config.cost.finops.name)
 reference_implementation: modules/cost/skills/finops/index.ts

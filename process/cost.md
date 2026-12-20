@@ -4,15 +4,21 @@
 Cost estimation and budget approval are an optional module. The fleet works the same with the module switched off.
 An adopting company can run the whole fleet without it.
 
+FinOps (the engine, skill, agent registration and name setting), charges, billing approval and estimates live only
+in the cost module. Core does not import that package. The fleet loads it only when configuration lists `cost`.
+
 ## Module off
 
-- No FinOps steps.
+- No FinOps agent, skill or estimate step.
+- The registration form and product record have no cost center, cost-center owner or biller.
 - A product activates and starts work with no billing check.
 - Finished runs are not charged.
+- Estimate, billing-approval and charge routes are absent. The rest of the run matches a fleet that never listed the module.
 
 ## Module on
 
 Each product bills against a cost center. Finished-run costs are charged to that product's cost center.
+The FinOps agent appears on the fleet. Cost steps appear: estimate, billing approval, and charge.
 
 ### Billing approval
 

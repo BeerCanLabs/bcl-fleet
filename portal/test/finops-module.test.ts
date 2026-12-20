@@ -65,6 +65,25 @@ const twoEpicPlan = {
   ],
 };
 
+/** Models and prices supplied by the caller. The engine has no hard-coded default tables. */
+const ROLE_MODELS = {
+  chiefArchitect: 'claude-sonnet-5-5',
+  finops: 'claude-haiku-5-5',
+  conductor: 'claude-haiku-5-5',
+  coder: 'claude-sonnet-5-5',
+  reviewer: 'claude-sonnet-5-5',
+  'juror-1': 'claude-sonnet-5-5',
+  'juror-2': 'gemini-4-argon',
+  'juror-3': 'grok-4.7',
+  opsLeader: 'claude-sonnet-5-5',
+};
+const MODEL_RATES = {
+  'claude-sonnet-5-5': { inputPerMTok: 2.00, outputPerMTok: 10.00 },
+  'gemini-4-argon': { inputPerMTok: 2.00, outputPerMTok: 10.00 },
+  'grok-4.7': { inputPerMTok: 2.00, outputPerMTok: 6.00 },
+  'claude-haiku-5-5': { inputPerMTok: 0.10, outputPerMTok: 0.50 },
+};
+
 async function withPortal(fleet: Awaited<ReturnType<typeof startFleet>>, fn: (base: string) => Promise<void>) {
   const server = createPortal({
     registry: new InMemoryProductRegistry(),
@@ -118,7 +137,11 @@ test('given the cost module listed, FinOps engine, skill, registration and name 
   const estimated = (cost!.estimatePlanCost as (plan: unknown, opts?: unknown) => {
     finops: { agent: string; breakdown: { stories: number; total_expected_usd: number; total_p90_usd: number } };
     markdown: string;
-  })(twoEpicPlan, { moduleConfig: { finops: { name: 'Ledger' } } });
+  })(twoEpicPlan, {
+    moduleConfig: { finops: { name: 'Ledger' } },
+    roleModels: ROLE_MODELS,
+    modelRates: MODEL_RATES,
+  });
   assert.equal(estimated.finops.agent, 'Ledger');
   assert.equal(estimated.finops.breakdown.stories, 2);
   assert.equal(estimated.finops.breakdown.total_expected_usd, 12.50);
@@ -128,6 +151,7 @@ test('given the cost module listed, FinOps engine, skill, registration and name 
   const skillOut = (cost!.estimateSkill as (input: unknown) => { finops: { agent: string } })({
     plan: twoEpicPlan,
     moduleConfig: { finops: { name: 'Ledger' } },
+    options: { roleModels: ROLE_MODELS, modelRates: MODEL_RATES },
   });
   assert.equal(skillOut.finops.agent, 'Ledger');
 

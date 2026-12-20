@@ -94,5 +94,10 @@ export function presentProduct(fleet: StartedFleet, product: ProductRecord): Pro
   }
   const cost = costHandlers(fleet);
   if (!cost) return core;
-  return cost.present({ ...core, costCenter: product.costCenter, biller: product.biller });
+  return cost.present({
+    ...core,
+    costCenter: product.costCenter,
+    costCenterOwner: product.costCenterOwner,
+    biller: product.biller,
+  });
 }

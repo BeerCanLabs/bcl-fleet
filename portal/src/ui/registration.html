@@ -33,6 +33,7 @@
       const body = { ...d, repos: d.repos.split(',').map((s) => s.trim()).filter(Boolean) };
       if (!body.costCenter) delete body.costCenter;
       if (!body.costCenterOwner) delete body.costCenterOwner;
+      if (!body.biller) delete body.biller;
       const res = await fetch('/api/products', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
       const out = await res.json();
       const el = document.getElementById('result');

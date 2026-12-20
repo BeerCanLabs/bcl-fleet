@@ -15,5 +15,7 @@ export function estimate(input: {
     ...(input.options ?? {}),
     moduleConfig: input.moduleConfig ?? input.options?.moduleConfig,
     stories: input.stories ?? input.options?.stories,
+    roleModels: input.options?.roleModels,
+    modelRates: input.options?.modelRates,
   });
 }

@@ -16,3 +16,4 @@
 - [fleet-installer.md](fleet-installer.md): fleet setup, including the DRAFT question and the optional DRAFT add-on.
 - [it/install.md](it/install.md): one-command fleet install and the seven fixed display names.
 - Billing approval: with the module on, a product activates and starts work only with approved billing on that same cost center, and the team approves the landed costs. See `process/cost.md` and `portal/src/cost/billing.ts`. Estimates are a later slice.
+- Cost charges, billing approval and Finley estimates live in [`modules/cost/`](../modules/cost/). With the module off, a product run shows none of those steps. See [`process/cost.md`](../process/cost.md).

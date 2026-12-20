@@ -12,6 +12,12 @@
       "pattern": "^[A-Za-z0-9 _.-]+$",
       "description": "Cost center id the product bills against"
     },
+    "costCenterOwner": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "description": "Person who owns the cost center"
+    },
     "biller": {
       "type": "string",
       "minLength": 1,

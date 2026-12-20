@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
-import { COST_MODULE, finishRun, InMemoryChargeLedger } from '../src/cost/charges.ts';
+import { COST_MODULE, finishRun, InMemoryChargeLedger } from '../../modules/cost/charges.ts';
 import {
   activateProduct,
   approveBilling,
@@ -12,18 +12,24 @@ import {
   InMemoryBillingStore,
   noteChargeForApproval,
   startWork,
-} from '../src/cost/billing.ts';
-import { InMemoryFactorySource, type RoleAgents } from '../src/cost/factory.ts';
-import { askFinleyEstimate, EstimateError, InMemoryEstimateStore } from '../src/cost/estimates.ts';
+} from '../../modules/cost/billing.ts';
+import { InMemoryFactorySource, type RoleAgents } from '../../modules/cost/factory.ts';
+import { askFinleyEstimate, EstimateError, InMemoryEstimateStore } from '../../modules/cost/estimates.ts';
+import { resetModuleCache } from '../../harness/modules.ts';
+import { startFleet } from '../../harness/fleet.ts';
 
-const productInput = {
+const core = {
   name: 'Widget Shop',
-  costCenter: 'CC-100',
-  costCenterOwner: 'casey.owner',
   repos: ['example-org/widget-shop'],
   techLead: 'tl.lee',
   pm: 'pat.po',
 };
+const extra = { costCenter: 'CC-100', costCenterOwner: 'casey.owner' };
+const productInput = { ...core, ...extra };
+
+async function registerCostProduct(registry: InMemoryProductRegistry) {
+  return registry.register(core, 1, extra);
+}
 
 const roleAgents: RoleAgents = {
   chiefArchitect: 'example-archie',
@@ -76,7 +82,7 @@ function estimateDeps(registry: InMemoryProductRegistry, factory: InMemoryFactor
 
 test('Finley estimate uses each agent live factory model and catalog prices, and names sources', async () => {
   const registry = new InMemoryProductRegistry();
-  const product = await registry.register(productInput);
+  const product = await registerCostProduct(registry);
   const factory = seedFactory();
   const estimate = await askFinleyEstimate({ productId: product.productId, stories: 2 }, estimateDeps(registry, factory));
 
@@ -102,7 +108,7 @@ test('Finley estimate uses each agent live factory model and catalog prices, and
 
 test('changing an agent configured model changes the estimate', async () => {
   const registry = new InMemoryProductRegistry();
-  const product = await registry.register(productInput);
+  const product = await registerCostProduct(registry);
   const factory = seedFactory();
   const store = new InMemoryEstimateStore();
   const first = await askFinleyEstimate({ productId: product.productId, stories: 2 }, estimateDeps(registry, factory, store));
@@ -121,7 +127,7 @@ test('changing an agent configured model changes the estimate', async () => {
 
 test('a model with no price fails the estimate and names the model', async () => {
   const registry = new InMemoryProductRegistry();
-  const product = await registry.register(productInput);
+  const product = await registerCostProduct(registry);
   const factory = seedFactory();
   factory.setAgentModel('example-cody', 'model-unpriced');
   factory.removeCatalogPrice('model-unpriced');
@@ -139,7 +145,7 @@ test('a model with no price fails the estimate and names the model', async () =>
 
 test('subscription price of $0 counts as $0 and does not fail', async () => {
   const registry = new InMemoryProductRegistry();
-  const product = await registry.register(productInput);
+  const product = await registerCostProduct(registry);
   const factory = seedFactory();
   factory.setAgentModel('example-cody', 'model-juror-sub');
   factory.setLedgerModel('example-cody', 'model-juror-sub');
@@ -155,7 +161,7 @@ test('estimates feed the cost approval the team signs off', async () => {
   const ledger = new InMemoryChargeLedger();
   const estimates = new InMemoryEstimateStore();
   const factory = seedFactory();
-  const product = await registry.register(productInput);
+  const product = await registerCostProduct(registry);
   const billDeps = { registry, store: billing, modules: [COST_MODULE], now: () => '2026-12-20T00:00:00.000Z' };
   await approveBilling({ productId: product.productId, approvedBy: 'pat.po' }, billDeps);
   await activateProduct({ productId: product.productId }, billDeps);
@@ -189,13 +195,15 @@ test('HTTP: ask Finley, change a model, then fail when a price is missing', asyn
   const estimates = new InMemoryEstimateStore();
   const billing = new InMemoryBillingStore();
   const ledger = new InMemoryChargeLedger();
+  resetModuleCache();
+  const fleet = await startFleet({ modules: ['cost'] });
   const server = createPortal({
     registry,
     configs: new InMemoryConfigStore(),
     apps: [],
     inspector: unconfiguredInspector,
     actor: () => 'pat.po',
-    modules: [COST_MODULE],
+    fleet,
     charges: ledger,
     billing,
     estimates,

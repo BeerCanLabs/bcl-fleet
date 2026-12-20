@@ -1,26 +1,9 @@
 // FinOps cost-estimation engine. Lives in the cost module; core does not import this file.
 // Computes model, token, and infrastructure cost estimates and renders the Markdown cost table.
+// Role models and prices are required inputs: there is no hard-coded default model or price table.
+// Live factory estimates (each agent's configured model and the factory model list) live in estimates.ts.
 
 import { assertDisplayName, finopsName, ledgerEntry } from './names.ts';
-
-export const DEFAULT_MODEL_RATES = Object.freeze({
-  'claude-sonnet-5-5': Object.freeze({ inputPerMTok: 2.00, outputPerMTok: 10.00 }),
-  'gemini-4-argon': Object.freeze({ inputPerMTok: 2.00, outputPerMTok: 10.00 }),
-  'grok-4.7': Object.freeze({ inputPerMTok: 2.00, outputPerMTok: 6.00 }),
-  'claude-haiku-5-5': Object.freeze({ inputPerMTok: 0.10, outputPerMTok: 0.50 }),
-});
-
-export const DEFAULT_ROLE_MODELS = Object.freeze({
-  chiefArchitect: 'claude-sonnet-5-5',
-  finops: 'claude-haiku-5-5',
-  conductor: 'claude-haiku-5-5',
-  coder: 'claude-sonnet-5-5',
-  reviewer: 'claude-sonnet-5-5',
-  'juror-1': 'claude-sonnet-5-5',
-  'juror-2': 'gemini-4-argon',
-  'juror-3': 'grok-4.7',
-  opsLeader: 'claude-sonnet-5-5',
-});
 
 export const DEFAULT_TOKEN_BASELINE = Object.freeze({
   chiefArchitect: Object.freeze({ input: 1_200_000, output: 110_000 }),
@@ -104,7 +87,7 @@ function resolveRate(
   if (!isPlainObject(rate)
     || typeof rate.inputPerMTok !== 'number' || !Number.isFinite(rate.inputPerMTok) || rate.inputPerMTok < 0
     || typeof rate.outputPerMTok !== 'number' || !Number.isFinite(rate.outputPerMTok) || rate.outputPerMTok < 0) {
-    throw new Error(`unknown or invalid model rate for ${role} model "${String(model)}"`);
+    throw new Error(`model ${String(model)} has no price (role ${role})`);
   }
   return rate;
 }
@@ -286,15 +269,15 @@ export function estimatePlanCost(plan: unknown, options: EstimateOptions = {}) {
     throw new TypeError('options.p90Buffer must be a number >= 1');
   }
 
-  if (options.roleModels !== undefined && !isPlainObject(options.roleModels)) {
-    throw new TypeError('options.roleModels must be an object');
+  if (!isPlainObject(options.roleModels)) {
+    throw new TypeError('options.roleModels is required: each role model comes from live configuration, not a default table');
   }
-  if (options.modelRates !== undefined && !isPlainObject(options.modelRates)) {
-    throw new TypeError('options.modelRates must be an object');
+  if (!isPlainObject(options.modelRates)) {
+    throw new TypeError('options.modelRates is required: prices come from the factory model list, not a default table');
   }
 
-  const roleModels = { ...DEFAULT_ROLE_MODELS, ...(options.roleModels ?? {}) };
-  const rates = { ...DEFAULT_MODEL_RATES, ...(options.modelRates ?? {}) };
+  const roleModels = options.roleModels as Record<string, string>;
+  const rates = options.modelRates as Record<string, { inputPerMTok: number; outputPerMTok: number }>;
   const deployPoints = plan.epics.filter((e) => e.deploy_point === true).length;
 
   const { models, rawModelCost } = computeModelRows({
