@@ -19,7 +19,8 @@ future capability, explicitly out of v1.**
    doc link), one piece of evidence per criterion.
 2. **Quality gate passed** on the merged head SHA ([quality-dial.md](quality-dial.md)). A pin-only deploy pull
    request passes on Rev's pin check ([pin-pull-requests.md](pin-pull-requests.md)). Kept nits are notes, not
-   blockers.
+   blockers. Open owner questions do not keep a story from Done; they stay on the digest for a person
+   ([review-loop.md](review-loop.md)).
 3. **CI green** on the PR head that merged, and the default branch is not red after the merge.
 4. **Merged** by Flow at the reviewed head SHA.
 5. **Deployed** (only if `deploy.enabled`). The merge deployed to `deploy.environment`, and the smoke check passed

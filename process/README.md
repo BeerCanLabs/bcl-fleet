@@ -6,7 +6,7 @@ against it. It has no code and names no harness.
 
 | File | What it covers |
 |---|---|
-| [hard-rules.md](hard-rules.md) | Rules no configuration can turn off: no hard-coded tunables, secrets never in text, nits never block, work happens online |
+| [hard-rules.md](hard-rules.md) | Rules no configuration can turn off: no hard-coded tunables, secrets never in text, nits never block, owner decisions never send back |
 | [work-online.md](work-online.md) | Push as you go, issues are the backlog, project board tracks every item, resume from GitHub, stop if nowhere to push |
 | [roles.md](roles.md) | Flow, Cody, Rev (required), Archie and UX Designer (optional, off unless configured), and later roles |
 | [workflow.md](workflow.md) | The delivery loop: Ready story to Done (with diagram) |
@@ -28,6 +28,7 @@ against it. It has no code and names no harness.
 | [ux-verdict.md](ux-verdict.md) | Optional UX Designer verdict on pull requests that change a screen |
 | [severity-rubric.md](severity-rubric.md) | Blocker, bug and nit; later-round scope |
 | [frontend.md](frontend.md) | Cody's front-end conventions (component structure, accessibility, preview deploys), layer tags, API-contract-first order, and the extra Ready/Done checks. Cody stays one coder |
+| [review-loop.md](review-loop.md) | Owner-decision findings, contradicting rounds, blocked-story wake, digest |
 | [tunables.md](tunables.md) | Every per-product setting and its default |
 | [secrets-rule.md](secrets-rule.md) | The hard rule: never write a secret to text or agent-readable storage |
 | [scale.md](scale.md) | One pull request, story, or product event stays on that repo; recovery is per product or bounded |

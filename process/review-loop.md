@@ -1,0 +1,79 @@
+<!-- rule-owner: agent -->
+# Review loop: owner questions, contradicting rounds, blocked stories
+
+The quality gate in [quality-dial.md](quality-dial.md) still sends a pull request back for a kept blocker or bug.
+This file is the source of truth for findings no agent can settle, for rounds that undo each other, and for a
+story that was blocked. A harness that behaves differently is wrong ([hard-rules.md](hard-rules.md)).
+
+Reference implementation: `portal/src/review/loop.ts`. Skill contracts: `skills/review/`, `skills/tally/`,
+`skills/open-questions/`.
+
+## Finding classes
+
+Every review finding carries exactly one class:
+
+| Class | Meaning | Sends the PR back? | Blocks merge? |
+|---|---|---|---|
+| `blocker` | Must not merge as written | yes, when kept | yes, when kept |
+| `bug` | Wrong in a way a user or later story would hit | yes, when kept | yes, when kept |
+| `nit` | Correct; wording or structure only | never | never |
+| `owner-decision` | Only the product owner can settle it | **never** | **never** |
+
+An `owner-decision` is a question, not a defect. Examples: whether an unauthenticated endpoint is intended, or
+which owner-only field value the product should use. Rev marks it separately from a bug. Jurors use the same
+class. A finding that is really a bug stays a bug.
+
+## Owner-decision path
+
+1. Rev records the finding as `owner-decision` and does **not** send the pull request back for it.
+2. Cody applies the **safe placeholder** the schema or the finding names (an explicit open / TBD / fail-closed
+   value) and lists the question in the pull request body under `## Open questions`.
+3. When the head has no kept blocker or bug and CI is green, Rev approves. The pull request **can merge**.
+4. Only the open question waits for a person. Flow puts it on the owner **digest**. Answering the digest does
+   not reopen a merged pull request; the owner files follow-up work if the placeholder must change.
+5. A later round must not send the pull request back for the same file and rule. The review loop between Cody
+   and Rev on a question no agent can answer stops.
+
+Nits stay notes. Kept blockers and bugs still send the pull request back.
+
+## Contradicting rounds
+
+A finding **contradicts** the previous round when it names the **same file and the same rule** and asks for the
+**opposite change** (for example `require-auth` after the last round asked for `allow-unauthenticated`, or the
+reverse of the fix Cody just made).
+
+When that happens the gate:
+
+1. Stops spending send-backs on that file and rule.
+2. Applies the safe default (the finding's `safe_placeholder`, otherwise the fail-closed placeholder for that
+   rule, otherwise `TBD`).
+3. Records an open question for the owner, listed on the pull request and on the digest.
+4. Does not increment `send_backs` for that contradiction.
+
+The same file and rule with the **same** change is not a contradiction; a kept blocker or bug still sends back.
+
+## Digest
+
+Flow keeps one digest of open questions per product. Each entry names the story, the pull request, the file,
+the rule, the question, and the placeholder in use. The digest is how a person sees questions that survived
+merge. It holds no secrets.
+
+## Blocked stories
+
+A story is **blocked** only after the gate has decided it cannot proceed. Before that decision:
+
+1. If Cody's reply was truncated or failed, the gate **retries that reply once**. A second truncated or failed
+   reply may proceed to the block check.
+2. The gate **checks for an open pull request** for the story. An open pull request means the story is not
+   blocked: work continues on that pull request (review, send-back, or merge). Blocking while an open pull
+   request exists is a bug.
+
+A **person's comment** on the pull request of a blocked story **wakes** the story: status returns to active and
+the **round count resets** to zero (send-backs reset with it). A comment from a fleet agent identity does not
+wake the story.
+
+## What this file does not change
+
+Juror count, keep thresholds, `max_retry_loops`, pin-only pull requests, and per-product quality settings stay
+in their own specs. This file only adds the owner-question path, the contradiction stop, and the blocked-story
+wake and pre-block checks.

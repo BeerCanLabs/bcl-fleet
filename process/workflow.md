@@ -39,6 +39,7 @@ flowchart TD
   I -- kept blocker or bug --> J{send-backs<br/>< max_retry_loops?}
   J -- yes --> K[Cody fixes on same PR] --> H
   J -- no --> L[Cody closes PR,<br/>writes rethink note] --> F
+  I -- owner-decision or contradiction,<br/>no kept blocker or bug --> Qn[Safe placeholder,<br/>open question on PR<br/>and digest] --> M
   I -- clean, nits are notes --> M{CI green on<br/>reviewed head?}
   M -- no --> K
   M -- yes --> N[Flow merges at the<br/>reviewed head SHA]
@@ -108,10 +109,15 @@ flowchart TD
     not replace it. Whether the verdict is required or advisory is still open, so this step does not change the
     merge gate.
 12. **Send-back loop.** A kept blocker or bug returns the PR to Cody with the findings. Nits are posted as notes and
-    never return the PR. After `max_retry_loops` send-backs (default 3) Cody closes the PR, writes a rethink note on
-    the story, and the story goes back to step 7. A QA failure sends the story back to Cody with the failing
+    never return the PR. An `owner-decision` finding never returns the PR: Cody writes the safe placeholder and
+    lists the question on the PR ([review-loop.md](review-loop.md)). A finding that contradicts the previous round
+    (same file and rule, opposite change) also becomes an open question instead of another send-back. After `max_retry_loops` send-backs (default 3) Cody closes the PR, writes a rethink note on
+    the story, and the story goes back to step 7. Before a story is blocked, the gate retries a truncated or failed coder reply once and
+    checks for an open pull request. A person's comment on the pull request of a blocked story wakes the story and
+    resets its round count. A QA failure sends the story back to Cody with the failing
     criteria listed; whether that failure increments this counter is still open. A UX verdict is not a Rev send-back.
-13. **Merge.** On a clean verdict and green required checks on the same head SHA, Flow merges at that SHA. A
+13. **Merge.** On a clean verdict and green required checks on the same head SHA, Flow merges at that SHA. Open
+    owner questions do not block the merge; they wait on the digest for a person. A
     pin-only pull request merges on Rev's pin-check approval of that head. Nobody merges an unreviewed head. A
     clean rebase keeps the approval; a conflict resolution that changes code needs a fresh review. The UX verdict is posted separately; this step still follows Rev and CI until the open
     required-or-advisory choice is decided.

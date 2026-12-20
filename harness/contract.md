@@ -20,6 +20,7 @@ Every wake carries exactly one event (`schemas/event.schema.json`). No polling, 
 | `check-completed` | Flow | Required CI finishes on a head |
 | `review-outcome` | Flow, Cody | Rev posts a verdict |
 | `ux-verdict` | Flow | The UX Designer posts approve, or changes requested with the failed checklist rows. This is not a `review-outcome` and does not start a Rev round |
+| `pr-comment` | Flow | A comment lands on a fleet pull request. A person's comment on a blocked story's pull request wakes the story and resets its round count ([process/review-loop.md](../process/review-loop.md)) |
 | `deploy-completed` | Flow | A deploy to the product's configured environment after a merge finishes (success or failure, with smoke-check result). Emitted only when `deploy.enabled` is true. |
 | `fleet-paused` / `fleet-resumed` | all | Kill switch toggled |
 | `recovery-scan` | Flow | Catch-up after un-pause. Names one product (or a resume `cursor`) and a `limit`. Touches only that bound, then emits the next cursor if work remains |

@@ -2,8 +2,8 @@
 
 - [reuse-audit.md](reuse-audit.md): what moves over from `agentic-sdlc`, by layer.
 - [rev-flip.md](rev-flip.md): two-pass round — jurors review, Rev merges, new jurors vote, Rev tallies.
-- [pin-check.md](pin-check.md): pin-only deploy pull requests skip the jury.
 - [../process/ux-verdict.md](../process/ux-verdict.md): optional UX Designer verdict on pull requests that change a screen. Rev's review stays separate.
+- [review-loop.md](review-loop.md): owner questions, contradicting rounds, blocked-story wake.
 - [layering.md](layering.md): product vs instance vs harness vs adopter.
 - Optional packages live in [`modules/`](../modules/); the cost module is listed in fleet configuration when an adopter wants cost center and biller on the product record.
 - [onboarding.md](onboarding.md): v1 onboarding flow; [it/](it/) for IT, [product-teams/](product-teams/) for product teams.

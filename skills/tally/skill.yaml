@@ -47,6 +47,8 @@ rules:
   severity_of_merged: majority of source severities; on a tie, the higher severity
   keep: blocker or bug kept when keep votes meet review.keep_threshold for that severity
   nits: notes only; never block
+  owner_decision: kept owner-decision findings become open questions; they never send the pull request back and never block merge
+  contradiction: same file and rule with the opposite change stops send-backs, applies the safe default, and records an owner question (process/review-loop.md)
 errors:
   - merge_invalid: a finding was added, dropped, or placed in two merged findings
   - not_enough_ballots: fewer usable votes than the panel requires

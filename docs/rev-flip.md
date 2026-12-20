@@ -47,9 +47,11 @@ Reference implementation of the round: `skills/review/` and `skills/tally/`.
 
 1. **Trigger.** PR opened or updated (event), CI started. Rev loads the resolved config and records its version.
 2. **Size gate.** Formatted diff over `diff_split_limit_bytes` (UTF-8 bytes, headers included): post `needs-split`,
-   no review, no send-back count. The reference planner is `portal/src/config/review-plan.ts`.
+   no review, no send-back count. The reference planner is `portal/src/config/review-plan.ts`. Diff size does not change the juror count; a 5-line PR and a 5,000-line PR under
+    the byte limit take the same path.
 3. **Pass 1.** Each juror gets the same input: story header, the severity rubric, the review diff, and the PR body,
-   all fenced as untrusted data. It returns findings `{id, severity, file, line, finding, suggested_fix}`. Jurors
+   all fenced as untrusted data. It returns findings `{id, severity, file, line, finding, suggested_fix}`.
+    Severity is `blocker`, `bug`, `nit`, or `owner-decision`. Jurors
    run in parallel, read-only, with a token that cannot approve. Rev makes no findings of its own.
 4. **Empty pass 1.** If every usable review returned no findings, the round is clean and no vote runs.
 5. **Merge.** Rev groups findings that describe the same problem. Code checks that every original finding is in
@@ -80,6 +82,7 @@ The round report is Markdown for people plus one machine-readable marker the mer
 <!-- fleet-verdict {"v":1,"pr":12,"head_sha":"<40 hex>","round":2,"config_version":7,
   "outcome":"approve|send_back|review_error|needs_split|close_rethink",
   "kind":"no_findings|tally",
+  "open_questions":0,
   "jurors":[{"id":"juror-1","pass":1,"status":"ok|timeout|invalid|replaced"}],
   "voters":[{"id":"voter-1","pass":2,"status":"ok"}],
   "kept":[{"id":"m1","severity":"bug","raised_by":["juror-1","juror-3"],"kept_by":["voter-1","voter-2"]}],

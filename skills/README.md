@@ -15,6 +15,7 @@ See [SKILL_SPEC.md](SKILL_SPEC.md) for the format.
 
 | [review/](review/) | Two-pass story PR round: juror reviews, Rev merge, new juror votes, round report | reference implementation |
 | [tally/](tally/) | Merge findings without adding or dropping one; tally keep/drop votes | reference implementation |
+| [open-questions/](open-questions/) | Owner questions, safe placeholders, PR listing, and the owner digest | contract draft |
 | [board-ops/](board-ops/) | Phase issue lifecycle, card moves, field updates on the product board | contract draft |
 | [work-online/](work-online/) | Push as you go, handoff notes, resume from GitHub, stop if nowhere to push | contract draft |
 | [epic-map/](epic-map/) | Check and render an epic map data file; propose it for product-team approval | contract draft |

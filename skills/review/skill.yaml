@@ -33,11 +33,14 @@ actions:
             required: [id, severity, file, line, finding]
             properties:
               id: { type: string }
-              severity: { enum: [blocker, bug, nit] }
+              severity: { enum: [blocker, bug, nit, owner-decision] }
               file: { type: string }
               line: { type: integer, minimum: 1 }
               finding: { type: string }
               suggested_fix: { type: string }
+              rule: { type: string, description: "stable rule id; same file and rule across rounds detect a contradiction" }
+              change: { type: string, description: "requested change token; the opposite token on the next round is a contradiction" }
+              safe_placeholder: { type: string, description: "fail-closed or TBD value Cody writes when the finding is an owner question" }
   merge:
     summary: Rev merges juror finding lists into one list. Every original finding appears in exactly one merged finding. The voter list names no juror.
     inputs:
