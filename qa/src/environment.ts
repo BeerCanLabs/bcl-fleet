@@ -1,0 +1,200 @@
+// Tessa tests the test environment Thanos deployed (docs/thanos-environments.md section 6).
+// Reads the deployment record, refuses to pass when no matching environment exists, then runs Playwright
+// browser checks and an integration check against the database-backed app.
+
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { chromium } from 'playwright';
+import { runBrowserChecks } from './runner.ts';
+import { criterionText, parseStory } from './story.ts';
+import { assembleQaResult, type QaCriterion, type QaResult } from './assemble.ts';
+import { DEFAULT_CHECK_TIMEOUT_SECONDS, DEFAULT_RUN_TIMEOUT_SECONDS } from './types.ts';
+import { assertNoSecrets } from './secrets.ts';
+import type { QaBrowserResult } from './types.ts';
+
+export interface DeploymentRecord {
+  product: string;
+  environment: string;
+  cloud: string;
+  url: string | null;
+  sha: string;
+  pr?: number;
+  deployedBy: string;
+  via: string;
+  status: 'deployed' | 'failed';
+  reason?: string;
+  deployedAt: string;
+  database?: { engine: string; reachable: boolean };
+}
+
+export interface EnvironmentRecord { product: string; environment: string; cloud: string }
+
+export interface EnvironmentRunInput {
+  stateDir: string;
+  product: string;
+  /** Environment name; default: the one recorded for the product. */
+  environment?: string;
+  storyMarkdown: string;
+  story: number;
+  repo: string;
+  pr: number;
+  head_sha: string;
+  artifact_dir: string;
+  /** Integration check paths. Defaults suit a database-backed website with a JSON list API. */
+  health_path?: string;
+  api_path?: string;
+}
+
+export interface IntegrationCheck {
+  result: 'pass' | 'fail';
+  evidence: string[];
+}
+
+export interface EnvironmentRunOutput {
+  result: QaResult;
+  environment: { product: string; environment?: string; url?: string; sha?: string; status: string; reason?: string };
+  browser?: QaBrowserResult;
+  integration?: IntegrationCheck;
+  comment: string;
+}
+
+function readJson<T>(file: string): T | undefined {
+  if (!existsSync(file)) return undefined;
+  return JSON.parse(readFileSync(file, 'utf8')) as T;
+}
+
+/** Why Tessa cannot test this head, or undefined when the recorded environment is the deployed head. */
+export function environmentProblem(stateDir: string, product: string, headSha: string, environment?: string): { reason?: string; env?: EnvironmentRecord; dep?: DeploymentRecord } {
+  const env = readJson<EnvironmentRecord>(join(stateDir, 'environments', `${product}.json`));
+  if (!env) return { reason: `no test environment is recorded for product ${product}` };
+  const name = environment ?? env.environment;
+  const dep = readJson<DeploymentRecord>(join(stateDir, 'environments', product, 'deployments', `${name}.json`));
+  if (!dep) return { reason: `no deployment by Thanos is recorded for ${product}/${name}`, env };
+  if (dep.status !== 'deployed' || !dep.url) return { reason: `the last deploy of ${product}/${name} failed: ${dep.reason ?? 'no reason recorded'}`, env, dep };
+  if (dep.sha !== headSha) return { reason: `the test environment ${product}/${name} runs ${dep.sha}, not the pull request head ${headSha}`, env, dep };
+  return { env, dep };
+}
+
+async function getJson(url: string): Promise<{ status: number; body: unknown }> {
+  const r = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+  let body: unknown;
+  try { body = await r.json(); } catch { body = undefined; }
+  return { status: r.status, body };
+}
+
+function countRecords(body: unknown): number | undefined {
+  if (Array.isArray(body)) return body.length;
+  if (body && typeof body === 'object') {
+    for (const v of Object.values(body)) if (Array.isArray(v)) return v.length;
+  }
+  return undefined;
+}
+
+/**
+ * Integration check against the database-backed app: health reports the database reachable, and a record
+ * written through the UI in a browser is read back through the API afterwards.
+ */
+export async function integrationCheck(url: string, opts: { health_path?: string; api_path?: string } = {}): Promise<IntegrationCheck> {
+  const evidence: string[] = [];
+  let ok = true;
+  const health = await getJson(new URL(opts.health_path ?? '/health', url).toString()).catch((e) => ({ status: 0, body: { error: (e as Error).message } }));
+  const hb = (health.body ?? {}) as Record<string, unknown>;
+  if (health.status === 200 && hb.database === 'reachable') evidence.push('health reports the database reachable');
+  else { ok = false; evidence.push(`health did not report the database reachable (HTTP ${health.status}${hb.database ? ', database ' + String(hb.database) : ''})`); }
+
+  const api = new URL(opts.api_path ?? '/api/notes', url).toString();
+  const before = countRecords((await getJson(api).catch(() => ({ status: 0, body: undefined }))).body);
+  const marker = `tessa-integration-${Date.now()}`;
+  const browser = await chromium.launch({ headless: true }).catch(() => chromium.launch({ headless: true, executablePath: '/usr/bin/google-chrome' }));
+  try {
+    const page = await browser.newPage();
+    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 15_000 });
+    const input = page.locator('form input[name="text"], form input[type="text"], form textarea').first();
+    await input.fill(marker, { timeout: 10_000 });
+    await Promise.all([
+      page.waitForLoadState('domcontentloaded'),
+      page.locator('form button[type="submit"], form button:not([type]), form input[type="submit"]').first().click({ timeout: 10_000 }),
+    ]);
+    await page.waitForTimeout(500);
+    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 15_000 });
+    const seen = await page.getByText(marker).count();
+    if (seen > 0) evidence.push('a record added through the UI is still shown after reloading the page');
+    else { ok = false; evidence.push('a record added through the UI was not shown after reloading the page'); }
+  } catch (e) {
+    ok = false;
+    evidence.push(`could not add a record through the UI: ${(e as Error).message.split('\n')[0]}`);
+  } finally {
+    await browser.close();
+  }
+  const afterBody = (await getJson(api).catch(() => ({ status: 0, body: undefined }))).body;
+  const after = countRecords(afterBody);
+  const inApi = JSON.stringify(afterBody ?? '').includes(marker);
+  if (inApi && (before === undefined || after === undefined || after > before)) evidence.push(`the record is read back from the API (${before ?? '?'} before, ${after ?? '?'} after)`);
+  else { ok = false; evidence.push('the record added through the UI was not read back from the API'); }
+  return { result: ok ? 'pass' : 'fail', evidence };
+}
+
+function failAll(input: EnvironmentRunInput, reason: string): QaResult {
+  const story = parseStory(input.storyMarkdown);
+  return {
+    schema: 'qa-result', story: input.story, repo: input.repo, pr: input.pr, head_sha: input.head_sha, overall: 'fail',
+    criteria: story.acceptance_criteria.map((ac) => ({ id: ac.id, criterion: criterionText(ac).slice(0, 500), result: 'fail', evidence: [{ kind: 'other', summary: `Not tested: ${reason}`.slice(0, 500) }] })),
+  };
+}
+
+export async function runTessaOnEnvironment(input: EnvironmentRunInput): Promise<EnvironmentRunOutput> {
+  mkdirSync(input.artifact_dir, { recursive: true });
+  const problem = environmentProblem(input.stateDir, input.product, input.head_sha, input.environment);
+  const envName = input.environment ?? problem.env?.environment;
+  if (problem.reason) {
+    const result = failAll(input, problem.reason);
+    assertNoSecrets(result);
+    return { result, environment: { product: input.product, environment: envName, url: problem.dep?.url ?? undefined, sha: problem.dep?.sha, status: 'not-tested', reason: problem.reason }, comment: renderEnvironmentComment(result, input.product, envName, problem.dep?.url ?? undefined, problem.reason) };
+  }
+  const dep = problem.dep!;
+  const url = dep.url!;
+  const reachable = await fetch(url, { signal: AbortSignal.timeout(10_000) }).then((r) => r.status < 500).catch(() => false);
+  if (!reachable) {
+    const reason = `the test environment ${url} does not answer`;
+    const result = failAll(input, reason);
+    return { result, environment: { product: input.product, environment: envName, url, sha: dep.sha, status: 'not-tested', reason }, comment: renderEnvironmentComment(result, input.product, envName, url, reason) };
+  }
+  const host = new URL(url).hostname;
+  const browser = await runBrowserChecks({
+    repo: input.repo, pr: input.pr, head_sha: input.head_sha, storyMarkdown: input.storyMarkdown,
+    target_url: url, target_kind: 'non-prod', allowed_hosts: [host], artifact_dir: join(input.artifact_dir, 'browser'),
+    check_timeout_seconds: DEFAULT_CHECK_TIMEOUT_SECONDS, run_timeout_seconds: DEFAULT_RUN_TIMEOUT_SECONDS,
+  });
+  const story = parseStory(input.storyMarkdown);
+  const base = assembleQaResult({ story: input.story, repo: input.repo, pr: input.pr, head_sha: input.head_sha, criteria: story.acceptance_criteria, browser,
+    load: { target_url: url, verdict: 'blocked', runs: [] } });
+  const integration = await integrationCheck(url, { health_path: input.health_path, api_path: input.api_path });
+  const integrationCriterion: QaCriterion = {
+    id: 'INT-DB',
+    criterion: 'Integration: the deployed build is connected to its database, and data written through the UI is stored and read back',
+    result: integration.result,
+    evidence: integration.evidence.map((e) => ({ kind: 'smoke' as const, summary: e.slice(0, 500) })),
+  };
+  const criteria = [...base.criteria, integrationCriterion];
+  const result: QaResult = { ...base, criteria, overall: criteria.every((c) => c.result === 'pass') ? 'pass' : 'fail' };
+  assertNoSecrets(result);
+  return {
+    result, browser, integration,
+    environment: { product: input.product, environment: envName, url, sha: dep.sha, status: 'tested' },
+    comment: renderEnvironmentComment(result, input.product, envName, url),
+  };
+}
+
+export function renderEnvironmentComment(result: QaResult, product: string, environment: string | undefined, url: string | undefined, reason?: string): string {
+  const lines = [
+    `### Tessa QA on the Thanos-deployed test environment: **${result.overall}**`,
+    '',
+    `- Product: ${product}${environment ? ', environment ' + environment : ''}`,
+    `- Test environment: ${url ?? 'none recorded'}`,
+    `- Head SHA: ${result.head_sha}`,
+  ];
+  if (reason) lines.push(`- Not tested: ${reason}`);
+  lines.push('', '| Criterion | Result | Evidence |', '|---|---|---|');
+  for (const c of result.criteria) lines.push(`| ${c.id} | ${c.result} | ${c.evidence.map((e) => e.summary).join('; ').replace(/\|/g, '/')} |`);
+  return lines.join('\n') + '\n';
+}

@@ -1,0 +1,114 @@
+// Thanos command line (docs/thanos-environments.md).
+//   node thanos/cli.ts env set --product <id> --cloud aws|gcp|local [--account <id>] [--region <r>] --environment <name> --credential-ref <ref> [--state-dir <dir>]
+//   node thanos/cli.ts env show --product <id>
+//   node thanos/cli.ts check --product <id>
+//   node thanos/cli.ts plan --product <id>
+//   node thanos/cli.ts apply --product <id> [--allow-real-cloud]
+//   node thanos/cli.ts destroy --product <id> [--allow-real-cloud]
+//   node thanos/cli.ts deploy --product <id> --sha <40 hex> [--build-dir <dir> | --image <image>] [--pr <n>] [--allow-real-cloud]
+//   node thanos/cli.ts deployment --product <id>
+//   node thanos/cli.ts cicd --product <id> [--out <dir>]
+//   node thanos/cli.ts readiness [--product <id>]
+// Prints names and references only, never secret values.
+
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { awsBuildspec, gcpCloudBuild } from './cicd.ts';
+import { deploy } from './deploy.ts';
+import { apply, checkCredential, destroy, loadEnvironment, plan } from './provision.ts';
+import { readiness } from './readiness.ts';
+import { defaultStateDir, readDeployment, readEnvironment, validateEnvironment, writeEnvironment } from './record.ts';
+
+const argv = process.argv.slice(2);
+const flags = new Map<string, string | true>();
+const positional: string[] = [];
+for (let i = 0; i < argv.length; i++) {
+  const a = argv[i]!;
+  if (a.startsWith('--')) {
+    const next = argv[i + 1];
+    if (next !== undefined && !next.startsWith('--')) { flags.set(a.slice(2), next); i++; } else flags.set(a.slice(2), true);
+  } else positional.push(a);
+}
+const flag = (n: string) => { const v = flags.get(n); return typeof v === 'string' ? v : undefined; };
+const stateDir = resolve(flag('state-dir') ?? defaultStateDir());
+const out = (v: unknown) => console.log(JSON.stringify(v, null, 2));
+
+function need(n: string): string {
+  const v = flag(n);
+  if (!v) { console.error(`missing --${n}`); process.exit(2); }
+  return v;
+}
+
+async function main(): Promise<number> {
+  const [cmd, sub] = positional;
+  if (cmd === 'env' && sub === 'set') {
+    const cloud = need('cloud');
+    const { record, errors } = validateEnvironment({
+      product: need('product'), cloud, account: flag('account') ?? (cloud === 'local' ? 'local' : ''),
+      region: flag('region') ?? (cloud === 'local' ? 'local' : ''), environment: need('environment'),
+      credentialRef: flag('credential-ref') ?? (cloud === 'local' ? 'local' : ''), stack: flag('stack') ?? 'database-website',
+    });
+    if (!record) { console.error(errors.join('\n')); return 2; }
+    await writeEnvironment(stateDir, record);
+    out({ recorded: record, stateDir });
+    return 0;
+  }
+  if (cmd === 'env' && sub === 'show') {
+    const r = await readEnvironment(stateDir, need('product'));
+    if (!r) { console.error(`no environment is recorded for product ${flag('product')}`); return 1; }
+    out(r);
+    return 0;
+  }
+  if (cmd === 'check') {
+    const env = await loadEnvironment(stateDir, need('product'));
+    const c = await checkCredential(env);
+    out(c);
+    return c.status === 'reachable' ? 0 : 1;
+  }
+  if (cmd === 'plan') {
+    out(await plan(stateDir, await loadEnvironment(stateDir, need('product'))));
+    return 0;
+  }
+  if (cmd === 'apply') {
+    out(await apply(stateDir, await loadEnvironment(stateDir, need('product')), { allowRealCloud: flags.get('allow-real-cloud') === true }));
+    return 0;
+  }
+  if (cmd === 'destroy') {
+    const env = await loadEnvironment(stateDir, need('product'));
+    await destroy(stateDir, env, { allowRealCloud: flags.get('allow-real-cloud') === true });
+    out({ destroyed: `${env.product}/${env.environment}`, cloud: env.cloud });
+    return 0;
+  }
+  if (cmd === 'deploy') {
+    const env = await loadEnvironment(stateDir, need('product'));
+    const pr = flag('pr') ? Number(flag('pr')) : undefined;
+    const r = await deploy({ stateDir, env, sha: need('sha'), pr, buildDir: flag('build-dir') ? resolve(flag('build-dir')!) : undefined, image: flag('image'), allowRealCloud: flags.get('allow-real-cloud') === true });
+    out(r);
+    return r.status === 'deployed' ? 0 : 1;
+  }
+  if (cmd === 'deployment') {
+    const env = await loadEnvironment(stateDir, need('product'));
+    const d = await readDeployment(stateDir, env.product, env.environment);
+    if (!d) { console.error(`no deployment is recorded for ${env.product}/${env.environment}`); return 1; }
+    out(d);
+    return 0;
+  }
+  if (cmd === 'cicd') {
+    const env = await loadEnvironment(stateDir, need('product'));
+    const dir = resolve(flag('out') ?? join(stateDir, 'cicd', env.product));
+    await mkdir(dir, { recursive: true });
+    const files = env.cloud === 'gcp' ? { 'cloudbuild.yaml': gcpCloudBuild(env) } : { 'buildspec-deploy.yml': awsBuildspec(env) };
+    for (const [f, body] of Object.entries(files)) await writeFile(join(dir, f), body);
+    out({ written: Object.keys(files).map((f) => join(dir, f)), cicd: env.cloud === 'gcp' ? 'cloud-build' : env.cloud === 'aws' ? 'codebuild' : 'local (AWS CodeBuild template shown)' });
+    return 0;
+  }
+  if (cmd === 'readiness') {
+    const items = await readiness(stateDir, flag('product'));
+    out(items);
+    return items.every((i) => i.state === 'ready') ? 0 : 1;
+  }
+  console.error('usage: node thanos/cli.ts env set|env show|check|plan|apply|destroy|deploy|deployment|cicd|readiness ...');
+  return 2;
+}
+
+main().then((code) => process.exit(code), (e) => { console.error((e as Error).message); process.exit(1); });

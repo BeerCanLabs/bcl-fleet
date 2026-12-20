@@ -1,0 +1,109 @@
+// CloudFormation template for a database-backed website in one product environment on AWS
+// (docs/thanos-environments.md section 3): networking, RDS PostgreSQL, ECR, ECS Fargate hosting.
+
+import { resourcePrefix, type EnvironmentRecord } from '../src/record.ts';
+
+export interface PlannedResource { kind: string; name: string; purpose: string }
+
+export function awsTemplate(env: EnvironmentRecord): Record<string, unknown> {
+  const p = resourcePrefix(env.product, env.environment);
+  const tags = [{ Key: 'bcl:product', Value: env.product }, { Key: 'bcl:environment', Value: env.environment }, { Key: 'bcl:managed-by', Value: 'thanos' }];
+  return {
+    AWSTemplateFormatVersion: '2010-09-09',
+    Description: `BCL Fleet product ${env.product}, environment ${env.environment}: database-backed website (created by Thanos).`,
+    Parameters: {
+      ImageTag: { Type: 'String', Default: 'bootstrap', Description: 'Image tag in the ECR repository to run. The first apply uses a placeholder image until the first deploy.' },
+      ContainerPort: { Type: 'Number', Default: 8080 },
+      HealthPath: { Type: 'String', Default: '/health' },
+    },
+    Resources: {
+      Vpc: { Type: 'AWS::EC2::VPC', Properties: { CidrBlock: '10.42.0.0/16', EnableDnsSupport: true, EnableDnsHostnames: true, Tags: [...tags, { Key: 'Name', Value: `${p}-vpc` }] } },
+      InternetGateway: { Type: 'AWS::EC2::InternetGateway', Properties: { Tags: tags } },
+      VpcGatewayAttachment: { Type: 'AWS::EC2::VPCGatewayAttachment', Properties: { VpcId: { Ref: 'Vpc' }, InternetGatewayId: { Ref: 'InternetGateway' } } },
+      PublicSubnetA: { Type: 'AWS::EC2::Subnet', Properties: { VpcId: { Ref: 'Vpc' }, CidrBlock: '10.42.0.0/24', AvailabilityZone: { 'Fn::Select': [0, { 'Fn::GetAZs': '' }] }, MapPublicIpOnLaunch: true, Tags: tags } },
+      PublicSubnetB: { Type: 'AWS::EC2::Subnet', Properties: { VpcId: { Ref: 'Vpc' }, CidrBlock: '10.42.1.0/24', AvailabilityZone: { 'Fn::Select': [1, { 'Fn::GetAZs': '' }] }, MapPublicIpOnLaunch: true, Tags: tags } },
+      PublicRouteTable: { Type: 'AWS::EC2::RouteTable', Properties: { VpcId: { Ref: 'Vpc' }, Tags: tags } },
+      PublicRoute: { Type: 'AWS::EC2::Route', DependsOn: 'VpcGatewayAttachment', Properties: { RouteTableId: { Ref: 'PublicRouteTable' }, DestinationCidrBlock: '0.0.0.0/0', GatewayId: { Ref: 'InternetGateway' } } },
+      SubnetARoute: { Type: 'AWS::EC2::SubnetRouteTableAssociation', Properties: { SubnetId: { Ref: 'PublicSubnetA' }, RouteTableId: { Ref: 'PublicRouteTable' } } },
+      SubnetBRoute: { Type: 'AWS::EC2::SubnetRouteTableAssociation', Properties: { SubnetId: { Ref: 'PublicSubnetB' }, RouteTableId: { Ref: 'PublicRouteTable' } } },
+      AppSecurityGroup: { Type: 'AWS::EC2::SecurityGroup', Properties: { GroupDescription: `${p} app: HTTP from the internet`, VpcId: { Ref: 'Vpc' }, SecurityGroupIngress: [{ IpProtocol: 'tcp', FromPort: { Ref: 'ContainerPort' }, ToPort: { Ref: 'ContainerPort' }, CidrIp: '0.0.0.0/0' }], Tags: tags } },
+      DbSecurityGroup: { Type: 'AWS::EC2::SecurityGroup', Properties: { GroupDescription: `${p} database: PostgreSQL only from the app`, VpcId: { Ref: 'Vpc' }, SecurityGroupIngress: [{ IpProtocol: 'tcp', FromPort: 5432, ToPort: 5432, SourceSecurityGroupId: { Ref: 'AppSecurityGroup' } }], Tags: tags } },
+      DbSubnetGroup: { Type: 'AWS::RDS::DBSubnetGroup', Properties: { DBSubnetGroupDescription: `${p} database subnets`, SubnetIds: [{ Ref: 'PublicSubnetA' }, { Ref: 'PublicSubnetB' }], Tags: tags } },
+      Database: {
+        Type: 'AWS::RDS::DBInstance',
+        DeletionPolicy: 'Delete',
+        Properties: {
+          DBInstanceIdentifier: `${p}-db`, Engine: 'postgres', DBInstanceClass: 'db.t4g.micro', AllocatedStorage: '20', StorageType: 'gp3', StorageEncrypted: true,
+          MasterUsername: 'app',
+          MasterUserPassword: { 'Fn::Join': ['', ['{{resolve:secretsmanager:', { Ref: 'DbSecret' }, ':SecretString:password}}']] },
+          DBName: 'app', PubliclyAccessible: false, DBSubnetGroupName: { Ref: 'DbSubnetGroup' }, VPCSecurityGroups: [{ Ref: 'DbSecurityGroup' }],
+          BackupRetentionPeriod: 1, DeletionProtection: false, Tags: tags,
+        },
+      },
+      DbSecret: { Type: 'AWS::SecretsManager::Secret', Properties: { Name: `${p}/db`, GenerateSecretString: { SecretStringTemplate: '{"username":"app"}', GenerateStringKey: 'password', PasswordLength: 30, ExcludePunctuation: true }, Tags: tags } },
+      ImageRepository: { Type: 'AWS::ECR::Repository', Properties: { RepositoryName: p, ImageScanningConfiguration: { ScanOnPush: true }, Tags: tags } },
+      Cluster: { Type: 'AWS::ECS::Cluster', Properties: { ClusterName: p, Tags: tags } },
+      LogGroup: { Type: 'AWS::Logs::LogGroup', Properties: { LogGroupName: `/bcl/${p}`, RetentionInDays: 14 } },
+      TaskExecutionRole: {
+        Type: 'AWS::IAM::Role',
+        Properties: {
+          AssumeRolePolicyDocument: { Version: '2012-10-17', Statement: [{ Effect: 'Allow', Principal: { Service: 'ecs-tasks.amazonaws.com' }, Action: 'sts:AssumeRole' }] },
+          ManagedPolicyArns: ['arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy'],
+          Policies: [{ PolicyName: 'read-db-secret', PolicyDocument: { Version: '2012-10-17', Statement: [{ Effect: 'Allow', Action: ['secretsmanager:GetSecretValue'], Resource: { Ref: 'DbSecret' } }] } }],
+          Tags: tags,
+        },
+      },
+      TaskDefinition: {
+        Type: 'AWS::ECS::TaskDefinition',
+        Properties: {
+          Family: p, Cpu: '256', Memory: '512', NetworkMode: 'awsvpc', RequiresCompatibilities: ['FARGATE'], ExecutionRoleArn: { 'Fn::GetAtt': ['TaskExecutionRole', 'Arn'] },
+          ContainerDefinitions: [{
+            Name: 'app',
+            Image: { 'Fn::If': ['Bootstrap', 'public.ecr.aws/docker/library/httpd:2.4', { 'Fn::Join': ['', [{ 'Fn::GetAtt': ['ImageRepository', 'RepositoryUri'] }, ':', { Ref: 'ImageTag' }]] }] },
+            PortMappings: [{ ContainerPort: { Ref: 'ContainerPort' } }],
+            Environment: [
+              { Name: 'PORT', Value: { 'Fn::Sub': '${ContainerPort}' } },
+              { Name: 'DB_HOST', Value: { 'Fn::GetAtt': ['Database', 'Endpoint.Address'] } },
+              { Name: 'DB_PORT', Value: { 'Fn::GetAtt': ['Database', 'Endpoint.Port'] } },
+              { Name: 'DB_NAME', Value: 'app' },
+              { Name: 'DB_USER', Value: 'app' },
+            ],
+            Secrets: [{ Name: 'DB_PASSWORD', ValueFrom: { 'Fn::Join': ['', [{ Ref: 'DbSecret' }, ':password::']] } }],
+            LogConfiguration: { LogDriver: 'awslogs', Options: { 'awslogs-group': { Ref: 'LogGroup' }, 'awslogs-region': { Ref: 'AWS::Region' }, 'awslogs-stream-prefix': 'app' } },
+          }],
+          Tags: tags,
+        },
+      },
+      Service: {
+        Type: 'AWS::ECS::Service',
+        DependsOn: 'Database',
+        Properties: {
+          ServiceName: p, Cluster: { Ref: 'Cluster' }, TaskDefinition: { Ref: 'TaskDefinition' }, DesiredCount: 1, LaunchType: 'FARGATE',
+          NetworkConfiguration: { AwsvpcConfiguration: { AssignPublicIp: 'ENABLED', Subnets: [{ Ref: 'PublicSubnetA' }, { Ref: 'PublicSubnetB' }], SecurityGroups: [{ Ref: 'AppSecurityGroup' }] } },
+          Tags: tags,
+        },
+      },
+    },
+    Conditions: { Bootstrap: { 'Fn::Equals': [{ Ref: 'ImageTag' }, 'bootstrap'] } },
+    Outputs: {
+      ImageRepositoryUri: { Value: { 'Fn::GetAtt': ['ImageRepository', 'RepositoryUri'] } },
+      ClusterName: { Value: { Ref: 'Cluster' } },
+      ServiceName: { Value: { Ref: 'Service' } },
+      DatabaseEndpoint: { Value: { 'Fn::GetAtt': ['Database', 'Endpoint.Address'] } },
+      DatabaseSecretName: { Value: { Ref: 'DbSecret' } },
+    },
+  };
+}
+
+export function awsPlannedResources(env: EnvironmentRecord): PlannedResource[] {
+  const t = awsTemplate(env);
+  const purpose: Record<string, string> = {
+    'AWS::EC2::VPC': 'networking: VPC', 'AWS::EC2::InternetGateway': 'networking: internet gateway', 'AWS::EC2::VPCGatewayAttachment': 'networking',
+    'AWS::EC2::Subnet': 'networking: public subnet', 'AWS::EC2::RouteTable': 'networking: route table', 'AWS::EC2::Route': 'networking: internet route',
+    'AWS::EC2::SubnetRouteTableAssociation': 'networking', 'AWS::EC2::SecurityGroup': 'networking: security group',
+    'AWS::RDS::DBSubnetGroup': 'database: subnet group', 'AWS::RDS::DBInstance': 'database: PostgreSQL', 'AWS::SecretsManager::Secret': 'database: generated password',
+    'AWS::ECR::Repository': 'image store', 'AWS::ECS::Cluster': 'hosting: cluster', 'AWS::Logs::LogGroup': 'hosting: logs',
+    'AWS::IAM::Role': 'hosting: task execution role', 'AWS::ECS::TaskDefinition': 'hosting: task definition', 'AWS::ECS::Service': 'hosting: service',
+  };
+  return Object.entries(t.Resources as Record<string, { Type: string }>).map(([name, r]) => ({ kind: r.Type, name, purpose: purpose[r.Type] ?? '' }));
+}

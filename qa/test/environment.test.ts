@@ -1,0 +1,126 @@
+// Tessa tests the test environment Thanos deployed (#111). Uses the local cloud fake and a real Chromium.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { validateEnvironment, writeEnvironment } from '../../thanos/src/record.ts';
+import { apply } from '../../thanos/src/provision.ts';
+import { deploy } from '../../thanos/src/deploy.ts';
+import { localStopHosting } from '../../thanos/src/local.ts';
+import { runTessaOnEnvironment } from '../src/environment.ts';
+import { setupTessa } from '../src/setup.ts';
+
+const SHA = 'c'.repeat(40);
+const sample = join(import.meta.dirname, '..', '..', 'thanos', 'sample-product');
+const story = readFileSync(join(import.meta.dirname, '..', 'fixtures', 'story-notes.md'), 'utf8');
+
+async function product(dir: string) {
+  const { record } = validateEnvironment({ product: 'notes', cloud: 'local', environment: 'test' });
+  await writeEnvironment(dir, record!);
+  return record!;
+}
+
+function run(dir: string, head = SHA) {
+  return runTessaOnEnvironment({ stateDir: dir, product: 'notes', storyMarkdown: story, story: 1, repo: 'BeerCanLabs/bcl-fleet', pr: 1, head_sha: head, artifact_dir: join(dir, 'artifacts') });
+}
+
+test('Tessa setup installs (or finds) the Playwright browser, checks it launches, and records it', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tessa-setup-'));
+  const r = await setupTessa(dir, { install: false });
+  assert.equal(r.launches, true, r.reason);
+  const saved = JSON.parse(readFileSync(join(dir, 'tessa', 'setup.json'), 'utf8'));
+  assert.equal(saved.launches, true);
+});
+
+test('no environment, no deployment, or a failed deploy: Tessa fails and says why', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tessa-env-'));
+  let out = await run(dir);
+  assert.equal(out.result.overall, 'fail');
+  assert.match(out.environment.reason!, /no test environment is recorded for product notes/);
+  await product(dir);
+  out = await run(dir);
+  assert.match(out.environment.reason!, /no deployment by Thanos is recorded/);
+  mkdirSync(join(dir, 'environments', 'notes', 'deployments'), { recursive: true });
+  writeFileSync(join(dir, 'environments', 'notes', 'deployments', 'test.json'), JSON.stringify({ product: 'notes', environment: 'test', cloud: 'local', url: null, sha: SHA, status: 'failed', reason: 'health check failed' }));
+  out = await run(dir);
+  assert.match(out.environment.reason!, /last deploy .* failed: health check failed/);
+  assert.ok(out.result.criteria.every((c) => c.result === 'fail'));
+  assert.match(out.comment, /Not tested: the last deploy/);
+});
+
+test('Tessa runs browser checks and the database integration check against the environment Thanos deployed', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tessa-env-'));
+  const env = await product(dir);
+  await apply(dir, env);
+  try {
+    const d = await deploy({ stateDir: dir, env, sha: SHA, buildDir: sample });
+    assert.equal(d.status, 'deployed', d.reason);
+    const stale = await run(dir, 'd'.repeat(40));
+    assert.equal(stale.result.overall, 'fail');
+    assert.match(stale.environment.reason!, /runs c{40}, not the pull request head d{40}/);
+
+    const out = await run(dir);
+    assert.equal(out.environment.status, 'tested');
+    assert.equal(out.environment.url, d.url);
+    assert.equal(out.result.overall, 'pass', JSON.stringify(out.result.criteria, null, 1));
+    assert.deepEqual(out.result.criteria.map((c) => c.id), ['AC1', 'AC2', 'INT-DB']);
+    assert.match(out.comment, /Thanos-deployed test environment: \*\*pass\*\*/);
+
+    // Data written in one deploy is still there after the next deploy: it lives in the environment database.
+    const d2 = await deploy({ stateDir: dir, env, sha: 'e'.repeat(40), buildDir: sample });
+    assert.equal(d2.status, 'deployed');
+    const notes = await (await fetch(new URL('/api/notes', d2.url!))).json() as { notes: Array<{ text: string }> };
+    assert.ok(notes.notes.some((n) => n.text.startsWith('tessa-integration-')), 'notes persist across deploys');
+  } finally {
+    await localStopHosting(dir, env);
+  }
+});
+
+test('a build whose database is unreachable is recorded as a failed deploy, and Tessa does not pass it', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tessa-env-'));
+  const env = await product(dir);
+  await apply(dir, env);
+  const broken = mkdtempSync(join(tmpdir(), 'broken-build-'));
+  // Same website, but it ignores its database: health says unreachable and nothing is stored.
+  writeFileSync(join(broken, 'server.ts'), [
+    "import { createServer } from 'node:http';",
+    "createServer((req, res) => {",
+    "  if (req.url === '/health') { res.writeHead(503, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ status: 'unhealthy', database: 'unreachable' })); }",
+    "  if (req.url === '/api/notes') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ notes: [] })); }",
+    "  res.writeHead(200, { 'content-type': 'text/html' });",
+    "  res.end('<h1>Notes board</h1><form method=\"post\" action=\"/notes\"><input name=\"text\" id=\"note-text\"><button type=\"submit\" id=\"add-note\">Add note</button></form>');",
+    "}).listen(Number(process.env.PORT), '127.0.0.1');",
+  ].join('\n'));
+  try {
+    const d = await deploy({ stateDir: dir, env, sha: SHA, buildDir: broken });
+    assert.equal(d.status, 'failed');
+    assert.equal(d.database?.reachable, false);
+    const out = await run(dir);
+    assert.equal(out.result.overall, 'fail');
+    assert.match(out.environment.reason!, /failed: the deployed build answers, but its database is not reachable/);
+  } finally {
+    await localStopHosting(dir, env);
+    rmSync(broken, { recursive: true, force: true });
+  }
+});
+
+test('integration check fails when the app answers but does not keep what the UI writes', async () => {
+  const { integrationCheck } = await import('../src/environment.ts');
+  const { createServer } = await import('node:http');
+  const server = createServer((req, res) => {
+    if (req.url === '/health') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ database: 'reachable' })); }
+    if (req.url === '/api/notes') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ notes: [] })); }
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end('<form method="post" action="/notes"><input name="text"><button type="submit">Add note</button></form><h1>Notes board</h1>');
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+  const port = (server.address() as { port: number }).port;
+  try {
+    const r = await integrationCheck('http://127.0.0.1:' + port + '/');
+    assert.equal(r.result, 'fail');
+    assert.ok(r.evidence.some((e) => /not read back from the API/.test(e)), r.evidence.join('; '));
+  } finally {
+    server.close();
+  }
+});

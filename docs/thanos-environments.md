@@ -182,5 +182,20 @@ same portal files.
 
 ## What is verified
 
-See the pull request for this slice: what was run against the local fake, what was planned (dry run) against
-AWS or GCP, and what was not created for real.
+Run on December 20, 2026 on the build machine, on this branch:
+
+- **Local cloud fake, for real:** recorded a `local` environment for a product, planned it, applied it (loopback
+  port, SQLite database, builds directory, Node hosting), deployed the sample database-backed notes website
+  (`thanos/sample-product/`), and the deploy recorded the URL, SHA and database health. Tessa's setup installed
+  and launched Playwright Chromium. Tessa read the recorded URL, passed both browser acceptance criteria and the
+  database integration check (health reports the database reachable; a note added through the UI survived a
+  reload and was read back from the API). Notes persisted across a second deploy.
+- **Refusals, for real:** with no environment, no deployment, a failed deploy, or a deployed SHA different from
+  the pull request head, Tessa failed every criterion and said why. A build whose database was unreachable was
+  recorded as a failed deploy.
+- **GCP, dry run against the real project `submind-matrix`:** `plan` ran `terraform plan` with the signed-in
+  gcloud account and reported 12 resources to create. Nothing was created.
+- **AWS, local only:** the AWS credentials on the build machine were refused (`InvalidClientTokenId`), so `plan`
+  generated the CloudFormation template and validated it as JSON locally. AWS itself did not validate it.
+- **Not run:** no real `apply`, `deploy` or `destroy` on AWS or GCP; no CodeBuild or Cloud Build deploy; the
+  portal readiness list is not yet wired to `thanos readiness`.
