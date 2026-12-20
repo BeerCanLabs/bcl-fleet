@@ -266,3 +266,49 @@ test('a callback from another browser, a refused sign-in, or an unconfirmed pers
     }
   }
 });
+
+test('after sign-in the portal only returns to its own pages, never to another site', async () => {
+  const factory = await fakeFactory();
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const app = portal({ factorySignIn: new FactorySignIn({ factoryUrl: factory.url, publicUrl: base }) });
+  await new Promise<void>((r) => app.listen(port, '127.0.0.1', r));
+  try {
+    for (const rt of ['/\\evil.example', '/\\\\evil.example', '/\t/evil.example', '/\n/evil.example', '//evil.example', '/\\/evil.example']) {
+      const { back, loginCookie } = await factoryRoundTrip(base, rt);
+      const cb = await fetch(base + back.pathname + back.search, { headers: { cookie: loginCookie }, redirect: 'manual' });
+      assert.equal(cb.status, 303);
+      assert.equal(cb.headers.get('location'), '/ui/setup', `returnTo ${JSON.stringify(rt)} must stay on the portal`);
+    }
+    const { back, loginCookie } = await factoryRoundTrip(base, '/ui/products?tab=team');
+    const cb = await fetch(base + back.pathname + back.search, { headers: { cookie: loginCookie }, redirect: 'manual' });
+    assert.equal(cb.headers.get('location'), '/ui/products?tab=team');
+  } finally {
+    app.close();
+    factory.server.close();
+  }
+});
+
+test('a callback from another browser cannot cancel the sign-in the real browser started', async () => {
+  const factory = await fakeFactory();
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const app = portal({ factorySignIn: new FactorySignIn({ factoryUrl: factory.url, publicUrl: base }) });
+  await new Promise<void>((r) => app.listen(port, '127.0.0.1', r));
+  try {
+    const { back, loginCookie } = await factoryRoundTrip(base);
+    const other = await fetch(base + back.pathname + back.search, { headers: { cookie: 'portal_login=someone-else' }, redirect: 'manual' });
+    assert.equal(other.headers.get('location'), '/auth/login?error=signin_failed');
+    assert.equal(cookieOf(other, 'portal_session'), '');
+    const none = await fetch(base + back.pathname + back.search, { redirect: 'manual' });
+    assert.equal(cookieOf(none, 'portal_session'), '');
+    const own = await fetch(base + back.pathname + back.search, { headers: { cookie: loginCookie }, redirect: 'manual' });
+    assert.equal(own.headers.get('location'), '/ui/products');
+    assert.ok(cookieOf(own, 'portal_session'));
+    const replay = await fetch(base + back.pathname + back.search, { headers: { cookie: loginCookie }, redirect: 'manual' });
+    assert.equal(replay.headers.get('location'), '/auth/login?error=signin_failed');
+  } finally {
+    app.close();
+    factory.server.close();
+  }
+});

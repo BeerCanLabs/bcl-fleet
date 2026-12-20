@@ -261,8 +261,18 @@ class ModuleOffWork {
 }
 
 function safeReturnTo(value: string | null): string {
+  // Same-portal paths only. Browsers treat "\" like "/" and drop tabs and newlines, so "/\\evil.example"
+  // or "/<tab>/evil.example" would otherwise leave the portal (open redirect).
   if (!value || !value.startsWith('/') || value.startsWith('//')) return '/ui/setup';
-  return value;
+  if (/[\\\u0000-\u001f\u007f]/.test(value)) return '/ui/setup';
+  try {
+    const base = 'http://portal.local';
+    const u = new URL(value, base);
+    if (u.origin !== base) return '/ui/setup';
+    return u.pathname + u.search + u.hash;
+  } catch {
+    return '/ui/setup';
+  }
 }
 const SIGNOUT_FORM = '<form method="post" action="/auth/logout" style="display:inline;margin-left:.6rem"><button type="submit" style="background:none;border:1px solid rgba(56,189,248,.35);color:inherit;border-radius:8px;padding:2px 10px;font:inherit;cursor:pointer">Sign out</button></form>';
 

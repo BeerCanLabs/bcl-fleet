@@ -163,8 +163,10 @@ export class FactorySignIn {
     const state = params.get('state') ?? '';
     const pending = state ? this.pending.get(state) : undefined;
     if (!pending) return null;
-    this.pending.delete(state); // one use only
+    // Only the browser that started this sign-in can use or cancel it. A callback from another
+    // browser leaves the pending sign-in alone, so it cannot cancel the real person's sign-in.
     if (!browserCookie || browserCookie !== pending.browser) return null;
+    this.pending.delete(state); // one use only
     if (params.get('error')) return null;
     const code = params.get('code') ?? '';
     if (!code) return null;

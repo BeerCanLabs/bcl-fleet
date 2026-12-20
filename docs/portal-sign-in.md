@@ -51,11 +51,15 @@ The portal is an OAuth 2.1 public client of the factory, using the authorization
 4. The factory signs the person in with its own login page if needed, and asks them to approve
    access. It redirects back to `GET /auth/callback?code=...&state=...`.
 5. The callback accepts the answer only when `state` matches a pending sign-in started by this
-   browser, and only once. The portal exchanges the code and the verifier at the factory's token
+   browser, and only once. A callback from another browser is refused and leaves the pending
+   sign-in alone, so it cannot cancel the real person's sign-in. The portal exchanges the code and the verifier at the factory's token
    endpoint, then calls `GET /api/v1/whoami` on the factory API with the access token.
 6. Only a `200` from whoami with a non-empty `actor` creates a portal session. The session's
    principal is that `actor` (for example `user:dale.sackrider`). The portal does not keep the
    factory access token after this check.
+   After sign-in the portal returns only to a page on the portal itself. A return path that a
+   browser would read as another site, such as one starting with `/\\` or containing a backslash,
+   tab or newline, goes to `/ui/setup` instead.
 7. Any failure (refused sign-in, wrong or reused state, failed exchange, whoami not `200`) creates no
    session and shows the sign-in page again with a plain message.
 
