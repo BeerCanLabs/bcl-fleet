@@ -126,6 +126,16 @@ test('phase.duration_hours has no default; a time box is optional and still rang
   assert.equal(resolveConfig({ phase: { budget_usd: 25 } }).phase.duration_hours, null);
 });
 
+test('qa.load defaults match tunables.md and reject an out-of-range error rate', () => {
+  assert.equal(DEFAULTS.qa.load.p95_ms, 500);
+  assert.equal(DEFAULTS.qa.load.error_rate, 0.01);
+  assert.equal(DEFAULTS.qa.load.max_vus, 20);
+  assert.deepEqual(DEFAULTS.qa.load.allowed_hosts, []);
+  assert.deepEqual(validateConfig(DEFAULTS), []);
+  const bad = validateConfig(resolveConfig({ qa: { load: { error_rate: 1.5 } } })).join('\n');
+  assert.match(bad, /qa.load.error_rate/);
+});
+
 test('the old sprint.* keys are refused with a pointer to phase.*', () => {
   const c = resolveConfig({ sprint: { duration_hours: 8 } } as never);
   const errs = validateConfig(c).join('\n');

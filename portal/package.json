@@ -12,7 +12,8 @@
     "validate:story": "node src/dor/cli.ts",
     "epic-map": "node src/epicmap/cli.ts",
     "grooming": "node src/grooming/cli.ts",
-    "ux-groom": "node src/uxgroom/cli.ts"
+    "ux-groom": "node src/uxgroom/cli.ts",
+    "qa-load": "node src/qa-load/cli.ts"
   },
   "dependencies": {
     "yaml": "^2.6.0"

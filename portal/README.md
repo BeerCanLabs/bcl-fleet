@@ -12,6 +12,7 @@ node src/server.ts                          # UI + JSON API stub on :8787
 node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
 node src/grooming/cli.ts view ../process/templates/examples/story.example.md --role design
 node src/uxgroom/cli.ts groom ../process/templates/examples/story-new-screen.example.md --ux-designer
+node src/qa-load/cli.ts suite --url http://127.0.0.1:PORT/health --allow-host 127.0.0.1
 ```
 
 | Area | File | Status |
@@ -32,6 +33,7 @@ node src/uxgroom/cli.ts groom ../process/templates/examples/story-new-screen.exa
 | Factory adapter (gatekeeper delegates) | `src/github/adapters/factory.ts` | Wiring done; `GatekeeperClient` supplied by the harness |
 | Registration UI + JSON API | `src/ui/registration.html`, `src/server.ts` | Stub: no auth (deployment adds its sign-in), no setup-URL callback, in-memory registry |
 | Quality settings + review-round API | `src/ui/quality-settings.html`, `src/server.ts` | `PUT /api/products/:id/config` saves juror count, juror model tier and retry loop count; `POST /api/products/:id/review-rounds` starts a round that uses those values and records `config_version` |
+| Tessa smoke, load and performance checks | `src/qa-load/` | Runs against a preview URL; posts p95 and error rate against thresholds |
 
 Rules this package follows: no secrets in files or config (writes with secret-shaped values return `secret_rejected`),
 no harness host names or ids, every tunable comes from config with code defaults.
