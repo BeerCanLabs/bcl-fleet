@@ -73,6 +73,12 @@ reports the same state.
   `<company>-coder`, `<company>-pr-reviewer`, `<company>-qa` and `<company>-ops-leader`. The one install
   leaves those agents alone and lists any it finds, so an admin can decide what to do with them.
 - It never deletes an agent.
+- An earlier `factory fleet install` could leave out Archie, and its separate Tessa path installed Tessa on her own. The one
+  install adds any of the six that are missing, with the same ids (`<company>-flow`, `-archie`, `-cody`, `-rev`,
+  `-tessa`, `-thanos`).
+- The agents of an earlier one-command install keep running under their old ids, with their old display names and no
+  model set by this install. Nothing moves their GitHub Apps, skills or history to the new ids. An admin decides
+  whether to retire them.
 
 ## Chuck Finley: factory house staff, not a fleet agent
 
@@ -86,13 +92,19 @@ Chuck Finley handles budget governance as factory house staff. The fleet does no
   `agents.read`). A house-staff agent is marked `houseStaff: true` in that list. The factory's house staff
   Chuck Finley has the agent id `finley`.
   The install reports one of these results:
-  - **available**: `finley` is in the list, is marked house staff, and is not in the `ERROR` state.
+  - **available**: `finley` is in the list, is marked house staff, and is not in the `ERROR` state, retired,
+    `PAUSED` or `ISOLATED`.
   - **not available**: `finley` is not registered. The report says a factory admin admits Chuck Finley with the
     factory's one-action Chuck Finley admission.
   - **not available**: `finley` is registered but is not marked as house staff.
   - **not available**: `finley` is in the `ERROR` state.
+  - **not available**: `finley` is retired (state `RETIRED_PENDING_PURGE` or `PURGED`, or marked retired). A retired agent
+    stays in the list until it is purged. The report says a factory admin admits him again.
+  - **not available**: `finley` is `PAUSED` or `ISOLATED`.
   - **unknown**: the list could not be read (for example, the signed-in person may not read agents). The report
     says so.
+
+  Chuck Finley does not need a model of his own for his budget jobs, so a missing model does not make him unavailable.
 
   An unavailable or unknown Finley is reported. It does not undo the agent install. The install exits non-zero,
   because setup is not complete until Chuck Finley is confirmed available.

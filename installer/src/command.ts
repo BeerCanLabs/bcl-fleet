@@ -293,7 +293,7 @@ async function statusCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: Comm
   const setup = await setupReport(transport, record.company, definition);
   payload.setup = { finley: setup.finley, agents: setup.agents };
   if (!o.json) out(io, `\n${setup.text}`);
-  if (setup.finley.status !== 'available' && code === EXIT.ok) code = EXIT.check;
+  if ((setup.finley.status !== 'available' || setup.agents.some((a) => !a.model)) && code === EXIT.ok) code = EXIT.check;
   if (o.json) out(io, `${JSON.stringify(payload, null, 2)}\n`);
   return code;
 }

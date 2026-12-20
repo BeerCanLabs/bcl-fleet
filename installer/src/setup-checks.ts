@@ -79,6 +79,15 @@ export async function checkFinley(t: FactoryTransport): Promise<FinleyCheck> {
   if (state === 'ERROR') {
     return { status: 'not-available', detail: 'Chuck Finley is registered as house staff but is in the ERROR state' };
   }
+  // A retired Finley stays in the factory's agent list until it is purged, so being listed is not enough.
+  const retired = (finley.retiredAt !== undefined && finley.retiredAt !== null)
+    || (state !== undefined && (state.startsWith('RETIRED') || state === 'PURGED'));
+  if (retired) {
+    return { status: 'not-available', detail: 'Chuck Finley is registered as house staff but is retired' + (state ? ' (state ' + state + ')' : '') + ". A factory admin admits him again with the factory's one-action Chuck Finley admission." };
+  }
+  if (state === 'PAUSED' || state === 'ISOLATED') {
+    return { status: 'not-available', detail: 'Chuck Finley is registered as house staff but is ' + state.toLowerCase() + '. A factory admin resumes him.' };
+  }
   return { status: 'available', detail: `Chuck Finley is available from the factory house staff${state ? ` (state ${state})` : ''}` };
 }
 

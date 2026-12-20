@@ -113,6 +113,26 @@ test('reports Finley not available when finley is registered but is not house st
   });
 });
 
+test('reports Finley not available when he is retired or paused, and available without a model', async () => {
+  for (const row of [
+    { id: 'finley', name: 'Chuck Finley', houseStaff: true, state: 'RETIRED_PENDING_PURGE' },
+    { id: 'finley', name: 'Chuck Finley', houseStaff: true, state: 'PURGED' },
+    { id: 'finley', name: 'Chuck Finley', houseStaff: true, state: 'IDLE', retiredAt: '2026-12-01T00:00:00Z' },
+    { id: 'finley', name: 'Chuck Finley', houseStaff: true, state: 'PAUSED' },
+    { id: 'finley', name: 'Chuck Finley', houseStaff: true, state: 'ISOLATED' },
+  ]) {
+    await withFactory({ registryExtra: [row] }, async (url) => {
+      const { result, out } = await install(url);
+      assert.equal(result.code, 3, out);
+      assert.match(out, /Chuck Finley \(factory house staff\): not-available/);
+    });
+  }
+  await withFactory({ registryExtra: [{ id: 'finley', name: 'Chuck Finley', houseStaff: true, state: 'SLEEPING', model: null }] }, async (url) => {
+    const { out } = await install(url);
+    assert.match(out, /Chuck Finley \(factory house staff\): available/);
+  });
+});
+
 test('lists agents from an earlier install, including an earlier Finley fleet agent, and leaves them alone', async () => {
   await withFactory({
     registryExtra: [
