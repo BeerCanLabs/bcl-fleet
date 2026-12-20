@@ -16,10 +16,11 @@ PM (`product_owner`) and the tech lead (`tech_lead`) unless a team is given.
 ## Who may change the team or the approval rule
 
 Only a signed-in person may change a product's team (`PUT /api/products/:id/team`) or its product config,
-including `approval_rule` (`PUT /api/products/:id/config`). That person must already be a member of **that
-product's** team. If the product has no team yet, the signed-in person who registered it may set the team, if
-that person is recorded; otherwise the change is refused. Anyone not signed in gets 401. A signed-in person who
-is not on the team gets 403.
+including `approval_rule` (`PUT /api/products/:id/config`). That person must be either the **product owner on that product's team**
+(a team member whose role is `product_owner`) or the **recorded owner** of the product: the signed-in person who
+registered it through the portal, even if they named someone else as PM and are not on the team. Other team
+members, such as the tech lead or a designer, may not change the team or the approval rule. Anyone not signed in
+gets 401. A signed-in person who is neither the product owner on the team nor the recorded owner gets 403.
 
 Registration may set the team only for a signed-in person, and only for their own team: the signed-in person
 must be on the team they give. `POST /api/products` from someone not signed in ignores a `team` in the body and
