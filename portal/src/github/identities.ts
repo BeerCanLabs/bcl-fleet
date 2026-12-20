@@ -4,11 +4,13 @@
 import type { FleetIdentity, GitHubPermissions } from '../../../access/interface.ts';
 
 /** Process minimum per identity (process/roles.md). An instance may add permissions, never remove these. */
-export const REQUIRED_PERMISSIONS: Record<'flow' | 'cody' | 'rev' | 'archie', GitHubPermissions> = {
+export const REQUIRED_PERMISSIONS: Record<'flow' | 'cody' | 'rev' | 'archie' | 'uxDesigner', GitHubPermissions> = {
   flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read' },
   cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read' },
   rev: { metadata: 'read', contents: 'read', pull_requests: 'write', checks: 'read', statuses: 'read' },
   archie: { metadata: 'read', contents: 'read', issues: 'write' },
+  // Comment on stories and post a UX verdict. No contents write: cannot merge. No deploy permissions.
+  uxDesigner: { metadata: 'read', contents: 'read', issues: 'write', pull_requests: 'write' },
 };
 
 export const REQUIRED_IDENTITIES: FleetIdentity[] = ['flow', 'cody', 'rev'];
@@ -19,8 +21,10 @@ export interface IdentityApp {
   appSlug: string;
 }
 
-export function identitiesFor(optionalAgents: string[]): FleetIdentity[] {
-  return [...REQUIRED_IDENTITIES, ...optionalAgents.filter((a) => a === 'archie')];
+export function identitiesFor(optionalAgents: string[], uxDesignerOn = false): FleetIdentity[] {
+  const ids: FleetIdentity[] = [...REQUIRED_IDENTITIES, ...optionalAgents.filter((a) => a === 'archie')];
+  if (uxDesignerOn) ids.push('uxDesigner');
+  return ids;
 }
 
 export function requiredPermissions(identity: FleetIdentity): GitHubPermissions {

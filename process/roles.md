@@ -7,8 +7,11 @@
 | Coder | **Cody** | yes | Implements one Ready story per PR; fixes kept blocker/bug findings | Approve or merge its own PR |
 | Reviewer | **Rev** | yes | Runs the quality gate (see quality-dial.md); posts the verdict; approves on clean; runs the pin check on a deploy-repo pull request and approves a pin-only head with no jurors | Write the code it reviews; approve as the author's identity |
 | Architect | **Archie** | no | Spikes, grooming, breaks a PRD into epics and stories, writes the epic map **data file** (slices, dependencies, demo lines, phases) and runs the validator and renderer on it ([epic-map.md](epic-map.md)), deploy-gate decisions | Merge, approve a map, hand-edit the generated SVG or table |
+| UX Designer | **UX Designer** | no | Adds UX acceptance criteria at grooming, asks for a mockup of any new screen, and posts a UX verdict on UI pull requests (see [skills/ux-designer](../skills/ux-designer/)) | Merge, deploy, make product decisions that belong to the product owner |
 | Ops | Thanos | later | Deploy, watchdog, diagnose-and-ticket | Bypass deploy approval |
 | Treasurer | Finley | later | Cost reporting and budget holds | Spend |
+
+UX Designer is optional and **off unless configured**. The enablement key is `fleet.uxDesigner` ([tunables.md](tunables.md)): unset or `null` means the role is off, and a fleet that does not set it works as it does today. Setting `fleet.uxDesigner` to an object turns the role on. The instance picks the model; `fleet.uxDesigner.model` stays unset until the product or instance chooses one. Whether a UX verdict is required or advisory is still undecided: `fleet.uxDesigner.verdict` stays unset until that choice is made.
 
 Identity rule: each role that writes to GitHub acts as its own identity (for example a separate GitHub App or
 bot), so authorship and approval are never the same identity. See `access/`.

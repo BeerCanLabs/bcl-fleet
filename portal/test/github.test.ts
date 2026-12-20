@@ -21,6 +21,18 @@ test('one install link per identity; archie only when enabled', () => {
   assert.ok('error' in (withArchie.at(-1) ?? {}));
 });
 
+test('UX Designer identity is absent unless configured; permissions cannot merge or deploy', () => {
+  assert.deepEqual(identitiesFor([]), ['flow', 'cody', 'rev']);
+  assert.equal(identitiesFor([], false).includes('uxDesigner'), false);
+  assert.equal(identitiesFor([], true).at(-1), 'uxDesigner');
+  const p = REQUIRED_PERMISSIONS.uxDesigner;
+  assert.equal(p.contents, 'read');
+  assert.equal(p.issues, 'write');
+  assert.equal(p.pull_requests, 'write');
+  assert.equal(p.actions, undefined);
+  assert.notEqual(p.contents, 'write');
+});
+
 test('write satisfies read; missing permissions listed', () => {
   assert.deepEqual(missingPermissions({ contents: 'read' }, { contents: 'write' }), []);
   assert.deepEqual(missingPermissions({ contents: 'write', issues: 'read' }, { contents: 'read' }), ['contents:write', 'issues:read']);

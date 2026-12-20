@@ -89,6 +89,10 @@ hosts. An empty list refuses every target.
 |---|---|---|---|
 | `repos.max_per_product` | int | `1` | v1 limit; raise when multi-repo is supported. |
 | `agents.optional` | list | `[]` | Optional agents enabled, e.g. `archie`. |
+| `fleet.uxDesigner` | object \| unset | unset | Optional UX Designer role. Unset or `null` means the role is off. An object turns it on. |
+| `fleet.uxDesigner.name` | string | `UX Designer` | Display name when the role is on. |
+| `fleet.uxDesigner.model` | string \| unset | unset | Model the UX Designer runs on. The instance picks; this product does not invent a choice. |
+| `fleet.uxDesigner.verdict` | `required` \| `advisory` \| unset | unset | Whether a UX verdict is required or advisory. Still undecided; leave unset until the product owner chooses. |
 
 ## Name mapping to draft PR #2
 

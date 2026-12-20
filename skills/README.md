@@ -18,5 +18,6 @@ See [SKILL_SPEC.md](SKILL_SPEC.md) for the format.
 | [aws-deploy/](aws-deploy/) | Deploy a merged head to an AWS target the adopter declares | contract draft |
 | [draft/](draft/) | DRAFT (Deployable Reference Architecture Framework) integration | open question |
 | [qa-load/](qa-load/) | Tessa smoke, load and performance checks against a preview endpoint | reference implementation in `portal/src/qa-load` |
+| [ux-designer/](ux-designer/) | UX Designer: add UX criteria, ask for mockups, post UX verdicts. Cannot merge, deploy, or make product decisions | contract draft |
 
 Shared rule files used by skills live in `process/` (severity rubric, DoR, quality dial).
