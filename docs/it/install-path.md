@@ -168,8 +168,10 @@ clouds. `GET /api/v1/health` returns only `status` and `privateHealthPort`, so i
   4. Otherwise the cloud is reported as **unknown**. The install still runs, because nothing it does depends on
      the cloud.
 
-  When the operator gives a cloud and the factory reports a different one, the install says so and uses the cloud
-  the factory reports.
+  The cloud the operator gives comes before the local deployment record: when the factory does not say which cloud
+  it runs on, `--cloud` is used even if a local deployment record names another cloud, and the install notes the
+  difference. When the operator gives a cloud and the factory reports a different one, the install says so and uses
+  the cloud the factory reports.
 - **Secrets by reference, never by value.** The fleet agents' credentials are referenced by their Keymaster names.
   The install never reads, writes or prints a secret value, and never calls AWS Secrets Manager or GCP Secret
   Manager itself. On a factory in GCP the report says the references are kept in GCP Secret Manager behind
@@ -183,6 +185,12 @@ clouds. `GET /api/v1/health` returns only `status` and `privateHealthPort`, so i
   `{ agentId, summary, credentials: [...] }`, and each entry has a `status` (`present`, `missing`,
   `needs_consent`, `missing_scopes` or `needs_reconsent`). A reference counts as present only when its status is
   `present`. A factory that lists only present names counts each listed name as present.
+  The factory lists only the credentials an agent declares, and an agent's GitHub App secrets
+  (`GITHUB_APP_<AGENT_ID>_ID`, `_PRIVATE_KEY`, `_SLUG`) are stored by the factory's GitHub App setup without being
+  declared, so on a real factory they do not appear in that list. The install therefore also counts an agent's
+  GitHub App id and private key references as present when
+  `GET /api/v1/keymaster/agents/<id>/github-app/installations` answers `configured: true`, which the factory does
+  when the agent's app slug is stored (the slug is stored together with the app id and private key).
 - **GitHub App state.** `GET /api/v1/keymaster/agents/<id>/github-app/installations` answers
   `{ agentId, configured, owners: [{ org, installed, repositories, permissions }] }`. The app counts as created
   when `configured` is true, and the installed repos are the repos listed under each owner. The older answer
