@@ -40,7 +40,8 @@ An Initiative Map is informational only and has no approval gate. Only the neste
 
 1. **PRD or roadmap arrives.** The product team brings intent, not a task list. The structured form is [templates/prd.md](templates/prd.md).
 2. **Archie breaks it into epics.** Archie proposes each epic and its epic map and sends the packet to the team for approval ([grooming.md](grooming.md#archie-proposes-epics-from-a-prd)). The team agrees on each epic and on the **client-facing business outcome** that epic delivers. No epic without that outcome. If the work needs 2 or more epics for one coherent outcome, Archie names an Initiative above them; if it fits in 1 epic, there is no Initiative ([Initiative](#initiative)).
-3. **Each epic becomes user stories**, split into:
+3. **The product team approves the epic and the map.** An approval counts only under [approval.md](approval.md). Until the epic and its map are approved at their current versions, Archie refuses to break the epic into stories ([grooming.md](grooming.md#only-approved-epics-move-on)).
+4. **Each approved epic becomes user stories**, split into:
    - **Asked-for value**: what the client asked to see.
    - **Prerequisites**: work the client needs but did not ask for (for example, sign-in). These sit on the map explicitly so they are not a surprise.
    Each story is tagged `frontend` or `backend`. When a feature needs both an API and a UI, the contract story

@@ -17,6 +17,8 @@ import { gateQaResult } from './qa/gate.ts';
 import { type ReviewRoundRecord, startReviewRound } from './config/review-round.ts';
 import { InMemoryProductRegistry, slugify } from './registry/product.ts';
 import { type TeamMember } from './registry/product.ts';
+import { GroomingWorkspace } from './grooming/workspace.ts';
+import { formatBreakdown } from './grooming/breakdown.ts';
 import { InMemoryApprovalStore } from './approval/store.ts';
 import type { ApprovalInput } from './approval/count.ts';
 import { type IdentityApp, identitiesFor, installLinks } from './github/identities.ts';
@@ -130,6 +132,7 @@ export interface PortalDeps {
   /** Starts a Flow run with the signed-in person's authorization. The portal never creates repos or boards. */
   flowRunner?: FlowRunner;
   approvals?: InMemoryApprovalStore;
+  grooming?: GroomingWorkspace;
 }
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
 const MODULE_OFF: StartedFleet = {
@@ -297,7 +300,8 @@ export function createPortal(deps: PortalDeps) {
     return fleetReady;
   };
   const sessions = deps.sessions ?? new MemorySessionStore();
-  const approvals = deps.approvals ?? new InMemoryApprovalStore();
+  const grooming = deps.grooming ?? new GroomingWorkspace({ approvals: deps.approvals });
+  const approvals = deps.approvals ?? grooming.approvals;
   const settings = deps.settings ?? new MemoryFleetSettingsStore();
   const adminStore = deps.adminSettings ?? new InMemoryAdminSettingsStore();
   const fetchFn = deps.fetch ?? globalThis.fetch;
@@ -864,6 +868,68 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         }
       }
 
+      if (parts[3] === 'grooming') {
+        // Grooming reads and writes need a signed-in session. The actor is the signed-in person.
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        const actor = session.principal;
+        if (req.method === 'POST' && parts[4] === 'propose' && parts.length === 5) {
+          const input = (await body(req)) as { prd?: string; start_number?: number };
+          const record = grooming.propose({
+            productId: id,
+            prd: String(input.prd ?? ''),
+            team: product.team ?? [],
+            approval_rule: config.approval_rule,
+            start_number: input.start_number,
+          });
+          return send(res, 201, {
+            productId: id,
+            status: record.proposal.status,
+            packet: record.proposal.packet,
+            epics: record.proposal.epics.map((e) => e.number),
+          });
+        }
+        if (req.method === 'GET' && parts.length === 4) {
+          try {
+            const record = grooming.view(id, actor);
+            return send(res, 200, {
+              productId: id,
+              status: record.proposal.status,
+              packet: record.proposal.packet,
+              epics: record.proposal.epics.map((e) => ({ number: e.number, title: e.title })),
+              breakdowns: record.breakdowns,
+            });
+          } catch (err) {
+            const code = (err as { code?: string }).code;
+            if (code === 'grooming_forbidden' || code === 'grooming_not_found')
+              return send(res, 404, { error: 'grooming_not_found' });
+            throw err;
+          }
+        }
+        if (req.method === 'POST' && parts[4] === 'epics' && parts[6] === 'approve' && parts.length === 7) {
+          const epicNumber = Number(parts[5]);
+          const input = (await body(req)) as { actor?: string; role?: string };
+          // The approver is the signed-in person; an actor named in the body is ignored.
+          const result = grooming.approveEpic({
+            productId: id,
+            epicNumber,
+            actor,
+            role: input.role,
+          });
+          return send(res, 201, result);
+        }
+        if (req.method === 'POST' && parts[4] === 'epics' && parts[6] === 'breakdown' && parts.length === 7) {
+          const epicNumber = Number(parts[5]);
+          try {
+            const breakdown = grooming.breakdown(id, epicNumber);
+            return send(res, 200, { ...breakdown, text: formatBreakdown(breakdown) });
+          } catch (err) {
+            const code = (err as { code?: string }).code;
+            if (code === 'epic_unapproved') return send(res, 409, errorBody(err));
+            throw err;
+          }
+        }
+      }
+
       if (req.method === 'GET' && parts[3] === 'config')
         return send(res, 200, { productId: id, version: latest?.version ?? 0, overrides: latest?.overrides ?? {}, resolved: config });
       if (req.method === 'PUT' && parts[3] === 'config') {
@@ -904,8 +970,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const stories: StoryToCheck[] = (input.stories ?? []).map((s) => {
           const ctx: EpicContext = {};
           if (typeof s.epic === 'string') { ctx.epic = parseFrontMatter(s.epic); ctx.epic_markdown = s.epic; }
+          else if (s.epic) ctx.epic = s.epic as Record<string, unknown>;
           if (s.epicReview) ctx.review = s.epicReview;
-          else if (s.epic) ctx.epic = s.epic;
           if (typeof s.map === 'string') ctx.map = parseEpicMap(s.map);
           else if (s.map) ctx.map = s.map as never;
           ctx.approval = {
@@ -928,8 +994,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (code === 'lookup_unavailable') return send(res, 503, errorBody(err));
       if (code === 'request_not_found') return send(res, 404, errorBody(err));
       const status =
-        code === 'product_not_found' || code === 'cost_not_found' || code === 'item_not_found' ? 404
-        : code && /billing_not_approved|billing_withdrawn|product_not_active|billing_forbidden/.test(code) ? 409
+        code === 'product_not_found' || code === 'cost_not_found' || code === 'item_not_found' || code === 'grooming_not_found' || code === 'grooming_forbidden' ? 404
+        : code && /billing_not_approved|billing_withdrawn|product_not_active|billing_forbidden|epic_unapproved/.test(code) ? 409
         : code && /invalid|rejected|required|module_off|forbidden|unpriced|unavailable|missing/.test(code) ? 400
         : 500;
       send(res, status, errorBody(err));

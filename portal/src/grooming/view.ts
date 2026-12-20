@@ -138,7 +138,7 @@ export function viewForRole(item: GroomingItem, role: GroomingRole, rule?: Appro
   if (required.length) {
     sections.push({
       heading: 'Approval rule',
-      body: `Roles whose approval counts: ${required.join(', ')}. Counting is done by the approve slice.`,
+      body: `Roles whose approval counts: ${required.join(', ')}. Only approved epics move on.`,
     });
   }
   const view = {
