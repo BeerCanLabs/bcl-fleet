@@ -89,10 +89,14 @@ import { parseEpicMap } from './epicmap/validate.ts';
 import { parseFrontMatter, type EpicContext } from './dor/validate.ts';
 import { checkStories, type StoryToCheck } from './quality/loop.ts';
 import { MapCommentStore, type CommentTarget } from './maps/comments.ts';
-import { getCatalogMap, targetExists } from './maps/catalog.ts';
+import { targetExists } from './maps/catalog.ts';
 import { mapsIndexPage, portalMapForComments, renderPortalMap } from './maps/page.ts';
 import { MapRevisionStore } from './maps/revisions.ts';
 import { reviseEpicMapFromComments } from './maps/revise.ts';
+import { MapLockStore, LockError } from './maps/lock.ts';
+import { resolveProductMap } from './maps/resolve.ts';
+import { holdsDecisionAuthority } from './approval/authority.ts';
+import { classifyApproval } from './approval/count.ts';
 
 export interface PortalDeps {
   registry: InMemoryProductRegistry;
@@ -147,6 +151,7 @@ export interface PortalDeps {
   drafts?: DraftStore;
   comments?: MapCommentStore;
   revisions?: MapRevisionStore;
+  locks?: MapLockStore;
 }
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
 const MODULE_OFF: StartedFleet = {
@@ -273,6 +278,7 @@ function mapLinks(productId: string, draft: DraftRevision, kind: 'initiative' | 
 function publishAfterSubmit(opts: {
   intake: ArchieIntakeStore;
   drafts: DraftStore;
+  revisions?: MapRevisionStore;
   productId: string;
   productName: string;
   actor: string;
@@ -296,6 +302,16 @@ function publishAfterSubmit(opts: {
       epicCount: draft.epics.length,
       hasInitiative: Boolean(draft.initiative),
     }) ?? opened;
+    if (opts.revisions) {
+      for (const map of draft.maps) {
+        opts.revisions.seed({
+          productId: opts.productId,
+          mapId: `epic-${map.epicNumber}`,
+          data: map.json,
+          summary: [`Archie published draft epic map revision ${draft.revision}.`],
+        });
+      }
+    }
     return { session, draft };
   } catch (err) {
     opts.intake.drop(opened.id);
@@ -443,6 +459,7 @@ export function createPortal(deps: PortalDeps) {
 
   const comments = deps.comments ?? new MapCommentStore();
   const revisions = deps.revisions ?? new MapRevisionStore();
+  const locks = deps.locks ?? new MapLockStore();
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://portal.local');
@@ -679,6 +696,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             const published = publishAfterSubmit({
               intake,
               drafts,
+              revisions,
               productId: saved.productId,
               productName: saved.name,
               actor: session.principal,
@@ -749,6 +767,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             productId: product.productId,
             productName: product.name,
             actor: session.principal,
+            drafts,
+            locks,
           }));
         }
         const mapId = parts[4] ?? '';
@@ -766,6 +786,10 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             actor: session.principal,
             revision,
             revisions,
+            drafts,
+            locks,
+            team: product.team ?? [],
+            authorityRoles: resolveConfig((await deps.configs.latest(product.productId))?.overrides ?? {}).approval_rule.roles,
           });
           if (!page) return send(res, 404, { error: 'not_found' });
           return html(res, 200, page);
@@ -811,6 +835,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             const published = publishAfterSubmit({
               intake,
               drafts,
+              revisions,
               productId: product.productId,
               productName: product.name,
               actor: session.principal,
@@ -1116,17 +1141,19 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const revision = requested ? Number(requested) : undefined;
         if (requested && (!Number.isInteger(revision) || (revision ?? 0) < 1))
           return send(res, 400, { error: 'comment_invalid', errors: ['revision must be a positive integer'] });
-        const catalog = portalMapForComments({ productId: id, mapId, revision, revisions }) ?? getCatalogMap(mapId);
+        const catalog = portalMapForComments({ productId: id, mapId, revision, revisions, drafts });
         if (!catalog) return send(res, 404, { error: 'not_found' });
         const currentRevision = catalog.map.kind === 'epic-map'
-          ? (revision ?? revisions.current(id, mapId).revision)
+          ? (revision ?? revisions.current(id, mapId, catalog.data).revision)
           : 1;
         if (req.method === 'GET') {
           const list = comments.list(id, mapId, team, actor, catalog.map.kind === 'epic-map' ? currentRevision : undefined);
           return send(res, 200, { productId: id, mapId, revision: currentRevision, comments: list });
         }
         if (req.method === 'POST') {
-          if (catalog.map.kind === 'epic-map' && currentRevision !== revisions.current(id, mapId).revision)
+          if (locks.isLocked(id, mapId))
+            return send(res, 409, { error: 'map_locked', errors: ['this epic map is locked'] });
+          if (catalog.map.kind === 'epic-map' && currentRevision !== revisions.current(id, mapId, catalog.data).revision)
             return send(res, 409, { error: 'comment_invalid', errors: ['comment on the current epic map revision'] });
           const input = (await jsonBody(req)) as { target?: CommentTarget; text?: string };
           const target = {
@@ -1154,13 +1181,16 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const team = product.team ?? [];
         comments.list(id, parts[4] ?? '', team, actor);
         const mapId = parts[4] ?? '';
-        const catalog = getCatalogMap(mapId);
+        const catalog = resolveProductMap({ productId: id, mapId, drafts });
         if (!catalog || catalog.map.kind !== 'epic-map') return send(res, 404, { error: 'not_found' });
-        const list = revisions.list(id, mapId);
+        const list = revisions.list(id, mapId, catalog.data);
+        const lock = locks.get(id, mapId);
         return send(res, 200, {
           productId: id,
           mapId,
           current: list[list.length - 1]!.revision,
+          locked: Boolean(lock),
+          lock,
           revisions: list.map((r) => ({
             revision: r.revision,
             summary: r.summary,
@@ -1170,14 +1200,79 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         });
       }
 
+      if (parts[3] === 'maps' && parts[5] === 'approve' && parts.length === 6 && req.method === 'POST') {
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        const actor = session.principal;
+        const team = product.team ?? [];
+        const mapId = parts[4] ?? '';
+        const catalog = resolveProductMap({ productId: id, mapId, drafts });
+        if (!catalog || catalog.map.kind !== 'epic-map') return send(res, 404, { error: 'not_found' });
+        if (!(team.some((member) => member.id === actor)))
+          return send(res, 404, { error: 'comment_forbidden' });
+        const existing = locks.get(id, mapId);
+        if (existing) return send(res, 409, { error: 'map_locked', errors: [`this epic map is already locked at revision ${existing.revision}`], lock: existing });
+        const current = revisions.current(id, mapId, catalog.data);
+        const input = (await jsonBody(req)) as { revision?: number };
+        const revision = Number(input.revision ?? current.revision);
+        if (!Number.isInteger(revision) || revision < 1)
+          return send(res, 400, { error: 'approval_invalid', errors: ['revision must be a positive integer'] });
+        if (revision !== current.revision)
+          return send(res, 409, { error: 'approval_invalid', errors: ['approve the current stored revision the team agreed on'] });
+        const authority = holdsDecisionAuthority(team, actor, config.approval_rule.roles);
+        const decision = classifyApproval(
+          { memberId: actor, role: authority.role ?? undefined, version: revision },
+          team,
+          { roles: config.approval_rule.roles },
+          current.revision,
+        );
+        if (!authority.allowed || !decision.counts) {
+          throw new LockError('approval_refused', [authority.reason || decision.reason]);
+        }
+        const flow = flowRunner.takeOverApprovedMap
+          ? await flowRunner.takeOverApprovedMap({
+            product,
+            mapId,
+            revision,
+            authorization: { principal: actor, sessionId: session.id },
+          })
+          : {
+            runId: '',
+            state: 'failed' as const,
+            progress: 'Flow could not take over the approved map.',
+            failure: 'No harness is configured to start a Flow run.',
+            startedBy: actor,
+          };
+        const lock = locks.lock({
+          productId: id,
+          mapId,
+          revision,
+          approvedBy: actor,
+          role: authority.role ?? '',
+          lockedAt: new Date().toISOString(),
+          flow,
+        });
+        return send(res, 201, {
+          productId: id,
+          mapId,
+          revision: lock.revision,
+          locked: true,
+          approvedBy: lock.approvedBy,
+          role: lock.role,
+          flow: lock.flow,
+          href: `/ui/products/${id}/maps/${mapId}`,
+        });
+      }
+
       if (parts[3] === 'maps' && parts[5] === 'send-to-archie' && parts.length === 6 && req.method === 'POST') {
         if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
         const actor = session.principal;
         const team = product.team ?? [];
         const mapId = parts[4] ?? '';
-        const catalog = getCatalogMap(mapId);
+        const catalog = resolveProductMap({ productId: id, mapId, drafts });
         if (!catalog || catalog.map.kind !== 'epic-map') return send(res, 404, { error: 'not_found' });
-        const current = revisions.current(id, mapId);
+        if (locks.isLocked(id, mapId))
+          return send(res, 409, { error: 'map_locked', errors: ['this epic map is locked'] });
+        const current = revisions.current(id, mapId, catalog.data);
         const pending = comments.unsent(id, mapId, team, actor, current.revision);
         const revised = reviseEpicMapFromComments(current.data, pending);
         const published = revisions.publish({
@@ -1380,8 +1475,9 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (code === 'lookup_unavailable') return send(res, 503, errorBody(err));
       if (code === 'request_not_found') return send(res, 404, errorBody(err));
       const status =
-        code === 'product_not_found' || code === 'cost_not_found' || code === 'item_not_found' || code === 'grooming_not_found' || code === 'grooming_forbidden' || code === 'draft_not_found' || code === 'map_not_found' || code === 'comment_forbidden' || code === 'comment_not_found' ? 404
-        : code && /billing_not_approved|billing_withdrawn|product_not_active|billing_forbidden|epic_unapproved/.test(code) ? 409
+        code === 'product_not_found' || code === 'cost_not_found' || code === 'item_not_found' || code === 'grooming_not_found' || code === 'approval_refused' ? 403
+        : code === 'grooming_forbidden' || code === 'draft_not_found' || code === 'map_not_found' || code === 'comment_forbidden' || code === 'comment_not_found' ? 404
+        : code && /billing_not_approved|billing_withdrawn|product_not_active|billing_forbidden|epic_unapproved|map_locked/.test(code) ? 409
         : code && /invalid|rejected|required|module_off|forbidden|unpriced|unavailable|missing/.test(code) ? 400
         : 500;
       send(res, status, errorBody(err));
@@ -1404,6 +1500,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     configs: new FileConfigStore(dataDir),
     comments: new MapCommentStore({ dataDir }),
     revisions: new MapRevisionStore({ dataDir }),
+    locks: new MapLockStore({ dataDir }),
     apps: [], // supply from instance config
     inspector: unconfiguredInspector,
     actor: () => 'local-dev',

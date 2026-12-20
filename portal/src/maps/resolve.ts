@@ -1,0 +1,73 @@
+// Resolve catalog maps and maps Archie drafted from a submitted PRD.
+
+import { normalizeMap } from '../../../packages/map-design-system/src/model.ts';
+import type { DraftRevision, DraftStore } from '../intake/drafts.ts';
+import { getCatalogMap, listCatalogMaps, parentInitiative, type CatalogMap } from './catalog.ts';
+
+export function draftMapId(epicNumber: number): string {
+  return `epic-${epicNumber}`;
+}
+
+export function resolveProductMap(opts: {
+  productId: string;
+  mapId: string;
+  drafts?: DraftStore;
+}): CatalogMap | null {
+  const catalog = getCatalogMap(opts.mapId);
+  if (catalog) return catalog;
+  const draft = opts.drafts?.current(opts.productId) ?? null;
+  if (!draft) return null;
+  return catalogFromDraft(opts.mapId, draft);
+}
+
+export function catalogFromDraft(mapId: string, draft: DraftRevision): CatalogMap | null {
+  if (mapId === 'initiative' && draft.initiative) {
+    return {
+      mapId,
+      file: 'initiative.json',
+      data: draft.initiative,
+      map: normalizeMap(draft.initiative),
+    };
+  }
+  const match = /^epic-(\d+)$/.exec(mapId);
+  if (!match) return null;
+  const found = draft.maps.find((map) => map.epicNumber === Number(match[1]));
+  if (!found) return null;
+  return {
+    mapId,
+    file: found.file,
+    data: found.json,
+    map: normalizeMap(found.json),
+  };
+}
+
+export function listProductMaps(productId: string, drafts?: DraftStore): CatalogMap[] {
+  const maps = listCatalogMaps();
+  const draft = drafts?.current(productId);
+  if (!draft) return maps;
+  if (draft.initiative) {
+    const initiative = catalogFromDraft('initiative', draft);
+    if (initiative && !maps.some((item) => item.mapId === 'initiative')) maps.push(initiative);
+  }
+  for (const item of draft.maps) {
+    const mapId = draftMapId(item.epicNumber);
+    if (maps.some((existing) => existing.mapId === mapId)) continue;
+    const resolved = catalogFromDraft(mapId, draft);
+    if (resolved) maps.push(resolved);
+  }
+  return maps;
+}
+
+export function parentProductInitiative(opts: {
+  productId: string;
+  mapId: string;
+  drafts?: DraftStore;
+}): CatalogMap | null {
+  const catalogParent = parentInitiative(opts.mapId);
+  if (catalogParent) return catalogParent;
+  const draft = opts.drafts?.current(opts.productId);
+  if (!draft?.initiative) return null;
+  const child = draft.maps.find((map) => draftMapId(map.epicNumber) === opts.mapId);
+  if (!child) return null;
+  return catalogFromDraft('initiative', draft);
+}

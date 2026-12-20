@@ -66,41 +66,57 @@ export class MapRevisionStore {
     writeFileSync(path, JSON.stringify({ revisions }, null, 2));
   }
 
-  ensure(productId: string, mapId: string): MapRevision {
-    this.load(productId);
-    const k = key(productId, mapId);
+  seed(opts: {
+    productId: string;
+    mapId: string;
+    data: unknown;
+    summary?: string[];
+  }): MapRevision {
+    this.load(opts.productId);
+    const k = key(opts.productId, opts.mapId);
     const existing = this.revisions.get(k);
     if (existing?.length) return structuredClone(existing[existing.length - 1]!);
-    const catalog = getCatalogMap(mapId);
-    if (!catalog || catalog.map.kind !== 'epic-map') {
-      throw new RevisionError('revision_invalid', ['only epic maps have Archie revisions']);
-    }
     const first: MapRevision = {
-      productId,
-      mapId,
+      productId: opts.productId,
+      mapId: opts.mapId,
       revision: 1,
-      data: structuredClone(catalog.data),
-      summary: ['Archie published the first epic map.'],
+      data: structuredClone(opts.data),
+      summary: opts.summary?.slice() ?? ['Archie published the first epic map.'],
       publishedBy: 'archie',
       publishedAt: new Date().toISOString(),
     };
     this.revisions.set(k, [first]);
-    this.save(productId);
+    this.save(opts.productId);
     return structuredClone(first);
   }
 
-  list(productId: string, mapId: string): MapRevision[] {
-    this.ensure(productId, mapId);
+  ensure(productId: string, mapId: string, seedData?: unknown): MapRevision {
+    this.load(productId);
+    const k = key(productId, mapId);
+    const existing = this.revisions.get(k);
+    if (existing?.length) return structuredClone(existing[existing.length - 1]!);
+    if (seedData !== undefined) {
+      return this.seed({ productId, mapId, data: seedData });
+    }
+    const catalog = getCatalogMap(mapId);
+    if (!catalog || catalog.map.kind !== 'epic-map') {
+      throw new RevisionError('revision_invalid', ['only epic maps have Archie revisions']);
+    }
+    return this.seed({ productId, mapId, data: catalog.data });
+  }
+
+  list(productId: string, mapId: string, seedData?: unknown): MapRevision[] {
+    this.ensure(productId, mapId, seedData);
     return structuredClone(this.revisions.get(key(productId, mapId)) ?? []);
   }
 
-  current(productId: string, mapId: string): MapRevision {
-    const list = this.list(productId, mapId);
+  current(productId: string, mapId: string, seedData?: unknown): MapRevision {
+    const list = this.list(productId, mapId, seedData);
     return list[list.length - 1]!;
   }
 
-  get(productId: string, mapId: string, revision: number): MapRevision {
-    const found = this.list(productId, mapId).find((r) => r.revision === revision);
+  get(productId: string, mapId: string, revision: number, seedData?: unknown): MapRevision {
+    const found = this.list(productId, mapId, seedData).find((r) => r.revision === revision);
     if (!found) throw new RevisionError('revision_not_found', [`revision ${revision} is not available`]);
     return found;
   }

@@ -114,6 +114,7 @@ export function productPage(opts: {
         <h2>Draft from Archie</h2>
         <p>Revision ${opts.draft.revision} is published for the team. ${opts.draft.epics.length} draft epic${opts.draft.epics.length === 1 ? '' : 's'}.</p>
         <p><a href="/ui/products/${escapeHtml(opts.product.productId)}/drafts">Open the draft epics and map</a></p>
+        <p><a href="/ui/products/${escapeHtml(opts.product.productId)}/maps">Review, comment, and approve the maps</a></p>
       </div>`
     : '';
   return shell({
@@ -152,6 +153,7 @@ function draftCards(productId: string, draft: DraftRevision, history: DraftRevis
         <h2>Draft epics and map</h2>
         <p>Archie published draft revision ${draft.revision} for the team. Status: draft.</p>
         <p><a href="${escapeHtml(mapHref(productId, draft))}">${draft.initiative ? 'Open the draft initiative map' : 'Open the draft epic map'}</a></p>
+        <p><a href="/ui/products/${escapeHtml(productId)}/maps">Review, comment, and approve the maps</a></p>
         <ul class="epics">${epics}</ul>
       </div>
       <div class="card">

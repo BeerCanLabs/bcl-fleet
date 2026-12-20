@@ -14,12 +14,16 @@ node src/server.ts                          # UI + JSON API stub on :8787
 FLEET_MODULES=cost node src/server.ts       # same, with the optional cost module listed (FinOps included)
 # Brand-new product: POST /api/setup/new-product/confirm then GET /api/products/:id
 # Sign in at /auth/login, then open /ui/setup for Flow's guided setup.
+# After a product is registered, a team member opens /ui/products, pastes a PRD, and a session with Archie opens.
+# The session shows the submitted PRD as readable formatted text. Archie then publishes draft epics and an epic map.
+# Open /ui/products/<id>/drafts to read them.
 # Admin settings: http://localhost:8787/ui/admin/settings
 # Save stores the product and starts a Flow run. For a brand-new product that run creates the repo and board.
 # GET /api/products/:id shows the repo, board, sdlc.yaml commit, Cody/Rev visibility, and Flow's progress.
 # After Save, sign in as a team member and open /ui/products/<id>/maps to review maps and leave comments.
 # Send those comments to Archie. A new epic map revision appears with a summary of what changed.
 # Earlier revisions stay available at /ui/products/<id>/maps/<mapId>/revisions/<n>.
+# A team member whose role holds decision authority can approve the current revision. Approval locks the map and hands it to Flow.
 node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
 node src/grooming/cli.ts view ../process/templates/examples/story.example.md --role design
 node src/uxgroom/cli.ts groom ../process/templates/examples/story-new-screen.example.md --ux-designer
@@ -79,7 +83,10 @@ node src/quality/cli.ts --product widget-shop --team team.yaml story.md  # quali
 | Admin settings and new-product plan | `src/ui/html.ts`, `/ui/admin/settings` | Admin saves settings and sees them; a missing setting is named on brand-new product setup. Save uses those saved settings |
 | Approval counting (required role + current version) | `src/approval/` | Done; rule in `process/approval.md` |
 | Team comments on interactive maps | `src/maps/` | Done; any team member can comment on an epic, slice, demo, or dependency. Comments stay anchored to that target |
-| Archie publishes revised maps | `src/maps/revise.ts`, `src/maps/revisions.ts` | Done; sending comments to Archie publishes a new epic map revision with a change summary. Earlier revisions stay available. Maps stay proposed; approval is a later step |
+| Archie publishes revised maps | `src/maps/revise.ts`, `src/maps/revisions.ts` | Done; sending comments to Archie publishes a new epic map revision with a change summary. Earlier revisions stay available. Maps stay proposed until an authorized approval |
+| Authorized approval hands off to Flow | `src/approval/authority.ts`, `src/maps/lock.ts` | Done; only a roster member whose role holds decision authority can approve. Approval locks the stored revision the team agreed on and hands it to Flow. Review stays in the portal |
+| Submit a PRD and open a session with Archie | `src/intake/`, `src/ui/intake.ts`, `src/ui/prd.ts` | A signed-in team member opens a registered product, pastes a PRD, and a session with Archie opens. The session shows the PRD as readable formatted text. Flow and Rev are not in that session |
+| Archie drafts epics and the epic map | `src/intake/drafts.ts`, `src/intake/maps.ts` | After the PRD is submitted, Archie publishes draft epics and an epic map, stored with revision history. The map is rendered with the map design system |
 
 Rules this package follows: no secrets in files or config (writes with secret-shaped values return `secret_rejected`),
 no harness host names or ids, every tunable comes from config with code defaults.
