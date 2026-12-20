@@ -64,6 +64,7 @@ test('standalone adapter probes with a metadata:read token scoped to one repo', 
   const calls: Array<{ repos: string[]; perms: GitHubPermissions }> = [];
   const broker: TokenBroker = {
     async tokenFor(_id, repos, perms) { calls.push({ repos, perms }); return { token: 'in-memory-only', expiresAt: '', repos, permissions: perms }; },
+    async tokenForOrg() { throw new Error('probe must not mint an org token'); },
   };
   const insp = new StandaloneInstallationInspector(
     { repoInstallation: async () => ({ permissions: REQUIRED_PERMISSIONS.rev, suspended_at: null }) },

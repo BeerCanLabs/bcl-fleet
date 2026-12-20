@@ -1,10 +1,11 @@
-// Access layer interface (stub). No implementation and no credentials in this repo layer.
+// Access layer interface. Implementations mint short-lived installation tokens; this layer never holds a credential.
 
 export type FleetIdentity = 'flow' | 'cody' | 'rev' | 'archie' | 'uxDesigner' | (string & {});
 
 export type GitHubPermissionLevel = 'read' | 'write';
 export type GitHubPermissions = Partial<Record<
-  'contents' | 'pull_requests' | 'issues' | 'checks' | 'statuses' | 'metadata' | 'organization_projects' | 'actions',
+  | 'contents' | 'pull_requests' | 'issues' | 'checks' | 'statuses' | 'metadata'
+  | 'organization_projects' | 'actions' | 'administration',
   GitHubPermissionLevel
 >>;
 
@@ -13,6 +14,14 @@ export interface ScopedToken {
   token: string;
   expiresAt: string;          // ISO 8601
   repos: string[];            // exactly the repos granted
+  permissions: GitHubPermissions;
+}
+
+/** Org-wide installation token used to create a repo that does not exist yet. Same hold-in-memory rule. */
+export interface OrgScopedToken {
+  token: string;
+  expiresAt: string;
+  org: string;
   permissions: GitHubPermissions;
 }
 
@@ -25,6 +34,34 @@ export type AccessError =
 
 export interface TokenBroker {
   tokenFor(identity: FleetIdentity, repos: string[], permissions: GitHubPermissions): Promise<ScopedToken>;
+  /**
+   * Installation token for org-level actions (creating a repo). The repo is not registered yet, so this
+   * does not go through `tokenFor`. The token is installation-wide for that org and never a pasted key.
+   */
+  tokenForOrg(identity: FleetIdentity, org: string, permissions: GitHubPermissions): Promise<OrgScopedToken>;
+}
+
+export type RepoVisibility = 'private' | 'internal' | 'public';
+
+export interface CreateOrgRepoInput {
+  org: string;
+  name: string;
+  visibility: RepoVisibility;
+  description?: string;
+  /** Optional template repo `owner/name`. Empty: create a blank repo. */
+  template?: string;
+}
+
+export interface CreatedRepo {
+  fullName: string;
+  htmlUrl: string;
+  defaultBranch: string;
+  private: boolean;
+}
+
+/** Creates a repo in an org through an app installation token. Callers never see the token. */
+export interface RepoCreator {
+  createOrgRepo(identity: FleetIdentity, input: CreateOrgRepoInput): Promise<CreatedRepo>;
 }
 
 /** Reads a named secret at runtime. Implementations must never cache to disk or log values. */

@@ -13,7 +13,7 @@ import { type ConfigStore, ConfigResolver, FileConfigStore, InMemoryLastResolved
 import { resolveConfig, uxDesignerEnabled, type ConfigOverrides } from './config/schema.ts';
 import { gateQaResult } from './qa/gate.ts';
 import { type ReviewRoundRecord, startReviewRound } from './config/review-round.ts';
-import { InMemoryProductRegistry } from './registry/product.ts';
+import { InMemoryProductRegistry, slugify } from './registry/product.ts';
 import { type IdentityApp, identitiesFor, installLinks } from './github/identities.ts';
 import { type InstallationInspector, validateRepos } from './github/validate.ts';
 import { type ChargeLedger, finishRun, InMemoryChargeLedger } from './cost/charges.ts';
@@ -33,6 +33,10 @@ import {
   startFleet,
   type StartedFleet,
 } from '../../harness/fleet.ts';
+import { unconfiguredRepoCreator } from '../../access/create-repo.ts';
+import type { RepoCreator } from '../../access/interface.ts';
+import { AccessLayerError } from '../../access/errors.ts';
+import { confirmNewProduct, planNewProduct, type ConfirmNewProductInput, type NewProductDefaults } from './setup/new-product.ts';
 
 export interface PortalDeps {
   registry: InMemoryProductRegistry;
@@ -54,6 +58,10 @@ export interface PortalDeps {
   fallbackProductId?: string;
   /** Modules loaded at fleet start. Default: none listed, so the cost module stays off. */
   fleet?: StartedFleet;
+  /** Creates a brand-new product repo through an app installation token. */
+  repoCreator?: RepoCreator;
+  /** New-product GitHub defaults (admin settings). Empty until the admin slice fills them. */
+  newProductDefaults?: () => NewProductDefaults | Promise<NewProductDefaults>;
 }
 
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
@@ -84,6 +92,7 @@ function errorBody(err: unknown) {
   const e = err as { code?: string; errors?: string[]; message?: string };
   return { error: e.code ?? 'error', errors: e.errors ?? [e.message ?? 'error'] };
 }
+
 
 export function createPortal(deps: PortalDeps) {
   const resolver = new ConfigResolver(deps.configs, deps.lastResolved ?? new InMemoryLastResolvedLog());
@@ -145,6 +154,29 @@ export function createPortal(deps: PortalDeps) {
           resolved: resolveConfig(latest?.overrides ?? {}),
         });
       }
+
+      const defaults = async () => (await deps.newProductDefaults?.()) ?? {};
+      const creator = deps.repoCreator ?? unconfiguredRepoCreator;
+
+      if (req.method === 'GET' && url.pathname === '/api/setup/new-product/plan') {
+        const plan = planNewProduct(await defaults(), {
+          name: url.searchParams.get('name') ?? '',
+          scope_id: url.searchParams.get('scope_id') ?? slugify(url.searchParams.get('name') ?? ''),
+        });
+        return send(res, 200, plan);
+      }
+      if (req.method === 'POST' && url.pathname === '/api/setup/new-product/confirm') {
+        const config = resolveConfig((await deps.configs.latest('__defaults__'))?.overrides ?? {});
+        const out = await confirmNewProduct({
+          registry: deps.registry,
+          repoCreator: creator,
+          defaults: await defaults(),
+          input: (await body(req)) as ConfirmNewProductInput,
+          maxRepos: config.repos.max_per_product,
+        });
+        return send(res, 201, out);
+      }
+
       if (req.method === 'GET' && url.pathname === '/settings') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return res.end(SETTINGS);
@@ -202,8 +234,11 @@ export function createPortal(deps: PortalDeps) {
       const latest = await deps.configs.latest(id);
       const config = resolveConfig(latest?.overrides ?? {});
 
-      if (req.method === 'GET' && parts.length === 3)
-        return send(res, 200, presentProduct(await fleetFor(), product as unknown as Record<string, unknown>));
+      if (req.method === 'GET' && parts.length === 3) {
+        // #59 returns the product record itself; #61 returns it wrapped as { product }. Send both shapes.
+        const shown = presentProduct(await fleetFor(), product as unknown as Record<string, unknown>);
+        return send(res, 200, { ...shown, product: shown });
+      }
       if (req.method === 'GET' && parts[3] === 'config')
         return send(res, 200, { productId: id, version: latest?.version ?? 0, overrides: latest?.overrides ?? {}, resolved: config });
       if (req.method === 'PUT' && parts[3] === 'config') {
@@ -231,6 +266,7 @@ export function createPortal(deps: PortalDeps) {
         return send(res, 200, await validateRepos(deps.inspector, identitiesFor(config.agents.optional, uxDesignerEnabled(config)), product.repos));
       return send(res, 404, { error: 'not_found' });
     } catch (err) {
+      if (err instanceof AccessLayerError) return send(res, err.status, errorBody(err));
       const code = (err as { code?: string }).code;
       if (code === 'lookup_unavailable') return send(res, 503, errorBody(err));
       const status = code === 'product_not_found' ? 404 : code && /invalid|rejected|required|unavailable/.test(code) ? 400 : 500;
@@ -259,5 +295,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     smallWork: new InMemorySmallWorkStore(),
     fallbackProductId: process.env.PORTAL_FALLBACK_PRODUCT_ID ?? DEFAULT_FALLBACK_PRODUCT_ID,
     fleet,
+    repoCreator: unconfiguredRepoCreator,
+    newProductDefaults: () => ({}),
   }).listen(port, () => console.log(`portal stub on http://localhost:${port}`));
 }

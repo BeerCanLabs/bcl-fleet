@@ -11,6 +11,7 @@ npm run typecheck # tsc --noEmit
 node src/server.ts                          # UI + JSON API stub on :8787
 # Quality settings UI: http://localhost:8787/settings
 FLEET_MODULES=cost node src/server.ts       # same, with the optional cost module listed
+# Brand-new product: POST /api/setup/new-product/confirm then GET /api/products/:id
 node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
 node src/grooming/cli.ts view ../process/templates/examples/story.example.md --role design
 node src/uxgroom/cli.ts groom ../process/templates/examples/story-new-screen.example.md --ux-designer
@@ -45,6 +46,7 @@ node src/workonline/cli.ts check test/fixtures/workonline-run.json  # board, res
 | Finished-run charges to a product cost center (cost module on) | `src/cost/charges.ts` | In-memory ledger. `POST /api/runs/finish` charges when `modules` lists `cost`; `GET /api/cost-centers/:id/charges` reads them. Module off charges nothing. Approval and estimates are later slices. |
 | Single-repo fleet paths, bounded recovery, GitHub-call budget | `src/fleet/` | Reference paths for story start, review round, and recovery-scan; budget in `docs/scale.md` |
 | UX verdict planner, checklist and comment | `src/ux/` | Reference implementation of `process/ux-verdict.md` |
+| Brand-new product confirm: create repo through `access/`, record it on the product | `src/setup/new-product.ts` | Done for phase 1. Board and `sdlc.yaml` are a later slice |
 
 Rules this package follows: no secrets in files or config (writes with secret-shaped values return `secret_rejected`),
 no harness host names or ids, every tunable comes from config with code defaults.

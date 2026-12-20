@@ -2,7 +2,7 @@
   "name": "@bcl-fleet/portal",
   "version": "0.1.0",
   "private": true,
-  "description": "Product Portal skeleton: product registration, per-product config, DoR validation, epic map check and render, GitHub App install links and green checks. Harness-neutral.",
+  "description": "Product Portal skeleton: product registration, per-product config, DoR validation, epic map check and render, GitHub App install links and green checks, brand-new product repo creation. Harness-neutral.",
   "type": "module",
   "engines": { "node": ">=22.18" },
   "scripts": {

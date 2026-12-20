@@ -1,0 +1,6 @@
+{
+  "name": "@bcl-fleet/access",
+  "private": true,
+  "type": "module",
+  "description": "GitHub access layer: installation tokens and brand-new product repo creation. No credentials."
+}
