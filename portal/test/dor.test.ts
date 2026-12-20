@@ -20,9 +20,9 @@ const ctx = (over: Partial<EpicContext> = {}): EpicContext => ({
   epic_markdown: epicMd,
   map: parseEpicMap(mapYaml),
   approval: { label: 'epic-map:approved', approved_version: 1 },
+  review: { outcome: 'pass_to_approval', text_sha256: hashTicketText(epicMd), author: 'rev' },
   team,
   productId: 'widget-shop',
-  review: { outcome: 'pass_to_approval', text_sha256: hashTicketText(epicMd), author: 'rev' },
   ...over,
 });
 const blank = readFileSync(new URL('../../process/templates/story.md', import.meta.url), 'utf8');

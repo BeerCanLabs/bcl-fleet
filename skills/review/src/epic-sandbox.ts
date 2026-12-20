@@ -73,6 +73,7 @@ export function readinessForReview(epicMarkdown: string): { ready: boolean; erro
   const ctx: EpicContext = {
     map: parseEpicMap(mapYaml),
     approval: { label: 'epic-map:proposed', approved_version: null },
+    // #75: Ready signatures count only from the product team.
     team: [{ id: 'pat.po', role: 'product_owner' }, { id: 'tl.lee', role: 'tech_lead' }],
   };
   const result = checkStory(header, undefined, ctx);
@@ -104,13 +105,13 @@ export async function runEpicSandboxDemo(): Promise<{
   }, epicSandboxRuntime());
 
   const storyHeader = parseFrontMatter(readFileSync(fileURLToPath(new URL('../../../process/templates/examples/story.example.md', import.meta.url)), 'utf8'));
-  const team = [{ id: 'pat.po', role: 'product_owner' }, { id: 'tl.lee', role: 'tech_lead' }];
   const storyBefore = checkStory(storyHeader, undefined, {
     epic: parseFrontMatter(planted),
     epic_markdown: planted,
     map: parseEpicMap(mapYaml),
     approval: { label: 'epic-map:approved', approved_version: 1 },
-    team,
+    // #75: Ready signatures count only from the product team.
+    team: [{ id: 'pat.po', role: 'product_owner' }, { id: 'tl.lee', role: 'tech_lead' }],
     review: first.state.last_result ? {
       outcome: first.state.last_result.review.outcome,
       text_sha256: first.state.last_result.review.text_sha256,
@@ -134,7 +135,8 @@ export async function runEpicSandboxDemo(): Promise<{
     epic_markdown: fixed,
     map: parseEpicMap(mapYaml),
     approval: { label: 'epic-map:approved', approved_version: 1 },
-    team,
+    // #75: Ready signatures count only from the product team.
+    team: [{ id: 'pat.po', role: 'product_owner' }, { id: 'tl.lee', role: 'tech_lead' }],
     review: second.state.last_result ? {
       outcome: second.state.last_result.review.outcome,
       text_sha256: hashTicketText(fixed),

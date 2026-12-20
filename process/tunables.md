@@ -43,6 +43,11 @@ A phase is one dependency layer of an approved epic map: the longest chain of de
 | `dor.signers` | list of `{role, lenses[], min}` | PO: product, design; tech lead: architecture, security, testability | Who signs which lens. Every lens must be covered. |
 | `dor.allow_same_person_multiple_roles` | bool | `false` | One person may sign as two roles. |
 
+## Fleet roles
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `fleet.uxDesigner` | bool, agent id, or unset | unset | Optional UX Designer. Off when unset. When set, Flow brings the UX Designer into grooming for a story that adds a new screen ([ux-grooming.md](ux-grooming.md)). |
 ## Approvals
 
 Who may approve a grooming item is a per-product rule. The checker is in [approval.md](approval.md).
@@ -50,12 +55,6 @@ Who may approve a grooming item is a per-product rule. The checker is in [approv
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `approval_rule.roles` | list of role names | `product_owner` | Roles whose approval of a grooming item counts. A team member whose role is not listed does not count. |
-
-## Fleet roles
-
-| Key | Type | Default | Meaning |
-|---|---|---|---|
-| `fleet.uxDesigner` | bool, agent id, or unset | unset | Optional UX Designer. Off when unset. When set, Flow brings the UX Designer into grooming for a story that adds a new screen ([ux-grooming.md](ux-grooming.md)). |
 
 ## Deploy
 <!-- rule-owner: dale -->

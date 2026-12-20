@@ -20,8 +20,17 @@ export interface StartFlowRunInput {
   defaults: NewProductDefaults;
 }
 
+export interface MapHandoffInput {
+  product: Product;
+  mapId: string;
+  revision: number;
+  authorization: FlowRunAuthorization;
+}
+
 export interface FlowRunner {
   start(input: StartFlowRunInput): Promise<FlowRunRecord>;
+  /** After an authorized approval, Flow takes over the locked map revision. */
+  takeOverApprovedMap?(input: MapHandoffInput): Promise<FlowRunRecord>;
 }
 
 export class FlowRunError extends Error {
@@ -121,6 +130,29 @@ export class LocalFlowRunner implements FlowRunner {
       return failed;
     }
   }
+
+  async takeOverApprovedMap(input: MapHandoffInput): Promise<FlowRunRecord> {
+    requireAuthorization(input.authorization);
+    assertNoSecrets(input);
+    const runId = randomUUID();
+    const startedBy = input.authorization.principal;
+    if (this.failWith) {
+      return {
+        runId,
+        state: 'failed',
+        progress: 'Flow could not take over the approved map.',
+        failure: this.failWith,
+        startedBy,
+      };
+    }
+    return {
+      runId,
+      state: 'succeeded',
+      progress: 'Flow has taken over the approved epic map.',
+      result: `Flow is running ${input.product.name} from epic map ${input.mapId} revision ${input.revision}.`,
+      startedBy,
+    };
+  }
 }
 
 /** Used when no harness is configured: Save stores the product and the missing run is shown plainly. */
@@ -131,6 +163,16 @@ export const unconfiguredFlowRunner: FlowRunner = {
       runId: '',
       state: 'failed',
       progress: 'Flow could not start.',
+      failure: 'No harness is configured to start a Flow run.',
+      startedBy: input.authorization.principal,
+    };
+  },
+  async takeOverApprovedMap(input) {
+    requireAuthorization(input.authorization);
+    return {
+      runId: '',
+      state: 'failed',
+      progress: 'Flow could not take over the approved map.',
       failure: 'No harness is configured to start a Flow run.',
       startedBy: input.authorization.principal,
     };

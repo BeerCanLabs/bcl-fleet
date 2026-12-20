@@ -41,7 +41,19 @@ if (!Array.isArray(team)) {
 }
 
 const ctx: EpicContext = {};
-if (flags.get('--epic')) ctx.epic = parseFrontMatter(readFileSync(flags.get('--epic')!, 'utf8'));
+if (flags.get('--epic')) {
+  const epicMarkdown = readFileSync(flags.get('--epic')!, 'utf8');
+  ctx.epic = parseFrontMatter(epicMarkdown);
+  ctx.epic_markdown = epicMarkdown;
+}
+// Rev's two-pass review of the epic's current text (#79). Without it a story is not Ready.
+if (flags.get('--epic-review-outcome') || flags.get('--epic-review-sha256')) {
+  ctx.review = {
+    outcome: flags.get('--epic-review-outcome') ?? '',
+    text_sha256: flags.get('--epic-review-sha256') ?? '',
+    author: flags.get('--epic-review-author') ?? 'rev',
+  };
+}
 if (flags.get('--map')) ctx.map = parseEpicMap(readFileSync(flags.get('--map')!, 'utf8'));
 const label = flags.get('--map-label');
 ctx.approval = {

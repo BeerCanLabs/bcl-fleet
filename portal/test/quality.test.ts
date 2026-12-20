@@ -1,15 +1,26 @@
+import { hashTicketText } from '../../skills/review/src/ticket.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { parseFrontMatter, type EpicContext } from '../src/dor/validate.ts';
 import { parseEpicMap } from '../src/epicmap/validate.ts';
-import { hashTicketText } from '../../skills/review/src/ticket.ts';
 import { resolveConfig } from '../src/config/schema.ts';
 import { checkStories } from '../src/quality/loop.ts';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
+
+async function signInForTeam(base: string, principal: string) {
+  const res = await fetch(base + '/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ principal, returnTo: '/ui/setup' }),
+    redirect: 'manual',
+  });
+  return { cookie: (res.headers.get('set-cookie') ?? '').split(';')[0]! };
+}
+
 
 const example = readFileSync(new URL('../../process/templates/examples/story.example.md', import.meta.url), 'utf8');
 const epicMd = readFileSync(new URL('../../process/templates/examples/epic.example.md', import.meta.url), 'utf8');
@@ -22,9 +33,10 @@ const team = [
 
 const epicCtx = (): EpicContext => ({
   epic: parseFrontMatter(epicMd),
-  epic_markdown: epicMd,
   map: parseEpicMap(mapYaml),
   approval: { label: 'epic-map:approved', approved_version: 1 },
+  epic_markdown: epicMd,
+  // #79: an epic is Ready only after a clean Rev review of its current text.
   review: { outcome: 'pass_to_approval', text_sha256: hashTicketText(epicMd), author: 'rev' },
 });
 
@@ -134,6 +146,7 @@ test('API: quality loop applies each product Ready rules', async () => {
   try {
     const regA = await fetch(base + '/api/products', {
       method: 'POST',
+      headers: await signInForTeam(base, 'pat.po'),
       body: JSON.stringify({
         name: 'Widget Shop',
         repos: ['example-org/widget-shop'],
@@ -146,6 +159,7 @@ test('API: quality loop applies each product Ready rules', async () => {
 
     const regB = await fetch(base + '/api/products', {
       method: 'POST',
+      headers: await signInForTeam(base, 'pat.po'),
       body: JSON.stringify({
         name: 'Solo Shop',
         repos: ['example-org/solo-shop'],
@@ -157,6 +171,7 @@ test('API: quality loop applies each product Ready rules', async () => {
     assert.equal(regB.status, 201);
     const put = await fetch(base + '/api/products/solo-shop/config', {
       method: 'PUT',
+      headers: await signInForTeam(base, 'pat.po'),
       body: JSON.stringify({
         dor: {
           signers: [{ role: 'product_owner', lenses: ['product', 'design', 'architecture', 'security', 'testability'], min: 1 }],
@@ -173,9 +188,7 @@ test('API: quality loop applies each product Ready rules', async () => {
         map: mapYaml,
         mapLabel: 'epic-map:approved',
         mapApprovedVersion: 1,
-        epicReviewOutcome: 'pass_to_approval',
-        epicReviewSha256: hashTicketText(epicMd),
-        epicReviewAuthor: 'rev',
+        epicReview: { outcome: 'pass_to_approval', text_sha256: hashTicketText(epicMd), author: 'rev' },
       }],
     });
 
@@ -196,8 +209,8 @@ test('API: quality loop applies each product Ready rules', async () => {
       method: 'POST',
       body: JSON.stringify({
         stories: [
-          { markdown: example, epic: epicMd, map: mapYaml, mapLabel: 'epic-map:approved', mapApprovedVersion: 1, epicReviewOutcome: 'pass_to_approval', epicReviewSha256: hashTicketText(epicMd), epicReviewAuthor: 'rev' },
-          { markdown: storySignedOnlyByPo(), epic: epicMd, map: mapYaml, mapLabel: 'epic-map:approved', mapApprovedVersion: 1, epicReviewOutcome: 'pass_to_approval', epicReviewSha256: hashTicketText(epicMd), epicReviewAuthor: 'rev' },
+          { markdown: example, epic: epicMd, map: mapYaml, mapLabel: 'epic-map:approved', mapApprovedVersion: 1, epicReview: { outcome: 'pass_to_approval', text_sha256: hashTicketText(epicMd), author: 'rev' } },
+          { markdown: storySignedOnlyByPo(), epic: epicMd, map: mapYaml, mapLabel: 'epic-map:approved', mapApprovedVersion: 1, epicReview: { outcome: 'pass_to_approval', text_sha256: hashTicketText(epicMd), author: 'rev' } },
         ],
       }),
     })).json()) as { ready: boolean; stories: Array<{ ready: boolean }> };

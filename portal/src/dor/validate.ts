@@ -7,11 +7,11 @@ import { parse } from 'yaml';
 import { type ProductConfig, DEFAULTS, LENSES } from '../config/schema.ts';
 import { type Schema, validateSchema } from './jsonschema.ts';
 import { type EpicMap, checkEpicMap } from '../epicmap/validate.ts';
-import { classifyApproval, type TeamMember } from '../approval/count.ts';
 import { checkUxGrooming } from '../uxgroom/groom.ts';
 import { checkStoryLayer } from './frontend.ts';
 import { type FleetConfig, FLEET_DEFAULTS, isDraftAddonOn } from '../setup/fleet-config.ts';
 import { hashTicketText } from '../../../skills/review/src/ticket.ts';
+import { classifyApproval, type TeamMember } from '../approval/count.ts';
 
 const TEMPLATES = new URL('../../../process/templates/', import.meta.url);
 const loadSchema = (name: string) => JSON.parse(readFileSync(fileURLToPath(new URL(name, TEMPLATES)), 'utf8')) as Schema;
@@ -24,16 +24,16 @@ export interface EpicContext {
   map?: EpicMap;
   /** Approval state of the map: the epic issue's label and the map version the product team approved. */
   approval?: { label: 'epic-map:approved' | 'epic-map:proposed' | null; approved_version: number | null };
-  /** Product team. Without it, signatures do not count (fail closed). */
-  team?: TeamMember[];
-  /** When set, the story or epic must name this product. */
-  productId?: string;
   /** Full epic markdown, hashed and compared with Rev's review record. */
   epic_markdown?: string;
   /** Rev's two-pass review of the epic. Counted only from the Rev identity, for the current text. */
   review?: { outcome: string; text_sha256: string; author: string };
   /** Reviewer identity the record must come from. Default `rev`. */
   rev_identity?: string;
+  /** Product team. Without it, signatures do not count (fail closed). */
+  team?: TeamMember[];
+  /** When set, the story or epic must name this product. */
+  productId?: string;
 }
 
 export interface DorResult { ready: boolean; errors: string[]; warnings: string[] }

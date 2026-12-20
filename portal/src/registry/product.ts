@@ -1,13 +1,13 @@
+export interface TeamMember {
+  id: string;
+  role: string;
+}
+
 // Product registration model and an in-memory registry. Registration is what lets access/ mint tokens for a repo.
 // Cost center, cost-center owner and biller are not core fields: the optional cost module adds them when it is listed.
 
 import type { ProductRegistry } from '../../../access/interface.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
-
-export interface TeamMember {
-  id: string;
-  role: string;
-}
 
 export interface RegistrationInput {
   name: string;
@@ -19,13 +19,13 @@ export interface RegistrationInput {
   repos: string[];
   techLead: string; // person handle (directory id or GitHub login)
   pm: string;
-  /** Product team. Omitted: seed from pm (product_owner) and techLead (tech_lead). */
-  team?: TeamMember[];
   /** Optional explicit id from guided setup; otherwise slugified from name. */
   productId?: string;
   purpose?: string;
   kind?: 'existing' | 'new';
   owner?: string;
+  /** Product team. Omitted: seed from pm (product_owner) and techLead (tech_lead). */
+  team?: TeamMember[];
 }
 
 export interface AppVisibilityRecord {
@@ -47,7 +47,6 @@ export interface FlowRunRecord {
 export interface Product extends RegistrationInput {
   productId: string;
   createdAt: string;
-  team: TeamMember[];
   costCenter?: string;
   costCenterOwner?: string;
   biller?: string;
@@ -60,6 +59,7 @@ export interface Product extends RegistrationInput {
   appVisibility?: AppVisibilityRecord;
   /** Flow run started when the product was saved. */
   flowRun?: FlowRunRecord;
+  team: TeamMember[];
 }
 
 export interface NewProductSetupRecord {
@@ -71,9 +71,8 @@ export interface NewProductSetupRecord {
 
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9._@:-]{0,99}$/;
+const CORE_KEYS = new Set(['name', 'repos', 'techLead', 'pm', 'team']);
 const ROLE_RE = /^[A-Za-z][A-Za-z0-9_-]{0,62}$/;
-const CORE_KEYS = new Set(['name', 'repos', 'techLead', 'pm']);
-const SCOPE_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 export function defaultTeam(pm: string, techLead: string): TeamMember[] {
   const team: TeamMember[] = [{ id: pm, role: 'product_owner' }];
@@ -101,6 +100,9 @@ export function validateTeam(team: TeamMember[] | undefined): string[] {
   return e;
 }
 
+
+const SCOPE_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
 export function slugify(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63);
 }
@@ -124,7 +126,6 @@ export function validateRegistration(input: Partial<RegistrationInput>, maxRepos
   }
   if (!input.techLead || !HANDLE_RE.test(input.techLead)) e.push('techLead is required');
   if (!input.pm || !HANDLE_RE.test(input.pm)) e.push('pm is required');
-  e.push(...validateTeam(input.team));
   if (input.productId !== undefined && input.productId !== '' && !SCOPE_RE.test(input.productId))
     e.push('productId must be a short lowercase id');
   if (input.purpose !== undefined && input.purpose !== '' && input.purpose.trim().length > 300)
@@ -133,6 +134,7 @@ export function validateRegistration(input: Partial<RegistrationInput>, maxRepos
     e.push('kind must be existing or new');
   if (input.owner !== undefined && input.owner !== '' && !HANDLE_RE.test(input.owner))
     e.push('owner must be a person handle');
+  e.push(...validateTeam(input.team));
   return e;
 }
 
@@ -157,15 +159,14 @@ export class InMemoryProductRegistry implements ProductRegistry {
       if (owner) errors.push(`repo ${r} is already claimed by ${owner.productId}`);
     }
     if (errors.length) throw new RegistrationError(errors);
-    const team = structuredClone(input.team ?? defaultTeam(input.pm, input.techLead));
     const p: Product = {
       name: input.name,
       repos: structuredClone(input.repos),
       techLead: input.techLead,
       pm: input.pm,
-      team,
       productId,
       createdAt: new Date().toISOString(),
+      team: structuredClone(input.team ?? defaultTeam(input.pm, input.techLead)),
     };
     // Guided setup (#63) records these optional fields on the product.
     if (input.purpose !== undefined) p.purpose = input.purpose;
@@ -184,6 +185,16 @@ export class InMemoryProductRegistry implements ProductRegistry {
     this.products.set(productId, p);
     for (const r of p.repos) this.byRepo.set(r.toLowerCase(), productId);
     return structuredClone(p);
+  }
+
+  async setTeam(productId: string, team: TeamMember[]): Promise<Product> {
+    assertNoSecrets(team);
+    const product = this.products.get(productId);
+    if (!product) throw new RegistrationError([`product ${productId} was not found`]);
+    const errors = validateTeam(team);
+    if (errors.length) throw new RegistrationError(errors);
+    product.team = structuredClone(team);
+    return structuredClone(product);
   }
 
   async get(productId: string) {
@@ -227,17 +238,6 @@ export class InMemoryProductRegistry implements ProductRegistry {
     return next;
   }
 
-  async setTeam(productId: string, team: TeamMember[]): Promise<Product> {
-    assertNoSecrets(team);
-    const product = this.products.get(productId);
-    if (!product) throw new RegistrationError([`product ${productId} was not found`]);
-    const errors = validateTeam(team);
-    if (errors.length) throw new RegistrationError(errors);
-    product.team = structuredClone(team);
-    this.products.set(productId, product);
-    return structuredClone(product);
-  }
-
   async productForRepo(repo: string): Promise<{ productId: string } | null> {
     const productId = this.byRepo.get(repo.toLowerCase());
     return productId ? { productId } : null;
@@ -250,11 +250,11 @@ export function coreRegistration(input: Record<string, unknown>): RegistrationIn
     repos: Array.isArray(input.repos) ? input.repos as string[] : [],
     techLead: typeof input.techLead === 'string' ? input.techLead : '',
     pm: typeof input.pm === 'string' ? input.pm : '',
-    team: Array.isArray(input.team) ? input.team as TeamMember[] : undefined,
+    ...(Array.isArray(input.team) ? { team: input.team as TeamMember[] } : {}),
   };
 }
 
 export function unknownRegistrationKeys(input: Record<string, unknown>, allowedExtra: readonly string[] = []): string[] {
-  const allowed = new Set([...CORE_KEYS, 'team', ...allowedExtra]);
+  const allowed = new Set([...CORE_KEYS, ...allowedExtra]);
   return Object.keys(input).filter((k) => !allowed.has(k));
 }
