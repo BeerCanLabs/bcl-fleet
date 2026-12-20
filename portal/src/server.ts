@@ -3,6 +3,8 @@
 // Usage: node src/server.ts  (PORTAL_PORT, default 8787; PORTAL_DATA_DIR, default ./.portal-data;
 // PORTAL_FALLBACK_PRODUCT_ID, default fallback)
 
+// List the cost module with FLEET_MODULES=cost or FLEET_CONFIG pointing at { "modules": ["cost"] }.
+
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -18,6 +20,19 @@ import { type ChargeLedger, finishRun, InMemoryChargeLedger } from './cost/charg
 import type { ProductRegistry } from '../../access/interface.ts';
 import { InMemorySmallWorkStore } from './triage/store.ts';
 import { DEFAULT_FALLBACK_PRODUCT_ID, submitSmallWork } from './triage/triage.ts';
+import {
+  coreRegistration,
+  RegistrationError,
+  unknownRegistrationKeys,
+} from './registry/product.ts';
+import {
+  applyModuleFields,
+  COST_PRODUCT_FIELDS,
+  presentProduct,
+  readFleetConfig,
+  startFleet,
+  type StartedFleet,
+} from '../../harness/fleet.ts';
 
 export interface PortalDeps {
   registry: InMemoryProductRegistry;
@@ -37,10 +52,21 @@ export interface PortalDeps {
   productLookup?: ProductRegistry;
   /** Instance id of the product recorded when no registered product claims the repo. Default: fallback. */
   fallbackProductId?: string;
+  /** Modules loaded at fleet start. Default: none listed, so the cost module stays off. */
+  fleet?: StartedFleet;
 }
 
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
 const SETTINGS = readFileSync(new URL('./ui/quality-settings.html', import.meta.url), 'utf8');
+const MODULE_OFF: StartedFleet = { modules: new Map(), moduleNames: [], costEnabled: false };
+
+const COST_FIELDS_HTML = `    <label>Cost center <small>(optional; cost module)</small> <input name="costCenter"></label>
+    <label>Biller <small>(optional; cost module)</small> <input name="biller"></label>
+`;
+
+function registrationForm(fleet: StartedFleet): string {
+  return FORM.replace('<!--COST_FIELDS-->', fleet.costEnabled ? COST_FIELDS_HTML : '');
+}
 
 async function body(req: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];
@@ -67,13 +93,28 @@ export function createPortal(deps: PortalDeps) {
   const smallWork = deps.smallWork ?? new InMemorySmallWorkStore();
   const productLookup = deps.productLookup ?? deps.registry;
   const fallbackProductId = deps.fallbackProductId ?? DEFAULT_FALLBACK_PRODUCT_ID;
+  // Two drafts switch the optional cost module on differently: #59 loads it through the fleet module list
+  // (deps.fleet), #52 lists it in deps.modules. Either switch turns it on.
+  let fleetReady: Promise<StartedFleet> | undefined;
+  const fleetFor = (): Promise<StartedFleet> => {
+    fleetReady ??= (async () => {
+      const base = deps.fleet ?? MODULE_OFF;
+      if (base.costEnabled || !(deps.modules ?? []).includes('cost')) return base;
+      return startFleet({ modules: [...base.moduleNames, 'cost'] });
+    })();
+    return fleetReady;
+  };
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://portal.local');
       const parts = url.pathname.split('/').filter(Boolean);
       if (req.method === 'GET' && url.pathname === '/') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-        return res.end(FORM);
+        return res.end(registrationForm(await fleetFor()));
+      }
+      if (req.method === 'GET' && url.pathname === '/api/fleet') {
+        const f = await fleetFor();
+        return send(res, 200, { modules: f.moduleNames, costEnabled: f.costEnabled });
       }
       if (parts[0] === 'api' && parts[1] === 'small-work') {
         if (req.method === 'POST' && parts.length === 2) {
@@ -147,9 +188,13 @@ export function createPortal(deps: PortalDeps) {
         try { defaultOverrides = (await deps.configs.latest('__defaults__'))?.overrides ?? {}; }
         catch { defaultOverrides = {}; }
         const config = resolveConfig(defaultOverrides);
-        const product = await deps.registry.register((await body(req)) as never, config.repos.max_per_product);
+        const raw = (await body(req)) as Record<string, unknown>;
+        const errors = unknownRegistrationKeys(raw, COST_PRODUCT_FIELDS).map((k) => `unknown field ${k}`);
+        const extra = applyModuleFields(await fleetFor(), raw, errors);
+        if (errors.length) throw new RegistrationError(errors);
+        const product = await deps.registry.register(coreRegistration(raw), config.repos.max_per_product, extra);
         const links = installLinks(deps.apps, identitiesFor(config.agents.optional, uxDesignerEnabled(config)), () => randomUUID());
-        return send(res, 201, { product, installLinks: links });
+        return send(res, 201, { product: presentProduct(await fleetFor(), product as unknown as Record<string, unknown>), installLinks: links });
       }
       const id = parts[2] ?? '';
       const product = await deps.registry.get(id);
@@ -157,6 +202,8 @@ export function createPortal(deps: PortalDeps) {
       const latest = await deps.configs.latest(id);
       const config = resolveConfig(latest?.overrides ?? {});
 
+      if (req.method === 'GET' && parts.length === 3)
+        return send(res, 200, presentProduct(await fleetFor(), product as unknown as Record<string, unknown>));
       if (req.method === 'GET' && parts[3] === 'config')
         return send(res, 200, { productId: id, version: latest?.version ?? 0, overrides: latest?.overrides ?? {}, resolved: config });
       if (req.method === 'PUT' && parts[3] === 'config') {
@@ -200,6 +247,7 @@ export const unconfiguredInspector: InstallationInspector = {
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const port = Number(process.env.PORTAL_PORT ?? 8787);
+  const fleet = await startFleet(await readFleetConfig());
   createPortal({
     registry: new InMemoryProductRegistry(),
     configs: new FileConfigStore(process.env.PORTAL_DATA_DIR ?? '.portal-data'),
@@ -210,5 +258,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     charges: new InMemoryChargeLedger(),
     smallWork: new InMemorySmallWorkStore(),
     fallbackProductId: process.env.PORTAL_FALLBACK_PRODUCT_ID ?? DEFAULT_FALLBACK_PRODUCT_ID,
+    fleet,
   }).listen(port, () => console.log(`portal stub on http://localhost:${port}`));
 }

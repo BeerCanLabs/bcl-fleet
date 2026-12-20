@@ -9,6 +9,7 @@ npm test          # node --test
 npm run typecheck # tsc --noEmit
 node src/server.ts                          # UI + JSON API stub on :8787
 # Quality settings UI: http://localhost:8787/settings
+FLEET_MODULES=cost node src/server.ts       # same, with the optional cost module listed
 node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
 node src/grooming/cli.ts view ../process/templates/examples/story.example.md --role design
 node src/uxgroom/cli.ts groom ../process/templates/examples/story-new-screen.example.md --ux-designer
@@ -27,7 +28,7 @@ node src/workonline/cli.ts check test/fixtures/workonline-run.json  # board, res
 | Review round reads juror count, juror model tier and retry loop count, and records the settings version | `src/config/review-round.ts` | Done |
 | Quality settings UI (per product) | `src/ui/quality-settings.html` | Done; served at `/settings` |
 | Secret-shape rejection on every write | `src/secrets/detect.ts` | Done (pattern list; extend per adopter) |
-| Product registration model + registry (`ProductRegistry` from `access/interface.ts`) | `src/registry/product.ts` | In-memory only |
+| Product registration model + registry (`ProductRegistry` from `access/interface.ts`) | `src/registry/product.ts` | In-memory only. Cost center and biller appear only when the cost module is listed |
 | Ad hoc small-work triage: record the product that owns the request's repo | `src/triage/` | In-memory; fallback product when the repo is unclaimed |
 | DoR checker (schema, observable criteria, signers per config) | `src/dor/` | Done |
 | Grooming role views and explicit-instruction approval posting | `src/grooming/` | Done; counting approvals is the approve slice |

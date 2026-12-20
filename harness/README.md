@@ -8,3 +8,12 @@ including [`qa-result`](schemas/qa-result.schema.json) (pass/fail per acceptance
   and never copies its code.
 - **Other harnesses:** anything that can deliver the events, run the skills, and honor the access and secrets rules,
   for example Claude Desktop with MCP tools, a CI runner, or another company's agent platform.
+
+## Optional modules
+
+A module is an optional package under [`modules/`](../modules/). The deployment lists module names in fleet
+configuration (`FLEET_CONFIG` JSON with a `modules` array, or `FLEET_MODULES` as a comma-separated list).
+[`modules.ts`](modules.ts) loads only listed packages. With none listed, no module code is imported.
+
+The cost module, when listed, adds `costCenter` and `biller` to the product record. Starting the fleet without
+that module leaves those fields absent.
