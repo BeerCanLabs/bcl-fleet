@@ -55,9 +55,22 @@ person must be allowed to admit agents. If not, the command says so and writes n
    - Otherwise it gets the first approved model the catalog offers.
    - When the catalog offers no approved model, or the model cannot be set, the install says which agent has no
      model and why, and the install does not report success.
-4. **Sets up each agent's skills**: Flow `board-ops` and `epic-map`; Archie `epic-map`; Cody `board-ops`;
+4. **Sets up each agent's skills**: Flow `board-ops` and `epic-map`; Archie `intent-map`; Cody `board-ops`;
    Rev `review` and `tally`; Tessa `qa`, `qa-browser` and `qa-load`; Thanos `aws-deploy`.
    Adopting a skill may need a factory approval; the install reports that as an open step.
+
+   **Archie gets the intent map skill.** GA step 4 ([ga.md](../ga.md)) says Archie turns a PRD into an intent map
+   using the intent map skill, so the install gives Archie `intent-map` 3.0.0, the version recorded in
+   `BeerCanLabs/intent-map` at `09fc35e`, which is the copy vendored in `skills/intent-map`. An intent map is an
+   epic map (`epic-map-v3`) for one epic, or an initiative map (`initiative-map-v1`) with one epic map per epic.
+   For Archie, the intent map skill replaces the fleet's `epic-map` skill: `epic-map` only checks and renders one
+   epic map, while `intent-map` is the skill that breaks a PRD down and writes either kind of map. Flow keeps
+   `epic-map`, which it uses to enforce the epic map gate.
+
+   The install asks the factory to adopt each skill by id and version (`POST /api/v1/agents/<id>/skills`). It does
+   not upload skill packages. The factory can only adopt a skill that is registered in its skill catalog, so
+   `intent-map` must be registered there as a factory skill package before the adoption can succeed. This repo
+   does not package or register it yet; see "Archie's intent map skill package" below.
 5. **Plans each agent's GitHub App** (see below) and reports which apps, installations and Keymaster
    references are still missing. Creating an app and storing its key are human steps.
 6. **Confirms Chuck Finley is available** from the factory house staff (see below).
@@ -212,3 +225,24 @@ No install has run on a deployed factory in GCP or in AWS. The GCP test factory 
 (`gcp-test`, `api.gcp.dalesackrider.com`) did not answer on December 20, 2026: the TLS handshake failed and the
 project listed no Cloud Run services. The GCP path is tested against a local factory fake that answers like a
 factory whose secrets are in GCP Secret Manager.
+
+### Archie's intent map skill package
+
+The vendored intent map skill (`skills/intent-map`, from `BeerCanLabs/intent-map` at `09fc35e`) holds `SKILL.md`
+and the five files in `references/`. `SKILL.md` and its references tell the agent to validate, derive, convert
+and render maps with `python3 cli/map.py`, which uses `core/`, `render/` and `schemas/` in the same repo. Those
+are not vendored here:
+
+- `cli/map.py` and `cli/intent-map`
+- `core/` (`validate.py`, `derive.py`, `classify.py`, `convert.py`)
+- `render/` (the HTML/SVG renderer and its themes)
+- `schemas/` (`epic-map-v3`, `initiative-map-v1`, `map-theme-v1`)
+
+A factory skill package also needs a factory `skill.yaml` (`spec: 1`, a Python `entry` that defines `tools()`,
+and a `smoke` block; see the factory's `docs/SKILLS.md`). The intent map repo's own
+`adapters/github-issues/skill.yaml` is a different, descriptive format and is not vendored either.
+
+Until `intent-map` is registered in the factory's skill catalog, the adoption the install asks for cannot
+succeed on a real factory, and the install reports the skill step as open. Archie still receives the intent map
+skill's `SKILL.md` with each PRD from the Product Portal ([archie-intent-map.md](../archie-intent-map.md)).
+

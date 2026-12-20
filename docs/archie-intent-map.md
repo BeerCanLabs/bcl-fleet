@@ -25,7 +25,7 @@ the run, and records the result honestly, including failures.
 - The draft lives in memory only. A portal restart loses it, while map revisions are kept on disk.
 - "Send comments to Archie" on a map page also revises the map with portal code labelled "Archie"
   (`portal/src/maps/revise.ts`).
-- The installer gives Archie the fleet's `epic-map` skill, not the intent map skill.
+- The install gives Archie the intent map skill `intent-map` 3.0.0 (`BeerCanLabs/intent-map` at `09fc35e`), in place of the fleet's `epic-map` skill ([install-path.md](it/install-path.md)). The factory can only adopt a skill registered in its skill catalog, and this repo does not package `intent-map` for the factory yet.
 
 ## The intent map skill
 
