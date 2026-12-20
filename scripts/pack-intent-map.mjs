@@ -1,4 +1,4 @@
-// Packs the intent map skill (skills/intent-map, vendored unchanged from BeerCanLabs/intent-map at 09fc35e)
+// Packs the intent map skill (skills/intent-map, vendored unchanged from BeerCanLabs/intent-map at 14bf61e)
 // as a factory skill package (factory docs/SKILLS.md, spec: 1).
 // Usage: node scripts/pack-intent-map.mjs [outDir=dist/packages]
 //   ->  <outDir>/intent-map-3.0.0.tar.gz

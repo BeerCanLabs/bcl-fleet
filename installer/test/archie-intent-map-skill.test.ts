@@ -19,13 +19,13 @@ test('the definition gives Archie the intent-map skill, and Flow keeps epic-map'
   }
 });
 
-test('the intent-map skill version matches the vendored copy from BeerCanLabs/intent-map at 09fc35e', () => {
+test('the intent-map skill version matches the vendored copy from BeerCanLabs/intent-map at 14bf61e', () => {
   const source = readFileSync(join(REPO_ROOT, 'skills', 'intent-map', 'SOURCE.md'), 'utf8');
   assert.match(source, new RegExp(INTENT_MAP_SKILL.commit));
   assert.equal(INTENT_MAP_SKILL.version, '3.0.0');
   const skill = readFileSync(join(REPO_ROOT, 'skills', 'intent-map', 'SKILL.md'), 'utf8');
   assert.match(skill, /^name: intent-map$/m);
-  // The vendored copy is the whole repository at 09fc35e, unchanged (SOURCE.md is the fleet's own note).
+  // The vendored copy is the whole repository at 14bf61e, unchanged (SOURCE.md is the fleet's own note).
   for (const f of ['SKILL.md', 'references', 'cli/map.py', 'cli/intent-map', 'core/validate.py', 'render/svg.py', 'schemas/epic-map-v3.schema.json', 'tests', 'examples']) {
     assert.equal(existsSync(join(REPO_ROOT, 'skills', 'intent-map', f)), true, f);
   }

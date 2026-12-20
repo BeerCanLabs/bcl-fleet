@@ -1,4 +1,4 @@
-"""Factory entry for the intent-map skill (BeerCanLabs/intent-map at 09fc35e, vendored unchanged beside this file).
+"""Factory entry for the intent-map skill (BeerCanLabs/intent-map at 14bf61e, vendored unchanged beside this file).
 
 The factory loads a skill's tools from `tools()`. These tools give the agent the skill's instructions (SKILL.md and
 references/) and run the skill's own validate, derive, convert and render code on a map passed as JSON, so the agent

@@ -1,4 +1,4 @@
-# Factory skill package (spec: 1) for the intent map skill, BeerCanLabs/intent-map at 09fc35e.
+# Factory skill package (spec: 1) for the intent map skill, BeerCanLabs/intent-map at 14bf61e.
 # SKILL.md, references/, cli/, core/, render/, schemas/ and tests/ are that repo's files, unchanged.
 spec: 1
 id: intent-map
