@@ -81,4 +81,4 @@ errors:
   - secret_rejected: a write contained a secret-shaped value
 side_effects: [posts or updates a Tessa load-check comment on the pull request]
 idempotency: keyed by (repo, pr, head_sha, mode, target_url)
-reference_implementation: portal/src/qa-load (node portal/src/qa-load/cli.ts)
+reference_implementation: portal/src/qa-load (node portal/src/qa-load/cli.ts suite --url <preview> --allow-host <host>)

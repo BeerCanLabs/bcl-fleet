@@ -12,3 +12,6 @@ Reference implementation: `portal/src/qa-load`. CLI:
 ```bash
 node portal/src/qa-load/cli.ts suite --url http://127.0.0.1:PORT/health --allow-host 127.0.0.1
 ```
+
+Defaults and hard caps live in `process/tunables.md` under `qa.load.*`. A target host that is not
+on the preview allow-list is refused and no request is sent.

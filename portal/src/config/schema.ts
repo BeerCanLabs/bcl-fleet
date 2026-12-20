@@ -30,6 +30,22 @@ export interface ProductConfig {
   deploy: { enabled: boolean; environment: string };
   repos: { max_per_product: number };
   agents: { optional: string[] };
+  qa: {
+    load: {
+      smoke_vus: number;
+      smoke_duration_seconds: number;
+      load_vus: number;
+      load_duration_seconds: number;
+      performance_vus: number;
+      performance_duration_seconds: number;
+      max_vus: number;
+      max_duration_seconds: number;
+      max_rps: number;
+      p95_ms: number;
+      error_rate: number;
+      allowed_hosts: string[];
+    };
+  };
 }
 
 export type DeepPartial<T> = { [K in keyof T]?: T[K] extends Array<unknown> ? T[K] : T[K] extends object | null ? DeepPartial<T[K]> : T[K] };
@@ -61,6 +77,22 @@ export const DEFAULTS: ProductConfig = Object.freeze({
   deploy: { enabled: true, environment: 'devspace' },
   repos: { max_per_product: 1 },
   agents: { optional: [] },
+  qa: {
+    load: {
+      smoke_vus: 1,
+      smoke_duration_seconds: 2,
+      load_vus: 5,
+      load_duration_seconds: 5,
+      performance_vus: 8,
+      performance_duration_seconds: 8,
+      max_vus: 20,
+      max_duration_seconds: 30,
+      max_rps: 50,
+      p95_ms: 500,
+      error_rate: 0.01,
+      allowed_hosts: [],
+    },
+  },
 }) as ProductConfig;
 
 const TIERS: ModelTier[] = ['economy', 'standard', 'premium'];
@@ -160,5 +192,27 @@ export function validateConfig(c: ProductConfig): string[] {
 
   int(c.repos.max_per_product, 1, 50, 'repos.max_per_product');
   for (const a of c.agents.optional ?? []) if (!KNOWN_OPTIONAL_AGENTS.includes(a)) e.push(`agents.optional unknown agent ${a}`);
+
+  const q = c.qa?.load;
+  if (!q) e.push('qa.load is required');
+  else {
+    int(q.smoke_vus, 1, q.max_vus, 'qa.load.smoke_vus');
+    int(q.load_vus, 1, q.max_vus, 'qa.load.load_vus');
+    int(q.performance_vus, 1, q.max_vus, 'qa.load.performance_vus');
+    int(q.max_vus, 1, 100, 'qa.load.max_vus');
+    const dur = (v: unknown, name: string, hi: number) => {
+      if (typeof v !== 'number' || !(v > 0) || v > hi) e.push(`${name} must be a number > 0 and <= ${hi}`);
+    };
+    dur(q.smoke_duration_seconds, 'qa.load.smoke_duration_seconds', q.max_duration_seconds);
+    dur(q.load_duration_seconds, 'qa.load.load_duration_seconds', q.max_duration_seconds);
+    dur(q.performance_duration_seconds, 'qa.load.performance_duration_seconds', q.max_duration_seconds);
+    dur(q.max_duration_seconds, 'qa.load.max_duration_seconds', 120);
+    int(q.max_rps, 1, 500, 'qa.load.max_rps');
+    if (typeof q.p95_ms !== 'number' || !(q.p95_ms > 0)) e.push('qa.load.p95_ms must be a positive number');
+    if (typeof q.error_rate !== 'number' || q.error_rate < 0 || q.error_rate > 1) e.push('qa.load.error_rate must be between 0 and 1');
+    if (!Array.isArray(q.allowed_hosts) || q.allowed_hosts.some((h) => typeof h !== 'string')) {
+      e.push('qa.load.allowed_hosts must be a list of host names');
+    }
+  }
   return e;
 }
