@@ -616,7 +616,7 @@ export function renderHtml(map: NormalizedMap, layout: MapLayout, theme: MapThem
     `<span class="phase-title">${esc(p.title)}</span>${linesHtml(p.summary, 'phase-sum')}</div>`,
   ).join('');
   const cards = layout.cards.map((c) => cardHtml(c, theme, links.epicHrefs?.[c.card.id])).join('');
-  const commentPins = links.comments
+  const commentPins = links.comments && !links.comments.readOnly
     ? layout.cards.filter((c) => !!links.epicHrefs?.[c.card.id]).map((c) =>
       `<button type="button" class="epic-comment" data-kind="epic" data-card="${esc(c.card.id)}" style="left:${c.x + c.w - 72}px;top:${c.y + c.h - 22}px">Comment</button>`,
     ).join('')
@@ -670,14 +670,15 @@ export function renderHtml(map: NormalizedMap, layout: MapLayout, theme: MapThem
         : '') +
       `</div>`
     : '';
+  const commentsOpen = Boolean(links.comments && !links.comments.readOnly);
   const hint = map.kind === 'epic-map'
-    ? (links.comments
+    ? (commentsOpen
       ? 'Select a demo, slice, or dependency to read it in the sidebar and leave a comment.'
       : 'Select a demo to read it in the sidebar.')
     : links.epicHrefs && Object.keys(links.epicHrefs).length
       ? 'Select an epic to open its epic map.'
       : 'Select an epic to read it in the sidebar.';
-  const epicComment = map.kind === 'epic-map'
+  const epicComment = map.kind === 'epic-map' && commentsOpen
     ? `<p><button type="button" class="epic-comment" id="comment-epic">Comment on this epic</button></p>`
     : '';
   const bodyClass = map.kind === 'initiative-map' ? 'initiative-map' : 'epic-map';

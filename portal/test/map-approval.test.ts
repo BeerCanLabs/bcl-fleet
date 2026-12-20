@@ -153,6 +153,8 @@ test('a member without decision authority is refused, and an authorized role loc
     assert.match(lockedHtml, /Flow is running Widget Shop from epic map epic-40-engagement-loop revision 2/);
     assert.doesNotMatch(lockedHtml, /id="approve-map"/);
     assert.doesNotMatch(lockedHtml, /id="send-archie"/);
+    assert.doesNotMatch(lockedHtml, /id="comment-epic"/);
+    assert.match(lockedHtml, /Select a demo to read it in the sidebar/);
     assert.match(lockedHtml, /href="\/ui\/products\/widget-shop\/maps\/epic-40-engagement-loop\/revisions\/1"/);
 
     const earlier = await fetch(base + '/ui/products/widget-shop/maps/epic-40-engagement-loop/revisions/1', { headers: { cookie: owner } });
