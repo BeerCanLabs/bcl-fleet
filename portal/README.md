@@ -5,9 +5,10 @@ dependency (`yaml`). Runs on Node 22.18+ with native type stripping; no build st
 
 ```
 npm install
-npm test          # node --test, 23 tests
+npm test          # node --test
 npm run typecheck # tsc --noEmit
 node src/server.ts                          # UI + JSON API stub on :8787
+# Quality settings UI: http://localhost:8787/settings
 node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
 ```
 
@@ -15,6 +16,8 @@ node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
 |---|---|---|
 | Per-product config: schema, defaults, validation, clamp | `src/config/schema.ts` | Done; must match `process/tunables.md` |
 | Config store (versioned) + resolver with last-resolved fallback | `src/config/store.ts` | In-memory and JSON-file stores done; a database store is the deployment's job |
+| Review round reads juror count, juror model tier and retry loop count, and records the settings version | `src/config/review-round.ts` | Done |
+| Quality settings UI (per product) | `src/ui/quality-settings.html` | Done; served at `/settings` |
 | Secret-shape rejection on every write | `src/secrets/detect.ts` | Done (pattern list; extend per adopter) |
 | Product registration model + registry (`ProductRegistry` from `access/interface.ts`) | `src/registry/product.ts` | In-memory only |
 | DoR checker (schema, observable criteria, signers per config) | `src/dor/` | Done |
@@ -23,6 +26,7 @@ node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
 | Standalone adapter (app JWT client + `TokenBroker` probe) | `src/github/adapters/standalone.ts` | Wiring done; `AppClient` (JWT signing) is a stub interface for the adopter |
 | Factory adapter (gatekeeper delegates) | `src/github/adapters/factory.ts` | Wiring done; `GatekeeperClient` supplied by the harness |
 | Registration UI + JSON API | `src/ui/registration.html`, `src/server.ts` | Stub: no auth (deployment adds its sign-in), no setup-URL callback, in-memory registry |
+| Quality settings + review-round API | `src/ui/quality-settings.html`, `src/server.ts` | `PUT /api/products/:id/config` saves juror count, juror model tier and retry loop count; `POST /api/products/:id/review-rounds` starts a round that uses those values and records `config_version` |
 
 Rules this package follows: no secrets in files or config (writes with secret-shaped values return `secret_rejected`),
 no harness host names or ids, every tunable comes from config with code defaults.

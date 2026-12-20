@@ -20,11 +20,13 @@ One row per agent (Flow, Cody, Rev, and Archie if your product enabled it):
 
 ## Your product's settings
 
-Your product's settings (review strictness, number of reviewers, phase budget, who signs stories, and
-whether the product deploys) have defaults. A phase has no preset length: it runs until its slices are demoed
-and accepted unless you set a time box for that phase. The number of phases is the longest chain of dependent
-slices on the epic map, not a clock. Change settings in the portal; you never edit code. The full
-list is in [`process/tunables.md`](../../process/tunables.md).
+Your product's settings (review strictness, number of reviewers, juror model tier, retry loop count, phase
+budget, who signs stories, and whether the product deploys) have defaults. A phase has no preset length: it
+runs until its slices are demoed and accepted unless you set a time box for that phase. The number of phases
+is the longest chain of dependent slices on the epic map, not a clock. Change juror count, juror model tier
+and retry loop count on the portal's quality settings page; you never edit code. The next review round uses
+the saved values and records the settings version. A product you have not changed keeps the shipped defaults.
+The full list is in [`process/tunables.md`](../../process/tunables.md).
 
 If your product deploys (the default), a story is not Done until it is deployed to the configured environment (v1
 default: DevSpace) with a passing smoke check. If it does not deploy, turn `deploy.enabled` off; Done then ends at
