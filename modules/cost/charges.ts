@@ -2,8 +2,17 @@
 // The module package itself (loader, product-field gating) is owned by a parallel slice; this file only
 // records charges. Billing approval lives in billing.ts. Estimates live in estimates.ts.
 
-import { assertNoSecrets } from '../secrets/detect.ts';
-import type { Product } from '../registry/product.ts';
+import { assertNoSecrets } from '../../portal/src/secrets/detect.ts';
+
+/** Product fields the cost module reads. Core stores them only when this module is listed. */
+export interface CostProduct {
+  productId: string;
+  pm: string;
+  techLead: string;
+  costCenter?: string;
+  costCenterOwner?: string;
+  biller?: string;
+}
 
 /** Module name listed to turn cost charging on. Matches the optional cost package. */
 export const COST_MODULE = 'cost';
@@ -50,7 +59,7 @@ export function validateFinishedRun(input: Partial<FinishedRun>): string[] {
 }
 
 /** Product biller when the record has one; otherwise the product id (factory billers are opaque ids). */
-export function billerFor(product: Product & { biller?: string }): string {
+export function billerFor(product: CostProduct): string {
   const biller = product.biller?.trim();
   return biller && biller.length > 0 ? biller : product.productId;
 }
@@ -90,7 +99,7 @@ export class InMemoryChargeLedger implements ChargeLedger {
 }
 
 export interface ProductLookup {
-  get(productId: string): Promise<Product | null>;
+  get(productId: string): Promise<CostProduct | null>;
 }
 
 export interface FinishRunResult {

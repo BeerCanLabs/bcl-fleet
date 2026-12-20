@@ -4,20 +4,23 @@ import type { AddressInfo } from 'node:net';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
-import { COST_MODULE, finishRun, InMemoryChargeLedger } from '../src/cost/charges.ts';
+import { COST_MODULE, finishRun, InMemoryChargeLedger } from '../../modules/cost/charges.ts';
+import { resetModuleCache } from '../../harness/modules.ts';
+import { startFleet } from '../../harness/fleet.ts';
 
-const productInput = {
+const core = {
   name: 'Widget Shop',
-  costCenter: 'CC-100',
   repos: ['example-org/widget-shop'],
   techLead: 'tl.lee',
   pm: 'pat.po',
 };
+const extra = { costCenter: 'CC-100' };
+const productInput = { ...core, ...extra };
 
 test('module on: a finished run is charged to the product cost center', async () => {
   const registry = new InMemoryProductRegistry();
   const ledger = new InMemoryChargeLedger();
-  const product = await registry.register(productInput);
+  const product = await registry.register(core, 1, extra);
   const result = await finishRun(
     { runId: 'run-1', productId: product.productId, costUsd: 1.25 },
     { registry, ledger, modules: [COST_MODULE], now: () => '2026-12-20T00:00:00.000Z' },
@@ -36,7 +39,7 @@ test('module on: a finished run is charged to the product cost center', async ()
 test('module off: a finished run is not charged', async () => {
   const registry = new InMemoryProductRegistry();
   const ledger = new InMemoryChargeLedger();
-  const product = await registry.register(productInput);
+  const product = await registry.register(core, 1, extra);
   const result = await finishRun(
     { runId: 'run-2', productId: product.productId, costUsd: 4 },
     { registry, ledger, modules: [] },
@@ -49,7 +52,7 @@ test('module off: a finished run is not charged', async () => {
 test('the same finished run is charged once', async () => {
   const registry = new InMemoryProductRegistry();
   const ledger = new InMemoryChargeLedger();
-  const product = await registry.register(productInput);
+  const product = await registry.register(core, 1, extra);
   const deps = { registry, ledger, modules: [COST_MODULE] };
   await finishRun({ runId: 'run-3', productId: product.productId, costUsd: 2 }, deps);
   await finishRun({ runId: 'run-3', productId: product.productId, costUsd: 2 }, deps);
@@ -59,8 +62,8 @@ test('the same finished run is charged once', async () => {
 test('two products on one cost center keep separate charges by product and biller', async () => {
   const registry = new InMemoryProductRegistry();
   const ledger = new InMemoryChargeLedger();
-  await registry.register(productInput);
-  await registry.register({ ...productInput, name: 'Gadget Shop', repos: ['example-org/gadget-shop'] });
+  await registry.register(core, 1, extra);
+  await registry.register({ ...core, name: 'Gadget Shop', repos: ['example-org/gadget-shop'] }, 1, extra);
   const deps = { registry, ledger, modules: [COST_MODULE] };
   await finishRun({ runId: 'run-a', productId: 'widget-shop', costUsd: 1 }, deps);
   await finishRun({ runId: 'run-b', productId: 'gadget-shop', costUsd: 3 }, deps);
@@ -73,6 +76,8 @@ test('two products on one cost center keep separate charges by product and bille
 });
 
 test('HTTP: finish a run and read the cost center charges', async () => {
+  resetModuleCache();
+  const fleet = await startFleet({ modules: ['cost'] });
   const registry = new InMemoryProductRegistry();
   const ledger = new InMemoryChargeLedger();
   const server = createPortal({
@@ -81,7 +86,7 @@ test('HTTP: finish a run and read the cost center charges', async () => {
     apps: [],
     inspector: unconfiguredInspector,
     actor: () => 'tester',
-    modules: [COST_MODULE],
+    fleet,
     charges: ledger,
   });
   await new Promise<void>((r) => server.listen(0, r));

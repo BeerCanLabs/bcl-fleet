@@ -1,7 +1,7 @@
 // Finley cost estimates. Role models come from each agent's live factory configuration.
 // Prices come from the factory model list. There is no hard-coded default model or price table.
 
-import { assertNoSecrets } from '../secrets/detect.ts';
+import { assertNoSecrets } from '../../portal/src/secrets/detect.ts';
 import { costModuleOn, type ProductLookup } from './charges.ts';
 import {
   FactorySourceError,

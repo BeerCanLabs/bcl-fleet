@@ -3,9 +3,8 @@
 // a product activates and starts work only when billing on that center is approved.
 // Finley estimates feed the cost approval the team signs off (see estimates.ts).
 
-import { assertNoSecrets } from '../secrets/detect.ts';
-import type { Product } from '../registry/product.ts';
-import { billerFor, costModuleOn, type CostCharge, type ProductLookup } from './charges.ts';
+import { assertNoSecrets } from '../../portal/src/secrets/detect.ts';
+import { billerFor, costModuleOn, type CostCharge, type CostProduct, type ProductLookup } from './charges.ts';
 
 export type BillingStatus = 'pending' | 'approved' | 'withdrawn';
 export type CostApprovalStatus = 'pending' | 'approved';
@@ -163,12 +162,12 @@ function requireHandle(value: unknown, field: string): string {
   return value;
 }
 
-function teamMembers(product: Product): string[] {
+function teamMembers(product: CostProduct): string[] {
   const owner = product.costCenterOwner?.trim();
   return [product.pm, product.techLead, owner].filter((h): h is string => !!h && h.length > 0);
 }
 
-function assertTeamApprover(product: Product, actor: string): void {
+function assertTeamApprover(product: CostProduct, actor: string): void {
   if (!teamMembers(product).includes(actor)) {
     throw new BillingError('billing_forbidden', [
       `only the product team or cost-center owner may approve costs for ${product.productId}`,
@@ -176,7 +175,7 @@ function assertTeamApprover(product: Product, actor: string): void {
   }
 }
 
-function productCostCenter(product: Product): string {
+function productCostCenter(product: CostProduct): string {
   const costCenter = product.costCenter?.trim();
   if (!costCenter) {
     throw new BillingError('cost_center_required', [`product ${product.productId} has no cost center`]);
@@ -184,7 +183,7 @@ function productCostCenter(product: Product): string {
   return costCenter;
 }
 
-async function loadProduct(deps: BillingDeps, productId: string): Promise<Product> {
+async function loadProduct(deps: BillingDeps, productId: string): Promise<CostProduct> {
   const product = await deps.registry.get(productId);
   if (!product) throw new BillingError('product_not_found', [`product ${productId} not found`]);
   return product;
@@ -279,7 +278,7 @@ export async function billingForProduct(productId: string, deps: BillingDeps): P
 }
 
 async function approvedBillingOnCostCenter(
-  product: Product,
+  product: CostProduct,
   deps: BillingDeps,
 ): Promise<{ ok: true; billing: BillingRecord } | { ok: false; code: string; reason: string }> {
   const costCenter = product.costCenter?.trim() ?? null;
@@ -312,7 +311,7 @@ async function approvedBillingOnCostCenter(
 }
 
 async function refuseWork(
-  product: Product,
+  product: CostProduct,
   code: string,
   reason: string,
   deps: BillingDeps,
@@ -333,7 +332,7 @@ async function refuseWork(
 export async function activateProduct(
   input: { productId: string },
   deps: BillingDeps,
-): Promise<{ product: Product; work: ProductWorkState; billing: BillingRecord | null }> {
+): Promise<{ product: CostProduct; work: ProductWorkState; billing: BillingRecord | null }> {
   assertNoSecrets(input);
   const product = await loadProduct(deps, input.productId);
   if (costModuleOn(deps.modules)) {
