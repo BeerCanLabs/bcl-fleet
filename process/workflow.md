@@ -94,3 +94,7 @@ events.
 
 Hotfixes and fixes to the fleet itself still get an issue and a board card linked to the PR, and still pass the
 quality gate.
+
+A single-story request against one repo can also enter ad hoc, without a planned batch of work. It goes through
+triage first: triage finds the product from the repo and records it on the request. A repo in no registered
+product records the fallback product. See [small-work.md](small-work.md).

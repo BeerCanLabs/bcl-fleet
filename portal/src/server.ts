@@ -1,6 +1,7 @@
 // Minimal HTTP head for the portal (stub). Harness-neutral: no auth here; a deployment puts it behind its own
 // sign-in (on a factory, the shared IdP; elsewhere, the adopter's). Dependencies are injected.
-// Usage: node src/server.ts  (PORTAL_PORT, default 8787; PORTAL_DATA_DIR, default ./.portal-data)
+// Usage: node src/server.ts  (PORTAL_PORT, default 8787; PORTAL_DATA_DIR, default ./.portal-data;
+// PORTAL_FALLBACK_PRODUCT_ID, default fallback)
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFileSync } from 'node:fs';
@@ -11,6 +12,9 @@ import { resolveConfig, type ConfigOverrides } from './config/schema.ts';
 import { InMemoryProductRegistry } from './registry/product.ts';
 import { type IdentityApp, identitiesFor, installLinks } from './github/identities.ts';
 import { type InstallationInspector, validateRepos } from './github/validate.ts';
+import type { ProductRegistry } from '../../access/interface.ts';
+import { InMemorySmallWorkStore } from './triage/store.ts';
+import { DEFAULT_FALLBACK_PRODUCT_ID, submitSmallWork } from './triage/triage.ts';
 
 export interface PortalDeps {
   registry: InMemoryProductRegistry;
@@ -19,6 +23,12 @@ export interface PortalDeps {
   inspector: InstallationInspector;
   /** Signed-in user; stub returns a fixed id. A real deployment derives it from its IdP session. */
   actor: (req: IncomingMessage) => string;
+  /** Ad hoc small-work requests after triage. Defaults to an in-memory store. */
+  smallWork?: InMemorySmallWorkStore;
+  /** Repo-to-product lookup used by triage. Defaults to the registry. */
+  productLookup?: ProductRegistry;
+  /** Instance id of the product recorded when no registered product claims the repo. Default: fallback. */
+  fallbackProductId?: string;
 }
 
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
@@ -41,6 +51,9 @@ function errorBody(err: unknown) {
 }
 
 export function createPortal(deps: PortalDeps) {
+  const smallWork = deps.smallWork ?? new InMemorySmallWorkStore();
+  const productLookup = deps.productLookup ?? deps.registry;
+  const fallbackProductId = deps.fallbackProductId ?? DEFAULT_FALLBACK_PRODUCT_ID;
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://portal.local');
@@ -48,6 +61,21 @@ export function createPortal(deps: PortalDeps) {
       if (req.method === 'GET' && url.pathname === '/') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return res.end(FORM);
+      }
+      if (parts[0] === 'api' && parts[1] === 'small-work') {
+        if (req.method === 'POST' && parts.length === 2) {
+          const recorded = await submitSmallWork(
+            { registry: productLookup, store: smallWork, fallbackProductId },
+            (await body(req)) as never,
+          );
+          return send(res, 201, recorded);
+        }
+        if (req.method === 'GET' && parts.length === 3) {
+          const recorded = await smallWork.get(parts[2] ?? '');
+          if (!recorded) return send(res, 404, { error: 'request_not_found' });
+          return send(res, 200, recorded);
+        }
+        return send(res, 404, { error: 'not_found' });
       }
       if (parts[0] !== 'api' || parts[1] !== 'products') return send(res, 404, { error: 'not_found' });
 
@@ -76,6 +104,7 @@ export function createPortal(deps: PortalDeps) {
       return send(res, 404, { error: 'not_found' });
     } catch (err) {
       const code = (err as { code?: string }).code;
+      if (code === 'lookup_unavailable') return send(res, 503, errorBody(err));
       send(res, code && /invalid|rejected/.test(code) ? 400 : 500, errorBody(err));
     }
   });
@@ -95,5 +124,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     apps: [], // supply from instance config
     inspector: unconfiguredInspector,
     actor: () => 'local-dev',
+    smallWork: new InMemorySmallWorkStore(),
+    fallbackProductId: process.env.PORTAL_FALLBACK_PRODUCT_ID ?? DEFAULT_FALLBACK_PRODUCT_ID,
   }).listen(port, () => console.log(`portal stub on http://localhost:${port}`));
 }

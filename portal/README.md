@@ -5,7 +5,7 @@ dependency (`yaml`). Runs on Node 22.18+ with native type stripping; no build st
 
 ```
 npm install
-npm test          # node --test, 23 tests
+npm test          # node --test
 npm run typecheck # tsc --noEmit
 node src/server.ts                          # UI + JSON API stub on :8787
 node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
@@ -17,6 +17,7 @@ node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
 | Config store (versioned) + resolver with last-resolved fallback | `src/config/store.ts` | In-memory and JSON-file stores done; a database store is the deployment's job |
 | Secret-shape rejection on every write | `src/secrets/detect.ts` | Done (pattern list; extend per adopter) |
 | Product registration model + registry (`ProductRegistry` from `access/interface.ts`) | `src/registry/product.ts` | In-memory only |
+| Ad hoc small-work triage: record the product that owns the request's repo | `src/triage/` | In-memory; fallback product when the repo is unclaimed |
 | DoR checker (schema, observable criteria, signers per config) | `src/dor/` | Done |
 | Install links per agent identity (Flow, Cody, Rev, Archie if enabled) | `src/github/identities.ts` | Done; `state` nonce issuing/verification is stubbed (random UUID, not stored) |
 | Green check per identity per repo | `src/github/validate.ts` | Done against the `InstallationInspector` interface |
