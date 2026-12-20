@@ -8,7 +8,7 @@
 
 ## Reading the checks
 
-One row per agent (Flow, Cody, Rev, and Archie if your product enabled it):
+One row per agent (Flow, Cody, Rev, Archie if your product enabled it, and the UX Designer if `fleet.uxDesigner` is set):
 
 | You see | Meaning | What to do |
 |---|---|---|

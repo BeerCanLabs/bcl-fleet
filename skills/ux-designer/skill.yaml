@@ -1,0 +1,79 @@
+id: ux-designer
+version: 0.1.0
+summary: Optional UX Designer. Adds UX acceptance criteria, asks for a mockup of any new screen, and posts a UX verdict. Never merges, deploys, or makes product decisions.
+needs:
+  access:
+    github: { permissions: { metadata: read, contents: read, issues: write, pull_requests: write } }
+    secrets: []
+  models: one   # instance picks the model; fleet.uxDesigner.model stays unset until chosen
+  config: [fleet.uxDesigner]
+enabled_when: fleet.uxDesigner is set (unset or null means the role is off)
+actions:
+  add-ux-criteria:
+    summary: Add Given/When/Then UX acceptance criteria to a UI-touching story.
+    inputs:
+      type: object
+      required: [repo, story]
+      properties:
+        repo: { type: string, pattern: "^[^/]+/[^/]+$" }
+        story: { type: integer, minimum: 1 }
+    outputs:
+      type: object
+      required: [story, criteria]
+      properties:
+        story: { type: integer }
+        criteria:
+          type: array
+          items:
+            type: object
+            required: [given, when, then]
+            properties:
+              given: { type: string }
+              when: { type: string }
+              then: { type: string }
+  ask-for-mockup:
+    summary: Ask for a mockup of any new screen on the story.
+    inputs:
+      type: object
+      required: [repo, story, screen]
+      properties:
+        repo: { type: string, pattern: "^[^/]+/[^/]+$" }
+        story: { type: integer, minimum: 1 }
+        screen: { type: string }
+    outputs:
+      type: object
+      required: [story, mockup_requested]
+      properties:
+        story: { type: integer }
+        mockup_requested: { type: boolean }
+  post-verdict:
+    summary: Post approve, or changes requested with the checklist rows that failed. Does not replace Rev's code review.
+    inputs:
+      type: object
+      required: [repo, pr, head_sha]
+      properties:
+        repo: { type: string, pattern: "^[^/]+/[^/]+$" }
+        pr: { type: integer, minimum: 1 }
+        head_sha: { type: string, pattern: "^[0-9a-f]{40}$" }
+    outputs:
+      type: object
+      required: [verdict]
+      properties:
+        verdict: { enum: [approve, changes_requested] }
+        failed_rows: { type: array, items: { type: string } }
+rules:
+  - off unless fleet.uxDesigner is configured
+  - add UX acceptance criteria on UI-touching stories
+  - ask for a mockup of any new screen
+  - post a UX verdict; never replace Rev's code review
+  - never merge
+  - never deploy
+  - never make product decisions that belong to the product owner
+  - model is unset until the instance or product chooses one
+  - verdict required vs advisory is unset until the product owner chooses
+errors:
+  - role_disabled: fleet.uxDesigner is unset; the role is off
+  - secret_rejected: a write contained a secret
+  - product_decision_refused: the call asked the UX Designer to make a product-owner decision
+side_effects: [comments UX criteria and mockup requests on the story; posts a UX verdict on the pull request]
+idempotency: keyed by (repo, story or pr, head_sha, action)

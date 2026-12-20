@@ -37,8 +37,8 @@ Each layer depends only on the layer below through a written contract. A skill n
 
 | Layer | Owns | Must not contain |
 |---|---|---|
-| [`process/`](process/) | Roles (Flow, Cody, Rev, Archie), workflows, epic maps, phase rules, DoR/DoD, quality dial, secrets rule | Code, tool names of a specific harness |
-| [`skills/`](skills/) | Skill definitions: DRAFT, AWS deploy, review, tally, board ops | Credentials, harness API calls, adopter config |
+| [`process/`](process/) | Roles (Flow, Cody, Rev, Archie, UX Designer), workflows, epic maps, phase rules, DoR/DoD, quality dial, secrets rule | Code, tool names of a specific harness |
+| [`skills/`](skills/) | Skill definitions: DRAFT, AWS deploy, review, tally, board ops, UX Designer | Credentials, harness API calls, adopter config |
 | [`access/`](access/) | `token_for(identity, repos, permissions)`, secret-store interface, factory and standalone adapters | Private keys, tokens, real app ids |
 | [`harness/`](harness/) | Event schema, agent message/status schema, loop contract | Copied factory code (link to it instead) |
 

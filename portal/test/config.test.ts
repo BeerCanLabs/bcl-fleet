@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULTS, effectiveThreshold, minJurorReviews, resolveConfig, validateConfig } from '../src/config/schema.ts';
+import { DEFAULTS, effectiveThreshold, minJurorReviews, resolveConfig, uxDesignerEnabled, validateConfig } from '../src/config/schema.ts';
 import { ConfigResolver, FileConfigStore, InMemoryConfigStore, InMemoryLastResolvedLog, type ConfigStore } from '../src/config/store.ts';
 
 test('defaults are valid and match process/tunables.md headline values', () => {
@@ -129,4 +129,31 @@ test('the old sprint.* keys are refused with a pointer to phase.*', () => {
   const c = resolveConfig({ sprint: { duration_hours: 8 } } as never);
   const errs = validateConfig(c).join('\n');
   assert.match(errs, /sprint\.\* was renamed phase\.\*/);
+});
+
+test('UX Designer is off unless fleet.uxDesigner is configured; model and verdict stay undecided', () => {
+  assert.equal(DEFAULTS.fleet.uxDesigner, null);
+  assert.equal(uxDesignerEnabled(DEFAULTS), false);
+  assert.equal(uxDesignerEnabled(resolveConfig({})), false);
+  assert.deepEqual(validateConfig(DEFAULTS), []);
+
+  const on = resolveConfig({ fleet: { uxDesigner: {} } });
+  assert.equal(uxDesignerEnabled(on), true);
+  assert.equal(on.fleet.uxDesigner?.name, 'UX Designer');
+  assert.equal(on.fleet.uxDesigner?.model, null);
+  assert.equal(on.fleet.uxDesigner?.verdict, null);
+  assert.deepEqual(validateConfig(on), []);
+
+  const named = resolveConfig({ fleet: { uxDesigner: { name: 'Pat' } } });
+  assert.equal(named.fleet.uxDesigner?.name, 'Pat');
+  assert.equal(named.fleet.uxDesigner?.model, null);
+  assert.equal(named.fleet.uxDesigner?.verdict, null);
+
+  const chosen = resolveConfig({ fleet: { uxDesigner: { model: 'example-model', verdict: 'advisory' } } });
+  assert.deepEqual(validateConfig(chosen), []);
+  assert.equal(chosen.fleet.uxDesigner?.verdict, 'advisory');
+
+  assert.match(validateConfig(resolveConfig({ fleet: { uxDesigner: true } } as never)).join('\n'), /fleet.uxDesigner/);
+  assert.match(validateConfig(resolveConfig({ fleet: { uxDesigner: { verdict: 'blocking' } } } as never)).join('\n'), /verdict/);
+  assert.match(validateConfig(resolveConfig({ fleet: { uxDesigner: { wake: true } } } as never)).join('\n'), /unknown key fleet.uxDesigner.wake/);
 });

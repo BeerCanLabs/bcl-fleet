@@ -9,8 +9,8 @@ Docs are split by audience. **Product teams never see the IT docs.**
 
 ## v1 flow
 
-1. **IT sets up the fleet once.** One GitHub App per agent identity (Flow, Cody, Rev, and Archie if enabled), private
-   keys in the secrets manager, portal deployed. (IT docs only.)
+1. **IT sets up the fleet once.** One GitHub App per agent identity (Flow, Cody, Rev, Archie if enabled, and the
+   UX Designer if `fleet.uxDesigner` is set), private keys in the secrets manager, portal deployed. (IT docs only.)
 2. **PM registers the product** in the portal and names the **tech lead**. The PM does not need to know the repos.
 3. **Tech lead signs in**, sees the products they lead, and records the repo. **v1: one repo per product.**
    Multiple repos per product are deferred.

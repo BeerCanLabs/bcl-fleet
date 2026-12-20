@@ -1,6 +1,6 @@
 // Access layer interface (stub). No implementation and no credentials in this repo layer.
 
-export type FleetIdentity = 'flow' | 'cody' | 'rev' | 'archie' | (string & {});
+export type FleetIdentity = 'flow' | 'cody' | 'rev' | 'archie' | 'uxDesigner' | (string & {});
 
 export type GitHubPermissionLevel = 'read' | 'write';
 export type GitHubPermissions = Partial<Record<

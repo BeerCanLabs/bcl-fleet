@@ -5,8 +5,18 @@ export const LENSES = ['product', 'design', 'architecture', 'security', 'testabi
 export type Lens = (typeof LENSES)[number];
 export type ModelTier = 'economy' | 'standard' | 'premium';
 export type Dial = 'standard' | 'strict';
+export type UxVerdictPolicy = 'required' | 'advisory';
 
 export interface SignerRule { role: string; lenses: Lens[]; min: number }
+
+/** Optional UX Designer settings. The role is off when `fleet.uxDesigner` is null. */
+export interface UxDesignerConfig {
+  name: string;
+  /** Instance model id. Null until the product or instance chooses one. */
+  model: string | null;
+  /** Required vs advisory is still undecided. Null until the product owner chooses. */
+  verdict: UxVerdictPolicy | null;
+}
 
 export interface ProductConfig {
   review: {
@@ -30,6 +40,8 @@ export interface ProductConfig {
   deploy: { enabled: boolean; environment: string };
   repos: { max_per_product: number };
   agents: { optional: string[] };
+  /** UX Designer is optional and off when uxDesigner is null. */
+  fleet: { uxDesigner: UxDesignerConfig | null };
 }
 
 export type DeepPartial<T> = { [K in keyof T]?: T[K] extends Array<unknown> ? T[K] : T[K] extends object | null ? DeepPartial<T[K]> : T[K] };
@@ -61,11 +73,15 @@ export const DEFAULTS: ProductConfig = Object.freeze({
   deploy: { enabled: true, environment: 'devspace' },
   repos: { max_per_product: 1 },
   agents: { optional: [] },
+  fleet: { uxDesigner: null },
 }) as ProductConfig;
 
 const TIERS: ModelTier[] = ['economy', 'standard', 'premium'];
 const DIALS: Dial[] = ['standard', 'strict'];
 const KNOWN_OPTIONAL_AGENTS = ['archie'];
+const UX_DESIGNER_KEYS = ['name', 'model', 'verdict'] as const;
+const UX_VERDICTS: Array<UxVerdictPolicy | null> = ['required', 'advisory', null];
+export const UX_DESIGNER_DEFAULT_NAME = 'UX Designer';
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === 'object' && !Array.isArray(v);
@@ -82,7 +98,22 @@ export function resolveConfig(overrides: ConfigOverrides = {}, base: ProductConf
     }
     return structuredClone(b);
   };
-  return merge(base, overrides) as ProductConfig;
+  const resolved = merge(base, overrides) as ProductConfig;
+  if (resolved.fleet?.uxDesigner && isPlainObject(resolved.fleet.uxDesigner)) {
+    const u = resolved.fleet.uxDesigner as Record<string, unknown>;
+    resolved.fleet.uxDesigner = {
+      ...u,
+      name: typeof u.name === 'string' && u.name.trim() ? u.name : UX_DESIGNER_DEFAULT_NAME,
+      model: u.model === undefined ? null : u.model,
+      verdict: u.verdict === undefined ? null : u.verdict,
+    } as UxDesignerConfig;
+  }
+  return resolved;
+}
+
+/** UX Designer is off unless fleet.uxDesigner is configured. */
+export function uxDesignerEnabled(c: ProductConfig): boolean {
+  return c.fleet.uxDesigner != null;
 }
 
 /** Keep threshold actually applied: clamped to the juror reviews received (never below 1). */
@@ -160,5 +191,21 @@ export function validateConfig(c: ProductConfig): string[] {
 
   int(c.repos.max_per_product, 1, 50, 'repos.max_per_product');
   for (const a of c.agents.optional ?? []) if (!KNOWN_OPTIONAL_AGENTS.includes(a)) e.push(`agents.optional unknown agent ${a}`);
+
+  const ux = c.fleet?.uxDesigner;
+  if (ux !== null && ux !== undefined) {
+    if (!isPlainObject(ux)) e.push('fleet.uxDesigner must be an object or null');
+    else {
+      for (const k of Object.keys(ux)) {
+        if (!(UX_DESIGNER_KEYS as readonly string[]).includes(k)) e.push(`unknown key fleet.uxDesigner.${k}`);
+      }
+      if (typeof ux.name !== 'string' || ux.name.trim().length < 1 || ux.name.length > 80)
+        e.push('fleet.uxDesigner.name must be a 1-80 character string');
+      if (ux.model !== null && (typeof ux.model !== 'string' || ux.model.trim().length < 1 || ux.model.length > 120))
+        e.push('fleet.uxDesigner.model must be a model id string or null');
+      if (!UX_VERDICTS.includes(ux.verdict as UxVerdictPolicy | null))
+        e.push('fleet.uxDesigner.verdict must be required, advisory, or null while undecided');
+    }
+  }
   return e;
 }

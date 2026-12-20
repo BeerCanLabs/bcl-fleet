@@ -33,5 +33,11 @@ test('register, configure, links and checks over HTTP', async () => {
     assert.equal(secret.status, 400);
     const checks = (await (await fetch(base + '/api/products/widget-shop/checks')).json()) as Array<{ allGreen: boolean }>;
     assert.equal(checks[0]?.allGreen, false);
+    const linksOff = (await (await fetch(base + '/api/products/widget-shop/install-links')).json()) as Array<{ identity: string }>;
+    assert.deepEqual(linksOff.map((l) => l.identity), ['flow', 'cody', 'rev']);
+    const enableUx = await fetch(base + '/api/products/widget-shop/config', { method: 'PUT', body: JSON.stringify({ fleet: { uxDesigner: {} } }) });
+    assert.equal(enableUx.status, 200);
+    const linksOn = (await (await fetch(base + '/api/products/widget-shop/install-links')).json()) as Array<{ identity: string }>;
+    assert.deepEqual(linksOn.map((l) => l.identity), ['flow', 'cody', 'rev', 'uxDesigner']);
   } finally { server.close(); }
 });

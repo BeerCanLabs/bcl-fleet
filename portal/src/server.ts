@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { type ConfigStore, FileConfigStore } from './config/store.ts';
-import { resolveConfig, type ConfigOverrides } from './config/schema.ts';
+import { resolveConfig, uxDesignerEnabled, type ConfigOverrides } from './config/schema.ts';
 import { InMemoryProductRegistry } from './registry/product.ts';
 import { type IdentityApp, identitiesFor, installLinks } from './github/identities.ts';
 import { type InstallationInspector, validateRepos } from './github/validate.ts';
@@ -54,7 +54,7 @@ export function createPortal(deps: PortalDeps) {
       if (req.method === 'POST' && parts.length === 2) {
         const config = resolveConfig((await deps.configs.latest('__defaults__'))?.overrides ?? {});
         const product = await deps.registry.register((await body(req)) as never, config.repos.max_per_product);
-        const links = installLinks(deps.apps, identitiesFor(config.agents.optional), () => randomUUID());
+        const links = installLinks(deps.apps, identitiesFor(config.agents.optional, uxDesignerEnabled(config)), () => randomUUID());
         return send(res, 201, { product, installLinks: links });
       }
       const id = parts[2] ?? '';
@@ -70,9 +70,9 @@ export function createPortal(deps: PortalDeps) {
         return send(res, 200, { productId: id, version: v.version });
       }
       if (req.method === 'GET' && parts[3] === 'install-links')
-        return send(res, 200, installLinks(deps.apps, identitiesFor(config.agents.optional), () => randomUUID()));
+        return send(res, 200, installLinks(deps.apps, identitiesFor(config.agents.optional, uxDesignerEnabled(config)), () => randomUUID()));
       if (req.method === 'GET' && parts[3] === 'checks')
-        return send(res, 200, await validateRepos(deps.inspector, identitiesFor(config.agents.optional), product.repos));
+        return send(res, 200, await validateRepos(deps.inspector, identitiesFor(config.agents.optional, uxDesignerEnabled(config)), product.repos));
       return send(res, 404, { error: 'not_found' });
     } catch (err) {
       const code = (err as { code?: string }).code;

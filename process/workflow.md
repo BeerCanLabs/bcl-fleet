@@ -8,7 +8,8 @@ the Product Portal, with the default shown here.
 
 ## Actors
 
-Flow (conductor / Scrum Master), Cody (coder), Rev (reviewer, with jurors), and optionally Archie (architect).
+Flow (conductor / Scrum Master), Cody (coder), Rev (reviewer, with jurors), optionally Archie (architect), and
+optionally the UX Designer. The UX Designer is off unless `fleet.uxDesigner` is set ([roles.md](roles.md)).
 See [roles.md](roles.md). The product owner (PO) and the product's DoR signers are people.
 
 ## The loop
