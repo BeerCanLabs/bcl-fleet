@@ -91,8 +91,12 @@ test('initiative maps use Phase headings and keep Layer/Track out of the chrome'
   const html = renderMapHtml(load('initiative-onboarding-planning.json'));
   assert.match(html, /Phase 1/);
   assert.match(html, /Phase 2/);
+  assert.match(html, /class="phase-sum">Phase 1:/);
+  assert.match(html, /class="phase-sum">Phase 2:/);
   assert.doesNotMatch(html, /class="phase-title">Layer /);
+  assert.doesNotMatch(html, /class="phase-sum">Layer /);
   assert.doesNotMatch(html, />Track</);
+  assert.match(html, /Select an epic to open the detail panel/);
 });
 
 test('phases are one card wide and parallel demos stack vertically', () => {

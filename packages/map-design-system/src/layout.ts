@@ -1,11 +1,11 @@
 import type { Lane, MapCard, NormalizedMap } from './model.ts';
 import { textBlockHeight, wrap } from './wrap.ts';
 
-export const MARGIN = 24;
-export const LABEL_W = 200;
-export const LABEL_GAP = 20;
-export const CARD_W = 240;
-export const COL_GAP = 72;
+export const MARGIN = 16;
+export const LABEL_W = 176;
+export const LABEL_GAP = 16;
+export const CARD_W = 208;
+export const COL_GAP = 52;
 export const CARD_PAD = 12;
 export const STACK_GAP = 12;
 export const ROW_PAD = 14;
@@ -64,17 +64,19 @@ function cardInner(): number {
   return CARD_W - 2 * CARD_PAD;
 }
 
-export function measureCard(card: MapCard): { title: string[]; h: number; kicker: string } {
+export function measureCard(card: MapCard, merge = false): { title: string[]; h: number; kicker: string } {
   const title = wrap(card.title, cardInner(), TITLE_SIZE, true);
   const kicker = card.kind === 'demo'
     ? `Demo ${card.index}`
     : card.number
       ? `Epic #${card.number}`
       : 'Epic';
-  let h = CARD_PAD + KICKER_LH + 4 + textBlockHeight(title, TITLE_LH);
+  const rows = 1 + (merge ? 1 : 0) + 1 + (card.status ? 1 : 0) + (card.execution ? 1 : 0);
+  let h = CARD_PAD * 2 + KICKER_LH + textBlockHeight(title, TITLE_LH) + Math.max(0, rows - 1) * 4;
+  if (merge) h += 14;
   if (card.status) h += 16;
-  if (card.execution) h += 8 + BADGE_H;
-  h += CARD_PAD;
+  if (card.execution) h += BADGE_H;
+  h += 6;
   return { title, h, kicker };
 }
 
@@ -133,7 +135,8 @@ export function layoutMap(
   const phaseHeadH = 8 + PHASE_TITLE_LH + Math.max(1, ...phaseSummaries.map((s) => s.length)) * PHASE_SUM_LH + 10;
   const mapTop = 8 + phaseHeadH;
 
-  const measured = new Map(map.cards.map((c) => [c.id, measureCard(c)]));
+  const mergeLaneIds = new Set(map.lanes.filter((l) => l.kind === 'merge').map((l) => l.id));
+  const measured = new Map(map.cards.map((c) => [c.id, measureCard(c, mergeLaneIds.has(c.lane_id))]));
 
   const rows: Array<{ lane: Lane; y: number; h: number; labelLines: string[] }> = [];
   let y = mapTop;
@@ -244,22 +247,26 @@ export function layoutMap(
       h: lh,
     });
   }
-  // Merge labels sit under the slice labels so a centered choke cannot collide with a feeding lane name.
-  let mergeLabelY = rows.filter((r) => r.lane.kind !== 'merge').reduce((m, r) => Math.max(m, r.y + r.h), mapTop) + 8;
+  // Merge labels sit with the choke card so the merge point stays readable beside the lanes that feed it.
   for (const row of rows) {
     if (row.lane.kind !== 'merge') continue;
-    const lh = textBlockHeight(row.labelLines, LABEL_LH);
+    const mergeLaid = cards.filter((c) => c.card.lane_id === row.lane.id);
+    if (!mergeLaid.length) continue;
+    const lines = ['Merge point', ...wrap(row.lane.name, CARD_W, LABEL_SIZE, true)];
+    const lh = textBlockHeight(lines, LABEL_LH);
+    const anchor = mergeLaid[0]!;
+    // Keep the merge name under the choke card so it cannot cover the card or the incoming arrows.
+    const y = Math.max(...mergeLaid.map((c) => c.y + c.h)) + 8;
     labels.push({
       lane_id: row.lane.id,
-      lines: row.labelLines,
+      lines,
       color: colors.merge,
       merge: true,
-      x: MARGIN,
-      y: mergeLabelY,
-      w: LABEL_W,
+      x: anchor.x,
+      y,
+      w: CARD_W,
       h: lh,
     });
-    mergeLabelY += lh + 8;
   }
 
   const phases: LaidPhase[] = map.phases.map((p, i) => ({

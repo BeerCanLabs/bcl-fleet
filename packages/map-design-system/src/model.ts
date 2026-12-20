@@ -201,7 +201,9 @@ function normalizeInitiative(data: Record<string, unknown>): NormalizedMap {
   const phases: PhaseCol[] = layersIn
     .map((raw, i) => {
       if (!isObj(raw)) throw new Error(`layers[${i}] must be an object`);
-      return { phase: num(raw.layer, i + 1), summary: str(raw.summary) };
+      const layer = num(raw.layer, i + 1);
+      const summary = str(raw.summary).replace(new RegExp(`^Layer\\s+${layer}\\s*:\\s*`, 'i'), `Phase ${layer}: `);
+      return { phase: layer, summary };
     })
     .sort((a, b) => a.phase - b.phase);
   const cards: MapCard[] = epicsIn.map((raw, i) => {

@@ -71,7 +71,7 @@ function css(theme: MapTheme): string {
 :root { color-scheme: light; }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; background: ${c.background}; color: ${c.text}; font-family: ${FONT}; }
-.page { display: grid; grid-template-columns: minmax(0, 1fr) 340px; min-height: 100vh; }
+.page { display: grid; grid-template-columns: minmax(0, 1fr) 320px; min-height: 100vh; }
 .main { padding: 20px 20px 40px; overflow: auto; }
 .panel { border-left: 1px solid #d6d3d1; background: #fff; padding: 20px; overflow: auto; }
 .panel h2 { margin: 0 0 8px; font-size: 18px; line-height: 1.3; overflow-wrap: anywhere; }
@@ -170,7 +170,7 @@ export function renderHtml(map: NormalizedMap, layout: MapLayout, theme: MapThem
     `<path d="M0 0 L8 4 L0 8 Z" fill="${theme.colors.arrow}"/></marker></defs>${arrows}</svg>\n` +
     labels + phases + cards +
     `\n</div>\n</main>\n<aside class="panel" id="detail-panel" aria-live="polite">\n` +
-    `<p class="hint" id="detail-hint">Select a ${map.kind === 'epic-map' ? 'demo' : 'epic'} to open the detail panel.</p>\n` +
+    `<p class="hint" id="detail-hint">Select ${map.kind === 'epic-map' ? 'a demo' : 'an epic'} to open the detail panel.</p>\n` +
     details +
     `\n</aside>\n</div>\n` +
     `<script type="application/json" id="source-map">${source}</script>\n` +
