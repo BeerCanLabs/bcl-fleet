@@ -15,7 +15,7 @@ import { type ConfigStore, ConfigResolver, FileConfigStore, InMemoryLastResolved
 import { resolveConfig, uxDesignerEnabled, type ConfigOverrides } from './config/schema.ts';
 import { gateQaResult } from './qa/gate.ts';
 import { type ReviewRoundRecord, startReviewRound } from './config/review-round.ts';
-import { InMemoryProductRegistry, slugify, type FlowRunRecord, type Product } from './registry/product.ts';
+import { FileProductRegistry, InMemoryProductRegistry, RegistryFileError, slugify, type FlowRunRecord, type Product } from './registry/product.ts';
 import { type TeamMember } from './registry/product.ts';
 import { GroomingWorkspace } from './grooming/workspace.ts';
 import { formatBreakdown } from './grooming/breakdown.ts';
@@ -2028,7 +2028,17 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const fleet = await startFleet(await readFleetConfig());
   const dataDir = process.env.PORTAL_DATA_DIR ?? '.portal-data';
   createPortal({
-    registry: new InMemoryProductRegistry(),
+    registry: (() => {
+      try {
+        return new FileProductRegistry(dataDir);
+      } catch (err) {
+        if (err instanceof RegistryFileError) {
+          console.error(err.message);
+          process.exit(1);
+        }
+        throw err;
+      }
+    })(),
     configs: new FileConfigStore(dataDir),
     comments: new MapCommentStore({ dataDir }),
     revisions: new MapRevisionStore({ dataDir }),

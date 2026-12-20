@@ -1,3 +1,7 @@
+import { mkdir, writeFile, rename, rm } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 export interface TeamMember {
   id: string;
   role: string;
@@ -145,9 +149,9 @@ export class RegistrationError extends Error {
 }
 
 export class InMemoryProductRegistry implements ProductRegistry {
-  private products = new Map<string, Product>();
+  protected products = new Map<string, Product>();
   /** Lowercased owner/name -> productId. Lookup is by repo, never a scan of the fleet. */
-  private byRepo = new Map<string, string>();
+  protected byRepo = new Map<string, string>();
 
   async register(input: RegistrationInput, maxRepos = 1, extra: Record<string, unknown> = {}): Promise<Product> {
     assertNoSecrets({ ...input, ...extra });
@@ -226,6 +230,8 @@ export class InMemoryProductRegistry implements ProductRegistry {
     if (owner && owner.productId !== productId) throw new RegistrationError([`repo ${repo} is already claimed by ${owner.productId}`]);
     const next: Product = { ...current, repos: [repo] };
     this.products.set(productId, next);
+    for (const r of current.repos) if (this.byRepo.get(r.toLowerCase()) === productId) this.byRepo.delete(r.toLowerCase());
+    this.byRepo.set(repo.toLowerCase(), productId);
     return next;
   }
 
@@ -241,6 +247,152 @@ export class InMemoryProductRegistry implements ProductRegistry {
   async productForRepo(repo: string): Promise<{ productId: string } | null> {
     const productId = this.byRepo.get(repo.toLowerCase());
     return productId ? { productId } : null;
+  }
+}
+
+
+/**
+ * Registered products kept in one JSON file (`products.json` under the portal data folder), so they survive a
+ * portal restart. Same behaviour as the in-memory registry; every change is written to disk before it is returned.
+ * Loaded when the portal starts. A file that cannot be read stops the portal with a plain message instead of
+ * starting empty and losing the products. A change counts only once it is written: if the write fails, the change
+ * is undone in memory and the caller gets the error.
+ */
+export class FileProductRegistry extends InMemoryProductRegistry {
+  readonly file: string;
+
+  constructor(dataDir: string) {
+    super();
+    this.file = join(dataDir, 'products.json');
+    this.load();
+  }
+
+  private load(): void {
+    let text: string;
+    try {
+      text = readFileSync(this.file, 'utf8');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw new RegistryFileError(this.file, `it cannot be read (${(err as NodeJS.ErrnoException).code ?? 'error'})`);
+    }
+    let snap: unknown;
+    try {
+      snap = JSON.parse(text);
+    } catch {
+      throw new RegistryFileError(this.file, 'it is not valid JSON');
+    }
+    const list = snap && typeof snap === 'object' && !Array.isArray(snap) ? (snap as { products?: unknown }).products : undefined;
+    if (!Array.isArray(list)) throw new RegistryFileError(this.file, 'it does not hold a list of products');
+    const loaded = new Map<string, Product>();
+    const byRepo = new Map<string, string>();
+    list.forEach((item, i) => {
+      const p = item as Product;
+      if (!p || typeof p !== 'object' || typeof p.productId !== 'string' || !p.productId
+        || typeof p.name !== 'string' || !Array.isArray(p.repos) || p.repos.some((r) => typeof r !== 'string')) {
+        throw new RegistryFileError(this.file, `product ${i + 1} in it is not a product record`);
+      }
+      if (loaded.has(p.productId)) throw new RegistryFileError(this.file, `product id ${p.productId} is listed twice`);
+      try {
+        assertNoSecrets(p);
+      } catch {
+        throw new RegistryFileError(this.file, `product ${p.productId} in it holds something that looks like a secret`);
+      }
+      if (p.team !== undefined && validateTeam(p.team).length) {
+        throw new RegistryFileError(this.file, `the team of product ${p.productId} in it is not a valid team`);
+      }
+      const copy = structuredClone(p);
+      if (copy.team === undefined) copy.team = defaultTeam(copy.pm, copy.techLead);
+      loaded.set(copy.productId, copy);
+      if (new Set(copy.repos.map((r) => r.toLowerCase())).size !== copy.repos.length) {
+        throw new RegistryFileError(this.file, `product ${copy.productId} in it lists a repo twice`);
+      }
+      for (const r of copy.repos) {
+        const key = r.toLowerCase();
+        const owner = byRepo.get(key);
+        if (owner && owner !== copy.productId) {
+          throw new RegistryFileError(this.file, `repo ${r} is claimed by both ${owner} and ${copy.productId}`);
+        }
+        byRepo.set(key, copy.productId);
+      }
+    });
+    this.products = loaded;
+    this.byRepo = byRepo;
+  }
+
+  /** Changes run one at a time, each written before the next starts, so a failed write can undo only its own change. */
+  private queue: Promise<unknown> = Promise.resolve();
+
+  private change<T>(mutate: () => Promise<T>): Promise<T> {
+    const run = async () => {
+      const products = structuredClone([...this.products.entries()]);
+      const byRepo = new Map(this.byRepo);
+      let result: T;
+      try {
+        result = await mutate();
+      } catch (err) {
+        this.products = new Map(products);
+        this.byRepo = byRepo;
+        throw err;
+      }
+      try {
+        await this.write();
+      } catch (err) {
+        this.products = new Map(products);
+        this.byRepo = byRepo;
+        throw err;
+      }
+      return result;
+    };
+    const next = this.queue.then(run, run);
+    this.queue = next.catch(() => {});
+    return next;
+  }
+
+  private write(): Promise<void> {
+    const write = async () => {
+      const products = [...this.products.values()];
+      assertNoSecrets(products);
+      await mkdir(dirname(this.file), { recursive: true });
+      const tmp = `${this.file}.${process.pid}.${randomUUID()}.tmp`;
+      try {
+        await writeFile(tmp, JSON.stringify({ version: 1, products }, null, 2));
+        await rename(tmp, this.file);
+      } catch (err) {
+        await rm(tmp, { force: true }).catch(() => {});
+        throw err;
+      }
+    };
+    return write();
+  }
+
+  override async register(input: RegistrationInput, maxRepos = 1, extra: Record<string, unknown> = {}): Promise<Product> {
+    return this.change(() => super.register(input, maxRepos, extra));
+  }
+
+  override async setTeam(productId: string, team: TeamMember[]): Promise<Product> {
+    return this.change(() => super.setTeam(productId, team));
+  }
+
+  override async recordNewProductSetup(productId: string, setup: NewProductSetupRecord): Promise<Product> {
+    return this.change(() => super.recordNewProductSetup(productId, setup));
+  }
+
+  override async claimRepo(productId: string, repo: string): Promise<Product> {
+    return this.change(() => super.claimRepo(productId, repo));
+  }
+
+  override async recordFlowRun(productId: string, flowRun: FlowRunRecord): Promise<Product> {
+    return this.change(() => super.recordFlowRun(productId, flowRun));
+  }
+}
+
+/** The registered products file exists but cannot be used. The portal does not start with it. */
+export class RegistryFileError extends Error {
+  readonly code = 'registry_file_unreadable';
+  readonly file: string;
+  constructor(file: string, problem: string) {
+    super(`registered products file ${file} cannot be used: ${problem}. The portal did not start, so no registered product is lost. Fix or restore the file, then start the portal again.`);
+    this.file = file;
   }
 }
 

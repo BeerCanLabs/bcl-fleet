@@ -49,7 +49,7 @@ node src/quality/cli.ts --product widget-shop --team team.yaml story.md  # quali
 | Review round reads juror count, juror model tier and retry loop count, and records the settings version | `src/config/review-round.ts` | Done |
 | Quality settings UI (per product) | `src/ui/quality-settings.html` | Done; served at `/settings` |
 | Secret-shape rejection on every write | `src/secrets/detect.ts` | Done (pattern list; extend per adopter) |
-| Product registration model + registry (`ProductRegistry` from `access/interface.ts`) | `src/registry/product.ts` | In-memory only. Cost center and biller appear only when the cost module is listed |
+| Product registration model + registry (`ProductRegistry` from `access/interface.ts`) | `src/registry/product.ts` | In-memory and JSON-file registries. The running portal uses the JSON-file registry (`products.json` under `PORTAL_DATA_DIR`), so registered products survive a restart. Cost center and biller appear only when the cost module is listed |
 | Ad hoc small-work triage: record the product that owns the request's repo, Archie's size check, then Flow's start check | `src/triage/` | In-memory; fallback product when the repo is unclaimed; a request too big for one story is sent to grooming; the start check runs before work starts and a refusal is recorded on the request |
 | DoR checker (schema, observable criteria, signers per config) | `src/dor/` | Done; checks layer tags and front-end Ready/Done checks |
 | Grooming role views and explicit-instruction approval posting | `src/grooming/` | Done; counting approvals is the approve slice |
@@ -91,3 +91,31 @@ node src/quality/cli.ts --product widget-shop --team team.yaml story.md  # quali
 
 Rules this package follows: no secrets in files or config (writes with secret-shaped values return `secret_rejected`),
 no harness host names or ids, every tunable comes from config with code defaults.
+
+## Registered products survive a restart
+
+The running portal keeps registered products on disk, in `products.json` under the portal data folder
+(`PORTAL_DATA_DIR`, default `.portal-data`), the same folder that keeps drafts, Archie runs and sessions, map
+revisions, locks, comments, fleet admin settings (`fleet-settings.json`) and known people.
+
+- Every change to a registered product is written to `products.json`: registering a product, and later changes to its
+  team, the repo Flow claims for a brand-new product, the new-product setup record (board, first `sdlc.yaml` commit,
+  Cody and Rev visibility) and Flow's run. The write goes to a temporary file that replaces `products.json` in one
+  step, so a crash during a write leaves the previous file whole.
+- When the portal starts, it loads `products.json` again, so a product registered before a restart is listed and its
+  product page, drafts, Archie sessions and kept maps open as before.
+- If `products.json` does not exist, the portal starts with no registered products. If it exists but cannot be read,
+  is not valid JSON, does not hold a list of products, holds an entry that is not a product record, lists a product id
+  twice, has two products claiming the same repo, lists a repo twice in one product, holds a team that is not a
+  valid team, or holds something that looks like a secret, the portal does not
+  start: it prints a plain message naming the file and the problem and exits with status 1, rather than starting empty
+  or with products the registry would never have written. The file is left unchanged. Fix or restore the file and
+  start the portal again.
+- A change to a registered product counts only when it is written to `products.json`. If the write fails (for example
+  the data folder cannot be written), the change is undone in memory and the request fails, so what the portal shows
+  and what the file holds stay the same, including after a restart.
+- The registry refuses secrets on every write, and `products.json` holds only product records.
+
+What a restart still loses: sign-in sessions are kept in memory, so everyone is signed out and signs in again. Sessions
+hold the signed-in person's factory authorization, which is never written to disk. Fleet settings saved in guided setup
+are kept in `fleet-settings.json` and survive a restart.
