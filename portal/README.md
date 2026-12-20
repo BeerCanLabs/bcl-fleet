@@ -12,6 +12,7 @@ node src/server.ts                          # UI + JSON API stub on :8787
 # Admin settings: http://localhost:8787/ui/admin/settings
 # Save stores the product and starts a Flow run. For a brand-new product that run creates the repo and board.
 # GET /api/products/:id shows the repo, board, sdlc.yaml commit, Cody/Rev visibility, and Flow's progress.
+# After Save, sign in as a team member and open /ui/products/<id>/maps to review maps and leave comments.
 node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
 node src/grooming/cli.ts view ../process/templates/examples/story.example.md --role design
 node src/grooming/cli.ts propose ../process/templates/examples/prd.example.md --role product
@@ -41,6 +42,7 @@ node src/quality/cli.ts --product widget-shop --team team.yaml story.md  # quali
 | Save hands the product to Flow | `src/setup/flow-run.ts` | Save stores the product and starts a Flow run with the signed-in person's authorization. The product shows progress, result, or a plain failure |
 | Admin settings and new-product plan | `src/ui/html.ts`, `/ui/admin/settings` | Admin saves settings and sees them; a missing setting is named on brand-new product setup. Save uses those saved settings |
 | Approval counting (required role + current version) | `src/approval/` | Done; rule in `process/approval.md` |
+| Team comments on interactive maps | `src/maps/` | Done; any team member can comment on an epic, slice, demo, or dependency. Comments stay anchored to that target |
 
 Rules this package follows: no secrets in files or config (writes with secret-shaped values return `secret_rejected`),
 no harness host names or ids, every tunable comes from config with code defaults.
