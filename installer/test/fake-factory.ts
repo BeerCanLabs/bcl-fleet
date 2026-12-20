@@ -13,6 +13,11 @@ export interface FakeFactoryOptions {
   /** Registry rows that are not fleet agents, e.g. house staff. */
   registryExtra?: Array<Record<string, unknown>>;
   defaultModel?: string;
+  /** Cloud model providers answer (GET /api/v1/models/cloud-providers). Absent: 404, like a factory without the route. */
+  cloudProviders?: Array<{ id: string; cloud: string; native: boolean; configured?: boolean }>;
+  cloudProvidersStatus?: number;
+  /** Answer Keymaster routes in the shapes the real factory returns. */
+  realKeymasterShapes?: boolean;
 }
 
 interface Agent {
@@ -25,6 +30,7 @@ interface Agent {
   models: { currentModel?: string; models: string[] };
   skills: Array<{ id: string; version: string }>;
   credentials: string[];
+  missingCredentials?: string[];
   app?: { installedRepos: string[]; permissions: Record<string, string> };
 }
 
@@ -160,6 +166,11 @@ export class FakeFactory {
       ] });
     }
     if (path === '/api/v1/connections') return this.json(res, 200, { items: (this.opts.surfaces ?? ['discord', 'slack', 'buzz']).map((id) => ({ id, provider: id })) });
+    if (path === '/api/v1/models/cloud-providers') {
+      if (this.opts.cloudProvidersStatus) return this.json(res, this.opts.cloudProvidersStatus, { error: 'discovery_unavailable' });
+      if (!this.opts.cloudProviders) return this.json(res, 404, { error: 'not_found' });
+      return this.json(res, 200, { providers: this.opts.cloudProviders });
+    }
     if (path === '/api/v1/health') return this.json(res, 200, { release: '2026.12.3', version: '2026.12.3' });
     if (path === '/api/v1/registry/agents' && method === 'GET') {
       return this.json(res, 200, [
@@ -231,11 +242,22 @@ export class FakeFactory {
     m = /^\/api\/v1\/keymaster\/agents\/([^/]+)\/credentials$/.exec(path);
     if (m) {
       const a = this.agents.get(decodeURIComponent(m[1]!));
+      if (this.opts.realKeymasterShapes) {
+        // Declared credentials with a status, plus the agent's GitHub App secrets when stored.
+        const items = (a?.credentials ?? []).map((name) => ({ kind: 'static', name, status: 'present', outstanding: false }));
+        for (const name of a?.missingCredentials ?? []) items.push({ kind: 'static', name, status: 'missing', outstanding: true });
+        return this.json(res, 200, { agentId: decodeURIComponent(m[1]!), summary: {}, credentials: items });
+      }
       return this.json(res, 200, { items: (a?.credentials ?? []).map((name) => ({ name, present: true })) });
     }
     m = /^\/api\/v1\/keymaster\/agents\/([^/]+)\/github-app\/installations$/.exec(path);
     if (m) {
       const a = this.agents.get(decodeURIComponent(m[1]!));
+      if (this.opts.realKeymasterShapes) {
+        if (!a) return this.json(res, 404, { error: 'not_found' });
+        const owners = a.app ? [{ org: 'acme', installed: true, repositories: a.app.installedRepos, permissions: a.app.permissions }] : [];
+        return this.json(res, 200, { agentId: decodeURIComponent(m[1]!), configured: Boolean(a.app), owners });
+      }
       if (!a?.app) return this.json(res, 404, { error: 'not_found' });
       return this.json(res, 200, { repositories: a.app.installedRepos, permissions: a.app.permissions });
     }

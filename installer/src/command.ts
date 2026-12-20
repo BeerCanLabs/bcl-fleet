@@ -19,6 +19,7 @@ import type { Answers, FleetDefinition, InstallRecord } from './types.ts';
 import { EXIT } from './types.ts';
 import { normalizeFactoryUrl } from './url.ts';
 import { renderVerify, verifyFleet } from './verify.ts';
+import { detectCloud, renderCloud, type CloudDetection } from './cloud.ts';
 
 export interface CommandIo {
   stdout: { write(text: string): void; isTTY?: boolean };
@@ -168,6 +169,7 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
     return EXIT.error;
   }
   err(io, `Signed in as ${admit.actor}; admit-agents check passed.\n`);
+  const cloud = await detectCloud({ transport, factoryUrl: factory, given: o.cloud, env: ctx.env });
 
   const definition = await resolveDefinition(o, record, factory, ctx.env);
   const answersRaw = await answersFor(o, definition, transport, io, ctx, record, factory);
@@ -186,17 +188,19 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
     const finley = await checkFinley(transport);
     const earlier = await findEarlierAgents(transport, answers.company);
     report.setup = { finley };
+    report.cloud = cloud;
     const fails = plan.checks.filter((c) => c.status === 'fail').map((c) => `  - ${c.detail}`);
     if (ctx.oneCommand) {
       ctx.oneCommand.say([
         plan.summary.blocked ? `The fleet was not installed on ${factory}: the plan has a failing check.` : `Plan only for ${factory}.`,
+        renderCloud(cloud).trimEnd(),
         ...fails,
         renderEarlier(earlier).trimEnd(),
         renderFinley(finley).trimEnd(),
       ].filter(Boolean).join('\n'));
       ctx.oneCommand.onResult?.({ code: plan.summary.blocked ? EXIT.check : EXIT.ok, company: answers.company });
     } else if (!o.json) {
-      out(io, `\n${renderEarlier(earlier)}${renderFinley(finley)}`);
+      out(io, `\n${renderCloud(cloud)}${renderEarlier(earlier)}${renderFinley(finley)}`);
     }
     if (o.json && !ctx.oneCommand) out(io, `${JSON.stringify(report, null, 2)}\n`);
     return plan.summary.blocked ? EXIT.check : EXIT.ok;
@@ -235,12 +239,13 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
 
   const setup = await setupReport(transport, answers.company, definition);
   report.setup = { finley: setup.finley, agents: setup.agents };
+  report.cloud = cloud;
   code = setupExit(code, setup.finley, setup.agents.some((a) => !a.model));
   if (ctx.oneCommand) {
-    ctx.oneCommand.say(oneCommandSummary(factory, admit.actor, applied.status, applied.humanSteps, setup.text, code));
+    ctx.oneCommand.say(oneCommandSummary(factory, admit.actor, applied.status, applied.humanSteps, `${renderCloud(cloud)}${setup.text}`, code));
     ctx.oneCommand.onResult?.({ code, company: answers.company });
   } else if (!o.json) {
-    out(io, `\n${setup.text}`);
+    out(io, `\n${renderCloud(cloud)}${setup.text}`);
   }
   if (o.json && !ctx.oneCommand) out(io, `${JSON.stringify(report, null, 2)}\n`);
   return code;
@@ -273,8 +278,10 @@ async function statusCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: Comm
   if (!admit.actor) throw new Error('not signed in');
   const definition = await resolveDefinition(o, record, factory, ctx.env);
   const report = await statusFleet({ transport, definition, record });
-  const payload: Record<string, unknown> = { command: 'status', status: report, factoryRelease: await factoryRelease(transport) };
+  const cloud = await detectCloud({ transport, factoryUrl: factory, given: o.cloud, env: ctx.env });
+  const payload: Record<string, unknown> = { command: 'status', status: report, factoryRelease: await factoryRelease(transport), cloud };
   if (!o.json) out(io, renderStatus(report));
+  if (!o.json) out(io, `\n${renderCloud(cloud)}`);
   let code: number = report.healthy ? EXIT.ok : EXIT.check;
   if (o.verify) {
     if (!o.yes && ctx.confirm && !(await ctx.confirm('Verification wakes every agent and opens a smoke PR. Continue?'))) {

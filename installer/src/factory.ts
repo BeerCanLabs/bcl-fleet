@@ -1,6 +1,7 @@
 // Factory REST client. Every call uses the signed-in person's session. No cloud credentials.
 
 import type { CatalogModel, LiveAgent, LiveApp, LiveState } from './types.ts';
+import { factoryGithubAppSecretNames } from './cloud.ts';
 
 export type FactoryResponse = { status: number; body: unknown };
 export type RequestFn = (method: string, path: string, body?: unknown) => Promise<FactoryResponse>;
@@ -142,9 +143,26 @@ async function readAgent(t: FactoryTransport, id: string): Promise<LiveAgent | u
 
 async function readApp(t: FactoryTransport, id: string): Promise<LiveApp | undefined> {
   const r = await t.request('GET', `/api/v1/keymaster/agents/${encodeURIComponent(id)}/github-app/installations`);
-  if (r.status === 404) return undefined;
   if (r.status !== 200) return undefined;
   const b = rec(r.body);
+  // The factory answers { agentId, configured, owners: [{ org, installed, repositories, permissions }] }.
+  if (Array.isArray(b.owners) || typeof b.configured === 'boolean') {
+    if (b.configured !== true) return undefined;
+    const repos: string[] = [];
+    let permissions: Record<string, string> = {};
+    for (const o of b.owners as unknown[]) {
+      const owner = rec(o);
+      if (owner.installed === false) continue;
+      for (const x of Array.isArray(owner.repositories) ? owner.repositories : []) {
+        const name = typeof x === 'string' ? x : String(rec(x).full_name ?? rec(x).name ?? '');
+        if (name && !repos.includes(name)) repos.push(name);
+      }
+      if (!Object.keys(permissions).length && owner.permissions && typeof owner.permissions === 'object') {
+        permissions = rec(owner.permissions) as Record<string, string>;
+      }
+    }
+    return { installedRepos: repos, permissions };
+  }
   const repos = listOf(b.repositories ?? b.installedRepos ?? b.items).map((x) => typeof x === 'string' ? x : String(rec(x).full_name ?? rec(x).name ?? '')).filter(Boolean);
   const permissions = rec(b.permissions) as Record<string, string>;
   return { installedRepos: repos, permissions };
@@ -153,7 +171,18 @@ async function readApp(t: FactoryTransport, id: string): Promise<LiveApp | undef
 async function readSecrets(t: FactoryTransport, id: string): Promise<string[]> {
   const r = await t.request('GET', `/api/v1/keymaster/agents/${encodeURIComponent(id)}/credentials`);
   if (r.status !== 200) return [];
-  return listOf(r.body).map((x) => String(rec(x).name ?? rec(x).id ?? x)).filter(Boolean);
+  // The factory answers { agentId, summary, credentials: [...] }; each entry has a status.
+  const body = rec(r.body);
+  const list = Array.isArray(body.credentials) ? body.credentials : listOf(r.body);
+  return list
+    .filter((x) => {
+      if (typeof x === 'string') return true;
+      const o = rec(x);
+      if (typeof o.status === 'string') return o.status === 'present';
+      if (typeof o.present === 'boolean') return o.present;
+      return true;
+    })
+    .map((x) => String(rec(x).name ?? rec(x).id ?? x)).filter(Boolean);
 }
 
 export async function readLive(t: FactoryTransport, agentIds: string[]): Promise<{ live: LiveState; catalog: CatalogModel[] }> {
@@ -167,6 +196,12 @@ export async function readLive(t: FactoryTransport, agentIds: string[]): Promise
     const app = await readApp(t, id);
     if (app) apps[id] = app;
     secrets[id] = await readSecrets(t, id);
+    // The factory lists only declared credentials, and GitHub App secrets are not declared, so a configured
+    // GitHub App (its slug is stored with the id and private key) counts its id and private key as present.
+    if (app) {
+      const n = factoryGithubAppSecretNames(id);
+      for (const name of [n.id, n.privateKey]) if (!secrets[id]!.includes(name)) secrets[id]!.push(name);
+    }
   }
   const helpersR = await t.request('GET', '/api/v1/registry/subagents');
   const helpers = helpersR.status === 200 ? listOf(helpersR.body).map((h) => String(rec(h).id ?? h)).filter(Boolean) : [];
