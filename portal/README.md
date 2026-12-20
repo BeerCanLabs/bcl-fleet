@@ -10,6 +10,7 @@ npm run typecheck # tsc --noEmit
 node src/server.ts                          # UI + JSON API stub on :8787
 node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
 npm run qa-gate -- ../harness/schemas/examples/qa-result.pass.json   # Flow gate on a qa-result
+node src/qa-load/cli.ts suite --url http://127.0.0.1:PORT/health --allow-host 127.0.0.1
 ```
 
 | Area | File | Status |
@@ -25,6 +26,7 @@ npm run qa-gate -- ../harness/schemas/examples/qa-result.pass.json   # Flow gate
 | Standalone adapter (app JWT client + `TokenBroker` probe) | `src/github/adapters/standalone.ts` | Wiring done; `AppClient` (JWT signing) is a stub interface for the adopter |
 | Factory adapter (gatekeeper delegates) | `src/github/adapters/factory.ts` | Wiring done; `GatekeeperClient` supplied by the harness |
 | Registration UI + JSON API | `src/ui/registration.html`, `src/server.ts` | Stub: no auth (deployment adds its sign-in), no setup-URL callback, in-memory registry |
+| Tessa smoke, load and performance checks | `src/qa-load/` | Runs against a preview URL; posts p95 and error rate against thresholds |
 
 Rules this package follows: no secrets in files or config (writes with secret-shaped values return `secret_rejected`),
 no harness host names or ids, every tunable comes from config with code defaults.

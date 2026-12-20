@@ -11,7 +11,8 @@
     "test": "node --test 'test/**/*.test.ts'",
     "validate:story": "node src/dor/cli.ts",
     "epic-map": "node src/epicmap/cli.ts",
-    "qa-gate": "node src/qa/cli.ts"
+    "qa-gate": "node src/qa/cli.ts",
+    "qa-load": "node src/qa-load/cli.ts"
   },
   "dependencies": {
     "yaml": "^2.6.0"

@@ -73,6 +73,28 @@ default that pretends the decision is already made.
 | `qa.browser.check_timeout_seconds` | int 1-300 | `30` | Longest a single UI criterion may run before it fails. |
 | `qa.browser.run_timeout_seconds` | int 1-1800 | `180` | Longest a whole browser run may take. Remaining UI criteria fail with a timeout. |
 
+## QA load checks
+<!-- rule-owner: agent -->
+
+Tessa's smoke, load and performance checks read these defaults. A story may state tighter p95 or error-rate
+thresholds; the hard caps still apply. `qa.load.allowed_hosts` is empty until the product names its preview
+hosts. An empty list refuses every target.
+
+| Key | Type / range | Default | Meaning |
+|---|---|---|---|
+| `qa.load.smoke_vus` | int 1-`max_vus` | `1` | Virtual users for smoke. |
+| `qa.load.smoke_duration_seconds` | number | `2` | Smoke window. Smoke also stops after a short fixed request count. |
+| `qa.load.load_vus` | int 1-`max_vus` | `5` | Virtual users for load. |
+| `qa.load.load_duration_seconds` | number | `5` | Load window. |
+| `qa.load.performance_vus` | int 1-`max_vus` | `8` | Virtual users for the performance threshold check. |
+| `qa.load.performance_duration_seconds` | number | `8` | Performance window. |
+| `qa.load.max_vus` | int 1-100 | `20` | Hard cap on virtual users. A request above the cap is lowered. |
+| `qa.load.max_duration_seconds` | number 1-120 | `30` | Hard cap on run duration. |
+| `qa.load.max_rps` | int 1-500 | `50` | Hard cap on requests per second. |
+| `qa.load.p95_ms` | number | `500` | Default p95 latency threshold in milliseconds. |
+| `qa.load.error_rate` | number 0-1 | `0.01` | Default HTTP error-rate threshold. |
+| `qa.load.allowed_hosts` | list of host names | `[]` | Preview and non-prod hosts the checks may call. Production hosts are refused. |
+
 ## Access and repos
 <!-- rule-owner: dale -->
 

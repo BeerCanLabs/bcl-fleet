@@ -41,6 +41,20 @@ export interface ProductConfig {
     failure_counts_toward_send_back_limit: boolean | null;
     model_tier: ModelTier | null;
     browser: { check_timeout_seconds: number; run_timeout_seconds: number };
+    load: {
+      smoke_vus: number;
+      smoke_duration_seconds: number;
+      load_vus: number;
+      load_duration_seconds: number;
+      performance_vus: number;
+      performance_duration_seconds: number;
+      max_vus: number;
+      max_duration_seconds: number;
+      max_rps: number;
+      p95_ms: number;
+      error_rate: number;
+      allowed_hosts: string[];
+    };
   };
 }
 
@@ -78,6 +92,20 @@ export const DEFAULTS: ProductConfig = Object.freeze({
     failure_counts_toward_send_back_limit: null,
     model_tier: null,
     browser: { check_timeout_seconds: 30, run_timeout_seconds: 180 },
+    load: {
+      smoke_vus: 1,
+      smoke_duration_seconds: 2,
+      load_vus: 5,
+      load_duration_seconds: 5,
+      performance_vus: 8,
+      performance_duration_seconds: 8,
+      max_vus: 20,
+      max_duration_seconds: 30,
+      max_rps: 50,
+      p95_ms: 500,
+      error_rate: 0.01,
+      allowed_hosts: [],
+    },
   },
 }) as ProductConfig;
 
@@ -189,5 +217,26 @@ export function validateConfig(c: ProductConfig): string[] {
     e.push('qa.model_tier must be a model tier, or null while the decision is open');
   int(q.browser?.check_timeout_seconds, 1, 300, 'qa.browser.check_timeout_seconds');
   int(q.browser?.run_timeout_seconds, 1, 1800, 'qa.browser.run_timeout_seconds');
+  const load = q.load;
+  if (!load) e.push('qa.load is required');
+  else {
+    int(load.smoke_vus, 1, load.max_vus, 'qa.load.smoke_vus');
+    int(load.load_vus, 1, load.max_vus, 'qa.load.load_vus');
+    int(load.performance_vus, 1, load.max_vus, 'qa.load.performance_vus');
+    int(load.max_vus, 1, 100, 'qa.load.max_vus');
+    const dur = (v: unknown, name: string, hi: number) => {
+      if (typeof v !== 'number' || !(v > 0) || v > hi) e.push(`${name} must be a number > 0 and <= ${hi}`);
+    };
+    dur(load.smoke_duration_seconds, 'qa.load.smoke_duration_seconds', load.max_duration_seconds);
+    dur(load.load_duration_seconds, 'qa.load.load_duration_seconds', load.max_duration_seconds);
+    dur(load.performance_duration_seconds, 'qa.load.performance_duration_seconds', load.max_duration_seconds);
+    dur(load.max_duration_seconds, 'qa.load.max_duration_seconds', 120);
+    int(load.max_rps, 1, 500, 'qa.load.max_rps');
+    if (typeof load.p95_ms !== 'number' || !(load.p95_ms > 0)) e.push('qa.load.p95_ms must be a positive number');
+    if (typeof load.error_rate !== 'number' || load.error_rate < 0 || load.error_rate > 1) e.push('qa.load.error_rate must be between 0 and 1');
+    if (!Array.isArray(load.allowed_hosts) || load.allowed_hosts.some((h) => typeof h !== 'string')) {
+      e.push('qa.load.allowed_hosts must be a list of host names');
+    }
+  }
   return e;
 }
