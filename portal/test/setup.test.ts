@@ -83,6 +83,19 @@ test('signed-in owner can open setup and every chat portal call succeeds', async
     const html = await page.text();
     assert.match(html, /Flow - your scrum master/);
     assert.match(html, /\/ui\/flow-client\.js/);
+    assert.match(html, /Let's get your project set up/);
+    assert.match(html, /Flow will ask a few quick questions\. No forms\./);
+    assert.match(html, /class="mascot"/);
+    assert.match(html, /\/ui\/flow-mascot\.webp/);
+    assert.match(html, /id="flow-step"/);
+    assert.match(html, /id="wordmark"/);
+    assert.match(html, /paper-plane|send-ico/);
+    assert.match(html, /#040c18/);
+
+    const mascot = await fetch(base + '/ui/flow-mascot.webp');
+    assert.equal(mascot.status, 200);
+    assert.equal(mascot.headers.get('content-type'), 'image/webp');
+    assert.ok((await mascot.arrayBuffer()).byteLength > 1000);
 
     const script = await fetch(base + '/ui/flow-client.js');
     assert.equal(script.status, 200);
@@ -168,6 +181,9 @@ test('configured new-product plan succeeds with the session', async () => {
     assert.equal(body.title, 'Widget Shop board');
     const ctx = await fetch(base + '/portal-api/setup-context', { headers: { cookie, accept: 'application/json' } });
     assert.equal(((await ctx.json()) as { company: string; newProductConfigured: boolean }).company, 'Acme');
+    const branded = await fetch(base + '/ui/setup', { headers: { cookie } });
+    assert.equal(branded.status, 200);
+    assert.match(await branded.text(), /<span class="co">Acme<\/span><span class="sep" aria-hidden="true">\|<\/span><span class="portal">Product portal<\/span>/);
   } finally { server.close(); }
 });
 
