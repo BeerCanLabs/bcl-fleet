@@ -1,0 +1,264 @@
+// Fleet admin settings: company name, cloud defaults, and new-product GitHub and board rules.
+// Names and rules only. Secret-shaped values are refused on write (process/secrets-rule.md).
+// Field names match the existing Product Portal admin settings so parallel setup slices share one contract.
+
+import { assertNoSecrets } from '../secrets/detect.ts';
+
+export const CLOUD_TARGETS = ['aws', 'gcp', 'azure'] as const;
+export type CloudTarget = (typeof CLOUD_TARGETS)[number];
+
+export const REPO_VISIBILITIES = ['private', 'internal', 'public'] as const;
+export type RepoVisibility = (typeof REPO_VISIBILITIES)[number];
+
+export const BACKLOG_TOOLS = ['github', 'jira'] as const;
+export type BacklogTool = (typeof BACKLOG_TOOLS)[number];
+
+export interface CloudSettings {
+  /** Cloud the fleet uses for new products. Empty until an admin sets it. */
+  target: string;
+  /** Default region for new products, e.g. a region slug. */
+  region: string;
+  /** Default environment name for new products, e.g. the deploy environment slug. */
+  environment: string;
+}
+
+export interface NewProductSettings {
+  github_org: string;
+  repo_name_rule: string;
+  repo_visibility: string;
+  repo_template: string;
+  base_branch: string;
+  required_checks: string[];
+  backlog_tool: string;
+  board_title_rule: string;
+  board_columns: string[];
+  board_template_project: string;
+  jira_project_key_rule: string;
+}
+
+export interface FleetAdminSettings {
+  company_name: string;
+  cloud: CloudSettings;
+  new_product: NewProductSettings;
+}
+
+export interface MissingSetting {
+  key: string;
+  label: string;
+}
+
+export const EMPTY_SETTINGS: FleetAdminSettings = Object.freeze({
+  company_name: '',
+  cloud: { target: '', region: '', environment: '' },
+  new_product: {
+    github_org: '',
+    repo_name_rule: '',
+    repo_visibility: '',
+    repo_template: '',
+    base_branch: '',
+    required_checks: [],
+    backlog_tool: '',
+    board_title_rule: '',
+    board_columns: [],
+    board_template_project: '',
+    jira_project_key_rule: '',
+  },
+}) as FleetAdminSettings;
+
+/** Human labels used when a brand-new product setup names a missing setting. */
+export const SETTING_LABELS: Record<string, string> = {
+  company_name: 'Company name',
+  'cloud.target': 'Cloud target',
+  'cloud.region': 'Cloud region',
+  'cloud.environment': 'Cloud environment',
+  'new_product.github_org': 'GitHub organization for new repos',
+  'new_product.repo_name_rule': 'Repo naming rule',
+  'new_product.repo_visibility': 'Repo visibility',
+  'new_product.backlog_tool': 'Board tool',
+  'new_product.board_title_rule': 'Board naming rule',
+  'new_product.board_columns': 'Board columns',
+  'new_product.board_template_project': 'Board to copy',
+  'new_product.jira_project_key_rule': 'Jira project key rule',
+};
+
+const ORG = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const BOARD = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/projects\/[1-9][0-9]{0,8}$/;
+const SLUG = /^[a-z][a-z0-9-]{0,62}$/;
+const REGION = /^[a-z][a-z0-9-]{0,62}$/;
+const SECRET_KEY = /(secret|password|token|api[_-]?key|private[_-]?key|credential|access[_-]?key)/i;
+
+const LIST_KEYS = new Set(['new_product.required_checks', 'new_product.board_columns']);
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+function str(v: unknown): string {
+  return typeof v === 'string' ? v.trim() : '';
+}
+
+function list(v: unknown): string[] {
+  const raw = Array.isArray(v) ? v : String(v ?? '').split(',');
+  return raw.map((x) => String(x).trim()).filter(Boolean);
+}
+
+function walkKeys(value: unknown, path: string, errors: string[]): void {
+  if (Array.isArray(value)) {
+    value.forEach((v, i) => walkKeys(v, `${path}[${i}]`, errors));
+    return;
+  }
+  if (!isPlainObject(value)) return;
+  for (const [k, v] of Object.entries(value)) {
+    const next = path ? `${path}.${k}` : k;
+    if (SECRET_KEY.test(k)) errors.push(`${next} is not allowed: settings hold names and rules only, never secrets`);
+    walkKeys(v, next, errors);
+  }
+}
+
+function rejectUnknown(obj: unknown, allowed: readonly string[], path: string, errors: string[]): void {
+  if (!isPlainObject(obj)) return;
+  for (const k of Object.keys(obj)) {
+    if (!allowed.includes(k)) errors.push(`unknown key ${path}${k}`);
+  }
+}
+
+/** Fill a settings document from stored or submitted values. Unknown keys are kept so validation can reject them. */
+export function fillSettings(input: unknown): FleetAdminSettings {
+  const src = isPlainObject(input) ? input : {};
+  const cloud = isPlainObject(src.cloud) ? src.cloud : {};
+  const np = isPlainObject(src.new_product) ? src.new_product : {};
+  const out: FleetAdminSettings = {
+    company_name: str(src.company_name).slice(0, 80),
+    cloud: {
+      target: str(cloud.target),
+      region: str(cloud.region),
+      environment: str(cloud.environment),
+    },
+    new_product: {
+      github_org: str(np.github_org),
+      repo_name_rule: str(np.repo_name_rule),
+      repo_visibility: str(np.repo_visibility),
+      repo_template: str(np.repo_template),
+      base_branch: str(np.base_branch),
+      required_checks: list(np.required_checks),
+      backlog_tool: str(np.backlog_tool),
+      board_title_rule: str(np.board_title_rule),
+      board_columns: list(np.board_columns),
+      board_template_project: str(np.board_template_project),
+      jira_project_key_rule: str(np.jira_project_key_rule),
+    },
+  };
+  return out;
+}
+
+export class SettingsInvalidError extends Error {
+  readonly code = 'settings_invalid';
+  readonly errors: string[];
+  constructor(errors: string[]) {
+    super(`settings_invalid: ${errors.join('; ')}`);
+    this.errors = errors;
+  }
+}
+
+/** Validate a settings document. Empty fields are allowed on save; new-product setup names the ones still missing. */
+export function validateSettings(input: unknown): string[] {
+  const errors: string[] = [];
+  assertNoSecrets(input);
+  walkKeys(input, '', errors);
+  if (!isPlainObject(input) && input !== undefined && input !== null) {
+    errors.push('settings must be an object');
+    return errors;
+  }
+  const src = isPlainObject(input) ? input : {};
+  rejectUnknown(src, ['company_name', 'cloud', 'new_product'], '', errors);
+  if (src.cloud !== undefined) rejectUnknown(src.cloud, ['target', 'region', 'environment'], 'cloud.', errors);
+  if (src.new_product !== undefined) {
+    rejectUnknown(src.new_product, Object.keys(EMPTY_SETTINGS.new_product), 'new_product.', errors);
+  }
+
+  const s = fillSettings(input);
+  if (s.company_name.length > 80) errors.push('Company name must be 80 characters or fewer');
+  if (s.cloud.target && !(CLOUD_TARGETS as readonly string[]).includes(s.cloud.target) && !SLUG.test(s.cloud.target))
+    errors.push('Cloud target must be aws, gcp, azure, or a lowercase slug');
+  if (s.cloud.region && !REGION.test(s.cloud.region))
+    errors.push('Cloud region must be a lowercase slug, for example us-east-1');
+  if (s.cloud.environment && !SLUG.test(s.cloud.environment))
+    errors.push('Cloud environment must be a lowercase slug, for example devspace');
+
+  const p = s.new_product;
+  if (p.github_org && !ORG.test(p.github_org)) errors.push('The GitHub organization should be just its name, like acme.');
+  if (p.repo_visibility && !(REPO_VISIBILITIES as readonly string[]).includes(p.repo_visibility))
+    errors.push('Repo visibility must be private, internal or public.');
+  if (p.repo_template && !REPO.test(p.repo_template)) errors.push('The template repo must be owner/name.');
+  if (p.backlog_tool && !(BACKLOG_TOOLS as readonly string[]).includes(p.backlog_tool))
+    errors.push('The board tool must be github or jira.');
+  if (p.board_template_project && !BOARD.test(p.board_template_project))
+    errors.push('The board to copy must be org/projects/number.');
+  if (p.repo_name_rule && !/\{scope_id\}|\{name\}/.test(p.repo_name_rule))
+    errors.push('The repo naming rule must use {scope_id} or {name}, or every product would get the same repo name.');
+  if (p.board_title_rule && !/\{scope_id\}|\{name\}/.test(p.board_title_rule))
+    errors.push('The board naming rule must use {scope_id} or {name}.');
+  if (p.jira_project_key_rule && !/\{scope_id\}|\{name\}|\{SCOPE\}/.test(p.jira_project_key_rule))
+    errors.push('The Jira project key rule must use {scope_id}, {name} or {SCOPE}.');
+  return errors;
+}
+
+export function checkedSettings(input: unknown): FleetAdminSettings {
+  const errors = validateSettings(input);
+  if (errors.length) throw new SettingsInvalidError(errors);
+  return fillSettings(input);
+}
+
+function missing(key: string): MissingSetting {
+  return { key, label: SETTING_LABELS[key] ?? key };
+}
+
+/**
+ * Settings a brand-new product needs. Empty values are named; optional GitHub/board extras
+ * (template, base branch, required checks, visibility) are not required to start setup.
+ */
+export function missingNewProductSettings(settings: FleetAdminSettings): MissingSetting[] {
+  const out: MissingSetting[] = [];
+  if (!settings.company_name) out.push(missing('company_name'));
+  if (!settings.cloud.target) out.push(missing('cloud.target'));
+  if (!settings.cloud.region) out.push(missing('cloud.region'));
+  if (!settings.cloud.environment) out.push(missing('cloud.environment'));
+  const p = settings.new_product;
+  if (!p.github_org) out.push(missing('new_product.github_org'));
+  if (!p.repo_name_rule) out.push(missing('new_product.repo_name_rule'));
+  if (!p.backlog_tool) out.push(missing('new_product.backlog_tool'));
+  if (p.backlog_tool === 'jira') {
+    if (!p.jira_project_key_rule) out.push(missing('new_product.jira_project_key_rule'));
+  } else if (p.backlog_tool === 'github' || !p.backlog_tool) {
+    if (!p.board_title_rule && !p.board_template_project) out.push(missing('new_product.board_title_rule'));
+  }
+  return out;
+}
+
+export function missingSettingsMessage(missingList: MissingSetting[]): string {
+  if (!missingList.length) return '';
+  const names = missingList.map((m) => m.label);
+  const listText = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  return `A fleet admin needs to fill in: ${listText}.`;
+}
+
+export function settingsFromForm(form: URLSearchParams): FleetAdminSettings {
+  const doc: Record<string, unknown> = { cloud: {}, new_product: {} };
+  const cloud = doc.cloud as Record<string, unknown>;
+  const np = doc.new_product as Record<string, unknown>;
+  for (const [key, value] of form.entries()) {
+    if (key === 'company_name') doc.company_name = value;
+    else if (key.startsWith('cloud.')) cloud[key.slice('cloud.'.length)] = value;
+    else if (key.startsWith('new_product.')) {
+      const field = key.slice('new_product.'.length);
+      np[field] = LIST_KEYS.has(key) ? String(value).split(',') : value;
+    }
+  }
+  return fillSettings(doc);
+}
+
+export function wordmarkText(companyName: string): string {
+  const name = companyName.trim();
+  return name ? `${name} | Product portal` : 'Product portal';
+}

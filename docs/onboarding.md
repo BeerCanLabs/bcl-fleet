@@ -10,7 +10,9 @@ Docs are split by audience. **Product teams never see the IT docs.**
 ## v1 flow
 
 1. **IT sets up the fleet once.** One GitHub App per agent identity (Flow, Cody, Rev, and Archie if enabled), private
-   keys in the secrets manager, portal deployed. (IT docs only.)
+   keys in the secrets manager, portal deployed. (IT docs only.) A fleet admin then saves company name, cloud
+   defaults, and new-product GitHub and board settings in the portal (`/ui/admin/settings`). Those settings hold
+   names and rules only, never secrets.
 2. **PM registers the product** in the portal and names the **tech lead**. The PM does not need to know the repos.
 3. **Tech lead signs in**, sees the products they lead, and records the repo. **v1: one repo per product.**
    Multiple repos per product are deferred.
@@ -34,3 +36,6 @@ A product needs a GitHub repository before the tech lead can record it in the po
 
 - **Path A (works now).** IT or the tech lead creates the repo outside the portal, then the tech lead links it in the portal as usual.
 - **Path B (v1 gap, not built).** Archie creates the repo during onboarding. That needs org repo-create rights on Archie's GitHub App, and the portal flow to create then record the repo. Tracked in [#5](https://github.com/BeerCanLabs/bcl-fleet/issues/5).
+  Before a brand-new product is planned, the fleet admin settings must include company name, cloud target, region
+  and environment, and the new-product GitHub and board rules. If one is missing, setup names that setting instead
+  of failing silently. The new-product plan uses the saved values.
