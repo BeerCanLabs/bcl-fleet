@@ -14,9 +14,11 @@ Every wake carries exactly one event (`schemas/event.schema.json`). No polling, 
 | `phase-start` / `phase-end` | Flow | The owner starts a phase, or the phase ends when each of its slices has been demoed and accepted. `phase.duration_hours` is unset unless the owner set a time box for this phase at start. A slice starts only after the slices it depends on are accepted, not after the whole previous phase |
 | `pr-opened` / `pr-updated` | Flow, Rev | A fleet PR opens or its head changes |
 | `review-requested` | Rev | Flow hands a PR to review |
+| `ux-review-requested` | UX Designer | Flow hands a screen-changing PR to the UX Designer, only when `fleet.uxDesigner` is set |
 | `helper-ended` | Rev | A juror run ends |
 | `check-completed` | Flow | Required CI finishes on a head |
 | `review-outcome` | Flow, Cody | Rev posts a verdict |
+| `ux-verdict` | Flow | The UX Designer posts approve, or changes requested with the failed checklist rows. This is not a `review-outcome` and does not start a Rev round |
 | `deploy-completed` | Flow | A deploy to the product's configured environment after a merge finishes (success or failure, with smoke-check result). Emitted only when `deploy.enabled` is true. |
 | `fleet-paused` / `fleet-resumed` | all | Kill switch toggled |
 

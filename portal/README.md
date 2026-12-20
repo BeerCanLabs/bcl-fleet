@@ -27,6 +27,7 @@ node src/uxgroom/cli.ts groom ../process/templates/examples/story-new-screen.exa
 | Factory adapter (gatekeeper delegates) | `src/github/adapters/factory.ts` | Wiring done; `GatekeeperClient` supplied by the harness |
 | Registration UI + JSON API | `src/ui/registration.html`, `src/server.ts` | Stub: no auth (deployment adds its sign-in), no setup-URL callback, in-memory registry |
 | UX Designer live wake (Flow wakes the agent; it loads its skill and replies; no merge or deploy) | `src/uxdesigner/` | Done for the live-agent demo; model stays unset until chosen |
+| UX verdict planner, checklist and comment | `src/ux/` | Reference implementation of `process/ux-verdict.md` |
 
 Rules this package follows: no secrets in files or config (writes with secret-shaped values return `secret_rejected`),
 no harness host names or ids, every tunable comes from config with code defaults.

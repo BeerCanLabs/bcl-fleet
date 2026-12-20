@@ -12,7 +12,8 @@
     "validate:story": "node src/dor/cli.ts",
     "epic-map": "node src/epicmap/cli.ts",
     "ux-designer-live": "node src/uxdesigner/cli.ts demo",
-    "ux-groom": "node src/uxgroom/cli.ts"
+    "ux-groom": "node src/uxgroom/cli.ts",
+    "ux-verdict": "node src/ux/cli.ts"
   },
   "dependencies": {
     "yaml": "^2.6.0"

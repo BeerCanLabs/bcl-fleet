@@ -12,7 +12,8 @@ Flow (conductor / Scrum Master), Cody (coder), Rev (reviewer, with jurors), opti
 optionally the UX Designer. The UX Designer is off unless `fleet.uxDesigner` is set ([roles.md](roles.md)).
 When it is on, Flow can wake it; the agent starts, loads its skill, and replies, with no merge or deploy rights
 ([ux-designer-live.md](ux-designer-live.md)). Flow also brings it into grooming for a story that adds a new
-screen ([ux-grooming.md](ux-grooming.md)). See [roles.md](roles.md). The product owner (PO) and the product's
+screen ([ux-grooming.md](ux-grooming.md)), and wakes it for a UX verdict on a pull request that changes a
+screen ([ux-verdict.md](ux-verdict.md)). See [roles.md](roles.md). The product owner (PO) and the product's
 DoR signers are people.
 
 ## The loop
@@ -31,6 +32,8 @@ flowchart TD
   F --> G[Cody branches and opens PR<br/>'Closes #story']
   G --> H[CI runs]
   H --> I[Rev quality gate<br/>jurors review, Rev synthesizes]
+  H --> UX{fleet.uxDesigner set<br/>and PR changes a screen?}
+  UX -- yes --> UV[UX Designer verdict<br/>browser tests, screenshots, a11y]
   I -- kept blocker or bug --> J{send-backs<br/>< max_retry_loops?}
   J -- yes --> K[Cody fixes on same PR] --> H
   J -- no --> L[Cody closes PR,<br/>writes rethink note] --> F
@@ -75,12 +78,18 @@ flowchart TD
 9. **CI.** The repo's required checks run on every push.
 10. **Review.** Rev runs the quality gate ([quality-dial.md](quality-dial.md), full design in
    [docs/rev-flip.md](../docs/rev-flip.md)). Jurors review the diff directly; Rev synthesizes one verdict.
+10a. **UX verdict** (only when `fleet.uxDesigner` is set and the PR changes a screen). The UX Designer runs browser
+    tests, desktop and mobile screenshots, and an accessibility check, then posts approve, or changes requested
+    with the checklist rows that failed ([ux-verdict.md](ux-verdict.md)). This sits next to Rev's review and does
+    not replace it. Whether the verdict is required or advisory is still open, so this step does not change the
+    merge gate. When `fleet.uxDesigner` is unset, this step is skipped.
 11. **Send-back loop.** A kept blocker or bug returns the PR to Cody with the findings. Nits are posted as notes and
     never return the PR. After `max_retry_loops` send-backs (default 3) Cody closes the PR, writes a rethink note on
-    the story, and the story goes back to step 7.
+    the story, and the story goes back to step 7. A UX verdict is not a Rev send-back.
 12. **Merge.** On a clean verdict and green required checks on the same head SHA, Flow merges at that SHA. Nobody
     merges an unreviewed head. A clean rebase keeps the approval; a conflict resolution that changes code needs a
-    fresh review.
+    fresh review. The UX verdict is posted separately; this step still follows Rev and CI until the open
+    required-or-advisory choice is decided.
 13. **Deploy** (only if `deploy.enabled`). Merging to the default branch deploys the product to its configured
     environment (`deploy.environment`; v1 default is DevSpace). A smoke check proves the deploy is live. The process
     does not care which tool runs the deploy. If the product does not deploy, this step is skipped and Done is
