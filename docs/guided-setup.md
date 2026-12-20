@@ -107,6 +107,8 @@ organization, repo naming rule, visibility, template, base branch, required chec
 columns and board to copy). The portal process uses those saved settings unless a deployment supplies its
 own defaults. When the saved backlog tool is **Jira**, the plan says so, and also says that Flow creates a
 GitHub Projects board for a brand-new product today; creating a Jira project is not built yet.
+Flow's run for a brand-new product then stops with a plain failure saying that creating a Jira project is not
+built yet, instead of naming a missing setting.
 
 After **Save**, the chat shows Flow's run in time order and never contradicts itself: while the run is going
 it shows the progress text, and when the run has finished it shows the result (or the failure). For an existing project the result says that Flow onboarded <product> on <repo>, not that it is still onboarding it.
