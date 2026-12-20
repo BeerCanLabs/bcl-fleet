@@ -69,8 +69,10 @@ person must be allowed to admit agents. If not, the command says so and writes n
 
    The install asks the factory to adopt each skill by id and version (`POST /api/v1/agents/<id>/skills`). It does
    not upload skill packages. The factory can only adopt a skill that is registered in its skill catalog, so
-   `intent-map` must be registered there as a factory skill package before the adoption can succeed. This repo
-   does not package or register it yet; see "Archie's intent map skill package" below.
+   `intent-map` must be registered there as a factory skill package before the adoption can succeed. When the
+   factory refuses the adoption because the skill is not registered, has not passed its checks, or is private to
+   another owner, the install reports that skill step as open, with the factory's reason, and carries on. See
+   "Archie's intent map skill package" below.
 5. **Plans each agent's GitHub App** (see below) and reports which apps, installations and Keymaster
    references are still missing. Creating an app and storing its key are human steps.
 6. **Confirms Chuck Finley is available** from the factory house staff (see below).
@@ -228,21 +230,52 @@ factory whose secrets are in GCP Secret Manager.
 
 ### Archie's intent map skill package
 
-The vendored intent map skill (`skills/intent-map`, from `BeerCanLabs/intent-map` at `09fc35e`) holds `SKILL.md`
-and the five files in `references/`. `SKILL.md` and its references tell the agent to validate, derive, convert
-and render maps with `python3 cli/map.py`, which uses `core/`, `render/` and `schemas/` in the same repo. Those
-are not vendored here:
+`skills/intent-map` holds the whole intent map skill from `BeerCanLabs/intent-map` at `09fc35e`, unchanged:
+`SKILL.md`, `references/`, `cli/`, `core/`, `render/`, `schemas/`, `tests/`, `examples/` and the repo's other files.
+`SKILL.md` and its references tell the agent to validate, derive, convert and render maps with `python3 cli/map.py`.
 
-- `cli/map.py` and `cli/intent-map`
-- `core/` (`validate.py`, `derive.py`, `classify.py`, `convert.py`)
-- `render/` (the HTML/SVG renderer and its themes)
-- `schemas/` (`epic-map-v3`, `initiative-map-v1`, `map-theme-v1`)
+The fleet's other skills are described by the fleet's own `skill.yaml` contract (`skills/SKILL_SPEC.md`), and the
+map skills are packed by `scripts/pack-skill.mjs`. A factory does not load that format. A factory skill package is a
+`.tar.gz` with a factory `skill.yaml` (`spec: 1`, a Python `entry` that defines `tools()`, and a `smoke` block; see
+the factory's `docs/SKILLS.md`). The intent map repo has no factory manifest.
 
-A factory skill package also needs a factory `skill.yaml` (`spec: 1`, a Python `entry` that defines `tools()`,
-and a `smoke` block; see the factory's `docs/SKILLS.md`). The intent map repo's own
-`adapters/github-issues/skill.yaml` is a different, descriptive format and is not vendored either.
+The factory package for `intent-map` 3.0.0 is built by:
 
-Until `intent-map` is registered in the factory's skill catalog, the adoption the install asks for cannot
-succeed on a real factory, and the install reports the skill step as open. Archie still receives the intent map
-skill's `SKILL.md` with each PRD from the Product Portal ([archie-intent-map.md](../archie-intent-map.md)).
+```sh
+node scripts/pack-intent-map.mjs [outDir=dist/packages]   # -> dist/packages/intent-map-3.0.0.tar.gz
+```
 
+The package holds the vendored skill's `SKILL.md`, `references/`, `cli/`, `core/`, `render/`, `schemas/`, `tests/`
+and `examples/`, unchanged, plus two files the fleet adds: `factory/intent-map/skill.yaml` (the factory manifest)
+and `factory/intent-map/intent_map.py` (the Python entry). The entry defines five tools:
+
+- `intent_map_instructions` returns `SKILL.md`, or one reference file when `reference` is given, so Archie can read
+  the skill inside the factory.
+- `intent_map_validate`, `intent_map_derive`, `intent_map_convert` and `intent_map_render` run the skill's own
+  `core/` and `render/` code on a map passed as JSON and return the result. They need no shell and write no files.
+
+A person with the `skills.register` privilege registers the package on the factory, for example with
+`factory skill register dist/packages/intent-map-3.0.0.tar.gz`. The install does not register skills.
+
+**The factory's skill check refuses this package as the skill stands.** The factory checks a registered package
+offline and refuses one that hard-codes an outside web address. The unchanged skill at `09fc35e` hard-codes four:
+`$schema: https://json-schema.org/...` in `schemas/epic-map-v3.schema.json`, `schemas/initiative-map-v1.schema.json`
+and `schemas/map-theme-v1.schema.json`, and the SVG namespace `http://www.w3.org/2000/svg` in `render/svg.py`.
+Checked on December 20, 2026 with the check script from the factory repository (`landing-zones/aws/codebuild.tf`,
+`skill_check.py`). Until either `BeerCanLabs/intent-map` or the factory check changes, `intent-map` cannot pass the
+factory's checks, so it cannot be adopted on a real factory. Neither change belongs to this repo. While the
+adoption cannot succeed, Archie still receives the intent map skill's `SKILL.md` with each PRD from the Product
+Portal ([archie-intent-map.md](../archie-intent-map.md)).
+
+### An earlier install
+
+An install records the definition it used. A later run of the one command, or `factory fleet upgrade`, uses the
+definition this copy of the fleet ships, not the recorded one, unless `--definition` names a file. So a factory
+where an earlier install gave Archie `epic-map` moves Archie to `intent-map` 3.0.0 when the one command is run
+again from this version. When Archie already exists, the run also updates Archie's soul to the definition's soul,
+which says he turns a PRD into an intent map with the intent map skill. The install never removes a skill from an
+agent, so an `epic-map` adoption left from the earlier install stays on Archie until someone removes it.
+
+`factory fleet install`, `upgrade` and `status`, run on their own as `node installer/src/cli.ts fleet ...`, use a
+token in `FACTORY_TOKEN` or `FACTORY_OPERATOR_TOKEN` like the one command. Without one they use a saved session, or
+sign in interactively.
