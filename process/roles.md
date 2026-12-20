@@ -14,11 +14,11 @@ Every fleet agent has a fixed name and title. The display name is `<Name> (Fleet
 | Ops | Thanos | later | Deploy, watchdog, diagnose-and-ticket | Bypass deploy approval |
 | Treasurer | Finley | later | Cost reporting and budget holds | Spend |
 
-The one-command installer in `fleet/` uses fixed display names: Flow (Fleet Scrum Master), Archie (Fleet Architect),
-Cody (Fleet Software Engineer), Rev (Fleet Code Reviewer), Tessa (Fleet QA Engineer), Thanos (Fleet CloudOps), and
-Finley (Fleet FinOps). Finley is the FinOps name there. An old per-agent FinOps name setting is ignored, with one
-deprecation warning. The GA intent treats Chuck Finley as factory house staff for budget governance, not a fleet
-agent the fleet installs. Setup confirms he is available. The `fleet/` installer still registers Finley today.
+The one install path ([docs/it/install-path.md](../docs/it/install-path.md)) installs six fleet agents with fixed
+display names: Flow (Fleet Scrum Master), Archie (Fleet Architect), Cody (Fleet Software Engineer),
+Rev (Fleet Code Reviewer), Tessa (Fleet QA Engineer) and Thanos (Fleet CloudOps). Chuck Finley is factory house
+staff for budget governance, not a fleet agent the fleet installs. Setup confirms he is available. The Treasurer row
+above describes that house staff role, which the factory provides.
 
 UX Designer is optional and **off unless configured**. The enablement key is `fleet.uxDesigner` ([tunables.md](tunables.md)): unset or `null` means the role is off, and a fleet that does not set it works as it does today ([ux-designer-optional.md](ux-designer-optional.md)). Setting `fleet.uxDesigner` to an object turns the role on. The instance picks the model; `fleet.uxDesigner.model` stays unset until the product or instance chooses one. Whether a UX verdict is required or advisory is still undecided: `fleet.uxDesigner.verdict` stays unset until that choice is made. When the role is on, Flow can wake it: the agent starts, loads [skills/ux-designer](../skills/ux-designer/), and replies ([ux-designer-live.md](ux-designer-live.md)). Its permissions cannot merge or deploy.
 

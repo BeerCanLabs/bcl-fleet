@@ -2,28 +2,35 @@
 
 Not for product teams.
 
-Point the installer at the existing factory and sign in as an admin. That is the whole command:
+There is one install path: [install-path.md](install-path.md) defines it in full. Point the command at the
+existing factory and sign in as an admin. That is the whole command:
 
 ```sh
 node fleet/cli.ts https://factory.example
 ```
 
-No module-path setup. No extra flags. The installer discovers how the factory authenticates, checks that the signed-in admin may admit agents, and registers the seven fleet agents with their fixed display names:
+No module-path setup. No extra flags. The command works the same on a factory in AWS or in GCP: it uses only
+the factory's HTTP API.
 
-| Display name |
-|---|
-| Flow (Fleet Scrum Master) |
-| Archie (Fleet Architect) |
-| Cody (Fleet Software Engineer) |
-| Rev (Fleet Code Reviewer) |
-| Tessa (Fleet QA Engineer) |
-| Thanos (Fleet CloudOps) |
-| Finley (Fleet FinOps) |
+It registers the six fleet agents with their fixed display names, gives each a model from the factory model
+catalog, sets up their skills, plans each agent's GitHub App, and confirms Chuck Finley is available from the
+factory house staff:
 
-Finley is FinOps. You do not name that role. An old per-agent FinOps name setting is ignored, with one deprecation warning.
+| Display name | Agent id |
+|---|---|
+| Flow (Fleet Scrum Master) | `<company>-flow` |
+| Archie (Fleet Architect) | `<company>-archie` |
+| Cody (Fleet Software Engineer) | `<company>-cody` |
+| Rev (Fleet Code Reviewer) | `<company>-rev` |
+| Tessa (Fleet QA Engineer) | `<company>-tessa` |
+| Thanos (Fleet CloudOps) | `<company>-thanos` |
 
-The GA intent ([ga.md](../ga.md)) is that the fleet installs Flow, Archie, Cody, Rev, Tessa and Thanos, and that Chuck Finley is factory house staff for budget governance, not a fleet agent the fleet installs. Setup confirms he is available. This installer still registers Finley today.
+Chuck Finley is factory house staff for budget governance, not a fleet agent. The install does not register
+Finley. It checks that the house staff agent `finley` is registered and reports whether he is available.
 
-If the factory already has the fleet, the same command sets the display names. A role bound to an agent that already exists is left alone. Bindings live in an optional local `fleet.json` (`existing_agents`); the command itself still takes only the factory URL.
+Re-running the command is safe. An optional local `fleet.json` may set the company slug.
 
-GitHub Apps, secrets, and the Product Portal stay in the [IT setup notes](README.md).
+`factory fleet install`, `upgrade` and `status` run the same install (see [`installer/README.md`](../../installer/README.md)).
+The separate Tessa install path is retired.
+
+GitHub App creation, secrets, and the Product Portal stay in the [IT setup notes](README.md).

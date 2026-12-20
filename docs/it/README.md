@@ -2,10 +2,10 @@
 
 Not for product teams.
 
-1. **GitHub Apps, one per agent identity** (Flow, Cody, Rev; Archie and Tessa optional; UX Designer optional and off unless
-   `fleet.uxDesigner` is set). Each with only the permissions its role
+1. **GitHub Apps, one per agent identity** (Flow, Archie, Cody, Rev, Tessa and Thanos; UX Designer optional and off unless
+   `fleet.uxDesigner` is set). Minimum permissions per agent, including Thanos, are in [install-path.md](install-path.md). Each with only the permissions its role
    needs. The UX Designer app can comment and
-   post a verdict; it cannot merge or deploy. Separate apps keep author and approver distinct. Tessa is installed through the Tessa install path in [`installer/`](../../installer/). To create a brand-new product repo, Flow's app also needs
+   post a verdict; it cannot merge or deploy. Separate apps keep author and approver distinct. To create a brand-new product repo, Flow's app also needs
    Administration (write) on the organization. To create and link that product's board and write `sdlc.yaml` as the
    first commit, it also needs Organization projects (write) and Contents (write). The access layer mints an
    installation token from that app; nobody pastes a key into the portal. Cody and Rev still need to be installed on
@@ -14,7 +14,7 @@ Not for product teams.
    workload identity. Never put a key in a file, config, env file, ticket or chat. On the Agent Factory, use the
    factory's **Keymaster** credentials API (`packages/control-plane/src/credentials.ts`, `packages/keymaster`).
 3. **Harness.** Run on the Agent Factory (reference) or another harness that meets `harness/contract.md`.
-4. **Fleet installer.** On an existing factory, run `factory fleet install --url <factory>` (see [`installer/README.md`](../../installer/README.md)). Sign in as an admin, confirm the plan, and let the installer apply through the factory API. No cloud credentials and no Terraform.
+4. **Fleet installer.** On an existing factory, run the one install command `node fleet/cli.ts <factory>` ([install-path.md](install-path.md)), or `factory fleet install --url <factory>`, which runs the same install (see [`installer/README.md`](../../installer/README.md)). Sign in as an admin, confirm the plan, and let the installer apply through the factory API. No cloud credentials and no Terraform.
 5. **Portal.** Deploy the Product Portal and point it at the access layer for validation.
 6. **Fleet admin settings.** A fleet admin opens `/ui/admin/settings` and saves the company name (the portal
    wordmark), the cloud section (target, region, environment), and the new-product GitHub and board rules.
@@ -26,10 +26,8 @@ Not for product teams.
    installation. No DRAFT: the add-on stays off and the DRAFT rule is absent from the Definition of Ready and the
    working agreement. A deployment that already uses DRAFT keeps the architecture check by turning the add-on on
    (`--keep-existing-draft`). See [fleet-installer.md](../fleet-installer.md).
-8. **One-command install (second installer).** `fleet/` also installs the fleet on an existing factory with one command ([install.md](install.md)).
-   It registers seven agents: Flow (Fleet Scrum Master), Archie (Fleet Architect), Cody (Fleet Software Engineer),
-   Rev (Fleet Code Reviewer), Tessa (Fleet QA Engineer), Thanos (Fleet CloudOps), and Finley (Fleet FinOps).
-   This overlaps the installer in step 4; see the integration notes. The GA intent ([ga.md](../ga.md)) is that
-   the fleet installs Flow, Archie, Cody, Rev, Tessa and Thanos, and that Chuck Finley is factory house staff for
-   budget governance, not a fleet agent the fleet installs. Setup confirms he is available. The code in `fleet/`
-   still registers Finley.
+8. **One install path.** There is one install path ([install-path.md](install-path.md)). It installs six agents:
+   Flow (Fleet Scrum Master), Archie (Fleet Architect), Cody (Fleet Software Engineer), Rev (Fleet Code Reviewer),
+   Tessa (Fleet QA Engineer) and Thanos (Fleet CloudOps), gives each a model from the factory catalog, and confirms
+   Chuck Finley is available from the factory house staff. Chuck Finley is factory house staff for budget governance,
+   not a fleet agent the fleet installs.
