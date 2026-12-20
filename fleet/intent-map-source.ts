@@ -6,7 +6,7 @@
 // has, it downloads that commit's archive, checks the archive is that commit, and keeps it under the fleet's
 // local state folder. When the latest cannot be read, the newest copy already held is used.
 
-import { spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -104,17 +104,36 @@ function gitEnv(): NodeJS.ProcessEnv {
   return { ...process.env, GIT_TERMINAL_PROMPT: '0' };
 }
 
+interface RunResult { status: number | null; stdout: Buffer; stderr: string; error?: Error; timedOut: boolean }
+
+/**
+ * Runs git or tar without blocking the process, so a slow lookup in the running Product Portal does not hold up
+ * pages or PRD submissions. Same result shape as the spawnSync calls it replaces.
+ */
+function run(cmd: string, args: string[], opts: { timeout?: number; env?: NodeJS.ProcessEnv } = {}): Promise<RunResult> {
+  return new Promise((resolve) => {
+    execFile(cmd, args, { encoding: 'buffer', maxBuffer: 200 * 1024 * 1024, ...opts }, (error, stdout, stderr) => {
+      const e = error as (Error & { code?: number | string; killed?: boolean }) | null;
+      const status = e ? (typeof e.code === 'number' ? e.code : null) : 0;
+      resolve({
+        status, stdout: Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout ?? ''), stderr: String(stderr ?? ''),
+        ...(e ? { error: e } : {}), timedOut: Boolean(e?.killed),
+      });
+    });
+  });
+}
+
 /** Latest commit on main: from a local clone (BCL_INTENT_MAP_SOURCE) or from GitHub. */
 export async function latestMainCommit(env: NodeJS.ProcessEnv = process.env, fetchImpl: typeof fetch = fetch): Promise<string> {
   const local = env.BCL_INTENT_MAP_SOURCE?.trim();
   if (local) {
-    const r = spawnSync('git', ['-C', local, 'rev-parse', 'refs/heads/main'], { encoding: 'utf8' });
-    if (r.status !== 0) throw new Error(`could not read main in ${local}: ${(r.stderr || '').trim() || r.error?.message || 'git failed'}`);
-    return r.stdout.trim();
+    const r = await run('git', ['-C', local, 'rev-parse', 'refs/heads/main'], { timeout: 20_000 });
+    if (r.status !== 0) throw new Error(`could not read main in ${local}: ${r.stderr.trim() || r.error?.message || 'git failed'}`);
+    return r.stdout.toString('utf8').trim();
   }
   const base = env.BCL_INTENT_MAP_GIT_URL?.trim() || `https://github.com/${INTENT_MAP_REPO}.git`;
-  const r = spawnSync('git', ['ls-remote', base, 'refs/heads/main'], { encoding: 'utf8', timeout: 20_000, env: gitEnv() });
-  const m = /^([0-9a-f]{40})\s/.exec(r.stdout ?? '');
+  const r = await run('git', ['ls-remote', base, 'refs/heads/main'], { timeout: 20_000, env: gitEnv() });
+  const m = /^([0-9a-f]{40})\s/.exec(r.stdout.toString('utf8'));
   if (r.status === 0 && m) return m[1]!;
   if (!env.BCL_INTENT_MAP_GIT_URL) {
     try {
@@ -144,10 +163,10 @@ export async function downloadCommit(commit: string, dest: string, env: NodeJS.P
     mkdirSync(tree);
     const local = env.BCL_INTENT_MAP_SOURCE?.trim();
     if (local) {
-      const r = spawnSync('git', ['-C', local, 'archive', '--format=tar', commit], { maxBuffer: 200 * 1024 * 1024 });
-      if (r.status !== 0) throw new Error(`git archive ${short(commit)} failed: ${String(r.stderr ?? '').trim()}`);
+      const r = await run('git', ['-C', local, 'archive', '--format=tar', commit]);
+      if (r.status !== 0) throw new Error(`git archive ${short(commit)} failed: ${r.stderr.trim()}`);
       writeFileSync(tarFile, r.stdout);
-      const x = spawnSync('tar', ['-xf', tarFile, '-C', tree], { encoding: 'utf8' });
+      const x = await run('tar', ['-xf', tarFile, '-C', tree]);
       if (x.status !== 0) throw new Error(`could not unpack intent-map ${short(commit)}`);
     } else {
       const url = env.BCL_INTENT_MAP_ARCHIVE_URL?.trim().replace('{commit}', commit)
@@ -162,7 +181,7 @@ export async function downloadCommit(commit: string, dest: string, env: NodeJS.P
       writeFileSync(tarFile, Buffer.from(await res.arrayBuffer()));
       const un = join(work, 'unpacked');
       mkdirSync(un);
-      const x = spawnSync('tar', ['-xzf', tarFile, '-C', un], { encoding: 'utf8' });
+      const x = await run('tar', ['-xzf', tarFile, '-C', un]);
       if (x.status !== 0) throw new Error(`could not unpack intent-map ${short(commit)}`);
       const tops = readdirSync(un).filter((n) => statSync(join(un, n)).isDirectory());
       if (tops.length !== 1) throw new Error(`the intent-map ${short(commit)} archive has an unexpected layout`);

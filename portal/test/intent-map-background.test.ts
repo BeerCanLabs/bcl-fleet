@@ -5,8 +5,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import { createHash } from 'node:crypto';
+import { gunzipSync } from 'node:zlib';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -209,7 +210,7 @@ test('a newer intent-map commit that appears while the portal runs is picked up 
     assert.equal(input.skill.commit, src.newer);
     assert.match(input.skill.instructions, /<!-- newer intent map -->/);
     assert.equal(input.skill.instructions, readFileSync(join(src.dir, 'SKILL.md'), 'utf8'));
-    // The skill's references, CLI and the files the CLI runs travel with SKILL.md, unchanged.
+    // The skill's references and CLI travel with SKILL.md as text, and the files the CLI runs travel compressed, all unchanged.
     const files = input.skill.files as Record<string, string>;
     for (const f of ['references/breakdown-rules.md', 'references/classification.md', 'references/data-contract.md', 'references/lanes-phases-initiatives.md', 'references/visual-spec.md', 'cli/map.py', 'cli/intent-map']) {
       assert.equal(files[f], readFileSync(join(src.dir, f), 'utf8'), f + ' is sent unchanged');
@@ -247,7 +248,7 @@ test('a PRD too large to send cli as well still sends SKILL.md and the reference
     await waitFor('the portal to start', () => log.includes('portal stub on'));
     const cookie = await factorySignIn(base);
     await register(base, cookie);
-    const res = await submitForm(base, cookie, PRD + '\n' + 'More detail about the pantry list. '.repeat(5900));
+    const res = await submitForm(base, cookie, PRD + '\n' + 'More detail about the pantry list. '.repeat(5600));
     assert.equal(res.status, 303, log);
     const input = lastWake(ff.calls);
     const files = input.skill.files as Record<string, string>;
@@ -255,6 +256,140 @@ test('a PRD too large to send cli as well still sends SKILL.md and the reference
     assert.ok(Array.isArray(input.skill.filesOmitted) && input.skill.filesOmitted.includes('cli/map.py'), 'cli is left out and named');
     assert.equal(files['cli/map.py'], undefined);
     assert.ok(Buffer.byteLength(JSON.stringify({ input })) <= 256 * 1024);
+  } finally {
+    await stop(child);
+    await closeAll(ff.server);
+  }
+});
+
+test('Archie is sent the files cli/map.py runs, unchanged and compressed, and can unpack them and run the CLI', { timeout: 60_000 }, async () => {
+  const src = localSource();
+  const ff = await fakeFactory();
+  const port = await freePort();
+  const base = 'http://127.0.0.1:' + port;
+  const home = mkdtempSync(join(tmpdir(), 'intent-map-home-'));
+  const dataDir = mkdtempSync(join(tmpdir(), 'portal-data-'));
+  let log = '';
+  const child = spawn(process.execPath, [SERVER], {
+    cwd: dataDir,
+    env: {
+      ...process.env,
+      PORTAL_PORT: String(port), PORTAL_DATA_DIR: dataDir, PORTAL_FACTORY_URL: ff.url, PORTAL_PUBLIC_URL: base,
+      BCL_FLEET_HOME: home, BCL_INTENT_MAP_SOURCE: src.dir, BCL_INTENT_MAP_UPDATE: '', PORTAL_INTENT_MAP_CHECK_MINUTES: '0',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stdout!.on('data', (d) => { log += d; });
+  child.stderr!.on('data', (d) => { log += d; });
+  try {
+    await waitFor('the portal to start', () => log.includes('portal stub on'));
+    const cookie = await factorySignIn(base);
+    await register(base, cookie);
+    const res = await submitForm(base, cookie, PRD);
+    assert.equal(res.status, 303, log);
+    const input = lastWake(ff.calls);
+    const archive = input.skill.filesArchive as { format: string; paths: string[]; sha256: string; data: string };
+    assert.equal(archive.format, 'json-map-gzip-base64');
+    const raw = gunzipSync(Buffer.from(archive.data, 'base64'));
+    assert.equal(createHash('sha256').update(raw).digest('hex'), archive.sha256);
+    const unpacked = JSON.parse(raw.toString('utf8')) as Record<string, string>;
+    const expected = execFileSync('git', ['-C', src.dir, 'ls-tree', '-r', '--name-only', src.head, 'core', 'render', 'schemas'], { encoding: 'utf8' }).trim().split('\n').sort();
+    assert.deepEqual(Object.keys(unpacked).sort(), expected);
+    assert.deepEqual([...archive.paths].sort(), expected);
+    for (const f of expected) {
+      const atCommit = execFileSync('git', ['-C', src.dir, 'show', src.head + ':' + f], { encoding: 'utf8' });
+      assert.equal(unpacked[f], atCommit, f + ' is sent unchanged');
+    }
+    assert.match(String(input.message), /skill\.filesArchive/);
+    // Unpack as the message tells Archie to, then run the skill's CLI.
+    const wd = mkdtempSync(join(tmpdir(), 'archie-skill-'));
+    writeFileSync(join(wd, 'SKILL.md'), input.skill.instructions);
+    for (const [f, v] of Object.entries(input.skill.files as Record<string, string>)) {
+      mkdirSync(join(wd, f, '..'), { recursive: true });
+      writeFileSync(join(wd, f), v);
+    }
+    for (const [f, v] of Object.entries(unpacked)) {
+      mkdirSync(join(wd, f, '..'), { recursive: true });
+      writeFileSync(join(wd, f), v);
+    }
+    writeFileSync(join(wd, 'example.json'), execFileSync('git', ['-C', src.dir, 'show', src.head + ':examples/webhook-delivery.json']));
+    assert.match(execFileSync('python3', ['cli/map.py', 'validate', 'example.json'], { cwd: wd, encoding: 'utf8' }), /^OK/);
+    execFileSync('python3', ['cli/map.py', 'render', 'example.json', '--format', 'html', '--theme', 'default', '--out', 'example.html'], { cwd: wd });
+    assert.ok(readFileSync(join(wd, 'example.html'), 'utf8').includes('<svg'), 'the CLI renders the map');
+    assert.ok(Buffer.byteLength(JSON.stringify({ input })) <= 256 * 1024, 'the wake body fits the factory limit');
+  } finally {
+    await stop(child);
+    await closeAll(ff.server);
+  }
+});
+
+test('a PRD so large that even SKILL.md and the PRD do not fit is not sent, and the Archie run says why', { timeout: 60_000 }, async () => {
+  const src = localSource();
+  const ff = await fakeFactory();
+  const port = await freePort();
+  const base = 'http://127.0.0.1:' + port;
+  const home = mkdtempSync(join(tmpdir(), 'intent-map-home-'));
+  const dataDir = mkdtempSync(join(tmpdir(), 'portal-data-'));
+  let log = '';
+  const child = spawn(process.execPath, [SERVER], {
+    cwd: dataDir,
+    env: {
+      ...process.env,
+      PORTAL_PORT: String(port), PORTAL_DATA_DIR: dataDir, PORTAL_FACTORY_URL: ff.url, PORTAL_PUBLIC_URL: base,
+      BCL_FLEET_HOME: home, BCL_INTENT_MAP_SOURCE: src.dir, BCL_INTENT_MAP_UPDATE: '', PORTAL_INTENT_MAP_CHECK_MINUTES: '0',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stdout!.on('data', (d) => { log += d; });
+  child.stderr!.on('data', (d) => { log += d; });
+  try {
+    await waitFor('the portal to start', () => log.includes('portal stub on'));
+    const cookie = await factorySignIn(base);
+    await register(base, cookie);
+    await submitForm(base, cookie, PRD + '\n' + 'More detail about the pantry list. '.repeat(7000));
+    assert.equal(ff.calls.filter((c) => c.method === 'POST' && c.path.includes('-archie/')).length, 0, 'nothing over the factory limit is sent to Archie');
+    const runs = readFileSync(join(dataDir, 'archie-runs.json'), 'utf8');
+    assert.match(runs, /too large to send to Archie: the factory accepts at most 256 KiB/);
+  } finally {
+    await stop(child);
+    await closeAll(ff.server);
+  }
+});
+
+test('a slow intent-map lookup does not hold up the running portal', { timeout: 90_000 }, async () => {
+  const src = localSource();
+  const ff = await fakeFactory();
+  const port = await freePort();
+  const base = 'http://127.0.0.1:' + port;
+  const home = mkdtempSync(join(tmpdir(), 'intent-map-home-'));
+  const dataDir = mkdtempSync(join(tmpdir(), 'portal-data-'));
+  const bin = mkdtempSync(join(tmpdir(), 'slow-git-'));
+  const ctl = join(bin, 'ctl.json');
+  writeFileSync(join(bin, 'git'), '#!/bin/sh\nif [ -f "' + ctl + '" ]; then sleep 6; fi\nexec /usr/bin/git "$@"\n', { mode: 0o755 });
+  let log = '';
+  const child = spawn(process.execPath, [SERVER], {
+    cwd: dataDir,
+    env: {
+      ...process.env, PATH: bin + ':' + process.env.PATH,
+      PORTAL_PORT: String(port), PORTAL_DATA_DIR: dataDir, PORTAL_FACTORY_URL: ff.url, PORTAL_PUBLIC_URL: base,
+      BCL_FLEET_HOME: home, BCL_INTENT_MAP_SOURCE: src.dir, BCL_INTENT_MAP_UPDATE: '', PORTAL_INTENT_MAP_CHECK_MINUTES: '0.05',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stdout!.on('data', (d) => { log += d; });
+  child.stderr!.on('data', (d) => { log += d; });
+  try {
+    await waitFor('the portal to start', () => log.includes('portal stub on'));
+    await waitFor('the first background check', () => log.includes('at ' + src.head.slice(0, 7)));
+    const cookie = await factorySignIn(base);
+    await register(base, cookie);
+    writeFileSync(ctl, '{}'); // every git call now takes 6 seconds
+    await new Promise((r) => setTimeout(r, 4000)); // a background check is inside a slow git call
+    const t0 = Date.now();
+    const page = await fetch(base + '/ui/products', { headers: { cookie } });
+    const ms = Date.now() - t0;
+    assert.equal(page.status, 200);
+    assert.ok(ms < 2000, 'the page is answered while the check waits on git (' + ms + ' ms)');
   } finally {
     await stop(child);
     await closeAll(ff.server);
