@@ -86,6 +86,22 @@ dor:
   whose content changed.
 - Agents never sign. Archie may draft lens answers; a human signs them.
 
+## Ready checks use the approval count
+<!-- rule-owner: agent -->
+
+The quality loop checks each story against **that product's** story Definition of Ready: the fleet fields and
+lenses above, plus the product's own `dor.template`, `dor.signers` and `dor.allow_same_person_multiple_roles`.
+A product with no overrides uses the defaults. Two products with different Ready rules can therefore disagree
+on the same story shape.
+
+A signature counts toward Ready only when the same checker that decides grooming approvals would count it
+([approval.md](approval.md)): the signer is on the product team, holds the role they signed as, and signed the
+story's current version. Agents never sign. The roles that may sign Ready are the roles named in that product's
+`dor.signers`. A missing team counts no signatures (fail closed).
+
+The reference quality loop is `portal/src/quality/loop.ts`. The portal applies it at
+`POST /api/products/:id/ready`.
+
 ## Epics
 
 An epic may start review when it has an outcome, out-of-scope list, success measure and the product lens signed,

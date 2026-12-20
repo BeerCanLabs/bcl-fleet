@@ -78,6 +78,9 @@ interface BillingStoreLike {
 import { LocalFlowRunner, type FlowRunner } from './setup/flow-run.ts';
 import type { RepoVisibility } from '../../access/interface.ts';
 import { type FleetAdminSettings } from './admin/schema.ts';
+import { parseEpicMap } from './epicmap/validate.ts';
+import { parseFrontMatter, type EpicContext } from './dor/validate.ts';
+import { checkStories, type StoryToCheck } from './quality/loop.ts';
 
 export interface PortalDeps {
   registry: InMemoryProductRegistry;
@@ -886,6 +889,38 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         return send(res, 200, installLinks(deps.apps, identitiesFor(config.agents.optional, uxDesignerEnabled(config)), () => randomUUID()));
       if (req.method === 'GET' && parts[3] === 'checks')
         return send(res, 200, await validateRepos(deps.inspector, identitiesFor(config.agents.optional, uxDesignerEnabled(config)), product.repos));
+      if (req.method === 'POST' && parts[3] === 'ready' && parts.length === 4) {
+        const input = (await body(req)) as {
+          stories?: Array<{
+            markdown?: string;
+            header?: Record<string, unknown>;
+            epic?: string | Record<string, unknown>;
+            map?: string | Record<string, unknown>;
+            mapLabel?: string;
+            mapApprovedVersion?: number | null;
+            epicReview?: { outcome: string; text_sha256: string; author: string };
+          }>;
+        };
+        const stories: StoryToCheck[] = (input.stories ?? []).map((s) => {
+          const ctx: EpicContext = {};
+          if (typeof s.epic === 'string') { ctx.epic = parseFrontMatter(s.epic); ctx.epic_markdown = s.epic; }
+          if (s.epicReview) ctx.review = s.epicReview;
+          else if (s.epic) ctx.epic = s.epic;
+          if (typeof s.map === 'string') ctx.map = parseEpicMap(s.map);
+          else if (s.map) ctx.map = s.map as never;
+          ctx.approval = {
+            label: s.mapLabel === 'epic-map:approved' || s.mapLabel === 'epic-map:proposed' ? s.mapLabel : null,
+            approved_version: s.mapApprovedVersion ?? null,
+          };
+          return { markdown: s.markdown, header: s.header, ctx };
+        });
+        const results = checkStories(stories, { productId: id, config, team: product.team ?? [] });
+        return send(res, 200, {
+          productId: id,
+          ready: results.every((r) => r.ready),
+          stories: results,
+        });
+      }
       return send(res, 404, { error: 'not_found' });
     } catch (err) {
       if (err instanceof AccessLayerError) return send(res, err.status, errorBody(err));

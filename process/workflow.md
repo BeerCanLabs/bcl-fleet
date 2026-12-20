@@ -68,10 +68,11 @@ flowchart TD
    Designer into grooming. The UX Designer adds Given / When / Then UX acceptance criteria that map to browser
    tests, and a request for a mockup of the new screen ([ux-grooming.md](ux-grooming.md)). When `fleet.uxDesigner`
    is unset, this step is skipped.
-3. **Definition of Ready.** Flow checks the story against [definition-of-ready.md](definition-of-ready.md): required
+3. **Definition of Ready.** Flow's quality loop checks the story against **that product's** story [definition-of-ready.md](definition-of-ready.md): required
    fields present, the five lenses answered, and the epic gate (an epic with an outcome, a clean review of its current
     text, and an approved epic map that
-   holds the story in a slice). Missing items go back to the author as a single comment listing them.
+   holds the story in a slice). A signature counts only under the same product rules that decide whose grooming
+   approval counts: team member, role held, current version. Missing items go back to the author as a single comment listing them.
 4. **Sign.** Every signer the product requires signs the **current version** of the story. Any edit to the goal,
    acceptance criteria or scope after signing voids the signatures for the lenses it touches.
 5. **Ready.** The story is Ready. Only Ready stories can enter a phase. If the epic map later changes, the story loses

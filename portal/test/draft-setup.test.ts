@@ -33,6 +33,8 @@ const ctx = (over: Partial<EpicContext> = {}): EpicContext => ({
   epic_markdown: epicMd,
   // #79: an epic is Ready only after a clean Rev review of its current text.
   review: { outcome: 'pass_to_approval', text_sha256: hashTicketText(epicMd), author: 'rev' },
+  // #75: Ready signatures count only from the product team.
+  team: [{ id: 'pat.po', role: 'product_owner' }, { id: 'tl.lee', role: 'tech_lead' }],
   ...over,
 });
 
