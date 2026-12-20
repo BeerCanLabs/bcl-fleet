@@ -87,11 +87,6 @@ export function applyProductFields(input: Record<string, unknown>, errors: strin
     'biller must be an id of 1-63 letters, digits, dot, dash or underscore',
     errors,
   );
-  const owner = input.costCenterOwner;
-  if (owner !== undefined && owner !== null && owner !== '') {
-    if (typeof owner !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._@:-]{0,99}$/.test(owner)) errors.push('costCenterOwner must be a person handle');
-    else out.costCenterOwner = owner;
-  }
   if (costCenter !== undefined) out.costCenter = costCenter;
   if (costCenterOwner !== undefined) out.costCenterOwner = costCenterOwner;
   if (biller !== undefined) out.biller = biller;
@@ -105,7 +100,6 @@ export function presentProduct(product: Record<string, unknown>): Record<string,
     costCenter: typeof product.costCenter === 'string' ? product.costCenter : null,
     costCenterOwner: typeof product.costCenterOwner === 'string' ? product.costCenterOwner : null,
     biller: typeof product.biller === 'string' ? product.biller : null,
-    ...(typeof product.costCenterOwner === 'string' ? { costCenterOwner: product.costCenterOwner } : {}),
   };
 }
 

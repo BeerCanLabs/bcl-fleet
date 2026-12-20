@@ -137,7 +137,6 @@ const SETTINGS = readFileSync(new URL('./ui/quality-settings.html', import.meta.
 const COST_FIELDS_HTML = `    <label>Cost center <small>(optional; cost module)</small> <input name="costCenter"></label>
     <label>Cost center owner <small>(optional; same as PM auto-approves billing when the cost module is on)</small> <input name="costCenterOwner"></label>
     <label>Biller <small>(optional; cost module)</small> <input name="biller"></label>
-    <label>Cost center owner <small>(optional; same as PM auto-approves billing when the cost module is on)</small> <input name="costCenterOwner"></label>
 `;
 
 function registrationForm(fleet: StartedFleet): string {

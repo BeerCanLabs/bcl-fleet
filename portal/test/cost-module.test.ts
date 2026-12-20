@@ -63,6 +63,9 @@ test('given the cost module listed, when the portal shows a product, it has cost
     const html = await (await fetch(base + '/')).text();
     assert.match(html, /Cost center/);
     assert.match(html, /Biller/);
+    assert.equal(html.split(`name="costCenterOwner"`).length - 1, 1, "cost center owner input appears once");
+    assert.equal(html.split(`name="costCenter"`).length - 1, 1);
+    assert.equal(html.split(`name="biller"`).length - 1, 1);
     const saved = await fetch(base + '/api/products', {
       method: 'POST',
       body: JSON.stringify({ ...product, costCenter: 'CC-100', biller: 'widget-shop' }),
