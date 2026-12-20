@@ -14,7 +14,8 @@
     "grooming": "node src/grooming/cli.ts",
     "ux-groom": "node src/uxgroom/cli.ts",
     "qa-load": "node src/qa-load/cli.ts",
-    "qa-gate": "node src/qa/cli.ts"
+    "qa-gate": "node src/qa/cli.ts",
+    "ux-verdict": "node src/ux/cli.ts"
   },
   "dependencies": {
     "yaml": "^2.6.0"

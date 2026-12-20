@@ -21,6 +21,7 @@ against it. It has no code and names no harness.
 | [quality-dial.md](quality-dial.md) | Review levels, jury, merge gate |
 | [pin-pull-requests.md](pin-pull-requests.md) | Pin-only deploy pull requests: Rev's pin check, Flow routing, merge on pin-check approval |
 | [qa-browser.md](qa-browser.md) | Tessa's browser and UI acceptance checks against a preview |
+| [ux-verdict.md](ux-verdict.md) | Optional UX Designer verdict on pull requests that change a screen |
 | [tunables.md](tunables.md) | Every per-product setting and its default |
 | [secrets-rule.md](secrets-rule.md) | The hard rule: never write a secret to text or agent-readable storage |
 | [scale.md](scale.md) | One pull request, story, or product event stays on that repo; recovery is per product or bounded |

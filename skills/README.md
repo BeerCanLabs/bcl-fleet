@@ -11,6 +11,7 @@ See [SKILL_SPEC.md](SKILL_SPEC.md) for the format.
 | [qa/](qa/) | Tessa's independent acceptance-criteria run; returns one `qa-result` | contract draft |
 | [review/](review/) | Juror review of one PR diff (independent findings) and Rev's synthesis | contract draft |
 | [pin-check/](pin-check/) | Rev's mechanical check of a pin-only deploy pull request; no jurors | contract draft |
+| [ux-verdict/](ux-verdict/) | UX verdict on a pull request that changes a screen (checklist, evidence, approve or changes requested) | contract draft |
 | [tally/](tally/) | Dedupe and decide findings across jurors; produce the verdict record | contract draft |
 | [board-ops/](board-ops/) | Phase issue lifecycle, card moves, field updates on the product board | contract draft |
 | [epic-map/](epic-map/) | Check and render an epic map data file; propose it for product-team approval | contract draft |

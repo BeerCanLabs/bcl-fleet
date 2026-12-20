@@ -15,9 +15,11 @@ Every wake carries exactly one event (`schemas/event.schema.json`). No polling, 
 | `qa-requested` | Tessa | Flow asks Tessa to QA a story PR head |
 | `qa-result` | Flow | Tessa reports a `qa-result` (`schemas/qa-result.schema.json`). Flow moves the story to review on pass, or sends it back to Cody with the failing criteria on fail |
 | `review-requested` | Rev | Flow hands a PR to review, or to the pin check when the pull request is in the deploy repo |
+| `ux-review-requested` | UX Designer | Flow hands a screen-changing PR to the UX Designer, only when `fleet.uxDesigner` is set |
 | `helper-ended` | Rev | A juror run ends |
 | `check-completed` | Flow | Required CI finishes on a head |
 | `review-outcome` | Flow, Cody | Rev posts a verdict |
+| `ux-verdict` | Flow | The UX Designer posts approve, or changes requested with the failed checklist rows. This is not a `review-outcome` and does not start a Rev round |
 | `deploy-completed` | Flow | A deploy to the product's configured environment after a merge finishes (success or failure, with smoke-check result). Emitted only when `deploy.enabled` is true. |
 | `fleet-paused` / `fleet-resumed` | all | Kill switch toggled |
 | `recovery-scan` | Flow | Catch-up after un-pause. Names one product (or a resume `cursor`) and a `limit`. Touches only that bound, then emits the next cursor if work remains |

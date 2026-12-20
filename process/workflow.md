@@ -34,6 +34,8 @@ flowchart TD
   QA --> QG{qa-result}
   QG -- fail --> K
   QG -- pass --> I[Rev quality gate<br/>jurors review, Rev synthesizes]
+  H --> UX{fleet.uxDesigner set<br/>and PR changes a screen?}
+  UX -- yes --> UV[UX Designer verdict<br/>browser tests, screenshots, a11y]
   I -- kept blocker or bug --> J{send-backs<br/>< max_retry_loops?}
   J -- yes --> K[Cody fixes on same PR] --> H
   J -- no --> L[Cody closes PR,<br/>writes rethink note] --> F
@@ -89,13 +91,19 @@ flowchart TD
    A pull request in the product's deploy repo goes to Rev's pin check first
    ([pin-pull-requests.md](pin-pull-requests.md)): a pin-only head is approved with no jurors; any extra change
    takes the full jury round.
+11a. **UX verdict** (only when `fleet.uxDesigner` is set and the PR changes a screen). The UX Designer runs browser
+    tests, desktop and mobile screenshots, and an accessibility check, then posts approve, or changes requested
+    with the checklist rows that failed ([ux-verdict.md](ux-verdict.md)). This sits next to Rev's review and does
+    not replace it. Whether the verdict is required or advisory is still open, so this step does not change the
+    merge gate.
 12. **Send-back loop.** A kept blocker or bug returns the PR to Cody with the findings. Nits are posted as notes and
     never return the PR. After `max_retry_loops` send-backs (default 3) Cody closes the PR, writes a rethink note on
     the story, and the story goes back to step 7. A QA failure sends the story back to Cody with the failing
-    criteria listed; whether that failure increments this counter is still open.
+    criteria listed; whether that failure increments this counter is still open. A UX verdict is not a Rev send-back.
 13. **Merge.** On a clean verdict and green required checks on the same head SHA, Flow merges at that SHA. A
     pin-only pull request merges on Rev's pin-check approval of that head. Nobody merges an unreviewed head. A
-    clean rebase keeps the approval; a conflict resolution that changes code needs a fresh review.
+    clean rebase keeps the approval; a conflict resolution that changes code needs a fresh review. The UX verdict is posted separately; this step still follows Rev and CI until the open
+    required-or-advisory choice is decided.
 14. **Deploy** (only if `deploy.enabled`). Merging to the default branch deploys the product to its configured
     environment (`deploy.environment`; v1 default is DevSpace). A smoke check proves the deploy is live. The process
     does not care which tool runs the deploy. If the product does not deploy, this step is skipped and Done is
