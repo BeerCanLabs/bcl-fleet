@@ -112,7 +112,7 @@ export const DEFAULTS: ProductConfig = Object.freeze({
 const TIERS: ModelTier[] = ['economy', 'standard', 'premium'];
 const DIALS: Dial[] = ['standard', 'strict'];
 const QA_POSITIONS: QaRelativeToReview[] = ['before-review', 'after-review', 'parallel'];
-const KNOWN_OPTIONAL_AGENTS = ['archie'];
+const KNOWN_OPTIONAL_AGENTS = ['archie', 'tessa'];
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === 'object' && !Array.isArray(v);

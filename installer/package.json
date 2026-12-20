@@ -1,0 +1,17 @@
+{
+  "name": "@bcl-fleet/installer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Install Tessa onto a factory through the factory API. Verification uses a local factory double; this package never targets a live factory by default.",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test 'test/**/*.test.ts'",
+    "tessa": "node src/cli.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  }
+}

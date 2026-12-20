@@ -31,6 +31,10 @@ export async function startPreview(root: string, port = 0): Promise<PreviewServe
     if (url.pathname === '/hang') {
       return; // never responds; used to prove timeouts
     }
+    if (url.pathname === '/health') {
+      send(res, 200, JSON.stringify({ ok: true }), 'application/json; charset=utf-8');
+      return;
+    }
     if (url.pathname === '/console-error') {
       send(res, 200, `<!doctype html><title>error</title><script>console.error('preview boom'); fetch('/missing-asset.json')</script><p>Broken preview</p>`, TYPES['.html']);
       return;

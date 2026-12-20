@@ -101,7 +101,7 @@ hosts. An empty list refuses every target.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `repos.max_per_product` | int | `1` | v1 limit; raise when multi-repo is supported. |
-| `agents.optional` | list | `[]` | Optional agents enabled, e.g. `archie`. |
+| `agents.optional` | list | `[]` | Optional agents enabled, e.g. `archie` or `tessa`. |
 
 ## Name mapping to draft PR #2
 

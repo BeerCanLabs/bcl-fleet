@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "version": "0.1.0",
+  "role": "tessa",
+  "identity": "tessa",
+  "name": "Tessa",
+  "required": false,
+  "skills": [
+    { "id": "qa", "version": "0.1.0" },
+    { "id": "qa-browser", "version": "0.1.0" },
+    { "id": "qa-load", "version": "0.1.0" }
+  ],
+  "modelTier": null,
+  "github": {
+    "metadata": "read",
+    "contents": "read",
+    "pull_requests": "write",
+    "issues": "read",
+    "checks": "read",
+    "statuses": "read"
+  },
+  "secretRefs": [
+    "github-app-tessa-id",
+    "github-app-tessa-private-key"
+  ]
+}

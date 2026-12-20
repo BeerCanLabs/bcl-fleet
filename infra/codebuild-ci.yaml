@@ -111,6 +111,7 @@ Resources:
                 # Each command inherits cwd from the previous one, so always use an absolute path.
                 - npm install --prefix "$CODEBUILD_SRC_DIR/portal"
                 - npm install --prefix "$CODEBUILD_SRC_DIR/qa"
+                - npm install --prefix "$CODEBUILD_SRC_DIR/installer"
                 - npx --prefix "$CODEBUILD_SRC_DIR/qa" playwright install chromium
             build:
               commands:
@@ -118,6 +119,8 @@ Resources:
                 - npm run typecheck --prefix "$CODEBUILD_SRC_DIR/portal"
                 - npm test --prefix "$CODEBUILD_SRC_DIR/qa"
                 - npm run typecheck --prefix "$CODEBUILD_SRC_DIR/qa"
+                - npm test --prefix "$CODEBUILD_SRC_DIR/installer"
+                - npm run typecheck --prefix "$CODEBUILD_SRC_DIR/installer"
         GitCloneDepth: 0
         ReportBuildStatus: true
         BuildStatusConfig:
