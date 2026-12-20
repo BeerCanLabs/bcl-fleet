@@ -20,7 +20,8 @@ import { type InstallationInspector, validateRepos } from './github/validate.ts'
 import { type ChargeLedger, finishRun, InMemoryChargeLedger } from './cost/charges.ts';
 import type { ProductRegistry } from '../../access/interface.ts';
 import { InMemorySmallWorkStore } from './triage/store.ts';
-import { DEFAULT_FALLBACK_PRODUCT_ID, recordSizeCheck, submitSmallWork } from './triage/triage.ts';
+import { InMemoryProductStartState } from './triage/product-state.ts';
+import { DEFAULT_FALLBACK_PRODUCT_ID, recordSizeCheck, startSmallWork, submitSmallWork } from './triage/triage.ts';
 import type { SizeAssessment } from './triage/size.ts';
 import {
   coreRegistration,
@@ -49,6 +50,7 @@ import { type AdminSettingsStore, FileAdminSettingsStore, InMemoryAdminSettingsS
 import { fillSettings, settingsFromForm } from './admin/schema.ts';
 import { newProductPlan as adminNewProductPlan } from './admin/plan.ts';
 import { adminSettingsPage, forbiddenPage, withPortalChrome } from './ui/html.ts';
+import type { StartCheckModule } from './triage/start.ts';
 
 export interface PortalDeps {
   registry: InMemoryProductRegistry;
@@ -81,6 +83,10 @@ export interface PortalDeps {
   adminSettings?: AdminSettingsStore;
   /** Fleet admin check (#64); stub treats the local actor as admin. A real deployment uses its admin list. */
   isAdmin?: (req: IncomingMessage) => boolean;
+  /** Optional start-check modules. Empty means the start check allows a sized request. */
+  startCheckModules?: StartCheckModule[];
+  /** Per-product deploy freeze. Defaults to an in-memory store with no product frozen. */
+  productStartState?: InMemoryProductStartState;
 }
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
 const SETTINGS = readFileSync(new URL('./ui/quality-settings.html', import.meta.url), 'utf8');
@@ -164,6 +170,8 @@ export function createPortal(deps: PortalDeps) {
   const settings = deps.settings ?? new MemoryFleetSettingsStore();
   const adminStore = deps.adminSettings ?? new InMemoryAdminSettingsStore();
   const fetchFn = deps.fetch ?? globalThis.fetch;
+  const startCheckModules = deps.startCheckModules ?? [];
+  const productStartState = deps.productStartState ?? new InMemoryProductStartState();
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://portal.local');
@@ -198,6 +206,26 @@ export function createPortal(deps: PortalDeps) {
         if (req.method === 'POST' && parts.length === 4 && parts[3] === 'size-check') {
           const recorded = await recordSizeCheck(smallWork, parts[2] ?? '', (await body(req)) as SizeAssessment);
           return send(res, 200, recorded);
+        }
+        if (req.method === 'POST' && parts.length === 4 && parts[3] === 'start') {
+          const recorded = await startSmallWork(
+            { store: smallWork, modules: startCheckModules, productState: productStartState },
+            parts[2] ?? '',
+          );
+          return send(res, 200, recorded);
+        }
+        return send(res, 404, { error: 'not_found' });
+      }
+      if (parts[0] === 'api' && parts[1] === 'start-state' && parts.length === 3) {
+        const productId = parts[2] ?? '';
+        if (!productId) return send(res, 404, { error: 'not_found' });
+        if (req.method === 'GET') return send(res, 200, productStartState.get(productId));
+        if (req.method === 'PUT') {
+          const payload = (await body(req)) as { deployFreeze?: unknown };
+          if (typeof payload.deployFreeze !== 'boolean') {
+            return send(res, 400, { error: 'start_state_invalid', errors: ['deployFreeze must be a boolean'] });
+          }
+          return send(res, 200, productStartState.setDeployFreeze(productId, payload.deployFreeze));
         }
         return send(res, 404, { error: 'not_found' });
       }
@@ -524,5 +552,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     settings: new MemoryFleetSettingsStore(),
     adminSettings: new FileAdminSettingsStore(dataDir),
     isAdmin: () => true, // local stub; a deployment checks its admin list
+    productStartState: new InMemoryProductStartState(),
   }).listen(port, () => console.log(`portal stub on http://localhost:${port}`));
 }

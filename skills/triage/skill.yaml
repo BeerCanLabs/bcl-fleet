@@ -1,6 +1,6 @@
 id: triage
-version: 0.2.0
-summary: Accept a single-story request against one repo, record the product that owns that repo, and record Archie's size check. Deterministic lookup and sizing table; no model in the routing. A request that is too big for one story is sent to grooming and stays in the backlog. This skill does not start the work.
+version: 0.3.0
+summary: Accept a single-story request against one repo, record the product that owns that repo, record Archie's size check, and run Flow's start check before the work starts. Deterministic lookup, sizing table, and start check; no model in the routing. A request that is too big for one story is sent to grooming and stays in the backlog. A start-check refusal is recorded on the request and the work does not start.
 needs:
   access:
     github: { permissions: { issues: read } }
@@ -70,6 +70,38 @@ actions:
       - sizeCheck is idempotent; a request that already has a size check returns that record
       - there is no cap on how many single-story requests may sit in the backlog
       - this action does not start the work
+  start:
+    inputs:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string }
+    outputs:
+      type: object
+      required: [id, repo, title, productId, productSource, status, inBacklog, startCheck]
+      properties:
+        id: { type: string }
+        status: { enum: [started, refused, waiting] }
+        inBacklog: { type: boolean }
+        startCheck:
+          type: object
+          required: [checkedBy, verdict, reason, checkedAt]
+          properties:
+            checkedBy: { const: flow }
+            verdict: { enum: [allow, refuse, wait] }
+            reason: { type: string }
+            module: { type: string }
+            checkedAt: { type: string }
+    rules:
+      - Flow runs the start check before the work starts
+      - only a request the size check recorded as fitting one story may start
+      - with no module registered, a sized request is allowed and starts; the request leaves the backlog
+      - a module may only refuse; a refusing module records the refusal on the request and the work does not start
+      - a module that throws or answers badly refuses the start (fail closed)
+      - a deploy freeze on the product makes the request wait; the wait is recorded on the request and the work does not start
+      - a request that is still triaged, or that was sent to grooming, does not start; the refusal is recorded on the request
+      - start is idempotent for a request that already started; a waiting or refused request is checked again
+      - the cost module's refusal is out of scope for this action
   get:
     inputs:
       type: object
@@ -92,6 +124,6 @@ errors:
   - secret_rejected: a secret-shaped value was present; the location is named, the value is not echoed
   - lookup_unavailable: the product registry could not be read; nothing was recorded
   - request_not_found: no request with that id
-side_effects: [records the request and the product triage found; records Archie's size check; sends a too-big request to grooming]
-idempotency: submit creates a new request id; sizeCheck on an already-checked id returns the recorded result; get and list are reads
-reference_implementation: portal/src/triage (POST /api/small-work, GET /api/small-work, GET /api/small-work/:id, POST /api/small-work/:id/size-check)
+side_effects: [records the request and the product triage found; records Archie's size check; sends a too-big request to grooming; records Flow's start check on the request; starts the work only when the start check allows]
+idempotency: submit creates a new request id; sizeCheck on an already-checked id returns the recorded result; start on an already-started id returns the recorded result; get and list are reads
+reference_implementation: portal/src/triage (POST /api/small-work, GET /api/small-work, GET /api/small-work/:id, POST /api/small-work/:id/size-check, POST /api/small-work/:id/start)

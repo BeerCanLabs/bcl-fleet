@@ -1,6 +1,6 @@
 // Deterministic size check for ad hoc small work. Archie supplies the assessment;
 // this table sizes and routes it so the result does not depend on which model read the request.
-// Start check is a later slice and is not performed here.
+// Start check is a later step on this path and is not performed here.
 
 export const SCOPES = ['single-change', 'multi-change', 'cross-repo'] as const;
 export const EFFORTS = ['hours', 'days', 'weeks'] as const;
