@@ -2,7 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
-import { InMemoryConfigStore } from '../src/config/store.ts';
+import { FileConfigStore, InMemoryConfigStore } from '../src/config/store.ts';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { MemorySessionStore } from '../src/session.ts';
 import { MemoryFleetSettingsStore } from '../src/setup/settings.ts';
@@ -165,5 +168,39 @@ test('configured new-product plan succeeds with the session', async () => {
     assert.equal(body.title, 'Widget Shop board');
     const ctx = await fetch(base + '/portal-api/setup-context', { headers: { cookie, accept: 'application/json' } });
     assert.equal(((await ctx.json()) as { company: string; newProductConfigured: boolean }).company, 'Acme');
+  } finally { server.close(); }
+});
+
+test('repo check and Save work when the portal uses the file config store', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'portal-setup-'));
+  const sessions = new MemorySessionStore();
+  const server = createPortal({
+    registry: new InMemoryProductRegistry(),
+    configs: new FileConfigStore(dir),
+    apps: [{ identity: 'flow', appSlug: 'acme-flow' }, { identity: 'cody', appSlug: 'acme-cody' }, { identity: 'rev', appSlug: 'acme-rev' }],
+    inspector: unconfiguredInspector,
+    actor: () => 'tester',
+    sessions,
+    fetch: async () => new Response('{}', { status: 404 }),
+  });
+  await new Promise<void>((r) => server.listen(0, r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const cookie = await signIn(base);
+    const repo = await fetch(base + '/portal-api/repo-check', {
+      method: 'POST',
+      headers: { cookie, 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ repo: 'example-org/widget-shop' }),
+    });
+    assert.equal(repo.status, 200, await repo.text());
+    const save = await fetch(base + '/portal-api/products', {
+      method: 'POST',
+      headers: { cookie, 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({
+        productId: 'file-store-shop', name: 'File Store Shop', kind: 'existing',
+        repos: ['example-org/file-store-shop'], techLead: 'tl.lee', pm: 'pat-owner',
+      }),
+    });
+    assert.equal(save.status, 201, await save.text());
   } finally { server.close(); }
 });

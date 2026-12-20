@@ -145,7 +145,7 @@ export function createPortal(deps: PortalDeps) {
         if (req.method === 'POST' && url.pathname === '/portal-api/repo-check') {
           const repo = String(((await body(req)) as { repo?: string }).repo ?? '').trim();
           if (!isRepoName(repo)) return send(res, 400, { error: 'validation_failed', message: 'repo must be owner/name' });
-          const config = resolveConfig((await deps.configs.latest('__defaults__'))?.overrides ?? {});
+          const config = resolveConfig();
           return send(res, 200, await checkRepo({
             repo, inspector: deps.inspector, apps: deps.apps, optionalAgents: config.agents.optional, fetch: fetchFn,
           }));
@@ -157,7 +157,7 @@ export function createPortal(deps: PortalDeps) {
         }
         if (req.method === 'POST' && url.pathname === '/portal-api/products') {
           const input = (await body(req)) as Record<string, unknown>;
-          const config = resolveConfig((await deps.configs.latest('__defaults__'))?.overrides ?? {});
+          const config = resolveConfig();
           const product = await deps.registry.register({
             name: String(input.name ?? ''),
             repos: Array.isArray(input.repos) ? input.repos.map(String) : [],
