@@ -8,9 +8,13 @@ import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { type ConfigStore, FileConfigStore } from './config/store.ts';
 import { resolveConfig, type ConfigOverrides } from './config/schema.ts';
-import { InMemoryProductRegistry } from './registry/product.ts';
+import { InMemoryProductRegistry, slugify } from './registry/product.ts';
 import { type IdentityApp, identitiesFor, installLinks } from './github/identities.ts';
 import { type InstallationInspector, validateRepos } from './github/validate.ts';
+import { unconfiguredRepoCreator } from '../../access/create-repo.ts';
+import type { RepoCreator } from '../../access/interface.ts';
+import { AccessLayerError } from '../../access/errors.ts';
+import { confirmNewProduct, planNewProduct, type ConfirmNewProductInput, type NewProductDefaults } from './setup/new-product.ts';
 
 export interface PortalDeps {
   registry: InMemoryProductRegistry;
@@ -19,6 +23,10 @@ export interface PortalDeps {
   inspector: InstallationInspector;
   /** Signed-in user; stub returns a fixed id. A real deployment derives it from its IdP session. */
   actor: (req: IncomingMessage) => string;
+  /** Creates a brand-new product repo through an app installation token. */
+  repoCreator?: RepoCreator;
+  /** New-product GitHub defaults (admin settings). Empty until the admin slice fills them. */
+  newProductDefaults?: () => NewProductDefaults | Promise<NewProductDefaults>;
 }
 
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
@@ -40,6 +48,13 @@ function errorBody(err: unknown) {
   return { error: e.code ?? 'error', errors: e.errors ?? [e.message ?? 'error'] };
 }
 
+function statusFor(err: unknown): number {
+  if (err instanceof AccessLayerError) return err.status;
+  const code = (err as { code?: string }).code;
+  if (code && /invalid|rejected/.test(code)) return 400;
+  return 500;
+}
+
 export function createPortal(deps: PortalDeps) {
   return createServer(async (req, res) => {
     try {
@@ -49,6 +64,29 @@ export function createPortal(deps: PortalDeps) {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return res.end(FORM);
       }
+
+      const defaults = async () => (await deps.newProductDefaults?.()) ?? {};
+      const creator = deps.repoCreator ?? unconfiguredRepoCreator;
+
+      if (req.method === 'GET' && url.pathname === '/api/setup/new-product/plan') {
+        const plan = planNewProduct(await defaults(), {
+          name: url.searchParams.get('name') ?? '',
+          scope_id: url.searchParams.get('scope_id') ?? slugify(url.searchParams.get('name') ?? ''),
+        });
+        return send(res, 200, plan);
+      }
+      if (req.method === 'POST' && url.pathname === '/api/setup/new-product/confirm') {
+        const config = resolveConfig((await deps.configs.latest('__defaults__'))?.overrides ?? {});
+        const out = await confirmNewProduct({
+          registry: deps.registry,
+          repoCreator: creator,
+          defaults: await defaults(),
+          input: (await body(req)) as ConfirmNewProductInput,
+          maxRepos: config.repos.max_per_product,
+        });
+        return send(res, 201, out);
+      }
+
       if (parts[0] !== 'api' || parts[1] !== 'products') return send(res, 404, { error: 'not_found' });
 
       if (req.method === 'POST' && parts.length === 2) {
@@ -60,6 +98,7 @@ export function createPortal(deps: PortalDeps) {
       const id = parts[2] ?? '';
       const product = await deps.registry.get(id);
       if (!product) return send(res, 404, { error: 'product_not_found' });
+      if (req.method === 'GET' && parts.length === 3) return send(res, 200, { product });
       const latest = await deps.configs.latest(id);
       const config = resolveConfig(latest?.overrides ?? {});
 
@@ -75,8 +114,7 @@ export function createPortal(deps: PortalDeps) {
         return send(res, 200, await validateRepos(deps.inspector, identitiesFor(config.agents.optional), product.repos));
       return send(res, 404, { error: 'not_found' });
     } catch (err) {
-      const code = (err as { code?: string }).code;
-      send(res, code && /invalid|rejected/.test(code) ? 400 : 500, errorBody(err));
+      send(res, statusFor(err), errorBody(err));
     }
   });
 }
@@ -95,5 +133,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     apps: [], // supply from instance config
     inspector: unconfiguredInspector,
     actor: () => 'local-dev',
+    repoCreator: unconfiguredRepoCreator,
+    newProductDefaults: () => ({}),
   }).listen(port, () => console.log(`portal stub on http://localhost:${port}`));
 }

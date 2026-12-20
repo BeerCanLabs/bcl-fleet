@@ -1,4 +1,4 @@
-// Access layer interface (stub). No implementation and no credentials in this repo layer.
+// Access layer interface. Implementations mint short-lived installation tokens; this layer never holds a credential.
 
 export type FleetIdentity = 'flow' | 'cody' | 'rev' | 'archie' | (string & {});
 
