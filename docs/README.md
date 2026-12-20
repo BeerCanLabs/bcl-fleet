@@ -8,6 +8,7 @@
 - Optional packages live in [`modules/`](../modules/); the cost module is listed in fleet configuration when an adopter wants cost center, biller, and FinOps. The FinOps engine, skill, agent registration and name setting live in that module.
 - [onboarding.md](onboarding.md): v1 onboarding flow; [it/](it/) for IT, [product-teams/](product-teams/) for product teams.
 - [ga.md](ga.md): GA intent, the GA acceptance test, working rules for reaching GA, and the remaining GA gaps.
+- [guided-setup.md](guided-setup.md): the guided setup and configuration flow in the Product Portal chat: each question, its structured answers, and what it saves.
 - [../installer/README.md](../installer/README.md): fleet installer for an existing factory (`factory fleet install | upgrade | status`).
 - Cost charges: with the optional `cost` module listed, a finished run's cost is charged to the product's `costCenter`. See `portal/src/cost/charges.ts`. Billing approval, activation and team cost approval are in `process/cost.md`.
 - [scale.md](scale.md): GitHub-call budget for one story start and one review round at 1 repo and at 300 repos.
