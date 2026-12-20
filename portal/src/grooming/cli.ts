@@ -1,0 +1,214 @@
+// Usage:
+//   node portal/src/grooming/cli.ts view <item> --role product|design|engineering
+//   node portal/src/grooming/cli.ts record <item> --role <role> --actor <handle> --decision approve|na|changes [--instruction <text>] [--shown-version <stamp>]
+//   node portal/src/grooming/cli.ts propose <prd.md> [--role product|design|engineering] [--out <dir>] [--start-number <n>]
+//          [--product <id> --team <team.yaml> --data <dir>]
+//   node portal/src/grooming/cli.ts list --product <id> --actor <handle> --data <dir>
+//   node portal/src/grooming/cli.ts approve --product <id> --epic <n> --actor <handle> --instruction <text> --data <dir>
+//   node portal/src/grooming/cli.ts breakdown --product <id> --epic <n> --data <dir> [--out <dir>]
+// view prints the role view. record posts only when --instruction is an explicit instruction.
+// propose reads a PRD and presents it through the role views. With --product, the packet is stored for that product.
+// breakdown refuses an unapproved epic. list shows grooming only to a member of that product's team.
+// Never prints secrets. Never marks a proposal approved.
+
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parse } from 'yaml';
+import type { TeamMember } from '../approval/count.ts';
+import { isExplicitInstruction, recordDecision, type Decision } from './approval.ts';
+import { formatBreakdown } from './breakdown.ts';
+import { parseGroomingItem } from './item.ts';
+import { formatProposal, proposeFromPrd, ProposeError } from './propose.ts';
+import { resolveRole } from './roles.ts';
+import { viewForRole } from './view.ts';
+import { GroomingError, GroomingWorkspace } from './workspace.ts';
+
+const argv = process.argv.slice(2);
+const flags = new Map<string, string>();
+const pos: string[] = [];
+for (let i = 0; i < argv.length; i++) {
+  const a = argv[i]!;
+  if (a.startsWith('--')) flags.set(a, argv[++i] ?? '');
+  else pos.push(a);
+}
+
+function usage(): never {
+  console.error('usage: node src/grooming/cli.ts <view|record|propose|list|approve|breakdown> ...');
+  process.exit(2);
+}
+
+function fail(err: unknown): never {
+  const code = (err as { code?: string }).code
+    ?? (err instanceof ProposeError ? err.code : 'error');
+  const message = err instanceof Error ? err.message.replace(/^[a-z_]+:\s*/, '') : 'error';
+  console.error(`${code}: ${message}`);
+  process.exit(1);
+}
+
+function loadTeam(path: string): TeamMember[] {
+  const team = parse(readFileSync(path, 'utf8')) as TeamMember[];
+  if (!Array.isArray(team)) {
+    console.error('team file must be a YAML list of {id, role}');
+    process.exit(2);
+  }
+  return team;
+}
+
+function workspace(): GroomingWorkspace {
+  const data = flags.get('--data') ?? process.env.PORTAL_DATA_DIR ?? '.portal-data';
+  return new GroomingWorkspace({ dataDir: data });
+}
+
+const [action, itemPath] = pos;
+if (!action) usage();
+
+if (action === 'list' || action === 'approve' || action === 'breakdown') {
+  const productId = flags.get('--product') ?? '';
+  if (!productId) {
+    console.error('usage: --product <id> is required');
+    process.exit(2);
+  }
+  const store = workspace();
+  try {
+    if (action === 'list') {
+      const actor = flags.get('--actor') ?? '';
+      const record = store.view(productId, actor);
+      console.log(JSON.stringify({
+        productId: record.productId,
+        status: record.proposal.status,
+        epics: record.proposal.epics.map((e) => e.number),
+        breakdowns: Object.keys(record.breakdowns),
+      }, null, 2));
+      process.exit(0);
+    }
+    if (action === 'approve') {
+      const actor = flags.get('--actor') ?? '';
+      const epicNumber = Number(flags.get('--epic') ?? '');
+      const instruction = flags.has('--instruction') ? flags.get('--instruction') : null;
+      if (!Number.isInteger(epicNumber) || epicNumber < 1) {
+        console.error('usage: --epic <n> is required');
+        process.exit(2);
+      }
+      if (!isExplicitInstruction(instruction, 'approve')) {
+        console.error('instruction_required: no explicit instruction in this session; nothing was posted');
+        process.exit(1);
+      }
+      const result = store.approveEpic({
+        productId,
+        epicNumber,
+        actor,
+        role: flags.get('--role') || undefined,
+      });
+      console.log(JSON.stringify({
+        productId,
+        epic: epicNumber,
+        epic_counts: result.epic.decision.counts,
+        map_counts: result.map.decision.counts,
+        epic_reason: result.epic.decision.reason,
+        map_reason: result.map.decision.reason,
+        approved: result.move_on.approved,
+      }, null, 2));
+      process.exit(result.epic.decision.counts && result.map.decision.counts ? 0 : 1);
+    }
+    const epicNumber = Number(flags.get('--epic') ?? '');
+    if (!Number.isInteger(epicNumber) || epicNumber < 1) {
+      console.error('usage: --epic <n> is required');
+      process.exit(2);
+    }
+    const breakdown = store.breakdown(productId, epicNumber);
+    const out = flags.get('--out');
+    if (out) {
+      mkdirSync(join(out, 'stories'), { recursive: true });
+      for (const story of breakdown.stories) {
+        writeFileSync(join(out, 'stories', `${story.ref.replace('#', 'story-')}.md`), story.markdown);
+      }
+    }
+    console.log(formatBreakdown(breakdown));
+    process.exit(0);
+  } catch (err) {
+    fail(err);
+  }
+}
+
+if (action === 'propose') {
+  if (!itemPath) usage();
+  const roleRaw = flags.get('--role');
+  const role = roleRaw ? resolveRole(roleRaw) : undefined;
+  if (roleRaw && !role) {
+    console.error('role_unknown: --role must be product, design, or engineering');
+    process.exit(2);
+  }
+  try {
+    const start = flags.has('--start-number') ? Number(flags.get('--start-number')) : undefined;
+    const prd = readFileSync(itemPath, 'utf8');
+    const proposal = proposeFromPrd(prd, { start_number: start });
+    const productId = flags.get('--product');
+    if (productId) {
+      const teamPath = flags.get('--team');
+      if (!teamPath) {
+        console.error('usage: --team <team.yaml> is required with --product');
+        process.exit(2);
+      }
+      const roles = (flags.get('--roles') ?? 'product_owner').split(',').map((r) => r.trim()).filter(Boolean);
+      workspace().propose({
+        productId,
+        prd,
+        team: loadTeam(teamPath),
+        approval_rule: { roles },
+        start_number: start,
+      });
+    }
+    const out = flags.get('--out');
+    if (out) {
+      mkdirSync(join(out, 'epics'), { recursive: true });
+      mkdirSync(join(out, 'maps'), { recursive: true });
+      writeFileSync(join(out, 'proposal.md'), `${proposal.packet}\n`);
+      for (const epic of proposal.epics) writeFileSync(join(out, 'epics', `epic-${epic.number}.md`), epic.markdown);
+      for (const map of proposal.maps) {
+        writeFileSync(join(out, 'maps', `epic-${map.epic_number}.yaml`), map.yaml);
+        writeFileSync(join(out, 'maps', `epic-${map.epic_number}.svg`), map.svg);
+        writeFileSync(join(out, 'maps', `epic-${map.epic_number}.md`), map.md);
+      }
+    }
+    console.log(formatProposal(proposal, role ?? undefined));
+    process.exit(0);
+  } catch (err) {
+    const code = err instanceof ProposeError || err instanceof GroomingError ? (err as { code: string }).code : 'prd_invalid';
+    const message = err instanceof Error ? err.message : 'prd_invalid';
+    console.error(`${code}: ${message}`);
+    process.exit(1);
+  }
+}
+
+if (!itemPath || (action !== 'view' && action !== 'record')) usage();
+
+const roleRaw = flags.get('--role') ?? '';
+const role = resolveRole(roleRaw);
+if (!role) {
+  console.error('role_unknown: --role must be product, design, or engineering');
+  process.exit(2);
+}
+
+const item = parseGroomingItem(readFileSync(itemPath, 'utf8'));
+
+if (action === 'view') {
+  console.log(viewForRole(item, role).text);
+  process.exit(0);
+}
+
+const decision = (flags.get('--decision') ?? '') as Decision;
+const result = recordDecision({
+  item,
+  role,
+  decision,
+  actor: flags.get('--actor') ?? 'local-dev',
+  explicit_instruction: flags.has('--instruction') ? flags.get('--instruction') : null,
+  shown_version: flags.get('--shown-version'),
+  note: flags.get('--note'),
+});
+if (!result.posted) {
+  console.error(`${result.error}: ${result.message}`);
+  process.exit(1);
+}
+console.log(result.comment);
+process.exit(0);

@@ -30,6 +30,21 @@ If your product deploys (the default), a story is not Done until it is deployed 
 default: DevSpace) with a passing smoke check. If it does not deploy, turn `deploy.enabled` off; Done then ends at
 merged with green CI. Promoting a build from one environment to another is not in v1.
 
+## Handing over a PRD
+
+Give Archie a PRD ([process/templates/prd.md](../../process/templates/prd.md)). Archie proposes epics and an epic
+map and sends that packet to your team for approval. Each proposed item is shown in your role view. Nothing is
+approved until a person on the team records a decision. Archie will not break an unapproved epic into stories.
+After the right role approves the current version, Archie writes the draft stories. Another product team cannot
+see your grooming. Details: [`process/grooming.md`](../../process/grooming.md).
+
+## Reviewing a grooming item
+
+Open the epic, story, or epic map as your role. Product sees outcome, scope, and acceptance criteria. Design sees
+the user-facing change, or that there is none. Engineering sees architecture, dependencies, tests, and security.
+Your assistant posts an approval only after you explicitly tell it to record that decision. Details:
+[`process/grooming.md`](../../process/grooming.md).
+
 ## Approving an epic map
 
 Before any story of an epic can be Ready, the epic needs an epic map: how many slices (demos) it has and how many
