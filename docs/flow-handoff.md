@@ -50,12 +50,15 @@ After the lock, the map page shows a **Tell Flow to go** button to a team member
 authority under the product's approval rule (the same people who may approve the map). Pressing it is the
 owner's go, a structured action with no free text to interpret.
 
-`POST /api/products/:id/maps/:mapId/go`:
+`POST /api/products/:id/maps/:mapId/go` (the button's form posts here). Only `POST` is the go. Any other
+method, such as a `GET` from a pasted or linked address, starts nothing and answers `405`.
 
 - `401` when not signed in; `404` when the caller is not on the product team; `403` when the caller's role
   does not hold decision authority; `409` when the map is not locked (not approved yet).
 - When Flow was already started for this locked map and did not fail, it starts nothing new and returns the
   recorded run. A go after a failed start tries again.
+- Two goes for the same locked map that arrive together (a double click, or two tabs) start Flow once. The
+  second waits for the first and then returns the run the first recorded.
 - Otherwise it asks the factory to start Flow (section 3) and records the result on the lock and on the
   product (`flowRun`), so the product shows Flow's run id, progress and result.
 
@@ -69,7 +72,10 @@ The factory runner calls `POST /api/v1/agents/<flow>/wake` on the factory API.
 
 - **Which Flow.** `PORTAL_FLOW_AGENT_ID` when set; otherwise `<company>-flow`, where `<company>` is
   `PORTAL_FLEET_COMPANY`, else the company slug from the factory host, the same rule the installer uses
-  ([it/install-path.md](it/install-path.md)).
+  ([it/install-path.md](it/install-path.md)). The installer can also take the company slug from a local
+  `fleet.json` or from the company the factory reports, so when the installed slug is not the host's first
+  label (for example `factory-dashboard.dalesackrider.com`), the deployment sets `PORTAL_FLOW_AGENT_ID` or
+  `PORTAL_FLEET_COMPANY`. A wrong id is reported plainly as "Flow (`<flow>`) is not installed on the factory."
 - **Identity.** The signed-in person's own factory authorization, as #29 requires. Sign-in keeps the factory
   access token and refresh token from the code exchange on the server, tied to the portal session. They are
   never sent to the browser, never written to disk, never logged and never stored on a product, lock or run
@@ -113,6 +119,10 @@ other end states become `failed` with the run's error, `QUEUED` stays `queued`, 
 `running`. If the refresh fails, the last recorded state is shown.
 
 ### 5. Local stand-in
+
+The map page says what approval does in the new terms: "Approval locks that revision. Then a team member
+whose role holds decision authority tells Flow to go." The same wording is used on the maps list and in the
+portal README.
 
 Without a configured factory, the local stand-in (`LocalFlowRunner`) handles Save and go for development and
 tests. Its records say "local stand-in" so nobody mistakes them for a factory run.
