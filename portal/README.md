@@ -50,6 +50,7 @@ node src/quality/cli.ts --product widget-shop --team team.yaml story.md  # quali
 | Approval counting (required role + current version) | `src/approval/` | Done; rule in `process/approval.md` |
 | Team comments on interactive maps | `src/maps/` | Done; any team member can comment on an epic, slice, demo, or dependency. Comments stay anchored to that target |
 | Archie publishes revised maps | `src/maps/revise.ts`, `src/maps/revisions.ts` | Done; sending comments to Archie publishes a new epic map revision with a change summary. Earlier revisions stay available. Maps stay proposed until an authorized approval |
+| Authorized approval hands off to Flow | `src/approval/authority.ts`, `src/maps/lock.ts` | Done; only a roster member whose role holds decision authority can approve. Approval locks the stored revision the team agreed on and hands it to Flow. Review stays in the portal |
 | Submit a PRD and open a session with Archie | `src/intake/`, `src/ui/intake.ts`, `src/ui/prd.ts` | A signed-in team member opens a registered product, pastes a PRD, and a session with Archie opens. The session shows the PRD as readable formatted text. Flow and Rev are not in that session |
 | Archie drafts epics and the epic map | `src/intake/drafts.ts`, `src/intake/maps.ts` | After the PRD is submitted, Archie publishes draft epics and an epic map, stored with revision history. The map is rendered with the map design system |
 

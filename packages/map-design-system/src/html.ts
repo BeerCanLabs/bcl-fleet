@@ -24,6 +24,24 @@ export interface PageRevision {
   canSend: boolean;
 }
 
+export interface PageApproval {
+  revision: number;
+  current: number;
+  locked: boolean;
+  viewingCurrent: boolean;
+  actor: string;
+  role: string | null;
+  canApprove: boolean;
+  approveUrl: string;
+  authorityRoles: string[];
+  approvedBy?: string;
+  approvedRole?: string;
+  lockedRevision?: number;
+  flowProgress?: string;
+  flowResult?: string;
+  flowState?: string;
+}
+
 export interface PageLinks {
   initiativeHref?: string;
   initiativeTitle?: string;
@@ -31,6 +49,7 @@ export interface PageLinks {
   comments?: PageComments;
   mapsHref?: string;
   revision?: PageRevision;
+  approval?: PageApproval;
 }
 
 function linesHtml(lines: string[], cls: string): string {
@@ -226,6 +245,11 @@ h1 { margin: 0 0 8px; font-size: 24px; line-height: 1.25; overflow-wrap: anywher
 .revision-box .history { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 .revision-box button { font: inherit; cursor: pointer; }
 .revision-error { color: #b91c1c; font-size: 12px; }
+.approval-box { margin: 0 0 16px; padding: 0 0 12px; border-bottom: 1px solid #e7e5e4; }
+.approval-box h2 { margin: 0 0 8px; font-size: 16px; }
+.approval-box button { font: inherit; cursor: pointer; }
+.approval-error { color: #b91c1c; font-size: 12px; }
+.approval-ok { color: #0f766e; font-size: 13px; }
 @media (max-width: 960px) {
   html, body { min-width: 0; }
   .page { grid-template-columns: 1fr; min-width: 0; }
@@ -401,6 +425,35 @@ const SCRIPT = `
     return fetch(commentsCfg.commentsUrl, { credentials: 'same-origin' })
       .then(function (res) { return res.ok ? res.json() : { comments: [] }; })
       .then(function (body) { comments = body.comments || []; paintAnchors(); });
+  }
+  var approvalNode = document.getElementById('map-approval');
+  var approvalCfg = null;
+  if (approvalNode) {
+    try { approvalCfg = JSON.parse(approvalNode.textContent || 'null'); } catch (e) { approvalCfg = null; }
+  }
+  var approveBtn = document.getElementById('approve-map');
+  if (approveBtn && approvalCfg && approvalCfg.approveUrl) {
+    approveBtn.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      var err = document.getElementById('approval-error');
+      fetch(approvalCfg.approveUrl, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ revision: approvalCfg.revision })
+      })
+        .then(function (res) { return res.json().then(function (body) { return { ok: res.ok, status: res.status, body: body }; }); })
+        .then(function (out) {
+          if (!out.ok) {
+            if (err) {
+              err.hidden = false;
+              err.textContent = (out.body && (out.body.errors || [out.body.error])) ? (out.body.errors || [out.body.error]).join(' ') : 'Approval was refused.';
+            }
+            return;
+          }
+          location.reload();
+        });
+    });
   }
   var sendBtn = document.getElementById('send-archie');
   if (sendBtn && commentsCfg && commentsCfg.sendUrl) {
@@ -582,6 +635,22 @@ export function renderHtml(map: NormalizedMap, layout: MapLayout, theme: MapThem
   const source = embed(JSON.stringify(map.source, null, 2));
   const themeJson = embed(canonicalTheme(theme));
   const commentsJson = links.comments ? embed(JSON.stringify(links.comments)) : '';
+  const approval = links.approval;
+  const approvalJson = approval ? embed(JSON.stringify(approval)) : '';
+  const approvalBox = approval
+    ? `<div class="approval-box" id="approval-box">` +
+      `<h2>Approval</h2>` +
+      (approval.locked
+        ? `<p class="approval-ok">This epic map is locked at revision ${approval.lockedRevision ?? approval.revision}. ${esc(approval.approvedBy ?? '')} approved it as ${esc(approval.approvedRole ?? '')}.</p>` +
+          `<p>${esc(approval.flowProgress ?? 'Flow has taken over the work.')}</p>` +
+          (approval.flowResult ? `<p>${esc(approval.flowResult)}</p>` : '')
+        : `<p>Signed in as ${esc(approval.actor)}${approval.role ? ` · role ${esc(approval.role)}` : ''}.</p>` +
+          `<p>Approve the stored revision the team agreed on. Approval locks that revision and hands the map to Flow.</p>` +
+          (approval.canApprove
+            ? `<p><button type="button" id="approve-map">Approve revision ${approval.revision}</button></p><p class="approval-error" id="approval-error" hidden></p>`
+            : `<p class="hint">Open the current revision to approve the map the team agreed on.</p>`)) +
+      `</div>`
+    : '';
   const revision = links.revision;
   const revisionBox = revision
     ? `<div class="revision-box" id="revision-box">` +
@@ -632,12 +701,14 @@ export function renderHtml(map: NormalizedMap, layout: MapLayout, theme: MapThem
     labels + phases + cards + commentPins +
     `\n</div>\n</main>\n<aside class="panel" id="detail-panel" aria-live="polite">\n` +
     revisionBox +
+    approvalBox +
     `<p class="hint" id="detail-hint">${hint}</p>\n` +
     details +
     `\n</aside>\n</div>\n` +
     `<script type="application/json" id="source-map">${source}</script>\n` +
     `<script type="application/json" id="source-theme">${themeJson}</script>\n` +
     (commentsJson ? `<script type="application/json" id="map-comments">${commentsJson}</script>\n` : '') +
+    (approvalJson ? `<script type="application/json" id="map-approval">${approvalJson}</script>\n` : '') +
     `<script>\n${SCRIPT}\n</script>\n</body>\n</html>\n`
   );
 }

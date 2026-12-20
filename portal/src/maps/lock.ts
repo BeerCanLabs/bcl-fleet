@@ -1,0 +1,86 @@
+// A locked epic map revision. Approval stores the revision the team agreed on and hands it to Flow.
+
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { assertNoSecrets } from '../secrets/detect.ts';
+import type { FlowRunRecord } from '../registry/product.ts';
+
+export interface MapLock {
+  productId: string;
+  mapId: string;
+  revision: number;
+  approvedBy: string;
+  role: string;
+  lockedAt: string;
+  flow: FlowRunRecord;
+}
+
+export class LockError extends Error {
+  readonly code: 'map_locked' | 'approval_refused' | 'approval_invalid';
+  readonly errors: string[];
+  constructor(code: LockError['code'], errors: string[]) {
+    super(`${code}: ${errors.join('; ')}`);
+    this.code = code;
+    this.errors = errors;
+  }
+}
+
+function key(productId: string, mapId: string): string {
+  return `${productId}::${mapId}`;
+}
+
+export class MapLockStore {
+  private locks = new Map<string, MapLock>();
+  private readonly dataDir?: string;
+
+  constructor(opts: { dataDir?: string } = {}) {
+    this.dataDir = opts.dataDir;
+  }
+
+  private file(productId: string): string | null {
+    return this.dataDir ? join(this.dataDir, 'map-locks', `${productId}.json`) : null;
+  }
+
+  private load(productId: string): void {
+    const path = this.file(productId);
+    if (!path) return;
+    try {
+      const snap = JSON.parse(readFileSync(path, 'utf8')) as { locks?: MapLock[] };
+      for (const lock of snap.locks ?? []) {
+        this.locks.set(key(lock.productId, lock.mapId), lock);
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
+  }
+
+  private save(productId: string): void {
+    const path = this.file(productId);
+    if (!path || !this.dataDir) return;
+    mkdirSync(join(this.dataDir, 'map-locks'), { recursive: true });
+    const locks = [...this.locks.values()].filter((lock) => lock.productId === productId);
+    writeFileSync(path, JSON.stringify({ locks }, null, 2));
+  }
+
+  get(productId: string, mapId: string): MapLock | null {
+    this.load(productId);
+    const found = this.locks.get(key(productId, mapId));
+    return found ? structuredClone(found) : null;
+  }
+
+  isLocked(productId: string, mapId: string): boolean {
+    return this.get(productId, mapId) !== null;
+  }
+
+  lock(record: MapLock): MapLock {
+    assertNoSecrets(record);
+    this.load(record.productId);
+    const existing = this.locks.get(key(record.productId, record.mapId));
+    if (existing) {
+      throw new LockError('map_locked', [`this epic map is already locked at revision ${existing.revision}`]);
+    }
+    this.locks.set(key(record.productId, record.mapId), structuredClone(record));
+    this.save(record.productId);
+    return structuredClone(record);
+  }
+}
