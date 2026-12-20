@@ -63,7 +63,7 @@ async function main() {
     if (source) git(['clone', '-q', '--no-local', source, clone]);
     else git(['clone', '-q', `https://github.com/${REPO}.git`, clone]);
     const latest = git(['-C', clone, 'rev-parse', 'refs/remotes/origin/main']).trim();
-    const want = arg('--commit') ? git(['-C', clone, 'rev-parse', `${arg('--commit')}^{commit'}`]).trim() : latest;
+    const want = arg('--commit') ? git(['-C', clone, 'rev-parse', `${arg('--commit')}^{commit}`]).trim() : latest;
     // Only commits on main count as the intent map the fleet ships.
     const onMain = spawnSync('git', ['-C', clone, 'merge-base', '--is-ancestor', want, latest]).status === 0;
     if (!onMain) throw new Error(`${want} is not on main of ${REPO}`);

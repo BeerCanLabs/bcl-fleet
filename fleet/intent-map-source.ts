@@ -76,7 +76,7 @@ function vendoredCopy(): IntentMapCopy {
   return { commit: vendoredCommit(), version: skillVersion(VENDORED_DIR), dir: VENDORED_DIR, origin: 'vendored' };
 }
 
-interface CacheIndex { copies: Array<{ commit: string; version: string; order: number; savedAt: string }> }
+interface CacheIndex { copies: Array<{ commit: string; version: string; order: number; savedAt: string; /** Vendored commit when this copy was downloaded as the latest main. */ vendoredAtDownload?: string }> }
 
 function readIndex(env: NodeJS.ProcessEnv): CacheIndex {
   try {
@@ -85,10 +85,13 @@ function readIndex(env: NodeJS.ProcessEnv): CacheIndex {
   } catch { return { copies: [] }; }
 }
 
-function downloadedCopies(env: NodeJS.ProcessEnv): Array<IntentMapCopy & { order: number }> {
+function downloadedCopies(env: NodeJS.ProcessEnv): Array<IntentMapCopy & { order: number; vendoredAtDownload?: string }> {
   return readIndex(env).copies
     .filter((c) => existsSync(join(cacheRoot(env), c.commit, 'SKILL.md')))
-    .map((c) => ({ commit: c.commit, version: c.version, dir: join(cacheRoot(env), c.commit), origin: 'downloaded' as const, order: c.order }));
+    .map((c) => ({
+      commit: c.commit, version: c.version, dir: join(cacheRoot(env), c.commit), origin: 'downloaded' as const, order: c.order,
+      ...(c.vendoredAtDownload ? { vendoredAtDownload: c.vendoredAtDownload } : {}),
+    }));
 }
 
 async function withTimeout<T>(ms: number, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
@@ -207,9 +210,14 @@ export async function resolveIntentMap(opts: ResolveOptions = {}): Promise<Inten
   const vendored = vendoredCopy();
   const held = downloadedCopies(env);
   const newestHeld = (): IntentMapCopy => {
-    const last = [...held].sort((a, b) => a.order - b.order).at(-1);
+    // A downloaded copy was the latest main when it was downloaded. If the repo's vendored copy has been synced
+    // since then, the vendored copy is newer, so a downloaded copy counts only while the vendored commit is the
+    // one recorded at its download.
+    const last = [...held]
+      .filter((c) => c.vendoredAtDownload !== undefined && sameCommit(c.vendoredAtDownload, vendored.commit))
+      .sort((a, b) => a.order - b.order).at(-1);
     if (!last) return vendored;
-    const { order: _o, ...copy } = last;
+    const { order: _o, vendoredAtDownload: _v, ...copy } = last;
     return copy;
   };
   let value: IntentMapResolution;
@@ -220,7 +228,7 @@ export async function resolveIntentMap(opts: ResolveOptions = {}): Promise<Inten
       const latest = await latestMainCommit(env, opts.fetch ?? fetch);
       const known = [vendored, ...held].find((c) => sameCommit(c.commit, latest));
       if (known) {
-        const { order: _o, ...copy } = known as IntentMapCopy & { order?: number };
+        const { order: _o, vendoredAtDownload: _v, ...copy } = known as IntentMapCopy & { order?: number; vendoredAtDownload?: string };
         value = { copy, latest, upToDate: true, vendoredCommit: vendored.commit, checked: true };
       } else {
         const dest = join(cacheRoot(env), latest);
@@ -228,7 +236,7 @@ export async function resolveIntentMap(opts: ResolveOptions = {}): Promise<Inten
         const idx = readIndex(env);
         const order = Math.max(0, ...idx.copies.map((c) => c.order)) + 1;
         const version = skillVersion(dest);
-        idx.copies = [...idx.copies.filter((c) => c.commit !== latest), { commit: latest, version, order, savedAt: new Date().toISOString() }];
+        idx.copies = [...idx.copies.filter((c) => c.commit !== latest), { commit: latest, version, order, savedAt: new Date().toISOString(), vendoredAtDownload: vendored.commit }];
         writeFileSync(join(cacheRoot(env), 'index.json'), `${JSON.stringify(idx, null, 2)}\n`);
         value = {
           copy: { commit: latest, version, dir: dest, origin: 'downloaded' },

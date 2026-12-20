@@ -154,12 +154,13 @@ test('the factory package for intent-map holds the vendored skill unchanged plus
   assert.match(manifest, /^version: 3\.0\.0$/m);
   assert.match(manifest, /^entry: intent_map$/m);
   assert.match(manifest, /^smoke:$/m);
-  // The skill's files are unchanged under vendor/intent-map, where the factory check treats them as vendored code.
-  const v = join(x, 'vendor', 'intent-map');
+  // The skill's files are unchanged at the package root (not under vendor/, which is for third-party dependencies).
+  const v = x;
+  assert.equal(existsSync(join(x, 'vendor')), false);
   for (const f of ['SKILL.md', 'references/visual-spec.md', 'cli/map.py', 'core/validate.py', 'render/html.py', 'schemas/initiative-map-v1.schema.json']) {
     assert.equal(existsSync(join(v, f)), true, f);
   }
-  for (const f of ['intent_map.py', 'test_vendored_intent_map.py']) assert.equal(existsSync(join(x, f)), true, f);
+  assert.equal(existsSync(join(x, 'intent_map.py')), true, 'intent_map.py');
   for (const f of ['SKILL.md', 'cli/map.py', 'core/validate.py', 'render/svg.py', 'schemas/epic-map-v3.schema.json']) {
     assert.equal(readFileSync(join(v, f), 'utf8'), readFileSync(join(REPO_ROOT, 'skills', 'intent-map', f), 'utf8'), f);
   }
@@ -167,8 +168,8 @@ test('the factory package for intent-map holds the vendored skill unchanged plus
   assert.deepEqual(JSON.parse(tools), ['intent_map_instructions', 'intent_map_validate', 'intent_map_derive', 'intent_map_convert', 'intent_map_render']);
   const check = execFileSync('python3', ['-c', [
     'import intent_map, json',
-    'epic = json.load(open("vendor/intent-map/examples/webhook-delivery.json"))',
-    'init = json.load(open("vendor/intent-map/examples/platform-modernization.json"))',
+    'epic = json.load(open("examples/webhook-delivery.json"))',
+    'init = json.load(open("examples/platform-modernization.json"))',
     'assert json.loads(intent_map.validate({"map": epic}, {}))["ok"]',
     'assert json.loads(intent_map.validate({"map": init}, {}))["ok"]',
     'assert intent_map.render({"map": epic}, {}).startswith("<!DOCTYPE html>")',

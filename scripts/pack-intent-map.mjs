@@ -2,10 +2,10 @@
 // copy of it such as the latest main downloaded at install time) as a factory skill package (factory
 // docs/SKILLS.md, spec: 1).
 //
-// The skill's files go unchanged under vendor/intent-map/: the factory skill check treats a top-level vendor/
-// folder as vendored code and does not refuse the outside web addresses the unchanged skill names
-// (json-schema.org in its schemas, www.w3.org in render/svg.py). The fleet adds skill.yaml, intent_map.py and
-// test_vendored_intent_map.py, which runs the skill's own tests.
+// The skill's files go unchanged at the package root, beside the factory manifest and Python entry the fleet adds
+// (factory/intent-map). The factory skill check refuses the package because the unchanged skill names outside web
+// addresses; putting the skill under vendor/ would hide it from that check, and vendor/ is for third-party
+// dependencies, so the package does not do that (docs/it/install-path.md, "Archie's intent map skill package").
 //
 // Usage: node scripts/pack-intent-map.mjs [outDir=dist/packages] [--skill-dir <folder>] [--commit <sha>]
 //   ->  <outDir>/intent-map-<version>.tar.gz
@@ -43,10 +43,9 @@ function skillVersionOf(skillDir) {
  */
 export function packDir(outDir, root = ROOT, skillDir = join(root, 'skills', 'intent-map'), commit) {
   if (existsSync(outDir)) throw new Error(`${outDir} already exists`);
-  const vend = join(outDir, 'vendor', 'intent-map');
-  mkdirSync(vend, { recursive: true });
+  mkdirSync(outDir, { recursive: true });
   for (const f of SKILL_FILES) {
-    if (existsSync(join(skillDir, f))) cpSync(join(skillDir, f), join(vend, f), { recursive: true, filter: skip });
+    if (existsSync(join(skillDir, f))) cpSync(join(skillDir, f), join(outDir, f), { recursive: true, filter: skip });
   }
   let manifest = readFileSync(join(root, 'factory', 'intent-map', 'skill.yaml'), 'utf8');
   const v = skillVersionOf(skillDir);
@@ -54,7 +53,6 @@ export function packDir(outDir, root = ROOT, skillDir = join(root, 'skills', 'in
   if (commit) manifest = manifest.replace(/(BeerCanLabs\/intent-map at )[0-9a-f]{7,40}/, `$1${commit.slice(0, 7)}`);
   writeFileSync(join(outDir, 'skill.yaml'), manifest);
   cpSync(join(root, 'factory', 'intent-map', 'intent_map.py'), join(outDir, 'intent_map.py'));
-  cpSync(join(root, 'factory', 'intent-map', 'test_vendored_intent_map.py'), join(outDir, 'test_vendored_intent_map.py'));
   return outDir;
 }
 

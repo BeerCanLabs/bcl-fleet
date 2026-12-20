@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -84,4 +84,47 @@ test('install, upgrade and status report the latest intent map, and Archie ends 
   } finally {
     await factory.close();
   }
+});
+
+test('when the latest cannot be read, a vendored copy synced after the download is used instead of the older download', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'intent-map-fleet-'));
+  const fleet = join(root, 'fleet');
+  cpSync(REPO_ROOT, fleet, {
+    recursive: true,
+    filter: (s) => !s.includes(`${join(REPO_ROOT, 'node_modules')}`) && !s.includes(`${join(REPO_ROOT, '.git')}`)
+      && !s.includes(join(REPO_ROOT, 'installer', 'node_modules')) && !s.includes(join(REPO_ROOT, 'portal', 'node_modules')),
+  });
+  const src = localSource();
+  execFileSync('git', ['-C', src.dir, 'reset', '-q', '--hard', src.newer]);
+  const home = mkdtempSync(join(tmpdir(), 'intent-map-home-'));
+  const resolve = (env: Record<string, string>) => {
+    const code = "const m = await import('./fleet/intent-map-source.ts'); const r = await m.resolveIntentMap({ maxAgeMs: 0 });"
+      + "console.log(JSON.stringify({ commit: r.copy.commit, origin: r.copy.origin, vendored: r.vendoredCommit }));";
+    const out = execFileSync(process.execPath, ['--input-type=module', '-e', code], {
+      cwd: fleet, encoding: 'utf8', env: { ...process.env, BCL_FLEET_HOME: home, ...env },
+    });
+    return JSON.parse(out.trim().split('\n').at(-1)!) as { commit: string; origin: string; vendored: string };
+  };
+  const first = resolve({ BCL_INTENT_MAP_SOURCE: src.dir });
+  assert.equal(first.commit, src.newer);
+  assert.equal(first.origin, 'downloaded');
+  // The repo is synced later to a commit newer than the download.
+  writeFileSync(join(src.dir, 'SKILL.md'), readFileSync(join(src.dir, 'SKILL.md'), 'utf8') + '\n<!-- newest -->\n');
+  execFileSync('git', ['-C', src.dir, 'commit', '-q', '-am', 'newest'], { env: gitEnv });
+  const newest = execFileSync('git', ['-C', src.dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  execFileSync(process.execPath, ['scripts/sync-intent-map.mjs', '--source', src.dir], { cwd: fleet, stdio: 'pipe' });
+  const offline = resolve({ BCL_INTENT_MAP_SOURCE: join(src.dir, 'missing') });
+  assert.equal(offline.vendored.slice(0, 7), newest.slice(0, 7));
+  assert.equal(offline.origin, 'vendored');
+  assert.equal(offline.commit.slice(0, 7), newest.slice(0, 7));
+});
+
+test('sync --commit accepts a named commit on main', () => {
+  const src = localSource();
+  // --check exits 0 or 3; a bad --commit argument fails with exit 1.
+  const r = spawnSync(process.execPath, [join(REPO_ROOT, 'scripts', 'sync-intent-map.mjs'), '--source', src.dir, '--commit', src.head, '--check'], {
+    cwd: REPO_ROOT, encoding: 'utf8',
+  });
+  assert.equal([0, 3].includes(r.status ?? -1), true, `${r.status} ${r.stdout} ${r.stderr}`);
+  assert.match(r.stdout, /vendored: [0-9a-f]{7,40}/);
 });
