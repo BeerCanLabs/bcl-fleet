@@ -24,6 +24,10 @@ actions:
       - overall is pass only when every criterion is pass
       - never merges, deploys, edits the code under test, or judges review
       - evidence never contains a secret
+      - tests the test environment Thanos deployed for the product, found from the deployment record Thanos wrote (node qa/src/environment-cli.ts --product <product>), not a preview URL given by hand
+      - fails every criterion and says why when no test environment is recorded, the last deploy failed, the recorded or running commit is not the pull request head, or the recorded URL does not answer
+      - runs the story's browser checks and a database integration check against that environment
+      - needs its Playwright browser set up by node qa/src/setup.ts, which records whether the browser launches
 errors:
   - story_not_ready: the story is not Ready
   - head_moved: the PR head changed during QA

@@ -246,7 +246,8 @@ Tessa's QA skill (`skills/qa`) runs her against the test environment Thanos depl
 the environment run in section 6 (`node qa/src/environment-cli.ts`), not against a preview URL given by hand.
 When no environment or deployment is recorded, the deploy failed, or the recorded or running commit is not the
 pull request head, the result fails every criterion and says why. Her browser skill (`skills/qa-browser`) runs
-the checks against that recorded URL.
+the checks against that recorded URL. Tessa's combined runner (`node qa/src/tessa-cli.ts`) takes `--product <product>`
+and then uses the environment run instead of `--target-url`, and prints Flow's gate decision on that result.
 
 ## What is verified
 

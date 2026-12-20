@@ -1,6 +1,7 @@
 // Guided setup (#103): the lists the chat offers as picks, and the honest fleet readiness status.
-// Nothing here checks agents, LLMs, Finley, Thanos credentials or Tessa infrastructure, because none of
-// those checks exist yet (docs/ga.md, remaining GA gaps). Those items are reported as not checked.
+// Nothing here checks agents, LLMs or Finley, because those checks are not wired into the portal yet
+// (docs/ga.md, remaining GA gaps); those items are reported as not checked. Thanos and Tessa are reported
+// from the real checks in thanos-env.ts.
 
 import type { IdentityApp } from '../github/identities.ts';
 import { type FleetAdminSettings, missingNewProductSettings } from '../admin/schema.ts';
@@ -49,7 +50,8 @@ export function setupChoices(products: KnownProduct[], settings: FleetAdminSetti
   return { repos, orgs, people };
 }
 
-export type ReadinessState = 'done' | 'missing' | 'answered' | 'not-answered' | 'partly-configured' | 'not-configured' | 'not-checked';
+export type ReadinessState = 'done' | 'missing' | 'answered' | 'not-answered' | 'partly-configured' | 'not-configured' | 'not-checked'
+  | 'ready' | 'not-reachable' | 'not-set-up';
 
 export interface ReadinessItem {
   id: string;

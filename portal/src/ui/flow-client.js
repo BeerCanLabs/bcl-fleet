@@ -95,6 +95,10 @@
     });
     scroll();
   }
+  var SECRET_SHAPES = [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, /\b(gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})\b/, /\b(AKIA|ASIA)[A-Z0-9]{16}\b/,
+    /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/, /\bAIza[0-9A-Za-z_-]{35}\b/, /\bya29\.[0-9A-Za-z_-]{20,}\b/, /\bsk-[A-Za-z0-9_-]{20,}\b/,
+    /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/, /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:[^\s@/]+@/i];
+  function looksSecret(v) { return SECRET_SHAPES.some(function (re) { return re.test(String(v || '')); }); }
   function nameField(opts) {
     var form = el('form', 'nameform');
     form.setAttribute('autocomplete', 'off');
@@ -121,6 +125,8 @@
       var v = input.value.trim();
       if (opts.stripAt) v = v.replace(/^@/, '');
       if (opts.repo) v = v.replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/, '').replace(/\/$/, '');
+      // A secret-shaped value is refused here, before it is shown in the chat, and is cleared from the field.
+      if (looksSecret(v)) { input.value = ''; err.textContent = 'That looks like a secret, so it was refused. Enter only a name or a reference, never a credential itself.'; err.hidden = false; return; }
       var problem = !v ? 'Enter ' + opts.label.toLowerCase() + '.' : (opts.check ? opts.check(v) : '');
       if (problem) { err.textContent = problem; err.hidden = false; return; }
       me(v);
@@ -136,6 +142,7 @@
   var STATE_TEXT = {
     done: 'Done', missing: 'Missing', answered: 'Answered', 'not-answered': 'Not answered yet',
     'partly-configured': 'Partly configured', 'not-configured': 'Not configured', 'not-checked': 'Not checked yet',
+    ready: 'Ready', 'not-reachable': 'Not reachable', 'not-set-up': 'Not set up',
   };
   function paintFleetCard() {
     var card = $('fleet-card');
@@ -144,7 +151,7 @@
     card.hidden = false;
     ctx.readiness.forEach(function (r) {
       var li = card.querySelector('[data-fleet="' + r.id + '"]');
-      if (li) li.classList.toggle('done', r.state === 'done' || r.state === 'answered');
+      if (li) li.classList.toggle('done', r.state === 'done' || r.state === 'answered' || r.state === 'ready');
     });
   }
   function progress(key) {
@@ -562,9 +569,26 @@
     chips([
       { label: 'Check again', go: async function () { await refreshContext(); showReadiness(); } },
       { label: 'Change fleet configuration', go: startFleetConfig },
+      { label: "Set up Thanos's environment for a product", go: pickEnvProduct },
       { label: 'Set up a product', go: startProduct },
     ]);
     scroll();
+  }
+
+  async function pickEnvProduct() {
+    var r = await api('GET', '/portal-api/products');
+    var products = (r.status === 200 && r.body && r.body.products) || [];
+    if (!products.length) {
+      say('No product is registered yet. Set up a product first; after it is saved I ask where Thanos creates its infrastructure.');
+      return showReadiness();
+    }
+    say("Which product should I set up Thanos's environment for?");
+    var list = products.map(function (p) {
+      return { label: (p.name || p.productId) + ' (' + p.productId + ')', value: p.productId, said: p.name || p.productId, go: function () { return startEnvSetup(p.productId, p.name || p.productId); } };
+    });
+    list.push({ label: 'Back to fleet readiness', go: showReadiness });
+    chips(list);
+    markAsk();
   }
 
   function startMenu() {
@@ -863,11 +887,233 @@
         else if (later.state === 'failed') say(later.failure || 'Flow could not finish onboarding.', { cls: 'warn' });
       }
       clearAnswers();
+      await afterProductSaved(product.productId, a.name);
       return;
     }
     if (btn) { btn.disabled = false; btn.textContent = 'Save'; }
     var msg = (r.body && (r.body.errors || [r.body.message || r.body.error]).join(' ')) || 'Save didn\'t work.';
     say(msg, { cls: 'warn' });
+  }
+
+
+  // ------------------------------------------- Thanos environment for a product (fleet admin only, #108)
+
+  var ev = null; // environment draft
+  var ENV_NAMES = ['devspace', 'dev', 'test', 'staging', 'prod'];
+  var CREDENTIALS = {
+    aws: [
+      { label: 'Keymaster secret for Thanos', form: 'keymaster', field: 'Keymaster secret name', prefix: 'keymaster:thanos/', check: function (v) { return /^[A-Za-z0-9_.-]+$/.test(v) ? '' : 'Just the secret name, like aws-role.'; } },
+      { label: 'Default AWS credentials where Thanos runs', form: 'aws-default', ref: 'aws-default' },
+      { label: 'A named AWS profile', form: 'aws-profile', field: 'AWS profile name', prefix: 'aws-profile:', check: function (v) { return /^[A-Za-z0-9_./:@-]+$/.test(v) ? '' : 'Just the profile name, like thanos.'; } },
+      { label: 'AWS keys in environment variables with a prefix', form: 'env', field: 'Environment variable prefix', prefix: 'env:', check: function (v) { return /^[A-Za-z0-9_./:@-]+$/.test(v) ? '' : 'Just the prefix, like THANOS.'; } },
+    ],
+    gcp: [
+      { label: 'Keymaster secret for Thanos', form: 'keymaster', field: 'Keymaster secret name', prefix: 'keymaster:thanos/', check: function (v) { return /^[A-Za-z0-9_.-]+$/.test(v) ? '' : 'Just the secret name, like gcp-service-account.'; } },
+      { label: 'Default Google credentials where Thanos runs', form: 'gcp-default', ref: 'gcp-default' },
+      { label: 'A named gcloud account', form: 'gcp-account', field: 'gcloud account', prefix: 'gcp-account:', check: function (v) { return /^[A-Za-z0-9_./:@-]+$/.test(v) ? '' : 'Just the account name, like thanos@example-project.iam.gserviceaccount.com.'; } },
+      { label: 'A service account key file named by an environment variable prefix', form: 'env', field: 'Environment variable prefix', prefix: 'env:', check: function (v) { return /^[A-Za-z0-9_./:@-]+$/.test(v) ? '' : 'Just the prefix, like THANOS.'; } },
+    ],
+  };
+  var ENV_LABELS = { source: 'Cloud, region and environment', cloud: 'Cloud', region: 'Region', environment: 'Environment name', account: 'Account or project', credential: 'Credential reference' };
+
+  function fleetDefault() {
+    var c = (ctx.settings && ctx.settings.cloud) || {};
+    return (c.target === 'aws' || c.target === 'gcp') && c.region && c.environment ? c : null;
+  }
+  function envProgress() {
+    stepEl.textContent = 'Thanos environment';
+    bar.style.width = '100%';
+  }
+  function saveEnvState() {
+    step = 'env:' + (ev ? ev.q : 'start');
+    try { sessionStorage.setItem(storeKey(), JSON.stringify({ a: a, step: step, sub: sub, f: f, ev: ev })); } catch (e) { /* private mode */ }
+  }
+  function envAsk(q) {
+    ev.q = q;
+    ev.changing = q === 'recap' ? false : ev.changing;
+    envProgress();
+    clearAnswers();
+    saveEnvState();
+    ENV[q]();
+    markAsk();
+  }
+  function envNext(after) {
+    if (ev.changing) { ev.changing = false; return envAsk('recap'); }
+    var order = ev.source === 'default' ? ['start', 'account', 'credential', 'recap'] : ['start', 'cloud', 'region', 'environment', 'account', 'credential', 'recap'];
+    var i = order.indexOf(after);
+    envAsk(order[i + 1] || 'recap');
+  }
+  function envLater() {
+    say("Okay. Thanos can't create infrastructure for " + ev.name + " until an environment is recorded for it. A fleet admin can set it up later from the readiness list.");
+    endEnv();
+  }
+  function endEnv() {
+    step = 'saved';
+    ev = null;
+    clearAnswers();
+    try { sessionStorage.removeItem(storeKey()); } catch (e) { /* ignore */ }
+  }
+  var laterButton = function () { return { label: 'Set up later', go: envLater }; };
+
+  var ENV = {};
+  ENV.start = function () {
+    var d = fleetDefault();
+    say('Where should Thanos create the cloud infrastructure for ' + ev.name + '? Thanos needs cloud credentials and an environment where he can create infrastructure.');
+    var list = [];
+    if (d) list.push({ label: 'The fleet default: ' + CLOUD_NAMES[d.target] + ' / ' + d.region + ' / ' + d.environment, cls: 'primary', go: function () {
+      ev.source = 'default'; ev.cloud = d.target; ev.region = d.region; ev.environment = d.environment; envNext('start');
+    } });
+    list.push({ label: "Choose this product's cloud, region and environment", go: function () { ev.source = 'choose'; envNext('start'); } });
+    list.push(laterButton());
+    chips(list);
+  };
+  ENV.cloud = function () {
+    say('Which cloud should Thanos use for ' + ev.name + '?');
+    var list = ['aws', 'gcp'].map(function (c) {
+      return { label: CLOUD_NAMES[c], value: c, cls: c === ev.cloud ? 'keep' : '', go: function () {
+        if (ev.cloud !== c) { ev.account = ''; if (ev.credentialCloud !== c) ev.credentialRef = ''; }
+        ev.cloud = c;
+        if (ev.region && REGIONS[c].indexOf(ev.region) < 0) ev.region = '';
+        envNext('cloud');
+      } };
+    });
+    chips(list);
+  };
+  ENV.region = function () {
+    say('Which region should Thanos use for ' + ev.name + '?');
+    var list = keepButton(ev.region, '', function () { envNext('region'); });
+    (REGIONS[ev.cloud] || []).forEach(function (r) { if (r !== ev.region) list.push({ label: r, value: r, go: function () { ev.region = r; envNext('region'); } }); });
+    chips(list);
+    nameField({ label: 'Another region', check: function (v) { return SLUG.test(v) ? '' : 'A region is a lowercase slug, like us-east-1.'; }, go: function (v) { ev.region = v; envNext('region'); } });
+  };
+  ENV.environment = function () {
+    say('What is the environment name for ' + ev.name + '?');
+    var list = keepButton(ev.environment, '', function () { envNext('environment'); });
+    ENV_NAMES.forEach(function (n) { if (n !== ev.environment) list.push({ label: n, value: n, go: function () { ev.environment = n; envNext('environment'); } }); });
+    chips(list);
+    nameField({ label: 'Another environment name', check: function (v) { return SLUG.test(v) ? '' : 'An environment name is a lowercase slug, like test.'; }, go: function (v) { ev.environment = v; envNext('environment'); } });
+  };
+  ENV.account = function () {
+    var aws = ev.cloud === 'aws';
+    say('Which ' + (aws ? 'AWS account' : 'Google Cloud project') + " should Thanos create " + ev.name + "'s infrastructure in?");
+    chips(keepButton(ev.account, '', function () { envNext('account'); }).concat([laterButton()]));
+    nameField({ label: aws ? 'AWS account ID' : 'Google Cloud project ID', max: 30,
+      check: function (v) { return aws ? (/^[0-9]{12}$/.test(v) ? '' : 'An AWS account ID is 12 digits.') : (/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(v) ? '' : 'A Google Cloud project ID is 6 to 30 lowercase letters, digits and hyphens, starting with a letter.'); },
+      go: function (v) { ev.account = v; envNext('account'); } });
+  };
+  ENV.credential = function () {
+    if (sub === 'name' && ev.credChoice) return envCredentialName();
+    say('Which credential should Thanos use for ' + CLOUD_NAMES[ev.cloud] + '? Only a reference is stored, never the credential itself.');
+    var list = keepButton(ev.credentialRef, '', function () { envNext('credential'); });
+    (CREDENTIALS[ev.cloud] || []).forEach(function (c) {
+      list.push({ label: c.label, value: c.form, go: function () {
+        if (c.ref) { ev.credentialRef = c.ref; ev.credentialCloud = ev.cloud; return envNext('credential'); }
+        ev.credChoice = c.form;
+        sub = 'name';
+        envAsk('credential');
+      } });
+    });
+    chips(list.concat([laterButton()]));
+  };
+  function envCredentialName() {
+    var c = (CREDENTIALS[ev.cloud] || []).filter(function (x) { return x.form === ev.credChoice; })[0];
+    if (!c) { sub = null; return envAsk('credential'); }
+    say('What is the ' + ({ 'AWS profile name': 'AWS profile name', 'Keymaster secret name': 'Keymaster secret name', 'gcloud account': 'gcloud account', 'Environment variable prefix': 'environment variable prefix' }[c.field] || c.field) + '? The reference will be ' + c.prefix + '<' + ({ 'AWS profile name': 'profile name', 'Keymaster secret name': 'secret name', 'gcloud account': 'account', 'Environment variable prefix': 'prefix' }[c.field] || 'name') + '>.');
+    chips([{ label: 'Back to the credential choices', go: function () { sub = null; envAsk('credential'); } }]);
+    nameField({ label: c.field, max: 120, check: c.check, go: function (v) { ev.credentialRef = c.prefix + v; ev.credentialCloud = ev.cloud; sub = null; envNext('credential'); } });
+  }
+  function envQuestions() {
+    return ev.source === 'default' ? ['source', 'account', 'credential'] : ['source', 'cloud', 'region', 'environment', 'account', 'credential'];
+  }
+  function envValue(k) {
+    switch (k) {
+      case 'source': return ev.source === 'default' ? 'The fleet default: ' + CLOUD_NAMES[ev.cloud] + ' / ' + ev.region + ' / ' + ev.environment : "This product's own";
+      case 'cloud': return CLOUD_NAMES[ev.cloud] || '(not set)';
+      case 'region': return ev.region || '(not set)';
+      case 'environment': return ev.environment || '(not set)';
+      case 'account': return ev.account || '(not set)';
+      case 'credential': return ev.credentialRef || '(not set)';
+    }
+    return '';
+  }
+  ENV.recap = function () {
+    var card = el('div', 'msg flow recap');
+    card.appendChild(el('div', '', 'Here is where Thanos will create infrastructure for ' + ev.name + '. Check it, then save. Use Change to pick a different answer.'));
+    var dl = el('dl');
+    envQuestions().forEach(function (k) {
+      dl.appendChild(el('dt', '', k === 'account' ? (ev.cloud === 'aws' ? 'AWS account' : 'Google Cloud project') : ENV_LABELS[k]));
+      var dd = el('dd', '', envValue(k) + ' ');
+      var ch = el('button', 'chip', 'Change');
+      ch.type = 'button';
+      ch.setAttribute('data-change', 'env-' + k);
+      ch.style.padding = '2px 10px';
+      ch.style.fontSize = '12px';
+      ch.addEventListener('click', function () {
+        if (busy) return;
+        ev.changing = true;
+        sub = null;
+        if (k === 'source') { ev.changing = false; return envAsk('start'); }
+        envAsk(k);
+      });
+      dd.appendChild(ch);
+      dl.appendChild(dd);
+    });
+    card.appendChild(dl);
+    var save = el('button', 'save', 'Save environment');
+    save.type = 'button';
+    save.addEventListener('click', saveEnv);
+    card.appendChild(save);
+    log.appendChild(card);
+    chips([laterButton()]);
+    scroll();
+  };
+  async function saveEnv(e) {
+    if (busy) return;
+    busy = true;
+    var btn = e && e.currentTarget;
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+    var r = await api('PUT', '/portal-api/thanos-environments/' + encodeURIComponent(ev.product),
+      { cloud: ev.cloud, account: ev.account, region: ev.region, environment: ev.environment, credentialRef: ev.credentialRef });
+    busy = false;
+    if (r.status === 200) {
+      var s = (r.body && r.body.saved && r.body.saved.environment) || {};
+      say('Saved. Thanos will use ' + CLOUD_NAMES[s.cloud] + ' ' + s.account + ' / ' + s.region + ' / environment ' + s.environment + ' for ' + ev.name + ', with credential reference ' + s.credentialRef + '. The readiness list now checks whether that credential reaches the cloud.');
+      endEnv();
+      return;
+    }
+    if (btn) { btn.disabled = false; btn.textContent = 'Save environment'; }
+    if (r.status === 403) { say("Only a fleet admin can set up Thanos's environment for a product.", { cls: 'warn' }); return endEnv(); }
+    var msg = (r.body && (r.body.errors || [r.body.message || r.body.error]).join(' ')) || "Saving the environment didn't work.";
+    say(msg, { cls: 'warn' });
+    markAsk();
+  }
+
+  async function startEnvSetup(productId, name) {
+    var r = await api('GET', '/portal-api/thanos-environments/' + encodeURIComponent(productId));
+    var cur = r.status === 200 ? r.body : null;
+    ev = { product: productId, name: name || productId, q: 'start', source: '', cloud: '', region: '', environment: '', account: '', credentialRef: '', changing: false };
+    if (cur && cur.recorded && cur.environment) {
+      var c = cur.environment;
+      ev.cloud = c.cloud; ev.region = c.region; ev.environment = c.environment; ev.account = c.account; ev.credentialRef = c.credentialRef; ev.credentialCloud = c.cloud; ev.source = 'choose';
+      say('An environment is already recorded for ' + ev.name + ': ' + CLOUD_NAMES[c.cloud] + ' ' + c.account + ' / ' + c.region + ' / environment ' + c.environment + ', credential reference ' + c.credentialRef + '.');
+    }
+    envAsk('start');
+  }
+
+  async function afterProductSaved(productId, name) {
+    if (!productId) return;
+    if (!ctx.isAdmin) {
+      say("A fleet admin sets up Thanos's cloud environment for " + (name || productId) + '.');
+      return;
+    }
+    var r = await api('GET', '/portal-api/thanos-environments/' + encodeURIComponent(productId));
+    if (r.status === 200 && r.body && r.body.recorded) {
+      var c = r.body.environment;
+      say('Thanos environment for ' + (name || productId) + ': ' + CLOUD_NAMES[c.cloud] + ' ' + c.account + ' / ' + c.region + ' / environment ' + c.environment + ', credential reference ' + c.credentialRef + '.');
+    } else if (r.status === 200) {
+      say('No environment is recorded yet for Thanos to create infrastructure for ' + (name || productId) + '.');
+    }
+    await startEnvSetup(productId, name);
   }
 
   // The name question is followed by the two purpose questions; STEPS keeps 'name' as one checklist item.
@@ -889,6 +1135,13 @@
       if (k === 'recap' || !FLEET[k]) return fleetRecap();
       return askFleet(k);
     }
+    if (s.indexOf('env:') === 0 && ctx.isAdmin && saved.ev) {
+      ev = saved.ev;
+      say('Let us finish setting up where Thanos creates infrastructure for ' + ev.name + '.');
+      var q = s.slice(4);
+      return envAsk(ENV[q] ? q : 'start');
+    }
+    if (s === 'saved' && ctx.isAdmin) return startMenu();
     if (s === 'readiness' && ctx.isAdmin) return showReadiness();
     if (s === 'start' && ctx.isAdmin) return startMenu();
     if (handlers[s]) return ask(s, saved.sub);
