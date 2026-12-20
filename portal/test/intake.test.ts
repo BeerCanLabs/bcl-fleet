@@ -117,19 +117,32 @@ test('a team member signs in, opens a registered product, pastes a PRD, and meet
     assert.match(sessionHtml, /Session with Archie/);
     assert.match(sessionHtml, /I(?:'|&#39;)m Archie/);
     assert.match(sessionHtml, /Customers can self-serve their orders/);
+    assert.match(sessionHtml, /Draft revision 1 is published/);
+    assert.match(sessionHtml, /Open the draft epic map/);
+    assert.match(sessionHtml, /Epic #1: Customers can self-serve their orders/);
     assert.doesNotMatch(sessionHtml, /Flow - your scrum master/);
     assert.doesNotMatch(sessionHtml, /Chat with Flow/);
     assert.doesNotMatch(sessionHtml, /\bRev\b/);
-    assert.doesNotMatch(sessionHtml, /proposed epic/i);
+    assert.doesNotMatch(sessionHtml, /comment on/i);
+    assert.doesNotMatch(sessionHtml, /Approve/);
 
     const sessionId = location.split('/').pop() ?? '';
     const api = await fetch(base + `/portal-api/products/widget-shop/archie/${sessionId}`, { headers });
     assert.equal(api.status, 200);
-    const body = await api.json() as { session: { agent: string; participants: string[]; actor: string; prd: string } };
+    const body = await api.json() as {
+      session: { agent: string; participants: string[]; actor: string; prd: string };
+      draft: { revision: number; status: string; publishedBy: string; epics: Array<{ title: string }> };
+      history: Array<{ revision: number }>;
+    };
     assert.equal(body.session.agent, 'archie');
     assert.deepEqual(body.session.participants, ['archie']);
     assert.equal(body.session.actor, 'pat.po');
     assert.match(body.session.prd, /Customers can self-serve their orders/);
+    assert.equal(body.draft.revision, 1);
+    assert.equal(body.draft.status, 'draft');
+    assert.equal(body.draft.publishedBy, 'archie');
+    assert.equal(body.draft.epics[0]?.title, 'Customers can self-serve their orders');
+    assert.equal(body.history.length, 1);
 
     assert.throws(() => grooming.view('widget-shop', 'pat.po'), (err: unknown) => {
       assert.equal((err as { code?: string }).code, 'grooming_not_found');
@@ -157,6 +170,7 @@ test('JSON paste opens an Archie session and does not involve Flow or Rev', asyn
     assert.deepEqual(body.session.participants, ['archie']);
     assert.equal(body.session.messages.some((m) => /Flow|Rev/.test(m.text) && m.from !== 'member'), false);
     assert.match(body.url, /\/archie\//);
+    assert.match(body.session.messages.find((m) => m.from === 'archie')?.text ?? '', /Draft revision 1 is published/);
   } finally { server.close(); }
 });
 
