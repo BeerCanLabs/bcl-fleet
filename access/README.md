@@ -6,6 +6,8 @@ How the fleet gets GitHub access and secrets, behind one interface, without ever
 
 ```
 token_for(identity, repos, permissions) -> { token, expires_at, repos, permissions }
+token_for_org(identity, org, permissions) -> { token, expires_at, org, permissions }
+create_org_repo(identity, { org, name, visibility }) -> { fullName, htmlUrl, defaultBranch }
 ```
 
 - `identity`: the fleet role identity (`flow`, `cody`, `rev`), mapped by the instance to a GitHub App.
@@ -13,6 +15,8 @@ token_for(identity, repos, permissions) -> { token, expires_at, repos, permissio
 - `permissions`: the minimum the call needs (for example `{contents: write, pull_requests: write}`).
 - Returns a short-lived **installation access token** scoped to exactly those repos and permissions (GitHub:
   `POST /app/installations/{id}/access_tokens` with `repositories` and `permissions`; about 1 hour).
+- Creating a brand-new product repo uses `token_for_org`: the repo does not exist yet, so the token is
+  installation-wide for that org with `administration: write`. The portal and agents never paste a key.
 - The app's private key is read only from a secret store, used to sign a short JWT in memory, and never written,
   logged or returned.
 
