@@ -111,6 +111,8 @@ default that pretends the decision is already made.
 | `fleet.uxDesigner.name` | string | `UX Designer` | Display name when the role is on. |
 | `fleet.uxDesigner.model` | string \| unset | unset | Model the UX Designer runs on. The instance picks; this product does not invent a choice. |
 | `fleet.uxDesigner.verdict` | `required` \| `advisory` \| unset | unset | Whether a UX verdict is required or advisory. Still undecided; leave unset until the product owner chooses. |
+| `recovery.products_per_run` | int 1-20 | `1` | Products one recovery wake may touch after an un-pause. |
+| `recovery.prs_per_repo` | int 1-100 | `20` | Open pull requests one recovery wake may list in one repo. |
 
 ## Name mapping to draft PR #2
 

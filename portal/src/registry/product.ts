@@ -48,6 +48,8 @@ export class RegistrationError extends Error {
 
 export class InMemoryProductRegistry implements ProductRegistry {
   private products = new Map<string, Product>();
+  /** Lowercased owner/name -> productId. Lookup is by repo, never a scan of the fleet. */
+  private byRepo = new Map<string, string>();
 
   async register(input: RegistrationInput, maxRepos = 1): Promise<Product> {
     assertNoSecrets(input);
@@ -62,15 +64,18 @@ export class InMemoryProductRegistry implements ProductRegistry {
     const p: Product = { ...structuredClone(input), productId, createdAt: new Date().toISOString() };
     if (p.costCenter === '') delete p.costCenter;
     this.products.set(productId, p);
+    for (const r of p.repos) this.byRepo.set(r.toLowerCase(), productId);
     return p;
   }
 
   async get(productId: string) { return this.products.get(productId) ?? null; }
   async list() { return [...this.products.values()]; }
 
+  /** Product ids in registration order. Recovery walks this with a cursor; it does not load every product's GitHub state. */
+  async listIds(): Promise<string[]> { return [...this.products.keys()]; }
+
   async productForRepo(repo: string): Promise<{ productId: string } | null> {
-    const key = repo.toLowerCase();
-    for (const p of this.products.values()) if (p.repos.some((r) => r.toLowerCase() === key)) return { productId: p.productId };
-    return null;
+    const productId = this.byRepo.get(repo.toLowerCase());
+    return productId ? { productId } : null;
   }
 }

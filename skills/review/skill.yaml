@@ -48,3 +48,4 @@ errors:
   - model_reply_invalid: reply still invalid after bounded re-asks
 side_effects: [none for juror-review; synthesize posts nothing, the harness posts the verdict]
 idempotency: keyed by (repo, pr, head_sha, round, juror)
+scale: acts on the repo named in the inputs; does not list or read any other fleet repo (process/scale.md)

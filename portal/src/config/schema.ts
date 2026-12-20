@@ -64,6 +64,8 @@ export interface ProductConfig {
     failure_counts_toward_send_back_limit: boolean | null;
     model_tier: ModelTier | null;
   };
+  /** Recovery after un-pause: how many products one run may touch, and how many open PRs per repo. */
+  recovery: { products_per_run: number; prs_per_repo: number };
 }
 
 export type DeepPartial<T> = { [K in keyof T]?: T[K] extends Array<unknown> ? T[K] : T[K] extends object | null ? DeepPartial<T[K]> : T[K] };
@@ -119,6 +121,7 @@ export const DEFAULTS: ProductConfig = Object.freeze({
     failure_counts_toward_send_back_limit: null,
     model_tier: null,
   },
+  recovery: { products_per_run: 1, prs_per_repo: 20 },
 }) as ProductConfig;
 
 /** True when the product has a UX Designer configured (`fleet.uxDesigner` is on). Off when unset. */
@@ -304,5 +307,7 @@ export function validateConfig(c: ProductConfig): string[] {
 
   int(c.qa?.browser?.check_timeout_seconds, 1, 300, 'qa.browser.check_timeout_seconds');
   int(c.qa?.browser?.run_timeout_seconds, 1, 1800, 'qa.browser.run_timeout_seconds');
+  int(c.recovery?.products_per_run, 1, 20, 'recovery.products_per_run');
+  int(c.recovery?.prs_per_repo, 1, 100, 'recovery.prs_per_repo');
   return e;
 }

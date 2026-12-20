@@ -23,5 +23,6 @@ against it. It has no code and names no harness.
 | [qa-browser.md](qa-browser.md) | Tessa's browser and UI acceptance checks against a preview |
 | [tunables.md](tunables.md) | Every per-product setting and its default |
 | [secrets-rule.md](secrets-rule.md) | The hard rule: never write a secret to text or agent-readable storage |
+| [scale.md](scale.md) | One pull request, story, or product event stays on that repo; recovery is per product or bounded |
 | [../docs/RULE_OWNERS.md](../docs/RULE_OWNERS.md) | Which rules an agent may adjust without asking (rule-owner markers) |
 | [templates/](templates/) | DoR templates (story, epic, epic map, phase), JSON Schemas and a validator |

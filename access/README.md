@@ -9,7 +9,8 @@ token_for(identity, repos, permissions) -> { token, expires_at, repos, permissio
 ```
 
 - `identity`: the fleet role identity (`flow`, `cody`, `rev`), mapped by the instance to a GitHub App.
-- `repos`: repo names; must be claimed by a registered product (portal), otherwise `repo_not_registered`.
+- `repos`: repo names for **this** call; must be claimed by a registered product (portal), otherwise `repo_not_registered`.
+  A token request names the repos the current event needs. It does not list the fleet.
 - `permissions`: the minimum the call needs (for example `{contents: write, pull_requests: write}`).
 - Returns a short-lived **installation access token** scoped to exactly those repos and permissions (GitHub:
   `POST /app/installations/{id}/access_tokens` with `repositories` and `permissions`; about 1 hour).
@@ -17,6 +18,10 @@ token_for(identity, repos, permissions) -> { token, expires_at, repos, permissio
   logged or returned.
 
 Types: [interface.ts](interface.ts).
+
+Repo settings are read for the repo named on the event (`RepoSettingsReader.settingsForRepo`). Lookup is by that
+repo's product record. Agents do not receive a fleet-wide config blob, and registering a new repo does not
+require redeploying them. See [process/scale.md](../process/scale.md).
 
 ## Adapters
 
