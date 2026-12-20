@@ -10,8 +10,11 @@ function list(items: string[]): string {
 
 export function formatPrdHtml(prd: Prd): string {
   const outcomes = prd.outcomes.map((outcome) => {
+    const titles = new Map(outcome.capabilities.map((cap) => [cap.id, cap.title]));
     const caps = outcome.capabilities.map((cap) => {
-      const deps = cap.depends_on.length ? cap.depends_on.join(', ') : 'nothing before this';
+      const deps = cap.depends_on.length
+        ? cap.depends_on.map((id) => titles.get(id) ?? id).join(', ')
+        : 'nothing before this';
       return `<li class="cap">
         <strong>${escapeHtml(cap.title)}</strong>
         <p>${escapeHtml(cap.story)}</p>
