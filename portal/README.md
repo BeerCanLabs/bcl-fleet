@@ -9,6 +9,7 @@ npm test          # node --test, 23 tests
 npm run typecheck # tsc --noEmit
 node src/server.ts                          # UI + JSON API stub on :8787
 node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
+node src/uxgroom/cli.ts groom ../process/templates/examples/story-new-screen.example.md --ux-designer
 ```
 
 | Area | File | Status |
@@ -18,6 +19,7 @@ node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
 | Secret-shape rejection on every write | `src/secrets/detect.ts` | Done (pattern list; extend per adopter) |
 | Product registration model + registry (`ProductRegistry` from `access/interface.ts`) | `src/registry/product.ts` | In-memory only |
 | DoR checker (schema, observable criteria, signers per config) | `src/dor/` | Done |
+| UX grooming (new-screen classify, UX criteria, mockup request) | `src/uxgroom/` | Done; runs only when `fleet.uxDesigner` is set |
 | Install links per agent identity (Flow, Cody, Rev, Archie if enabled) | `src/github/identities.ts` | Done; `state` nonce issuing/verification is stubbed (random UUID, not stored) |
 | Green check per identity per repo | `src/github/validate.ts` | Done against the `InstallationInspector` interface |
 | Standalone adapter (app JWT client + `TokenBroker` probe) | `src/github/adapters/standalone.ts` | Wiring done; `AppClient` (JWT signing) is a stub interface for the adopter |

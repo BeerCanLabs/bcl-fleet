@@ -10,7 +10,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test 'test/**/*.test.ts'",
     "validate:story": "node src/dor/cli.ts",
-    "epic-map": "node src/epicmap/cli.ts"
+    "epic-map": "node src/epicmap/cli.ts",
+    "ux-groom": "node src/uxgroom/cli.ts"
   },
   "dependencies": {
     "yaml": "^2.6.0"
