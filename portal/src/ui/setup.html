@@ -5,64 +5,114 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Set up a product - Product portal</title>
   <style>
-    body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: #102030; background: #f4f7f8; }
-    header { display: flex; justify-content: space-between; align-items: center; padding: 1rem 1.5rem; background: #fff; border-bottom: 1px solid #d5dee3; }
-    header a { color: #0b6; text-decoration: none; font-weight: 700; }
-    .who { color: #567; font-size: .9rem; }
-    main { max-width: 960px; margin: 0 auto; padding: 1.5rem; display: grid; grid-template-columns: 220px 1fr; gap: 1.25rem; }
-    h1 { grid-column: 1 / -1; margin: 0; font-size: 1.6rem; }
-    .sub { grid-column: 1 / -1; margin: 0; color: #456; }
-    aside, .chat { background: #fff; border: 1px solid #d5dee3; border-radius: 12px; }
-    aside { padding: 1rem; }
-    aside h2 { margin: 0 0 .75rem; font-size: .85rem; text-transform: uppercase; letter-spacing: .06em; color: #567; }
-    .checks { list-style: none; margin: 0; padding: 0; }
-    .checks li { padding: .35rem 0; color: #678; }
-    .checks li.done { color: #0a7d32; font-weight: 600; }
-    .chat { display: flex; flex-direction: column; min-height: 520px; }
-    .chat-head { padding: .9rem 1rem; border-bottom: 1px solid #d5dee3; font-weight: 700; }
-    .log { flex: 1; overflow: auto; padding: 1rem; display: flex; flex-direction: column; gap: .6rem; }
-    .msg { max-width: 85%; padding: .6rem .8rem; border-radius: 10px; }
-    .msg.flow { align-self: flex-start; background: #eef6f4; }
-    .msg.me { align-self: flex-end; background: #e8eef8; }
-    .msg.warn { background: #fdecea; }
-    .chips { display: flex; flex-wrap: wrap; gap: .5rem; padding: 0 1rem .75rem; }
-    .chip { border: 1px solid #0a7d32; background: #fff; color: #0a7d32; border-radius: 999px; padding: .35rem .8rem; cursor: pointer; font: inherit; }
-    .composer { display: flex; gap: .5rem; padding: .75rem 1rem 1rem; border-top: 1px solid #d5dee3; }
-    .composer input { flex: 1; padding: .6rem .8rem; font: inherit; }
-    .composer button, .save { padding: .55rem 1rem; font: inherit; cursor: pointer; }
-    .recap { max-width: 100%; }
-    .recap dl { display: grid; grid-template-columns: 110px 1fr; gap: .3rem .75rem; }
-    .recap dt { color: #567; }
-    .recap dd { margin: 0; }
-    @media (max-width: 720px) { main { grid-template-columns: 1fr; } }
+    *{box-sizing:border-box}
+    html,body{margin:0;min-height:100%}
+    body{font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#e8f1f5;background-color:#040c18;background-image:radial-gradient(circle at 92% 14%, rgba(20, 184, 166, 0.22), transparent 44%),linear-gradient(rgba(56, 189, 248, 0.055) 1px, transparent 1px),linear-gradient(90deg, rgba(56, 189, 248, 0.055) 1px, transparent 1px),linear-gradient(180deg,#061322 0%,#040c18 100%);background-size:auto,32px 32px,32px 32px,auto;background-attachment:fixed;min-height:100vh}
+    a{color:#7fe3d6}
+    .top{display:flex;align-items:center;justify-content:space-between;padding:18px 32px;border-bottom:1px solid rgba(56,189,248,.14)}
+    .wordmark{display:inline-flex;align-items:baseline;gap:10px;font-weight:700;font-size:18px;letter-spacing:.3px;color:#fff;text-decoration:none}
+    .wordmark .co{font-weight:700;color:#fff}
+    .wordmark .sep{font-weight:400;color:rgba(148,184,204,.55)}
+    .wordmark .portal{font-weight:500;font-size:16px;color:#b7d0dc}
+    .who{color:#8fb3c2;font-size:13px}
+    .wrap{max-width:1180px;margin:0 auto;padding:36px 32px 120px}
+    h1{font-size:40px;line-height:1.15;margin:0 0 8px;color:#fff}
+    .sub{color:#a9cbd6;font-size:18px;margin:0 0 28px}
+    .grid{display:grid;grid-template-columns:300px 1fr;gap:28px;align-items:start}
+    .card{background:rgba(7, 20, 36, 0.86);border:1px solid rgba(56, 189, 248, 0.22);border-radius:18px;padding:20px 22px;backdrop-filter:blur(8px)}
+    .card h2{display:flex;align-items:center;gap:8px;font-size:15px;text-transform:uppercase;letter-spacing:1.2px;color:#8fd8cd;margin:0 0 12px}
+    .card h2 .clip{width:18px;height:18px;flex:none}
+    .checks{list-style:none;margin:0;padding:0}
+    .checks li{display:flex;align-items:center;gap:10px;padding:7px 0;color:#9fb9c4}
+    .checks li::before{content:"";width:16px;height:16px;border-radius:3px;border:1.5px solid #4b6f80;flex:none;transition:all .25s}
+    .checks li.done{color:#fff}
+    .checks li.done::before{background:#14b8a6 url("data:image/svg+xml,%3Csvg viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%2304131c' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/11px no-repeat;border-color:#14b8a6}
+    .chat-stage{position:relative;padding-right:28px;padding-bottom:18px}
+    .chat{display:flex;flex-direction:column;height:640px;max-height:calc(100vh - 220px);min-height:460px;background:rgba(7, 20, 36, 0.86);border:1px solid rgba(56, 189, 248, 0.22);border-radius:20px;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+    .chat-head{display:flex;align-items:center;gap:12px;padding:14px 18px;background:rgba(8,28,44,.72);border-bottom:1px solid rgba(56,189,248,.18)}
+    .chat-head .face{width:36px;height:36px;flex:none}
+    .chat-head .t{font-weight:700;color:#fff}
+    .progress{margin-left:auto;display:flex;flex-direction:column;align-items:flex-end;gap:6px;min-width:148px}
+    .track{height:4px;width:140px;border-radius:999px;background:rgba(148,184,204,.18);overflow:hidden}
+    .fill{height:100%;width:0;background:#14b8a6;border-radius:999px;transition:width .4s ease}
+    .progress .step{font-size:12px;color:#9fd4cc;text-align:right}
+    .log{flex:1;overflow-y:auto;padding:18px 18px 28px;display:flex;flex-direction:column;gap:10px;scrollbar-width:thin;scrollbar-color:#1e4a63 transparent}
+    .log::-webkit-scrollbar{width:8px}
+    .log::-webkit-scrollbar-thumb{background:#1e4a63;border-radius:999px}
+    .log::-webkit-scrollbar-track{background:transparent}
+    .msg{max-width:82%;padding:10px 14px;border-radius:14px;white-space:normal;word-wrap:break-word;animation:pop .25s ease}
+    .msg.flow{align-self:flex-start;background:#0d2236;border:1px solid rgba(56,189,248,.18);color:#fff;border-top-left-radius:6px}
+    .msg.flow.ask{background:#14b8a6;border-color:#0ea5a4;color:#04131c}
+    .msg.flow.ask a{color:#04131c}
+    .msg.flow.warn{background:#4a2b22;border:1px solid #c4774f;color:#fff}
+    .msg.me{align-self:flex-end;background:#12344a;color:#fff;border:1px solid rgba(56,189,248,.22);border-top-right-radius:6px}
+    .msg ul{margin:.35rem 0 0;padding-left:1.15rem}
+    .msg .link{margin-top:6px}
+    .msg .link a{color:#7fe3d6;font-weight:600}
+    .msg.flow.ask .link a{color:#04131c}
+    .recap{max-width:96%}
+    .recap dl{display:grid;grid-template-columns:130px 1fr;gap:6px 12px;margin:0 0 12px}
+    .recap dt{color:#8fd8cd;font-size:14px}
+    .recap dd{margin:0}
+    .save{background:#14b8a6;color:#04131c;border:0;border-radius:10px;padding:10px 22px;font-weight:700;font-size:15px;cursor:pointer}
+    .chips{display:flex;flex-wrap:wrap;gap:8px;padding:0 148px 10px 18px}
+    .chip{background:transparent;border:1px solid #14b8a6;color:#bff3ea;border-radius:999px;padding:7px 14px;font-size:14px;cursor:pointer;font:inherit}
+    .chip:hover{background:rgba(20,184,166,.15)}
+    .composer{display:flex;align-items:center;gap:10px;padding:12px 148px 16px 18px;border-top:1px solid rgba(56,189,248,.14)}
+    .composer input{flex:1;background:#071422;border:1px solid rgba(56,189,248,.22);border-radius:14px;padding:12px 16px;color:#fff;font-size:15px}
+    .composer input:focus{outline:2px solid #14b8a6;border-color:transparent}
+    .composer input::placeholder{color:#7f9aab}
+    .composer button{width:46px;height:46px;flex:none;display:inline-flex;align-items:center;justify-content:center;background:#14b8a6;color:#04131c;border:0;border-radius:12px;padding:0;cursor:pointer}
+    .composer button .send-ico{width:20px;height:20px}
+    .mascot{position:absolute;right:-18px;bottom:-22px;width:180px;height:auto;pointer-events:none;z-index:3;filter:drop-shadow(0 12px 24px rgba(0,0,0,0.45));opacity:0;transform:translateY(18px);transition:opacity .45s ease,transform .55s cubic-bezier(.2,1.2,.4,1)}
+    body.flow-in .mascot{opacity:1;transform:none}
+    @media (max-width:960px){.grid{grid-template-columns:1fr}.mascot{display:none}.chat-stage{padding-right:0;padding-bottom:0}.chips,.composer{padding-right:18px}.top{flex-wrap:wrap;align-items:flex-start;gap:10px 16px;padding:14px 16px}.wrap{padding:24px 16px 80px}h1{font-size:30px}}
+    @keyframes pop{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
   </style>
 </head>
 <body>
-  <header>
-    <a href="/ui/setup">Product portal</a>
-    <span class="who" id="who"></span>
+  <header class="top">
+    <!--WORDMARK-->
+    <span class="who" id="who"><!--WHO--></span>
   </header>
-  <main>
+  <main class="wrap">
     <h1>Let's get your project set up</h1>
-    <p class="sub">Flow will ask a few questions. No forms.</p>
-    <aside>
-      <h2>Your project</h2>
-      <ul class="checks">
-        <li data-check="kind">Project type</li>
-        <li data-check="name">Name</li>
-        <li data-check="code">Code</li>
-        <li data-check="people">People</li>
-      </ul>
-    </aside>
-    <section class="chat" aria-label="Chat with Flow">
-      <div class="chat-head">Flow - your scrum master</div>
-      <div class="log" id="flow-log" aria-live="polite"></div>
-      <div class="chips" id="flow-chips"></div>
-      <form class="composer" id="flow-form" autocomplete="off">
-        <input id="flow-input" aria-label="Your answer" placeholder="Type your answer here...">
-        <button type="submit">Send</button>
-      </form>
-    </section>
+    <p class="sub">Flow will ask a few quick questions. No forms.</p>
+    <div class="grid">
+      <aside class="card">
+        <h2>
+          <svg class="clip" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="4" width="10" height="3" rx="1" fill="#8fd8cd"/><rect x="5" y="6" width="14" height="15" rx="2" fill="none" stroke="#8fd8cd" stroke-width="1.6"/><path d="M8 11h8M8 14.5h8M8 18h5" stroke="#8fd8cd" stroke-width="1.4" stroke-linecap="round"/></svg>
+          Your project
+        </h2>
+        <ul class="checks">
+          <li data-check="kind">Project type</li>
+          <li data-check="name">Name</li>
+          <li data-check="code">Code</li>
+          <li data-check="people">People</li>
+        </ul>
+      </aside>
+      <div class="chat-stage">
+        <section class="chat" aria-label="Chat with Flow">
+          <div class="chat-head">
+            <svg class="face" viewBox="0 0 40 40" aria-hidden="true"><rect x="5" y="9" width="30" height="24" rx="9" fill="#dff7f2"/><rect x="9" y="14" width="22" height="13" rx="6" fill="#0f2a4a"/><circle cx="15.5" cy="20.5" r="2.6" fill="#14b8a6"/><circle cx="24.5" cy="20.5" r="2.6" fill="#14b8a6"/><line x1="20" y1="9" x2="20" y2="4" stroke="#dff7f2" stroke-width="2"/><circle cx="20" cy="3.5" r="2.2" fill="#ffb347"/></svg>
+            <div class="t">Flow - your scrum master</div>
+            <div class="progress">
+              <div class="track"><div class="fill" id="flow-bar"></div></div>
+              <div class="step" id="flow-step">Getting started</div>
+            </div>
+          </div>
+          <div class="log" id="flow-log" aria-live="polite"></div>
+          <div class="chips" id="flow-chips"></div>
+          <form class="composer" id="flow-form" autocomplete="off">
+            <input id="flow-input" aria-label="Your answer" placeholder="Type your answer here...">
+            <button type="submit" aria-label="Send">
+              <svg class="send-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.4 11.2 20.2 3.6c.7-.3 1.4.4 1.1 1.1l-7.6 16.8c-.3.7-1.3.6-1.5-.1l-1.7-6.3-6.3-1.7c-.7-.2-.8-1.2-.1-1.5Z" fill="currentColor"/><path d="m10.6 13.4 8.7-8.2" fill="none" stroke="#04131c" stroke-width="1.4" stroke-linecap="round"/></svg>
+            </button>
+          </form>
+        </section>
+        <img class="mascot" src="/ui/flow-mascot.webp" alt="" width="180" height="170" decoding="async">
+      </div>
+    </div>
   </main>
   <script src="/ui/flow-client.js"></script>
 </body>

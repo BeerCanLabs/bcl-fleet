@@ -132,6 +132,7 @@ function registrationForm(fleet: StartedFleet): string {
 const LOGIN = readFileSync(new URL('./ui/login.html', import.meta.url), 'utf8');
 const SETUP = readFileSync(new URL('./ui/setup.html', import.meta.url), 'utf8');
 const FLOW_CLIENT = readFileSync(new URL('./ui/flow-client.js', import.meta.url), 'utf8');
+const FLOW_MASCOT = readFileSync(new URL('./ui/flow-mascot.webp', import.meta.url));
 
 const HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9._@:-]{0,99}$/;
 const SCOPE_RE = /^[a-z0-9][a-z0-9-]*$/;
@@ -212,6 +213,20 @@ function safeReturnTo(value: string | null): string {
 }
 function isForm(req: IncomingMessage): boolean {
   return String(req.headers['content-type'] ?? '').includes('application/x-www-form-urlencoded');
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] ?? ch));
+}
+
+function wordmark(company: string): string {
+  const name = company.trim();
+  if (!name) return '<a class="wordmark" id="wordmark" href="/ui/setup">Product portal</a>';
+  return `<a class="wordmark" id="wordmark" href="/ui/setup"><span class="co">${escapeHtml(name)}</span><span class="sep" aria-hidden="true">|</span><span class="portal">Product portal</span></a>`;
+}
+
+function renderSetup(company: string, principal: string): string {
+  return SETUP.replace('<!--WORDMARK-->', wordmark(company)).replace('<!--WHO-->', escapeHtml(principal));
 }
 
 export function createPortal(deps: PortalDeps) {
@@ -368,6 +383,10 @@ export function createPortal(deps: PortalDeps) {
         res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' });
         return res.end(FLOW_CLIENT);
       }
+      if (req.method === 'GET' && url.pathname === '/ui/flow-mascot.webp') {
+        res.writeHead(200, { 'content-type': 'image/webp', 'cache-control': 'no-cache' });
+        return res.end(FLOW_MASCOT);
+      }
       if (req.method === 'GET' && (url.pathname === '/ui/setup' || url.pathname === '/ui/register')) {
         if (!session) return html(res, 401, LOGIN);
         if (url.pathname === '/ui/register') return redirect(res, '/ui/setup');
@@ -375,7 +394,7 @@ export function createPortal(deps: PortalDeps) {
         const setupName = url.searchParams.get('name') ?? '';
         const setupAdm = await adminStore.get();
         const setupPlan = setupName ? adminNewProductPlan(setupAdm, { name: setupName, scope_id: url.searchParams.get('scope_id') ?? undefined }) : null;
-        let setupPageHtml = SETUP;
+        let setupPageHtml = renderSetup((await settings.get()).companyName, session!.principal);
         if (setupPlan && setupPlan.configured) {
           const esc = (v: string) => v.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch] as string));
           const notice = `<div class="notice">New-product plan from the saved admin settings</div>
@@ -383,13 +402,13 @@ export function createPortal(deps: PortalDeps) {
 Cloud: ${esc(setupPlan.cloud.target)} / ${esc(setupPlan.cloud.region)} / ${esc(setupPlan.cloud.environment)}
 Repo: ${esc(setupPlan.repo)} (${esc(setupPlan.visibility)})
 Board: ${esc(setupPlan.boardDescription)}</div>`;
-          setupPageHtml = SETUP.replace('<div class="log" id="flow-log"', notice + '\n      <div class="log" id="flow-log"');
+          setupPageHtml = setupPageHtml.replace('<div class="log" id="flow-log"', notice + '\n      <div class="log" id="flow-log"');
         }
         if (setupPlan && !setupPlan.configured) {
           const esc = (v: string) => v.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch] as string));
           const isAdm = (deps.isAdmin ?? (() => true))(req);
           const alert = `<div class="alert" role="alert"><p>${esc(setupPlan.message)}</p><ul>${setupPlan.missing.map((m) => `<li>${esc(m.label)}</li>`).join('')}</ul>${isAdm ? '<p><a href="/ui/admin/settings">Open fleet admin settings</a></p>' : ''}</div>`;
-          setupPageHtml = SETUP.replace('<div class="log" id="flow-log"', alert + '\n      <div class="log" id="flow-log"');
+          setupPageHtml = setupPageHtml.replace('<div class="log" id="flow-log"', alert + '\n      <div class="log" id="flow-log"');
         }
         return html(res, 200, setupPageHtml);
       }

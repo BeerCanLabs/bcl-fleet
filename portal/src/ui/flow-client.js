@@ -2,6 +2,7 @@
 (function () {
   var REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
   var HANDLE = /^[A-Za-z0-9][A-Za-z0-9._@:-]{0,99}$/;
+  var STEPS = ['kind', 'name', 'code', 'people'];
 
   function slugify(name) {
     return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63);
@@ -9,6 +10,7 @@
 
   var $ = function (id) { return document.getElementById(id); };
   var log = $('flow-log'), chipsEl = $('flow-chips'), form = $('flow-form'), input = $('flow-input'), who = $('who');
+  var bar = $('flow-bar'), stepEl = $('flow-step'), mark = document.getElementById('wordmark');
   var ctx = null;
   var a = { repos: [], kind: '', name: '', purpose: '', scope_id: '', techLead: '', pm: '' };
   var step = null, sub = null, busy = false;
@@ -20,14 +22,33 @@
     return e;
   }
   function scroll() { log.scrollTop = log.scrollHeight; }
-  function say(text, extra) {
-    var b = el('div', 'msg flow' + (extra && extra.cls ? ' ' + extra.cls : ''));
-    String(text).split('\n').forEach(function (line, i) {
-      if (i) b.appendChild(el('br'));
+  function clearAsk() { log.querySelectorAll('.msg.ask').forEach(function (n) { n.classList.remove('ask'); }); }
+  function markAsk() {
+    clearAsk();
+    var msgs = log.querySelectorAll('.msg.flow');
+    for (var i = msgs.length - 1; i >= 0; i--) {
+      if (!msgs[i].classList.contains('warn') && !msgs[i].classList.contains('recap')) { msgs[i].classList.add('ask'); break; }
+    }
+  }
+  function fillMessage(b, text) {
+    var list = null;
+    String(text).split('\n').forEach(function (line) {
+      var item = /^- (.*)$/.exec(line);
+      if (item) {
+        if (!list) { list = el('ul'); b.appendChild(list); }
+        list.appendChild(el('li', '', item[1]));
+        return;
+      }
+      list = null;
+      if (b.childNodes.length) b.appendChild(el('br'));
       b.appendChild(document.createTextNode(line));
     });
+  }
+  function say(text, extra) {
+    var b = el('div', 'msg flow' + (extra && extra.cls ? ' ' + extra.cls : ''));
+    fillMessage(b, text);
     if (extra && extra.links) extra.links.forEach(function (l) {
-      var p = el('div');
+      var p = el('div', 'link');
       var x = el('a', '', l.label);
       x.href = l.url;
       p.appendChild(x);
@@ -37,7 +58,7 @@
     scroll();
     return b;
   }
-  function me(text) { log.appendChild(el('div', 'msg me', text)); scroll(); }
+  function me(text) { clearAsk(); log.appendChild(el('div', 'msg me', text)); scroll(); }
   function chips(list) {
     chipsEl.textContent = '';
     (list || []).forEach(function (c) {
@@ -51,6 +72,31 @@
   function tick(key, done) {
     var li = document.querySelector('[data-check="' + key + '"]');
     if (li) li.classList.toggle('done', !!done);
+  }
+  function progress(key) {
+    var i = STEPS.indexOf(key);
+    if (!stepEl || !bar) return;
+    if (i < 0) {
+      stepEl.textContent = 'Ready to save';
+      bar.style.width = '100%';
+      return;
+    }
+    stepEl.textContent = 'Step ' + (i + 1) + ' of ' + STEPS.length;
+    bar.style.width = Math.round(((i + 1) / STEPS.length) * 100) + '%';
+  }
+  function paintBrand(company) {
+    if (!mark) return;
+    var name = String(company || '').trim();
+    mark.textContent = '';
+    if (!name) {
+      mark.appendChild(document.createTextNode('Product portal'));
+      return;
+    }
+    mark.appendChild(el('span', 'co', name));
+    var sep = el('span', 'sep', '|');
+    sep.setAttribute('aria-hidden', 'true');
+    mark.appendChild(sep);
+    mark.appendChild(el('span', 'portal', 'Product portal'));
   }
   function storeKey() { return 'portal-setup:' + ((ctx && ctx.principal) || ''); }
   function saveAnswers() {
@@ -82,13 +128,14 @@
   function ask(key, s) {
     step = key;
     sub = s || null;
+    progress(key);
     chips([]);
     saveAnswers();
     handlers[key].ask();
+    markAsk();
   }
   function next(after) {
-    var order = ['kind', 'name', 'code', 'people'];
-    var n = order[order.indexOf(after) + 1];
+    var n = STEPS[STEPS.indexOf(after) + 1];
     if (!n) return recap();
     ask(n);
   }
@@ -100,11 +147,13 @@
         { label: 'Existing project', go: function () { a.kind = 'existing'; tick('kind', true); next('kind'); } },
         { label: 'Brand-new project', go: function () { a.kind = 'new'; tick('kind', true); next('kind'); } },
       ]);
+      markAsk();
     },
     text: function (t) {
       if (/new|fresh|scratch/i.test(t)) { a.kind = 'new'; tick('kind', true); return next('kind'); }
       if (/exist|have|already|old/i.test(t)) { a.kind = 'existing'; tick('kind', true); return next('kind'); }
       say('Just tell me "existing" or "new".');
+      markAsk();
     },
   };
 
@@ -112,15 +161,17 @@
     ask: function () {
       if (sub === 'purpose') {
         say('And who is ' + a.name + ' for? One sentence on what it does and for whom.');
+        markAsk();
         return;
       }
       say("What's the product, and who is it for?");
+      markAsk();
     },
     text: async function (t) {
       if (sub === 'purpose') { a.purpose = t; sub = null; return showId(); }
       var m = /^(.+?)\s*(?:,\s+|\s+(?:-|\u2013|\u2014|:)\s+)(.+)$/.exec(t.trim());
       a.name = (m ? m[1] : t).trim();
-      if (!slugify(a.name)) return say('I need a name with at least one letter or digit.');
+      if (!slugify(a.name)) { say('I need a name with at least one letter or digit.'); markAsk(); return; }
       if (m) { a.purpose = m[2].trim(); return showId(); }
       sub = 'purpose';
       handlers.name.ask();
@@ -148,11 +199,12 @@
     ask: function () {
       if (a.kind === 'new') return askNew();
       say('Where does the code live? Give me the GitHub repo as owner/name.');
+      markAsk();
     },
     text: async function (t) {
-      if (a.kind === 'new' && sub !== 'repos') return say('Use the buttons above, or name a repo you already have.');
+      if (a.kind === 'new' && sub !== 'repos') { say('Use the buttons above, or name a repo you already have.'); markAsk(); return; }
       var repo = String(t || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/, '').replace(/\/$/, '');
-      if (!REPO.test(repo)) return say("That doesn't look like a GitHub repo. I need it as owner/name, like acme/web-app.");
+      if (!REPO.test(repo)) { say("That doesn't look like a GitHub repo. I need it as owner/name, like acme/web-app."); markAsk(); return; }
       a.repos = [repo];
       checkRepos();
     },
@@ -165,13 +217,16 @@
     var p = r.body || {};
     if (r.status !== 200) {
       say("I couldn't load the new-product plan just now.");
+      markAsk();
       return chips([{ label: 'Try again', go: askNew }, { label: 'Use an existing repo instead', go: function () { a.kind = 'existing'; ask('code'); } }]);
     }
     if (!p.configured) {
       say("Your fleet admin hasn't set up the defaults for new products yet, so I can't plan a repo for you.\nIf you already have a repo, we can carry on as an existing project.");
+      markAsk();
       return chips([{ label: 'Use an existing repo instead', go: function () { a.kind = 'existing'; ask('code'); } }]);
     }
     say("Here's what Flow would create:\n- Repo: " + p.repo + ' (' + p.visibility + ')' + (p.template ? ', from the template ' + p.template : '') + '\n- Board: ' + p.boardDescription + '\nCreating the repo is a later step. If the repo already exists, name it now.');
+    markAsk();
     chips([{ label: 'Use an existing repo instead', go: function () { a.kind = 'existing'; sub = 'repos'; ask('code'); } }]);
     sub = 'repos';
   }
@@ -184,6 +239,7 @@
     busy = false;
     if (r.status !== 200) {
       say("I couldn't run the check on " + a.repos[0] + ' just now.');
+      markAsk();
       return chips([{ label: 'Check again', go: checkRepos }, { label: 'Change the repo', go: function () { ask('code'); } }]);
     }
     var b = r.body || {};
@@ -196,6 +252,7 @@
       if (app.state === 'validated' || !app.installUrl) return;
       say(app.identity + ' still needs to be installed on this repo.', { links: [{ label: 'Install ' + app.identity, url: app.installUrl }] });
     });
+    markAsk();
     chips([
       { label: 'Check again', go: checkRepos },
       { label: 'Change the repo', go: function () { ask('code'); } },
@@ -208,13 +265,15 @@
       if (sub === 'pm') {
         say("Who is the product manager? Use a GitHub login or directory id.");
         if (ctx && ctx.principal) chips([{ label: ctx.principal, go: function () { a.pm = ctx.principal; finishPeople(); } }]);
+        markAsk();
         return;
       }
       say("Who is the tech lead? Use a GitHub login or directory id.");
+      markAsk();
     },
     text: function (t) {
       var v = t.trim().replace(/^@/, '');
-      if (!HANDLE.test(v)) return say('I need a login or directory id, like sam or pat.lee.');
+      if (!HANDLE.test(v)) { say('I need a login or directory id, like sam or pat.lee.'); markAsk(); return; }
       if (sub === 'pm') { a.pm = v; return finishPeople(); }
       a.techLead = v;
       sub = 'pm';
@@ -229,6 +288,7 @@
 
   function recap() {
     step = 'recap';
+    progress('recap');
     chips([]);
     saveAnswers();
     var card = el('div', 'msg flow recap');
@@ -294,6 +354,8 @@
     }
     ctx = r.body;
     if (who) who.textContent = ctx.principal || '';
+    paintBrand(ctx.company);
+    document.body.classList.add('flow-in');
     var saved = loadAnswers();
     say("Hi, I'm Flow and I'll be your scrum master. Let's talk about your project.");
     if (saved && saved.a) {
