@@ -18,19 +18,21 @@ export interface FleetArgs {
   json: boolean;
   verify: boolean;
   unsignedDefinition: boolean;
+  /** The cloud the factory runs on, when the operator says so. */
+  cloud?: 'aws' | 'gcp';
 }
 
 const FLAGS: Record<FleetArgs['command'], { value: string[]; bool: string[] }> = {
-  install: { value: ['--url', '--answers', '--definition', '--company', '--auth'], bool: ['--plan-only', '--yes', '--json', '--unsigned-definition'] },
-  upgrade: { value: ['--url', '--to', '--auth', '--definition'], bool: ['--plan-only', '--yes', '--json', '--unsigned-definition'] },
-  status: { value: ['--url', '--auth'], bool: ['--verify', '--yes', '--json'] },
+  install: { value: ['--url', '--answers', '--definition', '--company', '--auth', '--cloud'], bool: ['--plan-only', '--yes', '--json', '--unsigned-definition'] },
+  upgrade: { value: ['--url', '--to', '--auth', '--definition', '--cloud'], bool: ['--plan-only', '--yes', '--json', '--unsigned-definition'] },
+  status: { value: ['--url', '--auth', '--cloud'], bool: ['--verify', '--yes', '--json'] },
 };
 
 export const USAGE = [
   'usage: factory fleet install  --url <factory> [--answers <file>] [--definition <file>] [--company <slug>]',
-  '                              [--auth pkce|device] [--plan-only] [--yes] [--json]',
-  '       factory fleet upgrade  [--url <factory>] [--to <version>] [--auth pkce|device] [--plan-only] [--yes] [--json]',
-  '       factory fleet status   [--url <factory>] [--verify] [--yes] [--json]',
+  '                              [--auth pkce|device] [--cloud aws|gcp] [--plan-only] [--yes] [--json]',
+  '       factory fleet upgrade  [--url <factory>] [--to <version>] [--auth pkce|device] [--cloud aws|gcp] [--plan-only] [--yes] [--json]',
+  '       factory fleet status   [--url <factory>] [--cloud aws|gcp] [--verify] [--yes] [--json]',
 ].join('\n');
 
 const camel = (f: string) => f.slice(2).replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
@@ -54,6 +56,7 @@ export function parseFleetArgs(argv: string[]): FleetArgs {
     else if (spec.bool.includes(a)) (out as unknown as Record<string, unknown>)[camel(a)] = true;
     else throw new UsageError(`unknown option ${a} for fleet ${command}`);
   }
+  if (out.cloud !== undefined && out.cloud !== 'aws' && out.cloud !== 'gcp') throw new UsageError('--cloud is aws or gcp');
   if (out.auth !== undefined && out.auth !== 'pkce' && out.auth !== 'device') throw new UsageError('--auth is pkce or device');
   return out;
 }
