@@ -1,0 +1,179 @@
+// Factory REST client. Every call uses the signed-in person's session. No cloud credentials.
+
+import type { CatalogModel, LiveAgent, LiveApp, LiveState } from './types.ts';
+
+export type FactoryResponse = { status: number; body: unknown };
+export type RequestFn = (method: string, path: string, body?: unknown) => Promise<FactoryResponse>;
+
+export interface FactoryTransport {
+  request: RequestFn;
+  waitRun?: (runId: string, opts?: { timeoutSeconds?: number }) => Promise<Record<string, unknown>>;
+}
+
+export function httpTransport(baseUrl: string, token: string, fetchImpl: typeof fetch = fetch): FactoryTransport {
+  const request: RequestFn = async (method, path, body) => {
+    const res = await fetchImpl(`${baseUrl}${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: 'application/json',
+        ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+      },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      redirect: 'manual',
+    });
+    const text = await res.text();
+    let parsed: unknown = text;
+    try { parsed = text ? JSON.parse(text) : null; } catch { /* keep */ }
+    return { status: res.status, body: parsed };
+  };
+  return {
+    request,
+    waitRun: async (runId, opts) => {
+      const timeout = (opts?.timeoutSeconds ?? 0) * 1000;
+      const deadline = Date.now() + timeout;
+      for (;;) {
+        const r = await request('GET', `/api/v1/runs/${encodeURIComponent(runId)}`);
+        if (r.status !== 200) throw new Error(`could not read run ${runId} (HTTP ${r.status})`);
+        const run = r.body as Record<string, unknown>;
+        const state = String(run.state ?? '');
+        if (['DONE', 'FAILED', 'TIMED_OUT', 'CANCELLED', 'PRE_FLIGHT_MISSING_SECRET'].includes(state) || Date.now() >= deadline) return run;
+        await new Promise((ok) => setTimeout(ok, 50));
+      }
+    },
+  };
+}
+
+function rec(v: unknown): Record<string, unknown> {
+  return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
+}
+
+function listOf(body: unknown): unknown[] {
+  if (Array.isArray(body)) return body;
+  const o = rec(body);
+  if (Array.isArray(o.items)) return o.items;
+  if (Array.isArray(o.agents)) return o.agents;
+  if (Array.isArray(o.models)) return o.models;
+  return [];
+}
+
+export async function whoami(t: FactoryTransport): Promise<{ actor: string; privileges: string[] }> {
+  const r = await t.request('GET', '/api/v1/whoami');
+  if (r.status !== 200) throw new Error(`whoami failed (HTTP ${r.status})`);
+  const b = rec(r.body);
+  const actor = String(b.actor ?? b.principal ?? '');
+  const priv = b.privileges;
+  const privileges = Array.isArray(priv) ? priv.map(String)
+    : priv && typeof priv === 'object' ? Object.values(priv as Record<string, unknown>).flatMap((v) => Array.isArray(v) ? v.map(String) : [])
+    : [];
+  return { actor, privileges };
+}
+
+export async function authzCheck(t: FactoryTransport, privilege: string, agentId?: string): Promise<{ allowed: boolean; requiredRole?: string }> {
+  const q = new URLSearchParams({ privilege });
+  if (agentId) q.set('agentId', agentId);
+  const r = await t.request('GET', `/api/v1/authz/check?${q}`);
+  if (r.status !== 200) return { allowed: false };
+  const b = rec(r.body);
+  return { allowed: b.allowed === true, requiredRole: typeof b.requiredRole === 'string' ? b.requiredRole : undefined };
+}
+
+/** Admit-agents preflight: the signed-in person must be allowed to create agents. */
+export async function checkAdmitAgents(t: FactoryTransport): Promise<{ actor: string; allowed: boolean; missing: string[] }> {
+  const who = await whoami(t);
+  const needed = ['agents.create', 'policy.set', 'agents.wake', 'models.read'];
+  const missing: string[] = [];
+  for (const privilege of needed) {
+    const c = await authzCheck(t, privilege);
+    if (!c.allowed) missing.push(privilege);
+  }
+  return { actor: who.actor, allowed: missing.length === 0, missing };
+}
+
+export async function listModels(t: FactoryTransport): Promise<CatalogModel[]> {
+  const r = await t.request('GET', '/api/v1/models');
+  if (r.status !== 200) throw new Error(`could not read the model catalog (HTTP ${r.status})`);
+  return listOf(r.body).map((m) => {
+    const o = rec(m);
+    return {
+      id: String(o.id ?? o.name ?? ''),
+      tier: o.tier as CatalogModel['tier'],
+      approved: o.approved as boolean | undefined,
+      blocked: o.blocked as boolean | undefined,
+      price: rec(o.price) as CatalogModel['price'],
+    };
+  }).filter((m) => m.id);
+}
+
+export async function listChatSurfaces(t: FactoryTransport, fallback: string[]): Promise<string[]> {
+  const r = await t.request('GET', '/api/v1/connections');
+  if (r.status !== 200) return fallback;
+  const ids = listOf(r.body).map((x) => String(rec(x).provider ?? rec(x).id ?? rec(x).name ?? '')).filter(Boolean);
+  return ids.length ? ids : fallback;
+}
+
+async function readAgent(t: FactoryTransport, id: string): Promise<LiveAgent | undefined> {
+  const recR = await t.request('GET', `/api/v1/registry/agents/${encodeURIComponent(id)}`);
+  if (recR.status === 404) return undefined;
+  if (recR.status !== 200) {
+    const list = await t.request('GET', '/api/v1/agents');
+    const found = listOf(list.body).map(rec).find((a) => a.id === id);
+    if (!found) return undefined;
+  }
+  const recordBody = recR.status === 200 ? rec(recR.body) : { id };
+  const pol = await t.request('GET', `/api/v1/agents/${encodeURIComponent(id)}/policy?include=revision`);
+  const models = await t.request('GET', `/api/v1/agents/${encodeURIComponent(id)}/models`);
+  const skills = await t.request('GET', `/api/v1/agents/${encodeURIComponent(id)}/skills`);
+  return {
+    record: { id, name: typeof recordBody.name === 'string' ? recordBody.name : undefined, soul: typeof recordBody.soul === 'string' ? recordBody.soul : undefined },
+    policy: pol.status === 200 ? rec(pol.body) : {},
+    models: models.status === 200 ? rec(models.body) as LiveAgent['models'] : undefined,
+    skills: listOf(skills.body).map((s) => ({ id: String(rec(s).id ?? rec(s).skillId ?? ''), version: String(rec(s).version ?? '') })).filter((s) => s.id),
+  };
+}
+
+async function readApp(t: FactoryTransport, id: string): Promise<LiveApp | undefined> {
+  const r = await t.request('GET', `/api/v1/keymaster/agents/${encodeURIComponent(id)}/github-app/installations`);
+  if (r.status === 404) return undefined;
+  if (r.status !== 200) return undefined;
+  const b = rec(r.body);
+  const repos = listOf(b.repositories ?? b.installedRepos ?? b.items).map((x) => typeof x === 'string' ? x : String(rec(x).full_name ?? rec(x).name ?? '')).filter(Boolean);
+  const permissions = rec(b.permissions) as Record<string, string>;
+  return { installedRepos: repos, permissions };
+}
+
+async function readSecrets(t: FactoryTransport, id: string): Promise<string[]> {
+  const r = await t.request('GET', `/api/v1/keymaster/agents/${encodeURIComponent(id)}/credentials`);
+  if (r.status !== 200) return [];
+  return listOf(r.body).map((x) => String(rec(x).name ?? rec(x).id ?? x)).filter(Boolean);
+}
+
+export async function readLive(t: FactoryTransport, agentIds: string[]): Promise<{ live: LiveState; catalog: CatalogModel[] }> {
+  const catalog = await listModels(t);
+  const agents: LiveState['agents'] = {};
+  const apps: LiveState['apps'] = {};
+  const secrets: LiveState['secrets'] = {};
+  for (const id of agentIds) {
+    const agent = await readAgent(t, id);
+    if (agent) agents[id] = agent;
+    const app = await readApp(t, id);
+    if (app) apps[id] = app;
+    secrets[id] = await readSecrets(t, id);
+  }
+  const helpersR = await t.request('GET', '/api/v1/registry/subagents');
+  const helpers = helpersR.status === 200 ? listOf(helpersR.body).map((h) => String(rec(h).id ?? h)).filter(Boolean) : [];
+  return { live: { agents, helpers, apps, secrets }, catalog };
+}
+
+export async function factoryRelease(t: FactoryTransport): Promise<string | undefined> {
+  const r = await t.request('GET', '/api/v1/health');
+  if (r.status !== 200) return undefined;
+  const b = rec(r.body);
+  const v = b.release ?? b.version;
+  return typeof v === 'string' ? v : undefined;
+}
+
+export function envBudget(entries: Array<{ name: string; value: string }>, max = 6000) {
+  const used = entries.reduce((n, e) => n + Buffer.byteLength(e.name) + Buffer.byteLength(e.value), 0);
+  return { serializedEntriesBytes: used, maxEnvSerializedBytes: max, overBudget: used > max };
+}

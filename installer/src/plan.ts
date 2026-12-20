@@ -1,0 +1,222 @@
+// Planner: desired state from the definition and answers, compared with live factory state.
+// Pure: no I/O, no secrets.
+
+import { envBudget } from './factory.ts';
+import { assertNoSecrets } from './secrets.ts';
+import type {
+  Answers, CatalogModel, FleetDefinition, FleetPlan, LastApplied, LiveState, PlanCheck, PlanItem, PlanWrite,
+} from './types.ts';
+
+export function agentId(company: string, role: string): string {
+  return `${company}-${role}`;
+}
+
+export function selectedRoles(definition: FleetDefinition, answers: Answers) {
+  return definition.roles.filter((r) => answers.agents.includes(r.role));
+}
+
+function fleetConfig(answers: Answers, ids: Record<string, string>): string {
+  return JSON.stringify({
+    repos: Object.fromEntries(answers.repos.map((r) => [r, {}])),
+    agents: ids,
+    chatSurfaces: answers.chatSurfaces,
+  });
+}
+
+function sameSet(a: unknown, b: unknown): boolean {
+  const aa = Array.isArray(a) ? [...a].map(String).sort() : [];
+  const bb = Array.isArray(b) ? [...b].map(String).sort() : [];
+  return aa.length === bb.length && aa.every((x, i) => x === bb[i]);
+}
+
+function catalogModel(id: string | undefined, catalog: CatalogModel[]): CatalogModel | undefined {
+  return catalog.find((m) => m.id === id);
+}
+
+export function planFleet(opts: {
+  definition: FleetDefinition;
+  answers: Answers;
+  catalog: CatalogModel[];
+  live: LiveState;
+  lastApplied?: LastApplied;
+  factory: string;
+  actor: string;
+}): FleetPlan {
+  const { definition, answers, catalog, live, factory, actor } = opts;
+  assertNoSecrets(answers);
+  const roles = selectedRoles(definition, answers);
+  const ids = Object.fromEntries(roles.map((r) => [r.role, agentId(answers.company, r.role)]));
+  const items: PlanItem[] = [];
+  const checks: PlanCheck[] = [];
+  const writes: PlanWrite[] = [];
+  const nextApplied: LastApplied = { agents: {} };
+  const secretRefs: FleetPlan['secretRefs'] = [];
+  const configText = fleetConfig(answers, ids);
+
+  for (const role of definition.roles) {
+    if (!answers.agents.includes(role.role)) {
+      if (!role.required) items.push({ op: 'skip', kind: 'agent', id: agentId(answers.company, role.role), summary: `optional agent ${role.name} is not part of this install` });
+      continue;
+    }
+    const id = ids[role.role]!;
+    const liveAgent = live.agents[id];
+    const modelId = answers.models[role.role];
+    const model = catalogModel(modelId, catalog);
+    if (!model) checks.push({ id: 'models', status: 'fail', detail: `${id}: model ${modelId ?? '(none)'} is not in the factory catalog` });
+    else if (model.approved === false || model.blocked) checks.push({ id: 'models', status: 'fail', detail: `${id}: model ${modelId} is not approved` });
+
+    const routes = [...new Set([...role.routes, ...answers.chatSurfaces.map((s) => definition.chatSurfaces.find((c) => c.id === s)?.route ?? s)])];
+    const wakeAgents = role.wakeAgents.filter((r) => answers.agents.includes(r)).map((r) => ids[r] ?? agentId(answers.company, r));
+    const subagents = role.subagents.map((h) => `${answers.company}-${h}`);
+    const env: Record<string, string> = {};
+    if (role.env.includes('SDLC_FLEET_CONFIG')) env.SDLC_FLEET_CONFIG = configText;
+    if (role.env.includes('SDLC_JUROR_ID')) env.SDLC_JUROR_ID = `${answers.company}-juror`;
+
+    const budget = envBudget(Object.entries(env).map(([name, value]) => ({ name, value })));
+    if (budget.overBudget) checks.push({ id: 'env-budget', status: 'fail', detail: `${id}: policy env is over the factory budget` });
+
+    const desiredPolicy = {
+      routes, wakeAgents, subagents, env,
+      models: modelId ? [modelId] : [],
+      currentModel: modelId,
+      primaryModel: modelId,
+    };
+
+    if (!liveAgent) {
+      items.push({ op: 'create', kind: 'agent', id, summary: `create ${role.name} (${id})` });
+      writes.push({
+        kind: 'agent-create', id, role: role.role,
+        record: { id, name: role.name, soul: role.soul, memory: { archetype: 'purpose-built' }, roles: [] },
+        policy: desiredPolicy,
+      });
+      if (modelId) writes.push({ kind: 'models', id, role: role.role, models: { currentModel: modelId, models: [modelId] } });
+    } else {
+      const livePolicy = liveAgent.policy ?? {};
+      const changed = !sameSet(livePolicy.routes, routes)
+        || !sameSet(livePolicy.wakeAgents, wakeAgents)
+        || !sameSet(livePolicy.subagents, subagents)
+        || JSON.stringify(livePolicy.env ?? {}) !== JSON.stringify({ ...(livePolicy.env as object ?? {}), ...env });
+      if (changed) {
+        items.push({ op: 'update', kind: 'policy', id, summary: `update owned policy fields on ${id}` });
+        writes.push({ kind: 'policy', id, role: role.role, policy: { ...livePolicy, ...desiredPolicy, env: { ...(livePolicy.env as Record<string, string> ?? {}), ...env } } });
+      } else {
+        items.push({ op: 'keep', kind: 'agent', id, summary: `${id} already matches the definition` });
+      }
+      const liveModel = liveAgent.models?.currentModel ?? (typeof livePolicy.currentModel === 'string' ? livePolicy.currentModel : undefined);
+      if (modelId && liveModel !== modelId) {
+        items.push({ op: 'update', kind: 'models', id, summary: `set model ${modelId} on ${id}` });
+        writes.push({ kind: 'models', id, role: role.role, models: { currentModel: modelId, models: [...new Set([...(liveAgent.models?.models ?? []), modelId])] } });
+      }
+    }
+
+    nextApplied.agents[id] = { routes, wakeAgents, subagents, env, model: modelId };
+
+    const haveSkills = new Map((liveAgent?.skills ?? []).map((s) => [s.id, s.version]));
+    for (const s of role.skills) {
+      if (haveSkills.get(s.id) === s.version) continue;
+      items.push({ op: 'needs', kind: 'skill-adoption', id, summary: `adopt ${s.id} ${s.version} on ${id}`, approver: 'person holding skills.adopt.decide' });
+      writes.push({ kind: 'skill-adopt', id, role: role.role, skill: s });
+    }
+
+    if (role.github) {
+      const app = live.apps[id];
+      const wantRepos = answers.githubApps[role.role]?.installRepos ?? answers.repos;
+      if (!app) {
+        items.push({ op: 'needs', kind: 'github-app', id, summary: `create the GitHub App for ${id}`, approver: 'person with credentials.agent.set' });
+      } else {
+        for (const repo of wantRepos) {
+          if (!app.installedRepos.includes(repo)) {
+            items.push({ op: 'needs', kind: 'github-install', id, summary: `install ${id}'s GitHub App on ${repo}`, approver: 'repo owner' });
+          }
+        }
+      }
+      const have = new Set(live.secrets[id] ?? []);
+      for (const ref of role.secretRefs) {
+        secretRefs.push({ agentId: id, name: ref.name, purpose: ref.purpose, present: have.has(ref.name) });
+        if (!have.has(ref.name)) {
+          items.push({ op: 'needs', kind: 'credential', id, summary: `store Keymaster reference ${ref.name} for ${id}`, approver: 'person with credentials.agent.set', detail: { name: ref.name } });
+        }
+      }
+    }
+
+    for (const surfaceId of answers.chatSurfaces) {
+      const surface = definition.chatSurfaces.find((s) => s.id === surfaceId);
+      for (const ref of surface?.secretRefs ?? []) {
+        const have = new Set(live.secrets[id] ?? []);
+        secretRefs.push({ agentId: id, name: ref.name, purpose: ref.purpose, present: have.has(ref.name) });
+        if (!have.has(ref.name)) {
+          items.push({ op: 'needs', kind: 'credential', id, summary: `store Keymaster reference ${ref.name} for ${id} (${surfaceId})`, approver: 'person with credentials.agent.set', detail: { name: ref.name } });
+        }
+      }
+    }
+  }
+
+  const helperId = `${answers.company}-juror`;
+  if (answers.agents.includes('rev') && !live.helpers.includes(helperId) && !live.helpers.includes('juror')) {
+    items.push({ op: 'create', kind: 'helper', id: helperId, summary: `register juror helper ${helperId}` });
+    writes.push({ kind: 'helper-create', id: helperId, helper: { ...definition.helpers[0]!, id: helperId } });
+  }
+
+  const repoSets = definition.repoListRoles.filter((r) => answers.agents.includes(r)).map((r) => {
+    const id = ids[r]!;
+    const env = (live.agents[id]?.policy.env as Record<string, string> | undefined)?.SDLC_FLEET_CONFIG;
+    let repos = answers.repos;
+    if (env && !writes.some((w) => w.id === id && (w.kind === 'policy' || w.kind === 'agent-create'))) {
+      try { repos = Object.keys(JSON.parse(env).repos ?? {}); } catch { /* keep answers */ }
+    }
+    return [r, new Set(repos)] as const;
+  });
+  const union = new Set(repoSets.flatMap(([, s]) => [...s]));
+  const missing = repoSets.flatMap(([r, s]) => [...union].filter((x) => !s.has(x)).map((x) => `${ids[r]} is missing ${x}`));
+  checks.push(missing.length
+    ? { id: 'repo-sync', status: 'fail', detail: missing.join('; ') }
+    : { id: 'repo-sync', status: 'ok', detail: `repo lists match (${answers.repos.length} repos)` });
+
+  const humanSteps = items.filter((i) => i.op === 'needs');
+  const approvals = humanSteps.map((s) => ({ kind: s.kind, id: s.id, summary: s.summary, approver: s.approver ?? 'admin' }));
+  const plan: FleetPlan = {
+    version: 1,
+    company: answers.company,
+    factory,
+    definition: { version: definition.version, commit: definition.bclFleetCommit },
+    actor,
+    items,
+    checks,
+    humanSteps,
+    secretRefs,
+    approvals,
+    writes,
+    nextApplied,
+    summary: {
+      creates: items.filter((i) => i.op === 'create').length,
+      updates: items.filter((i) => i.op === 'update').length,
+      humanSteps: humanSteps.length,
+      blocked: checks.some((c) => c.status === 'fail'),
+    },
+  };
+  assertNoSecrets(plan);
+  return plan;
+}
+
+export function renderPlan(plan: FleetPlan): string {
+  const lines = [
+    `Fleet plan  ${plan.company} @ ${plan.factory}   definition ${plan.definition.version}`,
+    `Signed in as ${plan.actor}`,
+    '',
+  ];
+  for (const i of plan.items) lines.push(`  ${i.op.padEnd(6)} ${i.kind.padEnd(16)} ${i.id}  ${i.summary}`);
+  lines.push('', 'Secret references (names only):');
+  if (!plan.secretRefs.length) lines.push('  (none)');
+  for (const s of plan.secretRefs) lines.push(`  ${s.present ? 'present' : 'missing'}  ${s.agentId}  ${s.name}`);
+  lines.push('', 'Approvals needed:');
+  if (!plan.approvals.length) lines.push('  (none)');
+  for (const a of plan.approvals) lines.push(`  ${a.kind}  ${a.id}  ${a.summary}  (${a.approver})`);
+  lines.push('', 'Checks:');
+  for (const c of plan.checks) lines.push(`  ${c.status.padEnd(4)} ${c.id}: ${c.detail}`);
+  lines.push('', `${plan.summary.creates} create(s), ${plan.summary.updates} update(s), ${plan.summary.humanSteps} approval(s).`);
+  return `${lines.join('\n')}\n`;
+}
+
+export function isEmptyPlan(plan: FleetPlan): boolean {
+  return plan.writes.filter((w) => w.kind !== 'skill-adopt').length === 0 && plan.writes.every((w) => w.kind !== 'agent-create' && w.kind !== 'policy' && w.kind !== 'models' && w.kind !== 'helper-create');
+}

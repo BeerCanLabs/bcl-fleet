@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/BeerCanLabs/bcl-fleet/installer/schemas/fleet-definition.schema.json",
+  "title": "BCL Fleet definition",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "version", "bclFleetCommit", "roles", "helpers", "repoListRoles", "defaults", "compat", "chatSurfaces"],
+  "properties": {
+    "schema": { "const": 1 },
+    "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+([.-][0-9A-Za-z.-]+)?$" },
+    "bclFleetCommit": { "type": "string", "minLength": 7 },
+    "roles": {
+      "type": "array",
+      "minItems": 3,
+      "items": { "$ref": "#/$defs/role" }
+    },
+    "helpers": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/helper" }
+    },
+    "repoListRoles": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "chatSurfaces": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/surface" }
+    },
+    "defaults": { "type": "object" },
+    "compat": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["min_factory_release", "min_cli_version"],
+      "properties": {
+        "min_factory_release": { "type": "string" },
+        "min_cli_version": { "type": "string" }
+      }
+    }
+  },
+  "$defs": {
+    "role": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "identity", "name", "required", "kind", "soul", "skills", "routes", "wakeAgents", "subagents", "env", "modelTier", "github", "secretRefs"],
+      "properties": {
+        "role": { "type": "string" },
+        "identity": { "type": "string" },
+        "name": { "type": "string" },
+        "required": { "type": "boolean" },
+        "kind": { "enum": ["config-only"] },
+        "soul": { "type": "string" },
+        "skills": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "version"],
+            "properties": {
+              "id": { "type": "string" },
+              "version": { "type": "string" }
+            }
+          }
+        },
+        "routes": { "type": "array", "items": { "type": "string" } },
+        "wakeAgents": { "type": "array", "items": { "type": "string" } },
+        "subagents": { "type": "array", "items": { "type": "string" } },
+        "env": { "type": "array", "items": { "type": "string" } },
+        "modelTier": { "enum": ["economy", "standard", "premium"] },
+        "github": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["required", "optional"],
+              "properties": {
+                "required": { "type": "object" },
+                "optional": { "type": "object" }
+              }
+            }
+          ]
+        },
+        "secretRefs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "purpose"],
+            "properties": {
+              "name": { "type": "string" },
+              "purpose": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "helper": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "soul"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "soul": { "type": "string" }
+      }
+    },
+    "surface": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "route", "secretRefs"],
+      "properties": {
+        "id": { "type": "string" },
+        "route": { "type": "string" },
+        "secretRefs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "purpose"],
+            "properties": {
+              "name": { "type": "string" },
+              "purpose": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

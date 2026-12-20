@@ -6,3 +6,4 @@
 - [layering.md](layering.md): product vs instance vs harness vs adopter.
 - [onboarding.md](onboarding.md): v1 onboarding flow; [it/](it/) for IT, [product-teams/](product-teams/) for product teams.
 - [ga.md](ga.md): GA intent, the GA acceptance test, working rules for reaching GA, and the current state.
+- [../installer/README.md](../installer/README.md): fleet installer for an existing factory (`factory fleet install | upgrade | status`).
