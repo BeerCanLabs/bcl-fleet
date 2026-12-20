@@ -9,6 +9,7 @@ against it. It has no code and names no harness.
 | [hard-rules.md](hard-rules.md) | Rules no configuration can turn off: no hard-coded tunables, secrets never in text, nits never block, owner decisions never send back |
 | [work-online.md](work-online.md) | Push as you go, issues are the backlog, project board tracks every item, resume from GitHub, stop if nowhere to push |
 | [roles.md](roles.md) | Flow, Cody, Rev (required), Archie and UX Designer (optional, off unless configured), and later roles |
+| [ux-designer-live.md](ux-designer-live.md) | Flow wakes the UX Designer; the agent starts, loads its skill, replies, and cannot merge or deploy |
 | [workflow.md](workflow.md) | The delivery loop: Ready story to Done (with diagram) |
 | [ux-grooming.md](ux-grooming.md) | When `fleet.uxDesigner` is set: Flow brings the UX Designer into grooming for a new-screen story; UX criteria and a mockup request land on the story |
 | [qa-contract.md](qa-contract.md) | When Tessa runs, the `qa-result` she reports, and how Flow gates on pass or fail |

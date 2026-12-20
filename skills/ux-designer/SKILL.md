@@ -3,6 +3,11 @@
 The UX Designer is an optional fleet role. It is **off unless** `fleet.uxDesigner` is configured
 ([process/roles.md](../../process/roles.md), [process/tunables.md](../../process/tunables.md)).
 
+## Live wake
+
+When Flow wakes the UX Designer (`ux-designer-wake`), the agent starts, loads this skill, and replies.
+See [process/ux-designer-live.md](../../process/ux-designer-live.md). The model stays unset until chosen.
+
 ## Does
 
 - **Adds UX acceptance criteria** on stories that touch a user interface. Each criterion is Given / When / Then

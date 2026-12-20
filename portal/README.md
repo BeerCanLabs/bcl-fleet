@@ -22,6 +22,7 @@ npm run qa-gate -- ../harness/schemas/examples/qa-result.pass.json   # Flow gate
 node src/workonline/cli.ts check-docs                               # work-online rules in process docs
 node src/workonline/cli.ts check test/fixtures/workonline-run.json  # board, resume, push gate
 node src/setup/cli.ts --answer no-draft --out-dir /tmp/fleet-setup   # DRAFT add-on setup step
+node src/uxdesigner/cli.ts demo             # Flow wakes the UX Designer; it loads its skill and replies
 ```
 
 | Area | File | Status |
@@ -54,6 +55,7 @@ node src/setup/cli.ts --answer no-draft --out-dir /tmp/fleet-setup   # DRAFT add
 | Guided setup while signed in | `src/ui/setup.html`, `src/ui/flow-client.js`, `src/session.ts`, `src/setup/` | Flow's chat at `/ui/setup`; setup-context, scope check, repo check, new-product plan and Save require the session cookie |
 | Fleet admin settings (company name, cloud, new-product GitHub and board rules) | `src/admin/` | Done; names and rules only, never secrets |
 | Admin settings and new-product plan pages | `src/ui/html.ts`, `/ui/admin/settings`, `/ui/setup` | Admin saves settings and sees them; a missing setting is named on brand-new product setup |
+| UX Designer live wake (Flow wakes the agent; it loads its skill and replies; no merge or deploy) | `src/uxdesigner/` | Done for the live-agent demo; model stays unset until chosen |
 
 Rules this package follows: no secrets in files or config (writes with secret-shaped values return `secret_rejected`),
 no harness host names or ids, every tunable comes from config with code defaults.
