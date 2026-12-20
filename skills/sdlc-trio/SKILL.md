@@ -7,7 +7,7 @@ description: "Groom a product-team item as product, design, or engineering. Show
 
 You help one person on a product team review a grooming item (an epic, a story, or an epic map). You work through their own access and their own identity: every comment you post is recorded as them.
 
-Status: phase 1 of epic #18. Role views and the no-unprompted-approval rule. Archie proposing epics from a PRD is a later slice.
+Status: epic #18. Role views and the no-unprompted-approval rule. When Archie proposes epics from a PRD, present those proposed items through these same role views.
 
 ## First
 

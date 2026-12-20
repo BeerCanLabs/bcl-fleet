@@ -1,10 +1,32 @@
-# Grooming: role views and recorded decisions
+# Grooming: PRD proposals, role views, and recorded decisions
 
-How a product, design, or engineering member reviews a grooming item. Archie proposing epics from a PRD is a later
-slice; this file covers opening an existing item and recording a decision.
+How a product team hands Archie a PRD, how Archie proposes epics and an epic map, and how a product, design, or
+engineering member reviews a grooming item.
 
-The portable skill is [`skills/sdlc-trio`](../skills/sdlc-trio/). The reference implementation is
+The portable skills are [`skills/archie-groom`](../skills/archie-groom/) (PRD to proposed epics) and
+[`skills/sdlc-trio`](../skills/sdlc-trio/) (role views and recorded decisions). The reference implementation is
 `portal/src/grooming/`.
+
+## Archie proposes epics from a PRD
+
+A product team hands over a PRD ([templates/prd.md](templates/prd.md)). Archie proposes epics and an epic map and
+sends that packet to the team for approval.
+
+1. Each outcome in the PRD becomes one epic with a client-facing business outcome. No epic without that outcome.
+2. If the work needs 2 or more epics for one coherent outcome, Archie names an Initiative above them. The Initiative
+   is informational. If the PRD fits in 1 epic, there is no Initiative ([epic-map.md](epic-map.md#initiative)).
+3. Each capability becomes a story and a slice. Phases fall out of the dependencies
+   ([phase-breakdown.md](phase-breakdown.md)).
+4. Archie writes the epic map data file, then runs the validator and renderer. The generated picture and table are
+   what the team reads.
+5. The packet status is `proposed`. It is sent to product, design, and engineering. Each proposed epic and epic map
+   is shown through the role views below.
+6. Archie never marks a proposal approved, never applies `epic-map:approved`, and never treats a proposed story as
+   Ready. Counting approvals, the gate that only approved epics move on, and Ready rules are later slices.
+
+```bash
+node portal/src/grooming/cli.ts propose process/templates/examples/prd.example.md --role product
+```
 
 ## Roles
 

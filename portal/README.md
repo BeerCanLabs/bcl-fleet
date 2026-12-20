@@ -10,6 +10,7 @@ npm run typecheck # tsc --noEmit
 node src/server.ts                          # UI + JSON API stub on :8787
 node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
 node src/grooming/cli.ts view ../process/templates/examples/story.example.md --role design
+node src/grooming/cli.ts propose ../process/templates/examples/prd.example.md --role product
 ```
 
 | Area | File | Status |
@@ -20,6 +21,7 @@ node src/grooming/cli.ts view ../process/templates/examples/story.example.md --r
 | Product registration model + registry (`ProductRegistry` from `access/interface.ts`) | `src/registry/product.ts` | In-memory only |
 | DoR checker (schema, observable criteria, signers per config) | `src/dor/` | Done |
 | Grooming role views and explicit-instruction approval posting | `src/grooming/` | Done; counting approvals is the approve slice |
+| Archie proposes epics and an epic map from a PRD | `src/grooming/propose.ts` | Done; proposals stay `proposed` and are shown through the role views |
 | Install links per agent identity (Flow, Cody, Rev, Archie if enabled) | `src/github/identities.ts` | Done; `state` nonce issuing/verification is stubbed (random UUID, not stored) |
 | Green check per identity per repo | `src/github/validate.ts` | Done against the `InstallationInspector` interface |
 | Standalone adapter (app JWT client + `TokenBroker` probe) | `src/github/adapters/standalone.ts` | Wiring done; `AppClient` (JWT signing) is a stub interface for the adopter |

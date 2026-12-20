@@ -10,7 +10,7 @@ against it. It has no code and names no harness.
 | [roles.md](roles.md) | Flow, Cody, Rev (required), Archie (optional), and later roles |
 | [workflow.md](workflow.md) | The delivery loop: Ready story to Done (with diagram) |
 | [epic-map.md](epic-map.md) | Epic maps: slices (= demos) and phases from dependencies, when to name an Initiative and its informational Initiative Map, the data file Archie writes, the validator and renderer, and the product-team approval gate |
-| [grooming.md](grooming.md) | Role views for product, design, and engineering; a decision is posted only after the person's explicit instruction |
+| [grooming.md](grooming.md) | Archie proposes epics from a PRD; role views for product, design, and engineering; a decision is posted only after the person's explicit instruction |
 | [approval-comment.md](approval-comment.md) | Fixed format of a grooming approval comment, including the version stamp |
 | [phases.md](phases.md) | On-demand phases: a phase is one dependency layer (the longest chain of dependent slices), not a time box; an optional time box has no default; a slice starts when its dependencies are accepted; budget caps spend; one phase issue |
 | [phase-breakdown.md](phase-breakdown.md) | PRD to epics (with an Initiative only when one outcome needs 2 or more epics) to stories to an approved epic map to phases |
