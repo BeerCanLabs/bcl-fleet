@@ -61,7 +61,7 @@ person must be allowed to admit agents. If not, the command says so and writes n
 
    **Archie gets the intent map skill.** GA step 4 ([ga.md](../ga.md)) says Archie turns a PRD into an intent map
    using the intent map skill, so the install gives Archie `intent-map` 3.0.0, the version recorded in
-   `BeerCanLabs/intent-map` at `09fc35e`, which is the copy vendored in `skills/intent-map`. An intent map is an
+   `BeerCanLabs/intent-map` at `14bf61e`, which is the copy vendored in `skills/intent-map`. An intent map is an
    epic map (`epic-map-v3`) for one epic, or an initiative map (`initiative-map-v1`) with one epic map per epic.
    For Archie, the intent map skill replaces the fleet's `epic-map` skill: `epic-map` only checks and renders one
    epic map, while `intent-map` is the skill that breaks a PRD down and writes either kind of map. Flow keeps
@@ -230,7 +230,7 @@ factory whose secrets are in GCP Secret Manager.
 
 ### Archie's intent map skill package
 
-`skills/intent-map` holds the whole intent map skill from `BeerCanLabs/intent-map` at `09fc35e`, unchanged:
+`skills/intent-map` holds the whole intent map skill from `BeerCanLabs/intent-map` at `14bf61e`, unchanged:
 `SKILL.md`, `references/`, `cli/`, `core/`, `render/`, `schemas/`, `tests/`, `examples/` and the repo's other files.
 `SKILL.md` and its references tell the agent to validate, derive, convert and render maps with `python3 cli/map.py`.
 
@@ -258,7 +258,7 @@ A person with the `skills.register` privilege registers the package on the facto
 `factory skill register dist/packages/intent-map-3.0.0.tar.gz`. The install does not register skills.
 
 **The factory's skill check refuses this package as the skill stands.** The factory checks a registered package
-offline and refuses one that hard-codes an outside web address. The unchanged skill at `09fc35e` hard-codes four:
+offline and refuses one that hard-codes an outside web address. The unchanged skill at `14bf61e` hard-codes four:
 `$schema: https://json-schema.org/...` in `schemas/epic-map-v3.schema.json`, `schemas/initiative-map-v1.schema.json`
 and `schemas/map-theme-v1.schema.json`, and the SVG namespace `http://www.w3.org/2000/svg` in `render/svg.py`.
 Checked on December 20, 2026 with the check script from the factory repository (`landing-zones/aws/codebuild.tf`,
