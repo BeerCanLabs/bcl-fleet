@@ -40,6 +40,9 @@ as separate skill calls.
 A `helper-ended` event carries `repo`, `pr`, `head_sha` and `helper_run`. Rev reads that one pull request's round
 record and confirms the pointer before acting. It does not list pull requests in every configured repo to find the
 round.
+The same helper support lets Cody start helpers inside one story for separable work (for example browser tests
+alongside UI). Helpers do not open their own pull requests and do not create a second coder. Cody stays one coder
+([process/frontend.md](../process/frontend.md)).
 
 A juror run must be able to receive the **whole diff** up to `review.diff_split_limit_bytes` plus about 10 KB of
 framing. A harness whose helper prompt limit is smaller must run jurors as full agents that fetch the diff

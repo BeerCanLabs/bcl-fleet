@@ -46,6 +46,9 @@ Rev's own review, because Rev does not review.
    with `review-error` and no approval and no send-back.
 
 The round report names, for each finding, who raised it, each vote, and who kept it.
+9. On a front-end story, Rev also requires a visual or browser check and a preview link in the PR body
+   ([frontend.md](frontend.md)). A missing preview or visual check is a kept bug: the PR goes back to Cody.
+
 
 ## Merge gate
 <!-- rule-owner: dale -->

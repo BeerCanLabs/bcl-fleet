@@ -30,3 +30,6 @@ future capability, explicitly out of v1.**
 8. **Closed and shown.** The story is closed by the merge and shown at the phase demo, where the PO accepts it.
 9. **Tracked online.** The story's board card is in Done, and the issue and pull request say what is done, what
    is next and where the branch is ([work-online.md](work-online.md)).
+10. **Front-end evidence** (only when the story's `layer` is `frontend`). A visual or browser check ran against the
+   PR head, and the pull request body contains the preview link (`Preview: https://…`). Missing either item means
+   the story is not Done. See [frontend.md](frontend.md).

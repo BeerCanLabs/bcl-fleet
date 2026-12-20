@@ -19,7 +19,9 @@
     "lenses",
     "ref",
     "epic",
-    "slice"
+    "slice",
+    "layer",
+    "api_contract"
   ],
   "properties": {
     "kind": {
@@ -47,6 +49,28 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9]{1,5}$",
       "description": "Slice id in the epic map"
+    },
+    "layer": {
+      "enum": ["frontend", "backend"],
+      "description": "Front end or back end. Independent stories of either layer can run in parallel; API contract first when a frontend story consumes a contract."
+    },
+    "api_contract": {
+      "type": "object",
+      "required": ["role"],
+      "properties": {
+        "role": {
+          "enum": ["defines", "consumes", "none"]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 3
+        },
+        "defined_by": {
+          "type": "string",
+          "pattern": "^#[0-9]+$",
+          "description": "The backend story that defines the contract this story consumes"
+        }
+      }
     },
     "product": {
       "type": "string",
@@ -137,6 +161,7 @@
               "unit",
               "integration",
               "e2e",
+              "visual",
               "manual",
               "doc"
             ]

@@ -10,8 +10,8 @@ form: [templates/story.schema.json](templates/story.schema.json) (checked by `pr
 1. **Product and repo.** The product id, and the repo(s), each claimed by that product in the Product Portal.
 2. **Goal.** One user-facing sentence: who gets what, and why.
 3. **Acceptance criteria.** At least one, each written as **Given / When / Then**, each **observable** (a person or a
-   test can see it happen) and **testable** (it names how it is verified: unit, integration, e2e, manual check, or
-   doc link). "Works well" or "is fast" is not a criterion; "Given 1,000 rows, when the page loads, then it renders
+   test can see it happen) and **testable** (it names how it is verified: unit, integration, e2e, visual, manual
+   check, or doc link). "Works well" or "is fast" is not a criterion; "Given 1,000 rows, when the page loads, then it renders
    in under 2 s (e2e timing test)" is.
 4. **Scope.** In scope and out of scope. Fits one PR (under the review split limit) and one phase of the map
    (one dependency layer). A phase is not a clock. Split a story to fit a time box only when the product owner
@@ -25,6 +25,12 @@ form: [templates/story.schema.json](templates/story.schema.json) (checked by `pr
 9. **UX grooming** (only when `fleet.uxDesigner` is set). A story that adds a new screen has Given / When / Then
    UX acceptance criteria that map to browser tests (`verify: e2e`) and a request for a mockup of that screen
    ([ux-grooming.md](ux-grooming.md)). When `fleet.uxDesigner` is unset, this field is not required.
+10. **Layer and API contract.** The story is tagged `layer: frontend` or `layer: backend`, and records
+   `api_contract` (`defines`, `consumes`, or `none`). A story that consumes a contract names the back-end story
+   that defines it and lists that story in `dependencies` (API contract first). Independent stories, including a
+   front-end story and an unrelated back-end story, have no dependency between them and can run in parallel. A
+   front-end story also names accessibility, a preview, and a visual or browser check. See
+   [frontend.md](frontend.md).
 
 ## The epic gate
 <!-- rule-owner: dale -->

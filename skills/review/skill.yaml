@@ -1,6 +1,6 @@
 id: review
 version: 0.2.0
-summary: Two-pass story PR round. Pass 1 jurors review independently; Rev merges without adding or dropping a finding; pass 2 new jurors vote; Rev tallies. Design in docs/rev-flip.md.
+summary: Two-pass story PR round. Pass 1 jurors review independently; Rev merges without adding or dropping a finding; pass 2 new jurors vote; Rev tallies. Design in docs/rev-flip.md. Front-end PRs also need a preview link and a visual or browser check (process/frontend.md).
 needs:
   access:
     github: { permissions: { contents: read, pull_requests: read, issues: read } }

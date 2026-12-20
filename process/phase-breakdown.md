@@ -43,6 +43,8 @@ An Initiative Map is informational only and has no approval gate. Only the neste
 3. **Each epic becomes user stories**, split into:
    - **Asked-for value**: what the client asked to see.
    - **Prerequisites**: work the client needs but did not ask for (for example, sign-in). These sit on the map explicitly so they are not a surprise.
+   Each story is tagged `frontend` or `backend`. When a feature needs both an API and a UI, the contract story
+   comes first and the UI story depends on it. Independent stories can run in parallel. See [frontend.md](frontend.md).
 4. **Archie draws the epic map**: stories are cut into slices, dependencies are written down, and phases fall out of the dependencies ([epic-map.md](epic-map.md)). The minimum number of phases is the longest chain of dependent slices (`phase = 1 + the latest phase among a slice's dependencies`). Do not add a phase to fill a calendar or to match an estimate.
 5. **The product team approves the map.** Until then, none of the epic's stories can be planned into a phase.
 6. **Each phase runs** ([phases.md](phases.md)): the owner starts it, Flow plans the slices whose dependencies are already accepted, the work runs, and each slice is demoed and accepted. A later slice does not wait for unrelated slices in an earlier phase.

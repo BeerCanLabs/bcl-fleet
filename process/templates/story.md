@@ -7,6 +7,11 @@ version: 1
 ref: "#<n>"                 # this story's own issue
 epic: "#<n>"                # the epic it belongs to; the epic needs an approved epic map
 slice: "<slice id>"         # the slice of that map this story is assigned to
+layer: "<frontend | backend>"   # front end or back end; see process/frontend.md
+api_contract:
+  role: "<defines | consumes | none>"
+  name: "<contract name, required when role is defines or consumes>"
+  defined_by: "<#n of the backend story that defines the contract; required when role is consumes>"
 product: "<product-id>"
 repos: ["<org/repo>"]
 title: "<short title>"
@@ -15,20 +20,20 @@ size_hours: "<number>"      # estimate for the owner; limits the story only when
 scope:
   in: ["<item>"]
   out: ["<item>"]
-dependencies: []            # e.g. ["#123"] or ["#124 (stubbed)"]
+dependencies: []            # e.g. ["#123"] or ["#124 (stubbed)"]; a consumes story lists defined_by here (API contract first)
 acceptance_criteria:
   - id: AC1
     given: "<starting state>"
     when: "<action or event>"
     then: "<observable result>"
-    verify: "<unit | integration | e2e | manual | doc>"   # how it is checked
+    verify: "<unit | integration | e2e | visual | manual | doc>"   # frontend stories need visual, e2e, or manual
     evidence: "<test name or check to run; filled by Cody on the PR if unknown now>"
 lenses:
   product: "<why now; smallest useful slice>"
-  design: "<what the user sees; or 'no user-facing change'>"
+  design: "<what the user sees; accessibility on frontend stories; or 'no user-facing change'>"
   architecture: "<modules touched, data/API changes, rollback>"
   security: "<none | auth | secrets | personal data | permissions | egress | deploy: which rule>"
-  testability: "<how each AC is verified; smoke check in the product's deploy environment if it deploys>"
+  testability: "<how each AC is verified; frontend: preview and visual or browser check; smoke check if the product deploys>"
 signatures: []              # filled by the portal / signers; agents never edit
 ---
 

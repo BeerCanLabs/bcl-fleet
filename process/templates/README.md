@@ -5,7 +5,7 @@ that Flow and Cody parse; the Markdown body is for people. The header must match
 
 | Template | Header schema | Example |
 |---|---|---|
-| [story.md](story.md) | [story.schema.json](story.schema.json) | [examples/story.example.md](examples/story.example.md) |
+| [story.md](story.md) | [story.schema.json](story.schema.json) | [examples/story.example.md](examples/story.example.md) (front end), [examples/story-backend.example.md](examples/story-backend.example.md) (API contract) |
 | [epic.md](epic.md) | [epic.schema.json](epic.schema.json) | [examples/epic.example.md](examples/epic.example.md) |
 | [epic-map.yaml](epic-map.yaml) | [epic-map.schema.json](epic-map.schema.json) | [examples/epic-map-986.yaml](examples/epic-map-986.yaml) (with generated [.svg](examples/epic-map-986.svg) and [.md](examples/epic-map-986.md)) |
 | [phase.md](phase.md) | (none yet) | |
@@ -14,7 +14,7 @@ that Flow and Cody parse; the Markdown body is for people. The header must match
 ## How a story is checked
 
 1. **Structure:** the header validates against the schema (all fields, five lenses, every acceptance criterion has
-   given / when / then / verify).
+   given / when / then / verify, `layer` is `frontend` or `backend`, and `api_contract` is present).
 2. **Quality of criteria:** each `then` must describe something observable; vague words ("works", "properly",
    "fast", "user-friendly", "etc.") without a measurable value are rejected.
 3. **Signers:** every lens is covered by a signature from a role the product's `dor.signers` configuration requires,

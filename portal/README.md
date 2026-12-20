@@ -32,7 +32,7 @@ node src/workonline/cli.ts check test/fixtures/workonline-run.json  # board, res
 | Secret-shape rejection on every write | `src/secrets/detect.ts` | Done (pattern list; extend per adopter) |
 | Product registration model + registry (`ProductRegistry` from `access/interface.ts`) | `src/registry/product.ts` | In-memory only. Cost center and biller appear only when the cost module is listed |
 | Ad hoc small-work triage: record the product that owns the request's repo | `src/triage/` | In-memory; fallback product when the repo is unclaimed |
-| DoR checker (schema, observable criteria, signers per config) | `src/dor/` | Done |
+| DoR checker (schema, observable criteria, signers per config) | `src/dor/` | Done; checks layer tags and front-end Ready/Done checks |
 | Grooming role views and explicit-instruction approval posting | `src/grooming/` | Done; counting approvals is the approve slice |
 | UX grooming (new-screen classify, UX criteria, mockup request) | `src/uxgroom/` | Done; runs only when `fleet.uxDesigner` is set |
 | Work-online checker (board column vs real state, resume from GitHub, stop if nowhere to push) | `src/workonline/` | Done |

@@ -74,13 +74,18 @@ flowchart TD
    at start and that value is on the phase issue; otherwise Flow reports the sum of story estimates and does not
    refuse, trim, or split work to fit a clock. The PO confirms. The confirmed list, the estimate, and the time box
    (or unset) go on the phase issue. A slice is not held until the whole previous phase is accepted.
-7. **Assign.** Flow assigns one story at a time to Cody. Cody never picks up work on its own. Flow moves the
+7. **Assign.** Flow assigns one story at a time to Cody. Cody never picks up work on its own. Cody is one coder
+   for both layers. Independent stories (no dependency between them) may be assigned without waiting on each
+   other; a front-end story that consumes an API contract waits until that contract story is done or stubbed
+   ([frontend.md](frontend.md)). Flow moves the
    story's board card to In Progress once Cody owns it and the branch is pushed
    ([work-online.md](work-online.md)).
 8. **Implement.** Cody works on a branch, pushes after the first commit, and opens a draft PR on that first push
    that says `Closes #<story>`. Cody pushes after every later commit and every fix round. The PR body links the
    evidence for each acceptance criterion and keeps the handoff note current: what is done, what is next, and
-   where the branch is. If there is no remote or no permission to push, Cody stops and asks.
+   where the branch is. If there is no remote or no permission to push, Cody stops and asks. On a front-end story
+   Cody follows [frontend.md](frontend.md): component structure, accessibility, a preview link
+   (`Preview: https://…`), and a visual or browser check.
 9. **CI.** The repo's required checks run on every push. Flow moves the card to In Review when the PR is open
    for review. A send-back keeps the card In Review.
 10. **QA.** Flow asks Tessa to QA the story PR (`qa-requested`). Tessa reports one `qa-result`

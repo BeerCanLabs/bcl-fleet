@@ -5,6 +5,11 @@ version: 2
 ref: "#42"
 epic: "#40"
 slice: B
+layer: frontend
+api_contract:
+  role: consumes
+  name: GET /orders?limit=20
+  defined_by: "#41"
 product: widget-shop
 repos: [example-org/widget-shop]
 title: Show order history on the account page
@@ -13,7 +18,7 @@ size_hours: 3
 scope:
   in: ["Account page order list (newest first, 20 max)", "Empty state"]
   out: ["Order cancellation", "Pagination beyond 20"]
-dependencies: ["#41 (orders API, merged)"]
+dependencies: ["#41 (orders API contract, merged)"]
 acceptance_criteria:
   - id: AC1
     given: a signed-in customer with 25 orders
@@ -25,7 +30,7 @@ acceptance_criteria:
     given: a signed-in customer with no orders
     when: they open /account
     then: the page shows "No orders yet" and a link to the shop
-    verify: e2e
+    verify: visual
   - id: AC3
     given: a customer who is not signed in
     when: they request /account
@@ -33,10 +38,10 @@ acceptance_criteria:
     verify: integration
 lenses:
   product: Top support request last month; smallest slice is read-only list.
-  design: New list section under the profile card; empty and loading states per design file v3.
+  design: New list section under the profile card; empty and loading states per design file v3. Accessibility WCAG 2.2 AA; keyboard and screen reader can reach each row.
   architecture: Reads existing GET /orders?limit=20; no schema change; rollback is reverting the UI commit.
   security: personal data (order history); only the owner's orders, enforced server-side. Strict review.
-  testability: Two e2e specs and one integration test; smoke check in DevSpace opens /account as the seeded test user.
+  testability: Two e2e specs, one visual check of the empty state, and one integration test; preview link on the PR; smoke check in DevSpace opens /account as the seeded test user.
 signatures:
   - role: product_owner
     signer: pat.po
