@@ -2,6 +2,7 @@
 
 - [reuse-audit.md](reuse-audit.md): what moves over from `agentic-sdlc`, by layer.
 - [rev-flip.md](rev-flip.md): jurors review the diff directly; Rev synthesizes.
+- [pin-check.md](pin-check.md): pin-only deploy pull requests skip the jury.
 - [layering.md](layering.md): product vs instance vs harness vs adopter.
 - [onboarding.md](onboarding.md): v1 onboarding flow; [it/](it/) for IT, [product-teams/](product-teams/) for product teams.
 - [ga.md](ga.md): GA intent, the GA acceptance test, working rules for reaching GA, and the current state.

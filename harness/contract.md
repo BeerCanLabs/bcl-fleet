@@ -10,8 +10,8 @@ Every wake carries exactly one event (`schemas/event.schema.json`). No polling, 
 | `epic-map-changed` | Flow | An epic map data file changes on the default branch. Flow sets `epic-map:proposed`, posts the new map on the epic, and re-checks the epic's stories: they lose Ready until the map is approved again |
 | `epic-map-approved` | Flow | The label `epic-map:approved` is applied. Flow accepts it only from a human whose role signs the product lens; otherwise it reverts the label |
 | `phase-start` / `phase-end` | Flow | The owner starts a phase, or the phase ends when each of its slices has been demoed and accepted. `phase.duration_hours` is unset unless the owner set a time box for this phase at start. A slice starts only after the slices it depends on are accepted, not after the whole previous phase |
-| `pr-opened` / `pr-updated` | Flow, Rev | A fleet PR opens or its head changes |
-| `review-requested` | Rev | Flow hands a PR to review |
+| `pr-opened` / `pr-updated` | Flow, Rev | A fleet PR opens or its head changes. A pull request in the product's deploy repo goes to Rev's pin check first (`process/pin-pull-requests.md`) |
+| `review-requested` | Rev | Flow hands a PR to review, or to the pin check when the pull request is in the deploy repo |
 | `helper-ended` | Rev | A juror run ends |
 | `check-completed` | Flow | Required CI finishes on a head |
 | `review-outcome` | Flow, Cody | Rev posts a verdict |

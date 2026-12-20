@@ -14,6 +14,10 @@ external ones (Claude Desktop, IDE agents), reads these files directly; nothing 
 Every PR, including a docs-only change, takes this path. Juror count comes only from `review.juror_count` (`0` = Rev
 reviews alone). There is no docs-only merge exception.
 
+A pin-only pull request in the product's deploy repo is the one exception: Rev's pin check approves it with no
+jurors, and a pin pull request with any extra change takes this jury path. See
+[pin-pull-requests.md](pin-pull-requests.md).
+
 ## Rev quality gate (see docs/rev-flip.md)
 <!-- rule-owner: dale -->
 
@@ -31,4 +35,6 @@ reviews alone). There is no docs-only merge exception.
 <!-- rule-owner: dale -->
 
 Green required checks plus an approval on the current head from a reviewer identity distinct from the author,
-carrying the verdict record. A clean rebase keeps the approval; a code-changing conflict needs a fresh review.
+carrying the verdict record. A pin-only pull request in the deploy repo may carry Rev's pin-check record in place
+of a jury verdict ([pin-pull-requests.md](pin-pull-requests.md)). A pin-check approval never merges a pull request
+outside the deploy repo. A clean rebase keeps the approval; a code-changing conflict needs a fresh review.

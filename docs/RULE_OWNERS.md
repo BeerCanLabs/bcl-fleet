@@ -36,6 +36,7 @@ Education, budgets, and spending money.
 | epic-map.md | agent | Approval gate |
 | phases.md | agent | Budget caps spend |
 | quality-dial.md | agent | Rev quality gate; Merge gate |
+| pin-pull-requests.md | agent | none |
 | tunables.md | agent | Deploy; Access and repos |
 | definition-of-done.md, phase-breakdown.md, roles.md, workflow.md | agent | none |
 | README.md, templates/ | not marked, so Dale's | |

@@ -17,7 +17,8 @@ future capability, explicitly out of v1.**
 
 1. **Criteria met.** Every acceptance criterion is met and evidenced on the PR (test name, CI link, screenshot or
    doc link), one piece of evidence per criterion.
-2. **Quality gate passed** on the merged head SHA ([quality-dial.md](quality-dial.md)). Kept nits are notes, not
+2. **Quality gate passed** on the merged head SHA ([quality-dial.md](quality-dial.md)). A pin-only deploy pull
+   request passes on Rev's pin check ([pin-pull-requests.md](pin-pull-requests.md)). Kept nits are notes, not
    blockers.
 3. **CI green** on the PR head that merged, and the default branch is not red after the merge.
 4. **Merged** by Flow at the reviewed head SHA.

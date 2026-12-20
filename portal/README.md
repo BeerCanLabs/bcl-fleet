@@ -5,7 +5,7 @@ dependency (`yaml`). Runs on Node 22.18+ with native type stripping; no build st
 
 ```
 npm install
-npm test          # node --test, 23 tests
+npm test          # node --test
 npm run typecheck # tsc --noEmit
 node src/server.ts                          # UI + JSON API stub on :8787
 node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
@@ -14,6 +14,7 @@ node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
 | Area | File | Status |
 |---|---|---|
 | Per-product config: schema, defaults, validation, clamp | `src/config/schema.ts` | Done; must match `process/tunables.md` |
+| Pin check, Flow routing, and merge on pin-check approval | `src/review/pin.ts` | Done; must match `process/pin-pull-requests.md` |
 | Config store (versioned) + resolver with last-resolved fallback | `src/config/store.ts` | In-memory and JSON-file stores done; a database store is the deployment's job |
 | Secret-shape rejection on every write | `src/secrets/detect.ts` | Done (pattern list; extend per adopter) |
 | Product registration model + registry (`ProductRegistry` from `access/interface.ts`) | `src/registry/product.ts` | In-memory only |
