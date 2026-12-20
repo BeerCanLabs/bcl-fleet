@@ -6,6 +6,9 @@ factory along.
 
 > Status: scaffold. Docs, contracts and interface stubs only. No runtime code, no secrets, no credentials.
 
+**GA intent:** what "GA" means for the fleet, the GA acceptance test, and where the fleet stands today are in
+[`docs/ga.md`](docs/ga.md).
+
 ## Product vs instance
 
 | Thing | What it is | Where it lives |
