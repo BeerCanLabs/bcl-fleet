@@ -158,7 +158,7 @@ test('the draft epic map is rendered with the map design system', async () => {
     assert.match(html, /Phase 1/);
     assert.match(html, /Phase 2/);
     assert.match(html, /Orders API/);
-    assert.match(html, /Order history page starts after Orders API is demonstrated/);
+    assert.match(html, /Order history page: after Orders API/);
     assert.doesNotMatch(html, /starts after api is demonstrated/);
     assert.doesNotMatch(visible(html), /\bLayer\b/);
     assert.doesNotMatch(html, /comment/i);

@@ -139,8 +139,8 @@ export function epicMapJson(opts: {
       return {
         from: dep,
         to: slice.id,
-        label: prior?.name ?? dep,
-        intent: `${slice.name} starts after ${prior?.name ?? dep} is demonstrated.`,
+        label: slice.name,
+        intent: `after ${prior?.name ?? dep}`,
       };
     })),
   };
