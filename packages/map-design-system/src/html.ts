@@ -550,7 +550,7 @@ export function renderHtml(map: NormalizedMap, layout: MapLayout, theme: MapThem
     : links.epicHrefs && Object.keys(links.epicHrefs).length
       ? 'Select an epic to open its epic map.'
       : 'Select an epic to read it in the sidebar.';
-  const epicComment = map.kind === 'epic-map'
+  const epicComment = map.kind === 'epic-map' && links.comments
     ? `<p><button type="button" class="epic-comment" id="comment-epic">Comment on this epic</button></p>`
     : '';
   const bodyClass = map.kind === 'initiative-map' ? 'initiative-map' : 'epic-map';

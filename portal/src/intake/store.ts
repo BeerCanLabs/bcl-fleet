@@ -1,5 +1,5 @@
 // PRD intake for a registered product. Submitting a PRD opens a session with Archie only.
-// This slice stores the pasted PRD and opens the session. It does not draft epics or maps.
+// After the PRD is accepted, Archie publishes draft epics and an epic map for the team.
 
 import { randomUUID } from 'node:crypto';
 import { assertNoSecrets } from '../secrets/detect.ts';
@@ -33,11 +33,20 @@ export class IntakeError extends Error {
 export class ArchieIntakeStore {
   private sessions = new Map<string, ArchieSession>();
 
-  open(opts: { productId: string; productName: string; actor: string; prd: string }): ArchieSession {
+  open(opts: {
+    productId: string;
+    productName: string;
+    actor: string;
+    prd: string;
+    draft?: { revision: number; epicCount: number; hasInitiative: boolean };
+  }): ArchieSession {
     const prd = opts.prd.replace(/^\uFEFF/, '').trim();
     if (!prd) throw new IntakeError('prd_required', ['paste a PRD to open a session with Archie']);
     if (prd.length > 400_000) throw new IntakeError('prd_invalid', ['the PRD is too large']);
     assertNoSecrets({ prd });
+    const draftLine = opts.draft
+      ? ` I drafted ${opts.draft.epicCount} epic${opts.draft.epicCount === 1 ? '' : 's'} and ${opts.draft.hasInitiative ? 'an initiative map with epic maps' : 'an epic map'} for the team. Draft revision ${opts.draft.revision} is published.`
+      : '';
     const session: ArchieSession = {
       id: randomUUID(),
       productId: opts.productId,
@@ -50,12 +59,27 @@ export class ArchieIntakeStore {
         { from: 'member', text: prd },
         {
           from: 'archie',
-          text: `Hi, I'm Archie. I received your PRD for ${opts.productName}. This session is with me.`,
+          text: `Hi, I'm Archie. I received your PRD for ${opts.productName}. This session is with me.${draftLine}`,
         },
       ],
     };
     this.sessions.set(session.id, session);
     return session;
+  }
+
+  attachDraft(sessionId: string, draft: { revision: number; epicCount: number; hasInitiative: boolean }): ArchieSession | null {
+    const session = this.sessions.get(sessionId);
+    if (!session) return null;
+    const reply = session.messages.find((m) => m.from === 'archie');
+    if (reply && !/Draft revision \d+ is published/.test(reply.text)) {
+      const mapWord = draft.hasInitiative ? 'an initiative map with epic maps' : 'an epic map';
+      reply.text += ` I drafted ${draft.epicCount} epic${draft.epicCount === 1 ? '' : 's'} and ${mapWord} for the team. Draft revision ${draft.revision} is published.`;
+    }
+    return session;
+  }
+
+  drop(sessionId: string): void {
+    this.sessions.delete(sessionId);
   }
 
   get(sessionId: string): ArchieSession | null {

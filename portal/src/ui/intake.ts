@@ -3,6 +3,8 @@
 import { escapeHtml, wordmarkHtml } from './html.ts';
 import type { Product } from '../registry/product.ts';
 import type { ArchieSession } from '../intake/store.ts';
+import type { DraftRevision } from '../intake/drafts.ts';
+import { readablePrdHtml } from './prd.ts';
 
 const PAGE_CSS = `
   *{box-sizing:border-box}
@@ -36,8 +38,22 @@ const PAGE_CSS = `
   .log{flex:1;padding:18px;display:flex;flex-direction:column;gap:10px}
   .msg{max-width:92%;padding:12px 14px;border-radius:14px;white-space:pre-wrap}
   .msg.member{align-self:flex-end;background:#12344a;color:#e8f1f5}
+  .msg.member.prd-msg{align-self:stretch;max-width:100%;white-space:normal}
   .msg.archie{align-self:flex-start;background:#0f3d38;color:#e8f1f5}
+  .prd h2{font-size:20px;line-height:1.3;margin:0 0 6px;color:#fff}
+  .prd h3{font-size:13px;text-transform:uppercase;letter-spacing:1px;color:#8fd8cd;margin:16px 0 8px}
+  .prd h4{font-size:14px;margin:12px 0 6px;color:#d5eef3}
+  .prd p,.prd li{margin:0 0 6px}
+  .prd ul{margin:0;padding-left:1.2rem}
+  .prd .prd-meta{color:#9fd4cc;font-size:13px}
+  .prd .outcome{margin:0 0 12px}
+  .prd .caps{list-style:none;padding:0}
+  .prd .cap{padding:10px 0;border-top:1px solid rgba(56,189,248,.12)}
   .meta{color:#8fb3c2;font-size:13px;margin:0 0 16px}
+  .draft a{font-weight:700}
+  .epics{margin:0;padding-left:1.2rem}
+  .epics li{margin:0 0 8px}
+  .history{margin:0;padding-left:1.2rem;color:#c5dde6}
 `;
 
 function shell(opts: { title: string; company: string; principal: string; isAdmin: boolean; body: string }): string {
@@ -91,7 +107,15 @@ export function productPage(opts: {
   product: Product;
   error?: string | null;
   prd?: string;
+  draft?: DraftRevision | null;
 }): string {
+  const draft = opts.draft
+    ? `<div class="card draft">
+        <h2>Draft from Archie</h2>
+        <p>Revision ${opts.draft.revision} is published for the team. ${opts.draft.epics.length} draft epic${opts.draft.epics.length === 1 ? '' : 's'}.</p>
+        <p><a href="/ui/products/${escapeHtml(opts.product.productId)}/drafts">Open the draft epics and map</a></p>
+      </div>`
+    : '';
   return shell({
     title: opts.product.name,
     company: opts.company,
@@ -101,6 +125,7 @@ export function productPage(opts: {
       <h1>${escapeHtml(opts.product.name)}</h1>
       <p class="sub">Paste a PRD to open a session with Archie. Planning starts here, with Archie.</p>
       ${opts.error ? `<div class="alert" role="alert">${escapeHtml(opts.error)}</div>` : ''}
+      ${draft}
       <div class="card">
         <h2>Submit a PRD</h2>
         <form method="post" action="/ui/products/${escapeHtml(opts.product.productId)}/prd">
@@ -111,15 +136,46 @@ export function productPage(opts: {
   });
 }
 
+function mapHref(productId: string, draft: DraftRevision): string {
+  return draft.initiative
+    ? `/ui/products/${productId}/drafts/maps/initiative`
+    : `/ui/products/${productId}/drafts/maps/epic-${draft.maps[0]?.epicNumber ?? 1}`;
+}
+
+function draftCards(productId: string, draft: DraftRevision, history: DraftRevision[]): string {
+  const epics = draft.epics.map((epic) =>
+    `<li><strong>Epic #${epic.number}: ${escapeHtml(epic.title)}</strong><br>${escapeHtml(epic.outcome)} · <a href="/ui/products/${escapeHtml(productId)}/drafts/maps/epic-${epic.number}">Open epic map</a></li>`).join('');
+  const revisions = history.map((item) =>
+    `<li>Revision ${item.revision} · draft · ${escapeHtml(item.prdTitle)} · published by Archie</li>`).join('');
+  return `
+      <div class="card draft">
+        <h2>Draft epics and map</h2>
+        <p>Archie published draft revision ${draft.revision} for the team. Status: draft.</p>
+        <p><a href="${escapeHtml(mapHref(productId, draft))}">${draft.initiative ? 'Open the draft initiative map' : 'Open the draft epic map'}</a></p>
+        <ul class="epics">${epics}</ul>
+      </div>
+      <div class="card">
+        <h2>Revision history</h2>
+        <ol class="history">${revisions}</ol>
+      </div>`;
+}
+
 export function archieSessionPage(opts: {
   company: string;
   principal: string;
   isAdmin: boolean;
   product: Product;
   session: ArchieSession;
+  draft?: DraftRevision | null;
+  history?: DraftRevision[];
 }): string {
-  const messages = opts.session.messages.map((m) =>
-    `<div class="msg ${m.from}">${escapeHtml(m.text)}</div>`).join('');
+  const messages = opts.session.messages.map((m) => {
+    if (m.from === 'member') {
+      return `<div class="msg member prd-msg">${readablePrdHtml(m.text)}</div>`;
+    }
+    return `<div class="msg ${m.from}">${escapeHtml(m.text)}</div>`;
+  }).join('');
+  const draft = opts.draft ? draftCards(opts.product.productId, opts.draft, opts.history ?? [opts.draft]) : '';
   return shell({
     title: `Archie · ${opts.product.name}`,
     company: opts.company,
@@ -136,7 +192,28 @@ export function archieSessionPage(opts: {
           </div>
         </div>
         <div class="log" id="archie-log">${messages}</div>
-      </section>`,
+      </section>
+      ${draft}`,
+  });
+}
+
+export function draftPage(opts: {
+  company: string;
+  principal: string;
+  isAdmin: boolean;
+  product: Product;
+  draft: DraftRevision;
+  history: DraftRevision[];
+}): string {
+  return shell({
+    title: `Draft · ${opts.product.name}`,
+    company: opts.company,
+    principal: opts.principal,
+    isAdmin: opts.isAdmin,
+    body: `
+      <h1>Draft epics and map</h1>
+      <p class="sub">${escapeHtml(opts.product.name)} · published by Archie for the product team.</p>
+      ${draftCards(opts.product.productId, opts.draft, opts.history)}`,
   });
 }
 

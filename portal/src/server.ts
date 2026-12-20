@@ -21,7 +21,9 @@ import { GroomingWorkspace } from './grooming/workspace.ts';
 import { formatBreakdown } from './grooming/breakdown.ts';
 import { isProductMember } from './intake/access.ts';
 import { ArchieIntakeStore, IntakeError } from './intake/store.ts';
-import { archieSessionPage, intakeForbiddenPage, productPage, productsPage } from './ui/intake.ts';
+import { DraftError, DraftStore, publicDraft, type DraftRevision } from './intake/drafts.ts';
+import { archieSessionPage, draftPage, intakeForbiddenPage, productPage, productsPage } from './ui/intake.ts';
+import { renderMapHtml, type PageLinks } from '../../packages/map-design-system/src/render.ts';
 import { InMemoryApprovalStore } from './approval/store.ts';
 import type { ApprovalInput } from './approval/count.ts';
 import { type IdentityApp, identitiesFor, installLinks } from './github/identities.ts';
@@ -140,6 +142,7 @@ export interface PortalDeps {
   approvals?: InMemoryApprovalStore;
   grooming?: GroomingWorkspace;
   intake?: ArchieIntakeStore;
+  drafts?: DraftStore;
   comments?: MapCommentStore;
 }
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
@@ -247,6 +250,68 @@ function loginPage(returnTo: string): string {
   return LOGIN.replace('value="/ui/setup"', `value="${escapeHtml(safeReturnTo(returnTo))}"`);
 }
 
+function mapLinks(productId: string, draft: DraftRevision, kind: 'initiative' | 'epic'): PageLinks {
+  if (kind === 'initiative' && draft.initiative) {
+    const epicHrefs: Record<string, string> = {};
+    for (const epic of draft.initiative.epics) {
+      epicHrefs[epic.id] = `/ui/products/${productId}/drafts/maps/epic-${epic.number}`;
+    }
+    return { epicHrefs };
+  }
+  if (draft.initiative) {
+    return {
+      initiativeHref: `/ui/products/${productId}/drafts/maps/initiative`,
+      initiativeTitle: draft.initiative.initiative.title,
+    };
+  }
+  return {};
+}
+
+function publishAfterSubmit(opts: {
+  intake: ArchieIntakeStore;
+  drafts: DraftStore;
+  productId: string;
+  productName: string;
+  actor: string;
+  prd: string;
+}): { session: ReturnType<ArchieIntakeStore['open']>; draft: DraftRevision } {
+  const opened = opts.intake.open({
+    productId: opts.productId,
+    productName: opts.productName,
+    actor: opts.actor,
+    prd: opts.prd,
+  });
+  try {
+    const draft = opts.drafts.publish({
+      productId: opts.productId,
+      sessionId: opened.id,
+      actor: opts.actor,
+      prd: opened.prd,
+    });
+    const session = opts.intake.attachDraft(opened.id, {
+      revision: draft.revision,
+      epicCount: draft.epics.length,
+      hasInitiative: Boolean(draft.initiative),
+    }) ?? opened;
+    return { session, draft };
+  } catch (err) {
+    opts.intake.drop(opened.id);
+    throw err;
+  }
+}
+
+function renderDraftMap(productId: string, draft: DraftRevision, which: string): string | null {
+  if (which === 'initiative') {
+    if (!draft.initiative) return null;
+    return renderMapHtml(draft.initiative, undefined, mapLinks(productId, draft, 'initiative'));
+  }
+  const match = /^epic-(\d+)$/.exec(which);
+  if (!match) return null;
+  const found = draft.maps.find((map) => map.epicNumber === Number(match[1]));
+  if (!found) return null;
+  return renderMapHtml(found.json, undefined, mapLinks(productId, draft, 'epic'));
+}
+
 async function readPrd(req: IncomingMessage): Promise<string> {
   const raw = await rawBody(req);
   const ctype = String(req.headers['content-type'] ?? '');
@@ -326,6 +391,7 @@ export function createPortal(deps: PortalDeps) {
   const grooming = deps.grooming ?? new GroomingWorkspace({ approvals: deps.approvals });
   const approvals = deps.approvals ?? grooming.approvals;
   const intake = deps.intake ?? new ArchieIntakeStore();
+  const drafts = deps.drafts ?? new DraftStore();
   const settings = deps.settings ?? new MemoryFleetSettingsStore();
   const adminStore = deps.adminSettings ?? new InMemoryAdminSettingsStore();
   const fetchFn = deps.fetch ?? globalThis.fetch;
@@ -606,18 +672,24 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           if (!saved) return send(res, 404, { error: 'product_not_found' });
           if (!isProductMember(saved, session.principal)) return send(res, 404, { error: 'product_not_found' });
           try {
-            const opened = intake.open({
+            const published = publishAfterSubmit({
+              intake,
+              drafts,
               productId: saved.productId,
               productName: saved.name,
               actor: session.principal,
               prd: await readPrd(req),
             });
             return send(res, 201, {
-              session: opened,
-              url: `/ui/products/${saved.productId}/archie/${opened.id}`,
+              session: published.session,
+              draft: publicDraft(published.draft),
+              history: drafts.history(saved.productId).map((item) => item.revision),
+              url: `/ui/products/${saved.productId}/archie/${published.session.id}`,
             });
           } catch (err) {
-            if (err instanceof IntakeError) return send(res, 400, { error: err.code, errors: err.errors });
+            if (err instanceof IntakeError || err instanceof DraftError) {
+              return send(res, 400, { error: err.code, errors: err.errors });
+            }
             throw err;
           }
         }
@@ -629,7 +701,31 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           if (!opened || opened.productId !== saved.productId || opened.actor !== session.principal) {
             return send(res, 404, { error: 'session_not_found' });
           }
-          return send(res, 200, { session: opened });
+          const current = drafts.current(saved.productId);
+          return send(res, 200, {
+            session: opened,
+            draft: current ? publicDraft(current) : null,
+            history: drafts.history(saved.productId).map(publicDraft),
+          });
+        }
+        if (req.method === 'GET' && parts[1] === 'products' && parts[2] && parts[3] === 'drafts' && parts.length === 4) {
+          const saved = await deps.registry.get(parts[2]);
+          if (!saved) return send(res, 404, { error: 'product_not_found' });
+          if (!isProductMember(saved, session.principal)) return send(res, 404, { error: 'product_not_found' });
+          const current = drafts.current(saved.productId);
+          if (!current) return send(res, 404, { error: 'draft_not_found' });
+          return send(res, 200, {
+            draft: publicDraft(current),
+            history: drafts.history(saved.productId).map(publicDraft),
+          });
+        }
+        if (req.method === 'GET' && parts[1] === 'products' && parts[2] && parts[3] === 'drafts' && parts[4] && parts.length === 5) {
+          const saved = await deps.registry.get(parts[2]);
+          if (!saved) return send(res, 404, { error: 'product_not_found' });
+          if (!isProductMember(saved, session.principal)) return send(res, 404, { error: 'product_not_found' });
+          const revision = drafts.get(saved.productId, Number(parts[4]));
+          if (!revision) return send(res, 404, { error: 'draft_not_found' });
+          return send(res, 200, { draft: publicDraft(revision) });
         }
         return send(res, 404, { error: 'not_found' });
       }
@@ -683,17 +779,20 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             principal: session.principal,
             isAdmin: admin,
             product,
+            draft: drafts.current(product.productId),
           }));
         }
         if (req.method === 'POST' && parts[3] === 'prd' && parts.length === 4) {
           try {
-            const opened = intake.open({
+            const published = publishAfterSubmit({
+              intake,
+              drafts,
               productId: product.productId,
               productName: product.name,
               actor: session.principal,
               prd: await readPrd(req),
             });
-            return redirect(res, `/ui/products/${product.productId}/archie/${opened.id}`);
+            return redirect(res, `/ui/products/${product.productId}/archie/${published.session.id}`);
           } catch (err) {
             const e = err as { errors?: string[]; message?: string };
             return html(res, 400, productPage({
@@ -701,6 +800,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
               principal: session.principal,
               isAdmin: admin,
               product,
+              draft: drafts.current(product.productId),
               error: (e.errors ?? [e.message ?? 'error']).join(' '),
             }));
           }
@@ -710,13 +810,35 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           if (!opened || opened.productId !== product.productId || opened.actor !== session.principal) {
             return send(res, 404, { error: 'session_not_found' });
           }
+          const current = drafts.current(product.productId);
           return html(res, 200, archieSessionPage({
             company: settings.company_name,
             principal: session.principal,
             isAdmin: admin,
             product,
             session: opened,
+            draft: current,
+            history: drafts.history(product.productId),
           }));
+        }
+        if (req.method === 'GET' && parts[3] === 'drafts' && parts.length === 4) {
+          const current = drafts.current(product.productId);
+          if (!current) return send(res, 404, { error: 'draft_not_found' });
+          return html(res, 200, draftPage({
+            company: settings.company_name,
+            principal: session.principal,
+            isAdmin: admin,
+            product,
+            draft: current,
+            history: drafts.history(product.productId),
+          }));
+        }
+        if (req.method === 'GET' && parts[3] === 'drafts' && parts[4] === 'maps' && parts[5] && parts.length === 6) {
+          const current = drafts.current(product.productId);
+          if (!current) return send(res, 404, { error: 'draft_not_found' });
+          const page = renderDraftMap(product.productId, current, parts[5]);
+          if (!page) return send(res, 404, { error: 'map_not_found' });
+          return html(res, 200, page);
         }
         return send(res, 404, { error: 'not_found' });
       }
@@ -1175,7 +1297,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (code === 'lookup_unavailable') return send(res, 503, errorBody(err));
       if (code === 'request_not_found') return send(res, 404, errorBody(err));
       const status =
-        code === 'product_not_found' || code === 'cost_not_found' || code === 'item_not_found' || code === 'grooming_not_found' || code === 'grooming_forbidden' || code === 'comment_forbidden' || code === 'comment_not_found' ? 404
+        code === 'product_not_found' || code === 'cost_not_found' || code === 'item_not_found' || code === 'grooming_not_found' || code === 'grooming_forbidden' || code === 'draft_not_found' || code === 'map_not_found' || code === 'comment_forbidden' || code === 'comment_not_found' ? 404
         : code && /billing_not_approved|billing_withdrawn|product_not_active|billing_forbidden|epic_unapproved/.test(code) ? 409
         : code && /invalid|rejected|required|module_off|forbidden|unpriced|unavailable|missing/.test(code) ? 400
         : 500;
