@@ -1,9 +1,10 @@
-// Deterministic triage for ad hoc small work: find the product from the repo and record it.
-// Size check and start check are later slices and are not performed here.
+// Deterministic triage for ad hoc small work: find the product from the repo, then
+// record Archie's size check. Start check is a later slice and is not performed here.
 
 import { randomUUID } from 'node:crypto';
 import type { ProductRegistry } from '../../../access/interface.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
+import { checkSize, type SizeAssessment, type SizeCheck } from './size.ts';
 import type { InMemorySmallWorkStore, SmallWorkRequest } from './store.ts';
 
 export const DEFAULT_FALLBACK_PRODUCT_ID = 'fallback';
@@ -77,8 +78,44 @@ export async function submitSmallWork(deps: TriageDeps, input: SmallWorkInput): 
     productId: resolved.productId,
     productSource: resolved.productSource,
     status: 'triaged',
+    inBacklog: true,
     createdAt: new Date().toISOString(),
   };
   if (body !== undefined) request.body = body;
   return deps.store.put(request);
+}
+
+/**
+ * Record Archie's size check on a triaged request.
+ * A request that fits one story stays in the backlog as `sized`.
+ * A request that is too big for one story is sent to grooming and stays in the backlog.
+ * Idempotent: a request that already has a size check returns that record unchanged.
+ * Does not start the work.
+ */
+export async function recordSizeCheck(
+  store: InMemorySmallWorkStore,
+  id: string,
+  assessment: SizeAssessment,
+): Promise<SmallWorkRequest> {
+  assertNoSecrets(assessment);
+  const existing = await store.get(id);
+  if (!existing) throw new SmallWorkError('request_not_found', ['no request with that id']);
+  if (existing.sizeCheck) return existing;
+
+  let sizeCheck: SizeCheck;
+  try {
+    sizeCheck = checkSize(assessment);
+  } catch (err) {
+    const e = err as { code?: string; errors?: string[] };
+    if (e.code === 'size_invalid') throw new SmallWorkError('size_invalid', e.errors ?? ['size assessment is invalid']);
+    throw err;
+  }
+
+  const updated: SmallWorkRequest = {
+    ...existing,
+    sizeCheck,
+    status: sizeCheck.fitsOneStory ? 'sized' : 'grooming',
+    inBacklog: true,
+  };
+  return store.put(updated);
 }

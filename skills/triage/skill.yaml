@@ -1,6 +1,6 @@
 id: triage
-version: 0.1.0
-summary: Accept a single-story request against one repo and record the product that owns that repo. Deterministic lookup; no model. A repo in no registered product records the fallback product.
+version: 0.2.0
+summary: Accept a single-story request against one repo, record the product that owns that repo, and record Archie's size check. Deterministic lookup and sizing table; no model in the routing. A request that is too big for one story is sent to grooming and stays in the backlog. This skill does not start the work.
 needs:
   access:
     github: { permissions: { issues: read } }
@@ -17,7 +17,7 @@ actions:
         body: { type: string, maxLength: 8000 }
     outputs:
       type: object
-      required: [id, repo, title, productId, productSource, status]
+      required: [id, repo, title, productId, productSource, status, inBacklog]
       properties:
         id: { type: string }
         repo: { type: string }
@@ -25,13 +25,51 @@ actions:
         productId: { type: string }
         productSource: { enum: [registered, fallback] }
         status: { const: triaged }
+        inBacklog: { const: true }
     rules:
       - the requester does not name the product; triage finds it from the repo
       - a registered product that claims the repo is recorded with productSource registered
       - a repo in no registered product records the fallback product (instance id, default fallback)
       - lookup is by exact owner/name, matched case-insensitively, and returns only the product id
       - if the registry lookup is unavailable, record nothing and start nothing (lookup_unavailable)
+      - the recorded request stays in the backlog
       - this action does not size the request and does not start the work
+  sizeCheck:
+    inputs:
+      type: object
+      required: [id, scope, effort, risk, rationale]
+      properties:
+        id: { type: string }
+        scope: { enum: [single-change, multi-change, cross-repo] }
+        effort: { enum: [hours, days, weeks] }
+        risk: { enum: [low, medium, high] }
+        rationale: { type: string, minLength: 1, maxLength: 2000 }
+        splitSuggested: { type: boolean }
+    outputs:
+      type: object
+      required: [id, repo, title, productId, productSource, status, inBacklog, sizeCheck]
+      properties:
+        id: { type: string }
+        status: { enum: [sized, grooming] }
+        inBacklog: { const: true }
+        sizeCheck:
+          type: object
+          required: [checkedBy, scope, effort, risk, rationale, splitSuggested, size, fitsOneStory, route]
+          properties:
+            checkedBy: { const: archie }
+            size: { enum: [S, M, L, XL] }
+            fitsOneStory: { type: boolean }
+            route: { enum: [one-story, grooming] }
+    rules:
+      - Archie supplies the assessment; the skill sizes and routes it with a fixed table
+      - S is one change, hours, not high risk; M is one change over days or at high risk; L is several changes or weeks; XL is more than one repo
+      - a request fits one story when size is S or M and Archie did not suggest splitting it
+      - a request that fits one story is recorded as sized and stays in the backlog
+      - a request that is too big for one story (L, XL, or split suggested) is sent to grooming, rejected for execution on this path, and stays in the backlog
+      - a missing or invalid assessment records nothing new (size_invalid); the request stays triaged in the backlog
+      - sizeCheck is idempotent; a request that already has a size check returns that record
+      - there is no cap on how many single-story requests may sit in the backlog
+      - this action does not start the work
   get:
     inputs:
       type: object
@@ -40,12 +78,20 @@ actions:
         id: { type: string }
     outputs:
       type: object
-      required: [id, repo, title, productId, productSource, status]
+      required: [id, repo, title, productId, productSource, status, inBacklog]
+  list:
+    inputs:
+      type: object
+      properties:
+        backlog: { type: boolean }
+    outputs:
+      type: array
 errors:
   - request_invalid: repo is not owner/name, title is missing, or the body is not a single-story request against one repo
+  - size_invalid: the size assessment is missing a required field or uses a value outside the table
   - secret_rejected: a secret-shaped value was present; the location is named, the value is not echoed
   - lookup_unavailable: the product registry could not be read; nothing was recorded
   - request_not_found: no request with that id
-side_effects: [records the request and the product triage found]
-idempotency: submit creates a new request id; get is a read of that id
-reference_implementation: portal/src/triage (POST /api/small-work, GET /api/small-work/:id)
+side_effects: [records the request and the product triage found; records Archie's size check; sends a too-big request to grooming]
+idempotency: submit creates a new request id; sizeCheck on an already-checked id returns the recorded result; get and list are reads
+reference_implementation: portal/src/triage (POST /api/small-work, GET /api/small-work, GET /api/small-work/:id, POST /api/small-work/:id/size-check)
