@@ -1300,11 +1300,13 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         });
       }
 
-      // Team and config changes: the product owner on this product's team, or the recorded owner of the
-      // product (the signed-in person who registered it), even when they are not on the team.
+      // Team and config changes: the product owner on this product's team. The recorded owner (the signed-in
+      // person who registered it) may change them only while no product owner is on the team.
       const mayManageTeam = (who: string): boolean => {
-        if (Boolean(product.owner) && product.owner === who) return true;
-        return (product.team ?? []).some((m) => m.id === who && m.role === 'product_owner');
+        const members = product.team ?? [];
+        if (members.some((m) => m.id === who && m.role === 'product_owner')) return true;
+        if (members.some((m) => m.role === 'product_owner')) return false;
+        return Boolean(product.owner) && product.owner === who;
       };
       if (req.method === 'GET' && parts[3] === 'team' && parts.length === 4)
         return send(res, 200, { productId: id, team: product.team });

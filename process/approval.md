@@ -16,16 +16,22 @@ PM (`product_owner`) and the tech lead (`tech_lead`) unless a team is given.
 ## Who may change the team or the approval rule
 
 Only a signed-in person may change a product's team (`PUT /api/products/:id/team`) or its product config,
-including `approval_rule` (`PUT /api/products/:id/config`). That person must be either the **product owner on that product's team**
-(a team member whose role is `product_owner`) or the **recorded owner** of the product: the signed-in person who
-registered it through the portal, even if they named someone else as PM and are not on the team. Other team
-members, such as the tech lead or a designer, may not change the team or the approval rule. Anyone not signed in
-gets 401. A signed-in person who is neither the product owner on the team nor the recorded owner gets 403.
+including `approval_rule` (`PUT /api/products/:id/config`).
+
+- The **product owner on that product's team** (a team member whose role is `product_owner`) may change the team and the
+  approval rule.
+- The **recorded owner**, the signed-in person who registered the product, may change them only while **no
+  product owner is on the team**, so they can set the team up at the start.
+- Once a product owner is on the team, only a product owner may change the team or the approval rule. A recorded
+  owner who is not a product owner may not, including after a product owner removes them from the team.
+
+Other team members, such as the tech lead or a designer, may not change the team or the approval rule. Anyone not
+signed in gets 401. A signed-in person who may not make the change gets 403.
 
 Registration may set the team only for a signed-in person, and only for their own team: the signed-in person
-must be on the team they give. `POST /api/products` from someone not signed in ignores a `team` in the body and
-seeds the team from the PM and the tech lead. The signed-in registration route `/portal-api/products` does not
-take a team from the body; it records the signed-in person as the product's owner.
+must be on the team they give. A signed-in `POST /api/products` records the caller as the product's owner, and so does
+the signed-in registration route `/portal-api/products`, which does not take a team from the body. `POST /api/products` from someone
+not signed in ignores a `team` in the body and seeds the team from the PM and the tech lead.
 
 ## When an approval counts
 
