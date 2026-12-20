@@ -2,7 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
-import { InMemoryConfigStore } from '../src/config/store.ts';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { FileConfigStore, InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 
 test('register, configure, links and checks over HTTP', async () => {
@@ -101,4 +104,36 @@ test('quality settings page, per-product overrides, and the next review round', 
     assert.equal(still.version, 1);
     assert.equal(still.resolved.review.juror_count, 5);
   } finally { server.close(); }
+});
+
+test('registration works with the file config store used by the portal stub', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'portal-settings-'));
+  const server = createPortal({
+    registry: new InMemoryProductRegistry(),
+    configs: new FileConfigStore(dir),
+    apps: [{ identity: 'flow', appSlug: 'acme-flow' }, { identity: 'cody', appSlug: 'acme-cody' }, { identity: 'rev', appSlug: 'acme-rev' }],
+    inspector: unconfiguredInspector,
+    actor: () => 'tester',
+  });
+  await new Promise<void>((r) => server.listen(0, r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const reg = await fetch(base + '/api/products', { method: 'POST', body: JSON.stringify({ name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'tl', pm: 'pm' }) });
+    assert.equal(reg.status, 201);
+    const put = await fetch(base + '/api/products/widget-shop/config', {
+      method: 'PUT',
+      body: JSON.stringify({ review: { juror_count: 4, juror_model_tier: 'standard', max_retry_loops: 5 } }),
+    });
+    assert.equal(put.status, 200);
+    const round = (await (await fetch(base + '/api/products/widget-shop/review-rounds', { method: 'POST', body: JSON.stringify({ bytes: 4000 }) })).json()) as {
+      juror_count: number; juror_model_tier: string; max_retry_loops: number; config_version: number;
+    };
+    assert.equal(round.juror_count, 4);
+    assert.equal(round.juror_model_tier, 'standard');
+    assert.equal(round.max_retry_loops, 5);
+    assert.equal(round.config_version, 1);
+  } finally {
+    server.close();
+    await rm(dir, { recursive: true });
+  }
 });

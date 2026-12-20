@@ -65,7 +65,12 @@ export function createPortal(deps: PortalDeps) {
       if (req.method === 'GET' && parts.length === 2)
         return send(res, 200, await deps.registry.list());
       if (req.method === 'POST' && parts.length === 2) {
-        const config = resolveConfig((await deps.configs.latest('__defaults__'))?.overrides ?? {});
+        // File-backed stores only accept slug product ids, so a missing or unreadable
+        // __defaults__ record falls back to the shipped defaults.
+        let defaultOverrides: ConfigOverrides = {};
+        try { defaultOverrides = (await deps.configs.latest('__defaults__'))?.overrides ?? {}; }
+        catch { defaultOverrides = {}; }
+        const config = resolveConfig(defaultOverrides);
         const product = await deps.registry.register((await body(req)) as never, config.repos.max_per_product);
         const links = installLinks(deps.apps, identitiesFor(config.agents.optional), () => randomUUID());
         return send(res, 201, { product, installLinks: links });
