@@ -1,4 +1,4 @@
-// A locked epic map revision. Approval stores the revision the team agreed on and hands it to Flow.
+// A locked epic map revision. Approval stores the revision the team agreed on; Flow starts only when the owner tells Flow to go.
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

@@ -326,3 +326,40 @@ test('without a factory, the local stand-in handles go and says so', async () =>
     assert.match(page, /local stand-in for development/);
   } finally { await closeAll(app); }
 });
+
+test('review #117: a GET on the go address starts nothing; only POST tells Flow to go', async () => {
+  const ff = await fakeFactory();
+  const { app, base } = await startPortal(ff.url);
+  try {
+    const cookie = await factorySignIn(base);
+    const reg = await fetch(`${base}/portal-api/products`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'user:pat.po', pm: 'user:pat.po' }) });
+    assert.equal(reg.status, 201);
+    const beforePage = await (await fetch(`${base}/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
+    const beforeBox = beforePage.match(/<div class="approval-box"[\s\S]*?<\/div>/)?.[0] ?? '';
+    assert.match(beforeBox, /Then a team member whose role holds decision authority tells Flow to go/);
+    assert.doesNotMatch(beforeBox, /hands the map to Flow/);
+    const approve = await fetch(`${base}/api/products/widget-shop/maps/${MAP}/approve`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ revision: 1 }) });
+    assert.equal(approve.status, 201);
+    const before = ff.calls.filter((c) => c.method === 'POST').length;
+    const g = await fetch(`${base}/api/products/widget-shop/maps/${MAP}/go`, { headers: { cookie }, redirect: 'manual' });
+    assert.equal(g.status, 405);
+    assert.equal(ff.calls.filter((c) => c.method === 'POST').length, before);
+    const page = await (await fetch(`${base}/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
+    assert.match(page, /id="flow-go"/);
+    assert.doesNotMatch(page, /hands the map to Flow\./);
+  } finally { await closeAll(app, ff.server); }
+});
+
+test('review #117: two goes that arrive together start Flow once', async () => {
+  const ff = await fakeFactory();
+  const { app, base } = await startPortal(ff.url);
+  try {
+    const cookie = await factorySignIn(base);
+    await registerAndApprove(base, cookie);
+    const before = ff.calls.filter((c) => c.path.endsWith('/wake')).length;
+    const [a, b] = await Promise.all([go(base, cookie), go(base, cookie)]);
+    assert.equal(a.status, 200);
+    assert.equal(b.status, 200);
+    assert.equal(ff.calls.filter((c) => c.path.endsWith('/wake')).length, before + 1);
+  } finally { await closeAll(app, ff.server); }
+});

@@ -534,6 +534,8 @@ export function createPortal(deps: PortalDeps) {
         visibility,
       }));
 
+  /** Goes in progress, per locked map, so concurrent goes start Flow once (docs/flow-handoff.md). */
+  const goInFlight = new Map<string, Promise<void>>();
   const comments = deps.comments ?? new MapCommentStore();
   const revisions = deps.revisions ?? new MapRevisionStore();
   const locks = deps.locks ?? new MapLockStore();
@@ -1392,12 +1394,17 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
 
 
       // The owner's go (docs/flow-handoff.md): after approval locked the map, the owner tells Flow to go.
-      if (parts[3] === 'maps' && parts[5] === 'go' && parts.length === 6 && (req.method === 'POST' || req.method === 'GET')) {
+      if (parts[3] === 'maps' && parts[5] === 'go' && parts.length === 6 && req.method !== 'POST') {
+        // Only POST is the go: a GET from a linked or pasted address must not start Flow.
+        res.setHeader('allow', 'POST');
+        return send(res, 405, { error: 'method_not_allowed', errors: ['tell Flow to go with the Tell Flow to go button (POST)'] });
+      }
+      if (parts[3] === 'maps' && parts[5] === 'go' && parts.length === 6 && req.method === 'POST') {
         const actor = session?.principal ?? '';
         const team = product.team ?? [];
         const mapId = parts[4] ?? '';
         const back = `/ui/products/${id}/maps/${mapId}`;
-        const wantsPage = req.method === 'GET' || String(req.headers['content-type'] ?? '').includes('application/x-www-form-urlencoded');
+        const wantsPage = String(req.headers['content-type'] ?? '').includes('application/x-www-form-urlencoded');
         const fail = (status: number, error: string, message: string) => wantsPage && !session
           ? html(res, 401, signInPage(back))
           : send(res, status, { error, errors: [message] });
@@ -1410,6 +1417,28 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const authority = holdsDecisionAuthority(team, actor, config.approval_rule.roles);
         if (!authority.allowed)
           return send(res, 403, { error: 'go_refused', errors: [authority.reason || 'only a team member whose role holds decision authority may tell Flow to go'] });
+        // Two goes that arrive together start Flow once: the second waits for the first and returns its record.
+        const goKey = `${id}::${mapId}`;
+        const earlier = goInFlight.get(goKey);
+        if (earlier) {
+          await earlier;
+          const lock = locks.get(id, mapId);
+          if (!lock)
+            return send(res, 409, { error: 'map_not_approved', errors: ['approve the map before you tell Flow to go'] });
+          if (wantsPage) return redirect(res, back);
+          return send(res, lock.flow.state === 'failed' ? 502 : 200, {
+            productId: id,
+            mapId,
+            revision: lock.revision,
+            alreadyStarted: Boolean(lock.flow.runId) && lock.flow.state !== 'failed',
+            flow: lock.flow,
+            runner: isFactoryFlowRunner(flowRunner) ? 'factory' : 'local-stand-in',
+            href: back,
+          });
+        }
+        let releaseGo = () => {};
+        goInFlight.set(goKey, new Promise<void>((resolve) => { releaseGo = resolve; }));
+        try {
         const lock = locks.get(id, mapId);
         if (!lock)
           return send(res, 409, { error: 'map_not_approved', errors: ['approve the map before you tell Flow to go'] });
@@ -1449,6 +1478,10 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           runner: isFactoryFlowRunner(flowRunner) ? 'factory' : 'local-stand-in',
           href: back,
         });
+        } finally {
+          goInFlight.delete(goKey);
+          releaseGo();
+        }
       }
 
       if (parts[3] === 'maps' && parts[5] === 'send-to-archie' && parts.length === 6 && req.method === 'POST') {

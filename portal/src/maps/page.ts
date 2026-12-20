@@ -38,7 +38,7 @@ export function mapsIndexPage(opts: {
 <body>
   <p><a href="/ui/products/${escapeHtml(opts.productId)}">Back to the product</a> · <a href="/ui/setup">Set up a product</a></p>
   <h1>Maps for ${escapeHtml(opts.productName)}</h1>
-  <p>Signed in as ${escapeHtml(opts.actor)}. Open a map to review it. Any team member can comment on epics, slices, demos, and dependencies. Send those comments to Archie to publish a revised epic map. Only a team member whose role holds decision authority can approve the revision the team agreed on. Approval locks that stored revision and hands it to Flow. Review stays in this portal.</p>
+  <p>Signed in as ${escapeHtml(opts.actor)}. Open a map to review it. Any team member can comment on epics, slices, demos, and dependencies. Send those comments to Archie to publish a revised epic map. Only a team member whose role holds decision authority can approve the revision the team agreed on. Approval locks that stored revision. Then a team member whose role holds decision authority tells Flow to go. Review stays in this portal.</p>
   <ul>${items}</ul>
 </body>
 </html>
