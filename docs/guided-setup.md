@@ -139,7 +139,7 @@ that environment can be per product ([ga.md](ga.md), "What setup includes";
 Flow's chat, when a product is registered. The answers are written to the same per-product environment record
 that `node thanos/cli.ts env set` writes, so Thanos's commands and the portal read one record.
 
-After **Save** on a product (P8), once Flow's run has finished or failed, the chat continues for a fleet admin:
+After **Save** on a product (P8), once the chat has shown Flow's status for the run it started (started, running, finished or failed), the chat continues for a fleet admin. It does not wait for Flow's run to finish:
 
 | # | Question | Structured answers | Saves |
 |---|---|---|---|
@@ -175,7 +175,7 @@ The readiness list uses the real checks, never a fixed "Not checked yet":
 
 - **Thanos cloud credentials and environment.** For every product registered in the portal, the portal runs the
   same check as `node thanos/cli.ts readiness --product <product>`. Each product is listed with its state and
-  reason. The item's own state is **Not configured** when no product is registered or some registered product has
+  reason, each starting with that product's own state (for example `notes-site: Not checked: ...`). The item's own state is **Not configured** when no product is registered or some registered product has
   no environment recorded; otherwise the worst state among the products: **Not reachable** before
   **Not checked** before **Ready**. It is **Ready** only when every registered product has an environment
   recorded, its credential reference resolves and the cloud accepts it.
