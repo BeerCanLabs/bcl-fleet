@@ -57,10 +57,10 @@ test('install plans, applies through the factory API, parks on approvals, and a 
     const again = await runFleet(['upgrade', '--url', factory.url, '--yes'], second.io, ctx);
     assert.equal(again, 4, second.stderr + second.stdout);
     const creates = factory.writes.filter((w) => w.method === 'POST' && w.path === '/api/v1/agents').length;
-    assert.equal(creates, 3);
+    assert.equal(creates, 6);
     assert.ok(factory.writes.length >= writesAfterFirst);
 
-    for (const id of ['acme-flow', 'acme-cody', 'acme-rev']) {
+    for (const id of ['acme-flow', 'acme-cody', 'acme-rev', 'acme-archie', 'acme-tessa', 'acme-thanos']) {
       factory.grantApp(id, ['acme/web'], [`github-app-${id.slice(5)}-id`, `github-app-${id.slice(5)}-private-key`, 'discord-bot-token']);
     }
     const third = captureIo();
@@ -94,17 +94,17 @@ test('standalone install discovers auth, signs in with a device code, and plans'
   });
 });
 
-test('interactive install asks for agents, repos, apps, models and chat surfaces', async () => {
+test('interactive install asks for repos, apps, models and chat surfaces', async () => {
   await withFactory({}, async (factory) => {
     const questions: string[] = [];
     const answers = [
       'acme',
-      '',
       'acme/web',
-      '',
-      '',
-      '',
+      '', '', '', '', '', '',
       'model-economy',
+      'model-standard',
+      'model-standard',
+      'model-standard',
       'model-standard',
       'model-standard',
       'discord',

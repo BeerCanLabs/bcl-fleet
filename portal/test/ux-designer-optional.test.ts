@@ -20,7 +20,7 @@ test('a fleet without the UX Designer skips grooming and the verdict on a UI sto
   assert.deepEqual(off.ux_grooming_errors, []);
   assert.deepEqual(off.verdict, { run: false, reason: 'ux-designer-unset' });
   assert.equal(off.identities.includes('uxDesigner'), false);
-  assert.deepEqual(off.identities, ['flow', 'cody', 'rev']);
+  assert.deepEqual(off.identities, ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos']);
 });
 
 test('a fleet without the UX Designer reviews a UI pull request as it does today', () => {

@@ -43,6 +43,11 @@ async function writeOne(t: FactoryTransport, w: PlanWrite): Promise<string> {
     if (put.status !== 200) throw new Error(`models for ${w.id} failed (HTTP ${put.status})`);
     return 'updated';
   }
+  if (w.kind === 'name' && w.name) {
+    const put = await t.request('PUT', `/api/v1/agents/${encodeURIComponent(w.id)}/name`, { name: w.name });
+    if (put.status !== 200) throw new Error(`display name for ${w.id} failed (HTTP ${put.status})`);
+    return 'updated';
+  }
   if (w.kind === 'helper-create') {
     const existing = await t.request('GET', `/api/v1/registry/subagents/${encodeURIComponent(w.id)}`);
     if (existing.status === 200) return 'kept';
@@ -59,7 +64,7 @@ async function writeOne(t: FactoryTransport, w: PlanWrite): Promise<string> {
   return 'skipped';
 }
 
-const ORDER: PlanWrite['kind'][] = ['agent-create', 'helper-create', 'policy', 'models', 'skill-adopt'];
+const ORDER: PlanWrite['kind'][] = ['agent-create', 'helper-create', 'name', 'policy', 'models', 'skill-adopt'];
 
 export async function applyFleet(opts: { plan: FleetPlan; transport: FactoryTransport; lastApplied?: LastApplied }): Promise<ApplyResult> {
   const { plan, transport } = opts;

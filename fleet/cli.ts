@@ -35,7 +35,7 @@ export async function run(argv: string[], io: {
     return 2;
   }
   try {
-    await installFleet({
+    const result = await installFleet({
       factoryUrl: args[0]!,
       fleet: loadOptionalFleet(),
       io: {
@@ -43,7 +43,7 @@ export async function run(argv: string[], io: {
         err: (t) => io.stderr.write(`${t}\n`),
       },
     });
-    return 0;
+    return result.code;
   } catch (e) {
     io.stderr.write(`${e instanceof Error ? e.message : String(e)}\n`);
     return 1;

@@ -10,11 +10,16 @@ export interface FakeFactoryOptions {
   surfaces?: string[];
   skillsAutoAdopt?: boolean;
   verifyOk?: boolean;
+  /** Registry rows that are not fleet agents, e.g. house staff. */
+  registryExtra?: Array<Record<string, unknown>>;
+  defaultModel?: string;
 }
 
 interface Agent {
   id: string;
   name?: string;
+  houseStaff?: boolean;
+  state?: string;
   soul?: string;
   policy: Record<string, unknown>;
   models: { currentModel?: string; models: string[] };
@@ -35,7 +40,12 @@ export class FakeFactory {
   pendingDevice = 'device-code-1';
 
   constructor(opts: FakeFactoryOptions = {}) {
-    this.opts = { allowAdmit: true, actor: 'user:admin', skillsAutoAdopt: true, verifyOk: true, ...opts };
+    this.opts = {
+      allowAdmit: true, actor: 'user:admin', skillsAutoAdopt: true, verifyOk: true,
+      // The factory house staff Chuck Finley is admitted by default.
+      registryExtra: [{ id: 'finley', name: 'Chuck Finley', houseStaff: true, state: 'PENDING_DEPLOY' }],
+      ...opts,
+    };
     this.server = createServer((req, res) => { void this.handle(req, res); });
   }
 
@@ -137,20 +147,26 @@ export class FakeFactory {
 
     if (!this.authed(req) && path.startsWith('/api/')) return this.json(res, 401, { error: 'unauthorized' });
 
-    if (path === '/api/v1/whoami') return this.json(res, 200, { actor: this.opts.actor, principal: this.opts.actor, privileges: { fleet: ['agents.create'] } });
+    if (path === '/api/v1/whoami') return this.json(res, 200, { actor: this.opts.actor, principal: this.opts.actor, company: 'acme', privileges: { fleet: ['agents.create'] } });
     if (path === '/api/v1/authz/check') {
       const privilege = url.searchParams.get('privilege');
       const allowed = this.opts.allowAdmit !== false || privilege === 'models.read';
       return this.json(res, 200, { allowed: this.opts.allowAdmit === false ? privilege === 'models.read' : true, requiredRole: allowed ? undefined : 'admin' });
     }
     if (path === '/api/v1/models') {
-      return this.json(res, 200, { items: this.opts.catalog ?? [
+      return this.json(res, 200, { ...(this.opts.defaultModel ? { default: this.opts.defaultModel } : {}), items: this.opts.catalog ?? [
         { id: 'model-economy', tier: 'economy', approved: true, price: { outputPerMTok: 1 } },
         { id: 'model-standard', tier: 'standard', approved: true, price: { outputPerMTok: 8 } },
       ] });
     }
     if (path === '/api/v1/connections') return this.json(res, 200, { items: (this.opts.surfaces ?? ['discord', 'slack', 'buzz']).map((id) => ({ id, provider: id })) });
     if (path === '/api/v1/health') return this.json(res, 200, { release: '2026.12.3', version: '2026.12.3' });
+    if (path === '/api/v1/registry/agents' && method === 'GET') {
+      return this.json(res, 200, [
+        ...[...this.agents.values()].map((a) => ({ id: a.id, name: a.name, ...(a.houseStaff ? { houseStaff: true } : {}), ...(a.state ? { state: a.state } : {}) })),
+        ...(this.opts.registryExtra ?? []),
+      ]);
+    }
     if (path === '/api/v1/agents' && method === 'GET') return this.json(res, 200, { items: [...this.agents.values()].map((a) => ({ id: a.id, name: a.name })) });
     if (path === '/api/v1/agents' && method === 'POST') {
       this.writes.push({ method, path });
@@ -175,6 +191,14 @@ export class FakeFactory {
     if (m) {
       const h = this.helpers.get(decodeURIComponent(m[1]!));
       return h ? this.json(res, 200, h) : this.json(res, 404, { error: 'not_found' });
+    }
+    m = /^\/api\/v1\/agents\/([^/]+)\/name$/.exec(path);
+    if (m && method === 'PUT') {
+      const a = this.agents.get(decodeURIComponent(m[1]!));
+      if (!a) return this.json(res, 404, { error: 'not_found' });
+      this.writes.push({ method, path });
+      a.name = String(body.name ?? a.name);
+      return this.json(res, 200, { id: a.id, name: a.name });
     }
     m = /^\/api\/v1\/agents\/([^/]+)\/policy$/.exec(path);
     if (m) {

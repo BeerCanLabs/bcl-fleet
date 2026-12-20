@@ -27,10 +27,4 @@ export function fleetIds(company: string): Record<FleetRole, string> & { juror: 
   return { ...ids, juror: jurorId(company) };
 }
 
-/** Turn a factory host or org label into a company slug. Never falls back to a publisher name. */
-export function companyFromHost(host: string): string {
-  const label = host.split(':')[0]?.split('.')[0] ?? '';
-  const slug = label.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 41);
-  if (COMPANY_SLUG.test(slug) && slug !== 'www' && slug !== 'api' && slug !== 'factory') return slug;
-  return 'fleet';
-}
+export { companyFromHost } from './company.ts';

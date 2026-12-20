@@ -15,7 +15,7 @@ import type { InstallationInspector } from '../src/github/validate.ts';
 const greenInspector: InstallationInspector = {
   installation: async () => ({
     installed: true,
-    permissions: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read' },
+    permissions: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'write', actions: 'read' },
   }),
   probe: async () => ({ ok: true }),
 };

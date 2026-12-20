@@ -103,7 +103,7 @@ export interface PlanCheck {
 }
 
 export interface PlanWrite {
-  kind: 'agent-create' | 'policy' | 'models' | 'helper-create' | 'skill-adopt';
+  kind: 'agent-create' | 'policy' | 'models' | 'helper-create' | 'skill-adopt' | 'name';
   id: string;
   role?: string;
   record?: Record<string, unknown>;
@@ -111,6 +111,7 @@ export interface PlanWrite {
   models?: { currentModel: string; models: string[] };
   helper?: FleetHelper;
   skill?: { id: string; version: string };
+  name?: string;
 }
 
 export interface FleetPlan {

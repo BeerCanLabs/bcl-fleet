@@ -1,6 +1,10 @@
 # Fleet installer
 
-Installs the SDLC fleet onto an **existing** Agent Factory through the factory API. It needs the factory URL and an admin sign-in. It needs no cloud credentials and no Terraform.
+Installs the SDLC fleet onto an **existing** Agent Factory through the factory API. It runs the one install path
+([`docs/it/install-path.md`](../docs/it/install-path.md)), the same install as `node fleet/cli.ts <factory-url>`:
+the six fleet agents Flow, Archie, Cody, Rev, Tessa and Thanos, each with a model from the factory catalog and its
+own GitHub App plan, and the check that Chuck Finley is available from the factory house staff. It never registers
+Finley as a fleet agent. It needs the factory URL and an admin sign-in. It needs no cloud credentials and no Terraform.
 
 This is the `fleet` command for the factory command-line tool (`factory fleet install | upgrade | status`). The factory CLI loads it as a command module (`run(argv, io, ctx)`). It can also run on its own:
 
@@ -55,24 +59,9 @@ When the factory CLI already has a session, it passes `ctx.request` and the inst
 - Answers files, plans, logs and `--json` output are refused if they contain a secret-shaped value.
 - See [`process/secrets-rule.md`](../process/secrets-rule.md) and [`access/secrets.md`](../access/secrets.md).
 
-## Tessa install path
+## Tessa install path (retired)
 
-Installs Tessa onto a factory through the factory API. This slice verifies the path against a local
-factory double. It does not deploy to a live factory.
-
-```
-npm install
-npm test
-npm run typecheck
-node src/tessa-cli.ts tessa install --url http://127.0.0.1:PORT --token double-session
-```
-
-The installer:
-
-- admits Tessa, adopts `qa`, `qa-browser` and `qa-load`, and leaves `qa.model_tier` unset
-- stores secret **reference names** only
-- refuses a non-loopback factory URL unless `--allow-live` is passed
-- is idempotent: a second install updates the same agent
-
-Open decisions stay unset: where QA sits relative to review, whether a QA failure counts toward the
-send-back limit, and which model Tessa runs on.
+The separate Tessa install path is retired. Tessa is one of the six fleet agents installed by the one install
+path ([`docs/it/install-path.md`](../docs/it/install-path.md)), with a model from the factory catalog and her
+`qa`, `qa-browser` and `qa-load` skills. `node src/tessa-cli.ts tessa install` prints that the path is retired
+and the command to use instead, and changes nothing.

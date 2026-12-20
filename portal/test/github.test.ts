@@ -12,20 +12,28 @@ const apps = [
   { identity: 'rev', appSlug: 'acme-fleet-rev' },
 ];
 
-test('one install link per identity; archie and tessa only when enabled', () => {
+test('one install link per fleet identity: Flow, Archie, Cody, Rev, Tessa and Thanos', () => {
   const links = installLinks(apps, identitiesFor([]), (id) => `nonce-${id}`);
-  assert.equal(links.length, 3);
+  assert.equal(links.length, 6);
+  assert.deepEqual(identitiesFor([]), ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos']);
+  assert.deepEqual(identitiesFor(['archie']), identitiesFor([]), 'older optional lists change nothing');
   assert.equal((links[0] as { url: string }).url, 'https://github.com/apps/acme-fleet-flow/installations/new?state=nonce-flow');
-  const withArchie = installLinks(apps, identitiesFor(['archie']), () => 'n');
-  assert.equal(withArchie.at(-1)?.identity, 'archie');
-  assert.ok('error' in (withArchie.at(-1) ?? {}));
-  const withTessa = identitiesFor(['tessa']);
-  assert.equal(withTessa.at(-1), 'tessa');
   assert.equal(REQUIRED_PERMISSIONS.tessa.pull_requests, 'write');
+  const thanosLink = links.find((l) => l.identity === 'thanos');
+  assert.ok(thanosLink && 'error' in thanosLink, 'no app slug configured yet: reported, not skipped');
+});
+
+test("Thanos's GitHub App minimum permissions: read code, PRs, checks, statuses and workflow runs; write statuses and issues; never push, approve or merge", () => {
+  assert.deepEqual(REQUIRED_PERMISSIONS.thanos, {
+    metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'read',
+  });
+  assert.notEqual(REQUIRED_PERMISSIONS.thanos.contents, 'write');
+  assert.notEqual(REQUIRED_PERMISSIONS.thanos.pull_requests, 'write');
+  assert.deepEqual(missingPermissions(REQUIRED_PERMISSIONS.thanos, { ...REQUIRED_PERMISSIONS.thanos, statuses: 'read' }), ['statuses:write']);
 });
 
 test('UX Designer identity is absent unless configured; permissions cannot merge or deploy', () => {
-  assert.deepEqual(identitiesFor([]), ['flow', 'cody', 'rev']);
+  assert.deepEqual(identitiesFor([]), ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos']);
   assert.equal(identitiesFor([], false).includes('uxDesigner'), false);
   assert.equal(identitiesFor([], true).at(-1), 'uxDesigner');
   const p = REQUIRED_PERMISSIONS.uxDesigner;
@@ -56,8 +64,8 @@ test('green check per identity', async () => {
   const insp = new FakeInspector({ flow: REQUIRED_PERMISSIONS.flow, cody: { metadata: 'read', contents: 'read' }, rev: null });
   const [r] = await validateRepos(insp, identitiesFor([]), ['example-org/widget-shop']);
   assert.equal(r?.allGreen, false);
-  assert.deepEqual(r?.identities.map((s) => s.state), ['validated', 'failed', 'not-installed']);
-  const all = new FakeInspector({ flow: REQUIRED_PERMISSIONS.flow, cody: REQUIRED_PERMISSIONS.cody, rev: REQUIRED_PERMISSIONS.rev });
+  assert.deepEqual(r?.identities.map((s) => s.state), ['validated', 'not-installed', 'failed', 'not-installed', 'not-installed', 'not-installed']);
+  const all = new FakeInspector({ ...REQUIRED_PERMISSIONS });
   assert.equal((await validateRepos(all, identitiesFor([]), ['a/b']))[0]?.allGreen, true);
   const probeFails = new FakeInspector({ flow: REQUIRED_PERMISSIONS.flow, cody: REQUIRED_PERMISSIONS.cody, rev: REQUIRED_PERMISSIONS.rev }, false);
   assert.match(JSON.stringify(await validateRepos(probeFails, ['rev'], ['a/b'])), /probe failed/);
