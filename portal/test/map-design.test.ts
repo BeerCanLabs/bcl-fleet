@@ -14,6 +14,9 @@ const MAPS = [
   'initiative-onboarding-planning.json',
   'epic-map-v2.json',
   'initiative-map.json',
+  'epic-17-small-work.json',
+  'epic-18-grooming.json',
+  'epic-40-engagement-loop.json',
 ];
 
 function boxes(layout: ReturnType<typeof renderMap>['layout']) {
@@ -96,7 +99,8 @@ test('initiative maps use Phase headings and keep Layer/Track out of the chrome'
   assert.doesNotMatch(html, /class="phase-title">Layer /);
   assert.doesNotMatch(html, /class="phase-sum">Layer /);
   assert.doesNotMatch(html, />Track</);
-  assert.match(html, /Select an epic to open the detail panel/);
+  assert.match(html, /Select an epic to read it in the sidebar/);
+  assert.doesNotMatch(html.replace(/<script[\s\S]*?<\/script>/g, ''), /\bLayer\b/);
 });
 
 test('phases are one card wide and parallel demos stack vertically', () => {
@@ -133,5 +137,7 @@ test('the demo detail panel holds demo fields from the JSON', () => {
   const html = renderMapHtml(load('epic-42-map-design-system.json'));
   assert.match(html, /id="detail-md-design"/);
   assert.match(html, /Maps look the same and stay readable even with long names/);
-  assert.match(html, /Select a demo to open the detail panel/);
+  assert.match(html, /Select a demo to read it in the sidebar/);
+  assert.match(html, /id="detail-panel"/);
+  assert.match(html, /position: sticky/);
 });

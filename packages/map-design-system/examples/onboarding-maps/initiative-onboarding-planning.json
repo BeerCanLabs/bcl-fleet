@@ -1,0 +1,123 @@
+{
+  "kind": "initiative-map",
+  "template": "initiative-map-v1",
+  "version": 1,
+  "initiative": {
+    "id": "bcl-fleet-onboarding-and-planning",
+    "title": "Product onboarding and planning",
+    "summary": "A product team sets up its product by chatting with Flow in the Product Portal, then turns a PRD into approved epics and epic maps inside the portal, with small ad hoc requests routed to the right product."
+  },
+  "approval": {
+    "required": false
+  },
+  "layers": [
+    {
+      "layer": 1,
+      "summary": "Layer 1: Flow-led product portal setup; Grooming: PRD to approved epics and maps; Small ad hoc work; Map design system and sdlc-map CLI."
+    },
+    {
+      "layer": 2,
+      "summary": "Layer 2: Product Portal engagement loop."
+    }
+  ],
+  "tracks": [
+    {
+      "id": "portal",
+      "kind": "track",
+      "name": "Portal setup and onboarding"
+    },
+    {
+      "id": "planning",
+      "kind": "track",
+      "name": "Planning and grooming"
+    },
+    {
+      "id": "maps",
+      "kind": "track",
+      "name": "Map rendering"
+    }
+  ],
+  "epics": [
+    {
+      "id": "portal-setup",
+      "title": "Flow-led product portal setup",
+      "track_id": "portal",
+      "layer": 1,
+      "summary": "A product owner sets up a new or existing product by chatting with Flow. Remaining stories: new-product repo and board, admin settings, and Save handing the product to Flow.",
+      "kind": "epic",
+      "number": 25,
+      "child_issues": [
+        "#5",
+        "#27",
+        "#29",
+        "#31"
+      ],
+      "epic_map": "epic-25-portal-setup.json",
+      "approval_state": "approved"
+    },
+    {
+      "id": "engagement-loop",
+      "title": "Product Portal engagement loop",
+      "track_id": "portal",
+      "layer": 2,
+      "summary": "Product teams submit a PRD and debate, revise and approve epics and epic maps with Archie in the portal; Flow takes over after approval.",
+      "kind": "epic",
+      "number": 40,
+      "epic_map": "epic-40-engagement-loop.json",
+      "approval_state": "proposed"
+    },
+    {
+      "id": "grooming",
+      "title": "Grooming: PRD to approved epics and maps",
+      "track_id": "planning",
+      "layer": 1,
+      "summary": "A PRD becomes approved epics and epic maps, and approvals count only from the right product-team members.",
+      "kind": "epic",
+      "number": 18,
+      "epic_map": "epic-18-grooming.json",
+      "approval_state": "proposed"
+    },
+    {
+      "id": "small-work",
+      "title": "Small ad hoc work",
+      "track_id": "planning",
+      "layer": 1,
+      "summary": "A one-story ad hoc request is triaged to the product that owns its repo, checked for size, and started only when the start check allows.",
+      "kind": "epic",
+      "number": 17,
+      "epic_map": "epic-17-small-work.json",
+      "approval_state": "proposed"
+    },
+    {
+      "id": "map-design",
+      "title": "Map design system and sdlc-map CLI",
+      "track_id": "maps",
+      "layer": 1,
+      "summary": "One versioned design system and CLI renders initiative and epic maps identically as polished interactive pages.",
+      "kind": "epic",
+      "number": 42,
+      "epic_map": "epic-42-map-design-system.json",
+      "approval_state": "proposed"
+    }
+  ],
+  "edges": [
+    {
+      "from": "portal-setup",
+      "to": "engagement-loop",
+      "label": "registered product",
+      "intent": "The engagement loop starts from a product that has been set up and registered in the portal."
+    },
+    {
+      "from": "grooming",
+      "to": "engagement-loop",
+      "label": "approval rules",
+      "intent": "In-portal approval uses the grooming rules for whose approval counts and for the current version."
+    },
+    {
+      "from": "map-design",
+      "to": "engagement-loop",
+      "label": "interactive map",
+      "intent": "Teams review a polished interactive epic map in the portal."
+    }
+  ]
+}

@@ -18,7 +18,8 @@
     "qa-gate": "node src/qa/cli.ts",
     "ux-verdict": "node src/ux/cli.ts",
     "work-online": "node src/workonline/cli.ts",
-    "setup:draft": "node src/setup/cli.ts"
+    "setup:draft": "node src/setup/cli.ts",
+    "sdlc-map": "node ../packages/map-design-system/src/cli.ts"
   },
   "dependencies": {
     "yaml": "^2.6.0"

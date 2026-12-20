@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# sdlc-map CLI: validate, build, and upgrade initiative and epic maps.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+exec node "$ROOT/packages/map-design-system/src/cli.ts" "$@"
