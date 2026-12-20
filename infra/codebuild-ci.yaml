@@ -114,6 +114,7 @@ Resources:
               commands:
                 - npm test --prefix "$CODEBUILD_SRC_DIR/portal"
                 - npm run typecheck --prefix "$CODEBUILD_SRC_DIR/portal"
+                - node --test "$CODEBUILD_SRC_DIR/fleet/test/"*.test.ts
         GitCloneDepth: 0
         ReportBuildStatus: true
         BuildStatusConfig:

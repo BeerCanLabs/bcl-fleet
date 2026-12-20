@@ -37,7 +37,7 @@ Each layer depends only on the layer below through a written contract. A skill n
 
 | Layer | Owns | Must not contain |
 |---|---|---|
-| [`process/`](process/) | Roles (Flow, Cody, Rev, Archie), workflows, epic maps, phase rules, DoR/DoD, quality dial, secrets rule | Code, tool names of a specific harness |
+| [`process/`](process/) | Roles with fixed display names (Flow (Fleet Scrum Master), Archie (Fleet Architect), Cody (Fleet Software Engineer), Rev (Fleet Code Reviewer), Tessa (Fleet QA Engineer), Thanos (Fleet CloudOps), Finley (Fleet FinOps)), workflows, epic maps, phase rules, DoR/DoD, quality dial, secrets rule | Code, tool names of a specific harness |
 | [`skills/`](skills/) | Skill definitions: DRAFT, AWS deploy, review, tally, board ops | Credentials, harness API calls, adopter config |
 | [`access/`](access/) | `token_for(identity, repos, permissions)`, secret-store interface, factory and standalone adapters | Private keys, tokens, real app ids |
 | [`harness/`](harness/) | Event schema, agent message/status schema, loop contract | Copied factory code (link to it instead) |
@@ -58,7 +58,8 @@ Each layer depends only on the layer below through a written contract. A skill n
 
 See [`MLP.md`](MLP.md): Product Portal (register products and DoR signers), DoR templates, Flow + Cody + Rev required,
 Archie optional, GitHub access through the `access/` interface, and the v1 onboarding flow in
-[`docs/onboarding.md`](docs/onboarding.md) (IT docs and product-team docs are separate).
+[`docs/onboarding.md`](docs/onboarding.md) (IT docs and product-team docs are separate). Install on an existing
+factory with one command: [`docs/it/install.md`](docs/it/install.md).
 
 ## Relationship to `agentic-sdlc`
 

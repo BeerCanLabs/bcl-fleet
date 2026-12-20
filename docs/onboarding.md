@@ -9,8 +9,11 @@ Docs are split by audience. **Product teams never see the IT docs.**
 
 ## v1 flow
 
-1. **IT sets up the fleet once.** One GitHub App per agent identity (Flow, Cody, Rev, and Archie if enabled), private
-   keys in the secrets manager, portal deployed. (IT docs only.)
+1. **IT sets up the fleet once.** One command installs the fleet on the existing factory ([it/install.md](it/install.md)).
+   The seven agents are Flow (Fleet Scrum Master), Archie (Fleet Architect), Cody (Fleet Software Engineer),
+   Rev (Fleet Code Reviewer), Tessa (Fleet QA Engineer), Thanos (Fleet CloudOps), and Finley (Fleet FinOps).
+   One GitHub App per agent identity (Flow, Cody, Rev, and Archie if enabled), private keys in the secrets manager,
+   portal deployed. (IT docs only.)
 2. **PM registers the product** in the portal and names the **tech lead**. The PM does not need to know the repos.
 3. **Tech lead signs in**, sees the products they lead, and records the repo. **v1: one repo per product.**
    Multiple repos per product are deferred.
@@ -33,4 +36,4 @@ Docs are split by audience. **Product teams never see the IT docs.**
 A product needs a GitHub repository before the tech lead can record it in the portal (step 3). Two paths:
 
 - **Path A (works now).** IT or the tech lead creates the repo outside the portal, then the tech lead links it in the portal as usual.
-- **Path B (v1 gap, not built).** Archie creates the repo during onboarding. That needs org repo-create rights on Archie's GitHub App, and the portal flow to create then record the repo. Tracked in [#5](https://github.com/BeerCanLabs/bcl-fleet/issues/5).
+- **Path B (v1 gap, not built).** Archie creates the repo during onboarding. That needs org repo-create rights on Archie's GitHub App, and the portal flow to create then record the repo. Tracked as the repo-create onboarding gap.

@@ -13,9 +13,9 @@ The smallest fleet a product owner would actually want to adopt.
    Registration is what grants the fleet access: `access/` mints tokens only for repos a registered product claims.
 2. **DoR templates.** Story, epic, epic-map and phase templates in `process/templates/` with the required fields and who signs each.
 3. **Agents.**
-   - **Required:** Flow (conductor / Scrum Master), Cody (coder), Rev (reviewer + jury).
-   - **Optional:** Archie (architect: spikes, grooming, deploy gates).
-   - Not in MLP: Thanos (ops), Finley (treasury), Tessa (QA), UX agent. They plug in later through the same contracts.
+   - **Required:** Flow (Fleet Scrum Master), Cody (Fleet Software Engineer), Rev (Fleet Code Reviewer).
+   - **Optional:** Archie (Fleet Architect: spikes, grooming, deploy gates).
+   - Not in MLP: Tessa (Fleet QA Engineer), Thanos (Fleet CloudOps), Finley (Fleet FinOps), UX agent. They plug in later through the same contracts. Finley is the fixed FinOps name.
 4. **GitHub access interface.** `access/token_for()` with a factory adapter and a standalone adapter.
 5. **v1 onboarding flow** ([docs/onboarding.md](docs/onboarding.md)): IT docs separate from product-team docs; PM
    registers the product and names the tech lead; the tech lead records one repo; the portal links to GitHub's install

@@ -8,7 +8,7 @@
 
 ## Reading the checks
 
-One row per agent (Flow, Cody, Rev, and Archie if your product enabled it):
+One row per agent (Flow (Fleet Scrum Master), Cody (Fleet Software Engineer), Rev (Fleet Code Reviewer), and Archie (Fleet Architect) if your product enabled it):
 
 | You see | Meaning | What to do |
 |---|---|---|

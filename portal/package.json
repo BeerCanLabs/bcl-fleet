@@ -8,7 +8,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test 'test/**/*.test.ts'",
+    "test": "node --test 'test/**/*.test.ts' '../fleet/test/**/*.test.ts'",
     "validate:story": "node src/dor/cli.ts",
     "epic-map": "node src/epicmap/cli.ts"
   },

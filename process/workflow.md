@@ -8,7 +8,7 @@ the Product Portal, with the default shown here.
 
 ## Actors
 
-Flow (conductor / Scrum Master), Cody (coder), Rev (reviewer, with jurors), and optionally Archie (architect).
+Flow (Fleet Scrum Master), Cody (Fleet Software Engineer), Rev (Fleet Code Reviewer, with jurors), and optionally Archie (Fleet Architect).
 See [roles.md](roles.md). The product owner (PO) and the product's DoR signers are people.
 
 ## The loop
