@@ -1,8 +1,8 @@
 <!-- rule-owner: dale -->
 # Severity rubric
 
-Jurors review a story pull request against this rubric and return findings. Rev merges those findings and tallies
-votes; Rev does not review the pull request and does not add findings of its own.
+Jurors review a story pull request, or an epic ticket, against this rubric and return findings. Rev merges those
+findings and tallies votes; Rev does not review the artifact and does not add findings of its own.
 
 | Severity | Meaning | Effect on the round |
 |---|---|---|
@@ -11,7 +11,8 @@ votes; Rev does not review the pull request and does not add findings of its own
 | **nit** | Style, naming, or a suggestion that does not affect correctness. | Posted as a note. Never sends back, never withholds approval, never counts toward `max_retry_loops`. |
 | **owner-decision** | Only the product owner can settle the question. The code can ship with a safe placeholder. This class is not a bug and not a blocker. | Never sends the pull request back and never blocks merge ([review-loop.md](review-loop.md)). |
 
-Each finding names one severity, one file, and one line. Findings apply only to files changed in the review scope.
+Each finding names one severity. On a pull request it names one file and one line, and applies only to files changed
+in the review scope. On an epic it names one section that exists on the epic.
 
 On a later round, jurors check that the previous round's kept findings are fixed and review only the lines changed
 since the previously reviewed head. A new finding on an unchanged line is refused unless it is one of those kept

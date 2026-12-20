@@ -1,8 +1,8 @@
 # The two-pass review round
 
-Status: **spec for the story-PR slice**. The process-level summary lives in `process/quality-dial.md`; the tunables
-in `process/tunables.md`. This file is the detailed design for a story pull request. Pin pull requests and epic
-reviews are later slices and are not specified here.
+Status: **spec for the story-PR slice and the epic-review slice**. The process-level summary lives in
+`process/quality-dial.md`; the tunables in `process/tunables.md`. Pin pull requests are a later slice and are not
+specified here.
 
 ## 1. Why two passes
 
@@ -114,8 +114,28 @@ A `helper-ended` event carries `repo`, `pr`, `head_sha` and the helper run id. R
 round record and confirms the pointer before acting. It does not list pull requests in every configured repo to
 find the round.
 
-## 7. Out of this slice
+## 7. Epic review
+
+An epic that passes the rest of its readiness check (fields, product lens, valid map) is reviewed before the
+product team is asked to approve it. The round is the story round, on the epic text:
+
+1. Three jurors each review the epic text. Each finding names one severity and one **section** that exists on the
+   epic (`Header`, `Outcome`, `Success measure`, or a `##` heading), not a file and line.
+2. Jurors are asked whether the outcome is one a client would pay for or expect, whether the success measure is
+   testable, whether the scope is right, and whether the slices and stories cover it.
+3. Rev merges the lists without adding or dropping a finding. Three new jurors vote. Rev tallies.
+4. A kept blocker or bug sends the epic back to Archie with the surviving findings. Nits are notes.
+5. A clean round passes the epic to the team for approval. Rev's record carries the outcome and the sha256 of the
+   reviewed text. The record counts only from Rev's identity. An edit to the epic makes the review stale.
+6. After `max_retry_loops` send-backs the epic is held for a person.
+7. A story is not Ready until its epic carries a clean review record for the epic's current text.
+
+The epic text and map are fenced as untrusted data. If the text changes during the round, the verdict is discarded.
+
+Reference implementation: `skills/review/src/epic-round.ts`, `skills/review/src/epic-flow.ts`. Demo:
+`npm run sandbox:epic --prefix portal`.
+
+## 8. Out of this slice
 
 - Pin-only pull requests (no jury).
-- Two-pass review of epics.
 - Product Portal screens for changing quality settings.

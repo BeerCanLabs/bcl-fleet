@@ -1,3 +1,4 @@
+import { hashTicketText } from '../../skills/review/src/ticket.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -29,6 +30,9 @@ const ctx = (over: Partial<EpicContext> = {}): EpicContext => ({
   epic: parseFrontMatter(epicMd),
   map: parseEpicMap(mapYaml),
   approval: { label: 'epic-map:approved', approved_version: 1 },
+  epic_markdown: epicMd,
+  // #79: an epic is Ready only after a clean Rev review of its current text.
+  review: { outcome: 'pass_to_approval', text_sha256: hashTicketText(epicMd), author: 'rev' },
   ...over,
 });
 

@@ -85,13 +85,14 @@ export function buildMerged(sources: SourceFinding[], groups: string[][]): Merge
       suggested_fix: first.suggested_fix,
       source_ids: ids,
       raised_by: raised,
+      section: first.section,
     };
   });
 }
 
 export function voterList(merged: MergedFinding[]): VoterFinding[] {
-  return merged.map(({ id, severity, file, line, finding, suggested_fix }) => ({
-    id, severity, file, line, finding, suggested_fix,
+  return merged.map(({ id, severity, file, line, finding, suggested_fix, section }) => ({
+    id, severity, file, line, finding, suggested_fix, section,
   }));
 }
 

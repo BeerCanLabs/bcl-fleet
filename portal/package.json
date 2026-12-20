@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test 'test/**/*.test.ts' '../skills/review/test/**/*.test.ts' '../fleet/test/**/*.test.ts'",
     "sandbox:round": "node ../skills/review/src/sandbox.ts",
+    "sandbox:epic": "node ../skills/review/src/epic-sandbox.ts",
     "validate:story": "node src/dor/cli.ts",
     "epic-map": "node src/epicmap/cli.ts",
     "grooming": "node src/grooming/cli.ts",

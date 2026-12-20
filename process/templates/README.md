@@ -19,9 +19,9 @@ that Flow and Cody parse; the Markdown body is for people. The header must match
    "fast", "user-friendly", "etc.") without a measurable value are rejected.
 3. **Signers:** every lens is covered by a signature from a role the product's `dor.signers` configuration requires,
    on the current `version`, with enough signers per role (`min`).
-4. **Epic gate:** the story's epic uses the epic template with an outcome, its epic map passes the epic-map validator
-   and is approved at its current version, and the story is in a slice of that map
-   ([definition-of-ready.md](../definition-of-ready.md#the-epic-gate)).
+4. **Epic gate:** the story's epic uses the epic template with an outcome, its current text has a clean two-pass
+   review from Rev, its epic map passes the epic-map validator and is approved at its current version, and the story
+   is in a slice of that map ([definition-of-ready.md](../definition-of-ready.md#the-epic-gate)).
 5. **DRAFT add-on (optional):** when fleet setup turned the DRAFT add-on on, the epic also records the architecture
    check against DRAFT, with gaps listed. When the add-on is off, this check is absent.
 

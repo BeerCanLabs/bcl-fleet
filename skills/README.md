@@ -13,7 +13,7 @@ See [SKILL_SPEC.md](SKILL_SPEC.md) for the format.
 | [pin-check/](pin-check/) | Rev's mechanical check of a pin-only deploy pull request; no jurors | contract draft |
 | [ux-verdict/](ux-verdict/) | UX verdict on a pull request that changes a screen (checklist, evidence, approve or changes requested) | contract draft |
 
-| [review/](review/) | Two-pass story PR round: juror reviews, Rev merge, new juror votes, round report | reference implementation |
+| [review/](review/) | Two-pass round on a story PR or an epic: juror reviews, Rev merge, new juror votes, round report | reference implementation |
 | [tally/](tally/) | Merge findings without adding or dropping one; tally keep/drop votes | reference implementation |
 | [open-questions/](open-questions/) | Owner questions, safe placeholders, PR listing, and the owner digest | contract draft |
 | [board-ops/](board-ops/) | Phase issue lifecycle, card moves, field updates on the product board | contract draft |

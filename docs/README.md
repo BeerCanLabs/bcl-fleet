@@ -1,7 +1,7 @@
 # docs/
 
 - [reuse-audit.md](reuse-audit.md): what moves over from `agentic-sdlc`, by layer.
-- [rev-flip.md](rev-flip.md): two-pass round — jurors review, Rev merges, new jurors vote, Rev tallies.
+- [rev-flip.md](rev-flip.md): two-pass round — jurors review, Rev merges, new jurors vote, Rev tallies. The same round reviews an epic before the team is asked to approve it.
 - [../process/ux-verdict.md](../process/ux-verdict.md): optional UX Designer verdict on pull requests that change a screen. Rev's review stays separate.
 - [review-loop.md](review-loop.md): owner questions, contradicting rounds, blocked-story wake.
 - [layering.md](layering.md): product vs instance vs harness vs adopter.

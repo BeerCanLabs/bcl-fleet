@@ -12,6 +12,8 @@ export interface Finding {
   line: number;
   finding: string;
   suggested_fix?: string;
+  /** Ticket reviews name a section; file is the section and line is 1 so the story-round merge still applies. */
+  section?: string;
 }
 
 export interface JurorReview {
@@ -33,6 +35,7 @@ export interface MergedFinding {
   source_ids: string[];
   raised_by: string[];
   kept_by?: string[];
+  section?: string;
 }
 
 export interface VoterFinding {
@@ -42,6 +45,7 @@ export interface VoterFinding {
   line: number;
   finding: string;
   suggested_fix?: string;
+  section?: string;
 }
 
 export interface Vote {
@@ -92,6 +96,31 @@ export interface VoteTask {
   round: number;
   voter: string;
   diff: string;
+  merged: VoterFinding[];
+}
+
+export interface EpicReviewTask {
+  pass: 1;
+  repo: string;
+  epic: number;
+  text_sha256: string;
+  round: number;
+  juror: string;
+  epic_text: string;
+  map_text: string;
+  sections: string[];
+  previous_kept: MergedFinding[];
+  changed_sections: string[];
+}
+
+export interface EpicVoteTask {
+  pass: 2;
+  repo: string;
+  epic: number;
+  text_sha256: string;
+  round: number;
+  voter: string;
+  epic_text: string;
   merged: VoterFinding[];
 }
 

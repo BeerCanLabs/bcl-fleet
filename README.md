@@ -61,7 +61,7 @@ Each layer depends only on the layer below through a written contract. A skill n
    A pin-only pull request in the deploy repo may merge on Rev's pin-check approval
    ([`process/pin-pull-requests.md`](process/pin-pull-requests.md)).
 4. **One phase, one phase issue.** A phase is one dependency layer of an approved epic map (the longest chain of dependent slices), not a time box. A slice starts once the slices it depends on are accepted, and each slice ends with a demo. See [`process/phases.md`](process/phases.md).
-5. **No story is Ready without an approved epic map.** See [`process/epic-map.md`](process/epic-map.md).
+5. **No story is Ready without a clean epic review and an approved epic map.** See [`process/epic-map.md`](process/epic-map.md) and [`process/quality-dial.md`](process/quality-dial.md).
 6. **No adopter blur.** BCL instance details stay in `submind-aws`; other adopters' details never enter BeerCanLabs repos.
 7. **Work happens online.** Committed means pushed, with a draft pull request on the first push. Issues are the
    backlog. Every item moves on the project board as the work moves. If there is no remote or no permission to

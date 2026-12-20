@@ -10,6 +10,8 @@ Every wake carries exactly one event (`schemas/event.schema.json`). No polling, 
 | `ux-designer-wake` | UX Designer | Flow wakes the optional UX Designer when `fleet.uxDesigner` is set. The agent starts, loads `skills/ux-designer`, and replies. It cannot merge or deploy ([process/ux-designer-live.md](../process/ux-designer-live.md)) |
 | `story-ready` | Flow | A story's DoR is fully signed and its epic gate holds (approved epic map, story in a slice) |
 | `epic-map-changed` | Flow | An epic map data file changes on the default branch. Flow sets `epic-map:proposed`, posts the new map on the epic, and re-checks the epic's stories: they lose Ready until the map is approved again |
+| `epic-ready-for-review` | Flow | An epic passes the rest of its readiness check (fields, product lens, valid map). Flow asks Rev for the two-pass epic review |
+| `epic-review-outcome` | Flow, Archie | Rev posts the epic round report. A send-back goes to Archie with the surviving findings; a clean round passes the epic to the team for approval |
 | `epic-map-approved` | Flow | The label `epic-map:approved` is applied. Flow accepts it only from a human whose role signs the product lens; otherwise it reverts the label |
 | `phase-start` / `phase-end` | Flow | The owner starts a phase, or the phase ends when each of its slices has been demoed and accepted. `phase.duration_hours` is unset unless the owner set a time box for this phase at start. A slice starts only after the slices it depends on are accepted, not after the whole previous phase |
 | `pr-opened` / `pr-updated` | Flow, Rev | A fleet PR opens or its head changes. A pull request in the product's deploy repo goes to Rev's pin check first (`process/pin-pull-requests.md`) |

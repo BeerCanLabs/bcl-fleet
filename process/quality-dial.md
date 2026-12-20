@@ -54,6 +54,14 @@ The round report names, for each finding, who raised it, each vote, and who kept
     ([review-loop.md](review-loop.md)).
 
 
+## Epic review
+<!-- rule-owner: dale -->
+
+An epic that passes the rest of its readiness check is reviewed in the same two passes before the product team is
+asked to approve it. Jurors review the epic text. Each finding names a section of the epic. Rev merges, new jurors
+vote, and Rev tallies. A kept blocker or bug goes back to Archie. A clean round passes the epic to the team.
+A story is not Ready until that epic has a clean review of its current text. Full design: `docs/rev-flip.md`.
+
 ## Merge gate
 <!-- rule-owner: dale -->
 

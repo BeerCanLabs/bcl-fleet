@@ -10,6 +10,7 @@ import { type EpicMap, checkEpicMap } from '../epicmap/validate.ts';
 import { checkUxGrooming } from '../uxgroom/groom.ts';
 import { checkStoryLayer } from './frontend.ts';
 import { type FleetConfig, FLEET_DEFAULTS, isDraftAddonOn } from '../setup/fleet-config.ts';
+import { hashTicketText } from '../../../skills/review/src/ticket.ts';
 
 const TEMPLATES = new URL('../../../process/templates/', import.meta.url);
 const loadSchema = (name: string) => JSON.parse(readFileSync(fileURLToPath(new URL(name, TEMPLATES)), 'utf8')) as Schema;
@@ -22,6 +23,12 @@ export interface EpicContext {
   map?: EpicMap;
   /** Approval state of the map: the epic issue's label and the map version the product team approved. */
   approval?: { label: 'epic-map:approved' | 'epic-map:proposed' | null; approved_version: number | null };
+  /** Full epic markdown, hashed and compared with Rev's review record. */
+  epic_markdown?: string;
+  /** Rev's two-pass review of the epic. Counted only from the Rev identity, for the current text. */
+  review?: { outcome: string; text_sha256: string; author: string };
+  /** Reviewer identity the record must come from. Default `rev`. */
+  rev_identity?: string;
 }
 
 export interface DorResult { ready: boolean; errors: string[]; warnings: string[] }
@@ -92,7 +99,14 @@ const refNumber = (ref: unknown): number | null => { const m = /^#(\d+)$/.exec(S
  * template with a business outcome, the epic's map passes the epic-map validator and the product team approved this
  * version of it, and the story sits in a slice of that map. An epic is Ready only with an approved, valid map.
  */
-export function checkEpicGate(kind: 'story' | 'epic', header: Record<string, unknown>, ctx: EpicContext): string[] {
+export function checkEpicGate(
+  kind: 'story' | 'epic',
+  header: Record<string, unknown>,
+  ctx: EpicContext,
+  opts: { requireApproval?: boolean; requireReview?: boolean } = {},
+): string[] {
+  const requireApproval = opts.requireApproval ?? true;
+  const requireReview = opts.requireReview ?? true;
   const e: string[] = [];
   const epic = kind === 'epic' ? header : ctx.epic;
   const epicRef = kind === 'epic' ? `#${String(header.number)}` : String(header.epic ?? '');
@@ -109,9 +123,12 @@ export function checkEpicGate(kind: 'story' | 'epic', header: Record<string, unk
   const r = checkEpicMap(map, Array.isArray(epic.stories) ? (epic.stories as string[]) : undefined);
   for (const x of r.errors) e.push(`epic map: ${x}`);
   if (map.epic?.number !== epic.number) e.push(`epic map is for epic #${String(map.epic?.number)}, not ${epicRef}`);
-  const ap = ctx.approval;
-  if (ap?.label !== 'epic-map:approved') e.push(`epic map is not approved (label ${ap?.label ?? 'none'}): the product team must approve it first`);
-  else if (ap.approved_version !== map.version) e.push(`epic map changed after approval (approved version ${ap.approved_version ?? 'none'}, map is version ${map.version}): not Ready until the product team approves it again`);
+  if (requireApproval) {
+    const ap = ctx.approval;
+    if (ap?.label !== 'epic-map:approved') e.push(`epic map is not approved (label ${ap?.label ?? 'none'}): the product team must approve it first`);
+    else if (ap.approved_version !== map.version) e.push(`epic map changed after approval (approved version ${ap.approved_version ?? 'none'}, map is version ${map.version}): not Ready until the product team approves it again`);
+  }
+  if (requireReview) e.push(...checkEpicReviewRecord(epicRef, ctx));
   if (kind === 'story') {
     const ref = String(header.ref ?? '');
     if (!map.stories.includes(ref)) e.push(`story ${ref} is not one of the epic map's stories`);
@@ -132,6 +149,49 @@ export function checkDraftArchitecture(kind: 'story' | 'epic', header: Record<st
     return ['epic records the architecture check against DRAFT, with gaps listed'];
   }
   return [];
+}
+
+/** Clean Rev review of the epic's current text. Missing, stale, or foreign records fail closed. */
+export function checkEpicReviewRecord(epicRef: string, ctx: EpicContext): string[] {
+  const e: string[] = [];
+  const review = ctx.review;
+  const rev = ctx.rev_identity ?? 'rev';
+  if (!review) {
+    e.push(`epic ${epicRef} has no clean review record: Rev must review the current epic text before a story is Ready`);
+    return e;
+  }
+  if (review.author !== rev) e.push(`epic ${epicRef} review record is not from the Rev identity`);
+  if (review.outcome !== 'pass_to_approval') e.push(`epic ${epicRef} review outcome is ${review.outcome}, not a clean pass to the team`);
+  if (!ctx.epic_markdown) e.push(`epic ${epicRef} text was not given: a review record cannot be matched`);
+  else if (review.text_sha256 !== hashTicketText(ctx.epic_markdown)) {
+    e.push(`epic ${epicRef} review is stale: the epic text changed after the review`);
+  }
+  return e;
+}
+
+/**
+ * Readiness that starts the epic review: fields, product lens, and a valid map.
+ * Team approval and a clean review come after the review, so they are not required here.
+ */
+export function checkEpicReadyForReview(header: Record<string, unknown>, config: ProductConfig = DEFAULTS, ctx: EpicContext = {}): DorResult {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  if (header.kind !== 'epic') errors.push('ready-for-review applies to an epic');
+  errors.push(...validateSchema(loadSchema('epic.schema.json'), header));
+  const placeholders = JSON.stringify(header).match(/<[^<>"]+>/g);
+  if (placeholders) errors.push(`unfilled template placeholders: ${[...new Set(placeholders)].slice(0, 5).join(' ')}`);
+  errors.push(...checkEpicGate('epic', header, ctx, { requireApproval: false, requireReview: false }));
+  const version = header.version as number;
+  const sigs = ((header.signatures as Signature[] | undefined) ?? []).filter((s) => s && s.version === version);
+  for (const rule of config.dor.signers) {
+    const needed = rule.lenses.filter((l) => l === 'product');
+    if (!needed.length) continue;
+    for (const lens of needed) {
+      const signers = new Set(sigs.filter((s) => s.role === rule.role && s.lenses?.includes(lens)).map((s) => s.signer));
+      if (signers.size < rule.min) errors.push(`lens ${lens}: needs ${rule.min} signature(s) from ${rule.role} on version ${version}, has ${signers.size}`);
+    }
+  }
+  return { ready: errors.length === 0, errors, warnings };
 }
 
 export function checkStoryMarkdown(markdown: string, config?: ProductConfig, ctx?: EpicContext, fleet?: FleetConfig): DorResult {

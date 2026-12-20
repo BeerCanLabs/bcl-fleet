@@ -35,11 +35,39 @@ export function parseFindings(reply: unknown, juror: string, changedFiles: strin
   });
 }
 
+function asTicketFinding(raw: unknown, index: number, juror: string, sections: string[]): Finding {
+  if (!raw || typeof raw !== 'object') throw new FindingParseError(`finding ${index} is not an object`);
+  const o = raw as Record<string, unknown>;
+  const severity = o.severity;
+  if (!SEVERITIES.includes(severity as Severity)) throw new FindingParseError(`finding ${index} has no single severity`);
+  if (typeof o.section !== 'string' || !o.section.trim()) throw new FindingParseError(`finding ${index} missing section`);
+  const section = o.section.trim();
+  if (!sections.includes(section)) throw new FindingParseError(`finding ${index} names a section the ticket does not have`);
+  if (typeof o.finding !== 'string' || !o.finding.trim()) throw new FindingParseError(`finding ${index} missing text`);
+  return {
+    id: typeof o.id === 'string' && o.id ? o.id : `${juror}-${index + 1}`,
+    severity: severity as Severity,
+    file: section,
+    line: 1,
+    section,
+    finding: o.finding,
+    suggested_fix: typeof o.suggested_fix === 'string' ? o.suggested_fix : undefined,
+  };
+}
+
+/** Parse juror findings on a ticket. Each finding names one existing section and one severity. */
+export function parseTicketFindings(reply: unknown, juror: string, sections: string[]): Finding[] {
+  const list = Array.isArray(reply) ? reply : (reply && typeof reply === 'object' && Array.isArray((reply as { findings?: unknown }).findings) ? (reply as { findings: unknown[] }).findings : null);
+  if (!list) throw new FindingParseError('reply is not a findings list');
+  return list.map((raw, i) => asTicketFinding(raw, i, juror, sections));
+}
+
 function lineChanged(changed: ChangedLine[], file: string, line: number): boolean {
   return changed.some((c) => c.file === file && Math.abs(c.line - line) <= 0);
 }
 
 function matchesKept(finding: Finding, kept: MergedFinding[]): boolean {
+  if (finding.section) return kept.some((k) => (k.section ?? k.file) === finding.section);
   return kept.some((k) => k.file === finding.file && Math.abs(k.line - finding.line) <= 5);
 }
 

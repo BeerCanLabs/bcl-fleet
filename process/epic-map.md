@@ -9,7 +9,9 @@ is not enabled) and the rules the validator enforces.
 flowchart LR
   A["Archie writes<br/>the data file"] --> B["Validator<br/>checks the rules"]
   B --> C["Renderer<br/>makes SVG + table"]
-  C --> D["Product team<br/>approves the map"]
+  C --> R["Rev runs a<br/>two-pass epic review"]
+  R -- surviving findings --> A
+  R -- clean --> D["Product team<br/>approves the map"]
   D --> E["Stories become Ready"]
   E --> F["Phases run,<br/>one demo per slice"]
 ```
@@ -165,6 +167,9 @@ flowchart LR
   until the map is approved again.
 - Stories are never planned into a phase unless they are Ready, so this gate sits in front of phase planning
   ([definition-of-ready.md](definition-of-ready.md#the-epic-gate)).
+- **Review before approval.** When the epic passes the rest of its readiness check, Flow asks Rev for a two-pass
+  review of the epic text ([quality-dial.md](quality-dial.md#epic-review)). Surviving blockers and bugs go back to
+  Archie. A clean review passes the epic to the team. The team is asked to approve only after that clean review.
 
 ## Worked example
 

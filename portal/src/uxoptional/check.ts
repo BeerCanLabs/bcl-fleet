@@ -1,3 +1,4 @@
+import { hashTicketText } from '../../../skills/review/src/ticket.ts';
 // Optionality check (process/ux-designer-optional.md).
 // Compares a fleet with the live UX Designer against one without it, on the same UI story and screen-changing PR.
 
@@ -55,6 +56,8 @@ function epicContext(): EpicContext {
     epic: parseFrontMatter(epicMd),
     map: parseEpicMap(mapYaml),
     approval: { label: 'epic-map:approved', approved_version: 1 },
+    epic_markdown: epicMd,
+    review: { outcome: 'pass_to_approval', text_sha256: hashTicketText(epicMd), author: 'rev' },
   };
 }
 

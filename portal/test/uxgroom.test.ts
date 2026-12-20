@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { resolveConfig } from '../src/config/schema.ts';
 import { parseFrontMatter, checkStoryMarkdown, type EpicContext } from '../src/dor/validate.ts';
 import { parseEpicMap } from '../src/epicmap/validate.ts';
+import { hashTicketText } from '../../skills/review/src/ticket.ts';
 import { addsNewScreen, applyUxGrooming, checkUxGrooming, shouldWakeUxDesigner } from '../src/uxgroom/groom.ts';
 
 const existing = readFileSync(new URL('../../process/templates/examples/story.example.md', import.meta.url), 'utf8');
@@ -14,6 +15,8 @@ const withUx = resolveConfig({ fleet: { uxDesigner: {} } });
 const ctx = (): EpicContext => ({
   epic: parseFrontMatter(epicMd),
   map: parseEpicMap(mapYaml),
+  epic_markdown: epicMd,
+  review: { outcome: 'pass_to_approval', text_sha256: hashTicketText(epicMd), author: 'rev' },
   approval: { label: 'epic-map:approved', approved_version: 1 },
 });
 
