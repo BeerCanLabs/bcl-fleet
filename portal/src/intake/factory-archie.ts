@@ -2,8 +2,10 @@
 // (docs/archie-intent-map.md, gap 11). The portal wakes Archie with the signed-in person's own factory
 // authorization. It never drafts the map itself on this path and never stores a token on a record.
 
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { IntentMapUpdater } from './intent-map-updater.ts';
 import type { Product } from '../registry/product.ts';
 import type { FactoryGrant, SessionStore } from '../session.ts';
 import type { FlowRunAuthorization } from '../setup/flow-run.ts';
@@ -80,6 +82,40 @@ export interface FactoryArchieOptions {
   env?: NodeJS.ProcessEnv;
   /** Resolves the intent map skill sent to Archie; defaults to the latest BeerCanLabs/intent-map main. */
   resolveIntentMap?: () => Promise<IntentMapResolution>;
+  /** The portal's background updater; its latest check is used when the lookup for this run fails. */
+  intentMapUpdater?: IntentMapUpdater;
+}
+
+/** The factory accepts a wake body of up to 256 KiB (MAX_BODY, factory packages/control-plane/src/app.ts). */
+export const FACTORY_WAKE_BODY_LIMIT = 256 * 1024;
+/** Room kept under the limit for JSON the factory or a proxy may add. */
+const WAKE_BODY_MARGIN = 8 * 1024;
+
+/**
+ * The skill files sent with SKILL.md, in groups that are left out from the end when the wake body would be too
+ * large: cli/ goes first, and references/ last. The files cli/map.py runs (core/, render/ and schemas/) are not
+ * sent: with SKILL.md they are about 260 KiB as JSON, over the factory's 256 KiB wake body limit even with no PRD.
+ */
+const SKILL_FILE_GROUPS = [['references'], ['cli']];
+
+function textFilesUnder(dir: string, root: string, out: Record<string, string>): void {
+  for (const name of readdirSync(dir).sort()) {
+    if (name === '__pycache__' || name === '.DS_Store' || name.endsWith('.pyc')) continue;
+    const f = join(dir, name);
+    if (statSync(f).isDirectory()) textFilesUnder(f, root, out);
+    else out[relative(root, f).split('\\').join('/')] = readFileSync(f, 'utf8');
+  }
+}
+
+/** The skill's references, CLI and the files the CLI runs, unchanged, from one copy of the skill. */
+export function intentMapSkillFiles(dir: string): Array<Record<string, string>> {
+  return SKILL_FILE_GROUPS.map((group) => {
+    const out: Record<string, string> = {};
+    for (const g of group) {
+      try { textFilesUnder(join(dir, g), dir, out); } catch { /* a copy without this folder sends what it has */ }
+    }
+    return out;
+  });
 }
 
 export class FactoryArchieRunner {
@@ -94,6 +130,7 @@ export class FactoryArchieRunner {
   private skillCommit?: string;
   /** Intent map resolution; defaults to the latest BeerCanLabs/intent-map main (fleet/intent-map-source.ts). */
   private readonly resolveSkill: () => Promise<IntentMapResolution>;
+  private skillDir?: string;
 
   constructor(opts: FactoryArchieOptions) {
     this.o = opts;
@@ -187,6 +224,26 @@ export class FactoryArchieRunner {
     };
   }
 
+  /**
+   * Adds the skill's references, CLI and the files the CLI runs to input.skill.files, unchanged, leaving out the
+   * groups from the end while the wake body would be over the factory's limit, and naming omitted files.
+   */
+  private fitSkillFiles(input: Record<string, unknown>): void {
+    const skill = input.skill as Record<string, unknown>;
+    const dir = this.skillDir ?? fileURLToPath(new URL('../../../skills/intent-map/', import.meta.url));
+    let groups: Array<Record<string, string>>;
+    try { groups = intentMapSkillFiles(dir); } catch { return; }
+    const size = () => Buffer.byteLength(JSON.stringify({ input }), 'utf8');
+    for (let keep = groups.length; keep >= 1; keep--) {
+      const files = Object.assign({}, ...groups.slice(0, keep)) as Record<string, string>;
+      const omitted = groups.slice(keep).flatMap((g) => Object.keys(g));
+      skill.files = files;
+      if (omitted.length) skill.filesOmitted = omitted;
+      else delete skill.filesOmitted;
+      if (size() <= FACTORY_WAKE_BODY_LIMIT - WAKE_BODY_MARGIN) return;
+    }
+  }
+
   async start(opts: { product: Product; prd: string; authorization: FlowRunAuthorization }): Promise<ArchieStartResult> {
     const result = await this.startRun(opts);
     return this.lastIntentMap ? { ...result, intentMap: this.lastIntentMap } : result;
@@ -204,11 +261,24 @@ export class FactoryArchieRunner {
       resolved = await this.resolveSkill();
       this.skillText = readFileSync(join(resolved.copy.dir, 'SKILL.md'), 'utf8');
       this.skillCommit = resolved.copy.commit;
+      this.skillDir = resolved.copy.dir;
     } catch {
-      this.skillText = undefined;
-      this.skillCommit = undefined;
+      const bg = this.o.intentMapUpdater?.latest();
+      try {
+        if (!bg) throw new Error('no background check');
+        resolved = bg;
+        this.skillText = readFileSync(join(bg.copy.dir, 'SKILL.md'), 'utf8');
+        this.skillCommit = bg.copy.commit;
+        this.skillDir = bg.copy.dir;
+      } catch {
+        resolved = undefined;
+        this.skillText = undefined;
+        this.skillCommit = undefined;
+        this.skillDir = undefined;
+      }
     }
     const input = this.input(opts.product, opts.prd, auth.principal);
+    this.fitSkillFiles(input);
     const intentMap = resolved
       ? { commit: resolved.copy.commit, version: resolved.copy.version, copy: resolved.copy.origin, upToDate: resolved.upToDate }
       : { commit: 'vendored', version: 'unknown', copy: 'vendored' as const, upToDate: false };
