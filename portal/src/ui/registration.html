@@ -14,6 +14,7 @@
   </style>
 </head>
 <body>
+  <nav><a href="/settings">Quality settings</a></nav>
   <h1>Register a product</h1>
   <p>The PM registers the product and names the tech lead. Registration is what lets the fleet's agents work on the repo.</p>
   <form id="f">
@@ -35,7 +36,7 @@
       const el = document.getElementById('result');
       if (res.ok) {
         el.className = 'ok';
-        el.textContent = 'Registered ' + out.product.productId + '. Next: open each install link and approve.\n' +
+        el.textContent = 'Registered ' + out.product.productId + '. Next: open each install link and approve, or set quality settings at /settings?product=' + out.product.productId + '.\n' +
           out.installLinks.map((l) => l.identity + ': ' + (l.url || l.error)).join('\n');
       } else {
         el.className = 'err';

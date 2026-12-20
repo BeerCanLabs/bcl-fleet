@@ -6,8 +6,9 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { type ConfigStore, FileConfigStore } from './config/store.ts';
+import { type ConfigStore, ConfigResolver, FileConfigStore, InMemoryLastResolvedLog, type LastResolvedLog } from './config/store.ts';
 import { resolveConfig, type ConfigOverrides } from './config/schema.ts';
+import { type ReviewRoundRecord, startReviewRound } from './config/review-round.ts';
 import { InMemoryProductRegistry } from './registry/product.ts';
 import { type IdentityApp, identitiesFor, installLinks } from './github/identities.ts';
 import { type InstallationInspector, validateRepos } from './github/validate.ts';
@@ -19,9 +20,12 @@ export interface PortalDeps {
   inspector: InstallationInspector;
   /** Signed-in user; stub returns a fixed id. A real deployment derives it from its IdP session. */
   actor: (req: IncomingMessage) => string;
+  /** Last resolved settings per product, used when the store is unreachable. */
+  lastResolved?: LastResolvedLog;
 }
 
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
+const SETTINGS = readFileSync(new URL('./ui/quality-settings.html', import.meta.url), 'utf8');
 
 async function body(req: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];
@@ -41,6 +45,9 @@ function errorBody(err: unknown) {
 }
 
 export function createPortal(deps: PortalDeps) {
+  const resolver = new ConfigResolver(deps.configs, deps.lastResolved ?? new InMemoryLastResolvedLog());
+  const rounds = new Map<string, ReviewRoundRecord[]>();
+
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://portal.local');
@@ -49,10 +56,21 @@ export function createPortal(deps: PortalDeps) {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return res.end(FORM);
       }
+      if (req.method === 'GET' && url.pathname === '/settings') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end(SETTINGS);
+      }
       if (parts[0] !== 'api' || parts[1] !== 'products') return send(res, 404, { error: 'not_found' });
 
+      if (req.method === 'GET' && parts.length === 2)
+        return send(res, 200, await deps.registry.list());
       if (req.method === 'POST' && parts.length === 2) {
-        const config = resolveConfig((await deps.configs.latest('__defaults__'))?.overrides ?? {});
+        // File-backed stores only accept slug product ids, so a missing or unreadable
+        // __defaults__ record falls back to the shipped defaults.
+        let defaultOverrides: ConfigOverrides = {};
+        try { defaultOverrides = (await deps.configs.latest('__defaults__'))?.overrides ?? {}; }
+        catch { defaultOverrides = {}; }
+        const config = resolveConfig(defaultOverrides);
         const product = await deps.registry.register((await body(req)) as never, config.repos.max_per_product);
         const links = installLinks(deps.apps, identitiesFor(config.agents.optional), () => randomUUID());
         return send(res, 201, { product, installLinks: links });
@@ -69,6 +87,21 @@ export function createPortal(deps: PortalDeps) {
         const v = await deps.configs.put(id, (await body(req)) as ConfigOverrides, deps.actor(req));
         return send(res, 200, { productId: id, version: v.version });
       }
+      if (req.method === 'POST' && parts[3] === 'review-rounds') {
+        const payload = (await body(req)) as { bytes?: number; lines?: number; files?: string[]; round?: number };
+        const history = rounds.get(id) ?? [];
+        const record = await startReviewRound(
+          resolver,
+          id,
+          { bytes: payload.bytes ?? 4_000, lines: payload.lines, files: payload.files },
+          payload.round ?? history.length + 1,
+        );
+        history.push(record);
+        rounds.set(id, history);
+        return send(res, 201, record);
+      }
+      if (req.method === 'GET' && parts[3] === 'review-rounds')
+        return send(res, 200, rounds.get(id) ?? []);
       if (req.method === 'GET' && parts[3] === 'install-links')
         return send(res, 200, installLinks(deps.apps, identitiesFor(config.agents.optional), () => randomUUID()));
       if (req.method === 'GET' && parts[3] === 'checks')
@@ -76,7 +109,7 @@ export function createPortal(deps: PortalDeps) {
       return send(res, 404, { error: 'not_found' });
     } catch (err) {
       const code = (err as { code?: string }).code;
-      send(res, code && /invalid|rejected/.test(code) ? 400 : 500, errorBody(err));
+      send(res, code && /invalid|rejected|unavailable/.test(code) ? 400 : 500, errorBody(err));
     }
   });
 }
