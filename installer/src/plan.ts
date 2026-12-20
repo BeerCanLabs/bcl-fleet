@@ -2,6 +2,7 @@
 // Pure: no I/O, no secrets.
 
 import { envBudget } from './factory.ts';
+import { chooseModel } from './setup-checks.ts';
 import { assertNoSecrets } from './secrets.ts';
 import type {
   Answers, CatalogModel, FleetDefinition, FleetPlan, LastApplied, LiveState, PlanCheck, PlanItem, PlanWrite,
@@ -11,8 +12,9 @@ export function agentId(company: string, role: string): string {
   return `${company}-${role}`;
 }
 
-export function selectedRoles(definition: FleetDefinition, answers: Answers) {
-  return definition.roles.filter((r) => answers.agents.includes(r.role));
+/** The one install path installs every fleet agent in the definition: Flow, Archie, Cody, Rev, Tessa and Thanos. */
+export function selectedRoles(definition: FleetDefinition, _answers?: Answers) {
+  return definition.roles;
 }
 
 function fleetConfig(answers: Answers, ids: Record<string, string>): string {
@@ -41,6 +43,10 @@ export function planFleet(opts: {
   lastApplied?: LastApplied;
   factory: string;
   actor: string;
+  /** Factory default model, when the factory reports one. */
+  defaultModel?: string;
+  /** When true, a missing answers.models entry is filled from the catalog (one-command install). */
+  autoModels?: boolean;
 }): FleetPlan {
   const { definition, answers, catalog, live, factory, actor } = opts;
   assertNoSecrets(answers);
@@ -54,19 +60,26 @@ export function planFleet(opts: {
   const configText = fleetConfig(answers, ids);
 
   for (const role of definition.roles) {
-    if (!answers.agents.includes(role.role)) {
-      if (!role.required) items.push({ op: 'skip', kind: 'agent', id: agentId(answers.company, role.role), summary: `optional agent ${role.name} is not part of this install` });
-      continue;
-    }
     const id = ids[role.role]!;
     const liveAgent = live.agents[id];
-    const modelId = answers.models[role.role];
+    const liveModelNow = liveAgent?.models?.currentModel ?? (typeof liveAgent?.policy.currentModel === 'string' ? liveAgent.policy.currentModel : undefined);
+    const requested = answers.models[role.role];
+    const choice = chooseModel({
+      catalog,
+      defaultModel: opts.defaultModel,
+      current: liveModelNow,
+      requested: opts.autoModels && requested === undefined ? undefined : requested,
+    });
+    const modelId = choice.model;
     const model = catalogModel(modelId, catalog);
-    if (!model) checks.push({ id: 'models', status: 'fail', detail: `${id}: model ${modelId ?? '(none)'} is not in the factory catalog` });
-    else if (model.approved === false || model.blocked) checks.push({ id: 'models', status: 'fail', detail: `${id}: model ${modelId} is not approved` });
+    if (!modelId || !model) {
+      checks.push({ id: 'models', status: 'fail', detail: `${id} (${role.name}) has no model: ${choice.reason}` });
+    } else {
+      checks.push({ id: 'models', status: 'ok', detail: `${id}: model ${modelId} (${choice.reason})` });
+    }
 
     const routes = [...new Set([...role.routes, ...answers.chatSurfaces.map((s) => definition.chatSurfaces.find((c) => c.id === s)?.route ?? s)])];
-    const wakeAgents = role.wakeAgents.filter((r) => answers.agents.includes(r)).map((r) => ids[r] ?? agentId(answers.company, r));
+    const wakeAgents = role.wakeAgents.filter((r) => definition.roles.some((d) => d.role === r)).map((r) => ids[r] ?? agentId(answers.company, r));
     const subagents = role.subagents.map((h) => `${answers.company}-${h}`);
     const env: Record<string, string> = {};
     if (role.env.includes('SDLC_FLEET_CONFIG')) env.SDLC_FLEET_CONFIG = configText;
@@ -101,6 +114,10 @@ export function planFleet(opts: {
         writes.push({ kind: 'policy', id, role: role.role, policy: { ...livePolicy, ...desiredPolicy, env: { ...(livePolicy.env as Record<string, string> ?? {}), ...env } } });
       } else {
         items.push({ op: 'keep', kind: 'agent', id, summary: `${id} already matches the definition` });
+      }
+      if (liveAgent.record.name !== undefined && liveAgent.record.name !== role.name) {
+        items.push({ op: 'update', kind: 'name', id, summary: `set display name ${role.name} on ${id}` });
+        writes.push({ kind: 'name', id, role: role.role, name: role.name });
       }
       const liveModel = liveAgent.models?.currentModel ?? (typeof livePolicy.currentModel === 'string' ? livePolicy.currentModel : undefined);
       if (modelId && liveModel !== modelId) {
@@ -152,12 +169,12 @@ export function planFleet(opts: {
   }
 
   const helperId = `${answers.company}-juror`;
-  if (answers.agents.includes('rev') && !live.helpers.includes(helperId) && !live.helpers.includes('juror')) {
+  if (!live.helpers.includes(helperId) && !live.helpers.includes('juror')) {
     items.push({ op: 'create', kind: 'helper', id: helperId, summary: `register juror helper ${helperId}` });
     writes.push({ kind: 'helper-create', id: helperId, helper: { ...definition.helpers[0]!, id: helperId } });
   }
 
-  const repoSets = definition.repoListRoles.filter((r) => answers.agents.includes(r)).map((r) => {
+  const repoSets = definition.repoListRoles.filter((r) => definition.roles.some((d) => d.role === r)).map((r) => {
     const id = ids[r]!;
     const env = (live.agents[id]?.policy.env as Record<string, string> | undefined)?.SDLC_FLEET_CONFIG;
     let repos = answers.repos;

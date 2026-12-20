@@ -32,7 +32,6 @@ const EXISTING_ROLE_KEYS: Record<string, FleetRole> = {
   architect: 'architect',
   'ops-leader': 'ops',
   ops: 'ops',
-  finops: 'finops',
 };
 
 export function renamePlan(company: string, fleet: unknown = {}): RenamePlan {
@@ -45,7 +44,7 @@ export function renamePlan(company: string, fleet: unknown = {}): RenamePlan {
   for (const [key, id] of Object.entries(bound)) {
     if (typeof id !== 'string' || !AGENT_ID.test(id)) throw new Error(`existing_agents.${key} must be an agent id`);
     const role = EXISTING_ROLE_KEYS[key];
-    if (!role) throw new Error(`existing_agents.${key}: only conductor, architect, ops-leader, and finops can bind to an existing agent`);
+    if (!role) throw new Error(`existing_agents.${key}: only conductor, architect, and ops-leader can bind to an existing agent`);
     skippedRoles.add(role);
     skipped.push({ role, id, reason: 'bound to an existing agent' });
   }

@@ -33,8 +33,8 @@ const githubAppSecrets = (identity: string) => [
 function roles(): FleetRole[] {
   return [
     {
-      role: 'flow', identity: 'flow', name: 'Flow', required: true, kind: 'config-only',
-      soul: 'You are Flow, the conductor of this fleet. You move work through gates on events, assign Cody, hand pull requests to Rev, and merge when the gate passes. You never write code, review, or approve a map. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.',
+      role: 'flow', identity: 'flow', name: 'Flow (Fleet Scrum Master)', required: true, kind: 'config-only',
+      soul: 'You are Flow (Fleet Scrum Master), the conductor of this fleet. You move work through gates on events, assign Cody, hand pull requests to Rev, and merge when the gate passes. You never write code, review, or approve a map. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.',
       skills: [skill('board-ops'), skill('epic-map')],
       routes: ['github', 'models'],
       wakeAgents: ['cody', 'rev', 'archie'],
@@ -45,8 +45,8 @@ function roles(): FleetRole[] {
       secretRefs: githubAppSecrets('flow'),
     },
     {
-      role: 'cody', identity: 'cody', name: 'Cody', required: true, kind: 'config-only',
-      soul: 'You are Cody, the coder of this fleet. You implement one Ready story per pull request and fix kept findings. You never approve or merge your own pull request. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.',
+      role: 'cody', identity: 'cody', name: 'Cody (Fleet Software Engineer)', required: true, kind: 'config-only',
+      soul: 'You are Cody (Fleet Software Engineer), the coder of this fleet. You implement one Ready story per pull request and fix kept findings. You never approve or merge your own pull request. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.',
       skills: [skill('board-ops')],
       routes: ['github', 'models'],
       wakeAgents: [],
@@ -57,8 +57,8 @@ function roles(): FleetRole[] {
       secretRefs: githubAppSecrets('cody'),
     },
     {
-      role: 'rev', identity: 'rev', name: 'Rev', required: true, kind: 'config-only',
-      soul: 'You are Rev, the reviewer of this fleet. You run the quality gate, post the verdict, and approve on a clean review. You never write the code you review. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.',
+      role: 'rev', identity: 'rev', name: 'Rev (Fleet Code Reviewer)', required: true, kind: 'config-only',
+      soul: 'You are Rev (Fleet Code Reviewer), the reviewer of this fleet. You run the quality gate, post the verdict, and approve on a clean review. You never write the code you review. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.',
       skills: [skill('review'), skill('tally')],
       routes: ['github', 'models'],
       wakeAgents: [],
@@ -69,8 +69,8 @@ function roles(): FleetRole[] {
       secretRefs: githubAppSecrets('rev'),
     },
     {
-      role: 'archie', identity: 'archie', name: 'Archie', required: false, kind: 'config-only',
-      soul: 'You are Archie, the architect of this fleet. You spike, groom, and write epic map data files. You never merge or approve a map. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.',
+      role: 'archie', identity: 'archie', name: 'Archie (Fleet Architect)', required: true, kind: 'config-only',
+      soul: 'You are Archie (Fleet Architect), the architect of this fleet. You spike, groom, and write epic map data files. You never merge or approve a map. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.',
       skills: [skill('epic-map')],
       routes: ['github', 'models'],
       wakeAgents: ['flow', 'rev'],
@@ -79,6 +79,33 @@ function roles(): FleetRole[] {
       modelTier: 'standard',
       github: { required: { ...READ, contents: 'read', issues: 'write' }, optional: { organization_projects: 'write' } },
       secretRefs: githubAppSecrets('archie'),
+    },
+    {
+      role: 'tessa', identity: 'tessa', name: 'Tessa (Fleet QA Engineer)', required: true, kind: 'config-only',
+      soul: 'You are Tessa (Fleet QA Engineer), the QA engineer of this fleet. You independently run a story\'s acceptance criteria on a pull request head with browser checks and load checks, post evidence, and return one qa-result. You never merge, deploy, edit the code under test, judge review, or pick up work on your own. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.',
+      skills: [skill('qa'), skill('qa-browser'), skill('qa-load')],
+      routes: ['github', 'models'],
+      wakeAgents: ['flow'],
+      subagents: [],
+      env: ['SDLC_FLEET_CONFIG'],
+      modelTier: 'standard',
+      github: { required: { ...READ, contents: 'read', pull_requests: 'write', issues: 'read' }, optional: {} },
+      secretRefs: githubAppSecrets('tessa'),
+    },
+    {
+      role: 'thanos', identity: 'thanos', name: 'Thanos (Fleet CloudOps)', required: true, kind: 'config-only',
+      soul: 'You are Thanos (Fleet CloudOps), the CloudOps agent of this fleet. You provision infrastructure, deploy, watch deploys, and diagnose problems and file tickets. You never bypass deploy approval, push code, approve, or merge. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.',
+      skills: [skill('aws-deploy')],
+      routes: ['github', 'models'],
+      wakeAgents: [],
+      subagents: [],
+      env: ['SDLC_FLEET_CONFIG'],
+      modelTier: 'standard',
+      github: {
+        required: { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'read' },
+        optional: {},
+      },
+      secretRefs: githubAppSecrets('thanos'),
     },
   ];
 }
@@ -134,7 +161,7 @@ export function validateDefinition(def: unknown): string[] {
   if (d.schema !== 1) errors.push('schema must be 1');
   if (typeof d.version !== 'string' || !/^[0-9]+\.[0-9]+\.[0-9]+/.test(d.version)) errors.push('version must be semver');
   if (typeof d.bclFleetCommit !== 'string' || d.bclFleetCommit.length < 7) errors.push('bclFleetCommit is required');
-  if (!Array.isArray(d.roles) || d.roles.length < 3) errors.push('roles must list at least Flow, Cody and Rev');
+  if (!Array.isArray(d.roles) || d.roles.length < 3) errors.push('roles must list Flow, Archie, Cody, Rev, Tessa and Thanos');
   const ids = new Set<string>();
   for (const role of (d.roles as FleetRole[] | undefined) ?? []) {
     if (!role?.role) errors.push('a role is missing role');
@@ -146,7 +173,7 @@ export function validateDefinition(def: unknown): string[] {
       if (!s?.name || /BEGIN |fk_|ghp_/.test(s.name)) errors.push(`${role?.role}: secretRefs hold names only`);
     }
   }
-  for (const need of ['flow', 'cody', 'rev']) if (!ids.has(need)) errors.push(`required role missing: ${need}`);
+  for (const need of ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos']) if (!ids.has(need)) errors.push(`required role missing: ${need}`);
   if (!Array.isArray(d.helpers)) errors.push('helpers must be a list');
   if (!Array.isArray(d.repoListRoles)) errors.push('repoListRoles must be a list');
   if (!Array.isArray(d.chatSurfaces)) errors.push('chatSurfaces must be a list');

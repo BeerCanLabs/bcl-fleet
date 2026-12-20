@@ -33,17 +33,16 @@ const SOUL: Record<FleetRole, (display: string) => string> = {
   reviewer: (d) => `You are ${d}. You run the quality gate and post the verdict. You never write the code you review.`,
   qa: (d) => `You are ${d}. You check that accepted work meets the story and the definition of done.`,
   ops: (d) => `You are ${d}. You deploy, watch, and diagnose. You never bypass deploy approval.`,
-  finops: (d) => `You are ${d}. You estimate cost and hold budget. You never spend.`,
 };
 
 export function soulFor(role: FleetRole): string {
   return SOUL[role](displayName(role));
 }
 
-/** FinOps estimate header uses the fixed name Finley. */
-export function finopsEstimateHeader(): string {
-  return `${displayName('finops')} estimate`;
-}
+/**
+ * Registration records for the six fleet agents. Finley is not among them: Chuck Finley is factory house
+ * staff for budget governance (docs/it/install-path.md). The install itself runs through installer/.
+ */
 
 export function registration(company: string, fleet: unknown = {}, warn?: (msg: string) => void): Registration {
   const cfg = acceptFleetConfig(fleet);

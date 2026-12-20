@@ -4,7 +4,7 @@
 import type { FleetIdentity, GitHubPermissions } from '../../../access/interface.ts';
 
 /** Process minimum per identity (process/roles.md). An instance may add permissions, never remove these. */
-export const REQUIRED_PERMISSIONS: Record<'flow' | 'cody' | 'rev' | 'archie' | 'uxDesigner' | 'tessa', GitHubPermissions> = {
+export const REQUIRED_PERMISSIONS: Record<'flow' | 'cody' | 'rev' | 'archie' | 'uxDesigner' | 'tessa' | 'thanos', GitHubPermissions> = {
   flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read' },
   cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read' },
   rev: { metadata: 'read', contents: 'read', pull_requests: 'write', checks: 'read', statuses: 'read' },
@@ -12,9 +12,13 @@ export const REQUIRED_PERMISSIONS: Record<'flow' | 'cody' | 'rev' | 'archie' | '
   // Comment on stories and post a UX verdict. No contents write: cannot merge. No deploy permissions.
   uxDesigner: { metadata: 'read', contents: 'read', issues: 'write', pull_requests: 'write' },
   tessa: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'read', checks: 'read', statuses: 'read' },
+  // Deploy, watchdog, diagnose-and-ticket. Reads code, pull requests, checks, statuses and workflow runs;
+  // writes commit statuses (deploy results) and issues (tickets). No contents or pull requests write: cannot push, approve or merge.
+  thanos: { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'read' },
 };
 
-export const REQUIRED_IDENTITIES: FleetIdentity[] = ['flow', 'cody', 'rev'];
+/** The six fleet agents, each with its own GitHub App (docs/it/install-path.md). */
+export const REQUIRED_IDENTITIES: FleetIdentity[] = ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'];
 
 export interface IdentityApp {
   identity: FleetIdentity;
@@ -22,8 +26,9 @@ export interface IdentityApp {
   appSlug: string;
 }
 
-export function identitiesFor(optionalAgents: string[], uxDesignerOn = false): FleetIdentity[] {
-  const ids: FleetIdentity[] = [...REQUIRED_IDENTITIES, ...optionalAgents.filter((a) => a === 'archie' || a === 'tessa')];
+/** `optionalAgents` is kept for older product configs; Archie and Tessa are fleet agents and always included. */
+export function identitiesFor(_optionalAgents: string[], uxDesignerOn = false): FleetIdentity[] {
+  const ids: FleetIdentity[] = [...REQUIRED_IDENTITIES];
   if (uxDesignerOn) ids.push('uxDesigner');
   return ids;
 }

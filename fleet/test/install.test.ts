@@ -1,130 +1,131 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import http from 'node:http';
 import { installFleet } from '../install.ts';
 import { run } from '../cli.ts';
 import { adopterVisibleHits } from '../adopter-visible.ts';
+import { FakeFactory, type FakeFactoryOptions } from '../../installer/test/fake-factory.ts';
 
-interface FakeAgent { id: string; name: string }
+const SIX = ['acme-flow', 'acme-archie', 'acme-cody', 'acme-rev', 'acme-tessa', 'acme-thanos'];
+const NAMES = [
+  'Flow (Fleet Scrum Master)',
+  'Archie (Fleet Architect)',
+  'Cody (Fleet Software Engineer)',
+  'Rev (Fleet Code Reviewer)',
+  'Tessa (Fleet QA Engineer)',
+  'Thanos (Fleet CloudOps)',
+];
 
-async function withFactory(
-  opts: { admin?: boolean; agents?: FakeAgent[]; company?: string },
-  fn: (url: string, state: { agents: FakeAgent[]; created: FakeAgent[]; renamed: Array<{ id: string; name: string }>; juror: { id: string; name: string } | null }) => Promise<void>,
-) {
-  const state = {
-    agents: [...(opts.agents ?? [])],
-    created: [] as FakeAgent[],
-    renamed: [] as Array<{ id: string; name: string }>,
-    juror: null as { id: string; name: string } | null,
-  };
-  const server = http.createServer((req, res) => {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-    const send = (status: number, body: unknown) => {
-      res.writeHead(status, { 'content-type': 'application/json' });
-      res.end(JSON.stringify(body));
-    };
-    if (url.pathname === '/.well-known/oauth-protected-resource') return send(200, { authorization_servers: [] });
-    if (url.pathname === '/api/v1/whoami') return send(200, { actor: 'user:admin', company: opts.company ?? 'acme' });
-    if (url.pathname === '/api/v1/authz/check') return send(200, { allowed: opts.admin !== false });
-    if (url.pathname === '/api/v1/registry/agents' && req.method === 'GET') return send(200, state.agents);
-    if (url.pathname === '/api/v1/agents' && req.method === 'POST') {
-      let raw = '';
-      req.on('data', (c) => { raw += c; });
-      req.on('end', () => {
-        const body = JSON.parse(raw) as FakeAgent;
-        if (state.agents.some((a) => a.id === body.id)) return send(409, { error: 'exists' });
-        state.agents.push({ id: body.id, name: body.name });
-        state.created.push({ id: body.id, name: body.name });
-        send(201, body);
-      });
-      return;
-    }
-    const rename = /^\/api\/v1\/agents\/([^/]+)\/name$/.exec(url.pathname);
-    if (rename && req.method === 'PUT') {
-      let raw = '';
-      req.on('data', (c) => { raw += c; });
-      req.on('end', () => {
-        const id = decodeURIComponent(rename[1]!);
-        const body = JSON.parse(raw) as { name: string };
-        const agent = state.agents.find((a) => a.id === id);
-        if (!agent) return send(404, { error: 'missing' });
-        agent.name = body.name;
-        state.renamed.push({ id, name: body.name });
-        send(200, { id, name: body.name });
-      });
-      return;
-    }
-    if (url.pathname === '/api/v1/registry/subagents' && req.method === 'POST') {
-      let raw = '';
-      req.on('data', (c) => { raw += c; });
-      req.on('end', () => {
-        state.juror = JSON.parse(raw) as { id: string; name: string };
-        send(201, state.juror);
-      });
-      return;
-    }
-    send(404, { error: 'not_found' });
-  });
-  const port = await new Promise<number>((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve((server.address() as { port: number }).port));
-  });
-  try {
-    await fn(`http://127.0.0.1:${port}`, state);
-  } finally {
-    server.closeAllConnections?.();
-    await new Promise<void>((r) => server.close(() => r()));
-  }
+async function withFactory(opts: FakeFactoryOptions, fn: (url: string, factory: FakeFactory) => Promise<void>) {
+  const factory = new FakeFactory(opts);
+  await factory.listen();
+  try { await fn(factory.url, factory); } finally { await factory.close(); }
 }
 
-test('one command installs seven display-named agents with a held admin token', async () => {
-  await withFactory({}, async (url, state) => {
-    const lines: string[] = [];
-    const result = await installFleet({
-      factoryUrl: url,
-      token: 'test-admin-token',
-      io: { say: (t) => lines.push(t), err: (t) => lines.push(t) },
-    });
+async function install(url: string, fleet?: Parameters<typeof installFleet>[0]['fleet']) {
+  const lines: string[] = [];
+  const result = await installFleet({
+    factoryUrl: url,
+    token: 'test-admin-token',
+    fleet,
+    env: { BCL_FLEET_HOME: `/tmp/bcl-fleet-test-${Math.random().toString(36).slice(2)}` },
+    io: { say: (t) => lines.push(t), err: (t) => lines.push(t) },
+  });
+  return { result, out: lines.join('\n') };
+}
+
+test('one command installs the six fleet agents with display names and a catalog model, and never registers Finley', async () => {
+  await withFactory({}, async (url, factory) => {
+    const { result, out } = await install(url);
     assert.equal(result.company, 'acme');
-    assert.equal(state.created.length, 7);
-    assert.deepEqual(state.created.map((a) => a.name), [
-      'Flow (Fleet Scrum Master)',
-      'Archie (Fleet Architect)',
-      'Cody (Fleet Software Engineer)',
-      'Rev (Fleet Code Reviewer)',
-      'Tessa (Fleet QA Engineer)',
-      'Thanos (Fleet CloudOps)',
-      'Finley (Fleet FinOps)',
-    ]);
-    assert.equal(state.juror?.id, 'acme-juror');
-    const out = lines.join('\n');
+    for (const [i, id] of SIX.entries()) {
+      const a = factory.agents.get(id);
+      assert.ok(a, `${id} installed`);
+      assert.equal(a!.name, NAMES[i]);
+      assert.ok(a!.models.currentModel, `${id} has a model`);
+      assert.ok(['model-economy', 'model-standard'].includes(a!.models.currentModel!));
+    }
+    assert.equal(factory.agents.size, 6);
+    assert.ok(![...factory.agents.keys()].some((id) => /finops|finley/.test(id)), 'Finley is not registered');
+    assert.ok(factory.helpers.has('acme-juror'));
+    assert.match(out, /Chuck Finley \(factory house staff\): available/);
     assert.equal(adopterVisibleHits(out).length, 0);
-    assert.match(out, /Flow \(Fleet Scrum Master\)/);
-    assert.match(out, /Finley \(Fleet FinOps\)/);
+    assert.equal(result.code, 4, out); // parked on GitHub App and skill steps, which are human steps
   });
 });
 
-test('existing deployment is renamed; a bound FinOps agent is left alone', async () => {
+test('uses the factory default model when it is offered', async () => {
+  await withFactory({ defaultModel: 'model-standard' }, async (url, factory) => {
+    await install(url);
+    for (const id of SIX) assert.equal(factory.agents.get(id)?.models.currentModel, 'model-standard');
+  });
+});
+
+test('reports clearly when no approved catalog model exists, and writes nothing', async () => {
+  await withFactory({ catalog: [{ id: 'model-blocked', approved: false }] }, async (url, factory) => {
+    const { result, out } = await install(url);
+    assert.equal(result.code, 3, out);
+    assert.match(out, /has no model: the factory catalog offers no approved model/);
+    assert.equal(factory.agents.size, 0);
+  });
+});
+
+test('re-running is safe: no second create, same agents and models', async () => {
+  await withFactory({}, async (url, factory) => {
+    await install(url);
+    const models = SIX.map((id) => factory.agents.get(id)?.models.currentModel);
+    const { out } = await install(url);
+    const creates = factory.writes.filter((w) => w.method === 'POST' && w.path === '/api/v1/agents').length;
+    assert.equal(creates, 6, out);
+    assert.equal(factory.agents.size, 6);
+    assert.deepEqual(SIX.map((id) => factory.agents.get(id)?.models.currentModel), models);
+  });
+});
+
+test('an existing agent with an old short name gets its fixed display name', async () => {
+  await withFactory({}, async (url, factory) => {
+    factory.agents.set('acme-cody', { id: 'acme-cody', name: 'Cody', policy: {}, models: { models: [] }, skills: [], credentials: [] });
+    await install(url);
+    assert.equal(factory.agents.get('acme-cody')?.name, 'Cody (Fleet Software Engineer)');
+  });
+});
+
+test('reports Finley not available when he is not registered, and still installs the six', async () => {
+  await withFactory({ registryExtra: [] }, async (url, factory) => {
+    const { result, out } = await install(url);
+    assert.equal(result.code, 3, out);
+    assert.match(out, /Chuck Finley \(factory house staff\): not-available/);
+    assert.match(out, /not registered in this factory/);
+    assert.match(out, /one-action Chuck Finley admission/);
+    assert.equal(factory.agents.size, 6);
+  });
+});
+
+test('reports Finley not available when finley is registered but is not house staff, or is in ERROR', async () => {
+  await withFactory({ registryExtra: [{ id: 'finley', name: 'Finley (Fleet FinOps)' }] }, async (url) => {
+    const { result, out } = await install(url);
+    assert.equal(result.code, 3, out);
+    assert.match(out, /not marked as factory house staff/);
+  });
+  await withFactory({ registryExtra: [{ id: 'finley', name: 'Chuck Finley', houseStaff: true, state: 'ERROR' }] }, async (url) => {
+    const { result, out } = await install(url);
+    assert.equal(result.code, 3, out);
+    assert.match(out, /ERROR state/);
+  });
+});
+
+test('lists agents from an earlier install, including an earlier Finley fleet agent, and leaves them alone', async () => {
   await withFactory({
-    agents: [
-      { id: 'acme-conductor', name: 'Old Flow' },
-      { id: 'acme-architect', name: 'Old Archie' },
-      { id: 'acme-coder', name: 'Old Cody' },
-      { id: 'acme-pr-reviewer', name: 'Old Rev' },
-      { id: 'acme-qa', name: 'Old Tessa' },
-      { id: 'acme-ops-leader', name: 'Old Thanos' },
-      { id: 'treasury', name: 'Company Treasurer' },
+    registryExtra: [
+      { id: 'finley', name: 'Chuck Finley', houseStaff: true },
+      { id: 'acme-conductor', name: 'Flow (Fleet Scrum Master)' },
+      { id: 'acme-finops', name: 'Finley (Fleet FinOps)' },
     ],
-  }, async (url, state) => {
-    await installFleet({
-      factoryUrl: url,
-      token: 'test-admin-token',
-      fleet: { existing_agents: { finops: 'treasury' } },
-      io: { say: () => undefined, err: () => undefined },
-    });
-    assert.equal(state.agents.find((a) => a.id === 'acme-conductor')?.name, 'Flow (Fleet Scrum Master)');
-    assert.equal(state.agents.find((a) => a.id === 'treasury')?.name, 'Company Treasurer');
-    assert.ok(!state.renamed.some((r) => r.id === 'treasury'));
-    assert.ok(!state.created.some((a) => a.id === 'acme-finops'));
+  }, async (url, factory) => {
+    const { out } = await install(url);
+    assert.match(out, /Earlier install found: acme-conductor/);
+    assert.match(out, /Earlier install found acme-finops/);
+    assert.ok(!factory.agents.has('acme-finops'));
+    assert.ok(!factory.writes.some((w) => w.path.includes('finops') || w.path.includes('conductor')));
   });
 });
 
@@ -138,15 +139,11 @@ test('CLI rejects extra flags and needs only the factory URL', async () => {
   assert.match(err.join(''), /usage: fleet-install <factory-url>/);
 });
 
-test('non-admin sign-in is refused', async () => {
-  await withFactory({ admin: false }, async (url) => {
-    await assert.rejects(
-      () => installFleet({
-        factoryUrl: url,
-        token: 'test-user-token',
-        io: { say: () => undefined, err: () => undefined },
-      }),
-      /cannot admit agents/,
-    );
+test('non-admin sign-in is refused and nothing is written', async () => {
+  await withFactory({ allowAdmit: false }, async (url, factory) => {
+    const { result, out } = await install(url);
+    assert.equal(result.code, 1, out);
+    assert.match(out, /may not admit agents/);
+    assert.equal(factory.writes.length, 0);
   });
 });

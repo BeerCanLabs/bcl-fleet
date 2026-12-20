@@ -24,7 +24,7 @@ function defaultModel(roleTier: string, catalog: CatalogModel[]): string | undef
   return (approved.find((m) => m.tier === roleTier) ?? approved[0])?.id;
 }
 
-/** Ask which agents, repos, GitHub App installs, catalog models and chat surfaces to use. */
+/** Ask which repos, GitHub App installs, catalog models and chat surfaces to use. */
 export async function collectAnswers(opts: {
   definition: FleetDefinition;
   catalog: CatalogModel[];
@@ -38,25 +38,11 @@ export async function collectAnswers(opts: {
   const company = (seed.company ?? (await io.question('Company slug (agent id prefix): '))).trim();
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(company)) throw new Error('company slug must be lowercase letters, digits and hyphens');
 
-  const optional = definition.roles.filter((r) => !r.required);
-  let agents = seed.agents;
-  if (!agents) {
-    const required = definition.roles.filter((r) => r.required).map((r) => r.role);
-    io.write(`Required agents: ${required.join(', ')}\n`);
-    const extra = optional.length
-      ? splitList(await io.question(`Optional agents (${optional.map((r) => r.role).join(', ')}), comma-separated, empty for none: `))
-      : [];
-    agents = [...required, ...extra];
-  }
-  for (const role of definition.roles.filter((r) => r.required)) {
-    if (!agents.includes(role.role)) throw new Error(`required agent missing: ${role.role}`);
-  }
-  for (const a of agents) {
-    if (!definition.roles.some((r) => r.role === a)) throw new Error(`unknown agent: ${a}`);
-  }
+  // The one install path always installs all six fleet agents.
+  const agents = definition.roles.map((r) => r.role);
+  io.write(`Fleet agents: ${definition.roles.map((r) => r.name).join(', ')}\n`);
 
-  const repos = seed.repos ?? splitList(await io.question('Target repos (owner/name, comma-separated): '));
-  if (!repos.length) throw new Error('at least one target repo is required');
+  const repos = seed.repos ?? splitList(await io.question('Target repos (owner/name, comma-separated, empty if none yet): '));
   for (const r of repos) if (!/^[^/\s]+\/[^/\s]+$/.test(r)) throw new Error(`repo must be owner/name: ${r}`);
 
   const githubApps: Answers['githubApps'] = { ...(seed.githubApps ?? {}) };
@@ -105,7 +91,5 @@ export function parseAnswers(raw: unknown): Answers {
     chatSurfaces: Array.isArray(a.chatSurfaces) ? a.chatSurfaces.map(String) : [],
   };
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(answers.company)) throw new Error('answers.company is required');
-  if (!answers.agents.length) throw new Error('answers.agents is required');
-  if (!answers.repos.length) throw new Error('answers.repos is required');
   return answers;
 }
