@@ -123,5 +123,7 @@ export async function localDeploy(stateDir: string, env: EnvironmentRecord, buil
     await new Promise((r) => setTimeout(r, 250));
   }
   if (last.status === undefined) throw new Error(`the deployed build did not answer ${url}health`);
+  const running = last.body?.sha;
+  if (last.ok && typeof running === 'string' && running !== sha) throw new Error(`the running build reports commit ${running}, not the commit being deployed ${sha}`);
   return { url, databaseReachable: last.ok && last.body?.database === 'reachable' };
 }

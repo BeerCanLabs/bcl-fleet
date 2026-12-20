@@ -1,10 +1,10 @@
 // Thanos provisioning, deploy records and readiness (#108, #111). Local cloud fake only; no real cloud calls.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, existsSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { validateEnvironment, readDeployment, type EnvironmentRecord } from '../src/record.ts';
+import { validateEnvironment, readDeployment, readEnvironment, type EnvironmentRecord } from '../src/record.ts';
 import { resolveCredential } from '../src/credentials.ts';
 import { scrub, findSecretKinds } from '../src/secrets.ts';
 import { plan, apply, destroy, checkCredential, RealCloudRefused } from '../src/provision.ts';
@@ -79,7 +79,9 @@ test('CI/CD definitions build the commit, deploy through Thanos and keep the dep
   assert.match(aws, /thanos\/cli\.ts deploy --product shop --sha \$CODEBUILD_RESOLVED_SOURCE_VERSION/);
   assert.match(aws, /deployments\/test\.json/);
   const gcp = gcpCloudBuild(envOf({ product: 'shop', cloud: 'gcp', account: 'my-project-1', region: 'us-central1', environment: 'test', credentialRef: 'gcp-default' }));
-  assert.match(gcp, /'deploy', '--product', 'shop', '--sha', '\$COMMIT_SHA'/);
+  assert.match(gcp, /thanos\/cli\.ts deploy --product shop --sha \$COMMIT_SHA/);
+  assert.match(gcp, /cloudsdktool\/cloud-sdk/, 'the deploy step has gcloud');
+  assert.doesNotMatch(gcp, /\|\| true/, 'a missing state bucket is not ignored');
   assert.match(gcp, /deployments\/test\.json/);
 });
 
@@ -158,4 +160,29 @@ test('readiness is honest: not configured, not reachable, ready; Tessa not set u
   const nr = await thanosReadiness(dir, 'notes', async () => ({ status: 'not-reachable', detail: 'refused' }));
   assert.equal(nr.state, 'not-reachable');
   assert.match(nr.detail, /cannot create infrastructure/);
+});
+
+test('review #116: records changed on disk cannot point outside the state directory', async () => {
+  const dir = tmp();
+  void 0;
+  mkdirSync(join(dir, 'environments'), { recursive: true });
+  writeFileSync(join(dir, 'environments', 'trav.json'), JSON.stringify({ product: 'trav', cloud: 'local', account: 'local', region: 'local', environment: 'x/../../../..', credentialRef: 'local', stack: 'database-website', updatedAt: '' }));
+  await assert.rejects(readEnvironment(dir, 'trav'), /not a lowercase slug/);
+  await assert.rejects(readEnvironment(dir, 'x/../trav'), /lowercase slug/);
+  assert.ok(validateEnvironment({ product: 'shop', cloud: 'gcp', account: 'my-project-1', region: 'us-central1', environment: 'test', credentialRef: 'aws-profile:x' }).errors.some((e) => /not a gcp credential/.test(e)));
+});
+
+test('review #116: GCP gives each product its own connector range, a runtime identity that can read the password, and a state bucket; AWS creates the state bucket', () => {
+  const a = gcpTerraform(envOf({ product: 'shop', cloud: 'gcp', account: 'my-project-1', region: 'us-central1', environment: 'test', credentialRef: 'gcp-default' }));
+  const b = gcpTerraform(envOf({ product: 'blog', cloud: 'gcp', account: 'my-project-1', region: 'us-central1', environment: 'test', credentialRef: 'gcp-default' }));
+  const range = (t: string) => /ip_cidr_range = "([^"]+)"/.exec(t)![1];
+  assert.notEqual(range(a), range(b));
+  assert.match(a, /roles\/secretmanager\.secretAccessor/);
+  assert.match(a, /roles\/cloudsql\.client/);
+  assert.match(a, /google_storage_bucket" "fleet_state/);
+  assert.match(a, /deletion_policy\s+= "ABANDON"/);
+  const aws = awsTemplate(envOf({ product: 'shop', cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'test', credentialRef: 'aws-default' }));
+  const bucket = (aws.Resources as Record<string, { Type: string; Properties: { BucketName: string } }>).StateBucket!;
+  assert.equal(bucket.Type, 'AWS::S3::Bucket');
+  assert.equal(bucket.Properties.BucketName, 'bcl-shop-test-fleet-state');
 });

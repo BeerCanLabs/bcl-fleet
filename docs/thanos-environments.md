@@ -234,3 +234,28 @@ Run on December 20, 2026 on the build machine, on this branch:
   generated the CloudFormation template and validated it as JSON locally. AWS itself did not validate it.
 - **Not run:** no real `apply`, `deploy` or `destroy` on AWS or GCP; no CodeBuild or Cloud Build deploy; the
   portal readiness list is not yet wired to `thanos readiness`.
+
+## Review fixes (December 20, 2026)
+
+An independent review of PR #116 re-ran the local cloud fake end to end and fixed these defects, docs first:
+
+- Tessa passed when the site on the recorded URL was running a different commit than the record named. Tessa now
+  reads the commit the running build reports on `/health` and fails when it is not the pull request head. Thanos's
+  deploy also records a failure when the running build reports a different commit than the one being deployed.
+- A record changed on disk, or a `--product` with a path, could make `destroy` on the local fake delete outside the
+  state directory. Records and product ids are now checked every time they are read.
+- `deploy` on AWS or GCP without `--allow-real-cloud` recorded a failed deploy instead of refusing when the
+  infrastructure did not exist yet. It now refuses first.
+- `env set` could move a product to another cloud or environment while its infrastructure existed, leaving it behind.
+  It now refuses until that infrastructure is destroyed.
+- On GCP, Cloud Run ran as the default service account with no permission to read the database password secret.
+  It now runs as its own service account with Secret Manager accessor and Cloud SQL client roles.
+- Every GCP product environment used the same connector range `10.43.0.0/28`, and each owned the shared private
+  services connection on the default VPC. Each now gets its own range, and the connection is kept on destroy.
+- The GCP stack now enables the APIs it needs, and AWS and GCP create the state bucket the CI/CD specs use.
+- The Cloud Build deploy step ran in `node:22`, which has no gcloud. It now runs in the Cloud SDK image with Node 22.
+- A cloud deploy was recorded as deployed when health did not report the database reachable. It now fails, as the
+  local fake already did.
+- `plan` exited 0 when the cloud rejected the template or the plan failed. It now exits 1.
+
+Still not run: any real `apply`, `deploy` or `destroy` on AWS or GCP, and any CodeBuild or Cloud Build deploy.

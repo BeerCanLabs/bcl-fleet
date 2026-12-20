@@ -15,12 +15,17 @@ env:
     BCL_PRODUCT: ${env.product}
     BCL_ENVIRONMENT: ${env.environment}
     BCL_STATE_BUCKET: ${name}-fleet-state
+    BCL_ENVIRONMENT_NAME: ${env.environment}
 phases:
+  install:
+    runtime-versions:
+      nodejs: 22
   pre_build:
     commands:
       - aws ecr get-login-password --region ${env.region} | docker login --username AWS --password-stdin ${env.account}.dkr.ecr.${env.region}.amazonaws.com
       - IMAGE=${env.account}.dkr.ecr.${env.region}.amazonaws.com/${name}:$CODEBUILD_RESOLVED_SOURCE_VERSION
-      - aws s3 sync s3://$BCL_STATE_BUCKET/ .bcl-fleet-state/ || true
+      - aws s3 sync s3://$BCL_STATE_BUCKET/ .bcl-fleet-state/
+      - test -f .bcl-fleet-state/environments/$BCL_PRODUCT.json || { echo "no environment record for $BCL_PRODUCT in s3://$BCL_STATE_BUCKET; run thanos env set and thanos apply, then upload the state directory"; exit 1; }
   build:
     commands:
       - docker build -t $IMAGE .
@@ -42,14 +47,21 @@ export function gcpCloudBuild(env: EnvironmentRecord, fleetRepoDir = 'bcl-fleet'
 steps:
   - name: gcr.io/cloud-builders/gsutil
     entrypoint: bash
-    args: ['-c', 'gsutil -m rsync -r gs://${name}-fleet-state .bcl-fleet-state || true']
+    args: ['-c', 'mkdir -p .bcl-fleet-state && gsutil -m rsync -r gs://${name}-fleet-state .bcl-fleet-state && test -f .bcl-fleet-state/environments/${env.product}.json || { echo "no environment record for ${env.product} in gs://${name}-fleet-state; run thanos env set and thanos apply, then upload the state directory"; exit 1; }']
   - name: gcr.io/cloud-builders/docker
     args: ['build', '-t', '${env.region}-docker.pkg.dev/${env.account}/${name}/app:$COMMIT_SHA', '.']
   - name: gcr.io/cloud-builders/docker
     args: ['push', '${env.region}-docker.pkg.dev/${env.account}/${name}/app:$COMMIT_SHA']
-  - name: node:22
-    entrypoint: node
-    args: ['${fleetRepoDir}/thanos/cli.ts', 'deploy', '--product', '${env.product}', '--sha', '$COMMIT_SHA', '--image', '${env.region}-docker.pkg.dev/${env.account}/${name}/app:$COMMIT_SHA', '--allow-real-cloud']
+  # The Cloud SDK image has gcloud, which the deploy runs; Node 22 is installed because the Thanos CLI is TypeScript.
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        apt-get update -qq && apt-get install -y -qq curl xz-utils >/dev/null
+        curl -fsSL https://nodejs.org/dist/v22.18.0/node-v22.18.0-linux-x64.tar.xz | tar -xJ -C /usr/local --strip-components=1
+        node --version
+        node ${fleetRepoDir}/thanos/cli.ts deploy --product ${env.product} --sha $COMMIT_SHA --image ${env.region}-docker.pkg.dev/${env.account}/${name}/app:$COMMIT_SHA --allow-real-cloud
   - name: gcr.io/cloud-builders/gsutil
     args: ['-m', 'rsync', '-r', '.bcl-fleet-state', 'gs://${name}-fleet-state']
 images:

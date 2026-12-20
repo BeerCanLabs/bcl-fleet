@@ -124,3 +124,25 @@ test('integration check fails when the app answers but does not keep what the UI
     server.close();
   }
 });
+
+test('review #116: Tessa fails when the running build reports a different commit than the pull request head, even if the record names the head', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tessa-stale-'));
+  const env = await product(dir);
+  await apply(dir, env);
+  const { spawn } = await import('node:child_process');
+  let other: ReturnType<typeof spawn> | undefined;
+  try {
+    const d = await deploy({ stateDir: dir, env, sha: SHA, buildDir: sample });
+    assert.equal(d.status, 'deployed', d.reason);
+    await localStopHosting(dir, env);
+    const port = new URL(d.url!).port;
+    other = spawn(process.execPath, ['server.ts'], { cwd: sample, stdio: 'ignore', env: { ...process.env, PORT: port, NOTES_DB: join(dir, 'other.sqlite'), BUILD_SHA: 'f'.repeat(40) } });
+    for (let i = 0; i < 40; i++) { try { await fetch(new URL('/health', d.url!)); break; } catch { await new Promise((r) => setTimeout(r, 250)); } }
+    const out = await run(dir);
+    assert.equal(out.result.overall, 'fail');
+    assert.match(out.environment.reason!, /running build reports commit f{40}, not the pull request head c{40}/);
+  } finally {
+    other?.kill('SIGTERM');
+    await localStopHosting(dir, env);
+  }
+});

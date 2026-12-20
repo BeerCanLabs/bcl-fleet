@@ -31,6 +31,9 @@ export async function deploy(input: DeployInput, exec: Exec = run): Promise<Depl
   });
   const fail = async (reason: string) => { const r = record('failed', null, { reason }); await writeDeployment(stateDir, r); return r; };
 
+  // Refuse real-cloud deploys before anything is recorded, whether or not the infrastructure exists yet.
+  if (env.cloud !== 'local' && !input.allowRealCloud) throw new RealCloudRefused(`refusing to deploy to real ${env.cloud.toUpperCase()} resources without --allow-real-cloud`);
+
   const infra = await readInfra(stateDir, env.product, env.environment);
   if (!infra) return fail(`infrastructure for ${env.product}/${env.environment} is not created; Thanos must apply it before deploying`);
 
@@ -48,7 +51,6 @@ export async function deploy(input: DeployInput, exec: Exec = run): Promise<Depl
     }
   }
 
-  if (!input.allowRealCloud) throw new RealCloudRefused(`refusing to deploy to real ${env.cloud.toUpperCase()} resources without --allow-real-cloud`);
   if (!input.image) return fail('cloud deploy needs --image');
   const name = resourcePrefix(env.product, env.environment);
   let url: string | null = null;
@@ -91,10 +93,20 @@ export async function deploy(input: DeployInput, exec: Exec = run): Promise<Depl
     url = up.stdout.trim() ? `${up.stdout.trim().replace(/\/$/, '')}/` : null;
   }
   if (!url) return fail('the deploy finished but the test environment URL could not be found');
-  const h = await checkHealth(url, 10_000);
-  const r = h.ok
-    ? record('deployed', url, { database: { engine: 'postgres', reachable: h.body?.database === undefined ? true : h.body.database === 'reachable' } })
-    : record('failed', url, { reason: `the deployed build did not pass its health check (${h.reason ?? 'HTTP ' + h.status})` });
+  let h = await checkHealth(url, 10_000);
+  for (let i = 0; i < 30 && h.status === undefined; i++) {
+    await new Promise((res) => setTimeout(res, 5_000));
+    h = await checkHealth(url, 10_000);
+  }
+  const dbReachable = h.body?.database === 'reachable';
+  const runningSha = typeof h.body?.sha === 'string' ? h.body.sha : undefined;
+  const r = !h.ok
+    ? record('failed', url, { reason: `the deployed build did not pass its health check (${h.reason ?? 'HTTP ' + h.status})`, database: { engine: 'postgres', reachable: dbReachable } })
+    : !dbReachable
+      ? record('failed', url, { reason: 'the deployed build answers, but its health check does not report the database reachable', database: { engine: 'postgres', reachable: false } })
+      : runningSha !== undefined && runningSha !== sha
+        ? record('failed', url, { reason: `the running build reports commit ${runningSha}, not the commit being deployed ${sha}`, database: { engine: 'postgres', reachable: true } })
+        : record('deployed', url, { database: { engine: 'postgres', reachable: true } });
   await writeDeployment(stateDir, r);
   return r;
 }

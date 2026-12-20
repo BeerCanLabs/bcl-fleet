@@ -65,8 +65,12 @@ function readJson<T>(file: string): T | undefined {
 
 /** Why Tessa cannot test this head, or undefined when the recorded environment is the deployed head. */
 export function environmentProblem(stateDir: string, product: string, headSha: string, environment?: string): { reason?: string; env?: EnvironmentRecord; dep?: DeploymentRecord } {
+  const slug = /^[a-z0-9][a-z0-9-]{0,40}$/;
+  if (!slug.test(product)) return { reason: `product ${JSON.stringify(product).slice(0, 60)} is not a lowercase product id` };
+  if (environment !== undefined && !slug.test(environment)) return { reason: `environment ${JSON.stringify(environment).slice(0, 60)} is not a lowercase slug` };
   const env = readJson<EnvironmentRecord>(join(stateDir, 'environments', `${product}.json`));
   if (!env) return { reason: `no test environment is recorded for product ${product}` };
+  if (!slug.test(env.environment)) return { reason: `the environment recorded for product ${product} is not a lowercase slug`, env };
   const name = environment ?? env.environment;
   const dep = readJson<DeploymentRecord>(join(stateDir, 'environments', product, 'deployments', `${name}.json`));
   if (!dep) return { reason: `no deployment by Thanos is recorded for ${product}/${name}`, env };
@@ -153,6 +157,14 @@ export async function runTessaOnEnvironment(input: EnvironmentRunInput): Promise
   }
   const dep = problem.dep!;
   const url = dep.url!;
+  // The record can be stale: check the commit the running build reports, when it reports one.
+  const health = await getJson(new URL(input.health_path ?? '/health', url).toString()).catch(() => ({ status: 0, body: undefined }));
+  const runningSha = (health.body as Record<string, unknown> | undefined)?.sha;
+  if (typeof runningSha === 'string' && /^[0-9a-f]{40}$/.test(runningSha) && runningSha !== input.head_sha) {
+    const reason = `the running build reports commit ${runningSha}, not the pull request head ${input.head_sha} (the deployment record says ${dep.sha})`;
+    const result = failAll(input, reason);
+    return { result, environment: { product: input.product, environment: envName, url, sha: dep.sha, status: 'not-tested', reason }, comment: renderEnvironmentComment(result, input.product, envName, url, reason) };
+  }
   const reachable = await fetch(url, { signal: AbortSignal.timeout(10_000) }).then((r) => r.status < 500).catch(() => false);
   if (!reachable) {
     const reason = `the test environment ${url} does not answer`;

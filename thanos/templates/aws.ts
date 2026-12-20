@@ -41,7 +41,7 @@ export function awsTemplate(env: EnvironmentRecord): Record<string, unknown> {
         },
       },
       DbSecret: { Type: 'AWS::SecretsManager::Secret', Properties: { Name: `${p}/db`, GenerateSecretString: { SecretStringTemplate: '{"username":"app"}', GenerateStringKey: 'password', PasswordLength: 30, ExcludePunctuation: true }, Tags: tags } },
-      ImageRepository: { Type: 'AWS::ECR::Repository', Properties: { RepositoryName: p, ImageScanningConfiguration: { ScanOnPush: true }, Tags: tags } },
+      ImageRepository: { Type: 'AWS::ECR::Repository', Properties: { RepositoryName: p, EmptyOnDelete: true, ImageScanningConfiguration: { ScanOnPush: true }, Tags: tags } },
       Cluster: { Type: 'AWS::ECS::Cluster', Properties: { ClusterName: p, Tags: tags } },
       LogGroup: { Type: 'AWS::Logs::LogGroup', Properties: { LogGroupName: `/bcl/${p}`, RetentionInDays: 14 } },
       TaskExecutionRole: {
@@ -83,9 +83,20 @@ export function awsTemplate(env: EnvironmentRecord): Record<string, unknown> {
           Tags: tags,
         },
       },
+      StateBucket: {
+        Type: 'AWS::S3::Bucket',
+        DeletionPolicy: 'Delete',
+        Properties: {
+          BucketName: `${p}-fleet-state`,
+          PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true },
+          BucketEncryption: { ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: 'AES256' } }] },
+          Tags: tags,
+        },
+      },
     },
     Conditions: { Bootstrap: { 'Fn::Equals': [{ Ref: 'ImageTag' }, 'bootstrap'] } },
     Outputs: {
+      StateBucketName: { Value: { Ref: 'StateBucket' } },
       ImageRepositoryUri: { Value: { 'Fn::GetAtt': ['ImageRepository', 'RepositoryUri'] } },
       ClusterName: { Value: { Ref: 'Cluster' } },
       ServiceName: { Value: { Ref: 'Service' } },
@@ -103,7 +114,7 @@ export function awsPlannedResources(env: EnvironmentRecord): PlannedResource[] {
     'AWS::EC2::SubnetRouteTableAssociation': 'networking', 'AWS::EC2::SecurityGroup': 'networking: security group',
     'AWS::RDS::DBSubnetGroup': 'database: subnet group', 'AWS::RDS::DBInstance': 'database: PostgreSQL', 'AWS::SecretsManager::Secret': 'database: generated password',
     'AWS::ECR::Repository': 'image store', 'AWS::ECS::Cluster': 'hosting: cluster', 'AWS::Logs::LogGroup': 'hosting: logs',
-    'AWS::IAM::Role': 'hosting: task execution role', 'AWS::ECS::TaskDefinition': 'hosting: task definition', 'AWS::ECS::Service': 'hosting: service',
+    'AWS::IAM::Role': 'hosting: task execution role', 'AWS::S3::Bucket': 'deploy records: fleet state bucket for CI/CD', 'AWS::ECS::TaskDefinition': 'hosting: task definition', 'AWS::ECS::Service': 'hosting: service',
   };
   return Object.entries(t.Resources as Record<string, { Type: string }>).map(([name, r]) => ({ kind: r.Type, name, purpose: purpose[r.Type] ?? '' }));
 }

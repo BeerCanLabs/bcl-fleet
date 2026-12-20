@@ -17,7 +17,7 @@ import { awsBuildspec, gcpCloudBuild } from './cicd.ts';
 import { deploy } from './deploy.ts';
 import { apply, checkCredential, destroy, loadEnvironment, plan } from './provision.ts';
 import { readiness } from './readiness.ts';
-import { defaultStateDir, readDeployment, readEnvironment, validateEnvironment, writeEnvironment } from './record.ts';
+import { defaultStateDir, readDeployment, readEnvironment, readInfra, validateEnvironment, writeEnvironment } from './record.ts';
 
 const argv = process.argv.slice(2);
 const flags = new Map<string, string | true>();
@@ -49,6 +49,15 @@ async function main(): Promise<number> {
       credentialRef: flag('credential-ref') ?? (cloud === 'local' ? 'local' : ''), stack: flag('stack') ?? 'database-website',
     });
     if (!record) { console.error(errors.join('\n')); return 2; }
+    // Do not strand infrastructure: moving a product to another cloud, account or environment needs the old one destroyed first.
+    const previous = await readEnvironment(stateDir, record.product);
+    if (previous && (previous.cloud !== record.cloud || previous.account !== record.account || previous.environment !== record.environment)) {
+      const infra = await readInfra(stateDir, previous.product, previous.environment);
+      if (infra) {
+        console.error(`infrastructure for ${previous.product}/${previous.environment} exists on ${previous.cloud} ${previous.account}; destroy it before moving ${previous.product} to ${record.cloud} ${record.account} / environment ${record.environment}`);
+        return 1;
+      }
+    }
     await writeEnvironment(stateDir, record);
     out({ recorded: record, stateDir });
     return 0;
@@ -66,8 +75,9 @@ async function main(): Promise<number> {
     return c.status === 'reachable' ? 0 : 1;
   }
   if (cmd === 'plan') {
-    out(await plan(stateDir, await loadEnvironment(stateDir, need('product'))));
-    return 0;
+    const p = await plan(stateDir, await loadEnvironment(stateDir, need('product')));
+    out(p);
+    return p.failed ? 1 : 0;
   }
   if (cmd === 'apply') {
     out(await apply(stateDir, await loadEnvironment(stateDir, need('product')), { allowRealCloud: flags.get('allow-real-cloud') === true }));

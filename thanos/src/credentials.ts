@@ -23,6 +23,15 @@ export function credentialRefValid(ref: string): boolean {
   return REF.test(ref);
 }
 
+/** Whether a reference form can be used for this cloud (docs/thanos-environments.md section 1). */
+export function credentialRefFitsCloud(cloud: Cloud, ref: string): boolean {
+  if (cloud === 'local') return ref === 'local';
+  if (ref === 'local') return false;
+  if (ref.startsWith('keymaster:') || ref.startsWith('env:')) return true;
+  if (cloud === 'aws') return ref === 'aws-default' || ref.startsWith('aws-profile:');
+  return ref === 'gcp-default' || ref.startsWith('gcp-account:');
+}
+
 export function resolveCredential(cloud: Cloud, ref: string, env: NodeJS.ProcessEnv = process.env): ResolvedCredential {
   const fail = (reason: string): ResolvedCredential => ({ ok: false, reason, env: {}, args: [], describe: ref, via: 'default' });
   if (!credentialRefValid(ref)) return fail('credential reference is not a recognised reference form');

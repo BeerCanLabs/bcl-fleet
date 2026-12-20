@@ -28,6 +28,8 @@ export interface PlanResult {
   changes: Array<{ action: string; kind: string; name: string; purpose?: string }>;
   templateFile?: string;
   notes: string[];
+  /** True when the cloud rejected the template or the plan could not be produced. */
+  failed?: boolean;
 }
 
 function childEnv(c: ResolvedCredential): NodeJS.ProcessEnv {
@@ -114,7 +116,8 @@ export async function plan(stateDir: string, env: EnvironmentRecord, exec: Exec 
     }
     const c = resolveCredential('aws', env.credentialRef);
     const v = await exec('aws', ['cloudformation', 'validate-template', '--template-body', `file://${templateFile}`, '--region', env.region, '--output', 'json', ...c.args], { env: childEnv(c) });
-    if (v.code !== 0) notes.push(`CloudFormation rejected the template: ${firstLine(v.stderr)}`);
+    let failed = false;
+    if (v.code !== 0) { failed = true; notes.push(`CloudFormation rejected the template: ${firstLine(v.stderr)}`); }
     const stack = resourcePrefix(env.product, env.environment);
     const d = await exec('aws', ['cloudformation', 'describe-stacks', '--stack-name', stack, '--region', env.region, '--output', 'json', ...c.args], { env: childEnv(c) });
     if (d.code === 0) {
@@ -122,9 +125,9 @@ export async function plan(stateDir: string, env: EnvironmentRecord, exec: Exec 
       const have = new Set<string>();
       try { for (const x of (JSON.parse(r.stdout) as { StackResources: Array<{ LogicalResourceId: string }> }).StackResources) have.add(x.LogicalResourceId); } catch { /* ignore */ }
       const changes = awsPlannedResources(env).map((x) => ({ action: have.has(x.name) ? 'no change' : 'create', ...x }));
-      return { ...base, method: `CloudFormation validate-template and describe-stacks for existing stack ${stack} (nothing created)`, changes, templateFile, notes };
+      return { ...base, method: `CloudFormation validate-template and describe-stacks for existing stack ${stack} (nothing created)`, changes, templateFile, notes, failed };
     }
-    return { ...base, method: `CloudFormation validate-template; stack ${stack} does not exist, so every resource would be created`, changes: planned, templateFile, notes };
+    return { ...base, method: `CloudFormation validate-template; stack ${stack} does not exist, so every resource would be created`, changes: planned, templateFile, notes, failed };
   }
   // gcp
   const planned = gcpPlannedResources(env).map((r) => ({ action: 'create', ...r }));
@@ -133,15 +136,16 @@ export async function plan(stateDir: string, env: EnvironmentRecord, exec: Exec 
   if (credential.status === 'reachable') tfEnv = await gcpTerraformEnv(env, { ...tfEnv, ...resolveCredential('gcp', env.credentialRef).env }, exec);
   const init = await exec('terraform', [`-chdir=${dir}`, 'init', '-input=false', '-no-color'], { env: tfEnv, timeoutMs: 300_000 });
   if (init.missing) return { ...base, method: 'generated Terraform, not validated (terraform is not installed)', changes: planned, templateFile, notes };
-  if (init.code !== 0) { notes.push(`terraform init failed: ${firstLine(init.stderr)}`); return { ...base, method: 'generated Terraform', changes: planned, templateFile, notes }; }
+  if (init.code !== 0) { notes.push(`terraform init failed: ${firstLine(init.stderr)}`); return { ...base, method: 'generated Terraform', changes: planned, templateFile, notes, failed: true }; }
   const val = await exec('terraform', [`-chdir=${dir}`, 'validate', '-no-color'], { env: tfEnv });
-  if (val.code !== 0) notes.push(`terraform validate failed: ${firstLine(val.stderr || val.stdout)}`);
+  const invalid = val.code !== 0;
+  if (invalid) notes.push(`terraform validate failed: ${firstLine(val.stderr || val.stdout)}`);
   if (credential.status !== 'reachable') {
     notes.push('The generated Terraform was validated locally only; GCP was not asked for a plan, because the credential is not reachable.');
-    return { ...base, method: 'generated Terraform, validated locally', changes: planned, templateFile, notes };
+    return { ...base, method: 'generated Terraform, validated locally', changes: planned, templateFile, notes, failed: invalid };
   }
   const p = await exec('terraform', [`-chdir=${dir}`, 'plan', '-input=false', '-no-color', '-out=thanos.tfplan'], { env: tfEnv, timeoutMs: 300_000 });
-  if (p.code !== 0) { notes.push(`terraform plan failed: ${firstLine(p.stderr || p.stdout)}`); return { ...base, method: 'generated Terraform, validated locally', changes: planned, templateFile, notes }; }
+  if (p.code !== 0) { notes.push(`terraform plan failed: ${firstLine(p.stderr || p.stdout)}`); return { ...base, method: 'generated Terraform, validated locally', changes: planned, templateFile, notes, failed: true }; }
   const changes: PlanResult['changes'] = [];
   for (const line of p.stdout.split('\n')) {
     const m = /^\s*# (\S+) (will be created|will be updated in-place|must be replaced|will be destroyed)/.exec(line);
@@ -150,7 +154,7 @@ export async function plan(stateDir: string, env: EnvironmentRecord, exec: Exec 
       changes.push({ action: m[2] === 'will be created' ? 'create' : m[2] === 'will be destroyed' ? 'delete' : 'change', kind: kind!, name: name ?? '' });
     }
   }
-  return { ...base, method: 'terraform plan (dry run; nothing created)', changes, templateFile, notes };
+  return { ...base, method: 'terraform plan (dry run; nothing created)', changes, templateFile, notes, failed: invalid };
 }
 
 export class RealCloudRefused extends Error {}
