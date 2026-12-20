@@ -16,6 +16,7 @@ against it. It has no code and names no harness.
 | [definition-of-ready.md](definition-of-ready.md) | Required fields, the five lenses, configurable signers, the epic gate (approved epic map) |
 | [definition-of-done.md](definition-of-done.md) | When a story is finished: deploy to the configured environment if the product deploys, otherwise merged with green CI |
 | [quality-dial.md](quality-dial.md) | Review levels, jury, merge gate |
+| [qa-browser.md](qa-browser.md) | Tessa's browser and UI acceptance checks against a preview |
 | [tunables.md](tunables.md) | Every per-product setting and its default |
 | [secrets-rule.md](secrets-rule.md) | The hard rule: never write a secret to text or agent-readable storage |
 | [../docs/RULE_OWNERS.md](../docs/RULE_OWNERS.md) | Which rules an agent may adjust without asking (rule-owner markers) |

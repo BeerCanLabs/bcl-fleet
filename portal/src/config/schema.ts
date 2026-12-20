@@ -40,6 +40,7 @@ export interface ProductConfig {
     relative_to_review: QaRelativeToReview | null;
     failure_counts_toward_send_back_limit: boolean | null;
     model_tier: ModelTier | null;
+    browser: { check_timeout_seconds: number; run_timeout_seconds: number };
   };
 }
 
@@ -76,6 +77,7 @@ export const DEFAULTS: ProductConfig = Object.freeze({
     relative_to_review: null,
     failure_counts_toward_send_back_limit: null,
     model_tier: null,
+    browser: { check_timeout_seconds: 30, run_timeout_seconds: 180 },
   },
 }) as ProductConfig;
 
@@ -185,5 +187,7 @@ export function validateConfig(c: ProductConfig): string[] {
     e.push('qa.failure_counts_toward_send_back_limit must be a boolean, or null while the decision is open');
   if (q.model_tier !== null && !TIERS.includes(q.model_tier))
     e.push('qa.model_tier must be a model tier, or null while the decision is open');
+  int(q.browser?.check_timeout_seconds, 1, 300, 'qa.browser.check_timeout_seconds');
+  int(q.browser?.run_timeout_seconds, 1, 1800, 'qa.browser.run_timeout_seconds');
   return e;
 }

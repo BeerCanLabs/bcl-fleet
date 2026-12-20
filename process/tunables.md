@@ -66,6 +66,13 @@ default that pretends the decision is already made.
 | `qa.failure_counts_toward_send_back_limit` | bool \| unset | unset | Whether a QA failure increments the send-back counter. Open. While unset, Flow still sends a failing result back to Cody and does not increment `review.max_retry_loops`. |
 | `qa.model_tier` | `economy` \| `standard` \| `premium` \| unset | unset | Model tier for Tessa. Open. The instance picks the model id after a tier is chosen. |
 
+## QA browser checks
+
+| Key | Type / range | Default | Meaning |
+|---|---|---|---|
+| `qa.browser.check_timeout_seconds` | int 1-300 | `30` | Longest a single UI criterion may run before it fails. |
+| `qa.browser.run_timeout_seconds` | int 1-1800 | `180` | Longest a whole browser run may take. Remaining UI criteria fail with a timeout. |
+
 ## Access and repos
 <!-- rule-owner: dale -->
 
