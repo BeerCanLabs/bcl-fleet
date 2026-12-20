@@ -1,7 +1,9 @@
 <!-- rule-owner: agent -->
 # Roles
 
-| Role | Name | Required | Does | Never does |
+Every fleet agent has a fixed name and title. The display name is `<Name> (Fleet <Title>)`. Adopters do not name these roles.
+
+| Role | Display name | Required | Does | Never does |
 |---|---|---|---|---|
 | Conductor / Scrum Master | **Flow** | yes | Moves work through gates on events; opens and closes the phase issue, runs phase planning and each slice's demo; assigns a slice only once the slices it depends on are demoed and accepted; enforces the epic-map gate (posts the map on the epic, keeps the `epic-map:*` label true, takes stories out of Ready when an approved map changes); sends deploy-repo pull requests to Rev's pin check first; asks Tessa to QA a story PR; on a passing `qa-result` moves the story to review; on a failing `qa-result` sends the story back to Cody with the failing criteria listed; moves each item on the project board so the column matches the real state; writes the handoff note on the issue after each coder session; merges when the gate passes, including a pin-check approval on a pin-only head | Write code, review, design, approve a map, invent a QA pass, rename board columns |
 | Coder | **Cody** | yes | Implements one Ready story per PR, front end or back end, using the front-end conventions when the story is `frontend`; pushes after the first commit and after every fix round; opens a draft PR on the first push; keeps the PR handoff note current; fixes kept blocker/bug findings and QA failing criteria; writes the safe placeholder and lists owner questions on the PR | Approve or merge its own PR; keep work only on a local machine; split into a second coder; guess an owner-only value |
@@ -11,6 +13,12 @@
 | UX Designer | **UX Designer** | no | Adds UX acceptance criteria at grooming, asks for a mockup of any new screen, and posts a UX verdict on UI pull requests (see [skills/ux-designer](../skills/ux-designer/)) | Merge, deploy, make product decisions that belong to the product owner |
 | Ops | Thanos | later | Deploy, watchdog, diagnose-and-ticket | Bypass deploy approval |
 | Treasurer | Finley | later | Cost reporting and budget holds | Spend |
+
+The one-command installer in `fleet/` uses fixed display names: Flow (Fleet Scrum Master), Archie (Fleet Architect),
+Cody (Fleet Software Engineer), Rev (Fleet Code Reviewer), Tessa (Fleet QA Engineer), Thanos (Fleet CloudOps), and
+Finley (Fleet FinOps). Finley is the FinOps name there. An old per-agent FinOps name setting is ignored, with one
+deprecation warning. The GA intent treats Chuck Finley as factory house staff for budget governance, not a fleet
+agent the fleet installs; that conflict is not resolved yet.
 
 UX Designer is optional and **off unless configured**. The enablement key is `fleet.uxDesigner` ([tunables.md](tunables.md)): unset or `null` means the role is off, and a fleet that does not set it works as it does today. Setting `fleet.uxDesigner` to an object turns the role on. The instance picks the model; `fleet.uxDesigner.model` stays unset until the product or instance chooses one. Whether a UX verdict is required or advisory is still undecided: `fleet.uxDesigner.verdict` stays unset until that choice is made.
 

@@ -70,7 +70,8 @@ Each layer depends only on the layer below through a written contract. A skill n
 
 See [`MLP.md`](MLP.md): Product Portal (register products and DoR signers), DoR templates, Flow + Cody + Rev required,
 Archie optional, GitHub access through the `access/` interface, and the v1 onboarding flow in
-[`docs/onboarding.md`](docs/onboarding.md) (IT docs and product-team docs are separate).
+[`docs/onboarding.md`](docs/onboarding.md) (IT docs and product-team docs are separate). Install on an existing
+factory with one command: [`docs/it/install.md`](docs/it/install.md).
 
 ## Relationship to `agentic-sdlc`
 

@@ -22,3 +22,7 @@ Not for product teams.
    installation. No DRAFT: the add-on stays off and the DRAFT rule is absent from the Definition of Ready and the
    working agreement. A deployment that already uses DRAFT keeps the architecture check by turning the add-on on
    (`--keep-existing-draft`). See [fleet-installer.md](../fleet-installer.md).
+8. **One-command install (second installer).** `fleet/` also installs the fleet on an existing factory with one command ([install.md](install.md)).
+   It registers seven agents: Flow (Fleet Scrum Master), Archie (Fleet Architect), Cody (Fleet Software Engineer),
+   Rev (Fleet Code Reviewer), Tessa (Fleet QA Engineer), Thanos (Fleet CloudOps), and Finley (Fleet FinOps).
+   This overlaps the installer in step 4; see the integration notes.

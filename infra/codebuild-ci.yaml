@@ -121,6 +121,7 @@ Resources:
                 - npm run typecheck --prefix "$CODEBUILD_SRC_DIR/installer"
                 - npm test --prefix "$CODEBUILD_SRC_DIR/qa"
                 - npm run typecheck --prefix "$CODEBUILD_SRC_DIR/qa"
+                - node --test "$CODEBUILD_SRC_DIR/fleet/test/"*.test.ts
         GitCloneDepth: 0
         ReportBuildStatus: true
         BuildStatusConfig:

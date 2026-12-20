@@ -14,3 +14,4 @@
 - Work happens online: [`process/work-online.md`](../process/work-online.md).
 - [../process/frontend.md](../process/frontend.md): Cody's front-end conventions, layer tags, and front-end Done checks.
 - [fleet-installer.md](fleet-installer.md): fleet setup, including the DRAFT question and the optional DRAFT add-on.
+- [it/install.md](it/install.md): one-command fleet install and the seven fixed display names.
