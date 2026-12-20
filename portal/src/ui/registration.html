@@ -19,6 +19,7 @@
   <form id="f">
     <label>Product name <input name="name" required minlength="2"></label>
     <label>Cost center <small>(optional)</small> <input name="costCenter"></label>
+    <label>Cost center owner <small>(optional; same as PM auto-approves billing when the cost module is on)</small> <input name="costCenterOwner"></label>
     <label>Repo <small>(owner/name; v1: one repo per product)</small> <input name="repos" required pattern="[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"></label>
     <label>Tech lead <small>(GitHub login or directory id)</small> <input name="techLead" required></label>
     <label>Product manager <input name="pm" required></label>
@@ -30,6 +31,8 @@
       ev.preventDefault();
       const d = Object.fromEntries(new FormData(ev.target));
       const body = { ...d, repos: d.repos.split(',').map((s) => s.trim()).filter(Boolean) };
+      if (!body.costCenter) delete body.costCenter;
+      if (!body.costCenterOwner) delete body.costCenterOwner;
       const res = await fetch('/api/products', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
       const out = await res.json();
       const el = document.getElementById('result');

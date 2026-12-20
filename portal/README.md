@@ -23,7 +23,8 @@ node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
 | Standalone adapter (app JWT client + `TokenBroker` probe) | `src/github/adapters/standalone.ts` | Wiring done; `AppClient` (JWT signing) is a stub interface for the adopter |
 | Factory adapter (gatekeeper delegates) | `src/github/adapters/factory.ts` | Wiring done; `GatekeeperClient` supplied by the harness |
 | Registration UI + JSON API | `src/ui/registration.html`, `src/server.ts` | Stub: no auth (deployment adds its sign-in), no setup-URL callback, in-memory registry |
-| Finished-run charges to a product cost center (cost module on) | `src/cost/charges.ts` | In-memory ledger. `POST /api/runs/finish` charges when `modules` lists `cost`; `GET /api/cost-centers/:id/charges` reads them. Module off charges nothing. Approval and estimates are later slices. |
+| Finished-run charges to a product cost center (cost module on) | `src/cost/charges.ts` | In-memory ledger. `POST /api/runs/finish` charges when `modules` lists `cost`; `GET /api/cost-centers/:id/charges` reads them. Module off charges nothing. |
+| Billing approval, activation, start check, team cost approval | `src/cost/billing.ts` | With `cost` listed: `POST /api/products/:id/billing/approve`, `POST .../activate`, `POST /api/runs/start`, `POST .../costs/:runId/approve`. Activation and start require approved billing on the product cost center. Module off skips those checks. Estimates are a later slice. |
 
 Rules this package follows: no secrets in files or config (writes with secret-shaped values return `secret_rejected`),
 no harness host names or ids, every tunable comes from config with code defaults.

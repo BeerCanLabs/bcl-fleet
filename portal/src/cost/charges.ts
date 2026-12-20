@@ -1,6 +1,6 @@
 // Charge a finished run to the product's cost center when the optional cost module is on.
 // The module package itself (loader, product-field gating) is owned by a parallel slice; this file only
-// records charges. Approval and estimates are later demos and are not implemented here.
+// records charges. Billing approval and estimates live in later demos.
 
 import { assertNoSecrets } from '../secrets/detect.ts';
 import type { Product } from '../registry/product.ts';
