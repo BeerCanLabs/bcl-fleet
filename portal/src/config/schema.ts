@@ -136,7 +136,7 @@ export function uxDesignerConfigured(c: ProductConfig): boolean {
 const TIERS: ModelTier[] = ['economy', 'standard', 'premium'];
 const DIALS: Dial[] = ['standard', 'strict'];
 const QA_POSITIONS: QaRelativeToReview[] = ['before-review', 'after-review', 'parallel'];
-const KNOWN_OPTIONAL_AGENTS = ['archie'];
+const KNOWN_OPTIONAL_AGENTS = ['archie', 'tessa'];
 const UX_DESIGNER_KEYS = ['name', 'model', 'verdict'] as const;
 const UX_VERDICTS: Array<UxVerdictPolicy | null> = ['required', 'advisory', null];
 export const UX_DESIGNER_DEFAULT_NAME = 'UX Designer';
@@ -275,24 +275,24 @@ export function validateConfig(c: ProductConfig): string[] {
     }
   }
 
-  const q = c.qa?.load;
-  if (!q) e.push('qa.load is required');
+  const load = c.qa?.load;
+  if (!load) e.push('qa.load is required');
   else {
-    int(q.smoke_vus, 1, q.max_vus, 'qa.load.smoke_vus');
-    int(q.load_vus, 1, q.max_vus, 'qa.load.load_vus');
-    int(q.performance_vus, 1, q.max_vus, 'qa.load.performance_vus');
-    int(q.max_vus, 1, 100, 'qa.load.max_vus');
+    int(load.smoke_vus, 1, load.max_vus, 'qa.load.smoke_vus');
+    int(load.load_vus, 1, load.max_vus, 'qa.load.load_vus');
+    int(load.performance_vus, 1, load.max_vus, 'qa.load.performance_vus');
+    int(load.max_vus, 1, 100, 'qa.load.max_vus');
     const dur = (v: unknown, name: string, hi: number) => {
       if (typeof v !== 'number' || !(v > 0) || v > hi) e.push(`${name} must be a number > 0 and <= ${hi}`);
     };
-    dur(q.smoke_duration_seconds, 'qa.load.smoke_duration_seconds', q.max_duration_seconds);
-    dur(q.load_duration_seconds, 'qa.load.load_duration_seconds', q.max_duration_seconds);
-    dur(q.performance_duration_seconds, 'qa.load.performance_duration_seconds', q.max_duration_seconds);
-    dur(q.max_duration_seconds, 'qa.load.max_duration_seconds', 120);
-    int(q.max_rps, 1, 500, 'qa.load.max_rps');
-    if (typeof q.p95_ms !== 'number' || !(q.p95_ms > 0)) e.push('qa.load.p95_ms must be a positive number');
-    if (typeof q.error_rate !== 'number' || q.error_rate < 0 || q.error_rate > 1) e.push('qa.load.error_rate must be between 0 and 1');
-    if (!Array.isArray(q.allowed_hosts) || q.allowed_hosts.some((h) => typeof h !== 'string')) {
+    dur(load.smoke_duration_seconds, 'qa.load.smoke_duration_seconds', load.max_duration_seconds);
+    dur(load.load_duration_seconds, 'qa.load.load_duration_seconds', load.max_duration_seconds);
+    dur(load.performance_duration_seconds, 'qa.load.performance_duration_seconds', load.max_duration_seconds);
+    dur(load.max_duration_seconds, 'qa.load.max_duration_seconds', 120);
+    int(load.max_rps, 1, 500, 'qa.load.max_rps');
+    if (typeof load.p95_ms !== 'number' || !(load.p95_ms > 0)) e.push('qa.load.p95_ms must be a positive number');
+    if (typeof load.error_rate !== 'number' || load.error_rate < 0 || load.error_rate > 1) e.push('qa.load.error_rate must be between 0 and 1');
+    if (!Array.isArray(load.allowed_hosts) || load.allowed_hosts.some((h) => typeof h !== 'string')) {
       e.push('qa.load.allowed_hosts must be a list of host names');
     }
   }

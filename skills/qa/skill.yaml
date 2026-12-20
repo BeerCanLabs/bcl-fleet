@@ -1,6 +1,6 @@
 id: qa
 version: 0.1.0
-summary: Tessa derives test cases from a Ready story's acceptance criteria, runs them on a PR head, and returns one qa-result. Flow gates on that result. Browser and load checks fill evidence; they do not replace this contract.
+summary: Tessa derives test cases from a Ready story's acceptance criteria, runs browser and load checks on a PR head, and returns one qa-result. Flow gates on that result.
 needs:
   access:
     github: { permissions: { contents: read, pull_requests: write, issues: read, checks: read, statuses: read } }

@@ -17,9 +17,11 @@ repo, PR and head SHA. Tessa does not pick up work on her own.
 On that request she:
 
 1. Reads the Ready story and derives test cases from its acceptance criteria.
-2. Runs those cases against the pull request head in a non-production environment.
+2. Runs those cases against the pull request head in a non-production environment: browser and UI
+   checks for UI criteria, and smoke, load and performance checks for performance criteria.
 3. Posts pass or fail per criterion, with evidence, on the pull request.
-4. Returns one `qa-result` for that head.
+4. Returns one `qa-result` for that head. Browser evidence uses `kind: browser` or `screenshot`.
+   Load evidence uses `kind: load` or `smoke`.
 
 She never merges, deploys, edits the code under test, or judges Rev's review. The agent that
 verifies never writes the code it verifies.

@@ -1,8 +1,9 @@
-# qa/ — browser and UI acceptance checks
+# qa/ — Tessa browser checks and combined QA run
 
-Reference runner for [`skills/qa-browser`](../skills/qa-browser/). Harness-neutral TypeScript on Node 22.18+.
-Runs a story's UI acceptance criteria against a preview URL in a real browser and writes pass or fail per
-criterion, with screenshots and error logs.
+Reference runner for [`skills/qa-browser`](../skills/qa-browser/) and Tessa's combined run
+([`skills/qa`](../skills/qa/)). Harness-neutral TypeScript on Node 22.18+.
+The combined run reads a Ready story, runs browser checks and load checks against a preview, and
+returns one contract `qa-result` that Flow gates on.
 
 ```
 npm install
@@ -13,6 +14,7 @@ node src/preview.ts fixtures/preview 4173
 node src/cli.ts --story fixtures/story-pass.md --target-url http://127.0.0.1:4173 \
   --allowed-hosts 127.0.0.1 --repo BeerCanLabs/bcl-fleet --pr 51 \
   --head-sha 0000000000000000000000000000000000000000 --out /tmp/qa-browser
+node src/demo.ts /tmp/tessa-demo   # install Tessa on a factory double and gate a story
 ```
 
 `--post` updates the marked pull-request comment when `GITHUB_TOKEN` or `GH_TOKEN` is in the environment.

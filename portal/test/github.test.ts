@@ -12,13 +12,16 @@ const apps = [
   { identity: 'rev', appSlug: 'acme-fleet-rev' },
 ];
 
-test('one install link per identity; archie only when enabled', () => {
+test('one install link per identity; archie and tessa only when enabled', () => {
   const links = installLinks(apps, identitiesFor([]), (id) => `nonce-${id}`);
   assert.equal(links.length, 3);
   assert.equal((links[0] as { url: string }).url, 'https://github.com/apps/acme-fleet-flow/installations/new?state=nonce-flow');
   const withArchie = installLinks(apps, identitiesFor(['archie']), () => 'n');
   assert.equal(withArchie.at(-1)?.identity, 'archie');
   assert.ok('error' in (withArchie.at(-1) ?? {}));
+  const withTessa = identitiesFor(['tessa']);
+  assert.equal(withTessa.at(-1), 'tessa');
+  assert.equal(REQUIRED_PERMISSIONS.tessa.pull_requests, 'write');
 });
 
 test('UX Designer identity is absent unless configured; permissions cannot merge or deploy', () => {

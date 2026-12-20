@@ -9,7 +9,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test 'test/**/*.test.ts'",
     "browser": "node src/cli.ts",
-    "preview": "node src/preview.ts"
+    "preview": "node src/preview.ts",
+    "tessa": "node src/tessa-cli.ts",
+    "demo": "node src/demo.ts"
   },
   "dependencies": {
     "playwright": "^1.49.0",

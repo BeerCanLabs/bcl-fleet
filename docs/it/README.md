@@ -2,10 +2,10 @@
 
 Not for product teams.
 
-1. **GitHub Apps, one per agent identity** (Flow, Cody, Rev; Archie optional; UX Designer optional and off unless
+1. **GitHub Apps, one per agent identity** (Flow, Cody, Rev; Archie and Tessa optional; UX Designer optional and off unless
    `fleet.uxDesigner` is set). Each with only the permissions its role
    needs. The UX Designer app can comment and
-   post a verdict; it cannot merge or deploy. Separate apps keep author and approver distinct. To create a brand-new product repo, Flow's app also needs
+   post a verdict; it cannot merge or deploy. Separate apps keep author and approver distinct. Tessa is installed through the Tessa install path in [`installer/`](../../installer/). To create a brand-new product repo, Flow's app also needs
    Administration (write) on the organization. To create and link that product's board and write `sdlc.yaml` as the
    first commit, it also needs Organization projects (write) and Contents (write). The access layer mints an
    installation token from that app; nobody pastes a key into the portal. Cody and Rev still need to be installed on

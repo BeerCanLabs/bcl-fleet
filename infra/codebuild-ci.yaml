@@ -112,6 +112,7 @@ Resources:
                 - npm install --prefix "$CODEBUILD_SRC_DIR/portal"
                 - npm install --prefix "$CODEBUILD_SRC_DIR/installer"
                 - npm install --prefix "$CODEBUILD_SRC_DIR/qa"
+                - npm install --prefix "$CODEBUILD_SRC_DIR/installer"
                 - npx --prefix "$CODEBUILD_SRC_DIR/qa" playwright install chromium
             build:
               commands:
