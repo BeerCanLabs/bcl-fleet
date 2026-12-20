@@ -1,0 +1,6 @@
+{
+  "name": "bcl-fleet",
+  "private": true,
+  "type": "module",
+  "description": "BeerCanLabs SDLC fleet: process, skills, access, and harness layers."
+}
