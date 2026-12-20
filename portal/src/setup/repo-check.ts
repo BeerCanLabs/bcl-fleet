@@ -1,0 +1,86 @@
+// Live repo check for guided setup: public reachability, then each required identity's installation.
+
+import type { FleetIdentity } from '../../../access/interface.ts';
+import { type IdentityApp, identitiesFor, installLinks } from '../github/identities.ts';
+import { type InstallationInspector, validateRepos } from '../github/validate.ts';
+
+const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const GH_API = 'https://api.github.com';
+
+export interface RepoCheckApp {
+  identity: FleetIdentity;
+  state: 'validated' | 'not-installed' | 'failed';
+  reason?: string;
+  installUrl?: string;
+}
+
+export interface RepoCheckResult {
+  repo: string;
+  public: 'public' | 'not_public' | 'unknown';
+  verdict: 'ok' | 'apps_missing' | 'unreachable' | 'unknown';
+  summary: string;
+  apps: RepoCheckApp[];
+}
+
+export function isRepoName(repo: string): boolean {
+  return REPO.test(repo);
+}
+
+async function publicReachability(repo: string, fetchFn: typeof fetch): Promise<RepoCheckResult['public']> {
+  try {
+    const res = await fetchFn(`${GH_API}/repos/${repo}`, {
+      headers: { accept: 'application/vnd.github+json', 'user-agent': 'bcl-fleet-portal' },
+      redirect: 'manual',
+    });
+    if (res.status === 200) return 'public';
+    if (res.status === 404) return 'not_public';
+    return 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
+export async function checkRepo(opts: {
+  repo: string;
+  inspector: InstallationInspector;
+  apps: IdentityApp[];
+  optionalAgents?: string[];
+  fetch?: typeof fetch;
+  nonce?: () => string;
+}): Promise<RepoCheckResult> {
+  const repo = opts.repo;
+  const fetchFn = opts.fetch ?? globalThis.fetch;
+  const identities = identitiesFor(opts.optionalAgents ?? []);
+  const [pub, checks] = await Promise.all([
+    publicReachability(repo, fetchFn),
+    validateRepos(opts.inspector, identities, [repo]),
+  ]);
+  const links = installLinks(opts.apps, identities, () => (opts.nonce ?? (() => 'setup'))());
+  const statuses = checks[0]?.identities ?? [];
+  const apps: RepoCheckApp[] = statuses.map((s) => {
+    const link = links.find((l) => l.identity === s.identity);
+    const installUrl = link && 'url' in link ? link.url : undefined;
+    if (s.state === 'validated') return { identity: s.identity, state: 'validated', installUrl };
+    if (s.state === 'not-installed') return { identity: s.identity, state: 'not-installed', installUrl };
+    return { identity: s.identity, state: 'failed', reason: s.reason, installUrl };
+  });
+
+  const missing = apps.filter((a) => a.state !== 'validated');
+  const names = (xs: RepoCheckApp[]) => xs.map((a) => a.identity).join(', ');
+  let verdict: RepoCheckResult['verdict'];
+  let summary: string;
+  if (!missing.length) {
+    verdict = 'ok';
+    summary = `All of the fleet's apps can work in it (${names(apps)}).`;
+  } else if (pub === 'not_public' && apps.every((a) => a.state !== 'validated')) {
+    verdict = 'unreachable';
+    summary = `I can't reach ${repo}. Either it doesn't exist (check the spelling), or it's private and the fleet's apps haven't been given access to it yet.`;
+  } else if (apps.some((a) => a.state === 'failed' && a.reason?.startsWith('lookup_error'))) {
+    verdict = 'unknown';
+    summary = `I couldn't confirm the fleet's apps can work in ${repo}.`;
+  } else {
+    verdict = 'apps_missing';
+    summary = `I can reach ${repo}, but ${names(missing)} can't work in it yet.`;
+  }
+  return { repo, public: pub, verdict, summary, apps };
+}

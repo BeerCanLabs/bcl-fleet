@@ -1,5 +1,6 @@
 // Minimal HTTP head for the portal (stub). Harness-neutral: no auth here; a deployment puts it behind its own
 // sign-in (on a factory, the shared IdP; elsewhere, the adopter's). Dependencies are injected.
+// Local and test runs use an in-memory session cookie so guided setup can require a signed-in owner.
 // Usage: node src/server.ts  (PORTAL_PORT, default 8787; PORTAL_DATA_DIR, default ./.portal-data;
 // PORTAL_FALLBACK_PRODUCT_ID, default fallback)
 
@@ -37,6 +38,12 @@ import { unconfiguredRepoCreator } from '../../access/create-repo.ts';
 import type { RepoCreator } from '../../access/interface.ts';
 import { AccessLayerError } from '../../access/errors.ts';
 import { confirmNewProduct, planNewProduct, type ConfirmNewProductInput, type NewProductDefaults } from './setup/new-product.ts';
+import {
+  MemorySessionStore, type SessionStore, clearSessionCookie, sessionCookie, sessionFromRequest,
+} from './session.ts';
+import { checkRepo, isRepoName } from './setup/repo-check.ts';
+import { MemoryFleetSettingsStore, type FleetSettingsStore, newProductPlan } from './setup/settings.ts';
+import { assertNoSecrets } from './secrets/detect.ts';
 
 export interface PortalDeps {
   registry: InMemoryProductRegistry;
@@ -62,8 +69,10 @@ export interface PortalDeps {
   repoCreator?: RepoCreator;
   /** New-product GitHub defaults (admin settings). Empty until the admin slice fills them. */
   newProductDefaults?: () => NewProductDefaults | Promise<NewProductDefaults>;
+  sessions?: SessionStore;
+  settings?: FleetSettingsStore;
+  fetch?: typeof fetch;
 }
-
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
 const SETTINGS = readFileSync(new URL('./ui/quality-settings.html', import.meta.url), 'utf8');
 const MODULE_OFF: StartedFleet = { modules: new Map(), moduleNames: [], costEnabled: false };
@@ -75,6 +84,12 @@ const COST_FIELDS_HTML = `    <label>Cost center <small>(optional; cost module)<
 function registrationForm(fleet: StartedFleet): string {
   return FORM.replace('<!--COST_FIELDS-->', fleet.costEnabled ? COST_FIELDS_HTML : '');
 }
+const LOGIN = readFileSync(new URL('./ui/login.html', import.meta.url), 'utf8');
+const SETUP = readFileSync(new URL('./ui/setup.html', import.meta.url), 'utf8');
+const FLOW_CLIENT = readFileSync(new URL('./ui/flow-client.js', import.meta.url), 'utf8');
+
+const HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9._@:-]{0,99}$/;
+const SCOPE_RE = /^[a-z0-9][a-z0-9-]*$/;
 
 async function body(req: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];
@@ -83,9 +98,26 @@ async function body(req: IncomingMessage): Promise<unknown> {
   return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
 }
 
-function send(res: ServerResponse, status: number, data: unknown) {
-  res.writeHead(status, { 'content-type': 'application/json' });
+async function rawBody(req: IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const c of req) { size += (c as Buffer).length; if (size > 64_000) throw new Error('body too large'); chunks.push(c as Buffer); }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+function send(res: ServerResponse, status: number, data: unknown, headers: Record<string, string> = {}) {
+  res.writeHead(status, { 'content-type': 'application/json', ...headers });
   res.end(JSON.stringify(data));
+}
+
+function html(res: ServerResponse, status: number, page: string, headers: Record<string, string> = {}) {
+  res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', ...headers });
+  res.end(page);
+}
+
+function redirect(res: ServerResponse, location: string, headers: Record<string, string> = {}) {
+  res.writeHead(303, { location, ...headers });
+  res.end();
 }
 
 function errorBody(err: unknown) {
@@ -93,6 +125,10 @@ function errorBody(err: unknown) {
   return { error: e.code ?? 'error', errors: e.errors ?? [e.message ?? 'error'] };
 }
 
+function safeReturnTo(value: string | null): string {
+  if (!value || !value.startsWith('/') || value.startsWith('//')) return '/ui/setup';
+  return value;
+}
 
 export function createPortal(deps: PortalDeps) {
   const resolver = new ConfigResolver(deps.configs, deps.lastResolved ?? new InMemoryLastResolvedLog());
@@ -113,10 +149,15 @@ export function createPortal(deps: PortalDeps) {
     })();
     return fleetReady;
   };
+  const sessions = deps.sessions ?? new MemorySessionStore();
+  const settings = deps.settings ?? new MemoryFleetSettingsStore();
+  const fetchFn = deps.fetch ?? globalThis.fetch;
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://portal.local');
       const parts = url.pathname.split('/').filter(Boolean);
+      const session = sessionFromRequest(sessions, req);
+
       if (req.method === 'GET' && url.pathname === '/') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return res.end(registrationForm(await fleetFor()));
@@ -154,6 +195,88 @@ export function createPortal(deps: PortalDeps) {
           resolved: resolveConfig(latest?.overrides ?? {}),
         });
       }
+      if (req.method === 'GET' && url.pathname === '/auth/login') {
+        return html(res, 200, LOGIN);
+      }
+      if (req.method === 'POST' && url.pathname === '/auth/login') {
+        const raw = await rawBody(req);
+        const ctype = String(req.headers['content-type'] ?? '');
+        let principal = '';
+        let returnTo = '/ui/setup';
+        if (ctype.includes('application/json')) {
+          const parsed = raw ? JSON.parse(raw) as { principal?: string; returnTo?: string } : {};
+          principal = String(parsed.principal ?? '').trim();
+          returnTo = safeReturnTo(parsed.returnTo ?? null);
+        } else {
+          const form = new URLSearchParams(raw);
+          principal = String(form.get('principal') ?? '').trim();
+          returnTo = safeReturnTo(form.get('returnTo'));
+        }
+        assertNoSecrets({ principal });
+        if (!HANDLE_RE.test(principal)) return send(res, 400, { error: 'validation_failed', message: 'principal is required' });
+        const created = sessions.create(principal);
+        return redirect(res, returnTo, { 'set-cookie': sessionCookie(created.id) });
+      }
+      if (req.method === 'POST' && url.pathname === '/auth/logout') {
+        if (session) sessions.delete(session.id);
+        return redirect(res, '/auth/login', { 'set-cookie': clearSessionCookie() });
+      }
+      if (req.method === 'GET' && url.pathname === '/ui/flow-client.js') {
+        res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' });
+        return res.end(FLOW_CLIENT);
+      }
+      if (req.method === 'GET' && (url.pathname === '/ui/setup' || url.pathname === '/ui/register')) {
+        if (!session) return html(res, 401, LOGIN);
+        if (url.pathname === '/ui/register') return redirect(res, '/ui/setup');
+        return html(res, 200, SETUP);
+      }
+
+      if (parts[0] === 'portal-api') {
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (req.method === 'GET' && url.pathname === '/portal-api/setup-context') {
+          const s = await settings.get();
+          return send(res, 200, {
+            principal: session.principal,
+            company: s.companyName,
+            newProductConfigured: newProductPlan(s, { name: 'x', scope_id: 'x' }).configured,
+          });
+        }
+        if (req.method === 'GET' && url.pathname === '/portal-api/scope-available') {
+          const id = url.searchParams.get('id') ?? '';
+          if (!SCOPE_RE.test(id)) return send(res, 200, { id, available: false, reason: 'invalid' });
+          return send(res, 200, { id, available: (await deps.registry.get(id)) === null });
+        }
+        if (req.method === 'POST' && url.pathname === '/portal-api/repo-check') {
+          const repo = String(((await body(req)) as { repo?: string }).repo ?? '').trim();
+          if (!isRepoName(repo)) return send(res, 400, { error: 'validation_failed', message: 'repo must be owner/name' });
+          const config = resolveConfig();
+          return send(res, 200, await checkRepo({
+            repo, inspector: deps.inspector, apps: deps.apps, optionalAgents: config.agents.optional, fetch: fetchFn,
+          }));
+        }
+        if (req.method === 'GET' && url.pathname === '/portal-api/new-product/plan') {
+          const s = await settings.get();
+          const plan = newProductPlan(s, { name: url.searchParams.get('name') ?? '', scope_id: url.searchParams.get('scope_id') ?? '' });
+          return send(res, 200, plan);
+        }
+        if (req.method === 'POST' && url.pathname === '/portal-api/products') {
+          const input = (await body(req)) as Record<string, unknown>;
+          const config = resolveConfig();
+          const product = await deps.registry.register({
+            name: String(input.name ?? ''),
+            repos: Array.isArray(input.repos) ? input.repos.map(String) : [],
+            techLead: String(input.techLead ?? ''),
+            pm: String(input.pm ?? session.principal),
+            productId: typeof input.productId === 'string' ? input.productId : undefined,
+            purpose: typeof input.purpose === 'string' ? input.purpose : undefined,
+            kind: input.kind === 'new' || input.kind === 'existing' ? input.kind : undefined,
+            owner: session.principal,
+          }, config.repos.max_per_product, typeof input.costCenter === 'string' ? { costCenter: input.costCenter } : {});
+          return send(res, 201, { product });
+        }
+        return send(res, 404, { error: 'not_found' });
+      }
+
 
       const defaults = async () => (await deps.newProductDefaults?.()) ?? {};
       const creator = deps.repoCreator ?? unconfiguredRepoCreator;
@@ -242,7 +365,7 @@ export function createPortal(deps: PortalDeps) {
       if (req.method === 'GET' && parts[3] === 'config')
         return send(res, 200, { productId: id, version: latest?.version ?? 0, overrides: latest?.overrides ?? {}, resolved: config });
       if (req.method === 'PUT' && parts[3] === 'config') {
-        const v = await deps.configs.put(id, (await body(req)) as ConfigOverrides, deps.actor(req));
+        const v = await deps.configs.put(id, (await body(req)) as ConfigOverrides, session?.principal ?? deps.actor(req));
         return send(res, 200, { productId: id, version: v.version });
       }
       if (req.method === 'POST' && parts[3] === 'review-rounds') {
@@ -297,5 +420,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     fleet,
     repoCreator: unconfiguredRepoCreator,
     newProductDefaults: () => ({}),
+    sessions: new MemorySessionStore(),
+    settings: new MemoryFleetSettingsStore(),
   }).listen(port, () => console.log(`portal stub on http://localhost:${port}`));
 }

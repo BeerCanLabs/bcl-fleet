@@ -9,6 +9,11 @@ export interface RegistrationInput {
   repos: string[];
   techLead: string; // person handle (directory id or GitHub login)
   pm: string;
+  /** Optional explicit id from guided setup; otherwise slugified from name. */
+  productId?: string;
+  purpose?: string;
+  kind?: 'existing' | 'new';
+  owner?: string;
 }
 
 export interface Product extends RegistrationInput {
@@ -19,8 +24,9 @@ export interface Product extends RegistrationInput {
 }
 
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,99}$/;
+const HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9._@:-]{0,99}$/;
 const CORE_KEYS = new Set(['name', 'repos', 'techLead', 'pm']);
+const SCOPE_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 export function slugify(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63);
@@ -38,6 +44,14 @@ export function validateRegistration(input: Partial<RegistrationInput>, maxRepos
   }
   if (!input.techLead || !HANDLE_RE.test(input.techLead)) e.push('techLead is required');
   if (!input.pm || !HANDLE_RE.test(input.pm)) e.push('pm is required');
+  if (input.productId !== undefined && input.productId !== '' && !SCOPE_RE.test(input.productId))
+    e.push('productId must be a short lowercase id');
+  if (input.purpose !== undefined && input.purpose !== '' && input.purpose.trim().length > 300)
+    e.push('purpose must be at most 300 characters');
+  if (input.kind !== undefined && input.kind !== 'existing' && input.kind !== 'new')
+    e.push('kind must be existing or new');
+  if (input.owner !== undefined && input.owner !== '' && !HANDLE_RE.test(input.owner))
+    e.push('owner must be a person handle');
   return e;
 }
 
@@ -55,7 +69,7 @@ export class InMemoryProductRegistry implements ProductRegistry {
   async register(input: RegistrationInput, maxRepos = 1, extra: Record<string, unknown> = {}): Promise<Product> {
     assertNoSecrets({ ...input, ...extra });
     const errors = validateRegistration(input, maxRepos);
-    const productId = slugify(input.name ?? '');
+    const productId = (input.productId && SCOPE_RE.test(input.productId) ? input.productId : slugify(input.name ?? ''));
     if (this.products.has(productId)) errors.push(`product id ${productId} already exists`);
     for (const r of input.repos ?? []) {
       const owner = await this.productForRepo(r);
@@ -70,11 +84,17 @@ export class InMemoryProductRegistry implements ProductRegistry {
       productId,
       createdAt: new Date().toISOString(),
     };
+    // Guided setup (#63) records these optional fields on the product.
+    if (input.purpose !== undefined) p.purpose = input.purpose;
+    if (input.kind !== undefined) p.kind = input.kind;
+    if (input.owner !== undefined) p.owner = input.owner;
     // Callers that register directly (not through the portal route) may still pass costCenter on the input.
     const inputCost = (input as { costCenter?: unknown }).costCenter;
     if (typeof extra.costCenter === 'string') p.costCenter = extra.costCenter;
     else if (typeof inputCost === 'string' && inputCost !== '') p.costCenter = inputCost;
     if (typeof extra.biller === 'string') p.biller = extra.biller;
+    if (p.purpose === '') delete p.purpose;
+    if (p.owner === '') delete p.owner;
     this.products.set(productId, p);
     for (const r of p.repos) this.byRepo.set(r.toLowerCase(), productId);
     return structuredClone(p);
