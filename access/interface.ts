@@ -36,3 +36,18 @@ export interface SecretStore {
 export interface ProductRegistry {
   productForRepo(repo: string): Promise<{ productId: string } | null>;
 }
+
+/**
+ * Settings for one repo, read when an event names that repo.
+ * Implementations look up the product that claims the repo and resolve that product's configuration.
+ * They must not load a fleet-wide config blob, and adding a repo must not require redeploying agents.
+ */
+export interface RepoSettings {
+  repo: string;
+  productId: string;
+  configVersion: number;
+}
+
+export interface RepoSettingsReader {
+  settingsForRepo(repo: string): Promise<RepoSettings | null>;
+}

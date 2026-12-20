@@ -30,6 +30,8 @@ export interface ProductConfig {
   deploy: { enabled: boolean; environment: string };
   repos: { max_per_product: number };
   agents: { optional: string[] };
+  /** Recovery after un-pause: how many products one run may touch, and how many open PRs per repo. */
+  recovery: { products_per_run: number; prs_per_repo: number };
 }
 
 export type DeepPartial<T> = { [K in keyof T]?: T[K] extends Array<unknown> ? T[K] : T[K] extends object | null ? DeepPartial<T[K]> : T[K] };
@@ -61,6 +63,7 @@ export const DEFAULTS: ProductConfig = Object.freeze({
   deploy: { enabled: true, environment: 'devspace' },
   repos: { max_per_product: 1 },
   agents: { optional: [] },
+  recovery: { products_per_run: 1, prs_per_repo: 20 },
 }) as ProductConfig;
 
 const TIERS: ModelTier[] = ['economy', 'standard', 'premium'];
@@ -160,5 +163,7 @@ export function validateConfig(c: ProductConfig): string[] {
 
   int(c.repos.max_per_product, 1, 50, 'repos.max_per_product');
   for (const a of c.agents.optional ?? []) if (!KNOWN_OPTIONAL_AGENTS.includes(a)) e.push(`agents.optional unknown agent ${a}`);
+  int(c.recovery?.products_per_run, 1, 20, 'recovery.products_per_run');
+  int(c.recovery?.prs_per_repo, 1, 100, 'recovery.prs_per_repo');
   return e;
 }

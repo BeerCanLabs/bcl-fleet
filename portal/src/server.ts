@@ -49,6 +49,20 @@ export function createPortal(deps: PortalDeps) {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return res.end(FORM);
       }
+      if (parts[0] === 'api' && parts[1] === 'repos' && req.method === 'GET' && parts.length === 4) {
+        const repo = `${decodeURIComponent(parts[2] ?? '')}/${decodeURIComponent(parts[3] ?? '')}`;
+        const owner = await deps.registry.productForRepo(repo);
+        if (!owner) return send(res, 404, { error: 'repo_not_registered' });
+        const product = await deps.registry.get(owner.productId);
+        const latest = await deps.configs.latest(owner.productId);
+        return send(res, 200, {
+          repo,
+          productId: owner.productId,
+          product,
+          version: latest?.version ?? 0,
+          resolved: resolveConfig(latest?.overrides ?? {}),
+        });
+      }
       if (parts[0] !== 'api' || parts[1] !== 'products') return send(res, 404, { error: 'not_found' });
 
       if (req.method === 'POST' && parts.length === 2) {

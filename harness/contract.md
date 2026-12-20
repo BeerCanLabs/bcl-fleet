@@ -17,6 +17,7 @@ Every wake carries exactly one event (`schemas/event.schema.json`). No polling, 
 | `review-outcome` | Flow, Cody | Rev posts a verdict |
 | `deploy-completed` | Flow | A deploy to the product's configured environment after a merge finishes (success or failure, with smoke-check result). Emitted only when `deploy.enabled` is true. |
 | `fleet-paused` / `fleet-resumed` | all | Kill switch toggled |
+| `recovery-scan` | Flow | Catch-up after un-pause. Names one product (or a resume `cursor`) and a `limit`. Touches only that bound, then emits the next cursor if work remains |
 
 ## Messages and status out
 
@@ -44,3 +45,10 @@ themselves (docs/rev-flip.md, Q5).
 - Gives agents the product's **resolved configuration** (portal overrides on code defaults) and its version, and
   keeps the last resolved configuration per product so a portal outage never falls back to code defaults
   (process/hard-rules.md).
+- Scopes every pull-request, story, or product event to the repo named on that event. The harness does not hand
+  agents a fleet-wide repo list or a fleet-wide config blob, and it does not wake an agent to scan every fleet
+  repo because one pull request changed ([process/scale.md](../process/scale.md)).
+- On `fleet-resumed`, starts recovery per product or as bounded, resumable `recovery-scan` deliveries. One wake
+  never walks the whole fleet in a single serial pass.
+- Lets agents read a repo's settings for that repo when needed (product record, resolved portal config, that
+  repo's `sdlc.yaml`). Adding a registered repo does not require redeploying the agents.

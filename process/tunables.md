@@ -61,6 +61,8 @@ DevSpace as that environment. Promotion from a lower environment to an upper env
 |---|---|---|---|
 | `repos.max_per_product` | int | `1` | v1 limit; raise when multi-repo is supported. |
 | `agents.optional` | list | `[]` | Optional agents enabled, e.g. `archie`. |
+| `recovery.products_per_run` | int 1-20 | `1` | Products one recovery wake may touch after an un-pause. |
+| `recovery.prs_per_repo` | int 1-100 | `20` | Open pull requests one recovery wake may list in one repo. |
 
 ## Name mapping to draft PR #2
 

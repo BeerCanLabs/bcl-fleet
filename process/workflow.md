@@ -90,6 +90,10 @@ review submitted, helper finished, deploy finished when the product deploys, pha
 [harness/contract.md](../harness/contract.md). A harness that can only poll must still behave as if driven by these
 events.
 
+An event about one pull request, story, or product names that repo. Agents read that repo's settings and make
+GitHub calls only for that repo. Recovery after an un-pause is per product, or bounded and resumable. See
+[scale.md](scale.md).
+
 ## Work outside the loop
 
 Hotfixes and fixes to the fleet itself still get an issue and a board card linked to the PR, and still pass the

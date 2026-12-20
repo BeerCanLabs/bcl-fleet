@@ -33,5 +33,13 @@ test('register, configure, links and checks over HTTP', async () => {
     assert.equal(secret.status, 400);
     const checks = (await (await fetch(base + '/api/products/widget-shop/checks')).json()) as Array<{ allGreen: boolean }>;
     assert.equal(checks[0]?.allGreen, false);
+    const byRepo = await fetch(base + '/api/repos/example-org/widget-shop');
+    assert.equal(byRepo.status, 200);
+    const settings = (await byRepo.json()) as { productId: string; version: number; resolved: { review: { juror_count: number } } };
+    assert.equal(settings.productId, 'widget-shop');
+    assert.equal(settings.version, 1);
+    assert.equal(settings.resolved.review.juror_count, 0);
+    const missing = await fetch(base + '/api/repos/example-org/other');
+    assert.equal(missing.status, 404);
   } finally { server.close(); }
 });
