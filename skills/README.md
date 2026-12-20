@@ -29,4 +29,6 @@ See [SKILL_SPEC.md](SKILL_SPEC.md) for the format.
 | [ux-designer/](ux-designer/) | UX Designer: add UX criteria, ask for mockups, post UX verdicts. Cannot merge, deploy, or make product decisions. Live wake loads this skill and replies | contract draft |
 | [qa-browser/](qa-browser/) | Browser and UI acceptance checks against a preview, with screenshots | implementation |
 
+The FinOps skill is not a core skill. It lives in the optional cost module at [`modules/cost/skills/finops/`](../modules/cost/skills/finops/).
+
 Shared rule files used by skills live in `process/` (severity rubric, DoR, quality dial).

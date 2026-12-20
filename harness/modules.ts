@@ -12,6 +12,17 @@ export const MODULES_DIR = new URL('../modules/', import.meta.url);
 
 export interface FleetConfig {
   modules?: unknown;
+  /** Per-module configuration. Read only for modules the deployment lists. */
+  module_config?: unknown;
+}
+
+export interface ContributedAgent {
+  role: string;
+  id: string;
+  name: string;
+  skill?: string;
+  skillPath?: string;
+  module: string;
 }
 
 export type ModuleImporter = (href: string) => Promise<Record<string, unknown>>;
@@ -67,6 +78,70 @@ export async function loadModules(
       const message = err instanceof Error ? err.message : String(err);
       throw new Error(`module "${name}" failed to load: ${message}`);
     }
+  }
+  return out;
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+/** Configuration object for one listed module, or undefined. Unlisted modules are not read. */
+export function moduleConfigOf(config: FleetConfig | null | undefined, name: string): unknown {
+  const all = config?.module_config;
+  if (!isPlainObject(all) || !Object.hasOwn(all, name)) return undefined;
+  return all[name];
+}
+
+/**
+ * Validate each listed module's configuration through that module's `validateModuleConfig` export.
+ * Unlisted module_config entries are ignored. A listed module whose config is invalid is refused.
+ */
+export function validateListedModuleConfig(
+  modules: Map<string, Record<string, unknown>>,
+  config: FleetConfig | null | undefined,
+): void {
+  for (const [name, ns] of modules) {
+    const validate = ns.validateModuleConfig;
+    if (typeof validate !== 'function') continue;
+    const errors = (validate as (c: unknown) => unknown)(moduleConfigOf(config, name));
+    if (!Array.isArray(errors)) {
+      throw new Error(`module "${name}" validateModuleConfig must return a list of errors`);
+    }
+    if (errors.length) {
+      throw new Error(`module "${name}" configuration refused: ${errors.map(String).join('; ')}`);
+    }
+  }
+}
+
+/**
+ * Agent entries contributed by listed modules. Core never imports a module package: it reads
+ * `registration` from the namespaces loadModules() returned.
+ */
+export function contributedAgents(
+  modules: Map<string, Record<string, unknown>>,
+  config: FleetConfig | null | undefined = {},
+): ContributedAgent[] {
+  const out: ContributedAgent[] = [];
+  for (const [name, ns] of modules) {
+    const registration = ns.registration;
+    if (registration === undefined) continue;
+    if (typeof registration !== 'function') {
+      throw new Error(`module "${name}" registration must be a function`);
+    }
+    const entry = (registration as (c: unknown) => unknown)(moduleConfigOf(config, name));
+    if (!isPlainObject(entry) || typeof entry.role !== 'string' || typeof entry.id !== 'string' || typeof entry.name !== 'string') {
+      throw new Error(`module "${name}" registration must return { role, id, name }`);
+    }
+    const agent: ContributedAgent = {
+      role: entry.role,
+      id: entry.id,
+      name: entry.name,
+      module: name,
+    };
+    if (typeof entry.skill === 'string') agent.skill = entry.skill;
+    if (typeof entry.skillPath === 'string') agent.skillPath = entry.skillPath;
+    out.push(agent);
   }
   return out;
 }

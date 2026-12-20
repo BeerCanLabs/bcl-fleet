@@ -36,6 +36,7 @@ import {
   startFleet,
   type StartedFleet,
 } from '../../harness/fleet.ts';
+import { fleetAgents } from '../../harness/registration.ts';
 import { unconfiguredRepoCreator } from '../../access/create-repo.ts';
 import type { RepoCreator } from '../../access/interface.ts';
 import { AccessLayerError } from '../../access/errors.ts';
@@ -89,9 +90,15 @@ export interface PortalDeps {
   productStartState?: InMemoryProductStartState;
 }
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
-const SETTINGS = readFileSync(new URL('./ui/quality-settings.html', import.meta.url), 'utf8');
-const MODULE_OFF: StartedFleet = { modules: new Map(), moduleNames: [], costEnabled: false };
+const MODULE_OFF: StartedFleet = {
+  modules: new Map(),
+  moduleNames: [],
+  costEnabled: false,
+  contributedAgents: [],
+  config: { modules: [] },
+};
 
+const SETTINGS = readFileSync(new URL('./ui/quality-settings.html', import.meta.url), 'utf8');
 const COST_FIELDS_HTML = `    <label>Cost center <small>(optional; cost module)</small> <input name="costCenter"></label>
     <label>Biller <small>(optional; cost module)</small> <input name="biller"></label>
 `;
@@ -184,7 +191,7 @@ export function createPortal(deps: PortalDeps) {
       }
       if (req.method === 'GET' && url.pathname === '/api/fleet') {
         const f = await fleetFor();
-        return send(res, 200, { modules: f.moduleNames, costEnabled: f.costEnabled });
+        return send(res, 200, { modules: f.moduleNames, costEnabled: f.costEnabled, agents: fleetAgents(f) });
       }
       if (parts[0] === 'api' && parts[1] === 'small-work') {
         if (req.method === 'POST' && parts.length === 2) {

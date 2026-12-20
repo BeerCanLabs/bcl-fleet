@@ -1,10 +1,20 @@
 // Optional cost module. Loaded only when the fleet configuration lists "cost".
-// This package adds the cost center and biller to the product record. Charging, approvals and
-// estimates belong to later slices and are not implemented here.
+// Product-record fields, the FinOps engine, the FinOps skill, agent registration and the
+// FinOps name setting all live here. Core reaches them only through the module loader.
 
 export const name = 'cost';
 
 export const productFieldNames = ['costCenter', 'biller'] as const;
+
+export { validateModuleConfig } from './config.ts';
+export {
+  attachFinopsEstimate,
+  estimatePlanCost,
+  renderFinopsMarkdown,
+} from './finops.ts';
+export { DEFAULT_FINOPS_NAME, finopsName } from './names.ts';
+export { registration } from './registration.ts';
+export { estimate as estimateSkill, id as skillId } from './skills/finops/index.ts';
 
 const COST_CENTER = /^[A-Za-z0-9 _.-]{1,40}$/;
 const BILLER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;

@@ -5,7 +5,7 @@
 - [../process/ux-verdict.md](../process/ux-verdict.md): optional UX Designer verdict on pull requests that change a screen. Rev's review stays separate.
 - [review-loop.md](review-loop.md): owner questions, contradicting rounds, blocked-story wake.
 - [layering.md](layering.md): product vs instance vs harness vs adopter.
-- Optional packages live in [`modules/`](../modules/); the cost module is listed in fleet configuration when an adopter wants cost center and biller on the product record.
+- Optional packages live in [`modules/`](../modules/); the cost module is listed in fleet configuration when an adopter wants cost center, biller, and FinOps. The FinOps engine, skill, agent registration and name setting live in that module.
 - [onboarding.md](onboarding.md): v1 onboarding flow; [it/](it/) for IT, [product-teams/](product-teams/) for product teams.
 - [ga.md](ga.md): GA intent, the GA acceptance test, working rules for reaching GA, and the current state.
 - [../installer/README.md](../installer/README.md): fleet installer for an existing factory (`factory fleet install | upgrade | status`).

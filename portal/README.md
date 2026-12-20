@@ -10,7 +10,7 @@ npm run sandbox:round   # send-back round, clean round, failed-juror panel
 npm run typecheck # tsc --noEmit
 node src/server.ts                          # UI + JSON API stub on :8787
 # Quality settings UI: http://localhost:8787/settings
-FLEET_MODULES=cost node src/server.ts       # same, with the optional cost module listed
+FLEET_MODULES=cost node src/server.ts       # same, with the optional cost module listed (FinOps included)
 # Brand-new product: POST /api/setup/new-product/confirm then GET /api/products/:id
 # Sign in at /auth/login, then open /ui/setup for Flow's guided setup.
 # Admin settings: http://localhost:8787/ui/admin/settings

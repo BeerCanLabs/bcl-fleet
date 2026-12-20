@@ -2,12 +2,21 @@
 // Core never statically imports a module package; listed modules arrive through loadModules().
 
 import { readFile } from 'node:fs/promises';
-import { loadModules, moduleNames, type FleetConfig } from './modules.ts';
+import {
+  contributedAgents,
+  loadModules,
+  moduleNames,
+  validateListedModuleConfig,
+  type ContributedAgent,
+  type FleetConfig,
+} from './modules.ts';
 
 export interface StartedFleet {
   modules: Map<string, Record<string, unknown>>;
   moduleNames: string[];
   costEnabled: boolean;
+  contributedAgents: ContributedAgent[];
+  config: FleetConfig;
 }
 
 export interface ProductRecord {
@@ -27,7 +36,7 @@ export async function readFleetConfig(
 ): Promise<FleetConfig> {
   if (env.FLEET_CONFIG) {
     const raw = JSON.parse(await readFile(env.FLEET_CONFIG, 'utf8')) as FleetConfig;
-    return { modules: raw.modules };
+    return { modules: raw.modules, module_config: raw.module_config };
   }
   if (env.FLEET_MODULES !== undefined) {
     const modules = env.FLEET_MODULES.split(',').map((s) => s.trim()).filter(Boolean);
@@ -40,10 +49,13 @@ export async function readFleetConfig(
 export async function startFleet(config: FleetConfig = { modules: [] }): Promise<StartedFleet> {
   const names = moduleNames(config);
   const modules = await loadModules({ modules: names });
+  validateListedModuleConfig(modules, config);
   return {
     modules,
     moduleNames: names,
     costEnabled: modules.has('cost'),
+    contributedAgents: contributedAgents(modules, config),
+    config,
   };
 }
 

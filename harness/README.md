@@ -15,5 +15,7 @@ A module is an optional package under [`modules/`](../modules/). The deployment 
 configuration (`FLEET_CONFIG` JSON with a `modules` array, or `FLEET_MODULES` as a comma-separated list).
 [`modules.ts`](modules.ts) loads only listed packages. With none listed, no module code is imported.
 
-The cost module, when listed, adds `costCenter` and `biller` to the product record. Starting the fleet without
-that module leaves those fields absent.
+The cost module, when listed, adds `costCenter` and `biller` to the product record, and contributes the
+FinOps agent (engine, skill, registration and name setting live in the module). Starting the fleet without
+that module leaves those fields absent. Core registration lists Flow, Cody and Rev; FinOps arrives only
+through [`modules.ts`](modules.ts) `contributedAgents()`.

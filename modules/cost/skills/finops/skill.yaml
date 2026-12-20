@@ -1,0 +1,42 @@
+id: finops
+version: 0.1.0
+summary: Estimate model, token, and infrastructure cost for a plan and render the cost table. Lives in the cost module.
+needs:
+  access:
+    github: { permissions: { contents: read, pull_requests: write } }
+  models: none
+actions:
+  estimate:
+    inputs:
+      type: object
+      required: [plan]
+      properties:
+        plan:
+          type: object
+          required: [epics]
+          properties:
+            id: { type: string }
+            epics:
+              type: array
+              minItems: 1
+              items:
+                type: object
+                properties:
+                  id: { type: string }
+                  story_count: { type: integer, minimum: 1 }
+                  deploy_point: { type: boolean }
+        moduleConfig: { type: object, description: "module_config.cost, including finops.name" }
+        stories: { type: integer, minimum: 1 }
+    outputs:
+      type: object
+      required: [finops, ledger, markdown]
+      properties:
+        finops: { type: object }
+        ledger: { type: object }
+        markdown: { type: string }
+errors:
+  - invalid_plan: the plan is missing epics or has a bad story_count
+  - invalid_name: module_config.cost.finops.name is not a display name
+side_effects: [none; posting the cost table is the harness's job]
+idempotency: keyed by (plan id, stories, module_config.cost.finops.name)
+reference_implementation: modules/cost/skills/finops/index.ts
