@@ -1,0 +1,86 @@
+// Post or update Tessa's evidence comment. The token stays in memory and is never logged.
+
+import { commentMarker } from './comment.ts';
+import { assertNoSecrets } from './secrets.ts';
+
+export interface GitHubComment {
+  id: number;
+  body: string;
+}
+
+export interface CommentPoster {
+  list(repo: string, pr: number): Promise<GitHubComment[]>;
+  create(repo: string, pr: number, body: string): Promise<{ url: string }>;
+  update(repo: string, commentId: number, body: string): Promise<{ url: string }>;
+}
+
+function tokenFromEnv(): string | undefined {
+  return process.env.GITHUB_TOKEN || process.env.GH_TOKEN || undefined;
+}
+
+async function githubFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const token = tokenFromEnv();
+  if (!token) throw new Error('no GitHub token in the environment; posting skipped');
+  const headers = new Headers(init.headers);
+  headers.set('accept', 'application/vnd.github+json');
+  headers.set('authorization', `Bearer ${token}`);
+  headers.set('user-agent', 'bcl-fleet-qa-browser');
+  headers.set('x-github-api-version', '2022-11-28');
+  return fetch(`https://api.github.com${path}`, { ...init, headers });
+}
+
+export const livePoster: CommentPoster = {
+  async list(repo, pr) {
+    const comments: GitHubComment[] = [];
+    for (let page = 1; page <= 10; page++) {
+      const res = await githubFetch(`/repos/${repo}/issues/${pr}/comments?per_page=100&page=${page}`);
+      if (!res.ok) throw new Error(`list comments failed: HTTP ${res.status}`);
+      const batch = await res.json() as Array<{ id: number; body?: string }>;
+      comments.push(...batch.map((c) => ({ id: c.id, body: c.body ?? '' })));
+      if (batch.length < 100) break;
+    }
+    return comments;
+  },
+  async create(repo, pr, body) {
+    const res = await githubFetch(`/repos/${repo}/issues/${pr}/comments`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ body }),
+    });
+    if (!res.ok) throw new Error(`create comment failed: HTTP ${res.status}`);
+    const json = await res.json() as { html_url: string };
+    return { url: json.html_url };
+  },
+  async update(repo, commentId, body) {
+    const res = await githubFetch(`/repos/${repo}/issues/comments/${commentId}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ body }),
+    });
+    if (!res.ok) throw new Error(`update comment failed: HTTP ${res.status}`);
+    const json = await res.json() as { html_url: string };
+    return { url: json.html_url };
+  },
+};
+
+export async function postEvidenceComment(
+  poster: CommentPoster,
+  repo: string,
+  pr: number,
+  head_sha: string,
+  body: string,
+): Promise<{ url: string; updated: boolean }> {
+  assertNoSecrets(body);
+  const marker = commentMarker(head_sha);
+  const existing = (await poster.list(repo, pr)).find((c) => c.body.includes(marker));
+  if (existing) {
+    const updated = await poster.update(repo, existing.id, body);
+    return { url: updated.url, updated: true };
+  }
+  const created = await poster.create(repo, pr, body);
+  return { url: created.url, updated: false };
+}
+
+export function hasGitHubToken(): boolean {
+  return Boolean(tokenFromEnv());
+}

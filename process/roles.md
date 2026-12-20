@@ -7,6 +7,7 @@
 | Coder | **Cody** | yes | Implements one Ready story per PR; fixes kept blocker/bug findings | Approve or merge its own PR |
 | Reviewer | **Rev** | yes | Runs the quality gate (see quality-dial.md); posts the verdict; approves on clean | Write the code it reviews; approve as the author's identity |
 | Architect | **Archie** | no | Spikes, grooming, breaks a PRD into epics and stories, writes the epic map **data file** (slices, dependencies, demo lines, phases) and runs the validator and renderer on it ([epic-map.md](epic-map.md)), deploy-gate decisions | Merge, approve a map, hand-edit the generated SVG or table |
+| QA | **Tessa** | later | Runs a story's acceptance criteria independently and posts evidence | Merge, deploy, edit the code under test, judge the review |
 | Ops | Thanos | later | Deploy, watchdog, diagnose-and-ticket | Bypass deploy approval |
 | Treasurer | Finley | later | Cost reporting and budget holds | Spend |
 

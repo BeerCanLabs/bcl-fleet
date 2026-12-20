@@ -1,0 +1,22 @@
+{
+  "name": "@bcl-fleet/qa",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Tessa browser checks: run a story's UI acceptance criteria against a preview and report pass or fail per criterion with screenshots and error logs.",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test 'test/**/*.test.ts'",
+    "browser": "node src/cli.ts",
+    "preview": "node src/preview.ts"
+  },
+  "dependencies": {
+    "playwright": "^1.49.0",
+    "yaml": "^2.6.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  }
+}

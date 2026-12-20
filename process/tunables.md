@@ -54,6 +54,13 @@ DevSpace as that environment. Promotion from a lower environment to an upper env
 | `deploy.enabled` | bool | `true` | The product deploys. If `true`, Done includes deploy to `deploy.environment` plus a passing smoke check. If `false`, Done ends at merged with green CI and the remaining DoD items. |
 | `deploy.environment` | lowercase slug | `devspace` | The product's (single) deploy environment. Required and must match `^[a-z][a-z0-9-]{0,62}$` when `deploy.enabled` is true; ignored for Done when disabled, but still stored as a slug. |
 
+## QA browser checks
+
+| Key | Type / range | Default | Meaning |
+|---|---|---|---|
+| `qa.browser.check_timeout_seconds` | int 1-300 | `30` | Longest a single UI criterion may run before it fails. |
+| `qa.browser.run_timeout_seconds` | int 1-1800 | `180` | Longest a whole browser run may take. Remaining UI criteria fail with a timeout. |
+
 ## Access and repos
 <!-- rule-owner: dale -->
 

@@ -30,6 +30,7 @@ export interface ProductConfig {
   deploy: { enabled: boolean; environment: string };
   repos: { max_per_product: number };
   agents: { optional: string[] };
+  qa: { browser: { check_timeout_seconds: number; run_timeout_seconds: number } };
 }
 
 export type DeepPartial<T> = { [K in keyof T]?: T[K] extends Array<unknown> ? T[K] : T[K] extends object | null ? DeepPartial<T[K]> : T[K] };
@@ -61,6 +62,7 @@ export const DEFAULTS: ProductConfig = Object.freeze({
   deploy: { enabled: true, environment: 'devspace' },
   repos: { max_per_product: 1 },
   agents: { optional: [] },
+  qa: { browser: { check_timeout_seconds: 30, run_timeout_seconds: 180 } },
 }) as ProductConfig;
 
 const TIERS: ModelTier[] = ['economy', 'standard', 'premium'];
@@ -160,5 +162,7 @@ export function validateConfig(c: ProductConfig): string[] {
 
   int(c.repos.max_per_product, 1, 50, 'repos.max_per_product');
   for (const a of c.agents.optional ?? []) if (!KNOWN_OPTIONAL_AGENTS.includes(a)) e.push(`agents.optional unknown agent ${a}`);
+  int(c.qa?.browser?.check_timeout_seconds, 1, 300, 'qa.browser.check_timeout_seconds');
+  int(c.qa?.browser?.run_timeout_seconds, 1, 1800, 'qa.browser.run_timeout_seconds');
   return e;
 }

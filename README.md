@@ -41,6 +41,7 @@ Each layer depends only on the layer below through a written contract. A skill n
 | [`skills/`](skills/) | Skill definitions: DRAFT, AWS deploy, review, tally, board ops | Credentials, harness API calls, adopter config |
 | [`access/`](access/) | `token_for(identity, repos, permissions)`, secret-store interface, factory and standalone adapters | Private keys, tokens, real app ids |
 | [`harness/`](harness/) | Event schema, agent message/status schema, loop contract | Copied factory code (link to it instead) |
+| [`qa/`](qa/) | Reference runner for Tessa's browser checks | Secrets, production targets, merge or deploy actions |
 
 ## Hard rules
 
