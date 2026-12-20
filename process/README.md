@@ -6,7 +6,8 @@ against it. It has no code and names no harness.
 
 | File | What it covers |
 |---|---|
-| [hard-rules.md](hard-rules.md) | Rules no configuration can turn off: no hard-coded tunables, secrets never in text, nits never block |
+| [hard-rules.md](hard-rules.md) | Rules no configuration can turn off: no hard-coded tunables, secrets never in text, nits never block, work happens online |
+| [work-online.md](work-online.md) | Push as you go, issues are the backlog, project board tracks every item, resume from GitHub, stop if nowhere to push |
 | [roles.md](roles.md) | Flow, Cody, Rev (required), Archie and UX Designer (optional, off unless configured), and later roles |
 | [workflow.md](workflow.md) | The delivery loop: Ready story to Done (with diagram) |
 | [ux-grooming.md](ux-grooming.md) | When `fleet.uxDesigner` is set: Flow brings the UX Designer into grooming for a new-screen story; UX criteria and a mockup request land on the story |

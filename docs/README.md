@@ -10,3 +10,4 @@
 - [../installer/README.md](../installer/README.md): fleet installer for an existing factory (`factory fleet install | upgrade | status`).
 - Cost charges: with the optional `cost` module listed, a finished run's cost is charged to the product's `costCenter`. See `portal/src/cost/charges.ts`. Approval and estimates are later slices.
 - [scale.md](scale.md): GitHub-call budget for one story start and one review round at 1 repo and at 300 repos.
+- Work happens online: [`process/work-online.md`](../process/work-online.md).

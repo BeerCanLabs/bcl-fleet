@@ -57,3 +57,8 @@ themselves (docs/rev-flip.md, Q5).
   never walks the whole fleet in a single serial pass.
 - Lets agents read a repo's settings for that repo when needed (product record, resolved portal config, that
   repo's `sdlc.yaml`). Adding a registered repo does not require redeploying the agents.
+- Lets agents push to the product repo, or reports `push_unavailable`. If there is no remote or no permission to
+  push, the harness stops and asks. It never falls back to local-only (process/work-online.md).
+- Treats GitHub as the system of record: issues, pull requests, pushed branches, board columns and handoff notes.
+  A new session with no local files can resume a run from GitHub alone.
+- During a run, keeps every item's board column matched to its real state.

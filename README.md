@@ -40,8 +40,8 @@ Each layer depends only on the layer below through a written contract. A skill n
 
 | Layer | Owns | Must not contain |
 |---|---|---|
-| [`process/`](process/) | Roles (Flow, Cody, Rev, Archie, Tessa, UX Designer), workflows, QA contract, epic maps, phase rules, DoR/DoD, quality dial, secrets rule | Code, tool names of a specific harness |
-| [`skills/`](skills/) | Skill definitions: DRAFT, AWS deploy, review, UX verdict, tally, board ops, QA, UX Designer | Credentials, harness API calls, adopter config |
+| [`process/`](process/) | Roles (Flow, Cody, Rev, Archie, Tessa, UX Designer), workflows, QA contract, epic maps, phase rules, DoR/DoD, quality dial, secrets rule, work-online rule | Code, tool names of a specific harness |
+| [`skills/`](skills/) | Skill definitions: DRAFT, AWS deploy, review, UX verdict, tally, board ops, work online, QA, UX Designer | Credentials, harness API calls, adopter config |
 | [`access/`](access/) | `token_for(identity, repos, permissions)`, secret-store interface, factory and standalone adapters | Private keys, tokens, real app ids |
 | [`harness/`](harness/) | Event schema, agent message/status schema, loop contract | Copied factory code (link to it instead) |
 | [`installer/`](installer/) | `factory fleet install`, `upgrade` and `status` against an existing factory | Cloud credentials, Terraform, secret values |
@@ -60,6 +60,9 @@ Each layer depends only on the layer below through a written contract. A skill n
 4. **One phase, one phase issue.** A phase is one dependency layer of an approved epic map (the longest chain of dependent slices), not a time box. A slice starts once the slices it depends on are accepted, and each slice ends with a demo. See [`process/phases.md`](process/phases.md).
 5. **No story is Ready without an approved epic map.** See [`process/epic-map.md`](process/epic-map.md).
 6. **No adopter blur.** BCL instance details stay in `submind-aws`; other adopters' details never enter BeerCanLabs repos.
+7. **Work happens online.** Committed means pushed, with a draft pull request on the first push. Issues are the
+   backlog. Every item moves on the project board as the work moves. If there is no remote or no permission to
+   push, stop and ask. See [`process/work-online.md`](process/work-online.md).
 
 ## Minimum Lovable Product
 

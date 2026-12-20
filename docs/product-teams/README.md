@@ -48,6 +48,14 @@ epic issue, with the label `epic-map:proposed`. Read it, then apply `epic-map:ap
 changes later, the label goes back to `proposed` and the epic's stories wait until you approve again. Details:
 [`process/epic-map.md`](../../process/epic-map.md).
 
+## Following the work
+
+The fleet works online. Every epic and story is a GitHub issue. A project board shows each item, and the card
+moves when the work moves: not ready, ready, in progress, in review, done. Issues, pull requests and the board
+are written in plain words. Each issue and pull request says what is done, what is next and where the branch is,
+so anyone on the team can see the state of the work without asking an agent. Details:
+[`process/work-online.md`](../../process/work-online.md).
+
 ## Writing a story
 
 Copy [`process/templates/story.md`](../../process/templates/story.md). Fill in every `<...>`. Write each acceptance

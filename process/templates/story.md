@@ -44,6 +44,12 @@ signatures: []              # filled by the portal / signers; agents never edit
 
 <anything that helps Cody; not part of the DoR check>
 
+## Status
+
+**Done:** <what is finished, in plain words>
+**Next:** <what the next session should do>
+**Branch:** <branch name, or none>
+
 ## Signatures (story version <n>)
 
 Rendered from the product's `dor.signers` configuration. Example with the default signers:
