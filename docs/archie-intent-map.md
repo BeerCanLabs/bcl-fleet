@@ -105,8 +105,11 @@ the portal reads the intent map from the result and checks it:
 
 A valid map is stored as a draft revision for the product, published by Archie, with the factory run id.
 Each epic map is stored as a map revision the owner can review at `/ui/products/:id/maps/epic-<n>`,
-and the initiative map, when there is one, at `/ui/products/:id/maps/initiative`. Epics on an initiative
-map link to their epic maps. A new map from Archie for an epic map that already has revisions is stored as
+and the initiative map, when there is one, at `/ui/products/:id/maps/initiative`. The stored maps are
+Archie's maps as returned, unchanged. Epics on an initiative map link to their epic maps: when an epic's
+`epic_map` names a file that is not one of the stored epic map ids, the portal finds that epic's stored
+epic map by Archie's `epic_map` name, by epic number or by position, and links to it when the page is
+drawn, without rewriting the stored map. A new map from Archie for an epic map that already has revisions is stored as
 the next revision of that map, unless that map is locked by approval; then the portal records that the map
 is locked and does not change it. When every map in Archie's intent map is locked, no new draft revision is
 published. A session that did not publish a draft shows the product's latest draft marked as an earlier draft
@@ -116,6 +119,9 @@ The draft links for a map Archie published in the factory open the review pages 
 where the stored revision, comments and approval are.
 
 Drafts and Archie runs are kept on disk under the portal data folder, so a restart keeps them.
+
+A finished run is stored once, even when several pages read the run at the same moment. An initiative map
+has no "Send comments to Archie" button, because sending comments revises an epic map.
 
 The owner reviews, comments and approves the map as today. Approval locks the map and waits for the owner's
 **Tell Flow to go**.
@@ -143,7 +149,7 @@ recorded as `failed` with the reason, and no map is published.
 | no factory authorization on this session | `failed` | The portal has no factory authorization for you. Sign in with the Agent Factory, then submit the PRD again. |
 | factory unreachable or timed out | `failed` | The factory could not be reached, so Archie was not started. Submit the PRD again when it is back. |
 
-A failed start still opens the session with Archie, which shows the failure and a way back to the product
+A failed start still opens the session with Archie. The session does not say the PRD was handed to Archie; it shows the failure and a way back to the product
 page to submit the PRD again. The API answers `202` when Archie was started, and `502` when the start
 failed, with the session and the recorded run. A failed run never publishes a map, and never falls back to
 the local stand-in.
