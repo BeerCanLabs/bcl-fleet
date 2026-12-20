@@ -4,6 +4,7 @@
 import { envBudget } from './factory.ts';
 import { chooseModel } from './setup-checks.ts';
 import { assertNoSecrets } from './secrets.ts';
+import { referenceNames } from './cloud.ts';
 import type {
   Answers, CatalogModel, FleetDefinition, FleetPlan, LastApplied, LiveState, PlanCheck, PlanItem, PlanWrite,
 } from './types.ts';
@@ -149,8 +150,8 @@ export function planFleet(opts: {
       }
       const have = new Set(live.secrets[id] ?? []);
       for (const ref of role.secretRefs) {
-        secretRefs.push({ agentId: id, name: ref.name, purpose: ref.purpose, present: have.has(ref.name) });
-        if (!have.has(ref.name)) {
+        secretRefs.push({ agentId: id, name: ref.name, purpose: ref.purpose, present: referenceNames(ref.name, id).some((n) => have.has(n)) });
+        if (!referenceNames(ref.name, id).some((n) => have.has(n))) {
           items.push({ op: 'needs', kind: 'credential', id, summary: `store Keymaster reference ${ref.name} for ${id}`, approver: 'person with credentials.agent.set', detail: { name: ref.name } });
         }
       }
@@ -160,8 +161,8 @@ export function planFleet(opts: {
       const surface = definition.chatSurfaces.find((s) => s.id === surfaceId);
       for (const ref of surface?.secretRefs ?? []) {
         const have = new Set(live.secrets[id] ?? []);
-        secretRefs.push({ agentId: id, name: ref.name, purpose: ref.purpose, present: have.has(ref.name) });
-        if (!have.has(ref.name)) {
+        secretRefs.push({ agentId: id, name: ref.name, purpose: ref.purpose, present: referenceNames(ref.name, id).some((n) => have.has(n)) });
+        if (!referenceNames(ref.name, id).some((n) => have.has(n))) {
           items.push({ op: 'needs', kind: 'credential', id, summary: `store Keymaster reference ${ref.name} for ${id} (${surfaceId})`, approver: 'person with credentials.agent.set', detail: { name: ref.name } });
         }
       }
@@ -224,7 +225,10 @@ export function renderPlan(plan: FleetPlan): string {
   for (const i of plan.items) lines.push(`  ${i.op.padEnd(6)} ${i.kind.padEnd(16)} ${i.id}  ${i.summary}`);
   lines.push('', 'Secret references (names only):');
   if (!plan.secretRefs.length) lines.push('  (none)');
-  for (const s of plan.secretRefs) lines.push(`  ${s.present ? 'present' : 'missing'}  ${s.agentId}  ${s.name}`);
+  for (const s of plan.secretRefs) {
+    const factoryName = referenceNames(s.name, s.agentId)[1];
+    lines.push(`  ${s.present ? 'present' : 'missing'}  ${s.agentId}  ${s.name}${factoryName ? ` (factory Keymaster name ${factoryName})` : ''}`);
+  }
   lines.push('', 'Approvals needed:');
   if (!plan.approvals.length) lines.push('  (none)');
   for (const a of plan.approvals) lines.push(`  ${a.kind}  ${a.id}  ${a.summary}  (${a.approver})`);

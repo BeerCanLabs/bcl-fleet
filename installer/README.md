@@ -53,6 +53,15 @@ factory fleet install --url https://factory.example
 
 When the factory CLI already has a session, it passes `ctx.request` and the installer reuses that session.
 
+## Factory cloud (AWS or GCP)
+
+`factory fleet install`, `upgrade` and `status` accept `--cloud aws|gcp`. Without it, the cloud is read from
+`GET /api/v1/models/cloud-providers` (the provider marked `native`), else from a local factory installer deployment
+record, else reported as unknown. The report names the cloud and the secret store behind Keymaster (GCP Secret
+Manager or AWS Secrets Manager). GitHub App credential references are checked by the factory Keymaster names
+`GITHUB_APP_<AGENT_ID>_ID` and `GITHUB_APP_<AGENT_ID>_PRIVATE_KEY`, and presence is read from the Keymaster
+`credentials` list. See [`docs/it/install-path.md`](../docs/it/install-path.md), "Installing on a factory in GCP or in AWS".
+
 ## Secrets
 
 - GitHub App private keys and chat tokens are stored in the factory Keymaster. The plan and the install record hold names and presence only.
