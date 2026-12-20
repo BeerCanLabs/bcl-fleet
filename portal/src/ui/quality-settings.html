@@ -4,21 +4,25 @@
   <meta charset="utf-8">
   <title>Product Portal: quality settings</title>
   <style>
-    body { font: 15px/1.4 system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; }
-    label { display: block; margin-top: 1rem; font-weight: 600; }
-    input, select { width: 100%; padding: .4rem; font: inherit; }
+    body { font: 15px/1.35 system-ui, sans-serif; max-width: 640px; margin: 1.25rem auto; padding: 0 1rem; }
+    h1 { margin: .4rem 0; font-size: 1.6rem; }
+    h2 { margin: 1rem 0 .3rem; font-size: 1.15rem; }
+    p { margin: .4rem 0 .6rem; }
+    label { display: block; margin-top: .7rem; font-weight: 600; }
+    input, select { width: 100%; padding: .35rem; font: inherit; }
     small { color: #555; font-weight: 400; }
-    button { margin-top: 1.5rem; padding: .5rem 1rem; font: inherit; }
-    nav { margin-bottom: 1.5rem; }
-    #result, #saved, #round { margin-top: 1rem; white-space: pre-wrap; }
+    button { margin-top: .8rem; margin-right: .5rem; padding: .4rem .8rem; font: inherit; }
+    nav { margin-bottom: .6rem; }
+    #result, #saved, #round { margin-top: .6rem; white-space: pre-wrap; }
     .ok { color: #0a7d32; } .err { color: #b00020; }
     .muted { color: #555; }
+    .actions { display: flex; flex-wrap: wrap; align-items: center; }
   </style>
 </head>
 <body>
   <nav><a href="/">Register a product</a></nav>
   <h1>Quality settings</h1>
-  <p>Each product can set its own juror count, juror model tier and retry loop count. The next review round reads these values and records the settings version it used. A product with no saved settings keeps the shipped defaults. Settings never hold secrets.</p>
+  <p>Set juror count, juror model tier and retry loop count for one product. The next review round uses those values and records the settings version. A product with no saved settings keeps the shipped defaults.</p>
 
   <label>Product
     <select id="product"></select>
@@ -38,15 +42,14 @@
     <label>Retry loop count <small>(1–10 send-backs; default 3)</small>
       <input name="max_retry_loops" type="number" min="1" max="10" step="1" required>
     </label>
-    <button type="submit">Save settings</button>
+    <div class="actions">
+      <button type="submit">Save settings</button>
+      <button type="button" id="start-round">Start review round</button>
+    </div>
   </form>
 
   <div id="saved" class="muted"></div>
   <div id="result"></div>
-
-  <h2>Next review round</h2>
-  <p class="muted">Start a round to see which quality settings and settings version it used.</p>
-  <button type="button" id="start-round">Start review round</button>
   <div id="round"></div>
 
   <script>
