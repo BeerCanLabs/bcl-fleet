@@ -5,7 +5,8 @@ When the optional UX Designer is configured, a pull request that changes a scree
 Rev's code review. The UX Designer does not replace Rev, does not join the jury, and does not merge or deploy.
 
 This file is the source of truth for the verdict path. Role definition and grooming criteria live in their own
-slices. The pinned enablement key is `fleet.uxDesigner` (optional, off when unset).
+slices. The pinned enablement key is `fleet.uxDesigner` (optional, off when unset or `null`; an object turns
+the role on).
 
 ## When it runs
 

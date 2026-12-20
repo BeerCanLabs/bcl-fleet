@@ -9,6 +9,7 @@ against it. It has no code and names no harness.
 | [hard-rules.md](hard-rules.md) | Rules no configuration can turn off: no hard-coded tunables, secrets never in text, nits never block |
 | [roles.md](roles.md) | Flow, Cody, Rev (required), Archie and UX Designer (optional, off unless configured), and later roles |
 | [ux-designer-live.md](ux-designer-live.md) | Flow wakes the UX Designer; the agent starts, loads its skill, replies, and cannot merge or deploy |
+| [ux-designer-optional.md](ux-designer-optional.md) | A fleet that does not set up the UX Designer grooms and reviews a UI story as it does today |
 | [workflow.md](workflow.md) | The delivery loop: Ready story to Done (with diagram) |
 | [ux-grooming.md](ux-grooming.md) | When `fleet.uxDesigner` is set: Flow brings the UX Designer into grooming for a new-screen story; UX criteria and a mockup request land on the story |
 | [epic-map.md](epic-map.md) | Epic maps: slices (= demos) and phases from dependencies, when to name an Initiative and its informational Initiative Map, the data file Archie writes, the validator and renderer, and the product-team approval gate |

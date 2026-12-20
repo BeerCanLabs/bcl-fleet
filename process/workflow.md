@@ -13,8 +13,9 @@ optionally the UX Designer. The UX Designer is off unless `fleet.uxDesigner` is 
 When it is on, Flow can wake it; the agent starts, loads its skill, and replies, with no merge or deploy rights
 ([ux-designer-live.md](ux-designer-live.md)). Flow also brings it into grooming for a story that adds a new
 screen ([ux-grooming.md](ux-grooming.md)), and wakes it for a UX verdict on a pull request that changes a
-screen ([ux-verdict.md](ux-verdict.md)). See [roles.md](roles.md). The product owner (PO) and the product's
-DoR signers are people.
+screen ([ux-verdict.md](ux-verdict.md)). When `fleet.uxDesigner` is unset, grooming and review stay as they
+are today ([ux-designer-optional.md](ux-designer-optional.md)). See [roles.md](roles.md). The product owner
+(PO) and the product's DoR signers are people.
 
 ## The loop
 
