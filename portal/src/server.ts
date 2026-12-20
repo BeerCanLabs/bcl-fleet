@@ -15,7 +15,7 @@ import { type ConfigStore, ConfigResolver, FileConfigStore, InMemoryLastResolved
 import { resolveConfig, uxDesignerEnabled, type ConfigOverrides } from './config/schema.ts';
 import { gateQaResult } from './qa/gate.ts';
 import { type ReviewRoundRecord, startReviewRound } from './config/review-round.ts';
-import { InMemoryProductRegistry, slugify } from './registry/product.ts';
+import { InMemoryProductRegistry, slugify, type FlowRunRecord } from './registry/product.ts';
 import { type TeamMember } from './registry/product.ts';
 import { GroomingWorkspace } from './grooming/workspace.ts';
 import { formatBreakdown } from './grooming/breakdown.ts';
@@ -88,6 +88,7 @@ interface BillingStoreLike {
   putRun(run: { runId: string; productId: string; startedAt: string }): Promise<unknown>;
 }
 import { LocalFlowRunner, type FlowRunner } from './setup/flow-run.ts';
+import { FactoryFlowRunner, flowAgentIdFromEnv, isFactoryFlowRunner } from './setup/factory-flow.ts';
 import type { RepoVisibility } from '../../access/interface.ts';
 import { type FleetAdminSettings } from './admin/schema.ts';
 import { parseEpicMap } from './epicmap/validate.ts';
@@ -99,6 +100,7 @@ import { mapsIndexPage, portalMapForComments, renderPortalMap } from './maps/pag
 import { MapRevisionStore } from './maps/revisions.ts';
 import { reviseEpicMapFromComments } from './maps/revise.ts';
 import { MapLockStore, LockError } from './maps/lock.ts';
+import { goPanel, withGoPanel } from './maps/go-panel.ts';
 import { resolveProductMap } from './maps/resolve.ts';
 import { holdsDecisionAuthority } from './approval/authority.ts';
 import { classifyApproval } from './approval/count.ts';
@@ -152,6 +154,11 @@ export interface PortalDeps {
   roleAgents?: unknown;
   /** Starts a Flow run with the signed-in person's authorization. The portal never creates repos or boards. */
   flowRunner?: FlowRunner;
+  /**
+   * Factory API URL used to start Flow (docs/flow-handoff.md). Default: the sign-in factory, else
+   * PORTAL_FACTORY_URL. When a factory is known and no flowRunner is injected, the factory runner is the default.
+   */
+  factoryUrl?: string;
   approvals?: InMemoryApprovalStore;
   grooming?: GroomingWorkspace;
   intake?: ArchieIntakeStore;
@@ -510,14 +517,31 @@ export function createPortal(deps: PortalDeps) {
   const commits = deps.firstCommit ?? unconfiguredFirstCommitWriter;
   const visibility = deps.visibility ?? unconfiguredRepoVisibility;
   const isAdmin = (req: IncomingMessage) => Boolean(sessionFromRequest(sessions, req)) && (deps.isAdmin ?? (() => false))(req);
-  const flowRunner = deps.flowRunner ?? new LocalFlowRunner({
-    registry: deps.registry,
+  const factoryUrl = (deps.factoryUrl ?? factorySignIn?.factoryOrigin ?? process.env.PORTAL_FACTORY_URL ?? '').trim();
+  // With a factory configured, Flow is started in the factory. The local stand-in is only for development and tests.
+  const flowRunner: FlowRunner = deps.flowRunner ?? (factoryUrl
+    ? new FactoryFlowRunner({
+      factoryUrl,
+      flowAgentId: flowAgentIdFromEnv(process.env, factoryUrl),
+      registry: deps.registry,
+      sessions,
+      mapData: (productId, mapId, revision) => {
+        const found = resolveProductMap({ productId, mapId, drafts });
+        if (!found) return undefined;
+        try { return revisions.get(productId, mapId, revision, found.data).data; } catch { return undefined; }
+      },
+      ...(deps.fetch ? { fetch: deps.fetch } : {}),
+    })
+    : new LocalFlowRunner({
+        registry: deps.registry,
     repoCreator: creator,
     boardCreator: boards,
     firstCommit: commits,
-    visibility,
-  });
+        visibility,
+      }));
 
+  /** Goes in progress, per locked map, so concurrent goes start Flow once (docs/flow-handoff.md). */
+  const goInFlight = new Map<string, Promise<void>>();
   const comments = deps.comments ?? new MapCommentStore();
   const revisions = deps.revisions ?? new MapRevisionStore();
   const locks = deps.locks ?? new MapLockStore();
@@ -618,7 +642,7 @@ export function createPortal(deps: PortalDeps) {
         if (!done) {
           return redirect(res, '/auth/login?error=signin_failed', { 'set-cookie': factorySignIn.clearLoginCookie(), 'cache-control': 'no-store' });
         }
-        const created = sessions.create(done.actor);
+        const created = sessions.create(done.actor, done.grant);
         await knownPeople.add(done.actor);
         return redirect(res, safeReturnTo(done.returnTo), {
           'set-cookie': [sessionCookie(created.id, factorySignIn.secureCookies), factorySignIn.clearLoginCookie()],
@@ -807,7 +831,12 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const saved = await deps.registry.get(parts[2]);
           if (!saved) return send(res, 404, { error: 'product_not_found' });
           if (!isProductMember(saved, session.principal)) return send(res, 404, { error: 'product_not_found' });
-          return send(res, 200, { product: saved, flowRun: saved.flowRun ?? null });
+          let shown = saved;
+          if (flowRunner.refreshRun && saved.flowRun?.runId && (saved.flowRun.state === 'queued' || saved.flowRun.state === 'running')) {
+            const fresh = await flowRunner.refreshRun(saved.flowRun, { principal: session.principal, sessionId: session.id });
+            if (fresh !== saved.flowRun) shown = await deps.registry.recordFlowRun(saved.productId, fresh);
+          }
+          return send(res, 200, { product: shown, flowRun: shown.flowRun ?? null });
         }
         if (req.method === 'POST' && parts[1] === 'products' && parts[2] && parts[3] === 'prd' && parts.length === 4) {
           const saved = await deps.registry.get(parts[2]);
@@ -912,7 +941,24 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             authorityRoles: resolveConfig((await deps.configs.latest(product.productId))?.overrides ?? {}).approval_rule.roles,
           });
           if (!page) return send(res, 404, { error: 'not_found' });
-          return html(res, 200, page);
+          const lock = revision === undefined || locks.get(product.productId, mapId)?.revision === revision
+            ? locks.get(product.productId, mapId)
+            : null;
+          if (!lock) return html(res, 200, page);
+          let shownLock = lock;
+          if (flowRunner.refreshRun && lock.flow.runId) {
+            const fresh = await flowRunner.refreshRun(lock.flow, { principal: session.principal, sessionId: session.id });
+            shownLock = locks.setFlow(product.productId, mapId, fresh) ?? lock;
+          }
+          const roles = resolveConfig((await deps.configs.latest(product.productId))?.overrides ?? {}).approval_rule.roles;
+          const panel = goPanel({
+            productId: product.productId,
+            mapId,
+            lock: shownLock,
+            canGo: holdsDecisionAuthority(product.team ?? [], session.principal, roles).allowed,
+            factoryRunner: isFactoryFlowRunner(flowRunner),
+          });
+          return html(res, 200, withGoPanel(page, panel));
         } catch (err) {
           const code = (err as { code?: string }).code;
           if (code === 'revision_not_found' || code === 'revision_invalid') return send(res, 404, { error: 'not_found' });
@@ -1335,20 +1381,13 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (!authority.allowed || !decision.counts) {
           throw new LockError('approval_refused', [authority.reason || decision.reason]);
         }
-        const flow = flowRunner.takeOverApprovedMap
-          ? await flowRunner.takeOverApprovedMap({
-            product,
-            mapId,
-            revision,
-            authorization: { principal: actor, sessionId: session.id },
-          })
-          : {
-            runId: '',
-            state: 'failed' as const,
-            progress: 'Flow could not take over the approved map.',
-            failure: 'No harness is configured to start a Flow run.',
-            startedBy: actor,
-          };
+        // docs/flow-handoff.md: approval locks the map. Flow starts only when the owner tells Flow to go.
+        const flow: FlowRunRecord = {
+          runId: '',
+          state: 'queued',
+          progress: 'The map is approved and locked. Tell Flow to go to start Flow.',
+          startedBy: actor,
+        };
         const lock = locks.lock({
           productId: id,
           mapId,
@@ -1368,6 +1407,98 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           flow: lock.flow,
           href: `/ui/products/${id}/maps/${mapId}`,
         });
+      }
+
+
+      // The owner's go (docs/flow-handoff.md): after approval locked the map, the owner tells Flow to go.
+      if (parts[3] === 'maps' && parts[5] === 'go' && parts.length === 6 && req.method !== 'POST') {
+        // Only POST is the go: a GET from a linked or pasted address must not start Flow.
+        res.setHeader('allow', 'POST');
+        return send(res, 405, { error: 'method_not_allowed', errors: ['tell Flow to go with the Tell Flow to go button (POST)'] });
+      }
+      if (parts[3] === 'maps' && parts[5] === 'go' && parts.length === 6 && req.method === 'POST') {
+        const actor = session?.principal ?? '';
+        const team = product.team ?? [];
+        const mapId = parts[4] ?? '';
+        const back = `/ui/products/${id}/maps/${mapId}`;
+        const wantsPage = String(req.headers['content-type'] ?? '').includes('application/x-www-form-urlencoded');
+        const fail = (status: number, error: string, message: string) => wantsPage && !session
+          ? html(res, 401, signInPage(back))
+          : send(res, status, { error, errors: [message] });
+        if (!session) return fail(401, 'unauthorized', 'sign in required');
+        const catalog = resolveProductMap({ productId: id, mapId, drafts });
+        if (!catalog || catalog.map.kind !== 'epic-map') return send(res, 404, { error: 'not_found' });
+        if (!team.some((member) => member.id === actor))
+          return send(res, 404, { error: 'comment_forbidden' });
+        const config = resolveConfig((await deps.configs.latest(id))?.overrides ?? {});
+        const authority = holdsDecisionAuthority(team, actor, config.approval_rule.roles);
+        if (!authority.allowed)
+          return send(res, 403, { error: 'go_refused', errors: [authority.reason || 'only a team member whose role holds decision authority may tell Flow to go'] });
+        // Two goes that arrive together start Flow once: the second waits for the first and returns its record.
+        const goKey = `${id}::${mapId}`;
+        const earlier = goInFlight.get(goKey);
+        if (earlier) {
+          await earlier;
+          const lock = locks.get(id, mapId);
+          if (!lock)
+            return send(res, 409, { error: 'map_not_approved', errors: ['approve the map before you tell Flow to go'] });
+          if (wantsPage) return redirect(res, back);
+          return send(res, lock.flow.state === 'failed' ? 502 : 200, {
+            productId: id,
+            mapId,
+            revision: lock.revision,
+            alreadyStarted: Boolean(lock.flow.runId) && lock.flow.state !== 'failed',
+            flow: lock.flow,
+            runner: isFactoryFlowRunner(flowRunner) ? 'factory' : 'local-stand-in',
+            href: back,
+          });
+        }
+        let releaseGo = () => {};
+        goInFlight.set(goKey, new Promise<void>((resolve) => { releaseGo = resolve; }));
+        try {
+        const lock = locks.get(id, mapId);
+        if (!lock)
+          return send(res, 409, { error: 'map_not_approved', errors: ['approve the map before you tell Flow to go'] });
+        const already = Boolean(lock.flow.runId) && lock.flow.state !== 'failed';
+        let flow = lock.flow;
+        if (!already) {
+          flow = flowRunner.takeOverApprovedMap
+            ? await flowRunner.takeOverApprovedMap({
+              product,
+              mapId,
+              revision: lock.revision,
+              authorization: { principal: actor, sessionId: session.id },
+              approvedBy: lock.approvedBy,
+              approvedRole: lock.role,
+              lockedAt: lock.lockedAt,
+            })
+            : {
+              runId: '',
+              state: 'failed' as const,
+              progress: 'Flow could not start.',
+              failure: 'No harness is configured to start a Flow run.',
+              startedBy: actor,
+            };
+          locks.setFlow(id, mapId, flow);
+          await deps.registry.recordFlowRun(id, flow);
+        } else if (flowRunner.refreshRun) {
+          flow = await flowRunner.refreshRun(flow, { principal: actor, sessionId: session.id });
+          locks.setFlow(id, mapId, flow);
+        }
+        if (wantsPage) return redirect(res, back);
+        return send(res, flow.state === 'failed' ? 502 : 200, {
+          productId: id,
+          mapId,
+          revision: lock.revision,
+          alreadyStarted: already,
+          flow,
+          runner: isFactoryFlowRunner(flowRunner) ? 'factory' : 'local-stand-in',
+          href: back,
+        });
+        } finally {
+          goInFlight.delete(goKey);
+          releaseGo();
+        }
       }
 
       if (parts[3] === 'maps' && parts[5] === 'send-to-archie' && parts.length === 6 && req.method === 'POST') {

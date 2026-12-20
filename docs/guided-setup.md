@@ -81,7 +81,7 @@ includes"). Each line says what the portal can actually tell:
 | DRAFT add-on | **Answered:** the saved answer; or **Not answered yet**. |
 | Fleet agents running with LLM access (Flow, Archie, Cody, Rev, Tessa, Thanos) | **Not checked yet:** nothing confirms the six agents are running with LLM access. Lists the GitHub Apps the portal has configured, per agent. |
 | Chuck Finley available (factory house staff) | **Not checked yet:** nothing checks that Chuck Finley is available. |
-| One GitHub App per fleet agent | **Partly configured** or **Not configured:** lists which agents have a configured app. Thanos has no app yet. |
+| One GitHub App per fleet agent | **Partly configured** or **Not configured:** lists which agents have a configured app, Thanos included. |
 | Thanos cloud credentials and environment | **Not checked yet:** nothing checks Thanos's credentials. Shows the saved cloud target, region and environment as names only. |
 | Tessa Playwright and test infrastructure | **Not checked yet:** nothing sets up Tessa's test infrastructure. |
 

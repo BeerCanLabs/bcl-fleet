@@ -92,7 +92,7 @@ test('decision authority comes from the roster role and the product approval rul
   assert.equal(holdsDecisionAuthority([{ id: 'sam.sign', role: 'release_signer' }], 'sam.sign', ['release_signer']).allowed, true);
 });
 
-test('a member without decision authority is refused, and an authorized role locks the agreed revision and hands it to Flow', async () => {
+test('a member without decision authority is refused, and an authorized role locks the agreed revision and waits for the owner to tell Flow to go', async () => {
   const { server, base, locks } = await withPortal();
   try {
     await register(base);
@@ -148,26 +148,40 @@ test('a member without decision authority is refused, and an authorized role loc
       revision: number;
       approvedBy: string;
       role: string;
-      flow: { state: string; progress: string; result?: string };
+      flow: { runId: string; state: string; progress: string; result?: string };
     };
     assert.equal(body.locked, true);
     assert.equal(body.revision, 2);
     assert.equal(body.approvedBy, 'pat.po');
     assert.equal(body.role, 'product_owner');
-    assert.equal(body.flow.state, 'succeeded');
-    assert.match(body.flow.progress, /Flow has taken over/);
-    assert.match(body.flow.result ?? '', /revision 2/);
+    // Approval locks the map and waits. Flow starts only when the owner tells Flow to go (docs/flow-handoff.md).
+    assert.equal(body.flow.state, 'queued');
+    assert.equal(body.flow.runId, '');
+    assert.match(body.flow.progress, /Tell Flow to go/);
 
     const lockedPage = await fetch(base + '/ui/products/widget-shop/maps/epic-40-engagement-loop', { headers: { cookie: owner } });
     const lockedHtml = await lockedPage.text();
     assert.match(lockedHtml, /locked at revision 2/);
-    assert.match(lockedHtml, /Flow has taken over the approved epic map/);
-    assert.match(lockedHtml, /Flow is running Widget Shop from epic map epic-40-engagement-loop revision 2/);
+    assert.match(lockedHtml, /id="flow-go"/);
     assert.doesNotMatch(lockedHtml, /id="approve-map"/);
     assert.doesNotMatch(lockedHtml, /id="send-archie"/);
     assert.doesNotMatch(lockedHtml, /id="comment-epic"/);
     assert.match(lockedHtml, /Select a demo to read it in the sidebar/);
     assert.match(lockedHtml, /href="\/ui\/products\/widget-shop\/maps\/epic-40-engagement-loop\/revisions\/1"/);
+
+    const go = await fetch(base + '/api/products/widget-shop/maps/epic-40-engagement-loop/go', {
+      method: 'POST',
+      headers: { cookie: owner, 'content-type': 'application/json' },
+    });
+    assert.equal(go.status, 200);
+    const goBody = (await go.json()) as { flow: { state: string; progress: string; result?: string } };
+    assert.equal(goBody.flow.state, 'succeeded');
+    assert.match(goBody.flow.progress, /Local stand-in: Flow has taken over/);
+    assert.match(goBody.flow.result ?? '', /revision 2/);
+    const afterGo = await fetch(base + '/ui/products/widget-shop/maps/epic-40-engagement-loop', { headers: { cookie: owner } });
+    const afterGoHtml = await afterGo.text();
+    assert.match(afterGoHtml, /Local stand-in: Flow has taken over the approved epic map/);
+    assert.doesNotMatch(afterGoHtml, /id="flow-go"/);
 
     const earlier = await fetch(base + '/ui/products/widget-shop/maps/epic-40-engagement-loop/revisions/1', { headers: { cookie: owner } });
     assert.equal(earlier.status, 200);
@@ -248,6 +262,6 @@ test('PRD intake still opens Archie, keeps the formatted PRD, and draft maps can
     });
     assert.equal(approved.status, 201);
     const locked = await fetch(base + '/ui/products/widget-shop/maps/epic-1', { headers: { cookie } });
-    assert.match(await locked.text(), /Flow has taken over/);
+    assert.match(await locked.text(), /Tell Flow to go/);
   } finally { server.close(); }
 });

@@ -1,4 +1,4 @@
-// A locked epic map revision. Approval stores the revision the team agreed on and hands it to Flow.
+// A locked epic map revision. Approval stores the revision the team agreed on; Flow starts only when the owner tells Flow to go.
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -70,6 +70,18 @@ export class MapLockStore {
 
   isLocked(productId: string, mapId: string): boolean {
     return this.get(productId, mapId) !== null;
+  }
+
+  /** Replace the Flow record on an existing lock (the owner's go, or a refreshed factory run). */
+  setFlow(productId: string, mapId: string, flow: FlowRunRecord): MapLock | null {
+    assertNoSecrets(flow);
+    this.load(productId);
+    const found = this.locks.get(key(productId, mapId));
+    if (!found) return null;
+    const next = { ...found, flow: structuredClone(flow) };
+    this.locks.set(key(productId, mapId), next);
+    this.save(productId);
+    return structuredClone(next);
   }
 
   lock(record: MapLock): MapLock {
