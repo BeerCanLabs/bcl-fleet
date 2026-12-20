@@ -9,6 +9,7 @@ the Product Portal, with the default shown here.
 ## Actors
 
 Flow (conductor / Scrum Master), Cody (coder), Rev (reviewer, with jurors), and optionally Archie (architect).
+Tessa (QA engineer) is defined in [qa-contract.md](qa-contract.md); she is not in the MLP required set.
 See [roles.md](roles.md). The product owner (PO) and the product's DoR signers are people.
 
 ## The loop
@@ -23,7 +24,10 @@ flowchart TD
   E --> F[Flow assigns story to Cody<br/>in the current phase]
   F --> G[Cody branches and opens PR<br/>'Closes #story']
   G --> H[CI runs]
-  H --> I[Rev quality gate<br/>jurors review, Rev synthesizes]
+  H --> QA[Tessa QA<br/>qa-result]
+  QA --> QG{qa-result}
+  QG -- fail --> K
+  QG -- pass --> I[Rev quality gate<br/>jurors review, Rev synthesizes]
   I -- kept blocker or bug --> J{send-backs<br/>< max_retry_loops?}
   J -- yes --> K[Cody fixes on same PR] --> H
   J -- no --> L[Cody closes PR,<br/>writes rethink note] --> F
@@ -62,21 +66,30 @@ flowchart TD
 7. **Implement.** Cody works on a branch, opens one PR that says `Closes #<story>`, and links the evidence for each
    acceptance criterion in the PR body.
 8. **CI.** The repo's required checks run on every push.
-9. **Review.** Rev runs the quality gate ([quality-dial.md](quality-dial.md), full design in
+9. **QA.** Flow asks Tessa to QA the story PR (`qa-requested`). Tessa reports one `qa-result`
+   ([qa-contract.md](qa-contract.md)): pass or fail per acceptance criterion, with evidence. Flow gates on that
+   result: a **pass** moves the story to review; a **fail** sends the story back to Cody with the failing criteria
+   listed. A missing, invalid, or stale result does not move the story to review. Where this QA run sits relative
+   to Rev, whether a QA failure counts toward `max_retry_loops`, and which model Tessa runs on are still open
+   (`qa.relative_to_review`, `qa.failure_counts_toward_send_back_limit`, `qa.model_tier`; all unset until decided).
+   The diagram shows the pass path into review because that is the action Flow takes on a passing result; it does
+   not settle the open placement decision.
+10. **Review.** Rev runs the quality gate ([quality-dial.md](quality-dial.md), full design in
    [docs/rev-flip.md](../docs/rev-flip.md)). Jurors review the diff directly; Rev synthesizes one verdict.
-10. **Send-back loop.** A kept blocker or bug returns the PR to Cody with the findings. Nits are posted as notes and
+11. **Send-back loop.** A kept blocker or bug returns the PR to Cody with the findings. Nits are posted as notes and
     never return the PR. After `max_retry_loops` send-backs (default 3) Cody closes the PR, writes a rethink note on
-    the story, and the story goes back to step 6.
-11. **Merge.** On a clean verdict and green required checks on the same head SHA, Flow merges at that SHA. Nobody
+    the story, and the story goes back to step 6. A QA failure sends the story back to Cody with the failing
+    criteria listed; whether that failure increments this counter is still open.
+12. **Merge.** On a clean verdict and green required checks on the same head SHA, Flow merges at that SHA. Nobody
     merges an unreviewed head. A clean rebase keeps the approval; a conflict resolution that changes code needs a
     fresh review.
-12. **Deploy** (only if `deploy.enabled`). Merging to the default branch deploys the product to its configured
+13. **Deploy** (only if `deploy.enabled`). Merging to the default branch deploys the product to its configured
     environment (`deploy.environment`; v1 default is DevSpace). A smoke check proves the deploy is live. The process
     does not care which tool runs the deploy. If the product does not deploy, this step is skipped and Done is
     judged from the merge onward.
-13. **Done.** Flow checks [definition-of-done.md](definition-of-done.md). A failed deploy or smoke check means the
+14. **Done.** Flow checks [definition-of-done.md](definition-of-done.md). A failed deploy or smoke check means the
     story is **not** Done: Flow reopens it and files a fix-forward or revert story.
-14. **Demo.** Each slice is shown in a live demo; the PO accepts or reopens it. A later slice may start once the
+15. **Demo.** Each slice is shown in a live demo; the PO accepts or reopens it. A later slice may start once the
     slices it depends on are accepted. It does not wait for unrelated slices. With no time box, the phase runs
     until its slice demos are accepted.
 
@@ -86,7 +99,7 @@ deploys only to the product's single configured environment.
 ## Events, not polling
 
 Every step is started by an event (story labeled, epic map changed or approved, PR opened or updated, check completed,
-review submitted, helper finished, deploy finished when the product deploys, phase started). Event names are defined in
+QA requested or reported, review submitted, helper finished, deploy finished when the product deploys, phase started). Event names are defined in
 [harness/contract.md](../harness/contract.md). A harness that can only poll must still behave as if driven by these
 events.
 

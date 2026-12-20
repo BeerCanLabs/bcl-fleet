@@ -8,6 +8,8 @@ export type Dial = 'standard' | 'strict';
 
 export interface SignerRule { role: string; lenses: Lens[]; min: number }
 
+export type QaRelativeToReview = 'before-review' | 'after-review' | 'parallel';
+
 export interface ProductConfig {
   review: {
     dial: Dial;
@@ -30,6 +32,15 @@ export interface ProductConfig {
   deploy: { enabled: boolean; environment: string };
   repos: { max_per_product: number };
   agents: { optional: string[] };
+  /**
+   * QA tunables. null means the decision is still open (process/qa-contract.md).
+   * Code ships no invented default for placement, send-back counting, or Tessa's model.
+   */
+  qa: {
+    relative_to_review: QaRelativeToReview | null;
+    failure_counts_toward_send_back_limit: boolean | null;
+    model_tier: ModelTier | null;
+  };
 }
 
 export type DeepPartial<T> = { [K in keyof T]?: T[K] extends Array<unknown> ? T[K] : T[K] extends object | null ? DeepPartial<T[K]> : T[K] };
@@ -61,10 +72,16 @@ export const DEFAULTS: ProductConfig = Object.freeze({
   deploy: { enabled: true, environment: 'devspace' },
   repos: { max_per_product: 1 },
   agents: { optional: [] },
+  qa: {
+    relative_to_review: null,
+    failure_counts_toward_send_back_limit: null,
+    model_tier: null,
+  },
 }) as ProductConfig;
 
 const TIERS: ModelTier[] = ['economy', 'standard', 'premium'];
 const DIALS: Dial[] = ['standard', 'strict'];
+const QA_POSITIONS: QaRelativeToReview[] = ['before-review', 'after-review', 'parallel'];
 const KNOWN_OPTIONAL_AGENTS = ['archie'];
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -160,5 +177,13 @@ export function validateConfig(c: ProductConfig): string[] {
 
   int(c.repos.max_per_product, 1, 50, 'repos.max_per_product');
   for (const a of c.agents.optional ?? []) if (!KNOWN_OPTIONAL_AGENTS.includes(a)) e.push(`agents.optional unknown agent ${a}`);
+
+  const q = c.qa;
+  if (q.relative_to_review !== null && !QA_POSITIONS.includes(q.relative_to_review))
+    e.push(`qa.relative_to_review must be one of ${QA_POSITIONS.join(', ')}, or null while the decision is open`);
+  if (q.failure_counts_toward_send_back_limit !== null && typeof q.failure_counts_toward_send_back_limit !== 'boolean')
+    e.push('qa.failure_counts_toward_send_back_limit must be a boolean, or null while the decision is open');
+  if (q.model_tier !== null && !TIERS.includes(q.model_tier))
+    e.push('qa.model_tier must be a model tier, or null while the decision is open');
   return e;
 }

@@ -130,3 +130,13 @@ test('the old sprint.* keys are refused with a pointer to phase.*', () => {
   const errs = validateConfig(c).join('\n');
   assert.match(errs, /sprint\.\* was renamed phase\.\*/);
 });
+
+test('QA tunables default to unset; decided values validate; invented keys fail', () => {
+  assert.equal(DEFAULTS.qa.relative_to_review, null);
+  assert.equal(DEFAULTS.qa.failure_counts_toward_send_back_limit, null);
+  assert.equal(DEFAULTS.qa.model_tier, null);
+  assert.deepEqual(validateConfig(DEFAULTS), []);
+  assert.deepEqual(validateConfig(resolveConfig({ qa: { relative_to_review: 'before-review', failure_counts_toward_send_back_limit: false, model_tier: 'standard' } })), []);
+  assert.match(validateConfig(resolveConfig({ qa: { relative_to_review: 'during-review' } } as never)).join('\n'), /qa.relative_to_review/);
+  assert.match(validateConfig(resolveConfig({ qa: { model: 'gpt' } } as never)).join('\n'), /unknown key qa.model/);
+});

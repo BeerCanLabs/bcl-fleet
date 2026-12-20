@@ -9,11 +9,13 @@ npm test          # node --test, 23 tests
 npm run typecheck # tsc --noEmit
 node src/server.ts                          # UI + JSON API stub on :8787
 node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
+npm run qa-gate -- ../harness/schemas/examples/qa-result.pass.json   # Flow gate on a qa-result
 ```
 
 | Area | File | Status |
 |---|---|---|
 | Per-product config: schema, defaults, validation, clamp | `src/config/schema.ts` | Done; must match `process/tunables.md` |
+| QA result check and Flow gate (`qa-result` → review or send-back) | `src/qa/` | Done; `POST /api/qa/gate` and `npm run qa-gate` |
 | Config store (versioned) + resolver with last-resolved fallback | `src/config/store.ts` | In-memory and JSON-file stores done; a database store is the deployment's job |
 | Secret-shape rejection on every write | `src/secrets/detect.ts` | Done (pattern list; extend per adopter) |
 | Product registration model + registry (`ProductRegistry` from `access/interface.ts`) | `src/registry/product.ts` | In-memory only |

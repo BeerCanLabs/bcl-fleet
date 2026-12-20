@@ -4,7 +4,7 @@
   "type": "object",
   "required": ["type", "id", "at"],
   "properties": {
-    "type": { "enum": ["story-ready", "epic-map-changed", "epic-map-approved", "phase-start", "phase-end", "pr-opened", "pr-updated", "review-requested", "helper-ended", "check-completed", "review-outcome", "deploy-completed", "fleet-paused", "fleet-resumed"] },
+    "type": { "enum": ["story-ready", "epic-map-changed", "epic-map-approved", "phase-start", "phase-end", "pr-opened", "pr-updated", "qa-requested", "qa-result", "review-requested", "helper-ended", "check-completed", "review-outcome", "deploy-completed", "fleet-paused", "fleet-resumed"] },
     "id": { "type": "string", "description": "unique delivery id for idempotency" },
     "at": { "type": "string", "format": "date-time" },
     "product": { "type": "string" },

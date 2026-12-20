@@ -8,6 +8,7 @@ See [SKILL_SPEC.md](SKILL_SPEC.md) for the format.
 
 | Skill | Purpose | Status |
 |---|---|---|
+| [qa/](qa/) | Tessa's independent acceptance-criteria run; returns one `qa-result` | contract draft |
 | [review/](review/) | Juror review of one PR diff (independent findings) and Rev's synthesis | contract draft |
 | [tally/](tally/) | Dedupe and decide findings across jurors; produce the verdict record | contract draft |
 | [board-ops/](board-ops/) | Phase issue lifecycle, card moves, field updates on the product board | contract draft |

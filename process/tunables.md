@@ -54,6 +54,18 @@ DevSpace as that environment. Promotion from a lower environment to an upper env
 | `deploy.enabled` | bool | `true` | The product deploys. If `true`, Done includes deploy to `deploy.environment` plus a passing smoke check. If `false`, Done ends at merged with green CI and the remaining DoD items. |
 | `deploy.environment` | lowercase slug | `devspace` | The product's (single) deploy environment. Required and must match `^[a-z][a-z0-9-]{0,62}$` when `deploy.enabled` is true; ignored for Done when disabled, but still stored as a slug. |
 
+## QA (Tessa)
+<!-- rule-owner: agent -->
+
+These keys stay **unset** (`null`) until a person decides them. See [qa-contract.md](qa-contract.md). Code ships no
+default that pretends the decision is already made.
+
+| Key | Type / range | Default | Meaning |
+|---|---|---|---|
+| `qa.relative_to_review` | `before-review` \| `after-review` \| `parallel` \| unset | unset | Where Tessa's QA run sits relative to Rev. Open. |
+| `qa.failure_counts_toward_send_back_limit` | bool \| unset | unset | Whether a QA failure increments the send-back counter. Open. While unset, Flow still sends a failing result back to Cody and does not increment `review.max_retry_loops`. |
+| `qa.model_tier` | `economy` \| `standard` \| `premium` \| unset | unset | Model tier for Tessa. Open. The instance picks the model id after a tier is chosen. |
+
 ## Access and repos
 <!-- rule-owner: dale -->
 
