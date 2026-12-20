@@ -1,11 +1,11 @@
 id: review
-version: 0.1.0
-summary: One independent juror review of a PR diff against its story and the severity rubric, and Rev's synthesis call. Design in docs/rev-flip.md.
+version: 0.2.0
+summary: Two-pass story PR round. Pass 1 jurors review independently; Rev merges without adding or dropping a finding; pass 2 new jurors vote; Rev tallies. Design in docs/rev-flip.md.
 needs:
   access:
     github: { permissions: { contents: read, pull_requests: read, issues: read } }
-  models: juror_count distinct models at review.juror_model_tier; synthesis at review.rev_model_tier (product config)
-  config: [review.juror_count, review.juror_model_tier, review.rev_model_tier, review.diff_split_limit_bytes, review.juror_timeout_seconds]
+  models: juror_count distinct models at review.juror_model_tier for pass 1, then juror_count new models for pass 2; merge at review.rev_model_tier
+  config: [review.juror_count, review.juror_model_tier, review.rev_model_tier, review.diff_split_limit_bytes, review.juror_timeout_seconds, review.keep_threshold, review.max_retry_loops]
 actions:
   juror-review:
     inputs:
@@ -16,6 +16,7 @@ actions:
         pr: { type: integer, minimum: 1 }
         head_sha: { type: string, pattern: "^[0-9a-f]{40}$" }
         juror: { type: string, pattern: "^juror-[1-5]$" }
+        round: { type: integer, minimum: 1 }
         model_tier: { enum: [economy, standard, premium] }
         model: { type: string, description: "instance model id chosen for the tier" }
     outputs:
@@ -37,15 +38,61 @@ actions:
               line: { type: integer, minimum: 1 }
               finding: { type: string }
               suggested_fix: { type: string }
-  synthesize:
-    summary: Rev merges juror_count juror reviews into one verdict (clusters, applies keep thresholds, verifies blockers; delegates the decision to tally). Nits are notes only.
-    inputs: { $ref: "../tally/skill.yaml#/actions/decide/inputs" }
-    outputs: { $ref: "../tally/skill.yaml#/actions/decide/outputs" }
+  merge:
+    summary: Rev merges juror finding lists into one list. Every original finding appears in exactly one merged finding. The voter list names no juror.
+    inputs:
+      type: object
+      required: [reviews]
+      properties:
+        reviews: { type: array, minItems: 1 }
+    outputs:
+      type: object
+      required: [merged]
+      properties:
+        merged:
+          type: array
+          items:
+            type: object
+            required: [id, severity, file, line, finding, source_ids]
+  juror-vote:
+    summary: A new pass 2 juror votes keep or drop on each merged finding id. The ballot names no pass 1 juror.
+    inputs:
+      type: object
+      required: [repo, pr, head_sha, voter, merged]
+      properties:
+        repo: { type: string }
+        pr: { type: integer }
+        head_sha: { type: string }
+        voter: { type: string, pattern: "^voter-[1-5]$" }
+        merged: { type: array }
+    outputs:
+      type: object
+      required: [voter, votes]
+      properties:
+        voter: { type: string }
+        votes:
+          type: array
+          items:
+            type: object
+            required: [finding_id, vote]
+            properties:
+              finding_id: { type: string }
+              vote: { enum: [keep, drop] }
+  run-round:
+    summary: Drive one two-pass round on a story pull request and return the round report plus the fleet-verdict marker.
+    inputs:
+      type: object
+      required: [repo, pr, head_sha, round]
+    outputs:
+      type: object
+      required: [outcome, report, marker]
 errors:
   - incomplete_diff: the diff could not be loaded in full
   - needs_split: the diff exceeds the review size limit
   - head_moved: the PR head changed during review
-  - model_reply_invalid: reply still invalid after bounded re-asks
-side_effects: [none for juror-review; synthesize posts nothing, the harness posts the verdict]
-idempotency: keyed by (repo, pr, head_sha, round, juror)
+  - model_reply_invalid: reply still invalid after retry and replacement
+  - review_error: the panel could not be filled or the merge added or dropped a finding
+  - finding_out_of_scope: a later-round finding pointed at an unchanged line that was not a kept finding
+side_effects: [run-round posts the round report and verdict; juror-review and juror-vote post nothing]
+idempotency: keyed by (repo, pr, head_sha, round, juror|voter)
 scale: acts on the repo named in the inputs; does not list or read any other fleet repo (process/scale.md)

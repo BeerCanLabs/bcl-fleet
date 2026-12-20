@@ -21,15 +21,31 @@ jurors, and a pin pull request with any extra change takes this jury path. See
 ## Rev quality gate (see docs/rev-flip.md)
 <!-- rule-owner: dale -->
 
-1. `review.juror_count` jurors review the PR diff **directly** and independently against the story and the severity
-   rubric, each producing its own findings. When the count is 0, Rev reviews alone. Jurors use
-   `review.juror_model_tier`; Rev uses `review.rev_model_tier`.
-2. Rev synthesizes: dedupes findings across jurors, applies `review.keep_threshold` by severity, and writes one
-   verdict.
-3. A blocker or bug cluster is kept when the number of jurors who raised it meets `review.keep_threshold` for that
-   severity (see docs/rev-flip.md). Nits are notes only and never block.
-4. Clean (no kept blocker or bug) plus green CI: Rev approves on the reviewed head SHA. Otherwise the PR goes back
+A story pull request is reviewed in two passes. Jurors raise findings; Rev merges and tallies. No jury reviews
+Rev's own review, because Rev does not review.
+
+1. **Pass 1, review.** `review.juror_count` jurors each review the pull request **directly** and independently
+   against the story and [severity-rubric.md](severity-rubric.md), each producing its own findings. No juror sees
+   another juror's findings. When the count is 0, Rev reviews alone. Jurors use `review.juror_model_tier`; Rev uses
+   `review.rev_model_tier`.
+2. **All jurors found nothing.** The round is clean. No merge vote runs. Rev approves the reviewed head when
+   required checks are green.
+3. **Merge.** Rev combines the juror lists into one list. Findings that describe the same problem become one
+   finding. Rev adds nothing and drops nothing. The list handed to voters does not name which juror raised a
+   finding. Severity is the majority's; on a tie, the higher severity.
+4. **Pass 2, vote.** The same number of **new** jurors, not the pass 1 jurors, each vote keep or drop on every
+   finding in the merged list, without seeing the other votes.
+5. **Tally.** A blocker or bug is kept when keep votes meet `review.keep_threshold` for that severity. Nits are
+   notes only and never block.
+6. Clean (no kept blocker or bug) plus green CI: Rev approves on the reviewed head SHA. Otherwise the PR goes back
    to Cody.
+7. **Later rounds.** After a send-back, jurors check that the previous kept findings are fixed and review only the
+   lines changed since the previously reviewed head.
+8. **Failed juror review.** A failed, timed-out or unusable review is asked once more, then replaced by another
+   approved model. The panel never shrinks. If a full panel of usable reviews cannot be had, the round fails closed
+   with `review-error` and no approval and no send-back.
+
+The round report names, for each finding, who raised it, each vote, and who kept it.
 
 ## Merge gate
 <!-- rule-owner: dale -->

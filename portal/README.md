@@ -5,7 +5,8 @@ dependency (`yaml`). Runs on Node 22.18+ with native type stripping; no build st
 
 ```
 npm install
-npm test          # node --test
+npm test          # portal tests plus the two-pass round tests
+npm run sandbox:round   # send-back round, clean round, failed-juror panel
 npm run typecheck # tsc --noEmit
 node src/server.ts                          # UI + JSON API stub on :8787
 # Quality settings UI: http://localhost:8787/settings

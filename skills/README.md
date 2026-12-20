@@ -10,10 +10,11 @@ See [SKILL_SPEC.md](SKILL_SPEC.md) for the format.
 |---|---|---|
 | [qa/](qa/) | Tessa's independent acceptance-criteria run; returns one `qa-result` | contract draft |
 | [triage/](triage/) | Ad hoc small-work intake: record the product that owns the request's repo | contract draft |
-| [review/](review/) | Juror review of one PR diff (independent findings) and Rev's synthesis | contract draft |
 | [pin-check/](pin-check/) | Rev's mechanical check of a pin-only deploy pull request; no jurors | contract draft |
 | [ux-verdict/](ux-verdict/) | UX verdict on a pull request that changes a screen (checklist, evidence, approve or changes requested) | contract draft |
-| [tally/](tally/) | Dedupe and decide findings across jurors; produce the verdict record | contract draft |
+
+| [review/](review/) | Two-pass story PR round: juror reviews, Rev merge, new juror votes, round report | reference implementation |
+| [tally/](tally/) | Merge findings without adding or dropping one; tally keep/drop votes | reference implementation |
 | [board-ops/](board-ops/) | Phase issue lifecycle, card moves, field updates on the product board | contract draft |
 | [work-online/](work-online/) | Push as you go, handoff notes, resume from GitHub, stop if nowhere to push | contract draft |
 | [epic-map/](epic-map/) | Check and render an epic map data file; propose it for product-team approval | contract draft |

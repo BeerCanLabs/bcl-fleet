@@ -33,7 +33,7 @@ flowchart TD
   H --> QA[Tessa QA<br/>qa-result]
   QA --> QG{qa-result}
   QG -- fail --> K
-  QG -- pass --> I[Rev quality gate<br/>jurors review, Rev synthesizes]
+  QG -- pass --> I[Rev quality gate<br/>jurors review, Rev merges, jurors vote]
   H --> UX{fleet.uxDesigner set<br/>and PR changes a screen?}
   UX -- yes --> UV[UX Designer verdict<br/>browser tests, screenshots, a11y]
   I -- kept blocker or bug --> J{send-backs<br/>< max_retry_loops?}
@@ -92,7 +92,8 @@ flowchart TD
    The diagram shows the pass path into review because that is the action Flow takes on a passing result; it does
    not settle the open placement decision.
 11. **Review.** Rev runs the quality gate ([quality-dial.md](quality-dial.md), full design in
-   [docs/rev-flip.md](../docs/rev-flip.md)). Jurors review the diff directly; Rev synthesizes one verdict.
+   [docs/rev-flip.md](../docs/rev-flip.md)). Jurors review the diff directly and post their own findings; Rev posts
+   one merged list without adding or dropping a finding; new jurors vote on that list; Rev tallies the votes.
    A pull request in the product's deploy repo goes to Rev's pin check first
    ([pin-pull-requests.md](pin-pull-requests.md)): a pin-only head is approved with no jurors; any extra change
    takes the full jury round.

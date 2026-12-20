@@ -76,4 +76,4 @@ Archie optional, GitHub access through the `access/` interface, and the v1 onboa
 
 `BeerCanLabs/agentic-sdlc` is the current, factory-coupled implementation and stays as is. This repo is the
 layered successor. [`docs/reuse-audit.md`](docs/reuse-audit.md) maps what moves over as-is, what needs an
-adapter, and what gets rewritten. [`docs/rev-flip.md`](docs/rev-flip.md) designs the change to the review jury.
+adapter, and what gets rewritten. [`docs/rev-flip.md`](docs/rev-flip.md) designs the two-pass review round.

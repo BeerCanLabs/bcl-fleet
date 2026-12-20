@@ -1,40 +1,52 @@
 id: tally
-version: 0.0.1
-summary: Cluster duplicate findings across jurors and decide each cluster by agreement; return the verdict record.
+version: 0.2.0
+summary: Merge juror findings without adding or dropping one, then tally pass 2 keep/drop votes into the verdict record.
 needs:
   access: {}
-  models: none   # deterministic; optional one-model dedupe assist is an open question (docs/rev-flip.md)
+  models: none
+  config: [review.keep_threshold.blocker, review.keep_threshold.bug]
 actions:
+  merge:
+    inputs:
+      type: object
+      required: [reviews]
+      properties:
+        reviews: { type: array, minItems: 1, maxItems: 5, description: "juror-review outputs" }
+        groups: { type: array, description: "optional Rev merge groups of source finding ids" }
+    outputs:
+      type: object
+      required: [merged, voter_list]
+      properties:
+        merged: { type: array }
+        voter_list: { type: array, description: "merged findings with no juror names" }
   decide:
     inputs:
       type: object
-      required: [repo, pr, head_sha, round, reviews]
+      required: [repo, pr, head_sha, round, merged, ballots]
       properties:
         repo: { type: string }
         pr: { type: integer }
         head_sha: { type: string }
         round: { type: integer, minimum: 1 }
-        prior_send_backs: { type: integer, minimum: 0, maximum: 2 }
-        reviews: { type: array, minItems: 1, maxItems: 3, description: "juror-review outputs" }
+        prior_send_backs: { type: integer, minimum: 0 }
+        merged: { type: array }
+        ballots: { type: array, minItems: 1, maxItems: 5, description: "juror-vote outputs" }
     outputs:
       type: object
-      required: [outcome, clusters, send_backs]
+      required: [outcome, kept, send_backs]
       properties:
-        outcome: { enum: [clean, sent-back, closed] }
+        outcome: { enum: [approve, send_back, close_rethink, review_error] }
         send_backs: { type: integer }
-        clusters:
+        kept:
           type: array
           items:
             type: object
-            required: [cluster_id, severity, raised_by, kept]
-            properties:
-              cluster_id: { type: string }
-              severity: { enum: [blocker, bug, nit] }
-              raised_by: { type: array, items: { enum: [juror-1, juror-2, juror-3] } }
-              kept: { type: boolean }
-              note_only: { type: boolean }
+            required: [id, severity, raised_by, kept_by]
 rules:
-  thresholds: { blocker: 2, bug: 2, nit: note-only }
-  severity_of_cluster: highest severity raised by any agreeing juror, capped by majority (open question)
+  merge: every original finding is in exactly one merged finding; no merged finding lacks a source
+  severity_of_merged: majority of source severities; on a tie, the higher severity
+  keep: blocker or bug kept when keep votes meet review.keep_threshold for that severity
+  nits: notes only; never block
 errors:
-  - not_enough_reviews: fewer reviews than the decision needs
+  - merge_invalid: a finding was added, dropped, or placed in two merged findings
+  - not_enough_ballots: fewer usable votes than the panel requires

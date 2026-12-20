@@ -20,10 +20,11 @@ against it. It has no code and names no harness.
 | [phase-breakdown.md](phase-breakdown.md) | PRD to epics (with an Initiative only when one outcome needs 2 or more epics) to stories to an approved epic map to phases |
 | [definition-of-ready.md](definition-of-ready.md) | Required fields, the five lenses, configurable signers, the epic gate (approved epic map) |
 | [definition-of-done.md](definition-of-done.md) | When a story is finished: deploy to the configured environment if the product deploys, otherwise merged with green CI |
-| [quality-dial.md](quality-dial.md) | Review levels, jury, merge gate |
+| [quality-dial.md](quality-dial.md) | Review levels, two-pass jury, merge gate |
 | [pin-pull-requests.md](pin-pull-requests.md) | Pin-only deploy pull requests: Rev's pin check, Flow routing, merge on pin-check approval |
 | [qa-browser.md](qa-browser.md) | Tessa's browser and UI acceptance checks against a preview |
 | [ux-verdict.md](ux-verdict.md) | Optional UX Designer verdict on pull requests that change a screen |
+| [severity-rubric.md](severity-rubric.md) | Blocker, bug and nit; later-round scope |
 | [tunables.md](tunables.md) | Every per-product setting and its default |
 | [secrets-rule.md](secrets-rule.md) | The hard rule: never write a secret to text or agent-readable storage |
 | [scale.md](scale.md) | One pull request, story, or product event stays on that repo; recovery is per product or bounded |

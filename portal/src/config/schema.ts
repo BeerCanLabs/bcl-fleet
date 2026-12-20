@@ -30,7 +30,7 @@ export interface ProductConfig {
     keep_threshold: { blocker: number; bug: number };
     diff_split_limit_bytes: number;
     juror_timeout_seconds: number;
-    /** null = derive from dial: juror_count - 1 (standard) or juror_count (strict). */
+    /** null = juror_count. A failed juror review never shrinks the panel. */
     min_juror_reviews: number | null;
     round_budget_usd: number | null;
   };
@@ -186,11 +186,11 @@ export function effectiveThreshold(c: ProductConfig, severity: 'blocker' | 'bug'
   return Math.max(1, Math.min(c.review.keep_threshold[severity], reviewsReceived));
 }
 
-/** Effective minimum juror reviews for a verdict. */
+/** Effective minimum juror reviews for a verdict. A failed review never shrinks the panel. */
 export function minJurorReviews(c: ProductConfig): number {
-  if (c.review.min_juror_reviews !== null) return c.review.min_juror_reviews;
   if (c.review.juror_count === 0) return 0;
-  return c.review.dial === 'strict' ? c.review.juror_count : Math.max(1, c.review.juror_count - 1);
+  if (c.review.min_juror_reviews !== null) return Math.max(c.review.min_juror_reviews, c.review.juror_count);
+  return c.review.juror_count;
 }
 
 export function validateConfig(c: ProductConfig): string[] {
