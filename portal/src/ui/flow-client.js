@@ -221,7 +221,7 @@
       return chips([{ label: 'Try again', go: askNew }, { label: 'Use an existing repo instead', go: function () { a.kind = 'existing'; ask('code'); } }]);
     }
     if (!p.configured) {
-      say("Your fleet admin hasn't set up the defaults for new products yet, so I can't plan a repo for you.\nIf you already have a repo, we can carry on as an existing project.");
+      say((p.message || "Your fleet admin hasn't set up the defaults for new products yet, so I can't plan a repo for you.") + '\nIf you already have a repo, we can carry on as an existing project.');
       markAsk();
       return chips([{ label: 'Use an existing repo instead', go: function () { a.kind = 'existing'; ask('code'); } }]);
     }

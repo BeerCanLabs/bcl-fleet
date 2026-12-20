@@ -8,7 +8,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { MemorySessionStore } from '../src/session.ts';
-import { MemoryFleetSettingsStore } from '../src/setup/settings.ts';
+import { InMemoryAdminSettingsStore } from '../src/admin/store.ts';
+import { fillSettings } from '../src/admin/schema.ts';
 import type { InstallationInspector } from '../src/github/validate.ts';
 
 const greenInspector: InstallationInspector = {
@@ -19,10 +20,10 @@ const greenInspector: InstallationInspector = {
   probe: async () => ({ ok: true }),
 };
 
-async function withPortal(opts: { inspector?: InstallationInspector; settings?: MemoryFleetSettingsStore } = {}) {
+async function withPortal(opts: { inspector?: InstallationInspector; settings?: InMemoryAdminSettingsStore } = {}) {
   const sessions = new MemorySessionStore();
   const registry = new InMemoryProductRegistry();
-  const settings = opts.settings ?? new MemoryFleetSettingsStore();
+  const settings = opts.settings ?? new InMemoryAdminSettingsStore();
   const server = createPortal({
     registry,
     configs: new InMemoryConfigStore(),
@@ -154,20 +155,19 @@ test('signed-in owner can open setup and every chat portal call succeeds', async
 });
 
 test('configured new-product plan succeeds with the session', async () => {
-  const settings = new MemoryFleetSettingsStore();
-  await settings.put({
-    companyName: 'Acme',
-    newProduct: {
-      githubOrg: 'acme',
-      repoNameRule: 'app-{scope_id}',
-      repoVisibility: 'private',
-      repoTemplate: '',
-      backlogTool: 'github',
-      boardTitleRule: '{name} board',
-      boardColumns: ['Backlog', 'Done'],
-      jiraProjectKeyRule: '',
+  const settings = new InMemoryAdminSettingsStore();
+  await settings.put(fillSettings({
+    company_name: 'Acme',
+    cloud: { target: 'aws', region: 'us-east-1', environment: 'devspace' },
+    new_product: {
+      github_org: 'acme',
+      repo_name_rule: 'app-{scope_id}',
+      repo_visibility: 'private',
+      backlog_tool: 'github',
+      board_title_rule: '{name} board',
+      board_columns: ['Backlog', 'Done'],
     },
-  });
+  }), 'admin');
   const { server, base } = await withPortal({ settings });
   try {
     const cookie = await signIn(base);
