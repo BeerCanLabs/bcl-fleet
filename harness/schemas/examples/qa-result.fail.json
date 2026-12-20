@@ -1,0 +1,26 @@
+{
+  "schema": "qa-result",
+  "story": 21,
+  "repo": "example-org/widget-shop",
+  "pr": 7,
+  "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "overall": "fail",
+  "criteria": [
+    {
+      "id": "AC1",
+      "criterion": "Given a passing QA result, when Flow gates the story, then the story moves to review.",
+      "result": "pass",
+      "evidence": [
+        { "kind": "other", "summary": "Flow gate returned move-to-review", "ref": "portal/test/qa.test.ts" }
+      ]
+    },
+    {
+      "id": "AC2",
+      "criterion": "Given a failing QA result, when Flow gates the story, then the story goes back to Cody with the failing criteria listed.",
+      "result": "fail",
+      "evidence": [
+        { "kind": "log", "summary": "AC2 failed: failing criteria were not listed", "ref": "qa-run.log" }
+      ]
+    }
+  ]
+}

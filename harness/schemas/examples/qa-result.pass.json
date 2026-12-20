@@ -1,0 +1,18 @@
+{
+  "schema": "qa-result",
+  "story": 21,
+  "repo": "example-org/widget-shop",
+  "pr": 7,
+  "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "overall": "pass",
+  "criteria": [
+    {
+      "id": "AC1",
+      "criterion": "Given a passing QA result, when Flow gates the story, then the story moves to review.",
+      "result": "pass",
+      "evidence": [
+        { "kind": "other", "summary": "Flow gate returned move-to-review", "ref": "portal/test/qa.test.ts" }
+      ]
+    }
+  ]
+}

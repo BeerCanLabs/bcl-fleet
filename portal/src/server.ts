@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { type ConfigStore, ConfigResolver, FileConfigStore, InMemoryLastResolvedLog, type LastResolvedLog } from './config/store.ts';
 import { resolveConfig, uxDesignerEnabled, type ConfigOverrides } from './config/schema.ts';
+import { gateQaResult } from './qa/gate.ts';
 import { type ReviewRoundRecord, startReviewRound } from './config/review-round.ts';
 import { InMemoryProductRegistry } from './registry/product.ts';
 import { type IdentityApp, identitiesFor, installLinks } from './github/identities.ts';
@@ -59,6 +60,20 @@ export function createPortal(deps: PortalDeps) {
       if (req.method === 'GET' && url.pathname === '/settings') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return res.end(SETTINGS);
+      }
+      if (req.method === 'POST' && url.pathname === '/api/qa/gate') {
+        const payload = (await body(req)) as { result?: unknown; current_head_sha?: string; productId?: string };
+        let config: ReturnType<typeof resolveConfig> | undefined;
+        if (payload.productId) {
+          const latest = await deps.configs.latest(payload.productId);
+          config = resolveConfig(latest?.overrides ?? {});
+        }
+        const decision = gateQaResult({
+          result: payload.result,
+          current_head_sha: payload.current_head_sha,
+          config,
+        });
+        return send(res, decision.action === 'hold' ? 400 : 200, decision);
       }
       if (parts[0] !== 'api' || parts[1] !== 'products') return send(res, 404, { error: 'not_found' });
 

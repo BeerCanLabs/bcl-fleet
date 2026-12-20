@@ -17,6 +17,7 @@ export interface UxDesignerConfig {
   /** Required vs advisory is still undecided. Null until the product owner chooses. */
   verdict: UxVerdictPolicy | null;
 }
+export type QaRelativeToReview = 'before-review' | 'after-review' | 'parallel';
 
 export interface ProductConfig {
   review: {
@@ -57,6 +58,10 @@ export interface ProductConfig {
       error_rate: number;
       allowed_hosts: string[];
     };
+    /** QA tunables. null means the decision is still open (process/qa-contract.md). */
+    relative_to_review: QaRelativeToReview | null;
+    failure_counts_toward_send_back_limit: boolean | null;
+    model_tier: ModelTier | null;
   };
 }
 
@@ -108,6 +113,9 @@ export const DEFAULTS: ProductConfig = Object.freeze({
       error_rate: 0.01,
       allowed_hosts: [],
     },
+    relative_to_review: null,
+    failure_counts_toward_send_back_limit: null,
+    model_tier: null,
   },
 }) as ProductConfig;
 
@@ -122,6 +130,7 @@ export function uxDesignerConfigured(c: ProductConfig): boolean {
 
 const TIERS: ModelTier[] = ['economy', 'standard', 'premium'];
 const DIALS: Dial[] = ['standard', 'strict'];
+const QA_POSITIONS: QaRelativeToReview[] = ['before-review', 'after-review', 'parallel'];
 const KNOWN_OPTIONAL_AGENTS = ['archie'];
 const UX_DESIGNER_KEYS = ['name', 'model', 'verdict'] as const;
 const UX_VERDICTS: Array<UxVerdictPolicy | null> = ['required', 'advisory', null];
@@ -282,5 +291,13 @@ export function validateConfig(c: ProductConfig): string[] {
       e.push('qa.load.allowed_hosts must be a list of host names');
     }
   }
+
+  const qt = c.qa;
+  if (qt.relative_to_review !== null && !QA_POSITIONS.includes(qt.relative_to_review))
+    e.push(`qa.relative_to_review must be one of ${QA_POSITIONS.join(', ')}, or null while the decision is open`);
+  if (qt.failure_counts_toward_send_back_limit !== null && typeof qt.failure_counts_toward_send_back_limit !== 'boolean')
+    e.push('qa.failure_counts_toward_send_back_limit must be a boolean, or null while the decision is open');
+  if (qt.model_tier !== null && !TIERS.includes(qt.model_tier))
+    e.push('qa.model_tier must be a model tier, or null while the decision is open');
   return e;
 }

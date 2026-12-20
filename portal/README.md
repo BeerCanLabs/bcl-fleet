@@ -13,12 +13,14 @@ node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
 node src/grooming/cli.ts view ../process/templates/examples/story.example.md --role design
 node src/uxgroom/cli.ts groom ../process/templates/examples/story-new-screen.example.md --ux-designer
 node src/qa-load/cli.ts suite --url http://127.0.0.1:PORT/health --allow-host 127.0.0.1
+npm run qa-gate -- ../harness/schemas/examples/qa-result.pass.json   # Flow gate on a qa-result
 ```
 
 | Area | File | Status |
 |---|---|---|
 | Per-product config: schema, defaults, validation, clamp | `src/config/schema.ts` | Done; must match `process/tunables.md` |
 | Pin check, Flow routing, and merge on pin-check approval | `src/review/pin.ts` | Done; must match `process/pin-pull-requests.md` |
+| QA result check and Flow gate (`qa-result` → review or send-back) | `src/qa/` | Done; `POST /api/qa/gate` and `npm run qa-gate` |
 | Config store (versioned) + resolver with last-resolved fallback | `src/config/store.ts` | In-memory and JSON-file stores done; a database store is the deployment's job |
 | Review round reads juror count, juror model tier and retry loop count, and records the settings version | `src/config/review-round.ts` | Done |
 | Quality settings UI (per product) | `src/ui/quality-settings.html` | Done; served at `/settings` |

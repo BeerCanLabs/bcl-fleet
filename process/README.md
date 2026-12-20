@@ -10,6 +10,7 @@ against it. It has no code and names no harness.
 | [roles.md](roles.md) | Flow, Cody, Rev (required), Archie and UX Designer (optional, off unless configured), and later roles |
 | [workflow.md](workflow.md) | The delivery loop: Ready story to Done (with diagram) |
 | [ux-grooming.md](ux-grooming.md) | When `fleet.uxDesigner` is set: Flow brings the UX Designer into grooming for a new-screen story; UX criteria and a mockup request land on the story |
+| [qa-contract.md](qa-contract.md) | When Tessa runs, the `qa-result` she reports, and how Flow gates on pass or fail |
 | [epic-map.md](epic-map.md) | Epic maps: slices (= demos) and phases from dependencies, when to name an Initiative and its informational Initiative Map, the data file Archie writes, the validator and renderer, and the product-team approval gate |
 | [grooming.md](grooming.md) | Role views for product, design, and engineering; a decision is posted only after the person's explicit instruction |
 | [approval-comment.md](approval-comment.md) | Fixed format of a grooming approval comment, including the version stamp |

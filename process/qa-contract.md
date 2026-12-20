@@ -1,0 +1,79 @@
+<!-- rule-owner: agent -->
+# QA contract (Tessa) and Flow gating
+
+Tessa is the fleet QA engineer. She independently runs a story's acceptance criteria and reports one
+structured result, **`qa-result`**. Flow acts on that result. Browser checks and load checks produce
+evidence that fills the same result; they do not invent a second format.
+
+This file is the source of truth for when Tessa runs and what she reports. The machine-readable
+result is [`harness/schemas/qa-result.schema.json`](../harness/schemas/qa-result.schema.json).
+The reference gate is `portal/src/qa/`.
+
+## When Tessa runs
+
+Tessa runs when Flow asks her to QA a story pull request. Flow emits `qa-requested` for that story,
+repo, PR and head SHA. Tessa does not pick up work on her own.
+
+On that request she:
+
+1. Reads the Ready story and derives test cases from its acceptance criteria.
+2. Runs those cases against the pull request head in a non-production environment.
+3. Posts pass or fail per criterion, with evidence, on the pull request.
+4. Returns one `qa-result` for that head.
+
+She never merges, deploys, edits the code under test, or judges Rev's review. The agent that
+verifies never writes the code it verifies.
+
+A new head SHA needs a new `qa-result`. Flow ignores a result whose `head_sha` is not the current
+PR head.
+
+## What Tessa reports
+
+One `qa-result` object:
+
+| Field | Meaning |
+|---|---|
+| `schema` | Always `qa-result` (the pinned shared-contract name). |
+| `story` | Story issue number. |
+| `repo` | `org/repo` of the pull request. |
+| `pr` | Pull request number. |
+| `head_sha` | 40-character git SHA of the head that was checked. |
+| `overall` | `pass` only when every criterion is `pass`; otherwise `fail`. |
+| `criteria` | One entry per acceptance criterion: `id`, `criterion`, `result` (`pass` or `fail`), and `evidence`. |
+
+Each evidence item has a `kind` (`browser`, `load`, `smoke`, `log`, `screenshot`, or `other`), a
+short `summary`, and an optional `ref` (test name, CI link, screenshot path, or log pointer).
+Evidence never contains a secret.
+
+`overall` is derived from the criteria: any `fail` makes the result `fail`. A result with no
+criteria is invalid. Flow fails closed on a missing, malformed, or stale result: the story does
+not move to review.
+
+## What Flow does with the result
+
+Given a valid `qa-result` for the current head:
+
+- **Pass.** Flow moves the story to review.
+- **Fail.** Flow sends the story back to Cody and lists every failing criterion (`id`, `criterion`,
+  and the evidence summaries).
+
+Flow does not invent a pass from a missing result, a result for another SHA, or a result whose
+`overall` disagrees with its criteria.
+
+## Still open
+
+These three decisions are **not** made in this contract. They stay unset until a person decides
+them. Product configuration may hold a value once it is decided; code ships no default that
+pretends the decision is already made. See [tunables.md](tunables.md).
+
+| Open question | Config key | Until decided |
+|---|---|---|
+| Where QA sits relative to review | `qa.relative_to_review` | `null`. Allowed values once chosen: `before-review`, `after-review`, `parallel`. |
+| Whether a QA failure counts toward the send-back limit | `qa.failure_counts_toward_send_back_limit` | `null`. Flow still sends a failing result back to Cody; it does not increment `review.max_retry_loops` while this is unset. |
+| Which model Tessa runs on | `qa.model_tier` | `null`. The instance picks the model id after a tier is chosen. This contract names no model. |
+
+## Shared name
+
+Parallel slices of epic #21 use the pinned name **`qa-result`**: pass/fail per acceptance criterion
+with evidence. Browser checks and load checks write into that shape. They do not publish a
+separate result type for Flow to interpret.

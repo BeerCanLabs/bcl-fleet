@@ -82,6 +82,18 @@ hosts. An empty list refuses every target.
 | `qa.load.error_rate` | number 0-1 | `0.01` | Default HTTP error-rate threshold. |
 | `qa.load.allowed_hosts` | list of host names | `[]` | Preview and non-prod hosts the checks may call. Production hosts are refused. |
 
+## QA (Tessa)
+<!-- rule-owner: agent -->
+
+These keys stay **unset** (`null`) until a person decides them. See [qa-contract.md](qa-contract.md). Code ships no
+default that pretends the decision is already made.
+
+| Key | Type / range | Default | Meaning |
+|---|---|---|---|
+| `qa.relative_to_review` | `before-review` \| `after-review` \| `parallel` \| unset | unset | Where Tessa's QA run sits relative to Rev. Open. |
+| `qa.failure_counts_toward_send_back_limit` | bool \| unset | unset | Whether a QA failure increments the send-back counter. Open. While unset, Flow still sends a failing result back to Cody and does not increment `review.max_retry_loops`. |
+| `qa.model_tier` | `economy` \| `standard` \| `premium` \| unset | unset | Model tier for Tessa. Open. The instance picks the model id after a tier is chosen. |
+
 ## Access and repos
 <!-- rule-owner: dale -->
 
