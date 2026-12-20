@@ -57,7 +57,7 @@ function listOf(body: unknown): unknown[] {
   return [];
 }
 
-export async function whoami(t: FactoryTransport): Promise<{ actor: string; privileges: string[] }> {
+export async function whoami(t: FactoryTransport): Promise<{ actor: string; privileges: string[]; company?: string }> {
   const r = await t.request('GET', '/api/v1/whoami');
   if (r.status !== 200) throw new Error(`whoami failed (HTTP ${r.status})`);
   const b = rec(r.body);
@@ -66,7 +66,8 @@ export async function whoami(t: FactoryTransport): Promise<{ actor: string; priv
   const privileges = Array.isArray(priv) ? priv.map(String)
     : priv && typeof priv === 'object' ? Object.values(priv as Record<string, unknown>).flatMap((v) => Array.isArray(v) ? v.map(String) : [])
     : [];
-  return { actor, privileges };
+  const company = typeof b.company === 'string' ? b.company : typeof b.org === 'string' ? b.org : undefined;
+  return { actor, privileges, ...(company ? { company } : {}) };
 }
 
 export async function authzCheck(t: FactoryTransport, privilege: string, agentId?: string): Promise<{ allowed: boolean; requiredRole?: string }> {
@@ -91,9 +92,15 @@ export async function checkAdmitAgents(t: FactoryTransport): Promise<{ actor: st
 }
 
 export async function listModels(t: FactoryTransport): Promise<CatalogModel[]> {
+  return (await readCatalog(t)).models;
+}
+
+/** The offered catalog plus the factory default model (M2), when the factory reports one. */
+export async function readCatalog(t: FactoryTransport): Promise<{ models: CatalogModel[]; defaultModel?: string }> {
   const r = await t.request('GET', '/api/v1/models');
   if (r.status !== 200) throw new Error(`could not read the model catalog (HTTP ${r.status})`);
-  return listOf(r.body).map((m) => {
+  const d = rec(r.body).default;
+  const models = listOf(r.body).map((m) => {
     const o = rec(m);
     return {
       id: String(o.id ?? o.name ?? ''),
@@ -103,6 +110,7 @@ export async function listModels(t: FactoryTransport): Promise<CatalogModel[]> {
       price: rec(o.price) as CatalogModel['price'],
     };
   }).filter((m) => m.id);
+  return { models, ...(typeof d === 'string' && d ? { defaultModel: d } : {}) };
 }
 
 export async function listChatSurfaces(t: FactoryTransport, fallback: string[]): Promise<string[]> {

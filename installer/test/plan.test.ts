@@ -34,25 +34,29 @@ test('answers that contain a secret are refused', () => {
 
 test('a second plan over applied state writes no agent or policy changes', () => {
   const answers = parseAnswers(sampleAnswers);
-  const live = {
-    agents: {
-      'acme-flow': { record: { id: 'acme-flow' }, policy: { routes: ['github', 'models', 'discord'], wakeAgents: ['acme-cody', 'acme-rev'], subagents: [], env: { SDLC_FLEET_CONFIG: JSON.stringify({ repos: { 'acme/web': {} }, agents: { flow: 'acme-flow', cody: 'acme-cody', rev: 'acme-rev' }, chatSurfaces: ['discord'] }) } }, models: { currentModel: 'model-economy', models: ['model-economy'] }, skills: definition.roles.find((r) => r.role === 'flow')!.skills },
-      'acme-cody': { record: { id: 'acme-cody' }, policy: { routes: ['github', 'models', 'discord'], wakeAgents: [], subagents: [], env: { SDLC_FLEET_CONFIG: JSON.stringify({ repos: { 'acme/web': {} }, agents: { flow: 'acme-flow', cody: 'acme-cody', rev: 'acme-rev' }, chatSurfaces: ['discord'] }) } }, models: { currentModel: 'model-standard', models: ['model-standard'] }, skills: definition.roles.find((r) => r.role === 'cody')!.skills },
-      'acme-rev': { record: { id: 'acme-rev' }, policy: { routes: ['github', 'models', 'discord'], wakeAgents: [], subagents: ['acme-juror'], env: { SDLC_FLEET_CONFIG: JSON.stringify({ repos: { 'acme/web': {} }, agents: { flow: 'acme-flow', cody: 'acme-cody', rev: 'acme-rev' }, chatSurfaces: ['discord'] }), SDLC_JUROR_ID: 'acme-juror' } }, models: { currentModel: 'model-standard', models: ['model-standard'] }, skills: definition.roles.find((r) => r.role === 'rev')!.skills },
-    },
-    helpers: ['acme-juror'],
-    apps: {
-      'acme-flow': { installedRepos: ['acme/web'], permissions: {} },
-      'acme-cody': { installedRepos: ['acme/web'], permissions: {} },
-      'acme-rev': { installedRepos: ['acme/web'], permissions: {} },
-    },
-    secrets: {
-      'acme-flow': ['github-app-flow-id', 'github-app-flow-private-key', 'discord-bot-token'],
-      'acme-cody': ['github-app-cody-id', 'github-app-cody-private-key', 'discord-bot-token'],
-      'acme-rev': ['github-app-rev-id', 'github-app-rev-private-key', 'discord-bot-token'],
-    },
-  };
+  const six = Object.fromEntries(definition.roles.map((r) => [r.role, `acme-${r.role}`]));
+  const cfg = JSON.stringify({ repos: { 'acme/web': {} }, agents: six, chatSurfaces: ['discord'] });
+  const agents: Record<string, unknown> = {};
+  const apps: Record<string, unknown> = {};
+  const secrets: Record<string, string[]> = {};
+  for (const role of definition.roles) {
+    const id = `acme-${role.role}`;
+    const wake = role.wakeAgents.map((r) => `acme-${r}`);
+    const env: Record<string, string> = {};
+    if (role.env.includes('SDLC_FLEET_CONFIG')) env.SDLC_FLEET_CONFIG = cfg;
+    if (role.env.includes('SDLC_JUROR_ID')) env.SDLC_JUROR_ID = 'acme-juror';
+    const model = role.role === 'flow' ? 'model-economy' : 'model-standard';
+    agents[id] = {
+      record: { id, name: role.name },
+      policy: { routes: [...role.routes, 'discord'], wakeAgents: wake, subagents: role.subagents.map((h) => `acme-${h}`), env },
+      models: { currentModel: model, models: [model] },
+      skills: role.skills,
+    };
+    apps[id] = { installedRepos: ['acme/web'], permissions: {} };
+    secrets[id] = [`github-app-${role.role}-id`, `github-app-${role.role}-private-key`, 'discord-bot-token'];
+  }
+  const live = { agents, helpers: ['acme-juror'], apps, secrets } as unknown as Parameters<typeof planFleet>[0]['live'];
   const plan = planFleet({ definition, answers, catalog, live, factory: 'https://factory.example', actor: 'user:admin' });
-  assert.equal(plan.writes.filter((w) => w.kind !== 'skill-adopt').length, 0);
-  assert.equal(plan.humanSteps.length, 0);
+  assert.equal(plan.writes.filter((w) => w.kind !== 'skill-adopt').length, 0, JSON.stringify(plan.writes));
+  assert.equal(plan.humanSteps.length, 0, JSON.stringify(plan.humanSteps));
 });

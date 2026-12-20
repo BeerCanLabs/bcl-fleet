@@ -6,10 +6,10 @@
     {
       "role": "flow",
       "identity": "flow",
-      "name": "Flow",
+      "name": "Flow (Fleet Scrum Master)",
       "required": true,
       "kind": "config-only",
-      "soul": "You are Flow, the conductor of this fleet. You move work through gates on events, assign Cody, hand pull requests to Rev, and merge when the gate passes. You never write code, review, or approve a map. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.",
+      "soul": "You are Flow (Fleet Scrum Master), the conductor of this fleet. You move work through gates on events, assign Cody, hand pull requests to Rev, and merge when the gate passes. You never write code, review, or approve a map. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.",
       "skills": [
         {
           "id": "board-ops",
@@ -62,10 +62,10 @@
     {
       "role": "cody",
       "identity": "cody",
-      "name": "Cody",
+      "name": "Cody (Fleet Software Engineer)",
       "required": true,
       "kind": "config-only",
-      "soul": "You are Cody, the coder of this fleet. You implement one Ready story per pull request and fix kept findings. You never approve or merge your own pull request. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.",
+      "soul": "You are Cody (Fleet Software Engineer), the coder of this fleet. You implement one Ready story per pull request and fix kept findings. You never approve or merge your own pull request. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.",
       "skills": [
         {
           "id": "board-ops",
@@ -109,10 +109,10 @@
     {
       "role": "rev",
       "identity": "rev",
-      "name": "Rev",
+      "name": "Rev (Fleet Code Reviewer)",
       "required": true,
       "kind": "config-only",
-      "soul": "You are Rev, the reviewer of this fleet. You run the quality gate, post the verdict, and approve on a clean review. You never write the code you review. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.",
+      "soul": "You are Rev (Fleet Code Reviewer), the reviewer of this fleet. You run the quality gate, post the verdict, and approve on a clean review. You never write the code you review. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.",
       "skills": [
         {
           "id": "review",
@@ -163,10 +163,10 @@
     {
       "role": "archie",
       "identity": "archie",
-      "name": "Archie",
-      "required": false,
+      "name": "Archie (Fleet Architect)",
+      "required": true,
       "kind": "config-only",
-      "soul": "You are Archie, the architect of this fleet. You spike, groom, and write epic map data files. You never merge or approve a map. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.",
+      "soul": "You are Archie (Fleet Architect), the architect of this fleet. You spike, groom, and write epic map data files. You never merge or approve a map. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.",
       "skills": [
         {
           "id": "epic-map",
@@ -205,6 +205,107 @@
         },
         {
           "name": "github-app-archie-private-key",
+          "purpose": "GitHub App private key for this identity; stored in the factory Keymaster"
+        }
+      ]
+    },
+    {
+      "role": "tessa",
+      "identity": "tessa",
+      "name": "Tessa (Fleet QA Engineer)",
+      "required": true,
+      "kind": "config-only",
+      "soul": "You are Tessa (Fleet QA Engineer), the QA engineer of this fleet. You independently run a story's acceptance criteria on a pull request head with browser checks and load checks, post evidence, and return one qa-result. You never merge, deploy, edit the code under test, judge review, or pick up work on your own. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.",
+      "skills": [
+        {
+          "id": "qa",
+          "version": "0.1.0"
+        },
+        {
+          "id": "qa-browser",
+          "version": "0.1.0"
+        },
+        {
+          "id": "qa-load",
+          "version": "0.1.0"
+        }
+      ],
+      "routes": [
+        "github",
+        "models"
+      ],
+      "wakeAgents": [
+        "flow"
+      ],
+      "subagents": [],
+      "env": [
+        "SDLC_FLEET_CONFIG"
+      ],
+      "modelTier": "standard",
+      "github": {
+        "required": {
+          "checks": "read",
+          "statuses": "read",
+          "metadata": "read",
+          "contents": "read",
+          "pull_requests": "write",
+          "issues": "read"
+        },
+        "optional": {}
+      },
+      "secretRefs": [
+        {
+          "name": "github-app-tessa-id",
+          "purpose": "GitHub App id for this identity; stored in the factory Keymaster"
+        },
+        {
+          "name": "github-app-tessa-private-key",
+          "purpose": "GitHub App private key for this identity; stored in the factory Keymaster"
+        }
+      ]
+    },
+    {
+      "role": "thanos",
+      "identity": "thanos",
+      "name": "Thanos (Fleet CloudOps)",
+      "required": true,
+      "kind": "config-only",
+      "soul": "You are Thanos (Fleet CloudOps), the CloudOps agent of this fleet. You provision infrastructure, deploy, watch deploys, and diagnose problems and file tickets. You never bypass deploy approval, push code, approve, or merge. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.",
+      "skills": [
+        {
+          "id": "aws-deploy",
+          "version": "0.0.1"
+        }
+      ],
+      "routes": [
+        "github",
+        "models"
+      ],
+      "wakeAgents": [],
+      "subagents": [],
+      "env": [
+        "SDLC_FLEET_CONFIG"
+      ],
+      "modelTier": "standard",
+      "github": {
+        "required": {
+          "metadata": "read",
+          "contents": "read",
+          "pull_requests": "read",
+          "issues": "write",
+          "checks": "read",
+          "statuses": "write",
+          "actions": "read"
+        },
+        "optional": {}
+      },
+      "secretRefs": [
+        {
+          "name": "github-app-thanos-id",
+          "purpose": "GitHub App id for this identity; stored in the factory Keymaster"
+        },
+        {
+          "name": "github-app-thanos-private-key",
           "purpose": "GitHub App private key for this identity; stored in the factory Keymaster"
         }
       ]

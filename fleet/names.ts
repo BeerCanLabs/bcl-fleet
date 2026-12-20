@@ -1,5 +1,7 @@
 // Fixed fleet names and titles. Every deployment shows "<Name> (Fleet <Title>)".
 // Adopters do not name these roles. Agent ids stay company-scoped (fleet/ids.ts).
+// The fleet installs six agents. Chuck Finley is factory house staff for budget governance,
+// not a fleet agent the fleet installs (docs/it/install-path.md).
 
 export const FLEET_ROLES = [
   'conductor',
@@ -8,37 +10,38 @@ export const FLEET_ROLES = [
   'reviewer',
   'qa',
   'ops',
-  'finops',
 ] as const;
 
 export type FleetRole = (typeof FLEET_ROLES)[number];
 
 export interface FleetAgentName {
   role: FleetRole;
-  /** Factory / GitHub identity suffix, e.g. conductor, pr-reviewer. */
+  /** Agent id suffix in the one install path: <company>-<suffix>. */
   idSuffix: string;
+  /** Ids the earlier one-command install used. Left alone and listed by the install. */
+  earlierIdSuffix: string;
   name: string;
   title: string;
   displayName: string;
 }
 
-const row = (role: FleetRole, idSuffix: string, name: string, title: string): FleetAgentName => ({
+const row = (role: FleetRole, idSuffix: string, earlierIdSuffix: string, name: string, title: string): FleetAgentName => ({
   role,
   idSuffix,
+  earlierIdSuffix,
   name,
   title,
   displayName: `${name} (Fleet ${title})`,
 });
 
-/** The seven fixed-name agents, in registration order. */
+/** The six fixed-name fleet agents. */
 export const FLEET_AGENTS: readonly FleetAgentName[] = Object.freeze([
-  row('conductor', 'conductor', 'Flow', 'Scrum Master'),
-  row('architect', 'architect', 'Archie', 'Architect'),
-  row('coder', 'coder', 'Cody', 'Software Engineer'),
-  row('reviewer', 'pr-reviewer', 'Rev', 'Code Reviewer'),
-  row('qa', 'qa', 'Tessa', 'QA Engineer'),
-  row('ops', 'ops-leader', 'Thanos', 'CloudOps'),
-  row('finops', 'finops', 'Finley', 'FinOps'),
+  row('conductor', 'flow', 'conductor', 'Flow', 'Scrum Master'),
+  row('architect', 'archie', 'architect', 'Archie', 'Architect'),
+  row('coder', 'cody', 'coder', 'Cody', 'Software Engineer'),
+  row('reviewer', 'rev', 'pr-reviewer', 'Rev', 'Code Reviewer'),
+  row('qa', 'tessa', 'qa', 'Tessa', 'QA Engineer'),
+  row('ops', 'thanos', 'ops-leader', 'Thanos', 'CloudOps'),
 ]);
 
 const BY_ROLE: Record<FleetRole, FleetAgentName> = Object.fromEntries(
@@ -66,5 +69,5 @@ export function agentTitle(role: FleetRole): string {
   return BY_ROLE[role].title;
 }
 
-/** Juror helper is not one of the seven; its id is still company-scoped. */
+/** Juror helper is not one of the six; its id is still company-scoped. */
 export const JUROR_ID_SUFFIX = 'juror';

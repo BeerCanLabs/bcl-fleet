@@ -7,7 +7,9 @@ import { parseFleetArgs, USAGE, UsageError, type FleetArgs } from './args.ts';
 import { applyFleet } from './apply.ts';
 import { bearer, discoverAuth, signIn, type AuthDeps } from './auth.ts';
 import { buildDefinition, gitCommit, loadDefinitionFile, loadPublishedDefinition } from './definition.ts';
-import { checkAdmitAgents, factoryRelease, httpTransport, listChatSurfaces, listModels, readLive, type FactoryTransport } from './factory.ts';
+import { checkAdmitAgents, factoryRelease, httpTransport, listChatSurfaces, listModels, readCatalog, readLive, whoami, type FactoryTransport } from './factory.ts';
+import { checkFinley, findEarlierAgents, renderEarlier, renderFinley, type FinleyCheck } from './setup-checks.ts';
+import { companyOf } from '../../fleet/company.ts';
 import { agentId, planFleet, renderPlan, selectedRoles } from './plan.ts';
 import { collectAnswers, parseAnswers, type PromptIo } from './prompts.ts';
 import { redact } from './secrets.ts';
@@ -34,6 +36,8 @@ export interface CommandCtx {
   openBrowser?: (url: string) => Promise<void>;
   confirm?: (q: string) => Promise<boolean>;
   prompts?: PromptIo;
+  /** Set by the one-command install (node fleet/cli.ts <factory-url>): no questions, defaults for everything. */
+  oneCommand?: { company?: string; say: (t: string) => void; onResult?: (r: { code: number; company?: string }) => void };
   authTimeoutMs?: number;
   pollMs?: number;
 }
@@ -41,11 +45,14 @@ export interface CommandCtx {
 function out(io: CommandIo, text: string) { io.stdout.write(redact(text)); }
 function err(io: CommandIo, text: string) { io.stderr.write(redact(text)); }
 
+const SIX_ROLES = ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'];
+
 async function resolveDefinition(o: FleetArgs, record: InstallRecord | null, factory: string, env?: NodeJS.ProcessEnv): Promise<FleetDefinition> {
   if (o.definition) return loadDefinitionFile(resolve(o.definition));
   if (record) {
     const saved = loadSavedDefinition(factory, record.definitionVersion, env);
-    if (saved) return saved;
+    // A definition saved by an earlier install may list fewer agents; the one install path always uses all six.
+    if (saved && SIX_ROLES.every((r) => saved.roles.some((x) => x.role === r))) return saved;
   }
   try { return loadPublishedDefinition(); } catch {
     return buildDefinition({ commit: gitCommit() });
@@ -64,14 +71,30 @@ async function sessionTransport(factory: string, o: FleetArgs, io: CommandIo, ct
   return httpTransport(factory, session.token, ctx.fetch ?? fetch);
 }
 
-async function answersFor(o: FleetArgs, definition: FleetDefinition, transport: FactoryTransport, io: CommandIo, ctx: CommandCtx, record: InstallRecord | null): Promise<Answers> {
+async function answersFor(o: FleetArgs, definition: FleetDefinition, transport: FactoryTransport, io: CommandIo, ctx: CommandCtx, record: InstallRecord | null, factory: string): Promise<Answers> {
+  const allRoles = definition.roles.map((r) => r.role);
+  if (ctx.oneCommand) {
+    if (record) return { ...record.answers, agents: allRoles };
+    const who = await whoami(transport).catch(() => ({ actor: '', privileges: [] as string[], company: undefined as string | undefined }));
+    return {
+      company: companyOf(factory, (who as { company?: string }).company, ctx.oneCommand.company ?? o.company),
+      agents: allRoles, repos: [], githubApps: {}, models: {}, chatSurfaces: [],
+    };
+  }
   if (record && o.command !== 'install') {
     const answers = { ...record.answers };
     if (o.company) answers.company = o.company;
     return answers;
   }
   if (o.answers) return parseAnswers(JSON.parse(readFileSync(resolve(o.answers), 'utf8')));
-  if (!ctx.prompts && !(io.stdin && io.stdout.isTTY)) throw new UsageError('pass --answers <file> when not running on a terminal');
+  if (!ctx.prompts && !(io.stdin && io.stdout.isTTY)) {
+    // No answers and no terminal: same defaults as the one-command install.
+    const who = await whoami(transport).catch(() => ({ company: undefined as string | undefined }));
+    return {
+      company: companyOf(factory, who.company, o.company),
+      agents: allRoles, repos: [], githubApps: {}, models: {}, chatSurfaces: [],
+    };
+  }
   const catalog = await listModels(transport);
   const surfaces = await listChatSurfaces(transport, definition.chatSurfaces.map((s) => s.id));
   const prompts = ctx.prompts ?? {
@@ -87,6 +110,34 @@ async function confirmApply(o: FleetArgs, io: CommandIo, ctx: CommandCtx, writes
   if (ctx.confirm) return ctx.confirm(`Apply this plan to the factory (${writes} write(s))?`);
   err(io, 'This changes the factory; add --yes to apply.\n');
   return false;
+}
+
+/** After install, upgrade or status: Finley availability, earlier-install agents, and each fleet agent's model. */
+async function setupReport(transport: FactoryTransport, company: string, definition: FleetDefinition): Promise<{
+  finley: FinleyCheck;
+  text: string;
+  agents: Array<{ id: string; name: string; model?: string }>;
+}> {
+  const ids = definition.roles.map((r) => agentId(company, r.role));
+  const { live } = await readLive(transport, ids);
+  const agents = definition.roles.map((r) => {
+    const id = agentId(company, r.role);
+    const a = live.agents[id];
+    const model = a?.models?.currentModel ?? (typeof a?.policy.currentModel === 'string' ? a.policy.currentModel : undefined);
+    return { id, name: r.name, ...(model ? { model } : {}) };
+  });
+  const finley = await checkFinley(transport);
+  const earlier = await findEarlierAgents(transport, company);
+  const lines = ['Fleet agents:'];
+  for (const a of agents) lines.push(`  ${a.model ? 'ok     ' : 'no model'}  ${a.name}  ${a.id}  model ${a.model ?? '(none)'}`);
+  const text = `${lines.join('\n')}\n${renderEarlier(earlier)}${renderFinley(finley)}`;
+  return { finley, text, agents };
+}
+
+function setupExit(code: number, finley: FinleyCheck, agentsMissingModel: boolean): number {
+  if (code !== EXIT.ok && code !== EXIT.parked) return code;
+  if (finley.status !== 'available' || agentsMissingModel) return EXIT.check;
+  return code;
 }
 
 export async function runFleet(argv: string[], io: CommandIo, ctx: CommandCtx = {}): Promise<number> {
@@ -107,7 +158,7 @@ export async function runFleet(argv: string[], io: CommandIo, ctx: CommandCtx = 
 
 async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ctx: CommandCtx): Promise<number> {
   const record = loadRecord(factory, ctx.env);
-  if (o.command === 'install' && record) throw new UsageError('a fleet is already installed on this factory: run factory fleet upgrade');
+  if (o.command === 'install' && record && !ctx.oneCommand) throw new UsageError('a fleet is already installed on this factory: run factory fleet upgrade');
   if (o.command === 'upgrade' && !record) throw new UsageError('no fleet is installed on this factory: run factory fleet install');
 
   const transport = await sessionTransport(factory, o, io, ctx);
@@ -119,22 +170,36 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   err(io, `Signed in as ${admit.actor}; admit-agents check passed.\n`);
 
   const definition = await resolveDefinition(o, record, factory, ctx.env);
-  const answers = await answersFor(o, definition, transport, io, ctx, record);
+  const answersRaw = await answersFor(o, definition, transport, io, ctx, record, factory);
+  const answers: Answers = { ...answersRaw, agents: definition.roles.map((r) => r.role) };
   const ids = selectedRoles(definition, answers).map((r) => agentId(answers.company, r.role));
   const { live, catalog } = await readLive(transport, ids);
+  const { defaultModel } = await readCatalog(transport).catch(() => ({ defaultModel: undefined }));
   const plan = planFleet({
     definition, answers, catalog, live, lastApplied: record?.lastApplied, factory, actor: admit.actor,
+    defaultModel, autoModels: true,
   });
   const report: Record<string, unknown> = { command: o.command, plan };
   if (!o.json) out(io, renderPlan(plan));
-  if (o.planOnly) {
-    if (o.json) out(io, `${JSON.stringify(report, null, 2)}\n`);
+  if (o.planOnly || plan.summary.blocked) {
+    if (!o.planOnly) err(io, 'The plan has a failing check; nothing was written.\n');
+    const finley = await checkFinley(transport);
+    const earlier = await findEarlierAgents(transport, answers.company);
+    report.setup = { finley };
+    const fails = plan.checks.filter((c) => c.status === 'fail').map((c) => `  - ${c.detail}`);
+    if (ctx.oneCommand) {
+      ctx.oneCommand.say([
+        plan.summary.blocked ? `The fleet was not installed on ${factory}: the plan has a failing check.` : `Plan only for ${factory}.`,
+        ...fails,
+        renderEarlier(earlier).trimEnd(),
+        renderFinley(finley).trimEnd(),
+      ].filter(Boolean).join('\n'));
+      ctx.oneCommand.onResult?.({ code: plan.summary.blocked ? EXIT.check : EXIT.ok, company: answers.company });
+    } else if (!o.json) {
+      out(io, `\n${renderEarlier(earlier)}${renderFinley(finley)}`);
+    }
+    if (o.json && !ctx.oneCommand) out(io, `${JSON.stringify(report, null, 2)}\n`);
     return plan.summary.blocked ? EXIT.check : EXIT.ok;
-  }
-  if (plan.summary.blocked) {
-    err(io, 'The plan has a failing check; nothing was written.\n');
-    if (o.json) out(io, `${JSON.stringify(report, null, 2)}\n`);
-    return EXIT.check;
   }
   if (!(await confirmApply(o, io, ctx, plan.writes.length))) {
     err(io, 'Nothing was written.\n');
@@ -157,17 +222,47 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   saveRecord(factory, next, ctx.env);
   saveDefinition(factory, definition, ctx.env);
 
+  let code: number;
   if (applied.humanSteps.length) {
-    if (!o.json) out(io, `\nParked on ${applied.humanSteps.length} approval(s). Re-run factory fleet upgrade after they are done, then factory fleet status --verify.\n`);
-    if (o.json) out(io, `${JSON.stringify(report, null, 2)}\n`);
-    return EXIT.parked;
+    if (!o.json && !ctx.oneCommand) out(io, `\nParked on ${applied.humanSteps.length} approval(s). Re-run factory fleet upgrade after they are done, then factory fleet status --verify.\n`);
+    code = EXIT.parked;
+  } else {
+    const verify = await verifyFleet({ transport, definition, answers });
+    report.verify = verify;
+    if (!o.json && !ctx.oneCommand) out(io, renderVerify(verify));
+    code = verify.status === 'passed' ? EXIT.ok : EXIT.verify;
   }
 
-  const verify = await verifyFleet({ transport, definition, answers });
-  report.verify = verify;
-  if (!o.json) out(io, renderVerify(verify));
-  if (o.json) out(io, `${JSON.stringify(report, null, 2)}\n`);
-  return verify.status === 'passed' ? EXIT.ok : EXIT.verify;
+  const setup = await setupReport(transport, answers.company, definition);
+  report.setup = { finley: setup.finley, agents: setup.agents };
+  code = setupExit(code, setup.finley, setup.agents.some((a) => !a.model));
+  if (ctx.oneCommand) {
+    ctx.oneCommand.say(oneCommandSummary(factory, admit.actor, applied.status, applied.humanSteps, setup.text, code));
+    ctx.oneCommand.onResult?.({ code, company: answers.company });
+  } else if (!o.json) {
+    out(io, `\n${setup.text}`);
+  }
+  if (o.json && !ctx.oneCommand) out(io, `${JSON.stringify(report, null, 2)}\n`);
+  return code;
+}
+
+function oneCommandSummary(
+  factory: string,
+  actor: string,
+  applyStatus: string,
+  humanSteps: Array<{ summary: string }>,
+  setupText: string,
+  code: number,
+): string {
+  const lines = [`Installed the fleet on ${factory} as ${actor} (apply: ${applyStatus}).`, setupText.trimEnd()];
+  if (humanSteps.length) {
+    lines.push(`Open setup steps (${humanSteps.length}):`);
+    for (const h of humanSteps) lines.push(`  - ${h.summary}`);
+  }
+  lines.push(code === EXIT.ok ? 'Setup checks passed.'
+    : code === EXIT.parked ? 'Setup is parked on the open steps above.'
+    : 'Setup is not complete: see the results above.');
+  return lines.join('\n');
 }
 
 async function statusCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: CommandCtx): Promise<number> {
@@ -195,6 +290,10 @@ async function statusCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: Comm
     if (!o.json) out(io, renderVerify(verify));
     if (verify.status !== 'passed') code = EXIT.verify;
   }
+  const setup = await setupReport(transport, record.company, definition);
+  payload.setup = { finley: setup.finley, agents: setup.agents };
+  if (!o.json) out(io, `\n${setup.text}`);
+  if ((setup.finley.status !== 'available' || setup.agents.some((a) => !a.model)) && code === EXIT.ok) code = EXIT.check;
   if (o.json) out(io, `${JSON.stringify(payload, null, 2)}\n`);
   return code;
 }

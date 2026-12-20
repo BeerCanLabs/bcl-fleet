@@ -40,7 +40,7 @@ test('register, configure, links and checks over HTTP', async () => {
     const reg = await fetch(base + '/api/products', { method: 'POST', body: JSON.stringify({ name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'tl', pm: 'pm' }) });
     assert.equal(reg.status, 201);
     const out = (await reg.json()) as { installLinks: Array<{ url: string }> };
-    assert.equal(out.installLinks.length, 3);
+    assert.equal(out.installLinks.length, 6);
     const bad = await fetch(base + '/api/products', { method: 'POST', body: JSON.stringify({ name: 'x' }) });
     assert.equal(bad.status, 400);
     const put = await fetch(base + '/api/products/widget-shop/config', { method: 'PUT', headers: await signInForTeam(base, 'pm'), body: JSON.stringify({ review: { juror_count: 0 } }) });
@@ -61,11 +61,11 @@ test('register, configure, links and checks over HTTP', async () => {
     const missing = await fetch(base + '/api/repos/example-org/other');
     assert.equal(missing.status, 404);
     const linksOff = (await (await fetch(base + '/api/products/widget-shop/install-links')).json()) as Array<{ identity: string }>;
-    assert.deepEqual(linksOff.map((l) => l.identity), ['flow', 'cody', 'rev']);
+    assert.deepEqual(linksOff.map((l) => l.identity), ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos']);
     const enableUx = await fetch(base + '/api/products/widget-shop/config', { method: 'PUT', headers: await signInForTeam(base, 'pm'), body: JSON.stringify({ fleet: { uxDesigner: {} } }) });
     assert.equal(enableUx.status, 200);
     const linksOn = (await (await fetch(base + '/api/products/widget-shop/install-links')).json()) as Array<{ identity: string }>;
-    assert.deepEqual(linksOn.map((l) => l.identity), ['flow', 'cody', 'rev', 'uxDesigner']);
+    assert.deepEqual(linksOn.map((l) => l.identity), ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos', 'uxDesigner']);
   } finally { server.close(); }
 });
 
