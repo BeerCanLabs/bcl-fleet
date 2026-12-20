@@ -21,7 +21,7 @@ flowchart TD
   C --> D[Ready]
   D --> E[Phase planning<br/>PO confirms scope]
   E --> F[Flow assigns story to Cody<br/>in the current phase]
-  F --> G[Cody branches and opens PR<br/>'Closes #story']
+  F --> G[Cody branches, pushes,<br/>opens draft PR 'Closes #story']
   G --> H[CI runs]
   H --> I[Rev quality gate<br/>jurors review, Rev synthesizes]
   I -- kept blocker or bug --> J{send-backs<br/>< max_retry_loops?}
@@ -58,10 +58,15 @@ flowchart TD
    at start and that value is on the phase issue; otherwise Flow reports the sum of story estimates and does not
    refuse, trim, or split work to fit a clock. The PO confirms. The confirmed list, the estimate, and the time box
    (or unset) go on the phase issue. A slice is not held until the whole previous phase is accepted.
-6. **Assign.** Flow assigns one story at a time to Cody. Cody never picks up work on its own.
-7. **Implement.** Cody works on a branch, opens one PR that says `Closes #<story>`, and links the evidence for each
-   acceptance criterion in the PR body.
-8. **CI.** The repo's required checks run on every push.
+6. **Assign.** Flow assigns one story at a time to Cody. Cody never picks up work on its own. Flow moves the
+   story's board card to In Progress once Cody owns it and the branch is pushed
+   ([work-online.md](work-online.md)).
+7. **Implement.** Cody works on a branch, pushes after the first commit, and opens a draft PR on that first push
+   that says `Closes #<story>`. Cody pushes after every later commit and every fix round. The PR body links the
+   evidence for each acceptance criterion and keeps the handoff note current: what is done, what is next, and
+   where the branch is. If there is no remote or no permission to push, Cody stops and asks.
+8. **CI.** The repo's required checks run on every push. Flow moves the card to In Review when the PR is open
+   for review. A send-back keeps the card In Review.
 9. **Review.** Rev runs the quality gate ([quality-dial.md](quality-dial.md), full design in
    [docs/rev-flip.md](../docs/rev-flip.md)). Jurors review the diff directly; Rev synthesizes one verdict.
 10. **Send-back loop.** A kept blocker or bug returns the PR to Cody with the findings. Nits are posted as notes and
@@ -75,7 +80,8 @@ flowchart TD
     does not care which tool runs the deploy. If the product does not deploy, this step is skipped and Done is
     judged from the merge onward.
 13. **Done.** Flow checks [definition-of-done.md](definition-of-done.md). A failed deploy or smoke check means the
-    story is **not** Done: Flow reopens it and files a fix-forward or revert story.
+    story is **not** Done: Flow reopens it and files a fix-forward or revert story. When the story is Done, Flow
+    moves its board card to Done and writes the handoff note on the issue.
 14. **Demo.** Each slice is shown in a live demo; the PO accepts or reopens it. A later slice may start once the
     slices it depends on are accepted. It does not wait for unrelated slices. With no time box, the phase runs
     until its slice demos are accepted.
@@ -93,4 +99,5 @@ events.
 ## Work outside the loop
 
 Hotfixes and fixes to the fleet itself still get an issue and a board card linked to the PR, and still pass the
-quality gate.
+quality gate. They follow the same work-online rules: push as you go, keep the handoff note current, and stop
+and ask if there is nowhere to push ([work-online.md](work-online.md)).

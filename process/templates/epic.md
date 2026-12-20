@@ -31,6 +31,12 @@ before any story of this epic is Ready ([epic-map.md](../epic-map.md)). Template
 ## Stories
 - #<n> <title>
 
+## Status
+
+**Done:** <what is finished, in plain words>
+**Next:** <what the next session should do>
+**Branch:** <branch name, or none>
+
 ## Out of scope
 - <item>
 

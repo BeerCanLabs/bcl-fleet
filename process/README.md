@@ -6,7 +6,8 @@ against it. It has no code and names no harness.
 
 | File | What it covers |
 |---|---|
-| [hard-rules.md](hard-rules.md) | Rules no configuration can turn off: no hard-coded tunables, secrets never in text, nits never block |
+| [hard-rules.md](hard-rules.md) | Rules no configuration can turn off: no hard-coded tunables, secrets never in text, nits never block, work happens online |
+| [work-online.md](work-online.md) | Push as you go, issues are the backlog, project board tracks every item, resume from GitHub, stop if nowhere to push |
 | [roles.md](roles.md) | Flow, Cody, Rev (required), Archie (optional), and later roles |
 | [workflow.md](workflow.md) | The delivery loop: Ready story to Done (with diagram) |
 | [epic-map.md](epic-map.md) | Epic maps: slices (= demos) and phases from dependencies, when to name an Initiative and its informational Initiative Map, the data file Archie writes, the validator and renderer, and the product-team approval gate |

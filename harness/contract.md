@@ -44,3 +44,8 @@ themselves (docs/rev-flip.md, Q5).
 - Gives agents the product's **resolved configuration** (portal overrides on code defaults) and its version, and
   keeps the last resolved configuration per product so a portal outage never falls back to code defaults
   (process/hard-rules.md).
+- Lets agents push to the product repo, or reports `push_unavailable`. If there is no remote or no permission to
+  push, the harness stops and asks. It never falls back to local-only (process/work-online.md).
+- Treats GitHub as the system of record: issues, pull requests, pushed branches, board columns and handoff notes.
+  A new session with no local files can resume a run from GitHub alone.
+- During a run, keeps every item's board column matched to its real state.
