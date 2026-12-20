@@ -2,13 +2,33 @@
 
 import { renderMapHtml, type PageLinks } from '../../../packages/map-design-system/src/render.ts';
 import { escapeHtml } from '../ui/html.ts';
-import type { DraftStore } from '../intake/drafts.ts';
+import type { DraftRevision, DraftStore } from '../intake/drafts.ts';
 import { holdsDecisionAuthority } from '../approval/authority.ts';
 import type { TeamMember } from '../registry/product.ts';
 import { getCatalogMap, type CatalogMap } from './catalog.ts';
 import { listProductMaps, parentProductInitiative, resolveProductMap } from './resolve.ts';
 import { MapLockStore, type MapLock } from './lock.ts';
 import { MapRevisionStore, RevisionError, revisionMap, type MapRevision } from './revisions.ts';
+
+/**
+ * The stored epic map id for an epic on an initiative map Archie returned, when the epic's epic_map names
+ * a file other than the stored id. Matches Archie's epic_map name, then epic number, then position.
+ */
+function linkedEpicMapId(
+  draft: DraftRevision | null,
+  epic: { epic_map?: string; number?: number },
+  index: number,
+): string | null {
+  if (!draft || draft.runner !== 'factory' || !draft.initiative) return null;
+  const stem = (v: unknown) => String(v ?? '').replace(/^.*\//, '').replace(/\.json$/i, '');
+  const ref = stem(epic.epic_map);
+  const cards = ((draft.initiative as unknown as { epics?: Array<{ epic_map?: string; number?: number }> }).epics ?? []);
+  const card = cards.find((c) => ref && stem(c.epic_map) === ref) ?? cards[index];
+  const byNumber = typeof epic.number === 'number' ? draft.maps.find((m) => m.epicNumber === epic.number) : undefined;
+  const found = byNumber ?? (card && typeof card.number === 'number' ? draft.maps.find((m) => m.epicNumber === card.number) : undefined)
+    ?? draft.maps[cards.indexOf(card ?? {})];
+  return found ? `epic-${found.epicNumber}` : null;
+}
 
 export function mapsIndexPage(opts: {
   productId: string;
@@ -57,6 +77,7 @@ function revisionLinks(
   history: MapRevision[],
   current: number,
   locked: boolean,
+  initiative = false,
 ): PageLinks['revision'] {
   return {
     viewing: viewing.revision,
@@ -67,7 +88,7 @@ function revisionLinks(
       href: revisionHref(productId, mapId, item.revision, current),
       current: item.revision === current,
     })),
-    canSend: viewing.revision === current && !locked,
+    canSend: viewing.revision === current && !locked && !initiative,
   };
 }
 
@@ -117,7 +138,7 @@ export function renderPortalMap(opts: {
       commentsUrl: revision
         ? `/api/products/${opts.productId}/maps/${opts.mapId}/comments?revision=${revision.revision}`
         : `/api/products/${opts.productId}/maps/${opts.mapId}/comments`,
-      sendUrl: revision && viewingCurrent && !lock && found.map.kind === 'epic-map' 
+      sendUrl: revision && viewingCurrent && !lock && found.map.kind === 'epic-map'
         ? `/api/products/${opts.productId}/maps/${opts.mapId}/send-to-archie`
         : undefined,
       revision: revision?.revision,
@@ -132,6 +153,7 @@ export function renderPortalMap(opts: {
       history,
       currentRevision!,
       Boolean(lock),
+      found.map.kind === 'initiative-map',
     );
   }
   if (found.map.kind === 'epic-map' && revision) {
@@ -160,11 +182,16 @@ export function renderPortalMap(opts: {
     const raw = data as { epics?: Array<{ id?: string; epic_map?: string; number?: number }> };
     for (const epic of raw.epics ?? []) {
       if (!epic.id) continue;
-      const child = String(epic.epic_map ?? '').replace(/\.json$/i, '') || (epic.number ? `epic-${epic.number}` : '');
+      let child = String(epic.epic_map ?? '').replace(/\.json$/i, '') || (epic.number ? `epic-${epic.number}` : '');
       if (!child) continue;
-      if (resolveProductMap({ productId: opts.productId, mapId: child, drafts: opts.drafts })) {
-        epicHrefs[epic.id] = `/ui/products/${opts.productId}/maps/${child}`;
+      if (!resolveProductMap({ productId: opts.productId, mapId: child, drafts: opts.drafts })) {
+        // Archie's epic_map may name a file other than the stored epic map id. Find the stored epic map
+        // Archie returned with this initiative map, without changing the stored map.
+        const linked = linkedEpicMapId(opts.drafts?.current(opts.productId) ?? null, epic, (raw.epics ?? []).indexOf(epic));
+        if (!linked) continue;
+        child = linked;
       }
+      epicHrefs[epic.id] = `/ui/products/${opts.productId}/maps/${child}`;
     }
     links.epicHrefs = epicHrefs;
   } else {

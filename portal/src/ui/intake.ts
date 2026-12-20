@@ -175,7 +175,7 @@ function draftCards(productId: string, draft: DraftRevision, history: DraftRevis
   return `
       <div class="card draft">
         <h2>Draft epics and map</h2>
-        <p>Archie published draft revision ${draft.revision} for the team. Status: draft.</p>
+        <p>${draft.runner === 'factory' ? 'Archie' : 'The local stand-in'} published draft revision ${draft.revision} for the team. Status: draft.</p>
         <p class="draft-runner">Published by ${runnerLabel(draft.runner)}${draft.archieRunId ? ` (run ${escapeHtml(draft.archieRunId)})` : ''}.</p>
         <p><a href="${escapeHtml(mapHref(productId, draft))}">${draft.initiative ? 'Open the draft initiative map' : 'Open the draft epic map'}</a></p>
         <p><a href="/ui/products/${escapeHtml(productId)}/maps">Review, comment, and approve the maps</a></p>

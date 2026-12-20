@@ -406,8 +406,9 @@ function prdTitleOf(prd: string): string {
 }
 
 function archieReplyText(run: ArchieRunRecord, productId: string): string {
+  const notStarted = run.runner === 'factory' && !run.runId && run.state === 'failed';
   const head = run.runner === 'factory'
-    ? 'The Product Portal handed your PRD to Archie in the factory.'
+    ? (notStarted ? 'The Product Portal could not hand your PRD to Archie in the factory.' : 'The Product Portal handed your PRD to Archie in the factory.')
     : 'Local stand-in: no factory is configured, so the portal drafted this map itself.';
   const lines = [head, run.progress];
   if (run.failure && !run.progress.includes(run.failure)) lines.push(run.failure);
@@ -419,7 +420,25 @@ function archieReplyText(run: ArchieRunRecord, productId: string): string {
  * Refresh an unfinished factory run of Archie and, when it finished, store Archie's intent map as a draft
  * revision the owner can review (docs/archie-intent-map.md, section 3).
  */
-async function refreshArchieRun(opts: {
+/** Refreshes in progress, per Archie session, so simultaneous reads store a finished run once. */
+const archieRefreshInFlight = new Map<string, Promise<ArchieRunRecord>>();
+
+async function refreshArchieRun(opts: Parameters<typeof refreshArchieRunOnce>[0]): Promise<ArchieRunRecord> {
+  const key = opts.run.sessionId;
+  const earlier = archieRefreshInFlight.get(key);
+  const run = earlier ? await earlier.catch(() => opts.run) : opts.run;
+  // Re-read the stored record: an earlier refresh may have finished it.
+  const stored = opts.runs.get(key) ?? run;
+  const job = refreshArchieRunOnce({ ...opts, run: stored });
+  archieRefreshInFlight.set(key, job);
+  try {
+    return await job;
+  } finally {
+    if (archieRefreshInFlight.get(key) === job) archieRefreshInFlight.delete(key);
+  }
+}
+
+async function refreshArchieRunOnce(opts: {
   run: ArchieRunRecord;
   runner: FactoryArchieRunner | null;
   auth: { principal: string; sessionId: string };

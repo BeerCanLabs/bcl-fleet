@@ -123,7 +123,8 @@ export function intentMapFromResult(result: unknown): ArchieIntentMap {
     if (!check.ok || check.kind !== 'initiative-map') {
       errors.push(`the initiative map is not valid: ${check.errors.join('; ') || 'not an initiative map'}`);
     } else if (epics.length) {
-      // Point each initiative epic at the stored epic map id, so a click opens that epic map.
+      // Check each initiative epic points at a returned epic map. The stored map stays as Archie returned it;
+      // the portal links the epics to their stored epic maps when the page is drawn.
       const list = Array.isArray(initiative.epics) ? initiative.epics.filter(isObj) : [];
       const linked = new Set<string>();
       list.forEach((card, i) => {
@@ -132,10 +133,7 @@ export function intentMapFromResult(result: unknown): ArchieIntentMap {
           ?? epics.find((e) => fileStem(String((isObj(e.json.epic) ? e.json.epic.id : '') ?? '')) === ref && ref)
           ?? epics.find((e) => typeof card.number === 'number' && e.epicNumber === card.number)
           ?? epics[i];
-        if (target) {
-          card.epic_map = `${target.mapId}.json`;
-          linked.add(target.mapId);
-        }
+        if (target) linked.add(target.mapId);
       });
       const missing = epics.filter((e) => !linked.has(e.mapId));
       if (missing.length && list.length) {
