@@ -1,0 +1,261 @@
+# Thanos infrastructure and Tessa test environments
+
+Tickets: [#108](https://github.com/BeerCanLabs/bcl-fleet/issues/108) (Thanos cloud credentials and environment) and
+[#111](https://github.com/BeerCanLabs/bcl-fleet/issues/111) (Tessa tests builds Thanos deploys).
+Intent: [ga.md](ga.md), "What setup includes":
+
+- **Thanos can create cloud infrastructure.** Thanos has cloud credentials and an identified environment where he
+  can create cloud infrastructure. That environment could be per product registered in the factory. If Thanos
+  cannot generate infrastructure, he cannot do his job.
+- **Tessa can test.** Tessa has Playwright skills and whatever infrastructure is needed to set up and run testing.
+  That includes browser-based UI tests, and integration tests against real builds that Thanos deploys to test
+  environments through CI/CD tools.
+
+The fleet installs on a factory in AWS or GCP, so everything here is designed for both clouds. Installing the
+fleet itself on GCP is [#107](https://github.com/BeerCanLabs/bcl-fleet/issues/107) and is separate.
+
+Code lives in `thanos/` (provisioning, deploy record, readiness) and `qa/` (Tessa's setup and environment run).
+
+## 1. How Thanos gets cloud credentials
+
+Thanos never holds a secret value in code, config, records or logs. The environment record holds only a
+**credential reference**: the name of a place where the credential lives.
+
+| Cloud | Credential reference forms | How the credential reaches the tool at run time |
+|---|---|---|
+| AWS | `keymaster:<agent>/<name>`, `aws-profile:<profile>`, `env:<PREFIX>`, `aws-default` | Keymaster injects it into the harness at run time (factory adopters, [access/secrets.md](../access/secrets.md)). A named AWS profile, a prefixed set of `AWS_*` variables, or the default AWS credential chain (for example an IAM role attached to the machine or task Thanos runs on). |
+| GCP | `keymaster:<agent>/<name>`, `gcp-account:<account>`, `env:<PREFIX>`, `gcp-default` | Keymaster, a named gcloud account (including an impersonated service account), a prefixed service-account key file path (`<PREFIX>_GOOGLE_APPLICATION_CREDENTIALS`), or Application Default Credentials (for example the service account of the Cloud Run or Compute instance Thanos runs on). |
+| local | `local` | None. The local cloud fake on the machine running Thanos (see section 3). |
+
+Rules:
+
+- A reference is a name. If a value that looks like a secret (an AWS key id, a private key, a token, a URL with a
+  password) is given as a reference or anywhere in an environment record, the write is refused with
+  `secret_rejected` and the value is not repeated.
+- The reference must belong to the cloud: AWS takes `keymaster:`, `aws-profile:`, `env:` or `aws-default`; GCP
+  takes `keymaster:`, `gcp-account:`, `env:` or `gcp-default`. A reference for the other cloud is refused when the
+  environment is recorded.
+- A `keymaster:` reference cannot be read by these commands. Readiness reports it as **Not checked**, never Ready.
+- When Thanos runs a cloud CLI, he resolves the reference into the child process environment only. He never
+  prints it, and cloud CLI output is scrubbed of secret-shaped values before it is shown or recorded.
+- The recommended credential for a real cloud is a **role Thanos assumes** (an AWS IAM role, a GCP service
+  account) limited to the product environments, not a long-lived key.
+- Whether the credential works is checked, not assumed: `thanos check` asks the cloud who the credential is
+  (AWS `sts get-caller-identity`, GCP the active account and project). A reference that cannot be resolved, or a
+  cloud that refuses it, is reported as **not reachable** with the reason.
+
+## 2. How the environment is identified per product
+
+Each product registered in the factory can have its own environment, or share the fleet default. The
+environment record (`thanos/src/record.ts`) names:
+
+| Field | Meaning |
+|---|---|
+| `product` | Product id from the Product Portal registry (lowercase slug). |
+| `cloud` | `aws`, `gcp`, or `local` (the local cloud fake used for testing Thanos himself). |
+| `account` | AWS account id, or GCP project id. For `local`, `local`. |
+| `region` | Cloud region, for example `us-east-1` or `us-central1`. |
+| `environment` | Environment name, for example `test`. Together with the product it names every resource. |
+| `credentialRef` | Credential reference from section 1. |
+| `stack` | What to create. `database-website` for the GA test product. |
+
+Defaults come from the fleet admin cloud settings (cloud target, region, environment), which hold names only.
+A product can override any of them.
+
+Records live in a **state directory** (`--state-dir`, or `BCL_FLEET_STATE_DIR`, default `.bcl-fleet-state/`),
+one file per product: `environments/<product>.json`. On a deployed portal the state directory is on the
+portal's persistent volume. Records never contain secrets.
+
+Resource names are `bcl-<product>-<environment>` (shortened and made safe for each cloud's naming rules), so
+two products or two environments never share resources by accident.
+
+Records are checked again every time they are read, not only when they are written. The product given on the
+command line, and the `product` and `environment` stored in a record or in a file under it, must be lowercase
+slugs. A record changed on disk to contain a path (for example `../`) is refused, so no command can read, write
+or delete outside the state directory.
+
+Once infrastructure exists for a product, `env set` refuses to move that product to another cloud, account or
+environment name until the existing infrastructure is destroyed. Otherwise the old infrastructure, and on the
+local fake its running site, would be left behind with nothing recording it.
+
+## 3. What Thanos creates
+
+For a **database-backed website** (`database-website`), per product and environment:
+
+| Part | AWS | GCP | local fake |
+|---|---|---|---|
+| Networking | A VPC with two public subnets in different zones, an internet gateway, a route table, and security groups: the app accepts HTTP from the internet; the database accepts PostgreSQL only from the app. | Uses the project's default VPC with private services access for the database's private address, and a Serverless VPC Access connector so Cloud Run can reach it. Each product environment gets its own `/28` connector range, derived from its name, so two products in one project do not collide. The private services connection belongs to the default VPC and is shared by every product in the project; destroying one product environment must not remove it. | A loopback port. |
+| Database | Amazon RDS for PostgreSQL, not public, encrypted storage, password generated and kept in AWS Secrets Manager (never in outputs). | Cloud SQL for PostgreSQL with a private IP, password generated and kept in Secret Manager. | A SQLite database file. |
+| Hosting (compute) | Amazon ECS on Fargate: a cluster, a task definition running the product image, and a service whose tasks get a public IP (no load balancer, to keep a test environment cheap). The task gets `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD` (the password from Secrets Manager). Until the first deploy the service runs a placeholder web server. | Cloud Run service running the product image, connected to Cloud SQL through the Cloud SQL socket at `/cloudsql/<connection name>`. It gets `DB_HOST` (that socket directory), `DB_NAME`, `DB_USER` and `DB_PASSWORD` (from Secret Manager), and runs as its own service account, which is granted permission to read the password secret and to connect to Cloud SQL. Until the first deploy it runs a placeholder image. | A Node process running the product build. |
+| Image store | Amazon ECR repository for the product image. The repository is emptied when the stack is deleted, so `destroy` can finish. | Artifact Registry repository for the product image. | The build directory. |
+| Deploy records | An S3 bucket `bcl-<product>-<environment>-fleet-state` holding the fleet state directory the CI/CD deploy reads and writes. | A Cloud Storage bucket with the same name. | The state directory on the machine. |
+
+On GCP the APIs the stack needs (Compute, Service Networking, Serverless VPC Access, Cloud SQL Admin, Secret
+Manager, Artifact Registry, Cloud Run, Cloud Storage) are enabled by the stack and left enabled on destroy.
+
+The database password on GCP is generated by Terraform, so it is stored in Terraform state. Terraform state for a
+product environment stays in the state directory on the machine or volume where Thanos runs, is never printed,
+and must be protected like the secret store.
+
+Infrastructure is described as code:
+
+- AWS: a CloudFormation template generated for the product and environment (`thanos/templates/aws.ts`).
+- GCP: a Terraform module generated for the product and environment (`thanos/templates/gcp.ts`).
+- local: the same resource list, created on the machine.
+
+Commands (`node thanos/cli.ts ...`):
+
+- `plan`: **dry run**. Shows every resource that would be created, changed or removed, and creates nothing.
+  AWS: the generated template is checked with CloudFormation `validate-template`, and if the stack already
+  exists its resources are listed to show what would be added. When no credentials are available, the template is
+  only parsed locally and the plan says AWS was not asked. GCP: `terraform validate`, then `terraform plan` when
+  the credential is reachable. local: compares the record with what exists.
+  `plan` exits non-zero when the cloud rejects the template or the plan fails.
+- `apply`: creates or updates the infrastructure, then records what exists.
+- `destroy`: removes the product environment's infrastructure.
+- `check`: reports whether the credential reference resolves and the cloud accepts it.
+
+Real apply to AWS or GCP needs the credential to work and costs money (RDS, Cloud SQL and Fargate are billed
+while they exist), so `apply`, `deploy` and `destroy` on `aws` or `gcp` refuse unless `--allow-real-cloud` is
+given, whether or not the infrastructure has been created yet. `plan` never creates anything.
+
+## 4. How deploys happen through CI/CD
+
+Thanos deploys through the cloud's CI/CD tool, not from a laptop:
+
+- AWS: AWS CodeBuild. `thanos cicd` generates the build spec (`thanos/cicd/aws-buildspec.yml` template).
+- GCP: Cloud Build. `thanos cicd` generates `cloudbuild.yaml`.
+- local: the same deploy steps run on the machine.
+
+A deploy for a pull request or a merged head:
+
+1. Builds the product image (or build) from the exact commit SHA.
+2. Pushes it to the image store (ECR or Artifact Registry).
+3. Updates the hosting (ECS service task definition, or Cloud Run revision) to that image, with the database
+   connection read from the secret store at start.
+4. Waits until the app answers its health check. The deploy is recorded as failed when the health check fails,
+   when health reports the database unreachable, or when health reports a commit (`sha`) different from the
+   commit being deployed.
+5. **Records the test environment** (section 5).
+
+The product must be built for this hosting: a `Dockerfile` at the repository root that listens on port 8080 and
+connects to PostgreSQL with `DB_HOST`, `DB_PORT` (optional, default 5432), `DB_NAME`, `DB_USER` and
+`DB_PASSWORD`. On GCP `DB_HOST` is a Unix socket directory (`/cloudsql/...`), which PostgreSQL clients accept as
+the host. The CI/CD job runs from the product repository and needs the `bcl-fleet` source at `bcl-fleet/` in its
+workspace, plus Node 22 and the cloud's CLI; the generated specs use a CodeBuild standard image and, on GCP, the
+Cloud SDK image with Node 22 installed.
+
+`thanos deploy` on the local fake runs these steps on the machine. On AWS or GCP it performs steps 3 to 5 for an
+image that has already been pushed (`--image`); building and pushing the image is the CI/CD job's part.
+
+In the local fake the same steps run with a build directory and a Node process, and the health check is real.
+
+## 5. How the deployed test environment URL is recorded
+
+After a successful deploy, Thanos writes `environments/<product>/deployments/<environment>.json`:
+
+```json
+{
+  "product": "notes",
+  "environment": "test",
+  "cloud": "aws",
+  "url": "http://...",
+  "sha": "<40 hex commit deployed>",
+  "pr": 12,
+  "deployedBy": "thanos",
+  "via": "codebuild",
+  "status": "deployed",
+  "deployedAt": "2026-12-20T18:00:00.000Z",
+  "database": { "engine": "postgres", "reachable": true }
+}
+```
+
+The record holds the URL, never a database password. A failed deploy is recorded with `status: "failed"` and
+the reason, so Tessa never tests a stale or broken environment as if it were the new build. The record is also
+posted on the pull request as a commit status or comment by Thanos's GitHub App when a token is available.
+
+## 6. How Tessa picks up that URL
+
+`node qa/src/environment-cli.ts --product <product> --story <story.md> --repo <org/repo> --pr <n> --head-sha <sha>`
+(`qa/src/environment.ts`):
+
+1. Reads the deployment record Thanos wrote for the product's test environment.
+2. Refuses to pass, and says why, when:
+   - no environment record exists for the product ("no test environment is recorded for product X");
+   - no deployment is recorded, or the last deploy failed;
+   - the deployed SHA is not the pull request head SHA ("the test environment runs <sha>, not the head <sha>");
+   - the URL does not answer;
+   - the running build's health check reports a commit (`sha`) different from the pull request head, even when
+     the record names the head ("the running build reports commit <sha>").
+3. Otherwise runs her Playwright browser checks for the story's UI acceptance criteria against that URL, with
+   the environment's host on the allow-list and `target_kind` `non-prod`.
+4. Runs an **integration check** against the database-backed app: the app's health endpoint must report the
+   database reachable, and a record written through the app (the UI in the browser, or its API) must be read
+   back afterwards, which only works if the build is really connected to its database.
+5. Returns one contract `qa-result` with pass or fail per acceptance criterion, plus the integration check,
+   naming the environment URL and SHA it tested. Flow gates on that result.
+
+### Tessa's test infrastructure
+
+- `node qa/src/setup.ts` installs the Playwright Chromium browser and its system dependencies as part of
+  setup, checks that the browser launches, and records the result in `tessa/setup.json` in the state
+  directory. Nobody runs `npx playwright install` by hand.
+- Readiness (section 7) reports whether that setup has run and the browser launches.
+
+## 7. How setup and readiness report Thanos and Tessa honestly
+
+`node thanos/cli.ts readiness [--product <product>]` (`thanos/src/readiness.ts`) reports two items in the same
+shape as the portal's fleet readiness list (label, state, detail):
+
+| Item | States |
+|---|---|
+| Thanos cloud credentials and environment | **Ready**: an environment is recorded, the credential reference resolves and the cloud accepts it. **Not configured**: no environment is recorded. **Not reachable**: an environment is recorded but the credential is missing or refused, with the reason. **Not checked**: the check could not run. |
+| Tessa Playwright and test infrastructure | **Ready**: Tessa's setup ran and the browser launches. **Not set up**: setup has not run or the browser does not launch, with the reason. Also says whether a test environment deployed by Thanos is recorded for the product. |
+
+It never reports **Ready** for something it did not check. The portal readiness list (guided setup, [guided-setup.md](guided-setup.md)) shows these two items as
+"Not checked yet" today; wiring this report into that list is a follow-up.
+
+## What is verified
+
+Run on December 20, 2026 on the build machine, on this branch:
+
+- **Local cloud fake, for real:** recorded a `local` environment for a product, planned it, applied it (loopback
+  port, SQLite database, builds directory, Node hosting), deployed the sample database-backed notes website
+  (`thanos/sample-product/`), and the deploy recorded the URL, SHA and database health. Tessa's setup installed
+  and launched Playwright Chromium. Tessa read the recorded URL, passed both browser acceptance criteria and the
+  database integration check (health reports the database reachable; a note added through the UI survived a
+  reload and was read back from the API). Notes persisted across a second deploy.
+- **Refusals, for real:** with no environment, no deployment, a failed deploy, or a deployed SHA different from
+  the pull request head, Tessa failed every criterion and said why. A build whose database was unreachable was
+  recorded as a failed deploy.
+- **GCP, dry run against the real project `submind-matrix`:** `plan` ran `terraform plan` with the signed-in
+  gcloud account and reported 12 resources to create. Nothing was created.
+- **AWS, local only:** the AWS credentials on the build machine were refused (`InvalidClientTokenId`), so `plan`
+  generated the CloudFormation template and validated it as JSON locally. AWS itself did not validate it.
+- **Not run:** no real `apply`, `deploy` or `destroy` on AWS or GCP; no CodeBuild or Cloud Build deploy; the
+  portal readiness list is not yet wired to `thanos readiness`.
+
+## Review fixes (December 20, 2026)
+
+An independent review of PR #116 re-ran the local cloud fake end to end and fixed these defects, docs first:
+
+- Tessa passed when the site on the recorded URL was running a different commit than the record named. Tessa now
+  reads the commit the running build reports on `/health` and fails when it is not the pull request head. Thanos's
+  deploy also records a failure when the running build reports a different commit than the one being deployed.
+- A record changed on disk, or a `--product` with a path, could make `destroy` on the local fake delete outside the
+  state directory. Records and product ids are now checked every time they are read.
+- `deploy` on AWS or GCP without `--allow-real-cloud` recorded a failed deploy instead of refusing when the
+  infrastructure did not exist yet. It now refuses first.
+- `env set` could move a product to another cloud or environment while its infrastructure existed, leaving it behind.
+  It now refuses until that infrastructure is destroyed.
+- On GCP, Cloud Run ran as the default service account with no permission to read the database password secret.
+  It now runs as its own service account with Secret Manager accessor and Cloud SQL client roles.
+- Every GCP product environment used the same connector range `10.43.0.0/28`, and each owned the shared private
+  services connection on the default VPC. Each now gets its own range, and the connection is kept on destroy.
+- The GCP stack now enables the APIs it needs, and AWS and GCP create the state bucket the CI/CD specs use.
+- The Cloud Build deploy step ran in `node:22`, which has no gcloud. It now runs in the Cloud SDK image with Node 22.
+- A cloud deploy was recorded as deployed when health did not report the database reachable. It now fails, as the
+  local fake already did.
+- `plan` exited 0 when the cloud rejected the template or the plan failed. It now exits 1.
+
+Still not run: any real `apply`, `deploy` or `destroy` on AWS or GCP, and any CodeBuild or Cloud Build deploy.

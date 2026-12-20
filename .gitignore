@@ -11,3 +11,4 @@ node_modules/
 /secrets/
 /portal/secrets/
 .DS_Store
+.bcl-fleet-state/

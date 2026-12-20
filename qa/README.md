@@ -7,7 +7,7 @@ returns one contract `qa-result` that Flow gates on.
 
 ```
 npm install
-npx playwright install chromium   # or set QA_BROWSER_PATH to a Chrome/Chromium binary
+node src/setup.ts                 # installs the Playwright Chromium browser and checks it launches (setup step)
 npm test
 npm run typecheck
 node src/preview.ts fixtures/preview 4173
@@ -28,3 +28,18 @@ The token is never written or logged.
 | Pull-request evidence comment | `src/comment.ts`, `src/github.ts` |
 | Fixture preview and stories | `fixtures/` |
 
+
+## Test the environment Thanos deployed
+
+Tessa reads the deployment record Thanos wrote for a product's test environment and runs her browser checks
+and a database integration check against it ([docs/thanos-environments.md](../docs/thanos-environments.md), #111):
+
+```
+node src/setup.ts --state-dir <dir>
+node src/environment-cli.ts --product notes --story fixtures/story-notes.md --repo BeerCanLabs/bcl-fleet \
+  --pr 1 --head-sha <40 hex> --state-dir <dir> --out /tmp/tessa-env
+```
+
+If no test environment is recorded, the last deploy failed, or the environment runs a different commit than the
+pull request head, every criterion fails with the reason. `--post` is not used by this command; it writes
+`qa-result.json` and `comment.md`.

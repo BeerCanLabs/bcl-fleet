@@ -9,6 +9,7 @@
 - [onboarding.md](onboarding.md): v1 onboarding flow; [it/](it/) for IT, [product-teams/](product-teams/) for product teams.
 - [flow-handoff.md](flow-handoff.md): owner approves the map and tells Flow to go; the portal starts Flow in the factory.
 - [ga.md](ga.md): GA intent, the GA acceptance test, working rules for reaching GA, and the remaining GA gaps.
+- [thanos-environments.md](thanos-environments.md): how Thanos gets cloud credentials and an environment per product, what he creates, CI/CD deploys, and how Tessa tests the deployed test environment (#108, #111).
 - [guided-setup.md](guided-setup.md): the guided setup and configuration flow in the Product Portal chat: each question, its structured answers, and what it saves.
 - [it/install-path.md](it/install-path.md): the one install path that puts the six fleet agents on a factory.
 - [../installer/README.md](../installer/README.md): `factory fleet install | upgrade | status`, which runs the same install.
