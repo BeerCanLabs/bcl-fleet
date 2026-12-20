@@ -376,10 +376,72 @@ test('API: a designer or tech lead cannot change the team or approval rule; the 
     assert.equal(saved.status, 201);
     const portalTeam = await teamOf('portal-shop');
     assert.ok(!portalTeam.some((m) => m.id === 'dale.owner'));
-    assert.equal((await fetch(base + '/api/products/portal-shop/team', { method: 'PUT', headers: dale, body: JSON.stringify({ team: [...portalTeam, { id: 'dale.owner', role: 'product_owner' }] }) })).status, 200);
-    assert.equal((await fetch(base + '/api/products/portal-shop/config', { method: 'PUT', headers: dale, body: JSON.stringify({ approval_rule: { roles: ['product_owner'] } }) })).status, 200);
+    // pat.po is the product owner on the team, so the recorded owner dale.owner may not change it.
+    assert.equal((await fetch(base + '/api/products/portal-shop/team', { method: 'PUT', headers: dale, body: JSON.stringify({ team: [...portalTeam, { id: 'dale.owner', role: 'product_owner' }] }) })).status, 403);
+    assert.equal((await fetch(base + '/api/products/portal-shop/config', { method: 'PUT', headers: dale, body: JSON.stringify({ approval_rule: { roles: ['product_owner'] } }) })).status, 403);
     // The PM, who is the product owner on that team, also succeeds; the tech lead does not.
     assert.equal((await fetch(base + '/api/products/portal-shop/config', { method: 'PUT', headers: po, body: JSON.stringify({ review: { juror_count: 2 } }) })).status, 200);
     assert.equal((await fetch(base + '/api/products/portal-shop/team', { method: 'PUT', headers: tl, body: JSON.stringify({ team: portalTeam }) })).status, 403);
+  } finally { server.close(); }
+});
+
+test('API: the recorded owner may set up the team only while no product owner is on it', async () => {
+  const registry = new InMemoryProductRegistry();
+  const server = createPortal({
+    registry,
+    configs: new InMemoryConfigStore(),
+    apps: [],
+    inspector: unconfiguredInspector,
+    actor: () => 'tester',
+  });
+  await new Promise<void>((r) => server.listen(0, r));
+  const base = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
+  const teamOf = async (id: string) => ((await (await fetch(base + '/api/products/' + id + '/team')).json()) as { team: Array<{ id: string; role: string }> }).team;
+  const putTeam = (id: string, who: { cookie: string }, members: Array<{ id: string; role: string }>) =>
+    fetch(base + '/api/products/' + id + '/team', { method: 'PUT', headers: who, body: JSON.stringify({ team: members }) });
+  const putRule = (id: string, who: { cookie: string }, roles: string[]) =>
+    fetch(base + '/api/products/' + id + '/config', { method: 'PUT', headers: who, body: JSON.stringify({ approval_rule: { roles } }) });
+  try {
+    // sam registers sam-shop signed in, naming pat.po as PM. The seeded team has pat.po as product owner,
+    // so sam cannot change the team or the rule.
+    const sam = await signIn(base, 'sam');
+    const reg = await fetch(base + '/api/products', {
+      method: 'POST',
+      headers: sam,
+      body: JSON.stringify({ name: 'Sam Shop', repos: ['example-org/sam-shop'], techLead: 'tl.lee', pm: 'pat.po' }),
+    });
+    assert.equal(reg.status, 201);
+    assert.equal((await registry.get('sam-shop'))?.owner, 'sam');
+    assert.equal((await putTeam('sam-shop', sam, [{ id: 'sam', role: 'product_owner' }, { id: 'pat.po', role: 'product_owner' }])).status, 403);
+    assert.equal((await putRule('sam-shop', sam, ['designer'])).status, 403);
+
+    // While no product owner is on the team (only possible if the team is set that way directly), the
+    // recorded owner can set the team up.
+    const stored = (registry as unknown as { products: Map<string, { team: Array<{ id: string; role: string }> }> }).products;
+    stored.get('sam-shop')!.team = [{ id: 'tl.lee', role: 'tech_lead' }];
+    assert.equal((await putRule('sam-shop', sam, ['product_owner'])).status, 200);
+    assert.equal((await putTeam('sam-shop', sam, [{ id: 'pat.po', role: 'product_owner' }, { id: 'sam', role: 'product_owner' }, { id: 'tl.lee', role: 'tech_lead' }, { id: 'des.kim', role: 'designer' }])).status, 200);
+
+    // Once a product owner is on the team, sam, a product owner himself now, may change it. The product owner
+    // pat.po removes sam.
+    const po = await signIn(base, 'pat.po');
+    assert.equal((await putTeam('sam-shop', po, [{ id: 'pat.po', role: 'product_owner' }, { id: 'tl.lee', role: 'tech_lead' }, { id: 'des.kim', role: 'designer' }])).status, 200);
+    assert.ok(!(await teamOf('sam-shop')).some((m) => m.id === 'sam'));
+
+    // After removal, sam is still the recorded owner but gets 403 and cannot add himself back.
+    assert.equal((await putTeam('sam-shop', sam, [{ id: 'sam', role: 'product_owner' }])).status, 403);
+    assert.equal((await putRule('sam-shop', sam, ['designer'])).status, 403);
+    assert.ok(!(await teamOf('sam-shop')).some((m) => m.id === 'sam'));
+
+    // Product owner still succeeds. Designer and tech lead still get 403.
+    assert.equal((await putRule('sam-shop', po, ['product_owner'])).status, 200);
+    assert.equal((await putTeam('sam-shop', po, await teamOf('sam-shop'))).status, 200);
+    for (const who of ['des.kim', 'tl.lee']) {
+      const other = await signIn(base, who);
+      assert.equal((await putTeam('sam-shop', other, [{ id: who, role: 'product_owner' }])).status, 403, who);
+      assert.equal((await putRule('sam-shop', other, ['designer'])).status, 403, who);
+    }
+    // Unsigned still 401.
+    assert.equal((await fetch(base + '/api/products/sam-shop/team', { method: 'PUT', body: JSON.stringify({ team }) })).status, 401);
   } finally { server.close(); }
 });
