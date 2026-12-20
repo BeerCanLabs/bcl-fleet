@@ -45,6 +45,7 @@ Each layer depends only on the layer below through a written contract. A skill n
 | [`access/`](access/) | `token_for(identity, repos, permissions)`, secret-store interface, factory and standalone adapters | Private keys, tokens, real app ids |
 | [`harness/`](harness/) | Event schema, agent message/status schema, loop contract | Copied factory code (link to it instead) |
 | [`installer/`](installer/) | `factory fleet install`, `upgrade` and `status` against an existing factory | Cloud credentials, Terraform, secret values |
+| [`qa/`](qa/) | Reference runner for Tessa's browser checks | Secrets, production targets, merge or deploy actions |
 
 ## Hard rules
 

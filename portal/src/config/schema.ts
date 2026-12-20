@@ -58,6 +58,7 @@ export interface ProductConfig {
       error_rate: number;
       allowed_hosts: string[];
     };
+    browser: { check_timeout_seconds: number; run_timeout_seconds: number };
     /** QA tunables. null means the decision is still open (process/qa-contract.md). */
     relative_to_review: QaRelativeToReview | null;
     failure_counts_toward_send_back_limit: boolean | null;
@@ -113,6 +114,7 @@ export const DEFAULTS: ProductConfig = Object.freeze({
       error_rate: 0.01,
       allowed_hosts: [],
     },
+    browser: { check_timeout_seconds: 30, run_timeout_seconds: 180 },
     relative_to_review: null,
     failure_counts_toward_send_back_limit: null,
     model_tier: null,
@@ -299,5 +301,8 @@ export function validateConfig(c: ProductConfig): string[] {
     e.push('qa.failure_counts_toward_send_back_limit must be a boolean, or null while the decision is open');
   if (qt.model_tier !== null && !TIERS.includes(qt.model_tier))
     e.push('qa.model_tier must be a model tier, or null while the decision is open');
+
+  int(c.qa?.browser?.check_timeout_seconds, 1, 300, 'qa.browser.check_timeout_seconds');
+  int(c.qa?.browser?.run_timeout_seconds, 1, 1800, 'qa.browser.run_timeout_seconds');
   return e;
 }
