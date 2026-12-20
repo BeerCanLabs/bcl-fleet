@@ -66,9 +66,20 @@ Flow handoff use. A wrong id is reported plainly as "Archie (`<archie>`) is not 
 - `submittedBy`: the member's factory actor
 - `product`: `{ "id", "name", "kind", "purpose", "repos", "board" }`
 - `prd`: the PRD text as submitted
-- `skill`: `{ "id": "intent-map", "source": "BeerCanLabs/intent-map", "instructions": <the intent map skill's SKILL.md> }`.
+- `skill`: `{ "id": "intent-map", "source": "BeerCanLabs/intent-map", "commit": <intent-map commit>,
+  "instructions": <the intent map skill's SKILL.md>, "files": { <path>: <content>, ... } }`.
   The instructions travel with the request so Archie has the skill for this run even when the skill is not
-  adopted on Archie in the factory.
+  adopted on Archie in the factory. `SKILL.md` sends the agent to `references/` for the breakdown rules,
+  classification, data contract, lanes, phases and visual standards, and to `python3 cli/map.py` to classify,
+  derive, validate, convert and render maps. So `files` carries those files unchanged, by their path in the
+  skill: every file in `references/` and `cli/`, and the files `cli/map.py` runs (`core/`, `render/` and
+  `schemas/`). The skill is the copy the portal's latest check of `BeerCanLabs/intent-map` `main` found
+  ([install-path.md](it/install-path.md), "Intent Map as a core skill, and how it updates automatically").
+  The factory accepts a wake body of up to 256 KiB (`MAX_BODY`, factory `packages/control-plane/src/app.ts`).
+  These files are about 245 KiB as JSON, so when the PRD and the rest of the request leave no room, the portal
+  leaves out `core/`, `render/` and `schemas/` first and then `cli/`, keeps `SKILL.md` and `references/`, and
+  names the files it left out in `skill.filesOmitted`. Archie has the map data either way; running the CLI
+  needs the omitted files, which Archie has only if the skill is adopted on it in the factory.
 - `reply`: how to return the map (section 2)
 - `message`: a plain sentence saying the member gave Archie this PRD and asking Archie to turn it into an
   intent map with the intent map skill and return the map data in its final reply.
