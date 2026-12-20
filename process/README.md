@@ -6,7 +6,7 @@ against it. It has no code and names no harness.
 
 | File | What it covers |
 |---|---|
-| [hard-rules.md](hard-rules.md) | Rules no configuration can turn off: no hard-coded tunables, secrets never in text, nits never block |
+| [hard-rules.md](hard-rules.md) | Rules no configuration can turn off: no hard-coded tunables, secrets never in text, nits never block, owner decisions never send back |
 | [roles.md](roles.md) | Flow, Cody, Rev (required), Archie (optional), and later roles |
 | [workflow.md](workflow.md) | The delivery loop: Ready story to Done (with diagram) |
 | [epic-map.md](epic-map.md) | Epic maps: slices (= demos) and phases from dependencies, when to name an Initiative and its informational Initiative Map, the data file Archie writes, the validator and renderer, and the product-team approval gate |
@@ -15,6 +15,8 @@ against it. It has no code and names no harness.
 | [definition-of-ready.md](definition-of-ready.md) | Required fields, the five lenses, configurable signers, the epic gate (approved epic map) |
 | [definition-of-done.md](definition-of-done.md) | When a story is finished: deploy to the configured environment if the product deploys, otherwise merged with green CI |
 | [quality-dial.md](quality-dial.md) | Review levels, jury, merge gate |
+| [review-loop.md](review-loop.md) | Owner-decision findings, contradicting rounds, blocked-story wake, digest |
+| [severity-rubric.md](severity-rubric.md) | blocker, bug, nit, and owner-decision |
 | [tunables.md](tunables.md) | Every per-product setting and its default |
 | [secrets-rule.md](secrets-rule.md) | The hard rule: never write a secret to text or agent-readable storage |
 | [../docs/RULE_OWNERS.md](../docs/RULE_OWNERS.md) | Which rules an agent may adjust without asking (rule-owner markers) |

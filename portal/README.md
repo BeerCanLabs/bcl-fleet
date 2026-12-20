@@ -14,6 +14,7 @@ node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
 | Area | File | Status |
 |---|---|---|
 | Per-product config: schema, defaults, validation, clamp | `src/config/schema.ts` | Done; must match `process/tunables.md` |
+| Review loop: owner questions, contradicting rounds, blocked-story wake | `src/review/loop.ts` | Done; matches `process/review-loop.md` |
 | Config store (versioned) + resolver with last-resolved fallback | `src/config/store.ts` | In-memory and JSON-file stores done; a database store is the deployment's job |
 | Secret-shape rejection on every write | `src/secrets/detect.ts` | Done (pattern list; extend per adopter) |
 | Product registration model + registry (`ProductRegistry` from `access/interface.ts`) | `src/registry/product.ts` | In-memory only |

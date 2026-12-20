@@ -32,13 +32,16 @@ actions:
             required: [id, severity, file, line, finding]
             properties:
               id: { type: string }
-              severity: { enum: [blocker, bug, nit] }
+              severity: { enum: [blocker, bug, nit, owner-decision] }
               file: { type: string }
               line: { type: integer, minimum: 1 }
               finding: { type: string }
               suggested_fix: { type: string }
+              rule: { type: string, description: "stable rule id; same file and rule across rounds detect a contradiction" }
+              change: { type: string, description: "requested change token; the opposite token on the next round is a contradiction" }
+              safe_placeholder: { type: string, description: "fail-closed or TBD value Cody writes when the finding is an owner question" }
   synthesize:
-    summary: Rev merges juror_count juror reviews into one verdict (clusters, applies keep thresholds, verifies blockers; delegates the decision to tally). Nits are notes only.
+    summary: Rev merges juror_count juror reviews into one verdict (clusters, applies keep thresholds, verifies blockers; delegates the decision to tally). Nits are notes only. owner-decision findings become open questions and never send the pull request back (process/review-loop.md).
     inputs: { $ref: "../tally/skill.yaml#/actions/decide/inputs" }
     outputs: { $ref: "../tally/skill.yaml#/actions/decide/outputs" }
 errors:

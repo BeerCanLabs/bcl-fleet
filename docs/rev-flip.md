@@ -61,7 +61,8 @@ Reference implementation of schema, defaults and clamp: `portal/src/config/schem
    the byte limit take the same path. The reference planner is `portal/src/config/review-plan.ts`.
 3. **Juror reviews.** Each juror gets the same input: story header (goal, acceptance criteria, lenses), the severity
    rubric, the full diff, and the PR body. It returns findings `{id, severity, file, line, finding, suggested_fix}`
-   (schema: `skills/review/skill.yaml`). Jurors run in parallel, read-only, with a token that cannot approve.
+   (schema: `skills/review/skill.yaml`). Severity is `blocker`, `bug`, `nit`, or `owner-decision`. Jurors run in
+   parallel, read-only, with a token that cannot approve.
 4. **Cluster** (deterministic first): same file, line within +/-5, after normalizing whitespace. Rev may then merge
    clusters it judges to be the same problem, and every merge is written into the report with a one-line reason.
    Rev may not delete a juror finding; it can only merge it or mark it not-kept with a reason.
@@ -75,6 +76,9 @@ Reference implementation of schema, defaults and clamp: `portal/src/config/schem
    - No kept blocker or bug, CI green on the reviewed head: Rev **approves** pinned to the head SHA.
    - Kept blocker or bug: Rev posts the findings as a comment (never REQUEST_CHANGES), Flow sends the PR back to Cody,
      send-back count + 1. At `max_retry_loops` Cody closes the PR and writes a rethink note.
+   - `owner-decision`, and a finding that contradicts the previous round on the same file and rule: never send back.
+     Cody writes the safe placeholder, the question is listed on the PR, and Flow adds it to the digest
+     (process/review-loop.md).
    - Nits: posted in the report as notes. They never send back, never withhold approval, never count.
    - Not enough juror reviews (see failures): verdict `incomplete`, no approval and no send-back.
 8. **Head check.** If the head moved during the round, the verdict is discarded and a new round starts.
@@ -90,6 +94,7 @@ parse in `check-juror-tally.mjs` and `sdlc-merge tallied()`):
 ```html
 <!-- fleet-verdict {"v":1,"pr":12,"head_sha":"<40 hex>","round":2,"config_version":7,
   "outcome":"approve|send_back|incomplete|needs_split|close_rethink",
+  "open_questions":0,
   "jurors":[{"id":"juror-1","tier":"economy","model":"<instance model id>","status":"ok|timeout|invalid"}],
   "kept":[{"cluster":"c1","severity":"bug","support":2,"raised_by":["juror-1","juror-3"]}],
   "notes":3,"send_backs":1} -->

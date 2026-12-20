@@ -29,12 +29,14 @@ actions:
             required: [cluster_id, severity, raised_by, kept]
             properties:
               cluster_id: { type: string }
-              severity: { enum: [blocker, bug, nit] }
+              severity: { enum: [blocker, bug, nit, owner-decision] }
               raised_by: { type: array, items: { enum: [juror-1, juror-2, juror-3] } }
               kept: { type: boolean }
               note_only: { type: boolean }
 rules:
-  thresholds: { blocker: 2, bug: 2, nit: note-only }
+  thresholds: { blocker: 2, bug: 2, nit: note-only, owner-decision: never-sends-back }
   severity_of_cluster: highest severity raised by any agreeing juror, capped by majority (open question)
+  owner_decision: kept owner-decision clusters become open questions; they never send the pull request back and never block merge
+  contradiction: same file and rule with the opposite change stops send-backs, applies the safe default, and records an owner question (process/review-loop.md)
 errors:
   - not_enough_reviews: fewer reviews than the decision needs

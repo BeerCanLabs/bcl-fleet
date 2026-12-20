@@ -27,6 +27,7 @@ flowchart TD
   I -- kept blocker or bug --> J{send-backs<br/>< max_retry_loops?}
   J -- yes --> K[Cody fixes on same PR] --> H
   J -- no --> L[Cody closes PR,<br/>writes rethink note] --> F
+  I -- owner-decision or contradiction,<br/>no kept blocker or bug --> Qn[Safe placeholder,<br/>open question on PR<br/>and digest] --> M
   I -- clean, nits are notes --> M{CI green on<br/>reviewed head?}
   M -- no --> K
   M -- yes --> N[Flow merges at the<br/>reviewed head SHA]
@@ -65,11 +66,16 @@ flowchart TD
 9. **Review.** Rev runs the quality gate ([quality-dial.md](quality-dial.md), full design in
    [docs/rev-flip.md](../docs/rev-flip.md)). Jurors review the diff directly; Rev synthesizes one verdict.
 10. **Send-back loop.** A kept blocker or bug returns the PR to Cody with the findings. Nits are posted as notes and
-    never return the PR. After `max_retry_loops` send-backs (default 3) Cody closes the PR, writes a rethink note on
-    the story, and the story goes back to step 6.
-11. **Merge.** On a clean verdict and green required checks on the same head SHA, Flow merges at that SHA. Nobody
-    merges an unreviewed head. A clean rebase keeps the approval; a conflict resolution that changes code needs a
-    fresh review.
+    never return the PR. An `owner-decision` finding never returns the PR: Cody writes the safe placeholder and
+    lists the question on the PR ([review-loop.md](review-loop.md)). A finding that contradicts the previous round
+    (same file and rule, opposite change) also becomes an open question instead of another send-back. After
+    `max_retry_loops` send-backs (default 3) Cody closes the PR, writes a rethink note on the story, and the story
+    goes back to step 6. Before a story is blocked, the gate retries a truncated or failed coder reply once and
+    checks for an open pull request. A person's comment on the pull request of a blocked story wakes the story and
+    resets its round count.
+11. **Merge.** On a clean verdict and green required checks on the same head SHA, Flow merges at that SHA. Open
+    owner questions do not block the merge; they wait on the digest for a person. Nobody merges an unreviewed
+    head. A clean rebase keeps the approval; a conflict resolution that changes code needs a fresh review.
 12. **Deploy** (only if `deploy.enabled`). Merging to the default branch deploys the product to its configured
     environment (`deploy.environment`; v1 default is DevSpace). A smoke check proves the deploy is live. The process
     does not care which tool runs the deploy. If the product does not deploy, this step is skipped and Done is
