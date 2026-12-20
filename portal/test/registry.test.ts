@@ -9,6 +9,7 @@ test('registers a product; cost center optional; repo lookup works', async () =>
   const p = await r.register(ok);
   assert.equal(p.productId, 'widget-shop');
   assert.equal(p.costCenter, undefined);
+  assert.deepEqual(p.team, [{ id: 'pat.po', role: 'product_owner' }, { id: 'tl.lee', role: 'tech_lead' }]);
   assert.deepEqual(await r.productForRepo('Example-Org/Widget-Shop'), { productId: 'widget-shop' });
   assert.equal(await r.productForRepo('example-org/other'), null);
 });

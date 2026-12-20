@@ -1,14 +1,16 @@
 // Usage: node portal/src/dor/cli.ts <story.md> [product-config-overrides.yaml]
 //          --epic <epic.md> --map <epic-map.yaml> --map-label <epic-map:approved|epic-map:proposed|none> --map-approved-version <n>
+//          --team <team.yaml>
 // Exit 0 when Ready, 1 when not. Prints errors and warnings; never prints file contents.
 // The epic, the map and the approval (the epic issue's label and the version the product team approved) come from the
-// harness; without them a story is never Ready.
+// harness; without them a story is never Ready. Without the product team, signatures do not count.
 
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
 import { resolveConfig, validateConfig, type ConfigOverrides } from '../config/schema.ts';
 import { parseEpicMap } from '../epicmap/validate.ts';
 import { checkStoryMarkdown, parseFrontMatter, type EpicContext } from './validate.ts';
+import type { TeamMember } from '../approval/count.ts';
 
 const argv = process.argv.slice(2);
 const flags = new Map<string, string>();
@@ -20,7 +22,7 @@ for (let i = 0; i < argv.length; i++) {
 }
 const [storyPath, configPath] = pos;
 if (!storyPath) {
-  console.error('usage: node src/dor/cli.ts <story.md> [product-config-overrides.yaml] --epic <epic.md> --map <epic-map.yaml> --map-label <label|none> --map-approved-version <n>');
+  console.error('usage: node src/dor/cli.ts <story.md> [product-config-overrides.yaml] --epic <epic.md> --map <epic-map.yaml> --map-label <label|none> --map-approved-version <n> --team <team.yaml>');
   process.exit(2);
 }
 const config = resolveConfig(configPath ? (parse(readFileSync(configPath, 'utf8')) as ConfigOverrides) : {});
@@ -37,6 +39,14 @@ ctx.approval = {
   label: label === 'epic-map:approved' || label === 'epic-map:proposed' ? label : null,
   approved_version: flags.has('--map-approved-version') ? Number(flags.get('--map-approved-version')) : null,
 };
+if (flags.get('--team')) {
+  const team = parse(readFileSync(flags.get('--team')!, 'utf8')) as TeamMember[];
+  if (!Array.isArray(team)) {
+    console.error('team file must be a YAML list of {id, role}');
+    process.exit(2);
+  }
+  ctx.team = team;
+}
 const r = checkStoryMarkdown(readFileSync(storyPath, 'utf8'), config, ctx);
 for (const e of r.errors) console.log(`ERROR  ${e}`);
 for (const w of r.warnings) console.log(`WARN   ${w}`);

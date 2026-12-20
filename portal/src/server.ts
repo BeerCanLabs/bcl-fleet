@@ -8,9 +8,14 @@ import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { type ConfigStore, FileConfigStore } from './config/store.ts';
 import { resolveConfig, type ConfigOverrides } from './config/schema.ts';
-import { InMemoryProductRegistry } from './registry/product.ts';
+import { InMemoryProductRegistry, type TeamMember } from './registry/product.ts';
 import { type IdentityApp, identitiesFor, installLinks } from './github/identities.ts';
 import { type InstallationInspector, validateRepos } from './github/validate.ts';
+import { InMemoryApprovalStore } from './approval/store.ts';
+import type { ApprovalInput } from './approval/count.ts';
+import { parseEpicMap } from './epicmap/validate.ts';
+import { parseFrontMatter, type EpicContext } from './dor/validate.ts';
+import { checkStories, type StoryToCheck } from './quality/loop.ts';
 
 export interface PortalDeps {
   registry: InMemoryProductRegistry;
@@ -19,6 +24,7 @@ export interface PortalDeps {
   inspector: InstallationInspector;
   /** Signed-in user; stub returns a fixed id. A real deployment derives it from its IdP session. */
   actor: (req: IncomingMessage) => string;
+  approvals?: InMemoryApprovalStore;
 }
 
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
@@ -41,6 +47,7 @@ function errorBody(err: unknown) {
 }
 
 export function createPortal(deps: PortalDeps) {
+  const approvals = deps.approvals ?? new InMemoryApprovalStore();
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://portal.local');
@@ -73,10 +80,95 @@ export function createPortal(deps: PortalDeps) {
         return send(res, 200, installLinks(deps.apps, identitiesFor(config.agents.optional), () => randomUUID()));
       if (req.method === 'GET' && parts[3] === 'checks')
         return send(res, 200, await validateRepos(deps.inspector, identitiesFor(config.agents.optional), product.repos));
+
+      if (req.method === 'GET' && parts[3] === 'team' && parts.length === 4)
+        return send(res, 200, { productId: id, team: product.team });
+      if (req.method === 'PUT' && parts[3] === 'team' && parts.length === 4) {
+        const bodyTeam = (await body(req)) as { team?: TeamMember[] };
+        const updated = await deps.registry.setTeam(id, bodyTeam.team ?? []);
+        return send(res, 200, { productId: id, team: updated.team });
+      }
+
+      if (parts[3] === 'items') {
+        const team = product.team ?? [];
+        const roles = config.approval_rule.roles;
+        if (req.method === 'POST' && parts.length === 4) {
+          const input = (await body(req)) as { id?: string; version?: number };
+          const item = approvals.putItem(id, String(input.id ?? ''), Number(input.version ?? 1));
+          return send(res, 201, item);
+        }
+        const itemId = parts[4] ?? '';
+        if (!itemId) return send(res, 404, { error: 'not_found' });
+        if (req.method === 'GET' && parts.length === 5) {
+          const item = approvals.getItem(id, itemId);
+          if (!item) return send(res, 404, { error: 'item_not_found' });
+          return send(res, 200, item);
+        }
+        if (req.method === 'PUT' && parts.length === 5) {
+          const input = (await body(req)) as { version?: number };
+          const item = approvals.putItem(id, itemId, Number(input.version));
+          return send(res, 200, item);
+        }
+        if (parts[5] === 'approvals' && parts.length === 6) {
+          if (req.method === 'POST') {
+            const input = (await body(req)) as ApprovalInput;
+            const rec = approvals.record(id, itemId, {
+              memberId: String(input.memberId ?? ''),
+              role: input.role,
+              version: Number(input.version),
+            }, team, roles);
+            return send(res, 201, rec);
+          }
+          if (req.method === 'GET') {
+            const item = approvals.getItem(id, itemId);
+            if (!item) return send(res, 404, { error: 'item_not_found' });
+            const list = approvals.list(id, itemId, team, roles);
+            return send(res, 200, {
+              productId: id,
+              itemId,
+              version: item.version,
+              approval_rule: { roles },
+              approvals: list,
+              counting: list.filter((a) => a.decision.counts),
+            });
+          }
+        }
+      }
+      if (req.method === 'POST' && parts[3] === 'ready' && parts.length === 4) {
+        const input = (await body(req)) as {
+          stories?: Array<{
+            markdown?: string;
+            header?: Record<string, unknown>;
+            epic?: string | Record<string, unknown>;
+            map?: string | Record<string, unknown>;
+            mapLabel?: string;
+            mapApprovedVersion?: number | null;
+          }>;
+        };
+        const stories: StoryToCheck[] = (input.stories ?? []).map((s) => {
+          const ctx: EpicContext = {};
+          if (typeof s.epic === 'string') ctx.epic = parseFrontMatter(s.epic);
+          else if (s.epic) ctx.epic = s.epic;
+          if (typeof s.map === 'string') ctx.map = parseEpicMap(s.map);
+          else if (s.map) ctx.map = s.map as never;
+          ctx.approval = {
+            label: s.mapLabel === 'epic-map:approved' || s.mapLabel === 'epic-map:proposed' ? s.mapLabel : null,
+            approved_version: s.mapApprovedVersion ?? null,
+          };
+          return { markdown: s.markdown, header: s.header, ctx };
+        });
+        const results = checkStories(stories, { productId: id, config, team: product.team ?? [] });
+        return send(res, 200, {
+          productId: id,
+          ready: results.every((r) => r.ready),
+          stories: results,
+        });
+      }
       return send(res, 404, { error: 'not_found' });
     } catch (err) {
       const code = (err as { code?: string }).code;
-      send(res, code && /invalid|rejected/.test(code) ? 400 : 500, errorBody(err));
+      const status = code === 'item_not_found' ? 404 : code && /invalid|rejected|not_found/.test(code) ? 400 : 500;
+      send(res, status, errorBody(err));
     }
   });
 }

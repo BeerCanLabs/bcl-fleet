@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test 'test/**/*.test.ts'",
     "validate:story": "node src/dor/cli.ts",
+    "ready-check": "node src/quality/cli.ts",
     "epic-map": "node src/epicmap/cli.ts",
     "grooming": "node src/grooming/cli.ts",
     "propose": "node src/grooming/cli.ts propose"

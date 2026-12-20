@@ -7,6 +7,7 @@ import { parse } from 'yaml';
 import { type ProductConfig, DEFAULTS, LENSES } from '../config/schema.ts';
 import { type Schema, validateSchema } from './jsonschema.ts';
 import { type EpicMap, checkEpicMap } from '../epicmap/validate.ts';
+import { classifyApproval, type TeamMember } from '../approval/count.ts';
 
 const TEMPLATES = new URL('../../../process/templates/', import.meta.url);
 const loadSchema = (name: string) => JSON.parse(readFileSync(fileURLToPath(new URL(name, TEMPLATES)), 'utf8')) as Schema;
@@ -19,6 +20,10 @@ export interface EpicContext {
   map?: EpicMap;
   /** Approval state of the map: the epic issue's label and the map version the product team approved. */
   approval?: { label: 'epic-map:approved' | 'epic-map:proposed' | null; approved_version: number | null };
+  /** Product team. Without it, signatures do not count (fail closed). */
+  team?: TeamMember[];
+  /** When set, the story or epic must name this product. */
+  productId?: string;
 }
 
 export interface DorResult { ready: boolean; errors: string[]; warnings: string[] }
@@ -46,6 +51,11 @@ export function checkStory(header: Record<string, unknown>, config: ProductConfi
   const placeholders = JSON.stringify(header).match(/<[^<>"]+>/g);
   if (placeholders) errors.push(`unfilled template placeholders: ${[...new Set(placeholders)].slice(0, 5).join(' ')}`);
 
+  if (kind === 'story' && header.template !== config.dor.template)
+    errors.push(`story template ${String(header.template ?? '(none)')} is not this product's story template ${config.dor.template}`);
+  if (ctx.productId && header.product !== ctx.productId)
+    errors.push(`story belongs to product ${String(header.product ?? '(none)')}, not ${ctx.productId}`);
+
   errors.push(...checkEpicGate(kind, header, ctx));
 
   if (kind === 'story') {
@@ -57,11 +67,30 @@ export function checkStory(header: Record<string, unknown>, config: ProductConfi
     }
   }
 
-  // Signers: every lens the config assigns must be signed by enough people in that role, on the current version.
+  // Signers: every lens the product's Ready rule assigns must be signed by enough people whose
+  // signature counts under the same identity rules as a grooming approval (team, role held, current version).
   const version = header.version as number;
-  const sigs = ((header.signatures as Signature[] | undefined) ?? []).filter((s) => s && s.version === version);
-  const stale = ((header.signatures as Signature[] | undefined) ?? []).length - sigs.length;
-  if (stale > 0) warnings.push(`${stale} signature(s) are for an older version and do not count`);
+  const team = ctx.team ?? [];
+  const readyRoles = [...new Set(config.dor.signers.map((s) => s.role).filter((r) => r.length > 0))];
+  if (team.length === 0) errors.push('product team was not supplied: Ready checks fail closed');
+  const rawSigs = ((header.signatures as Signature[] | undefined) ?? []).filter((s) => s);
+  const allowTwoRoles = config.dor.allow_same_person_multiple_roles;
+  const sigs: Signature[] = [];
+  for (const s of rawSigs) {
+    const member = team.find((m) => m.id === s.signer);
+    // When the product allows one person in two roles, count the claimed Ready role if they are on the team.
+    const teamForSig = allowTwoRoles && member
+      ? team.map((m) => (m.id === s.signer ? { ...m, role: s.role } : m))
+      : team;
+    const decision = classifyApproval(
+      { memberId: s.signer, role: s.role, version: s.version },
+      teamForSig,
+      { roles: readyRoles },
+      version,
+    );
+    if (decision.counts) sigs.push(s);
+    else warnings.push(`signature by ${s.signer || '(none)'} as ${s.role || '(none)'} does not count: ${decision.reason}`);
+  }
   const lensesNeeded = kind === 'epic' ? ['product'] : [...LENSES];
   for (const rule of config.dor.signers) {
     const needed = rule.lenses.filter((l) => lensesNeeded.includes(l));
@@ -72,8 +101,12 @@ export function checkStory(header: Record<string, unknown>, config: ProductConfi
     }
   }
   if (!config.dor.allow_same_person_multiple_roles) {
+    const teamIds = new Set(team.map((m) => m.id));
     const roleBySigner = new Map<string, Set<string>>();
-    for (const s of sigs) roleBySigner.set(s.signer, (roleBySigner.get(s.signer) ?? new Set()).add(s.role));
+    for (const s of rawSigs) {
+      if (s.version !== version || !teamIds.has(s.signer)) continue;
+      roleBySigner.set(s.signer, (roleBySigner.get(s.signer) ?? new Set()).add(s.role));
+    }
     for (const [signer, roles] of roleBySigner) if (roles.size > 1) errors.push(`${signer} signed as ${[...roles].join(' and ')}; product does not allow one person in two roles`);
   }
   return { ready: errors.length === 0, errors, warnings };

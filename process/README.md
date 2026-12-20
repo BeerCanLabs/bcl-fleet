@@ -14,7 +14,8 @@ against it. It has no code and names no harness.
 | [approval-comment.md](approval-comment.md) | Fixed format of a grooming approval comment, including the version stamp |
 | [phases.md](phases.md) | On-demand phases: a phase is one dependency layer (the longest chain of dependent slices), not a time box; an optional time box has no default; a slice starts when its dependencies are accepted; budget caps spend; one phase issue |
 | [phase-breakdown.md](phase-breakdown.md) | PRD to epics (with an Initiative only when one outcome needs 2 or more epics) to stories to an approved epic map to phases |
-| [definition-of-ready.md](definition-of-ready.md) | Required fields, the five lenses, configurable signers, the epic gate (approved epic map) |
+| [definition-of-ready.md](definition-of-ready.md) | Required fields, the five lenses, configurable signers, Ready signatures counted with the approval rule, the epic gate (approved epic map) |
+| [approval.md](approval.md) | When a grooming approval counts: required role on the product team, and the item's current version |
 | [definition-of-done.md](definition-of-done.md) | When a story is finished: deploy to the configured environment if the product deploys, otherwise merged with green CI |
 | [quality-dial.md](quality-dial.md) | Review levels, jury, merge gate |
 | [tunables.md](tunables.md) | Every per-product setting and its default |
