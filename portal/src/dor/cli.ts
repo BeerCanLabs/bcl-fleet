@@ -9,6 +9,7 @@ import { parse } from 'yaml';
 import { resolveConfig, validateConfig, type ConfigOverrides } from '../config/schema.ts';
 import { parseEpicMap } from '../epicmap/validate.ts';
 import { checkStoryMarkdown, parseFrontMatter, type EpicContext } from './validate.ts';
+import { resolveFleetConfig, validateFleetConfig, type FleetConfig } from '../setup/fleet-config.ts';
 
 const argv = process.argv.slice(2);
 const flags = new Map<string, string>();
@@ -37,7 +38,16 @@ ctx.approval = {
   label: label === 'epic-map:approved' || label === 'epic-map:proposed' ? label : null,
   approved_version: flags.has('--map-approved-version') ? Number(flags.get('--map-approved-version')) : null,
 };
-const r = checkStoryMarkdown(readFileSync(storyPath, 'utf8'), config, ctx);
+let fleet: FleetConfig | undefined;
+if (flags.get('--fleet')) {
+  fleet = resolveFleetConfig(parse(readFileSync(flags.get('--fleet')!, 'utf8')) as Partial<FleetConfig>);
+  const fleetErrors = validateFleetConfig(fleet);
+  if (fleetErrors.length) {
+    console.error(`fleet config invalid:\n  ${fleetErrors.join('\n  ')}`);
+    process.exit(2);
+  }
+}
+const r = checkStoryMarkdown(readFileSync(storyPath, 'utf8'), config, ctx, fleet);
 for (const e of r.errors) console.log(`ERROR  ${e}`);
 for (const w of r.warnings) console.log(`WARN   ${w}`);
 console.log(r.ready ? 'READY' : 'NOT READY');

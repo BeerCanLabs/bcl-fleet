@@ -54,6 +54,17 @@ DevSpace as that environment. Promotion from a lower environment to an upper env
 | `deploy.enabled` | bool | `true` | The product deploys. If `true`, Done includes deploy to `deploy.environment` plus a passing smoke check. If `false`, Done ends at merged with green CI and the remaining DoD items. |
 | `deploy.environment` | lowercase slug | `devspace` | The product's (single) deploy environment. Required and must match `^[a-z][a-z0-9-]{0,62}$` when `deploy.enabled` is true; ignored for Done when disabled, but still stored as a slug. |
 
+## Fleet setup: DRAFT add-on
+
+DRAFT is fleet-level, not per-product. Defaults are off. Setup writes `fleet.yaml`.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `draft.enabled` | bool | `false` | DRAFT add-on. When true, the Epic Definition of Ready and working agreement include the DRAFT architecture check. |
+| `draft.adoption` | `none` \| `already-adopted` \| `want-to-adopt` | `none` | Answer given at fleet setup. |
+| `draft.drafting_table` | `org/name` \| null | `null` | The company's drafting table repository. Required when the add-on is on. |
+| `draft.install_dir` | path \| null | `null` | Local DRAFT installation pulled in when the company wants to adopt. |
+
 ## Access and repos
 <!-- rule-owner: dale -->
 

@@ -9,6 +9,7 @@ npm test          # node --test, 23 tests
 npm run typecheck # tsc --noEmit
 node src/server.ts                          # UI + JSON API stub on :8787
 node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
+node src/setup/cli.ts --answer no-draft --out-dir /tmp/fleet-setup   # DRAFT add-on setup step
 ```
 
 | Area | File | Status |

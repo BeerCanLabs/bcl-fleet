@@ -37,7 +37,7 @@ Education, budgets, and spending money.
 | phases.md | agent | Budget caps spend |
 | quality-dial.md | agent | Rev quality gate; Merge gate |
 | tunables.md | agent | Deploy; Access and repos |
-| definition-of-done.md, phase-breakdown.md, roles.md, workflow.md | agent | none |
+| definition-of-done.md, phase-breakdown.md, roles.md, workflow.md, working-agreement.md, dor.epic.yaml | agent | none |
 | README.md, templates/ | not marked, so Dale's | |
 
 The first split (what is agent-owned) is the fleet's best reading. Dale can move any rule either way by changing its marker.

@@ -66,6 +66,11 @@
       "minLength": 5,
       "description": "Path of the epic map data file, e.g. docs/epic-maps/epic-<number>.yaml"
     },
+    "draft_architecture_check": {
+      "type": "string",
+      "minLength": 5,
+      "description": "Required only when the DRAFT add-on is on: the architecture check against DRAFT, with gaps listed."
+    },
     "lenses": {
       "type": "object",
       "required": [

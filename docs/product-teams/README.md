@@ -44,3 +44,6 @@ changes later, the label goes back to `proposed` and the epic's stories wait unt
 Copy [`process/templates/story.md`](../../process/templates/story.md). Fill in every `<...>`. Write each acceptance
 criterion as Given / When / Then with something a person or a test can see. Your signers sign in the portal; a
 change to the goal, criteria or scope after signing needs new signatures.
+
+If fleet setup turned the DRAFT add-on on, each epic also records the architecture check against DRAFT, with gaps
+listed. If the company chose no DRAFT, that rule is not part of your Definition of Ready.
