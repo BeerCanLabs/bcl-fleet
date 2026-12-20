@@ -135,9 +135,10 @@ async function withPortal(opts: { admin?: boolean } = {}) {
 test('admin can save settings over HTTP and see the saved values', async () => {
   const { server, base, cookie } = await withPortal();
   try {
-    const empty = await (await fetch(base + '/ui/admin/settings', { headers: { cookie } })).text();
-    assert.match(empty, /Fleet admin settings/);
-    assert.match(empty, /Cloud target/);
+    // The old admin form address leads to the guided chat (#103).
+    const empty = await fetch(base + '/ui/admin/settings', { headers: { cookie }, redirect: 'manual' });
+    assert.equal(empty.status, 303);
+    assert.equal(empty.headers.get('location'), '/ui/setup?fleet=1');
 
     const put = await fetch(base + '/api/admin/settings', {
       method: 'PUT',
@@ -149,12 +150,12 @@ test('admin can save settings over HTTP and see the saved values', async () => {
     assert.equal(saved.company_name, 'Acme');
     assert.equal(saved.cloud.region, 'us-east-1');
 
-    const page = await (await fetch(base + '/ui/admin/settings?saved=1', { headers: { cookie } })).text();
-    assert.match(page, /Saved\./);
-    assert.match(page, /value="Acme"/);
-    assert.match(page, /value="us-east-1"/);
-    assert.match(page, /value="acme"/);
-    assert.match(page, /Acme \| Product portal|Acme <span class="sep"/);
+    const got = await (await fetch(base + '/api/admin/settings', { headers: { cookie } })).json() as typeof complete;
+    assert.equal(got.company_name, 'Acme');
+    assert.equal(got.cloud.region, 'us-east-1');
+    assert.equal(got.new_product.github_org, 'acme');
+    const setup = await (await fetch(base + '/ui/setup', { headers: { cookie } })).text();
+    assert.match(setup, /<span class="co">Acme<\/span>/);
 
     const home = await (await fetch(base + '/')).text();
     assert.match(home, /Acme/);
@@ -230,30 +231,23 @@ test('non-admin cannot read or save admin settings; secret writes are refused', 
   } finally { server.close(); }
 });
 
-test('admin form post saves and redisplays the values', async () => {
+test('the old admin settings form address leads a fleet admin to the guided chat and refuses others', async () => {
   const { server, base, cookie } = await withPortal();
   try {
-    const form = new URLSearchParams({
-      company_name: 'Northwind',
-      'cloud.target': 'gcp',
-      'cloud.region': 'us-central1',
-      'cloud.environment': 'devspace',
-      'new_product.github_org': 'northwind',
-      'new_product.repo_name_rule': '{scope_id}',
-      'new_product.backlog_tool': 'github',
-      'new_product.board_title_rule': '{name}',
-      'new_product.board_columns': 'Backlog, Done',
-    });
     const post = await fetch(base + '/ui/admin/settings', {
       method: 'POST',
       headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' },
-      body: form,
+      body: new URLSearchParams({ company_name: 'Northwind' }),
       redirect: 'manual',
     });
     assert.equal(post.status, 303);
-    const page = await (await fetch(base + '/ui/admin/settings?saved=1', { headers: { cookie } })).text();
-    assert.match(page, /value="Northwind"/);
-    assert.match(page, /value="gcp"/);
-    assert.match(page, /Northwind/);
+    assert.equal(post.headers.get('location'), '/ui/setup?fleet=1');
+    const got = await (await fetch(base + '/api/admin/settings', { headers: { cookie } })).json() as { company_name: string };
+    assert.equal(got.company_name, '', 'the old form address no longer saves settings');
+    assert.equal((await fetch(base + '/ui/admin/settings', { redirect: 'manual' })).status, 401);
   } finally { server.close(); }
+  const denied = await withPortal({ admin: false });
+  try {
+    assert.equal((await fetch(denied.base + '/ui/admin/settings', { headers: { cookie: denied.cookie }, redirect: 'manual' })).status, 403);
+  } finally { denied.server.close(); }
 });
