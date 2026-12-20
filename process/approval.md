@@ -32,6 +32,10 @@ count. The right role approving the current version counts.
 
 The checker fails closed: a missing team, an empty approval rule, or an unknown item counts nothing.
 
+Ready checks use this same count. A story signature counts toward Ready only when this checker would count it
+for the product team and the current story version. The roles that may sign Ready are the product's
+`dor.signers` roles ([definition-of-ready.md](definition-of-ready.md)).
+
 ## Reference implementation
 
 `portal/src/approval/count.ts` classifies one approval. The portal API records items and approvals and reports
