@@ -105,9 +105,14 @@ revisions, locks, comments, fleet admin settings (`fleet-settings.json`) and kno
 - When the portal starts, it loads `products.json` again, so a product registered before a restart is listed and its
   product page, drafts, Archie sessions and kept maps open as before.
 - If `products.json` does not exist, the portal starts with no registered products. If it exists but cannot be read,
-  is not valid JSON, or does not hold a list of products, the portal does not start: it prints a plain message naming
-  the file and the problem and exits, rather than starting empty and losing the products. Fix or restore the file and
+  is not valid JSON, does not hold a list of products, holds an entry that is not a product record, lists a product id
+  twice, has two products claiming the same repo, or holds something that looks like a secret, the portal does not
+  start: it prints a plain message naming the file and the problem and exits with status 1, rather than starting empty
+  or with products the registry would never have written. The file is left unchanged. Fix or restore the file and
   start the portal again.
+- A change to a registered product counts only when it is written to `products.json`. If the write fails (for example
+  the data folder cannot be written), the change is undone in memory and the request fails, so what the portal shows
+  and what the file holds stay the same, including after a restart.
 - The registry refuses secrets on every write, and `products.json` holds only product records.
 
 What a restart still loses: sign-in sessions are kept in memory, so everyone is signed out and signs in again. Sessions
