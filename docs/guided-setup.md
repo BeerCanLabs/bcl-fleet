@@ -15,9 +15,12 @@ remaining GA gap.
   confirm button on a suggestion. No answer is read and interpreted. There is no "Type your answer here..."
   box in the setup chat.
 - **Names only.** A few answers are inherently names that cannot be picked from a known list: the company
-  name, the product name, and (when no known repo or person fits) a GitHub organization, repository or
-  login. For these, the question shows its own labelled name field with a confirm button, for that one
+  name, the product name, and (when no known repo or person fits) a GitHub organization, repository. For these, the question shows its own labelled name field with a confirm button, for that one
   name only. A name field never takes an answer that needs interpretation.
+- **Team members are factory identities.** Approvals, comments and product access compare the signed-in
+  person with team member ids exactly, and a signed-in person is their factory identity (for example
+  `user:dale.sackrider`). So the tech lead and product manager are only ever picked from a list of factory
+  identities, never typed.
 - **Honest status.** Steps that depend on checks or setup that are not built yet are shown as
   "not checked yet" or "not built yet", never as done.
 - **Authorization stays as it is.** Unsigned requests are rejected. Only a fleet admin can see or change
@@ -46,8 +49,8 @@ For every question, when a value is already saved, the first button is **Keep "<
 | # | Question | Structured answers | Saves |
 |---|---|---|---|
 | F1 | What is the company's name? It shows at the top of every portal page. | Name field "Company name" (at most 80 characters). | `company_name` |
-| F2 | Which cloud does the fleet use for new products? | Buttons: **AWS**, **Google Cloud (GCP)**, **Azure**. | `cloud.target` (`aws`, `gcp`, `azure`) |
-| F3 | Which region should new products use by default? | Buttons with common regions for the chosen cloud: AWS `us-east-1`, `us-east-2`, `us-west-2`, `eu-west-1`, `eu-central-1`; GCP `us-central1`, `us-east1`, `us-west1`, `europe-west1`; Azure `eastus`, `westus2`, `westeurope`. Plus a name field "Another region" for a region not listed (lowercase slug). | `cloud.region` |
+| F2 | Which cloud does the fleet use for new products? | Buttons: **AWS**, **Google Cloud (GCP)**. GA is a factory in AWS or GCP, so no other cloud is offered. | `cloud.target` (`aws`, `gcp`) |
+| F3 | Which region should new products use by default? | Buttons with common regions for the chosen cloud: AWS `us-east-1`, `us-east-2`, `us-west-2`, `eu-west-1`, `eu-central-1`; GCP `us-central1`, `us-east1`, `us-west1`, `europe-west1`. Plus a name field "Another region" for a region not listed (lowercase slug). | `cloud.region` |
 | F4 | What is the default environment name for new products? | Buttons: **devspace**, **dev**, **test**, **staging**, **prod**. Plus a name field "Another environment name" (lowercase slug). | `cloud.environment` |
 | F5 | In which GitHub organization should new products' repos be created? | List of GitHub owners of repos already registered in the portal and the saved organization, if any. Plus a name field "Another organization". | `new_product.github_org` |
 | F6 | How should new repos be named? | Buttons showing the rule and an example for a product named "Widget Shop": **Product ID** (`{scope_id}`, example `widget-shop`), **app- prefix** (`app-{scope_id}`, example `app-widget-shop`), **Product name** (`{name}`). | `new_product.repo_name_rule` |
@@ -95,10 +98,23 @@ Each unfinished item names the GA gap it belongs to. The step ends with buttons:
 | P4 | What kind of product is it? | Buttons: **A website people use**, **A web app with accounts**, **An online store**, **An internal tool**, **An API or service**. Plus **Skip this**. | added to `purpose`, for example "A website people use. For our customers." |
 | P5 (existing) | Where does the code live? | List of repos already registered in the portal, each shown once. Plus a name field "Another repository (owner/name)". Flow then checks the repo as today and offers **Check again**, **Change the repo**, **Continue**. | product `repos` |
 | P5 (brand-new) | Here is what Flow would create after you save. | Buttons: **Use this plan**, **Use an existing repo instead**. If fleet settings are missing, Flow names them; a fleet admin gets **Set up fleet configuration now**, and everyone gets **Use an existing repo instead**. | planned repo (created by Flow's run after save) |
-| P6 | Who is the tech lead? | Buttons: the signed-in person, and people already on product teams in the portal. Plus a name field "Another login or directory id". | product `techLead` |
-| P7 | Who is the product manager? | Same as P6. | product `pm` |
+| P6 | Who is the tech lead? | Buttons only, one per factory identity the portal knows: the signed-in person, everyone who has signed in to the portal, and people already on product teams in the portal. No typed name. If the person is not listed, they sign in to the portal once and then appear in the list. | product `techLead`, as the factory identity |
+| P7 | Who is the product manager? | Same as P6. | product `pm`, as the factory identity |
 | P8 | Recap. | Buttons: **Save**, and **Change** for each answer. | registers the product and starts Flow's run, as today |
 
-The signed-in person's GitHub repos cannot be listed yet, because portal sign-in does not identify a real
-GitHub person (GA gap: sign-in). Until then the repo list is the repos already registered in the portal,
+The signed-in person's GitHub repositories are not listed yet. Sign-in now identifies a real factory
+person, but the portal does not keep that person's factory access after sign-in, and it has no GitHub
+sign-in of its own. Until then the repository list is the repositories already registered in the portal,
 plus the name field.
+
+The factory has a list of its principals (`GET /api/v1/principals`), but only a factory admin with
+`grants.manage` can read it, so the portal does not use it for the team member picks. The portal instead
+records the factory identity of each person who signs in (the identity only, no token).
+
+## Fleet admin check
+
+The portal decides who is a fleet admin with its `isAdmin` check. The portal process still sets that check
+to a stub that treats every signed-in person as a fleet admin, so on a portal started that way every
+signed-in person can see and change fleet configuration in the chat. The routes themselves refuse unsigned
+requests (401) and refuse a signed-in person the check rejects (403). A real fleet admin list is not part
+of this slice.
