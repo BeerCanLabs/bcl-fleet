@@ -20,6 +20,9 @@ export function renderReport(input: {
     `Outcome: **${input.outcome}** (${input.kind})`,
     `Send-backs: ${input.send_backs}`,
   ];
+  if (input.round > 1) {
+    lines.push('Scope: previous kept findings and only the lines changed since the last reviewed head.');
+  }
   if (input.reason) lines.push(`Reason: ${input.reason}`);
   lines.push('', '### Pass 1 reviews', '');
   for (const review of input.reviews) {
