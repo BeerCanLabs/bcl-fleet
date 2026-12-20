@@ -5,6 +5,7 @@
 - **Repo owner:** approve each fleet app's install (one approval per app).
 - **Done when:** every agent shows a green check.
 - Then: write stories with the DoR template and get them signed by your product's DoR signers.
+- If your fleet lists the optional cost module: record the product's cost center, get billing approved on that cost center, then activate. Work starts only while that billing stays approved. After a run finishes, its cost lands on the cost center and the team approves it.
 
 ## Reading the checks
 

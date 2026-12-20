@@ -6,6 +6,11 @@ import { assertNoSecrets } from '../secrets/detect.ts';
 
 export interface RegistrationInput {
   name: string;
+  costCenter?: string;
+  /** Person who owns the cost center. Used by the optional cost module for billing approval. */
+  costCenterOwner?: string;
+  /** Opaque biller id. Defaults to the product id when charges are recorded. */
+  biller?: string;
   repos: string[];
   techLead: string; // person handle (directory id or GitHub login)
   pm: string;
@@ -20,6 +25,7 @@ export interface Product extends RegistrationInput {
   productId: string;
   createdAt: string;
   costCenter?: string;
+  costCenterOwner?: string;
   biller?: string;
 }
 
@@ -36,6 +42,12 @@ export function validateRegistration(input: Partial<RegistrationInput>, maxRepos
   const e: string[] = [];
   if (!input.name || input.name.trim().length < 2) e.push('name is required');
   else if (slugify(input.name).length < 2) e.push('name must contain letters or digits');
+  if (input.costCenter !== undefined && input.costCenter !== '' && !/^[A-Za-z0-9 _.-]{1,40}$/.test(input.costCenter))
+    e.push('costCenter must be 1-40 letters, digits, spaces, dot, dash or underscore');
+  if (input.costCenterOwner !== undefined && input.costCenterOwner !== '' && !HANDLE_RE.test(input.costCenterOwner))
+    e.push('costCenterOwner must be a person handle');
+  if (input.biller !== undefined && input.biller !== '' && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/.test(input.biller))
+    e.push('biller must be an id of 1-63 letters, digits, dot, dash or underscore');
   if (!Array.isArray(input.repos) || input.repos.length === 0) e.push('at least one repo is required');
   else {
     if (input.repos.length > maxRepos) e.push(`at most ${maxRepos} repo(s) per product`);
@@ -93,8 +105,11 @@ export class InMemoryProductRegistry implements ProductRegistry {
     if (typeof extra.costCenter === 'string') p.costCenter = extra.costCenter;
     else if (typeof inputCost === 'string' && inputCost !== '') p.costCenter = inputCost;
     if (typeof extra.biller === 'string') p.biller = extra.biller;
+    if (typeof extra.costCenterOwner === 'string') p.costCenterOwner = extra.costCenterOwner;
     if (p.purpose === '') delete p.purpose;
     if (p.owner === '') delete p.owner;
+    const inputOwner = (input as { costCenterOwner?: unknown }).costCenterOwner;
+    if (typeof inputOwner === 'string' && inputOwner !== '') p.costCenterOwner = inputOwner;
     this.products.set(productId, p);
     for (const r of p.repos) this.byRepo.set(r.toLowerCase(), productId);
     return structuredClone(p);

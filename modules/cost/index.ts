@@ -4,7 +4,7 @@
 
 export const name = 'cost';
 
-export const productFieldNames = ['costCenter', 'biller'] as const;
+export const productFieldNames = ['costCenter', 'costCenterOwner', 'biller'] as const;
 
 export { validateModuleConfig } from './config.ts';
 export {
@@ -21,6 +21,7 @@ const BILLER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
 
 export interface CostProductFields {
   costCenter?: string;
+  costCenterOwner?: string;
   biller?: string;
 }
 
@@ -56,6 +57,11 @@ export function applyProductFields(input: Record<string, unknown>, errors: strin
     'biller must be an id of 1-63 letters, digits, dot, dash or underscore',
     errors,
   );
+  const owner = input.costCenterOwner;
+  if (owner !== undefined && owner !== null && owner !== '') {
+    if (typeof owner !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._@:-]{0,99}$/.test(owner)) errors.push('costCenterOwner must be a person handle');
+    else out.costCenterOwner = owner;
+  }
   if (costCenter !== undefined) out.costCenter = costCenter;
   if (biller !== undefined) out.biller = biller;
   return out;
@@ -67,10 +73,11 @@ export function presentProduct(product: Record<string, unknown>): Record<string,
     ...product,
     costCenter: typeof product.costCenter === 'string' ? product.costCenter : null,
     biller: typeof product.biller === 'string' ? product.biller : null,
+    ...(typeof product.costCenterOwner === 'string' ? { costCenterOwner: product.costCenterOwner } : {}),
   };
 }
 
 /** True when a body names a cost field, used to refuse those fields with the module off. */
 export function namesCostFields(input: Record<string, unknown>): boolean {
-  return Object.hasOwn(input, 'costCenter') || Object.hasOwn(input, 'biller');
+  return Object.hasOwn(input, 'costCenter') || Object.hasOwn(input, 'costCenterOwner') || Object.hasOwn(input, 'biller');
 }

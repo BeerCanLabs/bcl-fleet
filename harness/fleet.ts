@@ -24,7 +24,7 @@ export interface ProductRecord {
 }
 
 /** Field names the cost module adds. Core knows the names so it can refuse them when the module is off. */
-export const COST_PRODUCT_FIELDS = ['costCenter', 'biller'] as const;
+export const COST_PRODUCT_FIELDS = ['costCenter', 'costCenterOwner', 'biller'] as const;
 const COST_FIELDS = new Set<string>(COST_PRODUCT_FIELDS);
 
 type ApplyFields = (input: Record<string, unknown>, errors: string[]) => Record<string, unknown>;

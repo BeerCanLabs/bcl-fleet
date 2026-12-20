@@ -17,7 +17,7 @@ import { type ReviewRoundRecord, startReviewRound } from './config/review-round.
 import { InMemoryProductRegistry, slugify } from './registry/product.ts';
 import { type IdentityApp, identitiesFor, installLinks } from './github/identities.ts';
 import { type InstallationInspector, validateRepos } from './github/validate.ts';
-import { type ChargeLedger, finishRun, InMemoryChargeLedger } from './cost/charges.ts';
+import { type ChargeLedger, costModuleOn, finishRun, InMemoryChargeLedger } from './cost/charges.ts';
 import type { ProductRegistry } from '../../access/interface.ts';
 import { InMemorySmallWorkStore } from './triage/store.ts';
 import { InMemoryProductStartState } from './triage/product-state.ts';
@@ -52,6 +52,18 @@ import { fillSettings, settingsFromForm } from './admin/schema.ts';
 import { newProductPlan as adminNewProductPlan } from './admin/plan.ts';
 import { adminSettingsPage, forbiddenPage, withPortalChrome } from './ui/html.ts';
 import type { StartCheckModule } from './triage/start.ts';
+import {
+  activateProduct,
+  approveBilling,
+  approveCost,
+  type BillingStore,
+  InMemoryBillingStore,
+  noteChargeForApproval,
+  productCostView,
+  requestBilling,
+  startWork,
+  withdrawBilling,
+} from './cost/billing.ts';
 
 export interface PortalDeps {
   registry: InMemoryProductRegistry;
@@ -88,6 +100,7 @@ export interface PortalDeps {
   startCheckModules?: StartCheckModule[];
   /** Per-product deploy freeze. Defaults to an in-memory store with no product frozen. */
   productStartState?: InMemoryProductStartState;
+  billing?: BillingStore;
 }
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
 const MODULE_OFF: StartedFleet = {
@@ -101,6 +114,7 @@ const MODULE_OFF: StartedFleet = {
 const SETTINGS = readFileSync(new URL('./ui/quality-settings.html', import.meta.url), 'utf8');
 const COST_FIELDS_HTML = `    <label>Cost center <small>(optional; cost module)</small> <input name="costCenter"></label>
     <label>Biller <small>(optional; cost module)</small> <input name="biller"></label>
+    <label>Cost center owner <small>(optional; same as PM auto-approves billing when the cost module is on)</small> <input name="costCenterOwner"></label>
 `;
 
 function registrationForm(fleet: StartedFleet): string {
@@ -142,8 +156,12 @@ function redirect(res: ServerResponse, location: string, headers: Record<string,
 }
 
 function errorBody(err: unknown) {
-  const e = err as { code?: string; errors?: string[]; message?: string };
-  return { error: e.code ?? 'error', errors: e.errors ?? [e.message ?? 'error'] };
+  const e = err as { code?: string; errors?: string[]; message?: string; report?: unknown };
+  return { error: e.code ?? 'error', errors: e.errors ?? [e.message ?? 'error'], ...(e.report ? { report: e.report } : {}) };
+}
+
+function billingDeps(deps: PortalDeps, billing: BillingStore) {
+  return { registry: deps.registry, store: billing, modules: deps.modules };
 }
 
 function safeReturnTo(value: string | null): string {
@@ -179,6 +197,7 @@ export function createPortal(deps: PortalDeps) {
   const fetchFn = deps.fetch ?? globalThis.fetch;
   const startCheckModules = deps.startCheckModules ?? [];
   const productStartState = deps.productStartState ?? new InMemoryProductStartState();
+  const billing = deps.billing ?? new InMemoryBillingStore();
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://portal.local');
@@ -453,12 +472,17 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       }
       if (parts[0] !== 'api') return send(res, 404, { error: 'not_found' });
 
+      if (parts[1] === 'runs' && req.method === 'POST' && parts[2] === 'start' && parts.length === 3) {
+        const result = await startWork((await body(req)) as never, billingDeps(deps, billing));
+        return send(res, 200, result);
+      }
       if (parts[1] === 'runs' && req.method === 'POST' && parts[2] === 'finish' && parts.length === 3) {
         const result = await finishRun((await body(req)) as never, {
           registry: deps.registry,
           ledger: charges,
           modules: deps.modules,
         });
+        if (result.charge) await noteChargeForApproval(result.charge, billingDeps(deps, billing));
         return send(res, 200, result);
       }
       if (parts[1] === 'cost-centers' && req.method === 'GET' && parts[3] === 'charges' && parts.length === 4) {
@@ -483,6 +507,9 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const product = await deps.registry.register(coreRegistration(raw), config.repos.max_per_product, extra);
         const links = installLinks(deps.apps, identitiesFor(config.agents.optional, uxDesignerEnabled(config)), () => randomUUID());
         return send(res, 201, { product: presentProduct(await fleetFor(), product as unknown as Record<string, unknown>), installLinks: links });
+        if (costModuleOn(deps.modules) || (await fleetFor()).costEnabled) {
+          await requestBilling({ productId: product.productId, requestedBy: product.pm }, billingDeps(deps, billing));
+        }
       }
       const id = parts[2] ?? '';
       const product = await deps.registry.get(id);
@@ -493,7 +520,40 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (req.method === 'GET' && parts.length === 3) {
         // #59 returns the product record itself; #61 returns it wrapped as { product }. Send both shapes.
         const shown = presentProduct(await fleetFor(), product as unknown as Record<string, unknown>);
-        return send(res, 200, { ...shown, product: shown });
+        return send(res, 200, { ...shown, product: shown, ...(await productCostView(id, billingDeps(deps, billing))) });
+      }
+      if (req.method === 'POST' && parts[3] === 'activate' && parts.length === 4) {
+        return send(res, 200, await activateProduct({ productId: id }, billingDeps(deps, billing)));
+      }
+      if (req.method === 'GET' && parts[3] === 'billing' && parts.length === 4) {
+        return send(res, 200, await productCostView(id, billingDeps(deps, billing)));
+      }
+      if (req.method === 'POST' && parts[3] === 'billing' && parts[4] === 'approve' && parts.length === 5) {
+        const payload = (await body(req)) as { approvedBy?: string };
+        const record = await approveBilling(
+          { productId: id, approvedBy: payload.approvedBy ?? deps.actor(req) },
+          billingDeps(deps, billing),
+        );
+        return send(res, 200, record);
+      }
+      if (req.method === 'POST' && parts[3] === 'billing' && parts[4] === 'withdraw' && parts.length === 5) {
+        const payload = (await body(req)) as { withdrawnBy?: string };
+        const record = await withdrawBilling(
+          { productId: id, withdrawnBy: payload.withdrawnBy ?? deps.actor(req) },
+          billingDeps(deps, billing),
+        );
+        return send(res, 200, record);
+      }
+      if (req.method === 'GET' && parts[3] === 'costs' && parts.length === 4) {
+        return send(res, 200, await productCostView(id, billingDeps(deps, billing)));
+      }
+      if (req.method === 'POST' && parts[3] === 'costs' && parts[5] === 'approve' && parts.length === 6) {
+        const payload = (await body(req)) as { approvedBy?: string };
+        const approval = await approveCost(
+          { productId: id, runId: decodeURIComponent(parts[4] ?? ''), approvedBy: payload.approvedBy ?? deps.actor(req) },
+          billingDeps(deps, billing),
+        );
+        return send(res, 200, approval);
       }
       if (req.method === 'GET' && parts[3] === 'config')
         return send(res, 200, { productId: id, version: latest?.version ?? 0, overrides: latest?.overrides ?? {}, resolved: config });
@@ -526,7 +586,11 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       const code = (err as { code?: string }).code;
       if (code === 'lookup_unavailable') return send(res, 503, errorBody(err));
       if (code === 'request_not_found') return send(res, 404, errorBody(err));
-      const status = code === 'product_not_found' ? 404 : code && /invalid|rejected|required|unavailable/.test(code) ? 400 : 500;
+      const status =
+        code === 'product_not_found' || code === 'cost_not_found' ? 404
+        : code && /billing_not_approved|billing_withdrawn|product_not_active|billing_forbidden/.test(code) ? 409
+        : code && /invalid|rejected|required|module_off|forbidden/.test(code) ? 400
+        : 500;
       send(res, status, errorBody(err));
     }
   });
@@ -560,5 +624,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     adminSettings: new FileAdminSettingsStore(dataDir),
     isAdmin: () => true, // local stub; a deployment checks its admin list
     productStartState: new InMemoryProductStartState(),
+    billing: new InMemoryBillingStore(),
   }).listen(port, () => console.log(`portal stub on http://localhost:${port}`));
 }

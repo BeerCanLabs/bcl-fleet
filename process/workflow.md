@@ -82,7 +82,7 @@ flowchart TD
    at start and that value is on the phase issue; otherwise Flow reports the sum of story estimates and does not
    refuse, trim, or split work to fit a clock. The PO confirms. The confirmed list, the estimate, and the time box
    (or unset) go on the phase issue. A slice is not held until the whole previous phase is accepted.
-7. **Assign.** Flow assigns one story at a time to Cody. Cody never picks up work on its own. Cody is one coder
+7. **Assign.** Flow assigns one story at a time to Cody. Cody never picks up work on its own. When the optional cost module is listed, Flow starts the work only if the product is active and billing is approved on that cost center ([cost.md](cost.md)). Cody is one coder
    for both layers. Independent stories (no dependency between them) may be assigned without waiting on each
    other; a front-end story that consumes an API contract waits until that contract story is done or stubbed
    ([frontend.md](frontend.md)). Flow moves the

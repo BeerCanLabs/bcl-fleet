@@ -9,9 +9,10 @@
 - [onboarding.md](onboarding.md): v1 onboarding flow; [it/](it/) for IT, [product-teams/](product-teams/) for product teams.
 - [ga.md](ga.md): GA intent, the GA acceptance test, working rules for reaching GA, and the current state.
 - [../installer/README.md](../installer/README.md): fleet installer for an existing factory (`factory fleet install | upgrade | status`).
-- Cost charges: with the optional `cost` module listed, a finished run's cost is charged to the product's `costCenter`. See `portal/src/cost/charges.ts`. Approval and estimates are later slices.
+- Cost charges: with the optional `cost` module listed, a finished run's cost is charged to the product's `costCenter`. See `portal/src/cost/charges.ts`. Billing approval, activation and team cost approval are in `process/cost.md`.
 - [scale.md](scale.md): GitHub-call budget for one story start and one review round at 1 repo and at 300 repos.
 - Work happens online: [`process/work-online.md`](../process/work-online.md).
 - [../process/frontend.md](../process/frontend.md): Cody's front-end conventions, layer tags, and front-end Done checks.
 - [fleet-installer.md](fleet-installer.md): fleet setup, including the DRAFT question and the optional DRAFT add-on.
 - [it/install.md](it/install.md): one-command fleet install and the seven fixed display names.
+- Billing approval: with the module on, a product activates and starts work only with approved billing on that same cost center, and the team approves the landed costs. See `process/cost.md` and `portal/src/cost/billing.ts`. Estimates are a later slice.
