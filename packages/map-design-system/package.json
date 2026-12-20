@@ -1,0 +1,8 @@
+{
+  "name": "@bcl-fleet/map-design-system",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Deterministic design system that renders initiative-map and epic-map JSON as self-contained HTML pages.",
+  "type": "module",
+  "engines": { "node": ">=22.18" }
+}
