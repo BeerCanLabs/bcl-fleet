@@ -32,6 +32,10 @@ Rules:
 - A reference is a name. If a value that looks like a secret (an AWS key id, a private key, a token, a URL with a
   password) is given as a reference or anywhere in an environment record, the write is refused with
   `secret_rejected` and the value is not repeated.
+- The reference must belong to the cloud: AWS takes `keymaster:`, `aws-profile:`, `env:` or `aws-default`; GCP
+  takes `keymaster:`, `gcp-account:`, `env:` or `gcp-default`. A reference for the other cloud is refused when the
+  environment is recorded.
+- A `keymaster:` reference cannot be read by these commands. Readiness reports it as **Not checked**, never Ready.
 - When Thanos runs a cloud CLI, he resolves the reference into the child process environment only. He never
   prints it, and cloud CLI output is scrubbed of secret-shaped values before it is shown or recorded.
 - The recommended credential for a real cloud is a **role Thanos assumes** (an AWS IAM role, a GCP service
@@ -65,16 +69,33 @@ portal's persistent volume. Records never contain secrets.
 Resource names are `bcl-<product>-<environment>` (shortened and made safe for each cloud's naming rules), so
 two products or two environments never share resources by accident.
 
+Records are checked again every time they are read, not only when they are written. The product given on the
+command line, and the `product` and `environment` stored in a record or in a file under it, must be lowercase
+slugs. A record changed on disk to contain a path (for example `../`) is refused, so no command can read, write
+or delete outside the state directory.
+
+Once infrastructure exists for a product, `env set` refuses to move that product to another cloud, account or
+environment name until the existing infrastructure is destroyed. Otherwise the old infrastructure, and on the
+local fake its running site, would be left behind with nothing recording it.
+
 ## 3. What Thanos creates
 
 For a **database-backed website** (`database-website`), per product and environment:
 
 | Part | AWS | GCP | local fake |
 |---|---|---|---|
-| Networking | A VPC with two public subnets in different zones, an internet gateway, a route table, and security groups: the app accepts HTTP from the internet; the database accepts PostgreSQL only from the app. | Uses the project's default VPC with a Serverless VPC Access connector so Cloud Run can reach the database's private address. | A loopback port. |
+| Networking | A VPC with two public subnets in different zones, an internet gateway, a route table, and security groups: the app accepts HTTP from the internet; the database accepts PostgreSQL only from the app. | Uses the project's default VPC with private services access for the database's private address, and a Serverless VPC Access connector so Cloud Run can reach it. Each product environment gets its own `/28` connector range, derived from its name, so two products in one project do not collide. The private services connection belongs to the default VPC and is shared by every product in the project; destroying one product environment must not remove it. | A loopback port. |
 | Database | Amazon RDS for PostgreSQL, not public, encrypted storage, password generated and kept in AWS Secrets Manager (never in outputs). | Cloud SQL for PostgreSQL with a private IP, password generated and kept in Secret Manager. | A SQLite database file. |
-| Hosting (compute) | Amazon ECS on Fargate: a cluster, a task definition running the product image, and a service whose tasks get a public IP (no load balancer, to keep a test environment cheap). | Cloud Run service running the product image, connected to Cloud SQL. | A Node process running the product build. |
-| Image store | Amazon ECR repository for the product image. | Artifact Registry repository for the product image. | The build directory. |
+| Hosting (compute) | Amazon ECS on Fargate: a cluster, a task definition running the product image, and a service whose tasks get a public IP (no load balancer, to keep a test environment cheap). The task gets `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD` (the password from Secrets Manager). Until the first deploy the service runs a placeholder web server. | Cloud Run service running the product image, connected to Cloud SQL through the Cloud SQL socket at `/cloudsql/<connection name>`. It gets `DB_HOST` (that socket directory), `DB_NAME`, `DB_USER` and `DB_PASSWORD` (from Secret Manager), and runs as its own service account, which is granted permission to read the password secret and to connect to Cloud SQL. Until the first deploy it runs a placeholder image. | A Node process running the product build. |
+| Image store | Amazon ECR repository for the product image. The repository is emptied when the stack is deleted, so `destroy` can finish. | Artifact Registry repository for the product image. | The build directory. |
+| Deploy records | An S3 bucket `bcl-<product>-<environment>-fleet-state` holding the fleet state directory the CI/CD deploy reads and writes. | A Cloud Storage bucket with the same name. | The state directory on the machine. |
+
+On GCP the APIs the stack needs (Compute, Service Networking, Serverless VPC Access, Cloud SQL Admin, Secret
+Manager, Artifact Registry, Cloud Run, Cloud Storage) are enabled by the stack and left enabled on destroy.
+
+The database password on GCP is generated by Terraform, so it is stored in Terraform state. Terraform state for a
+product environment stays in the state directory on the machine or volume where Thanos runs, is never printed,
+and must be protected like the secret store.
 
 Infrastructure is described as code:
 
@@ -85,16 +106,18 @@ Infrastructure is described as code:
 Commands (`node thanos/cli.ts ...`):
 
 - `plan`: **dry run**. Shows every resource that would be created, changed or removed, and creates nothing.
-  AWS: CloudFormation change set of type CREATE/UPDATE that is deleted afterwards, or, when the stack does not
-  exist and no credentials are available, the generated template validated locally. GCP: `terraform plan`.
-  local: compares the record with what exists.
+  AWS: the generated template is checked with CloudFormation `validate-template`, and if the stack already
+  exists its resources are listed to show what would be added. When no credentials are available, the template is
+  only parsed locally and the plan says AWS was not asked. GCP: `terraform validate`, then `terraform plan` when
+  the credential is reachable. local: compares the record with what exists.
+  `plan` exits non-zero when the cloud rejects the template or the plan fails.
 - `apply`: creates or updates the infrastructure, then records what exists.
 - `destroy`: removes the product environment's infrastructure.
 - `check`: reports whether the credential reference resolves and the cloud accepts it.
 
 Real apply to AWS or GCP needs the credential to work and costs money (RDS, Cloud SQL and Fargate are billed
-while they exist), so `apply` and `destroy` on `aws` or `gcp` refuse unless `--allow-real-cloud` is given.
-`plan` never creates anything.
+while they exist), so `apply`, `deploy` and `destroy` on `aws` or `gcp` refuse unless `--allow-real-cloud` is
+given, whether or not the infrastructure has been created yet. `plan` never creates anything.
 
 ## 4. How deploys happen through CI/CD
 
@@ -110,8 +133,20 @@ A deploy for a pull request or a merged head:
 2. Pushes it to the image store (ECR or Artifact Registry).
 3. Updates the hosting (ECS service task definition, or Cloud Run revision) to that image, with the database
    connection read from the secret store at start.
-4. Waits until the app answers its health check.
+4. Waits until the app answers its health check. The deploy is recorded as failed when the health check fails,
+   when health reports the database unreachable, or when health reports a commit (`sha`) different from the
+   commit being deployed.
 5. **Records the test environment** (section 5).
+
+The product must be built for this hosting: a `Dockerfile` at the repository root that listens on port 8080 and
+connects to PostgreSQL with `DB_HOST`, `DB_PORT` (optional, default 5432), `DB_NAME`, `DB_USER` and
+`DB_PASSWORD`. On GCP `DB_HOST` is a Unix socket directory (`/cloudsql/...`), which PostgreSQL clients accept as
+the host. The CI/CD job runs from the product repository and needs the `bcl-fleet` source at `bcl-fleet/` in its
+workspace, plus Node 22 and the cloud's CLI; the generated specs use a CodeBuild standard image and, on GCP, the
+Cloud SDK image with Node 22 installed.
+
+`thanos deploy` on the local fake runs these steps on the machine. On AWS or GCP it performs steps 3 to 5 for an
+image that has already been pushed (`--image`); building and pushing the image is the CI/CD job's part.
 
 In the local fake the same steps run with a build directory and a Node process, and the health check is real.
 
@@ -149,7 +184,9 @@ posted on the pull request as a commit status or comment by Thanos's GitHub App 
    - no environment record exists for the product ("no test environment is recorded for product X");
    - no deployment is recorded, or the last deploy failed;
    - the deployed SHA is not the pull request head SHA ("the test environment runs <sha>, not the head <sha>");
-   - the URL does not answer.
+   - the URL does not answer;
+   - the running build's health check reports a commit (`sha`) different from the pull request head, even when
+     the record names the head ("the running build reports commit <sha>").
 3. Otherwise runs her Playwright browser checks for the story's UI acceptance criteria against that URL, with
    the environment's host on the allow-list and `target_kind` `non-prod`.
 4. Runs an **integration check** against the database-backed app: the app's health endpoint must report the
@@ -175,10 +212,8 @@ shape as the portal's fleet readiness list (label, state, detail):
 | Thanos cloud credentials and environment | **Ready**: an environment is recorded, the credential reference resolves and the cloud accepts it. **Not configured**: no environment is recorded. **Not reachable**: an environment is recorded but the credential is missing or refused, with the reason. **Not checked**: the check could not run. |
 | Tessa Playwright and test infrastructure | **Ready**: Tessa's setup ran and the browser launches. **Not set up**: setup has not run or the browser does not launch, with the reason. Also says whether a test environment deployed by Thanos is recorded for the product. |
 
-It never reports **Ready** for something it did not check. The portal readiness list (guided setup,
-[PR #113](https://github.com/BeerCanLabs/bcl-fleet/pull/113)) shows these two items as "Not checked yet" today;
-wiring this report into that list is a small follow-up once #113 is merged, to avoid conflicting edits to the
-same portal files.
+It never reports **Ready** for something it did not check. The portal readiness list (guided setup, [guided-setup.md](guided-setup.md)) shows these two items as
+"Not checked yet" today; wiring this report into that list is a follow-up.
 
 ## What is verified
 
