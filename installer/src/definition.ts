@@ -25,9 +25,9 @@ function skill(id: string) {
   return { id, version: skillVersion(id) };
 }
 
-// The intent map skill is vendored from BeerCanLabs/intent-map at 14bf61e (skills/intent-map: the whole repository,
+// The intent map skill is vendored from BeerCanLabs/intent-map at 1525ddb (skills/intent-map: the whole repository,
 // unchanged). Its version is recorded in that repo's adapters/github-issues/skill.yaml.
-export const INTENT_MAP_SKILL = { id: 'intent-map', version: '3.0.0', source: 'BeerCanLabs/intent-map', commit: '14bf61e' } as const;
+export const INTENT_MAP_SKILL = { id: 'intent-map', version: '3.0.0', source: 'BeerCanLabs/intent-map', commit: '1525ddb' } as const;
 
 const githubAppSecrets = (identity: string) => [
   { name: `github-app-${identity}-id`, purpose: 'GitHub App id for this identity; stored in the factory Keymaster' },

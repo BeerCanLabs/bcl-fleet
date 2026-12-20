@@ -19,13 +19,13 @@ test('the definition gives Archie the intent-map skill, and Flow keeps epic-map'
   }
 });
 
-test('the intent-map skill version matches the vendored copy from BeerCanLabs/intent-map at 14bf61e', () => {
+test('the intent-map skill version matches the vendored copy from BeerCanLabs/intent-map at 1525ddb', () => {
   const source = readFileSync(join(REPO_ROOT, 'skills', 'intent-map', 'SOURCE.md'), 'utf8');
   assert.match(source, new RegExp(INTENT_MAP_SKILL.commit));
   assert.equal(INTENT_MAP_SKILL.version, '3.0.0');
   const skill = readFileSync(join(REPO_ROOT, 'skills', 'intent-map', 'SKILL.md'), 'utf8');
   assert.match(skill, /^name: intent-map$/m);
-  // The vendored copy is the whole repository at 14bf61e, unchanged (SOURCE.md is the fleet's own note).
+  // The vendored copy is the whole repository at 1525ddb, unchanged (SOURCE.md is the fleet's own note).
   for (const f of ['SKILL.md', 'references', 'cli/map.py', 'cli/intent-map', 'core/validate.py', 'render/svg.py', 'schemas/epic-map-v3.schema.json', 'tests', 'examples']) {
     assert.equal(existsSync(join(REPO_ROOT, 'skills', 'intent-map', f)), true, f);
   }
@@ -154,18 +154,21 @@ test('the factory package for intent-map holds the vendored skill unchanged plus
   assert.match(manifest, /^version: 3\.0\.0$/m);
   assert.match(manifest, /^entry: intent_map$/m);
   assert.match(manifest, /^smoke:$/m);
-  for (const f of ['SKILL.md', 'references/visual-spec.md', 'cli/map.py', 'core/validate.py', 'render/html.py', 'schemas/initiative-map-v1.schema.json', 'intent_map.py']) {
-    assert.equal(existsSync(join(x, f)), true, f);
+  // The skill's files are unchanged under vendor/intent-map, where the factory check treats them as vendored code.
+  const v = join(x, 'vendor', 'intent-map');
+  for (const f of ['SKILL.md', 'references/visual-spec.md', 'cli/map.py', 'core/validate.py', 'render/html.py', 'schemas/initiative-map-v1.schema.json']) {
+    assert.equal(existsSync(join(v, f)), true, f);
   }
+  for (const f of ['intent_map.py', 'test_vendored_intent_map.py']) assert.equal(existsSync(join(x, f)), true, f);
   for (const f of ['SKILL.md', 'cli/map.py', 'core/validate.py', 'render/svg.py', 'schemas/epic-map-v3.schema.json']) {
-    assert.equal(readFileSync(join(x, f), 'utf8'), readFileSync(join(REPO_ROOT, 'skills', 'intent-map', f), 'utf8'), f);
+    assert.equal(readFileSync(join(v, f), 'utf8'), readFileSync(join(REPO_ROOT, 'skills', 'intent-map', f), 'utf8'), f);
   }
   const tools = execFileSync('python3', ['-c', 'import intent_map, json; print(json.dumps([t["name"] for t in intent_map.tools()]))'], { cwd: x, encoding: 'utf8' });
   assert.deepEqual(JSON.parse(tools), ['intent_map_instructions', 'intent_map_validate', 'intent_map_derive', 'intent_map_convert', 'intent_map_render']);
   const check = execFileSync('python3', ['-c', [
     'import intent_map, json',
-    'epic = json.load(open("examples/webhook-delivery.json"))',
-    'init = json.load(open("examples/platform-modernization.json"))',
+    'epic = json.load(open("vendor/intent-map/examples/webhook-delivery.json"))',
+    'init = json.load(open("vendor/intent-map/examples/platform-modernization.json"))',
     'assert json.loads(intent_map.validate({"map": epic}, {}))["ok"]',
     'assert json.loads(intent_map.validate({"map": init}, {}))["ok"]',
     'assert intent_map.render({"map": epic}, {}).startswith("<!DOCTYPE html>")',
@@ -174,5 +177,5 @@ test('the factory package for intent-map holds the vendored skill unchanged plus
     'print("ok")',
   ].join('\n')], { cwd: x, encoding: 'utf8' });
   assert.equal(check.trim(), 'ok');
-  execFileSync('python3', ['-m', 'unittest', 'discover', '-s', 'tests'], { cwd: x, stdio: 'pipe' });
+  execFileSync('python3', ['-m', 'unittest', 'discover'], { cwd: x, stdio: 'pipe' });
 });

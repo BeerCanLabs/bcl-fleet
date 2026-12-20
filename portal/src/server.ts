@@ -563,6 +563,7 @@ async function submitPrdToFactoryArchie(opts: {
     state: started.state,
     progress: started.progress,
     ...(started.failure ? { failure: started.failure } : {}),
+    ...(started.intentMap ? { intentMap: started.intentMap } : {}),
     submittedAt: now,
     updatedAt: now,
   });

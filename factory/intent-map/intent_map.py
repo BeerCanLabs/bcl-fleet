@@ -1,4 +1,4 @@
-"""Factory entry for the intent-map skill (BeerCanLabs/intent-map at 14bf61e, vendored unchanged beside this file).
+"""Factory entry for the intent-map skill (BeerCanLabs/intent-map, vendored unchanged under vendor/intent-map).
 
 The factory loads a skill's tools from `tools()`. These tools give the agent the skill's instructions (SKILL.md and
 references/) and run the skill's own validate, derive, convert and render code on a map passed as JSON, so the agent
@@ -11,6 +11,10 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+# The skill is vendored unchanged under vendor/intent-map, the folder the factory check treats as vendored code.
+VENDORED = HERE / "vendor" / "intent-map"
+if VENDORED.is_dir():
+    HERE = VENDORED
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 

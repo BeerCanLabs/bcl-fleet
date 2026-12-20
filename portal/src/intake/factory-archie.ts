@@ -3,12 +3,14 @@
 // authorization. It never drafts the map itself on this path and never stores a token on a record.
 
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Product } from '../registry/product.ts';
 import type { FactoryGrant, SessionStore } from '../session.ts';
 import type { FlowRunAuthorization } from '../setup/flow-run.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
 import { COMPANY_SLUG } from '../../../fleet/ids.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
+import { resolveIntentMap, type IntentMapResolution } from '../../../fleet/intent-map-source.ts';
 
 export type ArchieRunState = 'queued' | 'running' | 'succeeded' | 'failed';
 
@@ -25,6 +27,8 @@ export interface ArchieRunRecord {
   draftRevision?: number;
   submittedAt: string;
   updatedAt: string;
+  /** The intent map skill sent to Archie: its commit on BeerCanLabs/intent-map and version. */
+  intentMap?: { commit: string; version: string; copy: 'vendored' | 'downloaded'; upToDate: boolean };
 }
 
 export interface ArchieStartResult {
@@ -32,6 +36,8 @@ export interface ArchieStartResult {
   state: ArchieRunState;
   progress: string;
   failure?: string;
+  /** The intent map skill sent to Archie. */
+  intentMap?: { commit: string; version: string; copy: 'vendored' | 'downloaded'; upToDate: boolean };
 }
 
 export type ArchieRunRead =
@@ -71,6 +77,9 @@ export interface FactoryArchieOptions {
   fetch?: typeof fetch;
   now?: () => number;
   timeoutMs?: number;
+  env?: NodeJS.ProcessEnv;
+  /** Resolves the intent map skill sent to Archie; defaults to the latest BeerCanLabs/intent-map main. */
+  resolveIntentMap?: () => Promise<IntentMapResolution>;
 }
 
 export class FactoryArchieRunner {
@@ -80,6 +89,11 @@ export class FactoryArchieRunner {
   private readonly o: FactoryArchieOptions;
   private readonly fetchImpl: typeof fetch;
   private readonly now: () => number;
+  /** The intent map SKILL.md resolved for the current start, and its commit. */
+  private skillText?: string;
+  private skillCommit?: string;
+  /** Intent map resolution; defaults to the latest BeerCanLabs/intent-map main (fleet/intent-map-source.ts). */
+  private readonly resolveSkill: () => Promise<IntentMapResolution>;
 
   constructor(opts: FactoryArchieOptions) {
     this.o = opts;
@@ -87,6 +101,7 @@ export class FactoryArchieRunner {
     this.apiOrigin = new URL(opts.factoryUrl).origin;
     this.fetchImpl = opts.fetch ?? globalThis.fetch;
     this.now = opts.now ?? Date.now;
+    this.resolveSkill = opts.resolveIntentMap ?? (() => resolveIntentMap({ env: opts.env ?? process.env }));
   }
 
   private async refresh(sessionId: string, grant: FactoryGrant): Promise<FactoryGrant | null> {
@@ -160,7 +175,12 @@ export class FactoryArchieRunner {
         ...(product.board ? { board: product.board } : {}),
       },
       prd,
-      skill: { id: 'intent-map', source: 'BeerCanLabs/intent-map', instructions: intentMapSkillText() },
+      skill: {
+        id: 'intent-map',
+        source: 'BeerCanLabs/intent-map',
+        ...(this.skillCommit ? { commit: this.skillCommit } : {}),
+        instructions: this.skillText ?? intentMapSkillText(),
+      },
       reply: INTENT_MAP_REPLY_FORMAT,
       message: `${submittedBy} gave you this PRD for ${product.name} in the Product Portal. ` +
         'Turn it into an intent map using the intent map skill, and return the intent map data in your final reply as the reply format says.',
@@ -168,11 +188,31 @@ export class FactoryArchieRunner {
   }
 
   async start(opts: { product: Product; prd: string; authorization: FlowRunAuthorization }): Promise<ArchieStartResult> {
+    const result = await this.startRun(opts);
+    return this.lastIntentMap ? { ...result, intentMap: this.lastIntentMap } : result;
+  }
+
+  private lastIntentMap?: ArchieStartResult['intentMap'];
+
+  private async startRun(opts: { product: Product; prd: string; authorization: FlowRunAuthorization }): Promise<ArchieStartResult> {
     const archie = this.archieAgentId;
     const auth = opts.authorization;
     const failed = (progress: string, failure: string, runId = ''): ArchieStartResult =>
       ({ runId, state: 'failed', progress, failure });
+    let resolved: IntentMapResolution | undefined;
+    try {
+      resolved = await this.resolveSkill();
+      this.skillText = readFileSync(join(resolved.copy.dir, 'SKILL.md'), 'utf8');
+      this.skillCommit = resolved.copy.commit;
+    } catch {
+      this.skillText = undefined;
+      this.skillCommit = undefined;
+    }
     const input = this.input(opts.product, opts.prd, auth.principal);
+    const intentMap = resolved
+      ? { commit: resolved.copy.commit, version: resolved.copy.version, copy: resolved.copy.origin, upToDate: resolved.upToDate }
+      : { commit: 'vendored', version: 'unknown', copy: 'vendored' as const, upToDate: false };
+    this.lastIntentMap = intentMap;
     assertNoSecrets({ ...input, skill: undefined });
     const grant = auth.sessionId ? this.o.sessions.get(auth.sessionId)?.factoryGrant : undefined;
     if (!grant) {

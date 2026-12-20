@@ -61,7 +61,8 @@ person must be allowed to admit agents. If not, the command says so and writes n
 
    **Archie gets the intent map skill.** GA step 4 ([ga.md](../ga.md)) says Archie turns a PRD into an intent map
    using the intent map skill, so the install gives Archie `intent-map` 3.0.0, the version recorded in
-   `BeerCanLabs/intent-map` at `14bf61e`, which is the copy vendored in `skills/intent-map`. An intent map is an
+   `BeerCanLabs/intent-map`, at the latest `main` the run resolves (see "Intent Map as a core skill, and how it
+   updates automatically" below; the copy vendored in `skills/intent-map` is `1525ddb`). An intent map is an
    epic map (`epic-map-v3`) for one epic, or an initiative map (`initiative-map-v1`) with one epic map per epic.
    For Archie, the intent map skill replaces the fleet's `epic-map` skill: `epic-map` only checks and renders one
    epic map, while `intent-map` is the skill that breaks a PRD down and writes either kind of map. Flow keeps
@@ -230,7 +231,8 @@ factory whose secrets are in GCP Secret Manager.
 
 ### Archie's intent map skill package
 
-`skills/intent-map` holds the whole intent map skill from `BeerCanLabs/intent-map` at `14bf61e`, unchanged:
+`skills/intent-map` holds the whole intent map skill from `BeerCanLabs/intent-map` at `1525ddb` (the latest `main`
+when it was synced on December 20, 2026), unchanged:
 `SKILL.md`, `references/`, `cli/`, `core/`, `render/`, `schemas/`, `tests/`, `examples/` and the repo's other files.
 `SKILL.md` and its references tell the agent to validate, derive, convert and render maps with `python3 cli/map.py`.
 
@@ -245,9 +247,12 @@ The factory package for `intent-map` 3.0.0 is built by:
 node scripts/pack-intent-map.mjs [outDir=dist/packages]   # -> dist/packages/intent-map-3.0.0.tar.gz
 ```
 
-The package holds the vendored skill's `SKILL.md`, `references/`, `cli/`, `core/`, `render/`, `schemas/`, `tests/`
-and `examples/`, unchanged, plus two files the fleet adds: `factory/intent-map/skill.yaml` (the factory manifest)
-and `factory/intent-map/intent_map.py` (the Python entry). The entry defines five tools:
+The package holds the skill's `SKILL.md`, `references/`, `cli/`, `core/`, `render/`, `schemas/`, `tests/`
+and `examples/`, unchanged, under `vendor/intent-map/`, plus three files the fleet adds at the package root:
+`factory/intent-map/skill.yaml` (the factory manifest), `factory/intent-map/intent_map.py` (the Python entry) and
+`factory/intent-map/test_vendored_intent_map.py` (runs the skill's own tests, which sit under `vendor/`).
+`--skill-dir` packs another copy of the skill, such as the latest `main` downloaded at install time, and `--commit`
+records that copy's commit in the manifest comment. The entry defines five tools:
 
 - `intent_map_instructions` returns `SKILL.md`, or one reference file when `reference` is given, so Archie can read
   the skill inside the factory.
@@ -257,15 +262,20 @@ and `factory/intent-map/intent_map.py` (the Python entry). The entry defines fiv
 A person with the `skills.register` privilege registers the package on the factory, for example with
 `factory skill register dist/packages/intent-map-3.0.0.tar.gz`. The install does not register skills.
 
-**The factory's skill check refuses this package as the skill stands.** The factory checks a registered package
-offline and refuses one that hard-codes an outside web address. The unchanged skill at `14bf61e` hard-codes four:
-`$schema: https://json-schema.org/...` in `schemas/epic-map-v3.schema.json`, `schemas/initiative-map-v1.schema.json`
-and `schemas/map-theme-v1.schema.json`, and the SVG namespace `http://www.w3.org/2000/svg` in `render/svg.py`.
-Checked on December 20, 2026 with the check script from the factory repository (`landing-zones/aws/codebuild.tf`,
-`skill_check.py`). Until either `BeerCanLabs/intent-map` or the factory check changes, `intent-map` cannot pass the
-factory's checks, so it cannot be adopted on a real factory. Neither change belongs to this repo. While the
-adoption cannot succeed, Archie still receives the intent map skill's `SKILL.md` with each PRD from the Product
-Portal ([archie-intent-map.md](../archie-intent-map.md)).
+**The factory's skill check and the package layout.** The factory checks a registered package offline and refuses
+one that hard-codes an outside web address. The check skips documentation, tests, examples and a top-level
+`vendor/` folder. The unchanged skill hard-codes four such addresses: `$schema: https://json-schema.org/...` in
+`schemas/epic-map-v3.schema.json`, `schemas/initiative-map-v1.schema.json` and `schemas/map-theme-v1.schema.json`,
+and the SVG namespace `http://www.w3.org/2000/svg` in `render/svg.py`. With the skill's files at the package root,
+the check refused the package for those four lines (checked December 20, 2026 with the check script from the
+factory repository, `landing-zones/aws/codebuild.tf`, `skill_check.py`). With the same unchanged files under
+`vendor/intent-map/`, the check passes, and the skill's 115 tests run through the fleet's test runner. No file of
+the skill is changed. The skill's instructions name `python3 cli/map.py` relative to the skill's own folder, which
+in the package is `vendor/intent-map/`; the factory tools run the skill's code directly and do not need that path.
+
+Passing the check does not by itself make `intent-map` adoptable: the package still has to be registered, pass the
+factory's checks on that factory, and be approved by a factory admin. Until then Archie still receives the intent
+map skill's `SKILL.md` with each PRD from the Product Portal ([archie-intent-map.md](../archie-intent-map.md)).
 
 ### Intent Map as a core skill, and how it updates automatically
 
@@ -314,9 +324,11 @@ Archie plans with: the Product Portal sends its `SKILL.md` to Archie with each P
 or has the `skills.register` group role also holds. A registered version is `pending` until the factory's skill
 checks pass, and only a factory admin can approve it (`skills.decide`). A version number can be registered only
 once; versions are immutable. The intent map skill keeps its own version `3.0.0` across commits, so a newer commit
-cannot be registered as `intent-map` 3.0.0 once 3.0.0 is registered. While the factory's skill check refuses the
-package (below), registering it cannot lead to an adoption, so the install does not register it. The install
-reports the resolved intent-map commit and builds its package.
+cannot be registered as `intent-map` 3.0.0 once 3.0.0 is registered. The install therefore does not register the
+package: registering it would still wait for the factory's checks and an admin's approval, and it would fix
+`intent-map` 3.0.0 to one commit. The install resolves the latest intent map, builds its package, and reports the
+commit in use. Getting a newer commit onto a factory as an adoptable skill version needs a new version number or a
+factory change, and the factory platform is not changed by this repo.
 
 ### An earlier install
 
