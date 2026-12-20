@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { type ConfigStore, FileConfigStore } from './config/store.ts';
 import { resolveConfig, type ConfigOverrides } from './config/schema.ts';
-import { InMemoryProductRegistry } from './registry/product.ts';
+import { InMemoryProductRegistry, slugify } from './registry/product.ts';
 import { type IdentityApp, identitiesFor, installLinks } from './github/identities.ts';
 import { type InstallationInspector, validateRepos } from './github/validate.ts';
 import {
@@ -17,6 +17,13 @@ import {
 import { checkRepo, isRepoName } from './setup/repo-check.ts';
 import { MemoryFleetSettingsStore, type FleetSettingsStore, newProductPlan } from './setup/settings.ts';
 import { assertNoSecrets } from './secrets/detect.ts';
+import { unconfiguredRepoCreator } from '../../access/create-repo.ts';
+import { unconfiguredBoardCreator } from '../../access/create-board.ts';
+import { unconfiguredFirstCommitWriter } from '../../access/first-commit.ts';
+import { unconfiguredRepoVisibility } from '../../access/visibility.ts';
+import type { BoardCreator, FirstCommitWriter, RepoCreator, RepoVisibilityChecker } from '../../access/interface.ts';
+import { AccessLayerError } from '../../access/errors.ts';
+import { confirmNewProduct, planNewProduct, type ConfirmNewProductInput, type NewProductDefaults } from './setup/new-product.ts';
 
 export interface PortalDeps {
   registry: InMemoryProductRegistry;
@@ -28,6 +35,16 @@ export interface PortalDeps {
   sessions?: SessionStore;
   settings?: FleetSettingsStore;
   fetch?: typeof fetch;
+  /** Creates a brand-new product repo through an app installation token. */
+  repoCreator?: RepoCreator;
+  /** Creates and links the product's project board in the repo that was just created. */
+  boardCreator?: BoardCreator;
+  /** Writes sdlc.yaml as the first commit on that repo. */
+  firstCommit?: FirstCommitWriter;
+  /** Records whether Cody and Rev can see the new repo. */
+  visibility?: RepoVisibilityChecker;
+  /** New-product GitHub and board defaults (admin settings). Empty until the admin slice fills them. */
+  newProductDefaults?: () => NewProductDefaults | Promise<NewProductDefaults>;
 }
 
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
@@ -73,6 +90,13 @@ function errorBody(err: unknown) {
   return { error: e.code ?? 'error', errors: e.errors ?? [e.message ?? 'error'] };
 }
 
+function statusFor(err: unknown): number {
+  if (err instanceof AccessLayerError) return err.status;
+  const code = (err as { code?: string }).code;
+  if (code && /invalid|rejected/.test(code)) return 400;
+  return 500;
+}
+
 function safeReturnTo(value: string | null): string {
   if (!value || !value.startsWith('/') || value.startsWith('//')) return '/ui/setup';
   return value;
@@ -96,6 +120,11 @@ export function createPortal(deps: PortalDeps) {
   const sessions = deps.sessions ?? new MemorySessionStore();
   const settings = deps.settings ?? new MemoryFleetSettingsStore();
   const fetchFn = deps.fetch ?? globalThis.fetch;
+  const creator = deps.repoCreator ?? unconfiguredRepoCreator;
+  const boards = deps.boardCreator ?? unconfiguredBoardCreator;
+  const commits = deps.firstCommit ?? unconfiguredFirstCommitWriter;
+  const visibility = deps.visibility ?? unconfiguredRepoVisibility;
+  const defaults = async () => (await deps.newProductDefaults?.()) ?? {};
 
   return createServer(async (req, res) => {
     try {
@@ -194,6 +223,28 @@ export function createPortal(deps: PortalDeps) {
         return send(res, 404, { error: 'not_found' });
       }
 
+      if (req.method === 'GET' && url.pathname === '/api/setup/new-product/plan') {
+        const plan = planNewProduct(await defaults(), {
+          name: url.searchParams.get('name') ?? '',
+          scope_id: url.searchParams.get('scope_id') ?? slugify(url.searchParams.get('name') ?? ''),
+        });
+        return send(res, 200, plan);
+      }
+      if (req.method === 'POST' && url.pathname === '/api/setup/new-product/confirm') {
+        const config = resolveConfig((await deps.configs.latest('__defaults__'))?.overrides ?? {});
+        const out = await confirmNewProduct({
+          registry: deps.registry,
+          repoCreator: creator,
+          boardCreator: boards,
+          firstCommit: commits,
+          visibility,
+          defaults: await defaults(),
+          input: (await body(req)) as ConfirmNewProductInput,
+          maxRepos: config.repos.max_per_product,
+        });
+        return send(res, 201, out);
+      }
+
       if (parts[0] !== 'api' || parts[1] !== 'products') return send(res, 404, { error: 'not_found' });
 
       if (req.method === 'POST' && parts.length === 2) {
@@ -205,6 +256,7 @@ export function createPortal(deps: PortalDeps) {
       const id = parts[2] ?? '';
       const product = await deps.registry.get(id);
       if (!product) return send(res, 404, { error: 'product_not_found' });
+      if (req.method === 'GET' && parts.length === 3) return send(res, 200, { product });
       const latest = await deps.configs.latest(id);
       const config = resolveConfig(latest?.overrides ?? {});
 
@@ -220,8 +272,7 @@ export function createPortal(deps: PortalDeps) {
         return send(res, 200, await validateRepos(deps.inspector, identitiesFor(config.agents.optional), product.repos));
       return send(res, 404, { error: 'not_found' });
     } catch (err) {
-      const code = (err as { code?: string }).code;
-      send(res, code && /invalid|rejected/.test(code) ? 400 : 500, errorBody(err));
+      send(res, statusFor(err), errorBody(err));
     }
   });
 }
@@ -242,5 +293,10 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     actor: () => 'local-dev',
     sessions: new MemorySessionStore(),
     settings: new MemoryFleetSettingsStore(),
+    repoCreator: unconfiguredRepoCreator,
+    boardCreator: unconfiguredBoardCreator,
+    firstCommit: unconfiguredFirstCommitWriter,
+    visibility: unconfiguredRepoVisibility,
+    newProductDefaults: () => ({}),
   }).listen(port, () => console.log(`portal stub on http://localhost:${port}`));
 }
