@@ -16,11 +16,11 @@ against it. It has no code and names no harness.
 | [qa-contract.md](qa-contract.md) | When Tessa runs, the `qa-result` she reports, and how Flow gates on pass or fail |
 | [small-work.md](small-work.md) | Ad hoc small work: a one-story request enters through triage, which records the product from the repo; Archie checks the size and sends a request that is too big for one story to grooming; Flow runs the start check before the work starts |
 | [epic-map.md](epic-map.md) | Epic maps: slices (= demos) and phases from dependencies, when to name an Initiative and its informational Initiative Map, the data file Archie writes, the validator and renderer, and the product-team approval gate |
-| [grooming.md](grooming.md) | Archie proposes epics from a PRD; role views for product, design, and engineering; a decision is posted only after the person's explicit instruction |
+| [grooming.md](grooming.md) | Archie proposes epics from a PRD; role views; a decision is posted only after explicit instruction; only approved epics move on; product teams do not see each other's grooming |
 | [approval-comment.md](approval-comment.md) | Fixed format of a grooming approval comment, including the version stamp |
 | [phases.md](phases.md) | On-demand phases: a phase is one dependency layer (the longest chain of dependent slices), not a time box; an optional time box has no default; a slice starts when its dependencies are accepted; budget caps spend; one phase issue |
-| [phase-breakdown.md](phase-breakdown.md) | PRD to epics (with an Initiative only when one outcome needs 2 or more epics) to stories to an approved epic map to phases |
-| [definition-of-ready.md](definition-of-ready.md) | Required fields, the five lenses, configurable signers, the epic gate (clean epic review and approved epic map) |
+| [phase-breakdown.md](phase-breakdown.md) | PRD to epics (with an Initiative only when one outcome needs 2 or more epics) ; only approved epics become stories; to stories to an approved epic map to phases |
+| [definition-of-ready.md](definition-of-ready.md) | Required fields, the five lenses, configurable signers, Ready signatures counted with the approval rule, the epic gate (clean epic review and approved epic map) |
 | [dor.epic.yaml](dor.epic.yaml) | Base default Epic Definition of Ready (no DRAFT check) |
 | [working-agreement.md](working-agreement.md) | Base working agreement written at fleet setup |
 | [definition-of-done.md](definition-of-done.md) | When a story is finished: deploy to the configured environment if the product deploys, otherwise merged with green CI; front-end stories also need a visual or browser check and a preview link |
@@ -31,6 +31,9 @@ against it. It has no code and names no harness.
 | [severity-rubric.md](severity-rubric.md) | Blocker, bug and nit; later-round scope |
 | [frontend.md](frontend.md) | Cody's front-end conventions (component structure, accessibility, preview deploys), layer tags, API-contract-first order, and the extra Ready/Done checks. Cody stays one coder |
 | [review-loop.md](review-loop.md) | Owner-decision findings, contradicting rounds, blocked-story wake, digest |
+| [approval.md](approval.md) | When a grooming approval counts: required role on the product team, and the item's current version |
+| [definition-of-done.md](definition-of-done.md) | When a story is finished: deploy to the configured environment if the product deploys, otherwise merged with green CI |
+| [quality-dial.md](quality-dial.md) | Review levels, jury, merge gate |
 | [tunables.md](tunables.md) | Every per-product setting and its default |
 | [secrets-rule.md](secrets-rule.md) | The hard rule: never write a secret to text or agent-readable storage |
 | [scale.md](scale.md) | One pull request, story, or product event stays on that repo; recovery is per product or bounded |

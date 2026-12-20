@@ -337,7 +337,7 @@
       var run = (r.body && r.body.flowRun) || product.flowRun || {};
       if (btn) { btn.disabled = true; btn.textContent = 'Saved'; }
       progress('saved');
-      say('Saved! ' + a.name + ' is registered. Flow is starting.');
+      say('Saved! ' + a.name + ' is registered. Flow is starting.', product.productId ? { links: [{ label: 'Open this product', url: '/ui/products/' + encodeURIComponent(product.productId) }] } : undefined);
       if (run.progress) say(run.progress);
       if (run.state === 'succeeded') say(run.result || 'Flow finished onboarding.');
       else if (run.state === 'failed') say(run.failure || 'Flow could not finish onboarding.', { cls: 'warn' });

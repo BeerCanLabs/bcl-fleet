@@ -54,6 +54,7 @@ function shell(opts: { title: string; company: string; isAdmin: boolean; body: s
     ${wordmarkHtml(opts.company)}
     <nav>
       <a href="/">Register</a>
+      <a href="/ui/products">Products</a>
       <a href="/ui/setup">Set up a product</a>
       ${opts.isAdmin ? '<a href="/ui/admin/settings">Fleet admin</a>' : ''}
     </nav>
@@ -174,6 +175,7 @@ export function withPortalChrome(html: string, company: string, isAdmin: boolean
     ${wordmarkHtml(company)}
     <nav>
       <a href="/">Register</a>
+      <a href="/ui/products">Products</a>
       <a href="/ui/setup">Set up a product</a>
       ${isAdmin ? '<a href="/ui/admin/settings">Fleet admin</a>' : ''}
     </nav>

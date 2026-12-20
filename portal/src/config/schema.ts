@@ -37,6 +37,8 @@ export interface ProductConfig {
   /** duration_hours is null unless the product owner set a time box for one phase. There is no preset length. */
   phase: { duration_hours: number | null; budget_usd: number | null; budget_warn_pct: number };
   dor: { template: string; signers: SignerRule[]; allow_same_person_multiple_roles: boolean };
+  /** Roles whose approval of a grooming item counts. See process/approval.md. */
+  approval_rule: { roles: string[] };
   /** Whether the product deploys, and to which single environment (v1 default: DevSpace). Promotion is out of v1. */
   deploy: { enabled: boolean; environment: string };
   repos: { max_per_product: number };
@@ -97,6 +99,7 @@ export const DEFAULTS: ProductConfig = Object.freeze({
     ],
     allow_same_person_multiple_roles: false,
   },
+  approval_rule: { roles: ['product_owner'] },
   deploy: { enabled: true, environment: 'devspace' },
   repos: { max_per_product: 1 },
   agents: { optional: [] },
@@ -245,6 +248,16 @@ export function validateConfig(c: ProductConfig): string[] {
       }
     });
     for (const l of LENSES) if (!covered.has(l)) e.push(`dor.signers does not cover lens ${l}`);
+  }
+  if (!Array.isArray(c.approval_rule?.roles) || c.approval_rule.roles.length === 0)
+    e.push('approval_rule.roles must list at least one role');
+  else {
+    const seen = new Set<string>();
+    c.approval_rule.roles.forEach((role, i) => {
+      if (!role || typeof role !== 'string') e.push(`approval_rule.roles[${i}] must be a non-empty string`);
+      else if (seen.has(role)) e.push(`approval_rule.roles duplicate ${role}`);
+      else seen.add(role);
+    });
   }
   if (typeof c.deploy.enabled !== 'boolean') e.push('deploy.enabled must be a boolean');
   // Environment is always a lowercase slug so toggling enabled later stays valid.

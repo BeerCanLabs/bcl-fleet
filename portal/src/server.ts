@@ -16,6 +16,16 @@ import { resolveConfig, uxDesignerEnabled, type ConfigOverrides } from './config
 import { gateQaResult } from './qa/gate.ts';
 import { type ReviewRoundRecord, startReviewRound } from './config/review-round.ts';
 import { InMemoryProductRegistry, slugify } from './registry/product.ts';
+import { type TeamMember } from './registry/product.ts';
+import { GroomingWorkspace } from './grooming/workspace.ts';
+import { formatBreakdown } from './grooming/breakdown.ts';
+import { isProductMember } from './intake/access.ts';
+import { ArchieIntakeStore, IntakeError } from './intake/store.ts';
+import { DraftError, DraftStore, publicDraft, type DraftRevision } from './intake/drafts.ts';
+import { archieSessionPage, draftPage, intakeForbiddenPage, productPage, productsPage } from './ui/intake.ts';
+import { renderMapHtml, type PageLinks } from '../../packages/map-design-system/src/render.ts';
+import { InMemoryApprovalStore } from './approval/store.ts';
+import type { ApprovalInput } from './approval/count.ts';
 import { type IdentityApp, identitiesFor, installLinks } from './github/identities.ts';
 import { type InstallationInspector, validateRepos } from './github/validate.ts';
 import type { ProductRegistry } from '../../access/interface.ts';
@@ -75,6 +85,18 @@ interface BillingStoreLike {
 import { LocalFlowRunner, type FlowRunner } from './setup/flow-run.ts';
 import type { RepoVisibility } from '../../access/interface.ts';
 import { type FleetAdminSettings } from './admin/schema.ts';
+import { parseEpicMap } from './epicmap/validate.ts';
+import { parseFrontMatter, type EpicContext } from './dor/validate.ts';
+import { checkStories, type StoryToCheck } from './quality/loop.ts';
+import { MapCommentStore, type CommentTarget } from './maps/comments.ts';
+import { targetExists } from './maps/catalog.ts';
+import { mapsIndexPage, portalMapForComments, renderPortalMap } from './maps/page.ts';
+import { MapRevisionStore } from './maps/revisions.ts';
+import { reviseEpicMapFromComments } from './maps/revise.ts';
+import { MapLockStore, LockError } from './maps/lock.ts';
+import { resolveProductMap } from './maps/resolve.ts';
+import { holdsDecisionAuthority } from './approval/authority.ts';
+import { classifyApproval } from './approval/count.ts';
 
 export interface PortalDeps {
   registry: InMemoryProductRegistry;
@@ -123,6 +145,13 @@ export interface PortalDeps {
   roleAgents?: unknown;
   /** Starts a Flow run with the signed-in person's authorization. The portal never creates repos or boards. */
   flowRunner?: FlowRunner;
+  approvals?: InMemoryApprovalStore;
+  grooming?: GroomingWorkspace;
+  intake?: ArchieIntakeStore;
+  drafts?: DraftStore;
+  comments?: MapCommentStore;
+  revisions?: MapRevisionStore;
+  locks?: MapLockStore;
 }
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
 const MODULE_OFF: StartedFleet = {
@@ -153,7 +182,7 @@ const SCOPE_RE = /^[a-z0-9][a-z0-9-]*$/;
 async function rawBody(req: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
-  for await (const c of req) { size += (c as Buffer).length; if (size > 64_000) throw new Error('body too large'); chunks.push(c as Buffer); }
+  for await (const c of req) { size += (c as Buffer).length; if (size > 512_000) throw new Error('body too large'); chunks.push(c as Buffer); }
   return chunks.length ? Buffer.concat(chunks).toString('utf8') : '';
 }
 
@@ -225,6 +254,94 @@ function safeReturnTo(value: string | null): string {
   if (!value || !value.startsWith('/') || value.startsWith('//')) return '/ui/setup';
   return value;
 }
+function loginPage(returnTo: string): string {
+  return LOGIN.replace('value="/ui/setup"', `value="${escapeHtml(safeReturnTo(returnTo))}"`);
+}
+
+function mapLinks(productId: string, draft: DraftRevision, kind: 'initiative' | 'epic'): PageLinks {
+  if (kind === 'initiative' && draft.initiative) {
+    const epicHrefs: Record<string, string> = {};
+    for (const epic of draft.initiative.epics) {
+      epicHrefs[epic.id] = `/ui/products/${productId}/drafts/maps/epic-${epic.number}`;
+    }
+    return { epicHrefs };
+  }
+  if (draft.initiative) {
+    return {
+      initiativeHref: `/ui/products/${productId}/drafts/maps/initiative`,
+      initiativeTitle: draft.initiative.initiative.title,
+    };
+  }
+  return {};
+}
+
+function publishAfterSubmit(opts: {
+  intake: ArchieIntakeStore;
+  drafts: DraftStore;
+  revisions?: MapRevisionStore;
+  productId: string;
+  productName: string;
+  actor: string;
+  prd: string;
+}): { session: ReturnType<ArchieIntakeStore['open']>; draft: DraftRevision } {
+  const opened = opts.intake.open({
+    productId: opts.productId,
+    productName: opts.productName,
+    actor: opts.actor,
+    prd: opts.prd,
+  });
+  try {
+    const draft = opts.drafts.publish({
+      productId: opts.productId,
+      sessionId: opened.id,
+      actor: opts.actor,
+      prd: opened.prd,
+    });
+    const session = opts.intake.attachDraft(opened.id, {
+      revision: draft.revision,
+      epicCount: draft.epics.length,
+      hasInitiative: Boolean(draft.initiative),
+    }) ?? opened;
+    if (opts.revisions) {
+      for (const map of draft.maps) {
+        opts.revisions.seed({
+          productId: opts.productId,
+          mapId: `epic-${map.epicNumber}`,
+          data: map.json,
+          summary: [`Archie published draft epic map revision ${draft.revision}.`],
+        });
+      }
+    }
+    return { session, draft };
+  } catch (err) {
+    opts.intake.drop(opened.id);
+    throw err;
+  }
+}
+
+function renderDraftMap(productId: string, draft: DraftRevision, which: string): string | null {
+  if (which === 'initiative') {
+    if (!draft.initiative) return null;
+    return renderMapHtml(draft.initiative, undefined, mapLinks(productId, draft, 'initiative'));
+  }
+  const match = /^epic-(\d+)$/.exec(which);
+  if (!match) return null;
+  const found = draft.maps.find((map) => map.epicNumber === Number(match[1]));
+  if (!found) return null;
+  return renderMapHtml(found.json, undefined, mapLinks(productId, draft, 'epic'));
+}
+
+async function readPrd(req: IncomingMessage): Promise<string> {
+  const raw = await rawBody(req);
+  const ctype = String(req.headers['content-type'] ?? '');
+  if (ctype.includes('application/json')) {
+    const parsed = raw ? JSON.parse(raw) as { prd?: string } : {};
+    return String(parsed.prd ?? '');
+  }
+  return String(new URLSearchParams(raw).get('prd') ?? '');
+}
+
+
 function isForm(req: IncomingMessage): boolean {
   return String(req.headers['content-type'] ?? '').includes('application/x-www-form-urlencoded');
 }
@@ -290,6 +407,10 @@ export function createPortal(deps: PortalDeps) {
     return fleetReady;
   };
   const sessions = deps.sessions ?? new MemorySessionStore();
+  const grooming = deps.grooming ?? new GroomingWorkspace({ approvals: deps.approvals });
+  const approvals = deps.approvals ?? grooming.approvals;
+  const intake = deps.intake ?? new ArchieIntakeStore();
+  const drafts = deps.drafts ?? new DraftStore();
   const settings = deps.settings ?? new MemoryFleetSettingsStore();
   const adminStore = deps.adminSettings ?? new InMemoryAdminSettingsStore();
   const fetchFn = deps.fetch ?? globalThis.fetch;
@@ -336,6 +457,9 @@ export function createPortal(deps: PortalDeps) {
     visibility,
   });
 
+  const comments = deps.comments ?? new MapCommentStore();
+  const revisions = deps.revisions ?? new MapRevisionStore();
+  const locks = deps.locks ?? new MapLockStore();
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://portal.local');
@@ -411,7 +535,7 @@ export function createPortal(deps: PortalDeps) {
         });
       }
       if (req.method === 'GET' && url.pathname === '/auth/login') {
-        return html(res, 200, LOGIN);
+        return html(res, 200, loginPage(url.searchParams.get('returnTo') ?? '/ui/setup'));
       }
       if (req.method === 'POST' && url.pathname === '/auth/login') {
         const raw = await rawBody(req);
@@ -460,6 +584,8 @@ Cloud: ${esc(setupPlan.cloud.target)} / ${esc(setupPlan.cloud.region)} / ${esc(s
 Repo: ${esc(setupPlan.repo)} (${esc(setupPlan.visibility)})
 Board: ${esc(setupPlan.boardDescription)}</div>`;
           setupPageHtml = setupPageHtml.replace('<div class="log" id="flow-log"', notice + '\n      <div class="log" id="flow-log"');
+
+
         }
         if (setupPlan && !setupPlan.configured) {
           const esc = (v: string) => v.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch] as string));
@@ -551,14 +677,220 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const saved = await deps.registry.get(product.productId) ?? product;
           return send(res, 201, { product: saved, flowRun });
         }
-        if (req.method === 'GET' && parts[1] === 'products' && parts[2]) {
+        if (!session && parts[1] === 'products') return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (req.method === 'GET' && parts[1] === 'products' && !parts[2]) {
+          const products = (await deps.registry.list()).filter((p) => isProductMember(p, session.principal));
+          return send(res, 200, { products });
+        }
+        if (req.method === 'GET' && parts[1] === 'products' && parts[2] && parts.length === 3) {
           const saved = await deps.registry.get(parts[2]);
           if (!saved) return send(res, 404, { error: 'product_not_found' });
+          if (!isProductMember(saved, session.principal)) return send(res, 404, { error: 'product_not_found' });
           return send(res, 200, { product: saved, flowRun: saved.flowRun ?? null });
+        }
+        if (req.method === 'POST' && parts[1] === 'products' && parts[2] && parts[3] === 'prd' && parts.length === 4) {
+          const saved = await deps.registry.get(parts[2]);
+          if (!saved) return send(res, 404, { error: 'product_not_found' });
+          if (!isProductMember(saved, session.principal)) return send(res, 404, { error: 'product_not_found' });
+          try {
+            const published = publishAfterSubmit({
+              intake,
+              drafts,
+              revisions,
+              productId: saved.productId,
+              productName: saved.name,
+              actor: session.principal,
+              prd: await readPrd(req),
+            });
+            return send(res, 201, {
+              session: published.session,
+              draft: publicDraft(published.draft),
+              history: drafts.history(saved.productId).map((item) => item.revision),
+              url: `/ui/products/${saved.productId}/archie/${published.session.id}`,
+            });
+          } catch (err) {
+            if (err instanceof IntakeError || err instanceof DraftError) {
+              return send(res, 400, { error: err.code, errors: err.errors });
+            }
+            throw err;
+          }
+        }
+        if (req.method === 'GET' && parts[1] === 'products' && parts[2] && parts[3] === 'archie' && parts[4] && parts.length === 5) {
+          const saved = await deps.registry.get(parts[2]);
+          if (!saved) return send(res, 404, { error: 'product_not_found' });
+          if (!isProductMember(saved, session.principal)) return send(res, 404, { error: 'product_not_found' });
+          const opened = intake.get(parts[4]);
+          if (!opened || opened.productId !== saved.productId || opened.actor !== session.principal) {
+            return send(res, 404, { error: 'session_not_found' });
+          }
+          const current = drafts.current(saved.productId);
+          return send(res, 200, {
+            session: opened,
+            draft: current ? publicDraft(current) : null,
+            history: drafts.history(saved.productId).map(publicDraft),
+          });
+        }
+        if (req.method === 'GET' && parts[1] === 'products' && parts[2] && parts[3] === 'drafts' && parts.length === 4) {
+          const saved = await deps.registry.get(parts[2]);
+          if (!saved) return send(res, 404, { error: 'product_not_found' });
+          if (!isProductMember(saved, session.principal)) return send(res, 404, { error: 'product_not_found' });
+          const current = drafts.current(saved.productId);
+          if (!current) return send(res, 404, { error: 'draft_not_found' });
+          return send(res, 200, {
+            draft: publicDraft(current),
+            history: drafts.history(saved.productId).map(publicDraft),
+          });
+        }
+        if (req.method === 'GET' && parts[1] === 'products' && parts[2] && parts[3] === 'drafts' && parts[4] && parts.length === 5) {
+          const saved = await deps.registry.get(parts[2]);
+          if (!saved) return send(res, 404, { error: 'product_not_found' });
+          if (!isProductMember(saved, session.principal)) return send(res, 404, { error: 'product_not_found' });
+          const revision = drafts.get(saved.productId, Number(parts[4]));
+          if (!revision) return send(res, 404, { error: 'draft_not_found' });
+          return send(res, 200, { draft: publicDraft(revision) });
         }
         return send(res, 404, { error: 'not_found' });
       }
 
+
+      if (req.method === 'GET' && parts[0] === 'ui' && parts[1] === 'products' && parts[3] === 'maps') {
+        if (!session) {
+          const login = loginPage(url.pathname);
+          return html(res, 401, login);
+        }
+        const product = await deps.registry.get(parts[2] ?? '');
+        if (!product) return send(res, 404, { error: 'product_not_found' });
+        if (!(product.team ?? []).some((m) => m.id === session.principal))
+          return send(res, 404, { error: 'comment_forbidden' });
+        if (parts.length === 4) {
+          return html(res, 200, mapsIndexPage({
+            productId: product.productId,
+            productName: product.name,
+            actor: session.principal,
+            drafts,
+            locks,
+          }));
+        }
+        const mapId = parts[4] ?? '';
+        let revision: number | undefined;
+        if (parts.length === 7 && parts[5] === 'revisions') {
+          revision = Number(parts[6]);
+          if (!Number.isInteger(revision) || revision < 1) return send(res, 404, { error: 'not_found' });
+        } else if (parts.length !== 5) {
+          return send(res, 404, { error: 'not_found' });
+        }
+        try {
+          const page = renderPortalMap({
+            productId: product.productId,
+            mapId,
+            actor: session.principal,
+            revision,
+            revisions,
+            drafts,
+            locks,
+            team: product.team ?? [],
+            authorityRoles: resolveConfig((await deps.configs.latest(product.productId))?.overrides ?? {}).approval_rule.roles,
+          });
+          if (!page) return send(res, 404, { error: 'not_found' });
+          return html(res, 200, page);
+        } catch (err) {
+          const code = (err as { code?: string }).code;
+          if (code === 'revision_not_found' || code === 'revision_invalid') return send(res, 404, { error: 'not_found' });
+          throw err;
+        }
+      }
+
+      if (req.method === 'GET' && url.pathname === '/ui/products') {
+        if (!session) return html(res, 401, loginPage('/ui/products'));
+        const products = (await deps.registry.list()).filter((p) => isProductMember(p, session.principal));
+        return html(res, 200, productsPage({
+          company: settings.company_name,
+          principal: session.principal,
+          isAdmin: admin,
+          products,
+        }));
+      }
+      if (parts[0] === 'ui' && parts[1] === 'products' && parts[2]) {
+        if (!session) return html(res, 401, loginPage(url.pathname));
+        const product = await deps.registry.get(parts[2]);
+        if (!product) return send(res, 404, { error: 'product_not_found' });
+        if (!isProductMember(product, session.principal)) {
+          return html(res, 404, intakeForbiddenPage({
+            company: settings.company_name,
+            principal: session.principal,
+            isAdmin: admin,
+          }));
+        }
+        if (req.method === 'GET' && parts.length === 3) {
+          return html(res, 200, productPage({
+            company: settings.company_name,
+            principal: session.principal,
+            isAdmin: admin,
+            product,
+            draft: drafts.current(product.productId),
+          }));
+        }
+        if (req.method === 'POST' && parts[3] === 'prd' && parts.length === 4) {
+          try {
+            const published = publishAfterSubmit({
+              intake,
+              drafts,
+              revisions,
+              productId: product.productId,
+              productName: product.name,
+              actor: session.principal,
+              prd: await readPrd(req),
+            });
+            return redirect(res, `/ui/products/${product.productId}/archie/${published.session.id}`);
+          } catch (err) {
+            const e = err as { errors?: string[]; message?: string };
+            return html(res, 400, productPage({
+              company: settings.company_name,
+              principal: session.principal,
+              isAdmin: admin,
+              product,
+              draft: drafts.current(product.productId),
+              error: (e.errors ?? [e.message ?? 'error']).join(' '),
+            }));
+          }
+        }
+        if (req.method === 'GET' && parts[3] === 'archie' && parts[4] && parts.length === 5) {
+          const opened = intake.get(parts[4]);
+          if (!opened || opened.productId !== product.productId || opened.actor !== session.principal) {
+            return send(res, 404, { error: 'session_not_found' });
+          }
+          const current = drafts.current(product.productId);
+          return html(res, 200, archieSessionPage({
+            company: settings.company_name,
+            principal: session.principal,
+            isAdmin: admin,
+            product,
+            session: opened,
+            draft: current,
+            history: drafts.history(product.productId),
+          }));
+        }
+        if (req.method === 'GET' && parts[3] === 'drafts' && parts.length === 4) {
+          const current = drafts.current(product.productId);
+          if (!current) return send(res, 404, { error: 'draft_not_found' });
+          return html(res, 200, draftPage({
+            company: settings.company_name,
+            principal: session.principal,
+            isAdmin: admin,
+            product,
+            draft: current,
+            history: drafts.history(product.productId),
+          }));
+        }
+        if (req.method === 'GET' && parts[3] === 'drafts' && parts[4] === 'maps' && parts[5] && parts.length === 6) {
+          const current = drafts.current(product.productId);
+          if (!current) return send(res, 404, { error: 'draft_not_found' });
+          const page = renderDraftMap(product.productId, current, parts[5]);
+          if (!page) return send(res, 404, { error: 'map_not_found' });
+          return html(res, 200, page);
+        }
+        return send(res, 404, { error: 'not_found' });
+      }
 
       if (req.method === 'GET' && url.pathname === '/ui/admin/settings') {
         if (!session) return html(res, 401, LOGIN);
@@ -699,10 +1031,18 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         catch { defaultOverrides = {}; }
         const config = resolveConfig(defaultOverrides);
         const raw = (await body(req)) as Record<string, unknown>;
+        // Only a signed-in person may set the team, and only for their own team.
+        // Someone not signed in cannot set team; the team is seeded from the PM and tech lead.
+        if (!session) delete raw.team;
+        else if (Array.isArray(raw.team) && !(raw.team as TeamMember[]).some((m) => m && m.id === session.principal)) {
+          return send(res, 403, { error: 'forbidden', errors: ['the signed-in person must be on the team they register'] });
+        }
         const errors = unknownRegistrationKeys(raw, COST_PRODUCT_FIELDS).map((k) => `unknown field ${k}`);
         const extra = applyModuleFields(await fleetFor(), raw, errors);
         if (errors.length) throw new RegistrationError(errors);
-        const product = await deps.registry.register(coreRegistration(raw), config.repos.max_per_product, extra);
+        const registration = coreRegistration(raw);
+        if (session) registration.owner = session.principal;
+        const product = await deps.registry.register(registration, config.repos.max_per_product, extra);
         if (st.ns) {
           await (costFn(st.ns, 'requestBilling') as (input: unknown, d: unknown) => Promise<unknown>)(
             { productId: product.productId, requestedBy: product.pm },
@@ -799,10 +1139,303 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         );
         return send(res, 200, approval);
       }
+
+      if (parts[3] === 'maps' && parts[5] === 'comments' && parts.length === 6) {
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        const actor = session.principal;
+        const team = product.team ?? [];
+        const mapId = parts[4] ?? '';
+        const requested = url.searchParams.get('revision');
+        const revision = requested ? Number(requested) : undefined;
+        if (requested && (!Number.isInteger(revision) || (revision ?? 0) < 1))
+          return send(res, 400, { error: 'comment_invalid', errors: ['revision must be a positive integer'] });
+        const catalog = portalMapForComments({ productId: id, mapId, revision, revisions, drafts });
+        if (!catalog) return send(res, 404, { error: 'not_found' });
+        const currentRevision = catalog.map.kind === 'epic-map'
+          ? (revision ?? revisions.current(id, mapId, catalog.data).revision)
+          : 1;
+        if (req.method === 'GET') {
+          const list = comments.list(id, mapId, team, actor, catalog.map.kind === 'epic-map' ? currentRevision : undefined);
+          return send(res, 200, { productId: id, mapId, revision: currentRevision, comments: list });
+        }
+        if (req.method === 'POST') {
+          if (locks.isLocked(id, mapId))
+            return send(res, 409, { error: 'map_locked', errors: ['this epic map is locked'] });
+          if (catalog.map.kind === 'epic-map' && currentRevision !== revisions.current(id, mapId, catalog.data).revision)
+            return send(res, 409, { error: 'comment_invalid', errors: ['comment on the current epic map revision'] });
+          const input = (await jsonBody(req)) as { target?: CommentTarget; text?: string };
+          const target = {
+            kind: String(input.target?.kind ?? '') as CommentTarget['kind'],
+            id: String(input.target?.id ?? ''),
+          };
+          if (!targetExists(catalog.map, target.kind, target.id))
+            return send(res, 400, { error: 'comment_invalid', errors: ['comment target is not on this map'] });
+          const comment = comments.add({
+            productId: id,
+            mapId,
+            team,
+            actor,
+            target,
+            text: String(input.text ?? ''),
+            revision: currentRevision,
+          });
+          return send(res, 201, comment);
+        }
+      }
+
+      if (parts[3] === 'maps' && parts[5] === 'revisions' && parts.length === 6 && req.method === 'GET') {
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        const actor = session.principal;
+        const team = product.team ?? [];
+        comments.list(id, parts[4] ?? '', team, actor);
+        const mapId = parts[4] ?? '';
+        const catalog = resolveProductMap({ productId: id, mapId, drafts });
+        if (!catalog || catalog.map.kind !== 'epic-map') return send(res, 404, { error: 'not_found' });
+        const list = revisions.list(id, mapId, catalog.data);
+        const lock = locks.get(id, mapId);
+        return send(res, 200, {
+          productId: id,
+          mapId,
+          current: list[list.length - 1]!.revision,
+          locked: Boolean(lock),
+          lock,
+          revisions: list.map((r) => ({
+            revision: r.revision,
+            summary: r.summary,
+            publishedBy: r.publishedBy,
+            publishedAt: r.publishedAt,
+          })),
+        });
+      }
+
+      if (parts[3] === 'maps' && parts[5] === 'approve' && parts.length === 6 && req.method === 'POST') {
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        const actor = session.principal;
+        const team = product.team ?? [];
+        const mapId = parts[4] ?? '';
+        const catalog = resolveProductMap({ productId: id, mapId, drafts });
+        if (!catalog || catalog.map.kind !== 'epic-map') return send(res, 404, { error: 'not_found' });
+        if (!(team.some((member) => member.id === actor)))
+          return send(res, 404, { error: 'comment_forbidden' });
+        const existing = locks.get(id, mapId);
+        if (existing) return send(res, 409, { error: 'map_locked', errors: [`this epic map is already locked at revision ${existing.revision}`], lock: existing });
+        const current = revisions.current(id, mapId, catalog.data);
+        const input = (await jsonBody(req)) as { revision?: number };
+        const revision = Number(input.revision ?? current.revision);
+        if (!Number.isInteger(revision) || revision < 1)
+          return send(res, 400, { error: 'approval_invalid', errors: ['revision must be a positive integer'] });
+        if (revision !== current.revision)
+          return send(res, 409, { error: 'approval_invalid', errors: ['approve the current stored revision the team agreed on'] });
+        const authority = holdsDecisionAuthority(team, actor, config.approval_rule.roles);
+        const decision = classifyApproval(
+          { memberId: actor, role: authority.role ?? undefined, version: revision },
+          team,
+          { roles: config.approval_rule.roles },
+          current.revision,
+        );
+        if (!authority.allowed || !decision.counts) {
+          throw new LockError('approval_refused', [authority.reason || decision.reason]);
+        }
+        const flow = flowRunner.takeOverApprovedMap
+          ? await flowRunner.takeOverApprovedMap({
+            product,
+            mapId,
+            revision,
+            authorization: { principal: actor, sessionId: session.id },
+          })
+          : {
+            runId: '',
+            state: 'failed' as const,
+            progress: 'Flow could not take over the approved map.',
+            failure: 'No harness is configured to start a Flow run.',
+            startedBy: actor,
+          };
+        const lock = locks.lock({
+          productId: id,
+          mapId,
+          revision,
+          approvedBy: actor,
+          role: authority.role ?? '',
+          lockedAt: new Date().toISOString(),
+          flow,
+        });
+        return send(res, 201, {
+          productId: id,
+          mapId,
+          revision: lock.revision,
+          locked: true,
+          approvedBy: lock.approvedBy,
+          role: lock.role,
+          flow: lock.flow,
+          href: `/ui/products/${id}/maps/${mapId}`,
+        });
+      }
+
+      if (parts[3] === 'maps' && parts[5] === 'send-to-archie' && parts.length === 6 && req.method === 'POST') {
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        const actor = session.principal;
+        const team = product.team ?? [];
+        const mapId = parts[4] ?? '';
+        const catalog = resolveProductMap({ productId: id, mapId, drafts });
+        if (!catalog || catalog.map.kind !== 'epic-map') return send(res, 404, { error: 'not_found' });
+        if (locks.isLocked(id, mapId))
+          return send(res, 409, { error: 'map_locked', errors: ['this epic map is locked'] });
+        const current = revisions.current(id, mapId, catalog.data);
+        const pending = comments.unsent(id, mapId, team, actor, current.revision);
+        const revised = reviseEpicMapFromComments(current.data, pending);
+        const published = revisions.publish({
+          productId: id,
+          mapId,
+          data: revised.data,
+          summary: revised.summary,
+          publishedBy: 'archie',
+        });
+        comments.markSent(id, mapId, current.revision);
+        return send(res, 201, {
+          productId: id,
+          mapId,
+          revision: published.revision,
+          summary: published.summary,
+          href: `/ui/products/${id}/maps/${mapId}`,
+        });
+      }
+
+      // Team and config changes: the product owner on this product's team. The recorded owner (the signed-in
+      // person who registered it) may change them only while no product owner is on the team.
+      const mayManageTeam = (who: string): boolean => {
+        const members = product.team ?? [];
+        if (members.some((m) => m.id === who && m.role === 'product_owner')) return true;
+        if (members.some((m) => m.role === 'product_owner')) return false;
+        return Boolean(product.owner) && product.owner === who;
+      };
+      if (req.method === 'GET' && parts[3] === 'team' && parts.length === 4)
+        return send(res, 200, { productId: id, team: product.team });
+      if (req.method === 'PUT' && parts[3] === 'team' && parts.length === 4) {
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!mayManageTeam(session.principal))
+          return send(res, 403, { error: 'forbidden', errors: ['only the product owner or the recorded owner of this product may change the team'] });
+        const bodyTeam = (await body(req)) as { team?: TeamMember[] };
+        const updated = await deps.registry.setTeam(id, bodyTeam.team ?? []);
+        return send(res, 200, { productId: id, team: updated.team });
+      }
+
+      if (parts[3] === 'items') {
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        const team = product.team ?? [];
+        const roles = config.approval_rule.roles;
+        if (req.method === 'POST' && parts.length === 4) {
+          const input = (await body(req)) as { id?: string; version?: number };
+          const item = approvals.putItem(id, String(input.id ?? ''), Number(input.version ?? 1));
+          return send(res, 201, item);
+        }
+        const itemId = parts[4] ?? '';
+        if (!itemId) return send(res, 404, { error: 'not_found' });
+        if (req.method === 'GET' && parts.length === 5) {
+          const item = approvals.getItem(id, itemId);
+          if (!item) return send(res, 404, { error: 'item_not_found' });
+          return send(res, 200, item);
+        }
+        if (req.method === 'PUT' && parts.length === 5) {
+          const input = (await body(req)) as { version?: number };
+          const item = approvals.putItem(id, itemId, Number(input.version));
+          return send(res, 200, item);
+        }
+        if (parts[5] === 'approvals' && parts.length === 6) {
+          if (req.method === 'POST') {
+            const input = (await body(req)) as ApprovalInput;
+            // The approver is the signed-in person. A memberId in the body is ignored.
+            const rec = approvals.record(id, itemId, {
+              memberId: session.principal,
+              role: input.role,
+              version: Number(input.version),
+            }, team, roles);
+            return send(res, 201, rec);
+          }
+          if (req.method === 'GET') {
+            const item = approvals.getItem(id, itemId);
+            if (!item) return send(res, 404, { error: 'item_not_found' });
+            const list = approvals.list(id, itemId, team, roles);
+            return send(res, 200, {
+              productId: id,
+              itemId,
+              version: item.version,
+              approval_rule: { roles },
+              approvals: list,
+              counting: list.filter((a) => a.decision.counts),
+            });
+          }
+        }
+      }
+
+      if (parts[3] === 'grooming') {
+        // Grooming reads and writes need a signed-in session. The actor is the signed-in person.
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        const actor = session.principal;
+        if (req.method === 'POST' && parts[4] === 'propose' && parts.length === 5) {
+          const input = (await body(req)) as { prd?: string; start_number?: number };
+          const record = grooming.propose({
+            productId: id,
+            prd: String(input.prd ?? ''),
+            team: product.team ?? [],
+            approval_rule: config.approval_rule,
+            start_number: input.start_number,
+          });
+          return send(res, 201, {
+            productId: id,
+            status: record.proposal.status,
+            packet: record.proposal.packet,
+            epics: record.proposal.epics.map((e) => e.number),
+          });
+        }
+        if (req.method === 'GET' && parts.length === 4) {
+          try {
+            const record = grooming.view(id, actor);
+            return send(res, 200, {
+              productId: id,
+              status: record.proposal.status,
+              packet: record.proposal.packet,
+              epics: record.proposal.epics.map((e) => ({ number: e.number, title: e.title })),
+              breakdowns: record.breakdowns,
+            });
+          } catch (err) {
+            const code = (err as { code?: string }).code;
+            if (code === 'grooming_forbidden' || code === 'grooming_not_found')
+              return send(res, 404, { error: 'grooming_not_found' });
+            throw err;
+          }
+        }
+        if (req.method === 'POST' && parts[4] === 'epics' && parts[6] === 'approve' && parts.length === 7) {
+          const epicNumber = Number(parts[5]);
+          const input = (await body(req)) as { actor?: string; role?: string };
+          // The approver is the signed-in person; an actor named in the body is ignored.
+          const result = grooming.approveEpic({
+            productId: id,
+            epicNumber,
+            actor,
+            role: input.role,
+          });
+          return send(res, 201, result);
+        }
+        if (req.method === 'POST' && parts[4] === 'epics' && parts[6] === 'breakdown' && parts.length === 7) {
+          const epicNumber = Number(parts[5]);
+          try {
+            const breakdown = grooming.breakdown(id, epicNumber);
+            return send(res, 200, { ...breakdown, text: formatBreakdown(breakdown) });
+          } catch (err) {
+            const code = (err as { code?: string }).code;
+            if (code === 'epic_unapproved') return send(res, 409, errorBody(err));
+            throw err;
+          }
+        }
+      }
+
       if (req.method === 'GET' && parts[3] === 'config')
         return send(res, 200, { productId: id, version: latest?.version ?? 0, overrides: latest?.overrides ?? {}, resolved: config });
       if (req.method === 'PUT' && parts[3] === 'config') {
-        const v = await deps.configs.put(id, (await body(req)) as ConfigOverrides, session?.principal ?? deps.actor(req));
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!mayManageTeam(session.principal))
+          return send(res, 403, { error: 'forbidden', errors: ['only the product owner or the recorded owner of this product may change the product config'] });
+        const v = await deps.configs.put(id, (await body(req)) as ConfigOverrides, session.principal);
         return send(res, 200, { productId: id, version: v.version });
       }
       if (req.method === 'POST' && parts[3] === 'review-rounds') {
@@ -824,6 +1457,38 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         return send(res, 200, installLinks(deps.apps, identitiesFor(config.agents.optional, uxDesignerEnabled(config)), () => randomUUID()));
       if (req.method === 'GET' && parts[3] === 'checks')
         return send(res, 200, await validateRepos(deps.inspector, identitiesFor(config.agents.optional, uxDesignerEnabled(config)), product.repos));
+      if (req.method === 'POST' && parts[3] === 'ready' && parts.length === 4) {
+        const input = (await body(req)) as {
+          stories?: Array<{
+            markdown?: string;
+            header?: Record<string, unknown>;
+            epic?: string | Record<string, unknown>;
+            map?: string | Record<string, unknown>;
+            mapLabel?: string;
+            mapApprovedVersion?: number | null;
+            epicReview?: { outcome: string; text_sha256: string; author: string };
+          }>;
+        };
+        const stories: StoryToCheck[] = (input.stories ?? []).map((s) => {
+          const ctx: EpicContext = {};
+          if (typeof s.epic === 'string') { ctx.epic = parseFrontMatter(s.epic); ctx.epic_markdown = s.epic; }
+          else if (s.epic) ctx.epic = s.epic as Record<string, unknown>;
+          if (s.epicReview) ctx.review = s.epicReview;
+          if (typeof s.map === 'string') ctx.map = parseEpicMap(s.map);
+          else if (s.map) ctx.map = s.map as never;
+          ctx.approval = {
+            label: s.mapLabel === 'epic-map:approved' || s.mapLabel === 'epic-map:proposed' ? s.mapLabel : null,
+            approved_version: s.mapApprovedVersion ?? null,
+          };
+          return { markdown: s.markdown, header: s.header, ctx };
+        });
+        const results = checkStories(stories, { productId: id, config, team: product.team ?? [] });
+        return send(res, 200, {
+          productId: id,
+          ready: results.every((r) => r.ready),
+          stories: results,
+        });
+      }
       return send(res, 404, { error: 'not_found' });
     } catch (err) {
       if (err instanceof AccessLayerError) return send(res, err.status, errorBody(err));
@@ -831,8 +1496,9 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (code === 'lookup_unavailable') return send(res, 503, errorBody(err));
       if (code === 'request_not_found') return send(res, 404, errorBody(err));
       const status =
-        code === 'product_not_found' || code === 'cost_not_found' ? 404
-        : code && /billing_not_approved|billing_withdrawn|product_not_active|billing_forbidden/.test(code) ? 409
+        code === 'product_not_found' || code === 'cost_not_found' || code === 'item_not_found' || code === 'grooming_not_found' || code === 'approval_refused' ? 403
+        : code === 'grooming_forbidden' || code === 'draft_not_found' || code === 'map_not_found' || code === 'comment_forbidden' || code === 'comment_not_found' ? 404
+        : code && /billing_not_approved|billing_withdrawn|product_not_active|billing_forbidden|epic_unapproved|map_locked/.test(code) ? 409
         : code && /invalid|rejected|required|module_off|forbidden|unpriced|unavailable|missing/.test(code) ? 400
         : 500;
       send(res, status, errorBody(err));
@@ -853,6 +1519,9 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   createPortal({
     registry: new InMemoryProductRegistry(),
     configs: new FileConfigStore(dataDir),
+    comments: new MapCommentStore({ dataDir }),
+    revisions: new MapRevisionStore({ dataDir }),
+    locks: new MapLockStore({ dataDir }),
     apps: [], // supply from instance config
     inspector: unconfiguredInspector,
     actor: () => 'local-dev',

@@ -17,6 +17,8 @@ const ctx = (): EpicContext => ({
   map: parseEpicMap(mapYaml),
   epic_markdown: epicMd,
   review: { outcome: 'pass_to_approval', text_sha256: hashTicketText(epicMd), author: 'rev' },
+  // #75: Ready signatures count only from the product team.
+  team: [{ id: 'pat.po', role: 'product_owner' }, { id: 'tl.lee', role: 'tech_lead' }],
   approval: { label: 'epic-map:approved', approved_version: 1 },
 });
 

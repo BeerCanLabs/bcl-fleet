@@ -2,9 +2,10 @@
 //          --epic <epic.md> --map <epic-map.yaml> --map-label <epic-map:approved|epic-map:proposed|none> --map-approved-version <n>
 //          --epic-review-outcome <pass_to_approval|send_back> --epic-review-sha256 <hex> --epic-review-author <rev>
 //          --for-review   check that an epic may start its two-pass review (approval and review record not required)
+//          --team <team.yaml>
 // Exit 0 when Ready, 1 when not. Prints errors and warnings; never prints file contents.
 // The epic, the map and the approval (the epic issue's label and the version the product team approved) come from the
-// harness; without them a story is never Ready.
+// harness; without them a story is never Ready. Without the product team, signatures do not count.
 
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
@@ -12,6 +13,7 @@ import { resolveConfig, validateConfig, type ConfigOverrides } from '../config/s
 import { parseEpicMap } from '../epicmap/validate.ts';
 import { resolveFleetConfig, validateFleetConfig, type FleetConfig } from '../setup/fleet-config.ts';
 import { checkEpicReadyForReview, checkStoryMarkdown, parseFrontMatter, type EpicContext } from './validate.ts';
+import type { TeamMember } from '../approval/count.ts';
 
 const argv = process.argv.slice(2);
 const flags = new Map<string, string>();
@@ -24,7 +26,7 @@ for (let i = 0; i < argv.length; i++) {
 }
 const [storyPath, configPath] = pos;
 if (!storyPath) {
-  console.error('usage: node src/dor/cli.ts <story.md> [product-config-overrides.yaml] --epic <epic.md> --map <epic-map.yaml> --map-label <label|none> --map-approved-version <n>');
+  console.error('usage: node src/dor/cli.ts <story.md> [product-config-overrides.yaml] --epic <epic.md> --map <epic-map.yaml> --map-label <label|none> --map-approved-version <n> --team <team.yaml>');
   process.exit(2);
 }
 const config = resolveConfig(configPath ? (parse(readFileSync(configPath, 'utf8')) as ConfigOverrides) : {});
@@ -60,6 +62,14 @@ if (flags.get('--fleet')) {
     console.error(`fleet config invalid:\n  ${fleetErrors.join('\n  ')}`);
     process.exit(2);
   }
+}
+if (flags.get('--team')) {
+  const team = parse(readFileSync(flags.get('--team')!, 'utf8')) as TeamMember[];
+  if (!Array.isArray(team)) {
+    console.error('team file must be a YAML list of {id, role}');
+    process.exit(2);
+  }
+  ctx.team = team;
 }
 const markdown = readFileSync(storyPath, 'utf8');
 if (!ctx.epic_markdown) {

@@ -48,6 +48,13 @@ A phase is one dependency layer of an approved epic map: the longest chain of de
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `fleet.uxDesigner` | bool, agent id, or unset | unset | Optional UX Designer. Off when unset. When set, Flow brings the UX Designer into grooming for a story that adds a new screen ([ux-grooming.md](ux-grooming.md)). |
+## Approvals
+
+Who may approve a grooming item is a per-product rule. The checker is in [approval.md](approval.md).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `approval_rule.roles` | list of role names | `product_owner` | Roles whose approval of a grooming item counts. A team member whose role is not listed does not count. |
 
 ## Deploy
 <!-- rule-owner: dale -->

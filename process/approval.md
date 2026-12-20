@@ -1,0 +1,72 @@
+<!-- rule-owner: agent -->
+# Approvals from the right people
+
+An approval of a grooming item (an epic, an epic map, or another versioned item the product team signs) counts
+only when it comes from the right person and only for the item's current version. This file is the rule the
+reference checker applies. Later slices may use the same count; they do not change it.
+
+## Product approval rule
+
+Each product stores `approval_rule.roles` in the Product Portal (see [tunables.md](tunables.md)): the roles
+whose approval counts. Role names are whatever the product team uses. The default is `product_owner`.
+
+The product also stores a **team**: members, each with an id and a role. Registration seeds the team from the
+PM (`product_owner`) and the tech lead (`tech_lead`) unless a team is given.
+
+## Who may change the team or the approval rule
+
+Only a signed-in person may change a product's team (`PUT /api/products/:id/team`) or its product config,
+including `approval_rule` (`PUT /api/products/:id/config`).
+
+- The **product owner on that product's team** (a team member whose role is `product_owner`) may change the team and the
+  approval rule.
+- The **recorded owner**, the signed-in person who registered the product, may change them only while **no
+  product owner is on the team**, so they can set the team up at the start.
+- Once a product owner is on the team, only a product owner may change the team or the approval rule. A recorded
+  owner who is not a product owner may not, including after a product owner removes them from the team.
+
+Other team members, such as the tech lead or a designer, may not change the team or the approval rule. Anyone not
+signed in gets 401. A signed-in person who may not make the change gets 403.
+
+Registration may set the team only for a signed-in person, and only for their own team: the signed-in person
+must be on the team they give. A signed-in `POST /api/products` records the caller as the product's owner, and so does
+the signed-in registration route `/portal-api/products`, which does not take a team from the body. `POST /api/products` from someone
+not signed in ignores a `team` in the body and seeds the team from the PM and the tech lead.
+
+## When an approval counts
+
+An approval records the member id, the role they approve as, the item, and the item version they approved.
+
+It **counts** only when all of these hold. The first that fails decides the class:
+
+1. **Member.** The id is a member of this product's team. Anyone else, and any agent identity, is `ignored`.
+2. **Role held.** The recorded role equals that member's role on the team. A person cannot approve for a role
+   they do not hold (`ignored`).
+3. **Role required.** That role is one of `approval_rule.roles`. A team member whose role the rule does not
+   require is `ignored`.
+4. **Current version.** The recorded version equals the item's current version. A lower stamp is `stale` and
+   does not count. A higher stamp is `invalid`.
+
+A member without the required role does not count. A required approver approving an older version does not
+count. The right role approving the current version counts.
+
+The checker fails closed: a missing team, an empty approval rule, or an unknown item counts nothing.
+
+Ready checks use this same count. A story signature counts toward Ready only when this checker would count it
+for the product team and the current story version. The roles that may sign Ready are the product's
+`dor.signers` roles ([definition-of-ready.md](definition-of-ready.md)).
+
+The gate that only approved epics move on uses this same count
+([grooming.md](grooming.md#only-approved-epics-move-on)). An epic or epic map with no counting approval for its
+current version cannot be broken into stories.
+
+## Reference implementation
+
+`portal/src/approval/count.ts` classifies one approval. The portal API records items and approvals and reports
+which approvals count:
+
+- `GET` / `PUT /api/products/:id/team`
+- `POST /api/products/:id/items` and `PUT .../items/:itemId` (current version)
+- `POST` / `GET /api/products/:id/items/:itemId/approvals`
+
+Any harness may reimplement the checker; this rule is the contract.
