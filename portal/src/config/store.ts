@@ -56,7 +56,7 @@ export class FileConfigStore implements ConfigStore {
   private readonly dir: string;
   constructor(dir: string) { this.dir = dir; }
   private file(productId: string) {
-    if (!/^[a-z0-9][a-z0-9-]{1,62}$/.test(productId)) throw new Error('invalid product id');
+    if (productId !== '__defaults__' && !/^[a-z0-9][a-z0-9-]{1,62}$/.test(productId)) throw new Error('invalid product id');
     return join(this.dir, `${productId}.config.json`);
   }
   async history(productId: string): Promise<ConfigVersion[]> {

@@ -6,6 +6,10 @@ import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { MemorySessionStore } from '../src/session.ts';
 import { MapCommentStore } from '../src/maps/comments.ts';
+import { FileConfigStore } from '../src/config/store.ts';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { renderMapHtml } from '../../packages/map-design-system/src/render.ts';
 import { readFileSync } from 'node:fs';
 
@@ -203,5 +207,31 @@ test('portal serves the interactive epic map to a signed-in team member', async 
     assert.match(initHtml, /href="\/ui\/products\/widget-shop\/maps\/epic-40-engagement-loop"/);
     assert.match(initHtml, /min-width: 1100px/);
     assert.match(initHtml, /Phase 1/);
+  } finally { server.close(); }
+});
+
+test('registering a product works when the portal uses the file config store', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'portal-maps-'));
+  const server = createPortal({
+    registry: new InMemoryProductRegistry(),
+    configs: new FileConfigStore(dir),
+    apps: [],
+    inspector: unconfiguredInspector,
+    actor: () => 'pat.po',
+  });
+  await new Promise<void>((r) => server.listen(0, r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const reg = await fetch(base + '/api/products', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'Widget Shop',
+        repos: ['example-org/widget-shop'],
+        techLead: 'tl.lee',
+        pm: 'pat.po',
+        team,
+      }),
+    });
+    assert.equal(reg.status, 201, await reg.text());
   } finally { server.close(); }
 });
