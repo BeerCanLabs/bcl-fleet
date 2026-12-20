@@ -248,9 +248,8 @@ node scripts/pack-intent-map.mjs [outDir=dist/packages]   # -> dist/packages/int
 ```
 
 The package holds the skill's `SKILL.md`, `references/`, `cli/`, `core/`, `render/`, `schemas/`, `tests/`
-and `examples/`, unchanged, under `vendor/intent-map/`, plus three files the fleet adds at the package root:
-`factory/intent-map/skill.yaml` (the factory manifest), `factory/intent-map/intent_map.py` (the Python entry) and
-`factory/intent-map/test_vendored_intent_map.py` (runs the skill's own tests, which sit under `vendor/`).
+and `examples/`, unchanged, at the package root, plus two files the fleet adds beside them:
+`factory/intent-map/skill.yaml` (the factory manifest) and `factory/intent-map/intent_map.py` (the Python entry).
 `--skill-dir` packs another copy of the skill, such as the latest `main` downloaded at install time, and `--commit`
 records that copy's commit in the manifest comment. The entry defines five tools:
 
@@ -262,16 +261,22 @@ records that copy's commit in the manifest comment. The entry defines five tools
 A person with the `skills.register` privilege registers the package on the factory, for example with
 `factory skill register dist/packages/intent-map-3.0.0.tar.gz`. The install does not register skills.
 
-**The factory's skill check and the package layout.** The factory checks a registered package offline and refuses
+**The factory's skill check refuses the package.** The factory checks a registered package offline and refuses
 one that hard-codes an outside web address. The check skips documentation, tests, examples and a top-level
 `vendor/` folder. The unchanged skill hard-codes four such addresses: `$schema: https://json-schema.org/...` in
 `schemas/epic-map-v3.schema.json`, `schemas/initiative-map-v1.schema.json` and `schemas/map-theme-v1.schema.json`,
 and the SVG namespace `http://www.w3.org/2000/svg` in `render/svg.py`. With the skill's files at the package root,
-the check refused the package for those four lines (checked December 20, 2026 with the check script from the
-factory repository, `landing-zones/aws/codebuild.tf`, `skill_check.py`). With the same unchanged files under
-`vendor/intent-map/`, the check passes, and the skill's 115 tests run through the fleet's test runner. No file of
-the skill is changed. The skill's instructions name `python3 cli/map.py` relative to the skill's own folder, which
-in the package is `vendor/intent-map/`; the factory tools run the skill's code directly and do not need that path.
+the check refuses the package for those four lines (checked December 20, 2026 with the check script from the
+factory repository, `landing-zones/aws/codebuild.tf`, `skill_check.py`, at factory `origin/main` `ed9591f`).
+
+An earlier commit on this branch moved the unchanged skill under `vendor/intent-map/`, and the check then passed.
+That is not a fix. The factory's `docs/SKILLS.md` ("Directory Layout & Vendoring") defines `vendor/` as the place
+for pure-Python third-party packages the skill depends on, and the check puts `vendor/` on `sys.path` for that
+reason. The intent map skill is the skill itself, not a dependency of it, so putting it under `vendor/` only hides
+it from the network check. The package therefore keeps the skill's files at the package root, and the check's
+refusal stands as an open gap: `intent-map` cannot pass the factory's skill check while the unchanged skill names
+those addresses. Changing the skill is not allowed, and changing the factory's check is a factory platform change
+that this repo does not make. No file of the skill is changed.
 
 Passing the check does not by itself make `intent-map` adoptable: the package still has to be registered, pass the
 factory's checks on that factory, and be approved by a factory admin. Until then Archie still receives the intent
@@ -292,7 +297,8 @@ Archie plans with: the Product Portal sends its `SKILL.md` to Archie with each P
 1. **Sync into the repo.** `node scripts/sync-intent-map.mjs` reads the latest commit on `main` of
    `BeerCanLabs/intent-map`, replaces `skills/intent-map` with that commit's whole tree, unchanged, and records
    the full commit and time in `skills/intent-map/SOURCE.md`. It also updates the commit and skill version
-   recorded in the installer's definition, the published fleet definition and `factory/intent-map/skill.yaml`.
+   recorded in the installer's definition and `factory/intent-map/skill.yaml`. The published fleet definition
+   names only the skill id and version, which do not change between intent-map commits.
    `--check` only reports whether the vendored copy is the latest. The sync never changes a file of the skill.
 2. **Resolve at install time.** The one command, `factory fleet install`, `factory fleet upgrade` and
    `factory fleet status` each look up the latest commit on `main` of `BeerCanLabs/intent-map` from GitHub.
@@ -303,12 +309,16 @@ Archie plans with: the Product Portal sends its `SKILL.md` to Archie with each P
    - The Product Portal sends Archie the `SKILL.md` of the copy resolved this way, so Archie plans with the latest
      intent map even when the repo's vendored copy is older.
 3. **When it runs.** On every install, upgrade and status run, and every time the Product Portal starts an Archie
-   run for a PRD (a lookup is reused for a few minutes). The sync into the repo runs when someone or a scheduled
-   job runs it; the fleet's CI has no schedule, so it is not what keeps an installed fleet current. The install-time
-   resolution is.
+   run for a PRD (a lookup is reused for a few minutes). Nothing updates in the background between those runs, and
+   nothing on a schedule. The sync into the repo runs when someone runs it; the fleet's CI has no schedule.
+   Resolving a newer intent map downloads it to the machine that runs the command or the portal, and the portal
+   sends its `SKILL.md` to Archie. It does not put that commit on the factory as an adopted skill (see
+   "Registering the package on the factory" below).
 4. **When the latest version can't be fetched.** When GitHub cannot be reached, refuses, or returns something that
-   is not the commit it named, the run uses the newest copy it already has: a copy downloaded by an earlier run
-   when that is newer than the vendored copy, otherwise the vendored copy. The run carries on and reports that the
+   is not the commit it named, the run uses the newest copy it already has: the copy an earlier run downloaded as
+   the latest `main`, when the vendored copy is still the one that was vendored when that copy was downloaded;
+   otherwise the vendored copy. A vendored copy
+   synced after the download is preferred, because the downloaded copy is then older. The run carries on and reports that the
    latest intent map could not be checked, with the reason. `BCL_INTENT_MAP_UPDATE=off` turns the lookup off and
    uses the vendored copy. `BCL_INTENT_MAP_SOURCE=<folder>` points at a local clone of `BeerCanLabs/intent-map`
    instead of GitHub.
