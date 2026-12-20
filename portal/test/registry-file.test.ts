@@ -88,17 +88,16 @@ test('two products claiming the same repo, a repo listed twice, or an invalid te
 });
 
 test('a change that cannot be written is undone, and later changes still save', async () => {
-  const { chmodSync } = await import('node:fs');
+  // products.json replaced by a directory: the rename that replaces it fails, even when tests run as root.
+  const { rmSync, mkdirSync } = await import('node:fs');
   const d = dir();
   const a = new FileProductRegistry(d);
   await a.register(ok);
-  chmodSync(d, 0o500);
-  try {
-    await assert.rejects(a.register({ ...ok, name: 'Second', repos: ['example-org/second'] }));
-    await assert.rejects(a.setTeam('pantry-list', [{ id: 'user:pat.po', role: 'product_owner' }, { id: 'user:tl.lee', role: 'tech_lead' }]));
-  } finally {
-    chmodSync(d, 0o700);
-  }
+  rmSync(join(d, 'products.json'));
+  mkdirSync(join(d, 'products.json'));
+  await assert.rejects(a.register({ ...ok, name: 'Second', repos: ['example-org/second'] }));
+  await assert.rejects(a.setTeam('pantry-list', [{ id: 'user:pat.po', role: 'product_owner' }, { id: 'user:tl.lee', role: 'tech_lead' }]));
+  rmSync(join(d, 'products.json'), { recursive: true });
   assert.deepEqual(await a.listIds(), ['pantry-list']);
   assert.equal((await a.get('pantry-list'))?.team.length, 1);
   assert.equal(await a.productForRepo('example-org/second'), null);
