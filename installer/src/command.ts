@@ -13,13 +13,14 @@ import { companyOf } from '../../fleet/company.ts';
 import { agentId, planFleet, renderPlan, selectedRoles } from './plan.ts';
 import { collectAnswers, parseAnswers, type PromptIo } from './prompts.ts';
 import { redact } from './secrets.ts';
-import { loadRecord, loadSavedDefinition, saveDefinition, saveRecord, saveSnapshot } from './store.ts';
+import { loadRecord, saveDefinition, saveRecord, saveSnapshot } from './store.ts';
 import { renderStatus, statusFleet } from './status.ts';
 import type { Answers, FleetDefinition, InstallRecord } from './types.ts';
 import { EXIT } from './types.ts';
 import { normalizeFactoryUrl } from './url.ts';
 import { renderVerify, verifyFleet } from './verify.ts';
 import { detectCloud, renderCloud, type CloudDetection } from './cloud.ts';
+import { prepareIntentMap, type PreparedIntentMap } from './intent-map.ts';
 
 export interface CommandIo {
   stdout: { write(text: string): void; isTTY?: boolean };
@@ -43,25 +44,42 @@ export interface CommandCtx {
   pollMs?: number;
 }
 
+
+/** Archie gets the resolved intent map version. */
+function withIntentMapVersion(definition: FleetDefinition, version: string): FleetDefinition {
+  if (!version || version === 'unknown') return definition;
+  return {
+    ...definition,
+    roles: definition.roles.map((r) => r.role !== 'archie' ? r : {
+      ...r, skills: r.skills.map((s) => s.id === 'intent-map' ? { ...s, version } : s),
+    }),
+  };
+}
+
 function out(io: CommandIo, text: string) { io.stdout.write(redact(text)); }
 function err(io: CommandIo, text: string) { io.stderr.write(redact(text)); }
 
-const SIX_ROLES = ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'];
 
-async function resolveDefinition(o: FleetArgs, record: InstallRecord | null, factory: string, env?: NodeJS.ProcessEnv): Promise<FleetDefinition> {
+async function resolveDefinition(o: FleetArgs, _record: InstallRecord | null, factory: string, env?: NodeJS.ProcessEnv): Promise<FleetDefinition> {
   if (o.definition) return loadDefinitionFile(resolve(o.definition));
-  if (record) {
-    const saved = loadSavedDefinition(factory, record.definitionVersion, env);
-    // A definition saved by an earlier install may list fewer agents; the one install path always uses all six.
-    if (saved && SIX_ROLES.every((r) => saved.roles.some((x) => x.role === r))) return saved;
-  }
+  // An earlier install saved the definition it used. A later run uses the definition this copy of the fleet ships,
+  // so a changed fleet (for example Archie moving from epic-map to intent-map) reaches a factory installed earlier.
+  // The saved copy is used only when this copy ships no published definition.
   try { return loadPublishedDefinition(); } catch {
     return buildDefinition({ commit: gitCommit() });
   }
 }
 
+/** A token held in the environment, the same one the one-command install uses. Never printed. */
+function envToken(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const raw = env.FACTORY_TOKEN || env.FACTORY_OPERATOR_TOKEN;
+  return raw && raw.trim() ? raw.trim() : undefined;
+}
+
 async function sessionTransport(factory: string, o: FleetArgs, io: CommandIo, ctx: CommandCtx): Promise<FactoryTransport> {
   if (ctx.request) return { request: ctx.request, waitRun: ctx.waitRun };
+  const held = envToken(ctx.env);
+  if (held) return httpTransport(factory, held, ctx.fetch ?? fetch);
   const discovery = await discoverAuth(factory, { fetch: ctx.fetch, say: (t) => err(io, `${t}\n`) });
   err(io, `Factory auth: ${discovery.methods.join(', ')}\n`);
   const authDeps: AuthDeps = {
@@ -171,7 +189,8 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   err(io, `Signed in as ${admit.actor}; admit-agents check passed.\n`);
   const cloud = await detectCloud({ transport, factoryUrl: factory, given: o.cloud, env: ctx.env });
 
-  const definition = await resolveDefinition(o, record, factory, ctx.env);
+  const intentMap = await prepareIntentMap(ctx.env ?? process.env);
+  const definition = withIntentMapVersion(await resolveDefinition(o, record, factory, ctx.env), intentMap.resolution.copy.version);
   const answersRaw = await answersFor(o, definition, transport, io, ctx, record, factory);
   const answers: Answers = { ...answersRaw, agents: definition.roles.map((r) => r.role) };
   const ids = selectedRoles(definition, answers).map((r) => agentId(answers.company, r.role));
@@ -202,6 +221,8 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
     } else if (!o.json) {
       out(io, `\n${renderCloud(cloud)}${renderEarlier(earlier)}${renderFinley(finley)}`);
     }
+    report.intentMap = intentMap.json;
+    if (!o.json && !ctx.oneCommand) out(io, `${intentMap.line}\n`);
     if (o.json && !ctx.oneCommand) out(io, `${JSON.stringify(report, null, 2)}\n`);
     return plan.summary.blocked ? EXIT.check : EXIT.ok;
   }
@@ -240,12 +261,13 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   const setup = await setupReport(transport, answers.company, definition);
   report.setup = { finley: setup.finley, agents: setup.agents };
   report.cloud = cloud;
+  report.intentMap = intentMap.json;
   code = setupExit(code, setup.finley, setup.agents.some((a) => !a.model));
   if (ctx.oneCommand) {
-    ctx.oneCommand.say(oneCommandSummary(factory, admit.actor, applied.status, applied.humanSteps, `${renderCloud(cloud)}${setup.text}`, code));
+    ctx.oneCommand.say(`${oneCommandSummary(factory, admit.actor, applied.status, applied.humanSteps, `${renderCloud(cloud)}${setup.text}`, code)}\n${intentMap.line}${intentMap.packageLine}`);
     ctx.oneCommand.onResult?.({ code, company: answers.company });
   } else if (!o.json) {
-    out(io, `\n${renderCloud(cloud)}${setup.text}`);
+    out(io, `\n${renderCloud(cloud)}${setup.text}${intentMap.line}${intentMap.packageLine}\n`);
   }
   if (o.json && !ctx.oneCommand) out(io, `${JSON.stringify(report, null, 2)}\n`);
   return code;
@@ -276,7 +298,8 @@ async function statusCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: Comm
   const transport = await sessionTransport(factory, o, io, ctx);
   const admit = await checkAdmitAgents(transport);
   if (!admit.actor) throw new Error('not signed in');
-  const definition = await resolveDefinition(o, record, factory, ctx.env);
+  const intentMap = await prepareIntentMap(ctx.env ?? process.env);
+  const definition = withIntentMapVersion(await resolveDefinition(o, record, factory, ctx.env), intentMap.resolution.copy.version);
   const report = await statusFleet({ transport, definition, record });
   const cloud = await detectCloud({ transport, factoryUrl: factory, given: o.cloud, env: ctx.env });
   const payload: Record<string, unknown> = { command: 'status', status: report, factoryRelease: await factoryRelease(transport), cloud };
@@ -299,7 +322,8 @@ async function statusCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: Comm
   }
   const setup = await setupReport(transport, record.company, definition);
   payload.setup = { finley: setup.finley, agents: setup.agents };
-  if (!o.json) out(io, `\n${setup.text}`);
+  payload.intentMap = intentMap.json;
+  if (!o.json) out(io, `\n${setup.text}${intentMap.line}${intentMap.packageLine}\n`);
   if ((setup.finley.status !== 'available' || setup.agents.some((a) => !a.model)) && code === EXIT.ok) code = EXIT.check;
   if (o.json) out(io, `${JSON.stringify(payload, null, 2)}\n`);
   return code;

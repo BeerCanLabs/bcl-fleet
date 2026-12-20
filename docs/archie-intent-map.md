@@ -25,11 +25,11 @@ the run, and records the result honestly, including failures.
 - The draft lives in memory only. A portal restart loses it, while map revisions are kept on disk.
 - "Send comments to Archie" on a map page also revises the map with portal code labelled "Archie"
   (`portal/src/maps/revise.ts`).
-- The installer gives Archie the fleet's `epic-map` skill, not the intent map skill.
+- The install gives Archie the intent map skill `intent-map` 3.0.0 (the latest `BeerCanLabs/intent-map` `main`, vendored at `1525ddb`), in place of the fleet's `epic-map` skill ([install-path.md](it/install-path.md)). The factory can only adopt a skill registered in its skill catalog. This repo builds a factory package for `intent-map` 3.0.0 from the whole skill, with the unchanged skill's files at the package root, but the factory's skill check refuses that package because the unchanged skill hard-codes `json-schema.org` and `www.w3.org` ([install-path.md](it/install-path.md), "Archie's intent map skill package").
 
 ## The intent map skill
 
-The intent map skill is `intent-map` in `BeerCanLabs/intent-map` (checked at `09fc35e`, December 20,
+The intent map skill is `intent-map` in `BeerCanLabs/intent-map` (checked at `1525ddb`, December 20,
 2026). The fleet's `skills/epic-map` and `skills/initiative-map` say their authoring source is that repo.
 The skill says the agent that picks it up owns the breakdown: it reads the PRD and decides the outcome, the
 demonstrations, the slices, the merge points and the phases, and writes them in the map data contract
@@ -66,9 +66,45 @@ Flow handoff use. A wrong id is reported plainly as "Archie (`<archie>`) is not 
 - `submittedBy`: the member's factory actor
 - `product`: `{ "id", "name", "kind", "purpose", "repos", "board" }`
 - `prd`: the PRD text as submitted
-- `skill`: `{ "id": "intent-map", "source": "BeerCanLabs/intent-map", "instructions": <the intent map skill's SKILL.md> }`.
+- `skill`: `{ "id": "intent-map", "source": "BeerCanLabs/intent-map", "commit": <intent-map commit>,
+  "instructions": <the intent map skill's SKILL.md>, "files": { <path>: <content>, ... },
+  "filesArchive": { "format", "paths", "sha256", "data" } }`.
   The instructions travel with the request so Archie has the skill for this run even when the skill is not
-  adopted on Archie in the factory.
+  adopted on Archie in the factory. `SKILL.md` sends the agent to `references/` for the breakdown rules,
+  classification, data contract, lanes, phases and visual standards, and to `python3 cli/map.py` to classify,
+  derive, validate, convert and render maps. So `files` carries those files unchanged, by their path in the
+  skill: every file in `references/` and `cli/`. The files `cli/map.py` runs (`core/`, `render/` and
+  `schemas/`) are also sent, unchanged, but not as text: together with `SKILL.md` they are about 260 KiB as
+  JSON, and the factory accepts a wake body of up to 256 KiB (`MAX_BODY`, factory
+  `packages/control-plane/src/app.ts`), even with no PRD. Instead they travel in `skill.filesArchive`:
+  `{ "format": "json-map-gzip-base64", "paths": [...], "sha256": <hex>, "data": <base64> }`. `data` is the
+  base64 of the gzip of a JSON object that maps each path (`core/validate.py`, `render/themes/default.json`, ...)
+  to that file's unchanged text; `paths` lists those paths and `sha256` is the SHA-256 of the JSON object before
+  gzip. Compressed this way, those 17 files are about 61 KiB, and a wake with `SKILL.md`, `references/`, `cli/`
+  and the archive is about 120 KiB with the GA test PRD. Archie unpacks it with Python 3 standard library only,
+  into the folder where it writes `SKILL.md` and `files`:
+
+  ```python
+  import base64, gzip, hashlib, json, os
+  archive = skill["filesArchive"]
+  raw = gzip.decompress(base64.b64decode(archive["data"]))
+  assert hashlib.sha256(raw).hexdigest() == archive["sha256"]
+  for path, text in json.loads(raw).items():
+      os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+      with open(path, "w", encoding="utf-8") as f:
+          f.write(text)
+  ```
+
+  `message` tells Archie this, and the files it writes are the skill's files byte for byte. The fleet does not
+  change any file of the skill to make it fit.
+  When a large PRD leaves less room, the portal leaves parts out in this order, and names every file it left out
+  in `skill.filesOmitted`: first `filesArchive` (the files `cli/map.py` runs), then `cli/`, then `references/`.
+  `SKILL.md` is always sent. If the PRD is so large that even `SKILL.md` and the PRD do not fit under the limit,
+  the portal does not call the factory, and the Archie run is recorded as failed: "The PRD and the intent map
+  skill are too large to send to Archie: the factory accepts at most 256 KiB."
+  Without `filesArchive`, Archie can read the references and the CLI source, but running `python3 cli/map.py`
+  fails (`No module named 'core'`). Those files then reach Archie only if the skill is adopted on it in the
+  factory, or if Archie fetches the public `BeerCanLabs/intent-map` repository at `skill.commit` itself.
 - `reply`: how to return the map (section 2)
 - `message`: a plain sentence saying the member gave Archie this PRD and asking Archie to turn it into an
   intent map with the intent map skill and return the map data in its final reply.
