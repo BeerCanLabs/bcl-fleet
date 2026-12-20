@@ -18,10 +18,12 @@ export interface MapComment {
   id: string;
   productId: string;
   mapId: string;
+  revision: number;
   target: CommentTarget;
   author: string;
   text: string;
   createdAt: string;
+  sentToArchie: boolean;
 }
 
 export class CommentError extends Error {
@@ -87,10 +89,25 @@ export class MapCommentStore {
     writeFileSync(path, JSON.stringify({ comments }, null, 2));
   }
 
-  list(productId: string, mapId: string, team: TeamMember[], actor: string): MapComment[] {
+  list(productId: string, mapId: string, team: TeamMember[], actor: string, revision?: number): MapComment[] {
     assertCanComment(team, actor);
     this.load(productId);
-    return structuredClone(this.comments.get(key(productId, mapId)) ?? []);
+    const list = this.comments.get(key(productId, mapId)) ?? [];
+    const filtered = revision == null ? list : list.filter((c) => (c.revision ?? 1) === revision);
+    return structuredClone(filtered.map((c) => this.normalize(c)));
+  }
+
+  unsent(productId: string, mapId: string, team: TeamMember[], actor: string, revision: number): MapComment[] {
+    return this.list(productId, mapId, team, actor, revision).filter((c) => !c.sentToArchie);
+  }
+
+  markSent(productId: string, mapId: string, revision: number): void {
+    this.load(productId);
+    const list = this.comments.get(key(productId, mapId)) ?? [];
+    for (const comment of list) {
+      if ((comment.revision ?? 1) === revision) comment.sentToArchie = true;
+    }
+    this.save(productId);
   }
 
   add(opts: {
@@ -100,6 +117,7 @@ export class MapCommentStore {
     actor: string;
     target: CommentTarget;
     text: string;
+    revision?: number;
   }): MapComment {
     assertCanComment(opts.team, opts.actor);
     assertNoSecrets({ text: opts.text, target: opts.target, actor: opts.actor });
@@ -117,10 +135,12 @@ export class MapCommentStore {
       id: randomUUID(),
       productId: opts.productId,
       mapId: opts.mapId,
+      revision: opts.revision && opts.revision > 0 ? opts.revision : 1,
       target: { kind, id },
       author: opts.actor,
       text,
       createdAt: new Date().toISOString(),
+      sentToArchie: false,
     };
     const k = key(opts.productId, opts.mapId);
     const list = this.comments.get(k) ?? [];
@@ -128,5 +148,13 @@ export class MapCommentStore {
     this.comments.set(k, list);
     this.save(opts.productId);
     return structuredClone(comment);
+  }
+
+  private normalize(comment: MapComment): MapComment {
+    return {
+      ...comment,
+      revision: comment.revision ?? 1,
+      sentToArchie: Boolean(comment.sentToArchie),
+    };
   }
 }

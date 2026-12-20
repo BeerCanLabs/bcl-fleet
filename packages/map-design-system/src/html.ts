@@ -11,6 +11,17 @@ export interface PageComments {
   mapId: string;
   actor: string;
   commentsUrl: string;
+  sendUrl?: string;
+  revision?: number;
+  readOnly?: boolean;
+}
+
+export interface PageRevision {
+  viewing: number;
+  current: number;
+  summary: string[];
+  history: Array<{ revision: number; href: string; current: boolean }>;
+  canSend: boolean;
 }
 
 export interface PageLinks {
@@ -19,6 +30,7 @@ export interface PageLinks {
   epicHrefs?: Record<string, string>;
   comments?: PageComments;
   mapsHref?: string;
+  revision?: PageRevision;
 }
 
 function linesHtml(lines: string[], cls: string): string {
@@ -208,6 +220,12 @@ h1 { margin: 0 0 8px; font-size: 24px; line-height: 1.25; overflow-wrap: anywher
 .map .epic-comment { position: absolute; z-index: 2; font-size: 11px; padding: 2px 6px; }
 #comment-epic { margin: 0 0 12px; }
 .epic-link { font-weight: 700; }
+.revision-box { position: sticky; top: 0; z-index: 2; margin: 0 0 16px; padding: 0 0 12px; border-bottom: 1px solid #e7e5e4; background: #fff; }
+.revision-box h2 { margin: 0 0 8px; font-size: 16px; }
+.revision-box ul { margin: 0 0 8px; padding-left: 18px; }
+.revision-box .history { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.revision-box button { font: inherit; cursor: pointer; }
+.revision-error { color: #b91c1c; font-size: 12px; }
 @media (max-width: 960px) {
   html, body { min-width: 0; }
   .page { grid-template-columns: 1fr; min-width: 0; }
@@ -297,11 +315,13 @@ const SCRIPT = `
       html += '<div class="comment" data-comment="' + c.id + '"><div class="who">' + escapeHtml(c.author) +
         '</div><div class="when">' + escapeHtml(c.createdAt) + '</div><p>' + escapeHtml(c.text) + '</p></div>';
     }
-    if (commentsCfg) {
+    if (commentsCfg && !commentsCfg.readOnly) {
       html += '<form class="comment-form"><label>Leave a comment<textarea name="text" required maxlength="2000"></textarea></label>' +
         '<button type="submit">Comment</button><p class="comment-error" hidden></p></form>';
     }
+    var panelTop = panel.scrollTop;
     thread.innerHTML = html;
+    panel.scrollTop = panelTop;
     var form = thread.querySelector('form');
     if (form) form.addEventListener('submit', function (ev) {
       ev.preventDefault();
@@ -381,6 +401,25 @@ const SCRIPT = `
     return fetch(commentsCfg.commentsUrl, { credentials: 'same-origin' })
       .then(function (res) { return res.ok ? res.json() : { comments: [] }; })
       .then(function (body) { comments = body.comments || []; paintAnchors(); });
+  }
+  var sendBtn = document.getElementById('send-archie');
+  if (sendBtn && commentsCfg && commentsCfg.sendUrl) {
+    sendBtn.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      var err = document.getElementById('revision-error');
+      fetch(commentsCfg.sendUrl, { method: 'POST', credentials: 'same-origin' })
+        .then(function (res) { return res.json().then(function (body) { return { ok: res.ok, body: body }; }); })
+        .then(function (out) {
+          if (!out.ok) {
+            if (err) {
+              err.hidden = false;
+              err.textContent = (out.body && (out.body.errors || [out.body.error])) ? (out.body.errors || [out.body.error]).join(' ') : 'Could not send the comments to Archie.';
+            }
+            return;
+          }
+          if (out.body && out.body.href) location.href = out.body.href;
+        });
+    });
   }
   function sorted() {
     return cards.slice().sort(function (a, b) {
@@ -543,6 +582,25 @@ export function renderHtml(map: NormalizedMap, layout: MapLayout, theme: MapThem
   const source = embed(JSON.stringify(map.source, null, 2));
   const themeJson = embed(canonicalTheme(theme));
   const commentsJson = links.comments ? embed(JSON.stringify(links.comments)) : '';
+  const revision = links.revision;
+  const revisionBox = revision
+    ? `<div class="revision-box" id="revision-box">` +
+      `<p class="meta">Revision ${revision.viewing} of ${revision.current}</p>` +
+      `<h2>What changed</h2>` +
+      `<ul>${revision.summary.map((line) => `<li>${esc(line)}</li>`).join('')}</ul>` +
+      (revision.viewing !== revision.current
+        ? `<p class="hint">You are viewing an earlier revision. The current map is revision ${revision.current}.</p>`
+        : '') +
+      `<p class="history">${revision.history.map((item) =>
+        item.revision === revision.viewing
+          ? `<span>Revision ${item.revision}</span>`
+          : `<a href="${esc(item.href)}">Revision ${item.revision}</a>`,
+      ).join('')}</p>` +
+      (revision.canSend
+        ? `<p><button type="button" id="send-archie">Send comments to Archie</button></p><p class="revision-error" id="revision-error" hidden></p>`
+        : '') +
+      `</div>`
+    : '';
   const hint = map.kind === 'epic-map'
     ? (links.comments
       ? 'Select a demo, slice, or dependency to read it in the sidebar and leave a comment.'
@@ -573,6 +631,7 @@ export function renderHtml(map: NormalizedMap, layout: MapLayout, theme: MapThem
     `<path d="M0 0 L8 4 L0 8 Z" fill="${theme.colors.arrow}"/></marker></defs>${arrows}</svg>\n` +
     labels + phases + cards + commentPins +
     `\n</div>\n</main>\n<aside class="panel" id="detail-panel" aria-live="polite">\n` +
+    revisionBox +
     `<p class="hint" id="detail-hint">${hint}</p>\n` +
     details +
     `\n</aside>\n</div>\n` +

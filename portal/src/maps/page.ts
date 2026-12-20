@@ -3,6 +3,7 @@
 import { renderMapHtml, type PageLinks } from '../../../packages/map-design-system/src/render.ts';
 import { escapeHtml } from '../ui/html.ts';
 import { getCatalogMap, listCatalogMaps, parentInitiative, type CatalogMap } from './catalog.ts';
+import { MapRevisionStore, revisionMap, type MapRevision } from './revisions.ts';
 
 export function mapsIndexPage(opts: {
   productId: string;
@@ -28,30 +29,72 @@ export function mapsIndexPage(opts: {
 <body>
   <p><a href="/ui/setup">Set up a product</a></p>
   <h1>Maps for ${escapeHtml(opts.productName)}</h1>
-  <p>Signed in as ${escapeHtml(opts.actor)}. Open a map to review it. Any team member can comment on epics, slices, demos, and dependencies.</p>
+  <p>Signed in as ${escapeHtml(opts.actor)}. Open a map to review it. Any team member can comment on epics, slices, demos, and dependencies. Send those comments to Archie to publish a revised epic map.</p>
   <ul>${items}</ul>
 </body>
 </html>
 `;
 }
 
+function revisionHref(productId: string, mapId: string, revision: number, current: number): string {
+  if (revision === current) return `/ui/products/${productId}/maps/${mapId}`;
+  return `/ui/products/${productId}/maps/${mapId}/revisions/${revision}`;
+}
+
+function revisionLinks(productId: string, mapId: string, viewing: MapRevision, history: MapRevision[], current: number): PageLinks['revision'] {
+  return {
+    viewing: viewing.revision,
+    current,
+    summary: viewing.summary,
+    history: history.map((item) => ({
+      revision: item.revision,
+      href: revisionHref(productId, mapId, item.revision, current),
+      current: item.revision === current,
+    })),
+    canSend: viewing.revision === current,
+  };
+}
+
 export function renderPortalMap(opts: {
   productId: string;
   mapId: string;
   actor: string;
+  revision?: number;
+  revisions?: MapRevisionStore;
 }): string | null {
   const found = getCatalogMap(opts.mapId);
   if (!found) return null;
+  const revisions = opts.revisions ?? new MapRevisionStore();
+  let data = found.data;
+  let revision: MapRevision | null = null;
+  let history: MapRevision[] = [];
+  if (found.map.kind === 'epic-map') {
+    history = revisions.list(opts.productId, opts.mapId);
+    const current = history[history.length - 1]!;
+    revision = opts.revision == null ? current : revisions.get(opts.productId, opts.mapId, opts.revision);
+    data = revision.data;
+  }
   const links: PageLinks = {
     mapsHref: `/ui/products/${opts.productId}/maps`,
     comments: {
       productId: opts.productId,
       mapId: opts.mapId,
       actor: opts.actor,
-      commentsUrl: `/api/products/${opts.productId}/maps/${opts.mapId}/comments`,
+      commentsUrl: revision
+        ? `/api/products/${opts.productId}/maps/${opts.mapId}/comments?revision=${revision.revision}`
+        : `/api/products/${opts.productId}/maps/${opts.mapId}/comments`,
+      sendUrl: revision && revision.revision === history[history.length - 1]?.revision
+        ? `/api/products/${opts.productId}/maps/${opts.mapId}/send-to-archie`
+        : undefined,
+      revision: revision?.revision,
+      readOnly: Boolean(revision && revision.revision !== history[history.length - 1]?.revision),
     },
   };
-  if (found.map.kind === 'initiative-map') {
+  if (revision) {
+    links.revision = revisionLinks(opts.productId, opts.mapId, revision, history, history[history.length - 1]!.revision);
+  }
+  const map = revision ? revisionMap(revision) : found.map;
+  if (map.kind === 'initiative-map') {
     const epicHrefs: Record<string, string> = {};
     const raw = found.data as { epics?: Array<{ id?: string; epic_map?: string }> };
     for (const epic of raw.epics ?? []) {
@@ -67,9 +110,24 @@ export function renderPortalMap(opts: {
       links.initiativeTitle = parent.map.title;
     }
   }
-  return renderMapHtml(found.data, undefined, links);
+  return renderMapHtml(data, undefined, links);
 }
 
 export function catalogMapOrNull(mapId: string): CatalogMap | null {
   return getCatalogMap(mapId);
+}
+
+export function portalMapForComments(opts: {
+  productId: string;
+  mapId: string;
+  revision?: number;
+  revisions: MapRevisionStore;
+}): CatalogMap | null {
+  const found = getCatalogMap(opts.mapId);
+  if (!found) return null;
+  if (found.map.kind !== 'epic-map') return found;
+  const revision = opts.revision == null
+    ? opts.revisions.current(opts.productId, opts.mapId)
+    : opts.revisions.get(opts.productId, opts.mapId, opts.revision);
+  return { ...found, data: revision.data, map: revisionMap(revision) };
 }

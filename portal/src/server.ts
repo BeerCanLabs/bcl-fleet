@@ -37,7 +37,9 @@ import { GroomingWorkspace } from './grooming/workspace.ts';
 import { formatBreakdown } from './grooming/breakdown.ts';
 import { MapCommentStore, type CommentTarget } from './maps/comments.ts';
 import { getCatalogMap, targetExists } from './maps/catalog.ts';
-import { mapsIndexPage, renderPortalMap } from './maps/page.ts';
+import { mapsIndexPage, portalMapForComments, renderPortalMap } from './maps/page.ts';
+import { MapRevisionStore } from './maps/revisions.ts';
+import { reviseEpicMapFromComments } from './maps/revise.ts';
 
 export interface PortalDeps {
   registry: InMemoryProductRegistry;
@@ -66,6 +68,7 @@ export interface PortalDeps {
   approvals?: InMemoryApprovalStore;
   grooming?: GroomingWorkspace;
   comments?: MapCommentStore;
+  revisions?: MapRevisionStore;
 }
 
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
@@ -112,7 +115,7 @@ function errorBody(err: unknown) {
 function statusFor(err: unknown): number {
   if (err instanceof AccessLayerError) return err.status;
   const code = (err as { code?: string }).code;
-  if (code === 'item_not_found' || code === 'grooming_not_found' || code === 'grooming_forbidden' || code === 'comment_forbidden' || code === 'comment_not_found') return 404;
+  if (code === 'item_not_found' || code === 'grooming_not_found' || code === 'grooming_forbidden' || code === 'comment_forbidden' || code === 'comment_not_found' || code === 'revision_not_found') return 404;
   if (code === 'epic_unapproved') return 409;
   if (code && /invalid|rejected|not_found/.test(code)) return 400;
   return 500;
@@ -187,6 +190,7 @@ export function createPortal(deps: PortalDeps) {
   const grooming = deps.grooming ?? new GroomingWorkspace({ approvals: deps.approvals });
   const approvals = deps.approvals ?? grooming.approvals;
   const comments = deps.comments ?? new MapCommentStore();
+  const revisions = deps.revisions ?? new MapRevisionStore();
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://portal.local');
@@ -255,9 +259,29 @@ export function createPortal(deps: PortalDeps) {
             actor: session.principal,
           }));
         }
-        const page = renderPortalMap({ productId: product.productId, mapId: parts[4] ?? '', actor: session.principal });
-        if (!page) return send(res, 404, { error: 'not_found' });
-        return html(res, 200, page);
+        const mapId = parts[4] ?? '';
+        let revision: number | undefined;
+        if (parts.length === 7 && parts[5] === 'revisions') {
+          revision = Number(parts[6]);
+          if (!Number.isInteger(revision) || revision < 1) return send(res, 404, { error: 'not_found' });
+        } else if (parts.length !== 5) {
+          return send(res, 404, { error: 'not_found' });
+        }
+        try {
+          const page = renderPortalMap({
+            productId: product.productId,
+            mapId,
+            actor: session.principal,
+            revision,
+            revisions,
+          });
+          if (!page) return send(res, 404, { error: 'not_found' });
+          return html(res, 200, page);
+        } catch (err) {
+          const code = (err as { code?: string }).code;
+          if (code === 'revision_not_found' || code === 'revision_invalid') return send(res, 404, { error: 'not_found' });
+          throw err;
+        }
       }
 
       if (req.method === 'GET' && url.pathname === '/ui/admin/settings') {
@@ -433,13 +457,22 @@ export function createPortal(deps: PortalDeps) {
         const actor = session?.principal ?? deps.actor(req);
         const team = product.team ?? [];
         const mapId = parts[4] ?? '';
-        const catalog = getCatalogMap(mapId);
+        const requested = url.searchParams.get('revision');
+        const revision = requested ? Number(requested) : undefined;
+        if (requested && (!Number.isInteger(revision) || (revision ?? 0) < 1))
+          return send(res, 400, { error: 'comment_invalid', errors: ['revision must be a positive integer'] });
+        const catalog = portalMapForComments({ productId: id, mapId, revision, revisions }) ?? getCatalogMap(mapId);
         if (!catalog) return send(res, 404, { error: 'not_found' });
+        const currentRevision = catalog.map.kind === 'epic-map'
+          ? (revision ?? revisions.current(id, mapId).revision)
+          : 1;
         if (req.method === 'GET') {
-          const list = comments.list(id, mapId, team, actor);
-          return send(res, 200, { productId: id, mapId, comments: list });
+          const list = comments.list(id, mapId, team, actor, catalog.map.kind === 'epic-map' ? currentRevision : undefined);
+          return send(res, 200, { productId: id, mapId, revision: currentRevision, comments: list });
         }
         if (req.method === 'POST') {
+          if (catalog.map.kind === 'epic-map' && currentRevision !== revisions.current(id, mapId).revision)
+            return send(res, 409, { error: 'comment_invalid', errors: ['comment on the current epic map revision'] });
           const input = (await jsonBody(req)) as { target?: CommentTarget; text?: string };
           const target = {
             kind: String(input.target?.kind ?? '') as CommentTarget['kind'],
@@ -454,9 +487,57 @@ export function createPortal(deps: PortalDeps) {
             actor,
             target,
             text: String(input.text ?? ''),
+            revision: currentRevision,
           });
           return send(res, 201, comment);
         }
+      }
+
+      if (parts[3] === 'maps' && parts[5] === 'revisions' && parts.length === 6 && req.method === 'GET') {
+        const actor = session?.principal ?? deps.actor(req);
+        const team = product.team ?? [];
+        comments.list(id, parts[4] ?? '', team, actor);
+        const mapId = parts[4] ?? '';
+        const catalog = getCatalogMap(mapId);
+        if (!catalog || catalog.map.kind !== 'epic-map') return send(res, 404, { error: 'not_found' });
+        const list = revisions.list(id, mapId);
+        return send(res, 200, {
+          productId: id,
+          mapId,
+          current: list[list.length - 1]!.revision,
+          revisions: list.map((r) => ({
+            revision: r.revision,
+            summary: r.summary,
+            publishedBy: r.publishedBy,
+            publishedAt: r.publishedAt,
+          })),
+        });
+      }
+
+      if (parts[3] === 'maps' && parts[5] === 'send-to-archie' && parts.length === 6 && req.method === 'POST') {
+        const actor = session?.principal ?? deps.actor(req);
+        const team = product.team ?? [];
+        const mapId = parts[4] ?? '';
+        const catalog = getCatalogMap(mapId);
+        if (!catalog || catalog.map.kind !== 'epic-map') return send(res, 404, { error: 'not_found' });
+        const current = revisions.current(id, mapId);
+        const pending = comments.unsent(id, mapId, team, actor, current.revision);
+        const revised = reviseEpicMapFromComments(current.data, pending);
+        const published = revisions.publish({
+          productId: id,
+          mapId,
+          data: revised.data,
+          summary: revised.summary,
+          publishedBy: 'archie',
+        });
+        comments.markSent(id, mapId, current.revision);
+        return send(res, 201, {
+          productId: id,
+          mapId,
+          revision: published.revision,
+          summary: published.summary,
+          href: `/ui/products/${id}/maps/${mapId}`,
+        });
       }
 
       if (req.method === 'GET' && parts[3] === 'team' && parts.length === 4)
@@ -621,6 +702,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     configs: new FileConfigStore(dataDir),
     settings: new FileAdminSettingsStore(dataDir),
     comments: new MapCommentStore({ dataDir }),
+    revisions: new MapRevisionStore({ dataDir }),
     apps: [], // supply from instance config
     inspector: unconfiguredInspector,
     actor: () => 'local-dev',
