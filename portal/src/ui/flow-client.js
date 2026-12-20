@@ -213,9 +213,8 @@
   var REGIONS = {
     aws: ['us-east-1', 'us-east-2', 'us-west-2', 'eu-west-1', 'eu-central-1'],
     gcp: ['us-central1', 'us-east1', 'us-west1', 'europe-west1'],
-    azure: ['eastus', 'westus2', 'westeurope'],
   };
-  var CLOUD_NAMES = { aws: 'AWS', gcp: 'Google Cloud (GCP)', azure: 'Azure' };
+  var CLOUD_NAMES = { aws: 'AWS', gcp: 'Google Cloud (GCP)' };
   var DRAFT_LABELS = { 'already-adopted': 'Already adopted DRAFT', 'want-to-adopt': 'Want to adopt DRAFT', 'no-draft': 'No DRAFT' };
 
   function fleetQuestions() {
@@ -302,7 +301,7 @@
       say('Which cloud does the fleet use for new products?');
       var cur = f.cloud.target;
       var list = keepButton(cur, CLOUD_NAMES[cur] || cur, function () { fleetNext('cloud'); });
-      ['aws', 'gcp', 'azure'].forEach(function (c) {
+      ['aws', 'gcp'].forEach(function (c) {
         if (c === cur) return;
         list.push({ label: CLOUD_NAMES[c], value: c, go: function () { cloudChanged(c); } });
       });
@@ -312,7 +311,7 @@
   };
   FLEET.region = pickQuestion('region', 'cloud.region', 'Which region should new products use by default?', function () {
     var t = f.cloud.target;
-    return (REGIONS[t] || [].concat(REGIONS.aws, REGIONS.gcp, REGIONS.azure)).map(function (r) { return { label: r, value: r }; });
+    return (REGIONS[t] || [].concat(REGIONS.aws, REGIONS.gcp)).map(function (r) { return { label: r, value: r }; });
   }, { field: 'Another region', check: function (v) { return SLUG.test(v) ? '' : 'A region is a lowercase slug, like us-east-1.'; } });
   FLEET.environment = pickQuestion('environment', 'cloud.environment', 'What is the default environment name for new products?', function () {
     return ['devspace', 'dev', 'test', 'staging', 'prod'].map(function (e) { return { label: e, value: e }; });
@@ -774,17 +773,13 @@
   handlers.people = {
     ask: function () {
       if (sub === 'pm') {
-        say('Who is the product manager?');
+        say('Who is the product manager? Pick from people who have signed in to the portal or are already on a product team. Someone who is not listed needs to sign in to the portal once, and then appears here.');
         chips(peopleButtons(function (p) { a.pm = p; finishPeople(); }, a.pm));
-        nameField({ label: 'Another login or directory id', stripAt: true, check: function (v) { return HANDLE.test(v) ? '' : 'A login or directory id, like sam or pat.lee.'; },
-          go: function (v) { a.pm = v; finishPeople(); } });
         markAsk();
         return;
       }
-      say('Who is the tech lead?');
+      say('Who is the tech lead? Pick from people who have signed in to the portal or are already on a product team. Someone who is not listed needs to sign in to the portal once, and then appears here.');
       chips(peopleButtons(function (p) { a.techLead = p; sub = 'pm'; handlers.people.ask(); saveAnswers(); }, a.techLead));
-      nameField({ label: 'Another login or directory id', stripAt: true, check: function (v) { return HANDLE.test(v) ? '' : 'A login or directory id, like sam or pat.lee.'; },
-        go: function (v) { a.techLead = v; sub = 'pm'; handlers.people.ask(); saveAnswers(); } });
       markAsk();
     },
   };

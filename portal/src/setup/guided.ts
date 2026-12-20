@@ -34,7 +34,7 @@ function unique(values: (string | undefined)[]): string[] {
 }
 
 /** Repos, repo owners and people the portal already knows, for the chat's pick lists. */
-export function setupChoices(products: KnownProduct[], settings: FleetAdminSettings, principal: string): SetupChoices {
+export function setupChoices(products: KnownProduct[], settings: FleetAdminSettings, principal: string, signedIn: string[] = []): SetupChoices {
   const repos = unique(products.flatMap((p) => p.repos ?? [])).filter((r) => REPO.test(r));
   const orgs = unique([
     settings.new_product.github_org,
@@ -43,6 +43,7 @@ export function setupChoices(products: KnownProduct[], settings: FleetAdminSetti
   ]);
   const people = unique([
     principal,
+    ...signedIn,
     ...products.flatMap((p) => [p.pm, p.techLead, p.owner, ...(p.team ?? []).map((m) => m.id)]),
   ]);
   return { repos, orgs, people };
