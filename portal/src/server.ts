@@ -13,6 +13,7 @@ import { type ReviewRoundRecord, startReviewRound } from './config/review-round.
 import { InMemoryProductRegistry } from './registry/product.ts';
 import { type IdentityApp, identitiesFor, installLinks } from './github/identities.ts';
 import { type InstallationInspector, validateRepos } from './github/validate.ts';
+import { type ChargeLedger, finishRun, InMemoryChargeLedger } from './cost/charges.ts';
 
 export interface PortalDeps {
   registry: InMemoryProductRegistry;
@@ -23,6 +24,9 @@ export interface PortalDeps {
   actor: (req: IncomingMessage) => string;
   /** Last resolved settings per product, used when the store is unreachable. */
   lastResolved?: LastResolvedLog;
+  /** Listed optional modules. Cost charging runs only when this includes `cost`. Default: none. */
+  modules?: string[];
+  charges?: ChargeLedger;
 }
 
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
@@ -49,6 +53,7 @@ export function createPortal(deps: PortalDeps) {
   const resolver = new ConfigResolver(deps.configs, deps.lastResolved ?? new InMemoryLastResolvedLog());
   const rounds = new Map<string, ReviewRoundRecord[]>();
 
+  const charges = deps.charges ?? new InMemoryChargeLedger();
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://portal.local');
@@ -75,7 +80,21 @@ export function createPortal(deps: PortalDeps) {
         });
         return send(res, decision.action === 'hold' ? 400 : 200, decision);
       }
-      if (parts[0] !== 'api' || parts[1] !== 'products') return send(res, 404, { error: 'not_found' });
+      if (parts[0] !== 'api') return send(res, 404, { error: 'not_found' });
+
+      if (parts[1] === 'runs' && req.method === 'POST' && parts[2] === 'finish' && parts.length === 3) {
+        const result = await finishRun((await body(req)) as never, {
+          registry: deps.registry,
+          ledger: charges,
+          modules: deps.modules,
+        });
+        return send(res, 200, result);
+      }
+      if (parts[1] === 'cost-centers' && req.method === 'GET' && parts[3] === 'charges' && parts.length === 4) {
+        const costCenter = decodeURIComponent(parts[2] ?? '');
+        return send(res, 200, { costCenter, charges: await charges.listByCostCenter(costCenter) });
+      }
+      if (parts[1] !== 'products') return send(res, 404, { error: 'not_found' });
 
       if (req.method === 'GET' && parts.length === 2)
         return send(res, 200, await deps.registry.list());
@@ -124,7 +143,8 @@ export function createPortal(deps: PortalDeps) {
       return send(res, 404, { error: 'not_found' });
     } catch (err) {
       const code = (err as { code?: string }).code;
-      send(res, code && /invalid|rejected|unavailable/.test(code) ? 400 : 500, errorBody(err));
+      const status = code === 'product_not_found' ? 404 : code && /invalid|rejected|required|unavailable/.test(code) ? 400 : 500;
+      send(res, status, errorBody(err));
     }
   });
 }
@@ -143,5 +163,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     apps: [], // supply from instance config
     inspector: unconfiguredInspector,
     actor: () => 'local-dev',
+    modules: (process.env.PORTAL_MODULES ?? '').split(',').map((s) => s.trim()).filter(Boolean),
+    charges: new InMemoryChargeLedger(),
   }).listen(port, () => console.log(`portal stub on http://localhost:${port}`));
 }
