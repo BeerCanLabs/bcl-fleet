@@ -23,6 +23,17 @@ import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 
+async function signInForTeam(base: string, principal: string) {
+  const res = await fetch(base + '/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ principal, returnTo: '/ui/setup' }),
+    redirect: 'manual',
+  });
+  return { cookie: (res.headers.get('set-cookie') ?? '').split(';')[0]! };
+}
+
+
 const prdMd = readFileSync(new URL('../../process/templates/examples/prd.example.md', import.meta.url), 'utf8');
 const skillMd = readFileSync(new URL('../../skills/archie-groom/SKILL.md', import.meta.url), 'utf8');
 const groomingMd = readFileSync(new URL('../../process/grooming.md', import.meta.url), 'utf8');
@@ -209,6 +220,7 @@ test('API: unapproved breakdown is refused; approved epic becomes stories; other
   try {
     const regA = await fetch(base + '/api/products', {
       method: 'POST',
+      headers: await signInForTeam(base, 'pat.po'),
       body: JSON.stringify({
         name: 'Widget Shop',
         repos: ['example-org/widget-shop'],
@@ -220,6 +232,7 @@ test('API: unapproved breakdown is refused; approved epic becomes stories; other
     assert.equal(regA.status, 201);
     const regB = await fetch(base + '/api/products', {
       method: 'POST',
+      headers: await signInForTeam(base, 'other.pm'),
       body: JSON.stringify({
         name: 'Other Shop',
         repos: ['example-org/other-shop'],
@@ -286,6 +299,7 @@ test('API: epic approval needs a signed-in session and records the signed-in per
   try {
     const reg = await fetch(base + '/api/products', {
       method: 'POST',
+      headers: await signInForTeam(base, 'pat.po'),
       body: JSON.stringify({ name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'tl.lee', pm: 'pat.po', team: teamA }),
     });
     assert.equal(reg.status, 201);
@@ -315,5 +329,46 @@ test('API: epic approval needs a signed-in session and records the signed-in per
     assert.equal(approvedBody.epic.memberId, 'pat.po');
     const broken = await fetch(base + '/api/products/widget-shop/grooming/epics/1/breakdown', { method: 'POST', headers: po });
     assert.equal(broken.status, 200);
+  } finally { server.close(); }
+});
+
+test('API: breakdown stories carry layer and api_contract (#85 head)', async () => {
+  const grooming = new GroomingWorkspace();
+  const server = createPortal({
+    registry: new InMemoryProductRegistry(),
+    configs: new InMemoryConfigStore(),
+    apps: [],
+    inspector: unconfiguredInspector,
+    actor: () => 'pat.po',
+    grooming,
+  });
+  await new Promise<void>((r) => server.listen(0, r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const reg = await fetch(base + '/api/products', {
+      method: 'POST',
+      headers: await signInForTeam(base, 'pat.po'),
+      body: JSON.stringify({ name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'tl.lee', pm: 'pat.po', team: teamA }),
+    });
+    assert.equal(reg.status, 201);
+    const po = await signIn(base, 'pat.po');
+    assert.equal((await fetch(base + '/api/products/widget-shop/grooming/propose', { method: 'POST', headers: po, body: JSON.stringify({ prd: prdMd }) })).status, 201);
+    assert.equal((await fetch(base + '/api/products/widget-shop/grooming/epics/1/approve', { method: 'POST', headers: po })).status, 201);
+    const broken = await fetch(base + '/api/products/widget-shop/grooming/epics/1/breakdown', { method: 'POST', headers: po });
+    assert.equal(broken.status, 200);
+    const out = (await broken.json()) as { stories: Array<{ title: string; markdown: string }> };
+    assert.ok(out.stories.length >= 2);
+    const front = parseFrontMatter(out.stories.find((s) => s.title === 'Orders API')!.markdown) as Record<string, unknown>;
+    assert.equal(front.layer, 'backend');
+    assert.deepEqual(front.api_contract, { role: 'defines', name: 'Orders API' });
+    const ui = out.stories.filter((s) => s.title !== 'Orders API');
+    assert.ok(ui.length >= 1);
+    for (const s of ui) {
+      const fm = parseFrontMatter(s.markdown) as Record<string, unknown>;
+      assert.equal(fm.layer, 'frontend', s.title);
+      const contract = fm.api_contract as { role: string; defined_by?: string };
+      assert.equal(contract.role, 'consumes', s.title);
+      assert.ok(contract.defined_by, s.title);
+    }
   } finally { server.close(); }
 });

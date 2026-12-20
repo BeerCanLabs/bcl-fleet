@@ -13,6 +13,17 @@ import { holdsDecisionAuthority } from '../src/approval/authority.ts';
 import { ArchieIntakeStore } from '../src/intake/store.ts';
 import { DraftStore } from '../src/intake/drafts.ts';
 
+async function signInForTeam(base: string, principal: string) {
+  const res = await fetch(base + '/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ principal, returnTo: '/ui/setup' }),
+    redirect: 'manual',
+  });
+  return { cookie: (res.headers.get('set-cookie') ?? '').split(';')[0]! };
+}
+
+
 const team = [
   { id: 'pat.po', role: 'product_owner' },
   { id: 'tl.lee', role: 'tech_lead' },
@@ -61,6 +72,7 @@ async function signIn(base: string, principal: string) {
 async function register(base: string, members = team) {
   const reg = await fetch(base + '/api/products', {
     method: 'POST',
+    headers: await signInForTeam(base, 'pat.po'),
     body: JSON.stringify({
       name: 'Widget Shop',
       repos: ['example-org/widget-shop'],

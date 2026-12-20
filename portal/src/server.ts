@@ -1031,10 +1031,18 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         catch { defaultOverrides = {}; }
         const config = resolveConfig(defaultOverrides);
         const raw = (await body(req)) as Record<string, unknown>;
+        // Only a signed-in person may set the team, and only for their own team.
+        // Someone not signed in cannot set team; the team is seeded from the PM and tech lead.
+        if (!session) delete raw.team;
+        else if (Array.isArray(raw.team) && !(raw.team as TeamMember[]).some((m) => m && m.id === session.principal)) {
+          return send(res, 403, { error: 'forbidden', errors: ['the signed-in person must be on the team they register'] });
+        }
         const errors = unknownRegistrationKeys(raw, COST_PRODUCT_FIELDS).map((k) => `unknown field ${k}`);
         const extra = applyModuleFields(await fleetFor(), raw, errors);
         if (errors.length) throw new RegistrationError(errors);
-        const product = await deps.registry.register(coreRegistration(raw), config.repos.max_per_product, extra);
+        const registration = coreRegistration(raw);
+        if (session) registration.owner = session.principal;
+        const product = await deps.registry.register(registration, config.repos.max_per_product, extra);
         if (st.ns) {
           await (costFn(st.ns, 'requestBilling') as (input: unknown, d: unknown) => Promise<unknown>)(
             { productId: product.productId, requestedBy: product.pm },
@@ -1292,10 +1300,19 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         });
       }
 
+      // Team and config changes: a signed-in member of this product's team. If the product has no team yet,
+      // the signed-in person who registered it, when that is recorded.
+      const mayManageTeam = (who: string): boolean => {
+        const members = product.team ?? [];
+        if (members.length > 0) return members.some((m) => m.id === who);
+        return Boolean(product.owner) && product.owner === who;
+      };
       if (req.method === 'GET' && parts[3] === 'team' && parts.length === 4)
         return send(res, 200, { productId: id, team: product.team });
       if (req.method === 'PUT' && parts[3] === 'team' && parts.length === 4) {
         if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!mayManageTeam(session.principal))
+          return send(res, 403, { error: 'forbidden', errors: ['only a member of this product team may change the team'] });
         const bodyTeam = (await body(req)) as { team?: TeamMember[] };
         const updated = await deps.registry.setTeam(id, bodyTeam.team ?? []);
         return send(res, 200, { productId: id, team: updated.team });
@@ -1414,7 +1431,10 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (req.method === 'GET' && parts[3] === 'config')
         return send(res, 200, { productId: id, version: latest?.version ?? 0, overrides: latest?.overrides ?? {}, resolved: config });
       if (req.method === 'PUT' && parts[3] === 'config') {
-        const v = await deps.configs.put(id, (await body(req)) as ConfigOverrides, session?.principal ?? deps.actor(req));
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!mayManageTeam(session.principal))
+          return send(res, 403, { error: 'forbidden', errors: ['only a member of this product team may change the product config'] });
+        const v = await deps.configs.put(id, (await body(req)) as ConfigOverrides, session.principal);
         return send(res, 200, { productId: id, version: v.version });
       }
       if (req.method === 'POST' && parts[3] === 'review-rounds') {

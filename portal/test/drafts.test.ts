@@ -12,6 +12,17 @@ import { DraftStore } from '../src/intake/drafts.ts';
 import { GroomingWorkspace } from '../src/grooming/workspace.ts';
 import { validateMap } from '../../packages/map-design-system/src/validate.ts';
 
+async function signInForTeam(base: string, principal: string) {
+  const res = await fetch(base + '/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ principal, returnTo: '/ui/setup' }),
+    redirect: 'manual',
+  });
+  return { cookie: (res.headers.get('set-cookie') ?? '').split(';')[0]! };
+}
+
+
 const prdMd = readFileSync(new URL('../../process/templates/examples/prd.example.md', import.meta.url), 'utf8');
 const multiMd = readFileSync(new URL('../../process/templates/examples/prd-multi.example.md', import.meta.url), 'utf8');
 
@@ -59,6 +70,7 @@ async function signIn(base: string, principal: string, returnTo = '/ui/products'
 async function registerWidget(base: string) {
   const res = await fetch(base + '/api/products', {
     method: 'POST',
+    headers: await signInForTeam(base, 'pat.po'),
     body: JSON.stringify({
       name: 'Widget Shop',
       repos: ['example-org/widget-shop'],

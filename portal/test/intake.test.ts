@@ -10,6 +10,17 @@ import { InMemoryAdminSettingsStore } from '../src/admin/store.ts';
 import { ArchieIntakeStore } from '../src/intake/store.ts';
 import { GroomingWorkspace } from '../src/grooming/workspace.ts';
 
+async function signInForTeam(base: string, principal: string) {
+  const res = await fetch(base + '/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ principal, returnTo: '/ui/setup' }),
+    redirect: 'manual',
+  });
+  return { cookie: (res.headers.get('set-cookie') ?? '').split(';')[0]! };
+}
+
+
 const prdMd = readFileSync(new URL('../../process/templates/examples/prd.example.md', import.meta.url), 'utf8');
 
 async function withPortal() {
@@ -50,6 +61,7 @@ async function signIn(base: string, principal: string, returnTo = '/ui/products'
 async function registerWidget(base: string) {
   const res = await fetch(base + '/api/products', {
     method: 'POST',
+    headers: await signInForTeam(base, 'pat.po'),
     body: JSON.stringify({
       name: 'Widget Shop',
       repos: ['example-org/widget-shop'],

@@ -13,6 +13,17 @@ import { join } from 'node:path';
 import { renderMapHtml } from '../../packages/map-design-system/src/render.ts';
 import { readFileSync } from 'node:fs';
 
+async function signInForTeam(base: string, principal: string) {
+  const res = await fetch(base + '/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ principal, returnTo: '/ui/setup' }),
+    redirect: 'manual',
+  });
+  return { cookie: (res.headers.get('set-cookie') ?? '').split(';')[0]! };
+}
+
+
 const team = [
   { id: 'pat.po', role: 'product_owner' },
   { id: 'tl.lee', role: 'tech_lead' },
@@ -77,6 +88,7 @@ test('a team member can comment on a demo and a dependency; comments stay anchor
     const cookie = await signIn(base, 'pat.po');
     const reg = await fetch(base + '/api/products', {
       method: 'POST',
+      headers: await signInForTeam(base, 'pat.po'),
       body: JSON.stringify({
         name: 'Widget Shop',
         repos: ['example-org/widget-shop'],
@@ -136,6 +148,7 @@ test('any team member can comment on an epic or a slice; another team cannot rea
   try {
     await fetch(base + '/api/products', {
       method: 'POST',
+      headers: await signInForTeam(base, 'pat.po'),
       body: JSON.stringify({
         name: 'Widget Shop',
         repos: ['example-org/widget-shop'],
@@ -146,6 +159,7 @@ test('any team member can comment on an epic or a slice; another team cannot rea
     });
     await fetch(base + '/api/products', {
       method: 'POST',
+      headers: await signInForTeam(base, 'other.pm'),
       body: JSON.stringify({
         name: 'Other Shop',
         repos: ['example-org/other-shop'],
@@ -186,6 +200,7 @@ test('portal serves the interactive epic map to a signed-in team member', async 
   try {
     await fetch(base + '/api/products', {
       method: 'POST',
+      headers: await signInForTeam(base, 'pat.po'),
       body: JSON.stringify({
         name: 'Widget Shop',
         repos: ['example-org/widget-shop'],
@@ -230,6 +245,7 @@ test('registering a product works when the portal uses the file config store', a
   try {
     const reg = await fetch(base + '/api/products', {
       method: 'POST',
+      headers: await signInForTeam(base, 'pat.po'),
       body: JSON.stringify({
         name: 'Widget Shop',
         repos: ['example-org/widget-shop'],

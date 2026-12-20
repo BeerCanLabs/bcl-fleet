@@ -11,6 +11,17 @@ import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 
+async function signInForTeam(base: string, principal: string) {
+  const res = await fetch(base + '/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ principal, returnTo: '/ui/setup' }),
+    redirect: 'manual',
+  });
+  return { cookie: (res.headers.get('set-cookie') ?? '').split(';')[0]! };
+}
+
+
 const example = readFileSync(new URL('../../process/templates/examples/story.example.md', import.meta.url), 'utf8');
 const epicMd = readFileSync(new URL('../../process/templates/examples/epic.example.md', import.meta.url), 'utf8');
 const mapYaml = readFileSync(new URL('../../process/templates/examples/epic-map-40.yaml', import.meta.url), 'utf8');
@@ -135,6 +146,7 @@ test('API: quality loop applies each product Ready rules', async () => {
   try {
     const regA = await fetch(base + '/api/products', {
       method: 'POST',
+      headers: await signInForTeam(base, 'pat.po'),
       body: JSON.stringify({
         name: 'Widget Shop',
         repos: ['example-org/widget-shop'],
@@ -147,6 +159,7 @@ test('API: quality loop applies each product Ready rules', async () => {
 
     const regB = await fetch(base + '/api/products', {
       method: 'POST',
+      headers: await signInForTeam(base, 'pat.po'),
       body: JSON.stringify({
         name: 'Solo Shop',
         repos: ['example-org/solo-shop'],
@@ -158,6 +171,7 @@ test('API: quality loop applies each product Ready rules', async () => {
     assert.equal(regB.status, 201);
     const put = await fetch(base + '/api/products/solo-shop/config', {
       method: 'PUT',
+      headers: await signInForTeam(base, 'pat.po'),
       body: JSON.stringify({
         dor: {
           signers: [{ role: 'product_owner', lenses: ['product', 'design', 'architecture', 'security', 'testability'], min: 1 }],

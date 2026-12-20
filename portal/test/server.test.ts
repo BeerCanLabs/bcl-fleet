@@ -10,6 +10,17 @@ import { FileConfigStore, InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { InMemoryAdminSettingsStore } from '../src/admin/store.ts';
 
+async function signInForTeam(base: string, principal: string) {
+  const res = await fetch(base + '/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ principal, returnTo: '/ui/setup' }),
+    redirect: 'manual',
+  });
+  return { cookie: (res.headers.get('set-cookie') ?? '').split(';')[0]! };
+}
+
+
 test('register, configure, links and checks over HTTP', async () => {
   const server = createPortal({
     registry: new InMemoryProductRegistry(),
@@ -32,12 +43,12 @@ test('register, configure, links and checks over HTTP', async () => {
     assert.equal(out.installLinks.length, 3);
     const bad = await fetch(base + '/api/products', { method: 'POST', body: JSON.stringify({ name: 'x' }) });
     assert.equal(bad.status, 400);
-    const put = await fetch(base + '/api/products/widget-shop/config', { method: 'PUT', body: JSON.stringify({ review: { juror_count: 0 } }) });
+    const put = await fetch(base + '/api/products/widget-shop/config', { method: 'PUT', headers: await signInForTeam(base, 'pm'), body: JSON.stringify({ review: { juror_count: 0 } }) });
     assert.equal(put.status, 200);
     const cfg = (await (await fetch(base + '/api/products/widget-shop/config')).json()) as { version: number; resolved: { review: { juror_count: number } } };
     assert.equal(cfg.version, 1);
     assert.equal(cfg.resolved.review.juror_count, 0);
-    const secret = await fetch(base + '/api/products/widget-shop/config', { method: 'PUT', body: JSON.stringify({ dor: { template: 'AKIA' + 'A'.repeat(16) } }) });
+    const secret = await fetch(base + '/api/products/widget-shop/config', { method: 'PUT', headers: await signInForTeam(base, 'pm'), body: JSON.stringify({ dor: { template: 'AKIA' + 'A'.repeat(16) } }) });
     assert.equal(secret.status, 400);
     const checks = (await (await fetch(base + '/api/products/widget-shop/checks')).json()) as Array<{ allGreen: boolean }>;
     assert.equal(checks[0]?.allGreen, false);
@@ -51,7 +62,7 @@ test('register, configure, links and checks over HTTP', async () => {
     assert.equal(missing.status, 404);
     const linksOff = (await (await fetch(base + '/api/products/widget-shop/install-links')).json()) as Array<{ identity: string }>;
     assert.deepEqual(linksOff.map((l) => l.identity), ['flow', 'cody', 'rev']);
-    const enableUx = await fetch(base + '/api/products/widget-shop/config', { method: 'PUT', body: JSON.stringify({ fleet: { uxDesigner: {} } }) });
+    const enableUx = await fetch(base + '/api/products/widget-shop/config', { method: 'PUT', headers: await signInForTeam(base, 'pm'), body: JSON.stringify({ fleet: { uxDesigner: {} } }) });
     assert.equal(enableUx.status, 200);
     const linksOn = (await (await fetch(base + '/api/products/widget-shop/install-links')).json()) as Array<{ identity: string }>;
     assert.deepEqual(linksOn.map((l) => l.identity), ['flow', 'cody', 'rev', 'uxDesigner']);
@@ -92,6 +103,7 @@ test('quality settings page, per-product overrides, and the next review round', 
 
     const put = await fetch(base + '/api/products/widget-shop/config', {
       method: 'PUT',
+      headers: await signInForTeam(base, 'pm'),
       body: JSON.stringify({ review: { juror_count: 5, juror_model_tier: 'premium', max_retry_loops: 7 } }),
     });
     assert.equal(put.status, 200);
@@ -116,6 +128,7 @@ test('quality settings page, per-product overrides, and the next review round', 
 
     const secret = await fetch(base + '/api/products/widget-shop/config', {
       method: 'PUT',
+      headers: await signInForTeam(base, 'pm'),
       body: JSON.stringify({ review: { juror_model_tier: 'ghp_' + 'b'.repeat(36) } }),
     });
     assert.equal(secret.status, 400);
@@ -141,6 +154,7 @@ test('registration works with the file config store used by the portal stub', as
     assert.equal(reg.status, 201);
     const put = await fetch(base + '/api/products/widget-shop/config', {
       method: 'PUT',
+      headers: await signInForTeam(base, 'pm'),
       body: JSON.stringify({ review: { juror_count: 4, juror_model_tier: 'standard', max_retry_loops: 5 } }),
     });
     assert.equal(put.status, 200);
