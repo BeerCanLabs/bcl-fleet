@@ -13,6 +13,10 @@ node src/server.ts                          # UI + JSON API stub on :8787
 # Save stores the product and starts a Flow run. For a brand-new product that run creates the repo and board.
 # GET /api/products/:id shows the repo, board, sdlc.yaml commit, Cody/Rev visibility, and Flow's progress.
 node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
+node src/grooming/cli.ts view ../process/templates/examples/story.example.md --role design
+node src/grooming/cli.ts propose ../process/templates/examples/prd.example.md --role product
+node src/grooming/cli.ts breakdown --product widget-shop --epic 1 --data .portal-data   # refused until approved
+node src/quality/cli.ts --product widget-shop --team team.yaml story.md  # quality loop Ready check
 ```
 
 | Area | File | Status |
@@ -22,6 +26,10 @@ node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
 | Secret-shape rejection on every write | `src/secrets/detect.ts` | Done (pattern list; extend per adopter) |
 | Product registration model + registry (`ProductRegistry` from `access/interface.ts`) | `src/registry/product.ts` | In-memory only |
 | DoR checker (schema, observable criteria, signers per config) | `src/dor/` | Done |
+| Quality loop Ready check (each story against the product's own DoR; signatures use the approval count) | `src/quality/` | Done |
+| Grooming role views and explicit-instruction approval posting | `src/grooming/` | Done |
+| Archie proposes epics and an epic map from a PRD | `src/grooming/propose.ts` | Done; proposals stay `proposed` and are shown through the role views |
+| Only approved epics move on; per-product grooming isolation | `src/grooming/gate.ts`, `src/grooming/workspace.ts` | Done; uses the approval count; other teams cannot see a product's grooming |
 | Install links per agent identity (Flow, Cody, Rev, Archie if enabled) | `src/github/identities.ts` | Done; `state` nonce issuing/verification is stubbed (random UUID, not stored) |
 | Green check per identity per repo | `src/github/validate.ts` | Done against the `InstallationInspector` interface |
 | Standalone adapter (app JWT client + `TokenBroker` probe) | `src/github/adapters/standalone.ts` | Wiring done; `AppClient` (JWT signing) is a stub interface for the adopter |
@@ -32,6 +40,7 @@ node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
 | Brand-new product onboarding: create repo, linked board, `sdlc.yaml` first commit, Cody/Rev visibility | `src/setup/new-product.ts` | Flow's run does this after Save. The portal does not create repos or boards |
 | Save hands the product to Flow | `src/setup/flow-run.ts` | Save stores the product and starts a Flow run with the signed-in person's authorization. The product shows progress, result, or a plain failure |
 | Admin settings and new-product plan | `src/ui/html.ts`, `/ui/admin/settings` | Admin saves settings and sees them; a missing setting is named on brand-new product setup. Save uses those saved settings |
+| Approval counting (required role + current version) | `src/approval/` | Done; rule in `process/approval.md` |
 
 Rules this package follows: no secrets in files or config (writes with secret-shaped values return `secret_rejected`),
 no harness host names or ids, every tunable comes from config with code defaults.

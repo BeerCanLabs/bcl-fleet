@@ -1,0 +1,55 @@
+id: sdlc-trio
+version: 0.1.0
+summary: Show a product-team member the grooming view for their role, and post an approval only after that person's explicit instruction in the session.
+needs:
+  access:
+    github: { permissions: { contents: read, issues: write } }
+  models: one
+  config: [product.approval_rule]
+actions:
+  view:
+    inputs:
+      type: object
+      required: [item, role]
+      properties:
+        item: { type: object, description: "grooming item: epic, story, or epic map" }
+        role: { enum: [product, design, engineering] }
+        approval_rule: { type: object, description: "product.approval_rule from the approve slice; roles whose approval counts" }
+    outputs:
+      type: object
+      required: [role, sections, version]
+      properties:
+        role: { enum: [product, design, engineering] }
+        version: { type: string, pattern: "^[0-9a-f]{12}$" }
+        sections: { type: array, items: { type: object, required: [heading, body] } }
+  record-decision:
+    inputs:
+      type: object
+      required: [item, role, decision, actor, explicit_instruction]
+      properties:
+        item: { type: object }
+        role: { enum: [product, design, engineering] }
+        decision: { enum: [approve, na, changes] }
+        actor: { type: string }
+        explicit_instruction: { type: string, description: "the person's typed instruction in this session; required before any post" }
+        note: { type: string }
+    outputs:
+      type: object
+      required: [posted, comment]
+      properties:
+        posted: { type: boolean }
+        comment: { type: string }
+rules:
+  - each role sees only the information that role needs to decide
+  - never post an approval, na, or changes without the person's explicit instruction in this session
+  - a general "looks good" is not an explicit instruction
+  - re-read the item and stamp the current version; never reuse a version from earlier in the session
+  - never apply labels or change statuses
+errors:
+  - role_unknown: the person is not acting in product, design, or engineering
+  - instruction_required: no explicit instruction in this session; nothing was posted
+  - item_changed: the item changed since it was shown; show the change and ask again
+  - secret_rejected: the comment would write a secret
+side_effects: [posts one approval comment on the grooming item, as the signed-in person, only after explicit instruction]
+idempotency: keyed by (item, role, actor, version, decision); a later comment from the same person for the same item and role replaces the earlier one
+reference_implementation: portal/src/grooming (node portal/src/grooming/cli.ts view|record)

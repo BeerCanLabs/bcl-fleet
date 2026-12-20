@@ -8,6 +8,7 @@ that Flow and Cody parse; the Markdown body is for people. The header must match
 | [story.md](story.md) | [story.schema.json](story.schema.json) | [examples/story.example.md](examples/story.example.md) |
 | [epic.md](epic.md) | [epic.schema.json](epic.schema.json) | [examples/epic.example.md](examples/epic.example.md) |
 | [epic-map.yaml](epic-map.yaml) | [epic-map.schema.json](epic-map.schema.json) | [examples/epic-map-986.yaml](examples/epic-map-986.yaml) (with generated [.svg](examples/epic-map-986.svg) and [.md](examples/epic-map-986.md)) |
+| [prd.md](prd.md) | [prd.schema.json](prd.schema.json) | [examples/prd.example.md](examples/prd.example.md) |
 | [phase.md](phase.md) | (none yet) | |
 
 ## How a story is checked

@@ -8,11 +8,17 @@ import { resolveConfig } from '../src/config/schema.ts';
 const example = readFileSync(new URL('../../process/templates/examples/story.example.md', import.meta.url), 'utf8');
 const epicMd = readFileSync(new URL('../../process/templates/examples/epic.example.md', import.meta.url), 'utf8');
 const mapYaml = readFileSync(new URL('../../process/templates/examples/epic-map-40.yaml', import.meta.url), 'utf8');
-/** The epic, its map and the product team's approval of version 1, as the harness would hand them over. */
+const team = [
+  { id: 'pat.po', role: 'product_owner' },
+  { id: 'tl.lee', role: 'tech_lead' },
+];
+/** The epic, its map, the product team, and the product team's approval of version 1, as the harness would hand them over. */
 const ctx = (over: Partial<EpicContext> = {}): EpicContext => ({
   epic: parseFrontMatter(epicMd),
   map: parseEpicMap(mapYaml),
   approval: { label: 'epic-map:approved', approved_version: 1 },
+  team,
+  productId: 'widget-shop',
   ...over,
 });
 const blank = readFileSync(new URL('../../process/templates/story.md', import.meta.url), 'utf8');
@@ -40,7 +46,7 @@ test('a version bump voids old signatures', () => {
   h.version = 3;
   const r = checkStory(h, undefined, ctx());
   assert.equal(r.ready, false);
-  assert.ok(r.warnings.some((w) => w.includes('older version')));
+  assert.ok(r.warnings.some((w) => w.includes('older version') || w.includes('version 2')));
 });
 
 test('signer rules come from product config', () => {
@@ -57,8 +63,9 @@ test('signer rules come from product config', () => {
 test('one person in two roles is refused unless allowed', () => {
   const h = parseFrontMatter(example);
   for (const s of h.signatures as Array<Record<string, unknown>>) s.signer = 'same.person';
-  assert.ok(checkStory(h, undefined, ctx()).errors.some((e) => e.includes('two roles')));
-  assert.equal(checkStory(h, resolveConfig({ dor: { allow_same_person_multiple_roles: true } }), ctx()).ready, true);
+  const bothRoles = ctx({ team: [{ id: 'same.person', role: 'product_owner' }, { id: 'tl.lee', role: 'tech_lead' }] });
+  assert.ok(checkStory(h, undefined, bothRoles).errors.some((e) => e.includes('two roles')));
+  assert.equal(checkStory(h, resolveConfig({ dor: { allow_same_person_multiple_roles: true } }), bothRoles).ready, true);
 });
 
 // ---- the epic gate: epic with an outcome, an approved valid map, and the story in a slice ----

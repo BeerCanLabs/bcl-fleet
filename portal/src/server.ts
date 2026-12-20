@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { type ConfigStore, FileConfigStore } from './config/store.ts';
 import { resolveConfig, type ConfigOverrides } from './config/schema.ts';
-import { InMemoryProductRegistry, slugify } from './registry/product.ts';
+import { InMemoryProductRegistry, slugify, type TeamMember } from './registry/product.ts';
 import { type IdentityApp, identitiesFor, installLinks } from './github/identities.ts';
 import { type InstallationInspector, validateRepos } from './github/validate.ts';
 import {
@@ -28,6 +28,13 @@ import { type AdminSettingsStore, FileAdminSettingsStore, InMemoryAdminSettingsS
 import { fillSettings, settingsFromForm, type FleetAdminSettings } from './admin/schema.ts';
 import { newProductPlan } from './admin/plan.ts';
 import { adminSettingsPage, forbiddenPage, withPortalChrome } from './ui/html.ts';
+import { InMemoryApprovalStore } from './approval/store.ts';
+import type { ApprovalInput } from './approval/count.ts';
+import { parseEpicMap } from './epicmap/validate.ts';
+import { parseFrontMatter, type EpicContext } from './dor/validate.ts';
+import { checkStories, type StoryToCheck } from './quality/loop.ts';
+import { GroomingWorkspace } from './grooming/workspace.ts';
+import { formatBreakdown } from './grooming/breakdown.ts';
 
 export interface PortalDeps {
   registry: InMemoryProductRegistry;
@@ -53,6 +60,8 @@ export interface PortalDeps {
   newProductDefaults?: () => NewProductDefaults | Promise<NewProductDefaults>;
   /** Starts a Flow run with the signed-in person's authorization. The portal never creates repos or boards. */
   flowRunner?: FlowRunner;
+  approvals?: InMemoryApprovalStore;
+  grooming?: GroomingWorkspace;
 }
 
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
@@ -99,7 +108,9 @@ function errorBody(err: unknown) {
 function statusFor(err: unknown): number {
   if (err instanceof AccessLayerError) return err.status;
   const code = (err as { code?: string }).code;
-  if (code && /invalid|rejected/.test(code)) return 400;
+  if (code === 'item_not_found' || code === 'grooming_not_found' || code === 'grooming_forbidden') return 404;
+  if (code === 'epic_unapproved') return 409;
+  if (code && /invalid|rejected|not_found/.test(code)) return 400;
   return 500;
 }
 
@@ -169,7 +180,8 @@ export function createPortal(deps: PortalDeps) {
     firstCommit: commits,
     visibility,
   });
-
+  const grooming = deps.grooming ?? new GroomingWorkspace({ approvals: deps.approvals });
+  const approvals = deps.approvals ?? grooming.approvals;
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://portal.local');
@@ -390,6 +402,148 @@ export function createPortal(deps: PortalDeps) {
         return send(res, 200, installLinks(deps.apps, identitiesFor(config.agents.optional), () => randomUUID()));
       if (req.method === 'GET' && parts[3] === 'checks')
         return send(res, 200, await validateRepos(deps.inspector, identitiesFor(config.agents.optional), product.repos));
+
+      if (req.method === 'GET' && parts[3] === 'team' && parts.length === 4)
+        return send(res, 200, { productId: id, team: product.team });
+      if (req.method === 'PUT' && parts[3] === 'team' && parts.length === 4) {
+        const bodyTeam = (await jsonBody(req)) as { team?: TeamMember[] };
+        const updated = await deps.registry.setTeam(id, bodyTeam.team ?? []);
+        return send(res, 200, { productId: id, team: updated.team });
+      }
+
+      if (parts[3] === 'items') {
+        const team = product.team ?? [];
+        const roles = config.approval_rule.roles;
+        if (req.method === 'POST' && parts.length === 4) {
+          const input = (await jsonBody(req)) as { id?: string; version?: number };
+          const item = approvals.putItem(id, String(input.id ?? ''), Number(input.version ?? 1));
+          return send(res, 201, item);
+        }
+        const itemId = parts[4] ?? '';
+        if (!itemId) return send(res, 404, { error: 'not_found' });
+        if (req.method === 'GET' && parts.length === 5) {
+          const item = approvals.getItem(id, itemId);
+          if (!item) return send(res, 404, { error: 'item_not_found' });
+          return send(res, 200, item);
+        }
+        if (req.method === 'PUT' && parts.length === 5) {
+          const input = (await jsonBody(req)) as { version?: number };
+          const item = approvals.putItem(id, itemId, Number(input.version));
+          return send(res, 200, item);
+        }
+        if (parts[5] === 'approvals' && parts.length === 6) {
+          if (req.method === 'POST') {
+            const input = (await jsonBody(req)) as ApprovalInput;
+            const rec = approvals.record(id, itemId, {
+              memberId: String(input.memberId ?? ''),
+              role: input.role,
+              version: Number(input.version),
+            }, team, roles);
+            return send(res, 201, rec);
+          }
+          if (req.method === 'GET') {
+            const item = approvals.getItem(id, itemId);
+            if (!item) return send(res, 404, { error: 'item_not_found' });
+            const list = approvals.list(id, itemId, team, roles);
+            return send(res, 200, {
+              productId: id,
+              itemId,
+              version: item.version,
+              approval_rule: { roles },
+              approvals: list,
+              counting: list.filter((a) => a.decision.counts),
+            });
+          }
+        }
+      }
+      if (parts[3] === 'grooming') {
+        const actor = deps.actor(req);
+        if (req.method === 'POST' && parts[4] === 'propose' && parts.length === 5) {
+          const input = (await jsonBody(req)) as { prd?: string; start_number?: number };
+          const record = grooming.propose({
+            productId: id,
+            prd: String(input.prd ?? ''),
+            team: product.team ?? [],
+            approval_rule: config.approval_rule,
+            start_number: input.start_number,
+          });
+          return send(res, 201, {
+            productId: id,
+            status: record.proposal.status,
+            packet: record.proposal.packet,
+            epics: record.proposal.epics.map((e) => e.number),
+          });
+        }
+        if (req.method === 'GET' && parts.length === 4) {
+          try {
+            const record = grooming.view(id, actor);
+            return send(res, 200, {
+              productId: id,
+              status: record.proposal.status,
+              packet: record.proposal.packet,
+              epics: record.proposal.epics.map((e) => ({ number: e.number, title: e.title })),
+              breakdowns: record.breakdowns,
+            });
+          } catch (err) {
+            const code = (err as { code?: string }).code;
+            if (code === 'grooming_forbidden' || code === 'grooming_not_found')
+              return send(res, 404, { error: 'grooming_not_found' });
+            throw err;
+          }
+        }
+        if (req.method === 'POST' && parts[4] === 'epics' && parts[6] === 'approve' && parts.length === 7) {
+          const epicNumber = Number(parts[5]);
+          const input = (await jsonBody(req)) as { actor?: string; role?: string };
+          const result = grooming.approveEpic({
+            productId: id,
+            epicNumber,
+            actor: String(input.actor ?? actor),
+            role: input.role,
+          });
+          return send(res, 201, result);
+        }
+        if (req.method === 'POST' && parts[4] === 'epics' && parts[6] === 'breakdown' && parts.length === 7) {
+          const epicNumber = Number(parts[5]);
+          try {
+            const breakdown = grooming.breakdown(id, epicNumber);
+            return send(res, 200, { ...breakdown, text: formatBreakdown(breakdown) });
+          } catch (err) {
+            const code = (err as { code?: string }).code;
+            if (code === 'epic_unapproved') return send(res, 409, errorBody(err));
+            throw err;
+          }
+        }
+      }
+      if (req.method === 'POST' && parts[3] === 'ready' && parts.length === 4) {
+        const input = (await jsonBody(req)) as {
+          stories?: Array<{
+            markdown?: string;
+            header?: Record<string, unknown>;
+            epic?: string | Record<string, unknown>;
+            map?: string | Record<string, unknown>;
+            mapLabel?: string;
+            mapApprovedVersion?: number | null;
+          }>;
+        };
+        const stories: StoryToCheck[] = (input.stories ?? []).map((s) => {
+          const ctx: EpicContext = {};
+          if (typeof s.epic === 'string') ctx.epic = parseFrontMatter(s.epic);
+          else if (s.epic) ctx.epic = s.epic;
+          if (typeof s.map === 'string') ctx.map = parseEpicMap(s.map);
+          else if (s.map) ctx.map = s.map as never;
+          ctx.approval = {
+            label: s.mapLabel === 'epic-map:approved' || s.mapLabel === 'epic-map:proposed' ? s.mapLabel : null,
+            approved_version: s.mapApprovedVersion ?? null,
+          };
+          return { markdown: s.markdown, header: s.header, ctx };
+        });
+        const results = checkStories(stories, { productId: id, config, team: product.team ?? [] });
+        return send(res, 200, {
+          productId: id,
+          ready: results.every((r) => r.ready),
+          stories: results,
+        });
+      }
       return send(res, 404, { error: 'not_found' });
     } catch (err) {
       send(res, statusFor(err), errorBody(err));

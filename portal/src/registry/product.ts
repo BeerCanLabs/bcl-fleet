@@ -3,6 +3,11 @@
 import type { ProductRegistry } from '../../../access/interface.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
 
+export interface TeamMember {
+  id: string;
+  role: string;
+}
+
 export interface RegistrationInput {
   name: string;
   costCenter?: string;
@@ -14,6 +19,8 @@ export interface RegistrationInput {
   purpose?: string;
   kind?: 'existing' | 'new';
   owner?: string;
+  /** Product team. Omitted: seed from pm (product_owner) and techLead (tech_lead). */
+  team?: TeamMember[];
 }
 
 export interface AppVisibilityRecord {
@@ -35,6 +42,7 @@ export interface FlowRunRecord {
 export interface Product extends RegistrationInput {
   productId: string;
   createdAt: string;
+  team: TeamMember[];
   /** `org/projects/N` of the board linked to the product repo. */
   board?: string;
   boardUrl?: string;
@@ -56,6 +64,33 @@ export interface NewProductSetupRecord {
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9._@:-]{0,99}$/;
 const SCOPE_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const ROLE_RE = /^[A-Za-z][A-Za-z0-9_-]{0,62}$/;
+
+export function defaultTeam(pm: string, techLead: string): TeamMember[] {
+  const team: TeamMember[] = [{ id: pm, role: 'product_owner' }];
+  if (techLead !== pm) team.push({ id: techLead, role: 'tech_lead' });
+  return team;
+}
+
+export function validateTeam(team: TeamMember[] | undefined): string[] {
+  const e: string[] = [];
+  if (team === undefined) return e;
+  if (!Array.isArray(team) || team.length === 0) {
+    e.push('team must list at least one member');
+    return e;
+  }
+  const ids = new Set<string>();
+  team.forEach((m, i) => {
+    if (!m || typeof m !== 'object') { e.push(`team[${i}] must be {id, role}`); return; }
+    if (!m.id || !HANDLE_RE.test(m.id)) e.push(`team[${i}].id is required`);
+    if (!m.role || !ROLE_RE.test(m.role)) e.push(`team[${i}].role is required`);
+    if (m.id) {
+      if (ids.has(m.id)) e.push(`team member ${m.id} is listed twice`);
+      ids.add(m.id);
+    }
+  });
+  return e;
+}
 
 export function slugify(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63);
@@ -84,6 +119,7 @@ export function validateRegistration(input: Partial<RegistrationInput>, maxRepos
     e.push('kind must be existing or new');
   if (input.owner !== undefined && input.owner !== '' && !HANDLE_RE.test(input.owner))
     e.push('owner must be a person handle');
+  e.push(...validateTeam(input.team));
   return e;
 }
 
@@ -106,7 +142,8 @@ export class InMemoryProductRegistry implements ProductRegistry {
       if (owner) errors.push(`repo ${r} is already claimed by ${owner.productId}`);
     }
     if (errors.length) throw new RegistrationError(errors);
-    const p: Product = { ...structuredClone(input), productId, createdAt: new Date().toISOString() };
+    const team = structuredClone(input.team ?? defaultTeam(input.pm, input.techLead));
+    const p: Product = { ...structuredClone(input), team, productId, createdAt: new Date().toISOString() };
     if (p.costCenter === '') delete p.costCenter;
     if (p.purpose === '') delete p.purpose;
     if (p.owner === '') delete p.owner;
@@ -147,6 +184,16 @@ export class InMemoryProductRegistry implements ProductRegistry {
     const next: Product = { ...current, flowRun: structuredClone(flowRun) };
     this.products.set(productId, next);
     return next;
+  }
+
+  async setTeam(productId: string, team: TeamMember[]): Promise<Product> {
+    assertNoSecrets(team);
+    const product = this.products.get(productId);
+    if (!product) throw new RegistrationError([`product ${productId} was not found`]);
+    const errors = validateTeam(team);
+    if (errors.length) throw new RegistrationError(errors);
+    product.team = structuredClone(team);
+    return product;
   }
 
   async productForRepo(repo: string): Promise<{ productId: string } | null> {
