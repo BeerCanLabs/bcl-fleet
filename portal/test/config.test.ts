@@ -32,10 +32,11 @@ test('rejects bad values, nit thresholds, uncovered lenses, unknown keys', () =>
   assert.match(validateConfig(resolveConfig({ bogus: 1 } as never)).join(), /unknown key bogus/);
 });
 
-test('min juror reviews derives from dial', () => {
-  assert.equal(minJurorReviews(DEFAULTS), 2);
+test('min juror reviews never shrinks the panel', () => {
+  assert.equal(minJurorReviews(DEFAULTS), 3);
   assert.equal(minJurorReviews(resolveConfig({ review: { dial: 'strict' } })), 3);
   assert.equal(minJurorReviews(resolveConfig({ review: { juror_count: 0 } })), 0);
+  assert.equal(minJurorReviews(resolveConfig({ review: { min_juror_reviews: 2 } })), 3);
 });
 
 test('store versions configs and refuses secrets', async () => {

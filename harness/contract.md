@@ -31,9 +31,13 @@ A harness that supports helpers (subagents) lets Rev start `review.juror_count` 
 `review.juror_model_tier` and wakes Rev with `helper-ended` for each. A harness without helpers runs the juror reviews
 as separate skill calls.
 
+A `helper-ended` event carries `repo`, `pr`, `head_sha` and `helper_run`. Rev reads that one pull request's round
+record and confirms the pointer before acting. It does not list pull requests in every configured repo to find the
+round.
+
 A juror run must be able to receive the **whole diff** up to `review.diff_split_limit_bytes` plus about 10 KB of
 framing. A harness whose helper prompt limit is smaller must run jurors as full agents that fetch the diff
-themselves (docs/rev-flip.md, Q5).
+themselves.
 
 ## Guarantees a harness must give
 

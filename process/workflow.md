@@ -23,7 +23,7 @@ flowchart TD
   E --> F[Flow assigns story to Cody<br/>in the current phase]
   F --> G[Cody branches and opens PR<br/>'Closes #story']
   G --> H[CI runs]
-  H --> I[Rev quality gate<br/>jurors review, Rev synthesizes]
+  H --> I[Rev quality gate<br/>jurors review, Rev merges, jurors vote]
   I -- kept blocker or bug --> J{send-backs<br/>< max_retry_loops?}
   J -- yes --> K[Cody fixes on same PR] --> H
   J -- no --> L[Cody closes PR,<br/>writes rethink note] --> F
@@ -63,7 +63,8 @@ flowchart TD
    acceptance criterion in the PR body.
 8. **CI.** The repo's required checks run on every push.
 9. **Review.** Rev runs the quality gate ([quality-dial.md](quality-dial.md), full design in
-   [docs/rev-flip.md](../docs/rev-flip.md)). Jurors review the diff directly; Rev synthesizes one verdict.
+   [docs/rev-flip.md](../docs/rev-flip.md)). Jurors review the diff directly and post their own findings; Rev posts
+   one merged list without adding or dropping a finding; new jurors vote on that list; Rev tallies the votes.
 10. **Send-back loop.** A kept blocker or bug returns the PR to Cody with the findings. Nits are posted as notes and
     never return the PR. After `max_retry_loops` send-backs (default 3) Cody closes the PR, writes a rethink note on
     the story, and the story goes back to step 6.

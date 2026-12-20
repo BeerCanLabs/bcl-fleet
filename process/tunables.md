@@ -10,16 +10,16 @@ this table; this table wins). Hard rule: [hard-rules.md](hard-rules.md#1-no-hard
 | Key | Type / range | Default | Meaning |
 |---|---|---|---|
 | `review.dial` | `standard` \| `strict` | `standard` | Base review level. The DoR security lens forces `strict` for that story's PR. There is no `docs` value: docs-only PRs use the same review plan. |
-| `review.juror_count` | int 0-5 | `3` | `0` = Rev reviews alone. `1+` = that many jurors review the diff and Rev synthesizes. |
+| `review.juror_count` | int 0-5 | `3` | `0` = Rev reviews alone. `1+` = that many jurors review the diff, Rev merges, and that many new jurors vote. |
 | `review.juror_model_tier` | `economy` \| `standard` \| `premium` | `economy` | Model tier for jurors (lower tier by design; diversity comes from count and vendors). |
-| `review.rev_model_tier` | `economy` \| `standard` \| `premium` | `premium` | Model tier for Rev's synthesis (and Rev's own review when `juror_count` is 0). |
+| `review.rev_model_tier` | `economy` \| `standard` \| `premium` | `premium` | Model tier for Rev's merge (and Rev's own review when `juror_count` is 0). |
 | `review.require_distinct_juror_models` | bool | `true` | Jurors run on different models (cross-vendor where available). |
 | `review.max_retry_loops` | int 1-10 | `3` | Send-backs to Cody before the PR is closed for a rethink. |
-| `review.keep_threshold.blocker` | int 1-5 | `1` | Jurors who must raise a blocker cluster for it to be kept (clamped to the juror reviews received). |
-| `review.keep_threshold.bug` | int 1-5 | `2` | Jurors who must raise a bug cluster for it to be kept (clamped to the juror reviews received). |
+| `review.keep_threshold.blocker` | int 1-5 | `1` | Pass 2 jurors who must vote keep on a blocker for it to be kept (clamped to the votes received). |
+| `review.keep_threshold.bug` | int 1-5 | `2` | Pass 2 jurors who must vote keep on a bug for it to be kept (clamped to the votes received). |
 | `review.diff_split_limit_bytes` | int | `60000` | Above this, Rev returns `needs-split` instead of reviewing. |
 | `review.juror_timeout_seconds` | int | `600` | A juror that has not answered by then is counted missing. |
-| `review.min_juror_reviews` | int 0-`juror_count` | `juror_count - 1` (`standard`), `juror_count` (`strict`) | Fewest juror reviews that still allow a verdict. |
+| `review.min_juror_reviews` | int 0-`juror_count` | `juror_count` | A failed juror review never shrinks the panel: the round needs a full panel of usable reviews, or it fails closed. |
 | `review.round_budget_usd` | number \| unset | unset | Spend cap per review round. |
 
 Nits have no threshold: they are always notes and never block (hard rule 3).

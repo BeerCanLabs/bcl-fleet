@@ -1,0 +1,173 @@
+export type Severity = 'blocker' | 'bug' | 'nit';
+export type VoteChoice = 'keep' | 'drop';
+export type JurorStatus = 'ok' | 'timeout' | 'invalid' | 'failed' | 'replaced';
+export type RoundOutcome = 'approve' | 'send_back' | 'review_error' | 'needs_split' | 'close_rethink';
+export type RoundKind = 'no_findings' | 'tally' | 'error';
+export type RoundStage = 'reviewing' | 'merging' | 'voting' | 'done';
+
+export interface Finding {
+  id: string;
+  severity: Severity;
+  file: string;
+  line: number;
+  finding: string;
+  suggested_fix?: string;
+}
+
+export interface JurorReview {
+  juror: string;
+  model: string;
+  head_sha: string;
+  findings: Finding[];
+  status: JurorStatus;
+  pass: 1;
+}
+
+export interface MergedFinding {
+  id: string;
+  severity: Severity;
+  file: string;
+  line: number;
+  finding: string;
+  suggested_fix?: string;
+  source_ids: string[];
+  raised_by: string[];
+  kept_by?: string[];
+}
+
+export interface VoterFinding {
+  id: string;
+  severity: Severity;
+  file: string;
+  line: number;
+  finding: string;
+  suggested_fix?: string;
+}
+
+export interface Vote {
+  voter: string;
+  finding_id: string;
+  vote: VoteChoice;
+}
+
+export interface Ballot {
+  voter: string;
+  model: string;
+  head_sha: string;
+  votes: Vote[];
+  status: JurorStatus;
+  pass: 2;
+}
+
+export interface ChangedLine {
+  file: string;
+  line: number;
+}
+
+export interface StoryHeader {
+  goal: string;
+  acceptance: string[];
+}
+
+export interface ReviewTask {
+  pass: 1;
+  repo: string;
+  pr: number;
+  head_sha: string;
+  round: number;
+  juror: string;
+  story: StoryHeader;
+  rubric: string;
+  diff: string;
+  pr_body: string;
+  previous_kept: MergedFinding[];
+  changed_lines: ChangedLine[];
+}
+
+export interface VoteTask {
+  pass: 2;
+  repo: string;
+  pr: number;
+  head_sha: string;
+  round: number;
+  voter: string;
+  diff: string;
+  merged: VoterFinding[];
+}
+
+export interface ReviewConfig {
+  juror_count: number;
+  juror_model_tier: string;
+  rev_model_tier: string;
+  max_retry_loops: number;
+  keep_threshold: { blocker: number; bug: number };
+  diff_split_limit_bytes: number;
+  juror_timeout_seconds: number;
+}
+
+export interface RoundInput {
+  repo: string;
+  pr: number;
+  head_sha: string;
+  previous_head_sha?: string;
+  round: number;
+  prior_send_backs: number;
+  config: ReviewConfig;
+  config_version: number;
+  story: StoryHeader;
+  pr_body: string;
+  diff: string;
+  changed_files: string[];
+  changed_lines: ChangedLine[];
+  previous_kept: MergedFinding[];
+  ci_green: boolean;
+}
+
+export interface RoundRecord {
+  repo: string;
+  pr: number;
+  head_sha: string;
+  round: number;
+  stage: RoundStage;
+  pass1_runs: string[];
+  pass2_runs: string[];
+  reviews: JurorReview[];
+  merged: MergedFinding[];
+  ballots: Ballot[];
+}
+
+export interface RoundResult {
+  outcome: RoundOutcome;
+  kind: RoundKind;
+  record: RoundRecord;
+  report: string;
+  marker: string;
+  artifact: RoundArtifact;
+  send_backs: number;
+  kept: MergedFinding[];
+  reason?: string;
+}
+
+export interface RoundArtifact {
+  v: 1;
+  pr: number;
+  head_sha: string;
+  round: number;
+  config_version: number;
+  outcome: RoundOutcome;
+  kind: RoundKind;
+  reviews: Array<{ juror: string; findings: Finding[] }>;
+  merged: MergedFinding[];
+  votes: Vote[];
+  send_backs: number;
+}
+
+export interface HelperEnded {
+  type: 'helper-ended';
+  repo?: string;
+  pr?: number;
+  head_sha?: string;
+  helper_run?: string;
+}
+
+export const SEVERITY_RANK: Record<Severity, number> = { nit: 1, bug: 2, blocker: 3 };
