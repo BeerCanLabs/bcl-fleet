@@ -255,11 +255,11 @@ export class InMemoryProductRegistry implements ProductRegistry {
  * Registered products kept in one JSON file (`products.json` under the portal data folder), so they survive a
  * portal restart. Same behaviour as the in-memory registry; every change is written to disk before it is returned.
  * Loaded when the portal starts. A file that cannot be read stops the portal with a plain message instead of
- * starting empty and losing the products.
+ * starting empty and losing the products. A change counts only once it is written: if the write fails, the change
+ * is undone in memory and the caller gets the error.
  */
 export class FileProductRegistry extends InMemoryProductRegistry {
   readonly file: string;
-  private writes: Promise<unknown> = Promise.resolve();
 
   constructor(dataDir: string) {
     super();
@@ -297,16 +297,58 @@ export class FileProductRegistry extends InMemoryProductRegistry {
       } catch {
         throw new RegistryFileError(this.file, `product ${p.productId} in it holds something that looks like a secret`);
       }
+      if (p.team !== undefined && validateTeam(p.team).length) {
+        throw new RegistryFileError(this.file, `the team of product ${p.productId} in it is not a valid team`);
+      }
       const copy = structuredClone(p);
-      if (!Array.isArray(copy.team)) copy.team = defaultTeam(copy.pm, copy.techLead);
+      if (copy.team === undefined) copy.team = defaultTeam(copy.pm, copy.techLead);
       loaded.set(copy.productId, copy);
-      for (const r of copy.repos) byRepo.set(r.toLowerCase(), copy.productId);
+      if (new Set(copy.repos.map((r) => r.toLowerCase())).size !== copy.repos.length) {
+        throw new RegistryFileError(this.file, `product ${copy.productId} in it lists a repo twice`);
+      }
+      for (const r of copy.repos) {
+        const key = r.toLowerCase();
+        const owner = byRepo.get(key);
+        if (owner && owner !== copy.productId) {
+          throw new RegistryFileError(this.file, `repo ${r} is claimed by both ${owner} and ${copy.productId}`);
+        }
+        byRepo.set(key, copy.productId);
+      }
     });
     this.products = loaded;
     this.byRepo = byRepo;
   }
 
-  private save(): Promise<void> {
+  /** Changes run one at a time, each written before the next starts, so a failed write can undo only its own change. */
+  private queue: Promise<unknown> = Promise.resolve();
+
+  private change<T>(mutate: () => Promise<T>): Promise<T> {
+    const run = async () => {
+      const products = structuredClone([...this.products.entries()]);
+      const byRepo = new Map(this.byRepo);
+      let result: T;
+      try {
+        result = await mutate();
+      } catch (err) {
+        this.products = new Map(products);
+        this.byRepo = byRepo;
+        throw err;
+      }
+      try {
+        await this.write();
+      } catch (err) {
+        this.products = new Map(products);
+        this.byRepo = byRepo;
+        throw err;
+      }
+      return result;
+    };
+    const next = this.queue.then(run, run);
+    this.queue = next.catch(() => {});
+    return next;
+  }
+
+  private write(): Promise<void> {
     const write = async () => {
       const products = [...this.products.values()];
       assertNoSecrets(products);
@@ -320,39 +362,27 @@ export class FileProductRegistry extends InMemoryProductRegistry {
         throw err;
       }
     };
-    const next = this.writes.then(write, write);
-    this.writes = next.catch(() => {});
-    return next;
+    return write();
   }
 
   override async register(input: RegistrationInput, maxRepos = 1, extra: Record<string, unknown> = {}): Promise<Product> {
-    const p = await super.register(input, maxRepos, extra);
-    await this.save();
-    return p;
+    return this.change(() => super.register(input, maxRepos, extra));
   }
 
   override async setTeam(productId: string, team: TeamMember[]): Promise<Product> {
-    const p = await super.setTeam(productId, team);
-    await this.save();
-    return p;
+    return this.change(() => super.setTeam(productId, team));
   }
 
   override async recordNewProductSetup(productId: string, setup: NewProductSetupRecord): Promise<Product> {
-    const p = await super.recordNewProductSetup(productId, setup);
-    await this.save();
-    return p;
+    return this.change(() => super.recordNewProductSetup(productId, setup));
   }
 
   override async claimRepo(productId: string, repo: string): Promise<Product> {
-    const p = await super.claimRepo(productId, repo);
-    await this.save();
-    return p;
+    return this.change(() => super.claimRepo(productId, repo));
   }
 
   override async recordFlowRun(productId: string, flowRun: FlowRunRecord): Promise<Product> {
-    const p = await super.recordFlowRun(productId, flowRun);
-    await this.save();
-    return p;
+    return this.change(() => super.recordFlowRun(productId, flowRun));
   }
 }
 
