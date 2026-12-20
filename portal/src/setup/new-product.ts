@@ -218,3 +218,92 @@ export async function confirmNewProduct(opts: {
     created: { repo: true, board: true, sdlcYaml: true },
   };
 }
+
+/** Flow's onboarding for a product that Save already stored. Creates the repo and board; the portal does not. */
+export async function onboardSavedNewProduct(opts: {
+  registry: InMemoryProductRegistry;
+  repoCreator: RepoCreator;
+  boardCreator: BoardCreator;
+  firstCommit: FirstCommitWriter;
+  visibility: RepoVisibilityChecker;
+  defaults: NewProductDefaults;
+  productId: string;
+  identity?: FleetIdentity;
+}): Promise<{
+  product: Product;
+  repo: string;
+  board: string;
+  sdlcCommit: string;
+  appVisibility: AppVisibilityRecord;
+}> {
+  const product = await opts.registry.get(opts.productId);
+  if (!product) throw new AccessLayerError('product_not_found', `product id ${opts.productId} does not exist`, 404);
+  const plan = planNewProduct(opts.defaults, { name: product.name, scope_id: product.productId });
+  if (!plan.configured)
+    throw new AccessLayerError('new_product_not_configured', `Fill in ${plan.missing.join(', ')} before creating a brand-new product repo`, 409);
+  if (plan.repo && await opts.registry.productForRepo(plan.repo)) {
+    const owner = await opts.registry.productForRepo(plan.repo);
+    if (owner && owner.productId !== product.productId)
+      throw new AccessLayerError('repo_exists', `repo ${plan.repo} is already claimed`, 409);
+  }
+
+  const identity = opts.identity ?? 'flow';
+  const created = product.repos[0]
+    ? { fullName: product.repos[0], nodeId: '', defaultBranch: plan.baseBranch || 'main' }
+    : await opts.repoCreator.createOrgRepo(identity, {
+      org: plan.org!,
+      name: plan.repoName!,
+      visibility: plan.visibility!,
+      description: (product.purpose ?? product.name).slice(0, 300),
+      template: plan.template,
+    });
+
+  await opts.registry.claimRepo(product.productId, created.fullName);
+
+  const board = await opts.boardCreator.createLinkedBoard(identity, {
+    org: plan.org!,
+    repo: created.fullName,
+    repoNodeId: created.nodeId,
+    title: plan.boardTitle!,
+    columns: plan.boardColumns,
+    templateProject: plan.boardTemplate,
+  });
+
+  const yaml = buildSdlcYaml({
+    repo: created.fullName,
+    baseBranch: plan.baseBranch || created.defaultBranch || 'main',
+    requiredChecks: plan.requiredChecks,
+    board: board.board,
+    scopeId: product.productId,
+    name: product.name,
+    pm: product.pm,
+    techLead: product.techLead,
+    purpose: product.purpose,
+  });
+  const commit = await opts.firstCommit.writeFirstCommit(identity, {
+    repo: created.fullName,
+    path: 'sdlc.yaml',
+    content: yaml,
+    message: `Add sdlc.yaml for ${product.name}`,
+    branch: plan.baseBranch || created.defaultBranch || 'main',
+  });
+
+  const [cody, rev] = await Promise.all([
+    opts.visibility.canSeeRepo('cody', created.fullName),
+    opts.visibility.canSeeRepo('rev', created.fullName),
+  ]);
+  const appVisibility: AppVisibilityRecord = { cody: cody.canSee, rev: rev.canSee };
+  const updated = await opts.registry.recordNewProductSetup(product.productId, {
+    board: board.board,
+    boardUrl: board.url,
+    sdlcCommit: commit.sha,
+    appVisibility,
+  });
+  return {
+    product: updated,
+    repo: created.fullName,
+    board: board.board,
+    sdlcCommit: commit.sha,
+    appVisibility,
+  };
+}

@@ -12,7 +12,7 @@
   var log = $('flow-log'), chipsEl = $('flow-chips'), form = $('flow-form'), input = $('flow-input'), who = $('who');
   var bar = $('flow-bar'), stepEl = $('flow-step'), mark = document.getElementById('wordmark');
   var ctx = null;
-  var a = { repos: [], kind: '', name: '', purpose: '', scope_id: '', techLead: '', pm: '' };
+  var a = { repos: [], kind: '', name: '', purpose: '', scope_id: '', techLead: '', pm: '', plannedRepo: '' };
   var step = null, sub = null, busy = false;
 
   function el(tag, cls, text) {
@@ -77,7 +77,7 @@
     var i = STEPS.indexOf(key);
     if (!stepEl || !bar) return;
     if (i < 0) {
-      stepEl.textContent = 'Ready to save';
+      stepEl.textContent = key === 'saved' ? 'Saved' : 'Ready to save';
       bar.style.width = '100%';
       return;
     }
@@ -221,13 +221,16 @@
       return chips([{ label: 'Try again', go: askNew }, { label: 'Use an existing repo instead', go: function () { a.kind = 'existing'; ask('code'); } }]);
     }
     if (!p.configured) {
-      say("Your fleet admin hasn't set up the defaults for new products yet, so I can't plan a repo for you.\nIf you already have a repo, we can carry on as an existing project.");
+      say((p.message || "Your fleet admin hasn't set up the defaults for new products yet, so I can't plan a repo for you.") + '\nIf you already have a repo, we can carry on as an existing project.');
       markAsk();
       return chips([{ label: 'Use an existing repo instead', go: function () { a.kind = 'existing'; ask('code'); } }]);
     }
-    say("Here's what Flow would create:\n- Repo: " + p.repo + ' (' + p.visibility + ')' + (p.template ? ', from the template ' + p.template : '') + '\n- Board: ' + p.boardDescription + '\nCreating the repo is a later step. If the repo already exists, name it now.');
+    say("Here's what Flow would create after you save:\n- Repo: " + p.repo + ' (' + p.visibility + ')' + (p.template ? ', from the template ' + p.template : '') + '\n- Board: ' + p.boardDescription + '\nSave hands this product to Flow. Flow creates the repo and board. If the repo already exists, name it now.');
     markAsk();
-    chips([{ label: 'Use an existing repo instead', go: function () { a.kind = 'existing'; sub = 'repos'; ask('code'); } }]);
+    chips([
+      { label: 'Use this plan', go: function () { a.repos = []; a.plannedRepo = p.repo; tick('code', true); next('code'); } },
+      { label: 'Use an existing repo instead', go: function () { a.kind = 'existing'; sub = 'repos'; ask('code'); } },
+    ]);
     sub = 'repos';
   }
 
@@ -297,7 +300,7 @@
     [
       ['Project', a.kind === 'new' ? 'Brand-new' : 'Existing'],
       ['Name and ID', a.name + ' (' + a.scope_id + ')' + (a.purpose ? ' - ' + a.purpose : '')],
-      ['Code', a.repos.join(', ')],
+      ['Code', a.repos.join(', ') || a.plannedRepo || 'Flow will create the repo'],
       ['Tech lead', a.techLead],
       ['Product manager', a.pm],
     ].forEach(function (row) {
@@ -313,9 +316,11 @@
     scroll();
   }
 
-  async function doSave() {
+  async function doSave(ev) {
     if (busy) return;
     busy = true;
+    var btn = ev && ev.currentTarget;
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
     var r = await api('POST', '/portal-api/products', {
       productId: a.scope_id,
       name: a.name,
@@ -328,10 +333,25 @@
     busy = false;
     if (r.status === 201) {
       try { sessionStorage.removeItem(storeKey()); } catch (e) { /* ignore */ }
-      say('Saved! ' + a.name + ' is registered.');
+      var product = (r.body && r.body.product) || {};
+      var run = (r.body && r.body.flowRun) || product.flowRun || {};
+      if (btn) { btn.disabled = true; btn.textContent = 'Saved'; }
+      progress('saved');
+      say('Saved! ' + a.name + ' is registered. Flow is starting.');
+      if (run.progress) say(run.progress);
+      if (run.state === 'succeeded') say(run.result || 'Flow finished onboarding.');
+      else if (run.state === 'failed') say(run.failure || 'Flow could not finish onboarding.', { cls: 'warn' });
+      else if (product.productId) {
+        var poll = await api('GET', '/portal-api/products/' + encodeURIComponent(product.productId));
+        var later = (poll.body && (poll.body.flowRun || (poll.body.product && poll.body.product.flowRun))) || {};
+        if (later.progress) say(later.progress);
+        if (later.state === 'succeeded') say(later.result || 'Flow finished onboarding.');
+        else if (later.state === 'failed') say(later.failure || 'Flow could not finish onboarding.', { cls: 'warn' });
+      }
       chips([]);
       return;
     }
+    if (btn) { btn.disabled = false; btn.textContent = 'Save'; }
     var msg = (r.body && (r.body.errors || [r.body.message || r.body.error]).join(' ')) || "Save didn't work.";
     say(msg, { cls: 'warn' });
   }

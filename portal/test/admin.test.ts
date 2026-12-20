@@ -17,6 +17,7 @@ import { newProductPlan } from '../src/admin/plan.ts';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
+import { MemorySessionStore } from '../src/session.ts';
 
 const complete = fillSettings({
   company_name: 'Acme',
@@ -99,12 +100,27 @@ test('wordmark uses the saved company name', () => {
   assert.equal(wordmarkText('Acme'), 'Acme | Product portal');
 });
 
+async function signIn(base: string, principal = 'fleet-admin') {
+  const res = await fetch(base + '/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ principal, returnTo: '/ui/admin/settings' }),
+    redirect: 'manual',
+  });
+  assert.equal(res.status, 303);
+  const cookie = res.headers.get('set-cookie')?.split(';')[0];
+  assert.ok(cookie);
+  return cookie;
+}
+
 async function withPortal(opts: { admin?: boolean } = {}) {
   const settings = new InMemoryAdminSettingsStore();
+  const sessions = new MemorySessionStore();
   const server = createPortal({
     registry: new InMemoryProductRegistry(),
     configs: new InMemoryConfigStore(),
     adminSettings: settings,
+    sessions,
     apps: [],
     inspector: unconfiguredInspector,
     actor: () => 'tester',
@@ -112,19 +128,20 @@ async function withPortal(opts: { admin?: boolean } = {}) {
   });
   await new Promise<void>((r) => server.listen(0, r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { server, base, settings };
+  const cookie = await signIn(base);
+  return { server, base, settings, cookie };
 }
 
 test('admin can save settings over HTTP and see the saved values', async () => {
-  const { server, base } = await withPortal();
+  const { server, base, cookie } = await withPortal();
   try {
-    const empty = await (await fetch(base + '/ui/admin/settings')).text();
+    const empty = await (await fetch(base + '/ui/admin/settings', { headers: { cookie } })).text();
     assert.match(empty, /Fleet admin settings/);
     assert.match(empty, /Cloud target/);
 
     const put = await fetch(base + '/api/admin/settings', {
       method: 'PUT',
-      headers: { 'content-type': 'application/json' },
+      headers: { cookie, 'content-type': 'application/json' },
       body: JSON.stringify(complete),
     });
     assert.equal(put.status, 200);
@@ -132,7 +149,7 @@ test('admin can save settings over HTTP and see the saved values', async () => {
     assert.equal(saved.company_name, 'Acme');
     assert.equal(saved.cloud.region, 'us-east-1');
 
-    const page = await (await fetch(base + '/ui/admin/settings?saved=1')).text();
+    const page = await (await fetch(base + '/ui/admin/settings?saved=1', { headers: { cookie } })).text();
     assert.match(page, /Saved\./);
     assert.match(page, /value="Acme"/);
     assert.match(page, /value="us-east-1"/);
@@ -146,7 +163,7 @@ test('admin can save settings over HTTP and see the saved values', async () => {
 });
 
 test('brand-new product setup names a missing setting instead of failing silently', async () => {
-  const { server, base, settings } = await withPortal();
+  const { server, base, settings, cookie } = await withPortal();
   try {
     await settings.put({ ...complete, new_product: { ...complete.new_product, github_org: '' } }, 'tester');
     const api = await fetch(base + '/api/new-product/plan?name=Widget%20Shop');
@@ -161,6 +178,16 @@ test('brand-new product setup names a missing setting instead of failing silentl
     const page = await (await fetch(base + '/ui/setup?name=Widget%20Shop', { headers: { cookie } })).text();
     assert.match(page, /GitHub organization for new repos/);
     assert.match(page, /A fleet admin needs to fill in/);
+    const chatPlan = await fetch(base + '/portal-api/new-product/plan?name=Widget%20Shop&scope_id=widget-shop', {
+      headers: { cookie, accept: 'application/json' },
+    });
+    assert.equal(chatPlan.status, 200);
+    const chatBody = await chatPlan.json() as { configured: boolean; message: string };
+    assert.equal(chatBody.configured, false);
+    assert.match(chatBody.message, /GitHub organization for new repos/);
+
+    const chatPage = await (await fetch(base + '/ui/setup', { headers: { cookie } })).text();
+    assert.match(chatPage, /Flow - your scrum master/);
 
     await settings.put(complete, 'tester');
     const planRes = await fetch(base + '/api/new-product/plan?name=Widget%20Shop');
@@ -171,21 +198,30 @@ test('brand-new product setup names a missing setting instead of failing silentl
     const ready = await (await fetch(base + '/ui/setup?name=Widget%20Shop', { headers: { cookie } })).text();
     assert.match(ready, /acme\/app-widget-shop/);
     assert.match(ready, /aws \/ us-east-1 \/ devspace/);
+    const readyRes = await fetch(base + '/portal-api/new-product/plan?name=Widget%20Shop&scope_id=widget-shop', {
+      headers: { cookie, accept: 'application/json' },
+    });
+    const readyPlan = await readyRes.json() as { configured: boolean; repo: string; cloud: { target: string; region: string; environment: string } };
+    assert.equal(readyPlan.configured, true);
+    assert.equal(readyPlan.repo, 'acme/app-widget-shop');
+    assert.equal(readyPlan.cloud.target, 'aws');
+    assert.equal(readyPlan.cloud.region, 'us-east-1');
+    assert.equal(readyPlan.cloud.environment, 'devspace');
   } finally { server.close(); }
 });
 
 test('non-admin cannot read or save admin settings; secret writes are refused', async () => {
   const denied = await withPortal({ admin: false });
   try {
-    assert.equal((await fetch(denied.base + '/ui/admin/settings')).status, 403);
-    assert.equal((await fetch(denied.base + '/api/admin/settings')).status, 403);
+    assert.equal((await fetch(denied.base + '/ui/admin/settings', { headers: { cookie: denied.cookie } })).status, 403);
+    assert.equal((await fetch(denied.base + '/api/admin/settings', { headers: { cookie: denied.cookie } })).status, 403);
   } finally { denied.server.close(); }
 
-  const { server, base } = await withPortal();
+  const { server, base, cookie } = await withPortal();
   try {
     const secret = await fetch(base + '/api/admin/settings', {
       method: 'PUT',
-      headers: { 'content-type': 'application/json' },
+      headers: { cookie, 'content-type': 'application/json' },
       body: JSON.stringify({ company_name: 'AKIA' + 'A'.repeat(16) }),
     });
     assert.equal(secret.status, 400);
@@ -195,7 +231,7 @@ test('non-admin cannot read or save admin settings; secret writes are refused', 
 });
 
 test('admin form post saves and redisplays the values', async () => {
-  const { server, base } = await withPortal();
+  const { server, base, cookie } = await withPortal();
   try {
     const form = new URLSearchParams({
       company_name: 'Northwind',
@@ -210,12 +246,12 @@ test('admin form post saves and redisplays the values', async () => {
     });
     const post = await fetch(base + '/ui/admin/settings', {
       method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' },
       body: form,
       redirect: 'manual',
     });
     assert.equal(post.status, 303);
-    const page = await (await fetch(base + '/ui/admin/settings?saved=1')).text();
+    const page = await (await fetch(base + '/ui/admin/settings?saved=1', { headers: { cookie } })).text();
     assert.match(page, /value="Northwind"/);
     assert.match(page, /value="gcp"/);
     assert.match(page, /Northwind/);

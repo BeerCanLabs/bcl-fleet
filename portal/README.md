@@ -15,7 +15,8 @@ FLEET_MODULES=cost node src/server.ts       # same, with the optional cost modul
 # Brand-new product: POST /api/setup/new-product/confirm then GET /api/products/:id
 # Sign in at /auth/login, then open /ui/setup for Flow's guided setup.
 # Admin settings: http://localhost:8787/ui/admin/settings
-# The product record then shows the repo, linked board, sdlc.yaml commit, and Cody/Rev visibility.
+# Save stores the product and starts a Flow run. For a brand-new product that run creates the repo and board.
+# GET /api/products/:id shows the repo, board, sdlc.yaml commit, Cody/Rev visibility, and Flow's progress.
 node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
 node src/grooming/cli.ts view ../process/templates/examples/story.example.md --role design
 node src/uxgroom/cli.ts groom ../process/templates/examples/story-new-screen.example.md --ux-designer
@@ -62,6 +63,9 @@ node src/uxoptional/cli.ts demo             # Fleet without UX Designer unchange
 | UX Designer optionality check (fleet without the role grooms and reviews a UI story as today) | `src/uxoptional/` | Done for the merge demo; model and verdict policy stay unset |
 | Billing approval, activation, start check, team cost approval | `src/cost/billing.ts` | With `cost` listed: `POST /api/products/:id/billing/approve`, `POST .../activate`, `POST /api/runs/start`, `POST .../costs/:runId/approve`. Activation and start require approved billing on the product cost center. Module off skips those checks. Estimates are a later slice. |
 | Finley estimates from live factory models and catalog prices | `src/cost/estimates.ts`, `src/cost/factory.ts` | `POST /api/products/:id/estimates` asks Finley. Role models come from each agent's live factory configuration; prices come from the factory model list; the estimate names those sources. A missing price fails and names the model. Tests inject a factory double. |
+| Brand-new product onboarding: create repo, linked board, `sdlc.yaml` first commit, Cody/Rev visibility | `src/setup/new-product.ts` | Flow's run does this after Save. The portal does not create repos or boards |
+| Save hands the product to Flow | `src/setup/flow-run.ts` | Save stores the product and starts a Flow run with the signed-in person's authorization. The product shows progress, result, or a plain failure |
+| Admin settings and new-product plan | `src/ui/html.ts`, `/ui/admin/settings` | Admin saves settings and sees them; a missing setting is named on brand-new product setup. Save uses those saved settings |
 
 Rules this package follows: no secrets in files or config (writes with secret-shaped values return `secret_rejected`),
 no harness host names or ids, every tunable comes from config with code defaults.

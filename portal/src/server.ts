@@ -48,11 +48,11 @@ import {
   MemorySessionStore, type SessionStore, clearSessionCookie, sessionCookie, sessionFromRequest,
 } from './session.ts';
 import { checkRepo, isRepoName } from './setup/repo-check.ts';
-import { MemoryFleetSettingsStore, type FleetSettingsStore, newProductPlan } from './setup/settings.ts';
 import { assertNoSecrets } from './secrets/detect.ts';
 import { type AdminSettingsStore, FileAdminSettingsStore, InMemoryAdminSettingsStore } from './admin/store.ts';
+import { MemoryFleetSettingsStore, type FleetSettingsStore } from './setup/settings.ts';
 import { fillSettings, settingsFromForm } from './admin/schema.ts';
-import { newProductPlan as adminNewProductPlan } from './admin/plan.ts';
+import { newProductPlan } from './admin/plan.ts';
 import { adminSettingsPage, forbiddenPage, withPortalChrome } from './ui/html.ts';
 import type { StartCheckModule } from './triage/start.ts';
 
@@ -72,6 +72,9 @@ interface BillingStoreLike {
   getRun(runId: string): Promise<{ runId: string; productId: string; startedAt: string } | null>;
   putRun(run: { runId: string; productId: string; startedAt: string }): Promise<unknown>;
 }
+import { LocalFlowRunner, type FlowRunner } from './setup/flow-run.ts';
+import type { RepoVisibility } from '../../access/interface.ts';
+import { type FleetAdminSettings } from './admin/schema.ts';
 
 export interface PortalDeps {
   registry: InMemoryProductRegistry;
@@ -101,7 +104,7 @@ export interface PortalDeps {
   firstCommit?: FirstCommitWriter;
   /** Records whether Cody and Rev can see the new repo. */
   visibility?: RepoVisibilityChecker;
-  /** New-product GitHub and board defaults (admin settings). Empty until the admin slice fills them. */
+  /** New-product GitHub and board defaults. When omitted, saved admin settings are used. */
   newProductDefaults?: () => NewProductDefaults | Promise<NewProductDefaults>;
   sessions?: SessionStore;
   settings?: FleetSettingsStore;
@@ -118,6 +121,8 @@ export interface PortalDeps {
   estimates?: EstimateStoreLike;
   factory?: unknown;
   roleAgents?: unknown;
+  /** Starts a Flow run with the signed-in person's authorization. The portal never creates repos or boards. */
+  flowRunner?: FlowRunner;
 }
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
 const MODULE_OFF: StartedFleet = {
@@ -153,6 +158,7 @@ async function rawBody(req: IncomingMessage): Promise<string> {
   return chunks.length ? Buffer.concat(chunks).toString('utf8') : '';
 }
 
+const jsonBody = (req: IncomingMessage) => body(req);
 async function body(req: IncomingMessage): Promise<unknown> {
   const text = await rawBody(req);
   return text ? JSON.parse(text) : {};
@@ -238,6 +244,34 @@ function renderSetup(company: string, principal: string): string {
   return SETUP.replace('<!--WORDMARK-->', wordmark(company)).replace('<!--WHO-->', escapeHtml(principal));
 }
 
+
+export function defaultsFromAdmin(settings: FleetAdminSettings): NewProductDefaults {
+  const p = settings.new_product;
+  const visibility: RepoVisibility | '' = p.repo_visibility === 'public' || p.repo_visibility === 'internal' || p.repo_visibility === 'private'
+    ? p.repo_visibility
+    : '';
+  return {
+    github_org: p.github_org,
+    repo_name_rule: p.repo_name_rule,
+    repo_visibility: visibility,
+    repo_template: p.repo_template,
+    board_title_rule: p.board_title_rule,
+    board_columns: p.board_columns,
+    board_template_project: p.board_template_project,
+    base_branch: p.base_branch,
+    required_checks: p.required_checks,
+  };
+}
+
+function chatPlan(settings: FleetAdminSettings, input: { name: string; scope_id: string }) {
+  const plan = newProductPlan(settings, input);
+  if (!plan.configured) return plan;
+  return {
+    ...plan,
+    boardDescription: plan.boardDescription,
+  };
+}
+
 export function createPortal(deps: PortalDeps) {
   const resolver = new ConfigResolver(deps.configs, deps.lastResolved ?? new InMemoryLastResolvedLog());
   const rounds = new Map<string, ReviewRoundRecord[]>();
@@ -290,12 +324,27 @@ export function createPortal(deps: PortalDeps) {
       estimate: latest ? { estimateId: latest.estimateId, totalExpectedUsd: latest.totalExpectedUsd } : null,
     };
   }
+  const creator = deps.repoCreator ?? unconfiguredRepoCreator;
+  const boards = deps.boardCreator ?? unconfiguredBoardCreator;
+  const commits = deps.firstCommit ?? unconfiguredFirstCommitWriter;
+  const visibility = deps.visibility ?? unconfiguredRepoVisibility;
+  const isAdmin = (req: IncomingMessage) => Boolean(sessionFromRequest(sessions, req)) && (deps.isAdmin ?? (() => false))(req);
+  const flowRunner = deps.flowRunner ?? new LocalFlowRunner({
+    registry: deps.registry,
+    repoCreator: creator,
+    boardCreator: boards,
+    firstCommit: commits,
+    visibility,
+  });
 
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://portal.local');
       const parts = url.pathname.split('/').filter(Boolean);
       const session = sessionFromRequest(sessions, req);
+      const settings = await adminStore.get();
+      const admin = Boolean(session) && isAdmin(req);
+      const defaults = async () => (await deps.newProductDefaults?.()) ?? defaultsFromAdmin(settings);
 
       if (req.method === 'GET' && url.pathname === '/') {
         const adm = await adminStore.get();
@@ -402,8 +451,8 @@ export function createPortal(deps: PortalDeps) {
         // Admin settings (#64): name a missing new-product setting on the guided setup page.
         const setupName = url.searchParams.get('name') ?? '';
         const setupAdm = await adminStore.get();
-        const setupPlan = setupName ? adminNewProductPlan(setupAdm, { name: setupName, scope_id: url.searchParams.get('scope_id') ?? undefined }) : null;
-        let setupPageHtml = renderSetup((await settings.get()).companyName, session!.principal);
+        const setupPlan = setupName ? newProductPlan(setupAdm, { name: setupName, scope_id: url.searchParams.get('scope_id') ?? undefined }) : null;
+        let setupPageHtml = renderSetup(settings.company_name, session!.principal);
         if (setupPlan && setupPlan.configured) {
           const esc = (v: string) => v.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch] as string));
           const notice = `<div class="notice">New-product plan from the saved admin settings</div>
@@ -421,22 +470,113 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         }
         return html(res, 200, setupPageHtml);
       }
-      const adm = await adminStore.get();
-      const admin = (deps.isAdmin ?? (() => true))(req);
+      if (req.method === 'GET' && url.pathname === '/api/new-product/plan') {
+        const plan = newProductPlan(settings, {
+          name: url.searchParams.get('name') ?? '',
+          scope_id: url.searchParams.get('scope_id') ?? undefined,
+        });
+        return send(res, plan.configured ? 200 : 409, plan);
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/setup-context') {
+        const plan = newProductPlan(settings, { name: 'Example', scope_id: 'example' });
+        return send(res, 200, {
+          company_name: settings.company_name,
+          wordmark: settings.company_name.trim() ? `${settings.company_name.trim()} | Product portal` : 'Product portal',
+          isAdmin: admin,
+          newProductConfigured: plan.configured,
+          missing: plan.configured ? [] : plan.missing.filter((m) => m.key !== 'name'),
+          message: plan.configured ? '' : plan.message,
+        });
+      }
+
+      if (parts[0] === 'portal-api') {
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (req.method === 'GET' && url.pathname === '/portal-api/setup-context') {
+          const plan = newProductPlan(settings, { name: 'Example', scope_id: 'example' });
+          return send(res, 200, {
+            principal: session.principal,
+            company: settings.company_name,
+            newProductConfigured: plan.configured,
+            missing: plan.configured ? [] : plan.missing.filter((m) => m.key !== 'name'),
+            message: plan.configured ? '' : plan.message,
+          });
+        }
+        if (req.method === 'GET' && url.pathname === '/portal-api/scope-available') {
+          const id = url.searchParams.get('id') ?? '';
+          if (!SCOPE_RE.test(id)) return send(res, 200, { id, available: false, reason: 'invalid' });
+          return send(res, 200, { id, available: (await deps.registry.get(id)) === null });
+        }
+        if (req.method === 'POST' && url.pathname === '/portal-api/repo-check') {
+          const repo = String(((await jsonBody(req)) as { repo?: string }).repo ?? '').trim();
+          if (!isRepoName(repo)) return send(res, 400, { error: 'validation_failed', message: 'repo must be owner/name' });
+          const config = resolveConfig();
+          return send(res, 200, await checkRepo({
+            repo, inspector: deps.inspector, apps: deps.apps, optionalAgents: config.agents.optional, fetch: fetchFn,
+          }));
+        }
+        if (req.method === 'GET' && url.pathname === '/portal-api/new-product/plan') {
+          const plan = chatPlan(settings, {
+            name: url.searchParams.get('name') ?? '',
+            scope_id: url.searchParams.get('scope_id') ?? '',
+          });
+          return send(res, 200, plan);
+        }
+        if (req.method === 'POST' && url.pathname === '/portal-api/products') {
+          const input = (await jsonBody(req)) as Record<string, unknown>;
+          const config = resolveConfig();
+          const kind = input.kind === 'new' || input.kind === 'existing' ? input.kind : undefined;
+          if (kind === 'new') {
+            const plan = newProductPlan(settings, {
+              name: String(input.name ?? ''),
+              scope_id: typeof input.productId === 'string' ? input.productId : undefined,
+            });
+            if (!plan.configured) return send(res, 409, { error: 'new_product_not_configured', errors: [plan.message], missing: plan.missing });
+          }
+          const product = await deps.registry.register({
+            name: String(input.name ?? ''),
+            repos: Array.isArray(input.repos) ? input.repos.map(String) : [],
+            techLead: String(input.techLead ?? ''),
+            pm: String(input.pm ?? session.principal),
+            productId: typeof input.productId === 'string' ? input.productId : undefined,
+            purpose: typeof input.purpose === 'string' ? input.purpose : undefined,
+            kind,
+            owner: session.principal,
+            costCenter: typeof input.costCenter === 'string' ? input.costCenter : undefined,
+          }, config.repos.max_per_product);
+          const flowRun = await flowRunner.start({
+            product,
+            authorization: { principal: session.principal, sessionId: session.id },
+            defaults: await defaults(),
+          });
+          const saved = await deps.registry.get(product.productId) ?? product;
+          return send(res, 201, { product: saved, flowRun });
+        }
+        if (req.method === 'GET' && parts[1] === 'products' && parts[2]) {
+          const saved = await deps.registry.get(parts[2]);
+          if (!saved) return send(res, 404, { error: 'product_not_found' });
+          return send(res, 200, { product: saved, flowRun: saved.flowRun ?? null });
+        }
+        return send(res, 404, { error: 'not_found' });
+      }
+
+
       if (req.method === 'GET' && url.pathname === '/ui/admin/settings') {
-        if (!admin) return html(res, 403, forbiddenPage(adm.company_name));
+        if (!session) return html(res, 401, LOGIN);
+        if (!admin) return html(res, 403, forbiddenPage(settings.company_name));
         return html(res, 200, adminSettingsPage({
-          settings: adm,
+          settings,
           notice: url.searchParams.get('saved') === '1' ? 'Saved.' : null,
           isAdmin: true,
         }));
       }
       if (req.method === 'POST' && url.pathname === '/ui/admin/settings') {
-        if (!admin) return html(res, 403, forbiddenPage(adm.company_name));
+        if (!session) return html(res, 401, LOGIN);
+        if (!admin) return html(res, 403, forbiddenPage(settings.company_name));
         const text = await rawBody(req);
         const submitted = isForm(req) ? settingsFromForm(new URLSearchParams(text)) : JSON.parse(text || '{}');
         try {
-          await adminStore.put(submitted, deps.actor(req));
+          await adminStore.put(submitted, session.principal);
           res.writeHead(303, { location: '/ui/admin/settings?saved=1' });
           return res.end();
         } catch (err) {
@@ -450,84 +590,16 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       }
 
       if (parts[0] === 'api' && parts[1] === 'admin' && parts[2] === 'settings' && parts.length === 3) {
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
         if (!admin) return send(res, 403, { error: 'forbidden', errors: ['only a fleet admin can read or change the settings'] });
-        if (req.method === 'GET') return send(res, 200, adm);
+        if (req.method === 'GET') return send(res, 200, settings);
         if (req.method === 'PUT') {
-          const saved = await adminStore.put(await body(req), deps.actor(req));
+          const saved = await adminStore.put(await jsonBody(req), session.principal);
           return send(res, 200, saved);
         }
         return send(res, 404, { error: 'not_found' });
       }
 
-      if (req.method === 'GET' && url.pathname === '/api/new-product/plan') {
-        const plan = adminNewProductPlan(adm, {
-          name: url.searchParams.get('name') ?? '',
-          scope_id: url.searchParams.get('scope_id') ?? undefined,
-        });
-        return send(res, plan.configured ? 200 : 409, plan);
-      }
-
-      if (req.method === 'GET' && url.pathname === '/api/setup-context') {
-        const plan = adminNewProductPlan(adm, { name: 'Example', scope_id: 'example' });
-        return send(res, 200, {
-          company_name: adm.company_name,
-          wordmark: adm.company_name.trim() ? `${adm.company_name.trim()} | Product portal` : 'Product portal',
-          isAdmin: admin,
-          newProductConfigured: plan.configured,
-          missing: plan.configured ? [] : plan.missing.filter((m) => m.key !== 'name'),
-          message: plan.configured ? '' : plan.message,
-        });
-      }
-
-
-      if (parts[0] === 'portal-api') {
-        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
-        if (req.method === 'GET' && url.pathname === '/portal-api/setup-context') {
-          const s = await settings.get();
-          return send(res, 200, {
-            principal: session.principal,
-            company: s.companyName,
-            newProductConfigured: newProductPlan(s, { name: 'x', scope_id: 'x' }).configured,
-          });
-        }
-        if (req.method === 'GET' && url.pathname === '/portal-api/scope-available') {
-          const id = url.searchParams.get('id') ?? '';
-          if (!SCOPE_RE.test(id)) return send(res, 200, { id, available: false, reason: 'invalid' });
-          return send(res, 200, { id, available: (await deps.registry.get(id)) === null });
-        }
-        if (req.method === 'POST' && url.pathname === '/portal-api/repo-check') {
-          const repo = String(((await body(req)) as { repo?: string }).repo ?? '').trim();
-          if (!isRepoName(repo)) return send(res, 400, { error: 'validation_failed', message: 'repo must be owner/name' });
-          const config = resolveConfig();
-          return send(res, 200, await checkRepo({
-            repo, inspector: deps.inspector, apps: deps.apps, optionalAgents: config.agents.optional, fetch: fetchFn,
-          }));
-        }
-        if (req.method === 'GET' && url.pathname === '/portal-api/new-product/plan') {
-          const s = await settings.get();
-          const plan = newProductPlan(s, { name: url.searchParams.get('name') ?? '', scope_id: url.searchParams.get('scope_id') ?? '' });
-          return send(res, 200, plan);
-        }
-        if (req.method === 'POST' && url.pathname === '/portal-api/products') {
-          const input = (await body(req)) as Record<string, unknown>;
-          const config = resolveConfig();
-          const product = await deps.registry.register({
-            name: String(input.name ?? ''),
-            repos: Array.isArray(input.repos) ? input.repos.map(String) : [],
-            techLead: String(input.techLead ?? ''),
-            pm: String(input.pm ?? session.principal),
-            productId: typeof input.productId === 'string' ? input.productId : undefined,
-            purpose: typeof input.purpose === 'string' ? input.purpose : undefined,
-            kind: input.kind === 'new' || input.kind === 'existing' ? input.kind : undefined,
-            owner: session.principal,
-          }, config.repos.max_per_product, typeof input.costCenter === 'string' ? { costCenter: input.costCenter } : {});
-          return send(res, 201, { product });
-        }
-        return send(res, 404, { error: 'not_found' });
-      }
-
-
-      const defaults = async () => (await deps.newProductDefaults?.()) ?? {};
       const creator = deps.repoCreator ?? unconfiguredRepoCreator;
       const boards = deps.boardCreator ?? unconfiguredBoardCreator;
       const commits = deps.firstCommit ?? unconfiguredFirstCommitWriter;
@@ -541,18 +613,10 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         return send(res, 200, plan);
       }
       if (req.method === 'POST' && url.pathname === '/api/setup/new-product/confirm') {
-        const config = resolveConfig((await deps.configs.latest('__defaults__'))?.overrides ?? {});
-        const out = await confirmNewProduct({
-          registry: deps.registry,
-          repoCreator: creator,
-          boardCreator: boards,
-          firstCommit: commits,
-          visibility,
-          defaults: await defaults(),
-          input: (await body(req)) as ConfirmNewProductInput,
-          maxRepos: config.repos.max_per_product,
+        return send(res, 409, {
+          error: 'save_starts_flow',
+          errors: ['Save stores the product and starts a Flow run. The portal does not create repos or boards.'],
         });
-        return send(res, 201, out);
       }
 
       if (req.method === 'GET' && url.pathname === '/settings') {

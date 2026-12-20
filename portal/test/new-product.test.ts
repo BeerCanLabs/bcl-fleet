@@ -269,7 +269,7 @@ test('confirm refuses a pasted key and an existing repo', async () => {
   );
 });
 
-test('HTTP confirm then GET product shows the repo, board, commit and app visibility', async () => {
+test('HTTP confirm no longer creates a repo from the portal', async () => {
   const created: string[] = [];
   const boarded: string[] = [];
   const committed: string[] = [];
@@ -320,27 +320,16 @@ test('HTTP confirm then GET product shows the repo, board, commit and app visibi
   await new Promise<void>((r) => server.listen(0, r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   try {
-    const missing = await fetch(base + '/api/setup/new-product/confirm', {
+    const refused = await fetch(base + '/api/setup/new-product/confirm', {
       method: 'POST', body: JSON.stringify(input),
     });
-    assert.equal(missing.status, 201);
-    const body = await missing.json() as {
-      product: { repos: string[]; board: string; sdlcCommit: string; appVisibility: { cody: boolean; rev: boolean } };
-      repo: string; board: string; sdlcCommit: string;
-    };
-    assert.equal(body.repo, 'example-org/widget-shop');
-    assert.equal(body.board, 'example-org/projects/7');
-    assert.equal(body.sdlcCommit, 'abc123');
-    const rec = await (await fetch(base + '/api/products/widget-shop')).json() as {
-      product: { repos: string[]; board: string; sdlcCommit: string; appVisibility: { cody: boolean; rev: boolean } };
-    };
-    assert.deepEqual(rec.product.repos, ['example-org/widget-shop']);
-    assert.equal(rec.product.board, 'example-org/projects/7');
-    assert.equal(rec.product.sdlcCommit, 'abc123');
-    assert.deepEqual(rec.product.appVisibility, { cody: true, rev: false });
-    assert.deepEqual(created, ['example-org/widget-shop']);
-    assert.deepEqual(boarded, ['example-org/widget-shop']);
-    assert.deepEqual(committed, ['example-org/widget-shop']);
+    assert.equal(refused.status, 409);
+    const err = await refused.json() as { error: string; errors: string[] };
+    assert.equal(err.error, 'save_starts_flow');
+    assert.match(err.errors.join(), /Flow run/);
+    assert.deepEqual(created, []);
+    assert.deepEqual(boarded, []);
+    assert.deepEqual(committed, []);
 
     const bare = createPortal({
       registry: new InMemoryProductRegistry(),
@@ -354,11 +343,6 @@ test('HTTP confirm then GET product shows the repo, board, commit and app visibi
     try {
       const plan = await (await fetch(bareBase + '/api/setup/new-product/plan?name=Widget%20Shop')).json() as { missing: string[] };
       assert.deepEqual(plan.missing, ['github_org', 'repo_name_rule', 'board_title_rule']);
-      const refused = await fetch(bareBase + '/api/setup/new-product/confirm', { method: 'POST', body: JSON.stringify(input) });
-      assert.equal(refused.status, 409);
-      const err = await refused.json() as { error: string; errors: string[] };
-      assert.equal(err.error, 'new_product_not_configured');
-      assert.match(err.errors.join(), /github_org/);
     } finally { bare.close(); }
   } finally { server.close(); }
 });
