@@ -13,6 +13,19 @@ whose approval counts. Role names are whatever the product team uses. The defaul
 The product also stores a **team**: members, each with an id and a role. Registration seeds the team from the
 PM (`product_owner`) and the tech lead (`tech_lead`) unless a team is given.
 
+## Who may change the team or the approval rule
+
+Only a signed-in person may change a product's team (`PUT /api/products/:id/team`) or its product config,
+including `approval_rule` (`PUT /api/products/:id/config`). That person must already be a member of **that
+product's** team. If the product has no team yet, the signed-in person who registered it may set the team, if
+that person is recorded; otherwise the change is refused. Anyone not signed in gets 401. A signed-in person who
+is not on the team gets 403.
+
+Registration may set the team only for a signed-in person, and only for their own team: the signed-in person
+must be on the team they give. `POST /api/products` from someone not signed in ignores a `team` in the body and
+seeds the team from the PM and the tech lead. The signed-in registration route `/portal-api/products` does not
+take a team from the body; it records the signed-in person as the product's owner.
+
 ## When an approval counts
 
 An approval records the member id, the role they approve as, the item, and the item version they approved.
