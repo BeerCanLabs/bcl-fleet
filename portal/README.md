@@ -106,7 +106,8 @@ revisions, locks, comments, fleet admin settings (`fleet-settings.json`) and kno
   product page, drafts, Archie sessions and kept maps open as before.
 - If `products.json` does not exist, the portal starts with no registered products. If it exists but cannot be read,
   is not valid JSON, does not hold a list of products, holds an entry that is not a product record, lists a product id
-  twice, has two products claiming the same repo, or holds something that looks like a secret, the portal does not
+  twice, has two products claiming the same repo, lists a repo twice in one product, holds a team that is not a
+  valid team, or holds something that looks like a secret, the portal does not
   start: it prints a plain message naming the file and the problem and exits with status 1, rather than starting empty
   or with products the registry would never have written. The file is left unchanged. Fix or restore the file and
   start the portal again.
