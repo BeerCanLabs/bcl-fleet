@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Cost module product-record fields",
-  "description": "Added to the product record only when the cost module is listed. Holds ids, never secrets.",
+  "title": "Cost module configuration and product-record fields",
+  "description": "module_config.cost and the product-record fields added only when the cost module is listed. Holds ids and a display name, never secrets.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -18,6 +18,20 @@
       "maxLength": 63,
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
       "description": "Biller id for this product on its cost center"
+    },
+    "finops": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "FinOps agent name setting. Lives in the cost module, not core.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[A-Za-z][A-Za-z0-9 .'-]{0,39}$",
+          "description": "Display name of the FinOps agent. Default Finley."
+        }
+      }
     }
   }
 }

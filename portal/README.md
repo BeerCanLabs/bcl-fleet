@@ -5,10 +5,10 @@ dependency (`yaml`). Runs on Node 22.18+ with native type stripping; no build st
 
 ```
 npm install
-npm test          # node --test, 77 tests
+npm test          # node --test, 83 tests
 npm run typecheck # tsc --noEmit
 node src/server.ts                          # UI + JSON API stub on :8787
-FLEET_MODULES=cost node src/server.ts       # same, with the optional cost module listed
+FLEET_MODULES=cost node src/server.ts       # same, with the optional cost module listed (FinOps included)
 node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
 ```
 

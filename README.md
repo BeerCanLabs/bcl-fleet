@@ -42,7 +42,7 @@ Each layer depends only on the layer below through a written contract. A skill n
 | [`process/`](process/) | Roles (Flow, Cody, Rev, Archie), workflows, epic maps, phase rules, DoR/DoD, quality dial, secrets rule | Code, tool names of a specific harness |
 | [`skills/`](skills/) | Skill definitions: DRAFT, AWS deploy, review, tally, board ops | Credentials, harness API calls, adopter config |
 | [`access/`](access/) | `token_for(identity, repos, permissions)`, secret-store interface, factory and standalone adapters | Private keys, tokens, real app ids |
-| [`harness/`](harness/) | Event schema, agent message/status schema, loop contract | Copied factory code (link to it instead) |
+| [`harness/`](harness/) | Event schema, agent message/status schema, loop contract, module loader | Copied factory code (link to it instead); FinOps engine, skill, registration and name setting (those live in `modules/cost`) |
 
 ## Hard rules
 

@@ -15,4 +15,6 @@ See [SKILL_SPEC.md](SKILL_SPEC.md) for the format.
 | [aws-deploy/](aws-deploy/) | Deploy a merged head to an AWS target the adopter declares | contract draft |
 | [draft/](draft/) | DRAFT (Deployable Reference Architecture Framework) integration | open question |
 
+The FinOps skill is not a core skill. It lives in the optional cost module at [`modules/cost/skills/finops/`](../modules/cost/skills/finops/).
+
 Shared rule files used by skills live in `process/` (severity rubric, DoR, quality dial).

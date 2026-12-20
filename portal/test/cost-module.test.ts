@@ -32,8 +32,10 @@ test('given the cost module not listed, when the fleet starts, no cost code load
     const html = await (await fetch(base + '/')).text();
     assert.doesNotMatch(html, /Cost center/);
     assert.doesNotMatch(html, /Biller/);
-    const fleetInfo = await (await fetch(base + '/api/fleet')).json() as { modules: string[]; costEnabled: boolean };
-    assert.deepEqual(fleetInfo, { modules: [], costEnabled: false });
+    const fleetInfo = await (await fetch(base + '/api/fleet')).json() as { modules: string[]; costEnabled: boolean; agents: Array<{ role: string }> };
+    assert.deepEqual(fleetInfo.modules, []);
+    assert.equal(fleetInfo.costEnabled, false);
+    assert.equal(fleetInfo.agents.some((a) => a.role === 'finops'), false);
     const refused = await fetch(base + '/api/products', {
       method: 'POST',
       body: JSON.stringify({ ...product, costCenter: 'CC-1', biller: 'widget-shop' }),

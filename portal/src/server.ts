@@ -25,6 +25,7 @@ import {
   startFleet,
   type StartedFleet,
 } from '../../harness/fleet.ts';
+import { fleetAgents } from '../../harness/registration.ts';
 
 export interface PortalDeps {
   registry: InMemoryProductRegistry;
@@ -38,7 +39,13 @@ export interface PortalDeps {
 }
 
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
-const MODULE_OFF: StartedFleet = { modules: new Map(), moduleNames: [], costEnabled: false };
+const MODULE_OFF: StartedFleet = {
+  modules: new Map(),
+  moduleNames: [],
+  costEnabled: false,
+  contributedAgents: [],
+  config: { modules: [] },
+};
 
 const COST_FIELDS_HTML = `    <label>Cost center <small>(optional; cost module)</small> <input name="costCenter"></label>
     <label>Biller <small>(optional; cost module)</small> <input name="biller"></label>
@@ -76,7 +83,11 @@ export function createPortal(deps: PortalDeps) {
         return res.end(registrationForm(fleet));
       }
       if (req.method === 'GET' && url.pathname === '/api/fleet') {
-        return send(res, 200, { modules: fleet.moduleNames, costEnabled: fleet.costEnabled });
+        return send(res, 200, {
+          modules: fleet.moduleNames,
+          costEnabled: fleet.costEnabled,
+          agents: fleetAgents(fleet),
+        });
       }
       if (parts[0] !== 'api' || parts[1] !== 'products') return send(res, 404, { error: 'not_found' });
 
