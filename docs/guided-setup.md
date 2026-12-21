@@ -835,3 +835,21 @@ The intended behavior:
    An epic that is not approved still answers 409 `epic_unapproved` to a team member's breakdown, and an unknown product
    still answers 404 `product_not_found`.
 5. This holds the same way on a portal with no factory configured and on a portal pointed at a factory.
+
+On this branch, run on December 21, 2026 at about 8:18 AM MST in the same way, signed in as `other.po` or as `admin.ann`,
+`POST .../grooming/propose` with `start_number` 50, `POST .../grooming/epics/1/approve` and
+`POST .../grooming/epics/1/breakdown` answered 404 `product_not_found`, where `main` at `6f721a3` answered 201, 201 and
+409 `epic_unapproved`; a propose with a body that is not JSON answered 404 `product_not_found` to them, where `main`
+answered 400 `invalid_json`. The grooming file and `approvals.json` were unchanged after those requests. Team members
+in every role (product owner, tech lead, designer, developer) still propose, approve and break down as before, a
+request with no sign-in still gets 401, and an unknown product still answers 404 `product_not_found`. The same held
+on a portal pointed at a local factory fake with factory sign-in. The recorded owner `olive.owner` registered Shelf
+Notes, proposed its grooming, and then changed the team to `pat.po` only; afterwards `olive.owner` got 404
+`product_not_found` on the three write routes, where `main` answered 201, 201 and 409, but `GET .../grooming` still
+answered 200 to `olive.owner`, because the grooming read checks the team kept in the grooming record when it was
+proposed, not the product's current team. The portal tests add 2 cases; the case for a person not on the team fails on
+`main` at `6f721a3`.
+
+Still open: `GET /api/products/:id/grooming` checks the team kept in the grooming record, so someone removed from the
+product's team after the proposal can still read the grooming. The small-work, deploy-freeze and review-round routes
+still work with no sign-in.
