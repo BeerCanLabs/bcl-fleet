@@ -289,7 +289,11 @@ HTTP 200 with that form. `/ui/register` answered 303 to `/ui/setup`. The form's 
 wordmark to `/`, the products list links its wordmark to `/`, and the quality settings page links "Register a product" to
 `/`. The form posts to `POST /api/products`: with the typed tech lead `pat.po` it was refused (HTTP 400
 `team_not_factory_identity`), and with `user:pat.po` typed for both the tech lead and the product manager it registered
-the product (HTTP 201), outside guided setup and without its repo check.
+the product (HTTP 201), outside guided setup and without its repo check. That 201 came because `user:pat.po` was the
+person signed in to that portal: the portal counts the signed-in person as a known factory identity. Checked again on
+December 21, 2026 at about 4:26 AM MST on `main` at `2452014`, signed in as `user:admin`: `user:pat.po` for both was
+refused (HTTP 400 `team_not_factory_identity`), because `user:pat.po` had not signed in to that portal, and
+`user:admin` for both registered the product (HTTP 201). Signed in as `user:pat.po`, `user:pat.po` for both got 201.
 
 The intended behavior, on a portal pointed at a factory:
 
@@ -301,13 +305,47 @@ The intended behavior, on a portal pointed at a factory:
 4. When no factory is configured (local development and tests, where the typed-name sign-in stub may be on), `/` still
    serves the old form, as before.
 
-On this branch, run on December 21, 2026 at about 4:11 AM MST in the same way: a person signed in through the fake who opened `/` got
+On #151 (on `main` since December 21, 2026, 4:25 AM MST), run on December 21, 2026 at about 4:11 AM MST in the same way: a person signed in through the fake who opened `/` got
 HTTP 303 to `/ui/setup`, and guided setup opened (HTTP 200) without the old form; a person not signed in got HTTP 401 with the same
 sign-in page `/ui/setup` gives, which returns to `/ui/setup` after sign-in. The products list linked its wordmark to `/ui/setup`, and
 the quality settings page linked "Register a product" to `/ui/setup`. `POST /api/products` behaved as on `main`: HTTP 400
-`team_not_factory_identity` for the typed tech lead `pat.po`, HTTP 201 for `user:pat.po`, and HTTP 401 when nobody is signed in. With
+`team_not_factory_identity` for the typed tech lead `pat.po`, HTTP 201 for `user:pat.po` (the signed-in person in that run), and HTTP 401 when nobody is signed in. With
 no factory configured, `/` still served the old form (HTTP 200), and its links still pointed at `/`. The portal tests add 5 cases; 3 of
 them fail on `main` at `45f312e`, and so does the updated #137 test for the old form.
+
+### A malformed path or a body that is not JSON gets a 4xx, not a server error (intent, December 21, 2026)
+
+The review of #151 found two requests that the portal answers with a server error (HTTP 500), on `main` before and after
+#151. Checked on December 21, 2026 at about 4:26 AM MST on `main` at `2452014`, with the portal started as it runs and
+pointed at a local factory fake, signed in through the fake as `user:admin`:
+
+- `GET //` answered HTTP 500 `{"error":"ERR_INVALID_URL","errors":["Invalid URL"]}`. So did `GET ///` and a path that is a
+  slash followed by a backslash. The portal reads the request path with `new URL(req.url, ...)`, which cannot parse a
+  path that is only slashes or starts with a slash and a backslash. `GET //ui/setup` and `GET /nope` answered the normal
+  404 `{"error":"not_found"}`.
+- `POST /api/products` with a form-encoded body (`application/x-www-form-urlencoded`, as an HTML form without JavaScript
+  would send) answered HTTP 500 `{"error":"error"}` with a JSON parse message. So did a body that is malformed JSON, and a
+  form-encoded `POST /portal-api/products`. The products routes read every body as JSON.
+
+The intended behavior:
+
+1. A request whose path the portal cannot parse, such as `//`, `///` or a slash followed by a backslash, gets the same
+   404 not-found answer as any other unknown path, never a server error.
+2. A body that is not valid JSON on a route that reads JSON, such as a form-encoded or malformed body, is refused with
+   HTTP 400 and a clear message that the request body must be JSON, never a server error. A valid JSON body behaves as
+   before, and routes that read form bodies on purpose (the development sign-in form and a PRD sent as a form) keep
+   reading them.
+
+On this branch, run on December 21, 2026 at about 4:28 AM MST in the same way: `GET //`, `GET ///` and a slash followed by a
+backslash answered HTTP 404 `{"error":"not_found"}`, the same answer as `GET /nope`, and the portal answered later requests
+normally. `POST /api/products` with a form-encoded body, and with malformed JSON, answered HTTP 400
+`{"error":"invalid_json","errors":["the request body must be JSON"]}`, and so did a form-encoded `POST /portal-api/products`.
+A valid JSON body still registered the product (HTTP 201), and an empty body still got the registration validation error.
+The portal tests add 7 cases; 6 of them fail on `main` at `2452014`.
+
+Review of #152 (December 21, 2026, about 4:38 AM MST): the development sign-in route `POST /auth/login`, which exists only when no factory is configured and the development typed sign-in is on, also reads a body sent as `application/json`, with its own `JSON.parse` rather than the shared JSON body reader. On this branch at `9aa5304`, with the portal started as it runs and no factory configured, a malformed JSON body sent to `POST /auth/login` still answered HTTP 500 `{"error":"error"}` with a JSON parse message, the same as on `main` at `2452014`. Intent item 2 above covers every route that reads JSON, so such a body on `POST /auth/login` gets the same HTTP 400 `invalid_json` ("the request body must be JSON"). The development sign-in form (a form-encoded body) and a valid JSON sign-in keep working as before.
+
+After the review fix, run on December 21, 2026 at about 4:38 AM MST in the same way: a malformed JSON body on `POST /auth/login` answered HTTP 400 `{"error":"invalid_json","errors":["the request body must be JSON"]}`; the development sign-in form and a valid JSON sign-in still answered HTTP 303. The portal tests add 1 more case, which fails at `9aa5304`.
 
 ## Fleet admin check
 
