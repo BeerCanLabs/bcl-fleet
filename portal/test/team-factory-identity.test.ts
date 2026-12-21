@@ -205,16 +205,19 @@ test('on a portal pointed at a factory, POST /portal-api/products and PUT /api/p
   } finally { r.close(); }
 });
 
-test('on a portal pointed at a factory, the old registration form says team members are factory identities', async () => {
+test('on a portal pointed at a factory, the old registration form at / gives way to guided setup', async () => {
+  // docs/guided-setup.md, "The old registration form at `/` gives way to guided setup".
   const r = await rig(true);
   try {
     const dale = await r.signInFactory('user:dale.sackrider');
-    const page = await (await fetch(r.base + '/', { headers: { cookie: dale } })).text();
-    assert.match(page, /factory identities/);
-    assert.match(page, /signed in as <code>user:dale\.sackrider<\/code>/);
-    assert.doesNotMatch(page, /GitHub login or directory id/);
-    const anon = await (await fetch(r.base + '/')).text();
-    assert.match(anon, /Sign in<\/a> to register a product/);
+    const res = await fetch(r.base + '/', { headers: { cookie: dale }, redirect: 'manual' });
+    assert.equal(res.status, 303);
+    assert.equal(res.headers.get('location'), '/ui/setup');
+    const anon = await fetch(r.base + '/', { redirect: 'manual' });
+    assert.equal(anon.status, 401);
+    const page = await anon.text();
+    assert.match(page, /<h1>Sign in<\/h1>/);
+    assert.doesNotMatch(page, /Register a product/);
   } finally { r.close(); }
 });
 
