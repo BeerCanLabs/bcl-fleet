@@ -21,7 +21,7 @@ On a fleet with `fleet.uxDesigner` unset:
 2. **Review.** A pull request that changes a screen follows today's review path only. Rev still runs the
    quality gate ([quality-dial.md](quality-dial.md)). Flow does not request a UX verdict
    ([ux-verdict.md](ux-verdict.md)).
-3. **Identities.** Install links stay Flow, Cody, and Rev (and Archie when that optional agent is enabled).
+3. **Identities.** Install links stay the six fleet agents: Flow, Archie, Cody, Rev, Tessa and Thanos.
    The UX Designer identity is not issued.
 
 A signed UI story that was Ready with the role off stays Ready. Rev's juror plan for a screen-changing

@@ -9,14 +9,13 @@ The smallest fleet a product owner would actually want to adopt.
    - the repo it claims (v1: one repo per product; a repo belongs to exactly one product), recorded by the tech lead;
    - **DoR signers**: who may sign a story Ready, by role (for example PO signs scope, tech lead signs approach);
    - which DoR template the product uses;
-   - which optional agents it enables (Archie).
+   - whether it turns on the optional UX Designer (`fleet.uxDesigner`).
    Registration is what grants the fleet access: `access/` mints tokens only for repos a registered product claims.
 2. **DoR templates.** Story, epic, epic-map and phase templates in `process/templates/` with the required fields and who signs each.
 3. **Agents.**
-   - **Required:** Flow (conductor / Scrum Master), Cody (coder), Rev (reviewer + jury).
-   - **Optional:** Archie (architect: spikes, grooming, deploy gates).
+   - **The six fleet agents (all required):** Flow (conductor / Scrum Master), Archie (architect: spikes, grooming, deploy gates), Cody (coder), Rev (reviewer + jury), Tessa (QA), and Thanos (ops).
    - **Optional:** UX Designer (`fleet.uxDesigner`, off unless configured: UX criteria, mockups, UX verdicts; never merges, deploys, or makes product decisions).
-   - Not in MLP: Thanos (ops), Finley (treasury), Tessa (QA). They plug in later through the same contracts.
+   - Finley (treasury) is factory house staff for budget governance, not a fleet agent the fleet installs.
 4. **GitHub access interface.** `access/token_for()` with a factory adapter and a standalone adapter.
 5. **v1 onboarding flow** ([docs/onboarding.md](docs/onboarding.md)): IT docs separate from product-team docs; PM
    registers the product and names the tech lead; the tech lead records one repo; the portal links to GitHub's install

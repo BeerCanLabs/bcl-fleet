@@ -8,7 +8,7 @@ against it. It has no code and names no harness.
 |---|---|
 | [hard-rules.md](hard-rules.md) | Rules no configuration can turn off: no hard-coded tunables, secrets never in text, nits never block, owner decisions never send back |
 | [work-online.md](work-online.md) | Push as you go, issues are the backlog, project board tracks every item, resume from GitHub, stop if nowhere to push |
-| [roles.md](roles.md) | Flow, Cody, Rev (required), Archie and UX Designer (optional, off unless configured), and later roles |
+| [roles.md](roles.md) | Flow, Archie, Cody, Rev, Tessa and Thanos (the six fleet agents, all required), UX Designer (optional, off unless configured), and Finley (factory house staff) |
 | [ux-designer-live.md](ux-designer-live.md) | Flow wakes the UX Designer; the agent starts, loads its skill, replies, and cannot merge or deploy |
 | [ux-designer-optional.md](ux-designer-optional.md) | A fleet that does not set up the UX Designer grooms and reviews a UI story as it does today |
 | [workflow.md](workflow.md) | The delivery loop: Ready story to Done (with diagram) |

@@ -123,7 +123,7 @@ DRAFT is fleet-level, not per-product. Defaults are off. Setup writes `fleet.yam
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `repos.max_per_product` | int | `1` | v1 limit; raise when multi-repo is supported. |
-| `agents.optional` | list | `[]` | Optional agents enabled, e.g. `archie`. |
+| `agents.optional` | list | `[]` | Kept for older product configs. It no longer turns agents on or off: Archie and Tessa are fleet agents and are always included. |
 | `fleet.uxDesigner` | object \| unset | unset | Optional UX Designer role. Unset or `null` means the role is off. An object turns it on. |
 | `fleet.uxDesigner.name` | string | `UX Designer` | Display name when the role is on. |
 | `fleet.uxDesigner.model` | string \| unset | unset | Model the UX Designer runs on. The instance picks; this product does not invent a choice. |

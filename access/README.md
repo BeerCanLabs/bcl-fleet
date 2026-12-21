@@ -13,7 +13,7 @@ write_first_commit(identity, { repo, path, content }) -> { sha, branch }
 can_see_repo(identity, repo) -> { canSee }
 ```
 
-- `identity`: the fleet role identity (`flow`, `cody`, `rev`), mapped by the instance to a GitHub App.
+- `identity`: the fleet role identity (`flow`, `archie`, `cody`, `rev`, `tessa`, `thanos`, and `uxDesigner` only if `fleet.uxDesigner` is set), mapped by the instance to a GitHub App.
 - `repos`: repo names for **this** call; must be claimed by a registered product (portal), otherwise `repo_not_registered`.
   A token request names the repos the current event needs. It does not list the fleet.
 - `permissions`: the minimum the call needs (for example `{contents: write, pull_requests: write}`).
