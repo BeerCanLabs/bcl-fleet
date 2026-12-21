@@ -1434,3 +1434,58 @@ recorded. Try again."), without the file path, and `approvals.json` was unchange
 where before it answered exit 1 `approvals_file_unwritable`. After the process holding the lock was stopped, the
 lock it left was removed and the next portal write answered 201. The same results were seen in development sign-in
 and in factory sign-in mode, with a local factory fake.
+
+## A portal error when the data folder cannot be written or read leaves out the file path
+
+Earlier fixes made portal errors leave out file paths on disk: an `approvals.json` that cannot be read is answered
+with 500 `approvals_file_unreadable` without the path, and a write that cannot get `approvals.json.lock` within the
+wait is answered with 500 `approvals_lock_timeout` without the lock file path. The sections above still list as open
+that a write that fails, such as a data folder that cannot be written, answers HTTP 500 whose message includes the
+file path on disk. The review of #166 also noted that when the data folder is read-only, the portal's error includes a
+file path on disk.
+
+Checked on December 21, 2026 at about 12:45 PM MST on `main` at `13fa471`, with the portal started as it runs, with
+no factory configured and the development sign-in on. Pantry List was registered through the portal with `pat.po`
+(product owner) and `tl.lee` (tech lead), and its grooming was proposed. "Before start": the data folder was made
+read-only (folders 555, files 444) before the portal started. "While running": the portal had loaded the grooming
+first, and then the data folder was made read-only.
+
+- Read-only data folder, before start: registering a product answered 500 `EACCES` ("EACCES: permission denied,
+  open '<data folder>/products.json.<pid>.<id>.tmp'"). Proposing the grooming, the epic approve, the item approve
+  on `epic-1`, `PUT /api/products/pantry-list/items/epic-1` with version 2, the breakdown
+  (`POST /api/products/pantry-list/grooming/epics/1/breakdown`) and `GET /api/products/pantry-list/grooming` each
+  answered 500 `EACCES` ("EACCES: permission denied, open '<data folder>/approvals.json.tmp'"). `GET
+  /api/products/pantry-list/items/epic-1/approvals` answered 200. The files in the data folder were unchanged, and
+  the portal kept running.
+- Read-only data folder, while running: the same answers, except that the breakdown answered 409
+  `epic_unapproved` (epic 1 is not approved) and `GET /api/products/pantry-list/grooming` answered 200.
+- Other failed writes, while the portal runs: with `approvals.json.tmp` made a directory, proposing the grooming,
+  the epic approve, the item approve, the item version change, the breakdown and `GET
+  /api/products/pantry-list/grooming` each answered 500 `EISDIR` ("EISDIR: illegal operation on a directory, open
+  '<data folder>/approvals.json.tmp'"), and registering a product answered 201. With the `grooming` folder made
+  read-only, proposing the grooming and the epic approve answered 500 `EACCES` ("EACCES: permission denied, open
+  '<data folder>/grooming/pantry-list.json.tmp'").
+- A file that cannot be read: with the grooming record `grooming/pantry-list.json` made unreadable (mode 000)
+  before the portal started, `GET /api/products/pantry-list/grooming` and the epic approve answered 500 `EACCES`
+  ("EACCES: permission denied, open '<data folder>/grooming/pantry-list.json'").
+- For comparison, the grooming command-line tool's `approve` and `breakdown` on a read-only portal data folder
+  answered exit 1 `approvals_file_unwritable` ("approvals.json in the data folder could not be written, so the
+  recorded approvals were not kept."), without the path.
+
+The same cases were run in factory sign-in mode, with a local factory fake, with the same results.
+
+The read-only data folder error and the failed-write error are the same thing: a file system error from Node (such
+as `EACCES` or `EISDIR`) that the portal passes on as it is, with the error code as `error` and the operating
+system's message, which names the file, as `errors`. A grooming record that cannot be read when the portal first
+loads it is passed on the same way.
+
+The intended behavior:
+
+1. When a portal request fails because a file in the data folder cannot be written or read, the portal answers 500
+   with a plain message that names no file path on disk, and no stack trace. The status stays 500.
+2. A failed write answers 500 `data_folder_unwritable`, saying that a file in the data folder could not be written
+   and nothing was recorded. A failed read answers 500 `data_folder_unreadable`, saying that a file in the data
+   folder could not be read.
+3. Successful requests and other errors are unchanged, including 409 `epic_unapproved`, 200 answers on a read-only
+   data folder, `approvals_file_unreadable`, `approvals_lock_timeout` and `grooming_file_unreadable`. The files in
+   the data folder stay as they were, and the portal keeps running.
