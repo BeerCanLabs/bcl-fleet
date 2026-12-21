@@ -9,7 +9,7 @@
 
 ## Reading the checks
 
-One row per agent (Flow, Cody, Rev, Archie if your product enabled it, and the UX Designer if `fleet.uxDesigner` is set):
+One row per fleet agent (Flow, Archie, Cody, Rev, Tessa and Thanos, and the UX Designer only if `fleet.uxDesigner` is set):
 
 | You see | Meaning | What to do |
 |---|---|---|
@@ -18,6 +18,14 @@ One row per agent (Flow, Cody, Rev, Archie if your product enabled it, and the U
 | Failed: missing permissions | Installed, but with fewer permissions than the agent needs (listed) | Repo owner accepts the app's updated permissions in GitHub |
 | Failed: suspended | The app's installation is suspended | Ask your IT team |
 | Failed: probe failed | Installed, but the test read did not work | Ask your IT team |
+
+## Who can approve an app install
+
+If your repo is in a GitHub organization, an organization owner can always approve each app. By default, a
+repository admin can also approve an app on the repos they administer, but not the first time for an app that
+has organization permissions (Flow's app can have them, to create new product repos and boards), and not if
+your organization turned off installs by repository admins. If GitHub will not let you approve, it offers to
+send a request to an organization owner.
 
 ## Your product's settings
 

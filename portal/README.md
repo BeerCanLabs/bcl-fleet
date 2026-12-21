@@ -56,7 +56,7 @@ node src/quality/cli.ts --product widget-shop --team team.yaml story.md  # quali
 | UX grooming (new-screen classify, UX criteria, mockup request) | `src/uxgroom/` | Done; runs only when `fleet.uxDesigner` is set |
 | Work-online checker (board column vs real state, resume from GitHub, stop if nowhere to push) | `src/workonline/` | Done |
 | Archie proposes epics and an epic map from a PRD | `src/grooming/propose.ts` | Done; proposals stay `proposed` and are shown through the role views |
-| Install links per agent identity (Flow, Cody, Rev, Archie or Tessa if enabled) | `src/github/identities.ts` | Done; `state` nonce issuing/verification is stubbed (random UUID, not stored) |
+| Install links per agent identity (Flow, Archie, Cody, Rev, Tessa and Thanos, and the UX Designer only if `fleet.uxDesigner` is set) | `src/github/identities.ts` | Done; `state` nonce issuing/verification is stubbed (random UUID, not stored) |
 | Quality loop Ready check (each story against the product's own DoR; signatures use the approval count) | `src/quality/` | Done |
 | Only approved epics move on; per-product grooming isolation | `src/grooming/gate.ts`, `src/grooming/workspace.ts` | Done; uses the approval count; other teams cannot see a product's grooming |
 | Green check per identity per repo | `src/github/validate.ts` | Done against the `InstallationInspector` interface |

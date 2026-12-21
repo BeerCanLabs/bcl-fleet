@@ -9,8 +9,8 @@ Docs are split by audience. **Product teams never see the IT docs.**
 
 ## v1 flow
 
-1. **IT sets up the fleet once.** One GitHub App per agent identity (Flow, Cody, Rev, Archie if enabled, and the
-   UX Designer if `fleet.uxDesigner` is set), private keys in the secrets manager, portal deployed. (IT docs only.) A fleet admin then saves company name, cloud
+1. **IT sets up the fleet once.** One GitHub App for each of the six fleet agents (Flow, Archie, Cody, Rev, Tessa and Thanos), plus one for the
+   UX Designer only if `fleet.uxDesigner` is set, private keys in the secrets manager, portal deployed. (IT docs only.) A fleet admin then saves company name, cloud
    defaults, and new-product GitHub and board settings by answering Flow's fleet configuration questions in the guided chat at `/ui/setup` (the old `/ui/admin/settings` address leads there). Those settings hold
    names and rules only, never secrets. During fleet setup the installer asks whether the
    company uses DRAFT (the Deployable Reference Architecture Framework Toolkit), with three answers: already adopted,
@@ -26,7 +26,9 @@ Docs are split by audience. **Product teams never see the IT docs.**
 3. **Tech lead signs in**, sees the products they lead, and records the repo. **v1: one repo per product.**
    Multiple repos per product are deferred.
 4. **Portal generates an install link** that opens GitHub's install flow for the fleet's agent apps on that repo.
-   The repo owner (org owner or repo admin) approves. Separate apps mean **one install approval per app**; the portal
+   An organization owner can approve each install. By default a repository admin can also approve an app on the
+   repos they administer, unless the app has organization permissions or the organization turned that off; see
+   "Who can approve a GitHub App install" in [it/README.md](it/README.md). Separate apps mean **one install approval per app**; the portal
    shows one link and one status per app.
 5. **Portal validates access** and shows a **green check per agent identity**. For each app it checks that the app's
    installation covers the repo, then mints a minimal scoped token (metadata read on that repo only) through
