@@ -301,6 +301,14 @@ The intended behavior, on a portal pointed at a factory:
 4. When no factory is configured (local development and tests, where the typed-name sign-in stub may be on), `/` still
    serves the old form, as before.
 
+On this branch, run on December 21, 2026 at about 4:11 AM MST in the same way: a person signed in through the fake who opened `/` got
+HTTP 303 to `/ui/setup`, and guided setup opened (HTTP 200) without the old form; a person not signed in got HTTP 401 with the same
+sign-in page `/ui/setup` gives, which returns to `/ui/setup` after sign-in. The products list linked its wordmark to `/ui/setup`, and
+the quality settings page linked "Register a product" to `/ui/setup`. `POST /api/products` behaved as on `main`: HTTP 400
+`team_not_factory_identity` for the typed tech lead `pat.po`, HTTP 201 for `user:pat.po`, and HTTP 401 when nobody is signed in. With
+no factory configured, `/` still served the old form (HTTP 200), and its links still pointed at `/`. The portal tests add 5 cases; 3 of
+them fail on `main` at `45f312e`, and so does the updated #137 test for the old form.
+
 ## Fleet admin check
 
 The portal decides who is a fleet admin with its `isAdmin` check. The routes themselves refuse unsigned

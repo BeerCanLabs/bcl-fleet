@@ -919,8 +919,10 @@ export function createPortal(deps: PortalDeps) {
       const url = new URL(req.url ?? '/', 'http://portal.local');
       const parts = url.pathname.split('/').filter(Boolean);
       const session = sessionFromRequest(sessions, req);
+      // On a portal pointed at a factory, links to the old registration form at `/` lead to guided setup instead.
+      const guidedLinks = (page: string) => (factoryUrl ? page.replaceAll('href="/">', 'href="/ui/setup">') : page);
       const html = (r: ServerResponse, status: number, page: string, headers: Record<string, string | string[]> = {}) =>
-        sendHtml(r, status, session && !page.includes('<h1>Sign in</h1>') ? withSignOut(page, session.principal) : page, headers);
+        sendHtml(r, status, guidedLinks(session && !page.includes('<h1>Sign in</h1>') ? withSignOut(page, session.principal) : page), headers);
       const settings = await adminStore.get();
       const admin = Boolean(session) && await isAdmin(req);
   const stateDir = deps.fleetStateDir ?? fleetStateDir();
@@ -940,6 +942,12 @@ export function createPortal(deps: PortalDeps) {
       const defaults = async () => (await deps.newProductDefaults?.()) ?? defaultsFromAdmin(settings);
 
       if (req.method === 'GET' && url.pathname === '/') {
+        // On a portal pointed at a factory, the old registration form gives way to guided setup
+        // (docs/guided-setup.md, "The old registration form at `/` gives way to guided setup").
+        if (factoryUrl) {
+          if (!session) return html(res, 401, signInPage('/ui/setup'));
+          return redirect(res, '/ui/setup');
+        }
         const adm = await adminStore.get();
         return html(res, 200, withPortalChrome(registrationForm(await fleetFor(), factoryUrl ? (session?.principal ?? '') : undefined), adm.company_name, admin));
       }
@@ -1598,7 +1606,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
 
       if (req.method === 'GET' && url.pathname === '/settings') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-        return res.end(SETTINGS);
+        return res.end(guidedLinks(SETTINGS));
       }
       if (req.method === 'POST' && url.pathname === '/api/qa/gate') {
         const payload = (await body(req)) as { result?: unknown; current_head_sha?: string; productId?: string };

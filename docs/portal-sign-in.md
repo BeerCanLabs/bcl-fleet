@@ -132,6 +132,7 @@ whichever way the product is registered or its team changed.
   `401` when nobody is signed in. Today it registers a product for anyone, signed in or not.
 - The old registration form at `/` says that the tech lead and product manager are factory
   identities, and shows the signed-in person's factory identity.
+- Since the change described in [guided-setup.md](guided-setup.md), "The old registration form at `/` gives way to guided setup", on a portal pointed at a factory `/` no longer serves the old registration form: it sends a signed-in person to guided setup at `/ui/setup`.
 - When no factory is configured (local development and tests, where the typed-name sign-in stub may
   be on), the products API and the team route behave as before.
 
