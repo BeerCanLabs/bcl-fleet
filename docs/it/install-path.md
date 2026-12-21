@@ -86,6 +86,8 @@ A token in the environment still comes first and is used as is. A saved sign-in 
 
 On `main` at `7201f71`, run on December 21, 2026 at about 12:27 AM MST against a local factory fake, with no `FACTORY_TOKEN`, no terminal, and a separate home folder: with only a `factory-cli/credentials.json` holding a key for the fake, and with only a saved `session.json` for the fake, `node fleet/cli.ts <fake-url>` exited 1 at once with "The factory session is missing ... no FACTORY_TOKEN is set." In the same homes, `node installer/src/cli.ts fleet install` used the saved `session.json` (exit 4, parked on approvals) but not the `factory-cli/credentials.json` key (exit 1, the factory session is missing).
 
+On this branch, run on December 21, 2026 at about 12:32 AM MST in the same way: with only the `factory-cli/credentials.json` key for the fake, and with only the saved `session.json` for the fake, `node fleet/cli.ts <fake-url>` signed in with the saved sign-in, installed the fleet (exit 4, parked on approvals), and did not print the key or copy it to `session.json`. With neither saved sign-in, it exited 1 at once with "The factory session is missing ... no FACTORY_TOKEN is set and no saved sign-in was found." When a local factory fake refused the `board-ops` adoption with an error naming the saved key, the failure reason showed `[redacted:token]` in place of that key.
+
 ### Other commands are part of the same path
 
 - `factory fleet install`, `factory fleet upgrade` and `factory fleet status` (the factory CLI command module

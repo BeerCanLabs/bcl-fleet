@@ -5,7 +5,7 @@
 
 import { runFleet } from '../installer/src/command.ts';
 import { factoryOrigin } from './factory.ts';
-import { discoverAuth, deviceCodeSignIn, tokenFromEnv, type SignInIo } from './auth.ts';
+import { discoverAuth, deviceCodeSignIn, savedSignIn, tokenFromEnv, type SignInIo } from './auth.ts';
 import type { FleetNameConfig } from './config.ts';
 
 export interface InstallIo extends SignInIo {
@@ -33,11 +33,12 @@ export async function installFleet(opts: InstallOptions): Promise<InstallResult>
   const origin = factoryOrigin(opts.factoryUrl);
   opts.io.say(`Factory: ${origin}`);
 
-  let token = opts.token ?? tokenFromEnv(opts.env);
+  // A token in the environment first, then a saved sign-in for this factory (never saved again or printed).
+  let token = opts.token ?? tokenFromEnv(opts.env) ?? savedSignIn(origin, opts.env);
   if (!token && !opts.interactive) {
-    // No token and no terminal: never start a sign-in that waits for a person.
-    opts.io.err(`The factory session is missing for ${origin}: no FACTORY_TOKEN is set. `
-      + `Set FACTORY_TOKEN (or FACTORY_OPERATOR_TOKEN), or run node fleet/cli.ts ${origin} from a terminal to sign in. Nothing was written.`);
+    // No token, no saved sign-in and no terminal: never start a sign-in that waits for a person.
+    opts.io.err(`The factory session is missing for ${origin}: no FACTORY_TOKEN is set and no saved sign-in was found. `
+      + `Set FACTORY_TOKEN (or FACTORY_OPERATOR_TOKEN), sign in once with factory login --url ${origin}, or run node fleet/cli.ts ${origin} from a terminal to sign in. Nothing was written.`);
     return { code: 1 };
   }
   if (!token) {
