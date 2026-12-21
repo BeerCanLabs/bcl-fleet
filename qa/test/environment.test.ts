@@ -8,6 +8,8 @@ import { validateEnvironment, writeEnvironment } from '../../thanos/src/record.t
 import { apply } from '../../thanos/src/provision.ts';
 import { deploy } from '../../thanos/src/deploy.ts';
 import { destroy as destroyLocal } from '../../thanos/src/provision.ts';
+import { localStopHosting } from '../../thanos/src/local.ts';
+import { localDir } from '../../thanos/src/record.ts';
 import { runTessaOnEnvironment } from '../src/environment.ts';
 import { setupTessa } from '../src/setup.ts';
 
@@ -134,10 +136,19 @@ test('review #116: Tessa fails when the running build reports a different commit
   try {
     const d = await deploy({ stateDir: dir, env, sha: SHA, buildDir: sample });
     assert.equal(d.status, 'deployed', d.reason);
-    await destroyLocal(dir, env);
+    // Stop only the deployed build. The environment, its PostgreSQL database and the stored build (with its
+    // installed dependencies) stay, so another build can run on the same URL while the record still names the head.
+    await localStopHosting(dir, env);
     const port = new URL(d.url!).port;
-    other = spawn(process.execPath, ['server.ts'], { cwd: sample, stdio: 'ignore', env: { ...process.env, PORT: port, NOTES_DB: join(dir, 'other.sqlite'), BUILD_SHA: 'f'.repeat(40) } });
-    for (let i = 0; i < 40; i++) { try { await fetch(new URL('/health', d.url!)); break; } catch { await new Promise((r) => setTimeout(r, 250)); } }
+    const local = localDir(dir, env.product, env.environment);
+    const pg = JSON.parse(readFileSync(join(local, 'pg.json'), 'utf8')) as { port: number; password: string };
+    other = spawn(process.execPath, ['server.ts'], { cwd: join(local, 'current'), stdio: 'ignore', env: { ...process.env, PORT: port, HOST: '127.0.0.1', DB_HOST: '127.0.0.1', DB_PORT: String(pg.port), DB_NAME: 'app', DB_USER: 'app', DB_PASSWORD: pg.password, BUILD_SHA: 'f'.repeat(40) } });
+    let health: { sha?: string } | undefined;
+    for (let i = 0; i < 40 && !health; i++) {
+      try { const r = await fetch(new URL('/health', d.url!)); if (r.ok) health = await r.json() as { sha?: string }; } catch { /* not up yet */ }
+      if (!health) await new Promise((r) => setTimeout(r, 250));
+    }
+    assert.equal(health?.sha, 'f'.repeat(40), 'the other build is running on the environment URL and reports its own commit');
     const out = await run(dir);
     assert.equal(out.result.overall, 'fail');
     assert.match(out.environment.reason!, /running build reports commit f{40}, not the pull request head c{40}/);
