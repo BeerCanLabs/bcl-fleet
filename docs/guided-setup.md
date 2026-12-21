@@ -1637,7 +1637,7 @@ The intended behavior:
    read because of a file system error still answers 500 `data_folder_unreadable`. Access checks come first, as before:
    a request with no sign-in still gets 401, and a signed-in person not on the team still gets the same 404 as before.
 
-On this branch, run on December 21, 2026 at about 3:25 PM MST in the same way, on the same 8 bad records, after a
+On this branch, run on December 21, 2026 at about 3:28 PM MST in the same way, on the same 8 bad records, after a
 restart and while running, in development sign-in and in factory sign-in mode with a local factory fake:
 
 - `GET /api/products/pantry-list/grooming`, the epic approve, the breakdown and `POST
