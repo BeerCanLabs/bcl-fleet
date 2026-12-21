@@ -307,7 +307,8 @@
     ask: function () {
       say('Which cloud does the fleet use for new products?');
       var cur = f.cloud.target;
-      var list = keepButton(cur, CLOUD_NAMES[cur] || cur, function () { fleetNext('cloud'); });
+      // A saved cloud target other than aws or gcp is not offered as Keep: it can no longer be saved.
+      var list = CLOUD_NAMES[cur] ? keepButton(cur, CLOUD_NAMES[cur], function () { fleetNext('cloud'); }) : [];
       ['aws', 'gcp'].forEach(function (c) {
         if (c === cur) return;
         list.push({ label: CLOUD_NAMES[c], value: c, go: function () { cloudChanged(c); } });

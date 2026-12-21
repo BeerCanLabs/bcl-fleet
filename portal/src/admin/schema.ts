@@ -4,8 +4,14 @@
 
 import { assertNoSecrets } from '../secrets/detect.ts';
 
-export const CLOUD_TARGETS = ['aws', 'gcp', 'azure'] as const;
+// GA is a factory in AWS or GCP, so the cloud target is only aws or gcp.
+export const CLOUD_TARGETS = ['aws', 'gcp'] as const;
 export type CloudTarget = (typeof CLOUD_TARGETS)[number];
+
+/** True for a cloud target GA supports: aws or gcp. */
+export function isCloudTarget(value: string): boolean {
+  return (CLOUD_TARGETS as readonly string[]).includes(value);
+}
 
 export const REPO_VISIBILITIES = ['private', 'internal', 'public'] as const;
 export type RepoVisibility = (typeof REPO_VISIBILITIES)[number];
@@ -194,8 +200,8 @@ export function validateSettings(input: unknown): string[] {
 
   const s = fillSettings(input);
   if (s.company_name.length > 80) errors.push('Company name must be 80 characters or fewer');
-  if (s.cloud.target && !(CLOUD_TARGETS as readonly string[]).includes(s.cloud.target) && !SLUG.test(s.cloud.target))
-    errors.push('Cloud target must be aws, gcp, azure, or a lowercase slug');
+  if (s.cloud.target && !isCloudTarget(s.cloud.target))
+    errors.push('Cloud target must be aws or gcp');
   if (s.cloud.region && !REGION.test(s.cloud.region))
     errors.push('Cloud region must be a lowercase slug, for example us-east-1');
   if (s.cloud.environment && !SLUG.test(s.cloud.environment))
@@ -242,7 +248,8 @@ function missing(key: string): MissingSetting {
 export function missingNewProductSettings(settings: FleetAdminSettings): MissingSetting[] {
   const out: MissingSetting[] = [];
   if (!settings.company_name) out.push(missing('company_name'));
-  if (!settings.cloud.target) out.push(missing('cloud.target'));
+  // A cloud target saved before only aws and gcp were accepted (for example azure) does not count as set.
+  if (!settings.cloud.target || !isCloudTarget(settings.cloud.target)) out.push(missing('cloud.target'));
   if (!settings.cloud.region) out.push(missing('cloud.region'));
   if (!settings.cloud.environment) out.push(missing('cloud.environment'));
   const p = settings.new_product;
