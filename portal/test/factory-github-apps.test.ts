@@ -20,6 +20,10 @@ interface Opts {
   listStatus?: number;
   extraAgents?: Array<Record<string, unknown>>;
   legacyShape?: boolean;
+  /** Agents on the agent list; defaults to the six `<company>-<role>` ids. */
+  listed?: string[];
+  /** Installations answer HTTP 404 for these agent ids. */
+  apps404?: string[];
 }
 
 const PERMS: Record<string, Record<string, string>> = {
@@ -79,7 +83,7 @@ async function fakeFactory(opts: Opts = {}) {
       calls.push({ method: 'GET', path: url.pathname, auth: bearer });
       if (!tokens.has(bearer)) return json(401, { error: 'unauthorized' });
       if (opts.listStatus && opts.listStatus !== 200) return json(opts.listStatus, { error: 'refused' });
-      return json(200, [...ROLES.map((r) => ({ id: `${company}-${r}`, state: 'SLEEPING' })), ...(opts.extraAgents ?? [])]);
+      return json(200, [...(opts.listed ?? ROLES.map((r) => `${company}-${r}`)).map((id) => ({ id, state: 'SLEEPING' })), ...(opts.extraAgents ?? [])]);
     }
     const m = /^\/api\/v1\/keymaster\/agents\/([^/]+)\/github-app\/installations$/.exec(url.pathname);
     if (m && req.method === 'GET') {
@@ -87,6 +91,7 @@ async function fakeFactory(opts: Opts = {}) {
       calls.push({ method: 'GET', path: url.pathname, auth: bearer });
       if (!tokens.has(bearer)) return json(401, { error: 'unauthorized' });
       if (opts.appsStatus && opts.appsStatus !== 200) return json(opts.appsStatus, { error: 'forbidden' });
+      if (opts.apps404?.includes(id)) return json(404, { error: 'not_found' });
       const apps = opts.apps ?? allApps(company);
       if (!(id in apps)) return json(404, { error: 'not_found' });
       const app = apps[id];
@@ -318,6 +323,48 @@ test('an inspector passed in is kept on a portal pointed at a factory', async ()
       const c = await repoCheck(base, cookie);
       assert.equal(c.verdict, 'ok');
       assert.equal(ff.calls.filter((x) => x.path.includes('github-app')).length, 0);
+    } finally { await close(app, ff.server); }
+  });
+});
+
+// Review of #146: the factory answers HTTP 404 on the installations read when the agent does not exist.
+const LEGACY = ['archie', 'beercanlabs-coder', 'beercanlabs-conductor', 'beercanlabs-pr-reviewer', 'beercanlabs-ops-leader', 'finley'];
+
+test('review: PORTAL_FLEET_COMPANY names agents the factory does not have: could not confirm, not not-installed', async () => {
+  await withEnv({ PORTAL_FLEET_COMPANY: 'beercanlabs' }, async () => {
+    const ff = await fakeFactory({ listed: LEGACY, apps: {} });
+    const { app, base } = await startPortal(ff.url);
+    try {
+      const cookie = await factorySignIn(base);
+      const c = await repoCheck(base, cookie, 'BeerCanLabs/bcl-fleet');
+      assert.equal(c.verdict, 'unknown', JSON.stringify(c));
+      assert.ok(c.apps.every((a) => a.state === 'failed' && (a.reason ?? '').startsWith('lookup_error')), JSON.stringify(c));
+    } finally { await close(app, ff.server); }
+  });
+});
+
+test('review: an agent on the list whose installations read answers 404 (older factory, no app) is not-installed', async () => {
+  await withEnv({}, async () => {
+    const ff = await fakeFactory({ apps404: ['acme-cody'] });
+    const { app, base } = await startPortal(ff.url);
+    try {
+      const cookie = await factorySignIn(base);
+      const c = await repoCheck(base, cookie);
+      assert.equal(states(c).cody, 'not-installed', JSON.stringify(c));
+      assert.equal(c.verdict, 'apps_missing', JSON.stringify(c));
+    } finally { await close(app, ff.server); }
+  });
+});
+
+test('review: PORTAL_FLEET_COMPANY set, installations 404, and the agent list cannot be read: could not confirm', async () => {
+  await withEnv({ PORTAL_FLEET_COMPANY: 'acme' }, async () => {
+    const ff = await fakeFactory({ listStatus: 500, apps404: ROLES.map((r) => `acme-${r}`) });
+    const { app, base } = await startPortal(ff.url);
+    try {
+      const cookie = await factorySignIn(base);
+      const c = await repoCheck(base, cookie);
+      assert.equal(c.verdict, 'unknown', JSON.stringify(c));
+      assert.ok(c.apps.every((a) => a.state === 'failed'), JSON.stringify(c));
     } finally { await close(app, ff.server); }
   });
 });

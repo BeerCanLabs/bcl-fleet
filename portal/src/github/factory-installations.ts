@@ -73,9 +73,17 @@ export class FactoryGitHubApps {
         return this.pick(identity, list);
       });
       if (id.kind === 'ambiguous') throw new UnconfirmedInstallation(`more than one agent could be ${identity}: ${id.candidates.join(', ')}`);
-      const answer = await memo('app:' + id.id, () => this.call(session, this.sessions.get(session.id)?.factoryGrant ?? grant,
-        `/api/v1/keymaster/agents/${encodeURIComponent(id.id)}/github-app/installations`));
-      return { agentId: id.id, guessed: id.guessed, answer };
+      const agentId = id.id;
+      const answer = await memo('app:' + agentId, () => this.call(session, this.sessions.get(session.id)?.factoryGrant ?? grant,
+        `/api/v1/keymaster/agents/${encodeURIComponent(agentId)}/github-app/installations`));
+      // The factory answers 404 on this read when the agent does not exist. A 404 is 'not installed' only when the
+      // factory's agent list shows the agent; otherwise the agent could not be found, so the check could not confirm it.
+      let listed = false;
+      if (answer?.status === 404) {
+        const list = await memo('list', () => this.call(session, this.sessions.get(session.id)?.factoryGrant ?? grant, '/api/v1/registry/agents'));
+        listed = agentListed(list, agentId);
+      }
+      return { agentId, guessed: !listed, answer };
     };
     return {
       installation: async (identity, repo) => installationFrom(await read(identity), repo),
@@ -145,7 +153,15 @@ export class FactoryGitHubApps {
   }
 }
 
-interface AppRead { agentId: string; guessed: boolean; answer: Answer | null }
+interface AppRead { agentId: string; /** True unless the factory's agent list shows this agent. */ guessed: boolean; answer: Answer | null }
+
+/** Whether the factory's agent list (read successfully) shows this agent id, retired or not. */
+function agentListed(list: Answer | null, id: string): boolean {
+  if (!list || list.status !== 200) return false;
+  const rows = agentListOf(list.body);
+  if (!rows) return false;
+  return rows.some((r) => (typeof r === 'string' ? r : String(rec(r).id ?? rec(r).agentId ?? '')) === id);
+}
 
 function ownersOf(read: AppRead): Record<string, unknown>[] {
   const a = read.answer;
