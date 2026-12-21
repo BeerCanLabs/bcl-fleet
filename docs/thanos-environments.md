@@ -214,11 +214,27 @@ App (section 5), so the team and Rev see which commit is deployed where:
     trigger's repository as `BCL_CI_REPO`, and `BCL_CI_PR_NUMBER` when the trigger is a pull request
     trigger.
   - When the CI/CD job knows the repository but not the pull request (for example a push to the branch), Thanos
-    asks GitHub which open pull requests have the deployed commit as their head, using his GitHub App. If exactly
+    asks GitHub which pull requests are associated with the deployed commit, using his GitHub App, and keeps only
+    the open ones whose head commit is the deployed commit. A pull request that merely contains the commit, or
+    whose head has moved on, does not count. If exactly
     one does, he posts the record there. If none or several do, nothing is posted on a pull request, and the
     commit status is still posted on the commit.
   - When the CI/CD job cannot tell the repository either, the result says the record was not posted and why.
   - A deploy outside CI/CD that gives neither `--pr` nor `--repo` posts nothing, as before.
+- The CI/CD job posts with Thanos's GitHub App, so the job needs that app's credentials. The job does not
+  inherit the environment Thanos runs in, so `cicd --create` gives them to the job by reference:
+  `cicd --product <id> --create --github-app-id <id> --github-key-secret <secret>` (and
+  `--github-installation-id <id>` when the installation is known). `<secret>` is the name of a secret in the
+  cloud's secret store (AWS Secrets Manager, GCP Secret Manager) that holds the app's private key. Only the
+  name is recorded or written into the build spec; the key is read by the build at run time.
+  - **AWS:** the CodeBuild project gets `THANOS_GITHUB_APP_ID` (and the installation id) as plain variables and
+    `THANOS_GITHUB_APP_PRIVATE_KEY` from the secret (`SECRETS_MANAGER`), and the CodeBuild role may read only
+    that secret.
+  - **GCP:** the deploy step of the generated `cloudbuild.yaml` gets the same variables, the key through
+    `availableSecrets` from the secret, and the build service account may read only that secret.
+  - Without `--github-app-id` and `--github-key-secret`, `cicd --create` still creates the job, and the result
+    says the CI/CD job has no GitHub App credentials, so its deploys cannot post the record on the pull request.
+    `--status` says the same when the recorded job has none.
 
 ### 4c. A cloud-deployable PostgreSQL sample product (GA gap 6)
 
@@ -431,3 +447,19 @@ The independent review of #124 left two items open. The intended behavior is in 
   knows, and a push build looks up the open pull request for its commit.
 - `deploy --pr <n>` without `--repo` skipped posting without saying so. It now says in the result that the
   pull request was not posted because `--repo` was not given.
+
+## Independent review of PR #127 (December 20, 2026)
+
+An independent review re-ran #127 at `1b104c9` on the local cloud fake, a fake GitHub API and fake `aws` and
+`gcloud` programs. The fixes for the CodeBuild task permissions, the docs, `--inline-config`, failed trigger
+or webhook reporting, GCP status, an unreachable GitHub, unreadable comments, CI/CD posting and `--pr` without
+`--repo` behaved as section 4 describes. It found two defects, fixed docs first (intended behavior in 4b):
+
+- A push build posted the deploy record on an open pull request whose head was a different commit, because
+  GitHub's commit-pulls endpoint lists pull requests associated with the commit, not only those whose head it
+  is. The lookup now keeps only open pull requests whose head commit is the deployed commit.
+- The CI/CD job had no GitHub credentials: neither the CodeBuild project nor the Cloud Build spec gave the
+  build Thanos's GitHub App credentials, and the CodeBuild role and build service account could not read a
+  secret holding them. A CI/CD deploy therefore always reported that the credentials were not available and
+  posted nothing. `cicd --create` now gives the job the credentials by reference to a secret, and says so when
+  it does not.
