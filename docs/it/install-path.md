@@ -307,6 +307,24 @@ tracked separately.
 The installer plans Thanos's app like the other five. The Product Portal's per-repo green check includes Thanos
 with the other fleet agents, and shows whether his app is installed with these permissions on each product repo.
 
+### The install and status compare each GitHub App's permissions with the agent's minimum (intent, December 21, 2026)
+
+GA needs each fleet agent to have its own GitHub App, with the permission levels correct for its job ([ga.md](../ga.md), gap 4). The installer reads each agent's GitHub App from
+`GET /api/v1/keymaster/agents/<id>/github-app/installations`, which reports the app's permissions, but on `main` at `6bfc7c3` it uses only whether the app is configured and which repos it is installed on.
+
+Checked on December 21, 2026 at about 2:38 AM MST on `main` at `6bfc7c3` against a local factory fake that answers Keymaster in the shapes the real factory returns, with a fake key, a separate home folder and no terminal: the fleet was installed with `node fleet/cli.ts`, and each of the six agents' GitHub Apps was then installed on `acme/web` with only `metadata: read`, below every agent's minimum. `node installer/src/cli.ts fleet status --url <fake-url>` listed each of the six apps as installed on `acme/web`, said "Healthy." and exited 0, and `--json` listed only the installed repos. `node installer/src/cli.ts fleet upgrade --url <fake-url> --plan-only` planned "0 create(s), 0 update(s), 0 approval(s)", and running `node fleet/cli.ts` again said "Setup checks passed." (exit 0). None of them named a missing permission.
+
+The intended behavior:
+
+1. For each of the six fleet agents whose GitHub App the factory reports as configured, `node installer/src/cli.ts fleet install`, `upgrade` and `status`, and `node fleet/cli.ts`, compare the permissions the factory reports for that app with that agent's minimum permissions (the table above; write satisfies read). An instance may add permissions, so extra permissions are not a problem.
+2. An app missing a minimum permission is reported with the missing permissions named, as an open step for the person who manages that GitHub App on GitHub. The installer never changes a GitHub App's permissions itself and makes no factory write for this.
+3. When the factory reports the app as configured but does not report its permissions, the check says the permissions could not be confirmed, and does not say they are missing or that they meet the minimum.
+4. An agent whose app is not configured keeps the existing "create the GitHub App" step, and its permissions are not compared.
+5. The permissions come from the same read the installer already makes, so no new factory request is added. The report names permission levels only, never a key.
+6. `factory fleet status` exits 3 when any configured app is missing a minimum permission, and does not exit 3 only because permissions could not be confirmed. The install and upgrade exit codes do not change for this.
+
+On #147, run on December 21, 2026 at about 2:48 AM MST in the same way: `node installer/src/cli.ts fleet status --url <fake-url>` added a "GitHub App permissions" section naming, for each of the six apps, the minimum permissions it is missing (for example `acme-thanos: GitHub App is missing minimum permissions contents:read, pull_requests:read, issues:write, checks:read, statuses:write, actions:read; open step for the person who manages acme-thanos's GitHub App on GitHub`), said "Not healthy: a GitHub App is missing minimum permissions" and exited 3; `--json` listed the same under `githubAppPermissions`. `node installer/src/cli.ts fleet upgrade --url <fake-url> --plan-only`, with and without `--json`, listed the same section, and running `node fleet/cli.ts` again listed it and ended with "Setup is not complete: a GitHub App is missing minimum permissions" (exit 0, unchanged). No factory write was made for this. The installer tests add 10 cases (`installer/test/app-permissions.test.ts`); 9 of them fail on `main` at `6bfc7c3`. The test factory fake's `grantApp` now gives each agent's app that agent's minimum permissions; before, it gave every app Flow's permissions, which lack Thanos's `statuses:write` and `actions:read`.
+
 ## Installing on a factory in GCP or in AWS (#107)
 
 GA means the fleet installs on a BCL Agent Factory that runs in either AWS or GCP ([ga.md](../ga.md)).

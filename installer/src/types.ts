@@ -74,6 +74,11 @@ export interface LiveAgent {
 export interface LiveApp {
   installedRepos: string[];
   permissions: Record<string, string>;
+  /**
+   * Permissions of each installed owner (installation), when the factory reported them; an entry is undefined when
+   * that installation's permissions were not reported. Absent when the answer reported no permissions at all.
+   */
+  installationPermissions?: Array<Record<string, string> | undefined>;
 }
 
 export interface LiveState {
