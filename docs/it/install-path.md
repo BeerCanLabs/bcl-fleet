@@ -22,6 +22,33 @@ Sign-in: the command discovers how the factory authenticates. It uses a session 
 (`FACTORY_TOKEN` or `FACTORY_OPERATOR_TOKEN`), or signs in interactively as a factory admin. The signed-in
 person must be allowed to admit agents. If not, the command says so and writes nothing.
 
+**Sign-in for `factory fleet install`, `upgrade` and `status` (intent, December 20, 2026).** These commands,
+and the same commands run as `node installer/src/cli.ts fleet ...`, never block on a sign-in prompt when they
+run non-interactively (no terminal on standard input, for example in a script or CI). They use, in order, the
+session the factory CLI hands them, `FACTORY_TOKEN` (or `FACTORY_OPERATOR_TOKEN`), and a session saved by an
+earlier sign-in. With none of these, a non-interactive run fails promptly (exit 1) with a message that says the
+factory session is missing and how to provide it: set `FACTORY_TOKEN`, or sign in once from a terminal with
+`node installer/src/cli.ts fleet status --url <factory>` (or `factory login --url <factory>` when running
+through the factory CLI). On a terminal, with no session, they may still sign in interactively as before.
+
+On `main` at `4fb6d93`, `factory fleet status` and `factory fleet upgrade` run as
+`node installer/src/cli.ts fleet ...` ignored `FACTORY_TOKEN` and, with no saved session, started the browser
+sign-in and waited (still waiting when stopped after 8 seconds), even with `FACTORY_TOKEN` set.
+
+When these commands run through the factory CLI as a configured command module, the factory CLI checks its own
+sign-in before it loads the module and hands the module its session. With no factory CLI sign-in, the factory
+CLI stops with "not signed in to <factory>. Run: factory login --url <factory>" and never reads
+`FACTORY_TOKEN`. That check is in the factory CLI, not in fleet code, so fleet code cannot make
+`factory fleet ...` use `FACTORY_TOKEN` in that case; run the module directly as
+`node installer/src/cli.ts fleet ...` with `FACTORY_TOKEN` set instead.
+
+**A failed skill adoption says why (intent, December 20, 2026).** When a skill adoption fails and the install
+stops, `node fleet/cli.ts`, `factory fleet install` and `factory fleet upgrade` print which skill failed on
+which agent, and the HTTP status and the factory's error, for example "Apply: failed (skill adoption
+board-ops on acme-flow failed (HTTP 500, internal_error))", and exit 1. No token or secret is printed.
+On `main` at `4fb6d93`, `node fleet/cli.ts` printed only "Signed in as ..." and exited 1, because the reason
+was written only to the JSON report, which the one-command install does not print.
+
 ### Other commands are part of the same path
 
 - `factory fleet install`, `factory fleet upgrade` and `factory fleet status` (the factory CLI command module

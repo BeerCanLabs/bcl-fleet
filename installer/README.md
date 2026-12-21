@@ -28,7 +28,7 @@ factory fleet status   [--url <factory>] [--verify] [--yes] [--json]
 
 1. Takes the factory URL (https, or http on loopback).
 2. Discovers how the factory authenticates from `/.well-known` and the login page.
-3. Signs in with a browser (PKCE / factory login loopback) or a device code. The session stays in a local 0600 file. The installer never asks for a GitHub token, a cloud credential or a model key.
+3. Uses `FACTORY_TOKEN` (or `FACTORY_OPERATOR_TOKEN`) when set. Otherwise signs in with a browser (PKCE / factory login loopback) or a device code, only on a terminal; a non-interactive run with no session fails promptly and says the factory session is missing ([docs/it/install-path.md](../docs/it/install-path.md), "Sign-in for `factory fleet install`, `upgrade` and `status`"). The session stays in a local 0600 file. The installer never asks for a GitHub token, a cloud credential or a model key.
 4. Checks that the signed-in person may admit agents (`agents.create` and the other privileges a plan needs).
 5. Asks which agents, target repos, GitHub App installs, models from the factory catalog, and chat surfaces to use.
 6. Prints a plan: agents to create or update, secret **references** (Keymaster names, never values), and approvals needed. Nothing is written until the plan is confirmed.
