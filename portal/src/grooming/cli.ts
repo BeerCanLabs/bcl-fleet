@@ -131,7 +131,7 @@ function approvalsWorkspace(): GroomingWorkspace {
 function approvalsWriteFailed(err: unknown): boolean {
   const e = err as { code?: unknown; path?: unknown; dest?: unknown; syscall?: unknown };
   if (!e || typeof e !== 'object' || typeof e.syscall !== 'string' || typeof e.code !== 'string') return false;
-  return [e.path, e.dest].some((p) => typeof p === 'string' && /(^|[\\/])approvals\.json(\.tmp)?$/.test(p));
+  return [e.path, e.dest].some((p) => typeof p === 'string' && /(^|[\\/])approvals\.json(\.tmp|\.lock)?$/.test(p));
 }
 
 const [action, itemPath] = pos;

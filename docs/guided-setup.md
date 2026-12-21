@@ -1303,3 +1303,134 @@ On this branch, run on December 21, 2026 at about 10:30 AM MST in the same way, 
 
 The portal tests add 6 cases; the case for a portal data folder, the case for other products' approvals, and the
 cases for an `approvals.json` that cannot be used or written fail on `main` at `c767aae`.
+
+## A running portal lists approvals the grooming command-line tool records without a restart
+
+"The grooming command-line tool's approve keeps its approval in approvals.json" above keeps an approval recorded by
+the command-line `approve` on a portal data folder in `approvals.json` too, so after a portal restart the portal's
+`GET /api/products/:id/items/epic-<n>/approvals` lists it. The portal reads `approvals.json` once, when it starts,
+and keeps the items and recorded approvals in memory. When the command-line `approve` records an approval while
+the portal is running, `approvals.json` holds it, but the running portal still answers from what it read at start,
+until it is restarted. Its review also found that a later write by the running portal can write that older copy
+back over `approvals.json`, so the command-line approval is lost from `approvals.json`.
+
+Checked on December 21, 2026 at about 10:53 AM MST on `main` at `8910548`, with the portal started as it runs, with
+no factory configured and the development sign-in on (cold: the portal was restarted after the grooming was
+proposed, so it had not read that product's grooming record yet; warm: the portal that proposed the grooming kept
+running, so it held that record):
+
+- Command-line `approve` while the portal runs, then nothing else. Pantry List was registered through the portal
+  with `pat.po` (product owner) and `tl.lee` (tech lead), and its grooming was proposed. The command-line `approve
+  --product pantry-list --epic 1 --actor pat.po --role product_owner` answered exit 0, and `approvals.json` then
+  held `pat.po`'s approval on `epic-1` and on `map-1`. The running portal's `GET
+  /api/products/pantry-list/items/epic-1/approvals` and `GET /api/products/pantry-list/items/map-1/approvals`
+  answered 200 with `approvals` empty, cold and warm. After a restart, both listed `pat.po`'s approval.
+- Then the portal's epic approve as `tl.lee`. Cold: 201, and both lists showed `pat.po` and `tl.lee`. Warm: 201,
+  but both lists showed only `tl.lee`, and `approvals.json` and the grooming record held only `tl.lee`'s approval;
+  `pat.po`'s command-line approval was lost.
+- Then the portal's item approve `POST /api/products/pantry-list/items/epic-1/approvals` as `tl.lee`. Cold and
+  warm: 201, `GET .../items/epic-1/approvals` listed only `tl.lee`, `GET .../items/map-1/approvals` listed nothing,
+  and `approvals.json` held only `tl.lee`'s approval on `epic-1`; `pat.po`'s command-line approvals were lost from
+  `approvals.json`, while the grooming record still held them.
+- Then `GET /api/products/pantry-list/grooming`. Cold: 200, and both lists then showed `pat.po`, because loading the
+  grooming record took the approval from it. Warm: 200, and both lists still showed nothing until a restart.
+- Then the portal's breakdown. Cold: 200 `broken_down`. Warm: 409 `epic_unapproved`, although `approvals.json` held
+  `pat.po`'s approval.
+- Then the portal proposes the grooming again. Cold and warm: 201, and `approvals.json` and the grooming record
+  held no approvals afterwards; `pat.po`'s command-line approval was lost. When the portal itself had recorded the
+  approval, proposing again kept it.
+- Then the portal's `PUT /api/products/pantry-list/items/epic-1` with version 2. Cold and warm: 200, and
+  `approvals.json` held no approvals afterwards; `pat.po`'s command-line approvals were lost from `approvals.json`.
+  When the portal itself had recorded the approval, the version change kept it.
+- Command-line `approve` and command-line `breakdown` while the portal runs, then the portal's epic approve as
+  `tl.lee`. Cold: the breakdown stayed in the grooming record. Warm: the portal's approve wrote its older copy of
+  the grooming record back, and the breakdown was lost from the grooming record, also after a restart.
+- The reverse direction: the portal's epic approve as `pat.po` (201), then the command-line `approve` as `tl.lee`.
+  The command-line `approve` answered exit 1 because the approval rule needs only the product owner, but it
+  recorded `tl.lee`'s approval; `approvals.json` held both approvals, and the running portal listed only `pat.po`
+  until a restart.
+- Another product in the same data folder kept its approvals unchanged.
+
+The same cases were run in factory sign-in mode, with a local factory fake, with the same results.
+
+The intended behavior:
+
+1. A running portal lists an approval the command-line `approve` records while it runs, without a restart: `GET
+   /api/products/:id/items/epic-<n>/approvals` and `GET /api/products/:id/items/map-<n>/approvals` list it, and the
+   portal's breakdown counts it, the same as after a restart.
+2. A later write by the running portal keeps approvals the command-line tool recorded, in `approvals.json` and in
+   the grooming record, and keeps a breakdown the command-line `breakdown` recorded; it does not write an older
+   copy back over them. A write by the command-line tool keeps approvals the portal recorded.
+3. Recorded approvals are not removed by this change, and none is listed twice or brought back after it was
+   removed. Other products in the same data folder are unchanged.
+4. A data folder made only by the command-line tool, which has no `approvals.json`, works as before. An
+   `approvals.json` that cannot be read still stops the portal at start as before, and if it becomes unreadable
+   while the portal runs, the portal fails closed on the grooming and approval routes without the file path.
+
+On this branch, run on December 21, 2026 at about 11:09 AM MST in the same way, on the same cases, cold and warm:
+
+- Command-line `approve` while the portal runs, then nothing else. The command-line `approve` answered exit 0, and
+  the running portal's `GET /api/products/pantry-list/items/epic-1/approvals` and `GET
+  /api/products/pantry-list/items/map-1/approvals` answered 200 and listed `pat.po`'s approval without a restart,
+  where on `main` at `8910548` both answered 200 with `approvals` empty.
+- Then the portal's epic approve as `tl.lee`. 201, and both lists showed `pat.po` and `tl.lee`; `approvals.json` and
+  the grooming record held both approvals, where on `main`, warm, they held only `tl.lee`'s approval.
+- Then the portal's item approve on `epic-1` as `tl.lee`. 201, `GET .../items/epic-1/approvals` listed `pat.po` and
+  `tl.lee`, `GET .../items/map-1/approvals` listed `pat.po`, and `approvals.json` kept both, where on `main`
+  `approvals.json` held only `tl.lee`'s approval on `epic-1`.
+- Then `GET /api/products/pantry-list/grooming`. 200, and both lists showed `pat.po`, where on `main`, warm, both
+  lists showed nothing until a restart.
+- Then the portal's breakdown. 200 `broken_down`, where on `main`, warm, it answered 409 `epic_unapproved`.
+- Then the portal proposes the grooming again. 201, and `approvals.json` and the grooming record kept `pat.po`'s
+  approval, where on `main` both held no approvals afterwards.
+- Then the portal's `PUT /api/products/pantry-list/items/epic-1` with version 2. 200, and `approvals.json` kept
+  `pat.po`'s approvals, where on `main` it held no approvals afterwards.
+- Command-line `approve` and command-line `breakdown` while the portal runs, then the portal's epic approve as
+  `tl.lee`. The breakdown stayed in the grooming record, and the running portal's `GET
+  /api/products/pantry-list/grooming` showed it, where on `main`, warm, the breakdown was lost from the grooming
+  record.
+- The reverse direction: the portal's epic approve as `pat.po` (201), then the command-line `approve` as `tl.lee`
+  (exit 1, `role tech_lead is not required by the product approval rule`, recorded). The running portal listed
+  `pat.po` and `tl.lee` without a restart, where on `main` it listed only `pat.po` until a restart.
+- Concurrent writes. 12 rounds of five writes started together (the command-line `approve` as `pat.po`, the
+  portal's epic approve as `tl.lee` and the portal's item approve on `map-1` as `pat.po` for Pantry List, and the
+  command-line `approve` as `pat.po` and the portal's item approve on `epic-1` as `tl.lee` for Second) left all 24
+  approvals on `epic-1` and all 36 on `map-1` of Pantry List, in `approvals.json` and in the grooming record, and
+  all 24 on `epic-1` of Second, cold and warm, and no command-line `approve` failed. On `main`, run the same way,
+  only 12 or 13 approvals were left on `epic-1` and 24 or 25 on `map-1` of Pantry List, and in some runs a
+  command-line `approve` answered exit 1 `approvals_file_unwritable`.
+- `approvals.json` replaced with `{ not json` while the portal runs. `GET .../items/epic-1/approvals` and the
+  portal's epic approve answered 500 `approvals_file_unreadable` ("approvals.json in the data folder cannot be
+  used, so recorded approvals cannot be read from it."), without the file path; `approvals.json` was left as it
+  was, and the portal kept running. On `main`, the GET answered 200 with `approvals` empty, and the epic approve
+  answered 201 and wrote `approvals.json` again from what the portal held in memory.
+- A data folder made only by the command-line tool: `propose`, `approve`, `list` and `breakdown` answered exit 0,
+  and no `approvals.json` and no lock file were made, as on `main`. No lock file was left in the portal data
+  folders either.
+- Another product in the same data folder kept its approvals unchanged, as on `main`.
+
+The same cases were run in factory sign-in mode, with a local factory fake, with the same results.
+
+The portal tests add 14 cases; 11 of them fail on `main` at `8910548`.
+
+### Review: a lock held past the wait is answered plainly, without the file path
+
+The review of this branch on December 21, 2026 found that when `approvals.json.lock` was held by another live
+process for longer than the portal waits (15 seconds), a portal write (the epic approve, the item approve, or the
+item version change) answered 500 `EEXIST` with the message `EEXIST: file already exists, open '<data
+folder>/approvals.json.lock'`, which names the lock file's path on disk. Nothing was recorded, and the lock was
+left to the process that held it. The grooming command-line tool's `approve` in the same situation answered exit 1
+`approvals_file_unwritable`, without the path.
+
+The intended behavior: a portal write that cannot get `approvals.json.lock` within the wait answers 500
+`approvals_lock_timeout` with a plain message that says the approvals are being changed by another process and to
+try again, without the file path, and records nothing.
+
+On this branch, run on December 21, 2026 at about 12:00 PM MST, with `approvals.json.lock` held by another live
+process for longer than 15 seconds: the portal's epic approve, item approve and item version change each answered 500
+`approvals_lock_timeout` ("the approvals in the data folder are being changed by another process; nothing was
+recorded. Try again."), without the file path, and `approvals.json` was unchanged. The grooming command-line tool's
+`approve` in the same situation answered exit 1 with the same `approvals_lock_timeout` message, without the path,
+where before it answered exit 1 `approvals_file_unwritable`. After the process holding the lock was stopped, the
+lock it left was removed and the next portal write answered 201. The same results were seen in development sign-in
+and in factory sign-in mode, with a local factory fake.

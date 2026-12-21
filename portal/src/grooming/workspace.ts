@@ -61,13 +61,28 @@ export class GroomingWorkspace {
     return this.dataDir ? join(this.dataDir, 'grooming', `${productId}.json`) : null;
   }
 
+  /** The grooming record files as last read or written by this workspace, to notice writes by another process. */
+  private seen = new Map<string, string>();
+
   private load(productId: string): ProductGrooming | null {
     const cached = this.records.get(productId);
-    if (cached) return cached;
     const file = this.fileFor(productId);
-    if (!file || !existsSync(file)) return null;
-    const snap = JSON.parse(readFileSync(file, 'utf8')) as Snapshot;
-    if (snap.grooming.productId !== productId) return null;
+    // A grooming record another process, such as the grooming command-line tool, wrote since this workspace read or
+    // wrote it is read again, so a running portal sees it and does not write an older copy back over it
+    // (docs/guided-setup.md, "A running portal lists approvals the grooming command-line tool records without a restart").
+    if (cached && (!file || !this.seen.has(productId))) return cached;
+    if (!file || !existsSync(file)) return cached ?? null;
+    let snap: Snapshot;
+    let text: string;
+    try {
+      text = readFileSync(file, 'utf8');
+      if (cached && text === this.seen.get(productId)) return cached;
+      snap = JSON.parse(text) as Snapshot;
+    } catch (err) {
+      if (!cached) throw err;
+      throw new GroomingError('grooming_file_unreadable', ['the grooming record in the data folder cannot be read as JSON']);
+    }
+    if (snap.grooming.productId !== productId) return cached ?? null;
     if (this.approvals instanceof FileApprovalStore) {
       // The portal keeps items and approvals in approvals.json, which is newer than this record's copy.
       // Only what is not kept there yet (a record written before approvals.json existed) is taken from it.
@@ -76,6 +91,7 @@ export class GroomingWorkspace {
       this.approvals.importProduct(productId, snap.approvals);
     }
     this.records.set(productId, snap.grooming);
+    this.seen.set(productId, text);
     return snap.grooming;
   }
 
@@ -113,6 +129,17 @@ export class GroomingWorkspace {
     writeFileSync(tmp, `${JSON.stringify(snap, null, 2)}\n`);
     renameSync(tmp, file);
     this.records.set(record.productId, record);
+    this.seen.set(record.productId, `${JSON.stringify(snap, null, 2)}\\n`);
+  }
+
+  /**
+   * Runs a grooming operation while holding the approvals lock, when approvals are kept in approvals.json, so the
+   * portal and the grooming command-line tool do not read and write the grooming record and approvals.json at the
+   * same time (docs/guided-setup.md, "A running portal lists approvals the grooming command-line tool records without
+   * a restart").
+   */
+  private locked<T>(fn: () => T): T {
+    return this.approvals instanceof FileApprovalStore ? this.approvals.withLock(fn) : fn();
   }
 
   propose(opts: {
@@ -122,7 +149,7 @@ export class GroomingWorkspace {
     approval_rule: { roles: string[] };
     start_number?: number;
   }): ProductGrooming {
-    return this.keepingApprovalsOnFailure(opts.productId, () => this.proposeNow(opts));
+    return this.locked(() => this.keepingApprovalsOnFailure(opts.productId, () => this.proposeNow(opts)));
   }
 
   private proposeNow(opts: {
@@ -181,7 +208,7 @@ export class GroomingWorkspace {
     version: number;
     role?: string;
   }): RecordedApproval {
-    return this.keepingApprovalsOnFailure(opts.productId, () => this.approveNow(opts));
+    return this.locked(() => this.keepingApprovalsOnFailure(opts.productId, () => this.approveNow(opts)));
   }
 
   private approveNow(opts: {
@@ -214,7 +241,7 @@ export class GroomingWorkspace {
     role?: string;
     current?: CurrentApprovalBasis;
   }): { epic: RecordedApproval; map: RecordedApproval; move_on: MoveOnCheck } {
-    return this.keepingApprovalsOnFailure(opts.productId, () => this.approveEpicNow(opts));
+    return this.locked(() => this.keepingApprovalsOnFailure(opts.productId, () => this.approveEpicNow(opts)));
   }
 
   private approveEpicNow(opts: {
@@ -261,31 +288,35 @@ export class GroomingWorkspace {
   }
 
   breakdown(productId: string, epicNumber: number, current?: CurrentApprovalBasis): Breakdown {
-    const record = this.load(productId);
-    if (!record) throw new GroomingError('grooming_not_found', [`no grooming for ${productId}`]);
-    assertEpicMayMoveOn({
-      productId,
-      epicNumber,
-      team: current?.team ?? record.team,
-      requiredRoles: current?.approval_rule.roles ?? record.approval_rule.roles,
-      approvals: this.approvals,
+    return this.locked(() => {
+      const record = this.load(productId);
+      if (!record) throw new GroomingError('grooming_not_found', [`no grooming for ${productId}`]);
+      assertEpicMayMoveOn({
+        productId,
+        epicNumber,
+        team: current?.team ?? record.team,
+        requiredRoles: current?.approval_rule.roles ?? record.approval_rule.roles,
+        approvals: this.approvals,
+      });
+      const breakdown = breakdownApprovedEpic({
+        proposal: record.proposal,
+        epicNumber,
+        repo: record.repo,
+      });
+      const next: ProductGrooming = { ...record, breakdowns: { ...record.breakdowns, [String(epicNumber)]: breakdown } };
+      this.save(next);
+      return breakdown;
     });
-    const breakdown = breakdownApprovedEpic({
-      proposal: record.proposal,
-      epicNumber,
-      repo: record.repo,
-    });
-    const next: ProductGrooming = { ...record, breakdowns: { ...record.breakdowns, [String(epicNumber)]: breakdown } };
-    this.save(next);
-    return breakdown;
   }
 
   bumpItem(productId: string, itemId: string, version: number): void {
-    const record = this.load(productId);
-    if (!record) throw new GroomingError('grooming_not_found', [`no grooming for ${productId}`]);
-    this.keepingApprovalsOnFailure(productId, () => {
-      this.approvals.putItem(productId, itemId, version);
-      this.save(record);
+    this.locked(() => {
+      const record = this.load(productId);
+      if (!record) throw new GroomingError('grooming_not_found', [`no grooming for ${productId}`]);
+      this.keepingApprovalsOnFailure(productId, () => {
+        this.approvals.putItem(productId, itemId, version);
+        this.save(record);
+      });
     });
   }
 }
