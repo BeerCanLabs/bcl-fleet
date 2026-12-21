@@ -56,7 +56,8 @@ person must be allowed to admit agents. If not, the command says so and writes n
    - When the catalog offers no approved model, or the model cannot be set, the install says which agent has no
      model and why, and the install does not report success.
 4. **Sets up each agent's skills**: Flow `board-ops` and `epic-map`; Archie `epic-map`; Cody `board-ops`;
-   Rev `review` and `tally`; Tessa `qa`, `qa-browser` and `qa-load`; Thanos `aws-deploy`.
+   Rev `review` and `tally`; Tessa `qa`, `qa-browser` and `qa-load`; Thanos `aws-deploy`, or `cloud-deploy`
+   on a factory in GCP (see "Thanos's skill and GCP").
    Adopting a skill may need a factory approval; the install reports that as an open step.
 5. **Plans each agent's GitHub App** (see below) and reports which apps, installations and Keymaster
    references are still missing. Creating an app and storing its key are human steps.
@@ -166,7 +167,7 @@ Read in `BeerCanLabs/agent-factory` at `50cf1694` (December 20, 2026):
 | Hosting | ECS Fargate services; agents are Fargate tasks | Cloud Run services; agents are Cloud Run Jobs | `docs/adopting/aws-gcp-mapping.md`, "Compute" |
 | Front door | ALB, TLS from ACM | Global external Application Load Balancer, TLS from Certificate Manager | `docs/adopting/aws-gcp-mapping.md`, "Front door" |
 | Telling which cloud the factory runs on | `GET /api/v1/models/cloud-providers` lists AWS Bedrock and Google Vertex AI; the cloud the factory runs on is first and marked `native: true`. Needs `models.manage` (held by an admin). | The same route | `packages/executive/src/cloud-models.ts`, `detectCloudProviders`; `packages/control-plane/src/route-registry.ts` |
-| Local install record of the factory installer | `~/.config/beercanlabs-factory/deployments/<id>.json` records `cloud: aws` and the `api.` host name | The same file records `cloud: gcp` and the `api.` host name | `docs/adopting/aws-gcp-mapping.md`, opening paragraph |
+| Local install record of the factory installer | ``/.config/beercanlabs-factory/deployments/<id>.json` records `cloud: aws` and the `api.` host name | The same file records `cloud: gcp` and the `api.` host name | `docs/adopting/aws-gcp-mapping.md`, opening paragraph |
 
 The factory's HTTP API (sign-in discovery, registry, agents, models, skills, Keymaster) is the same code on both
 clouds. `GET /api/v1/health` returns only `status` and `privateHealthPort`, so it does not say which cloud.
@@ -179,7 +180,7 @@ clouds. `GET /api/v1/health` returns only `status` and `privateHealthPort`, so i
   1. The cloud given by the operator: `--cloud gcp` or `--cloud aws` on `factory fleet install`, `upgrade` and
      `status`. The one command takes only the factory URL, so it has no such option.
   2. `GET /api/v1/models/cloud-providers`: the provider marked `native: true` names the cloud.
-  3. A local factory installer deployment record under `~/.config/beercanlabs-factory/deployments/` whose `api.`
+  3. A local factory installer deployment record under ``/.config/beercanlabs-factory/deployments/` whose `api.`
      host name is the factory host. Only the `cloud` field and the host names are read.
   4. Otherwise the cloud is reported as **unknown**. The install still runs, because nothing it does depends on
      the cloud.
@@ -216,11 +217,28 @@ clouds. `GET /api/v1/health` returns only `status` and `privateHealthPort`, so i
 
 ### Thanos's skill and GCP
 
-The install gives Thanos the skill `aws-deploy`, whose contract is "Deploy a merged head SHA to an AWS target"
-(`skills/aws-deploy/skill.yaml`). That skill assumes AWS. On a factory in GCP the install still sets it up, and
-the report says that `aws-deploy` is an AWS skill and that Thanos's cloud-neutral provisioning and deploy are the
-`thanos/` commands, which support GCP ([thanos-environments.md](../thanos-environments.md)). A cloud-neutral
-Thanos skill is not part of this change.
+GA means the fleet can be installed on a BCL Agent Factory that runs in either AWS or GCP, and Thanos must be
+able to create cloud infrastructure in the factory's cloud. So Thanos's skill must fit the cloud the factory
+runs on.
+
+- **AWS.** The install gives Thanos the skill `aws-deploy`, whose contract is "Deploy a merged head SHA to an
+  AWS target" (`skills/aws-deploy/skill.yaml`).
+- **GCP.** The install gives Thanos the skill `cloud-deploy` (`skills/cloud-deploy/skill.yaml`) instead of
+  `aws-deploy`. `cloud-deploy` is cloud-neutral: it tells Thanos to provision, deploy, record and destroy a
+  product's infrastructure with the `thanos/` commands in the product's recorded environment, on AWS or GCP,
+  and never to assume AWS ([thanos-environments.md](../thanos-environments.md)). The install plan asks to
+  adopt `cloud-deploy` on Thanos and never asks to adopt `aws-deploy`. The report says Thanos is given
+  `cloud-deploy`. If Thanos already has `aws-deploy` from an earlier install, the install does not remove it,
+  because the installer never deletes; the report names it and says a factory admin can remove it.
+- **Cloud unknown.** The install keeps `aws-deploy`, as before, and the report says `--cloud aws` or
+  `--cloud gcp` chooses Thanos's skill for the factory's cloud.
+- **Upgrade.** `factory fleet upgrade` on a factory in GCP asks to adopt `cloud-deploy` on a Thanos that does
+  not have it yet.
+- **Factory catalog.** Like the other fleet skills, the install only asks the factory to adopt the skill by id
+  and version. The factory can adopt only a skill registered in its catalog, so `cloud-deploy` must be
+  registered and approved on the factory before Thanos can adopt it. When the factory refuses the adoption
+  request, the install does not fail: it reports the refusal and its HTTP status as an open step, and Thanos's
+  cloud-neutral provisioning and deploy stay the `thanos/` commands.
 
 ### What is not verified
 
