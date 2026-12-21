@@ -103,7 +103,7 @@ import { type FleetAdminSettings } from './admin/schema.ts';
 import { parseEpicMap } from './epicmap/validate.ts';
 import { parseFrontMatter, type EpicContext } from './dor/validate.ts';
 import { checkStories, type StoryToCheck } from './quality/loop.ts';
-import { MapCommentStore, type CommentTarget } from './maps/comments.ts';
+import { MapCommentStore, assertCanComment, type CommentTarget } from './maps/comments.ts';
 import { targetExists } from './maps/catalog.ts';
 import { mapsIndexPage, portalMapForComments, renderPortalMap } from './maps/page.ts';
 import { MapRevisionStore } from './maps/revisions.ts';
@@ -571,9 +571,17 @@ async function refreshArchieRevisionOnce(opts: {
   const { record } = opts;
   if (!opts.runner || !record.runId || !revisionPending(record)) return record;
   const read = await opts.runner.readRun(record.runId, opts.auth);
-  if (!read.ok) return record;
   const id = record.runId;
   const again = ' The comments are not marked sent; send them again when the map is ready.';
+  if (!read.ok && read.status === 404) {
+    return opts.store.put({
+      ...record,
+      state: 'failed',
+      progress: `The factory does not know Archie's run ${id}, so the revision could not be read.`,
+      failure: `The factory does not know Archie's run ${id}, so the revision could not be read.` + again,
+    });
+  }
+  if (!read.ok) return record;
   let next: ArchieRevisionRecord = record;
   if (read.state === 'DONE') {
     const notApplied = (why: string): ArchieRevisionRecord => ({
@@ -583,9 +591,9 @@ async function refreshArchieRevisionOnce(opts: {
       failure: `Archie finished in the factory (run ${id}), but the revised map was not stored: ${why}.` + again,
     });
     try {
-      const map = intentMapFromResult(read.result);
-      const revised = revisedEpicFor(map, record.mapId);
       const stored = opts.revisions.stored(record.productId, record.mapId);
+      const map = intentMapFromResult(read.result);
+      const revised = revisedEpicFor(map, record.mapId, stored.find((r) => r.revision === record.fromRevision)?.data ?? stored.at(-1)?.data);
       const currentRevision = stored.at(-1)?.revision ?? record.fromRevision;
       if (!revised) {
         next = {
@@ -1719,6 +1727,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (req.method === 'POST') {
           if (locks.isLocked(id, mapId))
             return send(res, 409, { error: 'map_locked', errors: ['this epic map is locked'] });
+          // Only the product team may comment; checked before the revision-in-progress refusal (section 6).
+          if (archieRunner && catalog.map.kind === 'epic-map') assertCanComment(team, actor);
           if (archieRunner && catalog.map.kind === 'epic-map') {
             await refreshMapArchieRevisions(id, mapId, session);
             const latestRequest = archieRevisions.latestForMap(id, mapId);

@@ -24,7 +24,7 @@ import { intentMapFromResult } from '../src/intake/archie-result.ts';
 
 type Call = { method: string; path: string; auth: string; body: unknown };
 
-interface FactoryOpts { wakeStatus?: number; wakeState?: string; noRunId?: boolean }
+interface FactoryOpts { wakeStatus?: number; wakeState?: string; noRunId?: boolean; who?: { actor: string } }
 
 async function fakeFactory(opts: FactoryOpts = {}) {
   const codes = new Map<string, { challenge: string; redirect: string }>();
@@ -67,7 +67,7 @@ async function fakeFactory(opts: FactoryOpts = {}) {
     const bearer = String(req.headers.authorization ?? '').replace(/^Bearer /, '');
     if (url.pathname === '/api/v1/whoami') {
       if (!tokens.has(bearer)) return json(401, { error: 'unauthorized' });
-      return json(200, { actor: 'user:pat.po', roles: [] });
+      return json(200, { actor: opts.who?.actor ?? 'user:pat.po', roles: [] });
     }
     const wake = url.pathname.match(/^\/api\/v1\/agents\/([^/]+)\/wake$/);
     if (wake && req.method === 'POST') {
@@ -434,4 +434,100 @@ test('without a factory the local stand-in still revises the map and labels the 
     const after = await (await fetch(p.base + '/ui/products/pantry-list/maps/' + m![1], { headers: { cookie } })).text();
     assert.doesNotMatch(after, /id="archie-revision-panel"/);
   } finally { await closeAll(p.app); }
+});
+
+
+test('review #133: a reply whose only epic map names a different epic is not stored; the same epic renumbered is', async () => {
+  const ff = await fakeFactory();
+  const p = await startPortal(ff.url);
+  try {
+    const cookie = await factorySignIn(p.base);
+    await register(p.base, cookie);
+    await archieDraftsEpic(p.base, cookie, ff);
+    assert.equal((await comment(p.base, cookie, 'Show the pantry count.')).status, 201);
+    let sent = await sendToArchie(p.base, cookie);
+    assert.equal(sent.status, 202);
+    let runId = ((await sent.json()) as { archieRevision: { runId: string } }).archieRevision.runId;
+    const other = revisedEpic('Archie revised: other epic.');
+    other.epic.number = 99;
+    other.epic.id = 'other-99';
+    ff.runs.set(runId, { runId, state: 'DONE', result: archieReply({ intentMap: { initiative: null, epics: [other] } }) });
+    let page = await (await fetch(p.base + PAGE, { headers: { cookie } })).text();
+    assert.match(page, /finished without a revised map for epic-18/);
+    assert.match(page, /Revision 1 of 1/);
+    assert.equal(p.revisions.stored('pantry-list', 'epic-18').length, 1);
+    let list = (await (await fetch(p.base + MAP + '/comments?revision=1', { headers: { cookie } })).json()) as { comments: Array<{ sentToArchie: boolean }> };
+    assert.equal(list.comments[0]!.sentToArchie, false);
+
+    // The same epic, with its number changed but its epic id kept, is still this epic's revised map.
+    sent = await sendToArchie(p.base, cookie);
+    assert.equal(sent.status, 202);
+    runId = ((await sent.json()) as { archieRevision: { runId: string } }).archieRevision.runId;
+    const same = revisedEpic('Archie revised: same epic.');
+    same.epic.number = 19;
+    ff.runs.set(runId, { runId, state: 'DONE', result: archieReply({ intentMap: { initiative: null, epics: [same] } }) });
+    page = await (await fetch(p.base + PAGE, { headers: { cookie } })).text();
+    assert.match(page, /Revision 2 of 2/);
+    list = (await (await fetch(p.base + MAP + '/comments?revision=1', { headers: { cookie } })).json()) as { comments: Array<{ sentToArchie: boolean }> };
+    assert.equal(list.comments[0]!.sentToArchie, true);
+  } finally { await closeAll(p.app, ff.server); }
+});
+
+test('review #133: a run the factory does not know (404) fails the request, and the comments can be sent again', async () => {
+  const ff = await fakeFactory();
+  const p = await startPortal(ff.url);
+  try {
+    const cookie = await factorySignIn(p.base);
+    await register(p.base, cookie);
+    await archieDraftsEpic(p.base, cookie, ff);
+    assert.equal((await comment(p.base, cookie, 'Show the pantry count.')).status, 201);
+    const sent = await sendToArchie(p.base, cookie);
+    assert.equal(sent.status, 202);
+    const runId = ((await sent.json()) as { archieRevision: { runId: string } }).archieRevision.runId;
+    ff.runs.delete(runId);
+    const page = await (await fetch(p.base + PAGE, { headers: { cookie } })).text();
+    assert.match(page, /data-archie-revision-state="failed"/);
+    assert.match(page, /does not know Archie/);
+    assert.equal((await comment(p.base, cookie, 'Another thought.', 'gr-approve')).status, 201);
+    assert.equal((await sendToArchie(p.base, cookie)).status, 202);
+  } finally { await closeAll(p.app, ff.server); }
+});
+
+test('review #133: while Archie is revising, someone not on the product team is refused a comment as before (404)', async () => {
+  const who = { actor: 'user:pat.po' };
+  const ff = await fakeFactory({ who });
+  const p = await startPortal(ff.url);
+  try {
+    const cookie = await factorySignIn(p.base);
+    await register(p.base, cookie);
+    await archieDraftsEpic(p.base, cookie, ff);
+    assert.equal((await comment(p.base, cookie, 'Show the pantry count.')).status, 201);
+    assert.equal((await sendToArchie(p.base, cookie)).status, 202);
+    who.actor = 'user:kim.outsider';
+    const outsider = await factorySignIn(p.base);
+    ff.calls.length = 0;
+    const refused = await comment(p.base, outsider, 'Outsider comment.', 'gr-approve');
+    assert.equal(refused.status, 404);
+    assert.equal(((await refused.json()) as { error: string }).error, 'comment_forbidden');
+    assert.equal(ff.calls.filter((c) => c.method === 'GET' && c.path.startsWith('/api/v1/runs/')).length, 0, 'no run is read for someone not on the team');
+    assert.equal((await sendToArchie(p.base, outsider)).status, 404);
+  } finally { await closeAll(p.app, ff.server); }
+});
+
+test('review #133: the request panel shows a failure once', async () => {
+  const ff = await fakeFactory();
+  const p = await startPortal(ff.url);
+  try {
+    const cookie = await factorySignIn(p.base);
+    await register(p.base, cookie);
+    await archieDraftsEpic(p.base, cookie, ff);
+    assert.equal((await comment(p.base, cookie, 'Show the pantry count.')).status, 201);
+    const sent = await sendToArchie(p.base, cookie);
+    const runId = ((await sent.json()) as { archieRevision: { runId: string } }).archieRevision.runId;
+    ff.runs.set(runId, { runId, state: 'DONE', result: { reply: 'No map.' } });
+    const page = await (await fetch(p.base + PAGE, { headers: { cookie } })).text();
+    const panel = page.match(/<section id="archie-revision-panel"[\s\S]*?<\/section>/)![0]!;
+    assert.equal(panel.split('finished without a valid intent map').length - 1, 1);
+    assert.match(panel, /send them again when the map is ready/);
+  } finally { await closeAll(p.app, ff.server); }
 });

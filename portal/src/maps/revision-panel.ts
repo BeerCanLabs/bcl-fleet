@@ -6,8 +6,12 @@ import type { ArchieRevisionRecord } from '../intake/archie-revisions.ts';
 
 export function revisionPanel(record: ArchieRevisionRecord): string {
   const lines = [`<p id="archie-revision-status" data-archie-revision-state="${escapeHtml(record.state)}">${escapeHtml(record.progress)}</p>`];
-  if (record.failure && !record.progress.includes(record.failure))
-    lines.push(`<p class="archie-revision-failure" style="color:#b91c1c">${escapeHtml(record.failure)}</p>`);
+  // The failure usually repeats the progress line; show it once, plus anything the failure adds.
+  const failureText = record.failure && record.failure.startsWith(record.progress)
+    ? record.failure.slice(record.progress.length).trim()
+    : record.failure && !record.progress.includes(record.failure) ? record.failure : '';
+  if (failureText)
+    lines.push(`<p class="archie-revision-failure" style="color:#b91c1c">${escapeHtml(failureText)}</p>`);
   if (record.state === 'queued' || record.state === 'running')
     lines.push('<p class="hint">Reload this page to see whether Archie has finished.</p>');
   return `<section id="archie-revision-panel" style="max-width:880px;margin:1rem auto;padding:12px 16px;border:1px solid #d6d3d1;border-radius:8px;font:15px/1.45 system-ui,sans-serif">` +

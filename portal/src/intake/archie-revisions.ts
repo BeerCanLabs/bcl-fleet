@@ -114,17 +114,33 @@ export function epicNumberOfMapId(mapId: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
+/** The epic id a stored or returned epic map carries, or null. */
+const epicIdOf = (json: unknown): string | null => {
+  const epic = json && typeof json === 'object' ? (json as { epic?: unknown }).epic : undefined;
+  const id = epic && typeof epic === 'object' ? (epic as { id?: unknown }).id : undefined;
+  return typeof id === 'string' && id ? id : null;
+};
+
+const epicNumberIn = (json: unknown): number | null => {
+  const epic = json && typeof json === 'object' ? (json as { epic?: unknown }).epic : undefined;
+  const n = epic && typeof epic === 'object' ? (epic as { number?: unknown }).number : undefined;
+  return typeof n === 'number' && Number.isInteger(n) ? n : null;
+};
+
 /**
- * Pick the revised epic map for a map id from Archie's returned intent map: the epic map with the same epic
- * number, or the only returned epic map when there is one. Null when there is none for this map.
+ * Pick the revised epic map for a map id from Archie's returned intent map: the epic map whose epic number is
+ * the map id's number. When none has that number, the only returned epic map (when the reply has no initiative
+ * map) is used only if it does not name a different epic: it has no epic number, or its epic id is the stored
+ * map's epic id. Null when there is no revised map for this epic.
  */
-export function revisedEpicFor(map: ArchieIntentMap, mapId: string): ArchieEpicMap | null {
+export function revisedEpicFor(map: ArchieIntentMap, mapId: string, storedMap?: unknown): ArchieEpicMap | null {
   const n = epicNumberOfMapId(mapId);
-  const byNumber = n === null ? undefined : map.epics.find((e) => {
-    const epic = e.json.epic && typeof e.json.epic === 'object' ? e.json.epic as { number?: unknown } : {};
-    return epic.number === n;
-  });
+  const byNumber = n === null ? undefined : map.epics.find((e) => epicNumberIn(e.json) === n);
   if (byNumber) return byNumber;
-  if (map.epics.length === 1 && !map.initiative) return map.epics[0]!;
-  return null;
+  if (map.epics.length !== 1 || map.initiative) return null;
+  const only = map.epics[0]!;
+  const named = epicNumberIn(only.json);
+  if (named === null || n === null) return only;
+  const storedId = epicIdOf(storedMap);
+  return storedId !== null && epicIdOf(only.json) === storedId ? only : null;
 }

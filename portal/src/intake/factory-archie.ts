@@ -39,7 +39,7 @@ export interface ArchieStartResult {
 
 export type ArchieRunRead =
   | { ok: true; state: string; result?: unknown; error?: string }
-  | { ok: false };
+  | { ok: false; status?: number };
 
 const rec = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
@@ -288,7 +288,8 @@ export class FactoryArchieRunner {
     const grant = auth.sessionId ? this.o.sessions.get(auth.sessionId)?.factoryGrant : undefined;
     if (!grant || !runId) return { ok: false };
     const res = await this.call(auth.sessionId, grant, 'GET', `/api/v1/runs/${encodeURIComponent(runId)}`);
-    if (!res || res.status !== 200) return { ok: false };
+    if (!res) return { ok: false };
+    if (res.status !== 200) return { ok: false, status: res.status };
     const b = rec(res.body);
     return {
       ok: true,
