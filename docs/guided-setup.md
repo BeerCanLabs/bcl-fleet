@@ -131,6 +131,32 @@ signed-in person can see and change fleet configuration in the chat. The routes 
 requests (401) and refuse a signed-in person the check rejects (403). A real fleet admin list is not part
 of this slice.
 
+**A fleet admin is a factory admin (intent, December 20, 2026).** Fleet configuration decides how the fleet
+works for every product, so the portal should treat as a fleet admin only a person the factory itself treats
+as an admin, not everyone who can sign in. On a portal pointed at a factory (`PORTAL_FACTORY_URL`):
+
+- The portal asks the factory who the signed-in person is with `GET /api/v1/whoami`, using that person's own
+  factory authorization kept on the server for the session. The read wakes no agent and changes nothing on
+  the factory.
+- The person is a fleet admin when the factory's answer gives them the privilege `registry.register` in
+  `privileges.fleet`. On the factory, `registry.register` (registering an agent) is held only by the `admin`
+  role. When the answer has no `privileges` list, the person is a fleet admin when `roles` includes `admin`.
+- The deployment can instead name the fleet admins itself with `PORTAL_FLEET_ADMINS`, a comma-separated list
+  of factory identities (for example `user:dale.sackrider`). When it is set, only those identities are fleet
+  admins, compared exactly with the signed-in person's identity, and the factory is not asked.
+- The check fails closed. If the session has no factory authorization, the factory cannot be reached, refuses
+  the read, or answers in a shape that is not a whoami answer, the person is not a fleet admin.
+- An expired factory authorization is refreshed once, the same way the Flow and Archie calls refresh it.
+- The answer is kept for that portal session for 60 seconds, so a page and its API calls do not ask the
+  factory again and again. A change to the person's factory role takes effect within a minute.
+- A person who is not a fleet admin is still signed in: they register products, review maps and tell Flow to
+  go as their team role allows. They are not offered fleet configuration, and the fleet configuration routes
+  refuse them with 403.
+
+When no factory is configured (local development, and the development typed-name sign-in), the portal keeps
+the stub, so every signed-in person is a fleet admin there. Tests that pass their own `isAdmin` check keep it.
+
+
 ## Thanos environment questions for a product
 
 Thanos needs cloud credentials and an identified environment where he can create cloud infrastructure, and
