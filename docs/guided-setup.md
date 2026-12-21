@@ -1721,3 +1721,63 @@ denied, open '<data folder>/grooming/pantry-list.json'` and `cli propose` with `
 portal answers that case 500 `data_folder_unreadable` without the path. A record with no `breakdowns` is answered as
 unreadable on this branch, where on `main` the portal read, approved and broke it down; neither the portal nor the
 command-line tool writes a record without `breakdowns`.
+
+## List only a product's own maps
+
+The GA intent map drawn on December 20, 2026 with the intent-map skill at `14bf61e` has, in Epic 2
+("Set up and configure the fleet in the guided chat"), the demo "List only a product's own maps". Its value
+statement: "A product team sees the maps Archie made for their product, not the fleet's sample onboarding maps."
+Its demo line: "Open the maps list of a newly registered product and of a product whose PRD Archie mapped." Its
+observable: "In the browser, open the maps list of a newly registered product and see that it lists no maps and says
+none are published yet; open the maps list of a product Archie mapped and see only that product's initiative and
+epic maps." Its acceptance criteria: "No product lists the fleet sample onboarding maps." and "A product's maps
+list shows only maps made for that product."
+
+Checked on December 21, 2026 at about 4:08 PM MST on `main` at `75c0a5d`, with the portal started as it runs
+(`node portal/src/server.ts`), once with no factory configured and the development sign-in on, and once pointed at a
+local factory fake with factory sign-in. Two products were registered through the portal, Pantry List and Recipe Box.
+The maps list of a product is `GET /ui/products/<id>/maps`. Then the Pantry List PRD was submitted for Pantry List.
+With the factory fake, submitting it woke Archie in the fake factory, and the fake run finished with an initiative map
+and 7 epic maps (the GA intent maps), which the portal stored as Pantry List's draft revision 1 from Archie in the
+factory. With no factory configured, the portal's local stand-in drafted 1 epic map for Pantry List. Recipe Box had no
+PRD submitted. Both sign-in modes gave the same lists, apart from the maps drafted for Pantry List.
+
+- Recipe Box, newly registered, with no maps of its own: the maps list answered 200 and listed the 6 fleet sample
+  onboarding maps from `packages/map-design-system/examples/onboarding-maps`: "Small ad hoc work (#17)",
+  "Grooming: PRD to approved epics and maps (#18)", "Flow-led product portal setup (#25)", "Product Portal
+  engagement loop (#40)", "Map design system and sdlc-map CLI (#42)" and "Product onboarding and planning". The
+  page did not say that none are published yet. Each sample map also opened by its own address, for example
+  `/ui/products/recipe-box/maps/epic-18-grooming` answered 200.
+- Pantry List, newly registered, before its PRD was submitted: the same 6 sample maps.
+- Pantry List, after Archie in the factory mapped its PRD (factory sign-in): the maps list listed the 6 sample maps
+  first, then Pantry List's own maps: "BCL Fleet to GA" (the initiative map) and its 7 epic maps, "Install the fleet
+  on a factory in AWS or in GCP" through "Pass the GA acceptance test with Pantry List".
+- Pantry List, after the local stand-in drafted its map (development sign-in): the 6 sample maps, then "A household
+  can keep its pantry list on a website (#1)".
+- After a portal restart, the lists were the same.
+- There is no JSON API that lists a product's maps (`GET /api/products/<id>/maps` answered 404 `not_found`) and no
+  command-line tool that lists them. The drafts page of a product lists only that product's draft maps.
+- Access checks: a request with no sign-in answered 401, and a signed-in person not on the team answered 404.
+
+The cause is in `portal/src/maps/resolve.ts`: `listProductMaps` starts from `listCatalogMaps()`, which reads the
+fleet sample onboarding maps, and then adds the product's own maps from its stored draft.
+
+The intended behavior, and the decisions made for it:
+
+1. A product's maps list (`GET /ui/products/<id>/maps`) shows only maps made for that product: the initiative map,
+   when there is one, and the epic maps stored for that product from a submitted PRD. That includes maps Archie
+   published in the factory, and maps the portal's local stand-in drafted when no factory is configured, because
+   those are made for that product too.
+2. The fleet sample onboarding maps are not listed for any product, whether or not the product has maps of its own.
+   They stay in the repository as examples for the map design system and the `sdlc-map` command-line tool.
+3. A product with no maps of its own lists no maps, and its maps list says "No maps are published yet." This covers
+   a newly registered product, and a product whose PRD was submitted but whose Archie run has not published a map.
+4. Maps made for one product are not listed for another product.
+5. Opening a map by its own address is not changed by this demo: a map made for the product opens as before, and a
+   fleet sample onboarding map opened by its own address, such as `/ui/products/<id>/maps/epic-18-grooming`, still
+   opens. The demo and its acceptance criteria are about what the maps list shows, and existing portal tests use the
+   sample maps by their own addresses to check comments, revisions, approval and telling Flow to go. Whether those
+   addresses should also stop opening sample maps is left open.
+6. Unchanged: the maps list is still only for the product's team. A request with no sign-in still gets 401, and a
+   signed-in person not on the team still gets 404. The list still shows a locked epic map's locked revision, and the
+   maps are still kept across a portal restart.
