@@ -1044,3 +1044,35 @@ The intended behavior:
    record.
 4. A product with no grooming still answers exit 1 `grooming_not_found`, as before. `list` changes nothing in the
    data folder. The other command-line actions are not changed by this.
+
+On this branch, run on December 21, 2026 at about 9:42 AM MST in the same way, on the same portal data folder after the
+team change, `node portal/src/grooming/cli.ts list --product pantry-list --actor <handle> --data <dir>` answered:
+
+- `tl.lee` and `quinn.qa` (removed): exit 1 `grooming_forbidden: this product team's grooming is not visible to that
+  actor`, where `main` at `f65833d` answered exit 0 with the grooming. The same for `tl.lee` with `PORTAL_DATA_DIR`
+  instead of `--data`.
+- `new.ned` (added): exit 0, with the product, status, epics and breakdowns, where `main` answered exit 1
+  `grooming_forbidden`.
+- `pat.po` and `dee.sign` (current team): exit 0, with the grooming, as on `main`.
+- `other.po` (never on the team): exit 1 `grooming_forbidden`, as on `main`.
+
+In a data folder made only by the command-line tool, with no `products.json`, and in copies of the portal data folder
+with `products.json` removed or with Pantry List taken out of `products.json`, `list` answered as on `main`: exit 0 for
+members of the team kept in the grooming record, and exit 1 `grooming_forbidden` for `new.ned` and `other.po`. When
+`products.json` was not valid JSON, did not hold a list of products, or held a product record that is not valid, `list`
+answered exit 1 `registry_file_unreadable: products.json in the data folder cannot be used, so the current team is
+unknown. Nothing was listed.`, for every actor and without the file path, where `main` used the team kept in the
+grooming record. A product with no grooming still answered exit 1 `grooming_not_found`. With no team change, every
+member of the team still got exit 0 and others exit 1. The command-line `approve` and `breakdown` answered the same on
+this branch and on `main`. `list` did not change `products.json`. The portal tests add 4 cases; the case for a team
+change and the case for a `products.json` that cannot be used fail on `main` at `f65833d`.
+
+Still open: the grooming command-line tool's `approve` and `breakdown` still decide which approvals count from the team
+and approval rule kept in the grooming record, not the product's current team and current approval rule. After a team
+change on a portal data folder, where `POST /api/products/:id/grooming/epics/:n/approve` now counts the new product
+owner's approval, the command-line `approve --product pantry-list --epic 1 --actor pat.po --role product_owner` for
+`pat.po`, made product owner by the team change, answered exit 1 with the approvals not counted ("member pat.po holds
+tech_lead, not product_owner"), and the command-line `breakdown` answered exit 1 `epic_unapproved`. The small-work,
+deploy-freeze and review-round routes still work with no sign-in. A grooming file that is not valid JSON answers
+HTTP 500 `error` with the JSON parser's message. A write that fails, such as a data folder that cannot be written,
+answers HTTP 500 whose message includes the file path on disk.
