@@ -241,10 +241,25 @@ async function rawBody(req: IncomingMessage): Promise<string> {
   return chunks.length ? Buffer.concat(chunks).toString('utf8') : '';
 }
 
+/** A body that is not valid JSON on a route that reads JSON: refused with 400, not a server error. */
+class RequestBodyError extends Error {
+  readonly code = 'request_body_invalid';
+  constructor() { super('the request body must be JSON'); }
+}
+
+function parseJsonBody(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    if (err instanceof SyntaxError) throw new RequestBodyError();
+    throw err;
+  }
+}
+
 const jsonBody = (req: IncomingMessage) => body(req);
 async function body(req: IncomingMessage): Promise<unknown> {
   const text = await rawBody(req);
-  return text ? JSON.parse(text) : {};
+  return text ? parseJsonBody(text) : {};
 }
 
 
@@ -720,7 +735,7 @@ async function readPrd(req: IncomingMessage): Promise<string> {
   const raw = await rawBody(req);
   const ctype = String(req.headers['content-type'] ?? '');
   if (ctype.includes('application/json')) {
-    const parsed = raw ? JSON.parse(raw) as { prd?: string } : {};
+    const parsed = raw ? parseJsonBody(raw) as { prd?: string } : {};
     return String(parsed.prd ?? '');
   }
   return String(new URLSearchParams(raw).get('prd') ?? '');
@@ -916,7 +931,14 @@ export function createPortal(deps: PortalDeps) {
   };
   return createServer(async (req, res) => {
     try {
-      const url = new URL(req.url ?? '/', 'http://portal.local');
+      // A path the portal cannot parse, such as `//` or `///`, is an unknown path: 404, not a server error
+      // (docs/guided-setup.md, "A malformed path or a body that is not JSON gets a 4xx, not a server error").
+      let url: URL;
+      try {
+        url = new URL(req.url ?? '/', 'http://portal.local');
+      } catch {
+        return send(res, 404, { error: 'not_found' });
+      }
       const parts = url.pathname.split('/').filter(Boolean);
       const session = sessionFromRequest(sessions, req);
       // On a portal pointed at a factory, links to the old registration form at `/` lead to guided setup instead.
@@ -2313,6 +2335,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       return send(res, 404, { error: 'not_found' });
     } catch (err) {
       if (err instanceof AccessLayerError) return send(res, err.status, errorBody(err));
+      if (err instanceof RequestBodyError) return send(res, 400, { error: 'invalid_json', errors: [err.message] });
       const code = (err as { code?: string }).code;
       if (code === 'lookup_unavailable') return send(res, 503, errorBody(err));
       if (code === 'request_not_found') return send(res, 404, errorBody(err));

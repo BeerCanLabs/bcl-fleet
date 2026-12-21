@@ -336,6 +336,13 @@ The intended behavior:
    before, and routes that read form bodies on purpose (the development sign-in form and a PRD sent as a form) keep
    reading them.
 
+On this branch, run on December 21, 2026 at about 4:28 AM MST in the same way: `GET //`, `GET ///` and a slash followed by a
+backslash answered HTTP 404 `{"error":"not_found"}`, the same answer as `GET /nope`, and the portal answered later requests
+normally. `POST /api/products` with a form-encoded body, and with malformed JSON, answered HTTP 400
+`{"error":"invalid_json","errors":["the request body must be JSON"]}`, and so did a form-encoded `POST /portal-api/products`.
+A valid JSON body still registered the product (HTTP 201), and an empty body still got the registration validation error.
+The portal tests add 7 cases; 6 of them fail on `main` at `2452014`.
+
 ## Fleet admin check
 
 The portal decides who is a fleet admin with its `isAdmin` check. The routes themselves refuse unsigned
