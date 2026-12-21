@@ -7,7 +7,7 @@ import type { GitHubPermissions } from '../../access/interface.ts';
 import type { FleetDefinition, LiveState } from './types.ts';
 import { agentId, selectedRoles } from './plan.ts';
 
-export type AppPermissionState = 'meets-minimum' | 'missing' | 'unconfirmed' | 'not-configured';
+export type AppPermissionState = 'meets-minimum' | 'missing' | 'unconfirmed' | 'not-configured' | 'read-unconfirmed';
 
 export interface AppPermissionCheck {
   id: string;
@@ -35,11 +35,26 @@ function missingAcross(required: GitHubPermissions, installations: Array<Record<
   return Object.keys(required).map((k) => `${k}:${required[k as keyof GitHubPermissions]}`).filter((m) => missing.has(m));
 }
 
-export function checkAppPermissions(definition: FleetDefinition, company: string, live: LiveState): AppPermissionCheck[] {
+export function checkAppPermissions(
+  definition: FleetDefinition,
+  company: string,
+  live: LiveState,
+  /** `install` and `upgrade` create an agent the factory answered is not there; that agent has no GitHub App yet (review of #150). */
+  opts: { createsMissingAgents?: boolean } = {},
+): AppPermissionCheck[] {
   return selectedRoles(definition).filter((r) => r.github).map((role) => {
     const id = agentId(company, role.role);
     const app = live.apps[id];
-    if (!app) return { id, role: role.role, state: 'not-configured' as const, missing: [], detail: `${id}: no GitHub App is configured` };
+    if (!app) {
+      const why = opts.createsMissingAgents && !live.agents[id] && live.appReadsAgentAbsent?.[id] ? undefined : live.appReadsUnconfirmed?.[id];
+      if (why) {
+        return {
+          id, role: role.role, state: 'read-unconfirmed' as const, missing: [],
+          detail: `${id}: the factory did not report the GitHub App (${why}), so whether it is configured could not be confirmed`,
+        };
+      }
+      return { id, role: role.role, state: 'not-configured' as const, missing: [], detail: `${id}: no GitHub App is configured` };
+    }
     const minimum = minimumFor(role.identity) ?? minimumFor(role.role);
     const reported = app.installationPermissions;
     const known = (reported ?? []).filter((p): p is Record<string, string> => p !== undefined);
@@ -61,13 +76,15 @@ export function checkAppPermissions(definition: FleetDefinition, company: string
 export function renderAppPermissions(checks: AppPermissionCheck[]): string {
   const lines = ['GitHub App permissions (compared with each agent\'s minimum):'];
   for (const c of checks) {
-    const mark = c.state === 'meets-minimum' ? 'ok' : c.state === 'missing' ? 'missing' : c.state === 'unconfirmed' ? 'unknown' : 'none';
+    const mark = c.state === 'meets-minimum' ? 'ok' : c.state === 'missing' ? 'missing' : c.state === 'unconfirmed' || c.state === 'read-unconfirmed' ? 'unknown' : 'none';
     lines.push(`  ${mark.padEnd(8)} ${c.detail}`);
   }
   const missing = checks.filter((c) => c.state === 'missing').length;
   const unknown = checks.filter((c) => c.state === 'unconfirmed').length;
+  const unread = checks.filter((c) => c.state === 'read-unconfirmed').length;
   if (missing) lines.push(`${missing} GitHub App(s) missing minimum permissions.`);
   if (unknown) lines.push(`${unknown} GitHub App(s) whose permissions could not be confirmed.`);
+  if (unread) lines.push(`${unread} GitHub App(s) that could not be confirmed, because the factory did not report them.`);
   if (!missing && !unknown && checks.every((c) => c.state === 'meets-minimum')) lines.push('All configured GitHub Apps have their minimum permissions.');
   return `${lines.join('\n')}\n`;
 }

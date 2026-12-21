@@ -201,8 +201,8 @@ The intended behavior, on a portal pointed at a factory, when a fleet admin read
 5. The signed-in person's factory authorization is never sent to the browser, written or logged. The item names
    agents, permissions and HTTP statuses, never a token.
 
-On this branch, run on December 21, 2026 at about 3:29 AM MST in the same way, with the portal started as it runs
-from this branch:
+On #149, run on December 21, 2026 at about 3:29 AM MST in the same way, with the portal started as it runs
+from #149:
 
 - With all six apps installed on `acme/web` with that agent's minimum permissions, the GitHub Apps item said
   "Ready: all six fleet agents have a GitHub App with the permissions correct for that agent (Flow acme-flow, Archie
