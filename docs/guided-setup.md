@@ -345,6 +345,8 @@ The portal tests add 7 cases; 6 of them fail on `main` at `2452014`.
 
 Review of #152 (December 21, 2026, about 4:38 AM MST): the development sign-in route `POST /auth/login`, which exists only when no factory is configured and the development typed sign-in is on, also reads a body sent as `application/json`, with its own `JSON.parse` rather than the shared JSON body reader. On this branch at `9aa5304`, with the portal started as it runs and no factory configured, a malformed JSON body sent to `POST /auth/login` still answered HTTP 500 `{"error":"error"}` with a JSON parse message, the same as on `main` at `2452014`. Intent item 2 above covers every route that reads JSON, so such a body on `POST /auth/login` gets the same HTTP 400 `invalid_json` ("the request body must be JSON"). The development sign-in form (a form-encoded body) and a valid JSON sign-in keep working as before.
 
+After the review fix, run on December 21, 2026 at about 4:38 AM MST in the same way: a malformed JSON body on `POST /auth/login` answered HTTP 400 `{"error":"invalid_json","errors":["the request body must be JSON"]}`; the development sign-in form and a valid JSON sign-in still answered HTTP 303. The portal tests add 1 more case, which fails at `9aa5304`.
+
 ## Fleet admin check
 
 The portal decides who is a fleet admin with its `isAdmin` check. The routes themselves refuse unsigned
