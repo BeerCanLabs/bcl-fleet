@@ -1425,3 +1425,12 @@ left to the process that held it. The grooming command-line tool's `approve` in 
 The intended behavior: a portal write that cannot get `approvals.json.lock` within the wait answers 500
 `approvals_lock_timeout` with a plain message that says the approvals are being changed by another process and to
 try again, without the file path, and records nothing.
+
+On this branch, run on December 21, 2026 at about 12:00 PM MST, with `approvals.json.lock` held by another live
+process for longer than 15 seconds: the portal's epic approve, item approve and item version change each answered 500
+`approvals_lock_timeout` ("the approvals in the data folder are being changed by another process; nothing was
+recorded. Try again."), without the file path, and `approvals.json` was unchanged. The grooming command-line tool's
+`approve` in the same situation answered exit 1 with the same `approvals_lock_timeout` message, without the path,
+where before it answered exit 1 `approvals_file_unwritable`. After the process holding the lock was stopped, the
+lock it left was removed and the next portal write answered 201. The same results were seen in development sign-in
+and in factory sign-in mode, with a local factory fake.
