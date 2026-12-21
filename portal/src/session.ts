@@ -57,7 +57,15 @@ export function cookieValue(req: IncomingMessage, name: string): string | null {
   if (!raw) return null;
   for (const part of raw.split(';')) {
     const [k, ...rest] = part.trim().split('=');
-    if (k === name) return decodeURIComponent(rest.join('='));
+    if (k === name) {
+      // A cookie value that is not valid percent-encoding was never set by the portal: treat it as no cookie,
+      // not a server error (docs/guided-setup.md, "A cookie or path segment with malformed percent-encoding gets a normal answer, not a server error").
+      try {
+        return decodeURIComponent(rest.join('='));
+      } catch {
+        return null;
+      }
+    }
   }
   return null;
 }

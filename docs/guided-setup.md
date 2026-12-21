@@ -559,6 +559,19 @@ The intended behavior:
    session cookie (the sign-in page, a redirect to sign-in, or HTTP 401), never a server error. A valid session cookie still signs the person in.
 2. A `portal_login` cookie whose value is not valid percent-encoding is treated as no login cookie: the sign-in callback answers as it would with
    no login cookie, never a server error.
-3. A path segment that a route decodes, when the segment is not valid percent-encoding, gets the same not-found answer that route gives for an
-   unknown id, never a server error.
+3. A path segment that a route decodes, when the segment is not valid percent-encoding, is kept as written, so the route gives the answer it
+   gives for an id it does not know (404 `repo_not_registered` or `product_not_found` on the routes above), never a server error.
 4. Valid percent-encoding in a cookie or path segment, valid session and login cookies, and every other request keep working as before.
+
+On this branch, run on December 21, 2026 at about 6:10 AM MST in the same way: a request carrying `portal_session=%E0%A4%A`, `%ZZ`, `%` or `%C3%28`
+was answered as with no session cookie: `GET /api/fleet` answered 200 (that route needs no sign-in), `GET /ui/setup` and `GET /` answered 401 with the
+sign-in page, and `GET /portal-api/guided-setup` answered 401 `unauthorized` ("sign in required"), where `main` answered 500. The same held with no
+factory configured. A valid session cookie still opened `GET /ui/setup` (200). `GET /auth/callback?code=abc&state=xyz` with `portal_login=%E0%A4%A`
+answered 303, the same as with `portal_login=abc`, and a real factory sign-in still completed. `GET /api/repos/%E0%A4%A/x` and `GET /api/repos/acme/%ZZ`
+answered 404 `repo_not_registered`; `GET /portal-api/thanos-environments/%E0%A4%A`, `PUT /portal-api/thanos-environments/%ZZ` and
+`PUT /api/admin/products/%E0%A4%A/team-repair` answered 404 `product_not_found`, the same as an unknown product id. With the cost module on,
+`GET /api/cost-centers/%E0%A4%A/charges` answered 200 with no charges, listing the cost center as written, and
+`POST /api/products/probe-one/costs/%E0%A4%A/approve` answered 400 `run_invalid` ("runId is required"), where `main` answered 500 to both.
+Without sign-in, the Thanos environment and team-repair routes still answered 401 before reading the product id, as before. Valid percent-encoding is
+still decoded: `GET /api/repos/acme/pro%62e` and `GET /api/repos/%61cme/probe` answered 200 for `acme/probe`, and
+`GET /portal-api/thanos-environments/probe%2Done` answered 200. The portal tests add 9 cases; 8 of them fail on `main` at `68e47f5`.
