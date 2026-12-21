@@ -19,6 +19,7 @@ import type { Answers, FleetDefinition, InstallRecord } from './types.ts';
 import { EXIT } from './types.ts';
 import { normalizeFactoryUrl } from './url.ts';
 import { renderVerify, verifyFleet } from './verify.ts';
+import { checkAgentsRunning, renderAgentsRunning } from './agents-running.ts';
 import { detectCloud, renderCloud, type CloudDetection } from './cloud.ts';
 
 export interface CommandIo {
@@ -301,6 +302,10 @@ async function statusCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: Comm
   payload.setup = { finley: setup.finley, agents: setup.agents };
   if (!o.json) out(io, `\n${setup.text}`);
   if ((setup.finley.status !== 'available' || setup.agents.some((a) => !a.model)) && code === EXIT.ok) code = EXIT.check;
+  const running = await checkAgentsRunning(transport, record.company, definition);
+  payload.agentsRunning = running;
+  if (!o.json) out(io, `\n${renderAgentsRunning(running)}`);
+  if (!running.allOk && code === EXIT.ok) code = EXIT.check;
   if (o.json) out(io, `${JSON.stringify(payload, null, 2)}\n`);
   return code;
 }
