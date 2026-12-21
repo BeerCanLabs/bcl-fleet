@@ -150,6 +150,62 @@ image that has already been pushed (`--image`); building and pushing the image i
 
 In the local fake the same steps run with a build directory and a Node process, and the health check is real.
 
+### 4a. The CI/CD job and its permissions (GA gap 6)
+
+Intent: Tessa tests real builds that Thanos deploys to test environments **through CI/CD tools**. Generating the
+build spec is not enough: the CI/CD job itself, and the permissions it runs with, must exist, and Thanos must
+be able to create them for a product environment.
+
+- `node thanos/cli.ts cicd --product <id>` writes the build spec, as before.
+- `node thanos/cli.ts cicd --product <id> --create [--repo <owner/repo>] [--branch <name>] [--allow-real-cloud]`
+  creates or updates the CI/CD job for the product environment and records it in
+  `cicd/<product>/job.json` in the state directory (names only, never a secret):
+  - **AWS:** a CodeBuild project `<prefix>-deploy` whose service role `<prefix>-codebuild` trusts
+    `codebuild.amazonaws.com` and may, only for this product environment: push to and pull from the product's
+    ECR repository, read and write the product's state bucket, update the product's ECS service and register
+    its task definition, pass the task execution role to ECS, write its own CloudWatch logs, and use the
+    network interfaces a VPC build needs. When `--repo` is given, the project takes its source from that
+    GitHub repository and builds on pull request and push events.
+  - **GCP:** the Cloud Build service account `<prefix>-build` in the project, granted only for this product
+    environment: Artifact Registry writer on the product repository, Storage object admin on the state
+    bucket, Cloud Run developer on the product service, service account user on the Cloud Run runtime service
+    account, and Cloud Build builder. A Cloud Build trigger `<prefix>-deploy` runs `cloudbuild.yaml` on pushes
+    to the branch when `--repo` names a connected GitHub repository.
+  - **local:** a recorded local CI job that runs the same steps on the machine.
+- Creating on AWS or GCP needs `--allow-real-cloud`, like `apply`. Without it the command refuses and creates
+  nothing.
+- `node thanos/cli.ts cicd --product <id> --status` reports whether the job and its permissions exist.
+
+### 4b. The deploy record on the pull request (GA gap 6)
+
+After a deploy for a pull request, Thanos posts the deploy record on that pull request with his own GitHub
+App (section 5), so the team and Rev see which commit is deployed where:
+
+- `node thanos/cli.ts deploy ... --pr <n> --repo <owner/repo>` posts one commit status on the deployed commit
+  (context `thanos/deploy/<environment>`, state `success` when deployed, `failure` otherwise, with the URL or the
+  reason) and one comment on the pull request, updated in place on later deploys, naming the environment, the
+  commit, the URL, the status and whether the database is reachable. The comment never holds a secret.
+- Thanos's GitHub App credentials come from the environment by reference: `THANOS_GITHUB_APP_ID`,
+  `THANOS_GITHUB_APP_PRIVATE_KEY` (or `THANOS_GITHUB_APP_PRIVATE_KEY_FILE`) and the installation, or a token in
+  `THANOS_GITHUB_TOKEN`. They are never printed or recorded.
+- When no GitHub credentials are available, the deploy still records the environment, and the result says the
+  pull request was not posted and why.
+
+### 4c. A cloud-deployable PostgreSQL sample product (GA gap 6)
+
+The sample product used to test Thanos and Tessa must be what the cloud stacks run: a website backed by
+PostgreSQL that reads `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD`, with a `Dockerfile` at its
+root that listens on port 8080.
+
+- `thanos/sample-product/` is that product. It keeps the notes board pages and `/api/notes` that Tessa's
+  checks use, stores notes in PostgreSQL, and reports the database reachable on `/health` only when PostgreSQL
+  answers.
+- The local cloud fake uses **PostgreSQL** as its database, not SQLite: `apply` creates a PostgreSQL cluster
+  for the product environment on the machine (its own data directory and port), and a deploy runs the build
+  with the `DB_*` settings of that database. The recorded deploy says `"engine": "postgres"`. `destroy` stops
+  and removes the cluster. When the PostgreSQL server programs are not installed, `apply` fails plainly and
+  says so.
+
 ## 5. How the deployed test environment URL is recorded
 
 After a successful deploy, Thanos writes `environments/<product>/deployments/<environment>.json`:
@@ -172,7 +228,7 @@ After a successful deploy, Thanos writes `environments/<product>/deployments/<en
 
 The record holds the URL, never a database password. A failed deploy is recorded with `status: "failed"` and
 the reason, so Tessa never tests a stale or broken environment as if it were the new build. The record is also
-posted on the pull request as a commit status or comment by Thanos's GitHub App when a token is available.
+posted on the pull request as a commit status and a comment by Thanos's GitHub App (section 4b).
 
 ## 6. How Tessa picks up that URL
 
