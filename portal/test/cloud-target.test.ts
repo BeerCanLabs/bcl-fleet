@@ -111,7 +111,7 @@ test('guided setup does not offer to keep a saved cloud target other than aws or
   const { server, base } = await withPortal();
   try {
     const js = await (await fetch(base + '/ui/flow-client.js')).text();
-    assert.match(js, /var list = CLOUD_NAMES\[cur\] \? keepButton\(cur/);
+    assert.match(js, /var list = knownCloud\(cur\) \? keepButton\(cur/);
     assert.doesNotMatch(js, /Azure/);
   } finally { server.close(); }
   const page = adminSettingsPage({ settings: complete as never });
@@ -124,8 +124,29 @@ test('the fleet configuration recap asks which cloud again instead of offering S
   try {
     const js = await (await fetch(base + '/ui/flow-client.js')).text();
     // The guard runs at the start of the recap, which a resumed session also reaches.
-    assert.match(js, /function cloudCannotBeSaved\(\) \{\s*var t = f && f\.cloud \? f\.cloud\.target : '';\s*return !!t && !CLOUD_NAMES\[t\];/);
+    assert.match(js, /function cloudCannotBeSaved\(\) \{\s*var t = f && f\.cloud \? f\.cloud\.target : '';\s*return !!t && !knownCloud\(t\);/);
     assert.match(js, /function fleetRecap\(\) \{\s*if \(cloudCannotBeSaved\(\)\) \{[\s\S]*?return askFleet\('cloud'\);/);
     assert.match(js, /if \(k === 'recap' \|\| !FLEET\[k\]\) return fleetRecap\(\);/);
+  } finally { server.close(); }
+});
+
+test('a cloud target naming an inherited object property, such as constructor, is not aws or gcp for the recap, the Keep button or the recap cloud name', async () => {
+  const { server, base } = await withPortal();
+  try {
+    const js = await (await fetch(base + '/ui/flow-client.js')).text();
+    const start = js.indexOf("var CLOUD_NAMES = { aws: 'AWS', gcp: 'Google Cloud (GCP)' };");
+    const end = js.indexOf('var DRAFT_LABELS');
+    assert.ok(start > 0 && end > start, 'cloud name helpers are in the client');
+    const helpers = new Function(js.slice(start, end) + '; return { knownCloud, cloudName };')() as { knownCloud: (t: unknown) => boolean; cloudName: (t: unknown) => string };
+    assert.equal(helpers.knownCloud('aws'), true);
+    assert.equal(helpers.knownCloud('gcp'), true);
+    for (const t of ['azure', 'other-cloud', 'AWS', 'constructor', 'toString', 'valueOf', 'hasOwnProperty', '__proto__', '', undefined]) {
+      assert.equal(helpers.knownCloud(t), false, String(t));
+      assert.equal(helpers.cloudName(t), '', String(t));
+    }
+    assert.equal(helpers.cloudName('gcp'), 'Google Cloud (GCP)');
+    // The Keep button on the cloud question and the recap's cloud name use the same check.
+    assert.match(js, /var list = knownCloud\(cur\) \? keepButton\(/);
+    assert.match(js, /case 'cloud': return cloudName\(f\.cloud\.target\) \|\| f\.cloud\.target \|\| '\(not set\)';/);
   } finally { server.close(); }
 });

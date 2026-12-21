@@ -222,6 +222,13 @@
     gcp: ['us-central1', 'us-east1', 'us-west1', 'europe-west1'],
   };
   var CLOUD_NAMES = { aws: 'AWS', gcp: 'Google Cloud (GCP)' };
+  // Only aws and gcp themselves, never a name every object inherits such as constructor or toString.
+  function knownCloud(t) {
+    return typeof t === 'string' && Object.prototype.hasOwnProperty.call(CLOUD_NAMES, t);
+  }
+  function cloudName(t) {
+    return knownCloud(t) ? CLOUD_NAMES[t] : '';
+  }
   var DRAFT_LABELS = { 'already-adopted': 'Already adopted DRAFT', 'want-to-adopt': 'Want to adopt DRAFT', 'no-draft': 'No DRAFT' };
 
   function fleetQuestions() {
@@ -308,7 +315,7 @@
       say('Which cloud does the fleet use for new products?');
       var cur = f.cloud.target;
       // A saved cloud target other than aws or gcp is not offered as Keep: it can no longer be saved.
-      var list = CLOUD_NAMES[cur] ? keepButton(cur, CLOUD_NAMES[cur], function () { fleetNext('cloud'); }) : [];
+      var list = knownCloud(cur) ? keepButton(cur, CLOUD_NAMES[cur], function () { fleetNext('cloud'); }) : [];
       ['aws', 'gcp'].forEach(function (c) {
         if (c === cur) return;
         list.push({ label: CLOUD_NAMES[c], value: c, go: function () { cloudChanged(c); } });
@@ -466,7 +473,7 @@
     var n = f.new_product;
     switch (key) {
       case 'company': return f.company_name || '(not set)';
-      case 'cloud': return CLOUD_NAMES[f.cloud.target] || f.cloud.target || '(not set)';
+      case 'cloud': return cloudName(f.cloud.target) || f.cloud.target || '(not set)';
       case 'region': return f.cloud.region || '(not set)';
       case 'environment': return f.cloud.environment || '(not set)';
       case 'org': return n.github_org || '(not set)';
@@ -498,7 +505,7 @@
   // browser session from before the settings refused it) cannot be saved, so ask which cloud again instead.
   function cloudCannotBeSaved() {
     var t = f && f.cloud ? f.cloud.target : '';
-    return !!t && !CLOUD_NAMES[t];
+    return !!t && !knownCloud(t);
   }
   function fleetRecap() {
     if (cloudCannotBeSaved()) {
