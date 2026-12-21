@@ -133,6 +133,12 @@ whichever way the product is registered or its team changed.
 - When no factory is configured (local development and tests, where the typed-name sign-in stub may
   be on), the products API and the team route behave as before.
 
+On this branch (draft [PR #137](https://github.com/BeerCanLabs/bcl-fleet/pull/137)), the portal does this.
+The known factory identities are the signed-in person and the factory actors in the known-people list
+(`known-people.json`), which records each person who signs in to the portal. The refusal is HTTP 400 with
+`team_not_factory_identity` and names each unknown id. On the team route, a team that is not valid is still
+refused by the usual team validation. Code: `portal/src/setup/team-identities.ts` and `portal/src/server.ts`.
+
 ## Factory platform
 
 This design uses only factory endpoints that exist today: discovery, dynamic client registration,

@@ -16,13 +16,14 @@
 <body>
   <nav><a href="/settings">Quality settings</a></nav>
   <h1>Register a product</h1>
+<!--IDENTITY_NOTE-->
   <p>The PM registers the product and names the tech lead. Registration is what lets the fleet's agents work on the repo.</p>
   <form id="f">
     <label>Product name <input name="name" required minlength="2"></label>
 <!--COST_FIELDS-->
     <label>Repo <small>(owner/name; v1: one repo per product)</small> <input name="repos" required pattern="[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"></label>
-    <label>Tech lead <small>(GitHub login or directory id)</small> <input name="techLead" required></label>
-    <label>Product manager <input name="pm" required></label>
+    <label>Tech lead <small><!--TL_HINT-->(GitHub login or directory id)</small> <input name="techLead" required></label>
+    <label>Product manager <small><!--PM_HINT--></small><input name="pm" required></label>
     <button type="submit">Register</button>
   </form>
   <div id="result"></div>
