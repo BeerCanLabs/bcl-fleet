@@ -2,6 +2,7 @@
 
 import type { FactoryTransport } from './factory.ts';
 import { GCP_THANOS_SKILL } from './cloud.ts';
+import { redact } from './secrets.ts';
 import type { FleetPlan, LastApplied, PlanWrite } from './types.ts';
 
 /** Factory answers that mean the skill itself is not in its catalog or not usable there (BeerCanLabs/agent-factory packages/control-plane/src/skills.ts). */
@@ -25,7 +26,20 @@ async function getPolicy(t: FactoryTransport, id: string): Promise<Record<string
   return r.body as Record<string, unknown>;
 }
 
-async function writeOne(t: FactoryTransport, w: PlanWrite): Promise<string> {
+/**
+ * The factory's error text, safe to print: the token in use and any secret-shaped value are replaced.
+ * A factory controls this text and could repeat the token the command signed in with.
+ */
+export function safeFactoryError(reason: string, tokens: Array<string | undefined> = []): string {
+  let out = reason.replace(/[\r\n]+/g, ' ');
+  for (const t of tokens) {
+    const v = (t ?? '').trim();
+    if (v.length >= 4) out = out.split(v).join('[redacted:token]');
+  }
+  return redact(out);
+}
+
+async function writeOne(t: FactoryTransport, w: PlanWrite, tokens: Array<string | undefined>): Promise<string> {
   if (w.kind === 'agent-create') {
     const existing = await t.request('GET', `/api/v1/registry/agents/${encodeURIComponent(w.id)}`);
     if (existing.status === 200) return 'kept';
@@ -70,15 +84,15 @@ async function writeOne(t: FactoryTransport, w: PlanWrite): Promise<string> {
     if (req.status === 409 && !(w.skill.id === GCP_THANOS_SKILL && SKILL_UNUSABLE_REASONS.has(reason))) return 'kept';
     // cloud-deploy is new to a factory's catalog: when the factory refuses it because the skill is not registered or not
     // usable there, that is an open step, not a failed install. Any other failure (401, 403, 400, 5xx) fails the install.
-    if (w.skill.id === GCP_THANOS_SKILL && cloudDeployUnusable(req.status, reason)) return `refused (HTTP ${req.status}${reason ? `, ${reason}` : ''})`;
-    throw new Error(`skill adoption ${w.skill.id} on ${w.id} failed (HTTP ${req.status}${reason ? `, ${reason}` : ''})`);
+    if (w.skill.id === GCP_THANOS_SKILL && cloudDeployUnusable(req.status, reason)) return `refused (HTTP ${req.status}${reason ? `, ${safeFactoryError(reason, tokens)}` : ''})`;
+    throw new Error(`skill adoption ${w.skill.id} on ${w.id} failed (HTTP ${req.status}${reason ? `, ${safeFactoryError(reason, tokens)}` : ''})`);
   }
   return 'skipped';
 }
 
 const ORDER: PlanWrite['kind'][] = ['agent-create', 'helper-create', 'name', 'policy', 'models', 'skill-adopt'];
 
-export async function applyFleet(opts: { plan: FleetPlan; transport: FactoryTransport; lastApplied?: LastApplied }): Promise<ApplyResult> {
+export async function applyFleet(opts: { plan: FleetPlan; transport: FactoryTransport; lastApplied?: LastApplied; /** Tokens in use, removed from any factory error text that is printed. */ tokens?: Array<string | undefined> }): Promise<ApplyResult> {
   const { plan, transport } = opts;
   if (plan.summary.blocked) {
     return { status: 'refused', reason: 'the plan has a failing check', steps: [], humanSteps: plan.humanSteps, record: opts.lastApplied ?? { agents: {} } };
@@ -90,7 +104,7 @@ export async function applyFleet(opts: { plan: FleetPlan; transport: FactoryTran
   const steps: ApplyResult['steps'] = [];
   try {
     for (const w of writes) {
-      const result = await writeOne(transport, w);
+      const result = await writeOne(transport, w, opts.tokens ?? []);
       steps.push({ kind: w.kind, id: w.id, result });
     }
   } catch (e) {

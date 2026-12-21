@@ -74,6 +74,7 @@ export async function installFleet(opts: InstallOptions): Promise<InstallResult>
     request,
     env: opts.env,
     fetch: fetchImpl,
+    tokens: [bearer],
     oneCommand: {
       company: opts.fleet?.company,
       say: (t) => opts.io.say(t),

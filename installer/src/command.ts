@@ -39,6 +39,8 @@ export interface CommandCtx {
   confirm?: (q: string) => Promise<boolean>;
   prompts?: PromptIo;
   /** Set by the one-command install (node fleet/cli.ts <factory-url>): no questions, defaults for everything. */
+  /** Tokens the caller signed in with, removed from any factory error text that is printed. */
+  tokens?: Array<string | undefined>;
   oneCommand?: { company?: string; say: (t: string) => void; onResult?: (r: { code: number; company?: string }) => void };
   authTimeoutMs?: number;
   pollMs?: number;
@@ -236,7 +238,10 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   }
 
   saveSnapshot(factory, { id: `before-${Date.now()}`, live }, ctx.env);
-  const applied = await applyFleet({ plan, transport, lastApplied: record?.lastApplied });
+  // Tokens that must never appear in printed factory error text: the environment tokens and a saved sign-in.
+  const envForTokens = ctx.env ?? process.env;
+  const tokensInUse = [envForTokens.FACTORY_TOKEN, envForTokens.FACTORY_OPERATOR_TOKEN, loadSession(factory, ctx.env)?.token, ...(ctx.tokens ?? [])];
+  const applied = await applyFleet({ plan, transport, lastApplied: record?.lastApplied, tokens: tokensInUse });
   report.apply = applied;
   if (!o.json) out(io, `\nApply: ${applied.status}${applied.reason ? ` (${applied.reason})` : ''}\n`);
   if (applied.status === 'failed' || applied.status === 'refused') {

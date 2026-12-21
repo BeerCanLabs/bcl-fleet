@@ -141,3 +141,38 @@ test('one-command install with no token and no terminal fails promptly and says 
   });
 });
 
+
+test('a failed skill adoption never prints the token in use, even when the factory error repeats it', async () => {
+  const echoed = 'failed for token test-token and key ghp_abcdefghijklmnopqrstuvwxyz123456';
+  await withFactory({ refuseSkills: ['board-ops'], refuseSkillStatus: 500, refuseSkillError: echoed }, async (factory) => {
+    // node fleet/cli.ts
+    const one = await runCli([fleetCli, factory.url], { BCL_FLEET_HOME: tempHome(), FACTORY_TOKEN: 'test-token' });
+    assert.equal(one.code, 1, one.out + one.err);
+    assert.match(one.err, /Apply: failed \(skill adoption board-ops on \S+-flow failed \(HTTP 500, failed for token \[redacted:token\] and key \[redacted:github-token\]\)\)/);
+    assert.doesNotMatch(one.out + one.err, /test-token/);
+    // factory fleet install, text and --json
+    for (const extra of [[], ['--json']]) {
+      const home = tempHome();
+      const r = await runCli([installerCli, 'fleet', 'install', '--url', factory.url, '--yes', ...extra], { BCL_FLEET_HOME: home, FACTORY_TOKEN: 'test-token' });
+      assert.equal(r.code, 1, r.out + r.err);
+      assert.match(r.out + r.err, /skill adoption board-ops on \S+-flow failed \(HTTP 500, failed for token \[redacted:token\]/);
+      assert.doesNotMatch(r.out + r.err, /test-token/);
+    }
+    // a saved sign-in whose token the factory repeats
+    const home = tempHome();
+    const dir = join(home, 'fleet', new URL(factory.url).host.replace(':', '_'));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'session.json'), JSON.stringify({ factory: factory.url, method: 'factory-cli', token: 'test-token' }));
+    const saved = await runCli([installerCli, 'fleet', 'install', '--url', factory.url, '--yes'], { BCL_FLEET_HOME: home });
+    assert.equal(saved.code, 1, saved.out + saved.err);
+    assert.match(saved.out, /failed for token \[redacted:token\]/);
+    assert.doesNotMatch(saved.out + saved.err, /test-token/);
+  });
+});
+
+test('safeFactoryError removes tokens in use and keeps ordinary errors', async () => {
+  const { safeFactoryError } = await import('../src/apply.ts');
+  assert.equal(safeFactoryError('internal_error', ['test-token']), 'internal_error');
+  assert.equal(safeFactoryError('bad abc-secret-1\nnext', ['abc-secret-1', undefined]), 'bad [redacted:token] next');
+  assert.equal(safeFactoryError('x abc y', ['abc']), 'x abc y');
+});
