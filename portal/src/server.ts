@@ -573,12 +573,15 @@ async function refreshArchieRevisionOnce(opts: {
   const read = await opts.runner.readRun(record.runId, opts.auth);
   const id = record.runId;
   const again = ' The comments are not marked sent; send them again when the map is ready.';
-  if (!read.ok && read.status === 404) {
+  if (!read.ok && (read.status === 404 || read.status === 403)) {
+    const why = read.status === 404
+      ? `The factory does not know Archie's run ${id}, so the revision could not be read.`
+      : `The factory refused to show Archie's run ${id}, so the revision could not be read.`;
     return opts.store.put({
       ...record,
       state: 'failed',
-      progress: `The factory does not know Archie's run ${id}, so the revision could not be read.`,
-      failure: `The factory does not know Archie's run ${id}, so the revision could not be read.` + again,
+      progress: why,
+      failure: why + again,
     });
   }
   if (!read.ok) return record;

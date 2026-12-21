@@ -130,8 +130,9 @@ const epicNumberIn = (json: unknown): number | null => {
 /**
  * Pick the revised epic map for a map id from Archie's returned intent map: the epic map whose epic number is
  * the map id's number. When none has that number, the only returned epic map (when the reply has no initiative
- * map) is used only if it does not name a different epic: it has no epic number, or its epic id is the stored
- * map's epic id. Null when there is no revised map for this epic.
+ * map) is used only if it does not name a different epic. It names a different epic when its epic number differs
+ * from the map id's number, or, when it has no epic number, when its epic id differs from the stored map's epic
+ * id. Null when there is no revised map for this epic.
  */
 export function revisedEpicFor(map: ArchieIntentMap, mapId: string, storedMap?: unknown): ArchieEpicMap | null {
   const n = epicNumberOfMapId(mapId);
@@ -139,8 +140,11 @@ export function revisedEpicFor(map: ArchieIntentMap, mapId: string, storedMap?: 
   if (byNumber) return byNumber;
   if (map.epics.length !== 1 || map.initiative) return null;
   const only = map.epics[0]!;
-  const named = epicNumberIn(only.json);
-  if (named === null || n === null) return only;
   const storedId = epicIdOf(storedMap);
-  return storedId !== null && epicIdOf(only.json) === storedId ? only : null;
+  const returnedId = epicIdOf(only.json);
+  const sameId = storedId !== null && returnedId !== null && storedId === returnedId;
+  const named = epicNumberIn(only.json);
+  if (named !== null && n !== null) return sameId ? only : null;
+  if (storedId !== null && returnedId !== null && !sameId) return null;
+  return only;
 }
