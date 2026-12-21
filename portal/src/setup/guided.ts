@@ -55,7 +55,7 @@ export function setupChoices(products: KnownProduct[], settings: FleetAdminSetti
 }
 
 export type ReadinessState = 'done' | 'missing' | 'answered' | 'not-answered' | 'partly-configured' | 'not-configured' | 'not-checked'
-  | 'ready' | 'not-reachable' | 'not-set-up';
+  | 'ready' | 'not-reachable' | 'not-set-up' | 'not-ready';
 
 export interface ReadinessItem {
   id: string;

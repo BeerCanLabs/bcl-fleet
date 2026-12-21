@@ -85,8 +85,8 @@ includes"). Each line says what the portal can actually tell:
 |---|---|
 | Fleet configuration | **Done** when every setting a brand-new product needs is saved; otherwise **Missing:** the names of the missing settings. |
 | DRAFT add-on | **Answered:** the saved answer; or **Not answered yet**. |
-| Fleet agents running with LLM access (Flow, Archie, Cody, Rev, Tessa, Thanos) | **Not checked yet:** nothing confirms the six agents are running with LLM access. Lists the GitHub Apps the portal has configured, per agent. |
-| Chuck Finley available (factory house staff) | **Not checked yet:** nothing checks that Chuck Finley is available. |
+| Fleet agents running with LLM access (Flow, Archie, Cody, Rev, Tessa, Thanos) | On a portal pointed at a factory, from the factory (see "Readiness checks the fleet agents and Chuck Finley from the factory" below): **Ready**, **Not ready** or **Not checked**, with each agent that is not ok named. With no factory configured, **Not checked yet**. |
+| Chuck Finley available (factory house staff) | On a portal pointed at a factory, from the factory's agent list (see below): **Ready**, **Not ready** or **Not checked**, with the reason. With no factory configured, **Not checked yet**. |
 | One GitHub App per fleet agent | **Partly configured** or **Not configured:** lists which agents have a configured app, Thanos included. |
 | Thanos cloud credentials and environment | From `thanos readiness` for each registered product (see "Thanos environment questions for a product" below): **Ready**, **Not configured**, **Not reachable** or **Not checked**, with the reason. |
 | Tessa Playwright and test infrastructure | From Tessa's recorded setup state (`node qa/src/setup.ts`): **Ready**, **Not set up** or **Not checked**, with the reason. |
@@ -136,6 +136,26 @@ The intended behavior, on a portal pointed at a factory, when a fleet admin read
 5. The signed-in person's factory authorization is never sent to the browser, written or logged. The readiness
    list names agents, states and models, never a token.
 6. **Check again** reads the factory again.
+
+On #148, run on December 21, 2026 at about 3:09 AM MST in the same way, with the portal started as it runs from
+this branch:
+
+- With all six agents `SLEEPING` with the approved model, and Chuck Finley registered, the readiness list said
+  "Ready: all six fleet agents are set up to run, each with an approved model (Flow acme-flow, Archie acme-archie,
+  Cody acme-cody, Rev acme-rev, Tessa acme-tessa, Thanos acme-thanos)" and "Ready: Chuck Finley is available from
+  the factory house staff (state PENDING_DEPLOY)". During that read the portal sent the fake eight GET requests:
+  the agent list, the model catalog, and each of the six agents' models. None was a write, and no agent was woken.
+- With Rev `PAUSED` and Thanos `ERROR`, the agents item said "Not ready: Rev (acme-rev) attention: state PAUSED
+  stops it from running; Thanos (acme-thanos) attention: state ERROR stops it from running. The other 4 of six are ok."
+- With Cody given no model and Tessa removed, it said "Not ready: Cody (acme-cody) attention: no model; Tessa
+  (acme-tessa) missing: not in the factory agent list. The other 4 of six are ok."
+- With Chuck Finley `PAUSED`, the Finley item said "Not available: Chuck Finley is registered as house staff but is
+  paused. A factory admin resumes him." With Finley removed from the list, it said he is not registered in this factory.
+- `GET /portal-api/fleet-settings`, which returns the same readiness list to a fleet admin, reported the same items.
+
+The portal tests add 18 cases for this (`portal/test/factory-readiness.test.ts`); 15 of them fail on `main` at
+`dd30eea`. Still open: not yet run against a deployed factory. A state such as `SLEEPING` says an agent can run,
+not that it has answered with its model, as for `factory fleet status` without `--verify`.
 
 ## Product setup questions
 

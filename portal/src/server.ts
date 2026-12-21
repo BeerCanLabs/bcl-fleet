@@ -61,7 +61,7 @@ import { AccessLayerError } from '../../access/errors.ts';
 import { confirmNewProduct, planNewProduct, type ConfirmNewProductInput, type NewProductDefaults } from './setup/new-product.ts';
 import { FactoryAdminCheck } from './admin/fleet-admin.ts';
 import {
-  MemorySessionStore, type SessionStore, clearSessionCookie, cookieValue, sessionCookie, sessionFromRequest,
+  MemorySessionStore, type PortalSession, type SessionStore, clearSessionCookie, cookieValue, sessionCookie, sessionFromRequest,
 } from './session.ts';
 import {
   FactorySignIn, LOGIN_COOKIE, devTypedLoginFromEnv, factorySignInFromEnv,
@@ -73,6 +73,7 @@ import { type AdminSettingsStore, FileAdminSettingsStore, InMemoryAdminSettingsS
 import { MemoryFleetSettingsStore, type FleetSettingsStore } from './setup/settings.ts';
 import { fillSettings } from './admin/schema.ts';
 import { fleetReadiness, setupChoices, type ReadinessItem } from './setup/guided.ts';
+import { FactoryReadiness } from './setup/factory-readiness.ts';
 import { fleetStateDir, productEnvironmentView, saveProductEnvironment, thanosAndTessaReadiness } from './setup/thanos-env.ts';
 import type { EnvironmentRecord } from '../../thanos/src/record.ts';
 import type { CredentialCheck } from '../../thanos/src/provision.ts';
@@ -924,11 +925,16 @@ export function createPortal(deps: PortalDeps) {
       const admin = Boolean(session) && await isAdmin(req);
   const stateDir = deps.fleetStateDir ?? fleetStateDir();
   // Readiness list with Thanos and Tessa from the real checks (#108, #111).
-  const readinessFor = async (st: typeof settings): Promise<ReadinessItem[]> => {
+  // Readiness of the fleet agents and Chuck Finley from the factory, on a portal pointed at a factory
+  // (docs/guided-setup.md, "Readiness checks the fleet agents and Chuck Finley from the factory").
+  const factoryReadiness = factoryUrl ? new FactoryReadiness({ factoryUrl, sessions, ...(deps.fetch ? { fetch: deps.fetch } : {}) }) : null;
+  const readinessFor = async (st: typeof settings, session: PortalSession | null = null): Promise<ReadinessItem[]> => {
     const items = fleetReadiness(st, deps.apps);
     const ids = (await deps.registry.list()).map((p) => p.productId).sort();
     const real = await thanosAndTessaReadiness(stateDir, ids, deps.thanosCredentialCheck);
-    return items.map((i) => (i.id === 'thanos' ? real.thanos : i.id === 'tessa' ? real.tessa : i));
+    const fleet = factoryReadiness ? await factoryReadiness.itemsFor(session) : null;
+    return items.map((i) => (i.id === 'thanos' ? real.thanos : i.id === 'tessa' ? real.tessa
+      : fleet && i.id === 'agents' ? fleet.agents : fleet && i.id === 'finley' ? fleet.finley : i));
   };
       const defaults = async () => (await deps.newProductDefaults?.()) ?? defaultsFromAdmin(settings);
 
@@ -1128,16 +1134,16 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             newProductConfigured: plan.configured,
             missing: plan.configured ? [] : plan.missing.filter((m) => m.key !== 'name'),
             choices: setupChoices(products, settings, session.principal, await knownPeople.list(), Boolean(factoryUrl)),
-            ...(admin ? { settings, readiness: await readinessFor(settings) } : {}),
+            ...(admin ? { settings, readiness: await readinessFor(settings, session) } : {}),
           });
         }
         if (url.pathname === '/portal-api/fleet-settings') {
           if (!admin) return send(res, 403, { error: 'forbidden', errors: ['only a fleet admin can read or change the fleet configuration'] });
-          if (req.method === 'GET') return send(res, 200, { settings, readiness: await readinessFor(settings) });
+          if (req.method === 'GET') return send(res, 200, { settings, readiness: await readinessFor(settings, session) });
           if (req.method === 'PUT') {
             try {
               const saved = await adminStore.put(await jsonBody(req), session.principal);
-              return send(res, 200, { settings: saved, readiness: await readinessFor(saved) });
+              return send(res, 200, { settings: saved, readiness: await readinessFor(saved, session) });
             } catch (err) {
               const e = err as { code?: string; errors?: string[]; message?: string };
               if (e.code === 'settings_invalid' || e.code === 'secret_rejected') {
