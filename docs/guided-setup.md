@@ -1366,3 +1366,49 @@ The intended behavior:
 4. A data folder made only by the command-line tool, which has no `approvals.json`, works as before. An
    `approvals.json` that cannot be read still stops the portal at start as before, and if it becomes unreadable
    while the portal runs, the portal fails closed on the grooming and approval routes without the file path.
+
+On this branch, run on December 21, 2026 at about 11:09 AM MST in the same way, on the same cases, cold and warm:
+
+- Command-line `approve` while the portal runs, then nothing else. The command-line `approve` answered exit 0, and
+  the running portal's `GET /api/products/pantry-list/items/epic-1/approvals` and `GET
+  /api/products/pantry-list/items/map-1/approvals` answered 200 and listed `pat.po`'s approval without a restart,
+  where on `main` at `8910548` both answered 200 with `approvals` empty.
+- Then the portal's epic approve as `tl.lee`. 201, and both lists showed `pat.po` and `tl.lee`; `approvals.json` and
+  the grooming record held both approvals, where on `main`, warm, they held only `tl.lee`'s approval.
+- Then the portal's item approve on `epic-1` as `tl.lee`. 201, `GET .../items/epic-1/approvals` listed `pat.po` and
+  `tl.lee`, `GET .../items/map-1/approvals` listed `pat.po`, and `approvals.json` kept both, where on `main`
+  `approvals.json` held only `tl.lee`'s approval on `epic-1`.
+- Then `GET /api/products/pantry-list/grooming`. 200, and both lists showed `pat.po`, where on `main`, warm, both
+  lists showed nothing until a restart.
+- Then the portal's breakdown. 200 `broken_down`, where on `main`, warm, it answered 409 `epic_unapproved`.
+- Then the portal proposes the grooming again. 201, and `approvals.json` and the grooming record kept `pat.po`'s
+  approval, where on `main` both held no approvals afterwards.
+- Then the portal's `PUT /api/products/pantry-list/items/epic-1` with version 2. 200, and `approvals.json` kept
+  `pat.po`'s approvals, where on `main` it held no approvals afterwards.
+- Command-line `approve` and command-line `breakdown` while the portal runs, then the portal's epic approve as
+  `tl.lee`. The breakdown stayed in the grooming record, and the running portal's `GET
+  /api/products/pantry-list/grooming` showed it, where on `main`, warm, the breakdown was lost from the grooming
+  record.
+- The reverse direction: the portal's epic approve as `pat.po` (201), then the command-line `approve` as `tl.lee`
+  (exit 1, `role tech_lead is not required by the product approval rule`, recorded). The running portal listed
+  `pat.po` and `tl.lee` without a restart, where on `main` it listed only `pat.po` until a restart.
+- Concurrent writes. 12 rounds of five writes started together (the command-line `approve` as `pat.po`, the
+  portal's epic approve as `tl.lee` and the portal's item approve on `map-1` as `pat.po` for Pantry List, and the
+  command-line `approve` as `pat.po` and the portal's item approve on `epic-1` as `tl.lee` for Second) left all 24
+  approvals on `epic-1` and all 36 on `map-1` of Pantry List, in `approvals.json` and in the grooming record, and
+  all 24 on `epic-1` of Second, cold and warm, and no command-line `approve` failed. On `main`, run the same way,
+  only 12 or 13 approvals were left on `epic-1` and 24 or 25 on `map-1` of Pantry List, and in some runs a
+  command-line `approve` answered exit 1 `approvals_file_unwritable`.
+- `approvals.json` replaced with `{ not json` while the portal runs. `GET .../items/epic-1/approvals` and the
+  portal's epic approve answered 500 `approvals_file_unreadable` ("approvals.json in the data folder cannot be
+  used, so recorded approvals cannot be read from it."), without the file path; `approvals.json` was left as it
+  was, and the portal kept running. On `main`, the GET answered 200 with `approvals` empty, and the epic approve
+  answered 201 and wrote `approvals.json` again from what the portal held in memory.
+- A data folder made only by the command-line tool: `propose`, `approve`, `list` and `breakdown` answered exit 0,
+  and no `approvals.json` and no lock file were made, as on `main`. No lock file was left in the portal data
+  folders either.
+- Another product in the same data folder kept its approvals unchanged, as on `main`.
+
+The same cases were run in factory sign-in mode, with a local factory fake, with the same results.
+
+The portal tests add 14 cases; 11 of them fail on `main` at `8910548`.
