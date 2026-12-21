@@ -343,6 +343,8 @@ normally. `POST /api/products` with a form-encoded body, and with malformed JSON
 A valid JSON body still registered the product (HTTP 201), and an empty body still got the registration validation error.
 The portal tests add 7 cases; 6 of them fail on `main` at `2452014`.
 
+Review of #152 (December 21, 2026, about 4:38 AM MST): the development sign-in route `POST /auth/login`, which exists only when no factory is configured and the development typed sign-in is on, also reads a body sent as `application/json`, with its own `JSON.parse` rather than the shared JSON body reader. On this branch at `9aa5304`, with the portal started as it runs and no factory configured, a malformed JSON body sent to `POST /auth/login` still answered HTTP 500 `{"error":"error"}` with a JSON parse message, the same as on `main` at `2452014`. Intent item 2 above covers every route that reads JSON, so such a body on `POST /auth/login` gets the same HTTP 400 `invalid_json` ("the request body must be JSON"). The development sign-in form (a form-encoded body) and a valid JSON sign-in keep working as before.
+
 ## Fleet admin check
 
 The portal decides who is a fleet admin with its `isAdmin` check. The routes themselves refuse unsigned
