@@ -12,9 +12,11 @@
 // current team when the data folder's products.json lists the product, otherwise the team kept in the grooming record.
 // approve and breakdown decide which approvals count from the product's current team and current approval rule when
 // the data folder's products.json lists the product, otherwise from the team and approval rule kept in the record.
+// approve keeps the approvals it records in approvals.json too when the data folder has one.
 // Never prints secrets. Never marks a proposal approved.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { FileApprovalStore } from '../approval/store.ts';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import type { TeamMember } from '../approval/count.ts';
@@ -105,6 +107,33 @@ async function currentBasis(data: string, productId: string): Promise<CurrentApp
   return { team, approval_rule: { roles: [...roles] } };
 }
 
+/** The approvals file in the data folder cannot be read or written, so an approval cannot be kept there. */
+class ApprovalsFileUnusable extends Error {}
+
+/**
+ * The workspace for approve and breakdown. When the data folder has an approvals.json, the portal's kept
+ * approvals, they are read from and written to it as well as the grooming record, so an approval recorded by approve is
+ * kept in approvals.json too (docs/guided-setup.md, "The grooming command-line tool's approve keeps its approval in
+ * approvals.json"). Without an approvals.json, approvals are kept in the grooming record only, as before.
+ * An approvals.json that cannot be used throws ApprovalsFileUnusable.
+ */
+function approvalsWorkspace(): GroomingWorkspace {
+  const data = dataDir();
+  if (!existsSync(join(data, 'approvals.json'))) return new GroomingWorkspace({ dataDir: data });
+  try {
+    return new GroomingWorkspace({ approvals: new FileApprovalStore(data), dataDir: data });
+  } catch {
+    throw new ApprovalsFileUnusable();
+  }
+}
+
+/** A file system error from reading or writing approvals.json or its temporary file approvals.json.tmp. */
+function approvalsWriteFailed(err: unknown): boolean {
+  const e = err as { code?: unknown; path?: unknown; dest?: unknown; syscall?: unknown };
+  if (!e || typeof e !== 'object' || typeof e.syscall !== 'string' || typeof e.code !== 'string') return false;
+  return [e.path, e.dest].some((p) => typeof p === 'string' && /(^|[\\/])approvals\.json(\.tmp)?$/.test(p));
+}
+
 const [action, itemPath] = pos;
 if (!action) usage();
 
@@ -114,8 +143,9 @@ if (action === 'list' || action === 'approve' || action === 'breakdown') {
     console.error('usage: --product <id> is required');
     process.exit(2);
   }
-  const store = workspace();
+  let store = workspace();
   try {
+    if (action === 'approve' || action === 'breakdown') store = approvalsWorkspace();
     if (action === 'list') {
       const actor = flags.get('--actor') ?? '';
       let record;
@@ -192,6 +222,18 @@ if (action === 'list' || action === 'approve' || action === 'breakdown') {
     }
     if ((action === 'approve' || action === 'breakdown') && err instanceof ConfigFileUnusable) {
       console.error(`config_file_unreadable: ${productId}.config.json in the data folder cannot be used, so the current approval rule is unknown. Nothing was ${action === 'approve' ? 'approved' : 'broken down'}.`);
+      process.exit(1);
+    }
+    if ((action === 'approve' || action === 'breakdown') && err instanceof ApprovalsFileUnusable) {
+      // Fail closed, and do not print the file path on disk (docs/guided-setup.md,
+      // "The grooming command-line tool's approve keeps its approval in approvals.json").
+      console.error(`approvals_file_unreadable: approvals.json in the data folder cannot be used, so recorded approvals cannot be read from it. Nothing was ${action === 'approve' ? 'approved' : 'broken down'}.`);
+      process.exit(1);
+    }
+    if ((action === 'approve' || action === 'breakdown') && approvalsWriteFailed(err)) {
+      // approvals.json could not be written: nothing was recorded, and the file path on disk is not printed
+      // (docs/guided-setup.md, "The grooming command-line tool's approve keeps its approval in approvals.json").
+      console.error(`approvals_file_unwritable: approvals.json in the data folder could not be written, so the recorded approvals were not kept. Nothing was ${action === 'approve' ? 'approved' : 'broken down'}.`);
       process.exit(1);
     }
     if (action === 'list' && err instanceof RegistryFileError) {
