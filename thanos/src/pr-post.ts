@@ -122,6 +122,10 @@ export async function pullsForCommit(repo: string, sha: string, env: NodeJS.Proc
   if (!auth.token) return { detail: auth.detail };
   const r = await gh(apiBase(env), auth.token, 'GET', '/repos/' + repo + '/commits/' + sha + '/pulls?per_page=100');
   if (r.status !== 200 || !Array.isArray(r.body)) return { detail: 'could not list the pull requests for commit ' + sha.slice(0, 12) + ' (HTTP ' + r.status + ')' };
-  const prs = (r.body as Array<{ number: number; state?: string }>).filter((x) => x.state === undefined || x.state === 'open').map((x) => Number(x.number));
+  // The endpoint lists pull requests associated with the commit; keep only open ones whose head is this commit.
+  const prs = (r.body as Array<{ number: number; state?: string; head?: { sha?: string } }>)
+    .filter((x) => x.state === undefined || x.state === 'open')
+    .filter((x) => typeof x.head?.sha !== 'string' || x.head.sha.toLowerCase() === sha.toLowerCase())
+    .map((x) => Number(x.number));
   return { prs, detail: prs.length + ' open pull request(s) have commit ' + sha.slice(0, 12) + ' as their head' };
 }

@@ -7,7 +7,7 @@
 //   node thanos/cli.ts destroy --product <id> [--allow-real-cloud]
 //   node thanos/cli.ts deploy --product <id> --sha <40 hex> [--build-dir <dir> | --image <image>] [--pr <n>] [--allow-real-cloud]
 //   node thanos/cli.ts deployment --product <id>
-//   node thanos/cli.ts cicd --product <id> [--out <dir>] [--create [--repo <owner/repo>] [--branch <name>] [--allow-real-cloud] | --status]
+//   node thanos/cli.ts cicd --product <id> [--out <dir>] [--create [--repo <owner/repo>] [--branch <name>] [--allow-real-cloud] | --status] [on create: --github-app-id <id> --github-key-secret <secret> [--github-installation-id <id>]]
 //   deploy also takes [--repo <owner/repo>] to post the deploy record on the pull request (--pr <n>) with Thanos's GitHub App
 //   node thanos/cli.ts readiness [--product <id>]
 // Prints names and references only, never secret values.
@@ -18,7 +18,7 @@ import { awsBuildspec, gcpCloudBuild } from './cicd.ts';
 import { deploy } from './deploy.ts';
 import { apply, checkCredential, destroy, loadEnvironment, plan } from './provision.ts';
 import { readiness } from './readiness.ts';
-import { cicdStatus, createCicdJob } from './cicd-job.ts';
+import { cicdStatus, createCicdJob, readCicdJob } from './cicd-job.ts';
 import { postDeployRecord, pullsForCommit, type PostResult as PostOutcome } from './pr-post.ts';
 import { ciContext } from './ci-context.ts';
 import { defaultStateDir, readDeployment, readEnvironment, readInfra, validateEnvironment, writeEnvironment } from './record.ts';
@@ -144,7 +144,8 @@ async function main(): Promise<number> {
     const env = await loadEnvironment(stateDir, need('product'));
     const dir = resolve(flag('out') ?? join(stateDir, 'cicd', env.product));
     await mkdir(dir, { recursive: true });
-    const files = env.cloud === 'gcp' ? { 'cloudbuild.yaml': gcpCloudBuild(env, 'bcl-fleet', flag('repo')) } : { 'buildspec-deploy.yml': awsBuildspec(env) };
+    const recordedJob = env.cloud === 'gcp' ? await readCicdJob(stateDir, env.product) : undefined;
+    const files = env.cloud === 'gcp' ? { 'cloudbuild.yaml': gcpCloudBuild(env, 'bcl-fleet', flag('repo') ?? recordedJob?.repo, recordedJob?.githubApp) } : { 'buildspec-deploy.yml': awsBuildspec(env) };
     for (const [f, body] of Object.entries(files)) await writeFile(join(dir, f), body);
     const written = Object.keys(files).map((f) => join(dir, f));
     if (flags.get('status') === true) {
@@ -155,7 +156,18 @@ async function main(): Promise<number> {
     if (flags.get('create') === true) {
       const repo = flag('repo');
       if (repo && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) { console.error('--repo must be owner/repo'); return 2; }
-      const job = await createCicdJob(stateDir, env, { repo, branch: flag('branch'), allowRealCloud: flags.get('allow-real-cloud') === true });
+      const appId = flag('github-app-id');
+      const keySecret = flag('github-key-secret');
+      if ((appId && !keySecret) || (!appId && keySecret)) { console.error('--github-app-id and --github-key-secret go together'); return 2; }
+      if (appId && !/^[0-9]{1,20}$/.test(appId)) { console.error('--github-app-id must be the numeric GitHub App id'); return 2; }
+      if (keySecret && !/^(arn:aws:secretsmanager:[A-Za-z0-9:/_-]{1,200}|[A-Za-z0-9_/-]{1,255})$/.test(keySecret)) { console.error('--github-key-secret must be the name (or AWS ARN) of a secret, never the key itself'); return 2; }
+      if (keySecret && keySecret.includes('PRIVATE')) { console.error('--github-key-secret must be the name (or AWS ARN) of a secret, never the key itself'); return 2; }
+      const installationId = flag('github-installation-id');
+      if (installationId && !/^[0-9]{1,20}$/.test(installationId)) { console.error('--github-installation-id must be numeric'); return 2; }
+      const githubApp = appId && keySecret ? { appId, keySecret, ...(installationId ? { installationId } : {}) } : undefined;
+      const job = await createCicdJob(stateDir, env, { repo, branch: flag('branch'), allowRealCloud: flags.get('allow-real-cloud') === true, githubApp });
+      // The written spec is the one the job uses, including the GitHub App reference when the job has one.
+      if (env.cloud === 'gcp') await writeFile(join(dir, 'cloudbuild.yaml'), gcpCloudBuild(env, 'bcl-fleet', repo ?? job.job?.repo, job.job?.githubApp));
       out({ written, cicdJob: job });
       return job.status === 'failed' ? 1 : 0;
     }
