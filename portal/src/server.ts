@@ -1048,7 +1048,7 @@ export function createPortal(deps: PortalDeps) {
         return send(res, 404, { error: 'not_found' });
       }
       if (parts[0] === 'api' && parts[1] === 'repos' && req.method === 'GET' && parts.length === 4) {
-        const repo = `${decodeURIComponent(parts[2] ?? '')}/${decodeURIComponent(parts[3] ?? '')}`;
+        const repo = `${decodePathSegment(parts[2] ?? '')}/${decodePathSegment(parts[3] ?? '')}`;
         const owner = await deps.registry.productForRepo(repo);
         if (!owner) return send(res, 404, { error: 'repo_not_registered' });
         const product = await deps.registry.get(owner.productId);
@@ -1216,7 +1216,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         // Thanos environment for a product, recorded from guided setup (#108). Fleet admin only.
         if (parts[1] === 'thanos-environments' && parts[2] && parts.length === 3) {
           if (!admin) return send(res, 403, { error: 'forbidden', errors: ["only a fleet admin can see or set up Thanos's environment for a product"] });
-          const productId = decodeURIComponent(parts[2]);
+          const productId = decodePathSegment(parts[2]);
           if (!(await deps.registry.get(productId))) return send(res, 404, { error: 'product_not_found' });
           if (req.method === 'GET') return send(res, 200, await productEnvironmentView(stateDir, productId));
           if (req.method === 'PUT') {
@@ -1606,7 +1606,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         && parts[4] === 'team-repair' && req.method === 'PUT') {
         if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
         if (!admin) return send(res, 403, { error: 'forbidden', errors: ['only a fleet admin can list or repair products with typed team names'] });
-        const id = decodeURIComponent(parts[3] ?? '');
+        const id = decodePathSegment(parts[3] ?? '');
         const target = await deps.registry.get(id);
         if (!target) return send(res, 404, { error: 'product_not_found' });
         const known = knownFactoryIdentities(await knownPeople.list(), session.principal);
@@ -1724,7 +1724,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       }
       if (parts[1] === 'cost-centers' && req.method === 'GET' && parts[3] === 'charges' && parts.length === 4) {
         if (!st.ns || !st.charges) return send(res, 404, { error: 'not_found' });
-        const costCenter = decodeURIComponent(parts[2] ?? '');
+        const costCenter = decodePathSegment(parts[2] ?? '');
         return send(res, 200, { costCenter, charges: await st.charges.listByCostCenter(costCenter) });
       }
       if (parts[1] !== 'products') return send(res, 404, { error: 'not_found' });
@@ -1846,7 +1846,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
         await body(req);
         const approval = await (costFn(st.ns, 'approveCost') as (input: unknown, d: unknown) => Promise<unknown>)(
-          { productId: id, runId: decodeURIComponent(parts[4] ?? ''), approvedBy: session.principal },
+          { productId: id, runId: decodePathSegment(parts[4] ?? ''), approvedBy: session.principal },
           await billingDeps(id),
         );
         return send(res, 200, approval);
@@ -2385,6 +2385,19 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
 }
 
 /** Inspector used when no adapter is configured: everything reports not installed. */
+/**
+ * Decodes one path segment. A segment that is not valid percent-encoding cannot name anything the portal knows, so it is
+ * kept as written and the route gives its usual answer for an unknown id, not a server error
+ * (docs/guided-setup.md, "A cookie or path segment with malformed percent-encoding gets a normal answer, not a server error").
+ */
+function decodePathSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
 export const unconfiguredInspector: InstallationInspector = {
   installation: async () => ({ installed: false }),
   probe: async () => ({ ok: false, reason: 'no access adapter configured' }),
