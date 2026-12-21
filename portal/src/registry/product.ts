@@ -201,6 +201,22 @@ export class InMemoryProductRegistry implements ProductRegistry {
     return structuredClone(product);
   }
 
+  /**
+   * Fleet admin repair of a product registered before #137 (docs/portal-sign-in.md, "Repairing products
+   * registered before #137"). Sets the team, pm and techLead together. The caller has checked them.
+   */
+  async repairTeam(productId: string, repair: { team: TeamMember[]; pm: string; techLead: string }): Promise<Product> {
+    assertNoSecrets(repair);
+    const product = this.products.get(productId);
+    if (!product) throw new RegistrationError([`product ${productId} was not found`]);
+    const errors = validateTeam(repair.team);
+    if (errors.length) throw new RegistrationError(errors);
+    product.team = structuredClone(repair.team);
+    product.pm = repair.pm;
+    product.techLead = repair.techLead;
+    return structuredClone(product);
+  }
+
   async get(productId: string) {
     const p = this.products.get(productId);
     return p ? structuredClone(p) : null;
@@ -371,6 +387,10 @@ export class FileProductRegistry extends InMemoryProductRegistry {
 
   override async setTeam(productId: string, team: TeamMember[]): Promise<Product> {
     return this.change(() => super.setTeam(productId, team));
+  }
+
+  override async repairTeam(productId: string, repair: { team: TeamMember[]; pm: string; techLead: string }): Promise<Product> {
+    return this.change(() => super.repairTeam(productId, repair));
   }
 
   override async recordNewProductSetup(productId: string, setup: NewProductSetupRecord): Promise<Product> {

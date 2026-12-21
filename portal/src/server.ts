@@ -77,6 +77,7 @@ import type { EnvironmentRecord } from '../../thanos/src/record.ts';
 import type { CredentialCheck } from '../../thanos/src/provision.ts';
 import { type KnownPeopleStore, FileKnownPeopleStore, InMemoryKnownPeopleStore } from './setup/known-people.ts';
 import { knownFactoryIdentities, unknownTeamIds, unknownTeamIdsMessage } from './setup/team-identities.ts';
+import { beforeRepair, repairedLeads, unknownStoredIds } from './setup/team-repair.ts';
 import { newProductPlan } from './admin/plan.ts';
 import { forbiddenPage, withPortalChrome } from './ui/html.ts';
 import type { StartCheckModule } from './triage/start.ts';
@@ -1510,6 +1511,45 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         return redirect(res, '/ui/setup?fleet=1');
       }
 
+      // Repairing products registered before #137 (docs/portal-sign-in.md, "Repairing products registered before #137").
+      // Fleet admin only, and only on a portal pointed at a factory.
+      if (factoryUrl && parts[0] === 'api' && parts[1] === 'admin' && parts[2] === 'team-repairs' && parts.length === 3 && req.method === 'GET') {
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!admin) return send(res, 403, { error: 'forbidden', errors: ['only a fleet admin can list or repair products with typed team names'] });
+        const known = knownFactoryIdentities(await knownPeople.list(), session.principal);
+        const products = [];
+        for (const p of await deps.registry.list()) {
+          const unknownIds = unknownStoredIds(p, known);
+          if (unknownIds.length) products.push({ productId: p.productId, name: p.name, ...beforeRepair(p), owner: p.owner ?? null, unknownIds });
+        }
+        return send(res, 200, { products });
+      }
+      if (factoryUrl && parts[0] === 'api' && parts[1] === 'admin' && parts[2] === 'products' && parts.length === 5
+        && parts[4] === 'team-repair' && req.method === 'PUT') {
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!admin) return send(res, 403, { error: 'forbidden', errors: ['only a fleet admin can list or repair products with typed team names'] });
+        const id = decodeURIComponent(parts[3] ?? '');
+        const target = await deps.registry.get(id);
+        if (!target) return send(res, 404, { error: 'product_not_found' });
+        const known = knownFactoryIdentities(await knownPeople.list(), session.principal);
+        const unknownIds = unknownStoredIds(target, known);
+        if (!unknownIds.length) {
+          return send(res, 409, { error: 'repair_not_needed', errors: ['product ' + id + ' needs no repair: its team, pm and techLead are known factory identities'] });
+        }
+        const repairBody = (await body(req)) as { team?: TeamMember[] };
+        const team = repairBody && typeof repairBody === 'object' ? repairBody.team : undefined;
+        const teamErrors = Array.isArray(team) ? validateTeam(team) : ['team must list at least one member'];
+        if (teamErrors.length) return send(res, 400, { error: 'registration_invalid', errors: teamErrors });
+        const newTeam = team as TeamMember[];
+        const unknown = unknownTeamIds({ team: newTeam }, known, false);
+        if (unknown.length) return send(res, 400, { error: 'team_not_factory_identity', errors: [unknownTeamIdsMessage(unknown)] });
+        if (!newTeam.some((m) => m.role === 'product_owner')) {
+          return send(res, 400, { error: 'repair_no_product_owner', errors: ['the repaired team must include a product owner, so someone can change the team afterwards'] });
+        }
+        const before = beforeRepair(target);
+        const product = await deps.registry.repairTeam(id, { team: newTeam, ...repairedLeads(target, newTeam, known) });
+        return send(res, 200, { productId: id, product, before, repairedBy: session.principal });
+      }
       if (parts[0] === 'api' && parts[1] === 'admin' && parts[2] === 'settings' && parts.length === 3) {
         if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
         if (!admin) return send(res, 403, { error: 'forbidden', errors: ['only a fleet admin can read or change the settings'] });

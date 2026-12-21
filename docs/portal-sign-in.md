@@ -141,6 +141,56 @@ The known factory identities are the signed-in person and the factory actors in 
 `team_not_factory_identity` and names each unknown id. On the team route, a team that is not valid is still
 refused by the usual team validation. Code: `portal/src/setup/team-identities.ts` and `portal/src/server.ts`.
 
+### Repairing products registered before #137 (intent, December 20, 2026)
+
+#137 stops new typed team names, but products registered before it can still hold them. On a portal
+pointed at a factory, a product whose team lists a typed name such as `pat.po` as product owner is
+broken for the people who should own it: the signed-in person who registered it (its recorded owner)
+gets 404 on its maps, and a team change is refused (403), even when that person is a fleet admin,
+because only the product owner on the team may change the team and that product owner is a typed name
+nobody can sign in as. The stored `pm` and `techLead` can hold the same typed names.
+
+Intended: on a portal pointed at a factory, a fleet admin can repair such a product.
+
+- **Who may repair.** Only a fleet admin (the same fleet admin check as the fleet configuration: a
+  factory admin, or a person named in `PORTAL_FLEET_ADMINS`). Someone not signed in gets 401; a
+  signed-in person who is not a fleet admin gets 403.
+- **Which products.** A product needs repair when any id on its team, or its stored `pm` or
+  `techLead`, is not a known factory identity (the known-people list of people who have signed in to
+  the portal through the factory). A fleet admin can list the products that need repair. A product
+  that needs no repair is not changed by the repair, so the repair cannot be used to take over a
+  healthy product's team.
+- **The repair.** The fleet admin gives the team the product should have, by factory identity. Every
+  id on that team must be a known factory identity, as for `PUT /api/products/:id/team` since #137;
+  otherwise the repair is refused with HTTP 400 and `team_not_factory_identity`, and nothing changes.
+  The team must be valid by the usual team validation, and it must include a product owner whose id
+  is a known factory identity, so the product has someone who can change its team afterwards.
+- **What happens to the stored product.** The stored team becomes the given team. `pm` becomes the
+  product owner on the new team. `techLead` becomes the tech lead on the new team, or, when the new
+  team has no tech lead, stays if it is a known factory identity and otherwise becomes `pm`. The
+  recorded owner, the product id, name, repos and everything else stay as they are. The product's
+  kept drafts, maps and approvals are not touched. After the repair, the people on the new team can
+  open the product's maps, and its product owner can change the team and the product config.
+- **Routes.** `GET /api/admin/team-repairs` lists the products that need repair, with each product's
+  team, `pm`, `techLead`, recorded owner and the ids that are not known factory identities.
+  `PUT /api/admin/products/:id/team-repair` with `{ "team": [...] }` repairs one product and answers
+  the stored product and what it held before. A product that needs no repair answers 409.
+- When no factory is configured (local development and tests), typed names are valid team members,
+  so there is nothing to repair and these routes answer 404.
+
+On this branch, the portal does this. `GET /api/admin/team-repairs` and `PUT /api/admin/products/:id/team-repair` use the
+fleet admin check. Code: `portal/src/setup/team-repair.ts`, `portal/src/server.ts` and `repairTeam` in
+`portal/src/registry/product.ts`. Run on December 20, 2026 at about 11:42 PM MST against the portal started locally and
+pointed at a local factory fake, signed in through that fake, with `user:dale.sackrider` named in `PORTAL_FLEET_ADMINS`,
+and a product "Legacy" stored as registered before #137 (team `pat.po` as product owner and `tl.lee` as tech lead, recorded
+owner `user:dale.sackrider`). On `main` at `161d19a`, the recorded owner got 404 on `/ui/products/legacy/maps`, and changing
+the team with `PUT /api/products/legacy/team` was refused (403) even for the fleet admin; the repair routes answered 404.
+On this branch, the fleet admin listed "Legacy" and "Legacy Two" (a product whose team holds the typed member `qa.sam`)
+with `GET /api/admin/team-repairs`; a repair that named `tl.lee` was refused (400, `team_not_factory_identity`); a repair to
+`user:pat.owner` as product owner and `user:lee.tech` as tech lead was saved (200). Afterwards the stored team was those two,
+`pm` was `user:pat.owner`, `techLead` was `user:lee.tech`, and the recorded owner was still `user:dale.sackrider`;
+`user:pat.owner` opened the maps (200) and changed the team (200) and the product config (200).
+
 ## Factory platform
 
 This design uses only factory endpoints that exist today: discovery, dynamic client registration,
