@@ -58,6 +58,7 @@ import { unconfiguredRepoVisibility } from '../../access/visibility.ts';
 import type { BoardCreator, FirstCommitWriter, RepoCreator, RepoVisibilityChecker } from '../../access/interface.ts';
 import { AccessLayerError } from '../../access/errors.ts';
 import { confirmNewProduct, planNewProduct, type ConfirmNewProductInput, type NewProductDefaults } from './setup/new-product.ts';
+import { FactoryAdminCheck } from './admin/fleet-admin.ts';
 import {
   MemorySessionStore, type SessionStore, clearSessionCookie, cookieValue, sessionCookie, sessionFromRequest,
 } from './session.ts';
@@ -707,8 +708,17 @@ export function createPortal(deps: PortalDeps) {
   const boards = deps.boardCreator ?? unconfiguredBoardCreator;
   const commits = deps.firstCommit ?? unconfiguredFirstCommitWriter;
   const visibility = deps.visibility ?? unconfiguredRepoVisibility;
-  const isAdmin = (req: IncomingMessage) => Boolean(sessionFromRequest(sessions, req)) && (deps.isAdmin ?? (() => false))(req);
   const factoryUrl = (deps.factoryUrl ?? factorySignIn?.factoryOrigin ?? process.env.PORTAL_FACTORY_URL ?? '').trim();
+  // Fleet admin check (docs/guided-setup.md, "Fleet admin check"). A check passed in is kept. Otherwise, on a portal
+  // pointed at a factory, a fleet admin is a factory admin (or named in PORTAL_FLEET_ADMINS). With no factory, not an admin.
+  const factoryAdminCheck = !deps.isAdmin && factoryUrl ? new FactoryAdminCheck({ factoryUrl, sessions, fetch: deps.fetch }) : null;
+  const isAdmin = async (req: IncomingMessage): Promise<boolean> => {
+    const s = sessionFromRequest(sessions, req);
+    if (!s) return false;
+    if (deps.isAdmin) return deps.isAdmin(req);
+    if (factoryAdminCheck) return factoryAdminCheck.isAdmin(s);
+    return false;
+  };
   // With a factory configured, Flow is started in the factory. The local stand-in is only for development and tests.
   const flowRunner: FlowRunner = deps.flowRunner ?? (factoryUrl
     ? new FactoryFlowRunner({
@@ -757,7 +767,7 @@ export function createPortal(deps: PortalDeps) {
       const html = (r: ServerResponse, status: number, page: string, headers: Record<string, string | string[]> = {}) =>
         sendHtml(r, status, session && !page.includes('<h1>Sign in</h1>') ? withSignOut(page, session.principal) : page, headers);
       const settings = await adminStore.get();
-      const admin = Boolean(session) && isAdmin(req);
+      const admin = Boolean(session) && await isAdmin(req);
   const stateDir = deps.fleetStateDir ?? fleetStateDir();
   // Readiness list with Thanos and Tessa from the real checks (#108, #111).
   const readinessFor = async (st: typeof settings): Promise<ReadinessItem[]> => {
@@ -770,7 +780,7 @@ export function createPortal(deps: PortalDeps) {
 
       if (req.method === 'GET' && url.pathname === '/') {
         const adm = await adminStore.get();
-        return html(res, 200, withPortalChrome(registrationForm(await fleetFor()), adm.company_name, (deps.isAdmin ?? (() => true))(req)));
+        return html(res, 200, withPortalChrome(registrationForm(await fleetFor()), adm.company_name, admin));
       }
       if (req.method === 'GET' && url.pathname === '/api/fleet') {
         const f = await fleetFor();
@@ -916,7 +926,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         }
         if (setupPlan && !setupPlan.configured) {
           const esc = (v: string) => v.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch] as string));
-          const isAdm = (deps.isAdmin ?? (() => true))(req);
+          const isAdm = admin;
           const alert = `<div class="alert" role="alert"><p>${esc(setupPlan.message)}</p><ul>${setupPlan.missing.map((m) => `<li>${esc(m.label)}</li>`).join('')}</ul>${isAdm ? '<p><a href="/ui/setup?fleet=1">Set up fleet configuration in the guided chat</a></p>' : ''}</div>`;
           setupPageHtml = setupPageHtml.replace('<div class="log" id="flow-log"', alert + '\n      <div class="log" id="flow-log"');
         }
@@ -2066,7 +2076,9 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     settings: new MemoryFleetSettingsStore(),
     adminSettings: new FileAdminSettingsStore(dataDir),
     knownPeople: new FileKnownPeopleStore(dataDir),
-    isAdmin: () => true, // local stub; a deployment checks its admin list
+    // Local development (no factory): every signed-in person is a fleet admin. Pointed at a factory: a fleet admin
+    // is a factory admin, or a person named in PORTAL_FLEET_ADMINS (docs/guided-setup.md, "Fleet admin check").
+    ...(process.env.PORTAL_FACTORY_URL?.trim() ? {} : { isAdmin: () => true }),
     productStartState: new InMemoryProductStartState(),
     roleAgents: (() => {
       const costNsLoaded = fleet.modules.get('cost');

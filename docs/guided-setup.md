@@ -156,6 +156,19 @@ as an admin, not everyone who can sign in. On a portal pointed at a factory (`PO
 When no factory is configured (local development, and the development typed-name sign-in), the portal keeps
 the stub, so every signed-in person is a fleet admin there. Tests that pass their own `isAdmin` check keep it.
 
+**Built on this branch (draft [PR #132](https://github.com/BeerCanLabs/bcl-fleet/pull/132)).** The check is in
+`portal/src/admin/fleet-admin.ts`. The portal process (`portal/src/server.ts`) uses it when `PORTAL_FACTORY_URL`
+is set and no `isAdmin` check is passed in; without `PORTAL_FACTORY_URL` it keeps the stub. Run on December 20,
+2026 at about 7:30 PM MST: the portal ran as its own process pointed at a local factory fake on `127.0.0.1`,
+and two people signed in through the fake's factory sign-in: `user:pat.po`, whose whoami answer has role
+`operator` and no `registry.register`, and `user:ada.admin`, whose answer has role `admin` and
+`registry.register`. On `main` at `fe18e97`, `user:pat.po` got `isAdmin: true` from `/portal-api/guided-setup`
+with the fleet settings, and 200 from reading the fleet settings and 303 from `/ui/admin/settings`. On this
+branch, `user:pat.po` got `isAdmin: false` with no fleet settings, and 403 from reading and saving the fleet
+settings, `/api/admin/settings` and `/ui/admin/settings`, while the products list still opened (200).
+`user:ada.admin` got `isAdmin: true`, the fleet settings, and could read and save them. The fake logged only
+whoami reads and no wake. Not yet run on a deployed factory.
+
 
 ## Thanos environment questions for a product
 
