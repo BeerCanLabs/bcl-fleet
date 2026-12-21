@@ -39,6 +39,8 @@ export class FakeFactory {
   readonly helpers = new Map<string, Record<string, unknown>>();
   readonly runs = new Map<string, Record<string, unknown>>();
   readonly writes: Array<{ method: string; path: string }> = [];
+  /** Every request the fake received, reads included, so a test can show no wake was made. */
+  readonly requests: Array<{ method: string; path: string }> = [];
   readonly opts: FakeFactoryOptions;
   server: Server;
   url = '';
@@ -93,6 +95,7 @@ export class FakeFactory {
     const url = new URL(req.url ?? '/', this.url || 'http://127.0.0.1');
     const path = url.pathname;
     const method = req.method ?? 'GET';
+    this.requests.push({ method, path });
     const raw = method === 'GET' || method === 'HEAD' ? '' : await this.read(req);
     let body: Record<string, unknown> = {};
     if (raw) {
@@ -182,7 +185,7 @@ export class FakeFactory {
     if (path === '/api/v1/agents' && method === 'POST') {
       this.writes.push({ method, path });
       const id = String(body.id);
-      this.agents.set(id, { id, name: String(body.name ?? id), soul: String(body.soul ?? ''), policy: {}, models: { models: [] }, skills: [], credentials: [] });
+      this.agents.set(id, { id, name: String(body.name ?? id), state: 'SLEEPING', soul: String(body.soul ?? ''), policy: {}, models: { models: [] }, skills: [], credentials: [] });
       return this.json(res, 201, { id });
     }
     if (path === '/api/v1/registry/subagents' && method === 'GET') return this.json(res, 200, { items: [...this.helpers.values()] });

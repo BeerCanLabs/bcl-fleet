@@ -20,6 +20,8 @@ factory fleet upgrade  [--url <factory>] [--to <version>] [--plan-only] [--yes] 
 factory fleet status   [--url <factory>] [--verify] [--yes] [--json]
 ```
 
+`factory fleet status` without `--verify` reports each of the six fleet agents' state as the factory's agent list reports it and whether each has an approved model, and wakes no agent. If the agent list cannot be read, or answers in a shape that is not an agent list, each of the six is reported as unknown rather than missing. With `--verify`, the new check does not change the exit code. `--verify` wakes every agent (see [`docs/it/install-path.md`](../docs/it/install-path.md), "Fleet status").
+
 `--plan-only` prints the plan and writes nothing. `--yes` applies without a terminal prompt. `--answers` supplies the choices for a script.
 
 ## What a run does
