@@ -413,7 +413,7 @@ The intended behavior:
 2. An empty body, which the routes read as an empty object, `{}`, valid JSON bodies, and form bodies on routes that read
    forms on purpose keep working as before.
 
-On this branch, run on December 21, 2026 at about 5:40 AM MST in the same way: a JSON string (`"str"`, `""`), a JSON number
+On #154, run on December 21, 2026 at about 5:40 AM MST in the same way: a JSON string (`"str"`, `""`), a JSON number
 (`42`, `0`, `-1.5`, `1e3`), JSON `true` and JSON `false` sent to `PUT /api/products/<id>/config` answered HTTP 400
 `{"error":"body_not_object","errors":["the request body must be a JSON object"]}`, where `main` answered 500. The same 400 is
 now the answer to a primitive JSON body on every route that reads a JSON object listed above, including the routes that had
@@ -531,3 +531,34 @@ The readiness list uses the real checks, never a fixed "Not checked yet":
 The state directory is `BCL_FLEET_STATE_DIR`, the same variable Thanos's and Tessa's commands use (default
 `.bcl-fleet-state/`), so the portal, Thanos and Tessa share the environment records, deployment records and
 Tessa's setup state.
+
+On `main` since [PR #154](https://github.com/BeerCanLabs/bcl-fleet/pull/154), merged on December 21, 2026 at 6:04 AM MST (reviewed head `b581a97`, merge commit `68e47f5`).
+
+## A cookie or path segment with malformed percent-encoding gets a normal answer, not a server error
+
+After #154, some requests still get a server error on `main`. Checked on December 21, 2026 at about 6:07 AM MST on `main` at `68e47f5`, with the
+portal started as it runs and pointed at a local factory fake, signed in through the fake as `user:admin`, with a product `probe-one` registered on
+repo `acme/probe`:
+
+- A request that carries a `portal_session` cookie whose value is not valid percent-encoding answered HTTP 500
+  `{"error":"error","errors":["URI malformed"]}` on every route tried: `GET /api/fleet` (`portal_session=%E0%A4%A`), guided setup `GET /ui/setup`
+  (`%ZZ`), `GET /portal-api/guided-setup` (`%`), and `GET /` (`%C3%28`). The portal reads the session cookie with `decodeURIComponent`, which throws
+  on such a value, before the route runs. With no factory configured, the same cookie also answered 500 on `GET /api/fleet` and `GET /ui/setup`.
+  The portal only ever sets this cookie to a session id (a UUID), which needs no percent-encoding, so such a value was never set by the portal.
+  A person whose browser holds such a cookie cannot open guided setup or sign in until the cookie is cleared.
+- The sign-in callback `GET /auth/callback?code=abc&state=xyz` with a `portal_login` cookie of `%E0%A4%A` answered HTTP 500 the same way, where the
+  same callback with a `portal_login` cookie of `abc` answered HTTP 303.
+- A path segment that a route decodes with `decodeURIComponent`, when the segment is not valid percent-encoding, answered HTTP 500 "URI malformed":
+  `GET /api/repos/%E0%A4%A/x`, `GET /api/repos/acme/%ZZ`, `GET /portal-api/thanos-environments/%E0%A4%A`, `PUT /portal-api/thanos-environments/%ZZ`
+  and `PUT /api/admin/products/%E0%A4%A/team-repair`. An unknown but well-formed id on those routes answered 404 (`repo_not_registered` or
+  `product_not_found`). Routes that do not decode the segment, such as `GET /api/products/%E0%A4%A`, answered 404.
+
+The intended behavior:
+
+1. A `portal_session` cookie whose value is not valid percent-encoding is treated as no session: the request is answered as it would be with no
+   session cookie (the sign-in page, a redirect to sign-in, or HTTP 401), never a server error. A valid session cookie still signs the person in.
+2. A `portal_login` cookie whose value is not valid percent-encoding is treated as no login cookie: the sign-in callback answers as it would with
+   no login cookie, never a server error.
+3. A path segment that a route decodes, when the segment is not valid percent-encoding, gets the same not-found answer that route gives for an
+   unknown id, never a server error.
+4. Valid percent-encoding in a cookie or path segment, valid session and login cookies, and every other request keep working as before.
