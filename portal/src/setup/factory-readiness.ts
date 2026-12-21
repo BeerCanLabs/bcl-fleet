@@ -1,5 +1,6 @@
-// Guided setup readiness on a portal pointed at a factory: the six fleet agents running with LLM access, and
-// Chuck Finley available from the factory house staff, checked from the factory with the signed-in fleet admin's
+// Guided setup readiness on a portal pointed at a factory: the six fleet agents running with LLM access,
+// Chuck Finley available from the factory house staff, and each fleet agent's GitHub App with the permissions
+// correct for that agent (GA gap 4), checked from the factory with the signed-in fleet admin's
 // own factory authorization (docs/guided-setup.md, "Readiness checks the fleet agents and Chuck Finley from the
 // factory"; GA gaps 3 and 7). The same rules as `factory fleet status` without --verify. Reads only: no agent is
 // woken, resumed or changed. The authorization is never logged or returned.
@@ -8,6 +9,8 @@ import type { FactoryGrant, PortalSession, SessionStore } from '../session.ts';
 import { agentListOf } from './installed-agent.ts';
 import type { ReadinessItem } from './guided.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
+import { REQUIRED_PERMISSIONS, missingPermissions } from '../github/identities.ts';
+import type { GitHubPermissions } from '../../../access/interface.ts';
 
 const rec = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
@@ -40,13 +43,33 @@ export interface FactoryReadinessOptions {
   now?: () => number;
 }
 
-const notChecked = (id: 'agents' | 'finley', label: string, why: string, gap: string): ReadinessItem =>
+const notChecked = (id: 'agents' | 'finley' | 'github-apps', label: string, why: string, gap: string): ReadinessItem =>
   ({ id, label, state: 'not-checked', detail: `Not checked: ${why}`, gap });
 
 export const AGENTS_LABEL = 'Fleet agents running with LLM access (Flow, Archie, Cody, Rev, Tessa, Thanos)';
 export const FINLEY_LABEL = 'Chuck Finley available (factory house staff, budget governance)';
 const AGENTS_GAP = 'GA gap: fleet agents running with access to LLMs';
 const FINLEY_GAP = 'GA gap: Chuck Finley availability';
+export const GITHUB_APPS_LABEL = 'One GitHub App per fleet agent';
+const GITHUB_APPS_GAP = 'GA gap: GitHub Apps per agent';
+const RANK: Record<string, number> = { read: 1, write: 2 };
+
+type AppResult = 'meets' | 'missing' | 'not-configured' | 'unknown';
+
+function permsOf(v: unknown): Record<string, string> | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) if (typeof x === 'string' && RANK[x]) out[k] = x;
+  return out;
+}
+
+/** Minimum permissions any reported installation lacks; write satisfies read. */
+function missingAcross(role: string, granted: Array<Record<string, string>>): string[] {
+  const required = (REQUIRED_PERMISSIONS as Record<string, GitHubPermissions>)[role]!;
+  const missing = new Set<string>();
+  for (const g of granted) for (const m of missingPermissions(required, g as GitHubPermissions)) missing.add(m);
+  return Object.keys(required).map((k) => `${k}:${required[k as keyof GitHubPermissions]}`).filter((m) => missing.has(m));
+}
 
 export class FactoryReadiness {
   private readonly apiOrigin: string;
@@ -68,13 +91,14 @@ export class FactoryReadiness {
   }
 
   /** The agents and Finley items for one signed-in fleet admin's portal session. */
-  async itemsFor(session: PortalSession | null): Promise<{ agents: ReadinessItem; finley: ReadinessItem }> {
+  async itemsFor(session: PortalSession | null, configuredApps = ''): Promise<{ agents: ReadinessItem; finley: ReadinessItem; githubApps: ReadinessItem }> {
     const grant = session?.factoryGrant;
     if (!session || !grant) {
       const why = 'the portal has no factory authorization for you; sign in with the Agent Factory to check the factory.';
       return {
         agents: notChecked('agents', AGENTS_LABEL, why, AGENTS_GAP),
         finley: notChecked('finley', FINLEY_LABEL, why, FINLEY_GAP),
+        githubApps: this.appsNotChecked(configuredApps, why),
       };
     }
     const call = (path: string) => this.call(session, grant, path);
@@ -88,10 +112,84 @@ export class FactoryReadiness {
       return {
         agents: notChecked('agents', AGENTS_LABEL, `${listProblem}.`, AGENTS_GAP),
         finley: notChecked('finley', FINLEY_LABEL, `${listProblem}.`, FINLEY_GAP),
+        githubApps: this.appsNotChecked(configuredApps, `${listProblem}.`),
       };
     }
     const rows = (agentListOf(list!.body) ?? []).map(rec);
-    return { agents: await this.agents(rows, list!, call), finley: this.finley(rows) };
+    return { agents: await this.agents(rows, list!, call), finley: this.finley(rows), githubApps: await this.githubApps(rows, call) };
+  }
+
+  private appsNotChecked(configuredApps: string, why: string): ReadinessItem {
+    return {
+      id: 'github-apps', label: GITHUB_APPS_LABEL, state: 'not-checked',
+      detail: `${configuredApps ? configuredApps + ' ' : ''}Not checked: the factory's GitHub Apps for the fleet agents could not be checked: ${why}`,
+      gap: GITHUB_APPS_GAP,
+    };
+  }
+
+  /**
+   * Each of the six fleet agents' GitHub App, from the factory's installations read, compared with that agent's
+   * minimum permissions (docs/guided-setup.md, "Readiness checks each fleet agent's GitHub App from the factory").
+   */
+  private async githubApps(rows: Array<Record<string, unknown>>, call: (p: string) => Promise<Answer | null>): Promise<ReadinessItem> {
+    const idOf = (x: Row) => String(x.id ?? x.agentId ?? '');
+    const results: Array<{ name: string; id: string; result: AppResult; reason: string }> = [];
+    for (const [role, name] of ROLES) {
+      const p = this.pick(role, rows);
+      if (p.ambiguous) {
+        results.push({ name, id: '', result: 'unknown', reason: `the factory lists more than one agent that could be ${name} (${p.ambiguous.join(', ')})` });
+        continue;
+      }
+      const id = p.id!;
+      const listed = rows.some((x) => idOf(x) === id);
+      const a = await call(`/api/v1/keymaster/agents/${encodeURIComponent(id)}/github-app/installations`);
+      const unknown = (reason: string) => results.push({ name, id, result: 'unknown', reason });
+      if (!a) { unknown('the factory did not answer for its GitHub App'); continue; }
+      if (a.status === 404) {
+        if (listed) results.push({ name, id, result: 'not-configured', reason: 'no GitHub App is configured' });
+        else unknown(`the factory has no agent ${id}, so its GitHub App could not be confirmed`);
+        continue;
+      }
+      if (a.status !== 200) {
+        unknown(`the factory ${a.status === 401 || a.status === 403 ? 'refused to show' : 'could not report'} its GitHub App (HTTP ${a.status})`);
+        continue;
+      }
+      const b = rec(a.body);
+      let installs: Array<Record<string, string> | undefined>;
+      if (Array.isArray(b.owners)) {
+        if (b.configured === false) { results.push({ name, id, result: 'not-configured', reason: 'no GitHub App is configured' }); continue; }
+        const owners = b.owners.map(rec).filter((o) => o.installed !== false);
+        if (!owners.length) { results.push({ name, id, result: 'not-configured', reason: b.configured === true ? 'its GitHub App is not installed anywhere' : 'no GitHub App is configured' }); continue; }
+        installs = owners.map((o) => permsOf(o.permissions));
+      } else if (Array.isArray(b.repositories) || Array.isArray(b.installedRepos)) {
+        installs = [permsOf(b.permissions)];
+      } else {
+        unknown("the factory's answer for its GitHub App was not understood");
+        continue;
+      }
+      const known = installs.filter((x): x is Record<string, string> => x !== undefined);
+      const missing = missingAcross(role, known);
+      if (missing.length) results.push({ name, id, result: 'missing', reason: missing.join(', ') });
+      else if (known.length !== installs.length) unknown('the factory did not report its GitHub App permissions');
+      else results.push({ name, id, result: 'meets', reason: '' });
+    }
+    const meets = results.filter((r) => r.result === 'meets');
+    if (meets.length === results.length) {
+      return {
+        id: 'github-apps', label: GITHUB_APPS_LABEL, state: 'ready',
+        detail: `Ready: all six fleet agents have a GitHub App with the permissions correct for that agent (${results.map((r) => `${r.name} ${r.id}`).join(', ')}).`,
+        gap: GITHUB_APPS_GAP,
+      };
+    }
+    const bad = results.filter((r) => r.result !== 'meets');
+    const text = bad.map((r) => `${r.name}${r.id ? ` (${r.id})` : ''} ${r.result === 'missing' ? 'missing permissions' : r.result === 'not-configured' ? 'not configured' : 'unknown'}: ${r.reason}`).join('; ');
+    const onlyUnknown = bad.every((r) => r.result === 'unknown');
+    return {
+      id: 'github-apps', label: GITHUB_APPS_LABEL,
+      state: onlyUnknown ? 'not-checked' : 'not-ready',
+      detail: `${onlyUnknown ? 'Not checked' : 'Not ready'}: ${text}.${meets.length ? ` The other ${meets.length} of six have their minimum permissions.` : ''}`,
+      gap: GITHUB_APPS_GAP,
+    };
   }
 
   /**

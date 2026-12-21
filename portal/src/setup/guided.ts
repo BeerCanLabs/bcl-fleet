@@ -76,6 +76,17 @@ const AGENT_NAMES: Record<string, string> = {
   flow: 'Flow', archie: 'Archie', cody: 'Cody', rev: 'Rev', tessa: 'Tessa', thanos: 'Thanos',
 };
 
+/** Which apps the portal's own instance config names, for the GitHub Apps readiness item. */
+export function configuredAppsText(apps: IdentityApp[]): string {
+  const configured = new Set(apps.map((a) => String(a.identity)));
+  const withApp = FLEET_AGENTS.filter((a) => configured.has(a));
+  const withoutApp = FLEET_AGENTS.filter((a) => !configured.has(a));
+  const names = (xs: readonly string[]) => xs.map((a) => AGENT_NAMES[a] ?? a).join(', ');
+  return withApp.length
+    ? `Apps configured in the portal for: ${names(withApp)}. No app configured for: ${names(withoutApp) || 'none'}.`
+    : 'No per-agent GitHub App is configured in the portal.';
+}
+
 export function fleetReadiness(settings: FleetAdminSettings, apps: IdentityApp[]): ReadinessItem[] {
   const missing = missingNewProductSettings(settings);
   const configured = new Set(apps.map((a) => String(a.identity)));
@@ -123,10 +134,10 @@ export function fleetReadiness(settings: FleetAdminSettings, apps: IdentityApp[]
       id: 'github-apps',
       label: 'One GitHub App per fleet agent',
       state: withApp.length ? 'partly-configured' : 'not-configured',
-      detail: (withApp.length
-        ? `Apps configured in the portal for: ${names(withApp)}. No app configured for: ${names(withoutApp) || 'none'}.`
-        : 'No per-agent GitHub App is configured in the portal.')
-        + ' Nothing checks yet that each app has the permissions correct for its agent.',
+      // With no factory configured. On a portal pointed at a factory, the server replaces this item with the
+      // factory check (docs/guided-setup.md, "Readiness checks each fleet agent's GitHub App from the factory").
+      detail: configuredAppsText(apps)
+        + ' Not checked: this portal is not pointed at a factory, so each fleet agent\'s GitHub App and its permissions are not checked here.',
       gap: 'GA gap: GitHub Apps per agent',
     },
     {
