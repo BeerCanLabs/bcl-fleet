@@ -119,8 +119,10 @@ Intended: on a portal pointed at a factory, team members are recorded by their f
 whichever way the product is registered or its team changed.
 
 - A person the portal knows as a factory identity is one who has signed in to the portal through
-  the factory, or the signed-in person. (People listed on earlier product teams are offered in
-  guided setup, but an earlier team may itself hold typed names, so they do not count here.)
+  the factory, or the signed-in person. (People listed on earlier product teams were offered in
+  guided setup, but an earlier team may itself hold typed names, so they do not count here. Intended,
+  December 20, 2026: on a portal pointed at a factory, guided setup no longer offers them; see
+  [guided-setup.md](guided-setup.md), P6.)
 - `POST /api/products`, `POST /portal-api/products` and `PUT /api/products/:id/team` refuse, with
   HTTP 400 and a message that names each id that is not a known factory identity and says to use
   the person's factory identity (for example `user:dale.sackrider`) or to have that person sign in
@@ -133,7 +135,7 @@ whichever way the product is registered or its team changed.
 - When no factory is configured (local development and tests, where the typed-name sign-in stub may
   be on), the products API and the team route behave as before.
 
-On this branch (draft [PR #137](https://github.com/BeerCanLabs/bcl-fleet/pull/137)), the portal does this.
+On `main` since [PR #137](https://github.com/BeerCanLabs/bcl-fleet/pull/137) (merged December 20, 2026, 11:01 PM MST), the portal does this.
 The known factory identities are the signed-in person and the factory actors in the known-people list
 (`known-people.json`), which records each person who signs in to the portal. The refusal is HTTP 400 with
 `team_not_factory_identity` and names each unknown id. On the team route, a team that is not valid is still
