@@ -779,3 +779,18 @@ The intended behavior:
    ([../process/approval.md](../process/approval.md), "When an approval counts"). An unknown item still answers
    404 `item_not_found`, and an unknown product still answers 404 `product_not_found`.
 5. This holds the same way on a portal with no factory configured and on a portal pointed at a factory.
+
+On this branch, run on December 21, 2026 at about 7:59 AM MST in the same way, signed in as `other.po`, all five item
+requests (`GET .../items/epic-1`, `GET .../items/epic-1/approvals`, `POST .../items` with `epic-2`,
+`PUT .../items/epic-1` with version 5, and `POST .../items/epic-2/approvals`) answered 404 `product_not_found`, where
+`main` at `7c1de31` answered 200 or 201. Afterwards `pat.po` still read `epic-1` at version 1, and the product owner's
+approval still counted. The same held on a portal pointed at a local factory fake with factory sign-in. `pat.po` and
+the other team members still add items, change versions, read items and approvals and record approvals as before, a
+request with no sign-in still gets 401, and an unknown item still answers 404 `item_not_found` to a team member. A
+recorded owner who is not on the product's team is refused like anyone else not on the team. The portal tests add 2
+cases; the case for a person not on the team fails on `main` at `7c1de31`.
+
+Still open: the grooming write routes (`POST /api/products/:id/grooming/propose`, `POST .../grooming/epics/:n/approve`
+and `POST .../grooming/epics/:n/breakdown`) still take requests from a signed-in person who is not on the product's team,
+although that person cannot read the grooming (404 `grooming_not_found`). An approval recorded that way is marked
+`ignored` and does not count.
