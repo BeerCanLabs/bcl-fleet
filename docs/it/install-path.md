@@ -167,7 +167,7 @@ Read in `BeerCanLabs/agent-factory` at `50cf1694` (December 20, 2026):
 | Hosting | ECS Fargate services; agents are Fargate tasks | Cloud Run services; agents are Cloud Run Jobs | `docs/adopting/aws-gcp-mapping.md`, "Compute" |
 | Front door | ALB, TLS from ACM | Global external Application Load Balancer, TLS from Certificate Manager | `docs/adopting/aws-gcp-mapping.md`, "Front door" |
 | Telling which cloud the factory runs on | `GET /api/v1/models/cloud-providers` lists AWS Bedrock and Google Vertex AI; the cloud the factory runs on is first and marked `native: true`. Needs `models.manage` (held by an admin). | The same route | `packages/executive/src/cloud-models.ts`, `detectCloudProviders`; `packages/control-plane/src/route-registry.ts` |
-| Local install record of the factory installer | ``/.config/beercanlabs-factory/deployments/<id>.json` records `cloud: aws` and the `api.` host name | The same file records `cloud: gcp` and the `api.` host name | `docs/adopting/aws-gcp-mapping.md`, opening paragraph |
+| Local install record of the factory installer | `~/.config/beercanlabs-factory/deployments/<id>.json` records `cloud: aws` and the `api.` host name | The same file records `cloud: gcp` and the `api.` host name | `docs/adopting/aws-gcp-mapping.md`, opening paragraph |
 
 The factory's HTTP API (sign-in discovery, registry, agents, models, skills, Keymaster) is the same code on both
 clouds. `GET /api/v1/health` returns only `status` and `privateHealthPort`, so it does not say which cloud.
@@ -180,7 +180,7 @@ clouds. `GET /api/v1/health` returns only `status` and `privateHealthPort`, so i
   1. The cloud given by the operator: `--cloud gcp` or `--cloud aws` on `factory fleet install`, `upgrade` and
      `status`. The one command takes only the factory URL, so it has no such option.
   2. `GET /api/v1/models/cloud-providers`: the provider marked `native: true` names the cloud.
-  3. A local factory installer deployment record under ``/.config/beercanlabs-factory/deployments/` whose `api.`
+  3. A local factory installer deployment record under `~/.config/beercanlabs-factory/deployments/` whose `api.`
      host name is the factory host. Only the `cloud` field and the host names are read.
   4. Otherwise the cloud is reported as **unknown**. The install still runs, because nothing it does depends on
      the cloud.
@@ -236,9 +236,19 @@ runs on.
   not have it yet.
 - **Factory catalog.** Like the other fleet skills, the install only asks the factory to adopt the skill by id
   and version. The factory can adopt only a skill registered in its catalog, so `cloud-deploy` must be
-  registered and approved on the factory before Thanos can adopt it. When the factory refuses the adoption
-  request, the install does not fail: it reports the refusal and its HTTP status as an open step, and Thanos's
-  cloud-neutral provisioning and deploy stay the `thanos/` commands.
+  registered and approved on the factory before Thanos can adopt it.
+  - When the factory refuses the `cloud-deploy` adoption because the skill is not in its catalog or not usable
+    there (HTTP 404, not registered; 409 `skill_not_approved` or `skill_retired`; 422, refused by the factory's
+    skill check), the install does not fail: `node fleet/cli.ts`, `factory fleet install` and
+    `factory fleet upgrade` report the refusal, its HTTP status and the factory's reason as an open step, and
+    Thanos's cloud-neutral provisioning and deploy stay the `thanos/` commands.
+  - Any other failure of the `cloud-deploy` adoption fails the install, as for the other skills: 401 (not signed
+    in), 403 (not allowed, or a private skill), 400, 5xx, or a 409 whose reason is not a skill refusal. A 409
+    `already_adopted` means Thanos already has it and is kept.
+- **Saved definition.** The install saves the fleet definition it used. On a factory in GCP that saved
+  definition lists `cloud-deploy` for Thanos. The choice of Thanos's skill is made again from the factory's
+  cloud on every install, upgrade and status, in both directions: on AWS, or when the cloud is unknown, a saved
+  `cloud-deploy` is read as `aws-deploy`, so the plan and the report agree.
 
 ### What is not verified
 
