@@ -234,10 +234,21 @@ const FLOW_MASCOT = readFileSync(new URL('./ui/flow-mascot.webp', import.meta.ur
 const HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9._@:-]{0,99}$/;
 const SCOPE_RE = /^[a-z0-9][a-z0-9-]*$/;
 
+/** The largest request body the portal reads. */
+const MAX_BODY_BYTES = 512_000;
+
 async function rawBody(req: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
-  for await (const c of req) { size += (c as Buffer).length; if (size > 512_000) throw new Error('body too large'); chunks.push(c as Buffer); }
+  let tooLarge = false;
+  // A body over the limit is read to its end and thrown away, so the 413 answer reaches the client
+  // instead of the connection being reset while the client is still sending.
+  for await (const c of req) {
+    size += (c as Buffer).length;
+    if (size > MAX_BODY_BYTES) { tooLarge = true; chunks.length = 0; continue; }
+    chunks.push(c as Buffer);
+  }
+  if (tooLarge) throw new RequestBodyTooLargeError();
   return chunks.length ? Buffer.concat(chunks).toString('utf8') : '';
 }
 
@@ -247,13 +258,28 @@ class RequestBodyError extends Error {
   constructor() { super('the request body must be JSON'); }
 }
 
+/** A body over the portal's body limit: refused with 413, not a server error. */
+class RequestBodyTooLargeError extends Error {
+  readonly code = 'request_body_too_large';
+  constructor() { super('the request body is too large (limit 512 KB)'); }
+}
+
+/** JSON `null` or a JSON array where a route reads a JSON object: refused with 400, not a server error. */
+class RequestBodyNotObjectError extends Error {
+  readonly code = 'request_body_not_object';
+  constructor() { super('the request body must be a JSON object'); }
+}
+
 function parseJsonBody(text: string): unknown {
+  let value: unknown;
   try {
-    return JSON.parse(text);
+    value = JSON.parse(text);
   } catch (err) {
     if (err instanceof SyntaxError) throw new RequestBodyError();
     throw err;
   }
+  if (value === null || Array.isArray(value)) throw new RequestBodyNotObjectError();
+  return value;
 }
 
 const jsonBody = (req: IncomingMessage) => body(req);
@@ -1194,7 +1220,11 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           if (req.method === 'GET') return send(res, 200, await productEnvironmentView(stateDir, productId));
           if (req.method === 'PUT') {
             let bodyJson: unknown;
-            try { bodyJson = await jsonBody(req); } catch { return send(res, 400, { error: 'environment_invalid', errors: ['the request body must be JSON'] }); }
+            try { bodyJson = await jsonBody(req); } catch (err) {
+              // JSON null, a JSON array and a body over the limit get their own 400 or 413 answer.
+              if (err instanceof RequestBodyNotObjectError || err instanceof RequestBodyTooLargeError) throw err;
+              return send(res, 400, { error: 'environment_invalid', errors: ['the request body must be JSON'] });
+            }
             const out = await saveProductEnvironment(stateDir, productId, bodyJson);
             return send(res, out.status, out.body);
           }
@@ -2337,6 +2367,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
     } catch (err) {
       if (err instanceof AccessLayerError) return send(res, err.status, errorBody(err));
       if (err instanceof RequestBodyError) return send(res, 400, { error: 'invalid_json', errors: [err.message] });
+      if (err instanceof RequestBodyNotObjectError) return send(res, 400, { error: 'body_not_object', errors: [err.message] });
+      if (err instanceof RequestBodyTooLargeError) return send(res, 413, { error: 'body_too_large', errors: [err.message] });
       const code = (err as { code?: string }).code;
       if (code === 'lookup_unavailable') return send(res, 503, errorBody(err));
       if (code === 'request_not_found') return send(res, 404, errorBody(err));

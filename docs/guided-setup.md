@@ -336,16 +336,49 @@ The intended behavior:
    before, and routes that read form bodies on purpose (the development sign-in form and a PRD sent as a form) keep
    reading them.
 
-On this branch, run on December 21, 2026 at about 4:28 AM MST in the same way: `GET //`, `GET ///` and a slash followed by a
+On #152, run on December 21, 2026 at about 4:28 AM MST in the same way: `GET //`, `GET ///` and a slash followed by a
 backslash answered HTTP 404 `{"error":"not_found"}`, the same answer as `GET /nope`, and the portal answered later requests
 normally. `POST /api/products` with a form-encoded body, and with malformed JSON, answered HTTP 400
 `{"error":"invalid_json","errors":["the request body must be JSON"]}`, and so did a form-encoded `POST /portal-api/products`.
 A valid JSON body still registered the product (HTTP 201), and an empty body still got the registration validation error.
 The portal tests add 7 cases; 6 of them fail on `main` at `2452014`.
 
-Review of #152 (December 21, 2026, about 4:38 AM MST): the development sign-in route `POST /auth/login`, which exists only when no factory is configured and the development typed sign-in is on, also reads a body sent as `application/json`, with its own `JSON.parse` rather than the shared JSON body reader. On this branch at `9aa5304`, with the portal started as it runs and no factory configured, a malformed JSON body sent to `POST /auth/login` still answered HTTP 500 `{"error":"error"}` with a JSON parse message, the same as on `main` at `2452014`. Intent item 2 above covers every route that reads JSON, so such a body on `POST /auth/login` gets the same HTTP 400 `invalid_json` ("the request body must be JSON"). The development sign-in form (a form-encoded body) and a valid JSON sign-in keep working as before.
+Review of #152 (December 21, 2026, about 4:38 AM MST): the development sign-in route `POST /auth/login`, which exists only when no factory is configured and the development typed sign-in is on, also reads a body sent as `application/json`, with its own `JSON.parse` rather than the shared JSON body reader. On #152 at `9aa5304`, with the portal started as it runs and no factory configured, a malformed JSON body sent to `POST /auth/login` still answered HTTP 500 `{"error":"error"}` with a JSON parse message, the same as on `main` at `2452014`. Intent item 2 above covers every route that reads JSON, so such a body on `POST /auth/login` gets the same HTTP 400 `invalid_json` ("the request body must be JSON"). The development sign-in form (a form-encoded body) and a valid JSON sign-in keep working as before.
 
 After the review fix, run on December 21, 2026 at about 4:38 AM MST in the same way: a malformed JSON body on `POST /auth/login` answered HTTP 400 `{"error":"invalid_json","errors":["the request body must be JSON"]}`; the development sign-in form and a valid JSON sign-in still answered HTTP 303. The portal tests add 1 more case, which fails at `9aa5304`.
+
+On `main` since [PR #152](https://github.com/BeerCanLabs/bcl-fleet/pull/152), merged on December 21, 2026 at 4:42 AM MST.
+
+## JSON null, a JSON array where an object is expected, or a body over the limit gets a 4xx, not a server error
+
+The review of #152 found more bodies that still get a server error, the same on `main`. Checked on December 21, 2026 at
+about 4:44 AM MST on `main` at `f1ca4dd`, with the portal started locally against a local factory fake, signed in through
+the fake as `user:admin`:
+
+- A body of JSON `null` is valid JSON, but it answered HTTP 500 `{"error":"error"}` with "Cannot read properties of null"
+  on `POST /api/products`, `POST /portal-api/products`, `POST /api/small-work`, `PUT /api/start-state/x`,
+  `POST /portal-api/repo-check`, `POST /portal-api/products/<id>/prd` (also as a PRD sent as JSON), `POST /api/qa/gate`,
+  `POST /api/runs/start`, `POST /api/runs/finish`, `PUT /api/products/<id>/team`, `POST /api/products/<id>/items`,
+  `POST /api/products/<id>/grooming/propose`, `PUT /api/products/<id>/config`, `POST /api/products/<id>/review-rounds`
+  and `POST /api/products/<id>/ready`. On a portal started with no factory and the development typed sign-in on, a JSON
+  `null` sent to `POST /auth/login` as JSON answered HTTP 500 the same way.
+- A JSON array sent to `PUT /api/products/<id>/config` answered HTTP 500 "Cannot read properties of undefined (reading
+  'dial')".
+- A body over the portal's 512 KB limit answered HTTP 500 `{"error":"error","errors":["body too large"]}`, and a
+  malformed body that large dropped the connection (`ECONNRESET`) with no answer.
+
+The intended behavior:
+
+1. A body of JSON `null` on a route that reads a JSON object is refused with HTTP 400 and a clear message that the
+   request body must be a JSON object, never a server error.
+2. A JSON array on a route that expects a JSON object, such as `PUT /api/products/<id>/config`, is refused with HTTP 400
+   and the same clear message, never a server error.
+3. A body over the portal's body limit is refused with HTTP 413 and a clear message that the request body is too large,
+   never a server error, and the connection is not dropped before the answer if that can be avoided.
+4. An empty body, which the routes read as an empty object, valid JSON bodies, and form bodies on routes that read forms
+   on purpose keep working as before.
+
+On this branch, run on December 21, 2026 at about 4:46 AM MST in the same way: JSON `null` answered HTTP 400 `{"error":"body_not_object","errors":["the request body must be a JSON object"]}` on all of those routes, including the development sign-in route sent as JSON; a JSON array sent to `PUT /api/products/<id>/config` answered the same 400. A JSON array is now refused with that 400 on every route that reads a JSON object, including routes that already refused it with another 400 (for example a JSON array on `POST /api/products` answered 400 `registration_invalid` "unknown field 0" before), and on `POST /api/products/<id>/review-rounds` and `POST /api/products/<id>/ready`, which read optional fields and had answered 201 and 200 to a JSON array. JSON `null` is also refused with that 400 on `PUT /api/admin/settings` and `PUT /portal-api/fleet-settings`, which had read `null` as an empty settings object and answered 200, saving empty settings. A body over the 512 KB limit, valid or malformed JSON, answered HTTP 413 `{"error":"body_too_large","errors":["the request body is too large (limit 512 KB)"]}`, and the next request on the same connection was answered normally, where on `main` a later request on that connection could fail with `ECONNRESET`. A valid JSON registration still answered 201, an empty body still got the registration validation error, valid settings and config saves still answered as before, and the development sign-in form and a valid JSON sign-in still answered 303. The portal tests add 8 cases; 7 of them fail on `main` at `f1ca4dd`.
 
 ## Fleet admin check
 
