@@ -181,7 +181,7 @@ Chuck Finley handles budget governance as factory house staff. The fleet does no
   `finley` together with his name "Chuck Finley". When any agent in the list carries `houseStaff: true`, the
   factory does report the mark, and `finley` must be marked `houseStaff: true`, as before. A `finley` with
   another name, such as "Finley (Fleet FinOps)", on a factory that does not report the mark stays not
-  available. The state checks (ERROR, retired, paused, isolated) apply in both cases. An earlier
+  available, and so does a `finley` the factory marks `houseStaff: false`. The state checks (ERROR, retired, paused, isolated) apply in both cases. An earlier
   `<company>-finops` agent is never taken for him.
 
   The install reports one of these results:
