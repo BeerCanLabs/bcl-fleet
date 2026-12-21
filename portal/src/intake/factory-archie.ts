@@ -39,7 +39,7 @@ export interface ArchieStartResult {
 
 export type ArchieRunRead =
   | { ok: true; state: string; result?: unknown; error?: string }
-  | { ok: false };
+  | { ok: false; status?: number };
 
 const rec = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
@@ -66,6 +66,15 @@ export const INTENT_MAP_REPLY_FORMAT = {
   instruction: 'End your final reply with one fenced json block holding the intent map. Use an epic map (epic-map-v3) for one epic, or an initiative map (initiative-map-v1) plus one epic map per epic. Each initiative epic names its epic map in epic_map. Do not approve the map.',
   shape: { intentMap: { initiative: 'initiative-map-v1 JSON, or null for one epic', epics: ['epic-map-v3 JSON'] } },
 };
+
+export interface RevisionRequest {
+  product: Product;
+  mapId: string;
+  revision: number;
+  map: unknown;
+  comments: Array<{ author: string; target: { kind: string; id: string }; text: string }>;
+  authorization: FlowRunAuthorization;
+}
 
 export interface FactoryArchieOptions {
   factoryUrl: string;
@@ -175,22 +184,61 @@ export class FactoryArchieRunner {
   }
 
   async start(opts: { product: Product; prd: string; authorization: FlowRunAuthorization }): Promise<ArchieStartResult> {
+    return this.wake(opts.authorization, this.input(opts.product, opts.prd, opts.authorization.principal), 'submit the PRD again');
+  }
+
+  /**
+   * Start Archie in the factory to revise an epic map from the team's comments (docs/archie-intent-map.md,
+   * section 6), the same way a submitted PRD starts Archie.
+   */
+  async startRevision(opts: RevisionRequest): Promise<ArchieStartResult> {
+    return this.wake(opts.authorization, this.revisionInput(opts), 'send the comments again');
+  }
+
+  /** The wake input handed to Archie when the team sends comments on an epic map. */
+  revisionInput(opts: RevisionRequest): Record<string, unknown> {
+    const product = opts.product;
+    const sentBy = opts.authorization.principal;
+    return {
+      event: { type: 'map-comments-sent', product: product.productId, map: opts.mapId, revision: opts.revision },
+      source: 'product-portal',
+      submittedBy: sentBy,
+      product: {
+        id: product.productId,
+        name: product.name,
+        ...(product.kind ? { kind: product.kind } : {}),
+        ...(product.purpose ? { purpose: product.purpose } : {}),
+        repos: product.repos ?? [],
+        ...(product.board ? { board: product.board } : {}),
+      },
+      map: { id: opts.mapId, revision: opts.revision, data: opts.map },
+      comments: opts.comments.map((c) => ({ author: c.author, target: { kind: c.target.kind, id: c.target.id }, text: c.text })),
+      skill: { id: 'intent-map', source: 'BeerCanLabs/intent-map', instructions: intentMapSkillText() },
+      reply: {
+        ...INTENT_MAP_REPLY_FORMAT,
+        instruction: 'Return the revised epic map. ' + INTENT_MAP_REPLY_FORMAT.instruction,
+      },
+      message: `${sentBy} sent you the team's comments on epic map ${opts.mapId} (revision ${opts.revision}) for ${product.name} in the Product Portal. ` +
+        'Revise this epic map from the comments using the intent map skill and its revision loop: patch only what the comments change, ' +
+        'keep every untouched slice, demo and id, and bump the map version. Return the revised map in your final reply as the reply format says.',
+    };
+  }
+
+  private async wake(authorization: FlowRunAuthorization, input: Record<string, unknown>, again: string): Promise<ArchieStartResult> {
     const used = { id: '' };
-    const result = await this.startInner(opts, used);
+    const result = await this.wakeInner(authorization, input, again, used);
     return used.id && !result.agentId ? { ...result, agentId: used.id } : result;
   }
 
-  private async startInner(opts: { product: Product; prd: string; authorization: FlowRunAuthorization }, used: { id: string }): Promise<ArchieStartResult> {
+  private async wakeInner(auth: FlowRunAuthorization, input: Record<string, unknown>, again: string, used: { id: string }): Promise<ArchieStartResult> {
     let archie = this.archieAgentId;
-    const auth = opts.authorization;
     const failed = (progress: string, failure: string, runId = ''): ArchieStartResult =>
       ({ runId, state: 'failed', progress, failure });
-    const input = this.input(opts.product, opts.prd, auth.principal);
     assertNoSecrets({ ...input, skill: undefined });
     let grant = auth.sessionId ? this.o.sessions.get(auth.sessionId)?.factoryGrant : undefined;
     if (!grant) {
       return failed('Archie was not started.',
-        'The portal has no factory authorization for you. Sign in with the Agent Factory, then submit the PRD again.');
+        `The portal has no factory authorization for you. Sign in with the Agent Factory, then ${again}.`);
     }
     if (this.findInstalled && auth.sessionId) {
       const list = await this.call(auth.sessionId, grant, 'GET', '/api/v1/registry/agents');
@@ -206,7 +254,7 @@ export class FactoryArchieRunner {
     const res = await this.call(auth.sessionId, grant, 'POST', `/api/v1/agents/${encodeURIComponent(archie)}/wake`, { input });
     if (!res) {
       return failed('Archie was not started.',
-        'The factory could not be reached, so Archie was not started. Submit the PRD again when it is back.');
+        `The factory could not be reached, so Archie was not started. ${again[0]!.toUpperCase() + again.slice(1)} when it is back.`);
     }
     const b = rec(res.body);
     if (res.status === 200 || res.status === 202) {
@@ -225,7 +273,7 @@ export class FactoryArchieRunner {
       return failed('Archie could not start.', 'Archie cannot start: a required secret is not bound on the factory.', b.runId);
     }
     const reasons: Record<number, string> = {
-      401: 'Your factory sign-in has expired. Sign in again, then submit the PRD again.',
+      401: `Your factory sign-in has expired. Sign in again, then ${again}.`,
       403: `The factory refused: you are not allowed to start Archie (${archie}).`,
       404: `Archie (${archie}) is not installed on the factory.`,
       409: `Archie (${archie}) is paused or isolated on the factory.`,
@@ -240,7 +288,8 @@ export class FactoryArchieRunner {
     const grant = auth.sessionId ? this.o.sessions.get(auth.sessionId)?.factoryGrant : undefined;
     if (!grant || !runId) return { ok: false };
     const res = await this.call(auth.sessionId, grant, 'GET', `/api/v1/runs/${encodeURIComponent(runId)}`);
-    if (!res || res.status !== 200) return { ok: false };
+    if (!res) return { ok: false };
+    if (res.status !== 200) return { ok: false, status: res.status };
     const b = rec(res.body);
     return {
       ok: true,

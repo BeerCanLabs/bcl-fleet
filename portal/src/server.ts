@@ -103,11 +103,13 @@ import { type FleetAdminSettings } from './admin/schema.ts';
 import { parseEpicMap } from './epicmap/validate.ts';
 import { parseFrontMatter, type EpicContext } from './dor/validate.ts';
 import { checkStories, type StoryToCheck } from './quality/loop.ts';
-import { MapCommentStore, type CommentTarget } from './maps/comments.ts';
+import { MapCommentStore, assertCanComment, type CommentTarget } from './maps/comments.ts';
 import { targetExists } from './maps/catalog.ts';
 import { mapsIndexPage, portalMapForComments, renderPortalMap } from './maps/page.ts';
 import { MapRevisionStore } from './maps/revisions.ts';
 import { reviseEpicMapFromComments } from './maps/revise.ts';
+import { ArchieRevisionStore, publicArchieRevision, revisedEpicFor, revisionPending, type ArchieRevisionRecord } from './intake/archie-revisions.ts';
+import { revisionPanel } from './maps/revision-panel.ts';
 import { MapLockStore, LockError } from './maps/lock.ts';
 import { goPanel, withGoPanel } from './maps/go-panel.ts';
 import { resolveProductMap } from './maps/resolve.ts';
@@ -180,6 +182,8 @@ export interface PortalDeps {
   archieRuns?: ArchieRunStore;
   /** Starts Archie in the factory for a submitted PRD. Default: the factory runner when a factory is known. */
   archieRunner?: FactoryArchieRunner;
+  /** Revision requests started by "Send comments to Archie" (docs/archie-intent-map.md, section 6). */
+  archieRevisions?: ArchieRevisionStore;
   comments?: MapCommentStore;
   revisions?: MapRevisionStore;
   locks?: MapLockStore;
@@ -531,6 +535,121 @@ async function refreshArchieRunOnce(opts: {
   return saved;
 }
 
+/** Refresh one unfinished revision request; when Archie finished, store the revised map (section 6). */
+const archieRevisionRefreshInFlight = new Map<string, Promise<ArchieRevisionRecord>>();
+
+async function refreshArchieRevision(opts: {
+  record: ArchieRevisionRecord;
+  runner: FactoryArchieRunner | null;
+  auth: { principal: string; sessionId: string };
+  store: ArchieRevisionStore;
+  revisions: MapRevisionStore;
+  locks: MapLockStore;
+  comments: MapCommentStore;
+}): Promise<ArchieRevisionRecord> {
+  const earlier = archieRevisionRefreshInFlight.get(opts.record.id);
+  if (earlier) await earlier.catch(() => null);
+  const record = opts.store.get(opts.record.id) ?? opts.record;
+  const job = refreshArchieRevisionOnce({ ...opts, record });
+  archieRevisionRefreshInFlight.set(record.id, job);
+  try {
+    return await job;
+  } finally {
+    if (archieRevisionRefreshInFlight.get(record.id) === job) archieRevisionRefreshInFlight.delete(record.id);
+  }
+}
+
+async function refreshArchieRevisionOnce(opts: {
+  record: ArchieRevisionRecord;
+  runner: FactoryArchieRunner | null;
+  auth: { principal: string; sessionId: string };
+  store: ArchieRevisionStore;
+  revisions: MapRevisionStore;
+  locks: MapLockStore;
+  comments: MapCommentStore;
+}): Promise<ArchieRevisionRecord> {
+  const { record } = opts;
+  if (!opts.runner || !record.runId || !revisionPending(record)) return record;
+  const read = await opts.runner.readRun(record.runId, opts.auth);
+  const id = record.runId;
+  const again = ' The comments are not marked sent; send them again when the map is ready.';
+  if (!read.ok && (read.status === 404 || read.status === 403)) {
+    const why = read.status === 404
+      ? `The factory does not know Archie's run ${id}, so the revision could not be read.`
+      : `The factory refused to show Archie's run ${id}, so the revision could not be read.`;
+    return opts.store.put({
+      ...record,
+      state: 'failed',
+      progress: why,
+      failure: why + again,
+    });
+  }
+  if (!read.ok) return record;
+  let next: ArchieRevisionRecord = record;
+  if (read.state === 'DONE') {
+    const notApplied = (why: string): ArchieRevisionRecord => ({
+      ...record,
+      state: 'failed',
+      progress: `Archie finished in the factory (run ${id}), but the revised map was not stored: ${why}.`,
+      failure: `Archie finished in the factory (run ${id}), but the revised map was not stored: ${why}.` + again,
+    });
+    try {
+      const stored = opts.revisions.stored(record.productId, record.mapId);
+      const map = intentMapFromResult(read.result);
+      const revised = revisedEpicFor(map, record.mapId, stored.find((r) => r.revision === record.fromRevision)?.data ?? stored.at(-1)?.data);
+      const currentRevision = stored.at(-1)?.revision ?? record.fromRevision;
+      if (!revised) {
+        next = {
+          ...record,
+          state: 'failed',
+          progress: `Archie's run ${id} finished without a revised map for ${record.mapId}.`,
+          failure: `Archie's run ${id} finished without a revised map for ${record.mapId}.` + again,
+        };
+      } else if (opts.locks.isLocked(record.productId, record.mapId)) {
+        next = notApplied('the map is locked by approval, so the approved revision is unchanged');
+      } else if (currentRevision !== record.fromRevision) {
+        next = notApplied(`a newer revision (${currentRevision}) was stored while Archie was working, so it is unchanged`);
+      } else {
+        const published = opts.revisions.record({
+          productId: record.productId,
+          mapId: record.mapId,
+          data: revised.json,
+          summary: [`Archie revised this epic map from the team's comments in the factory (run ${id}).`],
+          publishedBy: 'archie',
+        });
+        opts.comments.markSentIds(record.productId, record.commentIds);
+        next = {
+          ...record,
+          state: 'succeeded',
+          publishedRevision: published.revision,
+          progress: `Archie finished in the factory (run ${id}) and published revision ${published.revision} of ${record.mapId} from the team's comments.`,
+        };
+      }
+    } catch (err) {
+      const reason = err instanceof IntentMapResultError ? err.reason : 'the result could not be read';
+      next = {
+        ...record,
+        state: 'failed',
+        progress: `Archie's run ${id} finished without a valid intent map: ${reason}.`,
+        failure: `Archie's run ${id} finished without a valid intent map: ${reason}.` + again,
+      };
+    }
+  } else if (ARCHIE_END_FAILED.has(read.state)) {
+    const err = read.error ? ' ' + read.error.replace(/[.]?$/, '.') : '';
+    next = {
+      ...record,
+      state: 'failed',
+      progress: `Archie's run ${id} in the factory ended ${read.state}.` + err,
+      failure: `Archie's run ${id} in the factory ended ${read.state}.` + err + again,
+    };
+  } else if (read.state === 'QUEUED') {
+    next = { ...record, state: 'queued', progress: `Archie is queued in the factory (run ${id}) to revise ${record.mapId}.` };
+  } else if (read.state) {
+    next = { ...record, state: 'running', progress: `Archie is revising ${record.mapId} in the factory (run ${id}, ${read.state}).` };
+  }
+  return next === record ? record : opts.store.put(next);
+}
+
 /** Submit a PRD to Archie in the factory. The portal does not draft the map on this path. */
 async function submitPrdToFactoryArchie(opts: {
   intake: ArchieIntakeStore;
@@ -670,6 +789,7 @@ export function createPortal(deps: PortalDeps) {
   const intake = deps.intake ?? new ArchieIntakeStore();
   const drafts = deps.drafts ?? new DraftStore();
   const archieRuns = deps.archieRuns ?? new ArchieRunStore();
+  const archieRevisions = deps.archieRevisions ?? new ArchieRevisionStore();
   const settings = deps.settings ?? new MemoryFleetSettingsStore();
   const adminStore = deps.adminSettings ?? new InMemoryAdminSettingsStore();
   const knownPeople = deps.knownPeople ?? new InMemoryKnownPeopleStore();
@@ -744,6 +864,8 @@ export function createPortal(deps: PortalDeps) {
 
   /** Goes in progress, per locked map, so concurrent goes start Flow once (docs/flow-handoff.md). */
   const goInFlight = new Map<string, Promise<void>>();
+  /** Sends to Archie in progress, per map, so concurrent sends start Archie once (section 6). */
+  const archieSendInFlight = new Map<string, Promise<void>>();
   const comments = deps.comments ?? new MapCommentStore();
   const revisions = deps.revisions ?? new MapRevisionStore();
   const locks = deps.locks ?? new MapLockStore();
@@ -754,6 +876,12 @@ export function createPortal(deps: PortalDeps) {
     : null);
   const refreshArchie = (run: ArchieRunRecord, session: { principal: string; id: string }, productName: string) =>
     refreshArchieRun({ run, runner: archieRunner, auth: { principal: session.principal, sessionId: session.id }, intake, drafts, runs: archieRuns, revisions, locks, productName });
+  const refreshMapArchieRevisions = async (productId: string, mapId: string, session: { principal: string; id: string }) => {
+    if (!archieRunner) return;
+    for (const record of archieRevisions.listForMap(productId, mapId)) {
+      if (revisionPending(record)) await refreshArchieRevision({ record, runner: archieRunner, auth: { principal: session.principal, sessionId: session.id }, store: archieRevisions, revisions, locks, comments });
+    }
+  };
   const refreshProductArchieRuns = async (productId: string, session: { principal: string; id: string }, productName: string) => {
     for (const run of archieRuns.listForProduct(productId)) {
       if (run.runner === 'factory' && (run.state === 'queued' || run.state === 'running')) await refreshArchie(run, session, productName);
@@ -1175,6 +1303,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (!(product.team ?? []).some((m) => m.id === session.principal))
           return send(res, 404, { error: 'comment_forbidden' });
         await refreshProductArchieRuns(product.productId, session, product.name);
+        if (parts.length >= 5 && session) await refreshMapArchieRevisions(product.productId, parts[4] ?? '', session);
         if (parts.length === 4) {
           return html(res, 200, mapsIndexPage({
             productId: product.productId,
@@ -1205,10 +1334,12 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             authorityRoles: resolveConfig((await deps.configs.latest(product.productId))?.overrides ?? {}).approval_rule.roles,
           });
           if (!page) return send(res, 404, { error: 'not_found' });
+          const latestRevisionRequest = archieRunner ? archieRevisions.latestForMap(product.productId, mapId) : null;
+          const shownPage = latestRevisionRequest ? withGoPanel(page, revisionPanel(latestRevisionRequest)) : page;
           const lock = revision === undefined || locks.get(product.productId, mapId)?.revision === revision
             ? locks.get(product.productId, mapId)
             : null;
-          if (!lock) return html(res, 200, page);
+          if (!lock) return html(res, 200, shownPage);
           let shownLock = lock;
           if (flowRunner.refreshRun && lock.flow.runId) {
             const fresh = await flowRunner.refreshRun(lock.flow, { principal: session.principal, sessionId: session.id });
@@ -1222,7 +1353,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             canGo: holdsDecisionAuthority(product.team ?? [], session.principal, roles).allowed,
             factoryRunner: isFactoryFlowRunner(flowRunner),
           });
-          return html(res, 200, withGoPanel(page, panel));
+          return html(res, 200, withGoPanel(shownPage, panel));
         } catch (err) {
           const code = (err as { code?: string }).code;
           if (code === 'revision_not_found' || code === 'revision_invalid') return send(res, 404, { error: 'not_found' });
@@ -1599,6 +1730,14 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (req.method === 'POST') {
           if (locks.isLocked(id, mapId))
             return send(res, 409, { error: 'map_locked', errors: ['this epic map is locked'] });
+          // Only the product team may comment; checked before the revision-in-progress refusal (section 6).
+          if (archieRunner && catalog.map.kind === 'epic-map') assertCanComment(team, actor);
+          if (archieRunner && catalog.map.kind === 'epic-map') {
+            await refreshMapArchieRevisions(id, mapId, session);
+            const latestRequest = archieRevisions.latestForMap(id, mapId);
+            if (revisionPending(latestRequest))
+              return send(res, 409, { error: 'revision_in_progress', errors: [`Archie is revising this map from earlier comments (run ${latestRequest!.runId}). Comment again when that revision is done.`] });
+          }
           if (catalog.map.kind === 'epic-map' && currentRevision !== revisions.current(id, mapId, catalog.data).revision)
             return send(res, 409, { error: 'comment_invalid', errors: ['comment on the current epic map revision'] });
           const input = (await jsonBody(req)) as { target?: CommentTarget; text?: string };
@@ -1629,11 +1768,14 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const mapId = parts[4] ?? '';
         const catalog = resolveProductMap({ productId: id, mapId, drafts });
         if (!catalog || catalog.map.kind !== 'epic-map') return send(res, 404, { error: 'not_found' });
+        if (session) await refreshMapArchieRevisions(id, mapId, session);
         const list = revisions.list(id, mapId, catalog.data);
         const lock = locks.get(id, mapId);
+        const latestRequest = archieRunner ? archieRevisions.latestForMap(id, mapId) : null;
         return send(res, 200, {
           productId: id,
           mapId,
+          ...(archieRunner ? { archieRevision: latestRequest ? publicArchieRevision(latestRequest) : null } : {}),
           current: list[list.length - 1]!.revision,
           locked: Boolean(lock),
           lock,
@@ -1805,13 +1947,75 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           return send(res, 409, { error: 'map_locked', errors: ['this epic map is locked'] });
         const current = revisions.current(id, mapId, catalog.data);
         const pending = comments.unsent(id, mapId, team, actor, current.revision);
+        const href = `/ui/products/${id}/maps/${mapId}`;
+
+        // With a factory configured, the comments go to Archie in the factory, who revises the map with the
+        // intent map skill (docs/archie-intent-map.md, section 6). The portal does not revise the map here.
+        if (archieRunner) {
+          if (!pending.length)
+            return send(res, 400, { error: 'revision_invalid', errors: ['send at least one comment to Archie'] });
+          // Two sends that arrive together start Archie once.
+          const sendKey = `${id}::${mapId}`;
+          const earlierSend = archieSendInFlight.get(sendKey);
+          if (earlierSend) await earlierSend.catch(() => null);
+          let releaseSend = () => {};
+          archieSendInFlight.set(sendKey, new Promise<void>((resolve) => { releaseSend = resolve; }));
+          try {
+            await refreshMapArchieRevisions(id, mapId, session);
+            const latest = archieRevisions.latestForMap(id, mapId);
+            if (revisionPending(latest))
+              return send(res, 409, {
+                error: 'revision_in_progress',
+                errors: [`Archie is already revising this map from earlier comments (run ${latest!.runId}). Wait for that revision before you send more comments.`],
+                archieRevision: publicArchieRevision(latest!),
+              });
+            const started = await archieRunner.startRevision({
+              product,
+              mapId,
+              revision: current.revision,
+              map: current.data,
+              comments: pending,
+              authorization: { principal: actor, sessionId: session.id },
+            });
+            const now = new Date().toISOString();
+            const record = archieRevisions.put({
+              id: archieRevisions.newId(),
+              productId: id,
+              mapId,
+              fromRevision: current.revision,
+              sentBy: actor,
+              commentIds: pending.map((c) => c.id),
+              archieAgentId: started.agentId ?? archieRunner.archieAgentId,
+              runId: started.runId,
+              state: started.state,
+              progress: started.progress,
+              ...(started.failure ? { failure: started.failure } : {}),
+              sentAt: now,
+              updatedAt: now,
+            });
+            return send(res, record.state === 'failed' ? 502 : 202, {
+              productId: id,
+              mapId,
+              revision: current.revision,
+              runner: 'factory',
+              archieRevision: publicArchieRevision(record),
+              ...(record.state === 'failed' ? { error: 'archie_not_started', errors: [record.failure ?? record.progress] } : {}),
+              href,
+            });
+          } finally {
+            if (archieSendInFlight.get(sendKey)) archieSendInFlight.delete(sendKey);
+            releaseSend();
+          }
+        }
+
+        // No factory configured: the local stand-in revises the map itself, for development and tests.
         const revised = reviseEpicMapFromComments(current.data, pending);
         const published = revisions.publish({
           productId: id,
           mapId,
           data: revised.data,
-          summary: revised.summary,
-          publishedBy: 'archie',
+          summary: ['Local stand-in: no factory is configured, so the portal revised this map itself.', ...revised.summary],
+          publishedBy: 'local-stand-in',
         });
         comments.markSent(id, mapId, current.revision);
         return send(res, 201, {
@@ -1819,7 +2023,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           mapId,
           revision: published.revision,
           summary: published.summary,
-          href: `/ui/products/${id}/maps/${mapId}`,
+          runner: 'local-stand-in',
+          href,
         });
       }
 
@@ -2058,6 +2263,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     intake: new ArchieIntakeStore({ dataDir }),
     drafts: new DraftStore({ dataDir }),
     archieRuns: new ArchieRunStore({ dataDir }),
+    archieRevisions: new ArchieRevisionStore({ dataDir }),
     apps: [], // supply from instance config
     inspector: unconfiguredInspector,
     actor: () => 'local-dev',

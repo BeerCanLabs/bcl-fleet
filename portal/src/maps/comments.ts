@@ -101,6 +101,16 @@ export class MapCommentStore {
     return this.list(productId, mapId, team, actor, revision).filter((c) => !c.sentToArchie);
   }
 
+  /** Mark only these comments sent: comments added after they were sent to Archie stay unsent. */
+  markSentIds(productId: string, ids: string[]): void {
+    this.load(productId);
+    const want = new Set(ids);
+    for (const list of this.comments.values()) {
+      for (const comment of list) if (comment.productId === productId && want.has(comment.id)) comment.sentToArchie = true;
+    }
+    this.save(productId);
+  }
+
   markSent(productId: string, mapId: string, revision: number): void {
     this.load(productId);
     const list = this.comments.get(key(productId, mapId)) ?? [];
