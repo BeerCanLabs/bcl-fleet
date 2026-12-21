@@ -1,6 +1,7 @@
 import { readLive, type FactoryTransport } from './factory.ts';
 import { agentId, selectedRoles } from './plan.ts';
 import type { Answers, FleetDefinition, InstallRecord, LiveState } from './types.ts';
+import { type AppPermissionCheck, checkAppPermissions } from './app-permissions.ts';
 
 export interface StatusReport {
   factory: string;
@@ -11,6 +12,8 @@ export interface StatusReport {
   secrets: Array<{ id: string; names: string[] }>;
   helpers: string[];
   healthy: boolean;
+  /** Each fleet agent's GitHub App permissions compared with its minimum (GA gap 4). */
+  appPermissions?: AppPermissionCheck[];
 }
 
 export async function statusFleet(opts: {
@@ -23,7 +26,7 @@ export async function statusFleet(opts: {
   const roles = selectedRoles(definition, answers);
   const ids = roles.map((r) => agentId(record.company, r.role));
   const { live } = await readLive(transport, ids);
-  return reportFromLive(record, definition, live);
+  return { ...reportFromLive(record, definition, live), appPermissions: checkAppPermissions(definition, record.company, live) };
 }
 
 export function reportFromLive(record: InstallRecord, definition: FleetDefinition, live: LiveState): StatusReport {

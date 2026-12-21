@@ -16,6 +16,7 @@ import { collectAnswers, parseAnswers, type PromptIo } from './prompts.ts';
 import { redact } from './secrets.ts';
 import { loadRecord, loadSavedDefinition, saveDefinition, saveRecord, saveSnapshot } from './store.ts';
 import { renderStatus, statusFleet } from './status.ts';
+import { anyAppPermissionsMissing, checkAppPermissions, renderAppPermissions } from './app-permissions.ts';
 import type { Answers, FleetDefinition, InstallRecord } from './types.ts';
 import { EXIT } from './types.ts';
 import { normalizeFactoryUrl } from './url.ts';
@@ -285,6 +286,7 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
     defaultModel, autoModels: true,
   });
   const report: Record<string, unknown> = { command: o.command, plan };
+  const appPermissions = checkAppPermissions(definition, answers.company, live);
   if (!o.json) out(io, renderPlan(plan));
   if (o.planOnly || plan.summary.blocked) {
     if (!o.planOnly) err(io, 'The plan has a failing check; nothing was written.\n');
@@ -292,6 +294,7 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
     const earlier = await findEarlierAgents(transport, answers.company);
     report.setup = { finley };
     report.cloud = cloud;
+    report.githubAppPermissions = appPermissions;
     const fails = plan.checks.filter((c) => c.status === 'fail').map((c) => `  - ${c.detail}`);
     if (ctx.oneCommand) {
       ctx.oneCommand.say([
@@ -301,10 +304,11 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
         ...fails,
         renderEarlier(earlier).trimEnd(),
         renderFinley(finley).trimEnd(),
+        renderAppPermissions(appPermissions).trimEnd(),
       ].filter(Boolean).join('\n'));
       ctx.oneCommand.onResult?.({ code: plan.summary.blocked ? EXIT.check : EXIT.ok, company: answers.company });
     } else if (!o.json) {
-      out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud)}${renderEarlier(earlier)}${renderFinley(finley)}`);
+      out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud)}${renderEarlier(earlier)}${renderFinley(finley)}\n${renderAppPermissions(appPermissions)}`);
     }
     if (o.json && !ctx.oneCommand) out(io, `${JSON.stringify(report, null, 2)}\n`);
     return plan.summary.blocked ? EXIT.check : EXIT.ok;
@@ -352,11 +356,12 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   report.cloud = cloud;
   code = setupExit(code, setup.finley, setup.agents.some((a) => !a.model));
   if (ctx.oneCommand) {
-    ctx.oneCommand.say(oneCommandSummary(factory, admit.actor, applied.status, applied.humanSteps, `${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${refused}${setup.text}`, code));
+    ctx.oneCommand.say(oneCommandSummary(factory, admit.actor, applied.status, applied.humanSteps, `${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${refused}${setup.text}${renderAppPermissions(appPermissions)}`, code, anyAppPermissionsMissing(appPermissions)));
     ctx.oneCommand.onResult?.({ code, company: answers.company });
   } else if (!o.json) {
-    out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${refused}${setup.text}`);
+    out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${refused}${setup.text}\n${renderAppPermissions(appPermissions)}`);
   }
+  report.githubAppPermissions = appPermissions;
   if (o.json && !ctx.oneCommand) out(io, `${JSON.stringify(report, null, 2)}\n`);
   return code;
 }
@@ -368,13 +373,15 @@ function oneCommandSummary(
   humanSteps: Array<{ summary: string }>,
   setupText: string,
   code: number,
+  appPermissionsMissing = false,
 ): string {
   const lines = [`Installed the fleet on ${factory} as ${actor} (apply: ${applyStatus}).`, setupText.trimEnd()];
   if (humanSteps.length) {
     lines.push(`Open setup steps (${humanSteps.length}):`);
     for (const h of humanSteps) lines.push(`  - ${h.summary}`);
   }
-  lines.push(code === EXIT.ok ? 'Setup checks passed.'
+  lines.push(code === EXIT.ok && appPermissionsMissing ? 'Setup is not complete: a GitHub App is missing minimum permissions (see "GitHub App permissions" above).'
+    : code === EXIT.ok ? 'Setup checks passed.'
     : code === EXIT.parked ? 'Setup is parked on the open steps above.'
     : 'Setup is not complete: see the results above.');
   return lines.join('\n');
@@ -394,6 +401,7 @@ async function statusCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: Comm
   const running = await checkAgentsRunning(transport, record.company, definition);
   let statusText = renderStatus(report);
   if (!running.allOk) statusText = statusText.replace(/\nHealthy\.\n$/, '\nNot healthy: see "Fleet agents running" below.\n');
+  if (anyAppPermissionsMissing(report.appPermissions ?? [])) statusText = statusText.replace(/\nHealthy\.\n$/, '\nNot healthy: a GitHub App is missing minimum permissions; see "GitHub App permissions" below.\n');
   if (!o.json) out(io, statusText);
   const statusSetup = await setupReport(transport, record.company, definition);
   if (!o.json) out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, statusSetup.thanosSkills)}`);
@@ -420,6 +428,12 @@ async function statusCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: Comm
   if (!o.json) out(io, `\n${renderAgentsRunning(running, { verify: Boolean(o.verify) })}`);
   // --verify keeps the exit code it had before this section existed.
   if (!running.allOk && !o.verify && code === EXIT.ok) code = EXIT.check;
+  // GA gap 4: a GitHub App missing a minimum permission is reported, and status exits 3. Permissions the factory did
+  // not report are reported as could not confirm and do not change the exit code.
+  const appPermissions = report.appPermissions ?? [];
+  payload.githubAppPermissions = appPermissions;
+  if (!o.json) out(io, `\n${renderAppPermissions(appPermissions)}`);
+  if (anyAppPermissionsMissing(appPermissions) && code === EXIT.ok) code = EXIT.check;
   if (o.json) out(io, `${JSON.stringify(payload, null, 2)}\n`);
   return code;
 }

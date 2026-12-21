@@ -150,22 +150,30 @@ async function readApp(t: FactoryTransport, id: string): Promise<LiveApp | undef
     if (b.configured !== true) return undefined;
     const repos: string[] = [];
     let permissions: Record<string, string> = {};
-    for (const o of b.owners as unknown[]) {
+    const installationPermissions: Array<Record<string, string> | undefined> = [];
+    for (const o of (Array.isArray(b.owners) ? b.owners : []) as unknown[]) {
       const owner = rec(o);
       if (owner.installed === false) continue;
       for (const x of Array.isArray(owner.repositories) ? owner.repositories : []) {
         const name = typeof x === 'string' ? x : String(rec(x).full_name ?? rec(x).name ?? '');
         if (name && !repos.includes(name)) repos.push(name);
       }
+      const reported = Boolean(owner.permissions) && typeof owner.permissions === 'object' && !Array.isArray(owner.permissions);
+      installationPermissions.push(reported ? rec(owner.permissions) as Record<string, string> : undefined);
       if (!Object.keys(permissions).length && owner.permissions && typeof owner.permissions === 'object') {
         permissions = rec(owner.permissions) as Record<string, string>;
       }
     }
-    return { installedRepos: repos, permissions };
+    // The app's own permissions, when the factory reports them at the top level instead of under each owner.
+    if (installationPermissions.every((x) => x === undefined) && b.permissions && typeof b.permissions === 'object' && !Array.isArray(b.permissions)) {
+      return { installedRepos: repos, permissions, installationPermissions: [rec(b.permissions) as Record<string, string>] };
+    }
+    return { installedRepos: repos, permissions, installationPermissions };
   }
   const repos = listOf(b.repositories ?? b.installedRepos ?? b.items).map((x) => typeof x === 'string' ? x : String(rec(x).full_name ?? rec(x).name ?? '')).filter(Boolean);
   const permissions = rec(b.permissions) as Record<string, string>;
-  return { installedRepos: repos, permissions };
+  const legacyReported = Boolean(b.permissions) && typeof b.permissions === 'object' && !Array.isArray(b.permissions);
+  return { installedRepos: repos, permissions, installationPermissions: legacyReported ? [permissions] : [] };
 }
 
 async function readSecrets(t: FactoryTransport, id: string): Promise<string[]> {
