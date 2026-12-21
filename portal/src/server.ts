@@ -2308,18 +2308,24 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const epicNumber = Number(parts[5]);
           const input = (await body(req)) as { actor?: string; role?: string };
           // The approver is the signed-in person; an actor named in the body is ignored.
+          // Which approvals count is decided from the product's current team and approval rule
+          // (docs/guided-setup.md, "Grooming epic approvals and breakdowns use the product's current team and approval rule").
           const result = grooming.approveEpic({
             productId: id,
             epicNumber,
             actor,
             role: input.role,
+            current: { team: product.team ?? [], approval_rule: config.approval_rule },
           });
           return send(res, 201, result);
         }
         if (req.method === 'POST' && parts[4] === 'epics' && parts[6] === 'breakdown' && parts.length === 7) {
           const epicNumber = Number(parts[5]);
           try {
-            const breakdown = grooming.breakdown(id, epicNumber);
+            const breakdown = grooming.breakdown(id, epicNumber, {
+              team: product.team ?? [],
+              approval_rule: config.approval_rule,
+            });
             return send(res, 200, { ...breakdown, text: formatBreakdown(breakdown) });
           } catch (err) {
             const code = (err as { code?: string }).code;

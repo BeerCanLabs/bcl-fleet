@@ -919,3 +919,82 @@ same approval as counting. The small-work, deploy-freeze and review-round routes
 file that is not valid JSON answers HTTP 500 `error` with the JSON parser's message on `GET /api/products/:id/grooming`
 (checked on `main` at `3d5714a`). A write that fails, such as a data folder that cannot be written, answers HTTP 500
 whose message includes the file path on disk.
+
+## Grooming epic approvals and breakdowns use the product's current team and approval rule
+
+"Only the product's current team reads a product's grooming" above makes reading a product's grooming follow
+the product's current team. [../process/approval.md](../process/approval.md) says whether an approval of a grooming
+item counts is decided from the product's team and its approval rule. The grooming item routes
+(`POST` and `GET /api/products/:id/items/:item/approvals`) use the product's current team and its current approval
+rule. `POST /api/products/:id/grooming/epics/:n/approve` and `POST /api/products/:id/grooming/epics/:n/breakdown`
+decide which approvals count from the team and the approval rule kept in the product's grooming record when it was
+proposed, not the product's current team and current approval rule.
+
+Checked on December 21, 2026 at about 9:17 AM MST on `main` at `d3d3912`, with the portal started as it runs, with no
+factory configured and the development sign-in on, on a new data folder:
+
+- Shelf Notes was registered with `olive.owner` (product owner) and `pat.po` (tech lead), and `olive.owner` proposed
+  its grooming (201). `olive.owner` then changed the team to `pat.po` as product owner only (200).
+  `POST /api/products/shelf-notes/grooming/epics/1/approve` with role `product_owner` as `pat.po` answered 201 with
+  the epic and map approvals marked `ignored` ("member pat.po holds tech_lead, not product_owner") and
+  `move_on.approved` false. `POST /api/products/shelf-notes/grooming/epics/1/breakdown` as `pat.po` answered 409
+  `epic_unapproved`, although `GET /api/products/shelf-notes/items/epic-1/approvals` listed the same approval as
+  counting. The same held after a portal restart on the same data folder.
+- Pantry List was registered with `pat.po` (product owner) and `tl.lee` (tech lead). `pat.po` proposed its grooming
+  (201) and approved epic 1 (201, counted). `pat.po` then changed the team to `tl.lee` as product owner only (200),
+  removing `pat.po`. `GET /api/products/pantry-list/items/epic-1/approvals` listed `pat.po`'s approval as `ignored`
+  ("member pat.po is not on the product team"), but `POST /api/products/pantry-list/grooming/epics/1/breakdown` as
+  `tl.lee` answered 200 and broke the epic down.
+- Shelf Notes was registered with `olive.owner` (product owner) and `pat.po` (tech lead), and its grooming was
+  proposed (201). `olive.owner` then changed the approval rule with `PUT /api/products/shelf-notes/config`
+  `{"approval_rule":{"roles":["tech_lead"]}}` (200). `POST /api/products/shelf-notes/grooming/epics/1/approve`
+  with role `tech_lead` as `pat.po` answered 201 with the approvals marked `ignored` ("role tech_lead is not
+  required by the product approval rule"), and the breakdown answered 409 `epic_unapproved`, although
+  `GET /api/products/shelf-notes/items/epic-1/approvals` listed the same approval as counting under the rule
+  `tech_lead`.
+
+The same happened on a portal pointed at a local factory fake with factory sign-in.
+
+The intended behavior:
+
+1. `POST /api/products/:id/grooming/epics/:n/approve` decides whether the epic and epic map approvals count, and
+   whether the epic may move on, from the product's current team and its current approval rule, the same team and
+   rule `GET /api/products/:id/items/:item/approvals` uses.
+2. `POST /api/products/:id/grooming/epics/:n/breakdown` decides whether the epic and its epic map are approved from
+   the product's current team and its current approval rule, the same way.
+3. After a team change, an approval by a person who holds a required role on the current team counts, even if that
+   person held another role, or was not on the team, when the grooming was proposed. An approval by a person who is
+   not on the current team, or who no longer holds the role they approved for, no longer counts, so a breakdown that
+   depends only on that approval is refused with HTTP 409 `epic_unapproved`.
+4. After the approval rule changes, an approval for a role the current rule requires counts, and an approval for a
+   role it no longer requires does not.
+5. For any epic, the grooming approve and breakdown answers agree with what
+   `GET /api/products/:id/items/:item/approvals` lists as counting for that epic and its epic map.
+6. Who may call these routes does not change: only a signed-in member of the product's current team; anyone else
+   signed in gets HTTP 404 `product_not_found`, and a request with no sign-in gets HTTP 401 `unauthorized`. A product
+   whose team and approval rule have not changed since the proposal answers as before. An epic already broken down
+   stays broken down.
+7. This holds the same way on a portal with no factory configured and on a portal pointed at a factory, and after a
+   portal restart.
+8. The grooming command-line tool has no product registry, so it keeps using the team and approval rule kept in the
+   grooming record.
+
+On this branch, run on December 21, 2026 at about 9:19 AM MST in the same way, on Shelf Notes after the team change to
+`pat.po` as product owner only, `POST /api/products/shelf-notes/grooming/epics/1/approve` with role `product_owner`
+as `pat.po` answered 201 with the epic and map approvals marked `counts` and `move_on.approved` true, and the
+breakdown as `pat.po` answered 200 `broken_down`, where `main` at `d3d3912` marked the approvals `ignored` and
+answered 409 `epic_unapproved`. On Pantry List, after `pat.po` approved epic 1 and was then removed from the team,
+`POST /api/products/pantry-list/grooming/epics/1/breakdown` as `tl.lee` answered 409 `epic_unapproved`, where `main`
+answered 200 and broke the epic down. On Shelf Notes after the approval rule was changed to `tech_lead`,
+`pat.po`'s `tech_lead` approval answered 201 marked `counts`, and the breakdown answered 200, where `main` marked it
+`ignored` and answered 409. With no team or rule change, the product owner's approval still counted, a tech lead
+approving as `product_owner` was still `ignored`, and the breakdown still needed the product owner's approval. A
+signed-in person not on the current team still got 404 `product_not_found` on these routes, and a request with no
+sign-in still got 401. The same held after a portal restart and on a portal pointed at a local factory fake with
+factory sign-in. The portal tests add 4 cases; the 3 cases for a team or approval rule change fail on `main` at
+`d3d3912`.
+
+Still open: the grooming command-line tool's `list` still uses the team kept in the grooming record. The small-work,
+deploy-freeze and review-round routes still work with no sign-in. A grooming file that is not valid JSON answers
+HTTP 500 `error` with the JSON parser's message. A write that fails, such as a data folder that cannot be written,
+answers HTTP 500 whose message includes the file path on disk.

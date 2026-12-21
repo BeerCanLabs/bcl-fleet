@@ -12,6 +12,17 @@ import { assertCanSeeGrooming, assertEpicMayMoveOn, checkEpicMayMoveOn, epicItem
 import { parsePrd } from './prd.ts';
 import { proposeFromPrd, type Proposal } from './propose.ts';
 
+/**
+ * The product's current team and current approval rule. The portal passes them so grooming epic approvals and
+ * breakdowns decide which approvals count the same way the grooming item approval routes do, after a team or
+ * approval rule change (docs/guided-setup.md, "Grooming epic approvals and breakdowns use the product's current team
+ * and approval rule"). Without them, the team and rule kept in the grooming record are used.
+ */
+export interface CurrentApprovalBasis {
+  team: TeamMember[];
+  approval_rule: { roles: string[] };
+}
+
 export interface ProductGrooming {
   productId: string;
   team: TeamMember[];
@@ -179,6 +190,8 @@ export class GroomingWorkspace {
     actor: string;
     version: number;
     role?: string;
+    /** The product's current team and approval rule, when the caller knows them (the portal). */
+    current?: CurrentApprovalBasis;
   }): RecordedApproval {
     const record = this.load(opts.productId);
     if (!record) throw new GroomingError('grooming_not_found', [`no grooming for ${opts.productId}`]);
@@ -187,8 +200,8 @@ export class GroomingWorkspace {
       opts.productId,
       opts.itemId,
       input,
-      record.team,
-      record.approval_rule.roles,
+      opts.current?.team ?? record.team,
+      opts.current?.approval_rule.roles ?? record.approval_rule.roles,
     );
     this.save(record);
     return rec;
@@ -199,6 +212,7 @@ export class GroomingWorkspace {
     epicNumber: number;
     actor: string;
     role?: string;
+    current?: CurrentApprovalBasis;
   }): { epic: RecordedApproval; map: RecordedApproval; move_on: MoveOnCheck } {
     return this.keepingApprovalsOnFailure(opts.productId, () => this.approveEpicNow(opts));
   }
@@ -208,6 +222,7 @@ export class GroomingWorkspace {
     epicNumber: number;
     actor: string;
     role?: string;
+    current?: CurrentApprovalBasis;
   }): { epic: RecordedApproval; map: RecordedApproval; move_on: MoveOnCheck } {
     const record = this.load(opts.productId);
     if (!record) throw new GroomingError('grooming_not_found', [`no grooming for ${opts.productId}`]);
@@ -222,6 +237,7 @@ export class GroomingWorkspace {
       actor: opts.actor,
       version: epicItem.version,
       role: opts.role,
+      current: opts.current,
     });
     const map = this.approveNow({
       productId: opts.productId,
@@ -229,6 +245,7 @@ export class GroomingWorkspace {
       actor: opts.actor,
       version: mapItem.version,
       role: opts.role,
+      current: opts.current,
     });
     return {
       epic,
@@ -236,21 +253,21 @@ export class GroomingWorkspace {
       move_on: checkEpicMayMoveOn({
         productId: opts.productId,
         epicNumber: opts.epicNumber,
-        team: record.team,
-        requiredRoles: record.approval_rule.roles,
+        team: opts.current?.team ?? record.team,
+        requiredRoles: opts.current?.approval_rule.roles ?? record.approval_rule.roles,
         approvals: this.approvals,
       }),
     };
   }
 
-  breakdown(productId: string, epicNumber: number): Breakdown {
+  breakdown(productId: string, epicNumber: number, current?: CurrentApprovalBasis): Breakdown {
     const record = this.load(productId);
     if (!record) throw new GroomingError('grooming_not_found', [`no grooming for ${productId}`]);
     assertEpicMayMoveOn({
       productId,
       epicNumber,
-      team: record.team,
-      requiredRoles: record.approval_rule.roles,
+      team: current?.team ?? record.team,
+      requiredRoles: current?.approval_rule.roles ?? record.approval_rule.roles,
       approvals: this.approvals,
     });
     const breakdown = breakdownApprovedEpic({
