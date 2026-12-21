@@ -106,6 +106,39 @@ With real sign-in the principal is the factory `actor`, so team members must be 
 factory `actor`. Setup already offers the signed-in person as the product manager. Other people
 are still typed by name in setup today, which is part of guided setup (GA gap 9), not this change.
 
+### Team members through the products API (intent, December 20, 2026)
+
+Guided setup now picks the tech lead and product manager from factory identities, but the older
+products API still takes typed names. The old registration form at `/` ("Register a product") posts
+to `POST /api/products` with a typed tech lead and product manager, and `POST /portal-api/products`
+and `PUT /api/products/:id/team` accept the same. A product registered that way lists its team by
+names that are not anyone's factory `actor`, so the real people cannot open its maps, comment,
+approve the map or tell Flow to go.
+
+Intended: on a portal pointed at a factory, team members are recorded by their factory `actor`,
+whichever way the product is registered or its team changed.
+
+- A person the portal knows as a factory identity is one who has signed in to the portal through
+  the factory, or the signed-in person. (People listed on earlier product teams are offered in
+  guided setup, but an earlier team may itself hold typed names, so they do not count here.)
+- `POST /api/products`, `POST /portal-api/products` and `PUT /api/products/:id/team` refuse, with
+  HTTP 400 and a message that names each id that is not a known factory identity and says to use
+  the person's factory identity (for example `user:dale.sackrider`) or to have that person sign in
+  to the portal once, when `pm`, `techLead` or a team member id is not a known factory identity.
+  Nothing is registered or changed.
+- `POST /api/products` requires a signed-in person, as the other product routes do, and answers
+  `401` when nobody is signed in. Today it registers a product for anyone, signed in or not.
+- The old registration form at `/` says that the tech lead and product manager are factory
+  identities, and shows the signed-in person's factory identity.
+- When no factory is configured (local development and tests, where the typed-name sign-in stub may
+  be on), the products API and the team route behave as before.
+
+On this branch (draft [PR #137](https://github.com/BeerCanLabs/bcl-fleet/pull/137)), the portal does this.
+The known factory identities are the signed-in person and the factory actors in the known-people list
+(`known-people.json`), which records each person who signs in to the portal. The refusal is HTTP 400 with
+`team_not_factory_identity` and names each unknown id. On the team route, a team that is not valid is still
+refused by the usual team validation. Code: `portal/src/setup/team-identities.ts` and `portal/src/server.ts`.
+
 ## Factory platform
 
 This design uses only factory endpoints that exist today: discovery, dynamic client registration,

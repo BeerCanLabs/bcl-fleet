@@ -39,6 +39,7 @@ import { DEFAULT_FALLBACK_PRODUCT_ID, recordSizeCheck, startSmallWork, submitSma
 import type { SizeAssessment } from './triage/size.ts';
 import {
   coreRegistration,
+  validateTeam,
   RegistrationError,
   unknownRegistrationKeys,
 } from './registry/product.ts';
@@ -75,6 +76,7 @@ import { fleetStateDir, productEnvironmentView, saveProductEnvironment, thanosAn
 import type { EnvironmentRecord } from '../../thanos/src/record.ts';
 import type { CredentialCheck } from '../../thanos/src/provision.ts';
 import { type KnownPeopleStore, FileKnownPeopleStore, InMemoryKnownPeopleStore } from './setup/known-people.ts';
+import { knownFactoryIdentities, unknownTeamIds, unknownTeamIdsMessage } from './setup/team-identities.ts';
 import { newProductPlan } from './admin/plan.ts';
 import { forbiddenPage, withPortalChrome } from './ui/html.ts';
 import type { StartCheckModule } from './triage/start.ts';
@@ -210,8 +212,16 @@ const COST_FIELDS_HTML = `    <label>Cost center <small>(optional; cost module)<
     <label>Biller <small>(optional; cost module)</small> <input name="biller"></label>
 `;
 
-function registrationForm(fleet: StartedFleet): string {
-  return FORM.replace('<!--COST_FIELDS-->', fleet.costEnabled ? COST_FIELDS_HTML : '');
+function registrationForm(fleet: StartedFleet, factoryIdentity?: string): string {
+  const page = FORM.replace('<!--COST_FIELDS-->', fleet.costEnabled ? COST_FIELDS_HTML : '');
+  if (factoryIdentity === undefined) return page.replace('<!--IDENTITY_NOTE-->', '');
+  const esc = (v: string) => v.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch] as string));
+  const note = factoryIdentity
+    ? `<p class="identity-note">The tech lead and product manager are factory identities (for example <code>user:dale.sackrider</code>), not typed names. You are signed in as <code>${esc(factoryIdentity)}</code>.</p>`
+    : '<p class="identity-note">The tech lead and product manager are factory identities (for example <code>user:dale.sackrider</code>), not typed names. <a href="/auth/login?returnTo=/">Sign in</a> to register a product.</p>';
+  return page.replace('<!--IDENTITY_NOTE-->', note)
+    .replace('(GitHub login or directory id)', '(factory identity)')
+    .replace('<!--PM_HINT-->', '(factory identity)');
 }
 const LOGIN = readFileSync(new URL('./ui/login.html', import.meta.url), 'utf8');
 const SETUP = readFileSync(new URL('./ui/setup.html', import.meta.url), 'utf8');
@@ -829,6 +839,12 @@ export function createPortal(deps: PortalDeps) {
   const commits = deps.firstCommit ?? unconfiguredFirstCommitWriter;
   const visibility = deps.visibility ?? unconfiguredRepoVisibility;
   const factoryUrl = (deps.factoryUrl ?? factorySignIn?.factoryOrigin ?? process.env.PORTAL_FACTORY_URL ?? '').trim();
+  // Team members through the products API: only on a portal pointed at a factory.
+  const teamIdentityErrors = async (input: { pm?: unknown; techLead?: unknown; team?: unknown }, principal?: string): Promise<string[]> => {
+    if (!factoryUrl) return [];
+    const unknown = unknownTeamIds(input, knownFactoryIdentities(await knownPeople.list(), principal), true);
+    return unknown.length ? [unknownTeamIdsMessage(unknown)] : [];
+  };
   // Fleet admin check (docs/guided-setup.md, "Fleet admin check"). A check passed in is kept. Otherwise, on a portal
   // pointed at a factory, a fleet admin is a factory admin (or named in PORTAL_FLEET_ADMINS). With no factory, not an admin.
   const factoryAdminCheck = !deps.isAdmin && factoryUrl ? new FactoryAdminCheck({ factoryUrl, sessions, fetch: deps.fetch }) : null;
@@ -908,7 +924,7 @@ export function createPortal(deps: PortalDeps) {
 
       if (req.method === 'GET' && url.pathname === '/') {
         const adm = await adminStore.get();
-        return html(res, 200, withPortalChrome(registrationForm(await fleetFor()), adm.company_name, admin));
+        return html(res, 200, withPortalChrome(registrationForm(await fleetFor(), factoryUrl ? (session?.principal ?? '') : undefined), adm.company_name, admin));
       }
       if (req.method === 'GET' && url.pathname === '/api/fleet') {
         const f = await fleetFor();
@@ -1167,6 +1183,11 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             });
             if (!plan.configured) return send(res, 409, { error: 'new_product_not_configured', errors: [plan.message], missing: plan.missing });
           }
+          const teamErrors = await teamIdentityErrors({
+            pm: String(input.pm ?? session.principal),
+            techLead: String(input.techLead ?? ''),
+          }, session.principal);
+          if (teamErrors.length) return send(res, 400, { error: 'team_not_factory_identity', errors: teamErrors });
           const product = await deps.registry.register({
             name: String(input.name ?? ''),
             repos: Array.isArray(input.repos) ? input.repos.map(String) : [],
@@ -1600,6 +1621,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         catch { defaultOverrides = {}; }
         const config = resolveConfig(defaultOverrides);
         const raw = (await body(req)) as Record<string, unknown>;
+        // On a portal pointed at a factory, only a signed-in person may register a product.
+        if (factoryUrl && !session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
         // Only a signed-in person may set the team, and only for their own team.
         // Someone not signed in cannot set team; the team is seeded from the PM and tech lead.
         if (!session) delete raw.team;
@@ -1611,6 +1634,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (errors.length) throw new RegistrationError(errors);
         const registration = coreRegistration(raw);
         if (session) registration.owner = session.principal;
+        const teamErrors = await teamIdentityErrors(registration, session?.principal);
+        if (teamErrors.length) return send(res, 400, { error: 'team_not_factory_identity', errors: teamErrors });
         const product = await deps.registry.register(registration, config.repos.max_per_product, extra);
         if (st.ns) {
           await (costFn(st.ns, 'requestBilling') as (input: unknown, d: unknown) => Promise<unknown>)(
@@ -2043,6 +2068,10 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (!mayManageTeam(session.principal))
           return send(res, 403, { error: 'forbidden', errors: ['only the product owner or the recorded owner of this product may change the team'] });
         const bodyTeam = (await body(req)) as { team?: TeamMember[] };
+        if (factoryUrl && Array.isArray(bodyTeam.team) && validateTeam(bodyTeam.team).length === 0) {
+          const unknown = unknownTeamIds({ team: bodyTeam.team }, knownFactoryIdentities(await knownPeople.list(), session.principal), false);
+          if (unknown.length) return send(res, 400, { error: 'team_not_factory_identity', errors: [unknownTeamIdsMessage(unknown)] });
+        }
         const updated = await deps.registry.setTeam(id, bodyTeam.team ?? []);
         return send(res, 200, { productId: id, team: updated.team });
       }
