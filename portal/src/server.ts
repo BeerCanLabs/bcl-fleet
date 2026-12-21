@@ -72,7 +72,7 @@ import { assertNoSecrets } from './secrets/detect.ts';
 import { type AdminSettingsStore, FileAdminSettingsStore, InMemoryAdminSettingsStore } from './admin/store.ts';
 import { MemoryFleetSettingsStore, type FleetSettingsStore } from './setup/settings.ts';
 import { fillSettings } from './admin/schema.ts';
-import { fleetReadiness, setupChoices, type ReadinessItem } from './setup/guided.ts';
+import { configuredAppsText, fleetReadiness, setupChoices, type ReadinessItem } from './setup/guided.ts';
 import { FactoryReadiness } from './setup/factory-readiness.ts';
 import { fleetStateDir, productEnvironmentView, saveProductEnvironment, thanosAndTessaReadiness } from './setup/thanos-env.ts';
 import type { EnvironmentRecord } from '../../thanos/src/record.ts';
@@ -932,9 +932,10 @@ export function createPortal(deps: PortalDeps) {
     const items = fleetReadiness(st, deps.apps);
     const ids = (await deps.registry.list()).map((p) => p.productId).sort();
     const real = await thanosAndTessaReadiness(stateDir, ids, deps.thanosCredentialCheck);
-    const fleet = factoryReadiness ? await factoryReadiness.itemsFor(session) : null;
+    const fleet = factoryReadiness ? await factoryReadiness.itemsFor(session, configuredAppsText(deps.apps)) : null;
     return items.map((i) => (i.id === 'thanos' ? real.thanos : i.id === 'tessa' ? real.tessa
-      : fleet && i.id === 'agents' ? fleet.agents : fleet && i.id === 'finley' ? fleet.finley : i));
+      : fleet && i.id === 'agents' ? fleet.agents : fleet && i.id === 'finley' ? fleet.finley
+      : fleet && i.id === 'github-apps' ? fleet.githubApps : i));
   };
       const defaults = async () => (await deps.newProductDefaults?.()) ?? defaultsFromAdmin(settings);
 

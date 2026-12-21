@@ -201,6 +201,23 @@ The intended behavior, on a portal pointed at a factory, when a fleet admin read
 5. The signed-in person's factory authorization is never sent to the browser, written or logged. The item names
    agents, permissions and HTTP statuses, never a token.
 
+On this branch, run on December 21, 2026 at about 3:29 AM MST in the same way, with the portal started as it runs
+from this branch:
+
+- With all six apps installed on `acme/web` with that agent's minimum permissions, the GitHub Apps item said
+  "Ready: all six fleet agents have a GitHub App with the permissions correct for that agent (Flow acme-flow, Archie
+  acme-archie, Cody acme-cody, Rev acme-rev, Tessa acme-tessa, Thanos acme-thanos)." During that readiness read the
+  portal read each of the six agents' GitHub App installations once from the fake, with the signed-in fleet admin's
+  factory authorization, and made no request other than GET.
+- With Thanos's app given `statuses: read` and no `actions`, the item said "Not ready: Thanos (acme-thanos) missing
+  permissions: statuses:write, actions:read. The other 5 of six have their minimum permissions."
+- With Cody's app removed, it said "Not ready: Cody (acme-cody) not configured: no GitHub App is configured. The
+  other 5 of six have their minimum permissions."
+
+The portal tests add 18 cases for this (`portal/test/factory-readiness-github-apps.test.ts`); 17 of them fail on
+`main` at `2cf54c1`. Still open: not yet run against a deployed factory. The item does not say whether each app is
+installed on a particular product repo; the repo check does that.
+
 ## Product setup questions
 
 | # | Question | Structured answers | Saves |
