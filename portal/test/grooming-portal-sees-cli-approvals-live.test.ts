@@ -237,3 +237,25 @@ test('a data folder made only by the command-line tool gets no approvals.json an
   assert.ok(!existsSync(join(dir, 'approvals.json')));
   assert.ok(!existsSync(join(dir, 'approvals.json.lock')));
 });
+
+test('a portal write that cannot get approvals.json.lock within the wait answers 500 approvals_lock_timeout without the file path', async () => {
+  const { dir, portal } = await setup(true);
+  const lock = join(dir, 'approvals.json.lock');
+  const holder = spawn('sh', ['-c', `echo $$ > '${lock}'; sleep 60`]);
+  try {
+    await new Promise((r) => setTimeout(r, 300));
+    const before = readFileSync(join(dir, 'approvals.json'), 'utf8');
+    const tl = await signIn(portal.base, 'tl.lee');
+    for (const [m, path, body] of [['POST', P + '/grooming/epics/1/approve', { role: 'tech_lead' }], ['POST', P + '/items/epic-1/approvals', { role: 'tech_lead', version: 1 }], ['PUT', P + '/items/epic-1', { version: 2 }]] as const) {
+      const r = await call(portal.base, m, path, tl, body);
+      assert.equal(r.status, 500, r.text);
+      assert.equal((JSON.parse(r.text) as { error: string }).error, 'approvals_lock_timeout');
+      assert.ok(!r.text.includes(dir), 'no file path');
+    }
+    assert.equal(readFileSync(join(dir, 'approvals.json'), 'utf8'), before, 'nothing recorded');
+    assert.equal(readFileSync(lock, 'utf8').trim(), String(holder.pid), 'lock left to the process that holds it');
+  } finally {
+    holder.kill('SIGKILL');
+    await stopPortal(portal.child);
+  }
+});

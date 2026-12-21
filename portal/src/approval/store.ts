@@ -178,6 +178,16 @@ export class ApprovalsFileUnreadable extends Error {
 }
 
 /**
+ * approvals.json.lock was held by another live process for longer than the portal waits. The message names no path.
+ */
+export class ApprovalsLockTimeout extends Error {
+  readonly code = 'approvals_lock_timeout';
+  constructor() {
+    super('approvals_lock_timeout: the approvals in the data folder are being changed by another process; nothing was recorded. Try again.');
+  }
+}
+
+/**
  * Grooming items and recorded approvals kept in one JSON file, <dataDir>/approvals.json, so they survive a
  * portal restart (docs/guided-setup.md, "Grooming records and recorded approvals survive a portal restart").
  * A change counts only when it is written; if the write fails, the change is undone in memory and the error is thrown.
@@ -299,7 +309,8 @@ export class FileApprovalStore extends InMemoryApprovalStore {
         } catch {
           continue;
         }
-        if (Date.now() - start > 15000) throw err;
+        // Waited too long for another live process: answer plainly, without the lock file path.
+        if (Date.now() - start > 15000) throw new ApprovalsLockTimeout();
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
         continue;
       }
