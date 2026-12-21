@@ -463,3 +463,69 @@ or webhook reporting, GCP status, an unreachable GitHub, unreadable comments, CI
   secret holding them. A CI/CD deploy therefore always reported that the credentials were not available and
   posted nothing. `cicd --create` now gives the job the credentials by reference to a secret, and says so when
   it does not.
+
+## Credentials held in Keymaster (December 21, 2026)
+
+GA intent map, Epic 4 "Let Thanos create cloud infrastructure", demo "Use credentials held in Keymaster":
+"On a factory, Thanos's cloud credential lives in Keymaster, so he must be able to use it without anyone copying
+secrets." Demo line: "Record a product environment with a keymaster: credential reference and run thanos check."
+Observable: "Record an environment whose credential reference is keymaster:<agent>/<name>, run node thanos/cli.ts
+check, and see the credential resolved by the factory harness and accepted by the cloud, reported Ready, instead of
+Not checked." Acceptance: "A keymaster: reference is resolved at run time." and "No secret value is printed or
+recorded."
+
+### What is on `main` today
+
+On `main` at `4999ba4`, run on December 21, 2026 at about 4:30 PM MST: a product environment for `pantry-list` was
+recorded on AWS with credential reference `keymaster:thanos/aws-role`. `node thanos/cli.ts check --product
+pantry-list` answered `"status": "not-checked"` with "credential reference keymaster:thanos/aws-role is held in
+factory Keymaster; it is injected into Thanos at run time by the factory harness, which this command cannot read",
+and exited 1. `node thanos/cli.ts readiness --product pantry-list` reported Thanos as **Not checked**. A GCP
+environment with `keymaster:thanos/gcp` answered the same way. The environment record itself holds only the
+reference.
+
+### What Keymaster is, and the decision
+
+Keymaster is the Agent Factory's credentials API (BeerCanLabs/agent-factory `packages/control-plane/src/credentials.ts`,
+library `packages/keymaster`; [access/secrets.md](../access/secrets.md)). Operators paste a value in the console or
+write it with `POST /api/v1/keymaster/agents/<agent>/credentials/<name>`. That API is write-only: it lists which
+credentials are present, but no route ever returns a value. So Thanos cannot, and must not, read a credential out of
+Keymaster over HTTP.
+
+The factory harness delivers a credential held in Keymaster by putting it into the environment of the agent's run.
+On the factory's Docker and process runtimes the agent's declared secrets are bound into the run's environment under
+their secret names; on ECS and Cloud Run the task or service definition injects them from Secrets Manager (AWS) or
+Secret Manager (GCP) as environment variables named after the secret, uppercased with every character other than a
+letter, digit or underscore replaced by `_` (agent-factory `packages/property-manager`). This repo has no Keymaster
+interface of its own, and none is added that reads values.
+
+Decision:
+
+1. `keymaster:<agent>/<name>` means the credential stored in the factory Keymaster under the name `<name>`, for the
+   factory agent `<agent>` (normally `thanos`). The record keeps only this reference.
+2. Thanos reads it where the factory harness delivers it: from its own process environment, in the variable named
+   `<name>` as written, or the variable named by `<name>` uppercased with every character other than a letter, digit
+   or underscore replaced by `_` (so `aws-role` is read from `aws-role` or `AWS_ROLE`). Thanos does not call the
+   Keymaster API and never asks for a value to be copied anywhere.
+3. The value is used in memory only and passed only to the cloud CLI child process environment:
+   - AWS: the value is a JSON object with `aws_access_key_id` and `aws_secret_access_key` (and optionally
+     `aws_session_token`), as AWS writes it; it becomes `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (and
+     `AWS_SESSION_TOKEN`) for the AWS CLI.
+   - GCP: the value is a Google OAuth access token for the service account Thanos uses, or a JSON object with an
+     `access_token` field. It becomes `CLOUDSDK_AUTH_ACCESS_TOKEN` for gcloud and `GOOGLE_OAUTH_ACCESS_TOKEN` for
+     Terraform, which both accept it without a file. A service-account key file is not accepted in this change,
+     because gcloud and Terraform read a key only from a file, and writing the key to a file would store the secret.
+4. For a GCP credential delivered this way, `check` asks the project directly (`gcloud projects describe`), because
+   `gcloud auth list` lists no account when gcloud uses an access token from the environment.
+5. When the credential was not delivered (neither variable is set or non-empty), for example because Thanos is not
+   running inside a factory run, or the factory did not deliver it because it is missing or refused, `check` reports
+   **not reachable** with the reason, naming the reference and the variable names it looked for, and readiness reports
+   **Not reachable**. When the delivered value is not in a form Thanos can use, `check` reports **not reachable** and
+   says which form is expected, without repeating the value. When the cloud refuses the credential, `check` reports
+   **not reachable** with the cloud's reason. A `keymaster:` reference is never reported **Not checked** because it is
+   held in Keymaster; **Not checked** stays only for a cloud CLI that is not installed where Thanos runs.
+6. Secret values are never printed, logged, recorded or written to a file. Output names the reference and the
+   variable names only. Any delivered value, and any part of an AWS JSON value, that appears in cloud CLI output is
+   replaced with `[redacted]` before it is shown or recorded, even when it does not look like a known secret shape.
+7. Every Thanos command that runs a cloud CLI (`check`, `plan`, `apply`, `deploy`, `destroy`, `cicd`) resolves a
+   `keymaster:` reference the same way. The other reference forms behave as before.
