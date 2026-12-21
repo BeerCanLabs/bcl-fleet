@@ -90,9 +90,12 @@ function assertPlain(r: { status: number; text: string }, error: string, dir: st
   assert.ok(!r.text.includes(dir) && !r.text.includes('/tmp/') && !/EACCES|EISDIR|EPERM|EROFS/.test(r.text) && !/\n\s+at /.test(r.text), 'no path, file system code or stack: ' + r.text);
 }
 
+// Permission checks do not stop root, so the cases that make a folder or file read-only are skipped as root.
+const notRoot = { skip: process.getuid?.() === 0 };
+
 for (const warm of [false, true]) {
   const tag = warm ? 'while running' : 'before start';
-  test(`(${tag}) a read-only data folder: failed writes answer 500 data_folder_unwritable without the file path, and nothing changes`, async () => {
+  test(`(${tag}) a read-only data folder: failed writes answer 500 data_folder_unwritable without the file path, and nothing changes`, notRoot, async () => {
     const { dir, portal } = await setup(warm);
     try {
       const before = snapshot(dir);
@@ -141,7 +144,7 @@ test('another failed write (approvals.json.tmp is a directory): the epic approve
   }
 });
 
-test('a grooming folder that cannot be written: proposing and the epic approve answer 500 data_folder_unwritable without the file path', async () => {
+test('a grooming folder that cannot be written: proposing and the epic approve answer 500 data_folder_unwritable without the file path', notRoot, async () => {
   const { dir, portal } = await setup(true);
   const g = join(dir, 'grooming');
   try {
@@ -157,7 +160,7 @@ test('a grooming folder that cannot be written: proposing and the epic approve a
   }
 });
 
-test('a grooming record that cannot be read when the portal first loads it answers 500 data_folder_unreadable without the file path', async () => {
+test('a grooming record that cannot be read when the portal first loads it answers 500 data_folder_unreadable without the file path', notRoot, async () => {
   const { dir, portal } = await setup(false);
   const rec = join(dir, 'grooming', id + '.json');
   try {
