@@ -235,3 +235,70 @@ test('the grooming command-line tool still keeps and reads a product with --data
   assert.ok(existsSync(join(dataDir, 'grooming', 'widget-shop.json')));
   assert.ok(!existsSync(join(dataDir, 'approvals.json')), 'the command-line tool does not write approvals.json');
 });
+
+test('when only the grooming record cannot be written, a failed grooming approval, propose or breakdown changes nothing', { skip: process.getuid?.() === 0 }, async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'portal-grooming-record-ro-'));
+  let portal = await startPortal(dataDir);
+  const gdir = join(dataDir, 'grooming');
+  try {
+    const h = await signIn(portal.base, 'pat.po');
+    await register(portal.base, h);
+    assert.equal((await call(portal.base, 'POST', P + '/grooming/propose', h, { prd })).status, 201);
+    const approvalsBefore = readFileSync(join(dataDir, 'approvals.json'), 'utf8');
+    chmodSync(gdir, 0o500);
+    try {
+      const ap = await call(portal.base, 'POST', P + '/grooming/epics/1/approve', h, { role: 'product_owner' });
+      assert.ok(ap.status >= 500, 'epic approval refused: ' + ap.status + ' ' + ap.text);
+      const again = await call(portal.base, 'POST', P + '/grooming/propose', h, { prd, start_number: 10 });
+      assert.ok(again.status >= 500, 'propose refused: ' + again.status + ' ' + again.text);
+    } finally {
+      chmodSync(gdir, 0o700);
+    }
+    for (const item of ['epic-1', 'map-1']) {
+      const a = await call(portal.base, 'GET', P + '/items/' + item + '/approvals', h);
+      assert.equal(a.json.approvals.length, 0, item + ' has no approval from the failed request: ' + a.text);
+    }
+    assert.equal((await call(portal.base, 'GET', P + '/items/epic-10', h)).status, 404, 'no item from the failed propose');
+    assert.equal(readFileSync(join(dataDir, 'approvals.json'), 'utf8'), approvalsBefore, 'approvals.json unchanged');
+
+    // A breakdown whose record cannot be written is not shown afterwards.
+    assert.equal((await call(portal.base, 'POST', P + '/grooming/epics/1/approve', h, { role: 'product_owner' })).status, 201);
+    chmodSync(gdir, 0o500);
+    try {
+      const b = await call(portal.base, 'POST', P + '/grooming/epics/1/breakdown', h, {});
+      assert.ok(b.status >= 500, 'breakdown refused: ' + b.status + ' ' + b.text);
+    } finally {
+      chmodSync(gdir, 0o700);
+    }
+    const g = await call(portal.base, 'GET', P + '/grooming', h);
+    assert.deepEqual(Object.keys(g.json.breakdowns ?? {}), [], 'no breakdown kept in memory: ' + g.text.slice(0, 200));
+  } finally {
+    chmodSync(gdir, 0o700);
+    await stopPortal(portal.child);
+  }
+  portal = await startPortal(dataDir);
+  try {
+    const h = await signIn(portal.base, 'pat.po');
+    const g = await call(portal.base, 'GET', P + '/grooming', h);
+    assert.deepEqual(Object.keys(g.json.breakdowns ?? {}), []);
+    assert.equal((await call(portal.base, 'GET', P + '/items/epic-10', h)).status, 404);
+  } finally {
+    await stopPortal(portal.child);
+  }
+});
+
+test('an approvals.json the portal cannot read stops the start with one plain message, without a stack trace', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'portal-grooming-bad-plain-'));
+  writeFileSync(join(dataDir, 'approvals.json'), '{not json');
+  const port = await freePort();
+  const env: NodeJS.ProcessEnv = { ...process.env, NODE_TEST_CONTEXT: '', PORTAL_PORT: String(port), PORTAL_DATA_DIR: dataDir };
+  delete env.PORTAL_FACTORY_URL;
+  const child = spawn(process.execPath, [serverTs], { cwd: dataDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let err = '';
+  child.stderr!.on('data', (d) => { err += d; });
+  const code = await new Promise<number | null>((r) => { child.on('exit', (c) => r(c)); setTimeout(() => { child.kill(); r(null); }, 15000); });
+  assert.equal(code, 1, 'exit code; stderr: ' + err);
+  assert.match(err, /approvals\.json cannot be read as JSON/);
+  assert.doesNotMatch(err, /\n\s+at /, 'no stack trace: ' + err);
+  assert.equal(readFileSync(join(dataDir, 'approvals.json'), 'utf8'), '{not json');
+});

@@ -68,6 +68,25 @@ export class GroomingWorkspace {
     return snap.grooming;
   }
 
+  /**
+   * Runs a grooming change. If it fails after changing this product's items or approvals (for example because the
+   * grooming record could not be written), those items and approvals are put back as they were, so a failed request
+   * changes nothing (docs/guided-setup.md, "Grooming records and recorded approvals survive a portal restart").
+   */
+  private keepingApprovalsOnFailure<T>(productId: string, change: () => T): T {
+    const before = this.approvals.exportProduct(productId);
+    try {
+      return change();
+    } catch (err) {
+      try {
+        this.approvals.restoreProduct(productId, before);
+      } catch {
+        // The restored approvals could not be written; the original failure is reported.
+      }
+      throw err;
+    }
+  }
+
   private save(record: ProductGrooming): void {
     const file = this.fileFor(record.productId);
     if (!file || !this.dataDir) {
@@ -86,6 +105,16 @@ export class GroomingWorkspace {
   }
 
   propose(opts: {
+    productId: string;
+    prd: string;
+    team: TeamMember[];
+    approval_rule: { roles: string[] };
+    start_number?: number;
+  }): ProductGrooming {
+    return this.keepingApprovalsOnFailure(opts.productId, () => this.proposeNow(opts));
+  }
+
+  private proposeNow(opts: {
     productId: string;
     prd: string;
     team: TeamMember[];
@@ -141,6 +170,16 @@ export class GroomingWorkspace {
     version: number;
     role?: string;
   }): RecordedApproval {
+    return this.keepingApprovalsOnFailure(opts.productId, () => this.approveNow(opts));
+  }
+
+  private approveNow(opts: {
+    productId: string;
+    itemId: string;
+    actor: string;
+    version: number;
+    role?: string;
+  }): RecordedApproval {
     const record = this.load(opts.productId);
     if (!record) throw new GroomingError('grooming_not_found', [`no grooming for ${opts.productId}`]);
     const input: ApprovalInput = { memberId: opts.actor, role: opts.role, version: opts.version };
@@ -161,6 +200,15 @@ export class GroomingWorkspace {
     actor: string;
     role?: string;
   }): { epic: RecordedApproval; map: RecordedApproval; move_on: MoveOnCheck } {
+    return this.keepingApprovalsOnFailure(opts.productId, () => this.approveEpicNow(opts));
+  }
+
+  private approveEpicNow(opts: {
+    productId: string;
+    epicNumber: number;
+    actor: string;
+    role?: string;
+  }): { epic: RecordedApproval; map: RecordedApproval; move_on: MoveOnCheck } {
     const record = this.load(opts.productId);
     if (!record) throw new GroomingError('grooming_not_found', [`no grooming for ${opts.productId}`]);
     const epicId = epicItemId(opts.epicNumber);
@@ -168,14 +216,14 @@ export class GroomingWorkspace {
     const epicItem = this.approvals.getItem(opts.productId, epicId);
     const mapItem = this.approvals.getItem(opts.productId, mapId);
     if (!epicItem || !mapItem) throw new GroomingError('item_not_found', [`epic #${opts.epicNumber} was not found`]);
-    const epic = this.approve({
+    const epic = this.approveNow({
       productId: opts.productId,
       itemId: epicId,
       actor: opts.actor,
       version: epicItem.version,
       role: opts.role,
     });
-    const map = this.approve({
+    const map = this.approveNow({
       productId: opts.productId,
       itemId: mapId,
       actor: opts.actor,
@@ -210,15 +258,17 @@ export class GroomingWorkspace {
       epicNumber,
       repo: record.repo,
     });
-    record.breakdowns[String(epicNumber)] = breakdown;
-    this.save(record);
+    const next: ProductGrooming = { ...record, breakdowns: { ...record.breakdowns, [String(epicNumber)]: breakdown } };
+    this.save(next);
     return breakdown;
   }
 
   bumpItem(productId: string, itemId: string, version: number): void {
     const record = this.load(productId);
     if (!record) throw new GroomingError('grooming_not_found', [`no grooming for ${productId}`]);
-    this.approvals.putItem(productId, itemId, version);
-    this.save(record);
+    this.keepingApprovalsOnFailure(productId, () => {
+      this.approvals.putItem(productId, itemId, version);
+      this.save(record);
+    });
   }
 }

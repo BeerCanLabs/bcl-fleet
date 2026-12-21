@@ -107,6 +107,15 @@ export class InMemoryApprovalStore {
     this.applySnapshot(productId, snapshot);
   }
 
+  /**
+   * Puts one product's items and approvals back to an earlier snapshot, in memory only. The grooming workspace uses it
+   * to undo a change whose grooming record could not be written (docs/guided-setup.md, "Grooming records and recorded
+   * approvals survive a portal restart").
+   */
+  restoreProduct(productId: string, snapshot: { items: GroomingItem[]; approvals: Record<string, RecordedApproval[]> }): void {
+    this.replaceProduct(productId, snapshot);
+  }
+
   /** Adds the snapshot's items that are not kept yet, and its approvals for items that had none. */
   protected addMissing(productId: string, snapshot: { items: GroomingItem[]; approvals: Record<string, RecordedApproval[]> }): boolean {
     let added = false;
@@ -146,7 +155,11 @@ export class InMemoryApprovalStore {
 type ProductApprovals = { items: GroomingItem[]; approvals: Record<string, RecordedApproval[]> };
 
 /** A stored approvals file the portal cannot read is left unchanged, and the portal does not start with it. */
-export class ApprovalsFileError extends Error {}
+export class ApprovalsFileError extends Error {
+  constructor(message: string) {
+    super(message + '. The portal did not start, and the file was left unchanged. Fix or restore the file, then start the portal again.');
+  }
+}
 
 /**
  * Grooming items and recorded approvals kept in one JSON file, <dataDir>/approvals.json, so they survive a
@@ -233,6 +246,12 @@ export class FileApprovalStore extends InMemoryApprovalStore {
 
   override importProduct(productId: string, snapshot: ProductApprovals): void {
     this.persistChange(productId, () => { super.replaceProduct(productId, snapshot); });
+  }
+
+  override restoreProduct(productId: string, snapshot: ProductApprovals): void {
+    super.restoreProduct(productId, snapshot);
+    // Write the restored state back to approvals.json. A failure here is ignored so the original failure is reported.
+    this.write();
   }
 
   /** Adds items and approvals from a grooming record that are not kept yet; returns true when something was added. */
