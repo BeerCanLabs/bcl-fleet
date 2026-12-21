@@ -2256,6 +2256,15 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         // Grooming reads and writes need a signed-in session. The actor is the signed-in person.
         if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
         const actor = session.principal;
+        // Only a signed-in member of the product's team proposes, approves an epic or breaks down an epic for it
+        // (docs/guided-setup.md, "Only the product team proposes, approves and breaks down a product's grooming").
+        // Anyone else gets the same 404 as on the item routes, before the body is read, and nothing changes.
+        const groomingWrite =
+          req.method === 'POST' &&
+          ((parts[4] === 'propose' && parts.length === 5) ||
+            (parts[4] === 'epics' && (parts[6] === 'approve' || parts[6] === 'breakdown') && parts.length === 7));
+        if (groomingWrite && !actorOnTeam(actor, product.team ?? []))
+          return send(res, 404, { error: 'product_not_found' });
         if (req.method === 'POST' && parts[4] === 'propose' && parts.length === 5) {
           const input = (await body(req)) as { prd?: string; start_number?: number };
           const record = grooming.propose({
