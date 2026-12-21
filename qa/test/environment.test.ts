@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { validateEnvironment, writeEnvironment } from '../../thanos/src/record.ts';
 import { apply } from '../../thanos/src/provision.ts';
 import { deploy } from '../../thanos/src/deploy.ts';
-import { localStopHosting } from '../../thanos/src/local.ts';
+import { destroy as destroyLocal } from '../../thanos/src/provision.ts';
 import { runTessaOnEnvironment } from '../src/environment.ts';
 import { setupTessa } from '../src/setup.ts';
 
@@ -73,7 +73,7 @@ test('Tessa runs browser checks and the database integration check against the e
     const notes = await (await fetch(new URL('/api/notes', d2.url!))).json() as { notes: Array<{ text: string }> };
     assert.ok(notes.notes.some((n) => n.text.startsWith('tessa-integration-')), 'notes persist across deploys');
   } finally {
-    await localStopHosting(dir, env);
+    await destroyLocal(dir, env);
   }
 });
 
@@ -100,7 +100,7 @@ test('a build whose database is unreachable is recorded as a failed deploy, and 
     assert.equal(out.result.overall, 'fail');
     assert.match(out.environment.reason!, /failed: the deployed build answers, but its database is not reachable/);
   } finally {
-    await localStopHosting(dir, env);
+    await destroyLocal(dir, env);
     rmSync(broken, { recursive: true, force: true });
   }
 });
@@ -134,7 +134,7 @@ test('review #116: Tessa fails when the running build reports a different commit
   try {
     const d = await deploy({ stateDir: dir, env, sha: SHA, buildDir: sample });
     assert.equal(d.status, 'deployed', d.reason);
-    await localStopHosting(dir, env);
+    await destroyLocal(dir, env);
     const port = new URL(d.url!).port;
     other = spawn(process.execPath, ['server.ts'], { cwd: sample, stdio: 'ignore', env: { ...process.env, PORT: port, NOTES_DB: join(dir, 'other.sqlite'), BUILD_SHA: 'f'.repeat(40) } });
     for (let i = 0; i < 40; i++) { try { await fetch(new URL('/health', d.url!)); break; } catch { await new Promise((r) => setTimeout(r, 250)); } }
@@ -143,6 +143,6 @@ test('review #116: Tessa fails when the running build reports a different commit
     assert.match(out.environment.reason!, /running build reports commit f{40}, not the pull request head c{40}/);
   } finally {
     other?.kill('SIGTERM');
-    await localStopHosting(dir, env);
+    await destroyLocal(dir, env);
   }
 });

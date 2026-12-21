@@ -7,7 +7,8 @@
 //   node thanos/cli.ts destroy --product <id> [--allow-real-cloud]
 //   node thanos/cli.ts deploy --product <id> --sha <40 hex> [--build-dir <dir> | --image <image>] [--pr <n>] [--allow-real-cloud]
 //   node thanos/cli.ts deployment --product <id>
-//   node thanos/cli.ts cicd --product <id> [--out <dir>]
+//   node thanos/cli.ts cicd --product <id> [--out <dir>] [--create [--repo <owner/repo>] [--branch <name>] [--allow-real-cloud] | --status]
+//   deploy also takes [--repo <owner/repo>] to post the deploy record on the pull request (--pr <n>) with Thanos's GitHub App
 //   node thanos/cli.ts readiness [--product <id>]
 // Prints names and references only, never secret values.
 
@@ -17,6 +18,8 @@ import { awsBuildspec, gcpCloudBuild } from './cicd.ts';
 import { deploy } from './deploy.ts';
 import { apply, checkCredential, destroy, loadEnvironment, plan } from './provision.ts';
 import { readiness } from './readiness.ts';
+import { cicdStatus, createCicdJob } from './cicd-job.ts';
+import { postDeployRecord } from './pr-post.ts';
 import { defaultStateDir, readDeployment, readEnvironment, readInfra, validateEnvironment, writeEnvironment } from './record.ts';
 
 const argv = process.argv.slice(2);
@@ -93,7 +96,11 @@ async function main(): Promise<number> {
     const env = await loadEnvironment(stateDir, need('product'));
     const pr = flag('pr') ? Number(flag('pr')) : undefined;
     const r = await deploy({ stateDir, env, sha: need('sha'), pr, buildDir: flag('build-dir') ? resolve(flag('build-dir')!) : undefined, image: flag('image'), allowRealCloud: flags.get('allow-real-cloud') === true });
-    out(r);
+    const repo = flag('repo');
+    if (repo && (pr || r.sha)) {
+      const posted = await postDeployRecord(repo, pr, r);
+      out({ ...r, pullRequest: posted });
+    } else out(r);
     return r.status === 'deployed' ? 0 : 1;
   }
   if (cmd === 'deployment') {
@@ -109,7 +116,20 @@ async function main(): Promise<number> {
     await mkdir(dir, { recursive: true });
     const files = env.cloud === 'gcp' ? { 'cloudbuild.yaml': gcpCloudBuild(env) } : { 'buildspec-deploy.yml': awsBuildspec(env) };
     for (const [f, body] of Object.entries(files)) await writeFile(join(dir, f), body);
-    out({ written: Object.keys(files).map((f) => join(dir, f)), cicd: env.cloud === 'gcp' ? 'cloud-build' : env.cloud === 'aws' ? 'codebuild' : 'local (AWS CodeBuild template shown)' });
+    const written = Object.keys(files).map((f) => join(dir, f));
+    if (flags.get('status') === true) {
+      const st = await cicdStatus(stateDir, env);
+      out({ written, cicdJob: st });
+      return st.status === 'exists' ? 0 : 1;
+    }
+    if (flags.get('create') === true) {
+      const repo = flag('repo');
+      if (repo && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) { console.error('--repo must be owner/repo'); return 2; }
+      const job = await createCicdJob(stateDir, env, { repo, branch: flag('branch'), allowRealCloud: flags.get('allow-real-cloud') === true });
+      out({ written, cicdJob: job });
+      return job.status === 'failed' ? 1 : 0;
+    }
+    out({ written, cicd: env.cloud === 'gcp' ? 'cloud-build' : env.cloud === 'aws' ? 'codebuild' : 'local (AWS CodeBuild template shown)' });
     return 0;
   }
   if (cmd === 'readiness') {

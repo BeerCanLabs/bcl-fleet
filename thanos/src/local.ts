@@ -1,17 +1,18 @@
-// Local cloud fake (docs/thanos-environments.md section 3): the same parts as the AWS and GCP stacks,
-// created on this machine. Networking is a loopback port, the database is a SQLite file, the image store is
-// a builds directory, and hosting is a Node process running the deployed build.
+// Local cloud fake (docs/thanos-environments.md sections 3 and 4c): the same parts as the AWS and GCP stacks,
+// created on this machine. Networking is a loopback port, the database is a PostgreSQL cluster for this product
+// environment, the image store is a builds directory, and hosting is a Node process running the deployed build.
 
 import { spawn } from 'node:child_process';
-import { cp, mkdir, readFile, rm, writeFile, access } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { cp, mkdir, readFile, rm, writeFile, access, readdir, chmod } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { localDir, readInfra, resourcePrefix, writeInfra, type EnvironmentRecord, type InfraRecord } from './record.ts';
+import { run } from './exec.ts';
 
 export const LOCAL_RESOURCES = [
   { kind: 'local:network', name: 'loopback-port', purpose: 'networking: loopback port' },
-  { kind: 'local:database', name: 'sqlite', purpose: 'database: SQLite file' },
+  { kind: 'local:database', name: 'postgresql', purpose: 'database: PostgreSQL cluster' },
   { kind: 'local:image-store', name: 'builds', purpose: 'image store: builds directory' },
   { kind: 'local:hosting', name: 'node-process', purpose: 'hosting: Node process' },
 ];
@@ -32,24 +33,86 @@ export function freePort(): Promise<number> {
   });
 }
 
+/** Directory holding the PostgreSQL server programs (initdb, pg_ctl, postgres), or undefined when not installed. */
+export async function findPgBin(env: NodeJS.ProcessEnv = process.env): Promise<string | undefined> {
+  const candidates: string[] = [];
+  // BCL_PG_BIN names the only directory searched, so a wrong value is reported, not silently replaced.
+  if (env.BCL_PG_BIN) return (await exists(join(env.BCL_PG_BIN, 'initdb'))) && (await exists(join(env.BCL_PG_BIN, 'pg_ctl'))) ? env.BCL_PG_BIN : undefined;
+  for (const d of (env.PATH ?? '').split(':')) if (d) candidates.push(d);
+  try {
+    const versions = (await readdir('/usr/lib/postgresql')).sort().reverse();
+    for (const v of versions) candidates.push(join('/usr/lib/postgresql', v, 'bin'));
+  } catch { /* not a Debian-style install */ }
+  for (const c of candidates) if (await exists(join(c, 'initdb')) && await exists(join(c, 'pg_ctl'))) return c;
+  return undefined;
+}
+
+export const PG_MISSING = 'the PostgreSQL server programs (initdb, pg_ctl) are not installed on this machine; the local cloud fake uses PostgreSQL as its database. Install PostgreSQL (for example the postgresql package) or set BCL_PG_BIN to its bin directory';
+
+interface PgSettings { port: number; password: string }
+
+/** Database settings of the local PostgreSQL cluster. The password stays in a private file, never in records. */
+async function readPgSettings(dir: string): Promise<PgSettings | undefined> {
+  try { return JSON.parse(await readFile(join(dir, 'pg.json'), 'utf8')) as PgSettings; } catch { return undefined; }
+}
+
+async function pgRunning(bin: string, dir: string): Promise<boolean> {
+  const r = await run(join(bin, 'pg_ctl'), ['status', '-D', join(dir, 'pgdata')], { timeoutMs: 20_000 });
+  return r.code === 0;
+}
+
+async function startPg(bin: string, dir: string, port: number): Promise<void> {
+  if (await pgRunning(bin, dir)) return;
+  const r = await run(join(bin, 'pg_ctl'), ['start', '-w', '-t', '60', '-D', join(dir, 'pgdata'), '-l', join(dir, 'postgres.log'),
+    '-o', '-p ' + port + ' -c listen_addresses=127.0.0.1 -c unix_socket_directories=' + dir + ' -c fsync=off'], { timeoutMs: 90_000 });
+  if (r.code !== 0) throw new Error('the local PostgreSQL cluster did not start: ' + (r.stderr || r.stdout).trim().split('\n').slice(-3).join(' '));
+}
+
+async function stopPg(dir: string): Promise<void> {
+  const bin = await findPgBin();
+  if (!bin || !(await exists(join(dir, 'pgdata')))) return;
+  if (await pgRunning(bin, dir)) await run(join(bin, 'pg_ctl'), ['stop', '-m', 'fast', '-w', '-D', join(dir, 'pgdata')], { timeoutMs: 60_000 });
+}
+
 export async function localPlan(stateDir: string, env: EnvironmentRecord) {
   const infra = await readInfra(stateDir, env.product, env.environment);
   return LOCAL_RESOURCES.map((r) => ({ ...r, action: infra ? 'no change' : 'create' }));
 }
 
 export async function localApply(stateDir: string, env: EnvironmentRecord): Promise<InfraRecord> {
+  const bin = await findPgBin();
+  if (!bin) throw new Error(PG_MISSING);
   const dir = localDir(stateDir, env.product, env.environment);
   await mkdir(join(dir, 'builds'), { recursive: true });
-  const dbFile = join(dir, 'database.sqlite');
-  const db = new DatabaseSync(dbFile);
-  db.exec('CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL, created_at TEXT NOT NULL)');
-  db.close();
   const existing = await readInfra(stateDir, env.product, env.environment);
+
+  // Database: a PostgreSQL cluster for this product environment.
+  let pg = await readPgSettings(dir);
+  if (!pg || !(await exists(join(dir, 'pgdata', 'PG_VERSION')))) {
+    pg = { port: await freePort(), password: randomBytes(18).toString('base64url') };
+    await rm(join(dir, 'pgdata'), { recursive: true, force: true });
+    const pwFile = join(dir, '.initpw');
+    await writeFile(pwFile, pg.password + '\n', { mode: 0o600 });
+    const init = await run(join(bin, 'initdb'), ['-D', join(dir, 'pgdata'), '-U', 'app', '--pwfile', pwFile, '--auth=scram-sha-256', '-E', 'UTF8', '--no-locale'], { timeoutMs: 120_000 });
+    await rm(pwFile, { force: true });
+    if (init.code !== 0) throw new Error('could not create the local PostgreSQL cluster: ' + (init.stderr || init.stdout).trim().split('\n').slice(-2).join(' '));
+    await writeFile(join(dir, 'pg.json'), JSON.stringify(pg), { mode: 0o600 });
+    await chmod(join(dir, 'pg.json'), 0o600);
+  }
+  await startPg(bin, dir, pg.port);
+  const createdb = await run(join(bin, 'psql').replace(/psql$/, 'psql'), ['-h', '127.0.0.1', '-p', String(pg.port), '-U', 'app', '-d', 'postgres', '-tAc', "SELECT 1 FROM pg_database WHERE datname = 'app'"],
+    { env: { ...process.env, PGPASSWORD: pg.password }, timeoutMs: 30_000 });
+  if (createdb.code !== 0) throw new Error('the local PostgreSQL cluster does not answer');
+  if (createdb.stdout.trim() !== '1') {
+    const c = await run(join(bin, 'createdb'), ['-h', '127.0.0.1', '-p', String(pg.port), '-U', 'app', 'app'], { env: { ...process.env, PGPASSWORD: pg.password }, timeoutMs: 30_000 });
+    if (c.code !== 0) throw new Error('could not create the local database app: ' + (c.stderr || c.stdout).trim());
+  }
+
   const port = existing?.port ?? await freePort();
   const p = resourcePrefix(env.product, env.environment);
   const record: InfraRecord = {
     product: env.product, environment: env.environment, cloud: 'local', stack: env.stack, port,
-    resources: LOCAL_RESOURCES.map((r) => ({ kind: r.kind, name: `${p}-${r.name}`, id: r.name === 'loopback-port' ? `127.0.0.1:${port}` : join(dir, r.name === 'sqlite' ? 'database.sqlite' : r.name === 'builds' ? 'builds' : 'server.pid') })),
+    resources: LOCAL_RESOURCES.map((r) => ({ kind: r.kind, name: p + '-' + r.name, id: r.name === 'loopback-port' ? '127.0.0.1:' + port : r.name === 'postgresql' ? '127.0.0.1:' + pg!.port : join(dir, r.name === 'builds' ? 'builds' : 'server.pid') })),
     appliedAt: new Date().toISOString(),
   };
   await writeInfra(stateDir, record);
@@ -76,9 +139,11 @@ export async function localStopHosting(stateDir: string, env: EnvironmentRecord)
 }
 
 export async function localDestroy(stateDir: string, env: EnvironmentRecord): Promise<void> {
+  const dir = localDir(stateDir, env.product, env.environment);
   await localStopHosting(stateDir, env);
-  await rm(localDir(stateDir, env.product, env.environment), { recursive: true, force: true });
-  await rm(join(stateDir, 'environments', env.product, 'infra', `${env.environment}.json`), { force: true });
+  await stopPg(dir);
+  await rm(dir, { recursive: true, force: true });
+  await rm(join(stateDir, 'environments', env.product, 'infra', env.environment + '.json'), { force: true });
 }
 
 export interface HealthResult { ok: boolean; status?: number; body?: Record<string, unknown>; reason?: string }
@@ -97,13 +162,23 @@ export async function checkHealth(url: string, timeoutMs = 5000): Promise<Health
 /** Deploy a build directory (must contain server.ts) to the local environment and wait for health. */
 export async function localDeploy(stateDir: string, env: EnvironmentRecord, buildDir: string, sha: string): Promise<{ url: string; databaseReachable: boolean }> {
   const infra = await readInfra(stateDir, env.product, env.environment);
-  if (!infra?.port) throw new Error(`infrastructure for ${env.product}/${env.environment} is not created; run thanos apply first`);
-  if (!(await exists(join(buildDir, 'server.ts')))) throw new Error(`build directory ${buildDir} has no server.ts`);
+  if (!infra?.port) throw new Error('infrastructure for ' + env.product + '/' + env.environment + ' is not created; run thanos apply first');
+  if (!(await exists(join(buildDir, 'server.ts')))) throw new Error('build directory ' + buildDir + ' has no server.ts');
   const dir = localDir(stateDir, env.product, env.environment);
+  const pg = await readPgSettings(dir);
+  const bin = await findPgBin();
+  if (!pg || !bin) throw new Error('the local PostgreSQL database for ' + env.product + '/' + env.environment + ' is not created; run thanos apply first');
+  // The database may have been stopped since apply (for example a machine restart); start it again.
+  await startPg(bin, dir, pg.port);
   // Image store: keep the build by SHA.
   const stored = join(dir, 'builds', sha);
   await rm(stored, { recursive: true, force: true });
   await cp(buildDir, stored, { recursive: true });
+  // Dependencies: a build that names packages but has none installed gets them installed, as a Docker build does.
+  if (await exists(join(stored, 'package.json')) && !(await exists(join(stored, 'node_modules')))) {
+    const npm = await run('npm', [(await exists(join(stored, 'package-lock.json'))) ? 'ci' : 'install', '--omit=dev', '--no-audit', '--no-fund'], { cwd: stored, timeoutMs: 300_000 });
+    if (npm.code !== 0) throw new Error('could not install the build dependencies: ' + (npm.stderr || npm.stdout).trim().split('\n').slice(-2).join(' '));
+  }
   await localStopHosting(stateDir, env);
   // Hosting: run the stored build against the environment database.
   const runDir = join(dir, 'current');
@@ -111,19 +186,19 @@ export async function localDeploy(stateDir: string, env: EnvironmentRecord, buil
   await cp(stored, runDir, { recursive: true });
   const child = spawn(process.execPath, ['server.ts'], {
     cwd: runDir, detached: true, stdio: 'ignore',
-    env: { ...process.env, PORT: String(infra.port), NOTES_DB: join(dir, 'database.sqlite'), BUILD_SHA: sha },
+    env: { ...process.env, PORT: String(infra.port), BUILD_SHA: sha, DB_HOST: '127.0.0.1', DB_PORT: String(pg.port), DB_NAME: 'app', DB_USER: 'app', DB_PASSWORD: pg.password, HOST: '127.0.0.1' },
   });
   child.unref();
   await writeFile(join(dir, 'server.pid'), String(child.pid));
-  const url = `http://127.0.0.1:${infra.port}/`;
+  const url = 'http://127.0.0.1:' + infra.port + '/';
   let last: HealthResult = { ok: false };
   for (let i = 0; i < 40; i++) {
     last = await checkHealth(url, 2000);
     if (last.status !== undefined) break;
     await new Promise((r) => setTimeout(r, 250));
   }
-  if (last.status === undefined) throw new Error(`the deployed build did not answer ${url}health`);
+  if (last.status === undefined) throw new Error('the deployed build did not answer ' + url + 'health');
   const running = last.body?.sha;
-  if (last.ok && typeof running === 'string' && running !== sha) throw new Error(`the running build reports commit ${running}, not the commit being deployed ${sha}`);
+  if (last.ok && typeof running === 'string' && running !== sha) throw new Error('the running build reports commit ' + running + ', not the commit being deployed ' + sha);
   return { url, databaseReachable: last.ok && last.body?.database === 'reachable' };
 }

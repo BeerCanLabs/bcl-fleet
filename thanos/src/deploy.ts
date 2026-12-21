@@ -42,8 +42,8 @@ export async function deploy(input: DeployInput, exec: Exec = run): Promise<Depl
     try {
       const d = await localDeploy(stateDir, env, input.buildDir, sha);
       const r = d.databaseReachable
-        ? record('deployed', d.url, { database: { engine: 'sqlite', reachable: true } })
-        : record('failed', d.url, { reason: 'the deployed build answers, but its database is not reachable', database: { engine: 'sqlite', reachable: false } });
+        ? record('deployed', d.url, { database: { engine: 'postgres', reachable: true } })
+        : record('failed', d.url, { reason: 'the deployed build answers, but its database is not reachable', database: { engine: 'postgres', reachable: false } });
       await writeDeployment(stateDir, r);
       return r;
     } catch (e) {
