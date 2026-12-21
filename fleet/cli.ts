@@ -37,6 +37,7 @@ export async function run(argv: string[], io: {
   try {
     const result = await installFleet({
       factoryUrl: args[0]!,
+      interactive: Boolean(process.stdin.isTTY),
       fleet: loadOptionalFleet(),
       io: {
         say: (t) => io.stdout.write(`${t}\n`),

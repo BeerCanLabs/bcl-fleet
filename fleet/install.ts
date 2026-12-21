@@ -19,6 +19,8 @@ export interface InstallOptions {
   fetchImpl?: typeof fetch;
   io: InstallIo;
   env?: NodeJS.ProcessEnv;
+  /** True when standard input is a terminal, so an interactive sign-in can be completed. */
+  interactive?: boolean;
 }
 
 export interface InstallResult {
@@ -32,6 +34,12 @@ export async function installFleet(opts: InstallOptions): Promise<InstallResult>
   opts.io.say(`Factory: ${origin}`);
 
   let token = opts.token ?? tokenFromEnv(opts.env);
+  if (!token && !opts.interactive) {
+    // No token and no terminal: never start a sign-in that waits for a person.
+    opts.io.err(`The factory session is missing for ${origin}: no FACTORY_TOKEN is set. `
+      + `Set FACTORY_TOKEN (or FACTORY_OPERATOR_TOKEN), or run node fleet/cli.ts ${origin} from a terminal to sign in. Nothing was written.`);
+    return { code: 1 };
+  }
   if (!token) {
     const discovery = await discoverAuth(origin, fetchImpl);
     token = await deviceCodeSignIn(discovery, opts.io, fetchImpl);
@@ -66,6 +74,7 @@ export async function installFleet(opts: InstallOptions): Promise<InstallResult>
     request,
     env: opts.env,
     fetch: fetchImpl,
+    tokens: [bearer],
     oneCommand: {
       company: opts.fleet?.company,
       say: (t) => opts.io.say(t),
