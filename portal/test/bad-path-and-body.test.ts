@@ -174,3 +174,18 @@ test('a valid JSON body still registers, an empty body still gets the validation
     assert.notEqual(JSON.parse(empty.text).error, 'invalid_json');
   } finally { r.close(); }
 });
+
+test('review of #152: with no factory configured, a malformed JSON body on the development sign-in route is refused with 400, and form and valid JSON sign-in still work', async () => {
+  const r = await rig(false);
+  try {
+    const bad = await raw(r.base, 'POST', '/auth/login', { 'content-type': 'application/json' }, '{bad');
+    assert.equal(bad.status, 400, bad.text);
+    assert.deepEqual(JSON.parse(bad.text), { error: 'invalid_json', errors: ['the request body must be JSON'] });
+    const form = await r.signIn();
+    assert.ok(form, 'development sign-in form still creates a session');
+    const js = await raw(r.base, 'POST', '/auth/login', { 'content-type': 'application/json' }, JSON.stringify({ principal: 'user:dale.sackrider' }));
+    assert.equal(js.status, 303, js.text);
+    const list = await raw(r.base, 'GET', '/api/products');
+    assert.equal(list.status, 200, list.text);
+  } finally { r.close(); }
+});

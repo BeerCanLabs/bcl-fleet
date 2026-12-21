@@ -1070,7 +1070,8 @@ export function createPortal(deps: PortalDeps) {
         let principal = '';
         let returnTo = '/ui/setup';
         if (ctype.includes('application/json')) {
-          const parsed = raw ? JSON.parse(raw) as { principal?: string; returnTo?: string } : {};
+          // Review of #152: a body that is not valid JSON gets 400 invalid_json, not a server error.
+          const parsed = raw ? parseJsonBody(raw) as { principal?: string; returnTo?: string } : {};
           principal = String(parsed.principal ?? '').trim();
           returnTo = safeReturnTo(parsed.returnTo ?? null);
         } else {
