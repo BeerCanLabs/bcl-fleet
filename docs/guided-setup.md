@@ -137,8 +137,7 @@ The intended behavior, on a portal pointed at a factory, when a fleet admin read
    list names agents, states and models, never a token.
 6. **Check again** reads the factory again.
 
-On #148, run on December 21, 2026 at about 3:09 AM MST in the same way, with the portal started as it runs from #148,
-as it runs:
+On #148, run on December 21, 2026 at about 3:09 AM MST in the same way, with the portal started as it runs on #148:
 
 - With all six agents `SLEEPING` with the approved model, and Chuck Finley registered, the readiness list said
   "Ready: all six fleet agents are set up to run, each with an approved model (Flow acme-flow, Archie acme-archie,
