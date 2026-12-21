@@ -1695,3 +1695,29 @@ The intended behavior, in addition to the points above:
    work on it as they do on a record whose `approvals` has `items`.
 9. Unchanged: a record written by the portal or the grooming command-line tool always has `approvals` with `items` and
    `approvals`, and is read as before.
+
+Checked after the review fix, on December 21, 2026 at about 3:54 PM to 3:58 PM MST, in the same way, in development
+sign-in and in factory sign-in mode with a local factory fake, after a restart and while running:
+
+- A grooming record with no `approvals` copy: `GET /api/products/pantry-list/grooming`, the epic approve, the breakdown
+  and propose each answered 500 `grooming_file_unreadable` with the plain message, with no JavaScript message. The
+  grooming command-line tool's `list`, `approve`, `breakdown` and `propose --product pantry-list` each exited 1 with
+  `grooming_file_unreadable:` and the same plain message. After the portal propose and after the command-line tool's
+  propose, the record was byte for byte as it was.
+- A grooming record whose `approvals` is `{}`: the portal read (200), approved (201), broke down (200) and proposed (201)
+  it. The grooming command-line tool's `list`, `approve`, `breakdown` and `propose --product pantry-list` each exited 0.
+- The 8 bad records checked before were answered as before, and records written by the portal and by the grooming
+  command-line tool, including after epic approvals and a breakdown, were read as before, after a restart and while
+  running. A grooming record that is a directory, or that cannot be read because of file permissions, still answered 500
+  `data_folder_unreadable` without the file path.
+
+The portal tests add 2 cases for this review fix in `portal/test/grooming-record-unreadable.test.ts`, both of which fail
+on `02d5919`. After the fix, the portal suite passed 733 of 733, installer 124 of 124, fleet 73 of 73, QA 30 of 30 and
+Thanos 25 of 25, and the portal, installer and QA typechecks passed.
+
+Still open, not changed by this branch: the grooming command-line tool prints the file path on disk when a grooming
+record cannot be read because of a file system error, such as `cli list` exiting 1 with `EACCES: EACCES: permission
+denied, open '<data folder>/grooming/pantry-list.json'` and `cli propose` with `prd_invalid:` and the same error. The
+portal answers that case 500 `data_folder_unreadable` without the path. A record with no `breakdowns` is answered as
+unreadable on this branch, where on `main` the portal read, approved and broke it down; neither the portal nor the
+command-line tool writes a record without `breakdowns`.
