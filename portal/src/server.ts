@@ -20,6 +20,7 @@ import { KeptFileError } from './kept-file.ts';
 import { FileProductRegistry, InMemoryProductRegistry, RegistryFileError, slugify, type FlowRunRecord, type Product } from './registry/product.ts';
 import { type TeamMember } from './registry/product.ts';
 import { GroomingWorkspace } from './grooming/workspace.ts';
+import { actorOnTeam } from './grooming/gate.ts';
 import { formatBreakdown } from './grooming/breakdown.ts';
 import { isProductMember } from './intake/access.ts';
 import { ArchieIntakeStore, IntakeError, type ArchieSession } from './intake/store.ts';
@@ -2200,6 +2201,11 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
 
       if (parts[3] === 'items') {
         if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        // Only a signed-in member of the product's team reads or changes its grooming items and the approvals recorded
+        // on them (docs/guided-setup.md, "Only the product team reads and changes a product's grooming items and recorded
+        // approvals"). Anyone else gets the same 404 as a product they cannot open, and nothing changes.
+        if (!actorOnTeam(session.principal, product.team ?? []))
+          return send(res, 404, { error: 'product_not_found' });
         const team = product.team ?? [];
         const roles = config.approval_rule.roles;
         if (req.method === 'POST' && parts.length === 4) {

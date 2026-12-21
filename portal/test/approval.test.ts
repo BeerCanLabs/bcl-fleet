@@ -259,11 +259,12 @@ test('API: only the product owner or the recorded owner may change the team or t
     assert.ok(!(await teamOf()).some((m) => m.id === 'mallory'));
     assert.deepEqual(await ruleOf(), ['product_owner']);
 
-    // Mallory cannot approve her way in: she is not on the team, so her approval does not count.
-    await fetch(base + '/api/products/widget-shop/items', { method: 'POST', headers: mallory, body: JSON.stringify({ id: 'epic-18', version: 1 }) });
+    // Mallory cannot approve her way in: she is not on the team, so the item routes refuse her (404) and record nothing
+    // (docs/guided-setup.md, "Only the product team reads and changes a product's grooming items and recorded approvals").
+    const malloryItem = await fetch(base + '/api/products/widget-shop/items', { method: 'POST', headers: mallory, body: JSON.stringify({ id: 'epic-18', version: 1 }) });
+    assert.equal(malloryItem.status, 404);
     const fake = await fetch(base + '/api/products/widget-shop/items/epic-18/approvals', { method: 'POST', headers: mallory, body: JSON.stringify({ role: 'product_owner', version: 1 }) });
-    assert.equal(fake.status, 201);
-    assert.equal(((await fake.json()) as { decision: { counts: boolean } }).decision.counts, false);
+    assert.equal(fake.status, 404);
 
     // The signed-in product owner may change both.
     assert.equal((await fetch(base + '/api/products/widget-shop/config', { method: 'PUT', headers: po, body: JSON.stringify({ approval_rule: { roles: ['tech_lead'] } }) })).status, 200);
