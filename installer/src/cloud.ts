@@ -148,14 +148,16 @@ function skillVersionOf(id: string): string {
 
 /**
  * The definition with Thanos's skill chosen for the factory cloud: cloud-deploy on GCP, aws-deploy otherwise.
+ * The choice is made again on every run, whichever of the two the loaded definition lists.
  * Applied after the definition is loaded, so a definition saved by an earlier install is adjusted too.
  */
 export function definitionForCloud(definition: FleetDefinition, cloud: FactoryCloud | 'unknown'): FleetDefinition {
-  if (cloud !== 'gcp') return definition;
+  // Both directions: a definition saved by a GCP install lists cloud-deploy, and is read as aws-deploy on AWS or when the cloud is unknown.
+  const [from, to] = cloud === 'gcp' ? [AWS_THANOS_SKILL, GCP_THANOS_SKILL] : [GCP_THANOS_SKILL, AWS_THANOS_SKILL];
   return {
     ...definition,
     roles: definition.roles.map((r) => r.role === 'thanos'
-      ? { ...r, skills: r.skills.map((k) => (k.id === AWS_THANOS_SKILL ? { id: GCP_THANOS_SKILL, version: skillVersionOf(GCP_THANOS_SKILL) } : k)) }
+      ? { ...r, skills: r.skills.map((k) => (k.id === from ? { id: to, version: skillVersionOf(to) } : k)) }
       : r),
   };
 }

@@ -142,7 +142,7 @@ async function setupReport(transport: FactoryTransport, company: string, definit
 /** Open steps for skill adoptions the factory refused (cloud-deploy on a factory whose catalog does not have it). */
 function refusedSkillLines(steps: Array<{ kind: string; id: string; result: string }>): string {
   const lines = steps.filter((st) => st.kind === 'skill-adopt' && st.result.startsWith('refused')).map((st) =>
-    `Open step: the factory refused the skill adoption on ${st.id} (${st.result.slice('refused '.length).replace(/^\(|\)$/g, '')}). Register and approve the skill in the factory catalog, then run factory fleet upgrade. Thanos's cloud-neutral provisioning and deploy stay the thanos/ commands.`);
+    `Open step: the factory refused the cloud-deploy skill adoption on ${st.id} (${st.result.slice('refused '.length).replace(/^\(|\)$/g, '')}). Register and approve cloud-deploy in the factory catalog, then run factory fleet upgrade. Thanos's cloud-neutral provisioning and deploy stay the thanos/ commands.`);
   return lines.length ? `${lines.join('\n')}\n` : '';
 }
 
@@ -258,7 +258,7 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
     ctx.oneCommand.say(oneCommandSummary(factory, admit.actor, applied.status, applied.humanSteps, `${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${refused}${setup.text}`, code));
     ctx.oneCommand.onResult?.({ code, company: answers.company });
   } else if (!o.json) {
-    out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${setup.text}`);
+    out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${refused}${setup.text}`);
   }
   if (o.json && !ctx.oneCommand) out(io, `${JSON.stringify(report, null, 2)}\n`);
   return code;
