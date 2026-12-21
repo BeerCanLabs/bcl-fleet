@@ -1412,3 +1412,16 @@ On this branch, run on December 21, 2026 at about 11:09 AM MST in the same way, 
 The same cases were run in factory sign-in mode, with a local factory fake, with the same results.
 
 The portal tests add 14 cases; 11 of them fail on `main` at `8910548`.
+
+### Review: a lock held past the wait is answered plainly, without the file path
+
+The review of this branch on December 21, 2026 found that when `approvals.json.lock` was held by another live
+process for longer than the portal waits (15 seconds), a portal write (the epic approve, the item approve, or the
+item version change) answered 500 `EEXIST` with the message `EEXIST: file already exists, open '<data
+folder>/approvals.json.lock'`, which names the lock file's path on disk. Nothing was recorded, and the lock was
+left to the process that held it. The grooming command-line tool's `approve` in the same situation answered exit 1
+`approvals_file_unwritable`, without the path.
+
+The intended behavior: a portal write that cannot get `approvals.json.lock` within the wait answers 500
+`approvals_lock_timeout` with a plain message that says the approvals are being changed by another process and to
+try again, without the file path, and records nothing.
