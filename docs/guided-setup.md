@@ -563,10 +563,12 @@ The intended behavior:
    gives for an id it does not know (404 `repo_not_registered` or `product_not_found` on the routes above), never a server error.
 4. Valid percent-encoding in a cookie or path segment, valid session and login cookies, and every other request keep working as before.
 
-On this branch, run on December 21, 2026 at about 6:10 AM MST in the same way: a request carrying `portal_session=%E0%A4%A`, `%ZZ`, `%` or `%C3%28`
+On `main` since [PR #155](https://github.com/BeerCanLabs/bcl-fleet/pull/155), merged on December 21, 2026 at 6:22 AM MST (reviewed head `81645e5`,
+merge commit `fccf6cb`). On the #155 branch, run on December 21, 2026 at about 6:10 AM MST in the same way: a request carrying `portal_session=%E0%A4%A`, `%ZZ`, `%` or `%C3%28`
 was answered as with no session cookie: `GET /api/fleet` answered 200 (that route needs no sign-in), `GET /ui/setup` and `GET /` answered 401 with the
-sign-in page, and `GET /portal-api/guided-setup` answered 401 `unauthorized` ("sign in required"), where `main` answered 500. The same held with no
-factory configured. A valid session cookie still opened `GET /ui/setup` (200). `GET /auth/callback?code=abc&state=xyz` with `portal_login=%E0%A4%A`
+sign-in page, and `GET /portal-api/guided-setup` answered 401 `unauthorized` ("sign in required"), where `main` before #155 answered 500. With no
+factory configured, the same cookie was also answered as with no session cookie: `GET /ui/setup` answered 401 with the sign-in page, and `GET /`
+answered 200 with the old registration form, which is what `GET /` returns there with no cookie, where `main` before #155 answered 500. A valid session cookie still opened `GET /ui/setup` (200). `GET /auth/callback?code=abc&state=xyz` with `portal_login=%E0%A4%A`
 answered 303, the same as with `portal_login=abc`, and a real factory sign-in still completed. `GET /api/repos/%E0%A4%A/x` and `GET /api/repos/acme/%ZZ`
 answered 404 `repo_not_registered`; `GET /portal-api/thanos-environments/%E0%A4%A`, `PUT /portal-api/thanos-environments/%ZZ` and
 `PUT /api/admin/products/%E0%A4%A/team-repair` answered 404 `product_not_found`, the same as an unknown product id. With the cost module on,
@@ -575,3 +577,24 @@ answered 404 `repo_not_registered`; `GET /portal-api/thanos-environments/%E0%A4%
 Without sign-in, the Thanos environment and team-repair routes still answered 401 before reading the product id, as before. Valid percent-encoding is
 still decoded: `GET /api/repos/acme/pro%62e` and `GET /api/repos/%61cme/probe` answered 200 for `acme/probe`, and
 `GET /portal-api/thanos-environments/probe%2Done` answered 200. The portal tests add 9 cases; 8 of them fail on `main` at `68e47f5`.
+
+## A path with malformed percent-encoding on Tessa's preview server gets a normal answer, not a crash
+
+After #155, one more request can still stop a server. Checked on December 21, 2026 at about 6:24 AM MST on `main` at `fccf6cb`, with Tessa's small
+QA preview server started as `qa/README.md` shows it, `node qa/src/preview.ts fixtures/preview 4173` (a local static server for fixtures and demos,
+`qa/src/preview.ts`):
+
+- `GET /` and `GET /index.html` answered 200, and `GET /nope.html` answered 404 `not found`.
+- `GET /%ZZ` got no answer: the connection was reset, and the preview server process stopped with exit code 1 and
+  `URIError: URI malformed`, thrown by `decodeURIComponent(url.pathname)`. The next `GET /` was refused (connection refused), because the server was
+  gone. `GET /index%ZZ.html`, `GET /a/b/%` and `GET /%E0%A4%A` did the same.
+- The preview server runs in the same process as Tessa's demo (`node qa/src/demo.ts`) and as the QA tests that start it with `startPreview`, so one
+  such request stops that whole run. A browser or a link checker can send such a path by accident.
+
+The intended behavior:
+
+1. A request whose path is not valid percent-encoding gets the preview server's usual answer for a file it does not have, HTTP 404 `not found`,
+   never a crash: the server keeps running and answers the next request.
+2. The path is kept as written when it is not valid percent-encoding, so it is looked up as a file name as written.
+3. Valid percent-encoding in a path is still decoded, and every other request keeps working as before: files, folders (served as `index.html`),
+   `/health`, `/hang`, `/console-error`, 404 for a missing file, and 403 for a path that leaves the served folder.
