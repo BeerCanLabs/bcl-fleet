@@ -145,6 +145,8 @@ The intended behavior, on a portal pointed at a factory:
 6. Install links come from the factory's answer (`installUrl` for each app) when the portal has no app list of its own.
 7. The signed-in person's factory authorization is never sent to the browser, written or logged. With no factory configured, or when a test supplies its own inspector, the check behaves as before.
 
+On this branch, run on December 21, 2026 at about 2:22 AM MST in the same way: guided setup's repo check for `acme/web` answered `verdict: "ok"` ("All of the fleet's apps can work in it") with all six apps `validated`. During the check the portal read the fake's agent list once and each of the six agents' GitHub App installations once, with the signed-in person's factory authorization, which was not sent to the browser. The portal tests add 11 cases for this (`portal/test/factory-github-apps.test.ts`): all six apps validated; the installed company different from the factory host label; `PORTAL_FLEET_COMPANY` set; an app not on the repo, with the install link from the factory; an app missing a minimum permission; an installation on all repositories and repo names in another case; the factory refusing the read with HTTP 403, which gives `unknown`; permissions not reported; the older answer shape; the product's green checks; and an inspector passed in, which is kept. 10 of them fail on `main` at `551dfee`. Before this change, when the repo was not public and no app was validated, the repo check said it couldn't reach the repo even when an app's check could not be confirmed; now a check that could not be confirmed gives `unknown` first. Still open: not yet run against a deployed factory.
+
 
 ## Fleet admin check
 

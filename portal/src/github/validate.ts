@@ -15,6 +15,8 @@ export type InstallationInfo =
 export interface InstallationInspector {
   installation(identity: FleetIdentity, repo: string): Promise<InstallationInfo>;
   probe(identity: FleetIdentity, repo: string): Promise<{ ok: true } | { ok: false; reason: string }>;
+  /** Where the repo owner installs this identity's app, when the inspector knows it. */
+  installUrl?(identity: FleetIdentity): Promise<string | undefined>;
 }
 
 export type IdentityStatus =
