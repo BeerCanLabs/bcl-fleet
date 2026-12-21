@@ -281,7 +281,10 @@ async function statusCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: Comm
   const report = await statusFleet({ transport, definition, record });
   const cloud = await detectCloud({ transport, factoryUrl: factory, given: o.cloud, env: ctx.env });
   const payload: Record<string, unknown> = { command: 'status', status: report, factoryRelease: await factoryRelease(transport), cloud };
-  if (!o.json) out(io, renderStatus(report));
+  const running = await checkAgentsRunning(transport, record.company, definition);
+  let statusText = renderStatus(report);
+  if (!running.allOk) statusText = statusText.replace(/\nHealthy\.\n$/, '\nNot healthy: see "Fleet agents running" below.\n');
+  if (!o.json) out(io, statusText);
   if (!o.json) out(io, `\n${renderCloud(cloud)}`);
   let code: number = report.healthy ? EXIT.ok : EXIT.check;
   if (o.verify) {
@@ -302,10 +305,10 @@ async function statusCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: Comm
   payload.setup = { finley: setup.finley, agents: setup.agents };
   if (!o.json) out(io, `\n${setup.text}`);
   if ((setup.finley.status !== 'available' || setup.agents.some((a) => !a.model)) && code === EXIT.ok) code = EXIT.check;
-  const running = await checkAgentsRunning(transport, record.company, definition);
   payload.agentsRunning = running;
-  if (!o.json) out(io, `\n${renderAgentsRunning(running)}`);
-  if (!running.allOk && code === EXIT.ok) code = EXIT.check;
+  if (!o.json) out(io, `\n${renderAgentsRunning(running, { verify: Boolean(o.verify) })}`);
+  // --verify keeps the exit code it had before this section existed.
+  if (!running.allOk && !o.verify && code === EXIT.ok) code = EXIT.check;
   if (o.json) out(io, `${JSON.stringify(payload, null, 2)}\n`);
   return code;
 }

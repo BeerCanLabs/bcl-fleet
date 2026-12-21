@@ -12,12 +12,13 @@ function rec(v: unknown): Record<string, unknown> {
   return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
 }
 
-function listOf(body: unknown): unknown[] {
+/** The agent list: a JSON array (what the factory returns), or an object whose `items` or `agents` is an array. Anything else is not a list. */
+function agentListOf(body: unknown): unknown[] | undefined {
   if (Array.isArray(body)) return body;
   const o = rec(body);
   if (Array.isArray(o.items)) return o.items;
   if (Array.isArray(o.agents)) return o.agents;
-  return [];
+  return undefined;
 }
 
 /** States in which a registered agent can run when woken. */
@@ -49,8 +50,14 @@ export async function checkAgentsRunning(t: FactoryTransport, company: string, d
   let listProblem = '';
   try {
     const r = await t.request('GET', '/api/v1/registry/agents');
-    if (r.status === 200) rows = listOf(r.body).map(rec);
-    else listProblem = `could not read the factory agent list (HTTP ${r.status}); the signed-in person may not be allowed to read agents`;
+    if (r.status === 200) {
+      const list = agentListOf(r.body);
+      if (list) rows = list.map(rec);
+      else listProblem = 'the factory agent list answered in a shape that is not an agent list, so the state is not known';
+    } else {
+      const denied = r.status === 401 || r.status === 403 ? '; the signed-in person may not be allowed to read agents' : '';
+      listProblem = `could not read the factory agent list (HTTP ${r.status})${denied}`;
+    }
   } catch (e) {
     listProblem = `could not read the factory agent list (${e instanceof Error ? e.message : String(e)})`;
   }
@@ -95,8 +102,9 @@ export async function checkAgentsRunning(t: FactoryTransport, company: string, d
   return { agents, allOk: agents.every((a) => a.result === 'ok'), listRead: Boolean(rows) };
 }
 
-export function renderAgentsRunning(report: AgentsRunningReport): string {
-  const lines = ["Fleet agents running, with a model (states as the factory's agent list reports them; no agent is woken):"];
+export function renderAgentsRunning(report: AgentsRunningReport, opts: { verify?: boolean } = {}): string {
+  const wakeNote = opts.verify ? 'this section wakes no agent' : 'no agent is woken';
+  const lines = [`Fleet agents running, with a model (states as the factory's agent list reports them; ${wakeNote}):`];
   for (const a of report.agents) {
     const label = a.result === 'ok' ? 'ok       ' : a.result.padEnd(9);
     lines.push(`  ${label}  ${a.name}  ${a.id}  state ${a.state ?? (a.result === 'missing' ? '(not listed)' : '(unknown)')}  model ${a.model ?? '(none)'}${a.result === 'ok' ? '' : `  - ${a.reason}`}`);
