@@ -1,0 +1,16 @@
+// The state of the latest "Send comments to Archie" request on an epic map (docs/archie-intent-map.md,
+// section 6). Added by the portal after the map page is rendered, so the shared map renderer stays unchanged.
+
+import { escapeHtml } from '../ui/html.ts';
+import type { ArchieRevisionRecord } from '../intake/archie-revisions.ts';
+
+export function revisionPanel(record: ArchieRevisionRecord): string {
+  const lines = [`<p id="archie-revision-status" data-archie-revision-state="${escapeHtml(record.state)}">${escapeHtml(record.progress)}</p>`];
+  if (record.failure && !record.progress.includes(record.failure))
+    lines.push(`<p class="archie-revision-failure" style="color:#b91c1c">${escapeHtml(record.failure)}</p>`);
+  if (record.state === 'queued' || record.state === 'running')
+    lines.push('<p class="hint">Reload this page to see whether Archie has finished.</p>');
+  return `<section id="archie-revision-panel" style="max-width:880px;margin:1rem auto;padding:12px 16px;border:1px solid #d6d3d1;border-radius:8px;font:15px/1.45 system-ui,sans-serif">` +
+    `<h2 style="margin:0 0 8px;font-size:16px">Comments sent to Archie</h2>${lines.join('')}` +
+    '<p style="color:#57534e;font-size:13px">Archie revises the map in the factory with the intent map skill.</p></section>';
+}

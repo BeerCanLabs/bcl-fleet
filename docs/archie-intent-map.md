@@ -202,6 +202,8 @@ the factory is never asked.
    the current revision has not been sent yet. It refuses these the way it does today.
 2. Refuses a second send while an earlier revision request for the same map is queued or running in the
    factory (409), so one set of comments starts Archie once.
+   While that request is queued or running, a new comment on the map is refused the same way (409), so no
+   comment is left behind on the revision the comments were sent from.
 3. Starts Archie in the factory: `POST /api/v1/agents/<archie>/wake`, with the signed-in person's own factory
    authorization, the same Archie the submitted PRD starts ("Which Archie" and "Find the installed agent"
    above). The token stays on the server and is never sent to the browser, written to disk, logged or stored on
@@ -248,3 +250,25 @@ in place of "submit the PRD again".
 
 **Without a configured factory**, the portal keeps revising the map itself from the comments, for development
 and tests, and labels that revision a local stand-in, so nobody mistakes it for Archie's work in the factory.
+
+**Built on this branch (draft [PR #133](https://github.com/BeerCanLabs/bcl-fleet/pull/133)).** The revision
+requests are kept in `portal/src/intake/archie-revisions.ts` (`archie-revisions.json` in the portal data
+folder). The Archie runner (`portal/src/intake/factory-archie.ts`) starts Archie for comments the same way it
+does for a PRD, including finding the installed Archie. The send route, the refresh and the panel
+(`portal/src/maps/revision-panel.ts`) are in `portal/src/server.ts`. `GET /api/products/:id/maps/:mapId/revisions`
+also refreshes an unfinished request and returns the latest one as `archieRevision`.
+
+Run on December 20, 2026 at 8:08 PM MST: the portal ran as its own process pointed at a local factory fake on
+`127.0.0.1` whose agents are registered as `acme-*`, and `user:pat.po` signed in through the fake's factory
+sign-in. Pantry List was registered, its PRD was submitted, and the fake Archie finished with one epic map
+(`epic-18`). A comment on a demo was added and "Send comments to Archie" was posted.
+
+- On `main` at `61e3c44`, the send answered 201 with revision 2, the fake logged no wake, and the map showed
+  "Team asked: Show the pantry count on this demo."
+- On this branch, the send answered 202, the fake logged a wake of `acme-archie` with event
+  `map-comments-sent` and the comment, and the map stayed at revision 1 of 1 with the panel saying Archie is
+  revising it. A second send was refused (409). When the fake Archie finished with a revised epic map, opening
+  the map stored it as revision 2 of 2, published by Archie, showing Archie's text and not "Team asked", and
+  the comment was marked sent.
+
+Not yet run against Archie on a deployed factory.
