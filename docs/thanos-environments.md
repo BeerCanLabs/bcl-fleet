@@ -163,18 +163,27 @@ be able to create them for a product environment.
   - **AWS:** a CodeBuild project `<prefix>-deploy` whose service role `<prefix>-codebuild` trusts
     `codebuild.amazonaws.com` and may, only for this product environment: push to and pull from the product's
     ECR repository, read and write the product's state bucket, update the product's ECS service and register
-    its task definition, pass the task execution role to ECS, write its own CloudWatch logs, and use the
-    network interfaces a VPC build needs. When `--repo` is given, the project takes its source from that
-    GitHub repository and builds on pull request and push events.
+    its task definition, pass the task execution role to ECS, and write its own CloudWatch logs. The deploy
+    step finds the test environment URL from the running task, so the role may also list and describe the
+    tasks of the product's ECS service. Two reads cannot be limited to one resource in AWS IAM and are allowed
+    on all resources: registering and describing task definitions, and describing network interfaces (read
+    only). The project does not run in a VPC, so the role gets no permission to manage network interfaces.
+    When `--repo` is given, the project takes its source from that GitHub repository and builds on pull
+    request and push events. If that webhook cannot be created, `--create` reports `failed` and says why.
   - **GCP:** the Cloud Build service account `<prefix>-build` in the project, granted only for this product
     environment: Artifact Registry writer on the product repository, Storage object admin on the state
     bucket, Cloud Run developer on the product service, service account user on the Cloud Run runtime service
-    account, and Cloud Build builder. A Cloud Build trigger `<prefix>-deploy` runs `cloudbuild.yaml` on pushes
-    to the branch when `--repo` names a connected GitHub repository.
+    account, and permission to write logs, which Cloud Logging grants only for the whole project. A Cloud
+    Build trigger `<prefix>-deploy` runs the generated `cloudbuild.yaml` on pushes to the branch when `--repo`
+    names a connected GitHub repository. The generated file is kept in the state directory, not in the product
+    repository, so the trigger carries it as its own build configuration. If the trigger cannot be created or
+    updated, or a permission cannot be granted, `--create` reports `failed` and says why.
   - **local:** a recorded local CI job that runs the same steps on the machine.
 - Creating on AWS or GCP needs `--allow-real-cloud`, like `apply`. Without it the command refuses and creates
   nothing.
-- `node thanos/cli.ts cicd --product <id> --status` reports whether the job and its permissions exist.
+- `node thanos/cli.ts cicd --product <id> --status` reports whether the job and its permissions exist. On GCP,
+  when the recorded job names a repository, the trigger must exist too; a missing trigger is reported as
+  `missing`, and the command exits 1. On AWS it checks that the project and its role exist.
 
 ### 4b. The deploy record on the pull request (GA gap 6)
 
@@ -190,6 +199,42 @@ App (section 5), so the team and Rev see which commit is deployed where:
   `THANOS_GITHUB_TOKEN`. They are never printed or recorded.
 - When no GitHub credentials are available, the deploy still records the environment, and the result says the
   pull request was not posted and why.
+- The same holds when GitHub cannot be reached or answers with an error: the deploy stays recorded, the command
+  prints the deploy result with the reason the pull request was not posted, and the exit code is the deploy's
+  own (0 when deployed).
+- When Thanos cannot read the pull request's existing comments, he does not post a new comment, because he
+  cannot tell whether his comment is already there. The result says the comment was not posted and why.
+- `deploy ... --pr <n>` without `--repo` still deploys and records the environment, and does not
+  refuse. If the repository is not known from the CI/CD environment either, the result says the pull request was
+  not posted because `--repo <owner/repo>` was not given. The exit code is the deploy's own.
+- A deploy run by the CI/CD job posts the record too, when the pull request is known:
+  - A deploy run by the CI/CD job reads the repository and the pull request from what the CI system knows
+    about the build. On AWS, CodeBuild sets `CODEBUILD_SOURCE_REPO_URL`, and
+    `CODEBUILD_WEBHOOK_TRIGGER` is `pr/<n>` for a pull request build. On GCP, the spec passes the
+    trigger's repository as `BCL_CI_REPO`, and `BCL_CI_PR_NUMBER` when the trigger is a pull request
+    trigger.
+  - When the CI/CD job knows the repository but not the pull request (for example a push to the branch), Thanos
+    asks GitHub which pull requests are associated with the deployed commit, using his GitHub App, and keeps only
+    the open ones whose head commit is the deployed commit. A pull request that merely contains the commit, or
+    whose head has moved on, does not count. If exactly
+    one does, he posts the record there. If none or several do, nothing is posted on a pull request, and the
+    commit status is still posted on the commit.
+  - When the CI/CD job cannot tell the repository either, the result says the record was not posted and why.
+  - A deploy outside CI/CD that gives neither `--pr` nor `--repo` posts nothing, as before.
+- The CI/CD job posts with Thanos's GitHub App, so the job needs that app's credentials. The job does not
+  inherit the environment Thanos runs in, so `cicd --create` gives them to the job by reference:
+  `cicd --product <id> --create --github-app-id <id> --github-key-secret <secret>` (and
+  `--github-installation-id <id>` when the installation is known). `<secret>` is the name of a secret in the
+  cloud's secret store (AWS Secrets Manager, GCP Secret Manager) that holds the app's private key. Only the
+  name is recorded or written into the build spec; the key is read by the build at run time.
+  - **AWS:** the CodeBuild project gets `THANOS_GITHUB_APP_ID` (and the installation id) as plain variables and
+    `THANOS_GITHUB_APP_PRIVATE_KEY` from the secret (`SECRETS_MANAGER`), and the CodeBuild role may read only
+    that secret.
+  - **GCP:** the deploy step of the generated `cloudbuild.yaml` gets the same variables, the key through
+    `availableSecrets` from the secret, and the build service account may read only that secret.
+  - Without `--github-app-id` and `--github-key-secret`, `cicd --create` still creates the job, and the result
+    says the CI/CD job has no GitHub App credentials, so its deploys cannot post the record on the pull request.
+    `--status` says the same when the recorded job has none.
 
 ### 4c. A cloud-deployable PostgreSQL sample product (GA gap 6)
 
@@ -371,3 +416,50 @@ An independent review of PR #116 re-ran the local cloud fake end to end and fixe
 - `plan` exited 0 when the cloud rejected the template or the plan failed. It now exits 1.
 
 Still not run: any real `apply`, `deploy` or `destroy` on AWS or GCP, and any CodeBuild or Cloud Build deploy.
+
+## Independent review of PR #124 (December 20, 2026)
+
+An independent review re-ran #124 on `main` at `aad1027` and found these defects, fixed docs first:
+
+- The CodeBuild role could not finish the deploy its own build spec runs: that deploy lists the service's
+  tasks, describes the task and reads its network interface to find the test environment URL, and the role had
+  none of those permissions. The role now has them. The docs also said the role may "use the network
+  interfaces a VPC build needs", which the role never had and the project does not need.
+- The GCP docs said the build service account gets "Cloud Build builder"; the code grants log writer on the
+  project.
+- The Cloud Build trigger was created with `--build-config` pointing at the generated file in the state
+  directory. `--build-config` is a path inside the repository, so the trigger would not find it. It now uses
+  `--inline-config`, which takes a local file.
+- When the Cloud Build trigger could not be created, `--create` still reported `created` and exited 0. When the
+  CodeBuild webhook could not be created, it still reported `created` or `updated`. Both now report `failed`.
+  `--status` on GCP exited 0 and said `exists` while saying the trigger is missing; it now reports `missing`.
+- When the GitHub API could not be reached, `deploy --pr --repo` printed only `fetch failed`, exited 1 and did
+  not show the deploy result. It now reports the deploy and says the pull request was not posted and why.
+- When listing the pull request's comments failed, Thanos posted a new comment and said it was posted, which
+  could leave two deploy comments. He now leaves the comment unposted and says why.
+
+### CI/CD deploys and `--pr` without `--repo` (December 20, 2026)
+
+The independent review of #124 left two items open. The intended behavior is in section 4b:
+
+- The generated CI/CD specs ran `deploy` without `--pr` or `--repo`, so a deploy made by the CI/CD job
+  never posted its record on the pull request. They now pass the repository and pull request the CI system
+  knows, and a push build looks up the open pull request for its commit.
+- `deploy --pr <n>` without `--repo` skipped posting without saying so. It now says in the result that the
+  pull request was not posted because `--repo` was not given.
+
+## Independent review of PR #127 (December 20, 2026)
+
+An independent review re-ran #127 at `1b104c9` on the local cloud fake, a fake GitHub API and fake `aws` and
+`gcloud` programs. The fixes for the CodeBuild task permissions, the docs, `--inline-config`, failed trigger
+or webhook reporting, GCP status, an unreachable GitHub, unreadable comments, CI/CD posting and `--pr` without
+`--repo` behaved as section 4 describes. It found two defects, fixed docs first (intended behavior in 4b):
+
+- A push build posted the deploy record on an open pull request whose head was a different commit, because
+  GitHub's commit-pulls endpoint lists pull requests associated with the commit, not only those whose head it
+  is. The lookup now keeps only open pull requests whose head commit is the deployed commit.
+- The CI/CD job had no GitHub credentials: neither the CodeBuild project nor the Cloud Build spec gave the
+  build Thanos's GitHub App credentials, and the CodeBuild role and build service account could not read a
+  secret holding them. A CI/CD deploy therefore always reported that the credentials were not available and
+  posted nothing. `cicd --create` now gives the job the credentials by reference to a secret, and says so when
+  it does not.

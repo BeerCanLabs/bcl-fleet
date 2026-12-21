@@ -90,11 +90,17 @@ export async function postDeployRecord(repo: string, pr: number | undefined, d: 
   if (pr) {
     const body = deployComment(d);
     let existing: number | undefined;
+    let listFailed: number | undefined;
+    let complete = false;
     for (let page = 1; page <= 10 && !existing; page++) {
       const list = await gh(base, auth.token, 'GET', '/repos/' + repo + '/issues/' + pr + '/comments?per_page=100&page=' + page);
-      if (list.status !== 200 || !Array.isArray(list.body)) break;
+      if (list.status !== 200 || !Array.isArray(list.body)) { listFailed = list.status; break; }
+      if (list.body.length < 100) complete = true;
       existing = list.body.find((c: { id: number; body?: string }) => (c.body ?? '').includes(COMMENT_MARKER))?.id;
-      if (list.body.length < 100) break;
+    }
+    if (!existing && (listFailed !== undefined || !complete)) {
+      // Without the full list Thanos cannot tell whether his comment exists; a new one could duplicate it.
+      return { posted: false, detail: 'not posted on ' + repo + '#' + pr + ': the existing comments could not be read' + (listFailed !== undefined ? ' (HTTP ' + listFailed + ')' : ' (more than 1000 comments)') + ', so no comment was added (commit status HTTP ' + st.status + ')', statusUrl: st.body?.url };
     }
     const c = existing
       ? await gh(base, auth.token, 'PATCH', '/repos/' + repo + '/issues/comments/' + existing, { body })
@@ -107,4 +113,19 @@ export async function postDeployRecord(repo: string, pr: number | undefined, d: 
   return statusOk
     ? { posted: true, detail: 'posted the commit status thanos/deploy/' + d.environment + ' on ' + repo + '@' + d.sha.slice(0, 12), statusUrl: st.body?.url }
     : { posted: false, detail: 'posting the commit status on ' + repo + ' failed (HTTP ' + st.status + ')' };
+}
+
+/** Open pull requests whose head commit is this commit (docs/thanos-environments.md section 4b). */
+export async function pullsForCommit(repo: string, sha: string, env: NodeJS.ProcessEnv = process.env): Promise<{ prs?: number[]; detail: string }> {
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) return { detail: 'repository must be owner/repo' };
+  const auth = await thanosGitHubToken(repo, env);
+  if (!auth.token) return { detail: auth.detail };
+  const r = await gh(apiBase(env), auth.token, 'GET', '/repos/' + repo + '/commits/' + sha + '/pulls?per_page=100');
+  if (r.status !== 200 || !Array.isArray(r.body)) return { detail: 'could not list the pull requests for commit ' + sha.slice(0, 12) + ' (HTTP ' + r.status + ')' };
+  // The endpoint lists pull requests associated with the commit; keep only open ones whose head is this commit.
+  const prs = (r.body as Array<{ number: number; state?: string; head?: { sha?: string } }>)
+    .filter((x) => x.state === undefined || x.state === 'open')
+    .filter((x) => typeof x.head?.sha !== 'string' || x.head.sha.toLowerCase() === sha.toLowerCase())
+    .map((x) => Number(x.number));
+  return { prs, detail: prs.length + ' open pull request(s) have commit ' + sha.slice(0, 12) + ' as their head' };
 }

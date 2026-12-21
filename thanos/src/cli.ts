@@ -7,7 +7,7 @@
 //   node thanos/cli.ts destroy --product <id> [--allow-real-cloud]
 //   node thanos/cli.ts deploy --product <id> --sha <40 hex> [--build-dir <dir> | --image <image>] [--pr <n>] [--allow-real-cloud]
 //   node thanos/cli.ts deployment --product <id>
-//   node thanos/cli.ts cicd --product <id> [--out <dir>] [--create [--repo <owner/repo>] [--branch <name>] [--allow-real-cloud] | --status]
+//   node thanos/cli.ts cicd --product <id> [--out <dir>] [--create [--repo <owner/repo>] [--branch <name>] [--allow-real-cloud] | --status] [on create: --github-app-id <id> --github-key-secret <secret> [--github-installation-id <id>]]
 //   deploy also takes [--repo <owner/repo>] to post the deploy record on the pull request (--pr <n>) with Thanos's GitHub App
 //   node thanos/cli.ts readiness [--product <id>]
 // Prints names and references only, never secret values.
@@ -18,8 +18,9 @@ import { awsBuildspec, gcpCloudBuild } from './cicd.ts';
 import { deploy } from './deploy.ts';
 import { apply, checkCredential, destroy, loadEnvironment, plan } from './provision.ts';
 import { readiness } from './readiness.ts';
-import { cicdStatus, createCicdJob } from './cicd-job.ts';
-import { postDeployRecord } from './pr-post.ts';
+import { cicdStatus, createCicdJob, readCicdJob } from './cicd-job.ts';
+import { postDeployRecord, pullsForCommit, type PostResult as PostOutcome } from './pr-post.ts';
+import { ciContext } from './ci-context.ts';
 import { defaultStateDir, readDeployment, readEnvironment, readInfra, validateEnvironment, writeEnvironment } from './record.ts';
 
 const argv = process.argv.slice(2);
@@ -94,13 +95,42 @@ async function main(): Promise<number> {
   }
   if (cmd === 'deploy') {
     const env = await loadEnvironment(stateDir, need('product'));
-    const pr = flag('pr') ? Number(flag('pr')) : undefined;
-    const r = await deploy({ stateDir, env, sha: need('sha'), pr, buildDir: flag('build-dir') ? resolve(flag('build-dir')!) : undefined, image: flag('image'), allowRealCloud: flags.get('allow-real-cloud') === true });
-    const repo = flag('repo');
-    if (repo && (pr || r.sha)) {
-      const posted = await postDeployRecord(repo, pr, r);
-      out({ ...r, pullRequest: posted });
-    } else out(r);
+    const r = await deploy({ stateDir, env, sha: need('sha'), pr: flag('pr') ? Number(flag('pr')) : undefined, buildDir: flag('build-dir') ? resolve(flag('build-dir')!) : undefined, image: flag('image'), allowRealCloud: flags.get('allow-real-cloud') === true });
+    const ci = ciContext();
+    let repo = flag('repo') ?? ci.repo;
+    let pr = flag('pr') ? Number(flag('pr')) : ci.pr;
+    let posted: PostOutcome | undefined;
+    const tryPost = async (rp: string, n: number | undefined) => {
+      try {
+        return await postDeployRecord(rp, n, n && !r.pr ? { ...r, pr: n } : r);
+      } catch (e) {
+        // The deploy is already recorded; a GitHub failure is reported, not thrown (docs/thanos-environments.md section 4b).
+        return { posted: false, detail: 'not posted on the pull request: GitHub could not be reached (' + ((e as Error).message || 'unknown error') + ')' };
+      }
+    };
+    if (repo && !pr && ci.ci && !flag('pr')) {
+      // A push build: find the open pull request whose head is the deployed commit.
+      try {
+        const found = await pullsForCommit(repo, r.sha);
+        if (found.prs?.length === 1) pr = found.prs[0];
+        else if (found.prs) posted = { ...(await tryPost(repo, undefined)), detail: '' };
+        else posted = { posted: false, detail: 'not posted on a pull request: the pull request is not known (' + found.detail + ')' };
+        if (found.prs && found.prs.length !== 1 && posted) {
+          const st = posted;
+          posted = { ...st, detail: 'no comment on a pull request: ' + (found.prs.length === 0 ? 'no open pull request has' : found.prs.length + ' open pull requests (' + found.prs.map((n) => '#' + n).join(', ') + ') have') + ' commit ' + r.sha.slice(0, 12) + ' as its head; ' + (st.posted ? 'the commit status was posted on the commit' : st.detail) };
+        }
+      } catch (e) {
+        posted = { posted: false, detail: 'not posted on a pull request: GitHub could not be reached (' + ((e as Error).message || 'unknown error') + ')' };
+      }
+    }
+    if (!posted) {
+      if (repo) posted = await tryPost(repo, pr);
+      else if (flag('pr')) posted = { posted: false, detail: 'not posted on pull request #' + flag('pr') + ': --repo <owner/repo> was not given' };
+      else if (ci.ci) posted = { posted: false, detail: 'not posted on a pull request: the CI/CD job did not say which repository' + (pr ? ' pull request #' + pr + ' is in' : ' or pull request this build is for') };
+    }
+    if (posted && pr && !r.pr) out({ ...r, pr, pullRequest: posted });
+    else if (posted) out({ ...r, pullRequest: posted });
+    else out(r);
     return r.status === 'deployed' ? 0 : 1;
   }
   if (cmd === 'deployment') {
@@ -114,7 +144,8 @@ async function main(): Promise<number> {
     const env = await loadEnvironment(stateDir, need('product'));
     const dir = resolve(flag('out') ?? join(stateDir, 'cicd', env.product));
     await mkdir(dir, { recursive: true });
-    const files = env.cloud === 'gcp' ? { 'cloudbuild.yaml': gcpCloudBuild(env) } : { 'buildspec-deploy.yml': awsBuildspec(env) };
+    const recordedJob = env.cloud === 'gcp' ? await readCicdJob(stateDir, env.product) : undefined;
+    const files = env.cloud === 'gcp' ? { 'cloudbuild.yaml': gcpCloudBuild(env, 'bcl-fleet', flag('repo') ?? recordedJob?.repo, recordedJob?.githubApp) } : { 'buildspec-deploy.yml': awsBuildspec(env) };
     for (const [f, body] of Object.entries(files)) await writeFile(join(dir, f), body);
     const written = Object.keys(files).map((f) => join(dir, f));
     if (flags.get('status') === true) {
@@ -125,7 +156,18 @@ async function main(): Promise<number> {
     if (flags.get('create') === true) {
       const repo = flag('repo');
       if (repo && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) { console.error('--repo must be owner/repo'); return 2; }
-      const job = await createCicdJob(stateDir, env, { repo, branch: flag('branch'), allowRealCloud: flags.get('allow-real-cloud') === true });
+      const appId = flag('github-app-id');
+      const keySecret = flag('github-key-secret');
+      if ((appId && !keySecret) || (!appId && keySecret)) { console.error('--github-app-id and --github-key-secret go together'); return 2; }
+      if (appId && !/^[0-9]{1,20}$/.test(appId)) { console.error('--github-app-id must be the numeric GitHub App id'); return 2; }
+      if (keySecret && !/^(arn:aws:secretsmanager:[A-Za-z0-9:/_-]{1,200}|[A-Za-z0-9_/-]{1,255})$/.test(keySecret)) { console.error('--github-key-secret must be the name (or AWS ARN) of a secret, never the key itself'); return 2; }
+      if (keySecret && keySecret.includes('PRIVATE')) { console.error('--github-key-secret must be the name (or AWS ARN) of a secret, never the key itself'); return 2; }
+      const installationId = flag('github-installation-id');
+      if (installationId && !/^[0-9]{1,20}$/.test(installationId)) { console.error('--github-installation-id must be numeric'); return 2; }
+      const githubApp = appId && keySecret ? { appId, keySecret, ...(installationId ? { installationId } : {}) } : undefined;
+      const job = await createCicdJob(stateDir, env, { repo, branch: flag('branch'), allowRealCloud: flags.get('allow-real-cloud') === true, githubApp });
+      // The written spec is the one the job uses, including the GitHub App reference when the job has one.
+      if (env.cloud === 'gcp') await writeFile(join(dir, 'cloudbuild.yaml'), gcpCloudBuild(env, 'bcl-fleet', repo ?? job.job?.repo, job.job?.githubApp));
       out({ written, cicdJob: job });
       return job.status === 'failed' ? 1 : 0;
     }
