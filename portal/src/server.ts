@@ -2282,8 +2282,14 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           });
         }
         if (req.method === 'GET' && parts.length === 4) {
+          // Only a signed-in member of the product's current team reads its grooming
+          // (docs/guided-setup.md, "Only the product's current team reads a product's grooming").
+          // grooming.view checks the team kept in the record when it was proposed, so the current team is checked here.
+          if (!actorOnTeam(actor, product.team ?? []))
+            return send(res, 404, { error: 'grooming_not_found' });
           try {
-            const record = grooming.view(id, actor);
+            const record = grooming.peek(id);
+            if (!record) return send(res, 404, { error: 'grooming_not_found' });
             return send(res, 200, {
               productId: id,
               status: record.proposal.status,

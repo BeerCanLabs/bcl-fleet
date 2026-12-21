@@ -895,3 +895,27 @@ The intended behavior:
 5. Reading does not change the grooming record or the saved approvals.
 6. This holds the same way on a portal with no factory configured and on a portal pointed at a factory, and after a
    portal restart.
+
+On this branch, run on December 21, 2026 at about 9:00 AM MST in the same way, after the team change
+`GET /api/products/pantry-list/grooming` answered 404 `grooming_not_found` to `tl.lee` and `quinn.qa`, removed from the
+team, and 200 with the proposal, its epics and the breakdown of epic 1 to `new.ned`, added to the team, where `main` at
+`3d5714a` answered 200 to `tl.lee` and `quinn.qa` and 404 `grooming_not_found` to `new.ned`. `pat.po`, `dee.sign` and
+`dev.dan`, still on the team, still read it (200); `other.po` and the fleet admin `admin.ann`, not on the team, still got
+404 `grooming_not_found`; a request with no sign-in still got 401; an unknown product still answered 404
+`product_not_found`; and the grooming file and `approvals.json` were unchanged by the reads. The recorded owner
+`olive.owner` registered Shelf Notes with `olive.owner` and `pat.po` on the team, proposed its grooming, and then
+changed the team to `pat.po` only; afterwards `GET /api/products/shelf-notes/grooming` answered 404
+`grooming_not_found` to `olive.owner`, where `main` answered 200. The same held after a portal restart and on a portal
+pointed at a local factory fake with factory sign-in. The portal tests add 2 cases; the case for a team change fails on
+`main` at `3d5714a`.
+
+Still open: after a team change, grooming epic approvals and breakdown still decide which approvals count from the team
+kept in the grooming record when it was proposed, not the product's current team. Checked on `main` at `3d5714a`:
+Shelf Notes was proposed with `olive.owner` as product owner and `pat.po` as tech lead, then the team was changed to
+`pat.po` as product owner only; `POST /api/products/shelf-notes/grooming/epics/1/approve` with role `product_owner` as
+`pat.po` answered 201 with the approval marked `ignored` ("member pat.po holds tech_lead, not product_owner"), and the
+breakdown answered 409 `epic_unapproved`, although `GET /api/products/shelf-notes/items/epic-1/approvals` listed the
+same approval as counting. The small-work, deploy-freeze and review-round routes still work with no sign-in. A grooming
+file that is not valid JSON answers HTTP 500 `error` with the JSON parser's message on `GET /api/products/:id/grooming`
+(checked on `main` at `3d5714a`). A write that fails, such as a data folder that cannot be written, answers HTTP 500
+whose message includes the file path on disk.
