@@ -96,7 +96,8 @@ no harness host names or ids, every tunable comes from config with code defaults
 
 The running portal keeps registered products on disk, in `products.json` under the portal data folder
 (`PORTAL_DATA_DIR`, default `.portal-data`), the same folder that keeps drafts, Archie runs and sessions, map
-revisions, locks, comments, fleet admin settings (`fleet-settings.json`) and known people.
+revisions, locks, comments, fleet admin settings (`fleet-settings.json`), known people, each product's grooming
+record (`grooming/<product>.json`) and the grooming items and approvals recorded on them (`approvals.json`).
 
 - Every change to a registered product is written to `products.json`: registering a product, and later changes to its
   team, the repo Flow claims for a brand-new product, the new-product setup record (board, first `sdlc.yaml` commit,

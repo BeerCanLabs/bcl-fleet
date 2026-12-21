@@ -28,7 +28,7 @@ import { ARCHIE_END_FAILED, FactoryArchieRunner, archieAgentIdFromEnv, type Arch
 import { IntentMapResultError, intentMapFromResult } from './intake/archie-result.ts';
 import { archieSessionPage, draftPage, intakeForbiddenPage, productPage, productsPage } from './ui/intake.ts';
 import { renderMapHtml, type PageLinks } from '../../packages/map-design-system/src/render.ts';
-import { InMemoryApprovalStore } from './approval/store.ts';
+import { FileApprovalStore, InMemoryApprovalStore } from './approval/store.ts';
 import type { ApprovalInput } from './approval/count.ts';
 import { type IdentityApp, identitiesFor, installLinks } from './github/identities.ts';
 import { type InstallationInspector, validateRepos } from './github/validate.ts';
@@ -2427,6 +2427,12 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     drafts: new DraftStore({ dataDir }),
     archieRuns: new ArchieRunStore({ dataDir }),
     archieRevisions: new ArchieRevisionStore({ dataDir }),
+    // Grooming records, items and recorded approvals are kept in the data folder, so a restart keeps them
+    // (docs/guided-setup.md, "Grooming records and recorded approvals survive a portal restart").
+    ...(() => {
+      const approvals = new FileApprovalStore(dataDir);
+      return { approvals, grooming: new GroomingWorkspace({ approvals, dataDir }) };
+    })(),
     apps: [], // supply from instance config
     inspector: unconfiguredInspector,
     actor: () => 'local-dev',

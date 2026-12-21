@@ -1,5 +1,7 @@
 // In-memory grooming items and the approvals recorded against them.
 
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { assertNoSecrets } from '../secrets/detect.ts';
 import { type ApprovalDecision, type ApprovalInput, classifyApproval, type TeamMember } from './count.ts';
 
@@ -91,6 +93,33 @@ export class InMemoryApprovalStore {
     }));
   }
 
+  protected allProducts(): string[] {
+    const ids = new Set<string>();
+    for (const item of this.items.values()) ids.add(item.productId);
+    for (const k of this.approvals.keys()) ids.add(k.split('\0')[0]!);
+    return [...ids];
+  }
+
+  /** Replaces one product's items and approvals with a snapshot. */
+  protected replaceProduct(productId: string, snapshot: { items: GroomingItem[]; approvals: Record<string, RecordedApproval[]> }): void {
+    for (const [k, item] of [...this.items]) if (item.productId === productId) this.items.delete(k);
+    for (const k of [...this.approvals.keys()]) if (k.split('\0')[0] === productId) this.approvals.delete(k);
+    this.applySnapshot(productId, snapshot);
+  }
+
+  /** Adds the snapshot's items that are not kept yet, and its approvals for items that had none. */
+  protected addMissing(productId: string, snapshot: { items: GroomingItem[]; approvals: Record<string, RecordedApproval[]> }): boolean {
+    let added = false;
+    for (const item of snapshot.items ?? []) {
+      if (!this.items.has(this.key(productId, item.id))) { this.putItem(productId, item.id, item.version); added = true; }
+    }
+    for (const [itemId, list] of Object.entries(snapshot.approvals ?? {})) {
+      const k = this.key(productId, itemId);
+      if (!this.approvals.has(k) && this.items.has(k)) { this.approvals.set(k, structuredClone(list)); added = true; }
+    }
+    return added;
+  }
+
   /** Snapshot for a file-backed grooming store. Keys stay product-scoped. */
   exportProduct(productId: string): { items: GroomingItem[]; approvals: Record<string, RecordedApproval[]> } {
     const prefix = `${productId}\0`;
@@ -103,9 +132,113 @@ export class InMemoryApprovalStore {
   }
 
   importProduct(productId: string, snapshot: { items: GroomingItem[]; approvals: Record<string, RecordedApproval[]> }): void {
-    for (const item of snapshot.items) this.putItem(productId, item.id, item.version);
+    this.applySnapshot(productId, snapshot);
+  }
+
+  private applySnapshot(productId: string, snapshot: { items: GroomingItem[]; approvals: Record<string, RecordedApproval[]> }): void {
+    for (const item of snapshot.items) this.items.set(this.key(productId, item.id), { productId, id: item.id, version: item.version });
     for (const [itemId, list] of Object.entries(snapshot.approvals ?? {})) {
       this.approvals.set(this.key(productId, itemId), structuredClone(list));
     }
+  }
+}
+
+type ProductApprovals = { items: GroomingItem[]; approvals: Record<string, RecordedApproval[]> };
+
+/** A stored approvals file the portal cannot read is left unchanged, and the portal does not start with it. */
+export class ApprovalsFileError extends Error {}
+
+/**
+ * Grooming items and recorded approvals kept in one JSON file, <dataDir>/approvals.json, so they survive a
+ * portal restart (docs/guided-setup.md, "Grooming records and recorded approvals survive a portal restart").
+ * A change counts only when it is written; if the write fails, the change is undone in memory and the error is thrown.
+ */
+export class FileApprovalStore extends InMemoryApprovalStore {
+  private readonly file: string;
+  private readonly dir: string;
+  private writing = false;
+
+  constructor(dir: string) {
+    super();
+    this.dir = dir;
+    this.file = join(dir, 'approvals.json');
+    this.loadFile();
+  }
+
+  /** The products that have items or approvals in the file. */
+  productsInFile(): Set<string> {
+    return new Set(this.allProducts());
+  }
+
+  private loadFile(): void {
+    if (!existsSync(this.file)) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(readFileSync(this.file, 'utf8'));
+    } catch (err) {
+      throw new ApprovalsFileError(this.file + ' cannot be read as JSON: ' + (err as Error).message);
+    }
+    const products = (parsed as { products?: unknown })?.products;
+    if (!products || typeof products !== 'object' || Array.isArray(products)) {
+      throw new ApprovalsFileError(this.file + ' does not hold a products object');
+    }
+    for (const [productId, snap] of Object.entries(products as Record<string, ProductApprovals>)) {
+      if (!snap || !Array.isArray(snap.items) || typeof snap.approvals !== 'object') {
+        throw new ApprovalsFileError(this.file + ' holds an entry for ' + productId + ' that is not items and approvals');
+      }
+      try {
+        assertNoSecrets(snap);
+        super.importProduct(productId, snap);
+      } catch (err) {
+        throw new ApprovalsFileError(this.file + ' holds an entry for ' + productId + ' the portal would not have written: ' + (err as Error).message);
+      }
+    }
+  }
+
+  private write(): void {
+    const products: Record<string, ProductApprovals> = {};
+    for (const id of this.allProducts().sort()) products[id] = this.exportProduct(id);
+    mkdirSync(this.dir, { recursive: true });
+    const tmp = this.file + '.tmp';
+    writeFileSync(tmp, JSON.stringify({ products }, null, 2) + '\n');
+    renameSync(tmp, this.file);
+  }
+
+  private persistChange(productId: string, change: () => void): void {
+    if (this.writing) { change(); return; }
+    const before = this.exportProduct(productId);
+    change();
+    try {
+      this.writing = true;
+      this.write();
+    } catch (err) {
+      this.replaceProduct(productId, before);
+      throw err;
+    } finally {
+      this.writing = false;
+    }
+  }
+
+  override putItem(productId: string, id: string, version: number): GroomingItem {
+    let item!: GroomingItem;
+    this.persistChange(productId, () => { item = super.putItem(productId, id, version); });
+    return item;
+  }
+
+  override record(productId: string, itemId: string, input: ApprovalInput, team: TeamMember[], requiredRoles: string[]): RecordedApproval {
+    let rec!: RecordedApproval;
+    this.persistChange(productId, () => { rec = super.record(productId, itemId, input, team, requiredRoles); });
+    return rec;
+  }
+
+  override importProduct(productId: string, snapshot: ProductApprovals): void {
+    this.persistChange(productId, () => { super.replaceProduct(productId, snapshot); });
+  }
+
+  /** Adds items and approvals from a grooming record that are not kept yet; returns true when something was added. */
+  adoptMissing(productId: string, snapshot: ProductApprovals): boolean {
+    let added = false;
+    this.persistChange(productId, () => { added = super.addMissing(productId, snapshot); });
+    return added;
   }
 }

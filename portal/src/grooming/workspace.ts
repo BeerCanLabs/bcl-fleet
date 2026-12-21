@@ -1,8 +1,8 @@
 // Per-product grooming workspace. A second product team cannot read another product's records.
 
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { InMemoryApprovalStore, type RecordedApproval } from '../approval/store.ts';
+import { FileApprovalStore, InMemoryApprovalStore, type RecordedApproval } from '../approval/store.ts';
 import type { ApprovalInput, TeamMember } from '../approval/count.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
 import { parseFrontMatter } from '../dor/validate.ts';
@@ -57,21 +57,32 @@ export class GroomingWorkspace {
     if (!file || !existsSync(file)) return null;
     const snap = JSON.parse(readFileSync(file, 'utf8')) as Snapshot;
     if (snap.grooming.productId !== productId) return null;
-    this.approvals.importProduct(productId, snap.approvals);
+    if (this.approvals instanceof FileApprovalStore) {
+      // The portal keeps items and approvals in approvals.json, which is newer than this record's copy.
+      // Only what is not kept there yet (a record written before approvals.json existed) is taken from it.
+      this.approvals.adoptMissing(productId, snap.approvals);
+    } else {
+      this.approvals.importProduct(productId, snap.approvals);
+    }
     this.records.set(productId, snap.grooming);
     return snap.grooming;
   }
 
   private save(record: ProductGrooming): void {
-    this.records.set(record.productId, record);
     const file = this.fileFor(record.productId);
-    if (!file || !this.dataDir) return;
+    if (!file || !this.dataDir) {
+      this.records.set(record.productId, record);
+      return;
+    }
     mkdirSync(join(this.dataDir, 'grooming'), { recursive: true });
     const snap: Snapshot = {
       grooming: record,
       approvals: this.approvals.exportProduct(record.productId),
     };
-    writeFileSync(file, `${JSON.stringify(snap, null, 2)}\n`);
+    const tmp = file + '.tmp';
+    writeFileSync(tmp, `${JSON.stringify(snap, null, 2)}\n`);
+    renameSync(tmp, file);
+    this.records.set(record.productId, record);
   }
 
   propose(opts: {

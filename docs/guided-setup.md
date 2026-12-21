@@ -647,3 +647,17 @@ The intended behavior:
 5. A portal started without a data folder, as the tests do, keeps grooming and approvals in memory as before. The
    grooming command-line tool keeps working with its `--data` folder as before.
 6. Sign-in sessions are still kept in memory, so a restart still signs everyone out, as before.
+
+On this branch, run on December 21, 2026 at about 7:05 AM MST in the same way, with the portal started as it runs, with no
+factory configured and the development sign-in on, on a new data folder: after the restart, `GET /api/products/pantry-list/grooming`
+answered 200 with the same proposal, `GET /api/products/pantry-list/items/epic-1` answered 200 with the same version, and
+`GET /api/products/pantry-list/items/epic-1/approvals` answered 200 with the same recorded approval, still counted, where
+`main` at `62194f7` answered 404 `grooming_not_found` and 404 `item_not_found`. An epic approved in grooming,
+and its breakdown, were also still there after the restart, and the breakdown still ran. The product's grooming record is kept in
+`grooming/pantry-list.json`, and its items and recorded approvals in `approvals.json`, both in the data folder. After the
+restart, a person not on the team still got 404 `grooming_not_found`, and a request with no sign-in still got 401. When the data
+folder could not be written, adding an item or proposing grooming failed and nothing changed in memory. An `approvals.json` that
+cannot be read stops the portal at start with a message naming the file, and the file is left unchanged, the same way a
+`products.json` that cannot be read does. The grooming command-line tool with `--data` still keeps and reads a product's
+grooming as before. Deploy freezes, small-work requests and review rounds are still kept in memory only.
+The portal tests add 6 cases; the 2 restart cases fail on `main` at `62194f7`.
