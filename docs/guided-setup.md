@@ -275,6 +275,32 @@ On #146, run on December 21, 2026 at about 2:22 AM MST in the same way: guided s
 **#146 is on `main`.** [PR #146](https://github.com/BeerCanLabs/bcl-fleet/pull/146) was merged on December 21, 2026 at 2:37 AM MST (reviewed head `cde1b69`, merge commit `6bfc7c3`). Since then, on `main`, a portal pointed at a factory reads each fleet agent's GitHub App installations and permissions from the factory as described above, and a 404 on the installations read is `not-installed` only when the factory's agent list shows that agent.
 
 
+### The old registration form at `/` gives way to guided setup (intent, December 21, 2026)
+
+Flow's robot chat at `/ui/setup` is the only place to set up a product, and the tech lead and product manager are only
+ever picked from factory identities, never typed ("Principles" above). `/ui/register` already sends a signed-in person to
+`/ui/setup`. The older registration form at `/` ("Register a product") is still served, though, with typed fields for the
+product name, the repo, the tech lead and the product manager.
+
+Checked on December 21, 2026 at about 4:10 AM MST on `main` at `45f312e`: the portal was started as it runs, pointed at a
+local factory fake, with a separate data folder. A person signed in through the fake opened `/` and got HTTP 200 with the
+page "Register a product" and four typed fields (`name`, `repos`, `techLead`, `pm`); a person not signed in also got
+HTTP 200 with that form. `/ui/register` answered 303 to `/ui/setup`. The form's own page links "Register" and the
+wordmark to `/`, the products list links its wordmark to `/`, and the quality settings page links "Register a product" to
+`/`. The form posts to `POST /api/products`: with the typed tech lead `pat.po` it was refused (HTTP 400
+`team_not_factory_identity`), and with `user:pat.po` typed for both the tech lead and the product manager it registered
+the product (HTTP 201), outside guided setup and without its repo check.
+
+The intended behavior, on a portal pointed at a factory:
+
+1. `GET /` sends the person to guided setup: a signed-in person gets 303 to `/ui/setup`, and a person not signed in gets
+   the sign-in page that returns to `/ui/setup` after sign-in, as `/ui/setup` itself does. The old form is not served.
+2. Links that led to the old form lead to guided setup instead: the wordmark and "Register" in the portal's page header,
+   and "Register a product" on the quality settings page.
+3. `POST /api/products` is unchanged, so scripts and tests that register through the API keep working.
+4. When no factory is configured (local development and tests, where the typed-name sign-in stub may be on), `/` still
+   serves the old form, as before.
+
 ## Fleet admin check
 
 The portal decides who is a fleet admin with its `isAdmin` check. The routes themselves refuse unsigned
