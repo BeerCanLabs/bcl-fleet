@@ -264,3 +264,65 @@ test('node fleet/cli.ts: on macOS, never prints the Keychain key when the factor
   assert.ok(r.auth.includes('keychain'), r.auth.join(','));
   assertNoKey(r);
 });
+
+// Review of #144: one run reads the Keychain for a factory at most once, and a read that does not answer within
+// 10 seconds is stopped for certain, even if `security` ignores SIGTERM.
+function slowSecurity(h: string, mode: 'hang' | 'hangterm') {
+  const f = join(h, 'fakebin', 'security');
+  const s = readFileSync(f, 'utf8').split('\n');
+  s.splice(2, 0, mode === 'hang' ? 'sleep 60' : "trap '' TERM; sleep 60; sleep 60");
+  writeFileSync(f, s.join('\n'));
+}
+
+async function runSlow(cmd: Cmd, mode: 'hang' | 'hangterm', env: NodeJS.ProcessEnv = {}, setup: (h: string, url: string) => void = () => {}) {
+  let result!: { code: number | null; timedOut: boolean; out: string; err: string; h: string; auth: string[]; calls: string[]; ms: number };
+  await withFactory({}, async (factory) => {
+    const auth: string[] = [];
+    const proxy = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const hd = String(req.headers.authorization ?? '');
+        const bearer = hd.startsWith('Bearer ') ? hd.slice(7) : '';
+        if (hd) auth.push(bearer === ENV_KEY ? 'env' : bearer === KEYCHAIN_SECRET ? 'keychain' : 'other');
+        const headers = { ...req.headers }; delete headers.host;
+        const up = http.request(factory.url + req.url, { method: req.method, headers }, (ur) => {
+          res.writeHead(ur.statusCode ?? 502, ur.headers); ur.pipe(res);
+        });
+        up.on('error', () => res.writeHead(502).end());
+        up.end(Buffer.concat(chunks));
+      });
+    });
+    await new Promise<void>((ok) => proxy.listen(0, '127.0.0.1', ok));
+    const url = 'http://127.0.0.1:' + (proxy.address() as { port: number }).port;
+    try {
+      const m = macHome();
+      setup(m.h, url);
+      slowSecurity(m.h, mode);
+      const t0 = Date.now();
+      const r = await runCli(argsFor(cmd, url), { ...m.env, ...env }, 45000);
+      result = { ...r, h: m.h, auth: [...auth], calls: securityCalls(m.h), ms: Date.now() - t0 };
+    } finally { proxy.close(); }
+  });
+  return result;
+}
+
+for (const cmd of ['fleet', 'install'] as const) {
+  test(cmd + ': on macOS, with FACTORY_TOKEN set, a security that does not answer delays the run by one timeout and the install still finishes', async () => {
+    const r = await runSlow(cmd, 'hang', { FACTORY_TOKEN: ENV_KEY }, (h, url) => saveKeychain(h, url, KEYCHAIN_ENTRY));
+    assert.equal(r.timedOut, false);
+    assert.equal(r.code, 4, r.out + r.err);
+    assert.ok(r.auth.includes('env') && !r.auth.includes('keychain'), r.auth.join(','));
+    assert.equal(r.calls.length, 1, 'the Keychain is read at most once: ' + r.calls.length);
+    assert.ok(r.ms < 25000, 'took ' + r.ms + ' ms');
+    assertNoKey(r);
+  });
+
+  test(cmd + ': on macOS, a security that ignores SIGTERM is stopped at the timeout and counts as no saved sign-in', async () => {
+    const r = await runSlow(cmd, 'hangterm');
+    assert.equal(r.timedOut, false, 'the command did not hang');
+    assert.equal(r.code, 1, r.out + r.err);
+    assert.match(r.err, /factory session is missing/);
+    assert.ok(r.ms < 25000, 'took ' + r.ms + ' ms');
+  });
+}

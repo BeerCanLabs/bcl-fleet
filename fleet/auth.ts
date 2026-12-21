@@ -162,9 +162,22 @@ export function factoryCliKeychainKey(factoryUrl: string, env: NodeJS.ProcessEnv
   if (platform !== 'darwin') return undefined;
   const want = originOrNull(factoryOrigin(factoryUrl));
   if (!want) return undefined;
+  // One run reads the Keychain for a factory at most once (review of #144): later uses in the same run, such as
+  // listing the saved sign-ins that must not be printed, reuse that read, so a slow `security` waits once.
+  const cacheKey = JSON.stringify([want, env.HOME ?? '', env.PATH ?? '', platform]);
+  if (keychainReads.has(cacheKey)) return keychainReads.get(cacheKey);
+  const key = readKeychainKey(want, env);
+  keychainReads.set(cacheKey, key);
+  return key;
+}
+
+/** Keychain reads already made in this run, by factory origin, home, PATH and platform. Held in memory only. */
+const keychainReads = new Map<string, string | undefined>();
+
+function readKeychainKey(want: string, env: NodeJS.ProcessEnv): string | undefined {
   try {
     const r = spawnSync('security', ['find-generic-password', '-s', FACTORY_CLI_KEYCHAIN_SERVICE, '-a', want, '-w'], {
-      encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'], env, maxBuffer: 1024 * 1024,
+      encoding: 'utf8', timeout: 10_000, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'ignore'], env, maxBuffer: 1024 * 1024,
     });
     if (r.error || r.status !== 0 || typeof r.stdout !== 'string') return undefined;
     return factoryLoginKeyFrom(r.stdout);
