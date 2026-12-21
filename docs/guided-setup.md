@@ -794,3 +794,44 @@ Still open: the grooming write routes (`POST /api/products/:id/grooming/propose`
 and `POST .../grooming/epics/:n/breakdown`) still take requests from a signed-in person who is not on the product's team,
 although that person cannot read the grooming (404 `grooming_not_found`). An approval recorded that way is marked
 `ignored` and does not count.
+
+## Only the product team proposes, approves and breaks down a product's grooming
+
+"Only the product team reads and changes a product's grooming items and recorded approvals" above limits a product's
+grooming items and recorded approvals to the product's team, and [../process/grooming.md](../process/grooming.md),
+"Product teams do not see each other's grooming", says a read of a product's grooming by someone who is not on that
+product's team fails closed. The grooming write routes check only that someone is signed in.
+
+Checked on December 21, 2026 at about 8:16 AM MST on `main` at `6f721a3`, with the portal started as it runs, with no
+factory configured and the development sign-in on, on a new data folder. Pantry List was registered with `pat.po` as its
+only team member (product owner). `pat.po` proposed grooming from the PRD with `POST /api/products/pantry-list/grooming/propose`
+(201), approved epic 1 (201, counted) and broke it down (200). Signed in as `other.po`, who is not on the team:
+
+- `GET /api/products/pantry-list/grooming` answered 404 `grooming_not_found`.
+- `POST /api/products/pantry-list/grooming/propose` with the same PRD answered 201 and wrote a new proposal.
+- `POST /api/products/pantry-list/grooming/epics/1/approve` with role `product_owner` answered 201 and recorded an
+  approval marked `ignored`, which `pat.po` then saw listed on `epic-1`.
+- `POST /api/products/pantry-list/grooming/propose` with `start_number` 50 answered 201, replaced the product's proposal
+  (the grooming then listed epic #50 instead of #1 and no longer listed the breakdown of epic 1), and changed the
+  grooming file and `approvals.json`.
+- After `pat.po` approved epic 50, `POST /api/products/pantry-list/grooming/epics/50/breakdown` as `other.po` answered
+  200 with the breakdown and its stories.
+
+The same happened on a portal pointed at a local factory fake with factory sign-in, with `user:pat-po` on the team and
+`user:other-po` not on it. A request with no sign-in to any of the three write routes answered 401.
+
+The intended behavior:
+
+1. Only a signed-in member of the product's team may propose, approve an epic or break down an epic for that product:
+   `POST /api/products/:id/grooming/propose`, `POST /api/products/:id/grooming/epics/:n/approve` and
+   `POST /api/products/:id/grooming/epics/:n/breakdown`. A team member is someone listed on the product's team, the same
+   people who may read and change the product's grooming items.
+2. A signed-in person who is not on the product's team, including a fleet admin who is not on it and a recorded owner who
+   is not on it, gets HTTP 404 `product_not_found` on these routes, the same answer as on the item routes, and nothing is
+   proposed, approved, recorded or broken down.
+3. A request with no sign-in still gets HTTP 401 `unauthorized` ("sign in required").
+4. For team members nothing changes: any team member may propose, approve an epic and break down an approved epic, and
+   which approvals count is decided as before ([../process/approval.md](../process/approval.md), "When an approval counts").
+   An epic that is not approved still answers 409 `epic_unapproved` to a team member's breakdown, and an unknown product
+   still answers 404 `product_not_found`.
+5. This holds the same way on a portal with no factory configured and on a portal pointed at a factory.
