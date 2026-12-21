@@ -64,6 +64,21 @@ person must be allowed to admit agents. If not, the command says so and writes n
 7. **Reports** each of the six agents with its model, the GitHub App steps still open, any earlier Finley fleet
    agent, and the Finley availability result.
 
+### Fleet status: each agent's state and model, without waking anyone
+
+`factory fleet status` (without `--verify`) confirms whether the six fleet agents are set up to run, and it wakes no agent.
+
+- **Where the state comes from.** The factory lists its agents at `GET /api/v1/registry/agents` (privilege `agents.read`). Each entry has the agent's `state`, as the factory reports it. A sleeping agent is listed as `SLEEPING`; an agent with a run in progress is listed as `RUNNING`. Other states include `PAUSED`, `ISOLATED`, `ERROR`, `PENDING_DEPLOY`, `BLOCKED_FOR_HUMAN`, `RETIRED_PENDING_PURGE` and `PURGED`. The status reads this list once and reports each fleet agent's state exactly as the list gives it. It does not wake, resume or change any agent.
+- **What it reports for each of the six** (Flow, Archie, Cody, Rev, Tessa, Thanos): the agent id, its state as the factory's agent list reports it, and its model. An agent has a model when the model set for it is an approved model in the factory model catalog (`GET /api/v1/models`).
+- **Results per agent:**
+  - **ok**: the agent is listed, its state is one in which it can run (`SLEEPING`, `IDLE`, `RUNNING`, `WORKING` or `TRAINING`), and it has an approved model.
+  - **attention**: the agent is listed, but its state stops it from running (`PAUSED`, `ISOLATED`, `ERROR`, `PENDING_BUDGET`, `PENDING_DEPLOY`, `DEPLOYING`, `BLOCKED_FOR_HUMAN`, `DRAFT` or another state), or it is retired (`RETIRED_PENDING_PURGE`, `PURGED`, or marked retired), or it has no model, or its model is not an approved catalog model. The line says which.
+  - **missing**: the agent is not in the factory's agent list.
+  - **unknown**: the factory's agent list could not be read (for example, the signed-in person may not read agents), so the state is not known.
+- **Summary.** The status ends with one line: all six are set up to run with a model, or which agents need attention and why. When any of the six is not **ok**, `factory fleet status` exits with code 3 (check), the same code it uses when an agent is missing.
+- **`--json`** adds `agentsRunning` with each agent's id, name, state, model, whether that model is approved, the result and the reason.
+- **`--verify` is separate.** `factory fleet status --verify` wakes every agent (and asks first, or needs `--yes`). It stays the way to prove that each agent answers with its model. Plain `factory fleet status` never wakes an agent.
+
 **Re-running is safe.** A second run creates nothing that exists, keeps models that are already right, and
 reports the same state.
 
