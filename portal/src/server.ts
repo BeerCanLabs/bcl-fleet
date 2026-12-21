@@ -1117,7 +1117,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             company: settings.company_name,
             newProductConfigured: plan.configured,
             missing: plan.configured ? [] : plan.missing.filter((m) => m.key !== 'name'),
-            choices: setupChoices(products, settings, session.principal, await knownPeople.list()),
+            choices: setupChoices(products, settings, session.principal, await knownPeople.list(), Boolean(factoryUrl)),
             ...(admin ? { settings, readiness: await readinessFor(settings) } : {}),
           });
         }

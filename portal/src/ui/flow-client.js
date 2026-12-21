@@ -788,22 +788,43 @@
     ]);
   }
 
-  function peopleButtons(go, current) {
+  function offeredPeople() {
     var people = (ctx.choices && ctx.choices.people) || [];
     if (ctx.principal && people.indexOf(ctx.principal) < 0) people = [ctx.principal].concat(people);
-    return people.map(function (p) {
+    return people;
+  }
+  function peopleSource() {
+    return ctx.choices && ctx.choices.peopleAreFactoryIdentities
+      ? 'Pick from people who have signed in to the portal.'
+      : 'Pick from people who have signed in to the portal or are already on a product team.';
+  }
+  // A recap kept in this browser session may hold a person guided setup no longer offers (a typed name
+  // from an earlier product team). On a portal pointed at a factory, saving it would be refused.
+  function staleTechLead() {
+    if (!(ctx.choices && ctx.choices.peopleAreFactoryIdentities)) return false;
+    return Boolean(a.techLead && offeredPeople().indexOf(a.techLead) < 0);
+  }
+  function stalePeople() {
+    if (!(ctx.choices && ctx.choices.peopleAreFactoryIdentities)) return false;
+    var people = offeredPeople();
+    return Boolean((a.techLead && people.indexOf(a.techLead) < 0) || (a.pm && people.indexOf(a.pm) < 0));
+  }
+  function peopleButtons(go, current) {
+    return offeredPeople().map(function (p) {
       return { label: p === ctx.principal ? p + ' (you)' : p, value: p, said: p, cls: p === current ? 'keep' : '', go: function () { go(p); } };
     });
   }
   handlers.people = {
     ask: function () {
+      // A session kept at the product manager question may hold a tech lead guided setup no longer offers.
+      if (sub === 'pm' && staleTechLead()) sub = null;
       if (sub === 'pm') {
-        say('Who is the product manager? Pick from people who have signed in to the portal or are already on a product team. Someone who is not listed needs to sign in to the portal once, and then appears here.');
+        say('Who is the product manager? ' + peopleSource() + ' Someone who is not listed needs to sign in to the portal once, and then appears here.');
         chips(peopleButtons(function (p) { a.pm = p; finishPeople(); }, a.pm));
         markAsk();
         return;
       }
-      say('Who is the tech lead? Pick from people who have signed in to the portal or are already on a product team. Someone who is not listed needs to sign in to the portal once, and then appears here.');
+      say('Who is the tech lead? ' + peopleSource() + ' Someone who is not listed needs to sign in to the portal once, and then appears here.');
       chips(peopleButtons(function (p) { a.techLead = p; sub = 'pm'; handlers.people.ask(); saveAnswers(); }, a.techLead));
       markAsk();
     },
@@ -815,6 +836,11 @@
   }
 
   function recap() {
+    // Never offer Save while the tech lead or product manager is not a person guided setup offers.
+    if (stalePeople()) {
+      say('The tech lead or product manager kept from this session is not a person guided setup offers now. Please pick again.');
+      return ask('people');
+    }
     step = 'recap';
     progress('recap');
     clearAnswers();
