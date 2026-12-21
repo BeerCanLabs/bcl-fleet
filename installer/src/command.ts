@@ -10,6 +10,7 @@ import { buildDefinition, gitCommit, loadDefinitionFile, loadPublishedDefinition
 import { checkAdmitAgents, factoryRelease, httpTransport, listChatSurfaces, listModels, readCatalog, readLive, whoami, type FactoryTransport } from './factory.ts';
 import { checkFinley, findEarlierAgents, renderEarlier, renderFinley, type FinleyCheck } from './setup-checks.ts';
 import { companyOf } from '../../fleet/company.ts';
+import { factoryCliSavedKey } from '../../fleet/auth.ts';
 import { agentId, planFleet, renderPlan, selectedRoles } from './plan.ts';
 import { collectAnswers, parseAnswers, type PromptIo } from './prompts.ts';
 import { redact } from './secrets.ts';
@@ -63,14 +64,32 @@ async function resolveDefinition(o: FleetArgs, record: InstallRecord | null, fac
   }
 }
 
+/**
+ * A saved sign-in for this factory, in the same order as node fleet/cli.ts since #142: the session an earlier
+ * fleet sign-in saved (session.json), else the key factory login saved in the factory CLI credentials file,
+ * without its fk1: prefix. Only read; never written or printed. Undefined when there is none.
+ */
+function savedSignInToken(factory: string, env: NodeJS.ProcessEnv): string | undefined {
+  let saved: ReturnType<typeof loadSession> = null;
+  try { saved = loadSession(factory, env); } catch { /* unreadable or malformed: no saved session */ }
+  if (saved && typeof saved.token === 'string' && saved.token.trim()) return saved.token;
+  return factoryCliSavedKey(factory, env);
+}
+
+/** The saved factory login key with its fk1: prefix, so a factory error that repeats the saved entry is redacted too. */
+function savedFactoryLoginKeyWithPrefix(factory: string, env: NodeJS.ProcessEnv): string | undefined {
+  const key = factoryCliSavedKey(factory, env);
+  return key ? 'fk1:' + key : undefined;
+}
+
 async function sessionTransport(factory: string, o: FleetArgs, io: CommandIo, ctx: CommandCtx): Promise<FactoryTransport> {
   if (ctx.request) return { request: ctx.request, waitRun: ctx.waitRun };
   const env = ctx.env ?? process.env;
   // A token given in the environment is used as is, and never saved.
   const envToken = (env.FACTORY_TOKEN || env.FACTORY_OPERATOR_TOKEN || '').trim();
   if (envToken) return httpTransport(factory, envToken, ctx.fetch ?? fetch);
-  const saved = loadSession(factory, ctx.env);
-  if (saved?.token) return httpTransport(factory, saved.token, ctx.fetch ?? fetch);
+  const saved = savedSignInToken(factory, env);
+  if (saved) return httpTransport(factory, saved, ctx.fetch ?? fetch);
   // No session. Sign in interactively only on a terminal; otherwise fail promptly instead of waiting at a prompt.
   if (!io.stdin?.isTTY) {
     throw new Error(`the factory session is missing for ${factory}: no FACTORY_TOKEN is set and no saved sign-in was found. `
@@ -240,7 +259,7 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   saveSnapshot(factory, { id: `before-${Date.now()}`, live }, ctx.env);
   // Tokens that must never appear in printed factory error text: the environment tokens and a saved sign-in.
   const envForTokens = ctx.env ?? process.env;
-  const tokensInUse = [envForTokens.FACTORY_TOKEN, envForTokens.FACTORY_OPERATOR_TOKEN, loadSession(factory, ctx.env)?.token, ...(ctx.tokens ?? [])];
+  const tokensInUse = [envForTokens.FACTORY_TOKEN, envForTokens.FACTORY_OPERATOR_TOKEN, savedSignInToken(factory, envForTokens), savedFactoryLoginKeyWithPrefix(factory, envForTokens), ...(ctx.tokens ?? [])];
   const applied = await applyFleet({ plan, transport, lastApplied: record?.lastApplied, tokens: tokensInUse });
   report.apply = applied;
   if (!o.json) out(io, `\nApply: ${applied.status}${applied.reason ? ` (${applied.reason})` : ''}\n`);
