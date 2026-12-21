@@ -290,7 +290,8 @@ if (action === 'propose') {
     process.exit(0);
   } catch (err) {
     const code = err instanceof ProposeError || err instanceof GroomingError ? (err as { code: string }).code : 'prd_invalid';
-    const message = err instanceof Error ? err.message : 'prd_invalid';
+    // A GroomingError message starts with its code; print the code once, as the other commands do.
+    const message = err instanceof Error ? err.message.replace(/^[a-z_]+:\s*/, '') : 'prd_invalid';
     console.error(`${code}: ${message}`);
     process.exit(1);
   }

@@ -199,8 +199,11 @@ test('other errors are unchanged: a grooming record that is not valid JSON, a ma
     assert.equal((await call(portal.base, 'GET', '/api/products/no-such-product/grooming', po)).status >= 400, true);
     writeFileSync(join(dir, 'grooming', id + '.json'), '{ not json');
     const r = await call(portal.base, 'GET', P + '/grooming', po);
+    // A grooming record that is not valid JSON now answers 500 grooming_file_unreadable with a plain message
+    // (docs/guided-setup.md, "A grooming record that cannot be read is answered plainly and is not overwritten").
     assert.equal(r.status, 500);
-    assert.equal((JSON.parse(r.text) as { error: string }).error, 'error');
+    assert.equal((JSON.parse(r.text) as { error: string }).error, 'grooming_file_unreadable');
+    assert.ok(!/JSON at position/.test(r.text), r.text);
   } finally {
     await stopPortal(portal.child);
   }
