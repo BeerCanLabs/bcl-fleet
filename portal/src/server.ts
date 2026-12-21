@@ -264,7 +264,7 @@ class RequestBodyTooLargeError extends Error {
   constructor() { super('the request body is too large (limit 512 KB)'); }
 }
 
-/** JSON `null` or a JSON array where a route reads a JSON object: refused with 400, not a server error. */
+/** JSON `null`, a JSON array, or a primitive JSON value (string, number, boolean) where a route reads a JSON object: refused with 400, not a server error. */
 class RequestBodyNotObjectError extends Error {
   readonly code = 'request_body_not_object';
   constructor() { super('the request body must be a JSON object'); }
@@ -278,7 +278,8 @@ function parseJsonBody(text: string): unknown {
     if (err instanceof SyntaxError) throw new RequestBodyError();
     throw err;
   }
-  if (value === null || Array.isArray(value)) throw new RequestBodyNotObjectError();
+  // An empty body never reaches here: body() reads it as an empty object.
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new RequestBodyNotObjectError();
   return value;
 }
 

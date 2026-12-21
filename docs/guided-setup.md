@@ -413,6 +413,19 @@ The intended behavior:
 2. An empty body, which the routes read as an empty object, `{}`, valid JSON bodies, and form bodies on routes that read
    forms on purpose keep working as before.
 
+On this branch, run on December 21, 2026 at about 5:40 AM MST in the same way: a JSON string (`"str"`, `""`), a JSON number
+(`42`, `0`, `-1.5`, `1e3`), JSON `true` and JSON `false` sent to `PUT /api/products/<id>/config` answered HTTP 400
+`{"error":"body_not_object","errors":["the request body must be a JSON object"]}`, where `main` answered 500. The same 400 is
+now the answer to a primitive JSON body on every route that reads a JSON object listed above, including the routes that had
+refused it with another 400, and on `POST /api/products/<id>/review-rounds` and `POST /api/products/<id>/ready`, which had
+answered 201 and 200. `POST /api/small-work/<id>/size-check` for an unknown request now answers that 400 to a primitive body,
+where it had answered 404 before reading the body, as it already did for JSON `null` and a JSON array since #153. The
+development sign-in route `POST /auth/login` sent as JSON now answers that 400 to a primitive body, where it had answered 400
+`validation_failed` ("principal is required"). An empty body and `{}` on the config route still answered 200, valid
+registration still answered 201, valid settings saves still answered 200, the PRD form and the development sign-in form still
+answered as before, and a valid JSON sign-in still answered 303. JSON `null`, a JSON array and bodies over the limit keep the
+#153 answers. The portal tests add 7 cases; 5 of them fail on `main` at `99808a5`.
+
 ## Fleet admin check
 
 The portal decides who is a fleet admin with its `isAdmin` check. The routes themselves refuse unsigned
