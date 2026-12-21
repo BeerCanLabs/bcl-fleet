@@ -1489,3 +1489,36 @@ The intended behavior:
 3. Successful requests and other errors are unchanged, including 409 `epic_unapproved`, 200 answers on a read-only
    data folder, `approvals_file_unreadable`, `approvals_lock_timeout` and `grooming_file_unreadable`. The files in
    the data folder stay as they were, and the portal keeps running.
+
+On this branch, run on December 21, 2026 at about 1:06 PM MST in the same way, on the same cases:
+
+- Read-only data folder, before start: registering a product, proposing the grooming, the epic approve, the item
+  approve on `epic-1`, the item version change, the breakdown and `GET /api/products/pantry-list/grooming` each
+  answered 500 `data_folder_unwritable` ("a file in the data folder could not be written, so the change was not
+  recorded. Check that the data folder can be written, then try again."), without the file path, where on `main` at
+  `13fa471` each answered 500 `EACCES` with the path. `GET /api/products/pantry-list/items/epic-1/approvals`
+  answered 200, as on `main`. The files in the data folder were unchanged, and the portal kept running.
+- Read-only data folder, while running: the same, except that the breakdown answered 409 `epic_unapproved` and
+  `GET /api/products/pantry-list/grooming` answered 200, as on `main`.
+- Other failed writes: with `approvals.json.tmp` made a directory, proposing the grooming, the epic approve, the
+  item approve, the item version change, the breakdown and `GET /api/products/pantry-list/grooming` each answered
+  500 `data_folder_unwritable`, without the path, where on `main` each answered 500 `EISDIR` with the path;
+  registering a product answered 201, as on `main`. With the `grooming` folder made read-only, proposing the
+  grooming and the epic approve answered 500 `data_folder_unwritable`, without the path, where on `main` they
+  answered 500 `EACCES` with the path.
+- A file that cannot be read: with the grooming record made unreadable (mode 000) before the portal started, `GET
+  /api/products/pantry-list/grooming` and the epic approve answered 500 `data_folder_unreadable` ("a file in the
+  data folder could not be read. Check that the data folder can be read, then try again."), without the path, where
+  on `main` they answered 500 `EACCES` with the path. With the grooming record made readable again, `GET
+  /api/products/pantry-list/grooming` answered 200.
+- After a failed epic approve on a read-only data folder, `GET .../items/epic-1/approvals` listed no approvals. When
+  the data folder was writable again, the epic approve as `pat.po` answered 201, the item approve on `map-1` as
+  `tl.lee` answered 201, and the breakdown answered 200, before start and while running, as on `main`.
+- Other errors were unchanged: a grooming record that is not valid JSON when the portal first loads it answered 500
+  `error` with the JSON parser's message (still open), a malformed body answered 400 `invalid_json`, and an unknown
+  product answered 404 `product_not_found`. No temporary file or lock file was left in the data folder.
+
+The same cases were run in factory sign-in mode, with a local factory fake, with the same results.
+
+The portal tests add 6 cases (`portal/test/portal-data-folder-errors-hide-paths.test.ts`); 5 of them fail on `main`
+at `13fa471`.
