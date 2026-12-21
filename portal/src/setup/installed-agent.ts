@@ -30,6 +30,7 @@ export function agentIdIsExplicit(env: Record<string, string | undefined>, role:
 
 /**
  * Pick the agent from the list answer. `list` is undefined when the list could not be read.
+ * Retired agents on the list are left out first.
  * - the guessed id is listed: use it;
  * - otherwise exactly one id ends in `-<role>`: use it;
  * - otherwise more than one: ambiguous;
@@ -39,7 +40,14 @@ export function pickInstalledAgent(role: FleetRoleSuffix, guessed: string, list:
   if (!list || list.status !== 200) return { kind: 'id', id: guessed, how: 'fallback' };
   const rows = agentListOf(list.body);
   if (!rows) return { kind: 'id', id: guessed, how: 'fallback' };
-  const ids = [...new Set(rows.map((r) => (typeof r === 'string' ? r : String(rec(r).id ?? rec(r).agentId ?? ''))).filter(Boolean))];
+  // A retired agent stays on the factory's list until it is purged; it cannot be the agent the fleet installed.
+  const retired = (r: unknown) => {
+    if (typeof r === 'string') return false;
+    const o = rec(r);
+    const state = typeof o.state === 'string' ? o.state : '';
+    return (o.retiredAt !== undefined && o.retiredAt !== null) || state.startsWith('RETIRED') || state === 'PURGED';
+  };
+  const ids = [...new Set(rows.filter((r) => !retired(r)).map((r) => (typeof r === 'string' ? r : String(rec(r).id ?? rec(r).agentId ?? ''))).filter(Boolean))];
   if (ids.includes(guessed)) return { kind: 'id', id: guessed, how: 'guess-listed' };
   const suffix = `-${role}`;
   const candidates = ids.filter((id) => id.length > suffix.length && id.endsWith(suffix)).sort();

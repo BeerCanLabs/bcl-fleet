@@ -303,3 +303,18 @@ test('an expired factory token is refreshed by the list read, and the wake uses 
     } finally { await closeAll(app, ff.server); }
   });
 });
+
+// Independent review of #130: the factory keeps retired agents on its list until they are purged.
+test('review #130: a retired agent ending in -flow or -archie is not a candidate', () => {
+  const retiredOld = { id: 'old-flow', state: 'RETIRED_PENDING_PURGE', retiredAt: '2026-12-01T00:00:00Z' };
+  const pick = pickInstalledAgent('flow', '127-flow', { status: 200, body: [retiredOld, { id: 'acme-flow', state: 'SLEEPING' }] });
+  assert.deepEqual(pick, { kind: 'id', id: 'acme-flow', how: 'only-one' });
+  const byRetiredAt = pickInstalledAgent('archie', '127-archie', { status: 200, body: { items: [{ id: 'old-archie', retiredAt: '2026-12-01T00:00:00Z' }, { id: 'acme-archie' }] } });
+  assert.deepEqual(byRetiredAt, { kind: 'id', id: 'acme-archie', how: 'only-one' });
+  const guessRetired = pickInstalledAgent('flow', '127-flow', { status: 200, body: [{ id: '127-flow', state: 'RETIRED_PENDING_PURGE' }, { id: 'acme-flow', state: 'SLEEPING' }] });
+  assert.deepEqual(guessRetired, { kind: 'id', id: 'acme-flow', how: 'only-one' });
+  const onlyRetired = pickInstalledAgent('flow', '127-flow', { status: 200, body: [retiredOld] });
+  assert.deepEqual(onlyRetired, { kind: 'id', id: '127-flow', how: 'fallback' });
+  const paused = pickInstalledAgent('flow', '127-flow', { status: 200, body: [{ id: 'acme-flow', state: 'PAUSED' }] });
+  assert.deepEqual(paused, { kind: 'id', id: 'acme-flow', how: 'only-one' });
+});
