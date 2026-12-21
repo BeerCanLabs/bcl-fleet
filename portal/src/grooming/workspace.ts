@@ -47,6 +47,48 @@ interface Snapshot {
   approvals: { items: Array<{ productId: string; id: string; version: number }>; approvals: Record<string, RecordedApproval[]> };
 }
 
+/**
+ * A grooming record that exists but cannot be used as this product's grooming record: not valid JSON, or valid JSON
+ * that is not a grooming record for this product (docs/guided-setup.md, "A grooming record that cannot be read is
+ * answered plainly and is not overwritten"). The message names no file path and repeats no parser message.
+ */
+export const GROOMING_RECORD_UNREADABLE =
+  'the grooming record for this product in the data folder cannot be read as a grooming record, so nothing was changed. The record is left as it is.';
+
+function groomingRecordUnreadable(): GroomingError {
+  return new GroomingError('grooming_file_unreadable', [GROOMING_RECORD_UNREADABLE]);
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const objects = (v: unknown): v is Record<string, unknown>[] => Array.isArray(v) && v.every(isObject);
+
+/** Parses a grooming record file and checks it is a grooming record for this product. */
+function parseGroomingRecord(text: string, productId: string): Snapshot {
+  let snap: unknown;
+  try {
+    snap = JSON.parse(text);
+  } catch {
+    throw groomingRecordUnreadable();
+  }
+  if (!isObject(snap) || !isObject(snap.grooming)) throw groomingRecordUnreadable();
+  const g = snap.grooming;
+  if (g.productId !== productId) throw groomingRecordUnreadable();
+  if (!objects(g.team) || !g.team.every((m) => typeof m.id === 'string')) throw groomingRecordUnreadable();
+  if (!isObject(g.approval_rule) || !Array.isArray(g.approval_rule.roles)) throw groomingRecordUnreadable();
+  const p = g.proposal;
+  if (!isObject(p) || !objects(p.epics) || !objects(p.maps)) throw groomingRecordUnreadable();
+  if (!p.epics.every((e) => Array.isArray(e.stories) && typeof e.markdown === 'string')) throw groomingRecordUnreadable();
+  if (!p.maps.every((m) => typeof m.yaml === 'string')) throw groomingRecordUnreadable();
+  if (!isObject(g.breakdowns)) throw groomingRecordUnreadable();
+  // A record with no approvals copy cannot be read: taking its items and approvals from it fails with a JavaScript
+  // message (docs/guided-setup.md, "Review of this branch: a grooming record with no approvals, and approvals with
+  // no items").
+  if (!isObject(snap.approvals)) throw groomingRecordUnreadable();
+  if (snap.approvals.items !== undefined && !objects(snap.approvals.items)) throw groomingRecordUnreadable();
+  if (snap.approvals.approvals !== undefined && !isObject(snap.approvals.approvals)) throw groomingRecordUnreadable();
+  return snap as unknown as Snapshot;
+}
+
 export class GroomingWorkspace {
   readonly approvals: InMemoryApprovalStore;
   private records = new Map<string, ProductGrooming>();
@@ -74,15 +116,11 @@ export class GroomingWorkspace {
     if (!file || !existsSync(file)) return cached ?? null;
     let snap: Snapshot;
     let text: string;
-    try {
-      text = readFileSync(file, 'utf8');
-      if (cached && text === this.seen.get(productId)) return cached;
-      snap = JSON.parse(text) as Snapshot;
-    } catch (err) {
-      if (!cached) throw err;
-      throw new GroomingError('grooming_file_unreadable', ['the grooming record in the data folder cannot be read as JSON']);
-    }
-    if (snap.grooming.productId !== productId) return cached ?? null;
+    // A file system error, such as a record that cannot be read, is passed on as it is, so the portal answers it as a
+    // failed read (500 data_folder_unreadable).
+    text = readFileSync(file, 'utf8');
+    if (cached && text === this.seen.get(productId)) return cached;
+    snap = parseGroomingRecord(text, productId);
     if (this.approvals instanceof FileApprovalStore) {
       // The portal keeps items and approvals in approvals.json, which is newer than this record's copy.
       // Only what is not kept there yet (a record written before approvals.json existed) is taken from it.
@@ -112,6 +150,16 @@ export class GroomingWorkspace {
       }
       throw err;
     }
+  }
+
+  /**
+   * Checks the record file itself, even when this workspace already holds a copy that matches what it last read: a
+   * record another process replaced with another product's record is still not this product's grooming record.
+   */
+  private assertRecordOnDiskUsable(productId: string): void {
+    const file = this.fileFor(productId);
+    if (!file || !existsSync(file)) return;
+    parseGroomingRecord(readFileSync(file, 'utf8'), productId);
   }
 
   private save(record: ProductGrooming): void {
@@ -160,6 +208,10 @@ export class GroomingWorkspace {
     start_number?: number;
   }): ProductGrooming {
     assertNoSecrets({ productId: opts.productId, team: opts.team, approval_rule: opts.approval_rule });
+    // A grooming record that exists but cannot be used is not overwritten by a new proposal
+    // (docs/guided-setup.md, "A grooming record that cannot be read is answered plainly and is not overwritten").
+    this.load(opts.productId);
+    this.assertRecordOnDiskUsable(opts.productId);
     if (!opts.team.length) throw new GroomingError('grooming_invalid', ['product team is required']);
     if (!opts.approval_rule.roles.length) throw new GroomingError('grooming_invalid', ['approval_rule.roles is required']);
     const proposal = proposeFromPrd(opts.prd, { start_number: opts.start_number });

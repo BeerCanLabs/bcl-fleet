@@ -151,7 +151,8 @@ export class InMemoryApprovalStore {
   }
 
   private applySnapshot(productId: string, snapshot: { items: GroomingItem[]; approvals: Record<string, RecordedApproval[]> }): void {
-    for (const item of snapshot.items) this.items.set(this.key(productId, item.id), { productId, id: item.id, version: item.version });
+    // A grooming record whose approvals copy has no items is read as a record with no items kept in it, as addMissing does.
+    for (const item of snapshot.items ?? []) this.items.set(this.key(productId, item.id), { productId, id: item.id, version: item.version });
     for (const [itemId, list] of Object.entries(snapshot.approvals ?? {})) {
       this.approvals.set(this.key(productId, itemId), structuredClone(list));
     }
