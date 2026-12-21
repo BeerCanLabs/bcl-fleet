@@ -1,7 +1,15 @@
 // Apply a plan through the factory API only. Re-reads live state before each write. Never deletes.
 
 import type { FactoryTransport } from './factory.ts';
+import { GCP_THANOS_SKILL } from './cloud.ts';
 import type { FleetPlan, LastApplied, PlanWrite } from './types.ts';
+
+/** Factory answers that mean the skill itself is not in its catalog or not usable there (BeerCanLabs/agent-factory packages/control-plane/src/skills.ts). */
+const SKILL_UNUSABLE_REASONS = new Set(['skill_not_approved', 'skill_retired']);
+function cloudDeployUnusable(status: number, reason: string): boolean {
+  if (status === 404 || status === 422) return true;
+  return status === 409 && SKILL_UNUSABLE_REASONS.has(reason);
+}
 
 export interface ApplyResult {
   status: 'applied' | 'noop' | 'parked' | 'failed' | 'refused';
@@ -58,7 +66,11 @@ async function writeOne(t: FactoryTransport, w: PlanWrite): Promise<string> {
   if (w.kind === 'skill-adopt' && w.skill) {
     const req = await t.request('POST', `/api/v1/agents/${encodeURIComponent(w.id)}/skills`, { skillId: w.skill.id, version: w.skill.version });
     if (req.status === 200 || req.status === 201 || req.status === 202) return 'requested';
-    if (req.status === 409) return 'kept';
+    const reason = req.body && typeof req.body === 'object' && typeof (req.body as { error?: unknown }).error === 'string' ? (req.body as { error: string }).error : '';
+    if (req.status === 409 && !(w.skill.id === GCP_THANOS_SKILL && SKILL_UNUSABLE_REASONS.has(reason))) return 'kept';
+    // cloud-deploy is new to a factory's catalog: when the factory refuses it because the skill is not registered or not
+    // usable there, that is an open step, not a failed install. Any other failure (401, 403, 400, 5xx) fails the install.
+    if (w.skill.id === GCP_THANOS_SKILL && cloudDeployUnusable(req.status, reason)) return `refused (HTTP ${req.status}${reason ? `, ${reason}` : ''})`;
     throw new Error(`skill adoption ${w.skill.id} on ${w.id} failed (HTTP ${req.status})`);
   }
   return 'skipped';

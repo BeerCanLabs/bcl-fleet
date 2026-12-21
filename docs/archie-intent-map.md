@@ -263,7 +263,7 @@ in place of "submit the PRD again".
 **Without a configured factory**, the portal keeps revising the map itself from the comments, for development
 and tests, and labels that revision a local stand-in, so nobody mistakes it for Archie's work in the factory.
 
-**Built on this branch (draft [PR #133](https://github.com/BeerCanLabs/bcl-fleet/pull/133)).** The revision
+**Built on `main` since [PR #133](https://github.com/BeerCanLabs/bcl-fleet/pull/133)** (merged December 20, 2026, 8:29 PM MST). The revision
 requests are kept in `portal/src/intake/archie-revisions.ts` (`archie-revisions.json` in the portal data
 folder). The Archie runner (`portal/src/intake/factory-archie.ts`) starts Archie for comments the same way it
 does for a PRD, including finding the installed Archie. The send route, the refresh and the panel
@@ -277,7 +277,7 @@ sign-in. Pantry List was registered, its PRD was submitted, and the fake Archie 
 
 - On `main` at `61e3c44`, the send answered 201 with revision 2, the fake logged no wake, and the map showed
   "Team asked: Show the pantry count on this demo."
-- On this branch, the send answered 202, the fake logged a wake of `acme-archie` with event
+- With #133, the send answered 202, the fake logged a wake of `acme-archie` with event
   `map-comments-sent` and the comment, and the map stayed at revision 1 of 1 with the panel saying Archie is
   revising it. A second send was refused (409). When the fake Archie finished with a revised epic map, opening
   the map stored it as revision 2 of 2, published by Archie, showing Archie's text and not "Team asked", and

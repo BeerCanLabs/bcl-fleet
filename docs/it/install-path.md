@@ -56,7 +56,8 @@ person must be allowed to admit agents. If not, the command says so and writes n
    - When the catalog offers no approved model, or the model cannot be set, the install says which agent has no
      model and why, and the install does not report success.
 4. **Sets up each agent's skills**: Flow `board-ops` and `epic-map`; Archie `epic-map`; Cody `board-ops`;
-   Rev `review` and `tally`; Tessa `qa`, `qa-browser` and `qa-load`; Thanos `aws-deploy`.
+   Rev `review` and `tally`; Tessa `qa`, `qa-browser` and `qa-load`; Thanos `aws-deploy`, or `cloud-deploy`
+   on a factory in GCP (see "Thanos's skill and GCP").
    Adopting a skill may need a factory approval; the install reports that as an open step.
 5. **Plans each agent's GitHub App** (see below) and reports which apps, installations and Keymaster
    references are still missing. Creating an app and storing its key are human steps.
@@ -216,11 +217,38 @@ clouds. `GET /api/v1/health` returns only `status` and `privateHealthPort`, so i
 
 ### Thanos's skill and GCP
 
-The install gives Thanos the skill `aws-deploy`, whose contract is "Deploy a merged head SHA to an AWS target"
-(`skills/aws-deploy/skill.yaml`). That skill assumes AWS. On a factory in GCP the install still sets it up, and
-the report says that `aws-deploy` is an AWS skill and that Thanos's cloud-neutral provisioning and deploy are the
-`thanos/` commands, which support GCP ([thanos-environments.md](../thanos-environments.md)). A cloud-neutral
-Thanos skill is not part of this change.
+GA means the fleet can be installed on a BCL Agent Factory that runs in either AWS or GCP, and Thanos must be
+able to create cloud infrastructure in the factory's cloud. So Thanos's skill must fit the cloud the factory
+runs on.
+
+- **AWS.** The install gives Thanos the skill `aws-deploy`, whose contract is "Deploy a merged head SHA to an
+  AWS target" (`skills/aws-deploy/skill.yaml`).
+- **GCP.** The install gives Thanos the skill `cloud-deploy` (`skills/cloud-deploy/skill.yaml`) instead of
+  `aws-deploy`. `cloud-deploy` is cloud-neutral: it tells Thanos to provision, deploy, record and destroy a
+  product's infrastructure with the `thanos/` commands in the product's recorded environment, on AWS or GCP,
+  and never to assume AWS ([thanos-environments.md](../thanos-environments.md)). The install plan asks to
+  adopt `cloud-deploy` on Thanos and never asks to adopt `aws-deploy`. The report says Thanos is given
+  `cloud-deploy`. If Thanos already has `aws-deploy` from an earlier install, the install does not remove it,
+  because the installer never deletes; the report names it and says a factory admin can remove it.
+- **Cloud unknown.** The install keeps `aws-deploy`, as before, and the report says `--cloud aws` or
+  `--cloud gcp` chooses Thanos's skill for the factory's cloud.
+- **Upgrade.** `factory fleet upgrade` on a factory in GCP asks to adopt `cloud-deploy` on a Thanos that does
+  not have it yet.
+- **Factory catalog.** Like the other fleet skills, the install only asks the factory to adopt the skill by id
+  and version. The factory can adopt only a skill registered in its catalog, so `cloud-deploy` must be
+  registered and approved on the factory before Thanos can adopt it.
+  - When the factory refuses the `cloud-deploy` adoption because the skill is not in its catalog or not usable
+    there (HTTP 404, not registered; 409 `skill_not_approved` or `skill_retired`; 422, refused by the factory's
+    skill check), the install does not fail: `node fleet/cli.ts`, `factory fleet install` and
+    `factory fleet upgrade` report the refusal, its HTTP status and the factory's reason as an open step, and
+    Thanos's cloud-neutral provisioning and deploy stay the `thanos/` commands.
+  - Any other failure of the `cloud-deploy` adoption fails the install, as for the other skills: 401 (not signed
+    in), 403 (not allowed, or a private skill), 400, 5xx, or a 409 whose reason is not a skill refusal. A 409
+    `already_adopted` means Thanos already has it and is kept.
+- **Saved definition.** The install saves the fleet definition it used. On a factory in GCP that saved
+  definition lists `cloud-deploy` for Thanos. The choice of Thanos's skill is made again from the factory's
+  cloud on every install, upgrade and status, in both directions: on AWS, or when the cloud is unknown, a saved
+  `cloud-deploy` is read as `aws-deploy`, so the plan and the report agree.
 
 ### What is not verified
 

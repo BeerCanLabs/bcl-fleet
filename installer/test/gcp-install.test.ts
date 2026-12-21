@@ -50,7 +50,8 @@ test('one command on a factory in GCP: installs the six and reports GCP and Secr
     const { out } = await oneCommand(f.url, env());
     assert.match(out, /Factory cloud: GCP \(reported by the factory/);
     assert.match(out, /GCP Secret Manager, behind the factory Keymaster/);
-    assert.match(out, /aws-deploy, which targets AWS/);
+    assert.match(out, /Thanos skill: `cloud-deploy`/);
+    assert.deepEqual(f.agents.get('acme-thanos')?.skills.map((s) => s.id), ['cloud-deploy']);
     for (const r of ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos']) assert.ok(f.agents.has(`acme-${r}`), r);
     assert.equal(f.writes.filter((w) => w.path.includes('keymaster')).length, 0);
   });

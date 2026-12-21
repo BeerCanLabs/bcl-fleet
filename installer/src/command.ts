@@ -20,7 +20,7 @@ import { EXIT } from './types.ts';
 import { normalizeFactoryUrl } from './url.ts';
 import { renderVerify, verifyFleet } from './verify.ts';
 import { checkAgentsRunning, renderAgentsRunning } from './agents-running.ts';
-import { detectCloud, renderCloud, type CloudDetection } from './cloud.ts';
+import { definitionForCloud, detectCloud, renderCloud, renderThanosSkill, type CloudDetection } from './cloud.ts';
 
 export interface CommandIo {
   stdout: { write(text: string): void; isTTY?: boolean };
@@ -119,6 +119,8 @@ async function setupReport(transport: FactoryTransport, company: string, definit
   finley: FinleyCheck;
   text: string;
   agents: Array<{ id: string; name: string; model?: string }>;
+  /** Skill ids Thanos has on the factory now. */
+  thanosSkills: string[];
 }> {
   const ids = definition.roles.map((r) => agentId(company, r.role));
   const { live } = await readLive(transport, ids);
@@ -128,12 +130,20 @@ async function setupReport(transport: FactoryTransport, company: string, definit
     const model = a?.models?.currentModel ?? (typeof a?.policy.currentModel === 'string' ? a.policy.currentModel : undefined);
     return { id, name: r.name, ...(model ? { model } : {}) };
   });
+  const thanosSkills = (live.agents[agentId(company, 'thanos')]?.skills ?? []).map((k) => k.id);
   const finley = await checkFinley(transport);
   const earlier = await findEarlierAgents(transport, company);
   const lines = ['Fleet agents:'];
   for (const a of agents) lines.push(`  ${a.model ? 'ok     ' : 'no model'}  ${a.name}  ${a.id}  model ${a.model ?? '(none)'}`);
   const text = `${lines.join('\n')}\n${renderEarlier(earlier)}${renderFinley(finley)}`;
-  return { finley, text, agents };
+  return { finley, text, agents, thanosSkills };
+}
+
+/** Open steps for skill adoptions the factory refused (cloud-deploy on a factory whose catalog does not have it). */
+function refusedSkillLines(steps: Array<{ kind: string; id: string; result: string }>): string {
+  const lines = steps.filter((st) => st.kind === 'skill-adopt' && st.result.startsWith('refused')).map((st) =>
+    `Open step: the factory refused the cloud-deploy skill adoption on ${st.id} (${st.result.slice('refused '.length).replace(/^\(|\)$/g, '')}). Register and approve cloud-deploy in the factory catalog, then run factory fleet upgrade. Thanos's cloud-neutral provisioning and deploy stay the thanos/ commands.`);
+  return lines.length ? `${lines.join('\n')}\n` : '';
 }
 
 function setupExit(code: number, finley: FinleyCheck, agentsMissingModel: boolean): number {
@@ -172,7 +182,7 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   err(io, `Signed in as ${admit.actor}; admit-agents check passed.\n`);
   const cloud = await detectCloud({ transport, factoryUrl: factory, given: o.cloud, env: ctx.env });
 
-  const definition = await resolveDefinition(o, record, factory, ctx.env);
+  const definition = definitionForCloud(await resolveDefinition(o, record, factory, ctx.env), cloud.cloud);
   const answersRaw = await answersFor(o, definition, transport, io, ctx, record, factory);
   const answers: Answers = { ...answersRaw, agents: definition.roles.map((r) => r.role) };
   const ids = selectedRoles(definition, answers).map((r) => agentId(answers.company, r.role));
@@ -195,13 +205,14 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
       ctx.oneCommand.say([
         plan.summary.blocked ? `The fleet was not installed on ${factory}: the plan has a failing check.` : `Plan only for ${factory}.`,
         renderCloud(cloud).trimEnd(),
+        renderThanosSkill(cloud.cloud).trimEnd(),
         ...fails,
         renderEarlier(earlier).trimEnd(),
         renderFinley(finley).trimEnd(),
       ].filter(Boolean).join('\n'));
       ctx.oneCommand.onResult?.({ code: plan.summary.blocked ? EXIT.check : EXIT.ok, company: answers.company });
     } else if (!o.json) {
-      out(io, `\n${renderCloud(cloud)}${renderEarlier(earlier)}${renderFinley(finley)}`);
+      out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud)}${renderEarlier(earlier)}${renderFinley(finley)}`);
     }
     if (o.json && !ctx.oneCommand) out(io, `${JSON.stringify(report, null, 2)}\n`);
     return plan.summary.blocked ? EXIT.check : EXIT.ok;
@@ -239,14 +250,15 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   }
 
   const setup = await setupReport(transport, answers.company, definition);
+  const refused = refusedSkillLines(applied.steps);
   report.setup = { finley: setup.finley, agents: setup.agents };
   report.cloud = cloud;
   code = setupExit(code, setup.finley, setup.agents.some((a) => !a.model));
   if (ctx.oneCommand) {
-    ctx.oneCommand.say(oneCommandSummary(factory, admit.actor, applied.status, applied.humanSteps, `${renderCloud(cloud)}${setup.text}`, code));
+    ctx.oneCommand.say(oneCommandSummary(factory, admit.actor, applied.status, applied.humanSteps, `${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${refused}${setup.text}`, code));
     ctx.oneCommand.onResult?.({ code, company: answers.company });
   } else if (!o.json) {
-    out(io, `\n${renderCloud(cloud)}${setup.text}`);
+    out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${refused}${setup.text}`);
   }
   if (o.json && !ctx.oneCommand) out(io, `${JSON.stringify(report, null, 2)}\n`);
   return code;
@@ -277,15 +289,17 @@ async function statusCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: Comm
   const transport = await sessionTransport(factory, o, io, ctx);
   const admit = await checkAdmitAgents(transport);
   if (!admit.actor) throw new Error('not signed in');
-  const definition = await resolveDefinition(o, record, factory, ctx.env);
+  let definition = await resolveDefinition(o, record, factory, ctx.env);
   const report = await statusFleet({ transport, definition, record });
   const cloud = await detectCloud({ transport, factoryUrl: factory, given: o.cloud, env: ctx.env });
+  definition = definitionForCloud(definition, cloud.cloud);
   const payload: Record<string, unknown> = { command: 'status', status: report, factoryRelease: await factoryRelease(transport), cloud };
   const running = await checkAgentsRunning(transport, record.company, definition);
   let statusText = renderStatus(report);
   if (!running.allOk) statusText = statusText.replace(/\nHealthy\.\n$/, '\nNot healthy: see "Fleet agents running" below.\n');
   if (!o.json) out(io, statusText);
-  if (!o.json) out(io, `\n${renderCloud(cloud)}`);
+  const statusSetup = await setupReport(transport, record.company, definition);
+  if (!o.json) out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, statusSetup.thanosSkills)}`);
   let code: number = report.healthy ? EXIT.ok : EXIT.check;
   if (o.verify) {
     if (!o.yes && ctx.confirm && !(await ctx.confirm('Verification wakes every agent and opens a smoke PR. Continue?'))) {
