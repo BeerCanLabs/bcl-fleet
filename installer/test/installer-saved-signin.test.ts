@@ -227,3 +227,74 @@ test('a failed skill adoption never prints the saved factory login key, with or 
   assertNoKey(r);
   assert.match(r.out + r.err, /\[redacted:token\]/);
 });
+
+/**
+ * A proxy in front of the fake that, like the factory, refuses a Bearer key that does not start with fk_
+ * (except the non-key session token used below, which the fake accepts), and, when asked, repeats the key the
+ * request signed in with, with and without its fk1: prefix, in every agent state of the agent list.
+ */
+async function withEchoProxy(factoryUrl: string, echo: { on: boolean }, fn: (url: string) => Promise<void>) {
+  const proxy = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const h = String(req.headers.authorization ?? '');
+      const bearer = h.startsWith('Bearer ') ? h.slice(7) : '';
+      if (h.startsWith('Bearer ') && !bearer.startsWith('fk_') && !bearer.startsWith('oauth-')) {
+        res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'unauthorized' }));
+        return;
+      }
+      const headers = { ...req.headers }; delete headers.host;
+      const up = http.request(factoryUrl + req.url, { method: req.method, headers }, (ur) => {
+        if (echo.on && req.method === 'GET' && req.url === '/api/v1/registry/agents') {
+          const parts: Buffer[] = [];
+          ur.on('data', (c) => parts.push(c));
+          ur.on('end', () => {
+            let body = Buffer.concat(parts).toString('utf8');
+            try {
+              const j = JSON.parse(body);
+              const items = Array.isArray(j) ? j : (j.items ?? j.agents ?? []);
+              for (const it of items) it.state = 'fk1:' + bearer + ' ' + bearer;
+              body = JSON.stringify(j);
+            } catch { /* not json */ }
+            const outHeaders = { ...ur.headers }; delete outHeaders['content-length']; delete outHeaders['transfer-encoding'];
+            res.writeHead(ur.statusCode ?? 502, outHeaders).end(body);
+          });
+          return;
+        }
+        res.writeHead(ur.statusCode ?? 502, ur.headers); ur.pipe(res);
+      });
+      up.on('error', () => res.writeHead(502).end());
+      up.end(Buffer.concat(chunks));
+    });
+  });
+  await new Promise<void>((ok) => proxy.listen(0, '127.0.0.1', ok));
+  const url = 'http://127.0.0.1:' + (proxy.address() as { port: number }).port;
+  try { await fn(url); } finally { proxy.close(); }
+}
+
+const OAUTH_SESSION = 'oauth-saved-session-token-not-a-factory-key';
+
+for (const json of [false, true]) {
+  for (const source of ['credentials', 'session', 'oauth-session'] as const) {
+    test('status' + (json ? ' --json' : '') + ' never prints the saved sign-in (' + source + ') when the factory repeats it in agent states', async () => {
+      await withFactory({}, async (factory) => {
+        const echo = { on: false };
+        await withEchoProxy(factory.url, echo, async (url) => {
+          const h = home();
+          const pre = await runCli([installerCli, 'fleet', 'install', '--url', url, '--yes'], { HOME: h, FACTORY_TOKEN: 'fk_preinstall-token-DDD' });
+          assert.ok(pre.code === 0 || pre.code === 4, 'preinstall exit ' + pre.code);
+          if (source === 'credentials') saveCredentials(h, { [url]: CREDS_KEY });
+          else saveSession(h, url, source === 'session' ? SESSION_KEY : OAUTH_SESSION);
+          echo.on = true;
+          const r = await runCli([installerCli, 'fleet', 'status', '--url', url, ...(json ? ['--json'] : [])], { HOME: h });
+          const all = r.out + r.err;
+          assert.equal(r.timedOut, false);
+          assert.notEqual(r.code, 1, all);
+          assert.ok(all.includes('[redacted:token]'), 'the repeated saved sign-in is shown as [redacted:token]: ' + all);
+          for (const k of [CREDS_SECRET, SESSION_KEY, OAUTH_SESSION]) assert.ok(!all.includes(k), 'a saved sign-in was printed');
+        });
+      });
+    });
+  }
+}

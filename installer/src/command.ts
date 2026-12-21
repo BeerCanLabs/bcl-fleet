@@ -47,8 +47,31 @@ export interface CommandCtx {
   pollMs?: number;
 }
 
-function out(io: CommandIo, text: string) { io.stdout.write(redact(text)); }
-function err(io: CommandIo, text: string) { io.stderr.write(redact(text)); }
+/**
+ * Saved sign-ins removed from everything this run prints, besides the general secret-shape redaction.
+ * The general redaction replaces only the first factory key in each piece of output, and does not know a saved
+ * session token that is not shaped like a key, so status could print a saved sign-in the factory repeated.
+ */
+const printedSavedSignIns = new WeakMap<CommandIo, string[]>();
+
+/** Every saved sign-in for this factory, plus the environment tokens: never printed, whichever one signed in. */
+function savedSignInsForPrinting(factory: string, env: NodeJS.ProcessEnv): string[] {
+  const found: Array<string | undefined> = [env.FACTORY_TOKEN, env.FACTORY_OPERATOR_TOKEN];
+  try { found.push(loadSession(factory, env)?.token); } catch { /* unreadable or malformed: nothing to hide from it */ }
+  const key = factoryCliSavedKey(factory, env);
+  if (key) found.push(key, 'fk1:' + key);
+  // Longest first, so a key with its fk1: prefix is replaced whole.
+  return [...new Set(found.map((v) => (v ?? '').trim()).filter((v) => v.length >= 4))].sort((a, b) => b.length - a.length);
+}
+
+function redactPrinted(io: CommandIo, text: string): string {
+  let s = text;
+  for (const v of printedSavedSignIns.get(io) ?? []) s = s.split(v).join('[redacted:token]');
+  return redact(s);
+}
+
+function out(io: CommandIo, text: string) { io.stdout.write(redactPrinted(io, text)); }
+function err(io: CommandIo, text: string) { io.stderr.write(redactPrinted(io, text)); }
 
 const SIX_ROLES = ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'];
 
@@ -186,6 +209,15 @@ function setupExit(code: number, finley: FinleyCheck, agentsMissingModel: boolea
 }
 
 export async function runFleet(argv: string[], io: CommandIo, ctx: CommandCtx = {}): Promise<number> {
+  printedSavedSignIns.set(io, []);
+  try {
+    return await runFleetWithSavedSignInsHidden(argv, io, ctx);
+  } finally {
+    printedSavedSignIns.delete(io);
+  }
+}
+
+async function runFleetWithSavedSignInsHidden(argv: string[], io: CommandIo, ctx: CommandCtx): Promise<number> {
   let o: FleetArgs;
   try { o = parseFleetArgs(argv); } catch (e) {
     err(io, `${e instanceof Error ? e.message : e}\n${USAGE}\n`);
@@ -193,6 +225,12 @@ export async function runFleet(argv: string[], io: CommandIo, ctx: CommandCtx = 
   }
   try {
     const factory = normalizeFactoryUrl(o.url ?? ctx.instance ?? '');
+    printedSavedSignIns.set(io, savedSignInsForPrinting(factory, ctx.env ?? process.env));
+    if (ctx.oneCommand) {
+      // The one-command install (node fleet/cli.ts) prints its summary through its own output, not out().
+      const say = ctx.oneCommand.say;
+      ctx = { ...ctx, oneCommand: { ...ctx.oneCommand, say: (t) => say(redactPrinted(io, t)) } };
+    }
     if (o.command === 'status') return await statusCmd(o, factory, io, ctx);
     return await installOrUpgrade(o, factory, io, ctx);
   } catch (e) {
