@@ -69,6 +69,14 @@ local factory fake that refused the `board-ops` adoption on Flow with HTTP 500 `
 `4fb6d93` it printed only "Signed in as user:admin; admit-agents check passed." and exited 1; on this branch it
 also printed the line above and exited 1.
 
+Review of draft PR #136 (December 20, 2026): the factory's error is text the factory controls, and a factory
+could repeat the token the command signed in with. Before the factory's error is put in the failure reason,
+the token in use (`FACTORY_TOKEN`, `FACTORY_OPERATOR_TOKEN`, a saved sign-in, or the token `node fleet/cli.ts`
+signed in with) is replaced with `[redacted:token]`, and so is any secret-shaped value. The same applies to the
+factory's error in an open step for a refused `cloud-deploy` adoption. Before this fix, a local factory fake
+that refused `board-ops` with HTTP 500 and an error naming the token printed that token in the failure reason
+from `node fleet/cli.ts` and from `factory fleet install`, in text and `--json` output.
+
 ### Other commands are part of the same path
 
 - `factory fleet install`, `factory fleet upgrade` and `factory fleet status` (the factory CLI command module
