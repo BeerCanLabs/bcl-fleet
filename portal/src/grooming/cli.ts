@@ -8,10 +8,11 @@
 //   node portal/src/grooming/cli.ts breakdown --product <id> --epic <n> --data <dir> [--out <dir>]
 // view prints the role view. record posts only when --instruction is an explicit instruction.
 // propose reads a PRD and presents it through the role views. With --product, the packet is stored for that product.
-// breakdown refuses an unapproved epic. list shows grooming only to a member of that product's team.
+// breakdown refuses an unapproved epic. list shows grooming only to a member of that product's team: the product's
+// current team when the data folder's products.json lists the product, otherwise the team kept in the grooming record.
 // Never prints secrets. Never marks a proposal approved.
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import type { TeamMember } from '../approval/count.ts';
@@ -22,6 +23,8 @@ import { formatProposal, proposeFromPrd, ProposeError } from './propose.ts';
 import { resolveRole } from './roles.ts';
 import { viewForRole } from './view.ts';
 import { GroomingError, GroomingWorkspace } from './workspace.ts';
+import { assertCanSeeGrooming } from './gate.ts';
+import { FileProductRegistry, RegistryFileError } from '../registry/product.ts';
 
 const argv = process.argv.slice(2);
 const flags = new Map<string, string>();
@@ -55,8 +58,23 @@ function loadTeam(path: string): TeamMember[] {
 }
 
 function workspace(): GroomingWorkspace {
-  const data = flags.get('--data') ?? process.env.PORTAL_DATA_DIR ?? '.portal-data';
-  return new GroomingWorkspace({ dataDir: data });
+  return new GroomingWorkspace({ dataDir: dataDir() });
+}
+
+function dataDir(): string {
+  return flags.get('--data') ?? process.env.PORTAL_DATA_DIR ?? '.portal-data';
+}
+
+/**
+ * The product's current team from the product registry (products.json) in the data folder, when the product is
+ * listed there; otherwise null, and the team kept in the grooming record is used
+ * (docs/guided-setup.md, "The grooming command-line tool's list uses the product's current team").
+ * A products.json that cannot be used throws RegistryFileError.
+ */
+async function currentTeam(data: string, productId: string): Promise<TeamMember[] | null> {
+  if (!existsSync(join(data, 'products.json'))) return null;
+  const product = await new FileProductRegistry(data).get(productId);
+  return product ? product.team ?? [] : null;
 }
 
 const [action, itemPath] = pos;
@@ -72,7 +90,16 @@ if (action === 'list' || action === 'approve' || action === 'breakdown') {
   try {
     if (action === 'list') {
       const actor = flags.get('--actor') ?? '';
-      const record = store.view(productId, actor);
+      let record;
+      const team = await currentTeam(dataDir(), productId);
+      if (team === null) {
+        record = store.view(productId, actor);
+      } else {
+        const found = store.peek(productId);
+        if (!found) throw new GroomingError('grooming_not_found', [`no grooming for ${productId}`]);
+        assertCanSeeGrooming(actor, team);
+        record = found;
+      }
       console.log(JSON.stringify({
         productId: record.productId,
         status: record.proposal.status,
@@ -126,6 +153,12 @@ if (action === 'list' || action === 'approve' || action === 'breakdown') {
     console.log(formatBreakdown(breakdown));
     process.exit(0);
   } catch (err) {
+    if (action === 'list' && err instanceof RegistryFileError) {
+      // Fail closed, and do not print the file path on disk (docs/guided-setup.md,
+      // "The grooming command-line tool's list uses the product's current team").
+      console.error('registry_file_unreadable: products.json in the data folder cannot be used, so the current team is unknown. Nothing was listed.');
+      process.exit(1);
+    }
     fail(err);
   }
 }
