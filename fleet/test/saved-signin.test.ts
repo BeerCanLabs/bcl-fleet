@@ -13,7 +13,9 @@ import { withFactory } from '../../installer/test/helpers.ts';
 import type { FakeFactoryOptions } from '../../installer/test/fake-factory.ts';
 
 const fleetCli = fileURLToPath(new URL('../cli.ts', import.meta.url));
-const CREDS_KEY = 'fk1-saved-credentials-key-AAA';
+// factory login saves fk1: followed by the fk_ key; the command must send the key without the prefix.
+const CREDS_SECRET = 'fk_saved-credentials-key-AAA';
+const CREDS_KEY = 'fk1:' + CREDS_SECRET;
 const SESSION_KEY = 'fk1-saved-session-key-BBB';
 
 function runCli(args: string[], env: NodeJS.ProcessEnv, timeoutMs = 10000) {
@@ -65,6 +67,7 @@ test('one-command install uses the key factory login saved for that factory', as
   assert.doesNotMatch(r.out + r.err, /factory session is missing/);
   assert.ok(!(r.out + r.err).includes(CREDS_KEY), 'the saved key is not printed');
   assert.equal(existsSync(sessionFile(r.home, r.url)), false, 'the saved key is not copied to session.json');
+  assert.ok(!(r.out + r.err).includes(CREDS_SECRET), 'the saved key is not printed');
 });
 
 test('one-command install matches the factory login key by origin, ignoring a trailing slash', async () => {
@@ -110,3 +113,24 @@ test('a failed skill adoption never prints the saved key the command signed in w
   }
 });
 
+test('a saved factory login key is sent without its fk1: prefix, as the factory CLI sends it', async () => {
+  const { factoryCliSavedKey } = await import('../auth.ts');
+  const h = home();
+  const url = 'https://factory.example';
+  saveCredentials(h, { [url]: CREDS_KEY });
+  assert.equal(factoryCliSavedKey(url, { HOME: h }), CREDS_SECRET);
+});
+
+test('a credentials entry without the fk1: prefix is not a factory login key and counts as no saved sign-in', async () => {
+  const r = await run({}, (h, url) => saveCredentials(h, { [url]: CREDS_SECRET }));
+  assert.equal(r.timedOut, false);
+  assert.equal(r.code, 1, r.out + r.err);
+  assert.match(r.err, /factory session is missing/);
+  assert.match(r.err, /no saved sign-in was found/);
+});
+
+test('a credentials entry that is only the fk1: prefix counts as no saved sign-in', async () => {
+  const r = await run({}, (h, url) => saveCredentials(h, { [url]: 'fk1:' }));
+  assert.equal(r.code, 1, r.out + r.err);
+  assert.match(r.err, /no saved sign-in was found/);
+});

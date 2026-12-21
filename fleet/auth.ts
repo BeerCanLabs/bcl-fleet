@@ -115,7 +115,13 @@ function originOrNull(raw: string): string | null {
   try { return new URL(raw).origin; } catch { return null; }
 }
 
-/** The key `factory login` saved for this factory, or undefined. Only read; never written or printed. */
+/** The prefix `factory login` puts in front of each key it saves; the factory CLI removes it before sending the key. */
+const FACTORY_CLI_KEY_PREFIX = 'fk1:';
+
+/**
+ * The key `factory login` saved for this factory, without its `fk1:` prefix, or undefined. Only read; never written or printed.
+ * An entry that does not start with `fk1:` is not a `factory login` key and counts as no saved sign-in.
+ */
 export function factoryCliSavedKey(factoryUrl: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
   let all: unknown;
   try { all = JSON.parse(readFileSync(factoryCliCredentialsPath(env), 'utf8')); } catch { return undefined; }
@@ -123,7 +129,11 @@ export function factoryCliSavedKey(factoryUrl: string, env: NodeJS.ProcessEnv = 
   const want = originOrNull(factoryOrigin(factoryUrl));
   if (!want) return undefined;
   for (const [key, value] of Object.entries(all as Record<string, unknown>)) {
-    if (typeof value === 'string' && value.trim() && originOrNull(key) === want) return value.trim();
+    if (typeof value !== 'string' || originOrNull(key) !== want) continue;
+    const stored = value.trim();
+    if (!stored.startsWith(FACTORY_CLI_KEY_PREFIX)) continue;
+    const secret = stored.slice(FACTORY_CLI_KEY_PREFIX.length).trim();
+    if (secret) return secret;
   }
   return undefined;
 }
