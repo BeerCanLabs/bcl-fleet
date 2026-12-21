@@ -1663,3 +1663,35 @@ restart and while running, in development sign-in and in factory sign-in mode wi
 The portal tests add 3 cases (`portal/test/grooming-record-unreadable.test.ts`); the 2 bad-record cases fail on `main`
 at `89c4ccb`. One case in `portal/test/portal-data-folder-errors-hide-paths.test.ts` that expected 500 `error` for a
 grooming record that is not valid JSON now expects 500 `grooming_file_unreadable` without the parser message.
+
+### Review of this branch: a grooming record with no `approvals`, and `approvals` with no `items`
+
+An independent review of this branch at `02d5919` on December 21, 2026, at about 3:42 PM to 3:55 PM MST, found two
+records that are still not answered as intended.
+
+Checked with the portal started as it runs (`node portal/src/server.ts`), in development sign-in and in factory sign-in
+mode with a local factory fake, after a restart and while running. Pantry List was registered and its grooming proposed,
+then its grooming record was changed.
+
+- The record is this product's grooming record, but its `approvals` is missing (the copy of the items and approvals kept
+  in the record). On this branch at `02d5919`, as on `main` at `89c4ccb`, `GET /api/products/pantry-list/grooming`, the
+  epic approve, the breakdown and propose each answered 500 `error` with the JavaScript message "Cannot read properties
+  of undefined (reading 'items')". The grooming command-line tool's `list`, `approve` and `breakdown` exited 1 with
+  `error:` and the same message, and its `propose --product pantry-list` exited 1 with `prd_invalid:` and the same
+  message. On this branch the record was left as it was; on `main` proposing again replaced it.
+- The record is this product's grooming record, and its `approvals` is `{}` (no `items`). The portal read, approved,
+  broke down and proposed it, as on `main`. The grooming command-line tool's `list` exited 1 with `error: snapshot.items
+  is not iterable`, as on `main`. Its `propose --product pantry-list` exited 1 with `prd_invalid: snapshot.items is not
+  iterable` and left the record, where on `main` it exited 0 and replaced the record, because proposing on this branch
+  reads the record first so that a bad record is not overwritten.
+
+The intended behavior, in addition to the points above:
+
+7. A grooming record whose `approvals` is missing cannot be read as a grooming record: it is answered like the other
+   records that cannot be read, with 500 `grooming_file_unreadable` (command-line tool exit 1 with
+   `grooming_file_unreadable:`) and the same plain message, with no JavaScript message, and it is not overwritten.
+8. A grooming record whose `approvals` has no `items` or no `approvals` is read as a record with no items or approvals
+   kept in it, the way the portal already reads it. The grooming command-line tool's `list` and `propose --product`
+   work on it as they do on a record whose `approvals` has `items`.
+9. Unchanged: a record written by the portal or the grooming command-line tool always has `approvals` with `items` and
+   `approvals`, and is read as before.
