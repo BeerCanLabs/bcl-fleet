@@ -2,7 +2,7 @@
 
 import { normalizeMap } from '../../../packages/map-design-system/src/model.ts';
 import type { DraftRevision, DraftStore } from '../intake/drafts.ts';
-import { getCatalogMap, listCatalogMaps, parentInitiative, type CatalogMap } from './catalog.ts';
+import { getCatalogMap, parentInitiative, type CatalogMap } from './catalog.ts';
 
 export function draftMapId(epicNumber: number): string {
   return `epic-${epicNumber}`;
@@ -41,8 +41,13 @@ export function catalogFromDraft(mapId: string, draft: DraftRevision): CatalogMa
   };
 }
 
+/**
+ * The maps made for a product: the initiative map, when there is one, and the epic maps stored for the product
+ * from a submitted PRD (docs/guided-setup.md, "List only a product's own maps"). The fleet sample onboarding maps
+ * are not a product's maps, so they are not listed for any product.
+ */
 export function listProductMaps(productId: string, drafts?: DraftStore): CatalogMap[] {
-  const maps = listCatalogMaps();
+  const maps: CatalogMap[] = [];
   const draft = drafts?.current(productId);
   if (!draft) return maps;
   if (draft.initiative) {
