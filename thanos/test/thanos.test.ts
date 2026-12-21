@@ -9,7 +9,7 @@ import { resolveCredential } from '../src/credentials.ts';
 import { scrub, findSecretKinds } from '../src/secrets.ts';
 import { plan, apply, destroy, checkCredential, RealCloudRefused } from '../src/provision.ts';
 import { deploy } from '../src/deploy.ts';
-import { localStopHosting } from '../src/local.ts';
+import { destroy as destroyLocal } from '../src/provision.ts';
 import { readiness } from '../src/readiness.ts';
 import { awsTemplate } from '../templates/aws.ts';
 import { gcpTerraform } from '../templates/gcp.ts';
@@ -140,7 +140,7 @@ test('local: plan, apply, deploy records the test environment URL; failed deploy
     assert.equal(bad.status, 'failed');
     assert.equal((await readDeployment(dir, 'notes', 'test'))?.status, 'failed');
   } finally {
-    await localStopHosting(dir, env);
+    await destroyLocal(dir, env);
   }
 });
 

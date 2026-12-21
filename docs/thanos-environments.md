@@ -85,7 +85,7 @@ For a **database-backed website** (`database-website`), per product and environm
 | Part | AWS | GCP | local fake |
 |---|---|---|---|
 | Networking | A VPC with two public subnets in different zones, an internet gateway, a route table, and security groups: the app accepts HTTP from the internet; the database accepts PostgreSQL only from the app. | Uses the project's default VPC with private services access for the database's private address, and a Serverless VPC Access connector so Cloud Run can reach it. Each product environment gets its own `/28` connector range, derived from its name, so two products in one project do not collide. The private services connection belongs to the default VPC and is shared by every product in the project; destroying one product environment must not remove it. | A loopback port. |
-| Database | Amazon RDS for PostgreSQL, not public, encrypted storage, password generated and kept in AWS Secrets Manager (never in outputs). | Cloud SQL for PostgreSQL with a private IP, password generated and kept in Secret Manager. | A SQLite database file. |
+| Database | Amazon RDS for PostgreSQL, not public, encrypted storage, password generated and kept in AWS Secrets Manager (never in outputs). | Cloud SQL for PostgreSQL with a private IP, password generated and kept in Secret Manager. | A PostgreSQL cluster for this product environment, on the machine (section 4c). |
 | Hosting (compute) | Amazon ECS on Fargate: a cluster, a task definition running the product image, and a service whose tasks get a public IP (no load balancer, to keep a test environment cheap). The task gets `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD` (the password from Secrets Manager). Until the first deploy the service runs a placeholder web server. | Cloud Run service running the product image, connected to Cloud SQL through the Cloud SQL socket at `/cloudsql/<connection name>`. It gets `DB_HOST` (that socket directory), `DB_NAME`, `DB_USER` and `DB_PASSWORD` (from Secret Manager), and runs as its own service account, which is granted permission to read the password secret and to connect to Cloud SQL. Until the first deploy it runs a placeholder image. | A Node process running the product build. |
 | Image store | Amazon ECR repository for the product image. The repository is emptied when the stack is deleted, so `destroy` can finish. | Artifact Registry repository for the product image. | The build directory. |
 | Deploy records | An S3 bucket `bcl-<product>-<environment>-fleet-state` holding the fleet state directory the CI/CD deploy reads and writes. | A Cloud Storage bucket with the same name. | The state directory on the machine. |
@@ -304,6 +304,29 @@ When no environment or deployment is recorded, the deploy failed, or the recorde
 pull request head, the result fails every criterion and says why. Her browser skill (`skills/qa-browser`) runs
 the checks against that recorded URL. Tessa's combined runner (`node qa/src/tessa-cli.ts`) takes `--product <product>`
 and then uses the environment run instead of `--target-url`, and prints Flow's gate decision on that result.
+
+## GA gap 6 build (December 20, 2026)
+
+Built to sections 4a, 4b and 4c, and run on the build machine:
+
+- **PostgreSQL sample and local fake.** `thanos/sample-product/` now stores notes in PostgreSQL through `DB_HOST`,
+  `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD`, and has a `Dockerfile` (Node 22, port 8080). The local cloud fake
+  creates a PostgreSQL cluster per product environment. Run for real: `env set`, `apply` (PostgreSQL cluster on
+  127.0.0.1), `deploy` of the sample recorded `deployed` with `"engine": "postgres"`; the note was read back from
+  PostgreSQL with `psql`; Tessa's environment run (`qa/src/environment-cli.ts`) passed both browser criteria and the
+  database integration check against that deployment. A build copied without `node_modules` had its packages
+  installed by the deploy and ran. `destroy` stopped the cluster and removed it. With the PostgreSQL programs
+  missing, `apply` failed plainly and said so. The Docker image was not built: the build machine has no Docker.
+- **CI/CD job and permissions.** `thanos cicd --create` and `--status` exist. Run for real on the local fake: the job
+  was recorded and `--status` reported it. AWS and GCP refused without `--allow-real-cloud`. With fake `aws` and
+  `gcloud` programs that record their calls, `--create` made the expected calls: on AWS the CodeBuild role, its
+  policy, the project and the webhook; on GCP the build service account, five permission grants and the trigger.
+  No CodeBuild project or Cloud Build trigger has been created on a real cloud.
+- **Deploy record on the pull request.** `thanos deploy --pr <n> --repo <owner/repo>` posts the record. Run against a
+  local fake of the GitHub API: a deploy posted commit status `thanos/deploy/test` `success` and a comment; a later
+  failed deploy posted `failure` and updated the same comment; with no GitHub credentials the deploy was recorded
+  and the result said the pull request was not posted and why. Not yet posted on a real pull request with
+  Thanos's GitHub App.
 
 ## What is verified
 
