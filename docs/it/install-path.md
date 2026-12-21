@@ -163,6 +163,27 @@ Chuck Finley handles budget governance as factory house staff. The fleet does no
 - **Availability check.** The factory lists its agents at `GET /api/v1/registry/agents` (privilege
   `agents.read`). A house-staff agent is marked `houseStaff: true` in that list. The factory's house staff
   Chuck Finley has the agent id `finley`.
+
+  **A factory that does not report the house staff mark.** A read-only check of the deployed factory at
+  `factory-dashboard.dalesackrider.com` on December 20, 2026, 11:10 to 11:14 PM MST, found that neither its
+  agent list nor its registry returns `houseStaff` for any agent, although Chuck Finley (`finley`, "Chuck Finley")
+  is registered there and placed at the Treasurer station in the treasury. On such a factory the check above would
+  call him "not marked as factory house staff" and report him not available, although he is.
+
+  The factory itself decides house staff by the agent id: its house-staff ids are `factory-manager`,
+  `agent-builder`, `skill-builder`, `personal-trainer` and `finley`, and it marks an agent `houseStaff: true`
+  exactly when its id is one of those. The id `finley` is reserved for house staff: an ordinary agent
+  registration under that id is refused with `reserved_house_staff_id`, and only the factory's one-action
+  Chuck Finley admission creates it.
+
+  Intended (December 20, 2026): when no agent in the list carries `houseStaff: true`, the factory does not
+  report the house staff mark, and the check recognises the house staff Chuck Finley by his reserved id
+  `finley` together with his name "Chuck Finley". When any agent in the list carries `houseStaff: true`, the
+  factory does report the mark, and `finley` must be marked `houseStaff: true`, as before. A `finley` with
+  another name, such as "Finley (Fleet FinOps)", on a factory that does not report the mark stays not
+  available. The state checks (ERROR, retired, paused, isolated) apply in both cases. An earlier
+  `<company>-finops` agent is never taken for him.
+
   The install reports one of these results:
   - **available**: `finley` is in the list, is marked house staff, and is not in the `ERROR` state, retired,
     `PAUSED` or `ISOLATED`.
