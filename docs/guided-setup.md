@@ -378,7 +378,53 @@ The intended behavior:
 4. An empty body, which the routes read as an empty object, valid JSON bodies, and form bodies on routes that read forms
    on purpose keep working as before.
 
-On this branch, run on December 21, 2026 at about 4:46 AM MST in the same way: JSON `null` answered HTTP 400 `{"error":"body_not_object","errors":["the request body must be a JSON object"]}` on all of those routes, including the development sign-in route sent as JSON; a JSON array sent to `PUT /api/products/<id>/config` answered the same 400. A JSON array is now refused with that 400 on every route that reads a JSON object, including routes that already refused it with another 400 (for example a JSON array on `POST /api/products` answered 400 `registration_invalid` "unknown field 0" before), and on `POST /api/products/<id>/review-rounds` and `POST /api/products/<id>/ready`, which read optional fields and had answered 201 and 200 to a JSON array. JSON `null` is also refused with that 400 on `PUT /api/admin/settings` and `PUT /portal-api/fleet-settings`, which had read `null` as an empty settings object and answered 200, saving empty settings. A body over the 512 KB limit, valid or malformed JSON, answered HTTP 413 `{"error":"body_too_large","errors":["the request body is too large (limit 512 KB)"]}`, and the next request on the same connection was answered normally, where on `main` a later request on that connection could fail with `ECONNRESET`. A valid JSON registration still answered 201, an empty body still got the registration validation error, valid settings and config saves still answered as before, and the development sign-in form and a valid JSON sign-in still answered 303. The portal tests add 8 cases; 7 of them fail on `main` at `f1ca4dd`.
+On #153, run on December 21, 2026 at about 4:46 AM MST in the same way: JSON `null` answered HTTP 400 `{"error":"body_not_object","errors":["the request body must be a JSON object"]}` on all of those routes, including the development sign-in route sent as JSON; a JSON array sent to `PUT /api/products/<id>/config` answered the same 400. A JSON array is now refused with that 400 on every route that reads a JSON object, including routes that already refused it with another 400 (for example a JSON array on `POST /api/products` answered 400 `registration_invalid` "unknown field 0" before), and on `POST /api/products/<id>/review-rounds` and `POST /api/products/<id>/ready`, which read optional fields and had answered 201 and 200 to a JSON array. JSON `null` is also refused with that 400 on `PUT /api/admin/settings` and `PUT /portal-api/fleet-settings`, which had read `null` as an empty settings object and answered 200, saving empty settings. A body over the 512 KB limit, valid or malformed JSON, answered HTTP 413 `{"error":"body_too_large","errors":["the request body is too large (limit 512 KB)"]}`, and the next request on the same connection was answered normally, where on `main` a later request on that connection could fail with `ECONNRESET`. A valid JSON registration still answered 201, an empty body still got the registration validation error, valid settings and config saves still answered as before, and the development sign-in form and a valid JSON sign-in still answered 303. The portal tests add 8 cases; 7 of them fail on `main` at `f1ca4dd`.
+
+On `main` since [PR #153](https://github.com/BeerCanLabs/bcl-fleet/pull/153), merged on December 21, 2026 at 5:22 AM MST (reviewed head `4da7671`, merge commit `99808a5`).
+
+## A JSON string, number or boolean on a route that reads a JSON object gets a 4xx, not a server error
+
+The review of #153 found that a primitive JSON value, which is valid JSON but not an object, still gets a server error on
+`main`. Checked on December 21, 2026 at about 5:25 AM MST on `main` at `99808a5`, with the portal started locally against a
+local factory fake, signed in through the fake as `user:admin`:
+
+- A JSON string (`"str"`, or the empty string `""`), a JSON number (`42`, `0`, `-1.5`, `1e3`), JSON `true` or JSON `false`
+  sent as the body of `PUT /api/products/<id>/config` answered HTTP 500 `{"error":"error"}` with "Cannot use 'in' operator
+  to search for 'sprint' in str" (or `in 42`, `in true`, `in false`, and so on). This was the only route that answered a
+  primitive JSON body with 500.
+- The other routes that read a JSON object answered these primitive bodies with another 400: `POST /api/products` and
+  `POST /portal-api/products` (`registration_invalid`), `POST /api/small-work` (`request_invalid`), `PUT /api/start-state/<id>`
+  (`start_state_invalid`), `PUT /portal-api/fleet-settings` and `PUT /api/admin/settings` (`settings_invalid`, "settings must
+  be an object"), `PUT /portal-api/thanos-environments/<id>` (`environment_invalid`), `POST /portal-api/repo-check`
+  (`validation_failed`), `POST /portal-api/products/<id>/prd` (`prd_required`), `POST /api/qa/gate` (`qa_result_invalid`),
+  `POST /api/runs/start` and `POST /api/runs/finish` (`run_invalid`), `PUT /api/products/<id>/team` (`registration_invalid`),
+  `POST /api/products/<id>/items` (`item_invalid`) and `POST /api/products/<id>/grooming/propose` (`prd_invalid`).
+  `POST /api/small-work/<id>/size-check` answered 404 for an unknown request before reading the body.
+- `POST /api/products/<id>/review-rounds` and `POST /api/products/<id>/ready`, which read optional fields, answered 201 and
+  200 to a primitive JSON body, the same as they had answered a JSON array before #153.
+- On a portal started with no factory and the development typed sign-in on, a primitive JSON body sent to `POST /auth/login`
+  as JSON answered HTTP 400 `validation_failed` ("principal is required").
+
+The intended behavior:
+
+1. On a route that reads a JSON object, a JSON string, number or boolean body is refused with a 4xx, not a 500: the same
+   HTTP 400 `body_not_object` ("the request body must be a JSON object") that JSON `null` and a JSON array get since #153,
+   on every route that reads a JSON object, including routes that already refuse it with another 400.
+2. An empty body, which the routes read as an empty object, `{}`, valid JSON bodies, and form bodies on routes that read
+   forms on purpose keep working as before.
+
+On this branch, run on December 21, 2026 at about 5:40 AM MST in the same way: a JSON string (`"str"`, `""`), a JSON number
+(`42`, `0`, `-1.5`, `1e3`), JSON `true` and JSON `false` sent to `PUT /api/products/<id>/config` answered HTTP 400
+`{"error":"body_not_object","errors":["the request body must be a JSON object"]}`, where `main` answered 500. The same 400 is
+now the answer to a primitive JSON body on every route that reads a JSON object listed above, including the routes that had
+refused it with another 400, and on `POST /api/products/<id>/review-rounds` and `POST /api/products/<id>/ready`, which had
+answered 201 and 200. `POST /api/small-work/<id>/size-check` for an unknown request now answers that 400 to a primitive body,
+where it had answered 404 before reading the body, as it already did for JSON `null` and a JSON array since #153. The
+development sign-in route `POST /auth/login` sent as JSON now answers that 400 to a primitive body, where it had answered 400
+`validation_failed` ("principal is required"). An empty body and `{}` on the config route still answered 200, valid
+registration still answered 201, valid settings saves still answered 200, the PRD form and the development sign-in form still
+answered as before, and a valid JSON sign-in still answered 303. JSON `null`, a JSON array and bodies over the limit keep the
+#153 answers. The portal tests add 7 cases; 5 of them fail on `main` at `99808a5`.
 
 ## Fleet admin check
 
