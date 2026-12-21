@@ -1,6 +1,6 @@
 // In-memory grooming items and the approvals recorded against them.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { assertNoSecrets } from '../secrets/detect.ts';
 import { type ApprovalDecision, type ApprovalInput, classifyApproval, type TeamMember } from './count.ts';
@@ -36,6 +36,12 @@ export class InMemoryApprovalStore {
   private approvals = new Map<string, RecordedApproval[]>();
 
   private key(productId: string, itemId: string) { return `${productId}\0${itemId}`; }
+
+  /** Forgets every product's items and approvals in memory. */
+  protected clearAll(): void {
+    this.items.clear();
+    this.approvals.clear();
+  }
 
   putItem(productId: string, id: string, version: number): GroomingItem {
     assertNoSecrets({ productId, id, version });
@@ -93,7 +99,7 @@ export class InMemoryApprovalStore {
     }));
   }
 
-  protected allProducts(): string[] {
+  allProducts(): string[] {
     const ids = new Set<string>();
     for (const item of this.items.values()) ids.add(item.productId);
     for (const k of this.approvals.keys()) ids.add(k.split('\0')[0]!);
@@ -162,6 +168,16 @@ export class ApprovalsFileError extends Error {
 }
 
 /**
+ * approvals.json became unreadable while the portal was running. The message names approvals.json, not its path.
+ */
+export class ApprovalsFileUnreadable extends Error {
+  readonly code = 'approvals_file_unreadable';
+  constructor() {
+    super('approvals_file_unreadable: approvals.json in the data folder cannot be used, so recorded approvals cannot be read from it.');
+  }
+}
+
+/**
  * Grooming items and recorded approvals kept in one JSON file, <dataDir>/approvals.json, so they survive a
  * portal restart (docs/guided-setup.md, "Grooming records and recorded approvals survive a portal restart").
  * A change counts only when it is written; if the write fails, the change is undone in memory and the error is thrown.
@@ -170,6 +186,8 @@ export class FileApprovalStore extends InMemoryApprovalStore {
   private readonly file: string;
   private readonly dir: string;
   private writing = false;
+  private lastText: string | null = null;
+  private lockDepth = 0;
 
   constructor(dir: string) {
     super();
@@ -184,10 +202,16 @@ export class FileApprovalStore extends InMemoryApprovalStore {
   }
 
   private loadFile(): void {
-    if (!existsSync(this.file)) return;
+    if (!existsSync(this.file)) { this.lastText = null; return; }
+    const text = readFileSync(this.file, 'utf8');
+    this.loadText(text);
+    this.lastText = text;
+  }
+
+  private loadText(text: string): void {
     let parsed: unknown;
     try {
-      parsed = JSON.parse(readFileSync(this.file, 'utf8'));
+      parsed = JSON.parse(text);
     } catch (err) {
       throw new ApprovalsFileError(this.file + ' cannot be read as JSON: ' + (err as Error).message);
     }
@@ -208,17 +232,110 @@ export class FileApprovalStore extends InMemoryApprovalStore {
     }
   }
 
+  /**
+   * Reads approvals.json again when another process, such as the grooming command-line tool, has replaced it since this
+   * store last read or wrote it, so a running portal lists approvals recorded while it runs and does not write an older
+   * copy back over them (docs/guided-setup.md, "A running portal lists approvals the grooming command-line tool records
+   * without a restart"). The new content is checked before it replaces what is kept in memory. A file that cannot be
+   * used throws ApprovalsFileUnreadable; a file that is gone leaves what is kept in memory.
+   */
+  refreshFromDisk(): void {
+    // The content is compared, not the file stamp: a rename can reuse an inode, and two writes can share a timestamp.
+    let text: string;
+    try {
+      text = readFileSync(this.file, 'utf8');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw new ApprovalsFileUnreadable();
+    }
+    if (text === this.lastText) return;
+    const fresh = new InMemoryApprovalStore();
+    try {
+      const parsed = JSON.parse(text) as { products?: unknown };
+      const products = parsed?.products;
+      if (!products || typeof products !== 'object' || Array.isArray(products)) throw new Error('no products');
+      for (const [productId, snap] of Object.entries(products as Record<string, ProductApprovals>)) {
+        if (!snap || !Array.isArray(snap.items) || typeof snap.approvals !== 'object' || !snap.approvals) throw new Error('bad entry');
+        assertNoSecrets(snap);
+        fresh.importProduct(productId, snap);
+      }
+    } catch {
+      throw new ApprovalsFileUnreadable();
+    }
+    super.clearAll();
+    for (const productId of fresh.allProducts()) super.importProduct(productId, fresh.exportProduct(productId));
+    this.lastText = text;
+  }
+
+
+  /**
+   * Runs fn while holding approvals.json.lock in the data folder, so the portal and the grooming command-line tool do
+   * not read and write approvals.json at the same time. A lock left by a process that has stopped is removed.
+   */
+  withLock<T>(fn: () => T): T {
+    if (this.lockDepth > 0) return fn();
+    const lock = this.file + '.lock';
+    mkdirSync(this.dir, { recursive: true });
+    const start = Date.now();
+    for (;;) {
+      let fd: number;
+      try {
+        fd = openSync(lock, 'wx');
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        // A data folder that cannot be written cannot hold the lock either; go on without it, and the write that
+        // follows fails closed as before, without the file path.
+        if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') return fn();
+        if (code !== 'EEXIST') throw err;
+        try {
+          const pid = Number(readFileSync(lock, 'utf8').trim());
+          if (Number.isInteger(pid) && pid > 0 && pid !== process.pid) {
+            try { process.kill(pid, 0); } catch (e) {
+              if ((e as NodeJS.ErrnoException).code === 'ESRCH') { unlinkSync(lock); continue; }
+            }
+          } else if (!pid && Date.now() - statSync(lock).mtimeMs > 5000) {
+            unlinkSync(lock); continue;
+          }
+        } catch {
+          continue;
+        }
+        if (Date.now() - start > 15000) throw err;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+        continue;
+      }
+      try {
+        writeSync(fd, String(process.pid));
+        this.lockDepth++;
+        try {
+          return fn();
+        } finally {
+          this.lockDepth--;
+        }
+      } finally {
+        closeSync(fd);
+        try { unlinkSync(lock); } catch { /* already gone */ }
+      }
+    }
+  }
+
   private write(): void {
     const products: Record<string, ProductApprovals> = {};
     for (const id of this.allProducts().sort()) products[id] = this.exportProduct(id);
     mkdirSync(this.dir, { recursive: true });
     const tmp = this.file + '.tmp';
-    writeFileSync(tmp, JSON.stringify({ products }, null, 2) + '\n');
+    const text = JSON.stringify({ products }, null, 2) + '\n';
+    writeFileSync(tmp, text);
     renameSync(tmp, this.file);
+    this.lastText = text;
   }
 
   private persistChange(productId: string, change: () => void): void {
     if (this.writing) { change(); return; }
+    this.withLock(() => this.persistChangeLocked(productId, change));
+  }
+
+  private persistChangeLocked(productId: string, change: () => void): void {
+    this.refreshFromDisk();
     const before = this.exportProduct(productId);
     change();
     try {
@@ -249,9 +366,39 @@ export class FileApprovalStore extends InMemoryApprovalStore {
   }
 
   override restoreProduct(productId: string, snapshot: ProductApprovals): void {
+    if (this.lockDepth === 0) {
+      try {
+        this.withLock(() => this.restoreProduct(productId, snapshot));
+      } catch {
+        // The restored approvals could not be written; the original failure is reported.
+      }
+      return;
+    }
+    // An approvals.json that cannot be used is left unchanged, not replaced by the state kept in memory.
+    try {
+      this.refreshFromDisk();
+    } catch (err) {
+      if (err instanceof ApprovalsFileUnreadable) return;
+      throw err;
+    }
     super.restoreProduct(productId, snapshot);
     // Write the restored state back to approvals.json. A failure here is ignored so the original failure is reported.
     this.write();
+  }
+
+  override getItem(productId: string, id: string): GroomingItem | null {
+    if (!this.writing) this.refreshFromDisk();
+    return super.getItem(productId, id);
+  }
+
+  override list(productId: string, itemId: string, team: TeamMember[], requiredRoles: string[]): RecordedApproval[] {
+    if (!this.writing) this.refreshFromDisk();
+    return super.list(productId, itemId, team, requiredRoles);
+  }
+
+  override exportProduct(productId: string): ProductApprovals {
+    if (!this.writing && this.lockDepth === 0) this.refreshFromDisk();
+    return super.exportProduct(productId);
   }
 
   /** Adds items and approvals from a grooming record that are not kept yet; returns true when something was added. */
