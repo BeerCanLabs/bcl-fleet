@@ -86,6 +86,9 @@ The factory runner calls `POST /api/v1/agents/<flow>/wake` on the factory API.
 
 An explicit `PORTAL_FLOW_AGENT_ID` or `PORTAL_FLEET_COMPANY` is always used as set, and the list is not read.
 
+
+**Built on this branch (draft [PR #130](https://github.com/BeerCanLabs/bcl-fleet/pull/130)).** The lookup is in `portal/src/setup/installed-agent.ts`, used by the Flow runner (`portal/src/setup/factory-flow.ts`) before Save and the owner's go wake Flow. Run on December 20, 2026 at 7:07 PM MST: the portal ran as its own process against a local factory fake on `127.0.0.1` whose agents are registered as `acme-*`, with no `PORTAL_*` id or company set, and a person signed in through the fake's factory sign-in. On `main` at `987705a`, saving Pantry List, submitting its PRD and **Tell Flow to go** woke `127-flow`, `127-archie` and `127-flow`, and the fake answered 404 each time ("Flow (127-flow) is not installed on the factory."). On this branch the portal read the agent list three times and woke `acme-flow`, `acme-archie` and `acme-flow`, and the fake answered 202 each time. The product page names the Archie that was woken (`acme-archie`). Not yet run on a deployed factory.
+
 - **Identity.** The signed-in person's own factory authorization, as #29 requires. Sign-in keeps the factory
   access token and refresh token from the code exchange on the server, tied to the portal session. They are
   never sent to the browser, never written to disk, never logged and never stored on a product, lock or run
