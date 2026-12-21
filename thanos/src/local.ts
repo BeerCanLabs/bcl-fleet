@@ -186,7 +186,7 @@ export async function localDeploy(stateDir: string, env: EnvironmentRecord, buil
   await cp(stored, runDir, { recursive: true });
   const child = spawn(process.execPath, ['server.ts'], {
     cwd: runDir, detached: true, stdio: 'ignore',
-    env: { ...process.env, PORT: String(infra.port), BUILD_SHA: sha, DB_HOST: '127.0.0.1', DB_PORT: String(pg.port), DB_NAME: 'app', DB_USER: 'app', DB_PASSWORD: pg.password, NOTES_DB: undefined },
+    env: { ...process.env, PORT: String(infra.port), BUILD_SHA: sha, DB_HOST: '127.0.0.1', DB_PORT: String(pg.port), DB_NAME: 'app', DB_USER: 'app', DB_PASSWORD: pg.password, HOST: '127.0.0.1' },
   });
   child.unref();
   await writeFile(join(dir, 'server.pid'), String(child.pid));

@@ -91,7 +91,7 @@ const server = createServer(async (req, res) => {
   }
 });
 
-server.listen(port, '0.0.0.0', () => {
+server.listen(port, process.env.HOST ?? '0.0.0.0', () => {
   const a = server.address();
   console.log('notes board listening on ' + (typeof a === 'object' && a ? a.port : port));
 });
