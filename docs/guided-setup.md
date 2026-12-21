@@ -661,3 +661,19 @@ cannot be read stops the portal at start with a message naming the file, and the
 `products.json` that cannot be read does. The grooming command-line tool with `--data` still keeps and reads a product's
 grooming as before. Deploy freezes, small-work requests and review rounds are still kept in memory only.
 The portal tests add 6 cases; the 2 restart cases fail on `main` at `62194f7`.
+
+Review of this branch (December 21, 2026, about 7:20 AM MST), with the portal started as it runs, found two defects in the
+change above, both against intended behavior 4:
+
+- When only the grooming record could not be written (the `grooming` folder not writable, while `approvals.json` could be),
+  `POST /api/products/pantry-list/grooming/epics/1/approve` answered 500, but the epic approval it had recorded stayed, in
+  memory and in `approvals.json`, and was still there after a restart. A propose whose grooming record could not be written
+  likewise left its new epic and map items in `approvals.json`. A breakdown whose grooming record could not be written
+  answered 500 but stayed in memory, so `GET /api/products/pantry-list/grooming` showed it until the restart.
+- An `approvals.json` that could not be read stopped the portal with exit code 1, but printed the error with its stack
+  trace, not a plain message like a `products.json` that cannot be read.
+
+The fix: when a grooming propose, epic approval, item approval or item version change fails after it changed the product's
+items or approvals, those items and approvals are put back as they were, in memory and in `approvals.json`, and the failure
+is still answered. A breakdown is added to the kept grooming record only after the record is written. An `approvals.json`
+that cannot be read stops the portal with exit code 1 and one plain message naming the file, and the file is left unchanged.
