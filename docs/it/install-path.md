@@ -342,6 +342,8 @@ The intended behavior:
 5. An app that could not be confirmed does not count as missing minimum permissions: `factory fleet status` does not exit 3 only for this, and the status, install and upgrade exit codes do not change for it.
 6. No new factory request is added beyond reading whether the agent is on the factory when the installations read answers 404. The report names agent ids and HTTP statuses only, never a key or token.
 
+On this branch, run on December 21, 2026 at about 3:47 AM MST in the same way, with the proxy answering every installations read with HTTP 403 (and, separately, HTTP 500): `node installer/src/cli.ts fleet status --url <proxy-url>` said, for each of the six, "unknown  acme-<role>: the factory did not report the GitHub App (HTTP 403, refused), so whether it is configured could not be confirmed", followed by "6 GitHub App(s) that could not be confirmed, because the factory did not report them.", said "Healthy." and exited 0. `node installer/src/cli.ts fleet upgrade --url <proxy-url> --plan-only` and running `node fleet/cli.ts` again said the same in their "GitHub App permissions" section, and instead of "create the GitHub App for acme-<role>" listed "read acme-<role>'s GitHub App again: the factory did not report it (HTTP 403, refused), so whether it exists is not known". With the apps really removed and the reads allowed, the section still said "no GitHub App is configured" and the plan still listed "create the GitHub App". With the legacy answer shape, a 404 for an agent that is on the factory still means no app is configured. No GitHub App write was made.
+
 ## Installing on a factory in GCP or in AWS (#107)
 
 GA means the fleet installs on a BCL Agent Factory that runs in either AWS or GCP ([ga.md](../ga.md)).

@@ -86,6 +86,11 @@ export interface LiveState {
   helpers: string[];
   apps: Record<string, LiveApp>;
   secrets: Record<string, string[]>;
+  /**
+   * Agents whose GitHub App installations read was refused or failed, or answered 404 while the agent was not found,
+   * with the reason (an HTTP status, or that the factory did not answer). Absent when every read was answered.
+   */
+  appReadsUnconfirmed?: Record<string, string>;
 }
 
 export interface LastApplied {

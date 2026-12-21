@@ -141,13 +141,25 @@ async function readAgent(t: FactoryTransport, id: string): Promise<LiveAgent | u
   };
 }
 
-async function readApp(t: FactoryTransport, id: string): Promise<LiveApp | undefined> {
-  const r = await t.request('GET', `/api/v1/keymaster/agents/${encodeURIComponent(id)}/github-app/installations`);
-  if (r.status !== 200) return undefined;
+type AppRead = { app?: LiveApp; unconfirmed?: string };
+
+async function readApp(t: FactoryTransport, id: string, agentFound: boolean): Promise<AppRead> {
+  let r: Awaited<ReturnType<FactoryTransport['request']>>;
+  try {
+    r = await t.request('GET', `/api/v1/keymaster/agents/${encodeURIComponent(id)}/github-app/installations`);
+  } catch {
+    return { unconfirmed: 'the factory did not answer' };
+  }
+  // A refused or failed read does not say the app is missing (docs/it/install-path.md, "A GitHub App read the
+  // factory refuses or cannot answer"). A 404 is no app only when the agent was found on the factory.
+  if (r.status === 404) return agentFound ? {} : { unconfirmed: 'HTTP 404, and the agent was not found on the factory' };
+  if (r.status !== 200) {
+    return { unconfirmed: `HTTP ${r.status}${r.status === 401 || r.status === 403 ? ', refused' : ''}` };
+  }
   const b = rec(r.body);
   // The factory answers { agentId, configured, owners: [{ org, installed, repositories, permissions }] }.
   if (Array.isArray(b.owners) || typeof b.configured === 'boolean') {
-    if (b.configured !== true) return undefined;
+    if (b.configured !== true) return {};
     const repos: string[] = [];
     let permissions: Record<string, string> = {};
     const installationPermissions: Array<Record<string, string> | undefined> = [];
@@ -166,14 +178,14 @@ async function readApp(t: FactoryTransport, id: string): Promise<LiveApp | undef
     }
     // The app's own permissions, when the factory reports them at the top level instead of under each owner.
     if (installationPermissions.every((x) => x === undefined) && b.permissions && typeof b.permissions === 'object' && !Array.isArray(b.permissions)) {
-      return { installedRepos: repos, permissions, installationPermissions: [rec(b.permissions) as Record<string, string>] };
+      return { app: { installedRepos: repos, permissions, installationPermissions: [rec(b.permissions) as Record<string, string>] } };
     }
-    return { installedRepos: repos, permissions, installationPermissions };
+    return { app: { installedRepos: repos, permissions, installationPermissions } };
   }
   const repos = listOf(b.repositories ?? b.installedRepos ?? b.items).map((x) => typeof x === 'string' ? x : String(rec(x).full_name ?? rec(x).name ?? '')).filter(Boolean);
   const permissions = rec(b.permissions) as Record<string, string>;
   const legacyReported = Boolean(b.permissions) && typeof b.permissions === 'object' && !Array.isArray(b.permissions);
-  return { installedRepos: repos, permissions, installationPermissions: legacyReported ? [permissions] : [] };
+  return { app: { installedRepos: repos, permissions, installationPermissions: legacyReported ? [permissions] : [] } };
 }
 
 async function readSecrets(t: FactoryTransport, id: string): Promise<string[]> {
@@ -198,11 +210,14 @@ export async function readLive(t: FactoryTransport, agentIds: string[]): Promise
   const agents: LiveState['agents'] = {};
   const apps: LiveState['apps'] = {};
   const secrets: LiveState['secrets'] = {};
+  const appReadsUnconfirmed: Record<string, string> = {};
   for (const id of agentIds) {
     const agent = await readAgent(t, id);
     if (agent) agents[id] = agent;
-    const app = await readApp(t, id);
+    const read = await readApp(t, id, Boolean(agent));
+    const app = read.app;
     if (app) apps[id] = app;
+    if (read.unconfirmed) appReadsUnconfirmed[id] = read.unconfirmed;
     secrets[id] = await readSecrets(t, id);
     // The factory lists only declared credentials, and GitHub App secrets are not declared, so a configured
     // GitHub App (its slug is stored with the id and private key) counts its id and private key as present.
@@ -213,7 +228,7 @@ export async function readLive(t: FactoryTransport, agentIds: string[]): Promise
   }
   const helpersR = await t.request('GET', '/api/v1/registry/subagents');
   const helpers = helpersR.status === 200 ? listOf(helpersR.body).map((h) => String(rec(h).id ?? h)).filter(Boolean) : [];
-  return { live: { agents, helpers, apps, secrets }, catalog };
+  return { live: { agents, helpers, apps, secrets, appReadsUnconfirmed }, catalog };
 }
 
 export async function factoryRelease(t: FactoryTransport): Promise<string | undefined> {

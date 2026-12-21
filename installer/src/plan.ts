@@ -139,7 +139,10 @@ export function planFleet(opts: {
     if (role.github) {
       const app = live.apps[id];
       const wantRepos = answers.githubApps[role.role]?.installRepos ?? answers.repos;
-      if (!app) {
+      const unread = !app ? live.appReadsUnconfirmed?.[id] : undefined;
+      if (unread) {
+        items.push({ op: 'needs', kind: 'github-app-unconfirmed', id, summary: `read ${id}'s GitHub App again: the factory did not report it (${unread}), so whether it exists is not known`, approver: 'nobody; run the command again when the factory answers' });
+      } else if (!app) {
         items.push({ op: 'needs', kind: 'github-app', id, summary: `create the GitHub App for ${id}`, approver: 'person with credentials.agent.set' });
       } else {
         for (const repo of wantRepos) {
