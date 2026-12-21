@@ -1522,3 +1522,19 @@ The same cases were run in factory sign-in mode, with a local factory fake, with
 
 The portal tests add 6 cases (`portal/test/portal-data-folder-errors-hide-paths.test.ts`); 5 of them fail on `main`
 at `13fa471`.
+
+Review of this branch (December 21, 2026, about 1:45 PM MST), with the portal started as it runs, found one defect in the
+change above, against intended behavior 2:
+
+- Submitting a PRD to Archie, `POST /portal-api/products/pantry-list/prd`, writes `archie-sessions.json` (and then
+  `drafts.json`) directly, not through a temporary file. With the data folder made read-only while the portal runs, it
+  answered 500 `data_folder_unreadable` ("a file in the data folder could not be read. Check that the data folder can
+  be read, then try again."), although the failed operation was a write, where intended behavior 2 says a failed write
+  answers 500 `data_folder_unwritable`. On `main` at `13fa471` it answered 500 `EACCES` ("EACCES: permission denied,
+  open '<data folder>/archie-sessions.json'"), with the path. The change tells a write from a read by the system call,
+  and counts an `open` as a write only when the file is a temporary file (`*.tmp`) or the lock file; a direct write opens
+  the file itself. The file path was left out, and the status stayed 500. The same answer was seen in development
+  sign-in and in factory sign-in mode, with a local factory fake.
+
+The fix: an `open` that fails is also counted as a write when the error comes from `writeFileSync`, so a failed direct
+write answers 500 `data_folder_unwritable`.
