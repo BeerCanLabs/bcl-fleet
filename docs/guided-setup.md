@@ -978,3 +978,23 @@ The intended behavior:
    portal restart.
 8. The grooming command-line tool has no product registry, so it keeps using the team and approval rule kept in the
    grooming record.
+
+On this branch, run on December 21, 2026 at about 9:19 AM MST in the same way, on Shelf Notes after the team change to
+`pat.po` as product owner only, `POST /api/products/shelf-notes/grooming/epics/1/approve` with role `product_owner`
+as `pat.po` answered 201 with the epic and map approvals marked `counts` and `move_on.approved` true, and the
+breakdown as `pat.po` answered 200 `broken_down`, where `main` at `d3d3912` marked the approvals `ignored` and
+answered 409 `epic_unapproved`. On Pantry List, after `pat.po` approved epic 1 and was then removed from the team,
+`POST /api/products/pantry-list/grooming/epics/1/breakdown` as `tl.lee` answered 409 `epic_unapproved`, where `main`
+answered 200 and broke the epic down. On Shelf Notes after the approval rule was changed to `tech_lead`,
+`pat.po`'s `tech_lead` approval answered 201 marked `counts`, and the breakdown answered 200, where `main` marked it
+`ignored` and answered 409. With no team or rule change, the product owner's approval still counted, a tech lead
+approving as `product_owner` was still `ignored`, and the breakdown still needed the product owner's approval. A
+signed-in person not on the current team still got 404 `product_not_found` on these routes, and a request with no
+sign-in still got 401. The same held after a portal restart and on a portal pointed at a local factory fake with
+factory sign-in. The portal tests add 4 cases; the 3 cases for a team or approval rule change fail on `main` at
+`d3d3912`.
+
+Still open: the grooming command-line tool's `list` still uses the team kept in the grooming record. The small-work,
+deploy-freeze and review-round routes still work with no sign-in. A grooming file that is not valid JSON answers
+HTTP 500 `error` with the JSON parser's message. A write that fails, such as a data folder that cannot be written,
+answers HTTP 500 whose message includes the file path on disk.
