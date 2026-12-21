@@ -1,6 +1,10 @@
 // Admin sign-in for the one-command install. Discovers the factory's auth, then uses a saved
 // token, the factory CLI loopback login, or device code. Tokens are never printed or written.
 
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { loadSession } from '../installer/src/store.ts';
 import { factoryOrigin } from './factory.ts';
 
 export interface AuthDiscovery {
@@ -100,4 +104,48 @@ export async function deviceCodeSignIn(
 export function tokenFromEnv(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const raw = env.FACTORY_TOKEN || env.FACTORY_OPERATOR_TOKEN;
   return raw && raw.trim() ? raw.trim() : undefined;
+}
+
+/** Where the factory CLI keeps the key saved by `factory login` on machines without a macOS Keychain. */
+export function factoryCliCredentialsPath(env: NodeJS.ProcessEnv = process.env): string {
+  return join(env.XDG_CONFIG_HOME || join(env.HOME || homedir(), '.config'), 'factory-cli', 'credentials.json');
+}
+
+function originOrNull(raw: string): string | null {
+  try { return new URL(raw).origin; } catch { return null; }
+}
+
+/** The prefix `factory login` puts in front of each key it saves; the factory CLI removes it before sending the key. */
+const FACTORY_CLI_KEY_PREFIX = 'fk1:';
+
+/**
+ * The key `factory login` saved for this factory, without its `fk1:` prefix, or undefined. Only read; never written or printed.
+ * An entry that does not start with `fk1:` is not a `factory login` key and counts as no saved sign-in.
+ */
+export function factoryCliSavedKey(factoryUrl: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  let all: unknown;
+  try { all = JSON.parse(readFileSync(factoryCliCredentialsPath(env), 'utf8')); } catch { return undefined; }
+  if (!all || typeof all !== 'object' || Array.isArray(all)) return undefined;
+  const want = originOrNull(factoryOrigin(factoryUrl));
+  if (!want) return undefined;
+  for (const [key, value] of Object.entries(all as Record<string, unknown>)) {
+    if (typeof value !== 'string' || originOrNull(key) !== want) continue;
+    const stored = value.trim();
+    if (!stored.startsWith(FACTORY_CLI_KEY_PREFIX)) continue;
+    const secret = stored.slice(FACTORY_CLI_KEY_PREFIX.length).trim();
+    if (secret) return secret;
+  }
+  return undefined;
+}
+
+/**
+ * A saved sign-in for this factory: the session an earlier fleet sign-in saved (session.json),
+ * else the key `factory login` saved in the factory CLI credentials file. Undefined when there is none.
+ */
+export function savedSignIn(factoryUrl: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  try {
+    const session = loadSession(factoryOrigin(factoryUrl), env);
+    if (session && typeof session.token === 'string' && session.token.trim()) return session.token.trim();
+  } catch { /* unreadable or malformed: no saved session */ }
+  return factoryCliSavedKey(factoryUrl, env);
 }
