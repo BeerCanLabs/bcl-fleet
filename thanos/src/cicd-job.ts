@@ -70,13 +70,17 @@ export function codebuildPolicy(env: EnvironmentRecord): Record<string, unknown>
       { Sid: 'StateBucket', Effect: 'Allow', Action: ['s3:ListBucket', 's3:GetBucketLocation'], Resource: 'arn:aws:s3:::' + n.stateBucket },
       { Sid: 'StateObjects', Effect: 'Allow', Action: ['s3:GetObject', 's3:PutObject', 's3:DeleteObject'], Resource: 'arn:aws:s3:::' + n.stateBucket + '/*' },
       { Sid: 'DeployService', Effect: 'Allow', Action: ['ecs:DescribeServices', 'ecs:UpdateService', 'ecs:DescribeClusters'], Resource: ['arn:aws:ecs:' + region + ':' + acct + ':service/' + n.prefix + '/' + n.prefix, 'arn:aws:ecs:' + region + ':' + acct + ':cluster/' + n.prefix] },
+      // The deploy finds the test environment URL from the running task (deploy.ts): list and describe the product service's tasks.
+      { Sid: 'FindRunningTask', Effect: 'Allow', Action: ['ecs:ListTasks', 'ecs:DescribeTasks'], Resource: '*', Condition: { ArnEquals: { 'ecs:cluster': 'arn:aws:ecs:' + region + ':' + acct + ':cluster/' + n.prefix } } },
+      // Read-only; DescribeNetworkInterfaces does not support resource-level permissions.
+      { Sid: 'ReadTaskAddress', Effect: 'Allow', Action: ['ec2:DescribeNetworkInterfaces'], Resource: '*' },
       { Sid: 'TaskDefinitions', Effect: 'Allow', Action: ['ecs:DescribeTaskDefinition', 'ecs:RegisterTaskDefinition'], Resource: '*' },
       { Sid: 'PassTaskRole', Effect: 'Allow', Action: ['iam:PassRole'], Resource: 'arn:aws:iam::' + acct + ':role/' + n.prefix + '*', Condition: { StringEquals: { 'iam:PassedToService': 'ecs-tasks.amazonaws.com' } } },
     ],
   };
 }
 
-export const CODEBUILD_PERMISSIONS = ['logs for its own builds', 'push the product image to its ECR repository', 'read and write its state bucket', 'update its ECS service and register its task definition', 'pass the task execution role to ECS'];
+export const CODEBUILD_PERMISSIONS = ['logs for its own builds', 'push the product image to its ECR repository', 'read and write its state bucket', 'update its ECS service and register its task definition', 'pass the task execution role to ECS', 'list and describe the tasks of its ECS service and read their network interfaces to find the test environment URL'];
 export const GCP_BUILD_ROLES = [
   { role: 'roles/artifactregistry.writer', scope: 'product image repository' },
   { role: 'roles/storage.objectAdmin', scope: 'state bucket' },
@@ -148,7 +152,8 @@ export async function createCicdJob(stateDir: string, env: EnvironmentRecord, op
     }
     const rec: CicdJobRecord = { product: env.product, environment: env.environment, cloud: 'aws', job: n.codebuildProject, kind: 'codebuild-project', serviceIdentity: roleArn, repo: opts.repo, branch: opts.branch, permissions: CODEBUILD_PERMISSIONS, createdAt: new Date().toISOString(), ...(notes.length ? { notes } : {}) };
     await writeCicdJob(stateDir, rec);
-    return { status: present ? 'updated' : 'created', job: rec, detail: 'CodeBuild project ' + n.codebuildProject + (present ? ' updated' : ' created') + ' with role ' + n.codebuildRole, steps };
+    const webhookFailed = notes.some((x) => /webhook not created/.test(x));
+    return { status: webhookFailed ? 'failed' : present ? 'updated' : 'created', job: rec, detail: 'CodeBuild project ' + n.codebuildProject + (present ? ' updated' : ' created') + ' with role ' + n.codebuildRole + (webhookFailed ? ', but its webhook on ' + opts.repo + ' was not created' : ''), steps };
   }
 
   // GCP
@@ -185,7 +190,8 @@ export async function createCicdJob(stateDir: string, env: EnvironmentRecord, op
     const branch = opts.branch ?? 'main';
     const t = await g(['builds', 'triggers', 'describe', n.gcpTrigger, '--region', 'global']);
     present = t.code === 0;
-    const common = ['--region', 'global', '--build-config', spec, '--service-account', 'projects/' + env.account + '/serviceAccounts/' + sa];
+    // --inline-config takes a local file; --build-config is a path inside the repository.
+    const common = ['--region', 'global', '--inline-config', spec, '--service-account', 'projects/' + env.account + '/serviceAccounts/' + sa];
     const r = present
       ? await g(['builds', 'triggers', 'update', 'github', n.gcpTrigger, ...common])
       : await g(['builds', 'triggers', 'create', 'github', '--name', n.gcpTrigger, '--repo-owner', owner ?? '', '--repo-name', name ?? '', '--branch-pattern', '^' + escapeRe(branch) + '$', ...common]);
@@ -196,7 +202,7 @@ export async function createCicdJob(stateDir: string, env: EnvironmentRecord, op
   }
   const rec: CicdJobRecord = { product: env.product, environment: env.environment, cloud: 'gcp', job: opts.repo ? n.gcpTrigger : sa, kind: 'cloud-build-trigger', serviceIdentity: sa, repo: opts.repo, branch: opts.branch, permissions: [...GCP_BUILD_ROLES.map((x) => x.role + ' on the ' + x.scope), 'service account user on the Cloud Run runtime service account'], createdAt: new Date().toISOString(), ...(notes.length ? { notes } : {}) };
   await writeCicdJob(stateDir, rec);
-  return { status: notes.some((x) => /not granted/.test(x)) ? 'failed' : present ? 'updated' : 'created', job: rec, detail: 'Cloud Build service account ' + sa + ' set up for ' + env.product + '/' + env.environment, steps };
+  return { status: notes.some((x) => /not granted|trigger .* not (created|updated)/.test(x)) ? 'failed' : present ? 'updated' : 'created', job: rec, detail: 'Cloud Build service account ' + sa + ' set up for ' + env.product + '/' + env.environment, steps };
 }
 
 export async function cicdStatus(stateDir: string, env: EnvironmentRecord, exec: Exec = run): Promise<CicdResult> {
@@ -221,5 +227,6 @@ export async function cicdStatus(stateDir: string, env: EnvironmentRecord, exec:
   const s = await exec('gcloud', ['iam', 'service-accounts', 'describe', sa, '--project', env.account, ...c.args], { env: e });
   if (s.code !== 0) return { status: 'missing', detail: 'Cloud Build service account ' + sa + ' does not exist', job: rec };
   const t = rec?.repo ? await exec('gcloud', ['builds', 'triggers', 'describe', n.gcpTrigger, '--region', 'global', '--project', env.account, ...c.args], { env: e }) : undefined;
-  return { status: 'exists', detail: 'Cloud Build service account ' + sa + ' exists' + (t ? (t.code === 0 ? '; trigger ' + n.gcpTrigger + ' exists' : '; trigger ' + n.gcpTrigger + ' is missing') : ''), job: rec };
+  if (t && t.code !== 0) return { status: 'missing', detail: 'Cloud Build service account ' + sa + ' exists, but trigger ' + n.gcpTrigger + ' for ' + rec!.repo + ' is missing', job: rec };
+  return { status: 'exists', detail: 'Cloud Build service account ' + sa + ' exists' + (t ? '; trigger ' + n.gcpTrigger + ' exists' : ''), job: rec };
 }

@@ -98,7 +98,13 @@ async function main(): Promise<number> {
     const r = await deploy({ stateDir, env, sha: need('sha'), pr, buildDir: flag('build-dir') ? resolve(flag('build-dir')!) : undefined, image: flag('image'), allowRealCloud: flags.get('allow-real-cloud') === true });
     const repo = flag('repo');
     if (repo && (pr || r.sha)) {
-      const posted = await postDeployRecord(repo, pr, r);
+      let posted: Awaited<ReturnType<typeof postDeployRecord>>;
+      try {
+        posted = await postDeployRecord(repo, pr, r);
+      } catch (e) {
+        // The deploy is already recorded; a GitHub failure is reported, not thrown (docs/thanos-environments.md section 4b).
+        posted = { posted: false, detail: 'not posted on the pull request: GitHub could not be reached (' + ((e as Error).message || 'unknown error') + ')' };
+      }
       out({ ...r, pullRequest: posted });
     } else out(r);
     return r.status === 'deployed' ? 0 : 1;

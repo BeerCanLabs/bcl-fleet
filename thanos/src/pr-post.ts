@@ -90,11 +90,17 @@ export async function postDeployRecord(repo: string, pr: number | undefined, d: 
   if (pr) {
     const body = deployComment(d);
     let existing: number | undefined;
+    let listFailed: number | undefined;
+    let complete = false;
     for (let page = 1; page <= 10 && !existing; page++) {
       const list = await gh(base, auth.token, 'GET', '/repos/' + repo + '/issues/' + pr + '/comments?per_page=100&page=' + page);
-      if (list.status !== 200 || !Array.isArray(list.body)) break;
+      if (list.status !== 200 || !Array.isArray(list.body)) { listFailed = list.status; break; }
+      if (list.body.length < 100) complete = true;
       existing = list.body.find((c: { id: number; body?: string }) => (c.body ?? '').includes(COMMENT_MARKER))?.id;
-      if (list.body.length < 100) break;
+    }
+    if (!existing && (listFailed !== undefined || !complete)) {
+      // Without the full list Thanos cannot tell whether his comment exists; a new one could duplicate it.
+      return { posted: false, detail: 'not posted on ' + repo + '#' + pr + ': the existing comments could not be read' + (listFailed !== undefined ? ' (HTTP ' + listFailed + ')' : ' (more than 1000 comments)') + ', so no comment was added (commit status HTTP ' + st.status + ')', statusUrl: st.body?.url };
     }
     const c = existing
       ? await gh(base, auth.token, 'PATCH', '/repos/' + repo + '/issues/comments/' + existing, { body })
