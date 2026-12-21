@@ -18,6 +18,8 @@ export interface SetupChoices {
   repos: string[];
   orgs: string[];
   people: string[];
+  /** True when `people` holds only factory identities the portal knows (a portal pointed at a factory). */
+  peopleAreFactoryIdentities: boolean;
 }
 
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -35,19 +37,21 @@ function unique(values: (string | undefined)[]): string[] {
 }
 
 /** Repos, repo owners and people the portal already knows, for the chat's pick lists. */
-export function setupChoices(products: KnownProduct[], settings: FleetAdminSettings, principal: string, signedIn: string[] = []): SetupChoices {
+export function setupChoices(products: KnownProduct[], settings: FleetAdminSettings, principal: string, signedIn: string[] = [], factoryIdentitiesOnly = false): SetupChoices {
   const repos = unique(products.flatMap((p) => p.repos ?? [])).filter((r) => REPO.test(r));
   const orgs = unique([
     settings.new_product.github_org,
     ...repos.map((r) => r.split('/')[0]),
     settings.new_product.repo_template ? settings.new_product.repo_template.split('/')[0] : '',
   ]);
+  // On a portal pointed at a factory, people who appear only on earlier product teams are left out:
+  // an earlier team may hold typed names (such as pat.po) that the products API refuses (docs/guided-setup.md, P6).
   const people = unique([
     principal,
     ...signedIn,
-    ...products.flatMap((p) => [p.pm, p.techLead, p.owner, ...(p.team ?? []).map((m) => m.id)]),
+    ...(factoryIdentitiesOnly ? [] : products.flatMap((p) => [p.pm, p.techLead, p.owner, ...(p.team ?? []).map((m) => m.id)])),
   ]);
-  return { repos, orgs, people };
+  return { repos, orgs, people, peopleAreFactoryIdentities: factoryIdentitiesOnly };
 }
 
 export type ReadinessState = 'done' | 'missing' | 'answered' | 'not-answered' | 'partly-configured' | 'not-configured' | 'not-checked'

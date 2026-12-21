@@ -11,6 +11,8 @@ import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { FactorySignIn } from '../src/factory-signin.ts';
 import { InMemoryKnownPeopleStore } from '../src/setup/known-people.ts';
+import { setupChoices } from '../src/setup/guided.ts';
+import { EMPTY_SETTINGS } from '../src/admin/schema.ts';
 
 /** A stand-in for the factory. The next sign-in is for `state.actor`. */
 async function fakeFactory(state: { actor: string }) {
@@ -234,4 +236,44 @@ test('with no factory configured, the products API still accepts typed names and
     assert.match(page, /GitHub login or directory id/);
     assert.doesNotMatch(page, /identity-note/);
   } finally { r.close(); }
+});
+
+// Guided setup people picks after #137 (docs/guided-setup.md, P6).
+test('on a portal pointed at a factory, guided setup offers only known factory identities, not typed names from earlier product teams', async () => {
+  const t = await rig(true);
+  try {
+    const dale = await t.signInFactory('user:dale.sackrider');
+    await t.signInFactory('user:pat.owner');
+    // A product registered before #137, with typed names on its team.
+    await t.registry.register({ name: 'Legacy', repos: ['example-org/legacy'], techLead: 'tl.lee', pm: 'pat.po', owner: 'user:dale.sackrider' }, 5);
+    const ctx = await (await fetch(t.base + '/portal-api/guided-setup', { headers: { cookie: dale } })).json() as { choices: { people: string[]; peopleAreFactoryIdentities: boolean } };
+    assert.deepEqual(ctx.choices.people, ['user:dale.sackrider', 'user:pat.owner']);
+    assert.equal(ctx.choices.peopleAreFactoryIdentities, true);
+    for (const p of ctx.choices.people) {
+      const r = await fetch(t.base + '/portal-api/products', { method: 'POST', headers: { cookie: dale, 'content-type': 'application/json' }, body: JSON.stringify({ name: `pick ${p}`, productId: `pick-${p.replace(/[^a-z]/g, '')}`, kind: 'existing', repos: [`example-org/pick-${p.replace(/[^a-z]/g, '')}`], pm: p, techLead: 'user:dale.sackrider' }) });
+      assert.equal(r.status, 201, `offered person ${p} can be saved`);
+    }
+    const refused = await fetch(t.base + '/portal-api/products', { method: 'POST', headers: { cookie: dale, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'typed pick', productId: 'typed-pick', kind: 'existing', repos: ['example-org/typed-pick'], pm: 'pat.po', techLead: 'user:dale.sackrider' }) });
+    assert.equal(refused.status, 400);
+  } finally { t.close(); }
+});
+
+test('with no factory configured, guided setup still offers people from earlier product teams', async () => {
+  const t = await rig(false);
+  try {
+    const pat = await t.signInTyped('pat.po');
+    await t.registry.register({ name: 'Legacy', repos: ['example-org/legacy'], techLead: 'tl.lee', pm: 'pat.po' }, 5);
+    const ctx = await (await fetch(t.base + '/portal-api/guided-setup', { headers: { cookie: pat } })).json() as { choices: { people: string[]; peopleAreFactoryIdentities: boolean } };
+    assert.deepEqual(ctx.choices.people, ['pat.po', 'tl.lee']);
+    assert.equal(ctx.choices.peopleAreFactoryIdentities, false);
+  } finally { t.close(); }
+});
+
+test('the setup chat wording follows the people list, and a resumed recap with a person no longer offered asks again', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const js = await readFile(new URL('../src/ui/flow-client.js', import.meta.url), 'utf8');
+  assert.match(js, /peopleAreFactoryIdentities\s*\n?\s*\? 'Pick from people who have signed in to the portal\.'/);
+  assert.match(js, /if \(s === 'recap'\) \{\s*if \(stalePeople\(\)\)/);
+  assert.deepEqual(setupChoices([{ pm: 'pat.po', techLead: 'tl.lee' }], EMPTY_SETTINGS, 'user:a', ['user:b'], true).people, ['user:a', 'user:b']);
+  assert.deepEqual(setupChoices([{ pm: 'pat.po', techLead: 'tl.lee' }], EMPTY_SETTINGS, 'user:a', ['user:b']).people, ['pat.po', 'tl.lee', 'user:a', 'user:b']);
 });
