@@ -35,7 +35,7 @@ Rules:
 - The reference must belong to the cloud: AWS takes `keymaster:`, `aws-profile:`, `env:` or `aws-default`; GCP
   takes `keymaster:`, `gcp-account:`, `env:` or `gcp-default`. A reference for the other cloud is refused when the
   environment is recorded.
-- A `keymaster:` reference cannot be read by these commands. Readiness reports it as **Not checked**, never Ready.
+- A `keymaster:` reference is resolved at run time from where the factory harness delivers it (see "Credentials held in Keymaster" below). When it was not delivered, cannot be used, or the cloud refuses it, readiness reports it as **Not reachable** with the reason, never **Not checked**.
 - When Thanos runs a cloud CLI, he resolves the reference into the child process environment only. He never
   prints it, and cloud CLI output is scrubbed of secret-shaped values before it is shown or recorded.
 - The recommended credential for a real cloud is a **role Thanos assumes** (an AWS IAM role, a GCP service
@@ -529,3 +529,48 @@ Decision:
    replaced with `[redacted]` before it is shown or recorded, even when it does not look like a known secret shape.
 7. Every Thanos command that runs a cloud CLI (`check`, `plan`, `apply`, `deploy`, `destroy`, `cicd`) resolves a
    `keymaster:` reference the same way. The other reference forms behave as before.
+
+### After, on this branch
+
+On this branch, run on December 21, 2026 at about 4:33 PM MST, in the same way, with fake `aws` and `gcloud` programs
+standing in for the clouds and a local stand-in for the factory harness that delivers the credential into the
+environment of the Thanos command. No real cloud credential or real cloud was used.
+
+- AWS, `pantry-list` with `keymaster:thanos/aws-role`, delivered in `AWS_ROLE` as a JSON object with
+  `aws_access_key_id` and `aws_secret_access_key`: `node thanos/cli.ts check --product pantry-list` answered
+  `"status": "reachable"`, "AWS accepts the Keymaster credential keymaster:thanos/aws-role delivered by the factory
+  harness", and exited 0, where `main` at `4999ba4` answered `not-checked`. Readiness reported Thanos **Ready**,
+  where `main` reported **Not checked**.
+- AWS, the same reference not delivered: `check` answered `"status": "not-reachable"`, "credential reference
+  keymaster:thanos/aws-role is held in factory Keymaster, but the factory harness did not deliver it into the
+  environment where Thanos runs (looked for aws-role or AWS_ROLE); Thanos uses it only where the factory harness runs
+  him", and readiness reported **Not reachable**.
+- AWS, delivered but refused by the cloud, with the fake cloud echoing the secret in its error: `check` answered
+  `not-reachable`, "AWS refused the Keymaster credential keymaster:thanos/aws-role delivered by the factory harness:
+  ... key [redacted]".
+- AWS, delivered as a value that is not AWS keys: `check` answered `not-reachable` and said which form is expected,
+  "the value is not repeated".
+- GCP, `pantry-gcp` with `keymaster:thanos/gcp`, delivered in `GCP` as an access token: `check` answered
+  `reachable`, "GCP accepts the Keymaster credential keymaster:thanos/gcp delivered by the factory harness for project
+  my-project-1", and readiness reported **Ready**. Not delivered, readiness reported **Not reachable**.
+- The environment records still hold only the reference. No fake secret value appeared in any command output or in
+  any file in the state directory.
+- `plan` for the AWS product with the reference delivered reported the credential reachable and asked CloudFormation;
+  not delivered, it reported not reachable and checked the template locally only.
+
+The Thanos tests add 5 cases (`thanos/test/keymaster.test.ts`), and all 5 fail on `main` at `4999ba4`. One portal
+test (`portal/test/thanos-env-setup.test.ts`) expected a `keymaster:` reference to be **Not checked**; it now expects
+**Not reachable** with the reason. On this branch, run one suite after another as user id 1000 between 4:39 PM and
+4:43 PM MST, the portal suite passed 738 of 738, installer 124 of 124, fleet 73 of 73, QA 30 of 30 and Thanos 30 of
+30, and the portal, installer and QA typechecks passed. An earlier run at 4:33 PM MST had the one portal test above
+failing.
+
+Still open:
+
+- Not run inside a real factory run or against a deployed factory. The delivery is the factory's own behavior
+  (agent-factory `packages/property-manager`), and it was stood in for locally by setting the variable. The factory
+  delivers only the secrets an agent declares, and the fleet definition does not declare a cloud credential for
+  Thanos, so on a real factory the Keymaster secret named in the reference must be declared for Thanos's agent before
+  the harness delivers it.
+- On GCP only an access token is accepted, not a service-account key (decision 3).
+
