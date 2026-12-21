@@ -598,3 +598,10 @@ The intended behavior:
 2. The path is kept as written when it is not valid percent-encoding, so it is looked up as a file name as written.
 3. Valid percent-encoding in a path is still decoded, and every other request keeps working as before: files, folders (served as `index.html`),
    `/health`, `/hang`, `/console-error`, 404 for a missing file, and 403 for a path that leaves the served folder.
+
+On this branch, run on December 21, 2026 at about 6:31 AM MST in the same way, with the preview server started as
+`node qa/src/preview.ts fixtures/preview 4173`: `GET /%ZZ`, `GET /%`, `GET /%E0%A4%A`, `GET /index%ZZ.html` and `GET /a/b/%` each answered 404
+`not found`, and the next `GET /` answered 200, where `main` at `fccf6cb` reset the connection and the preview server process stopped with exit
+code 1. Valid percent-encoding is still decoded: `GET /index%2Ehtml` answered 200. `GET /`, `GET /index.html` and `GET /register.html` answered 200,
+`GET /health` answered 200, `GET /nope.html` answered 404 `not found`, and `GET /..%2f..%2fetc/passwd` answered 403 `forbidden`, as on `main`.
+The QA tests add 4 cases; 3 of them fail on `main` at `fccf6cb`.
