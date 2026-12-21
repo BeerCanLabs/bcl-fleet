@@ -77,6 +77,15 @@ factory's error in an open step for a refused `cloud-deploy` adoption. Before th
 that refused `board-ops` with HTTP 500 and an error naming the token printed that token in the failure reason
 from `node fleet/cli.ts` and from `factory fleet install`, in text and `--json` output.
 
+**Saved sign-in for `node fleet/cli.ts` (intent, December 21, 2026).** `node fleet/cli.ts <factory-url>` is the one install command, and a person who has already signed in with `factory login`, or with an earlier fleet sign-in, should not have to set `FACTORY_TOKEN` or sign in again to run it. When `FACTORY_TOKEN` and `FACTORY_OPERATOR_TOKEN` are not set, it uses a saved sign-in for that factory, in this order:
+
+1. the session an earlier fleet sign-in saved for that factory (`session.json` in the fleet's own config folder for that factory, which `factory fleet install`, `upgrade` and `status` already use);
+2. the key `factory login` saved for that factory in `~/.config/factory-cli/credentials.json` (or `$XDG_CONFIG_HOME/factory-cli/credentials.json`). The file maps each factory address to its key, and the factory address is matched by its origin (scheme and host, ignoring a trailing slash or path).
+
+A token in the environment still comes first and is used as is. A saved sign-in is only read, never written, copied or printed, and a missing, unreadable or malformed file, or a file with no key for that factory, counts as no saved sign-in. With no token and no saved sign-in, the command behaves as before: on a terminal it signs in interactively, and with no terminal it fails promptly (exit 1) saying the factory session is missing. The message for a missing session also names the saved sign-in. When a skill adoption fails and the factory's error repeats the saved key, the key is replaced with `[redacted:token]`, as for the other tokens in use. On macOS, `factory login` keeps the key in the Keychain rather than in that file; reading the Keychain is not part of this change.
+
+On `main` at `7201f71`, run on December 21, 2026 at about 12:27 AM MST against a local factory fake, with no `FACTORY_TOKEN`, no terminal, and a separate home folder: with only a `factory-cli/credentials.json` holding a key for the fake, and with only a saved `session.json` for the fake, `node fleet/cli.ts <fake-url>` exited 1 at once with "The factory session is missing ... no FACTORY_TOKEN is set." In the same homes, `node installer/src/cli.ts fleet install` used the saved `session.json` (exit 4, parked on approvals) but not the `factory-cli/credentials.json` key (exit 1, the factory session is missing).
+
 ### Other commands are part of the same path
 
 - `factory fleet install`, `factory fleet upgrade` and `factory fleet status` (the factory CLI command module
