@@ -53,4 +53,3 @@ test('an earlier <company>-finops agent is not taken for the house staff Chuck F
   assert.match(r.detail, /is not registered/);
 });
 
-// Optional: the saved responses of the read-only check of the deployed factory.
