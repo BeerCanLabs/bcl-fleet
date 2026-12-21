@@ -737,3 +737,45 @@ the data folder. When the data folder could not be written, setting a freeze, su
 a review round answered 500 and nothing changed in memory. A kept file that cannot be read stops the portal at start
 with exit code 1 and one plain message naming the file, and the file is left unchanged. A portal started without a data
 folder keeps them in memory as before. The portal tests add 6 cases; 5 of them fail on `main` at `10f0172`.
+
+## Only the product team reads and changes a product's grooming items and recorded approvals
+
+[../process/grooming.md](../process/grooming.md), "Product teams do not see each other's grooming", says a read of a
+product's grooming by someone who is not on that product's team fails closed: the grooming is not found. A product's
+grooming items and the approvals recorded on them ("Grooming records and recorded approvals survive a portal restart"
+above) are part of that grooming, but the item routes check only that someone is signed in.
+
+Checked on December 21, 2026 at about 7:57 AM MST on `main` at `7c1de31`, with the portal started as it runs, with no
+factory configured and the development sign-in on, on a new data folder. Pantry List was registered with `pat.po` as its
+only team member (product owner). `pat.po` added item `epic-1` with `POST /api/products/pantry-list/items` (201) and
+recorded the product owner's approval with `POST /api/products/pantry-list/items/epic-1/approvals` (201, counted).
+Signed in as `other.po`, who is not on the team:
+
+- `GET /portal-api/products/pantry-list` answered 404 `product_not_found`, and `GET /api/products/pantry-list/grooming`
+  answered 404 `grooming_not_found`.
+- `GET /api/products/pantry-list/items/epic-1` answered 200 with the item, and
+  `GET /api/products/pantry-list/items/epic-1/approvals` answered 200 and listed the recorded approval.
+- `POST /api/products/pantry-list/items` with `epic-2` answered 201 and added the item.
+- `PUT /api/products/pantry-list/items/epic-1` with version 5 answered 200 and changed the item to version 5. After that,
+  `GET /api/products/pantry-list/items/epic-1/approvals` as `pat.po` listed the product owner's approval as `stale`, so it
+  no longer counted.
+- `POST /api/products/pantry-list/items/epic-2/approvals` answered 201 and recorded an approval marked `ignored`.
+
+The same happened on a portal pointed at a local factory fake with factory sign-in, with `user:pat-po` on the team and
+`user:other-po` not on it. A request with no sign-in to `GET /api/products/pantry-list/items/epic-1` answered 401.
+
+The intended behavior:
+
+1. Only a signed-in member of the product's team may read or change that product's grooming items and the approvals
+   recorded on them: `POST /api/products/:id/items`, `GET` and `PUT /api/products/:id/items/:itemId`, and `GET` and
+   `POST /api/products/:id/items/:itemId/approvals`. A team member is someone listed on the product's team, the same
+   people who may see the product's grooming.
+2. A signed-in person who is not on the product's team gets HTTP 404 `product_not_found` on these routes, the same
+   answer as `GET /portal-api/products/:id` for a product they are not on, and nothing is added, changed or recorded.
+   They do not learn whether the item exists.
+3. A request with no sign-in still gets HTTP 401 `unauthorized` ("sign in required").
+4. For team members nothing changes: any team member may add an item, change its version, read the item and its
+   approvals, and record an approval, and which approvals count is decided as before
+   ([../process/approval.md](../process/approval.md), "When an approval counts"). An unknown item still answers
+   404 `item_not_found`, and an unknown product still answers 404 `product_not_found`.
+5. This holds the same way on a portal with no factory configured and on a portal pointed at a factory.
