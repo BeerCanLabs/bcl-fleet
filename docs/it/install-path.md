@@ -35,7 +35,7 @@ On `main` at `4fb6d93`, `factory fleet status` and `factory fleet upgrade` run a
 `node installer/src/cli.ts fleet ...` ignored `FACTORY_TOKEN` and, with no saved session, started the browser
 sign-in and waited (still waiting when stopped after 8 seconds), even with `FACTORY_TOKEN` set.
 
-On this branch (draft [PR #136](https://github.com/BeerCanLabs/bcl-fleet/pull/136)): `factory fleet install`,
+On `main` since [PR #136](https://github.com/BeerCanLabs/bcl-fleet/pull/136) (merged December 20, 2026, 10:47 PM MST): `factory fleet install`,
 `upgrade` and `status`, run as `node installer/src/cli.ts fleet ...`, use `FACTORY_TOKEN` (or
 `FACTORY_OPERATOR_TOKEN`) when set, without saving it, and otherwise a saved sign-in. With neither, a run with
 no terminal on standard input fails promptly (exit 1) and says the factory session is missing and how to
@@ -60,16 +60,16 @@ board-ops on acme-flow failed (HTTP 500, internal_error))", and exit 1. No token
 On `main` at `4fb6d93`, `node fleet/cli.ts` printed only "Signed in as ..." and exited 1, because the reason
 was written only to the JSON report, which the one-command install does not print.
 
-On this branch (draft [PR #136](https://github.com/BeerCanLabs/bcl-fleet/pull/136)): when the apply fails,
+On `main` since [PR #136](https://github.com/BeerCanLabs/bcl-fleet/pull/136) (merged December 20, 2026, 10:47 PM MST): when the apply fails,
 `node fleet/cli.ts` prints the apply result and its reason, for example "Apply: failed (skill adoption
 board-ops on acme-flow failed (HTTP 500, internal_error)).", and `factory fleet install` and
 `factory fleet upgrade` with `--json` print it on standard error too. The reason names the factory's error
 when the factory gives one. Run on December 20, 2026 at about 10:19 PM MST with `node fleet/cli.ts` against a
 local factory fake that refused the `board-ops` adoption on Flow with HTTP 500 `internal_error`: on `main` at
-`4fb6d93` it printed only "Signed in as user:admin; admit-agents check passed." and exited 1; on this branch it
+`4fb6d93` it printed only "Signed in as user:admin; admit-agents check passed." and exited 1; on #136 it
 also printed the line above and exited 1.
 
-Review of draft PR #136 (December 20, 2026): the factory's error is text the factory controls, and a factory
+Review of PR #136 (December 20, 2026): the factory's error is text the factory controls, and a factory
 could repeat the token the command signed in with. Before the factory's error is put in the failure reason,
 the token in use (`FACTORY_TOKEN`, `FACTORY_OPERATOR_TOKEN`, a saved sign-in, or the token `node fleet/cli.ts`
 signed in with) is replaced with `[redacted:token]`, and so is any secret-shaped value. The same applies to the
