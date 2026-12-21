@@ -327,6 +327,21 @@ On #147, run on December 21, 2026 at about 2:48 AM MST in the same way: `node in
 
 **#147 is on `main`.** [PR #147](https://github.com/BeerCanLabs/bcl-fleet/pull/147) was merged on December 21, 2026 at 3:03 AM MST (reviewed head `495f826`, merge commit `dd30eea`). Since then, on `main`, the install, upgrade and status commands, and `node fleet/cli.ts`, compare each configured fleet agent's GitHub App permissions with that agent's minimum as described above.
 
+### A GitHub App read the factory refuses or cannot answer (intent, December 21, 2026)
+
+The review of [#147](https://github.com/BeerCanLabs/bcl-fleet/pull/147) noted that, when the factory refuses the installations read, the "GitHub App permissions" section says "no GitHub App is configured". The installer reads each agent's GitHub App from `GET /api/v1/keymaster/agents/<id>/github-app/installations` and treats every answer other than 200, and a 200 that reports the app not configured, the same way: as no app.
+
+Checked on December 21, 2026 at about 3:45 AM MST on `main` at `ed89467`, with a fake key, a separate home folder and no terminal: the fleet was installed with `node fleet/cli.ts` on a local factory fake that answers Keymaster in the shapes the real factory returns, each of the six agents was given its GitHub App installed on `acme/web` with that agent's minimum permissions, and a local proxy in front of the fake then answered every installations read with HTTP 403 (and, in a separate run, HTTP 500). `node installer/src/cli.ts fleet status --url <proxy-url>` said, for each of the six, "none  acme-<role>: no GitHub App is configured", said "Healthy." and exited 0. `node installer/src/cli.ts fleet upgrade --url <proxy-url> --plan-only` and running `node fleet/cli.ts` again said the same in their "GitHub App permissions" section, and listed "create the GitHub App for acme-<role>" for each of the six, although each app was configured. With the apps really removed, the same commands printed the same lines, so a refused read cannot be told apart from a missing app. For comparison, with the reads allowed, `status` said each app "has its minimum permissions".
+
+The intended behavior:
+
+1. When the installations read for a fleet agent is refused or fails (HTTP 401, 403, 5xx or any other answer other than 200 or 404, or no answer), the "GitHub App permissions" section of `node installer/src/cli.ts fleet install`, `upgrade` and `status`, and of `node fleet/cli.ts`, says that agent's GitHub App could not be confirmed and gives the HTTP status (or that the factory did not answer), and does not say no GitHub App is configured.
+2. A 404 on the installations read means no GitHub App is configured only when the installer found that agent on the factory (the same rule the portal uses, [guided-setup.md](../guided-setup.md), "Readiness checks each fleet agent's GitHub App from the factory"). A 404 while the agent could not be found is could not be confirmed.
+3. An answer of 200 that reports the app not configured, or a 404 while the agent is on the factory, keeps saying "no GitHub App is configured", and the existing "create the GitHub App" step stays.
+4. For an agent whose app could not be confirmed, the plan does not present "create the GitHub App" as a known open step; it says instead that the GitHub App could not be read, so whether it exists is not known. The installer makes no factory write for this and never creates a GitHub App itself.
+5. An app that could not be confirmed does not count as missing minimum permissions: `factory fleet status` does not exit 3 only for this, and the status, install and upgrade exit codes do not change for it.
+6. No new factory request is added beyond reading whether the agent is on the factory when the installations read answers 404. The report names agent ids and HTTP statuses only, never a key or token.
+
 ## Installing on a factory in GCP or in AWS (#107)
 
 GA means the fleet installs on a BCL Agent Factory that runs in either AWS or GCP ([ga.md](../ga.md)).
