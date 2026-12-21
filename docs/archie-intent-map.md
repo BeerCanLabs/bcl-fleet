@@ -23,8 +23,8 @@ the run, and records the result honestly, including failures.
   "Archie", not the Archie agent running in the factory.
 - The PRD must be the structured `prd-v1` header. A plain-language PRD is refused.
 - The draft lives in memory only. A portal restart loses it, while map revisions are kept on disk.
-- "Send comments to Archie" on a map page also revises the map with portal code labelled "Archie"
-  (`portal/src/maps/revise.ts`).
+- "Send comments to Archie" on a map page revises the map with portal code labelled "Archie"
+  (`portal/src/maps/revise.ts`). Section 6 says how Archie in the factory revises it instead.
 - The installer gives Archie the fleet's `epic-map` skill, not the intent map skill.
 
 ## The intent map skill
@@ -180,3 +180,71 @@ uses it.
 
 The test product for the GA acceptance test is defined in [ga-test-product/PRD.md](ga-test-product/PRD.md):
 Pantry List, a small database-backed website a person can use. It is not built in this repo.
+
+## 6. Sending comments to Archie revises the map with Archie
+
+**Intent.** The team reviews Archie's draft map and leaves comments on its epics, slices, demos and
+dependencies. "Send comments to Archie" hands those comments to Archie, and Archie revises the map with the
+intent map skill, whose revision loop (step 6 of the skill) patches only what the feedback changes, keeps every
+untouched slice, demo and id, and bumps the map's `version`. The portal stores Archie's revised map as the next
+revision for the team to review. The portal does not revise the map itself and does not label its own edits as
+Archie's work.
+
+**Today on `main`.** `POST /api/products/:id/maps/:mapId/send-to-archie` calls `reviseEpicMapFromComments`
+(`portal/src/maps/revise.ts`), which writes each comment's text into the map as "Team asked: ...", and stores
+the result as the next revision with `publishedBy: "archie"`, whether or not a factory is configured. Archie in
+the factory is never asked.
+
+**When a factory is configured** (`PORTAL_FACTORY_URL`), sending comments to Archie:
+
+1. Keeps the checks the route has today: signed in; an epic map of this product (an initiative map has no
+   send button); the sender is on the product team; the map is not locked by approval; at least one comment on
+   the current revision has not been sent yet. It refuses these the way it does today.
+2. Refuses a second send while an earlier revision request for the same map is queued or running in the
+   factory (409), so one set of comments starts Archie once.
+3. Starts Archie in the factory: `POST /api/v1/agents/<archie>/wake`, with the signed-in person's own factory
+   authorization, the same Archie the submitted PRD starts ("Which Archie" and "Find the installed agent"
+   above). The token stays on the server and is never sent to the browser, written to disk, logged or stored on
+   a record.
+4. Records the revision request (who sent it, the map, the revision the comments were on, the comment ids, the
+   factory run id and state) on disk under the portal data folder, so a restart keeps it.
+5. Answers `202` when Archie was started, with the recorded request, and `502` when the start failed. The map
+   page opens again and shows the state of the latest revision request for that map.
+
+The portal does not change the map on this path, and the comments are not marked sent until Archie has
+published the revised map.
+
+**What Archie is given** (`input`):
+
+- `event`: `{ "type": "map-comments-sent", "product": <product id>, "map": <map id>, "revision": <current revision> }`
+- `source`: `"product-portal"`
+- `submittedBy`: the member's factory actor
+- `product`: `{ "id", "name", "kind", "purpose", "repos", "board" }`
+- `map`: `{ "id": <map id>, "revision": <current revision>, "data": <the current stored epic map> }`
+- `comments`: the unsent comments on the current revision, each `{ "author", "target": { "kind", "id" }, "text" }`
+- `skill`: `{ "id": "intent-map", "source": "BeerCanLabs/intent-map", "instructions": <the intent map skill's SKILL.md> }`
+- `reply`: the intent map reply format (section 2), with an instruction to return the revised epic map
+- `message`: a plain sentence asking Archie to revise this epic map from the team's comments with the intent
+  map skill's revision loop, and to return the revised map in its final reply.
+
+**Archie's revised map becomes the next revision.** When a team member opens the map page, or reads the
+product's maps, the portal refreshes an unfinished revision request from `GET /api/v1/runs/:id` with the
+reader's factory authorization. When the run is `DONE`, the portal reads the intent map from the result the
+way section 3 does and checks it. It then picks the revised map for this map id: the returned epic map with
+the same epic number as the map id (`epic-<n>`), or the only returned epic map when there is one. The revised
+map is stored unchanged as the next revision of that map, published by Archie, with a summary that names the
+factory run. The comments that were sent are marked sent. A finished run is stored once, even when several
+pages read it at the same moment.
+
+No revision is published, and the comments stay unsent so the team can send them again, when:
+
+- the run ended `FAILED`, `TIMED_OUT`, `CANCELLED` or `PRE_FLIGHT_MISSING_SECRET`;
+- the run is `DONE` but holds no valid intent map, or no epic map for this map;
+- the map was locked by approval, or a newer revision was stored, while Archie was working: the request is
+  recorded as not applied, and the newer or approved revision is unchanged.
+
+A failed start is recorded the same way as a failed PRD start (section 4), with "send the comments again"
+in place of "submit the PRD again".
+
+**Without a configured factory**, the portal keeps revising the map itself from the comments, for development
+and tests, and labels that revision a local stand-in, so nobody mistakes it for Archie's work in the factory.
