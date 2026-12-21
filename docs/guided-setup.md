@@ -125,11 +125,50 @@ records the factory identity of each person who signs in (the identity only, no 
 
 ## Fleet admin check
 
-The portal decides who is a fleet admin with its `isAdmin` check. The portal process still sets that check
-to a stub that treats every signed-in person as a fleet admin, so on a portal started that way every
-signed-in person can see and change fleet configuration in the chat. The routes themselves refuse unsigned
-requests (401) and refuse a signed-in person the check rejects (403). A real fleet admin list is not part
-of this slice.
+The portal decides who is a fleet admin with its `isAdmin` check. The routes themselves refuse unsigned
+requests (401) and refuse a signed-in person the check rejects (403). On a portal pointed at a factory
+(`PORTAL_FACTORY_URL`), the portal process no longer uses the stub: a fleet admin is a factory admin, or a
+person named in `PORTAL_FLEET_ADMINS`, as described below. Only when no factory is configured (local
+development) does the portal process keep the stub that treats every signed-in person as a fleet admin.
+
+**A fleet admin is a factory admin (intent, December 20, 2026).** Fleet configuration decides how the fleet
+works for every product, so the portal should treat as a fleet admin only a person the factory itself treats
+as an admin, not everyone who can sign in. On a portal pointed at a factory (`PORTAL_FACTORY_URL`):
+
+- The portal asks the factory who the signed-in person is with `GET /api/v1/whoami`, using that person's own
+  factory authorization kept on the server for the session. The read wakes no agent and changes nothing on
+  the factory.
+- The person is a fleet admin when the factory's answer gives them the privilege `registry.register` in
+  `privileges.fleet`. On the factory, `registry.register` (registering an agent) is held only by the `admin`
+  role. When the answer has no `privileges` list, the person is a fleet admin when `roles` includes `admin`.
+- The deployment can instead name the fleet admins itself with `PORTAL_FLEET_ADMINS`, a comma-separated list
+  of factory identities (for example `user:dale.sackrider`). When it is set, only those identities are fleet
+  admins, compared exactly with the signed-in person's identity, and the factory is not asked.
+- The check fails closed. If the session has no factory authorization, the factory cannot be reached, refuses
+  the read, or answers in a shape that is not a whoami answer, the person is not a fleet admin.
+- An expired factory authorization is refreshed once, the same way the Flow and Archie calls refresh it.
+- The answer is kept for that portal session for 60 seconds, so a page and its API calls do not ask the
+  factory again and again. A change to the person's factory role takes effect within a minute.
+- A person who is not a fleet admin is still signed in: they register products, review maps and tell Flow to
+  go as their team role allows. They are not offered fleet configuration, and the fleet configuration routes
+  refuse them with 403.
+
+When no factory is configured (local development, and the development typed-name sign-in), the portal keeps
+the stub, so every signed-in person is a fleet admin there. Tests that pass their own `isAdmin` check keep it.
+
+**Built on this branch (draft [PR #132](https://github.com/BeerCanLabs/bcl-fleet/pull/132)).** The check is in
+`portal/src/admin/fleet-admin.ts`. The portal process (`portal/src/server.ts`) uses it when `PORTAL_FACTORY_URL`
+is set and no `isAdmin` check is passed in; without `PORTAL_FACTORY_URL` it keeps the stub. Run on December 20,
+2026 at about 7:30 PM MST: the portal ran as its own process pointed at a local factory fake on `127.0.0.1`,
+and two people signed in through the fake's factory sign-in: `user:pat.po`, whose whoami answer has role
+`operator` and no `registry.register`, and `user:ada.admin`, whose answer has role `admin` and
+`registry.register`. On `main` at `fe18e97`, `user:pat.po` got `isAdmin: true` from `/portal-api/guided-setup`
+with the fleet settings, and 200 from reading the fleet settings and 303 from `/ui/admin/settings`. On this
+branch, `user:pat.po` got `isAdmin: false` with no fleet settings, and 403 from reading and saving the fleet
+settings, `/api/admin/settings` and `/ui/admin/settings`, while the products list still opened (200).
+`user:ada.admin` got `isAdmin: true`, the fleet settings, and could read and save them. The fake logged only
+whoami reads and no wake. Not yet run on a deployed factory.
+
 
 ## Thanos environment questions for a product
 
