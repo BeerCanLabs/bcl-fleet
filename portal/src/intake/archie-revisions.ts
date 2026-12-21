@@ -3,7 +3,8 @@
 // never a token. Kept on disk under the portal data folder.
 
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { writeDataFileSync } from '../data-folder-write.ts';
 import { join } from 'node:path';
 import type { ArchieRunState } from './factory-archie.ts';
 import type { ArchieEpicMap, ArchieIntentMap } from './archie-result.ts';
@@ -50,7 +51,7 @@ export class ArchieRevisionStore {
     const path = this.file();
     if (!path || !this.dataDir) return;
     mkdirSync(this.dataDir, { recursive: true });
-    writeFileSync(path, JSON.stringify({ revisions: this.records }, null, 2));
+    writeDataFileSync(path, JSON.stringify({ revisions: this.records }, null, 2));
   }
 
   newId(): string {

@@ -17,6 +17,7 @@ import { gateQaResult } from './qa/gate.ts';
 import { type ReviewRoundRecord, startReviewRound } from './config/review-round.ts';
 import { FileReviewRoundStore, InMemoryReviewRoundStore } from './config/review-rounds-store.ts';
 import { KeptFileError } from './kept-file.ts';
+import { isDataFolderWrite } from './data-folder-write.ts';
 import { FileProductRegistry, InMemoryProductRegistry, RegistryFileError, slugify, type FlowRunRecord, type Product } from './registry/product.ts';
 import { type TeamMember } from './registry/product.ts';
 import { GroomingWorkspace } from './grooming/workspace.ts';
@@ -313,6 +314,25 @@ function redirect(res: ServerResponse, location: string, headers: Record<string,
 function errorBody(err: unknown) {
   const e = err as { code?: string; errors?: string[]; message?: string; report?: unknown };
   return { error: e.code ?? 'error', errors: e.errors ?? [e.message ?? 'error'], ...(e.report ? { report: e.report } : {}) };
+}
+
+/**
+ * A file system error from Node, such as EACCES or EISDIR, carries the operating system's message, which names the
+ * file path on disk. The portal answers it with a plain message that names no path
+ * (docs/guided-setup.md, "A portal error when the data folder cannot be written or read leaves out the file path").
+ * A write is a write, rename, mkdir or unlink, an open of a temporary file (*.tmp) or the lock file, or an open
+ * from a direct write (writeDataFileSync, which marks the error it throws).
+ */
+function dataFolderError(err: unknown): { error: string; errors: string[] } | null {
+  const e = err as { code?: unknown; path?: unknown; dest?: unknown; syscall?: unknown };
+  if (!e || typeof e !== 'object' || typeof e.syscall !== 'string' || typeof e.code !== 'string' || !/^E[A-Z]+$/.test(e.code)) return null;
+  const paths = [e.path, e.dest].filter((p): p is string => typeof p === 'string');
+  const write = /^(write|rename|mkdir|unlink|rm|rmdir|copyfile|truncate|appendFile)/.test(e.syscall)
+    || (e.syscall === 'open' && paths.some((p) => /\.tmp$|\.lock$/.test(p)))
+    || isDataFolderWrite(err);
+  return write
+    ? { error: 'data_folder_unwritable', errors: ['a file in the data folder could not be written, so the change was not recorded. Check that the data folder can be written, then try again.'] }
+    : { error: 'data_folder_unreadable', errors: ['a file in the data folder could not be read. Check that the data folder can be read, then try again.'] };
 }
 
 function costNs(fleet: StartedFleet): Record<string, unknown> | null {
@@ -2400,6 +2420,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (err instanceof RequestBodyError) return send(res, 400, { error: 'invalid_json', errors: [err.message] });
       if (err instanceof RequestBodyNotObjectError) return send(res, 400, { error: 'body_not_object', errors: [err.message] });
       if (err instanceof RequestBodyTooLargeError) return send(res, 413, { error: 'body_too_large', errors: [err.message] });
+      const dataFolder = dataFolderError(err);
+      if (dataFolder) return send(res, 500, dataFolder);
       const code = (err as { code?: string }).code;
       if (code === 'lookup_unavailable') return send(res, 503, errorBody(err));
       if (code === 'request_not_found') return send(res, 404, errorBody(err));

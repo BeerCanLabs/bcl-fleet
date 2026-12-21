@@ -1,6 +1,7 @@
 // Epic map revisions published by Archie. Earlier revisions stay available.
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { writeDataFileSync } from '../data-folder-write.ts';
 import { join } from 'node:path';
 import { normalizeMap, type NormalizedMap } from '../../../packages/map-design-system/src/model.ts';
 import { getCatalogMap } from './catalog.ts';
@@ -63,7 +64,7 @@ export class MapRevisionStore {
     if (!path || !this.dataDir) return;
     mkdirSync(join(this.dataDir, 'map-revisions'), { recursive: true });
     const revisions = [...this.revisions.values()].flat().filter((r) => r.productId === productId);
-    writeFileSync(path, JSON.stringify({ revisions }, null, 2));
+    writeDataFileSync(path, JSON.stringify({ revisions }, null, 2));
   }
 
   seed(opts: {

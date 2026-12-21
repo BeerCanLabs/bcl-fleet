@@ -1,6 +1,7 @@
 // A locked epic map revision. Approval stores the revision the team agreed on; Flow starts only when the owner tells Flow to go.
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { writeDataFileSync } from '../data-folder-write.ts';
 import { join } from 'node:path';
 import { assertNoSecrets } from '../secrets/detect.ts';
 import type { FlowRunRecord } from '../registry/product.ts';
@@ -59,7 +60,7 @@ export class MapLockStore {
     if (!path || !this.dataDir) return;
     mkdirSync(join(this.dataDir, 'map-locks'), { recursive: true });
     const locks = [...this.locks.values()].filter((lock) => lock.productId === productId);
-    writeFileSync(path, JSON.stringify({ locks }, null, 2));
+    writeDataFileSync(path, JSON.stringify({ locks }, null, 2));
   }
 
   get(productId: string, mapId: string): MapLock | null {

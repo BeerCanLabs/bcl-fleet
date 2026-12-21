@@ -1,7 +1,8 @@
 // Archie runs started by a submitted PRD (docs/archie-intent-map.md). One record per session with Archie.
 // Records hold run ids and plain progress, never a token. Kept on disk under the portal data folder.
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { writeDataFileSync } from '../data-folder-write.ts';
 import { join } from 'node:path';
 import type { ArchieRunRecord } from './factory-archie.ts';
 
@@ -29,7 +30,7 @@ export class ArchieRunStore {
     const path = this.file();
     if (!path || !this.dataDir) return;
     mkdirSync(this.dataDir, { recursive: true });
-    writeFileSync(path, JSON.stringify({ runs: [...this.runs.values()] }, null, 2));
+    writeDataFileSync(path, JSON.stringify({ runs: [...this.runs.values()] }, null, 2));
   }
 
   put(record: ArchieRunRecord): ArchieRunRecord {

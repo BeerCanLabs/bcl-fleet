@@ -1434,3 +1434,141 @@ recorded. Try again."), without the file path, and `approvals.json` was unchange
 where before it answered exit 1 `approvals_file_unwritable`. After the process holding the lock was stopped, the
 lock it left was removed and the next portal write answered 201. The same results were seen in development sign-in
 and in factory sign-in mode, with a local factory fake.
+
+## A portal error when the data folder cannot be written or read leaves out the file path
+
+Earlier fixes made portal errors leave out file paths on disk: an `approvals.json` that cannot be read is answered
+with 500 `approvals_file_unreadable` without the path, and a write that cannot get `approvals.json.lock` within the
+wait is answered with 500 `approvals_lock_timeout` without the lock file path. The sections above still list as open
+that a write that fails, such as a data folder that cannot be written, answers HTTP 500 whose message includes the
+file path on disk. The review of #166 also noted that when the data folder is read-only, the portal's error includes a
+file path on disk.
+
+Checked on December 21, 2026 at about 12:45 PM MST on `main` at `13fa471`, with the portal started as it runs, with
+no factory configured and the development sign-in on. Pantry List was registered through the portal with `pat.po`
+(product owner) and `tl.lee` (tech lead), and its grooming was proposed. "Before start": the data folder was made
+read-only (folders 555, files 444) before the portal started. "While running": the portal had loaded the grooming
+first, and then the data folder was made read-only.
+
+- Read-only data folder, before start: registering a product answered 500 `EACCES` ("EACCES: permission denied,
+  open '<data folder>/products.json.<pid>.<id>.tmp'"). Proposing the grooming, the epic approve, the item approve
+  on `epic-1`, `PUT /api/products/pantry-list/items/epic-1` with version 2, the breakdown
+  (`POST /api/products/pantry-list/grooming/epics/1/breakdown`) and `GET /api/products/pantry-list/grooming` each
+  answered 500 `EACCES` ("EACCES: permission denied, open '<data folder>/approvals.json.tmp'"). `GET
+  /api/products/pantry-list/items/epic-1/approvals` answered 200. The files in the data folder were unchanged, and
+  the portal kept running.
+- Read-only data folder, while running: the same answers, except that the breakdown answered 409
+  `epic_unapproved` (epic 1 is not approved) and `GET /api/products/pantry-list/grooming` answered 200.
+- Other failed writes, while the portal runs: with `approvals.json.tmp` made a directory, proposing the grooming,
+  the epic approve, the item approve, the item version change, the breakdown and `GET
+  /api/products/pantry-list/grooming` each answered 500 `EISDIR` ("EISDIR: illegal operation on a directory, open
+  '<data folder>/approvals.json.tmp'"), and registering a product answered 201. With the `grooming` folder made
+  read-only, proposing the grooming and the epic approve answered 500 `EACCES` ("EACCES: permission denied, open
+  '<data folder>/grooming/pantry-list.json.tmp'").
+- A file that cannot be read: with the grooming record `grooming/pantry-list.json` made unreadable (mode 000)
+  before the portal started, `GET /api/products/pantry-list/grooming` and the epic approve answered 500 `EACCES`
+  ("EACCES: permission denied, open '<data folder>/grooming/pantry-list.json'").
+- For comparison, the grooming command-line tool's `approve` and `breakdown` on a read-only portal data folder
+  answered exit 1 `approvals_file_unwritable` ("approvals.json in the data folder could not be written, so the
+  recorded approvals were not kept."), without the path.
+
+The same cases were run in factory sign-in mode, with a local factory fake, with the same results.
+
+The read-only data folder error and the failed-write error are the same thing: a file system error from Node (such
+as `EACCES` or `EISDIR`) that the portal passes on as it is, with the error code as `error` and the operating
+system's message, which names the file, as `errors`. A grooming record that cannot be read when the portal first
+loads it is passed on the same way.
+
+The intended behavior:
+
+1. When a portal request fails because a file in the data folder cannot be written or read, the portal answers 500
+   with a plain message that names no file path on disk, and no stack trace. The status stays 500.
+2. A failed write answers 500 `data_folder_unwritable`, saying that a file in the data folder could not be written
+   and nothing was recorded. A failed read answers 500 `data_folder_unreadable`, saying that a file in the data
+   folder could not be read.
+3. Successful requests and other errors are unchanged, including 409 `epic_unapproved`, 200 answers on a read-only
+   data folder, `approvals_file_unreadable`, `approvals_lock_timeout` and `grooming_file_unreadable`. The files in
+   the data folder stay as they were, and the portal keeps running.
+
+On this branch, run on December 21, 2026 at about 1:06 PM MST in the same way, on the same cases:
+
+- Read-only data folder, before start: registering a product, proposing the grooming, the epic approve, the item
+  approve on `epic-1`, the item version change, the breakdown and `GET /api/products/pantry-list/grooming` each
+  answered 500 `data_folder_unwritable` ("a file in the data folder could not be written, so the change was not
+  recorded. Check that the data folder can be written, then try again."), without the file path, where on `main` at
+  `13fa471` each answered 500 `EACCES` with the path. `GET /api/products/pantry-list/items/epic-1/approvals`
+  answered 200, as on `main`. The files in the data folder were unchanged, and the portal kept running.
+- Read-only data folder, while running: the same, except that the breakdown answered 409 `epic_unapproved` and
+  `GET /api/products/pantry-list/grooming` answered 200, as on `main`.
+- Other failed writes: with `approvals.json.tmp` made a directory, proposing the grooming, the epic approve, the
+  item approve, the item version change, the breakdown and `GET /api/products/pantry-list/grooming` each answered
+  500 `data_folder_unwritable`, without the path, where on `main` each answered 500 `EISDIR` with the path;
+  registering a product answered 201, as on `main`. With the `grooming` folder made read-only, proposing the
+  grooming and the epic approve answered 500 `data_folder_unwritable`, without the path, where on `main` they
+  answered 500 `EACCES` with the path.
+- A file that cannot be read: with the grooming record made unreadable (mode 000) before the portal started, `GET
+  /api/products/pantry-list/grooming` and the epic approve answered 500 `data_folder_unreadable` ("a file in the
+  data folder could not be read. Check that the data folder can be read, then try again."), without the path, where
+  on `main` they answered 500 `EACCES` with the path. With the grooming record made readable again, `GET
+  /api/products/pantry-list/grooming` answered 200.
+- After a failed epic approve on a read-only data folder, `GET .../items/epic-1/approvals` listed no approvals. When
+  the data folder was writable again, the epic approve as `pat.po` answered 201, the item approve on `map-1` as
+  `tl.lee` answered 201, and the breakdown answered 200, before start and while running, as on `main`.
+- Other errors were unchanged: a grooming record that is not valid JSON when the portal first loads it answered 500
+  `error` with the JSON parser's message (still open), a malformed body answered 400 `invalid_json`, and an unknown
+  product answered 404 `product_not_found`. No temporary file or lock file was left in the data folder.
+
+The same cases were run in factory sign-in mode, with a local factory fake, with the same results.
+
+The portal tests add 6 cases (`portal/test/portal-data-folder-errors-hide-paths.test.ts`); 5 of them fail on `main`
+at `13fa471`.
+
+Review of this branch (December 21, 2026, about 1:45 PM MST), with the portal started as it runs, found one defect in the
+change above, against intended behavior 2:
+
+- Submitting a PRD to Archie, `POST /portal-api/products/pantry-list/prd`, writes `archie-sessions.json` (and then
+  `drafts.json`) directly, not through a temporary file. With the data folder made read-only while the portal runs, it
+  answered 500 `data_folder_unreadable` ("a file in the data folder could not be read. Check that the data folder can
+  be read, then try again."), although the failed operation was a write, where intended behavior 2 says a failed write
+  answers 500 `data_folder_unwritable`. On `main` at `13fa471` it answered 500 `EACCES` ("EACCES: permission denied,
+  open '<data folder>/archie-sessions.json'"), with the path. The change tells a write from a read by the system call,
+  and counts an `open` as a write only when the file is a temporary file (`*.tmp`) or the lock file; a direct write opens
+  the file itself. The file path was left out, and the status stayed 500. The same answer was seen in development
+  sign-in and in factory sign-in mode, with a local factory fake.
+
+The fix: an `open` that fails is also counted as a write when the error comes from `writeFileSync`, so a failed direct
+write answers 500 `data_folder_unwritable`.
+
+Review fix on this branch (December 21, 2026, commit `606ad32` at 2:34 PM MST). The review's first fix told a direct
+write from a read by looking for `writeFileSync` in the error's stack trace. That works by default, but with the portal
+started with `--stack-trace-limit=0` (no stack traces) the stack is empty, and submitting a PRD, and commenting on a map
+once `map-comments/<product>.json` exists, answered 500 `data_folder_unreadable` again on a read-only data folder.
+
+The fix now in the branch does not use the stack trace. Each store that writes its file directly (`archie-sessions.json`,
+`drafts.json`, `archie-runs`, `archie-revisions`, `map-revisions`, `map-comments` and `map-locks`) writes through
+`writeDataFileSync` (`portal/src/data-folder-write.ts`), which marks the file system error it throws as a write. The
+portal answers a marked error with 500 `data_folder_unwritable`. A failed read is never marked, so it still answers 500
+`data_folder_unreadable`.
+
+Checked on December 21, 2026 at about 2:20 PM to 2:35 PM MST, with the portal started as it runs:
+
+- Read-only data folder, while running, with a comment already on the map: submitting a PRD, a map comment, the map
+  approve and telling Flow to go each answered 500 `data_folder_unwritable`, without the file path, both by default and
+  with `--stack-trace-limit=0`. In factory sign-in mode, with a local factory fake, submitting a PRD answered the same.
+- With `archie-sessions.json` or `drafts.json` made unreadable (mode 000) while the portal runs, submitting a PRD
+  answered 500 `data_folder_unwritable`, because the failed operation is the write of that file. The branch before this
+  fix answered `data_folder_unreadable`.
+- Reads were unchanged: with the grooming record unreadable before the portal started, `GET
+  /api/products/pantry-list/grooming` answered 500 `data_folder_unreadable`; with `map-revisions/pantry-list.json`,
+  `fleet-settings.json` or the product config unreadable, the requests that read them answered 500
+  `data_folder_unreadable`; `approvals.json` unreadable while running answered 500 `approvals_file_unreadable`. None
+  included the file path.
+- The earlier cases gave the same answers as before this fix, in development sign-in and in factory sign-in mode: the
+  read-only data folder before start and while running, `approvals.json.tmp` made a directory, the `grooming` folder
+  read-only, and the other errors (`invalid_json`, `product_not_found`, `epic_unapproved`, `grooming_file_unreadable`,
+  `approvals_lock_timeout`). `main` at `13fa471` showed a file path in 20 responses per sign-in mode in these cases;
+  this branch showed none.
+- With `approvals.json` unreadable before the portal started, the portal stopped with exit 1, as on `main`.
+- The portal tests add 3 cases; the two for submitting a PRD and commenting on a map (one with `--stack-trace-limit=0`)
+  and the read check are skipped as root. As root, 7 of the 9 cases in the file are skipped and 2 pass; as a non-root
+  user all 9 pass.

@@ -1,7 +1,8 @@
 // Draft epics and epic maps Archie publishes after a PRD is submitted.
 // Each publish is a numbered revision. This slice stores history; it does not revise, comment, or approve.
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { writeDataFileSync } from '../data-folder-write.ts';
 import { join } from 'node:path';
 import { parsePrd } from '../grooming/prd.ts';
 import { proposeFromPrd, ProposeError, type ProposedEpic } from '../grooming/propose.ts';
@@ -73,7 +74,7 @@ export class DraftStore {
     const path = this.file();
     if (!path || !this.dataDir) return;
     mkdirSync(this.dataDir, { recursive: true });
-    writeFileSync(path, JSON.stringify({ drafts: [...this.historyByProduct.values()].flat() }, null, 2));
+    writeDataFileSync(path, JSON.stringify({ drafts: [...this.historyByProduct.values()].flat() }, null, 2));
   }
 
   publish(opts: {
