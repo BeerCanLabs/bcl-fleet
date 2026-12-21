@@ -82,7 +82,7 @@ interface Field {
 
 const SETTINGS_FIELDS: Field[] = [
   { key: 'company_name', label: 'Company name', hint: 'Shown as plain text at the top of every portal page. Leave empty to show "Product portal".' },
-  { key: 'cloud.target', label: 'Cloud target', hint: 'aws, gcp, azure, or another lowercase slug. Names only; never keys or account secrets.' },
+  { key: 'cloud.target', label: 'Cloud target', hint: 'aws or gcp. Names only; never keys or account secrets.' },
   { key: 'cloud.region', label: 'Cloud region', hint: 'Default region for new products, for example us-east-1.' },
   { key: 'cloud.environment', label: 'Cloud environment', hint: 'Default environment name for new products, for example devspace.' },
   { key: 'new_product.github_org', label: 'GitHub organization for new repos', hint: 'New products\' repos are created here, for example acme.' },

@@ -44,7 +44,7 @@ Flow asks these in order. Before each answer is saved, Flow shows a recap and a 
 button. Saving writes the fleet admin settings (the same record `/api/admin/settings` reads and writes),
 with the same validation and secret refusal.
 
-**Cloud target (intent, December 20, 2026).** GA is a factory in AWS or GCP, so the fleet admin settings accept only `aws` or `gcp` as the cloud target, whichever way they are saved. On this branch: `PUT /api/admin/settings` and `PUT /portal-api/fleet-settings` refuse any other cloud target, such as `azure` or another lowercase slug, with HTTP 400 `settings_invalid` and the message "Cloud target must be aws or gcp". An empty cloud target is still allowed on save. A cloud target other than `aws` or `gcp` that was saved earlier is still read as saved, but new-product setup treats it as missing and names the cloud target.
+**Cloud target (intent, December 20, 2026).** GA is a factory in AWS or GCP, so the fleet admin settings accept only `aws` or `gcp` as the cloud target, whichever way they are saved. On this branch (draft [PR #135](https://github.com/BeerCanLabs/bcl-fleet/pull/135)): `PUT /api/admin/settings` and `PUT /portal-api/fleet-settings` refuse any other cloud target, such as `azure` or another lowercase slug, with HTTP 400 `settings_invalid` and the message "Cloud target must be aws or gcp". An empty cloud target is still allowed on save. A cloud target other than `aws` or `gcp` that was saved earlier is still read as saved, but new-product setup treats it as missing and names the cloud target.
 
 For every question, when a value is already saved, the first button is **Keep "<saved value>"**.
 
