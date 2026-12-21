@@ -599,9 +599,81 @@ The intended behavior:
 3. Valid percent-encoding in a path is still decoded, and every other request keeps working as before: files, folders (served as `index.html`),
    `/health`, `/hang`, `/console-error`, 404 for a missing file, and 403 for a path that leaves the served folder.
 
-On this branch, run on December 21, 2026 at about 6:31 AM MST in the same way, with the preview server started as
+On `main` since [PR #156](https://github.com/BeerCanLabs/bcl-fleet/pull/156), merged on December 21, 2026 at 6:58 AM MST (reviewed head `0f97afd`, merge commit `62194f7`). On the #156 branch, run on December 21, 2026 at about 6:31 AM MST in the same way, with the preview server started as
 `node qa/src/preview.ts fixtures/preview 4173`: `GET /%ZZ`, `GET /%`, `GET /%E0%A4%A`, `GET /index%ZZ.html` and `GET /a/b/%` each answered 404
 `not found`, and the next `GET /` answered 200, where `main` at `fccf6cb` reset the connection and the preview server process stopped with exit
 code 1. Valid percent-encoding is still decoded: `GET /index%2Ehtml` answered 200. `GET /`, `GET /index.html` and `GET /register.html` answered 200,
 `GET /health` answered 200, `GET /nope.html` answered 404 `not found`, and `GET /..%2f..%2fetc/passwd` answered 403 `forbidden`, as on `main`.
 The QA tests add 4 cases; 3 of them fail on `main` at `fccf6cb`.
+
+## Grooming records and recorded approvals survive a portal restart
+
+GA gap 14 says a product registered through the Product Portal stays registered when the portal restarts, so its kept
+drafts, maps, Archie sessions and approvals can still be opened and the GA acceptance test can continue
+([ga.md](ga.md), "Remaining GA gaps"). Registered products, drafts, Archie sessions, map revisions, map locks and
+comments are kept in the portal data folder ([../portal/README.md](../portal/README.md), "Registered products survive a
+restart"). A product's grooming records and the approvals recorded on its grooming items are not.
+
+Checked on December 21, 2026 at about 7:02 AM MST on `main` at `62194f7`, with the portal started as it runs, with no
+factory configured and the development sign-in on, on a new data folder:
+
+- Pantry List was registered, its PRD was submitted to Archie (a local stand-in), and the draft was kept.
+- `POST /api/products/pantry-list/grooming/propose` with the PRD answered 201, and `GET /api/products/pantry-list/grooming`
+  answered 200 with the proposal.
+- `POST /api/products/pantry-list/items` with `epic-1` answered 201, and the product owner's approval recorded with
+  `POST /api/products/pantry-list/items/epic-1/approvals` answered 201 and counted. `GET /api/products/pantry-list/items/epic-1/approvals`
+  answered 200 and listed it.
+- The portal process was stopped and started again on the same data folder, and the person signed in again. The product
+  and its draft still opened (HTTP 200). `GET /api/products/pantry-list/grooming` answered 404 `grooming_not_found`, and
+  `GET /api/products/pantry-list/items/epic-1` and `GET /api/products/pantry-list/items/epic-1/approvals` answered
+  404 `item_not_found`.
+
+The running portal builds its `GroomingWorkspace` without a data folder and keeps items and approvals in an
+`InMemoryApprovalStore` (`portal/src/server.ts`). `GroomingWorkspace` can already keep each product's grooming record and
+its approvals in `grooming/<product>.json` under a data folder; the grooming command-line tool uses that with `--data`.
+
+The intended behavior:
+
+1. On the running portal, a product's grooming record (the proposal, epic approvals and breakdowns) is kept in the portal
+   data folder (`PORTAL_DATA_DIR`, default `.portal-data`), in `grooming/<product>.json`, and is still there after a
+   restart.
+2. A product's grooming items and the approvals recorded on them through `POST /api/products/:id/items`,
+   `PUT /api/products/:id/items/:itemId` and `POST /api/products/:id/items/:itemId/approvals` are kept in the portal data
+   folder too, and are still there after a restart, with the same versions and the same recorded approvals.
+3. After a restart, the same access checks apply as before it: only a signed-in member of the product's team sees its
+   grooming, and another product's team does not.
+4. A change counts only when it is written to the data folder. If the write fails, the change is undone and the request
+   fails, so what the portal shows and what the files hold stay the same.
+5. A portal started without a data folder, as the tests do, keeps grooming and approvals in memory as before. The
+   grooming command-line tool keeps working with its `--data` folder as before.
+6. Sign-in sessions are still kept in memory, so a restart still signs everyone out, as before.
+
+On this branch, run on December 21, 2026 at about 7:05 AM MST in the same way, with the portal started as it runs, with no
+factory configured and the development sign-in on, on a new data folder: after the restart, `GET /api/products/pantry-list/grooming`
+answered 200 with the same proposal, `GET /api/products/pantry-list/items/epic-1` answered 200 with the same version, and
+`GET /api/products/pantry-list/items/epic-1/approvals` answered 200 with the same recorded approval, still counted, where
+`main` at `62194f7` answered 404 `grooming_not_found` and 404 `item_not_found`. An epic approved in grooming,
+and its breakdown, were also still there after the restart, and the breakdown still ran. The product's grooming record is kept in
+`grooming/pantry-list.json`, and its items and recorded approvals in `approvals.json`, both in the data folder. After the
+restart, a person not on the team still got 404 `grooming_not_found`, and a request with no sign-in still got 401. When the data
+folder could not be written, adding an item or proposing grooming failed and nothing changed in memory. An `approvals.json` that
+cannot be read stops the portal at start with a message naming the file, and the file is left unchanged, the same way a
+`products.json` that cannot be read does. The grooming command-line tool with `--data` still keeps and reads a product's
+grooming as before. Deploy freezes, small-work requests and review rounds are still kept in memory only.
+The portal tests add 6 cases; the 2 restart cases fail on `main` at `62194f7`.
+
+Review of this branch (December 21, 2026, about 7:20 AM MST), with the portal started as it runs, found two defects in the
+change above, both against intended behavior 4:
+
+- When only the grooming record could not be written (the `grooming` folder not writable, while `approvals.json` could be),
+  `POST /api/products/pantry-list/grooming/epics/1/approve` answered 500, but the epic approval it had recorded stayed, in
+  memory and in `approvals.json`, and was still there after a restart. A propose whose grooming record could not be written
+  likewise left its new epic and map items in `approvals.json`. A breakdown whose grooming record could not be written
+  answered 500 but stayed in memory, so `GET /api/products/pantry-list/grooming` showed it until the restart.
+- An `approvals.json` that could not be read stopped the portal with exit code 1, but printed the error with its stack
+  trace, not a plain message like a `products.json` that cannot be read.
+
+The fix: when a grooming propose, epic approval, item approval or item version change fails after it changed the product's
+items or approvals, those items and approvals are put back as they were, in memory and in `approvals.json`, and the failure
+is still answered. A breakdown is added to the kept grooming record only after the record is written. An `approvals.json`
+that cannot be read stops the portal with exit code 1 and one plain message naming the file, and the file is left unchanged.
