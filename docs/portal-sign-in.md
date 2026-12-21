@@ -178,14 +178,14 @@ Intended: on a portal pointed at a factory, a fleet admin can repair such a prod
 - When no factory is configured (local development and tests), typed names are valid team members,
   so there is nothing to repair and these routes answer 404.
 
-On this branch, the portal does this. `GET /api/admin/team-repairs` and `PUT /api/admin/products/:id/team-repair` use the
+On `main` since [PR #140](https://github.com/BeerCanLabs/bcl-fleet/pull/140) (merged December 20, 2026, 11:51 PM MST), the portal does this. `GET /api/admin/team-repairs` and `PUT /api/admin/products/:id/team-repair` use the
 fleet admin check. Code: `portal/src/setup/team-repair.ts`, `portal/src/server.ts` and `repairTeam` in
 `portal/src/registry/product.ts`. Run on December 20, 2026 at about 11:42 PM MST against the portal started locally and
 pointed at a local factory fake, signed in through that fake, with `user:dale.sackrider` named in `PORTAL_FLEET_ADMINS`,
 and a product "Legacy" stored as registered before #137 (team `pat.po` as product owner and `tl.lee` as tech lead, recorded
 owner `user:dale.sackrider`). On `main` at `161d19a`, the recorded owner got 404 on `/ui/products/legacy/maps`, and changing
 the team with `PUT /api/products/legacy/team` was refused (403) even for the fleet admin; the repair routes answered 404.
-On this branch, the fleet admin listed "Legacy" and "Legacy Two" (a product whose team holds the typed member `qa.sam`)
+On the #140 branch, the fleet admin listed "Legacy" and "Legacy Two" (a product whose team holds the typed member `qa.sam`)
 with `GET /api/admin/team-repairs`; a repair that named `tl.lee` was refused (400, `team_not_factory_identity`); a repair to
 `user:pat.owner` as product owner and `user:lee.tech` as tech lead was saved (200). Afterwards the stored team was those two,
 `pm` was `user:pat.owner`, `techLead` was `user:lee.tech`, and the recorded owner was still `user:dale.sackrider`;
