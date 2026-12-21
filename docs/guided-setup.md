@@ -1165,3 +1165,52 @@ The intended behavior:
 7. A product with no grooming still answers exit 1 `grooming_not_found`, as before. A product whose team and
    approval rule have not changed since the proposal answers as before. `approve` and `breakdown` do not change
    `products.json` or the product's config. The other command-line actions are not changed by this.
+
+On this branch, run on December 21, 2026 at about 10:08 AM MST in the same way, on the same cases:
+
+- New product owner after a team change (Shelf Notes). The command-line `approve --product shelf-notes --epic 1
+  --actor pat.po --role product_owner` answered exit 0 with the epic and map approvals counted and `approved` true,
+  and the command-line `breakdown` answered exit 0 `broken_down`, where `main` at `d32e637` answered exit 1 with
+  the approvals not counted ("member pat.po holds tech_lead, not product_owner") and exit 1 `epic_unapproved`. The
+  portal routes answered 201 counted and 200, as on `main`.
+- Approver removed after approving (Pantry List). The command-line `breakdown --product pantry-list --epic 1`
+  answered exit 1 `epic_unapproved`, where `main` answered exit 0 and broke the epic down. The portal's breakdown
+  answered 409 `epic_unapproved`, as on `main`.
+- Role change (Role Swap). The command-line `approve` as `tl.lee` with role `product_owner` answered exit 0 with the
+  approvals counted, and the command-line `breakdown` answered exit 0, where `main` answered exit 1 with the
+  approvals not counted ("member tl.lee holds tech_lead, not product_owner") and exit 1 `epic_unapproved`. The
+  command-line `approve` as `pat.po`, now tech lead, with role `product_owner` answered exit 1 with the approvals
+  not counted.
+- Approval rule change (Rule Notes, rule `tech_lead`). The command-line `approve` as `pat.po` with role `tech_lead`
+  answered exit 0 with the approvals counted, and the command-line `breakdown` answered exit 0, where `main`
+  answered exit 1 with the approvals not counted ("role tech_lead is not required by the product approval rule")
+  and exit 1 `epic_unapproved`.
+- No change. The command-line `approve` as the product owner answered exit 0 and the `breakdown` exit 0; the
+  command-line `approve` as the tech lead with role `product_owner` answered exit 1 with the approvals not counted,
+  and the `breakdown` exit 1 `epic_unapproved`, as on `main`. A product with no grooming still answered exit 1
+  `grooming_not_found`.
+- No `products.json`, or the product not listed in it. In copies of the portal data folder with `products.json`
+  removed or with the product taken out of `products.json`, and in a data folder made only by the command-line
+  tool, the command-line `approve` and `breakdown` answered as on `main`, from the team and approval rule kept in
+  the grooming record.
+- Unusable `products.json`. When `products.json` was not valid JSON, did not hold a list of products, or held a
+  product record that is not valid, the command-line `approve` answered exit 1 `registry_file_unreadable:
+  products.json in the data folder cannot be used, so the current team is unknown. Nothing was approved.`, and the
+  `breakdown` answered exit 1 `registry_file_unreadable: products.json in the data folder cannot be used, so the
+  current team is unknown. Nothing was broken down.`, without the file path, where `main` used the team and
+  approval rule kept in the grooming record. When the product's `<product>.config.json` was not valid JSON, they
+  answered exit 1 `config_file_unreadable: <product>.config.json in the data folder cannot be used, so the current
+  approval rule is unknown. Nothing was approved.` (or `Nothing was broken down.`), without the file path, and
+  recorded no approval.
+
+The command-line tool has no sign-in, so who may run `approve` is unchanged: an approval by someone not on the
+current team is recorded but does not count, as on `main`, where the portal refuses that person with 404
+`product_not_found`. The portal tests add 7 cases; the 4 cases for a team, role or approval rule change and the
+case for a `products.json` or config file that cannot be used fail on `main` at `d32e637`.
+
+Still open: an approval recorded by the grooming command-line tool's `approve` on a portal data folder is kept in
+the grooming record (`grooming/<product>.json`) but not in `approvals.json`, so after a portal restart
+`GET /api/products/:id/items/epic-<n>/approvals` does not list it, although the portal's breakdown counts it. The
+small-work, deploy-freeze and review-round routes still work with no sign-in. A grooming file that is not valid
+JSON answers HTTP 500 `error` with the JSON parser's message. A write that fails, such as a data folder that cannot
+be written, answers HTTP 500 whose message includes the file path on disk.
