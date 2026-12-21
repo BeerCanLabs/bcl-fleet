@@ -1,6 +1,7 @@
 // Admin sign-in for the one-command install. Discovers the factory's auth, then uses a saved
 // token, the factory CLI loopback login, or device code. Tokens are never printed or written.
 
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -138,6 +139,53 @@ export function factoryCliSavedKey(factoryUrl: string, env: NodeJS.ProcessEnv = 
   return undefined;
 }
 
+/** The macOS Keychain service under which the factory CLI keeps what `factory login` saved. */
+const FACTORY_CLI_KEYCHAIN_SERVICE = 'com.beercanlabs.factory-cli';
+
+/** The fk1: entry `factory login` saved, without its prefix, or undefined when it is not a factory login key. */
+function factoryLoginKeyFrom(stored: string): string | undefined {
+  const value = stored.trim();
+  if (!value.startsWith(FACTORY_CLI_KEY_PREFIX)) return undefined;
+  const secret = value.slice(FACTORY_CLI_KEY_PREFIX.length).trim();
+  return secret || undefined;
+}
+
+/**
+ * The key `factory login` saved for this factory in the macOS Keychain, without its `fk1:` prefix, or undefined.
+ * On macOS the factory CLI keeps it there instead of in credentials.json (service com.beercanlabs.factory-cli,
+ * account = the factory origin). Read the same way the factory CLI reads it; the key comes back on the child's
+ * stdout, which is captured, never printed, and never put on a command line. Only read; never written or copied.
+ * Not read on other platforms. A missing `security`, a failed or timed-out read, no entry for that factory, or an
+ * entry that is not a `factory login` key counts as no saved sign-in.
+ */
+export function factoryCliKeychainKey(factoryUrl: string, env: NodeJS.ProcessEnv = process.env, platform: string = process.platform): string | undefined {
+  if (platform !== 'darwin') return undefined;
+  const want = originOrNull(factoryOrigin(factoryUrl));
+  if (!want) return undefined;
+  // One run reads the Keychain for a factory at most once (review of #144): later uses in the same run, such as
+  // listing the saved sign-ins that must not be printed, reuse that read, so a slow `security` waits once.
+  const cacheKey = JSON.stringify([want, env.HOME ?? '', env.PATH ?? '', platform]);
+  if (keychainReads.has(cacheKey)) return keychainReads.get(cacheKey);
+  const key = readKeychainKey(want, env);
+  keychainReads.set(cacheKey, key);
+  return key;
+}
+
+/** Keychain reads already made in this run, by factory origin, home, PATH and platform. Held in memory only. */
+const keychainReads = new Map<string, string | undefined>();
+
+function readKeychainKey(want: string, env: NodeJS.ProcessEnv): string | undefined {
+  try {
+    const r = spawnSync('security', ['find-generic-password', '-s', FACTORY_CLI_KEYCHAIN_SERVICE, '-a', want, '-w'], {
+      encoding: 'utf8', timeout: 10_000, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'ignore'], env, maxBuffer: 1024 * 1024,
+    });
+    if (r.error || r.status !== 0 || typeof r.stdout !== 'string') return undefined;
+    return factoryLoginKeyFrom(r.stdout);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * A saved sign-in for this factory: the session an earlier fleet sign-in saved (session.json),
  * else the key `factory login` saved in the factory CLI credentials file. Undefined when there is none.
@@ -147,5 +195,5 @@ export function savedSignIn(factoryUrl: string, env: NodeJS.ProcessEnv = process
     const session = loadSession(factoryOrigin(factoryUrl), env);
     if (session && typeof session.token === 'string' && session.token.trim()) return session.token.trim();
   } catch { /* unreadable or malformed: no saved session */ }
-  return factoryCliSavedKey(factoryUrl, env);
+  return factoryCliSavedKey(factoryUrl, env) ?? factoryCliKeychainKey(factoryUrl, env);
 }

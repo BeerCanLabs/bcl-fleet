@@ -10,7 +10,7 @@ import { buildDefinition, gitCommit, loadDefinitionFile, loadPublishedDefinition
 import { checkAdmitAgents, factoryRelease, httpTransport, listChatSurfaces, listModels, readCatalog, readLive, whoami, type FactoryTransport } from './factory.ts';
 import { checkFinley, findEarlierAgents, renderEarlier, renderFinley, type FinleyCheck } from './setup-checks.ts';
 import { companyOf } from '../../fleet/company.ts';
-import { factoryCliSavedKey } from '../../fleet/auth.ts';
+import { factoryCliKeychainKey, factoryCliSavedKey } from '../../fleet/auth.ts';
 import { agentId, planFleet, renderPlan, selectedRoles } from './plan.ts';
 import { collectAnswers, parseAnswers, type PromptIo } from './prompts.ts';
 import { redact } from './secrets.ts';
@@ -58,8 +58,9 @@ const printedSavedSignIns = new WeakMap<CommandIo, string[]>();
 function savedSignInsForPrinting(factory: string, env: NodeJS.ProcessEnv): string[] {
   const found: Array<string | undefined> = [env.FACTORY_TOKEN, env.FACTORY_OPERATOR_TOKEN];
   try { found.push(loadSession(factory, env)?.token); } catch { /* unreadable or malformed: nothing to hide from it */ }
-  const key = factoryCliSavedKey(factory, env);
-  if (key) found.push(key, 'fk1:' + key);
+  for (const key of [factoryCliSavedKey(factory, env), factoryCliKeychainKey(factory, env)]) {
+    if (key) found.push(key, 'fk1:' + key);
+  }
   // Longest first, so a key with its fk1: prefix is replaced whole.
   return [...new Set(found.map((v) => (v ?? '').trim()).filter((v) => v.length >= 4))].sort((a, b) => b.length - a.length);
 }
@@ -90,18 +91,18 @@ async function resolveDefinition(o: FleetArgs, record: InstallRecord | null, fac
 /**
  * A saved sign-in for this factory, in the same order as node fleet/cli.ts since #142: the session an earlier
  * fleet sign-in saved (session.json), else the key factory login saved in the factory CLI credentials file,
- * without its fk1: prefix. Only read; never written or printed. Undefined when there is none.
+ * without its fk1: prefix, else, on macOS, the key factory login saved in the macOS Keychain. Only read; never written or printed. Undefined when there is none.
  */
 function savedSignInToken(factory: string, env: NodeJS.ProcessEnv): string | undefined {
   let saved: ReturnType<typeof loadSession> = null;
   try { saved = loadSession(factory, env); } catch { /* unreadable or malformed: no saved session */ }
   if (saved && typeof saved.token === 'string' && saved.token.trim()) return saved.token;
-  return factoryCliSavedKey(factory, env);
+  return factoryCliSavedKey(factory, env) ?? factoryCliKeychainKey(factory, env);
 }
 
 /** The saved factory login key with its fk1: prefix, so a factory error that repeats the saved entry is redacted too. */
 function savedFactoryLoginKeyWithPrefix(factory: string, env: NodeJS.ProcessEnv): string | undefined {
-  const key = factoryCliSavedKey(factory, env);
+  const key = factoryCliSavedKey(factory, env) ?? factoryCliKeychainKey(factory, env);
   return key ? 'fk1:' + key : undefined;
 }
 
