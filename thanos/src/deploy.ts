@@ -56,6 +56,7 @@ export async function deploy(input: DeployInput, exec: Exec = run): Promise<Depl
   let url: string | null = null;
   if (env.cloud === 'aws') {
     const c = resolveCredential('aws', env.credentialRef);
+    if (!c.ok && c.via === 'keymaster') return fail(c.reason ?? 'credential reference could not be resolved');
     const childEnv = { ...process.env, ...c.env };
     // Update the task definition to the new image, then the service.
     const td = await exec('aws', ['ecs', 'describe-task-definition', '--task-definition', name, '--region', env.region, '--output', 'json', ...c.args], { env: childEnv });
@@ -87,6 +88,7 @@ export async function deploy(input: DeployInput, exec: Exec = run): Promise<Depl
     } catch { /* url stays unknown */ }
   } else {
     const c = resolveCredential('gcp', env.credentialRef);
+    if (!c.ok && c.via === 'keymaster') return fail(c.reason ?? 'credential reference could not be resolved');
     const childEnv = { ...process.env, ...c.env };
     const up = await exec('gcloud', ['run', 'services', 'update', name, '--image', input.image, '--region', env.region, '--project', env.account, '--format=value(status.url)', ...c.args], { env: childEnv, timeoutMs: 900_000 });
     if (up.code !== 0) return fail('could not update the Cloud Run service');

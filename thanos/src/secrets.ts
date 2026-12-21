@@ -36,9 +36,18 @@ export function assertNoSecrets(value: unknown): void {
   if (kinds.length) throw new SecretRejectedError(kinds);
 }
 
-/** Replace secret-shaped substrings in cloud CLI output before it is shown or recorded. */
+// Values delivered to Thanos at run time (for example a Keymaster credential delivered by the factory harness).
+// Kept in memory only, so they are redacted from output even when they do not look like a known secret shape.
+const delivered = new Set<string>();
+
+export function rememberSecretValue(value: string): void {
+  if (value && value.length >= 6) delivered.add(value);
+}
+
+/** Replace secret-shaped substrings, and delivered secret values, in cloud CLI output before it is shown or recorded. */
 export function scrub(text: string): string {
   let out = text;
+  for (const v of [...delivered].sort((a, b) => b.length - a.length)) out = out.split(v).join('[redacted]');
   for (const p of PATTERNS) out = out.replace(new RegExp(p.re.source, p.re.flags.includes('g') ? p.re.flags : p.re.flags + 'g'), `[redacted ${p.name}]`);
   return out;
 }

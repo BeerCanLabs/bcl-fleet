@@ -56,7 +56,7 @@ function workDir(stateDir: string, env: EnvironmentRecord): string {
 export async function checkCredential(env: EnvironmentRecord, exec: Exec = run): Promise<CredentialCheck> {
   if (env.cloud === 'local') return { status: 'reachable', detail: 'local cloud fake on this machine; no credential needed', identity: 'local' };
   const c = resolveCredential(env.cloud, env.credentialRef);
-  if (!c.ok) return { status: c.via === 'keymaster' ? 'not-checked' : 'not-reachable', detail: c.reason ?? 'credential reference could not be resolved' };
+  if (!c.ok) return { status: 'not-reachable', detail: c.reason ?? 'credential reference could not be resolved' };
   if (env.cloud === 'aws') {
     const r = await exec('aws', ['sts', 'get-caller-identity', '--output', 'json', '--region', env.region, ...c.args], { env: childEnv(c), timeoutMs: 30_000 });
     if (r.missing) return { status: 'not-checked', detail: 'the AWS CLI is not installed where Thanos runs' };
@@ -65,6 +65,13 @@ export async function checkCredential(env: EnvironmentRecord, exec: Exec = run):
     try { id = JSON.parse(r.stdout); } catch { /* ignore */ }
     if (id.Account && id.Account !== env.account) return { status: 'not-reachable', detail: `${c.describe} signs in to AWS account ${id.Account}, not the environment's account ${env.account}`, identity: id.Arn };
     return { status: 'reachable', detail: `AWS accepts ${c.describe}`, identity: id.Arn };
+  }
+  if (c.via === 'keymaster') {
+    // gcloud lists no account when it uses an access token from the environment, so ask the project directly.
+    const p = await exec('gcloud', ['projects', 'describe', env.account, '--format=value(projectId)'], { env: childEnv(c), timeoutMs: 30_000 });
+    if (p.missing) return { status: 'not-checked', detail: 'the gcloud CLI is not installed where Thanos runs' };
+    if (p.code !== 0) return { status: 'not-reachable', detail: `GCP refused ${c.describe} for project ${env.account}: ${firstLine(p.stderr)}` };
+    return { status: 'reachable', detail: `GCP accepts ${c.describe} for project ${env.account}` };
   }
   const r = await exec('gcloud', ['auth', 'list', '--filter=status:ACTIVE', '--format=value(account)', ...c.args], { env: childEnv(c), timeoutMs: 30_000 });
   if (r.missing) return { status: 'not-checked', detail: 'the gcloud CLI is not installed where Thanos runs' };
@@ -193,11 +200,14 @@ export async function destroy(stateDir: string, env: EnvironmentRecord, opts: { 
   const name = resourcePrefix(env.product, env.environment);
   if (env.cloud === 'aws') {
     const c = resolveCredential('aws', env.credentialRef);
+    if (!c.ok && c.via === 'keymaster') throw new Error(`cannot destroy: ${c.reason}`);
     const r = await exec('aws', ['cloudformation', 'delete-stack', '--stack-name', name, '--region', env.region, ...c.args], { env: childEnv(c) });
     if (r.code !== 0) throw new Error(`CloudFormation delete failed: ${firstLine(r.stderr)}`);
   } else {
     const dir = workDir(stateDir, env);
-    const tfEnv: NodeJS.ProcessEnv = await gcpTerraformEnv(env, { ...process.env, ...resolveCredential('gcp', env.credentialRef).env, TF_IN_AUTOMATION: '1' }, exec);
+    const gc = resolveCredential('gcp', env.credentialRef);
+    if (!gc.ok && gc.via === 'keymaster') throw new Error(`cannot destroy: ${gc.reason}`);
+    const tfEnv: NodeJS.ProcessEnv = await gcpTerraformEnv(env, { ...process.env, ...gc.env, TF_IN_AUTOMATION: '1' }, exec);
     const d = await exec('terraform', [`-chdir=${dir}`, 'destroy', '-input=false', '-auto-approve', '-no-color'], { env: tfEnv, timeoutMs: 2_400_000 });
     if (d.code !== 0) throw new Error(`terraform destroy failed: ${firstLine(d.stderr || d.stdout)}`);
   }
