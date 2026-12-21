@@ -1781,3 +1781,36 @@ The intended behavior, and the decisions made for it:
 6. Unchanged: the maps list is still only for the product's team. A request with no sign-in still gets 401, and a
    signed-in person not on the team still gets 404. The list still shows a locked epic map's locked revision, and the
    maps are still kept across a portal restart.
+
+On this branch, run on December 21, 2026 at about 4:13 PM MST in the same way, with the same two products, in
+development sign-in and in factory sign-in mode with a local factory fake:
+
+- Recipe Box, newly registered, with no maps of its own: the maps list answered 200, listed no maps, and said "No maps
+  are published yet.", where on `main` at `75c0a5d` it listed the 6 fleet sample onboarding maps and did not say so.
+  Pantry List, newly registered, was the same.
+- Pantry List, after its PRD was submitted and while Archie in the factory was still running: the maps list listed no
+  maps and said "No maps are published yet.", where on `main` it listed the 6 sample maps.
+- Pantry List, after Archie in the factory mapped its PRD (factory sign-in): the maps list listed only Pantry List's
+  own maps: "BCL Fleet to GA" (the initiative map) and its 7 epic maps, "Install the fleet on a factory in AWS or in
+  GCP" through "Pass the GA acceptance test with Pantry List". None of the 6 sample maps was listed, where on `main`
+  the 6 sample maps were listed first.
+- Pantry List, after the local stand-in drafted its map (development sign-in): the maps list listed only "A household
+  can keep its pantry list on a website (#1)", where on `main` it listed the 6 sample maps first.
+- Recipe Box, while Pantry List had maps of its own: the maps list listed no maps and said "No maps are published
+  yet.", so Pantry List's maps were not listed for Recipe Box.
+- After a portal restart, the lists were the same.
+- Unchanged: each of Pantry List's own maps still opened by its own address (200). A fleet sample onboarding map opened
+  by its own address, such as `/ui/products/recipe-box/maps/epic-18-grooming`, still answered 200, as decided in point
+  5. `GET /api/products/<id>/maps` still answered 404 `not_found`. A request with no sign-in still answered 401, and a
+  signed-in person not on the team still answered 404.
+
+The portal tests add 5 cases (`portal/test/product-own-maps.test.ts`); 4 of them fail on `main` at `75c0a5d`, and the
+fifth checks the unchanged access and the sample map opened by its own address. On this branch, the portal suite passed
+738 of 738, installer 124 of 124, fleet 73 of 73, QA 30 of 30 and Thanos 25 of 25, and the portal, installer and QA
+typechecks passed. An earlier portal run had 1 failure in a grooming command-line test
+(`grooming-cli-approve-breakdown-current-team.test.ts`, `ENOENT` removing a `products.json` that was not there); that
+file passed 7 of 7 when run alone, and the portal suite passed on the rerun.
+
+Still open, not changed by this branch: a fleet sample onboarding map still opens by its own address under any
+product, such as `/ui/products/<id>/maps/epic-18-grooming`, and can be commented on, revised and approved there, as on
+`main`. The maps list no longer links to it.
