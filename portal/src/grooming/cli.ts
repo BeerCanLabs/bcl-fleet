@@ -10,6 +10,8 @@
 // propose reads a PRD and presents it through the role views. With --product, the packet is stored for that product.
 // breakdown refuses an unapproved epic. list shows grooming only to a member of that product's team: the product's
 // current team when the data folder's products.json lists the product, otherwise the team kept in the grooming record.
+// approve and breakdown decide which approvals count from the product's current team and current approval rule when
+// the data folder's products.json lists the product, otherwise from the team and approval rule kept in the record.
 // Never prints secrets. Never marks a proposal approved.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -25,6 +27,9 @@ import { viewForRole } from './view.ts';
 import { GroomingError, GroomingWorkspace } from './workspace.ts';
 import { assertCanSeeGrooming } from './gate.ts';
 import { FileProductRegistry, RegistryFileError } from '../registry/product.ts';
+import { FileConfigStore } from '../config/store.ts';
+import { resolveConfig } from '../config/schema.ts';
+import type { CurrentApprovalBasis } from './workspace.ts';
 
 const argv = process.argv.slice(2);
 const flags = new Map<string, string>();
@@ -77,6 +82,29 @@ async function currentTeam(data: string, productId: string): Promise<TeamMember[
   return product ? product.team ?? [] : null;
 }
 
+/** The product's config file in the data folder cannot be used, so its current approval rule is unknown. */
+class ConfigFileUnusable extends Error {}
+
+/**
+ * The product's current team and current approval rule, when the data folder's products.json lists the product;
+ * otherwise null, and the team and approval rule kept in the grooming record are used (docs/guided-setup.md,
+ * "The grooming command-line tool's approve and breakdown use the product's current team and approval rule").
+ * A products.json that cannot be used throws RegistryFileError; a config file that cannot be used throws
+ * ConfigFileUnusable.
+ */
+async function currentBasis(data: string, productId: string): Promise<CurrentApprovalBasis | null> {
+  const team = await currentTeam(data, productId);
+  if (team === null) return null;
+  let roles: string[];
+  try {
+    const latest = await new FileConfigStore(data).latest(productId);
+    roles = resolveConfig(latest?.overrides ?? {}).approval_rule.roles;
+  } catch {
+    throw new ConfigFileUnusable();
+  }
+  return { team, approval_rule: { roles: [...roles] } };
+}
+
 const [action, itemPath] = pos;
 if (!action) usage();
 
@@ -120,11 +148,13 @@ if (action === 'list' || action === 'approve' || action === 'breakdown') {
         console.error('instruction_required: no explicit instruction in this session; nothing was posted');
         process.exit(1);
       }
+      const current = (await currentBasis(dataDir(), productId)) ?? undefined;
       const result = store.approveEpic({
         productId,
         epicNumber,
         actor,
         role: flags.get('--role') || undefined,
+        current,
       });
       console.log(JSON.stringify({
         productId,
@@ -142,7 +172,8 @@ if (action === 'list' || action === 'approve' || action === 'breakdown') {
       console.error('usage: --epic <n> is required');
       process.exit(2);
     }
-    const breakdown = store.breakdown(productId, epicNumber);
+    const current = (await currentBasis(dataDir(), productId)) ?? undefined;
+    const breakdown = store.breakdown(productId, epicNumber, current);
     const out = flags.get('--out');
     if (out) {
       mkdirSync(join(out, 'stories'), { recursive: true });
@@ -153,6 +184,16 @@ if (action === 'list' || action === 'approve' || action === 'breakdown') {
     console.log(formatBreakdown(breakdown));
     process.exit(0);
   } catch (err) {
+    if ((action === 'approve' || action === 'breakdown') && err instanceof RegistryFileError) {
+      // Fail closed, and do not print the file path on disk (docs/guided-setup.md,
+      // "The grooming command-line tool's approve and breakdown use the product's current team and approval rule").
+      console.error(`registry_file_unreadable: products.json in the data folder cannot be used, so the current team is unknown. Nothing was ${action === 'approve' ? 'approved' : 'broken down'}.`);
+      process.exit(1);
+    }
+    if ((action === 'approve' || action === 'breakdown') && err instanceof ConfigFileUnusable) {
+      console.error(`config_file_unreadable: ${productId}.config.json in the data folder cannot be used, so the current approval rule is unknown. Nothing was ${action === 'approve' ? 'approved' : 'broken down'}.`);
+      process.exit(1);
+    }
     if (action === 'list' && err instanceof RegistryFileError) {
       // Fail closed, and do not print the file path on disk (docs/guided-setup.md,
       // "The grooming command-line tool's list uses the product's current team").
