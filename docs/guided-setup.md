@@ -94,6 +94,49 @@ includes"). Each line says what the portal can actually tell:
 Each unfinished item names the GA gap it belongs to. The step ends with buttons: **Check again**,
 **Change fleet configuration**, **Set up a product**.
 
+### Readiness checks the fleet agents and Chuck Finley from the factory (intent, December 21, 2026)
+
+Setup includes the six fleet agents running with LLM access, and Chuck Finley available from the factory house
+staff ([ga.md](ga.md), "What setup includes"; gaps 3 and 7). `factory fleet status` without `--verify` already
+checks both from the factory without waking any agent ([it/install-path.md](it/install-path.md), "Fleet status").
+The Product Portal is the interface used to set up and configure the fleet, but on `main` at `dd30eea` its
+readiness list still says "Not checked yet" for both.
+
+Checked on December 21, 2026 at about 3:05 AM MST on `main` at `dd30eea`: the portal was started as it runs,
+pointed at a local factory fake, with a separate home folder. The fleet was installed on the fake with
+`node fleet/cli.ts`; all six agents (`acme-flow`, `acme-archie`, `acme-cody`, `acme-rev`, `acme-tessa`,
+`acme-thanos`) were `SLEEPING` with the approved model `model-economy`, and Chuck Finley was registered as
+`finley` named "Chuck Finley". A fleet admin signed in through the fake opened guided setup
+(`GET /portal-api/guided-setup`). The readiness list said "Not checked yet: nothing confirms the six fleet
+agents are running with LLM access" and "Not checked yet: nothing checks that Chuck Finley is available". The
+fake recorded no request from the portal while readiness was read.
+
+The intended behavior, on a portal pointed at a factory, when a fleet admin reads the readiness list:
+
+1. **Fleet agents.** The portal reads the factory's agent list (`GET /api/v1/registry/agents`), each of the six
+   agents' models and the factory model catalog (`GET /api/v1/models`), with the signed-in fleet admin's own
+   factory authorization. It finds each agent the way it finds Flow and Archie ([flow-handoff.md](flow-handoff.md),
+   "Find the installed agent"): the id set by `PORTAL_FLEET_COMPANY`, else the guess from the factory host when it
+   is listed, else the one listed agent ending in `-<role>`. It applies the rules of `factory fleet status`
+   without `--verify`: an agent is ok when it is listed, in a state that lets it run (`SLEEPING`, `IDLE`,
+   `RUNNING`, `WORKING` or `TRAINING`), not retired, and has a model that is approved in the catalog. The item is
+   **Ready** when all six are ok. Otherwise it names each agent that is not ok with its result (attention,
+   missing or unknown) and the reason. An agent that is not ok makes the item not ready; when the rest are only
+   unknown, the item is **Not checked**.
+2. **Chuck Finley.** From the same agent list, the portal applies the Finley check of `factory fleet status`:
+   `finley` must be house staff (marked `houseStaff: true`, or, when no agent carries the mark, named
+   "Chuck Finley") and not in `ERROR` or retired. The item says **Ready** when he is available, not available
+   with the reason otherwise, and **Not checked** when the list could not be read.
+3. The reads wake, resume or change no agent and make no factory write. A person who is not a fleet admin gets
+   no readiness list, as before, so the portal makes none of these reads for them. With no factory configured,
+   or when the fleet admin's portal session has no factory authorization, both items stay "Not checked yet",
+   saying why.
+4. When the factory refuses or cannot answer a read, the item is **Not checked**, never Ready and never
+   "missing", and gives the HTTP status. An agent list answer that is not a list is **Not checked**.
+5. The signed-in person's factory authorization is never sent to the browser, written or logged. The readiness
+   list names agents, states and models, never a token.
+6. **Check again** reads the factory again.
+
 ## Product setup questions
 
 | # | Question | Structured answers | Saves |
