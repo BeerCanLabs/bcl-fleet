@@ -87,7 +87,7 @@ includes"). Each line says what the portal can actually tell:
 | DRAFT add-on | **Answered:** the saved answer; or **Not answered yet**. |
 | Fleet agents running with LLM access (Flow, Archie, Cody, Rev, Tessa, Thanos) | On a portal pointed at a factory, from the factory (see "Readiness checks the fleet agents and Chuck Finley from the factory" below): **Ready**, **Not ready** or **Not checked**, with each agent that is not ok named. With no factory configured, **Not checked yet**. |
 | Chuck Finley available (factory house staff) | On a portal pointed at a factory, from the factory's agent list (see below): **Ready**, **Not ready** or **Not checked**, with the reason. With no factory configured, **Not checked yet**. |
-| One GitHub App per fleet agent | **Partly configured** or **Not configured:** lists which agents have a configured app, Thanos included. |
+| One GitHub App per fleet agent | With no factory configured: **Partly configured** or **Not configured:** lists which agents have a configured app, Thanos included. On a portal pointed at a factory, see "Readiness checks each fleet agent's GitHub App from the factory" below. |
 | Thanos cloud credentials and environment | From `thanos readiness` for each registered product (see "Thanos environment questions for a product" below): **Ready**, **Not configured**, **Not reachable** or **Not checked**, with the reason. |
 | Tessa Playwright and test infrastructure | From Tessa's recorded setup state (`node qa/src/setup.ts`): **Ready**, **Not set up** or **Not checked**, with the reason. |
 
@@ -137,7 +137,7 @@ The intended behavior, on a portal pointed at a factory, when a fleet admin read
    list names agents, states and models, never a token.
 6. **Check again** reads the factory again.
 
-On #148, run on December 21, 2026 at about 3:09 AM MST in the same way, with the portal started as it runs on #148:
+On #148, run on December 21, 2026 at about 3:09 AM MST in the same way, with the portal started as it runs from #148:
 
 - With all six agents `SLEEPING` with the approved model, and Chuck Finley registered, the readiness list said
   "Ready: all six fleet agents are set up to run, each with an approved model (Flow acme-flow, Archie acme-archie,
@@ -155,6 +155,51 @@ On #148, run on December 21, 2026 at about 3:09 AM MST in the same way, with the
 The portal tests add 18 cases for this (`portal/test/factory-readiness.test.ts`); 15 of them fail on `main` at
 `dd30eea`. Still open: not yet run against a deployed factory. A state such as `SLEEPING` says an agent can run,
 not that it has answered with its model, as for `factory fleet status` without `--verify`.
+
+**#148 is on `main`.** [PR #148](https://github.com/BeerCanLabs/bcl-fleet/pull/148) was merged on December 21, 2026 at 3:24 AM MST (reviewed head `a930f43`, merge commit `2cf54c1`). Since then, on `main`, a portal pointed at a factory checks the six fleet agents and Chuck Finley in the readiness list as described above.
+
+### Readiness checks each fleet agent's GitHub App from the factory (intent, December 21, 2026)
+
+Setup includes each fleet agent having GitHub access through a GitHub App specific to that agent, with the
+permission levels correct for that agent's job ([ga.md](ga.md), "What setup includes"; gap 4). On a portal
+pointed at a factory, guided setup's repo check and the product's green checks already read each fleet agent's
+GitHub App installations and permissions from the factory (see "The repo check reads each fleet agent's GitHub App
+from the factory" below), and the installer compares each app's permissions with that agent's minimum
+([it/install-path.md](it/install-path.md), "The install and status compare each GitHub App's permissions with the
+agent's minimum"). The readiness list's item "One GitHub App per fleet agent" does neither.
+
+Checked on December 21, 2026 at about 3:26 AM MST on `main` at `2cf54c1`: the fleet was installed with
+`node fleet/cli.ts` on a local factory fake that answers Keymaster in the shapes the real factory returns, and
+each of the six agents (`acme-flow`, `acme-archie`, `acme-cody`, `acme-rev`, `acme-tessa`, `acme-thanos`) was given
+its GitHub App, installed on `acme/web` with that agent's minimum permissions. The portal was started as it runs,
+pointed at the fake, with a separate home folder and a separate data folder, and a fleet admin signed in through
+the fake opened guided setup (`GET /portal-api/guided-setup`). The GitHub Apps item said "No per-agent GitHub App
+is configured in the portal. Nothing checks yet that each app has the permissions correct for its agent." The
+portal read the fake's agent list and models for the agents item, but asked the fake about no GitHub App.
+
+The intended behavior, on a portal pointed at a factory, when a fleet admin reads the readiness list:
+
+1. The portal reads each of the six fleet agents' GitHub App installations from the factory
+   (`GET /api/v1/keymaster/agents/<agent id>/github-app/installations`), with the signed-in fleet admin's own
+   factory authorization, and finds each agent's id the way the repo check does.
+2. For each agent, the app **meets its minimum** when the factory reports it configured and installed for at least
+   one owner, and every such installation reports permissions that meet that agent's minimum permissions
+   (`portal/src/github/identities.ts`; write satisfies read). The app is **missing permissions** when any such
+   installation lacks a minimum permission, which is named as `<permission>:<level>`. The app is **not
+   configured** when the factory reports it not configured or with no installation, or answers 404 on the
+   installations read while the factory's agent list shows that agent. The app is **unknown** when the factory
+   refuses the read or cannot be reached, answers in a shape that is not understood, does not report the
+   permissions, answers 404 while the agent is not on the factory's agent list, or the agent cannot be found.
+3. The item is **Ready** when all six apps meet their minimum. It is **Not ready** when any app is missing
+   permissions or not configured, and names each such agent with the reason. When no app is missing permissions
+   or not configured but some are unknown, the item is **Not checked**, and names them with the reason. The item
+   does not depend on a product repo: whether each app is installed on a particular repo stays with the repo check.
+4. The reads make no factory write and wake no agent. A person who is not a fleet admin gets no readiness list, as
+   before. With no factory configured, or when the fleet admin's portal session has no factory authorization, the
+   item keeps saying which apps are configured in the portal, but says the factory's GitHub Apps could not be
+   checked and why, instead of "Nothing checks yet that each app has the permissions correct for its agent."
+5. The signed-in person's factory authorization is never sent to the browser, written or logged. The item names
+   agents, permissions and HTTP statuses, never a token.
 
 ## Product setup questions
 
