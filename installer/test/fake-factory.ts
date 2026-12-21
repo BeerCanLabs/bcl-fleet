@@ -9,6 +9,8 @@ export interface FakeFactoryOptions {
   catalog?: Array<{ id: string; tier?: string; approved?: boolean; price?: { outputPerMTok: number } }>;
   surfaces?: string[];
   skillsAutoAdopt?: boolean;
+  /** Skill ids whose adoption request the factory refuses with 404 (not in its catalog). */
+  refuseSkills?: string[];
   verifyOk?: boolean;
   /** Registry rows that are not fleet agents, e.g. house staff. */
   registryExtra?: Array<Record<string, unknown>>;
@@ -239,6 +241,7 @@ export class FakeFactory {
       if (!a) return this.json(res, 404, { error: 'not_found' });
       if (method === 'GET') return this.json(res, 200, { items: a.skills });
       this.writes.push({ method, path });
+      if (this.opts.refuseSkills?.includes(String(body.skillId))) return this.json(res, 404, { error: 'not_found', skillId: String(body.skillId) });
       if (this.opts.skillsAutoAdopt) a.skills.push({ id: String(body.skillId), version: String(body.version) });
       return this.json(res, 202, { status: 'requested' });
     }

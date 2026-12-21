@@ -1,6 +1,7 @@
 // Apply a plan through the factory API only. Re-reads live state before each write. Never deletes.
 
 import type { FactoryTransport } from './factory.ts';
+import { GCP_THANOS_SKILL } from './cloud.ts';
 import type { FleetPlan, LastApplied, PlanWrite } from './types.ts';
 
 export interface ApplyResult {
@@ -59,6 +60,8 @@ async function writeOne(t: FactoryTransport, w: PlanWrite): Promise<string> {
     const req = await t.request('POST', `/api/v1/agents/${encodeURIComponent(w.id)}/skills`, { skillId: w.skill.id, version: w.skill.version });
     if (req.status === 200 || req.status === 201 || req.status === 202) return 'requested';
     if (req.status === 409) return 'kept';
+    // cloud-deploy is new to a factory's catalog: a refusal (for example 404, not registered) is an open step, not a failed install.
+    if (w.skill.id === GCP_THANOS_SKILL) return `refused (HTTP ${req.status})`;
     throw new Error(`skill adoption ${w.skill.id} on ${w.id} failed (HTTP ${req.status})`);
   }
   return 'skipped';

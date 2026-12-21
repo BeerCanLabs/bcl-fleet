@@ -5,8 +5,13 @@
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import type { FactoryTransport } from './factory.ts';
+import type { FleetDefinition } from './types.ts';
+
+const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 export type FactoryCloud = 'aws' | 'gcp';
 
@@ -126,8 +131,46 @@ export function renderCloud(d: CloudDetection): string {
   const label = d.cloud === 'gcp' ? 'GCP' : d.cloud === 'aws' ? 'AWS' : 'unknown';
   const lines = [`Factory cloud: ${label} (${d.source}).`, `Fleet agent credentials: Keymaster references, stored in ${d.secretStore}; names only, never values.`];
   for (const n of d.notes) lines.push(`  note: ${n}`);
-  if (d.cloud === 'gcp') {
-    lines.push('  note: Thanos is given the skill aws-deploy, which targets AWS. On GCP, Thanos provisions and deploys with the cloud-neutral thanos/ commands.');
-  }
   return `${lines.join('\n')}\n`;
+}
+
+/** Thanos's skill on a factory in GCP: cloud-neutral, it uses the thanos/ commands (docs/it/install-path.md, "Thanos's skill and GCP"). */
+export const GCP_THANOS_SKILL = 'cloud-deploy';
+/** Thanos's skill on AWS, and when the factory cloud is unknown. */
+export const AWS_THANOS_SKILL = 'aws-deploy';
+
+function skillVersionOf(id: string): string {
+  const text = readFileSync(join(REPO_ROOT, 'skills', id, 'skill.yaml'), 'utf8');
+  const m = /^version: *(\S+)/m.exec(text);
+  if (!m) throw new Error(`skills/${id}/skill.yaml has no version`);
+  return m[1]!.replace(/^["']|["']$/g, '');
+}
+
+/**
+ * The definition with Thanos's skill chosen for the factory cloud: cloud-deploy on GCP, aws-deploy otherwise.
+ * Applied after the definition is loaded, so a definition saved by an earlier install is adjusted too.
+ */
+export function definitionForCloud(definition: FleetDefinition, cloud: FactoryCloud | 'unknown'): FleetDefinition {
+  if (cloud !== 'gcp') return definition;
+  return {
+    ...definition,
+    roles: definition.roles.map((r) => r.role === 'thanos'
+      ? { ...r, skills: r.skills.map((k) => (k.id === AWS_THANOS_SKILL ? { id: GCP_THANOS_SKILL, version: skillVersionOf(GCP_THANOS_SKILL) } : k)) }
+      : r),
+  };
+}
+
+/** Report lines about Thanos's skill for the factory cloud. thanosSkills is what Thanos has on the factory now, when known. */
+export function renderThanosSkill(cloud: FactoryCloud | 'unknown', thanosSkills?: string[]): string {
+  const B = '`';
+  const lines: string[] = [];
+  if (cloud === 'gcp') {
+    lines.push(`Thanos skill: ${B}${GCP_THANOS_SKILL}${B} (cloud-neutral, for the factory in GCP; not the AWS-only ${B}${AWS_THANOS_SKILL}${B}).`);
+    if (thanosSkills?.includes(AWS_THANOS_SKILL)) {
+      lines.push(`  note: Thanos still has ${B}${AWS_THANOS_SKILL}${B} from an earlier install. The installer never removes skills; a factory admin can remove it.`);
+    }
+  } else if (cloud === 'unknown') {
+    lines.push(`Thanos skill: ${B}${AWS_THANOS_SKILL}${B} (the factory cloud is unknown; --cloud aws or --cloud gcp chooses Thanos's skill for the factory's cloud).`);
+  }
+  return lines.length ? `${lines.join('\n')}\n` : '';
 }
