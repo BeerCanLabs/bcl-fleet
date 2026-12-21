@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, chmodSync, readdirSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, chmodSync, readdirSync, mkdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -78,6 +78,12 @@ function readOnly(dir: string, on: boolean) {
   chmodSync(g, on ? 0o555 : 0o755);
   for (const f of readdirSync(dir)) if (f.endsWith('.json')) chmodSync(join(dir, f), on ? 0o444 : 0o644);
   chmodSync(dir, on ? 0o555 : 0o755);
+  for (const sub of ['map-comments', 'map-revisions', 'map-locks']) {
+    const d = join(dir, sub);
+    if (!existsSync(d)) continue;
+    for (const f of readdirSync(d)) chmodSync(join(d, f), on ? 0o444 : 0o644);
+    chmodSync(d, on ? 0o555 : 0o755);
+  }
 }
 
 const snapshot = (dir: string) => readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => f + '=' + readFileSync(join(dir, f), 'utf8')).join('\n')
@@ -197,5 +203,68 @@ test('other errors are unchanged: a grooming record that is not valid JSON, a ma
     assert.equal((JSON.parse(r.text) as { error: string }).error, 'error');
   } finally {
     await stopPortal(portal.child);
+  }
+});
+
+// Files written directly with writeFileSync (archie-sessions.json, drafts.json, map-comments/<product>.json) fail on open, as a read does.
+for (const nodeArgs of [[], ['--stack-trace-limit=0']]) {
+  const how = nodeArgs.length ? ', also with no stack trace' : '';
+  test(`a read-only data folder while running: submitting a PRD and commenting on a map answer 500 data_folder_unwritable without the file path${how}`, notRoot, async () => {
+    const { dir, portal: first } = await setup(true);
+    let portal = first;
+    try {
+      if (nodeArgs.length) {
+        await stopPortal(portal.child);
+        const port = await freePort();
+        const env: NodeJS.ProcessEnv = { ...process.env, NODE_TEST_CONTEXT: '', PORTAL_PORT: String(port), PORTAL_DATA_DIR: dir, PORTAL_DEV_TYPED_LOGIN: '1' };
+        delete env.PORTAL_FACTORY_URL;
+        const child = spawn(process.execPath, [...nodeArgs, serverTs], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+        const base = 'http://127.0.0.1:' + port;
+        let up = false;
+        for (let i = 0; i < 100 && !up; i++) {
+          if (child.exitCode !== null) break;
+          try { await fetch(base + '/auth/login'); up = true; } catch { await new Promise((r) => setTimeout(r, 100)); }
+        }
+        assert.ok(up, 'portal started');
+        portal = { base, child };
+      }
+      const po = await signIn(portal.base, 'pat.po');
+      assert.equal((await call(portal.base, 'POST', '/portal-api/products/' + id + '/prd', po, { prd: prdFor(id) })).status, 201);
+      const comment = { target: { kind: 'demo', id: 'store' }, text: 'hello' };
+      const warm = await call(portal.base, 'POST', P + '/maps/epic-1/comments', po, comment);
+      assert.ok(warm.status === 201 || warm.status === 200, 'comment while writable: ' + warm.status + ' ' + warm.text);
+      const before = snapshot(dir);
+      readOnly(dir, true);
+      assertPlain(await call(portal.base, 'POST', '/portal-api/products/' + id + '/prd', po, { prd: prdFor(id) }), 'data_folder_unwritable', dir);
+      assertPlain(await call(portal.base, 'POST', P + '/maps/epic-1/comments', po, comment), 'data_folder_unwritable', dir);
+      assert.equal((await call(portal.base, 'GET', '/portal-api/products/' + id + '/drafts', po)).status, 200);
+      assert.equal((await call(portal.base, 'GET', P + '/maps/epic-1/comments', po)).status, 200);
+      readOnly(dir, false);
+      assert.equal(snapshot(dir), before, 'files unchanged');
+      assert.equal((await call(portal.base, 'POST', '/portal-api/products/' + id + '/prd', po, { prd: prdFor(id) })).status, 201);
+      assert.equal(portal.child.exitCode, null, 'portal kept running');
+    } finally {
+      readOnly(dir, false);
+      await stopPortal(portal.child);
+    }
+  });
+}
+
+test('a grooming record that cannot be read stays 500 data_folder_unreadable, a failed read is not taken for a write', notRoot, async () => {
+  const { dir, portal } = await setup(false);
+  const rec = join(dir, 'grooming', id + '.json');
+  try {
+    await stopPortal(portal.child);
+    chmodSync(rec, 0o000);
+    const again = await startPortal(dir);
+    try {
+      const po = await signIn(again.base, 'pat.po');
+      assertPlain(await call(again.base, 'GET', P + '/grooming', po), 'data_folder_unreadable', dir);
+    } finally {
+      chmodSync(rec, 0o644);
+      await stopPortal(again.child);
+    }
+  } finally {
+    chmodSync(rec, 0o644);
   }
 });

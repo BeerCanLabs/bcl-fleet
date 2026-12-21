@@ -2,7 +2,8 @@
 // After the PRD is accepted, Archie publishes draft epics and an epic map for the team.
 
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { writeDataFileSync } from '../data-folder-write.ts';
 import { join } from 'node:path';
 import { assertNoSecrets } from '../secrets/detect.ts';
 
@@ -52,7 +53,7 @@ export class ArchieIntakeStore {
   private save(): void {
     if (!this.dataDir) return;
     mkdirSync(this.dataDir, { recursive: true });
-    writeFileSync(join(this.dataDir, 'archie-sessions.json'), JSON.stringify({ sessions: [...this.sessions.values()] }, null, 2));
+    writeDataFileSync(join(this.dataDir, 'archie-sessions.json'), JSON.stringify({ sessions: [...this.sessions.values()] }, null, 2));
   }
 
   /** Replace Archie's reply in a session, for example to show the factory run's state. */

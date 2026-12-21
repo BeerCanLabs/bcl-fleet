@@ -2,7 +2,8 @@
 // Comments stay on the product; another team cannot read them.
 
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { writeDataFileSync } from '../data-folder-write.ts';
 import { join } from 'node:path';
 import { assertNoSecrets } from '../secrets/detect.ts';
 import type { TeamMember } from '../registry/product.ts';
@@ -86,7 +87,7 @@ export class MapCommentStore {
     if (!path || !this.dataDir) return;
     mkdirSync(join(this.dataDir, 'map-comments'), { recursive: true });
     const comments = [...this.comments.values()].flat().filter((c) => c.productId === productId);
-    writeFileSync(path, JSON.stringify({ comments }, null, 2));
+    writeDataFileSync(path, JSON.stringify({ comments }, null, 2));
   }
 
   list(productId: string, mapId: string, team: TeamMember[], actor: string, revision?: number): MapComment[] {

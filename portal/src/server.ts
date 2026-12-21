@@ -17,6 +17,7 @@ import { gateQaResult } from './qa/gate.ts';
 import { type ReviewRoundRecord, startReviewRound } from './config/review-round.ts';
 import { FileReviewRoundStore, InMemoryReviewRoundStore } from './config/review-rounds-store.ts';
 import { KeptFileError } from './kept-file.ts';
+import { isDataFolderWrite } from './data-folder-write.ts';
 import { FileProductRegistry, InMemoryProductRegistry, RegistryFileError, slugify, type FlowRunRecord, type Product } from './registry/product.ts';
 import { type TeamMember } from './registry/product.ts';
 import { GroomingWorkspace } from './grooming/workspace.ts';
@@ -319,14 +320,16 @@ function errorBody(err: unknown) {
  * A file system error from Node, such as EACCES or EISDIR, carries the operating system's message, which names the
  * file path on disk. The portal answers it with a plain message that names no path
  * (docs/guided-setup.md, "A portal error when the data folder cannot be written or read leaves out the file path").
- * A write is a write, rename, mkdir or unlink, or an open of a temporary file (*.tmp) or the lock file.
+ * A write is a write, rename, mkdir or unlink, an open of a temporary file (*.tmp) or the lock file, or an open
+ * from a direct write (writeDataFileSync, which marks the error it throws).
  */
 function dataFolderError(err: unknown): { error: string; errors: string[] } | null {
   const e = err as { code?: unknown; path?: unknown; dest?: unknown; syscall?: unknown };
   if (!e || typeof e !== 'object' || typeof e.syscall !== 'string' || typeof e.code !== 'string' || !/^E[A-Z]+$/.test(e.code)) return null;
   const paths = [e.path, e.dest].filter((p): p is string => typeof p === 'string');
   const write = /^(write|rename|mkdir|unlink|rm|rmdir|copyfile|truncate|appendFile)/.test(e.syscall)
-    || (e.syscall === 'open' && paths.some((p) => /\.tmp$|\.lock$/.test(p)));
+    || (e.syscall === 'open' && paths.some((p) => /\.tmp$|\.lock$/.test(p)))
+    || isDataFolderWrite(err);
   return write
     ? { error: 'data_folder_unwritable', errors: ['a file in the data folder could not be written, so the change was not recorded. Check that the data folder can be written, then try again.'] }
     : { error: 'data_folder_unreadable', errors: ['a file in the data folder could not be read. Check that the data folder can be read, then try again.'] };
