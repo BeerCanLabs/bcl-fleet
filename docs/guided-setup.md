@@ -129,6 +129,23 @@ The factory has a list of its principals (`GET /api/v1/principals`), but only a 
 `grants.manage` can read it, so the portal does not use it for the team member picks. The portal instead
 records the factory identity of each person who signs in (the identity only, no token).
 
+### The repo check reads each fleet agent's GitHub App from the factory (intent, December 21, 2026)
+
+GA needs each fleet agent to have its own GitHub App, with the permission levels correct for its job, and the Product Portal is where a product's repo is checked for that. Guided setup's repo check for an existing repo (`POST /portal-api/repo-check`) and the product's green checks (`GET /api/products/:id/checks`) both use the portal's installation inspector. The running portal starts with an inspector that reports every app as not installed (`unconfiguredInspector` in `portal/src/server.ts`), and nothing replaces it when the portal is pointed at a factory.
+
+On `main` at `551dfee`, run on December 21, 2026 at about 2:16 AM MST: the fleet was installed with `node fleet/cli.ts` on a local factory fake that answers Keymaster in the shapes the real factory returns, and each of the six agents (`acme-flow` ... `acme-thanos`) was given its GitHub App, installed on `acme/web` with that agent's permissions. The portal was then started as it runs (`node portal/src/server.ts`) with `PORTAL_FACTORY_URL` set to the fake, a separate home folder and a separate data folder, and a person signed in through the fake's factory sign-in. `POST /portal-api/repo-check` for `acme/web` answered `verdict: "unreachable"` with all six apps `not-installed`, and the fake recorded no read of any GitHub App installations during the check. So on a portal pointed at a factory, the repo check can never show a green check, even when every fleet app is installed with the right permissions.
+
+The intended behavior, on a portal pointed at a factory:
+
+1. The repo check and the product's green checks ask the factory, with the signed-in person's own factory authorization (kept on the server for the portal session, as for starting Flow and Archie), where each fleet agent's GitHub App is installed: `GET /api/v1/keymaster/agents/<agent id>/github-app/installations`. The factory built this read for the fleet installer and the Product Portal (BeerCanLabs/agent-factory `docs/design/fleet-installer-factory-contract.md`); it needs `credentials.agent.read`, and it answers names only, never a key.
+2. The portal finds each fleet agent's id the same way it finds the installed Flow and Archie: an explicit `PORTAL_FLEET_COMPANY`, else the factory's agent list (`GET /api/v1/registry/agents`), else the company guessed from the factory host. Rev, whose id ends in `-rev`.
+3. For each of the six agents, the app is installed on the repo when the factory reports the app configured and an owner whose installation is installed lists the repo (GitHub owner and repo names are compared without regard to case), or whose installation covers all repositories (`repositorySelection: "all"`) and is not truncated. The app is validated when it is installed on the repo and its permissions meet that agent's minimum permissions (`portal/src/github/identities.ts`); write satisfies read. An app installed on the repo without a minimum permission is `failed`, with the missing permissions named. An app the factory reports as not configured, or not installed on the repo, is `not-installed`.
+4. When the factory does not report the app's permissions, the app is not validated; it is `failed` with the reason that its permissions could not be read.
+5. When the factory refuses the read (HTTP 401 or 403, for example because the signed-in person does not have `credentials.agent.read`), the agent cannot be found, or the factory cannot be reached, that app is `failed` with a reason saying the check could not confirm it. The repo check then says it couldn't confirm the fleet's apps can work in the repo (`verdict: "unknown"`), and never says the apps are not installed. Nothing is reported as validated unless the factory said so.
+6. Install links come from the factory's answer (`installUrl` for each app) when the portal has no app list of its own.
+7. The signed-in person's factory authorization is never sent to the browser, written or logged. With no factory configured, or when a test supplies its own inspector, the check behaves as before.
+
+
 ## Fleet admin check
 
 The portal decides who is a fleet admin with its `isAdmin` check. The routes themselves refuse unsigned
