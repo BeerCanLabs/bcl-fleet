@@ -1636,3 +1636,30 @@ The intended behavior:
    works. A valid record is read, approved, broken down and proposed again as before. A grooming record that cannot be
    read because of a file system error still answers 500 `data_folder_unreadable`. Access checks come first, as before:
    a request with no sign-in still gets 401, and a signed-in person not on the team still gets the same 404 as before.
+
+On this branch, run on December 21, 2026 at about 3:25 PM MST in the same way, on the same 8 bad records, after a
+restart and while running, in development sign-in and in factory sign-in mode with a local factory fake:
+
+- `GET /api/products/pantry-list/grooming`, the epic approve, the breakdown and `POST
+  /api/products/pantry-list/grooming/propose` each answered 500 `grooming_file_unreadable` ("the grooming record for
+  this product in the data folder cannot be read as a grooming record, so nothing was changed. The record is left as
+  it is."), with no parser message, no JavaScript message and no file path, where on `main` at `89c4ccb` they answered
+  as listed above.
+- The grooming command-line tool's `list`, `approve`, `breakdown` and `propose --product pantry-list` each exited 1 with
+  `grooming_file_unreadable:` and the same plain message, with the code printed once.
+- After the portal propose and after the command-line tool's propose, the bad record was byte for byte as it was, in
+  every case, where on `main` both replaced it with a new proposal. `approvals.json` was unchanged by the failed
+  requests.
+- A record that names another product answered the same 500 `grooming_file_unreadable` and was left as it was, where on
+  `main` it answered 404 or 403 `grooming_not_found` after a restart, and while running was answered from the copy the
+  portal had loaded and then replaced.
+- Access checks still came first: a request with no sign-in answered 401, and a signed-in person not on the team
+  answered 404 on the read and on propose.
+- Unchanged: a product with no grooming record answered 404 `grooming_not_found`, proposing it answered 201, proposing
+  again over a valid record answered 201, the epic approvals and the breakdown of a valid record worked, and a valid
+  record was still read after a restart. A grooming record that cannot be read because of a file system error still
+  answered 500 `data_folder_unreadable` without the file path.
+
+The portal tests add 3 cases (`portal/test/grooming-record-unreadable.test.ts`); the 2 bad-record cases fail on `main`
+at `89c4ccb`. One case in `portal/test/portal-data-folder-errors-hide-paths.test.ts` that expected 500 `error` for a
+grooming record that is not valid JSON now expects 500 `grooming_file_unreadable` without the parser message.
