@@ -163,18 +163,27 @@ be able to create them for a product environment.
   - **AWS:** a CodeBuild project `<prefix>-deploy` whose service role `<prefix>-codebuild` trusts
     `codebuild.amazonaws.com` and may, only for this product environment: push to and pull from the product's
     ECR repository, read and write the product's state bucket, update the product's ECS service and register
-    its task definition, pass the task execution role to ECS, write its own CloudWatch logs, and use the
-    network interfaces a VPC build needs. When `--repo` is given, the project takes its source from that
-    GitHub repository and builds on pull request and push events.
+    its task definition, pass the task execution role to ECS, and write its own CloudWatch logs. The deploy
+    step finds the test environment URL from the running task, so the role may also list and describe the
+    tasks of the product's ECS service. Two reads cannot be limited to one resource in AWS IAM and are allowed
+    on all resources: registering and describing task definitions, and describing network interfaces (read
+    only). The project does not run in a VPC, so the role gets no permission to manage network interfaces.
+    When `--repo` is given, the project takes its source from that GitHub repository and builds on pull
+    request and push events. If that webhook cannot be created, `--create` reports `failed` and says why.
   - **GCP:** the Cloud Build service account `<prefix>-build` in the project, granted only for this product
     environment: Artifact Registry writer on the product repository, Storage object admin on the state
     bucket, Cloud Run developer on the product service, service account user on the Cloud Run runtime service
-    account, and Cloud Build builder. A Cloud Build trigger `<prefix>-deploy` runs `cloudbuild.yaml` on pushes
-    to the branch when `--repo` names a connected GitHub repository.
+    account, and permission to write logs, which Cloud Logging grants only for the whole project. A Cloud
+    Build trigger `<prefix>-deploy` runs the generated `cloudbuild.yaml` on pushes to the branch when `--repo`
+    names a connected GitHub repository. The generated file is kept in the state directory, not in the product
+    repository, so the trigger carries it as its own build configuration. If the trigger cannot be created or
+    updated, or a permission cannot be granted, `--create` reports `failed` and says why.
   - **local:** a recorded local CI job that runs the same steps on the machine.
 - Creating on AWS or GCP needs `--allow-real-cloud`, like `apply`. Without it the command refuses and creates
   nothing.
-- `node thanos/cli.ts cicd --product <id> --status` reports whether the job and its permissions exist.
+- `node thanos/cli.ts cicd --product <id> --status` reports whether the job and its permissions exist. On GCP,
+  when the recorded job names a repository, the trigger must exist too; a missing trigger is reported as
+  `missing`, and the command exits 1. On AWS it checks that the project and its role exist.
 
 ### 4b. The deploy record on the pull request (GA gap 6)
 
@@ -190,6 +199,11 @@ App (section 5), so the team and Rev see which commit is deployed where:
   `THANOS_GITHUB_TOKEN`. They are never printed or recorded.
 - When no GitHub credentials are available, the deploy still records the environment, and the result says the
   pull request was not posted and why.
+- The same holds when GitHub cannot be reached or answers with an error: the deploy stays recorded, the command
+  prints the deploy result with the reason the pull request was not posted, and the exit code is the deploy's
+  own (0 when deployed).
+- When Thanos cannot read the pull request's existing comments, he does not post a new comment, because he
+  cannot tell whether his comment is already there. The result says the comment was not posted and why.
 
 ### 4c. A cloud-deployable PostgreSQL sample product (GA gap 6)
 
@@ -371,3 +385,24 @@ An independent review of PR #116 re-ran the local cloud fake end to end and fixe
 - `plan` exited 0 when the cloud rejected the template or the plan failed. It now exits 1.
 
 Still not run: any real `apply`, `deploy` or `destroy` on AWS or GCP, and any CodeBuild or Cloud Build deploy.
+
+## Independent review of PR #124 (December 20, 2026)
+
+An independent review re-ran #124 on `main` at `aad1027` and found these defects, fixed docs first:
+
+- The CodeBuild role could not finish the deploy its own build spec runs: that deploy lists the service's
+  tasks, describes the task and reads its network interface to find the test environment URL, and the role had
+  none of those permissions. The role now has them. The docs also said the role may "use the network
+  interfaces a VPC build needs", which the role never had and the project does not need.
+- The GCP docs said the build service account gets "Cloud Build builder"; the code grants log writer on the
+  project.
+- The Cloud Build trigger was created with `--build-config` pointing at the generated file in the state
+  directory. `--build-config` is a path inside the repository, so the trigger would not find it. It now uses
+  `--inline-config`, which takes a local file.
+- When the Cloud Build trigger could not be created, `--create` still reported `created` and exited 0. When the
+  CodeBuild webhook could not be created, it still reported `created` or `updated`. Both now report `failed`.
+  `--status` on GCP exited 0 and said `exists` while saying the trigger is missing; it now reports `missing`.
+- When the GitHub API could not be reached, `deploy --pr --repo` printed only `fetch failed`, exited 1 and did
+  not show the deploy result. It now reports the deploy and says the pull request was not posted and why.
+- When listing the pull request's comments failed, Thanos posted a new comment and said it was posted, which
+  could leave two deploy comments. He now leaves the comment unposted and says why.
