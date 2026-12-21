@@ -44,12 +44,14 @@ Flow asks these in order. Before each answer is saved, Flow shows a recap and a 
 button. Saving writes the fleet admin settings (the same record `/api/admin/settings` reads and writes),
 with the same validation and secret refusal.
 
+**Cloud target (intent, December 20, 2026).** GA is a factory in AWS or GCP, so the fleet admin settings accept only `aws` or `gcp` as the cloud target, whichever way they are saved. On this branch: `PUT /api/admin/settings` and `PUT /portal-api/fleet-settings` refuse any other cloud target, such as `azure` or another lowercase slug, with HTTP 400 `settings_invalid` and the message "Cloud target must be aws or gcp". An empty cloud target is still allowed on save. A cloud target other than `aws` or `gcp` that was saved earlier is still read as saved, but new-product setup treats it as missing and names the cloud target.
+
 For every question, when a value is already saved, the first button is **Keep "<saved value>"**.
 
 | # | Question | Structured answers | Saves |
 |---|---|---|---|
 | F1 | What is the company's name? It shows at the top of every portal page. | Name field "Company name" (at most 80 characters). | `company_name` |
-| F2 | Which cloud does the fleet use for new products? | Buttons: **AWS**, **Google Cloud (GCP)**. GA is a factory in AWS or GCP, so no other cloud is offered. | `cloud.target` (`aws`, `gcp`) |
+| F2 | Which cloud does the fleet use for new products? | Buttons: **AWS**, **Google Cloud (GCP)**. GA is a factory in AWS or GCP, so no other cloud is offered. When the saved cloud target is not `aws` or `gcp` (for example `azure`, saved before the settings API refused it), it is not offered as **Keep**. | `cloud.target` (`aws`, `gcp`) |
 | F3 | Which region should new products use by default? | Buttons with common regions for the chosen cloud: AWS `us-east-1`, `us-east-2`, `us-west-2`, `eu-west-1`, `eu-central-1`; GCP `us-central1`, `us-east1`, `us-west1`, `europe-west1`. Plus a name field "Another region" for a region not listed (lowercase slug). | `cloud.region` |
 | F4 | What is the default environment name for new products? | Buttons: **devspace**, **dev**, **test**, **staging**, **prod**. Plus a name field "Another environment name" (lowercase slug). | `cloud.environment` |
 | F5 | In which GitHub organization should new products' repos be created? | List of GitHub owners of repos already registered in the portal and the saved organization, if any. Plus a name field "Another organization". | `new_product.github_org` |
