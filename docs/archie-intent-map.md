@@ -59,6 +59,21 @@ The portal does not draft a map on this path.
 `PORTAL_FLEET_COMPANY`, else the company slug from the factory host, the same rule the installer and the
 Flow handoff use. A wrong id is reported plainly as "Archie (`<archie>`) is not installed on the factory."
 
+**Find the installed agent (intent, December 20, 2026).** The portal should start the Archie that the fleet install actually registered, without anyone having to set `PORTAL_ARCHIE_AGENT_ID` or `PORTAL_FLEET_COMPANY`. So when neither is set, before it wakes Archie, the portal reads the factory's agent list (`GET /api/v1/registry/agents`) with the signed-in person's own factory authorization. Reading the list wakes no agent. It picks Archie like this:
+
+- If `<company>-archie` guessed from the factory host is on the list, the portal uses it, as before.
+- Otherwise, if exactly one agent on the list has an id ending in `-archie`, the portal uses that agent. This is the case when the install used a company slug that is not the host's first label, for example from `--company`, a local `fleet.json` or the company the factory reports.
+- Otherwise, if more than one agent on the list has an id ending in `-archie`, the portal wakes none of them and records plainly that it cannot tell which Archie the fleet installed, naming the candidates and saying to set `PORTAL_ARCHIE_AGENT_ID`.
+- If the list cannot be read, is not an agent list, or has no agent ending in `-archie`, the portal uses the id guessed from the host, as before, and the wake reports a missing Archie plainly.
+
+An explicit `PORTAL_ARCHIE_AGENT_ID` or `PORTAL_FLEET_COMPANY` is always used as set, and the list is not read.
+
+**Retired agents are not candidates (intent, December 20, 2026, independent review of #130).** The factory keeps a retired agent on its agent list (`GET /api/v1/registry/agents`) with state `RETIRED_PENDING_PURGE` and `retiredAt` set until it is purged. A retired agent cannot be the Archie the fleet installed, so the portal leaves out every agent the list reports as retired (`retiredAt` set, or state `RETIRED_PENDING_PURGE` or `PURGED`) before it picks. A retired `<company>-archie` guessed from the host does not count as listed. A retired agent ending in `-archie` is not a candidate, so it neither makes the choice ambiguous nor gets woken as the only one.
+
+
+**Built on this branch (draft [PR #130](https://github.com/BeerCanLabs/bcl-fleet/pull/130)).** The lookup is in `portal/src/setup/installed-agent.ts`, used by the Archie runner (`portal/src/intake/factory-archie.ts`) before a submitted PRD wakes Archie; the Archie run records the id that was woken. Run on December 20, 2026 at 7:07 PM MST: the portal ran as its own process against a local factory fake on `127.0.0.1` whose agents are registered as `acme-*`, with no `PORTAL_*` id or company set, and a person signed in through the fake's factory sign-in. On `main` at `987705a`, saving Pantry List, submitting its PRD and **Tell Flow to go** woke `127-flow`, `127-archie` and `127-flow`, and the fake answered 404 each time ("Flow (127-flow) is not installed on the factory."). On this branch the portal read the agent list three times and woke `acme-flow`, `acme-archie` and `acme-flow`, and the fake answered 202 each time. The product page names the Archie that was woken (`acme-archie`). Not yet run on a deployed factory.
+
+
 **What Archie is given** (`input`):
 
 - `event`: `{ "type": "prd-submitted", "product": <product id> }`

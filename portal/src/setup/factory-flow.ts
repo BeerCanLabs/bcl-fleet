@@ -9,6 +9,7 @@ import { FlowRunError } from './flow-run.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
 import { COMPANY_SLUG } from '../../../fleet/ids.ts';
+import { ambiguousMessage, pickInstalledAgent } from './installed-agent.ts';
 
 /** Reads the approved map revision the owner approved, to hand to Flow. */
 export type MapDataReader = (productId: string, mapId: string, revision: number) => unknown;
@@ -22,6 +23,8 @@ export interface FactoryFlowOptions {
   fetch?: typeof fetch;
   now?: () => number;
   timeoutMs?: number;
+  /** Look up the installed Flow on the factory agent list when no id or company was set. Default true. */
+  findInstalled?: boolean;
 }
 
 /** Flow's agent id on the factory: explicit, else <company>-flow with the installer's company rule. */
@@ -78,8 +81,10 @@ export class FactoryFlowRunner implements FlowRunner {
   private readonly o: FactoryFlowOptions;
   private readonly fetchImpl: typeof fetch;
   private readonly now: () => number;
+  private readonly findInstalled: boolean;
 
   constructor(opts: FactoryFlowOptions) {
+    this.findInstalled = opts.findInstalled ?? true;
     this.o = opts;
     this.flowAgentId = opts.flowAgentId;
     this.apiOrigin = new URL(opts.factoryUrl).origin;
@@ -155,15 +160,25 @@ export class FactoryFlowRunner implements FlowRunner {
 
   private async wake(auth: FlowRunAuthorization, input: Record<string, unknown>, what: 'start' | 'go'): Promise<FlowRunRecord> {
     const by = auth.principal;
-    const flow = this.flowAgentId;
+    let flow = this.flowAgentId;
     const again = what === 'go' ? 'tell Flow to go' : 'save the product again';
     if (!auth.principal || !auth.sessionId)
       throw new FlowRunError('Starting a Flow run needs the signed-in person\'s factory authorization.');
     assertNoSecrets(input);
-    const { grant } = this.grantFor(auth);
+    let { grant } = this.grantFor(auth);
     if (!grant) {
       return this.failure(by, 'Flow was not started.',
         `The portal has no factory authorization for you. Sign in with the Agent Factory, then ${again}.`);
+    }
+    if (this.findInstalled) {
+      const list = await this.call(auth.sessionId, grant, 'GET', '/api/v1/registry/agents');
+      const pick = pickInstalledAgent('flow', flow, list);
+      if (pick.kind === 'ambiguous') {
+        return this.failure(by, 'Flow was not started.', ambiguousMessage('flow', flow, pick.candidates));
+      }
+      flow = pick.id;
+      // The list read may have refreshed an expired token; use the grant as it is now.
+      grant = this.grantFor(auth).grant ?? grant;
     }
     const res = await this.call(auth.sessionId, grant, 'POST', `/api/v1/agents/${encodeURIComponent(flow)}/wake`, { input });
     if (!res) {

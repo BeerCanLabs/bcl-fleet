@@ -9,6 +9,7 @@ import type { FlowRunAuthorization } from '../setup/flow-run.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
 import { COMPANY_SLUG } from '../../../fleet/ids.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
+import { ambiguousMessage, pickInstalledAgent } from '../setup/installed-agent.ts';
 
 export type ArchieRunState = 'queued' | 'running' | 'succeeded' | 'failed';
 
@@ -32,6 +33,8 @@ export interface ArchieStartResult {
   state: ArchieRunState;
   progress: string;
   failure?: string;
+  /** The Archie agent id the portal used, when it looked it up on the factory agent list. */
+  agentId?: string;
 }
 
 export type ArchieRunRead =
@@ -71,6 +74,8 @@ export interface FactoryArchieOptions {
   fetch?: typeof fetch;
   now?: () => number;
   timeoutMs?: number;
+  /** Look up the installed Archie on the factory agent list when no id or company was set. Default true. */
+  findInstalled?: boolean;
 }
 
 export class FactoryArchieRunner {
@@ -80,9 +85,11 @@ export class FactoryArchieRunner {
   private readonly o: FactoryArchieOptions;
   private readonly fetchImpl: typeof fetch;
   private readonly now: () => number;
+  private readonly findInstalled: boolean;
 
   constructor(opts: FactoryArchieOptions) {
     this.o = opts;
+    this.findInstalled = opts.findInstalled ?? true;
     this.archieAgentId = opts.archieAgentId;
     this.apiOrigin = new URL(opts.factoryUrl).origin;
     this.fetchImpl = opts.fetch ?? globalThis.fetch;
@@ -168,16 +175,33 @@ export class FactoryArchieRunner {
   }
 
   async start(opts: { product: Product; prd: string; authorization: FlowRunAuthorization }): Promise<ArchieStartResult> {
-    const archie = this.archieAgentId;
+    const used = { id: '' };
+    const result = await this.startInner(opts, used);
+    return used.id && !result.agentId ? { ...result, agentId: used.id } : result;
+  }
+
+  private async startInner(opts: { product: Product; prd: string; authorization: FlowRunAuthorization }, used: { id: string }): Promise<ArchieStartResult> {
+    let archie = this.archieAgentId;
     const auth = opts.authorization;
     const failed = (progress: string, failure: string, runId = ''): ArchieStartResult =>
       ({ runId, state: 'failed', progress, failure });
     const input = this.input(opts.product, opts.prd, auth.principal);
     assertNoSecrets({ ...input, skill: undefined });
-    const grant = auth.sessionId ? this.o.sessions.get(auth.sessionId)?.factoryGrant : undefined;
+    let grant = auth.sessionId ? this.o.sessions.get(auth.sessionId)?.factoryGrant : undefined;
     if (!grant) {
       return failed('Archie was not started.',
         'The portal has no factory authorization for you. Sign in with the Agent Factory, then submit the PRD again.');
+    }
+    if (this.findInstalled && auth.sessionId) {
+      const list = await this.call(auth.sessionId, grant, 'GET', '/api/v1/registry/agents');
+      const pick = pickInstalledAgent('archie', archie, list);
+      if (pick.kind === 'ambiguous') {
+        return failed('Archie was not started.', ambiguousMessage('archie', archie, pick.candidates));
+      }
+      archie = pick.id;
+      used.id = archie;
+      // The list read may have refreshed an expired token; use the grant as it is now.
+      grant = this.o.sessions.get(auth.sessionId)?.factoryGrant ?? grant;
     }
     const res = await this.call(auth.sessionId, grant, 'POST', `/api/v1/agents/${encodeURIComponent(archie)}/wake`, { input });
     if (!res) {

@@ -96,6 +96,7 @@ interface BillingStoreLike {
 }
 import { LocalFlowRunner, type FlowRunner } from './setup/flow-run.ts';
 import { FactoryFlowRunner, flowAgentIdFromEnv, isFactoryFlowRunner } from './setup/factory-flow.ts';
+import { agentIdIsExplicit } from './setup/installed-agent.ts';
 import type { RepoVisibility } from '../../access/interface.ts';
 import { type FleetAdminSettings } from './admin/schema.ts';
 import { parseEpicMap } from './epicmap/validate.ts';
@@ -558,7 +559,7 @@ async function submitPrdToFactoryArchie(opts: {
     productId: opts.product.productId,
     submittedBy: opts.actor,
     runner: 'factory',
-    archieAgentId: opts.runner.archieAgentId,
+    archieAgentId: started.agentId ?? opts.runner.archieAgentId,
     runId: started.runId,
     state: started.state,
     progress: started.progress,
@@ -713,6 +714,7 @@ export function createPortal(deps: PortalDeps) {
     ? new FactoryFlowRunner({
       factoryUrl,
       flowAgentId: flowAgentIdFromEnv(process.env, factoryUrl),
+      findInstalled: !agentIdIsExplicit(process.env, 'flow'),
       registry: deps.registry,
       sessions,
       mapData: (productId, mapId, revision) => {
@@ -738,7 +740,7 @@ export function createPortal(deps: PortalDeps) {
   // With a factory configured, a submitted PRD starts Archie in the factory (docs/archie-intent-map.md).
   // The local stand-in drafts the map itself only when no factory is configured.
   const archieRunner: FactoryArchieRunner | null = deps.archieRunner ?? (factoryUrl
-    ? new FactoryArchieRunner({ archieAgentId: archieAgentIdFromEnv(process.env, factoryUrl), factoryUrl, sessions, ...(deps.fetch ? { fetch: deps.fetch } : {}) })
+    ? new FactoryArchieRunner({ archieAgentId: archieAgentIdFromEnv(process.env, factoryUrl), findInstalled: !agentIdIsExplicit(process.env, 'archie'), factoryUrl, sessions, ...(deps.fetch ? { fetch: deps.fetch } : {}) })
     : null);
   const refreshArchie = (run: ArchieRunRecord, session: { principal: string; id: string }, productName: string) =>
     refreshArchieRun({ run, runner: archieRunner, auth: { principal: session.principal, sessionId: session.id }, intake, drafts, runs: archieRuns, revisions, locks, productName });

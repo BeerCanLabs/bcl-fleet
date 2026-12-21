@@ -76,6 +76,21 @@ The factory runner calls `POST /api/v1/agents/<flow>/wake` on the factory API.
   `fleet.json` or from the company the factory reports, so when the installed slug is not the host's first
   label (for example `factory-dashboard.dalesackrider.com`), the deployment sets `PORTAL_FLOW_AGENT_ID` or
   `PORTAL_FLEET_COMPANY`. A wrong id is reported plainly as "Flow (`<flow>`) is not installed on the factory."
+
+**Find the installed agent (intent, December 20, 2026).** The portal should start the Flow that the fleet install actually registered, without anyone having to set `PORTAL_FLOW_AGENT_ID` or `PORTAL_FLEET_COMPANY`. So when neither is set, before it wakes Flow, the portal reads the factory's agent list (`GET /api/v1/registry/agents`) with the signed-in person's own factory authorization. Reading the list wakes no agent. It picks Flow like this:
+
+- If `<company>-flow` guessed from the factory host is on the list, the portal uses it, as before.
+- Otherwise, if exactly one agent on the list has an id ending in `-flow`, the portal uses that agent. This is the case when the install used a company slug that is not the host's first label, for example from `--company`, a local `fleet.json` or the company the factory reports.
+- Otherwise, if more than one agent on the list has an id ending in `-flow`, the portal wakes none of them and records plainly that it cannot tell which Flow the fleet installed, naming the candidates and saying to set `PORTAL_FLOW_AGENT_ID`.
+- If the list cannot be read, is not an agent list, or has no agent ending in `-flow`, the portal uses the id guessed from the host, as before, and the wake reports a missing Flow plainly.
+
+An explicit `PORTAL_FLOW_AGENT_ID` or `PORTAL_FLEET_COMPANY` is always used as set, and the list is not read.
+
+**Retired agents are not candidates (intent, December 20, 2026, independent review of #130).** The factory keeps a retired agent on its agent list (`GET /api/v1/registry/agents`) with state `RETIRED_PENDING_PURGE` and `retiredAt` set until it is purged. A retired agent cannot be the Flow the fleet installed, so the portal leaves out every agent the list reports as retired (`retiredAt` set, or state `RETIRED_PENDING_PURGE` or `PURGED`) before it picks. A retired `<company>-flow` guessed from the host does not count as listed. A retired agent ending in `-flow` is not a candidate, so it neither makes the choice ambiguous nor gets woken as the only one.
+
+
+**Built on this branch (draft [PR #130](https://github.com/BeerCanLabs/bcl-fleet/pull/130)).** The lookup is in `portal/src/setup/installed-agent.ts`, used by the Flow runner (`portal/src/setup/factory-flow.ts`) before Save and the owner's go wake Flow. Run on December 20, 2026 at 7:07 PM MST: the portal ran as its own process against a local factory fake on `127.0.0.1` whose agents are registered as `acme-*`, with no `PORTAL_*` id or company set, and a person signed in through the fake's factory sign-in. On `main` at `987705a`, saving Pantry List, submitting its PRD and **Tell Flow to go** woke `127-flow`, `127-archie` and `127-flow`, and the fake answered 404 each time ("Flow (127-flow) is not installed on the factory."). On this branch the portal read the agent list three times and woke `acme-flow`, `acme-archie` and `acme-flow`, and the fake answered 202 each time. The product page names the Archie that was woken (`acme-archie`). Not yet run on a deployed factory.
+
 - **Identity.** The signed-in person's own factory authorization, as #29 requires. Sign-in keeps the factory
   access token and refresh token from the code exchange on the server, tied to the portal session. They are
   never sent to the browser, never written to disk, never logged and never stored on a product, lock or run
