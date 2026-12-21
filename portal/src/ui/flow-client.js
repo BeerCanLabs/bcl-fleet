@@ -142,7 +142,7 @@
   var STATE_TEXT = {
     done: 'Done', missing: 'Missing', answered: 'Answered', 'not-answered': 'Not answered yet',
     'partly-configured': 'Partly configured', 'not-configured': 'Not configured', 'not-checked': 'Not checked yet',
-    ready: 'Ready', 'not-reachable': 'Not reachable', 'not-set-up': 'Not set up',
+    ready: 'Ready', 'not-reachable': 'Not reachable', 'not-set-up': 'Not set up', 'not-ready': 'Not ready',
   };
   function paintFleetCard() {
     var card = $('fleet-card');
