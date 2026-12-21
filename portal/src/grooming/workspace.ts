@@ -80,11 +80,12 @@ function parseGroomingRecord(text: string, productId: string): Snapshot {
   if (!p.epics.every((e) => Array.isArray(e.stories) && typeof e.markdown === 'string')) throw groomingRecordUnreadable();
   if (!p.maps.every((m) => typeof m.yaml === 'string')) throw groomingRecordUnreadable();
   if (!isObject(g.breakdowns)) throw groomingRecordUnreadable();
-  if (snap.approvals !== undefined) {
-    if (!isObject(snap.approvals)) throw groomingRecordUnreadable();
-    if (snap.approvals.items !== undefined && !objects(snap.approvals.items)) throw groomingRecordUnreadable();
-    if (snap.approvals.approvals !== undefined && !isObject(snap.approvals.approvals)) throw groomingRecordUnreadable();
-  }
+  // A record with no approvals copy cannot be read: taking its items and approvals from it fails with a JavaScript
+  // message (docs/guided-setup.md, "Review of this branch: a grooming record with no approvals, and approvals with
+  // no items").
+  if (!isObject(snap.approvals)) throw groomingRecordUnreadable();
+  if (snap.approvals.items !== undefined && !objects(snap.approvals.items)) throw groomingRecordUnreadable();
+  if (snap.approvals.approvals !== undefined && !isObject(snap.approvals.approvals)) throw groomingRecordUnreadable();
   return snap as unknown as Snapshot;
 }
 

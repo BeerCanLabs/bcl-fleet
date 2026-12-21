@@ -182,3 +182,56 @@ test('unchanged: no grooming record answers 404 grooming_not_found, proposing wo
     await stopPortal(portal.child);
   }
 });
+
+// Review fix: a grooming record with no approvals copy is answered as unreadable, and a record whose approvals copy has
+// no items is read by the grooming command-line tool as the portal reads it
+// (docs/guided-setup.md, "Review of this branch: a grooming record with no approvals, and approvals with no items").
+for (const warm of [false, true]) {
+  const tag = warm ? 'while running' : 'after a restart';
+  test(`(${tag}) review: a grooming record with no approvals copy answers 500 grooming_file_unreadable plainly and is not overwritten; approvals with no items is read by the command-line tool`, async () => {
+    const { dir, portal: first } = await setup(warm);
+    let portal = first;
+    try {
+      const rec = join(dir, 'grooming', id + '.json');
+      const teamYaml = join(dir, 'team.yaml');
+      writeFileSync(teamYaml, '- id: pat.po\n  role: product_owner\n');
+      const prdFile = join(dir, 'prd.md');
+      writeFileSync(prdFile, prd);
+      const snap = JSON.parse(readFileSync(rec, 'utf8')) as Record<string, unknown>;
+      const noApprovals = { ...snap };
+      delete noApprovals.approvals;
+      const cases: Record<string, string> = {
+        'no approvals copy': JSON.stringify(noApprovals, null, 2) + '\n',
+      };
+      for (const [label, content] of Object.entries(cases)) {
+        if (!warm) await stopPortal(portal.child);
+        writeFileSync(rec, content);
+        if (!warm) portal = await startPortal(dir);
+        const po = await signIn(portal.base, 'pat.po');
+        assertPlain(await call(portal.base, 'GET', P + '/grooming', po), dir);
+        assertPlain(await call(portal.base, 'POST', P + '/grooming/epics/1/approve', po, { role: 'product_owner' }), dir);
+        assertPlain(await call(portal.base, 'POST', P + '/grooming/epics/1/breakdown', po, {}), dir);
+        assertCliPlain(cli(['list', '--product', id, '--actor', 'pat.po', '--data', dir]), dir);
+        assertCliPlain(cli(['approve', '--product', id, '--epic', '1', '--actor', 'pat.po', '--instruction', 'record approval', '--data', dir]), dir);
+        assertCliPlain(cli(['breakdown', '--product', id, '--epic', '1', '--data', dir]), dir);
+        assertCliPlain(cli(['propose', prdFile, '--product', id, '--team', teamYaml, '--data', dir]), dir);
+        assert.equal(readFileSync(rec, 'utf8'), content, label + ': cli propose left the record');
+        assertPlain(await call(portal.base, 'POST', P + '/grooming/propose', po, { prd }), dir);
+        assert.equal(readFileSync(rec, 'utf8'), content, label + ': portal propose left the record');
+      }
+      // approvals copy with no items: the portal and the command-line tool both read it.
+      const emptyApprovals = JSON.stringify({ ...snap, approvals: {} }, null, 2) + '\n';
+      if (!warm) await stopPortal(portal.child);
+      writeFileSync(rec, emptyApprovals);
+      if (!warm) portal = await startPortal(dir);
+      const po = await signIn(portal.base, 'pat.po');
+      assert.equal((await call(portal.base, 'GET', P + '/grooming', po)).status, 200);
+      const l = cli(['list', '--product', id, '--actor', 'pat.po', '--data', dir]);
+      assert.equal(l.code, 0, l.err);
+      const cp = cli(['propose', prdFile, '--product', id, '--team', teamYaml, '--data', dir]);
+      assert.equal(cp.code, 0, cp.err);
+    } finally {
+      await stopPortal(portal.child);
+    }
+  });
+}
