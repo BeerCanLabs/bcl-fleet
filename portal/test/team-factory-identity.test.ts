@@ -273,7 +273,8 @@ test('the setup chat wording follows the people list, and a resumed recap with a
   const { readFile } = await import('node:fs/promises');
   const js = await readFile(new URL('../src/ui/flow-client.js', import.meta.url), 'utf8');
   assert.match(js, /peopleAreFactoryIdentities\s*\n?\s*\? 'Pick from people who have signed in to the portal\.'/);
-  assert.match(js, /if \(s === 'recap'\) \{\s*if \(stalePeople\(\)\)/);
+  assert.match(js, /function recap\(\) \{\s*\/\/ Never offer Save[^]*?if \(stalePeople\(\)\)/);
+  assert.match(js, /if \(sub === 'pm' && staleTechLead\(\)\) sub = null;/);
   assert.deepEqual(setupChoices([{ pm: 'pat.po', techLead: 'tl.lee' }], EMPTY_SETTINGS, 'user:a', ['user:b'], true).people, ['user:a', 'user:b']);
   assert.deepEqual(setupChoices([{ pm: 'pat.po', techLead: 'tl.lee' }], EMPTY_SETTINGS, 'user:a', ['user:b']).people, ['pat.po', 'tl.lee', 'user:a', 'user:b']);
 });
