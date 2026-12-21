@@ -202,8 +202,9 @@ the factory is never asked.
    the current revision has not been sent yet. It refuses these the way it does today.
 2. Refuses a second send while an earlier revision request for the same map is queued or running in the
    factory (409), so one set of comments starts Archie once.
-   While that request is queued or running, a new comment on the map is refused the same way (409), so no
-   comment is left behind on the revision the comments were sent from.
+   While that request is queued or running, a new comment on the map from a product-team member is refused
+   the same way (409), so no comment is left behind on the revision the comments were sent from. Someone who
+   is not on the product team is refused as before (404) and does not learn that a revision is in progress.
 3. Starts Archie in the factory: `POST /api/v1/agents/<archie>/wake`, with the signed-in person's own factory
    authorization, the same Archie the submitted PRD starts ("Which Archie" and "Find the installed agent"
    above). The token stays on the server and is never sent to the browser, written to disk, logged or stored on
@@ -232,8 +233,11 @@ published the revised map.
 **Archie's revised map becomes the next revision.** When a team member opens the map page, or reads the
 product's maps, the portal refreshes an unfinished revision request from `GET /api/v1/runs/:id` with the
 reader's factory authorization. When the run is `DONE`, the portal reads the intent map from the result the
-way section 3 does and checks it. It then picks the revised map for this map id: the returned epic map with
-the same epic number as the map id (`epic-<n>`), or the only returned epic map when there is one. The revised
+way section 3 does and checks it. It then picks the revised map for this map id: the returned epic map whose epic number is the map id's
+number (`epic-<n>`). When no returned epic map has that number, it uses the only returned epic map, if there
+is one and the reply has no initiative map, only when that epic map does not name a different epic: it has no
+epic number, or its epic id is the stored map's epic id. A returned epic map that names a different epic is not
+stored. The revised
 map is stored unchanged as the next revision of that map, published by Archie, with a summary that names the
 factory run. The comments that were sent are marked sent. A finished run is stored once, even when several
 pages read it at the same moment.
@@ -241,7 +245,10 @@ pages read it at the same moment.
 No revision is published, and the comments stay unsent so the team can send them again, when:
 
 - the run ended `FAILED`, `TIMED_OUT`, `CANCELLED` or `PRE_FLIGHT_MISSING_SECRET`;
-- the run is `DONE` but holds no valid intent map, or no epic map for this map;
+- the run is `DONE` but holds no valid intent map, or no epic map for this map (including a reply whose only
+  epic map names a different epic);
+- the factory says the run does not exist (404) when the portal reads it: the request is recorded as failed,
+  so the map is not left waiting and the comments can be sent again;
 - the map was locked by approval, or a newer revision was stored, while Archie was working: the request is
   recorded as not applied, and the newer or approved revision is unchanged.
 
