@@ -1268,3 +1268,38 @@ The intended behavior:
    have none in `approvals.json`, as before, so an approval the command-line tool recorded before this change is
    still taken up then. The reverse direction, a portal approval followed by the command-line `breakdown`, answers as
    before. The other command-line actions are not changed by this.
+
+On this branch, run on December 21, 2026 at about 10:30 AM MST in the same way, on the same cases:
+
+- Portal data folder, command-line `approve`. The command-line `approve --product pantry-list --epic 1 --actor
+  pat.po --role product_owner` answered exit 0 with the epic and map approvals counted, as on `main`. After that,
+  `approvals.json` held `pat.po`'s approval on `epic-1` and on `map-1`, as did the grooming record, where on `main`
+  at `c767aae` `approvals.json` held no approvals. The portal was started again: `GET
+  /api/products/pantry-list/items/epic-1/approvals` and `GET /api/products/pantry-list/items/map-1/approvals`
+  answered 200 and listed `pat.po`'s approval, where on `main` both answered 200 with `approvals` empty. `POST
+  /api/products/pantry-list/grooming/epics/1/breakdown` answered 200 `broken_down`, and the approval was still
+  listed after another restart, as on `main`. When `approvals.json` also held another product's approval, that
+  approval was kept unchanged.
+- Reverse direction, portal approve then command-line `breakdown`. The command-line `breakdown` answered exit 0
+  `broken_down`, and after a restart `GET .../items/epic-1/approvals` and `GET .../items/map-1/approvals` listed
+  `pat.po`'s approval, as on `main`.
+- Data folder made only by the command-line tool. The command-line `approve` as `pat.po` answered exit 0, the
+  approval was kept in the grooming record, no `approvals.json` was made, and the command-line `breakdown` answered
+  exit 0, as on `main`.
+- `approvals.json` not valid JSON. The command-line `approve` as `pat.po` answered exit 1 `approvals_file_unreadable:
+  approvals.json in the data folder cannot be used, so recorded approvals cannot be read from it. Nothing was
+  approved.`, and the command-line `breakdown` answered exit 1 with the same message ending `Nothing was broken
+  down.`, without the file path and without a stack trace; no approval was recorded in the grooming record, and
+  `approvals.json` was left as it was. On `main`, both answered exit 0 and the approval was kept in the grooming
+  record only. An `approvals.json` that is valid JSON but does not hold a products object, or holds an entry that is
+  not items and approvals, or is a directory, answered the same exit 1. The portal still does not start on that
+  folder.
+- `approvals.json` cannot be written. With the data folder read-only, or with `approvals.json.tmp` a directory, the
+  command-line `approve` answered exit 1 `approvals_file_unwritable: approvals.json in the data folder could not be
+  written, so the recorded approvals were not kept. Nothing was approved.`, without the file path and without a
+  stack trace; no approval was recorded in the grooming record, and `approvals.json` was left unchanged. On `main`,
+  `approve` did not write `approvals.json`, so with the data folder read-only it answered exit 0 and kept the
+  approval in the grooming record only.
+
+The portal tests add 6 cases; the case for a portal data folder, the case for other products' approvals, and the
+cases for an `approvals.json` that cannot be used or written fail on `main` at `c767aae`.
