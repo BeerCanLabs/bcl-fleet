@@ -204,6 +204,21 @@ App (section 5), so the team and Rev see which commit is deployed where:
   own (0 when deployed).
 - When Thanos cannot read the pull request's existing comments, he does not post a new comment, because he
   cannot tell whether his comment is already there. The result says the comment was not posted and why.
+- `deploy ... --pr <n>` without `--repo` still deploys and records the environment, and does not
+  refuse. If the repository is not known from the CI/CD environment either, the result says the pull request was
+  not posted because `--repo <owner/repo>` was not given. The exit code is the deploy's own.
+- A deploy run by the CI/CD job posts the record too, when the pull request is known:
+  - The generated CodeBuild and Cloud Build specs pass the repository and the pull request from what the CI
+    system knows about the build. On AWS, CodeBuild sets `CODEBUILD_SOURCE_REPO_URL`, and
+    `CODEBUILD_WEBHOOK_TRIGGER` is `pr/<n>` for a pull request build. On GCP, the spec passes the
+    trigger's repository as `BCL_CI_REPO`, and `BCL_CI_PR_NUMBER` when the trigger is a pull request
+    trigger.
+  - When the CI/CD job knows the repository but not the pull request (for example a push to the branch), Thanos
+    asks GitHub which open pull requests have the deployed commit as their head, using his GitHub App. If exactly
+    one does, he posts the record there. If none or several do, nothing is posted on a pull request, and the
+    commit status is still posted on the commit.
+  - When the CI/CD job cannot tell the repository either, the result says the record was not posted and why.
+  - A deploy outside CI/CD that gives neither `--pr` nor `--repo` posts nothing, as before.
 
 ### 4c. A cloud-deployable PostgreSQL sample product (GA gap 6)
 
@@ -406,3 +421,13 @@ An independent review re-ran #124 on `main` at `aad1027` and found these defects
   not show the deploy result. It now reports the deploy and says the pull request was not posted and why.
 - When listing the pull request's comments failed, Thanos posted a new comment and said it was posted, which
   could leave two deploy comments. He now leaves the comment unposted and says why.
+
+### CI/CD deploys and `--pr` without `--repo` (December 20, 2026)
+
+The independent review of #124 left two items open. The intended behavior is in section 4b:
+
+- The generated CI/CD specs ran `deploy` without `--pr` or `--repo`, so a deploy made by the CI/CD job
+  never posted its record on the pull request. They now pass the repository and pull request the CI system
+  knows, and a push build looks up the open pull request for its commit.
+- `deploy --pr <n>` without `--repo` skipped posting without saying so. It now says in the result that the
+  pull request was not posted because `--repo` was not given.
