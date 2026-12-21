@@ -57,13 +57,16 @@ export async function checkRepo(opts: {
   ]);
   const links = installLinks(opts.apps, identities, () => (opts.nonce ?? (() => 'setup'))());
   const statuses = checks[0]?.identities ?? [];
-  const apps: RepoCheckApp[] = statuses.map((s) => {
+  const apps: RepoCheckApp[] = await Promise.all(statuses.map(async (s) => {
     const link = links.find((l) => l.identity === s.identity);
-    const installUrl = link && 'url' in link ? link.url : undefined;
+    let installUrl = link && 'url' in link ? link.url : undefined;
+    if (!installUrl && s.state !== 'validated' && opts.inspector.installUrl) {
+      installUrl = await opts.inspector.installUrl(s.identity).catch(() => undefined);
+    }
     if (s.state === 'validated') return { identity: s.identity, state: 'validated', installUrl };
     if (s.state === 'not-installed') return { identity: s.identity, state: 'not-installed', installUrl };
     return { identity: s.identity, state: 'failed', reason: s.reason, installUrl };
-  });
+  }));
 
   const missing = apps.filter((a) => a.state !== 'validated');
   const names = (xs: RepoCheckApp[]) => xs.map((a) => a.identity).join(', ');
@@ -72,12 +75,12 @@ export async function checkRepo(opts: {
   if (!missing.length) {
     verdict = 'ok';
     summary = `All of the fleet's apps can work in it (${names(apps)}).`;
-  } else if (pub === 'not_public' && apps.every((a) => a.state !== 'validated')) {
-    verdict = 'unreachable';
-    summary = `I can't reach ${repo}. Either it doesn't exist (check the spelling), or it's private and the fleet's apps haven't been given access to it yet.`;
   } else if (apps.some((a) => a.state === 'failed' && a.reason?.startsWith('lookup_error'))) {
     verdict = 'unknown';
     summary = `I couldn't confirm the fleet's apps can work in ${repo}.`;
+  } else if (pub === 'not_public' && apps.every((a) => a.state !== 'validated')) {
+    verdict = 'unreachable';
+    summary = `I can't reach ${repo}. Either it doesn't exist (check the spelling), or it's private and the fleet's apps haven't been given access to it yet.`;
   } else {
     verdict = 'apps_missing';
     summary = `I can reach ${repo}, but ${names(missing)} can't work in it yet.`;

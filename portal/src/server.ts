@@ -67,6 +67,7 @@ import {
   FactorySignIn, LOGIN_COOKIE, devTypedLoginFromEnv, factorySignInFromEnv,
 } from './factory-signin.ts';
 import { checkRepo, isRepoName } from './setup/repo-check.ts';
+import { FactoryGitHubApps } from './github/factory-installations.ts';
 import { assertNoSecrets } from './secrets/detect.ts';
 import { type AdminSettingsStore, FileAdminSettingsStore, InMemoryAdminSettingsStore } from './admin/store.ts';
 import { MemoryFleetSettingsStore, type FleetSettingsStore } from './setup/settings.ts';
@@ -849,6 +850,14 @@ export function createPortal(deps: PortalDeps) {
   // Fleet admin check (docs/guided-setup.md, "Fleet admin check"). A check passed in is kept. Otherwise, on a portal
   // pointed at a factory, a fleet admin is a factory admin (or named in PORTAL_FLEET_ADMINS). With no factory, not an admin.
   const factoryAdminCheck = !deps.isAdmin && factoryUrl ? new FactoryAdminCheck({ factoryUrl, sessions, fetch: deps.fetch }) : null;
+  // GitHub App checks (docs/guided-setup.md, "The repo check reads each fleet agent's GitHub App from the factory").
+  // On a portal pointed at a factory whose inspector is the unconfigured one, read each fleet agent's GitHub App from
+  // the factory with the signed-in person's own factory authorization. An inspector passed in is kept.
+  const factoryGitHubApps = factoryUrl && deps.inspector === unconfiguredInspector
+    ? new FactoryGitHubApps({ factoryUrl, sessions, ...(deps.fetch ? { fetch: deps.fetch } : {}) })
+    : null;
+  const inspectorFor = (req: IncomingMessage): InstallationInspector =>
+    factoryGitHubApps ? factoryGitHubApps.inspectorFor(sessionFromRequest(sessions, req)) : deps.inspector;
   const isAdmin = async (req: IncomingMessage): Promise<boolean> => {
     const s = sessionFromRequest(sessions, req);
     if (!s) return false;
@@ -1163,7 +1172,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           if (!isRepoName(repo)) return send(res, 400, { error: 'validation_failed', message: 'repo must be owner/name' });
           const config = resolveConfig();
           return send(res, 200, await checkRepo({
-            repo, inspector: deps.inspector, apps: deps.apps, optionalAgents: config.agents.optional, fetch: fetchFn,
+            repo, inspector: inspectorFor(req), apps: deps.apps, optionalAgents: config.agents.optional, fetch: fetchFn,
           }));
         }
         if (req.method === 'GET' && url.pathname === '/portal-api/new-product/plan') {
@@ -2253,7 +2262,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (req.method === 'GET' && parts[3] === 'install-links')
         return send(res, 200, installLinks(deps.apps, identitiesFor(config.agents.optional, uxDesignerEnabled(config)), () => randomUUID()));
       if (req.method === 'GET' && parts[3] === 'checks')
-        return send(res, 200, await validateRepos(deps.inspector, identitiesFor(config.agents.optional, uxDesignerEnabled(config)), product.repos));
+        return send(res, 200, await validateRepos(inspectorFor(req), identitiesFor(config.agents.optional, uxDesignerEnabled(config)), product.repos));
       if (req.method === 'POST' && parts[3] === 'ready' && parts.length === 4) {
         const input = (await body(req)) as {
           stories?: Array<{
