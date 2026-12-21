@@ -114,3 +114,14 @@ export async function postDeployRecord(repo: string, pr: number | undefined, d: 
     ? { posted: true, detail: 'posted the commit status thanos/deploy/' + d.environment + ' on ' + repo + '@' + d.sha.slice(0, 12), statusUrl: st.body?.url }
     : { posted: false, detail: 'posting the commit status on ' + repo + ' failed (HTTP ' + st.status + ')' };
 }
+
+/** Open pull requests whose head commit is this commit (docs/thanos-environments.md section 4b). */
+export async function pullsForCommit(repo: string, sha: string, env: NodeJS.ProcessEnv = process.env): Promise<{ prs?: number[]; detail: string }> {
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) return { detail: 'repository must be owner/repo' };
+  const auth = await thanosGitHubToken(repo, env);
+  if (!auth.token) return { detail: auth.detail };
+  const r = await gh(apiBase(env), auth.token, 'GET', '/repos/' + repo + '/commits/' + sha + '/pulls?per_page=100');
+  if (r.status !== 200 || !Array.isArray(r.body)) return { detail: 'could not list the pull requests for commit ' + sha.slice(0, 12) + ' (HTTP ' + r.status + ')' };
+  const prs = (r.body as Array<{ number: number; state?: string }>).filter((x) => x.state === undefined || x.state === 'open').map((x) => Number(x.number));
+  return { prs, detail: prs.length + ' open pull request(s) have commit ' + sha.slice(0, 12) + ' as their head' };
+}

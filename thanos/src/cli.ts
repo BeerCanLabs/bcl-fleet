@@ -19,7 +19,8 @@ import { deploy } from './deploy.ts';
 import { apply, checkCredential, destroy, loadEnvironment, plan } from './provision.ts';
 import { readiness } from './readiness.ts';
 import { cicdStatus, createCicdJob } from './cicd-job.ts';
-import { postDeployRecord } from './pr-post.ts';
+import { postDeployRecord, pullsForCommit, type PostResult as PostOutcome } from './pr-post.ts';
+import { ciContext } from './ci-context.ts';
 import { defaultStateDir, readDeployment, readEnvironment, readInfra, validateEnvironment, writeEnvironment } from './record.ts';
 
 const argv = process.argv.slice(2);
@@ -94,19 +95,42 @@ async function main(): Promise<number> {
   }
   if (cmd === 'deploy') {
     const env = await loadEnvironment(stateDir, need('product'));
-    const pr = flag('pr') ? Number(flag('pr')) : undefined;
-    const r = await deploy({ stateDir, env, sha: need('sha'), pr, buildDir: flag('build-dir') ? resolve(flag('build-dir')!) : undefined, image: flag('image'), allowRealCloud: flags.get('allow-real-cloud') === true });
-    const repo = flag('repo');
-    if (repo && (pr || r.sha)) {
-      let posted: Awaited<ReturnType<typeof postDeployRecord>>;
+    const r = await deploy({ stateDir, env, sha: need('sha'), pr: flag('pr') ? Number(flag('pr')) : undefined, buildDir: flag('build-dir') ? resolve(flag('build-dir')!) : undefined, image: flag('image'), allowRealCloud: flags.get('allow-real-cloud') === true });
+    const ci = ciContext();
+    let repo = flag('repo') ?? ci.repo;
+    let pr = flag('pr') ? Number(flag('pr')) : ci.pr;
+    let posted: PostOutcome | undefined;
+    const tryPost = async (rp: string, n: number | undefined) => {
       try {
-        posted = await postDeployRecord(repo, pr, r);
+        return await postDeployRecord(rp, n, n && !r.pr ? { ...r, pr: n } : r);
       } catch (e) {
         // The deploy is already recorded; a GitHub failure is reported, not thrown (docs/thanos-environments.md section 4b).
-        posted = { posted: false, detail: 'not posted on the pull request: GitHub could not be reached (' + ((e as Error).message || 'unknown error') + ')' };
+        return { posted: false, detail: 'not posted on the pull request: GitHub could not be reached (' + ((e as Error).message || 'unknown error') + ')' };
       }
-      out({ ...r, pullRequest: posted });
-    } else out(r);
+    };
+    if (repo && !pr && ci.ci && !flag('pr')) {
+      // A push build: find the open pull request whose head is the deployed commit.
+      try {
+        const found = await pullsForCommit(repo, r.sha);
+        if (found.prs?.length === 1) pr = found.prs[0];
+        else if (found.prs) posted = { ...(await tryPost(repo, undefined)), detail: '' };
+        else posted = { posted: false, detail: 'not posted on a pull request: the pull request is not known (' + found.detail + ')' };
+        if (found.prs && found.prs.length !== 1 && posted) {
+          const st = posted;
+          posted = { ...st, detail: 'no comment on a pull request: ' + (found.prs.length === 0 ? 'no open pull request has' : found.prs.length + ' open pull requests (' + found.prs.map((n) => '#' + n).join(', ') + ') have') + ' commit ' + r.sha.slice(0, 12) + ' as its head; ' + (st.posted ? 'the commit status was posted on the commit' : st.detail) };
+        }
+      } catch (e) {
+        posted = { posted: false, detail: 'not posted on a pull request: GitHub could not be reached (' + ((e as Error).message || 'unknown error') + ')' };
+      }
+    }
+    if (!posted) {
+      if (repo) posted = await tryPost(repo, pr);
+      else if (flag('pr')) posted = { posted: false, detail: 'not posted on pull request #' + flag('pr') + ': --repo <owner/repo> was not given' };
+      else if (ci.ci) posted = { posted: false, detail: 'not posted on a pull request: the CI/CD job did not say which repository' + (pr ? ' pull request #' + pr + ' is in' : ' or pull request this build is for') };
+    }
+    if (posted && pr && !r.pr) out({ ...r, pr, pullRequest: posted });
+    else if (posted) out({ ...r, pullRequest: posted });
+    else out(r);
     return r.status === 'deployed' ? 0 : 1;
   }
   if (cmd === 'deployment') {
@@ -120,7 +144,7 @@ async function main(): Promise<number> {
     const env = await loadEnvironment(stateDir, need('product'));
     const dir = resolve(flag('out') ?? join(stateDir, 'cicd', env.product));
     await mkdir(dir, { recursive: true });
-    const files = env.cloud === 'gcp' ? { 'cloudbuild.yaml': gcpCloudBuild(env) } : { 'buildspec-deploy.yml': awsBuildspec(env) };
+    const files = env.cloud === 'gcp' ? { 'cloudbuild.yaml': gcpCloudBuild(env, 'bcl-fleet', flag('repo')) } : { 'buildspec-deploy.yml': awsBuildspec(env) };
     for (const [f, body] of Object.entries(files)) await writeFile(join(dir, f), body);
     const written = Object.keys(files).map((f) => join(dir, f));
     if (flags.get('status') === true) {

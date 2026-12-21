@@ -208,8 +208,8 @@ App (section 5), so the team and Rev see which commit is deployed where:
   refuse. If the repository is not known from the CI/CD environment either, the result says the pull request was
   not posted because `--repo <owner/repo>` was not given. The exit code is the deploy's own.
 - A deploy run by the CI/CD job posts the record too, when the pull request is known:
-  - The generated CodeBuild and Cloud Build specs pass the repository and the pull request from what the CI
-    system knows about the build. On AWS, CodeBuild sets `CODEBUILD_SOURCE_REPO_URL`, and
+  - A deploy run by the CI/CD job reads the repository and the pull request from what the CI system knows
+    about the build. On AWS, CodeBuild sets `CODEBUILD_SOURCE_REPO_URL`, and
     `CODEBUILD_WEBHOOK_TRIGGER` is `pr/<n>` for a pull request build. On GCP, the spec passes the
     trigger's repository as `BCL_CI_REPO`, and `BCL_CI_PR_NUMBER` when the trigger is a pull request
     trigger.

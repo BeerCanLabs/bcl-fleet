@@ -183,7 +183,7 @@ export async function createCicdJob(stateDir: string, env: EnvironmentRecord, op
   const specDir = join(stateDir, 'cicd', env.product);
   await mkdir(specDir, { recursive: true });
   const spec = join(specDir, 'cloudbuild.yaml');
-  await writeFile(spec, gcpCloudBuild(env));
+  await writeFile(spec, gcpCloudBuild(env, 'bcl-fleet', opts.repo));
   let present = false;
   if (opts.repo) {
     const [owner, name] = opts.repo.split('/');
