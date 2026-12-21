@@ -39,7 +39,14 @@ export async function startPreview(root: string, port = 0): Promise<PreviewServe
       send(res, 200, `<!doctype html><title>error</title><script>console.error('preview boom'); fetch('/missing-asset.json')</script><p>Broken preview</p>`, TYPES['.html']);
       return;
     }
-    let rel = decodeURIComponent(url.pathname);
+    // A path that is not valid percent-encoding is kept as written, so it is looked up as a file
+    // name as written and gets the usual 404, instead of throwing and stopping the server.
+    let rel: string;
+    try {
+      rel = decodeURIComponent(url.pathname);
+    } catch {
+      rel = url.pathname;
+    }
     if (rel.endsWith('/')) rel += 'index.html';
     const file = normalize(join(root, rel));
     if (!file.startsWith(normalize(root))) {
