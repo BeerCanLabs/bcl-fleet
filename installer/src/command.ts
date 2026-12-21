@@ -10,11 +10,11 @@ import { buildDefinition, gitCommit, loadDefinitionFile, loadPublishedDefinition
 import { checkAdmitAgents, factoryRelease, httpTransport, listChatSurfaces, listModels, readCatalog, readLive, whoami, type FactoryTransport } from './factory.ts';
 import { checkFinley, findEarlierAgents, renderEarlier, renderFinley, type FinleyCheck } from './setup-checks.ts';
 import { companyOf } from '../../fleet/company.ts';
-import { factoryCliKeychainKey, factoryCliSavedKey } from '../../fleet/auth.ts';
+import { factoryCliKeychainKey, factoryCliSavedKey, savedSessionStored, savedSignInCandidates } from '../../fleet/auth.ts';
 import { agentId, planFleet, renderPlan, selectedRoles } from './plan.ts';
 import { collectAnswers, parseAnswers, type PromptIo } from './prompts.ts';
 import { redact } from './secrets.ts';
-import { loadRecord, loadSavedDefinition, loadSession, saveDefinition, saveRecord, saveSnapshot } from './store.ts';
+import { loadRecord, loadSavedDefinition, saveDefinition, saveRecord, saveSnapshot } from './store.ts';
 import { renderStatus, statusFleet } from './status.ts';
 import type { Answers, FleetDefinition, InstallRecord } from './types.ts';
 import { EXIT } from './types.ts';
@@ -57,7 +57,12 @@ const printedSavedSignIns = new WeakMap<CommandIo, string[]>();
 /** Every saved sign-in for this factory, plus the environment tokens: never printed, whichever one signed in. */
 function savedSignInsForPrinting(factory: string, env: NodeJS.ProcessEnv): string[] {
   const found: Array<string | undefined> = [env.FACTORY_TOKEN, env.FACTORY_OPERATOR_TOKEN];
-  try { found.push(loadSession(factory, env)?.token); } catch { /* unreadable or malformed: nothing to hide from it */ }
+  const storedSession = savedSessionStored(factory, env);
+  if (storedSession) {
+    found.push(storedSession);
+    // A session stored with its fk1: prefix is sent without it, so the key without the prefix must not be printed either.
+    if (storedSession.startsWith('fk1:')) found.push(storedSession.slice('fk1:'.length).trim());
+  }
   for (const key of [factoryCliSavedKey(factory, env), factoryCliKeychainKey(factory, env)]) {
     if (key) found.push(key, 'fk1:' + key);
   }
@@ -94,10 +99,25 @@ async function resolveDefinition(o: FleetArgs, record: InstallRecord | null, fac
  * without its fk1: prefix, else, on macOS, the key factory login saved in the macOS Keychain. Only read; never written or printed. Undefined when there is none.
  */
 function savedSignInToken(factory: string, env: NodeJS.ProcessEnv): string | undefined {
-  let saved: ReturnType<typeof loadSession> = null;
-  try { saved = loadSession(factory, env); } catch { /* unreadable or malformed: no saved session */ }
-  if (saved && typeof saved.token === 'string' && saved.token.trim()) return saved.token;
-  return factoryCliSavedKey(factory, env) ?? factoryCliKeychainKey(factory, env);
+  return savedSignInCandidates(factory, env)[0];
+}
+
+/**
+ * A transport that signs in with the saved sign-ins for this factory in order. When the factory refuses the one in use
+ * with HTTP 401, the request is sent again with the next saved sign-in (a saved session the factory refuses falls back
+ * to the credentials.json key, then on macOS the Keychain key). Any other answer is returned as is.
+ */
+function fallbackTransport(factory: string, candidates: string[], fetchImpl: typeof fetch): FactoryTransport {
+  let index = 0;
+  const request: FactoryTransport['request'] = async (method, path, body) => {
+    let r = await httpTransport(factory, candidates[index]!, fetchImpl).request(method, path, body);
+    while (r.status === 401 && index + 1 < candidates.length) {
+      index += 1;
+      r = await httpTransport(factory, candidates[index]!, fetchImpl).request(method, path, body);
+    }
+    return r;
+  };
+  return { request };
 }
 
 /** The saved factory login key with its fk1: prefix, so a factory error that repeats the saved entry is redacted too. */
@@ -112,8 +132,8 @@ async function sessionTransport(factory: string, o: FleetArgs, io: CommandIo, ct
   // A token given in the environment is used as is, and never saved.
   const envToken = (env.FACTORY_TOKEN || env.FACTORY_OPERATOR_TOKEN || '').trim();
   if (envToken) return httpTransport(factory, envToken, ctx.fetch ?? fetch);
-  const saved = savedSignInToken(factory, env);
-  if (saved) return httpTransport(factory, saved, ctx.fetch ?? fetch);
+  const candidates = savedSignInCandidates(factory, env);
+  if (candidates.length) return fallbackTransport(factory, candidates, ctx.fetch ?? fetch);
   // No session. Sign in interactively only on a terminal; otherwise fail promptly instead of waiting at a prompt.
   if (!io.stdin?.isTTY) {
     throw new Error(`the factory session is missing for ${factory}: no FACTORY_TOKEN is set and no saved sign-in was found. `

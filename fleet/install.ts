@@ -5,7 +5,7 @@
 
 import { runFleet } from '../installer/src/command.ts';
 import { factoryOrigin } from './factory.ts';
-import { discoverAuth, deviceCodeSignIn, savedSignIn, tokenFromEnv, type SignInIo } from './auth.ts';
+import { discoverAuth, deviceCodeSignIn, savedSignInCandidates, tokenFromEnv, type SignInIo } from './auth.ts';
 import type { FleetNameConfig } from './config.ts';
 
 export interface InstallIo extends SignInIo {
@@ -34,20 +34,28 @@ export async function installFleet(opts: InstallOptions): Promise<InstallResult>
   opts.io.say(`Factory: ${origin}`);
 
   // A token in the environment first, then a saved sign-in for this factory (never saved again or printed).
-  let token = opts.token ?? tokenFromEnv(opts.env) ?? savedSignIn(origin, opts.env);
+  // The saved sign-ins for this factory, in order; a saved one the factory refuses with HTTP 401 is followed by the next.
+  const savedCandidates = savedSignInCandidates(origin, opts.env);
+  const fixedToken = opts.token ?? tokenFromEnv(opts.env);
+  let token = fixedToken ?? savedCandidates[0];
   if (!token && !opts.interactive) {
     // No token, no saved sign-in and no terminal: never start a sign-in that waits for a person.
     opts.io.err(`The factory session is missing for ${origin}: no FACTORY_TOKEN is set and no saved sign-in was found. `
       + `Set FACTORY_TOKEN (or FACTORY_OPERATOR_TOKEN), sign in once with factory login --url ${origin}, or run node fleet/cli.ts ${origin} from a terminal to sign in. Nothing was written.`);
     return { code: 1 };
   }
+  let interactiveSignIn = false;
   if (!token) {
     const discovery = await discoverAuth(origin, fetchImpl);
     token = await deviceCodeSignIn(discovery, opts.io, fetchImpl);
+    interactiveSignIn = true;
   }
-  const bearer = token;
+  let bearer = token;
+  // Index of the saved sign-in in use; fallback only applies when no token was given or set in the environment.
+  let savedIndex = 0;
+  const canFallBack = () => fixedToken === undefined && !interactiveSignIn && savedIndex + 1 < savedCandidates.length;
 
-  const request = async (method: string, path: string, body?: unknown) => {
+  const sendOnce = async (method: string, path: string, body?: unknown) => {
     const res = await fetchImpl(`${origin}${path}`, {
       method,
       headers: {
@@ -67,6 +75,16 @@ export async function installFleet(opts: InstallOptions): Promise<InstallResult>
     return { status: res.status, body: parsed };
   };
 
+  const request = async (method: string, path: string, body?: unknown) => {
+    let r = await sendOnce(method, path, body);
+    while (r.status === 401 && canFallBack()) {
+      savedIndex += 1;
+      bearer = savedCandidates[savedIndex]!;
+      r = await sendOnce(method, path, body);
+    }
+    return r;
+  };
+
   let result: InstallResult = { code: 1 };
   const code = await runFleet(['install', '--url', origin, '--yes', '--json'], {
     stdout: { write: () => true },
@@ -75,7 +93,7 @@ export async function installFleet(opts: InstallOptions): Promise<InstallResult>
     request,
     env: opts.env,
     fetch: fetchImpl,
-    tokens: [bearer],
+    tokens: [bearer, ...savedCandidates],
     oneCommand: {
       company: opts.fleet?.company,
       say: (t) => opts.io.say(t),

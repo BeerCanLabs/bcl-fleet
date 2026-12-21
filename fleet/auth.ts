@@ -187,13 +187,43 @@ function readKeychainKey(want: string, env: NodeJS.ProcessEnv): string | undefin
 }
 
 /**
- * A saved sign-in for this factory: the session an earlier fleet sign-in saved (session.json),
- * else the key `factory login` saved in the factory CLI credentials file. Undefined when there is none.
+ * The session an earlier fleet sign-in saved for this factory (session.json), as stored, or undefined.
+ * Only read; never written or printed.
  */
-export function savedSignIn(factoryUrl: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+export function savedSessionStored(factoryUrl: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
   try {
     const session = loadSession(factoryOrigin(factoryUrl), env);
     if (session && typeof session.token === 'string' && session.token.trim()) return session.token.trim();
   } catch { /* unreadable or malformed: no saved session */ }
-  return factoryCliSavedKey(factoryUrl, env) ?? factoryCliKeychainKey(factoryUrl, env);
+  return undefined;
+}
+
+/**
+ * The saved session token as it is sent: a token stored with its fk1: prefix is sent without it, the same way the
+ * factory CLI treats a saved key; any other token is sent as stored. A session that is only fk1: is no saved session.
+ */
+export function savedSessionToken(factoryUrl: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const stored = savedSessionStored(factoryUrl, env);
+  if (!stored) return undefined;
+  if (stored.startsWith(FACTORY_CLI_KEY_PREFIX)) return stored.slice(FACTORY_CLI_KEY_PREFIX.length).trim() || undefined;
+  return stored;
+}
+
+/**
+ * Every saved sign-in for this factory, in the documented order: the saved session (session.json), the key
+ * factory login saved in credentials.json, and, on macOS, the key factory login saved in the macOS Keychain.
+ * Duplicates are listed once. When the factory refuses one with HTTP 401, the next one is tried.
+ */
+export function savedSignInCandidates(factoryUrl: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  const all = [savedSessionToken(factoryUrl, env), factoryCliSavedKey(factoryUrl, env), factoryCliKeychainKey(factoryUrl, env)];
+  return [...new Set(all.filter((v): v is string => typeof v === 'string' && v.length > 0))];
+}
+
+/**
+ * A saved sign-in for this factory: the session an earlier fleet sign-in saved (session.json),
+ * else the key `factory login` saved in the factory CLI credentials file, else, on macOS, the Keychain key.
+ * Undefined when there is none.
+ */
+export function savedSignIn(factoryUrl: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return savedSignInCandidates(factoryUrl, env)[0];
 }
