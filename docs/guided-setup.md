@@ -1572,3 +1572,67 @@ Checked on December 21, 2026 at about 2:20 PM to 2:35 PM MST, with the portal st
 - The portal tests add 3 cases; the two for submitting a PRD and commenting on a map (one with `--stack-trace-limit=0`)
   and the read check are skipped as root. As root, 7 of the 9 cases in the file are skipped and 2 pass; as a non-root
   user all 9 pass.
+
+## A grooming record that cannot be read is answered plainly and is not overwritten
+
+The section above, "A portal error when the data folder cannot be written or read leaves out the file path", lists as
+still open that a grooming record that is not valid JSON, when the portal first loads it, answers 500 `error` with the
+JSON parser's message.
+
+Checked on December 21, 2026 at about 3:04 PM to 3:06 PM MST on `main` at `89c4ccb`, with the portal started as it runs
+(`node portal/src/server.ts`), once with no factory configured and the development sign-in on, and once pointed at a
+local factory fake with factory sign-in. Pantry List was registered through the portal and its grooming was proposed.
+Then its grooming record, `grooming/pantry-list.json` in the data folder, was replaced with content that is not a
+grooming record. "After a restart": the portal was stopped and started again after the record was replaced. "While
+running": the running portal had loaded the grooming first, and then the record was replaced. Both sign-in modes gave
+the same answers.
+
+- The record is not valid JSON (`{ not json`, a record cut off halfway, or an empty file). After a restart, `GET
+  /api/products/pantry-list/grooming`, the epic approve (`POST /api/products/pantry-list/grooming/epics/1/approve`) and
+  the breakdown (`POST /api/products/pantry-list/grooming/epics/1/breakdown`) each answered 500 `error` with the JSON
+  parser's message, such as "Expected property name or '}' in JSON at position 2 (line 1 column 3)", "Expected
+  double-quoted property name in JSON at position 49 (line 3 column 32)" or "Unexpected end of JSON input". While
+  running, the same three requests answered 500 `grooming_file_unreadable` ("the grooming record in the data folder
+  cannot be read as JSON"). The grooming command-line tool's `list`, `approve` and `breakdown` exited 1 with `error:`
+  and the parser's message.
+- The record is valid JSON but not a grooming record (`null`, `[]`, `{"productId":"pantry-list"}`, or
+  `{"grooming":{"productId":"pantry-list"}}` with no proposal). After a restart and while running, the same three
+  portal requests answered 500 `error` with a JavaScript message, such as "Cannot read properties of null (reading
+  'grooming')", "Cannot read properties of undefined (reading 'productId')" or "Cannot read properties of undefined
+  (reading 'items')". The command-line tool's `list`, `approve` and `breakdown` exited 1 with `error:` and the same
+  message.
+- The record is a grooming record for another product (`{"grooming":{"productId":"other-product"}}`). After a
+  restart, `GET /api/products/pantry-list/grooming` answered 404 `grooming_not_found`, and the epic approve and the
+  breakdown answered 403 `grooming_not_found` ("no grooming for pantry-list"), as if no grooming had been proposed.
+  The command-line tool's `list`, `approve` and `breakdown` exited 1 with `grooming_not_found`. While running, the
+  portal answered from the copy it had loaded: `GET` answered 200, and the epic approve answered 201 and the breakdown
+  200, and each of those two wrote the record again, replacing the other product's record.
+- Proposing again overwrote the bad record. `POST /api/products/pantry-list/grooming/propose` with the PRD answered
+  201, and the grooming command-line tool's `propose --product pantry-list` exited 0, and in every case above the bad
+  record was replaced by a new proposal. Whatever the bad record held, such as a record that could still be repaired,
+  was lost.
+
+The intended behavior:
+
+1. When a product's grooming record exists but cannot be used as that product's grooming record (it is not valid JSON,
+   or it is valid JSON that is not a grooming record for that product), every portal grooming request that reads it
+   answers 500 `grooming_file_unreadable` with one plain message: "the grooming record for this product in the data
+   folder cannot be read as a grooming record, so nothing was changed. The record is left as it is." The answer has no
+   parser message, no JavaScript message and no file path on disk. This covers `GET /api/products/:id/grooming`, `POST
+   /api/products/:id/grooming/propose`, `POST /api/products/:id/grooming/epics/:n/approve` and `POST
+   /api/products/:id/grooming/epics/:n/breakdown`, after a restart and while the portal runs.
+2. The status stays 500, not a 4xx. The request itself is well formed and the person sending it did nothing wrong; the
+   problem is a stored record on the server that the portal cannot use, the same kind of problem as a data folder file
+   that cannot be read, which answers 500 `data_folder_unreadable`. A 4xx would tell the caller to change the request,
+   and no change to the request can fix the record.
+3. The bad record is not overwritten. Proposing again, through the portal or the grooming command-line tool, fails the
+   same way and leaves the record byte for byte as it was, so it can be repaired or looked at. Nothing is recorded in
+   `approvals.json` by a request that fails this way.
+4. The grooming command-line tool's `list`, `approve`, `breakdown` and `propose --product` exit 1 with
+   `grooming_file_unreadable:` and the same plain message, without the parser message or the file path, and change
+   nothing.
+5. A grooming record that names another product is treated the same way, not as "no grooming", and is not replaced.
+6. Unchanged: a product with no grooming record still answers 404 `grooming_not_found` on `GET`, and proposing it still
+   works. A valid record is read, approved, broken down and proposed again as before. A grooming record that cannot be
+   read because of a file system error still answers 500 `data_folder_unreadable`. Access checks come first, as before:
+   a request with no sign-in still gets 401, and a signed-in person not on the team still gets the same 404 as before.
