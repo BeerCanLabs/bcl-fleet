@@ -723,3 +723,17 @@ The intended behavior:
    memory as before.
 7. Who may read or change them does not change.
 8. Sign-in sessions are still kept in memory, so a restart still signs everyone out, as before.
+
+On this branch, run on December 21, 2026 at about 7:40 AM MST in the same way, after the restart
+`GET /api/start-state/pantry-list` answered 200 `{"productId":"pantry-list","deployFreeze":true}`, `GET /api/small-work`
+answered 200 with both requests, with the same ids, statuses and size check, `GET /api/small-work/<id>` answered 200 for
+each, and `GET /api/products/pantry-list/review-rounds` answered 200 with rounds 1 and 2; the next review round was
+round 3. Where `main` at `10f0172` answered `{"deployFreeze":false}`, `[]`, 404 `request_not_found` and `[]`, and started
+again at round 1. After the restart, the second request, size-checked and then started, answered 200 with status
+`waiting` and the reason "product is in deploy freeze; small work waits"; after the freeze was cleared, it started.
+The same held on a portal pointed at a local factory fake, with factory sign-in. The deploy freezes are kept in
+`deploy-freezes.json`, the small-work requests in `small-work.json` and the review rounds in `review-rounds.json`, all in
+the data folder. When the data folder could not be written, setting a freeze, submitting a small-work request or starting
+a review round answered 500 and nothing changed in memory. A kept file that cannot be read stops the portal at start
+with exit code 1 and one plain message naming the file, and the file is left unchanged. A portal started without a data
+folder keeps them in memory as before. The portal tests add 6 cases; 5 of them fail on `main` at `10f0172`.
