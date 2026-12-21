@@ -48,6 +48,25 @@ export function chooseModel(opts: {
 
 export const FINLEY_HOUSE_STAFF_ID = 'finley';
 
+/** The name the factory's one-action Chuck Finley admission gives the house staff Chuck Finley. */
+export const FINLEY_HOUSE_STAFF_NAME = 'Chuck Finley';
+
+/**
+ * Whether the agent listed as `finley` is the factory house staff Chuck Finley.
+ * - When the factory reports the house staff mark (some agent in the list carries `houseStaff: true`),
+ *   `finley` must carry `houseStaff: true`.
+ * - When no agent carries `houseStaff: true`, the factory does not report the mark (the deployed factory
+ *   checked on December 20, 2026 returns no `houseStaff` field for any agent). The id `finley` is reserved
+ *   for house staff by the factory, so `finley` counts as house staff when his name is "Chuck Finley".
+ */
+export function isHouseStaffFinley(finley: Record<string, unknown>, rows: Array<Record<string, unknown>>): boolean {
+  if (finley.houseStaff === true) return true;
+  if (finley.houseStaff === false) return false;
+  const markReported = rows.some((a) => a.houseStaff === true);
+  if (markReported) return false;
+  return typeof finley.name === 'string' && finley.name.trim() === FINLEY_HOUSE_STAFF_NAME;
+}
+
 export interface FinleyCheck {
   status: 'available' | 'not-available' | 'unknown';
   detail: string;
@@ -72,7 +91,7 @@ export async function checkFinley(t: FactoryTransport): Promise<FinleyCheck> {
       detail: "Chuck Finley (finley) is not registered in this factory. A factory admin admits him with the factory's one-action Chuck Finley admission.",
     };
   }
-  if (finley.houseStaff !== true) {
+  if (!isHouseStaffFinley(finley, rows)) {
     return { status: 'not-available', detail: 'an agent with id finley is registered, but it is not marked as factory house staff' };
   }
   const state = typeof finley.state === 'string' ? finley.state : undefined;
