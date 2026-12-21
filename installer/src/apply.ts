@@ -71,7 +71,7 @@ async function writeOne(t: FactoryTransport, w: PlanWrite): Promise<string> {
     // cloud-deploy is new to a factory's catalog: when the factory refuses it because the skill is not registered or not
     // usable there, that is an open step, not a failed install. Any other failure (401, 403, 400, 5xx) fails the install.
     if (w.skill.id === GCP_THANOS_SKILL && cloudDeployUnusable(req.status, reason)) return `refused (HTTP ${req.status}${reason ? `, ${reason}` : ''})`;
-    throw new Error(`skill adoption ${w.skill.id} on ${w.id} failed (HTTP ${req.status})`);
+    throw new Error(`skill adoption ${w.skill.id} on ${w.id} failed (HTTP ${req.status}${reason ? `, ${reason}` : ''})`);
   }
   return 'skipped';
 }

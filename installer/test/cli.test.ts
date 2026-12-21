@@ -81,7 +81,8 @@ test('install plans, applies through the factory API, parks on approvals, and a 
 test('standalone install discovers auth, signs in with a device code, and plans', async () => {
   await withFactory({}, async (factory) => {
     const cap = captureIo();
-    const code = await runFleet(['install', '--url', factory.url, '--answers', writeAnswers(), '--auth', 'device', '--plan-only'], cap.io, {
+    // Interactive sign-in happens only on a terminal.
+    const code = await runFleet(['install', '--url', factory.url, '--answers', writeAnswers(), '--auth', 'device', '--plan-only'], { ...cap.io, stdin: { isTTY: true } as never }, {
       env: { BCL_FLEET_HOME: tempHome() },
       pollMs: 10,
       authTimeoutMs: 5000,

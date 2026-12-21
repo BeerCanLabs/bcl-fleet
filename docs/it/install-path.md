@@ -35,6 +35,17 @@ On `main` at `4fb6d93`, `factory fleet status` and `factory fleet upgrade` run a
 `node installer/src/cli.ts fleet ...` ignored `FACTORY_TOKEN` and, with no saved session, started the browser
 sign-in and waited (still waiting when stopped after 8 seconds), even with `FACTORY_TOKEN` set.
 
+On this branch (draft [PR #136](https://github.com/BeerCanLabs/bcl-fleet/pull/136)): `factory fleet install`,
+`upgrade` and `status`, run as `node installer/src/cli.ts fleet ...`, use `FACTORY_TOKEN` (or
+`FACTORY_OPERATOR_TOKEN`) when set, without saving it, and otherwise a saved sign-in. With neither, a run with
+no terminal on standard input fails promptly (exit 1) and says the factory session is missing and how to
+provide it; a run on a terminal may still sign in interactively. `node fleet/cli.ts <factory-url>` with no
+token and no terminal also fails promptly with the same kind of message. Run on December 20, 2026 at about
+10:19 PM MST against a local factory fake, with no saved session and no terminal: with `FACTORY_TOKEN` set,
+`status` and `upgrade` finished (exit 0 and exit 4, parked on approvals); with no token, both exited 1 at once
+with "the factory session is missing". On `main` at `4fb6d93` all four were still waiting at the browser
+sign-in when stopped after 8 seconds.
+
 When these commands run through the factory CLI as a configured command module, the factory CLI checks its own
 sign-in before it loads the module and hands the module its session. With no factory CLI sign-in, the factory
 CLI stops with "not signed in to <factory>. Run: factory login --url <factory>" and never reads
@@ -48,6 +59,15 @@ which agent, and the HTTP status and the factory's error, for example "Apply: fa
 board-ops on acme-flow failed (HTTP 500, internal_error))", and exit 1. No token or secret is printed.
 On `main` at `4fb6d93`, `node fleet/cli.ts` printed only "Signed in as ..." and exited 1, because the reason
 was written only to the JSON report, which the one-command install does not print.
+
+On this branch (draft [PR #136](https://github.com/BeerCanLabs/bcl-fleet/pull/136)): when the apply fails,
+`node fleet/cli.ts` prints the apply result and its reason, for example "Apply: failed (skill adoption
+board-ops on acme-flow failed (HTTP 500, internal_error)).", and `factory fleet install` and
+`factory fleet upgrade` with `--json` print it on standard error too. The reason names the factory's error
+when the factory gives one. Run on December 20, 2026 at about 10:19 PM MST with `node fleet/cli.ts` against a
+local factory fake that refused the `board-ops` adoption on Flow with HTTP 500 `internal_error`: on `main` at
+`4fb6d93` it printed only "Signed in as user:admin; admit-agents check passed." and exited 1; on this branch it
+also printed the line above and exited 1.
 
 ### Other commands are part of the same path
 

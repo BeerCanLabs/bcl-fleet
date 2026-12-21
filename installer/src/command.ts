@@ -13,7 +13,7 @@ import { companyOf } from '../../fleet/company.ts';
 import { agentId, planFleet, renderPlan, selectedRoles } from './plan.ts';
 import { collectAnswers, parseAnswers, type PromptIo } from './prompts.ts';
 import { redact } from './secrets.ts';
-import { loadRecord, loadSavedDefinition, saveDefinition, saveRecord, saveSnapshot } from './store.ts';
+import { loadRecord, loadSavedDefinition, loadSession, saveDefinition, saveRecord, saveSnapshot } from './store.ts';
 import { renderStatus, statusFleet } from './status.ts';
 import type { Answers, FleetDefinition, InstallRecord } from './types.ts';
 import { EXIT } from './types.ts';
@@ -63,6 +63,18 @@ async function resolveDefinition(o: FleetArgs, record: InstallRecord | null, fac
 
 async function sessionTransport(factory: string, o: FleetArgs, io: CommandIo, ctx: CommandCtx): Promise<FactoryTransport> {
   if (ctx.request) return { request: ctx.request, waitRun: ctx.waitRun };
+  const env = ctx.env ?? process.env;
+  // A token given in the environment is used as is, and never saved.
+  const envToken = (env.FACTORY_TOKEN || env.FACTORY_OPERATOR_TOKEN || '').trim();
+  if (envToken) return httpTransport(factory, envToken, ctx.fetch ?? fetch);
+  const saved = loadSession(factory, ctx.env);
+  if (saved?.token) return httpTransport(factory, saved.token, ctx.fetch ?? fetch);
+  // No session. Sign in interactively only on a terminal; otherwise fail promptly instead of waiting at a prompt.
+  if (!io.stdin?.isTTY) {
+    throw new Error(`the factory session is missing for ${factory}: no FACTORY_TOKEN is set and no saved sign-in was found. `
+      + `Set FACTORY_TOKEN (or FACTORY_OPERATOR_TOKEN), or sign in once from a terminal with `
+      + `node installer/src/cli.ts fleet ${o.command} --url ${factory}. Nothing was written.`);
+  }
   const discovery = await discoverAuth(factory, { fetch: ctx.fetch, say: (t) => err(io, `${t}\n`) });
   err(io, `Factory auth: ${discovery.methods.join(', ')}\n`);
   const authDeps: AuthDeps = {
@@ -228,6 +240,8 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   report.apply = applied;
   if (!o.json) out(io, `\nApply: ${applied.status}${applied.reason ? ` (${applied.reason})` : ''}\n`);
   if (applied.status === 'failed' || applied.status === 'refused') {
+    // With --json the apply result is only in the JSON on stdout, which the one-command install does not print.
+    if (o.json) err(io, `Apply: ${applied.status}${applied.reason ? ` (${applied.reason})` : ''}.\n`);
     if (o.json) out(io, `${JSON.stringify(report, null, 2)}\n`);
     return EXIT.error;
   }
