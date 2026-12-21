@@ -853,3 +853,45 @@ proposed, not the product's current team. The portal tests add 2 cases; the case
 Still open: `GET /api/products/:id/grooming` checks the team kept in the grooming record, so someone removed from the
 product's team after the proposal can still read the grooming. The small-work, deploy-freeze and review-round routes
 still work with no sign-in.
+
+## Only the product's current team reads a product's grooming
+
+"Only the product team proposes, approves and breaks down a product's grooming" above limits the grooming write
+routes to the product's current team, and [../process/grooming.md](../process/grooming.md), "Product teams do not see
+each other's grooming", says a read by someone who is not on that product's team fails closed: the grooming is not
+found. `GET /api/products/:id/grooming` checks the team kept in the product's grooming record when it was proposed, not
+the product's current team.
+
+Checked on December 21, 2026 at about 8:57 AM MST on `main` at `3d5714a`, with the portal started as it runs, with no
+factory configured and the development sign-in on, on a new data folder. Pantry List was registered with the team
+`pat.po` (product owner), `tl.lee` (tech lead), `dee.sign` (designer), `dev.dan` (developer) and `quinn.qa` (QA).
+`pat.po` proposed grooming from the PRD (201), approved epic 1 (201, counted) and broke it down (200). Every team member
+read the grooming with `GET /api/products/pantry-list/grooming` (200); `other.po`, `admin.ann` and `new.ned`, not on the
+team, got 404 `grooming_not_found`, and a request with no sign-in got 401. `pat.po` then changed the team to `pat.po`,
+`dee.sign`, `dev.dan` and `new.ned` (tech lead), removing `tl.lee` and `quinn.qa`. Afterwards:
+
+- `GET /api/products/pantry-list/grooming` as `tl.lee` or `quinn.qa`, removed from the team, still answered 200 with the
+  proposal, its epics and the breakdown of epic 1, although `GET /api/products/pantry-list/items/epic-1` answered 404
+  `product_not_found` to them and their propose and epic approve requests answered 404 `product_not_found`.
+- `GET /api/products/pantry-list/grooming` as `new.ned`, added to the team, answered 404 `grooming_not_found`, although
+  `GET /api/products/pantry-list/items/epic-1` answered 200 to `new.ned`.
+- After a portal restart on the same data folder, the same held.
+
+The same happened on a portal pointed at a local factory fake with factory sign-in, with `user:tl-lee` and
+`user:quinn-qa` removed and `user:new-ned` added.
+
+The intended behavior:
+
+1. `GET /api/products/:id/grooming` is answered for a signed-in member of the product's current team, the team the
+   product has now, the same people who may read and change its grooming items and propose, approve an epic or break
+   down an epic for it.
+2. A signed-in person who is not on the product's current team, including someone removed from the team after the
+   grooming was proposed, a fleet admin who is not on it and a recorded owner who is not on it, gets HTTP 404
+   `grooming_not_found`, the same answer as someone who was never on the team.
+3. A signed-in person added to the team after the grooming was proposed reads it (HTTP 200), like the other current
+   team members.
+4. A request with no sign-in still gets HTTP 401 `unauthorized` ("sign in required"). A product with no grooming still
+   answers 404 `grooming_not_found` to a team member, and an unknown product still answers 404 `product_not_found`.
+5. Reading does not change the grooming record or the saved approvals.
+6. This holds the same way on a portal with no factory configured and on a portal pointed at a factory, and after a
+   portal restart.
