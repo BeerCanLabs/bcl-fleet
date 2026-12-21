@@ -235,9 +235,11 @@ product's maps, the portal refreshes an unfinished revision request from `GET /a
 reader's factory authorization. When the run is `DONE`, the portal reads the intent map from the result the
 way section 3 does and checks it. It then picks the revised map for this map id: the returned epic map whose epic number is the map id's
 number (`epic-<n>`). When no returned epic map has that number, it uses the only returned epic map, if there
-is one and the reply has no initiative map, only when that epic map does not name a different epic: it has no
-epic number, or its epic id is the stored map's epic id. A returned epic map that names a different epic is not
-stored. The revised
+is one and the reply has no initiative map, only when that epic map does not name a different epic. It names a
+different epic when its epic number differs from the map id's number, or, when it has no epic number, when its
+epic id differs from the stored map's epic id. A returned epic map that names a different epic is not stored.
+When the map cannot be identified either way (no epic number and no epic id to compare), the only returned
+epic map is taken as this epic's revision. The revised
 map is stored unchanged as the next revision of that map, published by Archie, with a summary that names the
 factory run. The comments that were sent are marked sent. A finished run is stored once, even when several
 pages read it at the same moment.
@@ -249,6 +251,9 @@ No revision is published, and the comments stay unsent so the team can send them
   epic map names a different epic);
 - the factory says the run does not exist (404) when the portal reads it: the request is recorded as failed,
   so the map is not left waiting and the comments can be sent again;
+- the factory refuses to show the run (403) to the team member who reads it: the request is recorded as
+  failed, so the map is not left waiting and the comments can be sent again. If the factory cannot be reached,
+  the request stays pending and is read again the next time the map page or the revisions are read;
 - the map was locked by approval, or a newer revision was stored, while Archie was working: the request is
   recorded as not applied, and the newer or approved revision is unchanged.
 
