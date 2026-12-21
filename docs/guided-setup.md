@@ -125,11 +125,11 @@ records the factory identity of each person who signs in (the identity only, no 
 
 ## Fleet admin check
 
-The portal decides who is a fleet admin with its `isAdmin` check. The portal process still sets that check
-to a stub that treats every signed-in person as a fleet admin, so on a portal started that way every
-signed-in person can see and change fleet configuration in the chat. The routes themselves refuse unsigned
-requests (401) and refuse a signed-in person the check rejects (403). A real fleet admin list is not part
-of this slice.
+The portal decides who is a fleet admin with its `isAdmin` check. The routes themselves refuse unsigned
+requests (401) and refuse a signed-in person the check rejects (403). On a portal pointed at a factory
+(`PORTAL_FACTORY_URL`), the portal process no longer uses the stub: a fleet admin is a factory admin, or a
+person named in `PORTAL_FLEET_ADMINS`, as described below. Only when no factory is configured (local
+development) does the portal process keep the stub that treats every signed-in person as a fleet admin.
 
 **A fleet admin is a factory admin (intent, December 20, 2026).** Fleet configuration decides how the fleet
 works for every product, so the portal should treat as a fleet admin only a person the factory itself treats
