@@ -677,3 +677,49 @@ The fix: when a grooming propose, epic approval, item approval or item version c
 items or approvals, those items and approvals are put back as they were, in memory and in `approvals.json`, and the failure
 is still answered. A breakdown is added to the kept grooming record only after the record is written. An `approvals.json`
 that cannot be read stops the portal with exit code 1 and one plain message naming the file, and the file is left unchanged.
+
+## Deploy freezes, small-work requests and review rounds survive a portal restart
+
+GA gap 14 says a product registered through the Product Portal stays registered when the portal restarts, so its kept
+drafts, maps, Archie sessions and approvals can still be opened and the GA acceptance test can continue
+([ga.md](ga.md), "Remaining GA gaps"). Registered products, drafts, maps, grooming records and recorded approvals are
+kept in the portal data folder ([../portal/README.md](../portal/README.md), "Registered products survive a restart").
+A product's deploy freeze, its small-work requests and its review rounds are not.
+
+Checked on December 21, 2026 at about 7:37 AM MST on `main` at `10f0172`, with the portal started as it runs, with no
+factory configured and the development sign-in on, on a new data folder:
+
+- Pantry List was registered. `POST /api/small-work` with "Fix the checkout button" and with "Fix a typo" answered 201
+  for two requests of `pantry-list`. `POST /api/small-work/<id>/size-check` on the first answered 200, status `sized`.
+- `PUT /api/start-state/pantry-list` with `{"deployFreeze":true}` answered 200 `{"productId":"pantry-list","deployFreeze":true}`.
+  `POST /api/small-work/<id>/start` on the first request answered 200 with status `waiting`, because of the freeze.
+- `POST /api/products/pantry-list/review-rounds` twice answered 201, rounds 1 and 2.
+- After the portal process was stopped and started again on the same data folder, and the person signed in again, the
+  product still opened (HTTP 200), but `GET /api/start-state/pantry-list` answered 200
+  `{"productId":"pantry-list","deployFreeze":false}`, `GET /api/small-work` answered 200 `[]`,
+  `GET /api/small-work/<id>` for each request answered 404 `request_not_found`, and
+  `GET /api/products/pantry-list/review-rounds` answered 200 `[]`. A new review round then started again at round 1.
+- The same loss happened on a portal pointed at a local factory fake, with factory sign-in.
+
+The running portal keeps deploy freezes in an `InMemoryProductStartState`, small-work requests in an
+`InMemorySmallWorkStore`, and review rounds in a `Map` in `portal/src/server.ts`. A lost deploy freeze matters most: after
+a restart, small work that the freeze was holding can start.
+
+The intended behavior:
+
+1. On the running portal, a product's deploy freeze, set or cleared with `PUT /api/start-state/:productId`, is kept in
+   the portal data folder (`PORTAL_DATA_DIR`, default `.portal-data`) and is still set after a restart, so Flow's start
+   check still makes small work for that product wait.
+2. Small-work requests submitted with `POST /api/small-work`, with their size checks, start checks, status and backlog
+   flag, are kept in the portal data folder and are still there after a restart, with the same ids, so they can still be
+   read, size-checked and started.
+3. A product's review rounds, started with `POST /api/products/:id/review-rounds`, are kept in the portal data folder and
+   are still listed in the same order after a restart, and the next round continues the count.
+4. A change counts only when it is written to the data folder. If the write fails, the change is undone and the request
+   fails, so what the portal shows and what the files hold stay the same.
+5. A kept file that cannot be read stops the portal at start with one plain message naming the file, and the file is left
+   unchanged, the same way a `products.json` or `approvals.json` that cannot be read does.
+6. A portal started without a data folder, as the tests do, keeps deploy freezes, small-work requests and review rounds in
+   memory as before.
+7. Who may read or change them does not change.
+8. Sign-in sessions are still kept in memory, so a restart still signs everyone out, as before.
