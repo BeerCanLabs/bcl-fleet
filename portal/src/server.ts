@@ -15,6 +15,8 @@ import { type ConfigStore, ConfigResolver, FileConfigStore, InMemoryLastResolved
 import { resolveConfig, uxDesignerEnabled, type ConfigOverrides } from './config/schema.ts';
 import { gateQaResult } from './qa/gate.ts';
 import { type ReviewRoundRecord, startReviewRound } from './config/review-round.ts';
+import { FileReviewRoundStore, InMemoryReviewRoundStore } from './config/review-rounds-store.ts';
+import { KeptFileError } from './kept-file.ts';
 import { FileProductRegistry, InMemoryProductRegistry, RegistryFileError, slugify, type FlowRunRecord, type Product } from './registry/product.ts';
 import { type TeamMember } from './registry/product.ts';
 import { GroomingWorkspace } from './grooming/workspace.ts';
@@ -33,8 +35,8 @@ import type { ApprovalInput } from './approval/count.ts';
 import { type IdentityApp, identitiesFor, installLinks } from './github/identities.ts';
 import { type InstallationInspector, validateRepos } from './github/validate.ts';
 import type { ProductRegistry } from '../../access/interface.ts';
-import { InMemorySmallWorkStore } from './triage/store.ts';
-import { InMemoryProductStartState } from './triage/product-state.ts';
+import { FileSmallWorkStore, InMemorySmallWorkStore } from './triage/store.ts';
+import { FileProductStartState, InMemoryProductStartState } from './triage/product-state.ts';
 import { DEFAULT_FALLBACK_PRODUCT_ID, recordSizeCheck, startSmallWork, submitSmallWork } from './triage/triage.ts';
 import type { SizeAssessment } from './triage/size.ts';
 import {
@@ -168,6 +170,8 @@ export interface PortalDeps {
   startCheckModules?: StartCheckModule[];
   /** Per-product deploy freeze. Defaults to an in-memory store with no product frozen. */
   productStartState?: InMemoryProductStartState;
+  /** Review rounds started for each product. Defaults to an in-memory store. */
+  reviewRounds?: InMemoryReviewRoundStore;
   billing?: BillingStoreLike;
   estimates?: EstimateStoreLike;
   factory?: unknown;
@@ -818,7 +822,7 @@ function chatPlan(settings: FleetAdminSettings, input: { name: string; scope_id:
 
 export function createPortal(deps: PortalDeps) {
   const resolver = new ConfigResolver(deps.configs, deps.lastResolved ?? new InMemoryLastResolvedLog());
-  const rounds = new Map<string, ReviewRoundRecord[]>();
+  const rounds = deps.reviewRounds ?? new InMemoryReviewRoundStore();
 
   const smallWork = deps.smallWork ?? new InMemorySmallWorkStore();
   const productLookup = deps.productLookup ?? deps.registry;
@@ -2315,19 +2319,18 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       }
       if (req.method === 'POST' && parts[3] === 'review-rounds') {
         const payload = (await body(req)) as { bytes?: number; lines?: number; files?: string[]; round?: number };
-        const history = rounds.get(id) ?? [];
+        const history = rounds.history(id);
         const record = await startReviewRound(
           resolver,
           id,
           { bytes: payload.bytes ?? 4_000, lines: payload.lines, files: payload.files },
           payload.round ?? history.length + 1,
         );
-        history.push(record);
-        rounds.set(id, history);
+        rounds.add(id, record);
         return send(res, 201, record);
       }
       if (req.method === 'GET' && parts[3] === 'review-rounds')
-        return send(res, 200, rounds.get(id) ?? []);
+        return send(res, 200, rounds.history(id));
       if (req.method === 'GET' && parts[3] === 'install-links')
         return send(res, 200, installLinks(deps.apps, identitiesFor(config.agents.optional, uxDesignerEnabled(config)), () => randomUUID()));
       if (req.method === 'GET' && parts[3] === 'checks')
@@ -2447,7 +2450,24 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     inspector: unconfiguredInspector,
     actor: () => 'local-dev',
     modules: (process.env.PORTAL_MODULES ?? '').split(',').map((s) => s.trim()).filter(Boolean),
-    smallWork: new InMemorySmallWorkStore(),
+    // Deploy freezes, small-work requests and review rounds are kept in the data folder, so a restart keeps them
+    // (docs/guided-setup.md, "Deploy freezes, small-work requests and review rounds survive a portal restart").
+    ...(() => {
+      try {
+        return {
+          smallWork: new FileSmallWorkStore(dataDir),
+          productStartState: new FileProductStartState(dataDir),
+          reviewRounds: new FileReviewRoundStore(dataDir),
+        };
+      } catch (err) {
+        // A kept file the portal cannot read: stop with a plain message, and leave the file unchanged.
+        if (err instanceof KeptFileError) {
+          console.error(err.message);
+          process.exit(1);
+        }
+        throw err;
+      }
+    })(),
     fallbackProductId: process.env.PORTAL_FALLBACK_PRODUCT_ID ?? DEFAULT_FALLBACK_PRODUCT_ID,
     fleet,
     repoCreator: unconfiguredRepoCreator,
@@ -2464,7 +2484,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     // Local development (no factory): every signed-in person is a fleet admin. Pointed at a factory: a fleet admin
     // is a factory admin, or a person named in PORTAL_FLEET_ADMINS (docs/guided-setup.md, "Fleet admin check").
     ...(process.env.PORTAL_FACTORY_URL?.trim() ? {} : { isAdmin: () => true }),
-    productStartState: new InMemoryProductStartState(),
     roleAgents: (() => {
       const costNsLoaded = fleet.modules.get('cost');
       const parse = costNsLoaded && typeof costNsLoaded.parseRoleAgents === 'function'
