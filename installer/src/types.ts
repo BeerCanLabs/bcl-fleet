@@ -91,6 +91,11 @@ export interface LiveState {
    * with the reason (an HTTP status, or that the factory did not answer). Absent when every read was answered.
    */
   appReadsUnconfirmed?: Record<string, string>;
+  /**
+   * Of the agents in `appReadsUnconfirmed`, those whose installations read answered 404 while the factory answered
+   * that the agent is not there. `install` and `upgrade` create such an agent, which then has no GitHub App yet.
+   */
+  appReadsAgentAbsent?: Record<string, true>;
 }
 
 export interface LastApplied {

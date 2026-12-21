@@ -122,28 +122,37 @@ export async function listChatSurfaces(t: FactoryTransport, fallback: string[]):
 }
 
 async function readAgent(t: FactoryTransport, id: string): Promise<LiveAgent | undefined> {
+  return (await readAgentPresence(t, id)).agent;
+}
+
+/**
+ * The agent, and whether the factory answered that it is not there (its record answered 404, or the agent list was
+ * read and does not include it). When neither read answered, the agent is not known to be missing.
+ */
+async function readAgentPresence(t: FactoryTransport, id: string): Promise<{ agent?: LiveAgent; absent: boolean }> {
   const recR = await t.request('GET', `/api/v1/registry/agents/${encodeURIComponent(id)}`);
-  if (recR.status === 404) return undefined;
+  if (recR.status === 404) return { absent: true };
   if (recR.status !== 200) {
     const list = await t.request('GET', '/api/v1/agents');
     const found = listOf(list.body).map(rec).find((a) => a.id === id);
-    if (!found) return undefined;
+    if (!found) return { absent: list.status === 200 };
   }
   const recordBody = recR.status === 200 ? rec(recR.body) : { id };
   const pol = await t.request('GET', `/api/v1/agents/${encodeURIComponent(id)}/policy?include=revision`);
   const models = await t.request('GET', `/api/v1/agents/${encodeURIComponent(id)}/models`);
   const skills = await t.request('GET', `/api/v1/agents/${encodeURIComponent(id)}/skills`);
-  return {
+  const agent: LiveAgent = {
     record: { id, name: typeof recordBody.name === 'string' ? recordBody.name : undefined, soul: typeof recordBody.soul === 'string' ? recordBody.soul : undefined },
     policy: pol.status === 200 ? rec(pol.body) : {},
     models: models.status === 200 ? rec(models.body) as LiveAgent['models'] : undefined,
     skills: listOf(skills.body).map((s) => ({ id: String(rec(s).id ?? rec(s).skillId ?? ''), version: String(rec(s).version ?? '') })).filter((s) => s.id),
   };
+  return { agent, absent: false };
 }
 
-type AppRead = { app?: LiveApp; unconfirmed?: string };
+type AppRead = { app?: LiveApp; unconfirmed?: string; agentAbsent?: boolean };
 
-async function readApp(t: FactoryTransport, id: string, agentFound: boolean): Promise<AppRead> {
+async function readApp(t: FactoryTransport, id: string, agentFound: boolean, agentAbsent = false): Promise<AppRead> {
   let r: Awaited<ReturnType<FactoryTransport['request']>>;
   try {
     r = await t.request('GET', `/api/v1/keymaster/agents/${encodeURIComponent(id)}/github-app/installations`);
@@ -152,7 +161,7 @@ async function readApp(t: FactoryTransport, id: string, agentFound: boolean): Pr
   }
   // A refused or failed read does not say the app is missing (docs/it/install-path.md, "A GitHub App read the
   // factory refuses or cannot answer"). A 404 is no app only when the agent was found on the factory.
-  if (r.status === 404) return agentFound ? {} : { unconfirmed: 'HTTP 404, and the agent was not found on the factory' };
+  if (r.status === 404) return agentFound ? {} : { unconfirmed: 'HTTP 404, and the agent was not found on the factory', ...(agentAbsent ? { agentAbsent: true } : {}) };
   if (r.status !== 200) {
     return { unconfirmed: `HTTP ${r.status}${r.status === 401 || r.status === 403 ? ', refused' : ''}` };
   }
@@ -211,13 +220,15 @@ export async function readLive(t: FactoryTransport, agentIds: string[]): Promise
   const apps: LiveState['apps'] = {};
   const secrets: LiveState['secrets'] = {};
   const appReadsUnconfirmed: Record<string, string> = {};
+  const appReadsAgentAbsent: Record<string, true> = {};
   for (const id of agentIds) {
-    const agent = await readAgent(t, id);
+    const { agent, absent } = await readAgentPresence(t, id);
     if (agent) agents[id] = agent;
-    const read = await readApp(t, id, Boolean(agent));
+    const read = await readApp(t, id, Boolean(agent), absent);
     const app = read.app;
     if (app) apps[id] = app;
     if (read.unconfirmed) appReadsUnconfirmed[id] = read.unconfirmed;
+    if (read.agentAbsent) appReadsAgentAbsent[id] = true;
     secrets[id] = await readSecrets(t, id);
     // The factory lists only declared credentials, and GitHub App secrets are not declared, so a configured
     // GitHub App (its slug is stored with the id and private key) counts its id and private key as present.
@@ -228,7 +239,7 @@ export async function readLive(t: FactoryTransport, agentIds: string[]): Promise
   }
   const helpersR = await t.request('GET', '/api/v1/registry/subagents');
   const helpers = helpersR.status === 200 ? listOf(helpersR.body).map((h) => String(rec(h).id ?? h)).filter(Boolean) : [];
-  return { live: { agents, helpers, apps, secrets, appReadsUnconfirmed }, catalog };
+  return { live: { agents, helpers, apps, secrets, appReadsUnconfirmed, appReadsAgentAbsent }, catalog };
 }
 
 export async function factoryRelease(t: FactoryTransport): Promise<string | undefined> {

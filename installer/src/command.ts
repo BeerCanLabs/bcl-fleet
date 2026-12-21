@@ -286,7 +286,7 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
     defaultModel, autoModels: true,
   });
   const report: Record<string, unknown> = { command: o.command, plan };
-  const appPermissions = checkAppPermissions(definition, answers.company, live);
+  const appPermissions = checkAppPermissions(definition, answers.company, live, { createsMissingAgents: true });
   if (!o.json) out(io, renderPlan(plan));
   if (o.planOnly || plan.summary.blocked) {
     if (!o.planOnly) err(io, 'The plan has a failing check; nothing was written.\n');

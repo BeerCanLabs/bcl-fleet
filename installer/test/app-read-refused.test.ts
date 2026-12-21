@@ -176,3 +176,42 @@ test('an installations read whose connection is dropped is could not be confirme
     } finally { await closeProxy(p); }
   });
 });
+
+// Review of #150: on a first install the agents are not on the factory yet, and install creates them.
+for (const shapes of [true, false]) {
+  test('review of #150: a first install with every read allowed keeps "create the GitHub App" (real Keymaster shapes: ' + shapes + ')', async () => {
+    await withFactory({ realKeymasterShapes: shapes }, async (f) => {
+      const e = env();
+      const first = await oneCommand(f.url, e);
+      assert.equal(first.code, 4, first.out);
+      for (const r of ROLES) assert.match(first.out, new RegExp('- create the GitHub App for acme-' + r));
+      assert.doesNotMatch(first.out, /GitHub App again/);
+      assert.match(first.out, /none\s+acme-flow: no GitHub App is configured/);
+      assert.doesNotMatch(first.out, /could not be confirmed, because the factory did not report them/);
+    });
+  });
+
+  test('review of #150: a first installer-cli install with every read allowed keeps "create the GitHub App" (real Keymaster shapes: ' + shapes + ')', async () => {
+    await withFactory({ realKeymasterShapes: shapes }, async (f) => {
+      const e = env();
+      const first = await run(['install', '--url', f.url, '--yes'], e);
+      assert.equal(first.code, 4, first.out);
+      for (const r of ROLES) assert.match(first.out, new RegExp('needs\\s+github-app\\s+acme-' + r + '\\s+create the GitHub App for acme-' + r));
+      assert.doesNotMatch(first.out, /GitHub App again/);
+      assert.match(first.out, /none\s+acme-thanos: no GitHub App is configured/);
+    });
+  });
+}
+
+test('review of #150: upgrade that recreates an agent the factory answered is not there keeps "create the GitHub App" for it', async () => {
+  await withFactory({ realKeymasterShapes: true }, async (f) => {
+    const e = env();
+    await installed(f, e);
+    f.agents.delete('acme-tessa');
+    const st = await run(['status', '--url', f.url], e);
+    assert.match(st.out, /unknown\s+acme-tessa: the factory did not report the GitHub App \(HTTP 404, and the agent was not found on the factory\)/);
+    const plan = await run(['upgrade', '--url', f.url, '--plan-only'], e);
+    assert.match(plan.out, /create the GitHub App for acme-tessa/);
+    assert.doesNotMatch(plan.out, /acme-tessa's GitHub App again/);
+  });
+});

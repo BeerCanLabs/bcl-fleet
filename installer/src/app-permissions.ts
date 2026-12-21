@@ -35,12 +35,18 @@ function missingAcross(required: GitHubPermissions, installations: Array<Record<
   return Object.keys(required).map((k) => `${k}:${required[k as keyof GitHubPermissions]}`).filter((m) => missing.has(m));
 }
 
-export function checkAppPermissions(definition: FleetDefinition, company: string, live: LiveState): AppPermissionCheck[] {
+export function checkAppPermissions(
+  definition: FleetDefinition,
+  company: string,
+  live: LiveState,
+  /** `install` and `upgrade` create an agent the factory answered is not there; that agent has no GitHub App yet (review of #150). */
+  opts: { createsMissingAgents?: boolean } = {},
+): AppPermissionCheck[] {
   return selectedRoles(definition).filter((r) => r.github).map((role) => {
     const id = agentId(company, role.role);
     const app = live.apps[id];
     if (!app) {
-      const why = live.appReadsUnconfirmed?.[id];
+      const why = opts.createsMissingAgents && !live.agents[id] && live.appReadsAgentAbsent?.[id] ? undefined : live.appReadsUnconfirmed?.[id];
       if (why) {
         return {
           id, role: role.role, state: 'read-unconfirmed' as const, missing: [],
