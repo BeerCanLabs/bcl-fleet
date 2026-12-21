@@ -494,7 +494,18 @@
     askFleet('company');
   }
 
+  // A recap whose cloud target is set to something other than aws or gcp (for example azure, kept in the
+  // browser session from before the settings refused it) cannot be saved, so ask which cloud again instead.
+  function cloudCannotBeSaved() {
+    var t = f && f.cloud ? f.cloud.target : '';
+    return !!t && !CLOUD_NAMES[t];
+  }
   function fleetRecap() {
+    if (cloudCannotBeSaved()) {
+      changing = false;
+      say('The cloud in these answers is "' + f.cloud.target + '", which can no longer be saved. Pick AWS or Google Cloud (GCP).');
+      return askFleet('cloud');
+    }
     step = 'fleet:recap';
     progress('fleet');
     saveAnswers();

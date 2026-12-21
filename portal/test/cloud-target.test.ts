@@ -118,3 +118,14 @@ test('guided setup does not offer to keep a saved cloud target other than aws or
   assert.doesNotMatch(page, /azure/i);
   assert.match(page, /aws or gcp/);
 });
+
+test('the fleet configuration recap asks which cloud again instead of offering Save while its cloud target is not aws or gcp', async () => {
+  const { server, base } = await withPortal();
+  try {
+    const js = await (await fetch(base + '/ui/flow-client.js')).text();
+    // The guard runs at the start of the recap, which a resumed session also reaches.
+    assert.match(js, /function cloudCannotBeSaved\(\) \{\s*var t = f && f\.cloud \? f\.cloud\.target : '';\s*return !!t && !CLOUD_NAMES\[t\];/);
+    assert.match(js, /function fleetRecap\(\) \{\s*if \(cloudCannotBeSaved\(\)\) \{[\s\S]*?return askFleet\('cloud'\);/);
+    assert.match(js, /if \(k === 'recap' \|\| !FLEET\[k\]\) return fleetRecap\(\);/);
+  } finally { server.close(); }
+});
