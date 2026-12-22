@@ -302,3 +302,38 @@ Not yet run against Archie on a deployed factory.
   is always sent. If even `SKILL.md` and the PRD do not fit, the portal does not call the factory and records the
   Archie run as failed, saying the PRD and the intent map skill are too large to send.
 - The Archie run records the intent map commit and version sent.
+
+## 8. Syncing the intent map also updates the published fleet definition (intent, December 21, 2026)
+
+The review of [PR #172](https://github.com/BeerCanLabs/bcl-fleet/pull/172) left this open.
+
+**Intent.**
+
+- When `node scripts/sync-intent-map.mjs` moves `skills/intent-map` to a newer `BeerCanLabs/intent-map` commit, it
+  updates every place the fleet names the intent map version and commit: `skills/intent-map/SOURCE.md`,
+  `installer/src/definition.ts` and the factory manifest `factory/intent-map/skill.yaml`, and also the published
+  fleet definition `installer/artifacts/fleet-definition-0.1.0.json`. A fresh install reads that published file
+  first (`installer/src/command.ts`, `resolveDefinitionAsSaved`), so it must list the same intent map version for
+  Archie as the builder (`buildDefinition`).
+- The published file is rewritten from the builder, keeping the `bclFleetCommit` it already records, so
+  `installer/test/definition.test.ts` ("published artifact matches the builder for version 0.1.0") still passes
+  after a sync.
+- When the vendored copy is already the latest but the published definition, `installer/src/definition.ts` or the
+  factory manifest names a different intent map version (or, for the latter two, a different commit), a sync
+  without `--check` brings them back in line.
+- `node scripts/sync-intent-map.mjs --check` also checks that the published definition, `installer/src/definition.ts`
+  and the factory manifest agree with the vendored skill's version and commit. It exits 3 and names each file that
+  disagrees, even when the vendored copy is the latest `main`.
+
+**Before, on `main` at `929989c`, December 21, 2026.** A copy of `main` was synced with
+`node scripts/sync-intent-map.mjs --source <folder>` from a local clone of the vendored skill whose `main` had one
+newer commit that changes `adapters/github-issues/skill.yaml` from `version: 3.0.0` to `version: 3.1.0`.
+
+- The sync updated `skills/intent-map/SOURCE.md`, `installer/src/definition.ts`
+  (`INTENT_MAP_SKILL` version `3.1.0`) and `factory/intent-map/skill.yaml` (`version: 3.1.0`).
+- `installer/artifacts/fleet-definition-0.1.0.json` still listed `intent-map` `3.0.0` for Archie, so a fresh
+  install reading it would ask the factory for `3.0.0`.
+- `buildDefinition` then built Archie with `intent-map` `3.1.0` while the published file had `3.0.0`, and
+  `installer/test/definition.test.ts` failed.
+- `--check` after that sync printed "skills/intent-map is up to date." and exited 0, although the published
+  definition disagreed.
