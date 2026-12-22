@@ -752,3 +752,129 @@ The suites, run one after another after `npm ci`, as user id 1000, on `87437ed` 
 installer 144 of 144, Thanos 31 of 31, fleet 73 of 73, portal 743 of 743, QA 30 of 30, and the installer, portal and
 QA typechecks passed.
 
+
+## GCP service-account keys in Keymaster, and partial secret echoes (December 21, 2026)
+
+This closes the two gaps left open by [PR #171](https://github.com/BeerCanLabs/bcl-fleet/pull/171) ("Credentials held
+in Keymaster" above): on GCP, a `keymaster:` credential could only be an access token, not a service-account key
+(decision 3 and "Still open"), and a cloud that echoed only part of a delivered secret could leak that part
+(item 6: "A truncated echo that shows only part of a value is covered only where the part is a whole field of the
+AWS JSON value").
+
+### What is on `main` today
+
+On `main` at `d4a3f39`, read on December 21, 2026 at about 8:20 PM MST:
+
+- A GCP `keymaster:` credential delivered as a service-account JSON key (`"type": "service_account"`) is refused:
+  `check` reports **not reachable**, "its value is not a Google access token (a service account key file is not
+  used, because gcloud and Terraform would need it written to a file)".
+- Redaction (`thanos/src/secrets.ts`) replaces a delivered value, its URL-encoded and JSON-escaped forms, each
+  field of an AWS JSON value and its encoded forms, and known secret shapes. Any shorter piece of a delivered value,
+  such as one line of a private key, the first or last part of a token, or a piece cut out of the middle, is not
+  replaced.
+
+### Intent
+
+**1. A GCP `keymaster:` credential can be a service-account key or an access token.**
+
+- Thanos decides the form from the delivered value:
+  - A JSON object whose `type` is `service_account` is a service-account key.
+  - A JSON object with an `access_token` field, or a value that is not JSON, is an access token, as before.
+- A service-account key must have `client_email` and `private_key` as non-empty strings, and `private_key` must
+  be an RSA private key in PEM form (PKCS#8 `BEGIN PRIVATE KEY` or PKCS#1 `BEGIN RSA PRIVATE KEY`). `token_uri`,
+  when present, must be a string. Anything else is **not reachable**, "its value is not a usable Google
+  service-account key (...)" naming what is missing or wrong, without repeating the value.
+- From a usable key, Thanos mints a short-lived OAuth2 access token himself, the way Google's own libraries do:
+  he builds a JWT with header `{"alg":"RS256","typ":"JWT"}` and claims `iss` = `client_email`,
+  `scope` = `https://www.googleapis.com/auth/cloud-platform`, `aud` = the token endpoint, `iat` = now and
+  `exp` = now + 1 hour, signs it with the key's `private_key` (RS256), and sends
+  `POST <token endpoint>` with the form body
+  `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=<JWT>`. The answer's `access_token` is the
+  minted token.
+- The token endpoint is the key's `token_uri`, or `https://oauth2.googleapis.com/token` when the key has none.
+  Thanos sends the signed assertion only to `https://oauth2.googleapis.com/token`, or to an `http` or `https`
+  address on this machine (`127.0.0.1`, `[::1]` or `localhost`), which is how tests stand in for Google. Any other
+  `token_uri` is refused as not a usable key, so a key cannot make Thanos send its assertion to another host.
+  For tests, the environment variable `BCL_THANOS_GCP_TOKEN_ENDPOINT` replaces the endpoint with a local stand-in.
+- The minted token is used exactly as a delivered access token is: `CLOUDSDK_AUTH_ACCESS_TOKEN` for gcloud and
+  `GOOGLE_OAUTH_ACCESS_TOKEN` for Terraform, in the child process environment only. The key is never written to a
+  file. The token is minted once per Thanos command and reused by every cloud CLI call in that command.
+- Every Thanos command that runs a cloud CLI (`check`, `readiness`, `plan`, `apply`, `deploy`, `destroy`,
+  `cicd`) uses the key the same way.
+- When the token endpoint cannot be reached, answers with an error status, or answers without an `access_token`,
+  the credential is **not reachable**: `check` says "GCP did not give an access token for the service-account key
+  in the Keymaster credential <ref> ..." with the HTTP status or the network error, and readiness reports
+  **Not reachable**. The endpoint's answer body is not repeated, because it can echo the request.
+- When the private key cannot sign (for example it is damaged), the credential is **not reachable** with "the
+  private_key of the service-account key could not sign", without repeating it.
+
+**2. No fallback to the machine's own Google credentials.**
+
+- For a GCP `keymaster:` reference, the child process environment never carries the machine's Google credentials:
+  Thanos removes `GOOGLE_APPLICATION_CREDENTIALS`, `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE` and any
+  `CLOUDSDK_AUTH_ACCESS_TOKEN` or `GOOGLE_OAUTH_ACCESS_TOKEN` the machine had, and points
+  `GCE_METADATA_HOST` and `GCE_METADATA_IP` at `127.0.0.1:9`, where nothing answers, so gcloud and Terraform
+  cannot pick up a service account from the metadata server or from `~/.config/gcloud` application default
+  credentials. Only the delivered token, or the token minted from the delivered key, is given to them.
+- When the key is missing, refused, unusable, or no token could be minted, Thanos does not run the cloud CLI at all.
+
+**3. Redaction of full and partial secret echoes.**
+
+Everything Thanos shows or records from a cloud CLI (stdout and stderr), and the deploy record posted on a pull
+request, is scrubbed. For every delivered Keymaster value, Thanos remembers these **secret pieces**, in memory only:
+
+- the delivered value itself, and each field of it that is a secret when it is a JSON object: for AWS
+  `aws_access_key_id`, `aws_secret_access_key` and `aws_session_token`; for GCP `access_token`,
+  `private_key`, `private_key_id` and `client_id`. `client_email` and `project_id` are names, not secrets,
+  and are not treated as secret pieces;
+- a token minted from a service-account key, and the signed JWT assertion sent to mint it;
+- for a PEM private key: the key with real line breaks, the key with the line breaks written as `\n` (as inside
+  JSON), the key with the line breaks written as `\\n`, and each line of the key body (the base64 lines between
+  the `BEGIN` and `END` lines) on its own;
+- for each of those, its URL-encoded forms (percent-encoded with `%XX` in either letter case, or a space as `+`)
+  and its JSON-escaped form, as before.
+
+Then, in the text being scrubbed:
+
+1. Every whole occurrence of a remembered piece, and every known secret shape, is replaced as before.
+2. **Partial echoes.** A run of characters in the text is replaced with `[redacted]` when it is the same as a
+   contiguous part of a remembered secret piece and it is long enough to be a real piece of that secret:
+   - at least **12 characters**, when the run is made only of letters, digits and the characters
+     `+ / = _ - . %` (the characters tokens, keys and their encodings use), or
+   - at least **8 characters** and containing at least one digit, when the run starts where a word starts and ends
+     where a word ends in the text (so it is a whole word, or several whole words), for example a slice of a secret
+     that contains a space.
+   The run is made as long as it can be while it still matches a part of a secret piece. A run is not extended into
+   characters next to it that are not part of the secret.
+3. Runs shorter than these limits are left alone, because short pieces of a secret (for example 4 or 6 characters)
+   look like ordinary text, and replacing them would corrupt normal output.
+
+Consequences and limits, stated plainly:
+
+- One line of a private key body, a prefix or suffix of a token, a piece from the middle, and a piece of an encoded
+  form are replaced when they meet the length rule above.
+- Ordinary words and sentences are kept. A normal word is rarely 12 characters of token characters that also
+  appear inside a delivered secret, and a whole word of 8 or more characters with a digit is replaced only when it
+  really is part of a delivered secret.
+- A piece shorter than 8 characters, or a piece of 8 to 11 characters that is not a whole word with a digit, can
+  still appear. That is the chosen trade-off between leaking short fragments and corrupting normal output.
+- The scrubbing can only find pieces of secrets Thanos was given. It does not find a secret Thanos never saw.
+
+### Before, on `main` at `d4a3f39`
+
+Run on December 21, 2026 at 8:17 PM MST, with a fake `gcloud` standing in for GCP and a freshly generated test RSA
+key (not a real credential) inside a service-account JSON key delivered in `GCP`:
+
+- `pantry-gcp` recorded on GCP with `keymaster:thanos/gcp`. `node thanos/cli.ts check --product pantry-gcp` answered
+  `"status": "not-reachable"`, "credential reference keymaster:thanos/gcp was delivered by the factory harness in GCP,
+  but its value is not a Google access token (a service account key file is not used, because gcloud and Terraform
+  would need it written to a file); the value is not repeated", and exited 1.
+- Scrubbing, called directly with the same delivered key and a fake access token remembered: the whole token was
+  replaced with `[redacted]`, but a 20-character prefix, a 15-character suffix and a 14-character middle piece of the
+  token came through unchanged; one base64 line of the private key body, and a 20-character piece of such a line,
+  came through unchanged; the JSON-escaped key had only its `BEGIN` line replaced (as a known secret shape) and the
+  body lines after it stayed; and the `private_key_id` field came through unchanged.
+
+### After, on this branch
+
+To be filled in after the build.
