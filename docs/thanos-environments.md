@@ -731,3 +731,24 @@ was refused, the state is **could not confirm**, with a detail that says the Key
 whether the value is stored is not known. It is not counted as an open step. When the registry record could not be
 read but Keymaster answered, Keymaster's list decides as before, because Keymaster lists only declared credentials.
 When neither read answered, the state stays "could not confirm".
+
+Found on `afa6ea2`, at about 7:03 PM MST, with Thanos's fake registry record listing `AWS_ROLE` in `requires` and
+`AWS_ROLE` stored in the fake Keymaster: with the Keymaster credentials read answering HTTP 403 or 500, status and
+upgrade said "declared, not stored  acme-thanos  AWS_ROLE ... no value is stored in Keymaster for him" and
+"open step: 1 Thanos cloud credential(s) not delivered by the factory harness yet", and `status --json` said
+`declared-missing` with one open step. With the Keymaster read answering normally, the same setup said
+"declared and stored".
+
+Fixed on this branch: status, upgrade and install now say "could not confirm  acme-thanos  AWS_ROLE
+keymaster:acme-thanos/aws-role: acme-thanos declares AWS_ROLE, but Keymaster did not answer which credentials it
+holds for him, so whether the value is stored is not known" in that case, and count no open step; `status --json`
+says `unconfirmed` with no open steps. Checked for Keymaster HTTP 401, 403, 404, 500 and 503, for status and
+upgrade, and with the factory cloud unknown (both `AWS_ROLE` and `GCP` could not confirm). When Keymaster answers
+and lists no value, the report still says "declared, not stored". When Thanos's record lists no declared secrets
+(`requires: []`) and the Keymaster read fails, the report still says "not declared", because his record decides
+that. The installer tests add one case for this; it fails on `afa6ea2`.
+
+The suites, run one after another after `npm ci`, as user id 1000, on `87437ed` between 7:06 PM and 7:11 PM MST:
+installer 144 of 144, Thanos 31 of 31, fleet 73 of 73, portal 743 of 743, QA 30 of 30, and the installer, portal and
+QA typechecks passed.
+
