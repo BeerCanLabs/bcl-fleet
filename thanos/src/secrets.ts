@@ -36,9 +36,35 @@ export function assertNoSecrets(value: unknown): void {
   if (kinds.length) throw new SecretRejectedError(kinds);
 }
 
-/** Replace secret-shaped substrings in cloud CLI output before it is shown or recorded. */
+// Values delivered to Thanos at run time (for example a Keymaster credential delivered by the factory harness).
+// Kept in memory only, so they are redacted from output even when they do not look like a known secret shape.
+const delivered = new Set<string>();
+
+/** Encoded forms a cloud CLI can echo a value in: URL-encoded (percent-encoded, or + for a space) and JSON-escaped. */
+function encodedForms(value: string): string[] {
+  const forms = new Set<string>();
+  const pct = encodeURIComponent(value);
+  forms.add(pct);
+  forms.add(pct.replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase()));
+  // Percent-encode every character that is not a letter or digit, as some encoders do.
+  forms.add([...value].map((ch) => (/[A-Za-z0-9]/.test(ch) ? ch : [...new TextEncoder().encode(ch)].map((b) => '%' + b.toString(16).toUpperCase().padStart(2, '0')).join(''))).join(''));
+  for (const f of [...forms]) forms.add(f.replace(/%20/g, '+'));
+  forms.add(JSON.stringify(value).slice(1, -1));
+  forms.delete(value);
+  return [...forms];
+}
+
+export function rememberSecretValue(value: string): void {
+  if (value && value.length >= 6) {
+    delivered.add(value);
+    for (const f of encodedForms(value)) if (f.length >= 6) delivered.add(f);
+  }
+}
+
+/** Replace secret-shaped substrings, and delivered secret values, in cloud CLI output before it is shown or recorded. */
 export function scrub(text: string): string {
   let out = text;
+  for (const v of [...delivered].sort((a, b) => b.length - a.length)) out = out.split(v).join('[redacted]');
   for (const p of PATTERNS) out = out.replace(new RegExp(p.re.source, p.re.flags.includes('g') ? p.re.flags : p.re.flags + 'g'), `[redacted ${p.name}]`);
   return out;
 }

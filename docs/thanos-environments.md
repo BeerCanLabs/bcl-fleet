@@ -35,7 +35,7 @@ Rules:
 - The reference must belong to the cloud: AWS takes `keymaster:`, `aws-profile:`, `env:` or `aws-default`; GCP
   takes `keymaster:`, `gcp-account:`, `env:` or `gcp-default`. A reference for the other cloud is refused when the
   environment is recorded.
-- A `keymaster:` reference cannot be read by these commands. Readiness reports it as **Not checked**, never Ready.
+- A `keymaster:` reference is resolved at run time from where the factory harness delivers it (see "Credentials held in Keymaster" below). When it was not delivered, cannot be used, or the cloud refuses it, readiness reports it as **Not reachable** with the reason, never **Not checked**.
 - When Thanos runs a cloud CLI, he resolves the reference into the child process environment only. He never
   prints it, and cloud CLI output is scrubbed of secret-shaped values before it is shown or recorded.
 - The recommended credential for a real cloud is a **role Thanos assumes** (an AWS IAM role, a GCP service
@@ -463,3 +463,141 @@ or webhook reporting, GCP status, an unreachable GitHub, unreadable comments, CI
   secret holding them. A CI/CD deploy therefore always reported that the credentials were not available and
   posted nothing. `cicd --create` now gives the job the credentials by reference to a secret, and says so when
   it does not.
+
+## Credentials held in Keymaster (December 21, 2026)
+
+GA intent map, Epic 4 "Let Thanos create cloud infrastructure", demo "Use credentials held in Keymaster":
+"On a factory, Thanos's cloud credential lives in Keymaster, so he must be able to use it without anyone copying
+secrets." Demo line: "Record a product environment with a keymaster: credential reference and run thanos check."
+Observable: "Record an environment whose credential reference is keymaster:<agent>/<name>, run node thanos/cli.ts
+check, and see the credential resolved by the factory harness and accepted by the cloud, reported Ready, instead of
+Not checked." Acceptance: "A keymaster: reference is resolved at run time." and "No secret value is printed or
+recorded."
+
+### What is on `main` today
+
+On `main` at `4999ba4`, run on December 21, 2026 at about 4:30 PM MST: a product environment for `pantry-list` was
+recorded on AWS with credential reference `keymaster:thanos/aws-role`. `node thanos/cli.ts check --product
+pantry-list` answered `"status": "not-checked"` with "credential reference keymaster:thanos/aws-role is held in
+factory Keymaster; it is injected into Thanos at run time by the factory harness, which this command cannot read",
+and exited 1. `node thanos/cli.ts readiness --product pantry-list` reported Thanos as **Not checked**. A GCP
+environment with `keymaster:thanos/gcp` answered the same way. The environment record itself holds only the
+reference.
+
+### What Keymaster is, and the decision
+
+Keymaster is the Agent Factory's credentials API (BeerCanLabs/agent-factory `packages/control-plane/src/credentials.ts`,
+library `packages/keymaster`; [access/secrets.md](../access/secrets.md)). Operators paste a value in the console or
+write it with `POST /api/v1/keymaster/agents/<agent>/credentials/<name>`. That API is write-only: it lists which
+credentials are present, but no route ever returns a value. So Thanos cannot, and must not, read a credential out of
+Keymaster over HTTP.
+
+The factory harness delivers a credential held in Keymaster by putting it into the environment of the agent's run.
+On the factory's Docker and process runtimes the agent's declared secrets are bound into the run's environment under
+their secret names; on ECS and Cloud Run the task or service definition injects them from Secrets Manager (AWS) or
+Secret Manager (GCP) as environment variables named after the secret, uppercased with every character other than a
+letter, digit or underscore replaced by `_` (agent-factory `packages/property-manager`). This repo has no Keymaster
+interface of its own, and none is added that reads values.
+
+Decision:
+
+1. `keymaster:<agent>/<name>` means the credential stored in the factory Keymaster under the name `<name>`, for the
+   factory agent `<agent>` (normally `thanos`). The record keeps only this reference.
+2. Thanos reads it where the factory harness delivers it: from its own process environment, in the variable named
+   `<name>` as written, or the variable named by `<name>` uppercased with every character other than a letter, digit
+   or underscore replaced by `_` (so `aws-role` is read from `aws-role` or `AWS_ROLE`). Thanos does not call the
+   Keymaster API and never asks for a value to be copied anywhere.
+3. The value is used in memory only and passed only to the cloud CLI child process environment:
+   - AWS: the value is a JSON object with `aws_access_key_id` and `aws_secret_access_key` (and optionally
+     `aws_session_token`), as AWS writes it; it becomes `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (and
+     `AWS_SESSION_TOKEN`) for the AWS CLI.
+   - GCP: the value is a Google OAuth access token for the service account Thanos uses, or a JSON object with an
+     `access_token` field. It becomes `CLOUDSDK_AUTH_ACCESS_TOKEN` for gcloud and `GOOGLE_OAUTH_ACCESS_TOKEN` for
+     Terraform, which both accept it without a file. A service-account key file is not accepted in this change,
+     because gcloud and Terraform read a key only from a file, and writing the key to a file would store the secret.
+4. For a GCP credential delivered this way, `check` asks the project directly (`gcloud projects describe`), because
+   `gcloud auth list` lists no account when gcloud uses an access token from the environment.
+5. When the credential was not delivered (neither variable is set or non-empty), for example because Thanos is not
+   running inside a factory run, or the factory did not deliver it because it is missing or refused, `check` reports
+   **not reachable** with the reason, naming the reference and the variable names it looked for, and readiness reports
+   **Not reachable**. When the delivered value is not in a form Thanos can use, `check` reports **not reachable** and
+   says which form is expected, without repeating the value. When the cloud refuses the credential, `check` reports
+   **not reachable** with the cloud's reason. A `keymaster:` reference is never reported **Not checked** because it is
+   held in Keymaster; **Not checked** stays only for a cloud CLI that is not installed where Thanos runs.
+6. Secret values are never printed, logged, recorded or written to a file. Output names the reference and the
+   variable names only. Any delivered value, and any part of an AWS JSON value, that appears in cloud CLI output is
+   replaced with `[redacted]` before it is shown or recorded, even when it does not look like a known secret shape.
+   Review of this change (December 21, 2026): a cloud can echo a credential in an encoded form rather than as written.
+   When a delivered value, or a part of an AWS JSON value, appears in cloud CLI output URL-encoded (percent-encoded,
+   with `%XX` in either letter case, or with a space as `+`) or JSON-escaped (as inside a JSON string, for example a
+   `"` for a quote), it is also replaced with `[redacted]`. A truncated echo that shows only part of a value is
+   covered only where the part is a whole field of the AWS JSON value.
+7. Every Thanos command that runs a cloud CLI (`check`, `plan`, `apply`, `deploy`, `destroy`, `cicd`) resolves a
+   `keymaster:` reference the same way. The other reference forms behave as before.
+
+### After, on this branch
+
+On this branch, run on December 21, 2026 at about 4:33 PM MST, in the same way, with fake `aws` and `gcloud` programs
+standing in for the clouds and a local stand-in for the factory harness that delivers the credential into the
+environment of the Thanos command. No real cloud credential or real cloud was used.
+
+- AWS, `pantry-list` with `keymaster:thanos/aws-role`, delivered in `AWS_ROLE` as a JSON object with
+  `aws_access_key_id` and `aws_secret_access_key`: `node thanos/cli.ts check --product pantry-list` answered
+  `"status": "reachable"`, "AWS accepts the Keymaster credential keymaster:thanos/aws-role delivered by the factory
+  harness", and exited 0, where `main` at `4999ba4` answered `not-checked`. Readiness reported Thanos **Ready**,
+  where `main` reported **Not checked**.
+- AWS, the same reference not delivered: `check` answered `"status": "not-reachable"`, "credential reference
+  keymaster:thanos/aws-role is held in factory Keymaster, but the factory harness did not deliver it into the
+  environment where Thanos runs (looked for aws-role or AWS_ROLE); Thanos uses it only where the factory harness runs
+  him", and readiness reported **Not reachable**.
+- AWS, delivered but refused by the cloud, with the fake cloud echoing the secret in its error: `check` answered
+  `not-reachable`, "AWS refused the Keymaster credential keymaster:thanos/aws-role delivered by the factory harness:
+  ... key [redacted]".
+- AWS, delivered as a value that is not AWS keys: `check` answered `not-reachable` and said which form is expected,
+  "the value is not repeated".
+- GCP, `pantry-gcp` with `keymaster:thanos/gcp`, delivered in `GCP` as an access token: `check` answered
+  `reachable`, "GCP accepts the Keymaster credential keymaster:thanos/gcp delivered by the factory harness for project
+  my-project-1", and readiness reported **Ready**. Not delivered, readiness reported **Not reachable**.
+- The environment records still hold only the reference. No fake secret value appeared in any command output or in
+  any file in the state directory.
+- `plan` for the AWS product with the reference delivered reported the credential reachable and asked CloudFormation;
+  not delivered, it reported not reachable and checked the template locally only.
+
+The Thanos tests add 5 cases (`thanos/test/keymaster.test.ts`), and all 5 fail on `main` at `4999ba4`. One portal
+test (`portal/test/thanos-env-setup.test.ts`) expected a `keymaster:` reference to be **Not checked**; it now expects
+**Not reachable** with the reason. On this branch, run one suite after another as user id 1000 between 4:39 PM and
+4:43 PM MST, the portal suite passed 738 of 738, installer 124 of 124, fleet 73 of 73, QA 30 of 30 and Thanos 30 of
+30, and the portal, installer and QA typechecks passed. An earlier run at 4:33 PM MST had the one portal test above
+failing.
+
+Still open:
+
+- Not run inside a real factory run or against a deployed factory. The delivery is the factory's own behavior
+  (agent-factory `packages/property-manager`), and it was stood in for locally by setting the variable. The factory
+  delivers only the secrets an agent declares, and the fleet definition does not declare a cloud credential for
+  Thanos, so on a real factory the Keymaster secret named in the reference must be declared for Thanos's agent before
+  the harness delivers it.
+- On GCP only an access token is accepted, not a service-account key (decision 3).
+
+
+### Review, December 21, 2026
+
+An independent review of this branch at `ace483c` found one defect: when the cloud refused a delivered credential and echoed it
+URL-encoded or JSON-escaped, the encoded value appeared in Thanos output instead of `[redacted]`. With fake `aws`, `gcloud` and
+`terraform` programs, an AWS secret containing `/`, `+`, `=`, a space and a quote, echoed URL-encoded by the fake cloud, appeared
+URL-encoded in the output of `check`, `readiness`, `plan`, `apply`, `cicd --create` and `cicd --status`; the same happened for a GCP
+access token echoed URL-encoded by `check`. The docs for the fix were committed first (`354e53c`), then the code (`3c242d9`): Thanos now
+remembers the URL-encoded and JSON-escaped forms of each delivered value and of each part of an AWS JSON value, and replaces them with
+`[redacted]` too. The review test `thanos/test/keymaster-encoded.test.ts` fails on `ace483c` and passes on `3c242d9`.
+
+On `3c242d9`, rerun the same way: the encoded echoes are now `[redacted]` in every command above, and no fake secret value, plain or
+encoded, appeared in any command output or in any file in the state directory. Delivered under `AWS_ROLE` or as written under `aws-role`,
+the AWS credential was resolved and reported Ready; the as-written name with a hyphen is visible only when `node` is the real Node binary,
+because the `/usr/local/bin/node` on the review machine is a `dash` shell shim that drops such names before Node starts. Plan, apply,
+deploy, destroy and cicd used the delivered credential. When a `keymaster:` credential was not delivered or unusable, and the machine had
+its own cloud credentials, none of these commands called the cloud, where on `main` at `4999ba4` deploy and destroy called it with the
+machine's own credentials. Non-keymaster references (`aws-default`, `aws-profile:`, `env:`, `gcp-default`, `gcp-account:`, including an
+`env:` reference whose variables are missing) behaved as on `main` in every command.
+
+The suites, run one after another as user id 1000 on `3c242d9` between 5:39 PM and 5:43 PM MST: portal 738 of 738, installer 124 of 124,
+fleet 73 of 73, QA 30 of 30, Thanos 31 of 31, and the portal, installer and QA typechecks passed.

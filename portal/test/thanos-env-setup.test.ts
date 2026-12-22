@@ -68,10 +68,13 @@ test('guided setup records a product environment in the record Thanos reads, ref
     assert.equal(rec.account, 'notes-project-1');
     assert.equal(rec.stack, 'database-website');
 
-    // A keymaster reference cannot be read by the commands: Not checked, never Ready.
+    // A keymaster reference is resolved where the factory harness delivers it. The portal does not run inside a
+    // factory run here, so it was not delivered: Not reachable with the reason, never Not checked and never Ready.
     r = await readiness(base, cookie);
-    assert.equal(r.thanos!.state, 'not-checked');
-    assert.match(r.thanos!.detail, /notes: Not checked: gcp notes-project-1/);
+    assert.equal(r.thanos!.state, 'not-reachable');
+    assert.match(r.thanos!.detail, /notes: Not reachable: gcp notes-project-1/);
+    assert.match(r.thanos!.detail, /did not deliver/);
+    assert.doesNotMatch(r.thanos!.detail, /Not checked/);
 
   } finally { server.close(); }
 });
