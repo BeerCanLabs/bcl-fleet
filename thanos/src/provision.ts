@@ -3,7 +3,7 @@
 
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { resolveCredential, type ResolvedCredential } from './credentials.ts';
+import { resolveCredentialAsync, credentialChildEnv, type ResolvedCredential } from './credentials.ts';
 import { run, runUnscrubbedStdout, type Exec } from './exec.ts';
 import { localApply, localDestroy, localPlan, LOCAL_RESOURCES } from './local.ts';
 import { readEnvironment, readInfra, resourcePrefix, writeInfra, type EnvironmentRecord, type InfraRecord } from './record.ts';
@@ -33,7 +33,7 @@ export interface PlanResult {
 }
 
 function childEnv(c: ResolvedCredential): NodeJS.ProcessEnv {
-  return { ...process.env, ...c.env };
+  return credentialChildEnv(c);
 }
 
 /**
@@ -43,8 +43,8 @@ function childEnv(c: ResolvedCredential): NodeJS.ProcessEnv {
 async function gcpTerraformEnv(env: EnvironmentRecord, base: NodeJS.ProcessEnv, exec: Exec): Promise<NodeJS.ProcessEnv> {
   const out: NodeJS.ProcessEnv = { ...base };
   if (out.GOOGLE_APPLICATION_CREDENTIALS || out.GOOGLE_OAUTH_ACCESS_TOKEN) return out;
-  const c = resolveCredential('gcp', env.credentialRef);
-  const t = await (exec === run ? runUnscrubbedStdout : exec)('gcloud', ['auth', 'print-access-token', ...c.args], { env: { ...process.env, ...c.env }, timeoutMs: 30_000 });
+  const c = await resolveCredentialAsync('gcp', env.credentialRef);
+  const t = await (exec === run ? runUnscrubbedStdout : exec)('gcloud', ['auth', 'print-access-token', ...c.args], { env: credentialChildEnv(c), timeoutMs: 30_000 });
   if (t.code === 0 && t.stdout.trim()) out.GOOGLE_OAUTH_ACCESS_TOKEN = t.stdout.trim();
   return out;
 }
@@ -55,7 +55,7 @@ function workDir(stateDir: string, env: EnvironmentRecord): string {
 
 export async function checkCredential(env: EnvironmentRecord, exec: Exec = run): Promise<CredentialCheck> {
   if (env.cloud === 'local') return { status: 'reachable', detail: 'local cloud fake on this machine; no credential needed', identity: 'local' };
-  const c = resolveCredential(env.cloud, env.credentialRef);
+  const c = await resolveCredentialAsync(env.cloud, env.credentialRef);
   if (!c.ok) return { status: 'not-reachable', detail: c.reason ?? 'credential reference could not be resolved' };
   if (env.cloud === 'aws') {
     const r = await exec('aws', ['sts', 'get-caller-identity', '--output', 'json', '--region', env.region, ...c.args], { env: childEnv(c), timeoutMs: 30_000 });
@@ -121,7 +121,7 @@ export async function plan(stateDir: string, env: EnvironmentRecord, exec: Exec 
       if (!t.Resources || !Object.keys(t.Resources).length) notes.push('template has no resources');
       return { ...base, method: 'generated CloudFormation template, validated locally', changes: planned, templateFile, notes };
     }
-    const c = resolveCredential('aws', env.credentialRef);
+    const c = await resolveCredentialAsync('aws', env.credentialRef);
     const v = await exec('aws', ['cloudformation', 'validate-template', '--template-body', `file://${templateFile}`, '--region', env.region, '--output', 'json', ...c.args], { env: childEnv(c) });
     let failed = false;
     if (v.code !== 0) { failed = true; notes.push(`CloudFormation rejected the template: ${firstLine(v.stderr)}`); }
@@ -140,7 +140,7 @@ export async function plan(stateDir: string, env: EnvironmentRecord, exec: Exec 
   const planned = gcpPlannedResources(env).map((r) => ({ action: 'create', ...r }));
   const dir = workDir(stateDir, env);
   let tfEnv: NodeJS.ProcessEnv = { ...process.env, TF_IN_AUTOMATION: '1' };
-  if (credential.status === 'reachable') tfEnv = await gcpTerraformEnv(env, { ...tfEnv, ...resolveCredential('gcp', env.credentialRef).env }, exec);
+  if (credential.status === 'reachable') tfEnv = await gcpTerraformEnv(env, tfEnv, exec);
   const init = await exec('terraform', [`-chdir=${dir}`, 'init', '-input=false', '-no-color'], { env: tfEnv, timeoutMs: 300_000 });
   if (init.missing) return { ...base, method: 'generated Terraform, not validated (terraform is not installed)', changes: planned, templateFile, notes };
   if (init.code !== 0) { notes.push(`terraform init failed: ${firstLine(init.stderr)}`); return { ...base, method: 'generated Terraform', changes: planned, templateFile, notes, failed: true }; }
@@ -175,14 +175,14 @@ export async function apply(stateDir: string, env: EnvironmentRecord, opts: { al
   const name = resourcePrefix(env.product, env.environment);
   let resources: InfraRecord['resources'] = [];
   if (env.cloud === 'aws') {
-    const c = resolveCredential('aws', env.credentialRef);
+    const c = await resolveCredentialAsync('aws', env.credentialRef);
     const r = await exec('aws', ['cloudformation', 'deploy', '--stack-name', name, '--template-file', templateFile!, '--capabilities', 'CAPABILITY_IAM', '--region', env.region, '--no-fail-on-empty-changeset', ...c.args], { env: childEnv(c), timeoutMs: 1_800_000 });
     if (r.code !== 0) throw new Error(`CloudFormation deploy failed: ${firstLine(r.stderr || r.stdout)}`);
     const d = await exec('aws', ['cloudformation', 'describe-stack-resources', '--stack-name', name, '--region', env.region, '--output', 'json', ...c.args], { env: childEnv(c) });
     try { resources = (JSON.parse(d.stdout) as { StackResources: Array<{ ResourceType: string; LogicalResourceId: string; PhysicalResourceId: string }> }).StackResources.map((x) => ({ kind: x.ResourceType, name: x.LogicalResourceId, id: x.PhysicalResourceId })); } catch { /* ignore */ }
   } else {
     const dir = workDir(stateDir, env);
-    const tfEnv: NodeJS.ProcessEnv = await gcpTerraformEnv(env, { ...process.env, ...resolveCredential('gcp', env.credentialRef).env, TF_IN_AUTOMATION: '1' }, exec);
+    const tfEnv: NodeJS.ProcessEnv = await gcpTerraformEnv(env, { ...credentialChildEnv(await resolveCredentialAsync('gcp', env.credentialRef)), TF_IN_AUTOMATION: '1' }, exec);
     const init = await exec('terraform', [`-chdir=${dir}`, 'init', '-input=false', '-no-color'], { env: tfEnv, timeoutMs: 300_000 });
     if (init.code !== 0) throw new Error(`terraform init failed: ${firstLine(init.stderr)}`);
     const a = await exec('terraform', [`-chdir=${dir}`, 'apply', '-input=false', '-auto-approve', '-no-color'], { env: tfEnv, timeoutMs: 2_400_000 });
@@ -199,15 +199,15 @@ export async function destroy(stateDir: string, env: EnvironmentRecord, opts: { 
   if (!opts.allowRealCloud) throw new RealCloudRefused(`refusing to destroy real ${env.cloud.toUpperCase()} resources without --allow-real-cloud`);
   const name = resourcePrefix(env.product, env.environment);
   if (env.cloud === 'aws') {
-    const c = resolveCredential('aws', env.credentialRef);
+    const c = await resolveCredentialAsync('aws', env.credentialRef);
     if (!c.ok && c.via === 'keymaster') throw new Error(`cannot destroy: ${c.reason}`);
     const r = await exec('aws', ['cloudformation', 'delete-stack', '--stack-name', name, '--region', env.region, ...c.args], { env: childEnv(c) });
     if (r.code !== 0) throw new Error(`CloudFormation delete failed: ${firstLine(r.stderr)}`);
   } else {
     const dir = workDir(stateDir, env);
-    const gc = resolveCredential('gcp', env.credentialRef);
+    const gc = await resolveCredentialAsync('gcp', env.credentialRef);
     if (!gc.ok && gc.via === 'keymaster') throw new Error(`cannot destroy: ${gc.reason}`);
-    const tfEnv: NodeJS.ProcessEnv = await gcpTerraformEnv(env, { ...process.env, ...gc.env, TF_IN_AUTOMATION: '1' }, exec);
+    const tfEnv: NodeJS.ProcessEnv = await gcpTerraformEnv(env, { ...credentialChildEnv(gc), TF_IN_AUTOMATION: '1' }, exec);
     const d = await exec('terraform', [`-chdir=${dir}`, 'destroy', '-input=false', '-auto-approve', '-no-color'], { env: tfEnv, timeoutMs: 2_400_000 });
     if (d.code !== 0) throw new Error(`terraform destroy failed: ${firstLine(d.stderr || d.stdout)}`);
   }

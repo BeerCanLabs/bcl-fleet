@@ -2,7 +2,8 @@
 // and "Credentials held in Keymaster"). References are names. Resolved values stay in memory and are never printed or recorded.
 
 import type { Cloud } from './record.ts';
-import { rememberSecretValue } from './secrets.ts';
+import { createSign } from 'node:crypto';
+import { rememberSecretValue, rememberSecretPiece, scrub } from './secrets.ts';
 
 export interface ResolvedCredential {
   ok: boolean;
@@ -18,6 +19,20 @@ export interface ResolvedCredential {
   via: 'local' | 'keymaster' | 'profile' | 'env' | 'default' | 'account';
   /** Keymaster only: true when the factory harness delivered the credential into this process environment. */
   delivered?: boolean;
+  /**
+   * GCP Keymaster service-account key: the key to mint a short-lived access token from. In memory only.
+   * resolveCredentialAsync exchanges it for a token; until then ok is false, so a caller that does not wait never
+   * runs a cloud CLI without the token.
+   */
+  gcpServiceAccount?: GcpServiceAccountKey;
+  /** GCP Keymaster only: true when the child environment must not carry the machine's own Google credentials. */
+  isolateGcp?: boolean;
+}
+
+export interface GcpServiceAccountKey {
+  clientEmail: string;
+  privateKey: string;
+  tokenUri: string;
 }
 
 const REF = /^(local|aws-default|gcp-default|(keymaster|aws-profile|gcp-account|env):[A-Za-z0-9_./:@-]{1,120})$/;
@@ -67,19 +82,124 @@ function keymaster(cloud: Cloud, ref: string, env: NodeJS.ProcessEnv): ResolvedC
     if (typeof token === 'string' && token) out.AWS_SESSION_TOKEN = token;
     return { ok: true, env: out, args: [], describe: `the Keymaster credential ${ref} delivered by the factory harness`, via: 'keymaster', delivered: true };
   }
-  // gcp: an access token, or a JSON object with access_token. Never written to a file.
+  // gcp: an access token, a JSON object with access_token, or a service-account JSON key (docs/thanos-environments.md,
+  // "GCP service-account keys in Keymaster, and partial secret echoes"). Never written to a file.
   let token = value.trim();
   if (token.startsWith('{')) {
     let parsed: unknown;
-    try { parsed = JSON.parse(token); } catch { return unusable('a Google access token or a JSON object with access_token'); }
-    const o = (parsed && typeof parsed === 'object' ? parsed : {}) as Record<string, unknown>;
-    if (o.type === 'service_account') return unusable('a Google access token (a service account key file is not used, because gcloud and Terraform would need it written to a file)');
-    if (typeof o.access_token !== 'string' || !o.access_token) return unusable('a Google access token or a JSON object with access_token');
+    try { parsed = JSON.parse(token); } catch { return unusable('a Google access token, a JSON object with access_token, or a Google service-account JSON key'); }
+    const o = (parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}) as Record<string, unknown>;
+    if (o.type === 'service_account') {
+      const bad = (why: string): ResolvedCredential => ({ ...unusable('a usable Google service-account key (' + why + ')'), isolateGcp: true });
+      if (typeof o.client_email !== 'string' || !o.client_email.trim()) return bad('client_email is missing');
+      if (typeof o.private_key !== 'string' || !o.private_key.trim()) return bad('private_key is missing');
+      const pem = o.private_key.replace(/\\n/g, '\n');
+      if (!/-----BEGIN (RSA )?PRIVATE KEY-----/.test(pem)) return bad('private_key is not an RSA private key in PEM form');
+      if (o.token_uri !== undefined && typeof o.token_uri !== 'string') return bad('token_uri is not a string');
+      const override = env.BCL_THANOS_GCP_TOKEN_ENDPOINT?.trim();
+      const tokenUri = override || (typeof o.token_uri === 'string' && o.token_uri.trim() ? o.token_uri.trim() : GOOGLE_TOKEN_URI);
+      if (!tokenEndpointAllowed(tokenUri)) return bad(override ? 'BCL_THANOS_GCP_TOKEN_ENDPOINT is not https://oauth2.googleapis.com/token or an address on this machine' : 'token_uri is not https://oauth2.googleapis.com/token or an address on this machine');
+      rememberSecretPiece(pem);
+      return {
+        ok: false,
+        reason: 'credential reference ' + ref + ' is a Google service-account key whose access token has not been minted yet',
+        env: {}, args: [], describe: ref, via: 'keymaster', delivered: true, isolateGcp: true,
+        gcpServiceAccount: { clientEmail: o.client_email.trim(), privateKey: pem, tokenUri },
+      };
+    }
+    if (typeof o.access_token !== 'string' || !o.access_token) return { ...unusable('a Google access token, a JSON object with access_token, or a Google service-account JSON key'), isolateGcp: true };
     token = o.access_token;
     rememberSecretValue(token);
   }
-  if (/\s/.test(token)) return unusable('a Google access token or a JSON object with access_token');
-  return { ok: true, env: { CLOUDSDK_AUTH_ACCESS_TOKEN: token, GOOGLE_OAUTH_ACCESS_TOKEN: token }, args: [], describe: `the Keymaster credential ${ref} delivered by the factory harness`, via: 'keymaster', delivered: true };
+  if (/\s/.test(token)) return { ...unusable('a Google access token, a JSON object with access_token, or a Google service-account JSON key'), isolateGcp: true };
+  return { ok: true, env: { CLOUDSDK_AUTH_ACCESS_TOKEN: token, GOOGLE_OAUTH_ACCESS_TOKEN: token }, args: [], describe: 'the Keymaster credential ' + ref + ' delivered by the factory harness', via: 'keymaster', delivered: true, isolateGcp: true };
+}
+
+const GOOGLE_TOKEN_URI = 'https://oauth2.googleapis.com/token';
+
+/** The signed assertion goes only to Google's token endpoint or to a stand-in on this machine. */
+export function tokenEndpointAllowed(uri: string): boolean {
+  let u: URL;
+  try { u = new URL(uri); } catch { return false; }
+  if (u.username || u.password) return false;
+  if (u.protocol === 'https:' && u.hostname === 'oauth2.googleapis.com' && u.pathname === '/token') return true;
+  const local = u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '[::1]';
+  return local && (u.protocol === 'http:' || u.protocol === 'https:');
+}
+
+function b64url(b: Buffer | string): string {
+  return Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/** Minted tokens, per key and endpoint, reused within one Thanos command until shortly before they expire. */
+const minted = new Map<string, { token: string; expiresAt: number }>();
+
+async function mintGcpToken(ref: string, key: GcpServiceAccountKey): Promise<{ token?: string; reason?: string }> {
+  const cacheKey = key.clientEmail + '\n' + key.tokenUri + '\n' + key.privateKey;
+  const hit = minted.get(cacheKey);
+  if (hit && hit.expiresAt - 60_000 > Date.now()) return { token: hit.token };
+  const where = 'the Keymaster credential ' + ref + ' delivered by the factory harness';
+  const now = Math.floor(Date.now() / 1000);
+  const header = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const claims = b64url(JSON.stringify({ iss: key.clientEmail, scope: 'https://www.googleapis.com/auth/cloud-platform', aud: key.tokenUri, iat: now, exp: now + 3600 }));
+  let assertion: string;
+  try {
+    const signer = createSign('RSA-SHA256');
+    signer.update(header + '.' + claims);
+    assertion = header + '.' + claims + '.' + b64url(signer.sign(key.privateKey));
+  } catch {
+    return { reason: 'the private_key of the service-account key in ' + where + ' could not sign; the value is not repeated' };
+  }
+  rememberSecretPiece(assertion);
+  let res: Response;
+  try {
+    res = await fetch(key.tokenUri, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: 'grant_type=' + encodeURIComponent('urn:ietf:params:oauth:grant-type:jwt-bearer') + '&assertion=' + encodeURIComponent(assertion),
+      redirect: 'error',
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch (e) {
+    const code = (e as { cause?: { code?: string }; name?: string }).cause?.code ?? (e as Error).name;
+    return { reason: 'GCP did not give an access token for the service-account key in ' + where + ': the token endpoint could not be reached (' + scrub(String(code)) + ')' };
+  }
+  let body: { access_token?: unknown; expires_in?: unknown } = {};
+  try { body = (await res.json()) as typeof body; } catch { /* handled below */ }
+  if (typeof body.access_token === 'string' && body.access_token) rememberSecretPiece(body.access_token);
+  if (!res.ok) return { reason: 'GCP did not give an access token for the service-account key in ' + where + ': the token endpoint answered HTTP ' + res.status };
+  if (typeof body.access_token !== 'string' || !body.access_token) return { reason: 'GCP did not give an access token for the service-account key in ' + where + ': the token endpoint answered without an access_token' };
+  const ttl = typeof body.expires_in === 'number' && body.expires_in > 0 ? body.expires_in : 3600;
+  minted.set(cacheKey, { token: body.access_token, expiresAt: Date.now() + ttl * 1000 });
+  return { token: body.access_token };
+}
+
+/**
+ * Resolve a credential reference, minting a short-lived access token when a GCP Keymaster credential is a
+ * service-account key. Every Thanos command that runs a cloud CLI uses this.
+ */
+export async function resolveCredentialAsync(cloud: Cloud, ref: string, env: NodeJS.ProcessEnv = process.env): Promise<ResolvedCredential> {
+  const c = resolveCredential(cloud, ref, env);
+  if (!c.gcpServiceAccount) return c;
+  const key = c.gcpServiceAccount;
+  const m = await mintGcpToken(ref, key);
+  const base = { args: [], describe: 'the Keymaster credential ' + ref + ' delivered by the factory harness (a service-account key)', via: 'keymaster' as const, delivered: true, isolateGcp: true };
+  if (!m.token) return { ...base, ok: false, reason: m.reason, env: {} };
+  return { ...base, ok: true, env: { CLOUDSDK_AUTH_ACCESS_TOKEN: m.token, GOOGLE_OAUTH_ACCESS_TOKEN: m.token } };
+}
+
+/** The machine's own Google credential sources, removed for GCP keymaster: references so nothing falls back to them. */
+const MACHINE_GCP_CREDENTIALS = ['GOOGLE_APPLICATION_CREDENTIALS', 'CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE', 'CLOUDSDK_AUTH_ACCESS_TOKEN', 'GOOGLE_OAUTH_ACCESS_TOKEN', 'CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT'];
+
+/** The environment for a cloud CLI child process: the base environment plus the resolved credential. */
+export function credentialChildEnv(c: ResolvedCredential, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = { ...base };
+  if (c.isolateGcp) {
+    for (const k of MACHINE_GCP_CREDENTIALS) delete out[k];
+    out.GCE_METADATA_HOST = '127.0.0.1:9';
+    out.GCE_METADATA_IP = '127.0.0.1';
+  }
+  return { ...out, ...c.env };
 }
 
 export function resolveCredential(cloud: Cloud, ref: string, env: NodeJS.ProcessEnv = process.env): ResolvedCredential {

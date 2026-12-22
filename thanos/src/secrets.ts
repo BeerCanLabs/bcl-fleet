@@ -54,17 +54,154 @@ function encodedForms(value: string): string[] {
   return [...forms];
 }
 
+// Secret pieces of delivered values, for partial echoes (docs/thanos-environments.md, "GCP service-account keys in
+// Keymaster, and partial secret echoes", item 3). In memory only.
+const pieces = new Set<string>();
+
+/** Fields of a delivered JSON credential that are secrets. client_email and project_id are names, not secrets. */
+const SECRET_FIELDS = new Set(['aws_access_key_id', 'accesskeyid', 'aws_secret_access_key', 'secretaccesskey', 'aws_session_token', 'sessiontoken', 'access_token', 'private_key', 'private_key_id', 'client_id', 'refresh_token', 'client_secret']);
+
+function addPiece(v: string): void {
+  if (!v || v.length < 8) return;
+  for (const f of [v, ...encodedForms(v)]) if (f.length >= 8) pieces.add(f);
+}
+
+function addPem(pem: string): void {
+  // Only the base64 body is a secret piece; the BEGIN and END lines are public markers (the private-key shape
+  // pattern replaces a whole BEGIN line).
+  const real = pem.replace(/\\r\\n|\\n|\\r/g, '\n');
+  const lines = real.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const body = lines.filter((l) => !/^-----/.test(l));
+  for (const l of body) addPiece(l);
+  const joined = body.join('\n');
+  addPiece(joined);
+  addPiece(joined.replace(/\n/g, '\\n'));
+  addPiece(joined.replace(/\n/g, '\\\\n'));
+  // The body with line breaks removed, so a piece that runs across a line break is still found.
+  addPiece(body.join(''));
+}
+
+/** Remember a secret that is part of a delivered credential, for example a field or a minted token. */
+export function rememberSecretPiece(value: string): void {
+  rememberSecretValue(value);
+  if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(value)) addPem(value);
+  else addPiece(value);
+}
+
+function rememberJsonFields(value: string): boolean {
+  const t = value.trim();
+  if (!t.startsWith('{')) return false;
+  let parsed: unknown;
+  try { parsed = JSON.parse(t); } catch { return false; }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+  for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+    if (typeof v !== 'string' || !SECRET_FIELDS.has(k.toLowerCase())) continue;
+    rememberSecretValue(v);
+    if (k.toLowerCase() === 'private_key') addPem(v); else addPiece(v);
+  }
+  return true;
+}
+
 export function rememberSecretValue(value: string): void {
   if (value && value.length >= 6) {
     delivered.add(value);
     for (const f of encodedForms(value)) if (f.length >= 6) delivered.add(f);
   }
+  if (value) {
+    // A JSON credential is remembered whole (above) but not as a source of partial pieces, so its field names and
+    // structure are not treated as secret pieces; its secret fields are added below.
+    if (rememberJsonFields(value)) return;
+    if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(value)) addPem(value);
+    else addPiece(value);
+  }
 }
 
-/** Replace secret-shaped substrings, and delivered secret values, in cloud CLI output before it is shown or recorded. */
+const TOKEN_CHAR = /[A-Za-z0-9+/=_\-.%\\]/;
+const WORD_CHAR = /[A-Za-z0-9]/;
+const MIN_TOKEN_RUN = 12;
+const MIN_WORD_RUN = 8;
+
+function partOfPiece(s: string): boolean {
+  for (const p of pieces) if (p.includes(s)) return true;
+  return false;
+}
+
+/** Longest length L >= min such that text[i, i+L) is part of a secret piece and stays inside [i, limit). */
+function longestPart(text: string, i: number, limit: number, min: number): number {
+  if (i + min > limit || !partOfPiece(text.slice(i, i + min))) return 0;
+  let lo = min;
+  let hi = limit - i;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (partOfPiece(text.slice(i, i + mid))) lo = mid; else hi = mid - 1;
+  }
+  return lo;
+}
+
+/** Replace partial echoes of remembered secret pieces (item 3 of the redaction contract). */
+function scrubPartial(text: string): string {
+  if (!pieces.size || text.length < MIN_WORD_RUN) return text;
+  const spans: Array<[number, number]> = [];
+  // Token runs: at least 12 characters of token characters that are a contiguous part of a secret piece.
+  let i = 0;
+  while (i < text.length) {
+    if (!TOKEN_CHAR.test(text.charAt(i))) { i++; continue; }
+    let end = i;
+    while (end < text.length && TOKEN_CHAR.test(text.charAt(end))) end++;
+    let j = i;
+    while (j + MIN_TOKEN_RUN <= end) {
+      const len = longestPart(text, j, end, MIN_TOKEN_RUN);
+      if (len) { spans.push([j, j + len]); j += len; } else j++;
+    }
+    i = end;
+  }
+  // Whole words: at least 8 characters, with a digit, starting and ending at a word boundary.
+  i = 0;
+  while (i < text.length) {
+    const boundaryBefore = i === 0 || !WORD_CHAR.test(text[i - 1]!);
+    if (!boundaryBefore || !WORD_CHAR.test(text[i]!)) { i++; continue; }
+    // Extend to the end of this word, or across single spaces or punctuation to later words.
+    let j = i;
+    let best = 0;
+    let bestEnd = 0;
+    while (j < text.length) {
+      // move to end of current word
+      let e = j;
+      while (e < text.length && WORD_CHAR.test(text[e]!)) e++;
+      if (e === j) break;
+      const cand = text.slice(i, e);
+      if (cand.length >= MIN_WORD_RUN && /[0-9]/.test(cand) && partOfPiece(cand)) { best = cand.length; bestEnd = e; }
+      // continue across a separator that is not a word character, if the next char is a word character
+      let k = e;
+      while (k < text.length && !WORD_CHAR.test(text[k]!)) k++;
+      if (k === e || k >= text.length) break;
+      if (k - e > 3) break;
+      j = k;
+      if (k - i > 400) break;
+    }
+    if (best) { spans.push([i, bestEnd]); i = bestEnd; } else {
+      let e = i;
+      while (e < text.length && WORD_CHAR.test(text[e]!)) e++;
+      i = Math.max(e, i + 1);
+    }
+  }
+  if (!spans.length) return text;
+  spans.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  let out = '';
+  let pos = 0;
+  for (const [a, b] of spans) {
+    if (a < pos) { if (b > pos) { out += ''; pos = b; } continue; }
+    out += text.slice(pos, a) + '[redacted]';
+    pos = b;
+  }
+  return out + text.slice(pos);
+}
+
+/** Replace secret-shaped substrings, delivered secret values, and partial echoes of them, in cloud CLI output before it is shown or recorded. */
 export function scrub(text: string): string {
   let out = text;
   for (const v of [...delivered].sort((a, b) => b.length - a.length)) out = out.split(v).join('[redacted]');
-  for (const p of PATTERNS) out = out.replace(new RegExp(p.re.source, p.re.flags.includes('g') ? p.re.flags : p.re.flags + 'g'), `[redacted ${p.name}]`);
+  out = scrubPartial(out);
+  for (const p of PATTERNS) out = out.replace(new RegExp(p.re.source, p.re.flags.includes('g') ? p.re.flags : p.re.flags + 'g'), '[redacted ' + p.name + ']');
   return out;
 }

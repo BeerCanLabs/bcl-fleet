@@ -3,7 +3,7 @@
 
 import { readInfra, resourcePrefix, writeDeployment, type DeploymentRecord, type EnvironmentRecord } from './record.ts';
 import { checkHealth, localDeploy } from './local.ts';
-import { resolveCredential } from './credentials.ts';
+import { resolveCredentialAsync, credentialChildEnv } from './credentials.ts';
 import { run, type Exec } from './exec.ts';
 import { RealCloudRefused } from './provision.ts';
 
@@ -55,9 +55,9 @@ export async function deploy(input: DeployInput, exec: Exec = run): Promise<Depl
   const name = resourcePrefix(env.product, env.environment);
   let url: string | null = null;
   if (env.cloud === 'aws') {
-    const c = resolveCredential('aws', env.credentialRef);
+    const c = await resolveCredentialAsync('aws', env.credentialRef);
     if (!c.ok && c.via === 'keymaster') return fail(c.reason ?? 'credential reference could not be resolved');
-    const childEnv = { ...process.env, ...c.env };
+    const childEnv = credentialChildEnv(c);
     // Update the task definition to the new image, then the service.
     const td = await exec('aws', ['ecs', 'describe-task-definition', '--task-definition', name, '--region', env.region, '--output', 'json', ...c.args], { env: childEnv });
     if (td.code !== 0) return fail(`cannot read task definition ${name}`);
@@ -87,9 +87,9 @@ export async function deploy(input: DeployInput, exec: Exec = run): Promise<Depl
       }
     } catch { /* url stays unknown */ }
   } else {
-    const c = resolveCredential('gcp', env.credentialRef);
+    const c = await resolveCredentialAsync('gcp', env.credentialRef);
     if (!c.ok && c.via === 'keymaster') return fail(c.reason ?? 'credential reference could not be resolved');
-    const childEnv = { ...process.env, ...c.env };
+    const childEnv = credentialChildEnv(c);
     const up = await exec('gcloud', ['run', 'services', 'update', name, '--image', input.image, '--region', env.region, '--project', env.account, '--format=value(status.url)', ...c.args], { env: childEnv, timeoutMs: 900_000 });
     if (up.code !== 0) return fail('could not update the Cloud Run service');
     url = up.stdout.trim() ? `${up.stdout.trim().replace(/\/$/, '')}/` : null;

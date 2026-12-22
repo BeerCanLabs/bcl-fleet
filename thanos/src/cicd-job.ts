@@ -5,7 +5,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { resourcePrefix, type EnvironmentRecord } from './record.ts';
-import { resolveCredential } from './credentials.ts';
+import { resolveCredentialAsync, credentialChildEnv } from './credentials.ts';
 import { run, type Exec } from './exec.ts';
 import { RealCloudRefused, checkCredential } from './provision.ts';
 import { assertNoSecrets } from './secrets.ts';
@@ -117,8 +117,8 @@ export async function createCicdJob(stateDir: string, env: EnvironmentRecord, op
   const notes: string[] = [];
 
   if (env.cloud === 'aws') {
-    const c = resolveCredential('aws', env.credentialRef);
-    const e = { ...process.env, ...c.env };
+    const c = await resolveCredentialAsync('aws', env.credentialRef);
+    const e = credentialChildEnv(c);
     const aws = (args: string[]) => exec('aws', [...args, '--region', env.region, ...c.args], { env: e, timeoutMs: 120_000 });
     const trust = JSON.stringify({ Version: '2012-10-17', Statement: [{ Effect: 'Allow', Principal: { Service: 'codebuild.amazonaws.com' }, Action: 'sts:AssumeRole' }] });
     const roleArn = 'arn:aws:iam::' + env.account + ':role/' + n.codebuildRole;
@@ -175,8 +175,8 @@ export async function createCicdJob(stateDir: string, env: EnvironmentRecord, op
   }
 
   // GCP
-  const c = resolveCredential('gcp', env.credentialRef);
-  const e = { ...process.env, ...c.env };
+  const c = await resolveCredentialAsync('gcp', env.credentialRef);
+  const e = credentialChildEnv(c);
   const g = (args: string[]) => exec('gcloud', [...args, '--project', env.account, ...c.args], { env: e, timeoutMs: 180_000 });
   const sa = n.gcpBuildAccountId + '@' + env.account + '.iam.gserviceaccount.com';
   const gotSa = await g(['iam', 'service-accounts', 'describe', sa]);
@@ -232,8 +232,8 @@ export async function cicdStatus(stateDir: string, env: EnvironmentRecord, exec:
   const cred = await checkCredential(env, exec);
   if (cred.status !== 'reachable') return { status: 'failed', detail: 'cannot check the CI/CD job: ' + cred.detail, job: rec };
   if (env.cloud === 'aws') {
-    const c = resolveCredential('aws', env.credentialRef);
-    const e = { ...process.env, ...c.env };
+    const c = await resolveCredentialAsync('aws', env.credentialRef);
+    const e = credentialChildEnv(c);
     const p = await exec('aws', ['codebuild', 'batch-get-projects', '--names', n.codebuildProject, '--region', env.region, '--output', 'json', ...c.args], { env: e });
     let present = false;
     try { present = ((JSON.parse(p.stdout) as { projects: unknown[] }).projects ?? []).length > 0; } catch { /* absent */ }
@@ -241,8 +241,8 @@ export async function cicdStatus(stateDir: string, env: EnvironmentRecord, exec:
     if (!present) return { status: 'missing', detail: 'CodeBuild project ' + n.codebuildProject + ' does not exist', job: rec };
     return { status: 'exists', detail: 'CodeBuild project ' + n.codebuildProject + ' exists; role ' + n.codebuildRole + (role.code === 0 ? ' exists' : ' is missing') + ghStatus, job: rec };
   }
-  const c = resolveCredential('gcp', env.credentialRef);
-  const e = { ...process.env, ...c.env };
+  const c = await resolveCredentialAsync('gcp', env.credentialRef);
+  const e = credentialChildEnv(c);
   const sa = n.gcpBuildAccountId + '@' + env.account + '.iam.gserviceaccount.com';
   const s = await exec('gcloud', ['iam', 'service-accounts', 'describe', sa, '--project', env.account, ...c.args], { env: e });
   if (s.code !== 0) return { status: 'missing', detail: 'Cloud Build service account ' + sa + ' does not exist', job: rec };
