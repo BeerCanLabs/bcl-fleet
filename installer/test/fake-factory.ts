@@ -215,6 +215,13 @@ export class FakeFactory {
     if (path === '/api/v1/registry/subagents' && method === 'GET') return this.json(res, 200, { items: [...this.helpers.values()] });
     if (path === '/api/v1/registry/subagents' && method === 'POST') {
       this.writes.push({ method, path });
+      // Same rules as the factory's helper contract (agent-factory packages/contract/src/subagent.ts): a strict
+      // object of id, name, description, prompt and egress, with a non-empty prompt.
+      const allowed = new Set(['id', 'name', 'description', 'prompt', 'egress']);
+      const unknown = Object.keys(body ?? {}).filter((k) => !allowed.has(k));
+      if (unknown.length > 0 || typeof body.prompt !== 'string' || !body.prompt.trim()) {
+        return this.json(res, 400, { error: 'invalid_subagent', errors: [...unknown.map((k) => ({ field: k, message: 'unknown field' })), ...(typeof body.prompt === 'string' && body.prompt.trim() ? [] : [{ field: 'prompt', message: 'a helper needs a prompt' }])] });
+      }
       const id = String(body.id);
       this.helpers.set(id, body);
       return this.json(res, 201, body);
