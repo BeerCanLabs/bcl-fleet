@@ -59,6 +59,48 @@ function groomingRecordUnreadable(): GroomingError {
   return new GroomingError('grooming_file_unreadable', [GROOMING_RECORD_UNREADABLE]);
 }
 
+/**
+ * A grooming record that exists but cannot be read because of a file system error, such as file permissions (EACCES)
+ * or a directory at the record's path (EISDIR). The message names no file path on disk and no operating system error
+ * code (docs/guided-setup.md, "The grooming command-line tool leaves out the file path when a grooming record cannot
+ * be read because of a file system error").
+ */
+export const GROOMING_RECORD_FS_UNREADABLE =
+  'the grooming record for this product in the data folder could not be read, so nothing was changed. The record is left as it is. Check that the data folder can be read, then try again.';
+
+/**
+ * Thrown instead of the operating system's read error. It keeps that error's code (such as EACCES or EISDIR) and
+ * syscall, and names no path, so the portal still answers it as a failed read of the data folder, 500
+ * data_folder_unreadable with the same message as before. The grooming command-line tool recognizes it and prints
+ * data_folder_unreadable with the plain message above.
+ */
+export class GroomingRecordFsError extends Error {
+  readonly code: string;
+  readonly syscall: string;
+  constructor(code: string, syscall: string) {
+    super(GROOMING_RECORD_FS_UNREADABLE);
+    this.code = code;
+    this.syscall = syscall;
+  }
+}
+
+/**
+ * Reads a grooming record file. A file system error while reading it becomes a GroomingRecordFsError, so callers such
+ * as the grooming command-line tool do not print the operating system's message, which names the file path on disk.
+ * The error is not swallowed: the read fails, and nothing is written.
+ */
+function readGroomingRecordFile(file: string): string {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch (err) {
+    const e = err as { code?: unknown; syscall?: unknown };
+    if (e && typeof e === 'object' && typeof e.syscall === 'string' && typeof e.code === 'string' && /^E[A-Z]+$/.test(e.code)) {
+      throw new GroomingRecordFsError(e.code, e.syscall);
+    }
+    throw err;
+  }
+}
+
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const objects = (v: unknown): v is Record<string, unknown>[] => Array.isArray(v) && v.every(isObject);
 
@@ -118,7 +160,7 @@ export class GroomingWorkspace {
     let text: string;
     // A file system error, such as a record that cannot be read, is passed on as it is, so the portal answers it as a
     // failed read (500 data_folder_unreadable).
-    text = readFileSync(file, 'utf8');
+    text = readGroomingRecordFile(file);
     if (cached && text === this.seen.get(productId)) return cached;
     snap = parseGroomingRecord(text, productId);
     if (this.approvals instanceof FileApprovalStore) {
@@ -159,7 +201,7 @@ export class GroomingWorkspace {
   private assertRecordOnDiskUsable(productId: string): void {
     const file = this.fileFor(productId);
     if (!file || !existsSync(file)) return;
-    parseGroomingRecord(readFileSync(file, 'utf8'), productId);
+    parseGroomingRecord(readGroomingRecordFile(file), productId);
   }
 
   private save(record: ProductGrooming): void {
