@@ -2035,3 +2035,41 @@ The intended behavior:
    `grooming_file_unreadable:` and its own plain message. A product with no grooming record still exits 1 with
    `grooming_not_found`. A valid record is listed, approved, broken down and proposed again as before. The portal's
    answers for a grooming record that cannot be read because of a file system error stay 500 `data_folder_unreadable`.
+
+On this branch at `3c66501`, run on December 21, 2026 at about 9:51 PM MST in the same way, as uid 1000, on a data
+folder made by the grooming command-line tool's `propose --product pantry-list`:
+
+- The grooming record cannot be read because of file permissions (mode 000): `list --product pantry-list`, `approve
+  --product pantry-list --epic 1`, `breakdown --product pantry-list --epic 1` and `propose <prd> --product pantry-list
+  --team <team>` each exited 1 with `data_folder_unreadable: the grooming record for this product in the data folder
+  could not be read, so nothing was changed. The record is left as it is. Check that the data folder can be read, then
+  try again.`, with no file path and no `EACCES`, where on `main` at `6b0dbb6` they exited 1 with `EACCES: EACCES:
+  permission denied, open '<data folder>/grooming/pantry-list.json'` (`propose` with `prd_invalid:`). The record was
+  byte for byte as it was.
+- A directory is at the grooming record's path: the same four commands each exited 1 with `data_folder_unreadable:`
+  and the same plain message, as uid 1000 and as root, where on `main` they exited 1 with `EISDIR: EISDIR: illegal
+  operation on a directory, read` (`propose` with `prd_invalid:`). The directory was still there and empty, and no
+  temporary file was left in the grooming folder.
+- Unchanged: a valid record was listed (exit 0). A record that is not valid JSON still exited 1 with
+  `grooming_file_unreadable:` and its own plain message, for `list` and for `propose --product pantry-list`. A product
+  with no grooming record still exited 1 with `grooming_not_found`.
+- Unchanged in the portal: with a directory at the grooming record's path, `GET /api/products/pantry-list/grooming`,
+  propose, the epic approve and the breakdown each answered 500 `data_folder_unreadable` ("a file in the data folder
+  could not be read. Check that the data folder can be read, then try again."), the same status, code and message as
+  on `main` at `6b0dbb6`.
+
+The portal tests add 4 cases (`portal/test/grooming-cli-record-fs-unreadable.test.ts`): a directory at the record's
+path; the record at mode 000, skipped as root; unchanged behavior for a record that is not valid JSON, no record and a
+valid record; and a portal data folder with a directory at the record's path, where the portal's answers are checked
+too. On `main` at `6b0dbb6`, 3 of the 4 fail as uid 1000, and as root 2 fail and the mode 000 case is skipped. All 4
+pass on this branch as uid 1000, and as root 3 pass and the mode 000 case is skipped.
+
+On this branch at `3c66501`, run one suite after another after `npm ci`, as uid 1000, on December 21, 2026 from
+9:46 PM to 9:50 PM MST: the portal suite passed 754 of 754, installer 150 of 150, fleet 73 of 73, Thanos 48 of 48 and
+QA 30 of 30, and the portal, installer and QA typechecks passed.
+
+Still as on `main`: when the `grooming` folder itself cannot be read because of file permissions, the command-line
+tool's `list`, `approve` and `breakdown` exit 1 with `grooming_not_found`, as if no grooming had been proposed, and
+`propose --product` exits 1 with `prd_invalid:` and the path of its temporary file. A grooming record that is a
+symbolic link to itself is treated as no record. When the `grooming` folder is a file, `propose --product` exits 1
+with `prd_invalid: EEXIST` and that folder's path.
