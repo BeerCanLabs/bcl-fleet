@@ -25,6 +25,10 @@ function skill(id: string) {
   return { id, version: skillVersion(id) };
 }
 
+// The intent map skill is vendored from BeerCanLabs/intent-map at 1525ddb (skills/intent-map: the whole repository,
+// unchanged). Its version is recorded in that repo's adapters/github-issues/skill.yaml.
+export const INTENT_MAP_SKILL = { id: 'intent-map', version: '3.0.0', source: 'BeerCanLabs/intent-map', commit: '1525ddb' } as const;
+
 const githubAppSecrets = (identity: string) => [
   { name: `github-app-${identity}-id`, purpose: 'GitHub App id for this identity; stored in the factory Keymaster' },
   { name: `github-app-${identity}-private-key`, purpose: 'GitHub App private key for this identity; stored in the factory Keymaster' },
@@ -70,8 +74,8 @@ function roles(): FleetRole[] {
     },
     {
       role: 'archie', identity: 'archie', name: 'Archie (Fleet Architect)', required: true, kind: 'config-only',
-      soul: 'You are Archie (Fleet Architect), the architect of this fleet. You spike, groom, and write epic map data files. You never merge or approve a map. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.',
-      skills: [skill('epic-map')],
+      soul: 'You are Archie (Fleet Architect), the architect of this fleet. You spike, groom, and turn a PRD into an intent map (an epic map, or an initiative map with its epic maps) with the intent map skill. You never merge or approve a map. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.',
+      skills: [{ id: INTENT_MAP_SKILL.id, version: INTENT_MAP_SKILL.version }],
       routes: ['github', 'models'],
       wakeAgents: ['flow', 'rev'],
       subagents: [],

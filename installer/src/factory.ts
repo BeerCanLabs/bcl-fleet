@@ -145,7 +145,9 @@ async function readAgentPresence(t: FactoryTransport, id: string): Promise<{ age
     record: { id, name: typeof recordBody.name === 'string' ? recordBody.name : undefined, soul: typeof recordBody.soul === 'string' ? recordBody.soul : undefined },
     policy: pol.status === 200 ? rec(pol.body) : {},
     models: models.status === 200 ? rec(models.body) as LiveAgent['models'] : undefined,
-    skills: listOf(skills.body).map((s) => ({ id: String(rec(s).id ?? rec(s).skillId ?? ''), version: String(rec(s).version ?? '') })).filter((s) => s.id),
+    // A real factory answers { agentId, adopted, requests, revoked, available }; the local fake answers { items }.
+    skills: (Array.isArray(rec(skills.body).adopted) ? (rec(skills.body).adopted as unknown[]) : listOf(skills.body))
+      .map((s) => ({ id: String(rec(s).id ?? rec(s).skillId ?? ''), version: String(rec(s).version ?? '') })).filter((s) => s.id),
   };
   return { agent, absent: false };
 }

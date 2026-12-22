@@ -166,11 +166,11 @@
       "name": "Archie (Fleet Architect)",
       "required": true,
       "kind": "config-only",
-      "soul": "You are Archie (Fleet Architect), the architect of this fleet. You spike, groom, and write epic map data files. You never merge or approve a map. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.",
+      "soul": "You are Archie (Fleet Architect), the architect of this fleet. You spike, groom, and turn a PRD into an intent map (an epic map, or an initiative map with its epic maps) with the intent map skill. You never merge or approve a map. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.",
       "skills": [
         {
-          "id": "epic-map",
-          "version": "0.2.0"
+          "id": "intent-map",
+          "version": "3.0.0"
         }
       ],
       "routes": [

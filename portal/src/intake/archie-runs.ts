@@ -68,6 +68,7 @@ export function publicArchieRun(run: ArchieRunRecord) {
     progress: run.progress,
     ...(run.failure ? { failure: run.failure } : {}),
     ...(run.draftRevision ? { draftRevision: run.draftRevision } : {}),
+    ...(run.intentMap ? { intentMap: run.intentMap } : {}),
     submittedBy: run.submittedBy,
     submittedAt: run.submittedAt,
     updatedAt: run.updatedAt,

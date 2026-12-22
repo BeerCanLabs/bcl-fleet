@@ -2,6 +2,7 @@
 
 import type { FactoryTransport } from './factory.ts';
 import { GCP_THANOS_SKILL } from './cloud.ts';
+import { INTENT_MAP_SKILL } from './definition.ts';
 import { redact } from './secrets.ts';
 import type { FleetPlan, LastApplied, PlanWrite } from './types.ts';
 
@@ -15,7 +16,7 @@ function cloudDeployUnusable(status: number, reason: string): boolean {
 export interface ApplyResult {
   status: 'applied' | 'noop' | 'parked' | 'failed' | 'refused';
   reason?: string;
-  steps: Array<{ kind: string; id: string; result: string }>;
+  steps: Array<{ kind: string; id: string; result: string; skill?: string }>;
   humanSteps: FleetPlan['humanSteps'];
   record: LastApplied;
 }
@@ -81,10 +82,11 @@ async function writeOne(t: FactoryTransport, w: PlanWrite, tokens: Array<string 
     const req = await t.request('POST', `/api/v1/agents/${encodeURIComponent(w.id)}/skills`, { skillId: w.skill.id, version: w.skill.version });
     if (req.status === 200 || req.status === 201 || req.status === 202) return 'requested';
     const reason = req.body && typeof req.body === 'object' && typeof (req.body as { error?: unknown }).error === 'string' ? (req.body as { error: string }).error : '';
-    if (req.status === 409 && !(w.skill.id === GCP_THANOS_SKILL && SKILL_UNUSABLE_REASONS.has(reason))) return 'kept';
-    // cloud-deploy is new to a factory's catalog: when the factory refuses it because the skill is not registered or not
-    // usable there, that is an open step, not a failed install. Any other failure (401, 403, 400, 5xx) fails the install.
-    if (w.skill.id === GCP_THANOS_SKILL && cloudDeployUnusable(req.status, reason)) return `refused (HTTP ${req.status}${reason ? `, ${safeFactoryError(reason, tokens)}` : ''})`;
+    if (req.status === 409 && !((w.skill.id === GCP_THANOS_SKILL || w.skill.id === INTENT_MAP_SKILL.id) && SKILL_UNUSABLE_REASONS.has(reason))) return 'kept';
+    // cloud-deploy and intent-map are new to a factory's catalog: when the factory refuses one of them because the skill
+    // is not registered or not usable there, that is an open step, not a failed install. Any other failure (401, 403,
+    // 400, 5xx) fails the install. Archie still gets the intent map skill from the Product Portal with each PRD.
+    if ((w.skill.id === GCP_THANOS_SKILL || w.skill.id === INTENT_MAP_SKILL.id) && cloudDeployUnusable(req.status, reason)) return `refused (HTTP ${req.status}${reason ? `, ${safeFactoryError(reason, tokens)}` : ''})`;
     throw new Error(`skill adoption ${w.skill.id} on ${w.id} failed (HTTP ${req.status}${reason ? `, ${safeFactoryError(reason, tokens)}` : ''})`);
   }
   return 'skipped';
@@ -105,7 +107,7 @@ export async function applyFleet(opts: { plan: FleetPlan; transport: FactoryTran
   try {
     for (const w of writes) {
       const result = await writeOne(transport, w, opts.tokens ?? []);
-      steps.push({ kind: w.kind, id: w.id, result });
+      steps.push({ kind: w.kind, id: w.id, result, ...(w.kind === 'skill-adopt' && w.skill ? { skill: w.skill.id } : {}) });
     }
   } catch (e) {
     return { status: 'failed', reason: e instanceof Error ? e.message : String(e), steps, humanSteps: plan.humanSteps, record: plan.nextApplied };

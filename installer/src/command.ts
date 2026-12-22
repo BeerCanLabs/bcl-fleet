@@ -6,7 +6,8 @@ import { resolve } from 'node:path';
 import { parseFleetArgs, USAGE, UsageError, type FleetArgs } from './args.ts';
 import { applyFleet } from './apply.ts';
 import { bearer, discoverAuth, signIn, type AuthDeps } from './auth.ts';
-import { buildDefinition, gitCommit, loadDefinitionFile, loadPublishedDefinition } from './definition.ts';
+import { buildDefinition, gitCommit, loadDefinitionFile, loadPublishedDefinition, INTENT_MAP_SKILL } from './definition.ts';
+import { prepareIntentMap } from './intent-map.ts';
 import { checkAdmitAgents, factoryRelease, httpTransport, listChatSurfaces, listModels, readCatalog, readLive, whoami, type FactoryTransport } from './factory.ts';
 import { checkFinley, findEarlierAgents, renderEarlier, renderFinley, type FinleyCheck } from './setup-checks.ts';
 import { companyOf } from '../../fleet/company.ts';
@@ -82,7 +83,25 @@ function err(io: CommandIo, text: string) { io.stderr.write(redactPrinted(io, te
 
 const SIX_ROLES = ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'];
 
+/**
+ * Archie plans with the intent map skill: a definition saved by an earlier install (or named with --definition) that
+ * gives Archie the fleet's epic-map gives him intent-map instead (docs/it/install-path.md, "Archie and the intent map skill").
+ */
+function definitionForArchie(definition: FleetDefinition): FleetDefinition {
+  return {
+    ...definition,
+    roles: definition.roles.map((r) => r.role !== 'archie' ? r : {
+      ...r,
+      skills: r.skills.map((k) => k.id === 'epic-map' ? { id: INTENT_MAP_SKILL.id, version: INTENT_MAP_SKILL.version } : k),
+    }),
+  };
+}
+
 async function resolveDefinition(o: FleetArgs, record: InstallRecord | null, factory: string, env?: NodeJS.ProcessEnv): Promise<FleetDefinition> {
+  return definitionForArchie(await resolveDefinitionAsSaved(o, record, factory, env));
+}
+
+async function resolveDefinitionAsSaved(o: FleetArgs, record: InstallRecord | null, factory: string, env?: NodeJS.ProcessEnv): Promise<FleetDefinition> {
   if (o.definition) return loadDefinitionFile(resolve(o.definition));
   if (record) {
     const saved = loadSavedDefinition(factory, record.definitionVersion, env);
@@ -218,9 +237,14 @@ async function setupReport(transport: FactoryTransport, company: string, definit
 }
 
 /** Open steps for skill adoptions the factory refused (cloud-deploy on a factory whose catalog does not have it). */
-function refusedSkillLines(steps: Array<{ kind: string; id: string; result: string }>): string {
-  const lines = steps.filter((st) => st.kind === 'skill-adopt' && st.result.startsWith('refused')).map((st) =>
-    `Open step: the factory refused the cloud-deploy skill adoption on ${st.id} (${st.result.slice('refused '.length).replace(/^\(|\)$/g, '')}). Register and approve cloud-deploy in the factory catalog, then run factory fleet upgrade. Thanos's cloud-neutral provisioning and deploy stay the thanos/ commands.`);
+function refusedSkillLines(steps: Array<{ kind: string; id: string; result: string; skill?: string }>): string {
+  const lines = steps.filter((st) => st.kind === 'skill-adopt' && st.result.startsWith('refused')).map((st) => {
+    const why = st.result.slice('refused '.length).replace(/^\(|\)$/g, '');
+    if (st.skill === INTENT_MAP_SKILL.id) {
+      return `Open step: the factory refused the intent-map skill adoption on ${st.id} (${why}). Register and approve intent-map in the factory catalog, then run factory fleet upgrade. Until then, Archie gets the intent map skill from the Product Portal with each PRD.`;
+    }
+    return `Open step: the factory refused the cloud-deploy skill adoption on ${st.id} (${why}). Register and approve cloud-deploy in the factory catalog, then run factory fleet upgrade. Thanos's cloud-neutral provisioning and deploy stay the thanos/ commands.`;
+  });
   return lines.length ? `${lines.join('\n')}\n` : '';
 }
 
@@ -276,6 +300,7 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   const cloud = await detectCloud({ transport, factoryUrl: factory, given: o.cloud, env: ctx.env });
 
   const definition = definitionForCloud(await resolveDefinition(o, record, factory, ctx.env), cloud.cloud);
+  const intentMap = await prepareIntentMap(ctx.env ?? process.env);
   const answersRaw = await answersFor(o, definition, transport, io, ctx, record, factory);
   const answers: Answers = { ...answersRaw, agents: definition.roles.map((r) => r.role) };
   const ids = selectedRoles(definition, answers).map((r) => agentId(answers.company, r.role));
@@ -356,11 +381,12 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   report.cloud = cloud;
   code = setupExit(code, setup.finley, setup.agents.some((a) => !a.model));
   if (ctx.oneCommand) {
-    ctx.oneCommand.say(oneCommandSummary(factory, admit.actor, applied.status, applied.humanSteps, `${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${refused}${setup.text}${renderAppPermissions(appPermissions)}`, code, anyAppPermissionsMissing(appPermissions)));
+    ctx.oneCommand.say(oneCommandSummary(factory, admit.actor, applied.status, applied.humanSteps, `${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${refused}${intentMap.line}${intentMap.packageLine}\n${setup.text}${renderAppPermissions(appPermissions)}`, code, anyAppPermissionsMissing(appPermissions)));
     ctx.oneCommand.onResult?.({ code, company: answers.company });
   } else if (!o.json) {
-    out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${refused}${setup.text}\n${renderAppPermissions(appPermissions)}`);
+    out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${refused}${intentMap.line}${intentMap.packageLine}\n${setup.text}\n${renderAppPermissions(appPermissions)}`);
   }
+  report.intentMap = intentMap.json;
   report.githubAppPermissions = appPermissions;
   if (o.json && !ctx.oneCommand) out(io, `${JSON.stringify(report, null, 2)}\n`);
   return code;
@@ -404,7 +430,9 @@ async function statusCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: Comm
   if (anyAppPermissionsMissing(report.appPermissions ?? [])) statusText = statusText.replace(/\nHealthy\.\n$/, '\nNot healthy: a GitHub App is missing minimum permissions; see "GitHub App permissions" below.\n');
   if (!o.json) out(io, statusText);
   const statusSetup = await setupReport(transport, record.company, definition);
-  if (!o.json) out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, statusSetup.thanosSkills)}`);
+  const statusIntentMap = await prepareIntentMap(ctx.env ?? process.env);
+  payload.intentMap = statusIntentMap.json;
+  if (!o.json) out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, statusSetup.thanosSkills)}${statusIntentMap.line}${statusIntentMap.packageLine}\n`);
   let code: number = report.healthy ? EXIT.ok : EXIT.check;
   if (o.verify) {
     if (!o.yes && ctx.confirm && !(await ctx.confirm('Verification wakes every agent and opens a smoke PR. Continue?'))) {
