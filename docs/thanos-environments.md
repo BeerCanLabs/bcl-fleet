@@ -813,7 +813,7 @@ On `main` at `d4a3f39`, read on December 21, 2026 at about 8:20 PM MST:
 - For a GCP `keymaster:` reference, the child process environment never carries the machine's Google credentials:
   Thanos removes `GOOGLE_APPLICATION_CREDENTIALS`, `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE` and any
   `CLOUDSDK_AUTH_ACCESS_TOKEN` or `GOOGLE_OAUTH_ACCESS_TOKEN` the machine had, and points
-  `GCE_METADATA_HOST` and `GCE_METADATA_IP` at `127.0.0.1:9`, where nothing answers, so gcloud and Terraform
+  `GCE_METADATA_HOST` at `127.0.0.1:9` and `GCE_METADATA_IP` at `127.0.0.1`, where nothing answers, so gcloud and Terraform
   cannot pick up a service account from the metadata server or from `~/.config/gcloud` application default
   credentials. Only the delivered token, or the token minted from the delivered key, is given to them.
 - When the key is missing, refused, unusable, or no token could be minted, Thanos does not run the cloud CLI at all.
@@ -919,3 +919,44 @@ Limits:
   not an echo, for example a commit SHA that shares 12 characters with a delivered `private_key_id`. This is
   unlikely with random values.
 - The minted token is kept in memory for the rest of one Thanos command and minted again by the next command.
+
+### Review of PR #176: \`plan\` gave Terraform the machine's Google credentials (December 21, 2026)
+
+The independent review of this branch at \`74cfcb0\` found one blocking defect. In \`plan\`, the environment given to
+Terraform (\`init\`, \`validate\` and \`plan\`) was built from the plain environment of the machine,
+\`{ ...process.env, TF_IN_AUTOMATION: '1' }\`. It did not get the resolved Keymaster credential, and it kept the
+machine's own \`GOOGLE_APPLICATION_CREDENTIALS\`, \`CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE\` and metadata server
+settings. So for a GCP \`keymaster:\` reference, \`plan\` could run Terraform with the machine's Google credentials
+instead of the delivered one, or with none of the delivered one. This affected both service-account keys and raw
+access tokens, and for raw access tokens it was worse than \`main\`: on \`main\`, \`plan\` added the delivered token to
+Terraform's environment when the credential was reachable.
+
+Intent for the fix:
+
+- In \`plan\`, Terraform's environment for a GCP environment is built the same way as in \`apply\`: from
+  \`credentialChildEnv\` of the credential resolved with \`resolveCredentialAsync\`, plus \`TF_IN_AUTOMATION=1\`. For a
+  GCP \`keymaster:\` reference this gives Terraform the delivered access token, or the token minted from the
+  delivered service-account key, and removes the machine's Google credentials as in item 2.
+- This is done whether or not the credential is reachable. When a \`keymaster:\` credential was not delivered, is
+  unusable, or no token could be minted, Terraform \`init\` and \`validate\` still run locally, but without any
+  machine Google credential and with the metadata server pointed nowhere. For the other GCP reference forms
+  (\`gcp-default\`, \`gcp-account:\`, \`env:\`), Terraform's environment is the machine's environment as before.
+
+Cleanups from the same review, and the intent for each:
+
+1. **More machine key variables.** Item 2 also removes \`GOOGLE_CREDENTIALS\`, \`GOOGLE_CLOUD_KEYFILE_JSON\` and
+   \`GCLOUD_KEYFILE_JSON\`, which the Google Terraform provider and client libraries can read as a key or a key file,
+   from the child environment of a GCP \`keymaster:\` reference.
+2. **RSA only.** A service-account \`private_key\` must be an RSA key. After the PEM check, Thanos reads the key, and
+   if it is not an RSA key (for example an EC or Ed25519 key), or cannot be read as a private key, the credential is
+   **not reachable**, "its value is not a usable Google service-account key (private_key is not an RSA private
+   key)", without repeating it, and no token request is sent.
+3. **Scrubbing stays fast on long output.** On \`74cfcb0\`, scrubbing 100 KB of the repeated text \`a1.\` took about
+   17 seconds, because the whole-word step looked ahead from every word even when nothing matched. Scrubbing must
+   stay fast on long output: 100 KB of repeated \`a1.\` well under 100 ms. The redaction contract in item 3 does not
+   change. The whole-word step stops looking ahead from a word as soon as the text from that word is no longer part
+   of any remembered secret piece, because a longer run starting there cannot be either.
+
+### Review fix, after
+
+To be filled in after the fix.
