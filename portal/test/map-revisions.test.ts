@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
+import { draftsWithOwnMaps } from './fixtures/own-maps.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { MemorySessionStore } from '../src/session.ts';
@@ -36,6 +37,7 @@ async function withPortal(actor = 'pat.po') {
     configs: new InMemoryConfigStore(),
     apps: [],
     inspector: unconfiguredInspector,
+    drafts: draftsWithOwnMaps('widget-shop'),
     actor: () => actor,
     sessions,
     comments,
@@ -98,7 +100,7 @@ test('sending comments to Archie publishes a new revision and keeps earlier revi
     await register(base);
     const cookie = await signIn(base, 'pat.po');
 
-    const first = await fetch(base + '/ui/products/widget-shop/maps/epic-40-engagement-loop', { headers: { cookie } });
+    const first = await fetch(base + '/ui/products/widget-shop/maps/epic-40', { headers: { cookie } });
     assert.equal(first.status, 200);
     const firstHtml = await first.text();
     assert.match(firstHtml, /Revision 1 of 1/);
@@ -107,10 +109,10 @@ test('sending comments to Archie publishes a new revision and keeps earlier revi
     assert.match(firstHtml, /Phase 1/);
     assert.doesNotMatch(firstHtml.replace(/<script[\s\S]*?<\/script>/g, ''), /\bLayer\b/);
 
-    const empty = await fetch(base + '/api/products/widget-shop/maps/epic-40-engagement-loop/send-to-archie', { method: 'POST', headers: { cookie } });
+    const empty = await fetch(base + '/api/products/widget-shop/maps/epic-40/send-to-archie', { method: 'POST', headers: { cookie } });
     assert.equal(empty.status, 400);
 
-    const demo = await fetch(base + '/api/products/widget-shop/maps/epic-40-engagement-loop/comments', {
+    const demo = await fetch(base + '/api/products/widget-shop/maps/epic-40/comments', {
       method: 'POST',
       headers: { cookie },
       body: JSON.stringify({
@@ -120,22 +122,22 @@ test('sending comments to Archie publishes a new revision and keeps earlier revi
     });
     assert.equal(demo.status, 201);
 
-    const sent = await fetch(base + '/api/products/widget-shop/maps/epic-40-engagement-loop/send-to-archie', { method: 'POST', headers: { cookie } });
+    const sent = await fetch(base + '/api/products/widget-shop/maps/epic-40/send-to-archie', { method: 'POST', headers: { cookie } });
     assert.equal(sent.status, 201);
     const published = (await sent.json()) as { revision: number; summary: string[]; href: string };
     assert.equal(published.revision, 2);
     assert.ok(published.summary.length >= 1);
-    assert.equal(published.href, '/ui/products/widget-shop/maps/epic-40-engagement-loop');
+    assert.equal(published.href, '/ui/products/widget-shop/maps/epic-40');
 
-    const current = await fetch(base + '/ui/products/widget-shop/maps/epic-40-engagement-loop', { headers: { cookie } });
+    const current = await fetch(base + '/ui/products/widget-shop/maps/epic-40', { headers: { cookie } });
     const currentHtml = await current.text();
     assert.match(currentHtml, /Revision 2 of 2/);
     assert.match(currentHtml, /updated the observable/);
     assert.match(currentHtml, /Team asked: Show the comment on the demo itself/);
-    assert.match(currentHtml, /href="\/ui\/products\/widget-shop\/maps\/epic-40-engagement-loop\/revisions\/1"/);
+    assert.match(currentHtml, /href="\/ui\/products\/widget-shop\/maps\/epic-40\/revisions\/1"/);
     assert.match(currentHtml, /preventScroll: true/);
 
-    const earlier = await fetch(base + '/ui/products/widget-shop/maps/epic-40-engagement-loop/revisions/1', { headers: { cookie } });
+    const earlier = await fetch(base + '/ui/products/widget-shop/maps/epic-40/revisions/1', { headers: { cookie } });
     assert.equal(earlier.status, 200);
     const earlierHtml = await earlier.text();
     assert.match(earlierHtml, /Revision 1 of 2/);
@@ -144,7 +146,7 @@ test('sending comments to Archie publishes a new revision and keeps earlier revi
     assert.doesNotMatch(earlierHtml, /id="send-archie"/);
     assert.match(earlierHtml, /"readOnly":true/);
 
-    const listed = (await (await fetch(base + '/api/products/widget-shop/maps/epic-40-engagement-loop/revisions', { headers: { cookie } })).json()) as {
+    const listed = (await (await fetch(base + '/api/products/widget-shop/maps/epic-40/revisions', { headers: { cookie } })).json()) as {
       current: number;
       revisions: Array<{ revision: number; summary: string[] }>;
     };
@@ -152,17 +154,17 @@ test('sending comments to Archie publishes a new revision and keeps earlier revi
     assert.equal(listed.revisions.length, 2);
     assert.equal(listed.revisions[0]!.revision, 1);
 
-    const oldComments = (await (await fetch(base + '/api/products/widget-shop/maps/epic-40-engagement-loop/comments?revision=1', { headers: { cookie } })).json()) as {
+    const oldComments = (await (await fetch(base + '/api/products/widget-shop/maps/epic-40/comments?revision=1', { headers: { cookie } })).json()) as {
       comments: Array<{ text: string }>;
     };
     assert.equal(oldComments.comments.length, 1);
-    const stale = await fetch(base + '/api/products/widget-shop/maps/epic-40-engagement-loop/comments?revision=1', {
+    const stale = await fetch(base + '/api/products/widget-shop/maps/epic-40/comments?revision=1', {
       method: 'POST',
       headers: { cookie },
       body: JSON.stringify({ target: { kind: 'demo', id: 'el-review' }, text: 'Do not comment on an earlier revision.' }),
     });
     assert.equal(stale.status, 409);
-    const newComments = (await (await fetch(base + '/api/products/widget-shop/maps/epic-40-engagement-loop/comments', { headers: { cookie } })).json()) as {
+    const newComments = (await (await fetch(base + '/api/products/widget-shop/maps/epic-40/comments', { headers: { cookie } })).json()) as {
       comments: unknown[];
     };
     assert.equal(newComments.comments.length, 0);
@@ -177,6 +179,7 @@ test('another team cannot send comments to Archie or read revisions', async () =
     configs: new InMemoryConfigStore(),
     apps: [],
     inspector: unconfiguredInspector,
+    drafts: draftsWithOwnMaps('widget-shop'),
     actor: () => actor,
     sessions,
   });
@@ -197,15 +200,15 @@ test('another team cannot send comments to Archie or read revisions', async () =
         team: [{ id: 'other.pm', role: 'product_owner' }],
       }),
     });
-    await fetch(base + '/api/products/widget-shop/maps/epic-40-engagement-loop/comments', {
+    await fetch(base + '/api/products/widget-shop/maps/epic-40/comments', {
       method: 'POST',
       headers: po,
       body: JSON.stringify({ target: { kind: 'demo', id: 'el-review' }, text: 'Keep this on the demo.' }),
     });
     actor = 'other.pm';
-    const hidden = await fetch(base + '/api/products/widget-shop/maps/epic-40-engagement-loop/send-to-archie', { method: 'POST', headers: other });
+    const hidden = await fetch(base + '/api/products/widget-shop/maps/epic-40/send-to-archie', { method: 'POST', headers: other });
     assert.equal(hidden.status, 404);
-    const revisions = await fetch(base + '/api/products/widget-shop/maps/epic-40-engagement-loop/revisions', { headers: other });
+    const revisions = await fetch(base + '/api/products/widget-shop/maps/epic-40/revisions', { headers: other });
     assert.equal(revisions.status, 404);
   } finally { server.close(); }
 });
@@ -215,11 +218,11 @@ test('initiative maps still open the epic map and keep Phase headings', async ()
   try {
     await register(base);
     const cookie = await signIn(base, 'pat.po');
-    const initiative = await fetch(base + '/ui/products/widget-shop/maps/initiative-onboarding-planning', {
+    const initiative = await fetch(base + '/ui/products/widget-shop/maps/initiative', {
       headers: { cookie },
     });
     const html = await initiative.text();
-    assert.match(html, /href="\/ui\/products\/widget-shop\/maps\/epic-40-engagement-loop"/);
+    assert.match(html, /href="\/ui\/products\/widget-shop\/maps\/epic-40"/);
     assert.match(html, /min-width: 1100px/);
     assert.match(html, /Phase 1/);
     assert.doesNotMatch(html, /class="phase-title">Layer /);

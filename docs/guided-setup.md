@@ -1814,3 +1814,101 @@ file passed 7 of 7 when run alone, and the portal suite passed on the rerun.
 Still open, not changed by this branch: a fleet sample onboarding map still opens by its own address under any
 product, such as `/ui/products/<id>/maps/epic-18-grooming`, and can be commented on, revised and approved there, as on
 `main`. The maps list no longer links to it.
+
+## Open only a product's own maps by address, and link a product page to its maps list
+
+This closes two gaps left open by "List only a product's own maps" (PR #170), part of the Epic 2 demo of the same name
+in the GA intent map drawn on December 20, 2026: a product team sees the maps Archie made for their product, not the
+fleet's sample onboarding maps.
+
+1. **Sample maps opened by their own address.** PR #170 left this open: a fleet sample onboarding map still opened by
+   its own address under any product, such as `/ui/products/<id>/maps/epic-18-grooming`, and could be commented on,
+   revised and approved there.
+2. **A newly registered product page has no link to its maps list.** The product page (`GET /ui/products/<id>`)
+   links to the maps list (`/ui/products/<id>/maps`) only inside the "Draft from Archie" card, which is shown only
+   after Archie, or the local stand-in, has published a draft. Someone who has just registered a product has no way
+   from the product page to its maps list.
+
+Checked on December 21, 2026 at about 7:21 PM MST on `main` at `5516135`, with the portal started as it runs
+(`node portal/src/server.ts`), with no factory configured and the development sign-in on. Two products were registered
+through the portal, Pantry List and Recipe Box, and the Pantry List PRD was submitted, which the local stand-in mapped
+as Pantry List's epic map `epic-1`.
+
+- Recipe Box, newly registered: its product page answered 200 and had no link to its maps list. Pantry List's product
+  page, after its draft was published, linked to `/ui/products/pantry-list/maps` ("Review, comment, and approve the
+  maps").
+- Recipe Box, with no maps of its own: each of the 6 fleet sample onboarding maps opened by its own address under
+  Recipe Box, `/ui/products/recipe-box/maps/epic-17-small-work`, `epic-18-grooming`, `epic-25-portal-setup`,
+  `epic-40-engagement-loop`, `epic-42-map-design-system` and `initiative-onboarding-planning`, and each answered 200.
+- Under both products, the sample map `epic-40-engagement-loop` also answered on its other addresses: its revision
+  page `/ui/products/<id>/maps/epic-40-engagement-loop/revisions/1` answered 200, reading its comments
+  (`GET /api/products/<id>/maps/epic-40-engagement-loop/comments`) answered 200, adding a comment (POST) answered 201,
+  reading its revisions answered 200, approving it answered 201, and telling Flow to go answered 200. Sending comments
+  to Archie answered 409, because the sample map had just been approved and locked. So a sample map could be reviewed,
+  commented on, approved and handed to Flow under a product it was not made for.
+- Pantry List's own map `epic-1` opened under Pantry List (200) and its revision page answered 200. Under Recipe Box,
+  `/ui/products/recipe-box/maps/epic-1` and its comments answered 404, so one product's own maps were not served
+  under another product.
+- Access checks: a sample map address with no sign-in answered 401, and a signed-in person not on the team answered
+  404.
+
+The cause of the first gap is in `portal/src/maps/resolve.ts`: `resolveProductMap`, which the map page, revision
+pages, comments, revisions, approval, telling Flow to go and sending comments to Archie all use to find a map, first
+looks the map id up among the fleet sample onboarding maps (`getCatalogMap`), and only then in the product's stored
+draft. The cause of the second is in `portal/src/ui/intake.ts`: `productPage` shows the maps list link only in the
+draft card.
+
+The intended behavior, and the decisions made for it:
+
+1. A product's map addresses serve only maps made for that product: its initiative map, when there is one, and its
+   epic maps stored from a submitted PRD, whether Archie in the factory or the local stand-in made them. This covers
+   the map page (`GET /ui/products/<id>/maps/<map>`), its revision pages
+   (`GET /ui/products/<id>/maps/<map>/revisions/<n>`), and the map's API addresses for comments, revisions, approval,
+   telling Flow to go and sending comments to Archie.
+2. A fleet sample onboarding map opened by its own address under any product, such as
+   `/ui/products/<id>/maps/epic-18-grooming`, answers 404 not found, on the page, its revision pages and its API
+   addresses. The sample maps stay in the repository as examples for the map design system and the `sdlc-map`
+   command-line tool. There is no separate demo or sample-mode address in the portal that serves them, so none is
+   kept.
+3. A map made for one product is not served under another product, as on `main`.
+4. Unchanged: a request with no sign-in still gets 401, and a signed-in person not on the team still gets 404, before
+   the map is looked up. A product's own maps still open, and can still be commented on, revised, approved and handed
+   to Flow, as before. The maps list is unchanged from PR #170.
+5. Every product page (`GET /ui/products/<id>`) has a clear link to that product's maps list
+   (`/ui/products/<id>/maps`), whether or not the product has a draft yet, so someone who has just registered a
+   product can open its maps list from the product page. The link in the draft card stays.
+
+Existing portal tests that used a fleet sample onboarding map by its address under a product, to check comments,
+revisions, approval and telling Flow to go (`map-comments`, `map-revisions`, `map-approval`, `flow-handoff`,
+`installed-agent` and `product-own-maps`), move to a map made for the product: the same sample map content, stored as
+the product's own draft as if Archie in the factory had published it, at the product's own map addresses `epic-40`
+and `initiative`.
+
+On this branch, run on December 21, 2026 at about 7:28 PM MST in the same way, with the same two products:
+
+- Recipe Box, newly registered: its product page answered 200 and linked to `/ui/products/recipe-box/maps` ("Open this
+  product's maps list"), where on `main` at `5516135` it had no link to its maps list. Following the link opened the
+  maps list (200), which said "No maps are published yet." Pantry List's product page, after its draft was published,
+  had the same link, and kept the draft card's link "Review, comment, and approve the maps".
+- Recipe Box, with no maps of its own: each of the 6 fleet sample onboarding maps opened by its own address under
+  Recipe Box answered 404, where on `main` each answered 200. The same under Pantry List, which has its own map.
+- Under both products, the sample map `epic-40-engagement-loop` answered 404 on its revision page, reading its
+  comments, adding a comment, reading its revisions, sending comments to Archie, approving it and telling Flow to go,
+  where on `main` the revision page, reading comments and reading revisions answered 200, adding a comment and
+  approving answered 201, telling Flow to go answered 200, and sending comments to Archie answered 409.
+- Unchanged: Pantry List's own map `epic-1` opened under Pantry List (200), and its revision page answered 200. Under
+  Recipe Box, Pantry List's map `epic-1` and its comments answered 404. A sample map address with no sign-in answered
+  401, and a signed-in person not on the team answered 404.
+
+The portal tests add 5 cases (`portal/test/product-map-addresses.test.ts`). Run on `main` at `5516135` together with
+the changed case in `portal/test/product-own-maps.test.ts`, 4 of those 6 cases failed: the 2 sample-map cases (the
+sample maps answered 200), the product page link case (the newly registered product page had no link), and the changed
+case in `product-own-maps`, which expected 200 for a sample map opened by its own address and now expects 404. The other
+2 new cases check behavior that is unchanged: a product's own maps open, another product's maps answer 404, and access
+checks. Earlier portal tests that opened a fleet sample onboarding map by its address under a product now use a map
+made for the product (`portal/test/fixtures/own-maps.ts`): `map-comments`, `map-revisions`, `map-approval`,
+`flow-handoff` and `installed-agent`.
+
+On this branch at `57fa536`, run one suite after another after `npm ci`, as uid 1000, on December 21, 2026 from
+7:28 PM to 7:32 PM MST: the portal suite passed 748 of 748, installer 144 of 144, fleet 73 of 73, Thanos 31 of 31 and
+QA 30 of 30, and the portal, installer and QA typechecks passed.

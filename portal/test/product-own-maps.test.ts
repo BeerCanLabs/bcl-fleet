@@ -252,7 +252,7 @@ test('a product whose PRD Archie mapped in the factory lists only its own initia
   }
 });
 
-test('unchanged: access to the maps list, and a map opened by its own address', async () => {
+test('unchanged: access to the maps list, and a sample map opened by its own address', async () => {
   const p = await startPortal(null);
   try {
     const cookie = await typedSignIn(p.base, 'pat.po');
@@ -260,7 +260,8 @@ test('unchanged: access to the maps list, and a map opened by its own address', 
     assert.equal((await fetch(p.base + '/ui/products/recipe-box/maps', { redirect: 'manual' })).status, 401);
     const outsider = await typedSignIn(p.base, 'sam.outsider');
     assert.equal((await fetch(p.base + '/ui/products/recipe-box/maps', { headers: { cookie: outsider } })).status, 404);
-    assert.equal((await fetch(p.base + '/ui/products/recipe-box/maps/epic-18-grooming', { headers: { cookie } })).status, 200);
+    // Changed by "Open only a product's own maps by address": a sample map opened by its own address now answers 404.
+    assert.equal((await fetch(p.base + '/ui/products/recipe-box/maps/epic-18-grooming', { headers: { cookie } })).status, 404);
   } finally {
     await closeAll(p.app);
   }

@@ -2,7 +2,7 @@
 
 import { normalizeMap } from '../../../packages/map-design-system/src/model.ts';
 import type { DraftRevision, DraftStore } from '../intake/drafts.ts';
-import { getCatalogMap, parentInitiative, type CatalogMap } from './catalog.ts';
+import type { CatalogMap } from './catalog.ts';
 
 export function draftMapId(epicNumber: number): string {
   return `epic-${epicNumber}`;
@@ -13,8 +13,8 @@ export function resolveProductMap(opts: {
   mapId: string;
   drafts?: DraftStore;
 }): CatalogMap | null {
-  const catalog = getCatalogMap(opts.mapId);
-  if (catalog) return catalog;
+  // Only maps made for this product: the fleet sample onboarding maps are not served under any product
+  // (docs/guided-setup.md, "Open only a product's own maps by address, and link a product page to its maps list").
   const draft = opts.drafts?.current(opts.productId) ?? null;
   if (!draft) return null;
   return catalogFromDraft(opts.mapId, draft);
@@ -68,8 +68,6 @@ export function parentProductInitiative(opts: {
   mapId: string;
   drafts?: DraftStore;
 }): CatalogMap | null {
-  const catalogParent = parentInitiative(opts.mapId);
-  if (catalogParent) return catalogParent;
   const draft = opts.drafts?.current(opts.productId);
   if (!draft?.initiative) return null;
   const child = draft.maps.find((map) => draftMapId(map.epicNumber) === opts.mapId);
