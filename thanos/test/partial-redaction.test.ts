@@ -81,3 +81,12 @@ test('short pieces below the documented limits are left alone, by design', () =>
   const short = TOKEN.slice(0, 6);
   assert.equal(red('x ' + short + ' y'), 'x ' + short + ' y');
 });
+
+test('scrubbing stays fast on long output: 100 KB of repeated a1. takes well under 100 ms (review of PR #176)', () => {
+  const text = 'a1.'.repeat(Math.ceil(100_000 / 3)).slice(0, 100_000);
+  scrub(text);
+  let best = Infinity;
+  for (let i = 0; i < 3; i++) { const s = performance.now(); scrub(text); best = Math.min(best, performance.now() - s); }
+  assert.ok(best < 100, 'scrub took ' + best.toFixed(1) + ' ms');
+  assert.equal(scrub(text), text);
+});

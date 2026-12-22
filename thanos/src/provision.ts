@@ -139,7 +139,10 @@ export async function plan(stateDir: string, env: EnvironmentRecord, exec: Exec 
   // gcp
   const planned = gcpPlannedResources(env).map((r) => ({ action: 'create', ...r }));
   const dir = workDir(stateDir, env);
-  let tfEnv: NodeJS.ProcessEnv = { ...process.env, TF_IN_AUTOMATION: '1' };
+  // Built as in apply: the resolved credential, and for a keymaster: reference none of the machine's Google
+  // credentials, whether or not the credential is reachable (docs/thanos-environments.md, review of PR #176).
+  const planCred = await resolveCredentialAsync('gcp', env.credentialRef);
+  let tfEnv: NodeJS.ProcessEnv = { ...credentialChildEnv(planCred), TF_IN_AUTOMATION: '1' };
   if (credential.status === 'reachable') tfEnv = await gcpTerraformEnv(env, tfEnv, exec);
   const init = await exec('terraform', [`-chdir=${dir}`, 'init', '-input=false', '-no-color'], { env: tfEnv, timeoutMs: 300_000 });
   if (init.missing) return { ...base, method: 'generated Terraform, not validated (terraform is not installed)', changes: planned, templateFile, notes };

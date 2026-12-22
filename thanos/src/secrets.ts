@@ -10,7 +10,7 @@ const PATTERNS: Array<{ name: string; re: RegExp }> = [
   { name: 'google-oauth-token', re: /\bya29\.[0-9A-Za-z_-]{20,}\b/ },
   { name: 'openai-style-key', re: /\bsk-[A-Za-z0-9_-]{20,}\b/ },
   { name: 'jwt', re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/ },
-  { name: 'credential-url', re: /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:[^\s@/]+@/i },
+  { name: 'credential-url', re: /\b[a-z][a-z0-9+.-]{0,63}:\/\/[^\s:/@]+:[^\s@/]+@/i },
 ];
 
 export function findSecretKinds(value: unknown): string[] {
@@ -121,7 +121,17 @@ const WORD_CHAR = /[A-Za-z0-9]/;
 const MIN_TOKEN_RUN = 12;
 const MIN_WORD_RUN = 8;
 
+// Every 8-character window of every piece, so a candidate can be rejected quickly before searching the pieces.
+let grams = new Set<string>();
+let gramsFor = -1;
+
 function partOfPiece(s: string): boolean {
+  if (gramsFor !== pieces.size) {
+    grams = new Set<string>();
+    for (const p of pieces) for (let k = 0; k + MIN_WORD_RUN <= p.length; k++) grams.add(p.slice(k, k + MIN_WORD_RUN));
+    gramsFor = pieces.size;
+  }
+  if (s.length >= MIN_WORD_RUN && !grams.has(s.slice(0, MIN_WORD_RUN))) return false;
   for (const p of pieces) if (p.includes(s)) return true;
   return false;
 }
@@ -170,7 +180,9 @@ function scrubPartial(text: string): string {
       while (e < text.length && WORD_CHAR.test(text[e]!)) e++;
       if (e === j) break;
       const cand = text.slice(i, e);
-      if (cand.length >= MIN_WORD_RUN && /[0-9]/.test(cand) && partOfPiece(cand)) { best = cand.length; bestEnd = e; }
+      // A longer run starting at i contains this one, so once this is not part of a piece, no longer run is.
+      if (cand.length >= MIN_WORD_RUN && !partOfPiece(cand)) break;
+      if (cand.length >= MIN_WORD_RUN && /[0-9]/.test(cand)) { best = cand.length; bestEnd = e; }
       // continue across a separator that is not a word character, if the next char is a word character
       let k = e;
       while (k < text.length && !WORD_CHAR.test(text[k]!)) k++;

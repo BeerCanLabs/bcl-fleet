@@ -2,7 +2,7 @@
 // and "Credentials held in Keymaster"). References are names. Resolved values stay in memory and are never printed or recorded.
 
 import type { Cloud } from './record.ts';
-import { createSign } from 'node:crypto';
+import { createSign, createPrivateKey } from 'node:crypto';
 import { rememberSecretValue, rememberSecretPiece, scrub } from './secrets.ts';
 
 export interface ResolvedCredential {
@@ -58,7 +58,7 @@ export function keymasterVariableNames(ref: string): string[] {
 }
 
 function keymaster(cloud: Cloud, ref: string, env: NodeJS.ProcessEnv): ResolvedCredential {
-  const fail = (reason: string, delivered: boolean): ResolvedCredential => ({ ok: false, reason, env: {}, args: [], describe: ref, via: 'keymaster', delivered });
+  const fail = (reason: string, delivered: boolean): ResolvedCredential => ({ ok: false, reason, env: {}, args: [], describe: ref, via: 'keymaster', delivered, ...(cloud === 'gcp' ? { isolateGcp: true } : {}) });
   const vars = keymasterVariableNames(ref);
   const found = vars.find((v) => typeof env[v] === 'string' && env[v]!.trim() !== '');
   const names = vars.map((v) => v).join(' or ');
@@ -95,6 +95,7 @@ function keymaster(cloud: Cloud, ref: string, env: NodeJS.ProcessEnv): ResolvedC
       if (typeof o.private_key !== 'string' || !o.private_key.trim()) return bad('private_key is missing');
       const pem = o.private_key.replace(/\\n/g, '\n');
       if (!/-----BEGIN (RSA )?PRIVATE KEY-----/.test(pem)) return bad('private_key is not an RSA private key in PEM form');
+      try { if (createPrivateKey(pem).asymmetricKeyType !== 'rsa') return bad('private_key is not an RSA private key'); } catch { return bad('private_key is not an RSA private key'); }
       if (o.token_uri !== undefined && typeof o.token_uri !== 'string') return bad('token_uri is not a string');
       const override = env.BCL_THANOS_GCP_TOKEN_ENDPOINT?.trim();
       const tokenUri = override || (typeof o.token_uri === 'string' && o.token_uri.trim() ? o.token_uri.trim() : GOOGLE_TOKEN_URI);
@@ -189,7 +190,7 @@ export async function resolveCredentialAsync(cloud: Cloud, ref: string, env: Nod
 }
 
 /** The machine's own Google credential sources, removed for GCP keymaster: references so nothing falls back to them. */
-const MACHINE_GCP_CREDENTIALS = ['GOOGLE_APPLICATION_CREDENTIALS', 'CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE', 'CLOUDSDK_AUTH_ACCESS_TOKEN', 'GOOGLE_OAUTH_ACCESS_TOKEN', 'CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT'];
+const MACHINE_GCP_CREDENTIALS = ['GOOGLE_APPLICATION_CREDENTIALS', 'CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE', 'CLOUDSDK_AUTH_ACCESS_TOKEN', 'GOOGLE_OAUTH_ACCESS_TOKEN', 'CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT', 'GOOGLE_CREDENTIALS', 'GOOGLE_CLOUD_KEYFILE_JSON', 'GCLOUD_KEYFILE_JSON'];
 
 /** The environment for a cloud CLI child process: the base environment plus the resolved credential. */
 export function credentialChildEnv(c: ResolvedCredential, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {

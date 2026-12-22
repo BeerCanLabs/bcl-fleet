@@ -197,6 +197,8 @@ test('GCP: a malformed or incomplete service-account key is Not reachable, names
     [saKey({ private_key: undefined }), /private_key is missing/],
     [saKey({}, 'not-a-pem-' + KEY_ID), /not an RSA private key in PEM form/],
     [saKey({ token_uri: 'https://evil.example.com/token' }), /token_uri is not/],
+    [saKey({}, generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()), /private_key is not an RSA private key\b/],
+    [saKey({}, generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()), /private_key is not an RSA private key\b/],
     ['{"type": "service_account", "private_key": ' + JSON.stringify(PEM) + ', broken', /not a Google access token/],
   ];
   const outs: string[] = [];
