@@ -715,3 +715,19 @@ Still open:
 - A product environment may record a `keymaster:` reference with another `<name>`. Only `aws-role` and `gcp`, the
   names used in "Credentials held in Keymaster", are declared and reported.
 - Nothing was run inside a real factory run.
+
+### Review of PR #173: a failed Keymaster read reported as "declared, not stored" (December 21, 2026)
+
+The independent review of PR #173 at `afa6ea2` ran `factory fleet status` and `factory fleet upgrade` against a local
+factory fake that answers in the real factory's shapes. When Thanos's registry record lists `AWS_ROLE` (or `GCP`)
+among the secrets he declares, and the Keymaster credentials read
+(`GET /api/v1/keymaster/agents/<id>/credentials`) fails with HTTP 401, 403, 404, 500 or 503, the report said
+"declared, not stored" and counted an open step, even when Keymaster did hold the value. The intent above says
+"could not confirm" when the factory did not answer the reads, and "declared, not stored" only when Keymaster
+answered and has no value.
+
+Intent: when Thanos declares the name (his registry record lists it) but the Keymaster credentials read failed or
+was refused, the state is **could not confirm**, with a detail that says the Keymaster read did not answer, so
+whether the value is stored is not known. It is not counted as an open step. When the registry record could not be
+read but Keymaster answered, Keymaster's list decides as before, because Keymaster lists only declared credentials.
+When neither read answered, the state stays "could not confirm".
