@@ -1883,3 +1883,32 @@ revisions, approval and telling Flow to go (`map-comments`, `map-revisions`, `ma
 `installed-agent` and `product-own-maps`), move to a map made for the product: the same sample map content, stored as
 the product's own draft as if Archie in the factory had published it, at the product's own map addresses `epic-40`
 and `initiative`.
+
+On this branch, run on December 21, 2026 at about 7:28 PM MST in the same way, with the same two products:
+
+- Recipe Box, newly registered: its product page answered 200 and linked to `/ui/products/recipe-box/maps` ("Open this
+  product's maps list"), where on `main` at `5516135` it had no link to its maps list. Following the link opened the
+  maps list (200), which said "No maps are published yet." Pantry List's product page, after its draft was published,
+  had the same link, and kept the draft card's link "Review, comment, and approve the maps".
+- Recipe Box, with no maps of its own: each of the 6 fleet sample onboarding maps opened by its own address under
+  Recipe Box answered 404, where on `main` each answered 200. The same under Pantry List, which has its own map.
+- Under both products, the sample map `epic-40-engagement-loop` answered 404 on its revision page, reading its
+  comments, adding a comment, reading its revisions, sending comments to Archie, approving it and telling Flow to go,
+  where on `main` the revision page, reading comments and reading revisions answered 200, adding a comment and
+  approving answered 201, telling Flow to go answered 200, and sending comments to Archie answered 409.
+- Unchanged: Pantry List's own map `epic-1` opened under Pantry List (200), and its revision page answered 200. Under
+  Recipe Box, Pantry List's map `epic-1` and its comments answered 404. A sample map address with no sign-in answered
+  401, and a signed-in person not on the team answered 404.
+
+The portal tests add 5 cases (`portal/test/product-map-addresses.test.ts`). Run on `main` at `5516135` together with
+the changed case in `portal/test/product-own-maps.test.ts`, 4 of those 6 cases failed: the 2 sample-map cases (the
+sample maps answered 200), the product page link case (the newly registered product page had no link), and the changed
+case in `product-own-maps`, which expected 200 for a sample map opened by its own address and now expects 404. The other
+2 new cases check behavior that is unchanged: a product's own maps open, another product's maps answer 404, and access
+checks. Earlier portal tests that opened a fleet sample onboarding map by its address under a product now use a map
+made for the product (`portal/test/fixtures/own-maps.ts`): `map-comments`, `map-revisions`, `map-approval`,
+`flow-handoff` and `installed-agent`.
+
+On this branch at `57fa536`, run one suite after another after `npm ci`, as uid 1000, on December 21, 2026 from
+7:28 PM to 7:32 PM MST: the portal suite passed 748 of 748, installer 144 of 144, fleet 73 of 73, Thanos 31 of 31 and
+QA 30 of 30, and the portal, installer and QA typechecks passed.
