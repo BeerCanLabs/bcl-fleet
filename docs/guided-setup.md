@@ -1912,3 +1912,55 @@ made for the product (`portal/test/fixtures/own-maps.ts`): `map-comments`, `map-
 On this branch at `57fa536`, run one suite after another after `npm ci`, as uid 1000, on December 21, 2026 from
 7:28 PM to 7:32 PM MST: the portal suite passed 748 of 748, installer 144 of 144, fleet 73 of 73, Thanos 31 of 31 and
 QA 30 of 30, and the portal, installer and QA typechecks passed.
+## Check that a signed-in person is on the product team before any other answer on a product's map addresses
+
+This closes a gap left by "Open only a product's own maps by address, and link a product page to its maps list"
+(PR #174): a signed-in person who is not on a product's team, such as a member of another product's team, could
+learn from the answer that one of that product's epic maps is locked.
+
+Checked on December 21, 2026 at about 9:20 PM MST on `main` at `474630a`, with the portal started in process as it
+runs, with no factory configured and the development sign-in on. Two products were registered, Pantry List with
+`pat.po` as its product owner, and Recipe Box with `rita.po`. Both had their own maps stored as their draft, as if
+Archie in the factory had published them: the initiative map `initiative` and the epic map `epic-40`. `pat.po`
+approved and locked Pantry List's `epic-40`.
+
+- **The locked epic map.** `rita.po`, on Recipe Box's team but not on Pantry List's, and `sam.outsider`, on no team,
+  sent `POST /api/products/pantry-list/maps/epic-40/comments` and
+  `POST /api/products/pantry-list/maps/epic-40/send-to-archie`. Both answered 409 `map_locked` ("this epic map is
+  locked"), where the same requests before the lock answered 404 `comment_forbidden`. So the answer told someone
+  outside the team that the map exists and is locked. `pat.po`, on the team, also got 409 `map_locked` from both.
+- **Other answers given before the team check, on the comments addresses**
+  (`/api/products/pantry-list/maps/<map>/comments`):
+  - `?revision=0` answered 400 `comment_invalid` to `rita.po` and `sam.outsider`, also for a map that does not
+    exist (`epic-99`).
+  - `GET .../epic-40/comments?revision=5`, a revision that is not stored, answered 500 `revision_not_found` to
+    `rita.po` and `sam.outsider`, and to `pat.po` too.
+  - `POST .../initiative/comments` answered 400 `comment_invalid` ("comment target is not on this map") to
+    `rita.po` and `sam.outsider`.
+- **Tell Flow to go with another method.** `GET` and `PUT /api/products/pantry-list/maps/<map>/go` answered 405
+  `method_not_allowed` to everyone, including `rita.po`, `sam.outsider`, a request with no sign-in, and for a map
+  that does not exist.
+- Already 404 for `rita.po` and `sam.outsider`: the map page and its revision pages, the draft map pages
+  (`/ui/products/pantry-list/drafts/maps/<map>`), reading comments, reading revisions, approving and telling Flow
+  to go (POST). Other methods on these addresses answered 404 `not_found` to everyone.
+
+The cause is in `portal/src/server.ts`. On the comments addresses, the lock check on POST, the `revision` query
+check, looking up the map and the revision, and the comment target check all run before the team check, which for a
+POST without a factory configured happens only inside `comments.add`. On sending comments to Archie, the lock check
+runs before `comments.unsent`, which checks the team. On `go` with another method, the 405 is answered before
+sign-in or the team is looked at.
+
+The intended behavior, and the decisions made for it:
+
+1. On every address of a product's maps, a signed-in person who is not on that product's team gets 404
+   `comment_forbidden`, before the map is looked up and before any lock, revision, request body or method check.
+   This covers the map page and revision pages, the draft map pages, and the API addresses for comments, revisions,
+   approval, telling Flow to go and sending comments to Archie, with every method. Someone outside the team then
+   gets the same 404 whether the map exists, does not exist, is locked, or the request is malformed, so the answer
+   does not tell them whether another product's map exists or is locked.
+2. A request with no sign-in still gets 401 first, as on `main`, except on `go` with a method other than POST,
+   which answered 405 before looking at sign-in; there, no sign-in still gets 401.
+3. Unchanged for the product's own team: a team member who comments on, or sends comments to Archie for, a locked
+   epic map still gets 409 `map_locked`. A team member's other answers stay as on `main`, including 400 for
+   `?revision=0`, 500 `revision_not_found` for `GET .../comments?revision=5`, and 405 for `go` with another
+   method.
