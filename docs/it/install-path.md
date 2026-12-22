@@ -276,6 +276,28 @@ downloaded by an earlier run is used only while the vendored copy has not been s
 2026, and was held because the factory could not adopt `intent-map`. `main` has changed since then in the same
 files, so this change starts from `main` and carries #122's design forward.
 
+**Built on this branch, December 21, 2026.** Code commit `21917a0`, 6:21 PM MST.
+
+Run at 6:21 PM MST against a local factory fake that answers skill routes like a real factory
+(`GET /api/v1/agents/<id>/skills` returns `adopted`; adopting a skill that is not registered answers 404), with
+the one install command:
+
+- On `main` at `794cbcb`, Archie ended with `epic-map` 0.2.0, and the install printed nothing about the intent map skill.
+- On this branch, with `intent-map` 3.0.0 registered on the fake, Archie ended with `intent-map` 3.0.0. Flow kept
+  `board-ops` and `epic-map`. The install printed "Intent Map skill (Archie): intent-map 3.0.0 from the intent-map
+  repository at 1525ddb (latest on main; the vendored copy)" and the factory package it built.
+- On this branch, with `intent-map` not registered on the fake, as on the deployed factory, Archie ended with no
+  adopted skill, the install did not fail, and it printed "Open step: the factory refused the intent-map skill
+  adoption on acme-archie (HTTP 404, not_found)".
+
+Suites run one after another on this branch, 6:16 PM to 6:21 PM MST: portal 743 of 743, installer 137 of 137,
+fleet 73 of 73, QA 30 of 30, Thanos 31 of 31, and the portal, installer and QA typechecks passed. The new
+installer tests (`installer/test/archie-intent-map-skill.test.ts`, `installer/test/intent-map-auto-update.test.ts`)
+and portal tests (`portal/test/intent-map-background.test.ts`) fail on `main` at `794cbcb`.
+
+Still open: on the deployed factory, Archie's `intent-map` adoption stays an open step until `intent-map` is
+registered, passes the factory's skill check and is approved. No install has run on the deployed factory.
+
 ### Fleet status: each agent's state and model, without waking anyone
 
 `factory fleet status` (without `--verify`) confirms whether the six fleet agents are set up to run, and it wakes no agent.
