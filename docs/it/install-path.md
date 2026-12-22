@@ -193,15 +193,88 @@ On #145, run on December 21, 2026 at about 1:44 AM MST in the same way: with a s
    - Otherwise it gets the first approved model the catalog offers.
    - When the catalog offers no approved model, or the model cannot be set, the install says which agent has no
      model and why, and the install does not report success.
-4. **Sets up each agent's skills**: Flow `board-ops` and `epic-map`; Archie `epic-map`; Cody `board-ops`;
-   Rev `review` and `tally`; Tessa `qa`, `qa-browser` and `qa-load`; Thanos `aws-deploy`, or `cloud-deploy`
-   on a factory in GCP (see "Thanos's skill and GCP").
+4. **Sets up each agent's skills**: Flow `board-ops` and `epic-map`; Archie `intent-map` (the intent map skill
+   from `BeerCanLabs/intent-map`, not the fleet's `epic-map`; see "Archie and the intent map skill" below);
+   Cody `board-ops`; Rev `review` and `tally`; Tessa `qa`, `qa-browser` and `qa-load`; Thanos `aws-deploy`, or
+   `cloud-deploy` on a factory in GCP (see "Thanos's skill and GCP").
    Adopting a skill may need a factory approval; the install reports that as an open step.
 5. **Plans each agent's GitHub App** (see below) and reports which apps, installations and Keymaster
    references are still missing. Creating an app and storing its key are human steps.
 6. **Confirms Chuck Finley is available** from the factory house staff (see below).
 7. **Reports** each of the six agents with its model, the GitHub App steps still open, any earlier Finley fleet
    agent, and the Finley availability result.
+
+### Archie and the intent map skill (intent, December 21, 2026)
+
+GA demo: Epic 3, "Give Archie the intent map skill". "Install the fleet and see Archie set up with the
+intent-map skill from BeerCanLabs/intent-map." Dale said on December 20, 2026 that the fleet ships with Intent
+Map as a core skill for planning with Archie, and that it should update automatically to the latest intent map.
+
+**Intent.**
+
+- The install gives Archie `intent-map`, the intent map skill from `BeerCanLabs/intent-map`, in place of the
+  fleet's `epic-map`. Flow keeps `epic-map` for the epic map gate.
+- The fleet ships the whole intent map skill, unchanged, as a core skill, and keeps it at the latest `main` of
+  `BeerCanLabs/intent-map` on its own.
+- Archie has the skill even when the factory's skill catalog does not hold `intent-map`.
+
+**Where the skill comes from.** `skills/intent-map` holds the whole `BeerCanLabs/intent-map` repository,
+unchanged, vendored at the latest `main` when it was synced (`1525ddb`, December 20, 2026).
+`skills/intent-map/SOURCE.md` records the commit. `node scripts/sync-intent-map.mjs` replaces that copy with the
+latest `main`. The skill's own version, `3.0.0`, is recorded in its `adapters/github-issues/skill.yaml`.
+The factory skill package for `intent-map` is built from this copy by `node scripts/pack-intent-map.mjs`.
+
+**How the install gives Archie the skill.**
+
+- The fleet definition lists `intent-map` 3.0.0 as Archie's skill. A definition saved by an earlier install that
+  lists `epic-map` for Archie is read with `intent-map` for Archie, the way Thanos's skill is chosen again for the
+  factory's cloud, so running the one command again on a factory installed earlier moves Archie to `intent-map`.
+  The installer never removes a skill, so an `epic-map` adoption left from an earlier install stays on Archie until
+  a factory admin removes it.
+- The install asks the factory to adopt `intent-map` on Archie. The factory can only adopt a skill registered and
+  approved in its catalog. When the factory refuses that adoption because `intent-map` is not registered, not
+  approved or not usable there (HTTP 404, 422, or 409 `skill_not_approved` or `skill_retired`), the install reports
+  it as an open step and does not fail, the same as a refused `cloud-deploy` adoption. Any other failure (401, 403,
+  400, 5xx) fails the install.
+- The install reads an agent's adopted skills from the factory's answer to `GET /api/v1/agents/<id>/skills`, which a
+  real factory gives as `{ agentId, adopted, requests, revoked, available }`, and plans an adoption only for a skill
+  the agent does not have.
+- The install, upgrade and status print one line naming the intent map skill in use, its commit, and whether it is
+  the latest on `main`.
+
+**The factory catalog, checked December 21, 2026 at about 6:15 PM MST (read only).** The deployed factory's skill
+catalog (`factory skills`, signed in as `dale.sackrider`) lists 32 skills and no `intent-map`. The factory's skill
+check, run on this machine from the factory repository at `acd51db`, refuses the unchanged package built by
+`scripts/pack-intent-map.mjs`: `schemas/epic-map-v3.schema.json`, `schemas/initiative-map-v1.schema.json` and
+`schemas/map-theme-v1.schema.json` name `json-schema.org`, and `render/svg.py` names `www.w3.org`. So on the
+deployed factory today, Archie's `intent-map` adoption is an open step. Registering and approving it needs the
+check to accept the unchanged skill, which is a change in `BeerCanLabs/intent-map` or in the factory's check, and a
+factory admin's approval. The fleet does not change either.
+
+**How Archie gets the skill without the catalog.** The Product Portal sends the intent map skill to Archie with
+each PRD and with each "Send comments to Archie": `SKILL.md`, its `references/` and `cli/`, and the files
+`cli/map.py` runs (`core/`, `render/`, `schemas/`), unchanged and compressed, within the factory's 256 KiB wake
+body ([archie-intent-map.md](../archie-intent-map.md), section 7). That does not depend on the factory catalog.
+
+**How it updates automatically.**
+
+1. The running Product Portal, when a factory is configured, checks the latest `main` of
+   `BeerCanLabs/intent-map` at start and every `PORTAL_INTENT_MAP_CHECK_MINUTES` (default 5). When `main` has a
+   newer commit, it downloads that commit unchanged into the fleet's local state folder and sends it to Archie
+   from then on, and logs the update.
+2. The install, upgrade and status look up the latest `main` the same way and use it for the line they print and
+   for the factory package they build.
+3. `node scripts/sync-intent-map.mjs` updates the vendored copy in the repository when someone runs it.
+
+**When the source is unavailable.** When the latest `main` cannot be read or downloaded (no network, GitHub
+refuses, or the download is not that commit), the fleet uses the newest copy it already holds: a copy downloaded
+by an earlier run, or else the vendored copy. It says so in the line it prints and keeps working. A copy
+downloaded by an earlier run is used only while the vendored copy has not been synced since that download.
+`BCL_INTENT_MAP_UPDATE=off` turns the lookup off and uses the vendored copy.
+
+**Draft PR #122.** Draft [PR #122](https://github.com/BeerCanLabs/bcl-fleet/pull/122) built this on December 20,
+2026, and was held because the factory could not adopt `intent-map`. `main` has changed since then in the same
+files, so this change starts from `main` and carries #122's design forward.
 
 ### Fleet status: each agent's state and model, without waking anyone
 
