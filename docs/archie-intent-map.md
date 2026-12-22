@@ -302,3 +302,79 @@ Not yet run against Archie on a deployed factory.
   is always sent. If even `SKILL.md` and the PRD do not fit, the portal does not call the factory and records the
   Archie run as failed, saying the PRD and the intent map skill are too large to send.
 - The Archie run records the intent map commit and version sent.
+
+## 8. Syncing the intent map also updates the published fleet definition (intent, December 21, 2026)
+
+The review of [PR #172](https://github.com/BeerCanLabs/bcl-fleet/pull/172) left this open.
+
+**Intent.**
+
+- When `node scripts/sync-intent-map.mjs` moves `skills/intent-map` to a newer `BeerCanLabs/intent-map` commit, it
+  updates every place the fleet names the intent map version and commit: `skills/intent-map/SOURCE.md`,
+  `installer/src/definition.ts` and the factory manifest `factory/intent-map/skill.yaml`, and also the published
+  fleet definition `installer/artifacts/fleet-definition-0.1.0.json`. A fresh install reads that published file
+  first (`installer/src/command.ts`, `resolveDefinitionAsSaved`), so it must list the same intent map version for
+  Archie as the builder (`buildDefinition`).
+- The published file is rewritten from the builder, keeping the `bclFleetCommit` it already records, so
+  `installer/test/definition.test.ts` ("published artifact matches the builder for version 0.1.0") still passes
+  after a sync.
+- When the vendored copy is already the latest but the published definition, `installer/src/definition.ts` or the
+  factory manifest names a different intent map version (or, for the latter two, a different commit), a sync
+  without `--check` brings them back in line.
+- `node scripts/sync-intent-map.mjs --check` also checks that the published definition, `installer/src/definition.ts`
+  and the factory manifest agree with the vendored skill's version and commit. It exits 3 and names each file that
+  disagrees, even when the vendored copy is the latest `main`.
+
+**Before, on `main` at `929989c`, December 21, 2026.** A copy of `main` was synced with
+`node scripts/sync-intent-map.mjs --source <folder>` from a local clone of the vendored skill whose `main` had one
+newer commit that changes `adapters/github-issues/skill.yaml` from `version: 3.0.0` to `version: 3.1.0`.
+
+- The sync updated `skills/intent-map/SOURCE.md`, `installer/src/definition.ts`
+  (`INTENT_MAP_SKILL` version `3.1.0`) and `factory/intent-map/skill.yaml` (`version: 3.1.0`).
+- `installer/artifacts/fleet-definition-0.1.0.json` still listed `intent-map` `3.0.0` for Archie, so a fresh
+  install reading it would ask the factory for `3.0.0`.
+- `buildDefinition` then built Archie with `intent-map` `3.1.0` while the published file had `3.0.0`, and
+  `installer/test/definition.test.ts` failed.
+- `--check` after that sync printed "skills/intent-map is up to date." and exited 0, although the published
+  definition disagreed.
+
+
+**Built on this branch, December 21, 2026.** Code commit `f5d6c5d`, 7:52 PM MST.
+
+- `scripts/sync-intent-map.mjs` records the intent map version and commit in `installer/src/definition.ts` and
+  `factory/intent-map/skill.yaml`, then rewrites `installer/artifacts/fleet-definition-0.1.0.json` from
+  `buildDefinition`, keeping the `bclFleetCommit` the file records. It rewrites the file only when the content
+  changes, so a newer intent map with the same version leaves it as it was.
+- When the vendored copy is already the latest but the published definition, `installer/src/definition.ts` or the
+  factory manifest disagrees, a sync without `--check` brings them back in line.
+- `--check` exits 3 and names each file that disagrees with the vendored skill's version (and, for
+  `installer/src/definition.ts` and the factory manifest, its commit).
+
+On this branch at `f5d6c5d`, run the same way as the before above, on December 21, 2026 at about 8:01 PM MST, with a
+local clone of the vendored skill whose `main` had one newer commit setting `version: 3.1.0`:
+
+- The sync updated `skills/intent-map/SOURCE.md`, `installer/src/definition.ts` (`INTENT_MAP_SKILL` version `3.1.0`),
+  `factory/intent-map/skill.yaml` (`version: 3.1.0`) and `installer/artifacts/fleet-definition-0.1.0.json`, which now
+  lists `intent-map` `3.1.0` for Archie and keeps `bclFleetCommit` `25a579a`. On `main` at `929989c` the published
+  file stayed at `3.0.0`.
+- `buildDefinition` and the published definition both list `intent-map` `3.1.0` for Archie and are equal, and
+  `installer/test/definition.test.ts` passed 2 of 2, where on `main` the two disagreed and it failed 1 of 2.
+- `--check` after the sync printed "skills/intent-map is up to date." and exited 0.
+- With the published definition set back to `3.0.0` after that sync (the state `main` leaves), `--check` printed
+  "installer/artifacts/fleet-definition-0.1.0.json lists intent-map 3.0.0 for Archie, but the vendored skill is
+  intent-map 3.1.0" and exited 3, and a sync without `--check` set the published definition back to `3.1.0`, after
+  which `--check` exited 0 and `definition.test.ts` passed 2 of 2. On `main`, `--check` in that state printed
+  "skills/intent-map is up to date." and exited 0, a sync left the published definition at `3.0.0`, and
+  `definition.test.ts` failed 1 of 2.
+
+The installer tests add 6 cases (`installer/test/sync-intent-map-definition.test.ts`), each syncing a copy of the
+repository from a local fake upstream. Run on `main` at `929989c`, 4 of the 6 failed: syncing to a newer intent map
+at `3.1.0` left the published definition at `3.0.0`; `--check` did not detect a published definition that disagrees;
+`--check` did not detect the published definition left behind after a sync, and a sync did not repair it; and
+`--check` did not detect the factory manifest naming another intent map commit. The other 2 check behavior that is
+unchanged: the committed published definition matches the builder, and a newer intent map with the same version
+leaves the published definition as it was. On this branch all 6 passed.
+
+On this branch at `f5d6c5d`, run one suite after another after `npm ci`, as uid 1000, on December 21, 2026 from
+7:56 PM to 8:00 PM MST: the installer suite passed 150 of 150, portal 748 of 748, fleet 73 of 73, Thanos 31 of 31 and
+QA 30 of 30, and the installer, portal and QA typechecks passed.
