@@ -527,6 +527,11 @@ Decision:
 6. Secret values are never printed, logged, recorded or written to a file. Output names the reference and the
    variable names only. Any delivered value, and any part of an AWS JSON value, that appears in cloud CLI output is
    replaced with `[redacted]` before it is shown or recorded, even when it does not look like a known secret shape.
+   Review of this change (December 21, 2026): a cloud can echo a credential in an encoded form rather than as written.
+   When a delivered value, or a part of an AWS JSON value, appears in cloud CLI output URL-encoded (percent-encoded,
+   with `%XX` in either letter case, or with a space as `+`) or JSON-escaped (as inside a JSON string, for example a
+   `"` for a quote), it is also replaced with `[redacted]`. A truncated echo that shows only part of a value is
+   covered only where the part is a whole field of the AWS JSON value.
 7. Every Thanos command that runs a cloud CLI (`check`, `plan`, `apply`, `deploy`, `destroy`, `cicd`) resolves a
    `keymaster:` reference the same way. The other reference forms behave as before.
 
