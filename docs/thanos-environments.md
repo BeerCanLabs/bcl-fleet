@@ -579,3 +579,25 @@ Still open:
   the harness delivers it.
 - On GCP only an access token is accepted, not a service-account key (decision 3).
 
+
+### Review, December 21, 2026
+
+An independent review of this branch at `ace483c` found one defect: when the cloud refused a delivered credential and echoed it
+URL-encoded or JSON-escaped, the encoded value appeared in Thanos output instead of `[redacted]`. With fake `aws`, `gcloud` and
+`terraform` programs, an AWS secret containing `/`, `+`, `=`, a space and a quote, echoed URL-encoded by the fake cloud, appeared
+URL-encoded in the output of `check`, `readiness`, `plan`, `apply`, `cicd --create` and `cicd --status`; the same happened for a GCP
+access token echoed URL-encoded by `check`. The docs for the fix were committed first (`354e53c`), then the code (`3c242d9`): Thanos now
+remembers the URL-encoded and JSON-escaped forms of each delivered value and of each part of an AWS JSON value, and replaces them with
+`[redacted]` too. The review test `thanos/test/keymaster-encoded.test.ts` fails on `ace483c` and passes on `3c242d9`.
+
+On `3c242d9`, rerun the same way: the encoded echoes are now `[redacted]` in every command above, and no fake secret value, plain or
+encoded, appeared in any command output or in any file in the state directory. Delivered under `AWS_ROLE` or as written under `aws-role`,
+the AWS credential was resolved and reported Ready; the as-written name with a hyphen is visible only when `node` is the real Node binary,
+because the `/usr/local/bin/node` on the review machine is a `dash` shell shim that drops such names before Node starts. Plan, apply,
+deploy, destroy and cicd used the delivered credential. When a `keymaster:` credential was not delivered or unusable, and the machine had
+its own cloud credentials, none of these commands called the cloud, where on `main` at `4999ba4` deploy and destroy called it with the
+machine's own credentials. Non-keymaster references (`aws-default`, `aws-profile:`, `env:`, `gcp-default`, `gcp-account:`, including an
+`env:` reference whose variables are missing) behaved as on `main` in every command.
+
+The suites, run one after another as user id 1000 on `3c242d9` between 5:39 PM and 5:43 PM MST: portal 738 of 738, installer 124 of 124,
+fleet 73 of 73, QA 30 of 30, Thanos 31 of 31, and the portal, installer and QA typechecks passed.
