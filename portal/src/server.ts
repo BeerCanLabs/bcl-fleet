@@ -1803,6 +1803,16 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       const config = resolveConfig(latest?.overrides ?? {});
       const shown = presentProduct(st.fleet, product as unknown as Record<string, unknown>);
 
+      // Every address of a product's maps: a signed-in person who is not on the product team gets 404 before the map
+      // is looked up and before any lock, revision, body or method check, so the answer never tells someone outside
+      // the team whether the map exists or is locked (docs/guided-setup.md, "Check that a signed-in person is on the
+      // product team before any other answer on a product's map addresses").
+      if (parts[3] === 'maps') {
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!(product.team ?? []).some((member) => member.id === session.principal))
+          return send(res, 404, { error: 'comment_forbidden' });
+      }
+
       if (req.method === 'GET' && parts.length === 3) {
         if (!st.ns) return send(res, 200, { ...shown, product: shown });
         const view = await (costFn(st.ns, 'productCostView') as (productId: string, d: unknown) => Promise<Record<string, unknown>>)(
