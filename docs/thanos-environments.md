@@ -601,3 +601,154 @@ machine's own credentials. Non-keymaster references (`aws-default`, `aws-profile
 
 The suites, run one after another as user id 1000 on `3c242d9` between 5:39 PM and 5:43 PM MST: portal 738 of 738, installer 124 of 124,
 fleet 73 of 73, QA 30 of 30, Thanos 31 of 31, and the portal, installer and QA typechecks passed.
+
+## Thanos's cloud credential declared for the factory harness (December 21, 2026)
+
+This closes the gap left open by [PR #171](https://github.com/BeerCanLabs/bcl-fleet/pull/171) ("Credentials held in
+Keymaster" above, "Still open"): PR #171 made Thanos read a `keymaster:<agent>/<name>` credential from its own process
+environment, in the variable `<name>` as written or `<name>` uppercased, but the fleet definition did not declare a
+cloud credential for Thanos, and the factory delivers only the secrets an agent declares. So on a real factory the
+Keymaster secret named in the reference would not be delivered into Thanos's environment.
+
+### What the factory does (read on December 21, 2026)
+
+Read from BeerCanLabs/agent-factory `main` at `acd51dbf`, and from read-only calls to the deployed factory
+(`factory agents --json`, `GET /api/v1/keymaster/agents/<id>/credentials`) at about 6:40 PM MST:
+
+- **Declared secrets.** An agent declares its static credentials in its registry record (`requires`, and `ungated` /
+  `gated`). Keymaster lists only declared credentials: `GET /api/v1/keymaster/agents/<id>/credentials` answers
+  `{ agentId, summary, credentials: [{ name, status, ... }] }`. A value can be stored only for a declared name:
+  `POST /api/v1/keymaster/agents/<id>/credentials/<name>` answers 404 `undeclared_credential` for a name the agent
+  does not declare. Credential names are ENV-style: `^[A-Z][A-Z0-9_]{0,127}$`.
+- **Delivery.** On the Docker runtime the agent's ungated declared secrets are bound into the run environment under
+  their names. On ECS the agent's task definition injects its declared secrets (`requires`) from Secrets Manager as
+  environment variables named after the secret, uppercased; on Cloud Run the service injects them from Secret Manager
+  the same way. On every runtime a declared secret that is missing stops the run before it starts
+  (`PRE_FLIGHT_MISSING_SECRET`, HTTP 412).
+- **Where declarations come from.** Only registration from a repository (`POST /api/v1/registry/agents`, from
+  `cartridge.secrets` or `body.secrets`) sets an agent's declared secrets. The fleet's agents are created from a
+  configuration (`POST /api/v1/agents`), which sets `requires: []`, `ungated: []`, `gated: []`. A configuration
+  agent cannot be registered again (409 `configuration_agent`), and its settings
+  (`PUT /api/v1/agents/<id>/settings`) hold only soul, roles, memory, timezone, facts and runtime. So the factory API
+  has no route that adds a declared secret to an agent created from a configuration.
+- **Deployed factory.** Thanos there (`beercanlabs-ops-leader`, created from a configuration) has `requires: []`, and
+  its Keymaster credentials list is empty (`summary.total` 0). Higgins, registered from its repository, lists its
+  declared credentials (`REFERRAL_MAKER_USERNAME`, `REFERRAL_MAKER_PASSWORD`, ...).
+
+### Intent
+
+1. **Fleet definition.** Thanos's role in the fleet definition (`installer/src/definition.ts`, published as
+   `installer/artifacts/fleet-definition-0.1.0.json`) declares, next to his GitHub App references, his cloud
+   credential references, names only:
+   - `AWS_ROLE`, cloud `aws`: the credential a product environment on AWS names with `keymaster:<thanos>/aws-role`.
+     The factory delivers it as the variable `AWS_ROLE`, which Thanos reads for that reference (#171).
+   - `GCP`, cloud `gcp`: the credential a product environment on GCP names with `keymaster:<thanos>/gcp`, delivered
+     as `GCP`.
+   The names are ENV-style, as the factory requires. A definition saved by an earlier install, which does not list
+   them, is read with them added.
+2. **Install, upgrade and status** read, for Thanos, which secrets the factory says he declares (his registry record)
+   and which declared credentials Keymaster lists with their status. For each cloud credential of the factory's cloud
+   (both when the factory cloud is unknown), they report one of:
+   - **declared and stored**: Thanos declares the name and Keymaster has its value. The factory harness delivers it
+     into Thanos's runs, where `thanos check` reads it for the matching `keymaster:` reference.
+   - **declared, not stored**: Thanos declares the name but no value is stored. An open step: a person with
+     `credentials.agent.set` stores the value in Keymaster for Thanos. Until then Thanos's runs do not start, because
+     a declared secret that is missing stops the run.
+   - **not declared**: the factory does not list the name among Thanos's declared secrets. An open step that says so,
+     and says the factory API has no route to declare a secret on an agent created from a configuration, so the value
+     cannot be stored in Keymaster for Thanos and the harness does not deliver it. Nothing is written to the factory
+     for it, and the install does not fail.
+   - **could not confirm**: the factory did not answer the reads.
+   The report names the reference, the Keymaster name and the state; it never reads or prints a value. The
+   one-command install (`node fleet/cli.ts`) prints the same lines. `--json` includes them.
+3. The environment record still holds only the reference `keymaster:<agent>/<name>`. Thanos still resolves it only
+   from its own process environment, as #171 built it.
+
+### Before, on `main` at `f6ad28e`
+
+On `main` at `f6ad28e`, run on December 21, 2026 at 6:44 PM MST, with `node fleet/cli.ts` and then
+`factory fleet status` against a local factory fake that reports AWS and answers Keymaster in the real factory's
+shapes: Thanos's role in the fleet definition listed only his GitHub App references (`github-app-thanos-id`,
+`github-app-thanos-private-key`). Neither the install nor status said anything about Thanos's cloud credential in
+Keymaster, whether Thanos declares `AWS_ROLE`, or whether the harness can deliver it. When the fake Thanos declared
+`AWS_ROLE` and it was stored, status listed `AWS_ROLE` among `acme-thanos`'s Keymaster references, with no meaning
+attached.
+
+### After, on this branch
+
+On this branch at `4e4ceb9`, run the same way at 6:44 PM MST:
+
+- The fleet definition, built and published, lists `AWS_ROLE` and `GCP` in Thanos's `secretRefs`, after his GitHub App
+  references.
+- Install on the AWS fake: the report says "Thanos cloud credentials in Keymaster (factory in AWS):", then
+  "not declared  acme-thanos  AWS_ROLE  keymaster:acme-thanos/aws-role: acme-thanos does not declare AWS_ROLE on the
+  factory, so the value cannot be stored in Keymaster for him and the factory harness does not deliver it; the factory
+  API has no route that declares a secret on an agent created from a configuration", and "open step: 1 Thanos cloud
+  credential(s) not delivered by the factory harness yet." The install made no write to Keymaster.
+- Status on the same fake said the same. With the fake Thanos declaring `AWS_ROLE` and no value stored, status said
+  "declared, not stored" and that his runs do not start until it is stored. With the value stored, status said
+  "declared and stored  acme-thanos  AWS_ROLE  keymaster:acme-thanos/aws-role: acme-thanos declares AWS_ROLE and
+  Keymaster holds its value; the factory harness delivers it into his runs as AWS_ROLE, where thanos check reads it
+  for keymaster:acme-thanos/aws-role".
+- On a fake that reports GCP, the install reported `GCP` (`keymaster:acme-thanos/gcp`) and not `AWS_ROLE`. When the
+  factory cloud was unknown, status reported both.
+
+The installer tests add 6 cases (`installer/test/thanos-keymaster-secret.test.ts`); all 6 fail on `main` at
+`f6ad28e`. One existing installer test (`installer/test/one-install.test.ts`) expected Thanos's `secretRefs` to be
+exactly his two GitHub App references; it now expects those two followed by `AWS_ROLE` and `GCP`.
+
+Read-only on the deployed factory, at 6:44 PM MST, with this branch's reader: Thanos there
+(`beercanlabs-ops-leader`) declares no secrets (`requires` is empty) and Keymaster lists no credentials for him, so
+he would be reported "not declared".
+
+The suites, run one after another after `npm ci`, as user id 1000, on `4e4ceb9` between 6:44 PM and 6:48 PM MST:
+installer 143 of 143, Thanos 31 of 31, fleet 73 of 73, portal 743 of 743, QA 30 of 30, and the installer, portal and
+QA typechecks passed.
+
+Still open:
+
+- The factory API has no route that declares a secret on an agent created from a configuration, which is how the
+  fleet's agents are created. So this change declares the names in the fleet definition and reports the factory's
+  state, but on a real factory Thanos still does not declare `AWS_ROLE` or `GCP`, and the harness still does not
+  deliver them, until the factory can declare a secret on a configuration agent (a factory change) or Thanos's agent
+  is given the declaration some other way the factory supports.
+- A product environment may record a `keymaster:` reference with another `<name>`. Only `aws-role` and `gcp`, the
+  names used in "Credentials held in Keymaster", are declared and reported.
+- Nothing was run inside a real factory run.
+
+### Review of PR #173: a failed Keymaster read reported as "declared, not stored" (December 21, 2026)
+
+The independent review of PR #173 at `afa6ea2` ran `factory fleet status` and `factory fleet upgrade` against a local
+factory fake that answers in the real factory's shapes. When Thanos's registry record lists `AWS_ROLE` (or `GCP`)
+among the secrets he declares, and the Keymaster credentials read
+(`GET /api/v1/keymaster/agents/<id>/credentials`) fails with HTTP 401, 403, 404, 500 or 503, the report said
+"declared, not stored" and counted an open step, even when Keymaster did hold the value. The intent above says
+"could not confirm" when the factory did not answer the reads, and "declared, not stored" only when Keymaster
+answered and has no value.
+
+Intent: when Thanos declares the name (his registry record lists it) but the Keymaster credentials read failed or
+was refused, the state is **could not confirm**, with a detail that says the Keymaster read did not answer, so
+whether the value is stored is not known. It is not counted as an open step. When the registry record could not be
+read but Keymaster answered, Keymaster's list decides as before, because Keymaster lists only declared credentials.
+When neither read answered, the state stays "could not confirm".
+
+Found on `afa6ea2`, at about 7:03 PM MST, with Thanos's fake registry record listing `AWS_ROLE` in `requires` and
+`AWS_ROLE` stored in the fake Keymaster: with the Keymaster credentials read answering HTTP 403 or 500, status and
+upgrade said "declared, not stored  acme-thanos  AWS_ROLE ... no value is stored in Keymaster for him" and
+"open step: 1 Thanos cloud credential(s) not delivered by the factory harness yet", and `status --json` said
+`declared-missing` with one open step. With the Keymaster read answering normally, the same setup said
+"declared and stored".
+
+Fixed on this branch: status, upgrade and install now say "could not confirm  acme-thanos  AWS_ROLE
+keymaster:acme-thanos/aws-role: acme-thanos declares AWS_ROLE, but Keymaster did not answer which credentials it
+holds for him, so whether the value is stored is not known" in that case, and count no open step; `status --json`
+says `unconfirmed` with no open steps. Checked for Keymaster HTTP 401, 403, 404, 500 and 503, for status and
+upgrade, and with the factory cloud unknown (both `AWS_ROLE` and `GCP` could not confirm). When Keymaster answers
+and lists no value, the report still says "declared, not stored". When Thanos's record lists no declared secrets
+(`requires: []`) and the Keymaster read fails, the report still says "not declared", because his record decides
+that. The installer tests add one case for this; it fails on `afa6ea2`.
+
+The suites, run one after another after `npm ci`, as user id 1000, on `87437ed` between 7:06 PM and 7:11 PM MST:
+installer 144 of 144, Thanos 31 of 31, fleet 73 of 73, portal 743 of 743, QA 30 of 30, and the installer, portal and
+QA typechecks passed.
+

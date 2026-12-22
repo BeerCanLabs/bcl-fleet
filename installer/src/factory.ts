@@ -129,6 +129,16 @@ async function readAgent(t: FactoryTransport, id: string): Promise<LiveAgent | u
  * The agent, and whether the factory answered that it is not there (its record answered 404, or the agent list was
  * read and does not include it). When neither read answered, the agent is not known to be missing.
  */
+/**
+ * The secrets an agent's registry record declares (requires, ungated, gated), or undefined when the record lists none
+ * of those fields (a factory that does not report them).
+ */
+function declaredSecretsOf(record: Record<string, unknown>): string[] | undefined {
+  const lists = [record.requires, record.ungated, record.gated].filter(Array.isArray) as unknown[][];
+  if (!lists.length) return undefined;
+  return [...new Set(lists.flat().filter((x): x is string => typeof x === 'string'))];
+}
+
 async function readAgentPresence(t: FactoryTransport, id: string): Promise<{ agent?: LiveAgent; absent: boolean }> {
   const recR = await t.request('GET', `/api/v1/registry/agents/${encodeURIComponent(id)}`);
   if (recR.status === 404) return { absent: true };
@@ -148,6 +158,7 @@ async function readAgentPresence(t: FactoryTransport, id: string): Promise<{ age
     // A real factory answers { agentId, adopted, requests, revoked, available }; the local fake answers { items }.
     skills: (Array.isArray(rec(skills.body).adopted) ? (rec(skills.body).adopted as unknown[]) : listOf(skills.body))
       .map((s) => ({ id: String(rec(s).id ?? rec(s).skillId ?? ''), version: String(rec(s).version ?? '') })).filter((s) => s.id),
+    ...(declaredSecretsOf(recordBody) ? { declaredSecrets: declaredSecretsOf(recordBody) } : {}),
   };
   return { agent, absent: false };
 }
@@ -200,12 +211,23 @@ async function readApp(t: FactoryTransport, id: string, agentFound: boolean, age
 }
 
 async function readSecrets(t: FactoryTransport, id: string): Promise<string[]> {
-  const r = await t.request('GET', `/api/v1/keymaster/agents/${encodeURIComponent(id)}/credentials`);
-  if (r.status !== 200) return [];
+  return (await readCredentials(t, id)).present;
+}
+
+/** Present credential names, and every credential name the list holds with its status (ok: false when the read failed). */
+async function readCredentials(t: FactoryTransport, id: string): Promise<{ present: string[]; listed: { ok: boolean; entries: Array<{ name: string; status?: string }> } }> {
+  let r: Awaited<ReturnType<FactoryTransport['request']>>;
+  try {
+    r = await t.request('GET', `/api/v1/keymaster/agents/${encodeURIComponent(id)}/credentials`);
+  } catch {
+    return { present: [], listed: { ok: false, entries: [] } };
+  }
+  if (r.status !== 200) return { present: [], listed: { ok: false, entries: [] } };
   // The factory answers { agentId, summary, credentials: [...] }; each entry has a status.
   const body = rec(r.body);
   const list = Array.isArray(body.credentials) ? body.credentials : listOf(r.body);
-  return list
+  const entries = list.map((x) => ({ name: String(rec(x).name ?? rec(x).id ?? x), ...(typeof rec(x).status === 'string' ? { status: rec(x).status as string } : {}) })).filter((e) => e.name);
+  const present = list
     .filter((x) => {
       if (typeof x === 'string') return true;
       const o = rec(x);
@@ -214,6 +236,7 @@ async function readSecrets(t: FactoryTransport, id: string): Promise<string[]> {
       return true;
     })
     .map((x) => String(rec(x).name ?? rec(x).id ?? x)).filter(Boolean);
+  return { present, listed: { ok: true, entries } };
 }
 
 export async function readLive(t: FactoryTransport, agentIds: string[]): Promise<{ live: LiveState; catalog: CatalogModel[] }> {
@@ -221,6 +244,7 @@ export async function readLive(t: FactoryTransport, agentIds: string[]): Promise
   const agents: LiveState['agents'] = {};
   const apps: LiveState['apps'] = {};
   const secrets: LiveState['secrets'] = {};
+  const credentialsListed: NonNullable<LiveState['credentialsListed']> = {};
   const appReadsUnconfirmed: Record<string, string> = {};
   const appReadsAgentAbsent: Record<string, true> = {};
   for (const id of agentIds) {
@@ -231,7 +255,9 @@ export async function readLive(t: FactoryTransport, agentIds: string[]): Promise
     if (app) apps[id] = app;
     if (read.unconfirmed) appReadsUnconfirmed[id] = read.unconfirmed;
     if (read.agentAbsent) appReadsAgentAbsent[id] = true;
-    secrets[id] = await readSecrets(t, id);
+    const creds = await readCredentials(t, id);
+    secrets[id] = creds.present;
+    credentialsListed[id] = creds.listed;
     // The factory lists only declared credentials, and GitHub App secrets are not declared, so a configured
     // GitHub App (its slug is stored with the id and private key) counts its id and private key as present.
     if (app) {
@@ -241,7 +267,7 @@ export async function readLive(t: FactoryTransport, agentIds: string[]): Promise
   }
   const helpersR = await t.request('GET', '/api/v1/registry/subagents');
   const helpers = helpersR.status === 200 ? listOf(helpersR.body).map((h) => String(rec(h).id ?? h)).filter(Boolean) : [];
-  return { live: { agents, helpers, apps, secrets, appReadsUnconfirmed, appReadsAgentAbsent }, catalog };
+  return { live: { agents, helpers, apps, secrets, appReadsUnconfirmed, appReadsAgentAbsent, credentialsListed }, catalog };
 }
 
 export async function factoryRelease(t: FactoryTransport): Promise<string | undefined> {

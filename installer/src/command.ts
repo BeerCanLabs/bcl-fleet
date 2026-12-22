@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { parseFleetArgs, USAGE, UsageError, type FleetArgs } from './args.ts';
 import { applyFleet } from './apply.ts';
 import { bearer, discoverAuth, signIn, type AuthDeps } from './auth.ts';
-import { buildDefinition, gitCommit, loadDefinitionFile, loadPublishedDefinition, INTENT_MAP_SKILL } from './definition.ts';
+import { buildDefinition, gitCommit, loadDefinitionFile, loadPublishedDefinition, withThanosCloudCredentials, INTENT_MAP_SKILL } from './definition.ts';
 import { prepareIntentMap } from './intent-map.ts';
 import { checkAdmitAgents, factoryRelease, httpTransport, listChatSurfaces, listModels, readCatalog, readLive, whoami, type FactoryTransport } from './factory.ts';
 import { checkFinley, findEarlierAgents, renderEarlier, renderFinley, type FinleyCheck } from './setup-checks.ts';
@@ -23,6 +23,7 @@ import { EXIT } from './types.ts';
 import { normalizeFactoryUrl } from './url.ts';
 import { renderVerify, verifyFleet } from './verify.ts';
 import { checkAgentsRunning, renderAgentsRunning } from './agents-running.ts';
+import { checkThanosCloudCredentials, renderThanosCloudCredentials } from './thanos-credentials.ts';
 import { definitionForCloud, detectCloud, renderCloud, renderThanosSkill, type CloudDetection } from './cloud.ts';
 
 export interface CommandIo {
@@ -98,7 +99,7 @@ function definitionForArchie(definition: FleetDefinition): FleetDefinition {
 }
 
 async function resolveDefinition(o: FleetArgs, record: InstallRecord | null, factory: string, env?: NodeJS.ProcessEnv): Promise<FleetDefinition> {
-  return definitionForArchie(await resolveDefinitionAsSaved(o, record, factory, env));
+  return withThanosCloudCredentials(definitionForArchie(await resolveDefinitionAsSaved(o, record, factory, env)));
 }
 
 async function resolveDefinitionAsSaved(o: FleetArgs, record: InstallRecord | null, factory: string, env?: NodeJS.ProcessEnv): Promise<FleetDefinition> {
@@ -315,10 +316,12 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   if (!o.json) out(io, renderPlan(plan));
   if (o.planOnly || plan.summary.blocked) {
     if (!o.planOnly) err(io, 'The plan has a failing check; nothing was written.\n');
+    const thanosCreds = await thanosCredentials(transport, definition, answers.company, cloud.cloud);
     const finley = await checkFinley(transport);
     const earlier = await findEarlierAgents(transport, answers.company);
     report.setup = { finley };
     report.cloud = cloud;
+    report.thanosCloudCredentials = thanosCreds;
     report.githubAppPermissions = appPermissions;
     const fails = plan.checks.filter((c) => c.status === 'fail').map((c) => `  - ${c.detail}`);
     if (ctx.oneCommand) {
@@ -326,6 +329,7 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
         plan.summary.blocked ? `The fleet was not installed on ${factory}: the plan has a failing check.` : `Plan only for ${factory}.`,
         renderCloud(cloud).trimEnd(),
         renderThanosSkill(cloud.cloud).trimEnd(),
+        renderThanosCloudCredentials(thanosCreds).trimEnd(),
         ...fails,
         renderEarlier(earlier).trimEnd(),
         renderFinley(finley).trimEnd(),
@@ -333,7 +337,7 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
       ].filter(Boolean).join('\n'));
       ctx.oneCommand.onResult?.({ code: plan.summary.blocked ? EXIT.check : EXIT.ok, company: answers.company });
     } else if (!o.json) {
-      out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud)}${renderEarlier(earlier)}${renderFinley(finley)}\n${renderAppPermissions(appPermissions)}`);
+      out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud)}${renderThanosCloudCredentials(thanosCreds)}${renderEarlier(earlier)}${renderFinley(finley)}\n${renderAppPermissions(appPermissions)}`);
     }
     if (o.json && !ctx.oneCommand) out(io, `${JSON.stringify(report, null, 2)}\n`);
     return plan.summary.blocked ? EXIT.check : EXIT.ok;
@@ -375,16 +379,18 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
     code = verify.status === 'passed' ? EXIT.ok : EXIT.verify;
   }
 
+  const thanosCreds = await thanosCredentials(transport, definition, answers.company, cloud.cloud);
+  report.thanosCloudCredentials = thanosCreds;
   const setup = await setupReport(transport, answers.company, definition);
   const refused = refusedSkillLines(applied.steps);
   report.setup = { finley: setup.finley, agents: setup.agents };
   report.cloud = cloud;
   code = setupExit(code, setup.finley, setup.agents.some((a) => !a.model));
   if (ctx.oneCommand) {
-    ctx.oneCommand.say(oneCommandSummary(factory, admit.actor, applied.status, applied.humanSteps, `${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${refused}${intentMap.line}${intentMap.packageLine}\n${setup.text}${renderAppPermissions(appPermissions)}`, code, anyAppPermissionsMissing(appPermissions)));
+    ctx.oneCommand.say(oneCommandSummary(factory, admit.actor, applied.status, applied.humanSteps, `${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${renderThanosCloudCredentials(thanosCreds)}${refused}${intentMap.line}${intentMap.packageLine}\n${setup.text}${renderAppPermissions(appPermissions)}`, code, anyAppPermissionsMissing(appPermissions)));
     ctx.oneCommand.onResult?.({ code, company: answers.company });
   } else if (!o.json) {
-    out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${refused}${intentMap.line}${intentMap.packageLine}\n${setup.text}\n${renderAppPermissions(appPermissions)}`);
+    out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${renderThanosCloudCredentials(thanosCreds)}${refused}${intentMap.line}${intentMap.packageLine}\n${setup.text}\n${renderAppPermissions(appPermissions)}`);
   }
   report.intentMap = intentMap.json;
   report.githubAppPermissions = appPermissions;
@@ -413,6 +419,12 @@ function oneCommandSummary(
   return lines.join('\n');
 }
 
+/** Thanos's cloud credentials in Keymaster, read from the factory now (reads only). */
+async function thanosCredentials(transport: FactoryTransport, definition: FleetDefinition, company: string, cloud: CloudDetection['cloud']) {
+  const { live } = await readLive(transport, [agentId(company, 'thanos')]);
+  return checkThanosCloudCredentials(definition, company, live, cloud);
+}
+
 async function statusCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: CommandCtx): Promise<number> {
   const record = loadRecord(factory, ctx.env);
   if (!record) throw new UsageError('no fleet is installed on this factory: run factory fleet install');
@@ -432,7 +444,9 @@ async function statusCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: Comm
   const statusSetup = await setupReport(transport, record.company, definition);
   const statusIntentMap = await prepareIntentMap(ctx.env ?? process.env);
   payload.intentMap = statusIntentMap.json;
-  if (!o.json) out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, statusSetup.thanosSkills)}${statusIntentMap.line}${statusIntentMap.packageLine}\n`);
+  const statusThanosCreds = await thanosCredentials(transport, definition, record.company, cloud.cloud);
+  payload.thanosCloudCredentials = statusThanosCreds;
+  if (!o.json) out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, statusSetup.thanosSkills)}${renderThanosCloudCredentials(statusThanosCreds)}${statusIntentMap.line}${statusIntentMap.packageLine}\n`);
   let code: number = report.healthy ? EXIT.ok : EXIT.check;
   if (o.verify) {
     if (!o.yes && ctx.confirm && !(await ctx.confirm('Verification wakes every agent and opens a smoke PR. Continue?'))) {

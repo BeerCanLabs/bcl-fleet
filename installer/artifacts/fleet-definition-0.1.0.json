@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.1.0",
-  "bclFleetCommit": "e30af9f27faec4ec86a34a8480352a640b0245d7",
+  "bclFleetCommit": "25a579a",
   "roles": [
     {
       "role": "flow",
@@ -307,6 +307,14 @@
         {
           "name": "github-app-thanos-private-key",
           "purpose": "GitHub App private key for this identity; stored in the factory Keymaster"
+        },
+        {
+          "name": "AWS_ROLE",
+          "purpose": "AWS cloud credential for Thanos, held in the factory Keymaster and delivered by the factory harness; named by keymaster:<thanos>/aws-role"
+        },
+        {
+          "name": "GCP",
+          "purpose": "GCP cloud credential for Thanos, held in the factory Keymaster and delivered by the factory harness; named by keymaster:<thanos>/gcp"
         }
       ]
     }
