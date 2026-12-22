@@ -147,6 +147,7 @@ export function productPage(opts: {
     body: `
       <h1>${escapeHtml(opts.product.name)}</h1>
       <p class="sub">Paste a PRD to open a session with Archie. Planning starts here, with Archie.</p>
+      <p class="maps-link"><a href="/ui/products/${escapeHtml(opts.product.productId)}/maps">Open this product's maps list</a></p>
       ${opts.error ? `<div class="alert" role="alert">${escapeHtml(opts.error)}</div>` : ''}
       ${draft}
       ${archieRunCard(opts.product.productId, opts.archieRun)}

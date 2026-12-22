@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
+import { draftsWithOwnMaps } from './fixtures/own-maps.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { MemorySessionStore } from '../src/session.ts';
@@ -38,6 +39,7 @@ async function withPortal(actor = 'pat.po') {
     configs: new InMemoryConfigStore(),
     apps: [],
     inspector: unconfiguredInspector,
+    drafts: draftsWithOwnMaps('widget-shop'),
     actor: () => actor,
     sessions,
     comments,
@@ -99,7 +101,7 @@ test('a team member can comment on a demo and a dependency; comments stay anchor
     });
     assert.equal(reg.status, 201);
 
-    const demo = await fetch(base + '/api/products/widget-shop/maps/epic-40-engagement-loop/comments', {
+    const demo = await fetch(base + '/api/products/widget-shop/maps/epic-40/comments', {
       method: 'POST',
       headers: { cookie },
       body: JSON.stringify({
@@ -113,7 +115,7 @@ test('a team member can comment on a demo and a dependency; comments stay anchor
     assert.equal(demoComment.target.id, 'el-review');
     assert.equal(demoComment.author, 'pat.po');
 
-    const dep = await fetch(base + '/api/products/widget-shop/maps/epic-40-engagement-loop/comments', {
+    const dep = await fetch(base + '/api/products/widget-shop/maps/epic-40/comments', {
       method: 'POST',
       headers: { cookie },
       body: JSON.stringify({
@@ -123,7 +125,7 @@ test('a team member can comment on a demo and a dependency; comments stay anchor
     });
     assert.equal(dep.status, 201);
 
-    const listed = (await (await fetch(base + '/api/products/widget-shop/maps/epic-40-engagement-loop/comments', { headers: { cookie } })).json()) as {
+    const listed = (await (await fetch(base + '/api/products/widget-shop/maps/epic-40/comments', { headers: { cookie } })).json()) as {
       comments: Array<{ target: { kind: string; id: string }; text: string }>;
     };
     assert.equal(listed.comments.length, 2);
@@ -140,6 +142,7 @@ test('any team member can comment on an epic or a slice; another team cannot rea
     configs: new InMemoryConfigStore(),
     apps: [],
     inspector: unconfiguredInspector,
+    drafts: draftsWithOwnMaps('widget-shop'),
     actor: () => actor,
     sessions,
   });
@@ -170,14 +173,14 @@ test('any team member can comment on an epic or a slice; another team cannot rea
     });
 
     const dee = { cookie: await signIn(base, 'dee.design') };
-    const slice = await fetch(base + '/api/products/widget-shop/maps/epic-40-engagement-loop/comments', {
+    const slice = await fetch(base + '/api/products/widget-shop/maps/epic-40/comments', {
       method: 'POST',
       headers: dee,
       body: JSON.stringify({ target: { kind: 'slice', id: 'review' }, text: 'This slice is the review loop.' }),
     });
     assert.equal(slice.status, 201);
 
-    const epic = await fetch(base + '/api/products/widget-shop/maps/epic-40-engagement-loop/comments', {
+    const epic = await fetch(base + '/api/products/widget-shop/maps/epic-40/comments', {
       method: 'POST',
       headers: dee,
       body: JSON.stringify({
@@ -188,7 +191,7 @@ test('any team member can comment on an epic or a slice; another team cannot rea
     assert.equal(epic.status, 201);
 
     actor = 'other.pm';
-    const hidden = await fetch(base + '/api/products/widget-shop/maps/epic-40-engagement-loop/comments', { headers: { cookie: await signIn(base, 'other.pm') } });
+    const hidden = await fetch(base + '/api/products/widget-shop/maps/epic-40/comments', { headers: { cookie: await signIn(base, 'other.pm') } });
     assert.equal(hidden.status, 404);
     const leak = await hidden.text();
     assert.doesNotMatch(leak, /review loop/);
@@ -210,22 +213,22 @@ test('portal serves the interactive epic map to a signed-in team member', async 
       }),
     });
     const cookie = await signIn(base, 'pat.po');
-    const page = await fetch(base + '/ui/products/widget-shop/maps/epic-40-engagement-loop', {
+    const page = await fetch(base + '/ui/products/widget-shop/maps/epic-40', {
       headers: { cookie },
     });
     assert.equal(page.status, 200);
     const html = await page.text();
     assert.match(html, /Review the interactive epic map/);
     assert.match(html, /map-comments/);
-    assert.match(html, /\/api\/products\/widget-shop\/maps\/epic-40-engagement-loop\/comments/);
+    assert.match(html, /\/api\/products\/widget-shop\/maps\/epic-40\/comments/);
     assert.match(html, /Comment on this epic/);
     assert.match(html, /position: sticky/);
 
-    const initiative = await fetch(base + '/ui/products/widget-shop/maps/initiative-onboarding-planning', {
+    const initiative = await fetch(base + '/ui/products/widget-shop/maps/initiative', {
       headers: { cookie },
     });
     const initHtml = await initiative.text();
-    assert.match(initHtml, /href="\/ui\/products\/widget-shop\/maps\/epic-40-engagement-loop"/);
+    assert.match(initHtml, /href="\/ui\/products\/widget-shop\/maps\/epic-40"/);
     assert.match(initHtml, /min-width: 1100px/);
     assert.match(initHtml, /Phase 1/);
   } finally { server.close(); }
@@ -238,6 +241,7 @@ test('registering a product works when the portal uses the file config store', a
     configs: new FileConfigStore(dir),
     apps: [],
     inspector: unconfiguredInspector,
+    drafts: draftsWithOwnMaps('widget-shop'),
     actor: () => 'pat.po',
   });
   await new Promise<void>((r) => server.listen(0, r));

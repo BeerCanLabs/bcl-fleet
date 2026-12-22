@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { readFileSync } from 'node:fs';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
+import { publishOwnMaps } from './fixtures/own-maps.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { MemorySessionStore } from '../src/session.ts';
@@ -39,7 +40,7 @@ async function withPortal() {
   const locks = new MapLockStore();
   const configs = new InMemoryConfigStore();
   const intake = new ArchieIntakeStore();
-  const drafts = new DraftStore();
+  const drafts = publishOwnMaps(new DraftStore(), 'widget-shop');
   const server = createPortal({
     registry: new InMemoryProductRegistry(),
     configs,
@@ -99,27 +100,27 @@ test('a member without decision authority is refused, and an authorized role loc
     const owner = await signIn(base, 'pat.po');
     const designer = await signIn(base, 'dee.design');
 
-    const first = await fetch(base + '/ui/products/widget-shop/maps/epic-40-engagement-loop', { headers: { cookie: owner } });
+    const first = await fetch(base + '/ui/products/widget-shop/maps/epic-40', { headers: { cookie: owner } });
     assert.equal(first.status, 200);
     const firstHtml = await first.text();
     assert.match(firstHtml, /Approve revision 1/);
     assert.match(firstHtml, /Phase 1/);
     assert.doesNotMatch(firstHtml.replace(/<script[\s\S]*?<\/script>/g, ''), /\bLayer\b/);
 
-    const comment = await fetch(base + '/api/products/widget-shop/maps/epic-40-engagement-loop/comments', {
+    const comment = await fetch(base + '/api/products/widget-shop/maps/epic-40/comments', {
       method: 'POST',
       headers: { cookie: owner },
       body: JSON.stringify({ target: { kind: 'demo', id: 'el-review' }, text: 'Show the agreed revision in the sidebar.' }),
     });
     assert.equal(comment.status, 201);
-    const sent = await fetch(base + '/api/products/widget-shop/maps/epic-40-engagement-loop/send-to-archie', {
+    const sent = await fetch(base + '/api/products/widget-shop/maps/epic-40/send-to-archie', {
       method: 'POST',
       headers: { cookie: owner },
     });
     assert.equal(sent.status, 201);
     assert.equal(((await sent.json()) as { revision: number }).revision, 2);
 
-    const refused = await fetch(base + '/api/products/widget-shop/maps/epic-40-engagement-loop/approve', {
+    const refused = await fetch(base + '/api/products/widget-shop/maps/epic-40/approve', {
       method: 'POST',
       headers: { cookie: designer, 'content-type': 'application/json' },
       body: JSON.stringify({ revision: 2 }),
@@ -128,16 +129,16 @@ test('a member without decision authority is refused, and an authorized role loc
     const refusedBody = (await refused.json()) as { error: string; errors: string[] };
     assert.equal(refusedBody.error, 'approval_refused');
     assert.match(refusedBody.errors.join(' '), /does not hold decision authority/);
-    assert.equal(locks.get('widget-shop', 'epic-40-engagement-loop'), null);
+    assert.equal(locks.get('widget-shop', 'epic-40'), null);
 
-    const stale = await fetch(base + '/api/products/widget-shop/maps/epic-40-engagement-loop/approve', {
+    const stale = await fetch(base + '/api/products/widget-shop/maps/epic-40/approve', {
       method: 'POST',
       headers: { cookie: owner, 'content-type': 'application/json' },
       body: JSON.stringify({ revision: 1 }),
     });
     assert.equal(stale.status, 409);
 
-    const approved = await fetch(base + '/api/products/widget-shop/maps/epic-40-engagement-loop/approve', {
+    const approved = await fetch(base + '/api/products/widget-shop/maps/epic-40/approve', {
       method: 'POST',
       headers: { cookie: owner, 'content-type': 'application/json' },
       body: JSON.stringify({ revision: 2 }),
@@ -159,7 +160,7 @@ test('a member without decision authority is refused, and an authorized role loc
     assert.equal(body.flow.runId, '');
     assert.match(body.flow.progress, /Tell Flow to go/);
 
-    const lockedPage = await fetch(base + '/ui/products/widget-shop/maps/epic-40-engagement-loop', { headers: { cookie: owner } });
+    const lockedPage = await fetch(base + '/ui/products/widget-shop/maps/epic-40', { headers: { cookie: owner } });
     const lockedHtml = await lockedPage.text();
     assert.match(lockedHtml, /locked at revision 2/);
     assert.match(lockedHtml, /id="flow-go"/);
@@ -167,9 +168,9 @@ test('a member without decision authority is refused, and an authorized role loc
     assert.doesNotMatch(lockedHtml, /id="send-archie"/);
     assert.doesNotMatch(lockedHtml, /id="comment-epic"/);
     assert.match(lockedHtml, /Select a demo to read it in the sidebar/);
-    assert.match(lockedHtml, /href="\/ui\/products\/widget-shop\/maps\/epic-40-engagement-loop\/revisions\/1"/);
+    assert.match(lockedHtml, /href="\/ui\/products\/widget-shop\/maps\/epic-40\/revisions\/1"/);
 
-    const go = await fetch(base + '/api/products/widget-shop/maps/epic-40-engagement-loop/go', {
+    const go = await fetch(base + '/api/products/widget-shop/maps/epic-40/go', {
       method: 'POST',
       headers: { cookie: owner, 'content-type': 'application/json' },
     });
@@ -178,16 +179,16 @@ test('a member without decision authority is refused, and an authorized role loc
     assert.equal(goBody.flow.state, 'succeeded');
     assert.match(goBody.flow.progress, /Local stand-in: Flow has taken over/);
     assert.match(goBody.flow.result ?? '', /revision 2/);
-    const afterGo = await fetch(base + '/ui/products/widget-shop/maps/epic-40-engagement-loop', { headers: { cookie: owner } });
+    const afterGo = await fetch(base + '/ui/products/widget-shop/maps/epic-40', { headers: { cookie: owner } });
     const afterGoHtml = await afterGo.text();
     assert.match(afterGoHtml, /Local stand-in: Flow has taken over the approved epic map/);
     assert.doesNotMatch(afterGoHtml, /id="flow-go"/);
 
-    const earlier = await fetch(base + '/ui/products/widget-shop/maps/epic-40-engagement-loop/revisions/1', { headers: { cookie: owner } });
+    const earlier = await fetch(base + '/ui/products/widget-shop/maps/epic-40/revisions/1', { headers: { cookie: owner } });
     assert.equal(earlier.status, 200);
     assert.match(await earlier.text(), /Revision 1 of 2/);
 
-    const lockedComment = await fetch(base + '/api/products/widget-shop/maps/epic-40-engagement-loop/comments', {
+    const lockedComment = await fetch(base + '/api/products/widget-shop/maps/epic-40/comments', {
       method: 'POST',
       headers: { cookie: owner },
       body: JSON.stringify({ target: { kind: 'demo', id: 'el-review' }, text: 'Do not change a locked map.' }),
@@ -207,14 +208,14 @@ test('approval uses the product approval rule rather than a hardcoded role name'
     const signer = await signIn(base, 'sam.sign');
     const owner = await signIn(base, 'pat.po');
 
-    const refused = await fetch(base + '/api/products/widget-shop/maps/epic-40-engagement-loop/approve', {
+    const refused = await fetch(base + '/api/products/widget-shop/maps/epic-40/approve', {
       method: 'POST',
       headers: { cookie: owner, 'content-type': 'application/json' },
       body: JSON.stringify({ revision: 1 }),
     });
     assert.equal(refused.status, 403);
 
-    const approved = await fetch(base + '/api/products/widget-shop/maps/epic-40-engagement-loop/approve', {
+    const approved = await fetch(base + '/api/products/widget-shop/maps/epic-40/approve', {
       method: 'POST',
       headers: { cookie: signer, 'content-type': 'application/json' },
       body: JSON.stringify({ revision: 1 }),

@@ -5,6 +5,7 @@ import { createServer, type Server } from 'node:http';
 import { createHash } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
+import { draftsWithOwnMaps } from './fixtures/own-maps.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { FactorySignIn } from '../src/factory-signin.ts';
@@ -116,6 +117,7 @@ async function startPortal(factoryUrl: string | null, registry = new InMemoryPro
     configs: new InMemoryConfigStore(),
     apps: [],
     inspector: unconfiguredInspector,
+    drafts: draftsWithOwnMaps('widget-shop'),
     actor: () => 'unused',
     devTypedLogin: !factoryUrl,
     isAdmin: () => admin,
@@ -151,7 +153,7 @@ const team = [
   { id: 'user:pat.po', role: 'product_owner' },
   { id: 'user:dee.design', role: 'design' },
 ];
-const MAP = 'epic-40-engagement-loop';
+const MAP = 'epic-40';
 
 async function registerAndApprove(base: string, cookie: string, members = team) {
   const reg = await fetch(base + '/portal-api/products', {
