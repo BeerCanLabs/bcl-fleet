@@ -877,4 +877,45 @@ key (not a real credential) inside a service-account JSON key delivered in `GCP`
 
 ### After, on this branch
 
-To be filled in after the build.
+Code and tests were committed as `42d1f50` at 8:20 PM MST. Run the same way as the "Before" above, on December 21,
+2026 between 8:25 PM and 8:26 PM MST, with a fake `gcloud`, a local stand-in for Google's token endpoint on
+`127.0.0.1` (named by `BCL_THANOS_GCP_TOKEN_ENDPOINT`), and the same generated test RSA key inside a
+service-account JSON key delivered in `GCP`:
+
+- `node thanos/cli.ts check --product pantry-gcp` answered `"status": "reachable"`, "GCP accepts the Keymaster
+  credential keymaster:thanos/gcp delivered by the factory harness (a service-account key) for project
+  my-project-1", and exited 0, where `main` at `d4a3f39` answered `not-reachable`. Readiness reported Thanos
+  **Ready**. The fake `gcloud` saw the minted token in `CLOUDSDK_AUTH_ACCESS_TOKEN`, no
+  `GOOGLE_APPLICATION_CREDENTIALS` (one was set on the machine for this run), and `GCE_METADATA_HOST=127.0.0.1:9`.
+  `plan` reported the credential reachable the same way.
+- With the fake `gcloud` refusing the credential and echoing a private key body line, a 20-character piece of that
+  line, the minted token, a prefix of the minted token and the JSON-escaped private key, `check` answered
+  `not-reachable` and every echo was `[redacted]`.
+- A key without `private_key`: `not-reachable`, "its value is not a usable Google service-account key (private_key
+  is missing); the value is not repeated".
+- The token endpoint answering HTTP 400: `not-reachable`, "GCP did not give an access token for the service-account
+  key in the Keymaster credential keymaster:thanos/gcp delivered by the factory harness: the token endpoint
+  answered HTTP 400"; readiness reported **Not reachable**.
+- Not delivered, with `GOOGLE_APPLICATION_CREDENTIALS` set on the machine: `not-reachable`, "did not deliver",
+  and `gcloud` was not run.
+- A delivered raw access token still works as before, but a fake token the cloud refused was reported
+  `not-reachable` as before.
+- No text file in the state directory held the private key.
+
+The Thanos tests add 13 cases in `thanos/test/gcp-service-account.test.ts` (6) and
+`thanos/test/partial-redaction.test.ts` (7). On `main` at `d4a3f39`, with these two test files copied in, 10 of the
+13 fail and 3 pass: the existing access-token forms, normal non-secret output kept, and short pieces left alone,
+which behave the same on `main`. On `42d1f50` all 13 pass.
+
+The suites, run one after another after `npm ci`, as user id 1000, on `42d1f50` between 8:20 PM and 8:25 PM MST:
+Thanos 44 of 44, installer 150 of 150, fleet 73 of 73, QA 30 of 30, portal 748 of 748, and the installer, portal
+and QA typechecks passed.
+
+Limits:
+
+- Not run against real Google or inside a real factory run.
+- Partial echoes shorter than the limits in item 3 can still appear.
+- A 12-character run of token characters that happens to be part of a delivered secret is redacted even when it is
+  not an echo, for example a commit SHA that shares 12 characters with a delivered `private_key_id`. This is
+  unlikely with random values.
+- The minted token is kept in memory for the rest of one Thanos command and minted again by the next command.
