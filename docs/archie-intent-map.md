@@ -25,7 +25,8 @@ the run, and records the result honestly, including failures.
 - The draft lives in memory only. A portal restart loses it, while map revisions are kept on disk.
 - "Send comments to Archie" on a map page revises the map with portal code labelled "Archie"
   (`portal/src/maps/revise.ts`). Section 6 says how Archie in the factory revises it instead.
-- The installer gives Archie the fleet's `epic-map` skill, not the intent map skill.
+- On `main` before this change, the installer gave Archie the fleet's `epic-map` skill, not the intent map skill.
+  This change gives Archie `intent-map` ([install-path.md](it/install-path.md), "Archie and the intent map skill").
 
 ## The intent map skill
 
@@ -284,3 +285,20 @@ sign-in. Pantry List was registered, its PRD was submitted, and the fake Archie 
   the comment was marked sent.
 
 Not yet run against Archie on a deployed factory.
+
+## 7. Archie gets the intent map skill, and the latest one (intent, December 21, 2026)
+
+- The install gives Archie `intent-map` 3.0.0 from `BeerCanLabs/intent-map`, not the fleet's `epic-map`
+  ([install-path.md](it/install-path.md), "Archie and the intent map skill").
+- The skill travels to Archie with each PRD and each comment send, so Archie has it even when it is not adopted
+  on Archie in the factory. The portal sends `SKILL.md` in `skill.instructions`, `references/` and `cli/` in
+  `skill.files`, and `core/`, `render/` and `schemas/` unchanged and compressed in `skill.filesArchive`, with
+  `skill.commit` naming the intent-map commit. `message` tells Archie how to unpack the archive.
+- The running portal checks the latest `BeerCanLabs/intent-map` `main` at start and every
+  `PORTAL_INTENT_MAP_CHECK_MINUTES` (default 5), downloads a newer commit unchanged, and sends it to Archie from
+  then on. When the latest cannot be read, it sends the newest copy it holds, or the vendored copy.
+- When a large PRD or map leaves less room under the factory's 256 KiB wake body, the portal leaves parts out in
+  this order and names them in `skill.filesOmitted`: `filesArchive`, then `cli/`, then `references/`. `SKILL.md`
+  is always sent. If even `SKILL.md` and the PRD do not fit, the portal does not call the factory and records the
+  Archie run as failed, saying the PRD and the intent map skill are too large to send.
+- The Archie run records the intent map commit and version sent.

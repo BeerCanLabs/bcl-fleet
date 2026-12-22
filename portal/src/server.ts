@@ -29,6 +29,7 @@ import { parsePrd } from './grooming/prd.ts';
 import { DraftError, DraftStore, publicDraft, type DraftRevision } from './intake/drafts.ts';
 import { ArchieRunStore, publicArchieRun } from './intake/archie-runs.ts';
 import { ARCHIE_END_FAILED, FactoryArchieRunner, archieAgentIdFromEnv, type ArchieRunRecord } from './intake/factory-archie.ts';
+import { IntentMapUpdater } from './intake/intent-map-updater.ts';
 import { IntentMapResultError, intentMapFromResult } from './intake/archie-result.ts';
 import { archieSessionPage, draftPage, intakeForbiddenPage, productPage, productsPage } from './ui/intake.ts';
 import { renderMapHtml, type PageLinks } from '../../packages/map-design-system/src/render.ts';
@@ -191,6 +192,8 @@ export interface PortalDeps {
   drafts?: DraftStore;
   /** Archie runs started by submitted PRDs (docs/archie-intent-map.md). */
   archieRuns?: ArchieRunStore;
+  /** The background Intent Map updater started by the process entrypoint (portal/src/intake/intent-map-updater.ts). */
+  intentMapUpdater?: IntentMapUpdater;
   /** Starts Archie in the factory for a submitted PRD. Default: the factory runner when a factory is known. */
   archieRunner?: FactoryArchieRunner;
   /** Revision requests started by "Send comments to Archie" (docs/archie-intent-map.md, section 6). */
@@ -764,6 +767,7 @@ async function submitPrdToFactoryArchie(opts: {
     state: started.state,
     progress: started.progress,
     ...(started.failure ? { failure: started.failure } : {}),
+    ...(started.intentMap ? { intentMap: started.intentMap } : {}),
     submittedAt: now,
     updatedAt: now,
   });
@@ -966,7 +970,10 @@ export function createPortal(deps: PortalDeps) {
   // With a factory configured, a submitted PRD starts Archie in the factory (docs/archie-intent-map.md).
   // The local stand-in drafts the map itself only when no factory is configured.
   const archieRunner: FactoryArchieRunner | null = deps.archieRunner ?? (factoryUrl
-    ? new FactoryArchieRunner({ archieAgentId: archieAgentIdFromEnv(process.env, factoryUrl), findInstalled: !agentIdIsExplicit(process.env, 'archie'), factoryUrl, sessions, ...(deps.fetch ? { fetch: deps.fetch } : {}) })
+    ? new FactoryArchieRunner({
+      archieAgentId: archieAgentIdFromEnv(process.env, factoryUrl), findInstalled: !agentIdIsExplicit(process.env, 'archie'), factoryUrl, sessions, ...(deps.fetch ? { fetch: deps.fetch } : {}),
+      ...(deps.intentMapUpdater ? { intentMapUpdater: deps.intentMapUpdater } : {}),
+    })
     : null);
   const refreshArchie = (run: ArchieRunRecord, session: { principal: string; id: string }, productName: string) =>
     refreshArchieRun({ run, runner: archieRunner, auth: { principal: session.principal, sessionId: session.id }, intake, drafts, runs: archieRuns, revisions, locks, productName });
@@ -2459,6 +2466,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const port = Number(process.env.PORTAL_PORT ?? 8787);
   const fleet = await startFleet(await readFleetConfig());
   const dataDir = process.env.PORTAL_DATA_DIR ?? '.portal-data';
+  const intentMapUpdater = new IntentMapUpdater();
   createPortal({
     registry: (() => {
       try {
@@ -2478,6 +2486,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     intake: new ArchieIntakeStore({ dataDir }),
     drafts: new DraftStore({ dataDir }),
     archieRuns: new ArchieRunStore({ dataDir }),
+    intentMapUpdater,
     archieRevisions: new ArchieRevisionStore({ dataDir }),
     // Grooming records, items and recorded approvals are kept in the data folder, so a restart keeps them
     // (docs/guided-setup.md, "Grooming records and recorded approvals survive a portal restart").
@@ -2540,5 +2549,10 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
         : null;
       return parse ? parse(process.env.PORTAL_ROLE_AGENTS ? JSON.parse(process.env.PORTAL_ROLE_AGENTS) : null) ?? undefined : undefined;
     })(),
-  }).listen(port, () => console.log(`portal stub on http://localhost:${port}`));
+  }).listen(port, () => {
+    console.log(`portal stub on http://localhost:${port}`);
+    // The running portal keeps Intent Map at the latest BeerCanLabs/intent-map main on its own: a check now and
+    // every PORTAL_INTENT_MAP_CHECK_MINUTES (default 5), with no command run by anyone.
+    if ((process.env.PORTAL_FACTORY_URL ?? '').trim()) intentMapUpdater.start();
+  });
 }

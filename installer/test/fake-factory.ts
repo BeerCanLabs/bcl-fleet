@@ -23,6 +23,13 @@ export interface FakeFactoryOptions {
   cloudProvidersStatus?: number;
   /** Answer Keymaster routes in the shapes the real factory returns. */
   realKeymasterShapes?: boolean;
+  /**
+   * Answer skill routes like a real factory: GET /api/v1/agents/:id/skills returns { adopted, requests, ... },
+   * and POST refuses a skill that is not in `registeredSkills` with 404 not_found, or one already adopted with
+   * 409 already_adopted.
+   */
+  realSkillShapes?: boolean;
+  registeredSkills?: string[];
 }
 
 interface Agent {
@@ -229,6 +236,17 @@ export class FakeFactory {
       a.name = String(body.name ?? a.name);
       return this.json(res, 200, { id: a.id, name: a.name });
     }
+    m = /^\/api\/v1\/agents\/([^/]+)\/settings$/.exec(path);
+    if (m) {
+      const a = this.agents.get(decodeURIComponent(m[1]!));
+      if (!a) return this.json(res, 404, { error: 'not_found' });
+      if (method === 'GET') return this.json(res, 200, { agentId: a.id, managed: true, settings: { soul: a.soul ?? '' } });
+      if (method === 'PUT') {
+        this.writes.push({ method, path });
+        if (typeof body.soul === 'string') a.soul = body.soul;
+        return this.json(res, 200, { agentId: a.id, managed: true, settings: { soul: a.soul ?? '' }, changed: ['soul'] });
+      }
+    }
     m = /^\/api\/v1\/agents\/([^/]+)\/policy$/.exec(path);
     if (m) {
       const a = this.agents.get(decodeURIComponent(m[1]!));
@@ -252,8 +270,24 @@ export class FakeFactory {
     if (m) {
       const a = this.agents.get(decodeURIComponent(m[1]!));
       if (!a) return this.json(res, 404, { error: 'not_found' });
-      if (method === 'GET') return this.json(res, 200, { items: a.skills });
+      if (method === 'GET') {
+        if (this.opts.realSkillShapes) return this.json(res, 200, { agentId: a.id, adopted: a.skills, requests: [], revoked: [], available: [] });
+        return this.json(res, 200, { items: a.skills });
+      }
       this.writes.push({ method, path });
+      if (this.opts.realSkillShapes) {
+        const skillId = String(body.skillId);
+        const version = String(body.version);
+        if (!(this.opts.registeredSkills ?? []).includes(skillId + '@' + version)) {
+          return this.json(res, 404, { error: 'not_found', skillId, version, message: 'skill ' + skillId + '@' + version + ' is not registered' });
+        }
+        if (a.skills.some((k) => k.id === skillId && k.version === version)) {
+          return this.json(res, 409, { error: 'already_adopted', skillId, version, message: a.id + ' already runs ' + skillId + '@' + version });
+        }
+        a.skills = a.skills.filter((k) => k.id !== skillId);
+        if (this.opts.skillsAutoAdopt) a.skills.push({ id: skillId, version });
+        return this.json(res, 201, { agentId: a.id, skillId, version, state: 'requested' });
+      }
       if (this.opts.refuseSkills?.includes(String(body.skillId))) return this.json(res, this.opts.refuseSkillStatus ?? 404, { error: this.opts.refuseSkillError ?? 'not_found', skillId: String(body.skillId) });
       if (this.opts.skillsAutoAdopt) a.skills.push({ id: String(body.skillId), version: String(body.version) });
       return this.json(res, 202, { status: 'requested' });
