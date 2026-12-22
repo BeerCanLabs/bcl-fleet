@@ -42,6 +42,8 @@ interface Agent {
   models: { currentModel?: string; models: string[] };
   skills: Array<{ id: string; version: string }>;
   credentials: string[];
+  /** Secrets the agent's registry record declares (requires), when the test sets them; absent: the record lists no requires. */
+  requires?: string[];
   missingCredentials?: string[];
   app?: { installedRepos: string[]; permissions: Record<string, string> };
 }
@@ -221,7 +223,7 @@ export class FakeFactory {
     let m = /^\/api\/v1\/registry\/agents\/([^/]+)$/.exec(path);
     if (m) {
       const a = this.agents.get(decodeURIComponent(m[1]!));
-      return a ? this.json(res, 200, a) : this.json(res, 404, { error: 'not_found' });
+      return a ? this.json(res, 200, { ...a, ...(a.requires ? { requires: a.requires, ungated: a.requires, gated: [] } : {}) }) : this.json(res, 404, { error: 'not_found' });
     }
     m = /^\/api\/v1\/registry\/subagents\/([^/]+)$/.exec(path);
     if (m) {

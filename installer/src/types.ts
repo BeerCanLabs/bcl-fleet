@@ -69,6 +69,8 @@ export interface LiveAgent {
   policy: Record<string, unknown>;
   models?: { currentModel?: string; models?: string[] };
   skills: Array<{ id: string; version: string }>;
+  /** The secrets the factory says the agent declares (requires, ungated, gated), when its record lists them. */
+  declaredSecrets?: string[];
 }
 
 export interface LiveApp {
@@ -96,6 +98,11 @@ export interface LiveState {
    * that the agent is not there. `install` and `upgrade` create such an agent, which then has no GitHub App yet.
    */
   appReadsAgentAbsent?: Record<string, true>;
+  /**
+   * Every credential name Keymaster lists for each agent, with its status, including declared ones not yet stored.
+   * ok is false when the credentials read failed or was refused.
+   */
+  credentialsListed?: Record<string, { ok: boolean; entries: Array<{ name: string; status?: string }> }>;
 }
 
 export interface LastApplied {

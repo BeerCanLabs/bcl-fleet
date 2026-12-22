@@ -19,7 +19,7 @@ test('definition lists the six fleet agents, all required, with fixed display na
 
 test('Thanos has his own GitHub App secret references and minimum permissions for deploy, watchdog and tickets', () => {
   const thanos = definition.roles.find((r) => r.role === 'thanos')!;
-  assert.deepEqual(thanos.secretRefs.map((s) => s.name), ['github-app-thanos-id', 'github-app-thanos-private-key']);
+  assert.deepEqual(thanos.secretRefs.map((s) => s.name), ['github-app-thanos-id', 'github-app-thanos-private-key', 'AWS_ROLE', 'GCP']);
   assert.deepEqual(thanos.github?.required, {
     metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'read',
   });

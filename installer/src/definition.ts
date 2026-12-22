@@ -34,6 +34,28 @@ const githubAppSecrets = (identity: string) => [
   { name: `github-app-${identity}-private-key`, purpose: 'GitHub App private key for this identity; stored in the factory Keymaster' },
 ];
 
+/**
+ * Thanos's cloud credentials held in the factory Keymaster (docs/thanos-environments.md, "Thanos's cloud credential
+ * declared for the factory harness"). Names only, ENV-style as the factory requires. A product environment names
+ * them with keymaster:<thanos>/aws-role (AWS) and keymaster:<thanos>/gcp (GCP); the factory delivers a declared
+ * secret as the environment variable of that name, uppercased, which Thanos reads (#171).
+ */
+export const THANOS_CLOUD_CREDENTIALS = [
+  { name: 'AWS_ROLE', cloud: 'aws', ref: 'aws-role', purpose: 'AWS cloud credential for Thanos, held in the factory Keymaster and delivered by the factory harness; named by keymaster:<thanos>/aws-role' },
+  { name: 'GCP', cloud: 'gcp', ref: 'gcp', purpose: 'GCP cloud credential for Thanos, held in the factory Keymaster and delivered by the factory harness; named by keymaster:<thanos>/gcp' },
+] as const;
+
+/** A definition saved by an earlier install does not list Thanos's cloud credentials; read it with them added. */
+export function withThanosCloudCredentials(def: FleetDefinition): FleetDefinition {
+  return {
+    ...def,
+    roles: def.roles.map((r) => r.role !== 'thanos' ? r : {
+      ...r,
+      secretRefs: [...r.secretRefs, ...THANOS_CLOUD_CREDENTIALS.filter((c) => !r.secretRefs.some((s) => s.name === c.name)).map((c) => ({ name: c.name, purpose: c.purpose }))],
+    }),
+  };
+}
+
 function roles(): FleetRole[] {
   return [
     {
@@ -109,7 +131,7 @@ function roles(): FleetRole[] {
         required: { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'read' },
         optional: {},
       },
-      secretRefs: githubAppSecrets('thanos'),
+      secretRefs: [...githubAppSecrets('thanos'), ...THANOS_CLOUD_CREDENTIALS.map((c) => ({ name: c.name, purpose: c.purpose }))],
     },
   ];
 }

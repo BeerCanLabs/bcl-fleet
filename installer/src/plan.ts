@@ -1,3 +1,4 @@
+import { THANOS_CLOUD_CREDENTIALS } from './definition.ts';
 // Planner: desired state from the definition and answers, compared with live factory state.
 // Pure: no I/O, no secrets.
 
@@ -154,7 +155,8 @@ export function planFleet(opts: {
         }
       }
       const have = new Set(live.secrets[id] ?? []);
-      for (const ref of role.secretRefs) {
+      // Thanos's cloud credentials are reported on their own (thanos-credentials.ts), not as GitHub App references.
+      for (const ref of role.secretRefs.filter((x) => !(role.role === 'thanos' && THANOS_CLOUD_CREDENTIALS.some((c) => c.name === x.name)))) {
         secretRefs.push({ agentId: id, name: ref.name, purpose: ref.purpose, present: referenceNames(ref.name, id).some((n) => have.has(n)) });
         if (!referenceNames(ref.name, id).some((n) => have.has(n))) {
           items.push({ op: 'needs', kind: 'credential', id, summary: `store Keymaster reference ${ref.name} for ${id}`, approver: 'person with credentials.agent.set', detail: { name: ref.name } });
