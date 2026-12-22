@@ -959,4 +959,28 @@ Cleanups from the same review, and the intent for each:
 
 ### Review fix, after
 
-To be filled in after the fix.
+The docs for the fix were committed first (`d5799e7`, 8:49 PM MST), then the code and tests (`d132eca`, 8:52 PM MST).
+
+Checked on December 21, 2026 at about 8:52 PM MST with the new tests, and by timing `scrub` directly:
+
+- `plan` for a GCP `keymaster:` reference, with the machine environment holding `GOOGLE_APPLICATION_CREDENTIALS`,
+  `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE`, `GOOGLE_CREDENTIALS`, `GOOGLE_CLOUD_KEYFILE_JSON`,
+  `GCLOUD_KEYFILE_JSON` and `GCE_METADATA_HOST=metadata.google.internal`: a fake `terraform` recorded its
+  environment on every call. With a delivered service-account key, Terraform `init`, `validate` and `plan` got the
+  minted token in `GOOGLE_OAUTH_ACCESS_TOKEN`. With a delivered raw access token, they got that token. When the
+  credential was not delivered, `init` and `validate` ran with no token. In all three cases every Terraform call
+  saw none of those machine variables and `GCE_METADATA_HOST=127.0.0.1:9`. On `74cfcb0`, all three new `plan`
+  tests fail.
+- A service-account key whose `private_key` is an EC (P-256) key or an Ed25519 key: `check` answered
+  `not-reachable`, "private_key is not an RSA private key", sent no token request and did not run `gcloud`.
+- Scrubbing 100 KB of repeated `a1.` took about 36 to 38 ms on the fixed code, where the new timing test measured
+  about 21 seconds on `74cfcb0`. 100 KB of repeated `ab`, `a1 `, `word1.word2.`, `abc-def_1.` and `x9-` each took
+  under 35 ms.
+
+The Thanos tests add 4 cases (3 in `thanos/test/plan-terraform-env.test.ts`, 1 timing case in
+`thanos/test/partial-redaction.test.ts`), and the malformed-key case in `thanos/test/gcp-service-account.test.ts`
+adds the EC and Ed25519 keys. Of these 17 tests in the three files, 5 fail on `74cfcb0` and all pass on `d132eca`.
+
+The suites, run one after another after `npm ci`, as user id 1000, on `d132eca` between 8:53 PM and 8:58 PM MST:
+Thanos 48 of 48, installer 150 of 150, fleet 73 of 73, QA 30 of 30, portal 748 of 748, and the installer, portal
+and QA typechecks passed.
