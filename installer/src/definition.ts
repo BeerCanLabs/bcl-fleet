@@ -145,7 +145,7 @@ export function buildDefinition(opts: { version?: string; commit: string }): Fle
     helpers: [{
       id: 'juror',
       name: 'Juror',
-      soul: 'You are a review juror. You review one pull request diff and return findings. You never approve, merge, or write code.',
+      prompt: 'You are a review juror. You review one pull request diff and return findings. You never approve, merge, or write code.',
     }],
     repoListRoles: ['flow', 'rev', 'archie'],
     chatSurfaces: [

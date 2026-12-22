@@ -88,3 +88,13 @@ test('the retired Tessa install path prints the one command and exits 2', () => 
   assert.match(r.stderr, /retired/);
   assert.match(r.stderr, /node fleet\/cli\.ts <factory-url>/);
 });
+
+test('juror helper uses the factory helper contract: a prompt, no soul (the factory rejects soul with HTTP 400)', () => {
+  const juror = definition.helpers[0]! as unknown as Record<string, unknown>;
+  assert.equal(juror.id, 'juror');
+  assert.equal(typeof juror.prompt, 'string');
+  assert.ok(String(juror.prompt).trim().length > 0);
+  assert.equal('soul' in juror, false);
+  const allowed = new Set(['id', 'name', 'description', 'prompt', 'egress']);
+  assert.deepEqual(Object.keys(juror).filter((k) => !allowed.has(k)), []);
+});

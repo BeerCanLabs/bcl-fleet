@@ -26,7 +26,8 @@ export interface FleetRole {
 export interface FleetHelper {
   id: string;
   name: string;
-  soul: string;
+  /** The helper prompt the factory registers (`prompt` in the factory helper contract). */
+  prompt: string;
 }
 
 export interface ChatSurface {

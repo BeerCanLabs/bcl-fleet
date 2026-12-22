@@ -97,11 +97,11 @@
     "helper": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "name", "soul"],
+      "required": ["id", "name", "prompt"],
       "properties": {
         "id": { "type": "string" },
         "name": { "type": "string" },
-        "soul": { "type": "string" }
+        "prompt": { "type": "string", "minLength": 1 }
       }
     },
     "surface": {
