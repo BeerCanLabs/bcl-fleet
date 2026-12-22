@@ -1996,3 +1996,42 @@ QA 30 of 30, and the portal, installer and QA typechecks passed.
 
 Still as on `main`, for the product's own team only: `GET /api/products/<id>/maps/<epic>/comments?revision=<n>`
 for a revision that is not stored answers 500 `revision_not_found` instead of 404.
+
+## The grooming command-line tool leaves out the file path when a grooming record cannot be read because of a file system error
+
+The section above, "A grooming record that cannot be read is answered plainly and is not overwritten", lists as still
+open that the grooming command-line tool prints the file path on disk when a grooming record cannot be read because of
+a file system error. The portal answers that case 500 `data_folder_unreadable` without the path
+("A portal error when the data folder cannot be written or read leaves out the file path").
+
+Checked on December 21, 2026 at about 9:38 PM MST on `main` at `6b0dbb6`, with the grooming command-line tool run as it
+runs (`node portal/src/grooming/cli.ts`) as uid 1000, on a data folder made by its `propose --product pantry-list`.
+
+- The grooming record, `grooming/pantry-list.json` in the data folder, cannot be read because of file permissions
+  (mode 000). `list --product pantry-list`, `approve --product pantry-list --epic 1` and `breakdown --product
+  pantry-list --epic 1` each exited 1 with `EACCES: EACCES: permission denied, open '<data folder>/grooming/pantry-list.json'`.
+  `propose <prd> --product pantry-list --team <team>` exited 1 with `prd_invalid: EACCES: permission denied, open
+  '<data folder>/grooming/pantry-list.json'`.
+- A directory is at the grooming record's path. The same three commands each exited 1 with `EISDIR: EISDIR: illegal
+  operation on a directory, read`, and `propose --product pantry-list` exited 1 with `prd_invalid: EISDIR: illegal
+  operation on a directory, read`. This message names no path, but it is the operating system's error, with its code
+  printed twice for `list`, `approve` and `breakdown`, and under `prd_invalid` for `propose`, not a plain message.
+- In every case the record was left as it was.
+
+The intended behavior:
+
+1. When a product's grooming record exists but cannot be read because of a file system error, such as file permissions
+   (`EACCES`) or a directory at the record's path (`EISDIR`), the grooming command-line tool's `list`, `approve`,
+   `breakdown` and `propose --product` exit 1 with `data_folder_unreadable:` and one plain message: "the grooming
+   record for this product in the data folder could not be read, so nothing was changed. The record is left as it is.
+   Check that the data folder can be read, then try again." The message names no file path on disk and no operating
+   system error code.
+2. The code is `data_folder_unreadable`, the same code the portal answers for this case, not `grooming_file_unreadable`:
+   the record itself may be fine, and the problem is that the data folder could not be read, which is fixed by changing
+   file permissions or what is at the path, not by repairing the record's content.
+3. The record is left as it is: nothing is written over it, and no temporary file is left. Nothing is recorded in
+   `approvals.json` by a command that fails this way.
+4. Unchanged: a grooming record that is not a grooming record for the product still exits 1 with
+   `grooming_file_unreadable:` and its own plain message. A product with no grooming record still exits 1 with
+   `grooming_not_found`. A valid record is listed, approved, broken down and proposed again as before. The portal's
+   answers for a grooming record that cannot be read because of a file system error stay 500 `data_folder_unreadable`.
