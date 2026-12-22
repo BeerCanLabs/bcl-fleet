@@ -50,6 +50,10 @@ export function checkThanosCloudCredentials(definition: FleetDefinition, company
       };
     }
     const present = (live.secrets[id] ?? []).includes(c.name) || entry?.status === 'present';
+    // Declared by his record, but Keymaster did not answer: whether the value is stored is not known.
+    if (!present && !listed?.ok) {
+      return { ...base, state: 'unconfirmed', detail: `${id} declares ${c.name}, but Keymaster did not answer which credentials it holds for him, so whether the value is stored is not known` };
+    }
     if (present) return { ...base, state: 'declared-stored', detail: `${id} declares ${c.name} and Keymaster holds its value; the factory harness delivers it into his runs as ${c.name}, where thanos check reads it for ${reference}` };
     return { ...base, state: 'declared-missing', detail: `${id} declares ${c.name}, but no value is stored in Keymaster for him; until a person with credentials.agent.set stores it, his runs do not start, because a declared secret that is missing stops the run` };
   });

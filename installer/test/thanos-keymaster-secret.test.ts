@@ -141,3 +141,63 @@ test('a definition saved by an earlier install, without Thanos cloud credentials
     assert.match(s.out, /acme-thanos\s+AWS_ROLE\s/);
   });
 });
+
+// Review of PR #173 (docs/thanos-environments.md, "Review of PR #173"): a declared credential whose Keymaster read failed.
+test('status and upgrade: Thanos declares AWS_ROLE but the Keymaster read fails, so the state is could not confirm, not declared but not stored', async () => {
+  const { createServer } = await import('node:http');
+  await withFactory({ cloudProviders: AWS, realKeymasterShapes: true }, async (f) => {
+    let keymasterStatus = 0;
+    const proxy = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(c as Buffer);
+      const body = Buffer.concat(chunks);
+      if (keymasterStatus && req.method === 'GET' && /\/keymaster\/agents\/acme-thanos\/credentials$/.test(req.url ?? '')) {
+        res.writeHead(keymasterStatus, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: 'refused' }));
+        return;
+      }
+      const headers: Record<string, string> = {};
+      for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string' && !['host', 'connection', 'content-length'].includes(k)) headers[k] = v;
+      const r = await fetch(`${f.url}${req.url}`, { method: req.method, headers, body: body.length ? body : undefined });
+      let text = await r.text();
+      if (r.status === 200 && req.method === 'GET' && /\/registry\/agents\/acme-thanos$/.test(req.url ?? '')) {
+        text = JSON.stringify({ ...JSON.parse(text), requires: ['AWS_ROLE'], ungated: ['AWS_ROLE'], gated: [] });
+      }
+      res.writeHead(r.status, { 'content-type': 'application/json' });
+      res.end(text);
+    });
+    await new Promise<void>((ok) => proxy.listen(0, '127.0.0.1', () => ok()));
+    const url = `http://127.0.0.1:${(proxy.address() as { port: number }).port}`;
+    try {
+      const e = env();
+      await oneCommand(url, e);
+      const t = thanos(f)!;
+      t.credentials = [...t.credentials, 'AWS_ROLE'];
+      let s = await status(url, e);
+      assert.match(s.out, /declared and stored\s+acme-thanos\s+AWS_ROLE/);
+      for (const code of [401, 403, 404, 500]) {
+        keymasterStatus = code;
+        s = await status(url, e);
+        assert.match(s.out, /could not confirm\s+acme-thanos\s+AWS_ROLE/, `Keymaster HTTP ${code}: ${s.out}`);
+        assert.doesNotMatch(s.out, /declared, not stored\s+acme-thanos\s+AWS_ROLE/, `Keymaster HTTP ${code}`);
+        assert.doesNotMatch(s.out, /open step: \d+ Thanos cloud credential/);
+      }
+      keymasterStatus = 403;
+      const j = await status(url, e, ['--json']);
+      const payload = JSON.parse(j.out.slice(j.out.indexOf('{')));
+      assert.equal(payload.thanosCloudCredentials.checks[0].state, 'unconfirmed');
+      assert.equal(payload.thanosCloudCredentials.openSteps.length, 0);
+      const io = captureIo();
+      await runFleet(['upgrade', '--url', url, '--yes'], io.io, { env: e, request: factoryRequest(url) });
+      assert.match(io.stdout + io.stderr, /could not confirm\s+acme-thanos\s+AWS_ROLE/);
+      // Keymaster answers again and lists no value: declared, not stored, as before.
+      keymasterStatus = 0;
+      t.credentials = t.credentials.filter((n) => n !== 'AWS_ROLE');
+      t.missingCredentials = ['AWS_ROLE'];
+      s = await status(url, e);
+      assert.match(s.out, /declared, not stored\s+acme-thanos\s+AWS_ROLE/);
+    } finally {
+      await new Promise<void>((ok) => proxy.close(() => ok()));
+    }
+  });
+});
