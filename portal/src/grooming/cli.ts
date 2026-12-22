@@ -26,7 +26,7 @@ import { parseGroomingItem } from './item.ts';
 import { formatProposal, proposeFromPrd, ProposeError } from './propose.ts';
 import { resolveRole } from './roles.ts';
 import { viewForRole } from './view.ts';
-import { GroomingError, GroomingWorkspace } from './workspace.ts';
+import { GROOMING_RECORD_FS_UNREADABLE, GroomingError, GroomingRecordFsError, GroomingWorkspace } from './workspace.ts';
 import { assertCanSeeGrooming } from './gate.ts';
 import { FileProductRegistry, RegistryFileError } from '../registry/product.ts';
 import { FileConfigStore } from '../config/store.ts';
@@ -48,6 +48,13 @@ function usage(): never {
 }
 
 function fail(err: unknown): never {
+  if (err instanceof GroomingRecordFsError) {
+    // A grooming record that cannot be read because of a file system error: exit 1 with a plain message, and do not
+    // print the file path on disk (docs/guided-setup.md, "The grooming command-line tool leaves out the file path when
+    // a grooming record cannot be read because of a file system error").
+    console.error(`data_folder_unreadable: ${GROOMING_RECORD_FS_UNREADABLE}`);
+    process.exit(1);
+  }
   const code = (err as { code?: string }).code
     ?? (err instanceof ProposeError ? err.code : 'error');
   const message = err instanceof Error ? err.message.replace(/^[a-z_]+:\s*/, '') : 'error';
@@ -289,6 +296,11 @@ if (action === 'propose') {
     console.log(formatProposal(proposal, role ?? undefined));
     process.exit(0);
   } catch (err) {
+    if (err instanceof GroomingRecordFsError) {
+      // As for list, approve and breakdown: a plain message, without the file path on disk.
+      console.error(`data_folder_unreadable: ${GROOMING_RECORD_FS_UNREADABLE}`);
+      process.exit(1);
+    }
     const code = err instanceof ProposeError || err instanceof GroomingError ? (err as { code: string }).code : 'prd_invalid';
     // A GroomingError message starts with its code; print the code once, as the other commands do.
     const message = err instanceof Error ? err.message.replace(/^[a-z_]+:\s*/, '') : 'prd_invalid';
