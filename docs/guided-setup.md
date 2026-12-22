@@ -1959,8 +1959,40 @@ The intended behavior, and the decisions made for it:
    gets the same 404 whether the map exists, does not exist, is locked, or the request is malformed, so the answer
    does not tell them whether another product's map exists or is locked.
 2. A request with no sign-in still gets 401 first, as on `main`, except on `go` with a method other than POST,
-   which answered 405 before looking at sign-in; there, no sign-in still gets 401.
+   which answered 405 before looking at sign-in, and on methods and addresses with no map route, which answered 404 `not_found`; there, no sign-in now gets 401 too.
 3. Unchanged for the product's own team: a team member who comments on, or sends comments to Archie for, a locked
    epic map still gets 409 `map_locked`. A team member's other answers stay as on `main`, including 400 for
    `?revision=0`, 500 `revision_not_found` for `GET .../comments?revision=5`, and 405 for `go` with another
    method.
+
+On this branch at `2a2565c`, run on December 21, 2026 at about 9:24 PM MST in the same way, with the portal started
+as it runs (`node portal/src/server.ts`), with no factory configured and the development sign-in on. Pantry List
+(`pat.po`) and Recipe Box (`rita.po`) were registered, and the Pantry List PRD was submitted, which the local
+stand-in mapped as Pantry List's epic map `epic-1`. `pat.po` approved and locked `epic-1`. Each of `rita.po` and
+`sam.outsider` then sent 165 requests to Pantry List's map addresses: the map page, a revision page and the draft
+map page, and the API addresses for comments, revisions, approval, telling Flow to go and sending comments to
+Archie, for `epic-1`, `initiative` and a map that does not exist (`epic-99`), each with GET, POST, PUT, PATCH and
+DELETE, including `?revision=0` and `?revision=5` on the comments addresses.
+
+- `rita.po` and `sam.outsider`: all 165 requests answered 404, where on `main` at `474630a` 131 answered 404, 15
+  answered 400 `comment_invalid`, 12 answered 405 `method_not_allowed`, 5 answered 500 `revision_not_found` and 2
+  answered 409 `map_locked`.
+- `rita.po` and `sam.outsider`, `POST /api/products/pantry-list/maps/epic-1/comments` and
+  `POST .../epic-1/send-to-archie` on the locked map: 404 `comment_forbidden`, where on `main` both answered 409
+  `map_locked`. Their POSTs to approve and tell Flow to go answered 404, as on `main`.
+- A request with no sign-in: all 165 answered 401, where on `main` 102 answered 401, 51 answered 404 `not_found`
+  (methods and addresses with no map route) and 12 answered 405 `method_not_allowed` (`go` with another method).
+- Unchanged for the owning team: `pat.po` posting a comment to, sending comments to Archie for, and approving the
+  locked `epic-1` answered 409 `map_locked`. Reading its comments and revisions and its page answered 200, `GET`
+  on `go` answered 405, and posting a comment with `?revision=0` answered 400.
+
+The portal tests add 2 cases (`portal/test/product-map-ownership-before-lock.test.ts`), one with the development
+sign-in and one with factory sign-in against a local factory fake. Both fail on `main` at `474630a`: `rita.po`'s
+POST of a comment to Pantry List's locked `epic-40` answered 409 `map_locked`. Both pass on this branch.
+
+On this branch at `2a2565c`, run one suite after another after `npm ci`, as uid 1000, on December 21, 2026 from
+9:19 PM to 9:23 PM MST: the portal suite passed 750 of 750, installer 150 of 150, fleet 73 of 73, Thanos 48 of 48 and
+QA 30 of 30, and the portal, installer and QA typechecks passed.
+
+Still as on `main`, for the product's own team only: `GET /api/products/<id>/maps/<epic>/comments?revision=<n>`
+for a revision that is not stored answers 500 `revision_not_found` instead of 404.
