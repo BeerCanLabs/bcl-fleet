@@ -1,0 +1,249 @@
+// Guided fleet configuration in Flow's chat asks only what the fleet can't decide, shows the fleet's defaults in plain
+// words under Advanced options, proposes the drafting table, and ends with honest next steps (docs/guided-setup.md,
+// "Fleet configuration questions", "Fleet defaults and Advanced options", "Readiness next steps").
+// The chat client runs here against the real portal, in a small fake DOM.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import { readFile } from 'node:fs/promises';
+import { createPortal, unconfiguredInspector } from '../src/server.ts';
+import { InMemoryConfigStore } from '../src/config/store.ts';
+import { InMemoryProductRegistry } from '../src/registry/product.ts';
+import { InMemoryAdminSettingsStore } from '../src/admin/store.ts';
+
+// ---------------------------------------------------------------- a fake DOM, just enough for flow-client.js
+
+class El {
+  tagName: string;
+  className = '';
+  children: El[] = [];
+  parent: El | null = null;
+  attrs: Record<string, string> = {};
+  listeners: Record<string, Array<(ev: unknown) => unknown>> = {};
+  style: Record<string, string> = {};
+  hidden = false; disabled = false; open = false;
+  id = ''; type = ''; value = ''; htmlFor = ''; placeholder = ''; maxLength = 0; scrollTop = 0; scrollHeight = 0;
+  private text = '';
+  constructor(tag: string) { this.tagName = tag.toUpperCase(); }
+  get classList() {
+    const names = () => this.className.split(/\s+/).filter(Boolean);
+    return {
+      add: (c: string) => { if (!names().includes(c)) this.className = [...names(), c].join(' '); },
+      remove: (c: string) => { this.className = names().filter((n) => n !== c).join(' '); },
+      toggle: (c: string, on?: boolean) => { const want = on ?? !names().includes(c); if (want) this.classList.add(c); else this.classList.remove(c); },
+      contains: (c: string) => names().includes(c),
+    };
+  }
+  get textContent(): string { return this.text + this.children.map((c) => c.textContent).join(''); }
+  set textContent(v: string) { this.text = String(v); this.children = []; }
+  get childNodes(): unknown[] { return this.text ? [null, ...this.children] : this.children; }
+  appendChild(c: El) { c.parent = this; this.children.push(c); return c; }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter((x) => x !== this); this.parent = null; }
+  setAttribute(k: string, v: string) { this.attrs[k] = String(v); }
+  getAttribute(k: string) { return this.attrs[k] ?? null; }
+  addEventListener(t: string, fn: (ev: unknown) => unknown) { (this.listeners[t] ??= []).push(fn); }
+  dispatch(t: string) { for (const fn of this.listeners[t] ?? []) fn({ currentTarget: this, preventDefault() {} }); }
+  click() { this.dispatch('click'); }
+  all(): El[] { return this.children.flatMap((c) => [c, ...c.all()]); }
+  matches(sel: string): boolean {
+    const m = /^([a-z]*)((?:\.[\w-]+)*)((?:\[[\w-]+="[^"]*"\])*)$/i.exec(sel.trim());
+    if (!m) throw new Error('unsupported selector ' + sel);
+    if (m[1] && this.tagName !== m[1].toUpperCase()) return false;
+    for (const c of (m[2] ?? '').split('.').filter(Boolean)) if (!this.classList.contains(c)) return false;
+    for (const a of (m[3] ?? '').matchAll(/\[([\w-]+)="([^"]*)"\]/g)) if (this.attrs[a[1]!] !== a[2]) return false;
+    return true;
+  }
+  querySelectorAll(sel: string) { return this.all().filter((e) => e.matches(sel)); }
+  querySelector(sel: string) { return this.querySelectorAll(sel)[0] ?? null; }
+}
+
+function page() {
+  const root = new El('body');
+  const add = (parent: El, tag: string, id: string) => { const e = new El(tag); e.id = id; parent.appendChild(e); return e; };
+  for (const [tag, id] of [['div', 'flow-log'], ['div', 'who'], ['div', 'flow-bar'], ['div', 'flow-step'], ['a', 'wordmark']] as const) add(root, tag, id);
+  const answers = add(root, 'div', 'flow-answers');
+  add(answers, 'div', 'flow-chips');
+  const card = add(root, 'div', 'fleet-card');
+  for (const id of ['fleet-config', 'draft', 'agents', 'finley', 'github-apps', 'github-org', 'thanos', 'tessa']) { const li = new El('li'); li.setAttribute('data-fleet', id); card.appendChild(li); }
+  const document = {
+    body: root,
+    getElementById: (id: string) => root.all().find((e) => e.id === id) ?? null,
+    createElement: (tag: string) => new El(tag),
+    createTextNode: (t: string) => { const e = new El('#text'); e.textContent = t; return e; },
+    querySelector: (s: string) => root.querySelector(s),
+    querySelectorAll: (s: string) => root.querySelectorAll(s),
+  };
+  return { root, document, log: document.getElementById('flow-log')!, chips: document.getElementById('flow-chips')!, answers };
+}
+
+// ---------------------------------------------------------------- the portal and the chat
+
+async function startChat(opts: { products?: boolean } = {}) {
+  const registry = new InMemoryProductRegistry();
+  const settings = new InMemoryAdminSettingsStore();
+  if (opts.products) await registry.register({ name: 'Widget Shop', repos: ['acme/widget-shop'], techLead: 'user:admin', pm: 'user:admin', owner: 'user:admin' }, 1);
+  const server = createPortal({
+    registry, configs: new InMemoryConfigStore(), adminSettings: settings, apps: [], inspector: unconfiguredInspector,
+    actor: () => 'tester', isAdmin: () => true,
+  });
+  await new Promise<void>((r) => server.listen(0, r));
+  const base = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
+  const login = await fetch(base + '/auth/login', {
+    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ principal: 'user:admin', returnTo: '/ui/setup' }), redirect: 'manual',
+  });
+  const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+  let pending = 0;
+  const calls: string[] = [];
+  const pageFetch = async (path: string, init: RequestInit = {}) => {
+    pending += 1;
+    calls.push(`${init.method ?? 'GET'} ${path}`);
+    try {
+      return await fetch(base + path, { ...init, redirect: 'manual', headers: { ...(init.headers as Record<string, string>), cookie } });
+    } finally { pending -= 1; }
+  };
+  const store = new Map<string, string>();
+  const sessionStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } };
+  const p = page();
+  const src = await readFile(new URL('../src/ui/flow-client.js', import.meta.url), 'utf8');
+  new Function('document', 'sessionStorage', 'location', 'fetch', src)(p.document, sessionStorage, { search: '' }, pageFetch);
+
+  const settle = async () => {
+    for (let i = 0; i < 200; i++) {
+      await new Promise((r) => setTimeout(r, 5));
+      if (pending === 0) { await new Promise((r) => setTimeout(r, 10)); if (pending === 0) return; }
+    }
+    throw new Error('the chat did not settle');
+  };
+  const chipEls = () => p.chips.children;
+  const chipLabels = () => chipEls().map((c) => c.textContent);
+  const messages = () => p.log.children.filter((c) => c.classList.contains('flow') && !c.classList.contains('recap')).map((c) => c.textContent);
+  const lastSaid = () => messages()[messages().length - 1] ?? '';
+  const click = async (label: string | RegExp) => {
+    const c = chipEls().find((x) => (typeof label === 'string' ? x.textContent === label : label.test(x.textContent)));
+    assert.ok(c, `chip ${label} among: ${chipLabels().join(' | ')}`);
+    c.click();
+    await settle();
+  };
+  const form = () => p.answers.querySelector('form.nameform');
+  const fill = async (value: string) => {
+    const f = form();
+    assert.ok(f, 'a name field is shown');
+    f.querySelector('input')!.value = value;
+    f.dispatch('submit');
+    await settle();
+    const err = f.parent ? f.querySelector('div.err') : null;
+    return err && !err.hidden ? err.textContent : '';
+  };
+  const recap = () => p.log.querySelectorAll('div.recap').filter((c) => c.querySelector('button.save') || c.querySelector('ul.status')).pop()!;
+  await settle();
+  return { server, settings, p, calls, chipLabels, chipEls, messages, lastSaid, click, fill, recap, settle, close: () => server.close() };
+}
+
+test('the fleet chat asks only what the fleet can\'t decide, shows its defaults in plain words, and leads to the next setup step', async () => {
+  const c = await startChat();
+  try {
+    assert.match(c.lastSaid(), /What is the company's name\?/);
+    assert.equal(await c.fill('Acme'), '');
+    assert.match(c.lastSaid(), /Which cloud/);
+    await c.click('AWS');
+    assert.match(c.lastSaid(), /Which region/);
+    await c.click('us-east-1');
+    assert.match(c.lastSaid(), /In which GitHub organization/);
+    assert.equal(await c.fill('acme'), '');
+    // The org is checked through the factory; with no factory, access is not claimed.
+    assert.ok(c.calls.includes('GET /portal-api/github-org-access?org=acme'), c.calls.join('\n'));
+    assert.ok(c.messages().some((m) => /I can't confirm that the fleet can reach acme yet: this portal is not pointed at a factory/.test(m)), c.messages().join('\n'));
+    assert.match(c.lastSaid(), /Where does a new product's backlog live\?/);
+    await c.click('GitHub Projects');
+    assert.match(c.lastSaid(), /Does this company use DRAFT/);
+    await c.click('Want to adopt DRAFT');
+    assert.equal(c.lastSaid(), 'DRAFT keeps its architecture work in a repo called the drafting table. I suggest acme/acme-drafting-table.');
+    assert.equal(c.chipLabels()[0], 'Use "acme/acme-drafting-table"');
+    assert.ok(c.chipEls()[0]!.classList.contains('primary'));
+    // A bare repo name goes in the configured organization; it is never refused as "owner/name".
+    assert.equal(await c.fill('widget-drafting-table'), '');
+
+    const all = c.p.log.textContent;
+    for (const never of [/How should new repos be named/, /start from a template/, /Which CI checks/, /How should a new product's board be named/,
+      /Which columns should a new board have/, /copied from an existing board/, /default environment name/, /A repo is owner\/name/]) {
+      assert.doesNotMatch(all, never);
+    }
+    const card = c.recap();
+    const text = card.textContent;
+    assert.match(text, /acme\/widget-drafting-table/);
+    assert.match(text, /Repos are named after the product ID, e.g\. widget-shop/);
+    assert.match(text, /New repos start empty/);
+    assert.match(text, /No extra required checks\. The fleet's own merge gate still applies: Rev's review, the jury's tally, and whatever CI the repo runs\./);
+    assert.match(text, /Boards are named after the product, e.g\. "Widget Shop"/);
+    assert.match(text, /Backlog, Ready, In progress, In review, Done/);
+    assert.match(text, /Copy columns and fields from an existing board \(optional\)/);
+    assert.match(text, /New products use the dev environment/);
+    assert.doesNotMatch(c.p.log.textContent, /\{scope_id\}|\{name\}|\{SCOPE\}/, 'no raw rule string is shown');
+    const adv = card.querySelector('details.advanced')!;
+    assert.ok(adv, 'the recap has Advanced options');
+    assert.equal(adv.open, false, 'collapsed by default');
+    assert.equal(adv.querySelector('summary')!.textContent, 'Advanced options');
+    assert.match(adv.textContent, /New repos start empty/, 'the template default is only under Advanced options');
+    const main = card.children.find((x) => x.tagName === 'DL')!;
+    assert.doesNotMatch(main.textContent, /New repos start empty|Repos are named/);
+
+    // An advanced option is changed with the same question UI, reached from the recap.
+    adv.querySelector('button[data-change="repoRule"]')!.click();
+    await c.settle();
+    assert.match(c.lastSaid(), /How should new repos be named\?/);
+    assert.ok(c.chipLabels().every((l) => !/\{/.test(l)), c.chipLabels().join(' | '));
+    await c.click(/"app-" in front/);
+    const card2 = c.recap();
+    assert.equal(card2.querySelector('details.advanced')!.open, true, 'back at the recap with Advanced options open');
+    assert.match(card2.textContent, /Repos are named after the product ID with "app-" in front, e.g\. app-widget-shop/);
+
+    card2.querySelector('button.save')!.click();
+    await c.settle();
+    const saved = await c.settings.get();
+    assert.equal(saved.company_name, 'Acme');
+    assert.equal(saved.new_product.github_org, 'acme');
+    assert.equal(saved.new_product.repo_name_rule, 'app-{scope_id}');
+    assert.equal(saved.cloud.environment, 'dev');
+    assert.equal(saved.new_product.repo_visibility, 'private');
+    assert.deepEqual(saved.new_product.board_columns, ['Backlog', 'Ready', 'In progress', 'In review', 'Done']);
+    assert.deepEqual(saved.new_product.required_checks, []);
+    assert.deepEqual(saved.draft, { answer: 'want-to-adopt', drafting_table: 'acme/widget-drafting-table' });
+
+    // Readiness: plain detail text, and chips that lead to the next setup step.
+    const status = c.p.log.querySelectorAll('ul.status').pop()!;
+    assert.doesNotMatch(status.textContent, /GA gap/);
+    assert.match(status.textContent, /Fleet can reach the GitHub organization acme/);
+    assert.deepEqual(c.chipLabels(), ["Next: create each agent's GitHub App", 'Set up a product', 'Change fleet configuration', 'Check again']);
+    assert.ok(c.chipEls()[0]!.classList.contains('primary'));
+    await c.click("Next: create each agent's GitHub App");
+    assert.match(c.lastSaid(), /coming soon/);
+    assert.match(c.lastSaid(), /It isn't in the portal yet\./);
+    assert.ok(c.chipLabels().includes('Set up a product'), 'the readiness chips are offered again');
+  } finally { c.close(); }
+});
+
+test('already adopted DRAFT asks which repo holds the drafting table, accepts owner/name, and explains a bad answer plainly', async () => {
+  const c = await startChat({ products: true });
+  try {
+    await c.fill('Widget Co');
+    await c.click('Google Cloud (GCP)');
+    await c.click('us-central1');
+    await c.fill('widget-co');
+    await c.click('Jira');
+    await c.click('Already adopted DRAFT');
+    assert.equal(c.lastSaid(), "Which repo holds the company's drafting table?");
+    assert.ok(c.chipLabels().includes('Use "widget-co/widget-co-drafting-table"'), c.chipLabels().join(' | '));
+    const err = await c.fill('not a repo');
+    assert.equal(err, 'Enter a repo name, like widget-co-drafting-table, or owner/name.');
+    assert.equal(await c.fill('other-org/architecture'), '');
+    const text = c.recap().textContent;
+    assert.match(text, /other-org\/architecture/);
+    assert.match(text, /Jira keys are the product ID in capitals, e\.g\. WIDGETSHOP/);
+    assert.doesNotMatch(text, /Boards are named/, 'board defaults are for GitHub Projects only');
+    c.recap().querySelector('button.save')!.click();
+    await c.settle();
+    // A product exists, so Thanos's product environment is offered.
+    assert.ok(c.chipLabels().includes("Set up Thanos's environment for a product"), c.chipLabels().join(' | '));
+  } finally { c.close(); }
+});

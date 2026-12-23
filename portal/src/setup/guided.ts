@@ -63,6 +63,27 @@ export interface ReadinessItem {
   state: ReadinessState;
   detail: string;
   gap?: string;
+  /** For the agents item: what the agents still wait for, in setup order (the readiness chips lead to it). */
+  needs?: Array<'budget' | 'model'>;
+}
+
+/** The readiness label for the GitHub organization access check. */
+export function orgAccessLabel(org: string): string {
+  return org ? `Fleet can reach the GitHub organization ${org}` : 'Fleet can reach its GitHub organization';
+}
+
+/**
+ * The GitHub organization access item when the factory cannot be asked. The Portal has no direct internet egress
+ * and reaches GitHub only through each fleet agent's GitHub App in the factory, so with no factory nothing is checked.
+ */
+export function orgAccessNotChecked(org: string, why: string): ReadinessItem {
+  return {
+    id: 'github-org',
+    label: orgAccessLabel(org),
+    state: 'not-checked',
+    detail: org ? `Not checked yet: ${why}` : 'Not checked yet: no GitHub organization is saved yet.',
+    gap: 'GA gap: GitHub Apps per agent',
+  };
 }
 
 export const DRAFT_ANSWER_LABELS: Record<string, string> = {
@@ -140,6 +161,8 @@ export function fleetReadiness(settings: FleetAdminSettings, apps: IdentityApp[]
         + ' Not checked: this portal is not pointed at a factory, so each fleet agent\'s GitHub App and its permissions are not checked here.',
       gap: 'GA gap: GitHub Apps per agent',
     },
+    orgAccessNotChecked(settings.new_product.github_org,
+      `this portal is not pointed at a factory, and the fleet reaches GitHub only through its GitHub Apps there.`),
     {
       id: 'thanos',
       label: 'Thanos cloud credentials and environment',

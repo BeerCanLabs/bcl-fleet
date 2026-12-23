@@ -81,6 +81,42 @@ export const EMPTY_SETTINGS: FleetAdminSettings = Object.freeze({
   draft: { answer: '', drafting_table: '' },
 }) as FleetAdminSettings;
 
+/**
+ * The fleet's opinionated defaults (docs/guided-setup.md, "Fleet defaults and Advanced options"). Guided setup
+ * asks only what the fleet cannot decide (company, cloud, region, GitHub organization, backlog tool, DRAFT); every
+ * other new-product setting starts from these and can be changed under Advanced options. An empty template, base
+ * branch, required-checks list and board to copy mean: start empty, use the new repo's default branch, no extra
+ * required checks (the fleet's own merge gate still applies), and build the board from the columns.
+ */
+export const FLEET_SETTING_DEFAULTS = Object.freeze({
+  environment: 'dev',
+  repo_name_rule: '{scope_id}',
+  repo_visibility: 'private',
+  board_title_rule: '{name}',
+  board_columns: Object.freeze(['Backlog', 'Ready', 'In progress', 'In review', 'Done']) as readonly string[],
+  jira_project_key_rule: '{SCOPE}',
+});
+
+/** The settings with every empty defaulted setting filled from FLEET_SETTING_DEFAULTS. Saved values are kept. */
+export function withFleetDefaults(settings: FleetAdminSettings): FleetAdminSettings {
+  const d = FLEET_SETTING_DEFAULTS;
+  const p = settings.new_product;
+  return {
+    ...settings,
+    cloud: { ...settings.cloud, environment: settings.cloud.environment || d.environment },
+    new_product: {
+      ...p,
+      repo_name_rule: p.repo_name_rule || d.repo_name_rule,
+      repo_visibility: p.repo_visibility || d.repo_visibility,
+      required_checks: [...p.required_checks],
+      board_title_rule: p.board_title_rule || d.board_title_rule,
+      board_columns: p.board_columns.length ? [...p.board_columns] : [...d.board_columns],
+      jira_project_key_rule: p.jira_project_key_rule || d.jira_project_key_rule,
+    },
+    draft: { ...settings.draft },
+  };
+}
+
 /** Human labels used when a brand-new product setup names a missing setting. */
 export const SETTING_LABELS: Record<string, string> = {
   company_name: 'Company name',
@@ -242,10 +278,12 @@ function missing(key: string): MissingSetting {
 }
 
 /**
- * Settings a brand-new product needs. Empty values are named; optional GitHub/board extras
- * (template, base branch, required checks, visibility) are not required to start setup.
+ * Settings a brand-new product needs. Empty values are named, after the fleet defaults are applied, so only what
+ * the fleet cannot decide (company, cloud, region, GitHub organization, backlog tool) can be missing. Optional
+ * extras (template, base branch, required checks, board to copy) are never required.
  */
-export function missingNewProductSettings(settings: FleetAdminSettings): MissingSetting[] {
+export function missingNewProductSettings(saved: FleetAdminSettings): MissingSetting[] {
+  const settings = withFleetDefaults(saved);
   const out: MissingSetting[] = [];
   if (!settings.company_name) out.push(missing('company_name'));
   // A cloud target saved before only aws and gcp were accepted (for example azure) does not count as set.

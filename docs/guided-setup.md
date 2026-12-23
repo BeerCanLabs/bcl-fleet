@@ -52,28 +52,79 @@ On `main` since [PR #141](https://github.com/BeerCanLabs/bcl-fleet/pull/141) (me
 
 For every question, when a value is already saved, the first button is **Keep "<saved value>"**.
 
+**Ask only what the fleet can't decide (intent, December 22, 2026).** Testing the chat live, the fleet admin found
+that most questions asked for things the fleet has an opinion on (repo and board naming rules shown as raw
+`{scope_id}` strings, a template question whose only default was "No template (empty repo)", a CI checks
+multi-select, board columns and a board to copy), and that the drafting table question did not follow from the
+DRAFT answer. The chat now asks only these, one at a time:
+
 | # | Question | Structured answers | Saves |
 |---|---|---|---|
 | F1 | What is the company's name? It shows at the top of every portal page. | Name field "Company name" (at most 80 characters). | `company_name` |
 | F2 | Which cloud does the fleet use for new products? | Buttons: **AWS**, **Google Cloud (GCP)**. GA is a factory in AWS or GCP, so no other cloud is offered. When the saved cloud target is not `aws` or `gcp` (for example `azure`, saved before the settings API refused it), it is not offered as **Keep**. | `cloud.target` (`aws`, `gcp`) |
 | F3 | Which region should new products use by default? | Buttons with common regions for the chosen cloud: AWS `us-east-1`, `us-east-2`, `us-west-2`, `eu-west-1`, `eu-central-1`; GCP `us-central1`, `us-east1`, `us-west1`, `europe-west1`. Plus a name field "Another region" for a region not listed (lowercase slug). | `cloud.region` |
-| F4 | What is the default environment name for new products? | Buttons: **devspace**, **dev**, **test**, **staging**, **prod**. Plus a name field "Another environment name" (lowercase slug). | `cloud.environment` |
-| F5 | In which GitHub organization should new products' repos be created? | List of GitHub owners of repos already registered in the portal and the saved organization, if any. Plus a name field "Another organization". | `new_product.github_org` |
-| F6 | How should new repos be named? | Buttons showing the rule and an example for a product named "Widget Shop": **Product ID** (`{scope_id}`, example `widget-shop`), **app- prefix** (`app-{scope_id}`, example `app-widget-shop`), **Product name** (`{name}`). | `new_product.repo_name_rule` |
-| F7 | How visible should new repos be? | Buttons: **Private**, **Internal**, **Public**. | `new_product.repo_visibility` |
-| F8 | Should new repos start from a template? | Buttons: **No template (empty repo)**, plus repos already registered in the portal. Plus a name field "Another template repo (owner/name)". | `new_product.repo_template` (empty for no template) |
-| F9 | Which branch is the base branch for new products? | Buttons: **The new repo's default branch**, **main**, **master**. Plus a name field "Another branch name". | `new_product.base_branch` |
-| F10 | Which CI checks must pass before a change merges? | Multi-select buttons: **None**, **test**, **build**, **lint**. Confirm with **Use these checks**. | `new_product.required_checks` |
-| F11 | Where does a new product's backlog live? | Buttons: **GitHub Projects**, **Jira**. | `new_product.backlog_tool` |
-| F12 (GitHub) | How should a new product's board be named? | Buttons with examples: **Product name** (`{name}`), **Product name + " board"** (`{name} board`), **Product ID** (`{scope_id}`). | `new_product.board_title_rule` |
-| F13 (GitHub) | Which columns should a new board have? | Buttons: **Default: Backlog, Ready, In progress, In review, Done**, **Default: Backlog, In progress, Done**, and **Keep** the saved columns if any. | `new_product.board_columns` |
-| F14 (GitHub) | Should new boards be copied from an existing board? | Buttons: **Don't copy a board**, and **Keep** the saved board if any. Plus a name field "Board to copy (org/projects/number)". | `new_product.board_template_project` |
-| F12 (Jira) | How should a new Jira project key be formed? | Buttons with examples: **Product ID in capitals** (`{SCOPE}`, example `WIDGETSHOP`), **Product ID** (`{scope_id}`). | `new_product.jira_project_key_rule` |
-| F15 | Does this company use DRAFT (the Deployable Reference Architecture Framework Toolkit)? | Buttons: **Already adopted DRAFT**, **Want to adopt DRAFT**, **No DRAFT**. | `draft.answer` |
-| F16 (Already adopted or Want to adopt) | Which repository is the company's drafting table? | List of repos already registered in the portal and the saved drafting table, if any. Plus a name field "Another repository (owner/name)". | `draft.drafting_table` |
+| F4 | In which GitHub organization should new products' repos be created? | List of GitHub owners of repos already registered in the portal and the saved organization, if any. Plus a name field "Another organization" (just the name, like `acme`). Then the organization access check below. | `new_product.github_org` |
+| F5 | Where does a new product's backlog live? | Buttons: **GitHub Projects**, **Jira**. | `new_product.backlog_tool` |
+| F6 | Does this company use DRAFT (the Deployable Reference Architecture Framework Toolkit)? | Buttons: **Already adopted DRAFT**, **Want to adopt DRAFT**, **No DRAFT**. | `draft.answer` |
+| F7 (Want to adopt) | "DRAFT keeps its architecture work in a repo called the drafting table. I suggest `<org>/<company-slug>-drafting-table`." | Primary button **Use "`<org>/<company-slug>-drafting-table`"** (the company name made into a slug, so "Acme" gives `acme/acme-drafting-table`). Plus a name field "Another repo name". | `draft.drafting_table` |
+| F7 (Already adopted) | Which repo holds the company's drafting table? | The same proposal as the primary button, the repos already registered in the portal, and a name field "Repo name". | `draft.drafting_table` |
 
-After saving, Flow shows the saved values. For **Want to adopt DRAFT**, Flow says the choice is recorded and
-that pulling in the DRAFT installation is still done by the command-line DRAFT setup step
+The drafting table name field takes a bare repo name, which goes in the organization from F4 (`acme-drafting-table`
+becomes `acme/acme-drafting-table`), or `owner/name`. Anything else gets "Enter a repo name, like
+`<company-slug>-drafting-table`, or owner/name." It never says "A repo is owner/name" for a bare name. Picking
+**Already adopted DRAFT** or **Want to adopt DRAFT** from the recap with no drafting table saved goes on to F7.
+
+### The organization access check
+
+After the fleet admin names the organization (F4), the chat asks the portal whether the fleet can reach it
+(`GET /portal-api/github-org-access?org=<org>`, fleet admin only; an organization name that is not just a name is
+refused with HTTP 400). The Portal has no direct internet egress (factory add-on egress is not built yet), and the
+fleet reaches GitHub only through each fleet agent's GitHub App, so the check reads what the factory knows: the
+agent list and each fleet agent's installations (`GET /api/v1/keymaster/agents/<id>/github-app/installations`),
+with the signed-in fleet admin's own factory authorization. It reads only and never calls GitHub itself.
+
+- Every one of the six apps is installed on the organization: "The fleet can reach `<org>`", and the readiness item
+  is **Ready**.
+- No fleet agent has a GitHub App installed yet: "I'll check that the fleet can reach `<org>` once its GitHub Apps
+  are installed", and the item is **Not checked yet**.
+- An app is installed, but only on other organizations: the chat says the fleet can't reach `<org>` yet, names
+  where the app is installed, and offers **Use "`<org>`" anyway** and **Enter another organization**. The item is
+  **Not ready**.
+- Anything the factory would not confirm (a refused read, an agent it does not have, no factory configured): the
+  chat says it can't confirm access yet and why, and the item is **Not checked**. Access is never claimed unless the
+  factory confirmed it. A typo-shaped name is still refused by the format check before any of this.
+
+The readiness list carries the same check as **Fleet can reach the GitHub organization `<org>`**.
+
+### Fleet defaults and Advanced options
+
+Everything else has an opinionated fleet default. It is not asked in the chat. The recap shows the answers above,
+then a collapsed **Advanced options** section with each default in plain words, never a raw rule string. Each has
+a **Change** button that opens the question below and returns to the recap with Advanced options open.
+
+| Setting | Default | Shown in the recap as | Change asks |
+|---|---|---|---|
+| `cloud.environment` | `dev` | "New products use the dev environment" | Which environment name should new products use? (**dev**, **devspace**, **test**, **staging**, **prod**, or a name) |
+| `new_product.repo_name_rule` | `{scope_id}` | "Repos are named after the product ID, e.g. widget-shop" | How should new repos be named? (after the product ID; with "app-" in front; after the product name) |
+| `new_product.repo_visibility` | `private` | "New repos are private" | Who should see new repos? (**Private**, **Internal**, **Public**) |
+| `new_product.repo_template` | empty | "New repos start empty" | New repos start empty. Should they start as a copy of a template repo instead? |
+| `new_product.base_branch` | empty | "Changes merge into the new repo's default branch" | Which branch do changes merge into? |
+| `new_product.required_checks` | empty | "No extra required checks. The fleet's own merge gate still applies: Rev's review, the jury's tally, and whatever CI the repo runs." | The same sentence, then extra checks to pick (**test**, **build**, **lint**) and **No extra checks** |
+| `new_product.board_title_rule` (GitHub) | `{name}` | 'Boards are named after the product, e.g. "Widget Shop"' | How should a new product's board be named? |
+| `new_product.board_columns` (GitHub) | Backlog, Ready, In progress, In review, Done | the columns | Which columns should a new board have? |
+| `new_product.board_template_project` (GitHub) | empty | "Copy columns and fields from an existing board (optional)": "Not copied: boards are built from the columns" | This is optional. Should new boards copy their columns and fields from an existing board? |
+| `new_product.jira_project_key_rule` (Jira) | `{SCOPE}` | "Jira keys are the product ID in capitals, e.g. WIDGETSHOP" | How should a new Jira project key be formed? |
+
+`required_checks` is written into the new repo's `sdlc.yaml`; Rev's review gate does not approve while the
+required checks are not green. With none listed, the fleet's own merge gate still applies.
+
+The defaults fill only empty settings. The chat fills them when it loads the saved settings, and the server applies
+the same defaults (`withFleetDefaults` in `portal/src/admin/schema.ts`) when it reads the settings, so
+`missingNewProductSettings` and the new-product plan never call a defaulted setting missing. Only the company name,
+cloud target, region, GitHub organization and backlog tool can be missing. Saved values stay as they are.
+
+After saving, Flow shows the readiness list. For **Want to adopt DRAFT**, the DRAFT item says the choice is recorded
+and that pulling in the DRAFT installation is still done by the command-line DRAFT setup step
 (`portal/src/setup/cli.ts`), not by the chat.
 
 ## Fleet readiness status (fleet admin only)
@@ -88,11 +139,30 @@ includes"). Each line says what the portal can actually tell:
 | Fleet agents running with LLM access (Flow, Archie, Cody, Rev, Tessa, Thanos) | On a portal pointed at a factory, from the factory (see "Readiness checks the fleet agents and Chuck Finley from the factory" below): **Ready**, **Not ready** or **Not checked**, with each agent that is not ok named. With no factory configured, **Not checked yet**. |
 | Chuck Finley available (factory house staff) | On a portal pointed at a factory, from the factory's agent list (see below): **Ready**, **Not ready** or **Not checked**, with the reason. With no factory configured, **Not checked yet**. |
 | One GitHub App per fleet agent | With no factory configured: **Partly configured** or **Not configured:** lists which agents have a configured app, Thanos included. On a portal pointed at a factory, see "Readiness checks each fleet agent's GitHub App from the factory" below. |
+| Fleet can reach the GitHub organization `<org>` | From the organization access check above: **Ready**, **Not ready** or **Not checked yet**. With no factory configured, **Not checked yet**. |
 | Thanos cloud credentials and environment | From `thanos readiness` for each registered product (see "Thanos environment questions for a product" below): **Ready**, **Not configured**, **Not reachable** or **Not checked**, with the reason. |
 | Tessa Playwright and test infrastructure | From Tessa's recorded setup state (`node qa/src/setup.ts`): **Ready**, **Not set up** or **Not checked**, with the reason. |
 
-Each unfinished item names the GA gap it belongs to. The step ends with buttons: **Check again**,
-**Change fleet configuration**, **Set up a product**.
+The detail text is plain: the GA gap an item belongs to is kept in the readiness data (`gap`) but not shown to the
+fleet admin. Agents that share a problem are named once: when all six agents are in `PENDING_BUDGET`, the agents
+item says "Not ready: all six fleet agents are waiting for the fleet budget." instead of repeating "state
+PENDING_BUDGET stops it from running" six times. The agents item also lists what the agents still wait for
+(`needs`: `budget`, `model`).
+
+### Readiness next steps (intent, December 22, 2026)
+
+The buttons after the readiness list lead to what the fleet admin needs to do next, in this order: create the
+GitHub App for each fleet agent, set the fleet budget, choose each agent's model (map demos d8, d9 and d10 in
+[maps/fleet-install-portal.epic-map.json](maps/fleet-install-portal.epic-map.json)). None of them is in the Portal
+yet, so the first button is one honest primary button for the first unfinished step:
+
+1. **Next: create each agent's GitHub App** while the GitHub Apps item is not Ready;
+2. else **Next: set the fleet budget** while an agent waits for the fleet budget;
+3. else **Next: choose each agent's model** while an agent has no approved model.
+
+Picking it says what is coming and that it isn't in the portal yet, and offers the buttons again. Then come
+**Set up a product**, **Change fleet configuration**, **Set up Thanos's environment for a product** (only once a
+product is registered, since that environment is per product) and **Check again**.
 
 ### Readiness checks the fleet agents and Chuck Finley from the factory (intent, December 21, 2026)
 

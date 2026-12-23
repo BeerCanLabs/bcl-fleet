@@ -7,7 +7,7 @@
 
 import type { FactoryGrant, PortalSession, SessionStore } from '../session.ts';
 import { agentListOf } from './installed-agent.ts';
-import type { ReadinessItem } from './guided.ts';
+import { orgAccessLabel, orgAccessNotChecked, type ReadinessItem } from './guided.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
 import { REQUIRED_PERMISSIONS, missingPermissions } from '../github/identities.ts';
 import type { GitHubPermissions } from '../../../access/interface.ts';
@@ -56,6 +56,31 @@ const RANK: Record<string, number> = { read: 1, write: 2 };
 
 type AppResult = 'meets' | 'missing' | 'not-configured' | 'unknown';
 
+interface AppRead { role: string; name: string; id: string; ambiguous?: string[]; listed: boolean; answer: Answer | null }
+
+/** What an agent in state PENDING_BUDGET waits for, said once for every agent that shares it. */
+const BUDGET_WAIT = 'waiting for the fleet budget';
+
+/**
+ * One phrase per distinct problem, naming every agent that shares it, so six agents with the same problem are
+ * named once ("all six fleet agents are waiting for the fleet budget") rather than six times.
+ */
+function groupedText(rows: Array<{ name: string; id: string; word: string; reason: string }>): string {
+  const groups = new Map<string, typeof rows>();
+  for (const r of rows) {
+    const k = r.word + '\u0000' + r.reason;
+    groups.set(k, [...(groups.get(k) ?? []), r]);
+  }
+  return [...groups.values()].map((g) => {
+    const { word, reason } = g[0]!;
+    const who = g.length === ROLES.length ? 'all six fleet agents'
+      : g.map((r) => `${r.name}${r.id ? ` (${r.id})` : ''}`).join(g.length === 2 ? ' and ' : ', ');
+    if (reason === BUDGET_WAIT) return `${who} ${g.length === 1 ? 'is' : 'are'} ${BUDGET_WAIT}`;
+    if (g.length === 1) return `${who}${word ? ` ${word}` : ''}: ${reason}`;
+    return `${who}${word ? ` (${word})` : ''}: ${reason}`;
+  }).join('; ');
+}
+
 function permsOf(v: unknown): Record<string, string> | undefined {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
   const out: Record<string, string> = {};
@@ -91,7 +116,7 @@ export class FactoryReadiness {
   }
 
   /** The agents and Finley items for one signed-in fleet admin's portal session. */
-  async itemsFor(session: PortalSession | null, configuredApps = ''): Promise<{ agents: ReadinessItem; finley: ReadinessItem; githubApps: ReadinessItem }> {
+  async itemsFor(session: PortalSession | null, configuredApps = '', org = ''): Promise<{ agents: ReadinessItem; finley: ReadinessItem; githubApps: ReadinessItem; githubOrg: ReadinessItem }> {
     const grant = session?.factoryGrant;
     if (!session || !grant) {
       const why = 'the portal has no factory authorization for you; sign in with the Agent Factory to check the factory.';
@@ -99,6 +124,7 @@ export class FactoryReadiness {
         agents: notChecked('agents', AGENTS_LABEL, why, AGENTS_GAP),
         finley: notChecked('finley', FINLEY_LABEL, why, FINLEY_GAP),
         githubApps: this.appsNotChecked(configuredApps, why),
+        githubOrg: orgAccessNotChecked(org, why),
       };
     }
     const call = (path: string) => this.call(session, grant, path);
@@ -113,10 +139,94 @@ export class FactoryReadiness {
         agents: notChecked('agents', AGENTS_LABEL, `${listProblem}.`, AGENTS_GAP),
         finley: notChecked('finley', FINLEY_LABEL, `${listProblem}.`, FINLEY_GAP),
         githubApps: this.appsNotChecked(configuredApps, `${listProblem}.`),
+        githubOrg: orgAccessNotChecked(org, `${listProblem}.`),
       };
     }
     const rows = (agentListOf(list!.body) ?? []).map(rec);
-    return { agents: await this.agents(rows, list!, call), finley: this.finley(rows), githubApps: await this.githubApps(rows, call) };
+    const reads = await this.appReads(rows, call);
+    return {
+      agents: await this.agents(rows, list!, call), finley: this.finley(rows), githubApps: this.githubApps(reads),
+      githubOrg: org ? this.orgAccess(reads, org) : orgAccessNotChecked('', ''),
+    };
+  }
+
+  /**
+   * Whether the fleet can reach one GitHub organization, for the chat's check right after the fleet admin names it.
+   * Reads the agent list and each fleet agent's GitHub App installations; nothing else.
+   */
+  async orgAccessFor(session: PortalSession | null, org: string): Promise<ReadinessItem> {
+    const grant = session?.factoryGrant;
+    if (!session || !grant) return orgAccessNotChecked(org, 'the portal has no factory authorization for you; sign in with the Agent Factory to check the factory.');
+    const call = (path: string) => this.call(session, grant, path);
+    const list = await call('/api/v1/registry/agents');
+    if (!list || list.status !== 200 || !agentListOf(list.body)) {
+      return orgAccessNotChecked(org, `could not read the factory agent list${list ? ` (HTTP ${list.status})` : ' (the factory did not answer)'}.`);
+    }
+    return this.orgAccess(await this.appReads((agentListOf(list.body) ?? []).map(rec), call), org);
+  }
+
+  /** One installations read per fleet agent, shared by the GitHub Apps item and the organization access item. */
+  private async appReads(rows: Array<Record<string, unknown>>, call: (p: string) => Promise<Answer | null>): Promise<AppRead[]> {
+    const idOf = (x: Row) => String(x.id ?? x.agentId ?? '');
+    const out: AppRead[] = [];
+    for (const [role, name] of ROLES) {
+      const p = this.pick(role, rows);
+      if (p.ambiguous) { out.push({ role, name, id: '', ambiguous: p.ambiguous, listed: false, answer: null }); continue; }
+      const id = p.id!;
+      const listed = rows.some((x) => idOf(x) === id);
+      const answer = await call(`/api/v1/keymaster/agents/${encodeURIComponent(id)}/github-app/installations`);
+      out.push({ role, name, id, listed, answer });
+    }
+    return out;
+  }
+
+  /**
+   * The organization access item from each fleet agent's installations read (docs/guided-setup.md, "The fleet
+   * admin's GitHub organization is checked through the fleet's GitHub Apps"). Ready only when every one of the six
+   * apps is installed on the organization; Not ready when an app is installed but not on it; otherwise Not checked.
+   */
+  private orgAccess(reads: AppRead[], org: string): ReadinessItem {
+    const want = org.toLowerCase();
+    type Res = { name: string; id: string; result: 'reaches' | 'elsewhere' | 'no-app' | 'unknown'; reason: string };
+    const results: Res[] = reads.map((r): Res => {
+      const base = { name: r.name, id: r.id };
+      if (r.ambiguous) return { ...base, result: 'unknown', reason: `the factory lists more than one agent that could be ${r.name} (${r.ambiguous.join(', ')})` };
+      const a = r.answer;
+      if (!a) return { ...base, result: 'unknown', reason: 'the factory did not answer for its GitHub App' };
+      if (a.status === 404) return r.listed ? { ...base, result: 'no-app', reason: 'no GitHub App yet' } : { ...base, result: 'unknown', reason: `the factory has no agent ${r.id}` };
+      if (a.status !== 200) return { ...base, result: 'unknown', reason: `the factory ${a.status === 401 || a.status === 403 ? 'refused to show' : 'could not report'} its GitHub App (HTTP ${a.status})` };
+      const b = rec(a.body);
+      if (Array.isArray(b.owners)) {
+        if (b.configured === false) return { ...base, result: 'no-app', reason: 'no GitHub App yet' };
+        const owners = b.owners.map(rec).filter((o) => o.installed !== false);
+        if (!owners.length) return { ...base, result: 'no-app', reason: 'its GitHub App is not installed yet' };
+        if (owners.some((o) => String(o.org ?? '').toLowerCase() === want)) return { ...base, result: 'reaches', reason: '' };
+        const orgs = owners.map((o) => String(o.org ?? '')).filter(Boolean);
+        if (orgs.length !== owners.length) return { ...base, result: 'unknown', reason: "the factory did not name every organization its GitHub App is installed on" };
+        return { ...base, result: 'elsewhere', reason: `its GitHub App is installed on ${[...new Set(orgs)].join(', ')}, not on ${org}` };
+      }
+      const repos = Array.isArray(b.repositories) ? b.repositories : Array.isArray(b.installedRepos) ? b.installedRepos : null;
+      if (repos) {
+        const names = repos.map((x) => (typeof x === 'string' ? x : String(rec(x).full_name ?? rec(x).name ?? '')));
+        if (names.some((n) => n.toLowerCase().startsWith(want + '/'))) return { ...base, result: 'reaches', reason: '' };
+        return { ...base, result: 'unknown', reason: `the factory's answer for its GitHub App does not show ${org}` };
+      }
+      return { ...base, result: 'unknown', reason: "the factory's answer for its GitHub App was not understood" };
+    });
+    const label = orgAccessLabel(org);
+    const item = (state: ReadinessItem['state'], detail: string): ReadinessItem => ({ id: 'github-org', label, state, detail, gap: GITHUB_APPS_GAP });
+    if (results.every((r) => r.result === 'reaches')) {
+      return item('ready', `Ready: all six fleet agents' GitHub Apps are installed on ${org}.`);
+    }
+    if (results.every((r) => r.result === 'no-app')) {
+      return item('not-checked', `Not checked yet: I'll check that the fleet can reach ${org} once its GitHub Apps are installed.`);
+    }
+    const reach = results.filter((r) => r.result === 'reaches');
+    const bad = results.filter((r) => r.result !== 'reaches');
+    const failed = bad.some((r) => r.result === 'elsewhere');
+    const text = groupedText(bad.map((r) => ({ name: r.name, id: r.id, word: '', reason: r.reason })));
+    return item(failed ? 'not-ready' : 'not-checked',
+      `${failed ? 'Not ready' : 'Not checked'}: ${text}.${reach.length ? ` ${reach.map((r) => r.name).join(', ')} ${reach.length === 1 ? 'reaches' : 'reach'} ${org}.` : ''}`);
   }
 
   private appsNotChecked(configuredApps: string, why: string): ReadinessItem {
@@ -131,18 +241,13 @@ export class FactoryReadiness {
    * Each of the six fleet agents' GitHub App, from the factory's installations read, compared with that agent's
    * minimum permissions (docs/guided-setup.md, "Readiness checks each fleet agent's GitHub App from the factory").
    */
-  private async githubApps(rows: Array<Record<string, unknown>>, call: (p: string) => Promise<Answer | null>): Promise<ReadinessItem> {
-    const idOf = (x: Row) => String(x.id ?? x.agentId ?? '');
+  private githubApps(reads: AppRead[]): ReadinessItem {
     const results: Array<{ name: string; id: string; result: AppResult; reason: string }> = [];
-    for (const [role, name] of ROLES) {
-      const p = this.pick(role, rows);
-      if (p.ambiguous) {
-        results.push({ name, id: '', result: 'unknown', reason: `the factory lists more than one agent that could be ${name} (${p.ambiguous.join(', ')})` });
+    for (const { role, name, id, ambiguous, listed, answer: a } of reads) {
+      if (ambiguous) {
+        results.push({ name, id: '', result: 'unknown', reason: `the factory lists more than one agent that could be ${name} (${ambiguous.join(', ')})` });
         continue;
       }
-      const id = p.id!;
-      const listed = rows.some((x) => idOf(x) === id);
-      const a = await call(`/api/v1/keymaster/agents/${encodeURIComponent(id)}/github-app/installations`);
       const unknown = (reason: string) => results.push({ name, id, result: 'unknown', reason });
       if (!a) { unknown('the factory did not answer for its GitHub App'); continue; }
       if (a.status === 404) {
@@ -182,7 +287,7 @@ export class FactoryReadiness {
       };
     }
     const bad = results.filter((r) => r.result !== 'meets');
-    const text = bad.map((r) => `${r.name}${r.id ? ` (${r.id})` : ''} ${r.result === 'missing' ? 'missing permissions' : r.result === 'not-configured' ? 'not configured' : 'unknown'}: ${r.reason}`).join('; ');
+    const text = groupedText(bad.map((r) => ({ name: r.name, id: r.id, word: r.result === 'missing' ? 'missing permissions' : r.result === 'not-configured' ? 'not configured' : 'unknown', reason: r.reason })));
     const onlyUnknown = bad.every((r) => r.result === 'unknown');
     return {
       id: 'github-apps', label: GITHUB_APPS_LABEL,
@@ -239,6 +344,7 @@ export class FactoryReadiness {
       catalogProblem = catalogAnswer ? `the factory model catalog could not be read (HTTP ${catalogAnswer.status})` : 'the factory model catalog could not be read (the factory did not answer)';
     }
     const results: Array<{ name: string; id: string; result: AgentResult; reason: string }> = [];
+    const needs = new Set<'budget' | 'model'>();
     for (const [role, name] of ROLES) {
       const p = this.pick(role, rows);
       if (p.ambiguous) {
@@ -255,6 +361,7 @@ export class FactoryReadiness {
         || (state !== undefined && (state.startsWith('RETIRED') || state === 'PURGED'));
       if (retired) { problems.push(`retired${state ? ` (state ${state})` : ''}`); unknownOnly = false; }
       else if (!state) problems.push('the factory agent list reports no state for it');
+      else if (state === 'PENDING_BUDGET') { problems.push(BUDGET_WAIT); unknownOnly = false; needs.add('budget'); }
       else if (!RUNNABLE_STATES.includes(state)) { problems.push(`state ${state} stops it from running`); unknownOnly = false; }
 
       const m = await call(`/api/v1/agents/${encodeURIComponent(id)}/models`);
@@ -273,9 +380,9 @@ export class FactoryReadiness {
         if (pol && pol.status === 200 && typeof rec(pol.body).currentModel === 'string') model = String(rec(pol.body).currentModel) || undefined;
       }
       if (modelUnknown) problems.push(m ? `could not read its model (HTTP ${m.status})` : 'could not read its model (the factory did not answer)');
-      else if (!model) { problems.push('no model'); unknownOnly = false; }
+      else if (!model) { problems.push('no model'); unknownOnly = false; needs.add('model'); }
       else if (!approved) problems.push(`model ${model}, but ${catalogProblem}`);
-      else if (!approved.includes(model)) { problems.push(`model ${model} is not an approved model in the factory catalog`); unknownOnly = false; }
+      else if (!approved.includes(model)) { problems.push(`model ${model} is not an approved model in the factory catalog`); unknownOnly = false; needs.add('model'); }
 
       if (!problems.length) results.push({ name, id, result: 'ok', reason: `state ${state}, model ${model}` });
       else results.push({ name, id, result: unknownOnly ? 'unknown' : 'attention', reason: problems.join('; ') });
@@ -285,13 +392,15 @@ export class FactoryReadiness {
       return { id: 'agents', label: AGENTS_LABEL, state: 'ready', detail: `Ready: all six fleet agents are set up to run, each with an approved model (${results.map((r) => `${r.name} ${r.id}`).join(', ')}).`, gap: AGENTS_GAP };
     }
     const bad = results.filter((r) => r.result !== 'ok');
-    const text = bad.map((r) => `${r.name}${r.id ? ` (${r.id})` : ''} ${r.result}: ${r.reason}`).join('; ');
+    const text = groupedText(bad.map((r) => ({ name: r.name, id: r.id, word: r.result, reason: r.reason })));
     const onlyUnknown = bad.every((r) => r.result === 'unknown');
+    const order = (['budget', 'model'] as const).filter((n) => needs.has(n));
     return {
       id: 'agents', label: AGENTS_LABEL,
       state: onlyUnknown ? 'not-checked' : 'not-ready',
       detail: `${onlyUnknown ? 'Not checked' : 'Not ready'}: ${text}.${ok.length ? ` The other ${ok.length} of six are ok.` : ''}`,
       gap: AGENTS_GAP,
+      ...(order.length ? { needs: order } : {}),
     };
   }
 

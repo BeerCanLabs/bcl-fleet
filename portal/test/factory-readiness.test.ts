@@ -187,6 +187,26 @@ test('an agent with no model, and an agent whose model is not approved, are atte
   });
 });
 
+test('six agents waiting for the fleet budget are said once, and the item says the budget is what they wait for', async () => {
+  const pending = Object.fromEntries(ROLES.map((r) => [r, { state: 'PENDING_BUDGET' }]));
+  await run({ agents: six('acme', pending) }, (r) => {
+    const a = r.items.agents! as { state: string; detail: string; needs?: string[] };
+    assert.equal(a.state, 'not-ready', a.detail);
+    assert.equal(a.detail, 'Not ready: all six fleet agents are waiting for the fleet budget.');
+    assert.doesNotMatch(a.detail, /PENDING_BUDGET/);
+    assert.deepEqual(a.needs, ['budget']);
+  });
+});
+
+test('two agents waiting for the budget and one with no model: each problem is named once, budget first in what they need', async () => {
+  await run({ agents: six('acme', { flow: { state: 'PENDING_BUDGET' }, rev: { state: 'PENDING_BUDGET' } }), models: { 'acme-cody': { currentModel: null } } }, (r) => {
+    const a = r.items.agents! as { state: string; detail: string; needs?: string[] };
+    assert.match(a.detail, /Flow \(acme-flow\) and Rev \(acme-rev\) are waiting for the fleet budget/);
+    assert.match(a.detail, /Cody \(acme-cody\) attention: no model/);
+    assert.deepEqual(a.needs, ['budget', 'model']);
+  });
+});
+
 test('a missing agent is missing', async () => {
   await run({ agents: six().filter((a) => a.id !== 'acme-tessa') }, (r) => {
     assert.equal(r.items.agents!.state, 'not-ready', r.items.agents!.detail);
