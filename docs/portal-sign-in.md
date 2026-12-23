@@ -237,7 +237,10 @@ person's factory session and must sign people in itself, as described above.
   `<FACTORY_PUBLIC_URL>/fleet/auth/callback`, and the portal registers that redirect URI with the factory. The
   browser is sent to the factory's public sign-in. The code exchange, the token refresh and `whoami` are server
   calls and go to `FACTORY_URL`. The token is still asked for `resource=<issuer>/api`, where the issuer is the
-  public factory address.
+  public factory address. The portal sends codes, verifiers and tokens only to the factory: discovery that names a
+  token endpoint, registration endpoint or resource on any other origin is refused, and registration, the code
+  exchange and every token refresh never follow a redirect (a token answer other than `200` fails). At most 1000
+  sign-ins wait for their callback at once; expired ones are dropped on each new start, then the oldest.
 - **Cookies.** The Portal's session cookie has `Path=/fleet` and its sign-in cookie `Path=/fleet/auth`, so the
   browser sends them only to the Portal, never to the rest of the factory.
 - **Data.** Products, team and config, approvals, grooming records, maps and comments, drafts, setup answers,

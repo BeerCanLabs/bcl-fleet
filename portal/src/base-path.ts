@@ -68,7 +68,7 @@ export function rewriteDocument(text: string, base: string): string {
   if (!base) return text;
   return text
     // Links to the start page, in a page's attributes only.
-    .replace(/\b(href|action|formaction)=(["'])\/(?=\2)/g, (_m, a: string, q: string) => `${a}=${q}${base}/`)
+    .replace(/\b(href|action|formaction)=(["'])\/(?=[?#]|\2)/g, (_m, a: string, q: string) => `${a}=${q}${base}/`)
     // Any quoted Portal path, not one inside a JSON or JS string (an escaped quote).
     .replace(new RegExp(`(?<!\\\\)(["'\`])\\/(?=${ROUTES}${END})`, 'g'), (_m, q: string) => `${q}${base}/`);
 }

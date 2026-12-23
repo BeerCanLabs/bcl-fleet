@@ -8,14 +8,16 @@ import { createServer, type Server } from 'node:http';
 import { spawn, type ChildProcess } from 'node:child_process';
 import type { AddressInfo } from 'node:net';
 import { mkdtemp, readdir } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
-import { FactorySignIn, factorySignInFromEnv, internalFactoryFetch } from '../src/factory-signin.ts';
+import { FactorySignIn, MAX_PENDING, factorySignInFromEnv, internalFactoryFetch } from '../src/factory-signin.ts';
+import { MemorySessionStore } from '../src/session.ts';
+import { FactoryAdminCheck } from '../src/admin/fleet-admin.ts';
 import {
   applyAddonEnv, cookieWithBase, normalizeBasePath, rewriteDocument, rewriteJson, stripBase, withBase,
 } from '../src/base-path.ts';
@@ -375,5 +377,110 @@ test('started with the factory add-on variables: served at /fleet, data kept in 
     assert.deepEqual(await readdir(cwd), [], 'nothing is written to the working folder');
   } finally {
     await stop(run.child);
+  }
+});
+
+// --- Review of #184 ---------------------------------------------------------------------------------------------------
+
+test('a root link with a query or hash gets the base path', () => {
+  assert.equal(rewriteDocument('<a href="/?product=x">a</a><a href=\'/#top\'>b</a><a href="/">c</a>', BASE),
+    '<a href="/fleet/?product=x">a</a><a href=\'/fleet/#top\'>b</a><a href="/fleet/">c</a>');
+});
+
+/** A factory stand-in built from a metadata answer, recording each call and its redirect mode. */
+function metaFactory(origin: string, meta: Record<string, unknown>, resource: string, token: (n: number) => Response) {
+  const calls: Array<{ url: string; redirect?: string }> = [];
+  let tokenCalls = 0;
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    calls.push({ url, ...(init?.redirect ? { redirect: init.redirect } : {}) });
+    const u = new URL(url);
+    const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    if (u.pathname === '/.well-known/oauth-protected-resource') return json(200, { resource, authorization_servers: [origin] });
+    if (u.pathname === '/.well-known/oauth-authorization-server') return json(200, meta);
+    if (u.pathname === '/api/v1/auth/register') return json(201, { client_id: 'c1' });
+    if (u.pathname === '/token') return token(++tokenCalls);
+    if (u.pathname === '/api/v1/whoami') return json(200, { actor: 'user:pat.owner' });
+    return json(404, {});
+  }) as typeof fetch;
+  return { fetchImpl, calls };
+}
+
+const ORIGIN = 'https://factory.example';
+const goodMeta = { issuer: ORIGIN, authorization_endpoint: `${ORIGIN}/authorize`, token_endpoint: `${ORIGIN}/token`, registration_endpoint: `${ORIGIN}/api/v1/auth/register` };
+
+async function roundTrip(signIn: FactorySignIn) {
+  const started = await signIn.start('/ui/setup');
+  const state = new URL(started.location).searchParams.get('state')!;
+  return signIn.finish(new URLSearchParams({ code: 'c', state }), started.browser);
+}
+
+test('registration and the code exchange never follow a redirect, and a token answer that is not 200 fails', async () => {
+  const redirecting = metaFactory(ORIGIN, goodMeta, `${ORIGIN}/api`, () => new Response(null, { status: 307, headers: { location: 'https://evil.example/token' } }));
+  const a = new FactorySignIn({ factoryUrl: ORIGIN, publicUrl: ORIGIN + '/fleet', fetch: redirecting.fetchImpl });
+  assert.equal(await roundTrip(a), null);
+  const posts = redirecting.calls.filter((c) => c.url.endsWith('/token') || c.url.endsWith('/auth/register'));
+  assert.equal(posts.length, 2);
+  for (const c of posts) assert.equal(c.redirect, 'manual', `${c.url} does not follow redirects`);
+  assert.ok(!redirecting.calls.some((c) => c.url.includes('evil.example')));
+
+  const created = metaFactory(ORIGIN, goodMeta, `${ORIGIN}/api`, () => new Response(JSON.stringify({ access_token: 't' }), { status: 201 }));
+  const b = new FactorySignIn({ factoryUrl: ORIGIN, publicUrl: ORIGIN + '/fleet', fetch: created.fetchImpl });
+  assert.equal(await roundTrip(b), null, 'only a 200 token answer counts');
+});
+
+test('a token endpoint, registration endpoint or resource off the factory origins is refused, and nothing is sent there', async () => {
+  for (const [meta, resource] of [
+    [{ ...goodMeta, token_endpoint: 'https://evil.example/token' }, `${ORIGIN}/api`],
+    [{ ...goodMeta, registration_endpoint: 'https://evil.example/register' }, `${ORIGIN}/api`],
+    [goodMeta, 'https://evil.example/api'],
+  ] as const) {
+    const f = metaFactory(ORIGIN, meta, resource, () => new Response(JSON.stringify({ access_token: 't' }), { status: 200 }));
+    const s = new FactorySignIn({ factoryUrl: ORIGIN, publicUrl: ORIGIN + '/fleet', fetch: f.fetchImpl });
+    await assert.rejects(s.start('/ui/setup'), /not the factory/);
+    assert.ok(!f.calls.some((c) => c.url.includes('evil.example')), 'nothing went to the other origin');
+  }
+  // The internal address counts as the factory.
+  const internal = 'http://control-plane.internal:4000';
+  const f = metaFactory(ORIGIN, { ...goodMeta, token_endpoint: `${internal}/token` }, `${ORIGIN}/api`, () => new Response(JSON.stringify({ access_token: 't' }), { status: 200 }));
+  const s = new FactorySignIn({ factoryUrl: ORIGIN, internalUrl: internal, publicUrl: ORIGIN + '/fleet', fetch: f.fetchImpl });
+  assert.equal((await roundTrip(s))?.actor, 'user:pat.owner');
+});
+
+test('waiting sign-ins are capped and expired ones are swept on every start', async () => {
+  let now = 1_000_000;
+  const f = metaFactory(ORIGIN, goodMeta, `${ORIGIN}/api`, () => new Response(JSON.stringify({ access_token: 't' }), { status: 200 }));
+  const s = new FactorySignIn({ factoryUrl: ORIGIN, publicUrl: ORIGIN + '/fleet', fetch: f.fetchImpl, now: () => now });
+  const first = await s.start('/ui/setup');
+  for (let i = 1; i < MAX_PENDING + 50; i++) await s.start('/ui/setup');
+  assert.equal(s.pendingCount, MAX_PENDING);
+  const firstState = new URL(first.location).searchParams.get('state')!;
+  assert.equal(await s.finish(new URLSearchParams({ code: 'c', state: firstState }), first.browser), null, 'the oldest was dropped');
+  now += 11 * 60 * 1000;
+  await s.start('/ui/setup');
+  assert.equal(s.pendingCount, 1, 'expired sign-ins are swept when a new one starts');
+});
+
+test('a token refresh never follows a redirect and needs a 200', async () => {
+  const seen: Array<{ url: string; redirect?: string }> = [];
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    seen.push({ url, ...(init?.redirect ? { redirect: init.redirect } : {}) });
+    if (url.endsWith('/token')) return new Response(null, { status: 302, headers: { location: 'https://evil.example/' } });
+    return new Response(JSON.stringify({ actor: 'user:pat.owner', roles: ['admin'] }), { status: 200 });
+  }) as typeof fetch;
+  const sessions = new MemorySessionStore();
+  const session = sessions.create('user:pat.owner', {
+    accessToken: 'old', refreshToken: 'r', expiresAt: 1, clientId: 'c1', tokenEndpoint: `${ORIGIN}/token`, resource: `${ORIGIN}/api`,
+  });
+  await new FactoryAdminCheck({ factoryUrl: ORIGIN, sessions, env: {}, fetch: fetchImpl }).isAdmin(session);
+  const refresh = seen.find((c) => c.url.endsWith('/token'));
+  assert.equal(refresh?.redirect, 'manual');
+  assert.equal(sessions.get(session.id)?.factoryGrant?.accessToken, 'old', 'a redirected refresh changes nothing');
+  // Every refresh in the portal says so.
+  for (const file of ['../src/setup/factory-flow.ts', '../src/setup/factory-readiness.ts', '../src/admin/fleet-admin.ts', '../src/intake/factory-archie.ts', '../src/github/factory-installations.ts']) {
+    const src = readFileSync(fileURLToPath(new URL(file, import.meta.url)), 'utf8');
+    const at = src.indexOf('grant.tokenEndpoint, {');
+    assert.ok(at > 0 && /redirect: 'manual'/.test(src.slice(at, at + 300)), `${file} refreshes without following redirects`);
   }
 });

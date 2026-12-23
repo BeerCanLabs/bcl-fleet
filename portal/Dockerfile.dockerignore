@@ -12,8 +12,8 @@ infra
 **/.portal-data
 **/.bcl-fleet-state
 **/dist
-.env
-.env.*
+**/.env
+**/.env.*
 **/*.pem
 **/*.key
 **/*.p12

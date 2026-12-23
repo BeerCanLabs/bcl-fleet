@@ -38,6 +38,8 @@ interface Pending {
 }
 
 const PENDING_TTL_MS = 10 * 60 * 1000;
+/** The most sign-ins kept waiting at once. /auth/factory/start needs no sign-in, so the oldest are dropped past this. */
+export const MAX_PENDING = 1000;
 export const LOGIN_COOKIE = 'portal_login';
 
 const b64url = (b: Buffer) => b.toString('base64url');
@@ -127,15 +129,34 @@ export class FactorySignIn {
       const authorizationEndpoint = str(meta?.authorization_endpoint);
       const tokenEndpoint = str(meta?.token_endpoint);
       if (!authorizationEndpoint || !tokenEndpoint) throw new Error('factory sign-in could not be discovered');
-      return {
+      const ep: Endpoints = {
         issuer,
         authorizationEndpoint: toBrowser(authorizationEndpoint),
         tokenEndpoint: toApi(tokenEndpoint),
         registrationEndpoint: toApi(str(meta?.registration_endpoint) ?? issuer + '/api/v1/auth/register'),
         resource: str(pr?.resource) ?? issuer + '/api',
       };
+      // The portal sends codes, verifiers and tokens only to the factory itself: an endpoint or resource that
+      // discovery names on any other origin is refused.
+      for (const u of [ep.tokenEndpoint, ep.registrationEndpoint, ep.resource]) {
+        if (!this.onFactory(u)) throw new Error('factory sign-in named an address that is not the factory');
+      }
+      return ep;
     })().catch((err) => { this.endpoints = undefined; throw err; });
     return this.endpoints;
+  }
+
+  /** How many sign-ins are waiting for their callback. */
+  get pendingCount(): number { return this.pending.size; }
+
+  /** Whether a URL is on the factory's public or internal origin. */
+  private onFactory(raw: string): boolean {
+    try {
+      const o = new URL(raw).origin;
+      return o === this.factoryOrigin || o === this.apiOrigin;
+    } catch {
+      return false;
+    }
   }
 
   private async client(ep: Endpoints): Promise<string> {
@@ -143,6 +164,7 @@ export class FactorySignIn {
     if (this.clientId) return this.clientId;
     const res = await this.fetchImpl(ep.registrationEndpoint, {
       method: 'POST',
+      redirect: 'manual',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify({
         client_name: 'BCL Fleet Product Portal',
@@ -173,6 +195,13 @@ export class FactorySignIn {
     const state = random();
     const verifier = random(48);
     const browser = random();
+    // Sweep on every insert, then drop the oldest past the cap (a Map keeps insertion order).
+    this.sweep();
+    while (this.pending.size >= MAX_PENDING) {
+      const oldest = this.pending.keys().next().value;
+      if (oldest === undefined) break;
+      this.pending.delete(oldest);
+    }
     this.pending.set(state, {
       verifier,
       returnTo,
@@ -213,6 +242,7 @@ export class FactorySignIn {
       const clientId = await this.client(ep);
       const tokenRes = await this.fetchImpl(ep.tokenEndpoint, {
         method: 'POST',
+        redirect: 'manual', // never follow a redirect with a code and verifier
         headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
         body: new URLSearchParams({
           grant_type: 'authorization_code',
@@ -226,7 +256,7 @@ export class FactorySignIn {
       });
       const tb = ((await tokenRes.json().catch(() => null)) as Record<string, unknown> | null);
       const token = str(tb?.access_token);
-      if (!tokenRes.ok || !token) return null;
+      if (tokenRes.status !== 200 || !token) return null;
       // whoami lives on the factory API; the resource names it (<issuer>/api). Try the resource origin, then the factory URL.
       const actor = await this.whoami(token, ep.resource);
       if (!actor) return null;
@@ -248,7 +278,9 @@ export class FactorySignIn {
   }
 
   private async whoami(token: string, resource: string): Promise<string | null> {
-    const bases = [...new Set([onOrigin(originOf(resource), this.factoryOrigin, this.apiOrigin), this.apiOrigin])];
+    // Only the factory's own addresses: a resource on any other origin is not asked (and discovery refuses it).
+    const fromResource = this.onFactory(resource) ? [onOrigin(originOf(resource), this.factoryOrigin, this.apiOrigin)] : [];
+    const bases = [...new Set([...fromResource, this.apiOrigin])];
     for (const base of bases) {
       let res: Response;
       try {
