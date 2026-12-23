@@ -484,3 +484,38 @@ test('a token refresh never follows a redirect and needs a 200', async () => {
     assert.ok(at > 0 && /redirect: 'manual'/.test(src.slice(at, at + 300)), `${file} refreshes without following redirects`);
   }
 });
+
+// --- A factory whose sign-in runs on an auth hostname of its own ------------------------------------------------------
+
+const AUTH = 'https://factory-auth.example';
+const authMeta = { issuer: AUTH, authorization_endpoint: `${AUTH}/authorize`, token_endpoint: `${AUTH}/token`, registration_endpoint: `${AUTH}/api/v1/auth/register` };
+
+test('sign-in on the factory auth hostname: the browser goes to the auth host, server calls go to the internal address', async () => {
+  const internal = 'http://control-plane.internal:4000';
+  const f = metaFactory(AUTH, authMeta, `${AUTH}/api`, () => new Response(JSON.stringify({ access_token: 't' }), { status: 200 }));
+  const s = new FactorySignIn({ factoryUrl: ORIGIN, internalUrl: internal, publicUrl: ORIGIN + '/fleet', fetch: f.fetchImpl });
+  const started = await s.start('/ui/setup');
+  assert.ok(started.location.startsWith(`${AUTH}/authorize?`), started.location);
+  const state = new URL(started.location).searchParams.get('state')!;
+  const done = await s.finish(new URLSearchParams({ code: 'c', state }), started.browser);
+  assert.equal(done?.actor, 'user:pat.owner');
+  assert.equal(done?.grant.tokenEndpoint, `${internal}/token`, 'refreshes go to the internal address too');
+  for (const c of f.calls) assert.ok(c.url.startsWith(internal + '/'), `${c.url} went to the internal address`);
+});
+
+test('sign-in on the factory auth hostname without an internal address calls the auth host directly', async () => {
+  const f = metaFactory(AUTH, authMeta, `${AUTH}/api`, () => new Response(JSON.stringify({ access_token: 't' }), { status: 200 }));
+  const s = new FactorySignIn({ factoryUrl: ORIGIN, publicUrl: ORIGIN + '/fleet', fetch: f.fetchImpl });
+  assert.equal((await roundTrip(s))?.actor, 'user:pat.owner');
+  assert.ok(f.calls.some((c) => c.url === `${AUTH}/token`));
+});
+
+test('with an auth hostname, an endpoint on any other origin is still refused', async () => {
+  const internal = 'http://control-plane.internal:4000';
+  for (const meta of [{ ...authMeta, token_endpoint: 'https://evil.example/token' }, { ...authMeta, registration_endpoint: 'https://evil.example/register' }]) {
+    const f = metaFactory(AUTH, meta, `${AUTH}/api`, () => new Response(JSON.stringify({ access_token: 't' }), { status: 200 }));
+    const s = new FactorySignIn({ factoryUrl: ORIGIN, internalUrl: internal, publicUrl: ORIGIN + '/fleet', fetch: f.fetchImpl });
+    await assert.rejects(s.start('/ui/setup'), /not the factory/);
+    assert.ok(!f.calls.some((c) => c.url.includes('evil.example')));
+  }
+});

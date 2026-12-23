@@ -100,6 +100,11 @@ export class FactorySignIn {
   private configuredClientId?: string;
   private clientId?: string;
   private endpoints?: Promise<Endpoints>;
+  /**
+   * The factory's own authorization server origin, as its discovery names it. A factory may run sign-in on a host of
+   * its own (an auth hostname). Discovery is read from the factory itself, so that origin counts as the factory.
+   */
+  private authOrigin?: string;
   private pending = new Map<string, Pending>();
 
   constructor(config: FactorySignInConfig) {
@@ -118,11 +123,21 @@ export class FactorySignIn {
     this.endpoints ??= (async () => {
       // Server calls go to the internal address; the browser goes to the public one (docs/portal-sign-in.md,
       // "The Portal as a factory add-on service"). The issuer and resource are the factory's own values.
-      const toApi = (u: string) => onOrigin(u, this.factoryOrigin, this.apiOrigin);
-      const toBrowser = (u: string) => onOrigin(u, this.apiOrigin, this.factoryOrigin);
       const pr = await getJson(this.fetchImpl, this.apiOrigin + '/.well-known/oauth-protected-resource');
       const servers = Array.isArray(pr?.authorization_servers) ? pr!.authorization_servers : [];
       const hint = (str(servers[0]) ?? this.factoryOrigin).replace(/\/$/, '');
+      // The authorization server may sit on the factory's own auth hostname. The portal's server calls to it go to
+      // the internal address too (the auth host is served by the same control plane); the browser keeps the
+      // public auth host.
+      let authOrigin: string | undefined;
+      try { authOrigin = originOf(hint); } catch { authOrigin = undefined; }
+      const auth = authOrigin && authOrigin !== this.factoryOrigin && authOrigin !== this.apiOrigin ? authOrigin : undefined;
+      const toApi = (u: string) => {
+        const moved = onOrigin(u, this.factoryOrigin, this.apiOrigin);
+        return auth && this.apiOrigin !== this.factoryOrigin ? onOrigin(moved, auth, this.apiOrigin) : moved;
+      };
+      const toBrowser = (u: string) => onOrigin(u, this.apiOrigin, auth ?? this.factoryOrigin);
+      this.authOrigin = auth;
       const meta = await getJson(this.fetchImpl, toApi(hint) + '/.well-known/oauth-authorization-server')
         ?? await getJson(this.fetchImpl, toApi(hint) + '/.well-known/openid-configuration');
       const issuer = (str(meta?.issuer) ?? hint).replace(/\/$/, '');
@@ -153,7 +168,7 @@ export class FactorySignIn {
   private onFactory(raw: string): boolean {
     try {
       const o = new URL(raw).origin;
-      return o === this.factoryOrigin || o === this.apiOrigin;
+      return o === this.factoryOrigin || o === this.apiOrigin || (this.authOrigin !== undefined && o === this.authOrigin);
     } catch {
       return false;
     }
@@ -279,7 +294,11 @@ export class FactorySignIn {
 
   private async whoami(token: string, resource: string): Promise<string | null> {
     // Only the factory's own addresses: a resource on any other origin is not asked (and discovery refuses it).
-    const fromResource = this.onFactory(resource) ? [onOrigin(originOf(resource), this.factoryOrigin, this.apiOrigin)] : [];
+    const toApi = (u: string) => {
+      const moved = onOrigin(u, this.factoryOrigin, this.apiOrigin);
+      return this.authOrigin && this.apiOrigin !== this.factoryOrigin ? onOrigin(moved, this.authOrigin, this.apiOrigin) : moved;
+    };
+    const fromResource = this.onFactory(resource) ? [toApi(originOf(resource))] : [];
     const bases = [...new Set([...fromResource, this.apiOrigin])];
     for (const base of bases) {
       let res: Response;
