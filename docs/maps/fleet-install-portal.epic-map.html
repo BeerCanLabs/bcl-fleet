@@ -1,0 +1,860 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Intent Map · Epic Map — One-command fleet install with the Product Portal at /fleet</title>
+<style>
+:root {
+  --bg: #fcfcfc;
+  --surface: #ffffff;
+  --surface-subtle: #f3f4f6;
+  --text: #111827;
+  --text-muted: #4b5563;
+  --border: #d1d5db;
+  --code-bg: #f3f4f6;
+  --arrow: #6b7280;
+  --arrow-active: #111827;
+  --int-fill: #FEF3C7;
+  --int-ink: #92400E;
+  --int-border: #D97706;
+  --int-sel-fill: #B45309;
+  --int-sel-ink: #FFFFFF;
+  --int-sel-border: #FEF3C7;
+  --int-sel-dot: #FEF3C7;
+  --det-fill: #DBEAFE;
+  --det-ink: #1E40AF;
+  --det-border: #2563EB;
+  --det-sel-fill: #1D4ED8;
+  --det-sel-ink: #FFFFFF;
+  --det-sel-border: #DBEAFE;
+  --det-sel-dot: #DBEAFE;
+  --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  padding: 20px 24px 40px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  line-height: 1.5;
+}
+.page-shell {
+  max-width: 1440px;
+  margin: 0 auto;
+}
+.initiative-banner {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--text);
+}
+.map-frame {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow-x: auto;
+  padding: 6px;
+}
+.epic-map-svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.page-header { margin: 0 0 12px; }
+.page-header h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--text);
+}
+.page-header .page-outcome {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.legend-inline {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.map-card {
+  cursor: pointer;
+  outline: none;
+}
+.map-card .card-focus {
+  opacity: 0;
+  pointer-events: none;
+}
+.map-card:focus-visible .card-focus {
+  opacity: 1;
+}
+.close-btn:focus-visible,
+a:focus-visible,
+button:focus-visible {
+  outline: 3px solid var(--text);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+.map-card .card-bg {
+  transition: stroke-width 120ms ease, filter 120ms ease;
+}
+.map-card:hover .card-bg,
+.map-card:focus-visible .card-bg {
+  filter: drop-shadow(0 3px 8px rgba(15, 23, 42, 0.14));
+}
+.map-card.is-selected .card-bg {
+  stroke-width: 3.2;
+  filter: drop-shadow(0 4px 12px rgba(15, 23, 42, 0.18));
+}
+.map-card.is-selected .card-pill .pill-bg {
+  fill: var(--text);
+  stroke: var(--text);
+}
+.map-card.is-selected .card-pill .pill-text {
+  fill: var(--bg);
+}
+.map-card.is-selected .card-pill {
+  color: var(--bg) !important;
+}
+.edge-path {
+  transition: stroke 120ms ease, stroke-width 120ms ease, opacity 120ms ease;
+}
+.edge-path.is-connected {
+  stroke: var(--arrow-active);
+  stroke-width: 2.5;
+  marker-end: url(#arrow-head-active);
+}
+.edge-path.is-dimmed {
+  opacity: 0.28;
+}
+.hint-bar {
+  margin: 10px 2px 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.detail-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(440px, 92vw);
+  z-index: 50;
+  overflow-y: auto;
+  margin: 0;
+  background: var(--surface);
+  border: 0;
+  border-left: 1px solid var(--border);
+  border-radius: 0;
+  padding: 24px 24px 32px;
+  box-shadow: -8px 0 24px rgba(15, 23, 42, 0.12);
+}
+body.tray-open .page-shell { margin-right: min(440px, 92vw); }
+@media (max-width: 760px) { body.tray-open .page-shell { margin-right: 0; } }
+.detail-panel[hidden] { display: none; }
+.exec-note { font-weight: 600; border-left: 3px solid var(--border); padding-left: 10px; }
+.detail-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+}
+.detail-coord {
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-bottom: 4px;
+}
+.detail-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--text);
+}
+.detail-badges {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.html-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  border: 1px solid transparent;
+}
+.html-pill.interactive,
+.html-pill.deterministic,
+.html-pill.exec-pill {
+  background: var(--surface-subtle);
+  color: var(--text);
+  border-color: var(--text-muted);
+}
+.html-pill .pill-icon { flex: none; }
+.html-pill.neutral {
+  background: var(--surface-subtle);
+  color: var(--text);
+  border-color: var(--border);
+}
+.close-btn {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 16px;
+}
+.detail-block h3 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-muted);
+}
+.detail-block p {
+  margin: 0 0 10px;
+  font-size: 14px;
+}
+.sample-output {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-x: auto;
+  white-space: pre-wrap;
+}
+.detail-list {
+  margin: 0 0 12px;
+  padding-left: 18px;
+  font-size: 13.5px;
+}
+.detail-list li {
+  margin-bottom: 5px;
+}
+.edge-chip {
+  display: block;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  font-size: 13px;
+}
+.edge-chip strong { color: var(--text); }
+.edge-chip .edge-intent {
+  display: block;
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+.contract-section {
+  margin-top: 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px 20px;
+}
+.contract-section h2 {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 800;
+}
+.table-wrap { overflow-x: auto; }
+.contract-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.contract-table th, .contract-table td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.contract-table th:nth-child(2), .contract-table td:nth-child(2) {
+  min-width: 130px;
+  white-space: nowrap;
+}
+.contract-table td:nth-child(3) {
+  overflow-wrap: break-word;
+}
+.contract-table th {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--text-muted);
+}
+.slice-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.slice-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px 2px 7px;
+  border-radius: 999px;
+  border: 1.5px solid var(--chip-accent, var(--border));
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--chip-accent, transparent) 10%, transparent);
+}
+.slice-chip-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--chip-accent, var(--text-muted));
+  flex: none;
+}
+.slice-chip-plain { border-style: dashed; }
+.contract-table code {
+  font-family: var(--mono);
+  font-size: 12px;
+  background: var(--code-bg);
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+</style>
+</head>
+<body>
+<main class="page-shell" id="main">
+  <header class="page-header sr-only">
+    <h1>One-command fleet install with the Product Portal at /fleet</h1>
+    <p class="page-outcome">A fleet admin runs one command, signs in to the Product Portal at /fleet with the factory&#x27;s own sign-in, and finishes GitHub Apps, budget and model setup in guided setup.</p>
+  </header>
+  <ul class="legend-inline sr-only" aria-label="Demo type legend"><li>INTERACTIVE: a person takes part or checks the result with their own eyes.</li><li>DETERMINISTIC: verified automatically by commands, tests or checks.</li></ul>
+  
+  <div class="map-frame">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1384 903" width="1384" height="903" class="epic-map-svg" data-kind="epic-map" role="group" aria-labelledby="map-svg-title" aria-describedby="map-svg-desc" style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background: #fcfcfc;">
+<title id="map-svg-title">One-command fleet install with the Product Portal at /fleet</title>
+<desc id="map-svg-desc">Epic map with 4 lanes, 4 phases and 11 demos (4 interactive, 7 deterministic). Outcome: A fleet admin runs one command, signs in to the Product Portal at /fleet with the factory&#x27;s own sign-in, and finishes GitHub Apps, budget and model setup in guided setup.</desc>
+<defs>
+<marker id="arrow-head" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#6b7280"/></marker>
+<marker id="arrow-head-active" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#111827"/></marker>
+</defs>
+<rect x="0" y="0" width="1384" height="903" fill="#fcfcfc"/>
+<text class="map-title" x="24" y="34" font-size="18" font-weight="800" fill="#111827">One-command fleet install with the Product Portal at /fleet</text>
+<g class="intent-block" role="note" aria-label="Intent">
+<rect class="intent-bg" x="24" y="48" width="1336" height="55" rx="10" fill="#f3f4f6"/>
+<rect class="intent-accent" x="24" y="48" width="10" height="55" rx="3" fill="#111827"/>
+<rect class="intent-bg-cover" x="28" y="48" width="8" height="55" fill="#f3f4f6"/>
+<text class="intent-eyebrow" x="44.0" y="67.0" font-size="10" font-weight="800" letter-spacing="1.6" fill="#111827">INTENT</text>
+<text class="map-subtitle" x="44.0" y="86.5" font-size="14.5" font-weight="600" fill="#111827">A fleet admin runs one command, signs in to the Product Portal at /fleet with the factory&#x27;s own sign-in, and finishes GitHub Apps, budget and model setup in guided setup.</text>
+</g>
+<g class="pill legend-pill pill-deterministic" data-pill-kind="DETERMINISTIC" style="color: #111827"><rect class="pill-bg" x="1253.0" y="20.0" width="107" height="18" rx="9.0" fill="#f3f4f6" stroke="#4b5563" stroke-width="1"/><g class="pill-icon" data-icon="check-box" aria-hidden="true"><rect x="1260.80" y="24.30" width="9.4" height="9.4" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M 1263.00 29.20 L 1264.80 31.00 L 1268.10 27.10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></g><text class="pill-text" x="1275.0" y="32.2" font-size="9.5" font-weight="700" letter-spacing="0.3" fill="#111827">DETERMINISTIC</text></g>
+<g class="pill legend-pill" data-pill-kind="INTERACTIVE" style="color: #111827"><rect class="pill-bg" x="1149.0" y="20.0" width="96" height="18" rx="9.0" fill="#f3f4f6" stroke="#4b5563" stroke-width="1"/><g class="pill-icon" data-icon="cursor" aria-hidden="true"><path d="M 1158.20 24.30 L 1158.20 33.10 L 1160.50 30.90 L 1162.10 33.90 L 1163.70 33.10 L 1162.10 30.20 L 1165.20 30.00 Z" fill="currentColor" stroke="currentColor" stroke-width="0.6" stroke-linejoin="round"/></g><text class="pill-text" x="1171.0" y="32.2" font-size="9.5" font-weight="700" letter-spacing="0.3" fill="#111827">INTERACTIVE</text></g>
+<g class="column-guides">
+<line x1="334.0" y1="163" x2="334.0" y2="631" stroke="#d1d5db" stroke-width="1.2" stroke-dasharray="3 4"/>
+<line x1="614.0" y1="163" x2="614.0" y2="631" stroke="#d1d5db" stroke-width="1.2" stroke-dasharray="3 4"/>
+<line x1="954.0" y1="163" x2="954.0" y2="631" stroke="#d1d5db" stroke-width="1.2" stroke-dasharray="3 4"/>
+<line x1="1234.0" y1="163" x2="1234.0" y2="631" stroke="#d1d5db" stroke-width="1.2" stroke-dasharray="3 4"/>
+</g>
+<g class="phase-headers">
+<rect x="208" y="119" width="252" height="38" rx="8" fill="#ffffff" stroke="#9ca3af" stroke-width="1.4"/>
+<text x="334.0" y="143.0" text-anchor="middle" font-size="14" font-weight="800" fill="#111827">Phase 1</text>
+<rect x="488" y="119" width="252" height="38" rx="8" fill="#ffffff" stroke="#9ca3af" stroke-width="1.4"/>
+<text x="614.0" y="143.0" text-anchor="middle" font-size="14" font-weight="800" fill="#111827">Phase 2</text>
+<rect x="828" y="119" width="252" height="38" rx="8" fill="#ffffff" stroke="#9ca3af" stroke-width="1.4"/>
+<text x="954.0" y="143.0" text-anchor="middle" font-size="14" font-weight="800" fill="#111827">Phase 3</text>
+<rect x="1108" y="119" width="252" height="38" rx="8" fill="#ffffff" stroke="#9ca3af" stroke-width="1.4"/>
+<text x="1234.0" y="143.0" text-anchor="middle" font-size="14" font-weight="800" fill="#111827">Phase 4</text>
+</g>
+<g class="lanes">
+<g class="lane-band" data-lane-id="slice-1">
+<rect x="24" y="173" width="716" height="202" rx="12" fill="#1084FE" fill-opacity="0.08"/>
+<rect x="24" y="173" width="716" height="202" rx="12" fill="none" stroke="#1084FE" stroke-opacity="0.3" stroke-width="1.2"/>
+<rect x="24" y="173" width="7" height="202" rx="3.5" fill="#1084FE"/>
+<text x="42" y="250.0" font-size="10" font-weight="700" letter-spacing="0.6" fill="#1084FE">SLICE 1</text>
+<text x="42" y="267.0" font-size="13" font-weight="700" fill="#111827">Factory add-on</text>
+<text x="42" y="285.0" font-size="13" font-weight="700" fill="#111827">services</text>
+<text x="42" y="303.0" font-size="13" font-weight="700" fill="#111827">(agent-factory)</text>
+</g>
+<g class="lane-band" data-lane-id="slice-2">
+<rect x="24" y="389" width="716" height="114" rx="12" fill="#FF9800" fill-opacity="0.08"/>
+<rect x="24" y="389" width="716" height="114" rx="12" fill="none" stroke="#FF9800" stroke-opacity="0.3" stroke-width="1.2"/>
+<rect x="24" y="389" width="7" height="114" rx="3.5" fill="#FF9800"/>
+<text x="42" y="431.0" font-size="10" font-weight="700" letter-spacing="0.6" fill="#FF9800">SLICE 2</text>
+<text x="42" y="448.0" font-size="13" font-weight="700" fill="#111827">Portal as an add-on</text>
+<text x="42" y="466.0" font-size="13" font-weight="700" fill="#111827">(bcl-fleet portal)</text>
+</g>
+<g class="lane-band" data-lane-id="slice-3">
+<rect x="24" y="517" width="716" height="114" rx="12" fill="#8B5CF6" fill-opacity="0.08"/>
+<rect x="24" y="517" width="716" height="114" rx="12" fill="none" stroke="#8B5CF6" stroke-opacity="0.3" stroke-width="1.2"/>
+<rect x="24" y="517" width="7" height="114" rx="3.5" fill="#8B5CF6"/>
+<text x="42" y="550.0" font-size="10" font-weight="700" letter-spacing="0.6" fill="#8B5CF6">SLICE 3</text>
+<text x="42" y="567.0" font-size="13" font-weight="700" fill="#111827">Install needs no</text>
+<text x="42" y="585.0" font-size="13" font-weight="700" fill="#111827">answers (bcl-fleet</text>
+<text x="42" y="603.0" font-size="13" font-weight="700" fill="#111827">installer)</text>
+</g>
+<g class="lane-band" data-lane-id="merge-1">
+<rect x="822" y="236" width="538" height="332" rx="12" fill="#00BCA6" fill-opacity="0.08"/>
+<rect x="822" y="236" width="538" height="332" rx="12" fill="none" stroke="#00BCA6" stroke-opacity="0.3" stroke-width="1.2"/>
+<rect x="822" y="236" width="7" height="332" rx="3.5" fill="#00BCA6"/>
+<text x="840" y="256.0" font-size="10" font-weight="700" letter-spacing="0.6" fill="#00BCA6">SLICE 4</text>
+<text x="886" y="256.0" font-size="12.5" font-weight="700" fill="#111827">Install with the Portal, then guided setup on it</text>
+</g>
+</g>
+<g class="edges">
+<path class="edge-path" data-edge-kind="direct" data-from="d1" data-to="d2" d="M 446.0 250.0 C 470.6 250.0, 472.9 230.0, 502.0 230.0" fill="none" stroke="#6b7280" stroke-width="1.7" marker-end="url(#arrow-head)"/>
+<path class="edge-path" data-edge-kind="direct" data-from="d1" data-to="d3" d="M 446.0 298.0 C 472.9 298.0, 475.1 321.0, 502.0 321.0" fill="none" stroke="#6b7280" stroke-width="1.7" marker-end="url(#arrow-head)"/>
+<path class="edge-path" data-edge-kind="direct" data-from="d4" data-to="d5" d="M 446.0 446.0 C 475.1 446.0, 477.4 446.0, 502.0 446.0" fill="none" stroke="#6b7280" stroke-width="1.7" marker-end="url(#arrow-head)"/>
+<path class="edge-path" data-edge-kind="direct" data-from="d6" data-to="d7" d="M 446.0 574.0 C 470.6 574.0, 472.9 574.0, 502.0 574.0" fill="none" stroke="#6b7280" stroke-width="1.7" marker-end="url(#arrow-head)"/>
+<path class="edge-path" data-edge-kind="join-in" data-from="d3" data-to="d11" d="M 726.0 321.0 C 733.2 321.0, 733.2 321.0, 738.0 321.0 C 743.7 321.0 749.5 321.0 755.2 321.0 C 785.6 321.0, 785.6 417.0, 816.0 417.0" fill="none" stroke="#6b7280" stroke-width="1.7"/>
+<path class="edge-path" data-edge-kind="join-in" data-from="d2" data-to="d11" d="M 726.0 230.0 C 733.2 230.0, 733.2 230.0, 738.0 230.0 C 748.8 230.0 759.6 230.0 770.4 230.0 C 793.2 230.0, 793.2 417.0, 816.0 417.0" fill="none" stroke="#6b7280" stroke-width="1.7"/>
+<path class="edge-path" data-edge-kind="join-in" data-from="d5" data-to="d11" d="M 726.0 446.0 C 733.2 446.0, 733.2 446.0, 738.0 446.0 C 753.9 446.0 769.7 446.0 785.6 446.0 C 800.8 446.0, 800.8 417.0, 816.0 417.0" fill="none" stroke="#6b7280" stroke-width="1.7"/>
+<path class="edge-path" data-edge-kind="direct" data-from="d11" data-to="d8" d="M 1066.0 390.0 C 1092.9 390.0, 1095.1 323.0, 1122.0 323.0" fill="none" stroke="#6b7280" stroke-width="1.7" marker-end="url(#arrow-head)"/>
+<path class="edge-path" data-edge-kind="direct" data-from="d11" data-to="d9" d="M 1066.0 417.0 C 1095.1 417.0, 1097.4 417.0, 1122.0 417.0" fill="none" stroke="#6b7280" stroke-width="1.7" marker-end="url(#arrow-head)"/>
+<path class="edge-path" data-edge-kind="direct" data-from="d11" data-to="d10" d="M 1066.0 444.0 C 1090.6 444.0, 1092.9 511.0, 1122.0 511.0" fill="none" stroke="#6b7280" stroke-width="1.7" marker-end="url(#arrow-head)"/>
+<path class="edge-path" data-edge-kind="join-in" data-from="d7" data-to="d11" d="M 726.0 574.0 C 733.2 574.0, 733.2 574.0, 738.0 574.0 C 758.9 574.0 779.9 574.0 800.8 574.0 C 808.4 574.0, 808.4 417.0, 816.0 417.0" fill="none" stroke="#6b7280" stroke-width="1.7"/>
+<path class="edge-path" data-edge-kind="join-out" data-from="d2 d3 d5 d7" data-to="d11" d="M 821.0 417.0 L 842.0 417.0" fill="none" stroke="#6b7280" stroke-width="1.7" marker-end="url(#arrow-head)"/>
+</g>
+<g class="closure" role="group" aria-label="Epic closure">
+<rect x="24.0" y="659.0" width="1336.0" height="220.0" rx="10" fill="#ffffff" stroke="#6b7280" stroke-width="1.4" stroke-dasharray="6 4"/>
+<text x="40.0" y="691.0" font-family="-apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#111827">Fleet admin finishes setup on a deployed factory · fleet admin</text>
+<text x="40.0" y="719.0" font-family="-apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#4b5563">CRITERION</text>
+<text x="224.0" y="719.0" font-family="-apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#111827">One install command, then guided setup at https://&lt;factory&gt;/fleet, with no other step.</text>
+<text x="40.0" y="757.0" font-family="-apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#4b5563">CRITERION</text>
+<text x="224.0" y="757.0" font-family="-apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#111827">Readiness is green: all six agents running with a model, the fleet budget set, and each agent&#x27;s GitHub App installed with its minimum permissions.</text>
+<text x="40.0" y="795.0" font-family="-apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#4b5563">CHECK (DETERMINISTIC)</text>
+<text x="224.0" y="795.0" font-family="-apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#111827">Run fleet status against the deployed factory and assert every readiness item passes</text>
+<text x="40.0" y="833.0" font-family="-apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#4b5563">CONFIRM (INTERACTIVE)</text>
+<text x="224.0" y="833.0" font-family="-apple-system, BlinkMacSystemFont, &#x27;Segoe UI&#x27;, Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#111827">The fleet admin opens the readiness list at /fleet and sees every item green</text>
+</g>
+<g class="merge-points" role="group" aria-label="Merge points">
+<g class="merge-point" role="img" data-from="d2 d3 d5 d7" data-to="d11" aria-label="Merge point: d2, d3, d5, d7 converge into d11"><title>Merge point: d2, d3, d5, d7 converge into d11</title>
+<circle class="merge-point-dot" cx="816.0" cy="417.0" r="6.0" fill="#6b7280" stroke="#ffffff" stroke-width="2"/>
+</g>
+</g>
+<g class="cards">
+<g class="map-card" role="button" tabindex="0" aria-expanded="false" aria-controls="detail-panel" data-card-id="d1" data-exec="DETERMINISTIC" data-accent="#1084FE" aria-label="Demo 1, Phase 1, Slice Factory add-on services (agent-factory): Install an add-on service. Deterministic demo. Press Enter to view details.">
+<rect class="card-focus" aria-hidden="true" opacity="0" x="218" y="232" width="232" height="84" rx="14" fill="none" stroke="#111827" stroke-width="3"/>
+<rect class="card-bg" x="222" y="236" width="224" height="76" rx="10" fill="#ffffff" stroke="#1084FE" stroke-width="1.8"/>
+<text class="card-coord" x="234" y="259" font-size="12.5" font-weight="800" fill="#1084FE">Demo 1</text>
+<g class="pill card-pill pill-deterministic" data-pill-kind="DETERMINISTIC" style="color: #111827"><rect class="pill-bg" x="329.0" y="246.0" width="107" height="18" rx="9.0" fill="#f3f4f6" stroke="#4b5563" stroke-width="1"/><g class="pill-icon" data-icon="check-box" aria-hidden="true"><rect x="336.80" y="250.30" width="9.4" height="9.4" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M 339.00 255.20 L 340.80 257.00 L 344.10 253.10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></g><text class="pill-text" x="351.0" y="258.2" font-size="9.5" font-weight="700" letter-spacing="0.3" fill="#111827">DETERMINISTIC</text></g>
+<text class="card-title" x="234" y="280" font-size="12.5" font-weight="600" fill="#111827">Install an add-on service</text>
+</g>
+<g class="map-card" role="button" tabindex="0" aria-expanded="false" aria-controls="detail-panel" data-card-id="d4" data-exec="DETERMINISTIC" data-accent="#FF9800" aria-label="Demo 2, Phase 1, Slice Portal as an add-on (bcl-fleet portal): Portal image serves under a base path. Deterministic demo. Press Enter to view details.">
+<rect class="card-focus" aria-hidden="true" opacity="0" x="218" y="401" width="232" height="90" rx="14" fill="none" stroke="#111827" stroke-width="3"/>
+<rect class="card-bg" x="222" y="405" width="224" height="82" rx="10" fill="#ffffff" stroke="#FF9800" stroke-width="1.8"/>
+<text class="card-coord" x="234" y="428" font-size="12.5" font-weight="800" fill="#FF9800">Demo 2</text>
+<g class="pill card-pill pill-deterministic" data-pill-kind="DETERMINISTIC" style="color: #111827"><rect class="pill-bg" x="329.0" y="415.0" width="107" height="18" rx="9.0" fill="#f3f4f6" stroke="#4b5563" stroke-width="1"/><g class="pill-icon" data-icon="check-box" aria-hidden="true"><rect x="336.80" y="419.30" width="9.4" height="9.4" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M 339.00 424.20 L 340.80 426.00 L 344.10 422.10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></g><text class="pill-text" x="351.0" y="427.2" font-size="9.5" font-weight="700" letter-spacing="0.3" fill="#111827">DETERMINISTIC</text></g>
+<text class="card-title" x="234" y="449" font-size="12.5" font-weight="600" fill="#111827">Portal image serves under a</text>
+<text class="card-title" x="234" y="465" font-size="12.5" font-weight="600" fill="#111827">base path</text>
+</g>
+<g class="map-card" role="button" tabindex="0" aria-expanded="false" aria-controls="detail-panel" data-card-id="d6" data-exec="DETERMINISTIC" data-accent="#8B5CF6" aria-label="Demo 3, Phase 1, Slice Install needs no answers (bcl-fleet installer): Fleet skills register on a factory. Deterministic demo. Press Enter to view details.">
+<rect class="card-focus" aria-hidden="true" opacity="0" x="218" y="529" width="232" height="90" rx="14" fill="none" stroke="#111827" stroke-width="3"/>
+<rect class="card-bg" x="222" y="533" width="224" height="82" rx="10" fill="#ffffff" stroke="#8B5CF6" stroke-width="1.8"/>
+<text class="card-coord" x="234" y="556" font-size="12.5" font-weight="800" fill="#8B5CF6">Demo 3</text>
+<g class="pill card-pill pill-deterministic" data-pill-kind="DETERMINISTIC" style="color: #111827"><rect class="pill-bg" x="329.0" y="543.0" width="107" height="18" rx="9.0" fill="#f3f4f6" stroke="#4b5563" stroke-width="1"/><g class="pill-icon" data-icon="check-box" aria-hidden="true"><rect x="336.80" y="547.30" width="9.4" height="9.4" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M 339.00 552.20 L 340.80 554.00 L 344.10 550.10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></g><text class="pill-text" x="351.0" y="555.2" font-size="9.5" font-weight="700" letter-spacing="0.3" fill="#111827">DETERMINISTIC</text></g>
+<text class="card-title" x="234" y="577" font-size="12.5" font-weight="600" fill="#111827">Fleet skills register on a</text>
+<text class="card-title" x="234" y="593" font-size="12.5" font-weight="600" fill="#111827">factory</text>
+</g>
+<g class="map-card" role="button" tabindex="0" aria-expanded="false" aria-controls="detail-panel" data-card-id="d2" data-exec="INTERACTIVE" data-accent="#1084FE" aria-label="Demo 4, Phase 2, Slice Factory add-on services (agent-factory): Reach the add-on behind factory sign-in. Interactive demo. Press Enter to view details.">
+<rect class="card-focus" aria-hidden="true" opacity="0" x="498" y="185" width="232" height="90" rx="14" fill="none" stroke="#111827" stroke-width="3"/>
+<rect class="card-bg" x="502" y="189" width="224" height="82" rx="10" fill="#ffffff" stroke="#1084FE" stroke-width="1.8"/>
+<text class="card-coord" x="514" y="212" font-size="12.5" font-weight="800" fill="#1084FE">Demo 4</text>
+<g class="pill card-pill pill-interactive" data-pill-kind="INTERACTIVE" style="color: #111827"><rect class="pill-bg" x="620.0" y="199.0" width="96" height="18" rx="9.0" fill="#f3f4f6" stroke="#4b5563" stroke-width="1"/><g class="pill-icon" data-icon="cursor" aria-hidden="true"><path d="M 629.20 203.30 L 629.20 212.10 L 631.50 209.90 L 633.10 212.90 L 634.70 212.10 L 633.10 209.20 L 636.20 209.00 Z" fill="currentColor" stroke="currentColor" stroke-width="0.6" stroke-linejoin="round"/></g><text class="pill-text" x="642.0" y="211.2" font-size="9.5" font-weight="700" letter-spacing="0.3" fill="#111827">INTERACTIVE</text></g>
+<text class="card-title" x="514" y="233" font-size="12.5" font-weight="600" fill="#111827">Reach the add-on behind</text>
+<text class="card-title" x="514" y="249" font-size="12.5" font-weight="600" fill="#111827">factory sign-in</text>
+</g>
+<g class="map-card" role="button" tabindex="0" aria-expanded="false" aria-controls="detail-panel" data-card-id="d3" data-exec="DETERMINISTIC" data-accent="#1084FE" aria-label="Demo 5, Phase 2, Slice Factory add-on services (agent-factory): Add-on egress is gated. Deterministic demo. Press Enter to view details.">
+<rect class="card-focus" aria-hidden="true" opacity="0" x="498" y="279" width="232" height="84" rx="14" fill="none" stroke="#111827" stroke-width="3"/>
+<rect class="card-bg" x="502" y="283" width="224" height="76" rx="10" fill="#ffffff" stroke="#1084FE" stroke-width="1.8"/>
+<text class="card-coord" x="514" y="306" font-size="12.5" font-weight="800" fill="#1084FE">Demo 5</text>
+<g class="pill card-pill pill-deterministic" data-pill-kind="DETERMINISTIC" style="color: #111827"><rect class="pill-bg" x="609.0" y="293.0" width="107" height="18" rx="9.0" fill="#f3f4f6" stroke="#4b5563" stroke-width="1"/><g class="pill-icon" data-icon="check-box" aria-hidden="true"><rect x="616.80" y="297.30" width="9.4" height="9.4" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M 619.00 302.20 L 620.80 304.00 L 624.10 300.10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></g><text class="pill-text" x="631.0" y="305.2" font-size="9.5" font-weight="700" letter-spacing="0.3" fill="#111827">DETERMINISTIC</text></g>
+<text class="card-title" x="514" y="327" font-size="12.5" font-weight="600" fill="#111827">Add-on egress is gated</text>
+</g>
+<g class="map-card" role="button" tabindex="0" aria-expanded="false" aria-controls="detail-panel" data-card-id="d5" data-exec="DETERMINISTIC" data-accent="#FF9800" aria-label="Demo 6, Phase 2, Slice Portal as an add-on (bcl-fleet portal): Portal data survives a redeploy. Deterministic demo. Press Enter to view details.">
+<rect class="card-focus" aria-hidden="true" opacity="0" x="498" y="401" width="232" height="90" rx="14" fill="none" stroke="#111827" stroke-width="3"/>
+<rect class="card-bg" x="502" y="405" width="224" height="82" rx="10" fill="#ffffff" stroke="#FF9800" stroke-width="1.8"/>
+<text class="card-coord" x="514" y="428" font-size="12.5" font-weight="800" fill="#FF9800">Demo 6</text>
+<g class="pill card-pill pill-deterministic" data-pill-kind="DETERMINISTIC" style="color: #111827"><rect class="pill-bg" x="609.0" y="415.0" width="107" height="18" rx="9.0" fill="#f3f4f6" stroke="#4b5563" stroke-width="1"/><g class="pill-icon" data-icon="check-box" aria-hidden="true"><rect x="616.80" y="419.30" width="9.4" height="9.4" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M 619.00 424.20 L 620.80 426.00 L 624.10 422.10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></g><text class="pill-text" x="631.0" y="427.2" font-size="9.5" font-weight="700" letter-spacing="0.3" fill="#111827">DETERMINISTIC</text></g>
+<text class="card-title" x="514" y="449" font-size="12.5" font-weight="600" fill="#111827">Portal data survives a</text>
+<text class="card-title" x="514" y="465" font-size="12.5" font-weight="600" fill="#111827">redeploy</text>
+</g>
+<g class="map-card" role="button" tabindex="0" aria-expanded="false" aria-controls="detail-panel" data-card-id="d7" data-exec="DETERMINISTIC" data-accent="#8B5CF6" aria-label="Demo 7, Phase 2, Slice Install needs no answers (bcl-fleet installer): Install sets everything that needs no answer. Deterministic demo. Press Enter to view details.">
+<rect class="card-focus" aria-hidden="true" opacity="0" x="498" y="529" width="232" height="90" rx="14" fill="none" stroke="#111827" stroke-width="3"/>
+<rect class="card-bg" x="502" y="533" width="224" height="82" rx="10" fill="#ffffff" stroke="#8B5CF6" stroke-width="1.8"/>
+<text class="card-coord" x="514" y="556" font-size="12.5" font-weight="800" fill="#8B5CF6">Demo 7</text>
+<g class="pill card-pill pill-deterministic" data-pill-kind="DETERMINISTIC" style="color: #111827"><rect class="pill-bg" x="609.0" y="543.0" width="107" height="18" rx="9.0" fill="#f3f4f6" stroke="#4b5563" stroke-width="1"/><g class="pill-icon" data-icon="check-box" aria-hidden="true"><rect x="616.80" y="547.30" width="9.4" height="9.4" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M 619.00 552.20 L 620.80 554.00 L 624.10 550.10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></g><text class="pill-text" x="631.0" y="555.2" font-size="9.5" font-weight="700" letter-spacing="0.3" fill="#111827">DETERMINISTIC</text></g>
+<text class="card-title" x="514" y="577" font-size="12.5" font-weight="600" fill="#111827">Install sets everything that</text>
+<text class="card-title" x="514" y="593" font-size="12.5" font-weight="600" fill="#111827">needs no answer</text>
+</g>
+<g class="map-card" role="button" tabindex="0" aria-expanded="false" aria-controls="detail-panel" data-card-id="d11" data-exec="DETERMINISTIC" data-accent="#00BCA6" aria-label="Demo 8, Phase 3, Install with the Portal, then guided setup on it: Install puts the Portal at /fleet. Deterministic demo. Press Enter to view details.">
+<rect class="card-focus" aria-hidden="true" opacity="0" x="838" y="372" width="232" height="90" rx="14" fill="none" stroke="#111827" stroke-width="3"/>
+<rect class="card-bg" x="842" y="376" width="224" height="82" rx="10" fill="#ffffff" stroke="#00BCA6" stroke-width="1.8"/>
+<text class="card-coord" x="854" y="399" font-size="12.5" font-weight="800" fill="#00BCA6">Demo 8</text>
+<g class="pill card-pill pill-deterministic" data-pill-kind="DETERMINISTIC" style="color: #111827"><rect class="pill-bg" x="949.0" y="386.0" width="107" height="18" rx="9.0" fill="#f3f4f6" stroke="#4b5563" stroke-width="1"/><g class="pill-icon" data-icon="check-box" aria-hidden="true"><rect x="956.80" y="390.30" width="9.4" height="9.4" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M 959.00 395.20 L 960.80 397.00 L 964.10 393.10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></g><text class="pill-text" x="971.0" y="398.2" font-size="9.5" font-weight="700" letter-spacing="0.3" fill="#111827">DETERMINISTIC</text></g>
+<text class="card-title" x="854" y="420" font-size="12.5" font-weight="600" fill="#111827">Install puts the Portal at</text>
+<text class="card-title" x="854" y="436" font-size="12.5" font-weight="600" fill="#111827">/fleet</text>
+</g>
+<g class="map-card" role="button" tabindex="0" aria-expanded="false" aria-controls="detail-panel" data-card-id="d8" data-exec="INTERACTIVE" data-accent="#00BCA6" aria-label="Demo 9, Phase 4, Install with the Portal, then guided setup on it: Guided setup creates each GitHub App. Interactive demo. Press Enter to view details.">
+<rect class="card-focus" aria-hidden="true" opacity="0" x="1118" y="278" width="232" height="90" rx="14" fill="none" stroke="#111827" stroke-width="3"/>
+<rect class="card-bg" x="1122" y="282" width="224" height="82" rx="10" fill="#ffffff" stroke="#00BCA6" stroke-width="1.8"/>
+<text class="card-coord" x="1134" y="305" font-size="12.5" font-weight="800" fill="#00BCA6">Demo 9</text>
+<g class="pill card-pill pill-interactive" data-pill-kind="INTERACTIVE" style="color: #111827"><rect class="pill-bg" x="1240.0" y="292.0" width="96" height="18" rx="9.0" fill="#f3f4f6" stroke="#4b5563" stroke-width="1"/><g class="pill-icon" data-icon="cursor" aria-hidden="true"><path d="M 1249.20 296.30 L 1249.20 305.10 L 1251.50 302.90 L 1253.10 305.90 L 1254.70 305.10 L 1253.10 302.20 L 1256.20 302.00 Z" fill="currentColor" stroke="currentColor" stroke-width="0.6" stroke-linejoin="round"/></g><text class="pill-text" x="1262.0" y="304.2" font-size="9.5" font-weight="700" letter-spacing="0.3" fill="#111827">INTERACTIVE</text></g>
+<text class="card-title" x="1134" y="326" font-size="12.5" font-weight="600" fill="#111827">Guided setup creates each</text>
+<text class="card-title" x="1134" y="342" font-size="12.5" font-weight="600" fill="#111827">GitHub App</text>
+</g>
+<g class="map-card" role="button" tabindex="0" aria-expanded="false" aria-controls="detail-panel" data-card-id="d9" data-exec="INTERACTIVE" data-accent="#00BCA6" aria-label="Demo 10, Phase 4, Install with the Portal, then guided setup on it: Guided setup sets the fleet budget. Interactive demo. Press Enter to view details.">
+<rect class="card-focus" aria-hidden="true" opacity="0" x="1118" y="372" width="232" height="90" rx="14" fill="none" stroke="#111827" stroke-width="3"/>
+<rect class="card-bg" x="1122" y="376" width="224" height="82" rx="10" fill="#ffffff" stroke="#00BCA6" stroke-width="1.8"/>
+<text class="card-coord" x="1134" y="399" font-size="12.5" font-weight="800" fill="#00BCA6">Demo 10</text>
+<g class="pill card-pill pill-interactive" data-pill-kind="INTERACTIVE" style="color: #111827"><rect class="pill-bg" x="1240.0" y="386.0" width="96" height="18" rx="9.0" fill="#f3f4f6" stroke="#4b5563" stroke-width="1"/><g class="pill-icon" data-icon="cursor" aria-hidden="true"><path d="M 1249.20 390.30 L 1249.20 399.10 L 1251.50 396.90 L 1253.10 399.90 L 1254.70 399.10 L 1253.10 396.20 L 1256.20 396.00 Z" fill="currentColor" stroke="currentColor" stroke-width="0.6" stroke-linejoin="round"/></g><text class="pill-text" x="1262.0" y="398.2" font-size="9.5" font-weight="700" letter-spacing="0.3" fill="#111827">INTERACTIVE</text></g>
+<text class="card-title" x="1134" y="420" font-size="12.5" font-weight="600" fill="#111827">Guided setup sets the fleet</text>
+<text class="card-title" x="1134" y="436" font-size="12.5" font-weight="600" fill="#111827">budget</text>
+</g>
+<g class="map-card" role="button" tabindex="0" aria-expanded="false" aria-controls="detail-panel" data-card-id="d10" data-exec="INTERACTIVE" data-accent="#00BCA6" aria-label="Demo 11, Phase 4, Install with the Portal, then guided setup on it: Guided setup picks each agent&#x27;s model. Interactive demo. Press Enter to view details.">
+<rect class="card-focus" aria-hidden="true" opacity="0" x="1118" y="466" width="232" height="90" rx="14" fill="none" stroke="#111827" stroke-width="3"/>
+<rect class="card-bg" x="1122" y="470" width="224" height="82" rx="10" fill="#ffffff" stroke="#00BCA6" stroke-width="1.8"/>
+<text class="card-coord" x="1134" y="493" font-size="12.5" font-weight="800" fill="#00BCA6">Demo 11</text>
+<g class="pill card-pill pill-interactive" data-pill-kind="INTERACTIVE" style="color: #111827"><rect class="pill-bg" x="1240.0" y="480.0" width="96" height="18" rx="9.0" fill="#f3f4f6" stroke="#4b5563" stroke-width="1"/><g class="pill-icon" data-icon="cursor" aria-hidden="true"><path d="M 1249.20 484.30 L 1249.20 493.10 L 1251.50 490.90 L 1253.10 493.90 L 1254.70 493.10 L 1253.10 490.20 L 1256.20 490.00 Z" fill="currentColor" stroke="currentColor" stroke-width="0.6" stroke-linejoin="round"/></g><text class="pill-text" x="1262.0" y="492.2" font-size="9.5" font-weight="700" letter-spacing="0.3" fill="#111827">INTERACTIVE</text></g>
+<text class="card-title" x="1134" y="514" font-size="12.5" font-weight="600" fill="#111827">Guided setup picks each</text>
+<text class="card-title" x="1134" y="530" font-size="12.5" font-weight="600" fill="#111827">agent&#x27;s model</text>
+</g>
+</g>
+</svg>
+  </div>
+  <div class="hint-bar">
+    <span>Click any card to inspect its walkthrough, value statement, sample output, and connected edges. Press <strong>Esc</strong> to close.</span>
+    <span>Intent Map · Theme: <strong>default</strong></span>
+  </div>
+  <section id="detail-panel" class="detail-panel" role="region" aria-live="polite" aria-labelledby="detail-title" hidden></section>
+  <section class="contract-section" aria-labelledby="shared-contract-title"><h2 id="shared-contract-title">Shared Contract</h2><div class="table-wrap"><table class="contract-table"><caption class="sr-only">Names, schemas and settings shared across slices, with the slice that owns each and the slices that consume it.</caption><thead><tr><th scope="col">Name</th><th scope="col">Kind</th><th scope="col">Value / Signature</th><th scope="col">Owner Slice</th><th scope="col">Consumers</th></tr></thead><tbody><tr><td><code>Add-on service API</code></td><td>endpoint</td><td><code>PUT/GET/DELETE /api/v1/addons/:name { image: &lt;repo&gt;@sha256:&lt;digest&gt;, settings: {..} } -&gt; { state, health, path }</code></td><td><span class="slice-chip" data-slice-id="slice-1" style="--chip-accent: #1084FE"><span class="slice-chip-dot" aria-hidden="true"></span>slice-1</span></td><td><span class="slice-chips"><span class="slice-chip" data-slice-id="slice-2" style="--chip-accent: #FF9800"><span class="slice-chip-dot" aria-hidden="true"></span>slice-2</span> <span class="slice-chip" data-slice-id="merge-1" style="--chip-accent: #00BCA6"><span class="slice-chip-dot" aria-hidden="true"></span>merge-1</span></span></td></tr><tr><td><code>Add-on path and sign-in</code></td><td>config</td><td><code>https://&lt;factory&gt;/&lt;name&gt;; factory OAuth client; identity from GET /api/v1/whoami</code></td><td><span class="slice-chip" data-slice-id="slice-1" style="--chip-accent: #1084FE"><span class="slice-chip-dot" aria-hidden="true"></span>slice-1</span></td><td><span class="slice-chips"><span class="slice-chip" data-slice-id="slice-2" style="--chip-accent: #FF9800"><span class="slice-chip-dot" aria-hidden="true"></span>slice-2</span> <span class="slice-chip" data-slice-id="merge-1" style="--chip-accent: #00BCA6"><span class="slice-chip-dot" aria-hidden="true"></span>merge-1</span></span></td></tr><tr><td><code>Portal base path and settings</code></td><td>env</td><td><code>PORTAL_BASE_PATH=/fleet, PORTAL_FACTORY_URL, PORTAL_PUBLIC_URL=https://&lt;factory&gt;/fleet</code></td><td><span class="slice-chip" data-slice-id="slice-2" style="--chip-accent: #FF9800"><span class="slice-chip-dot" aria-hidden="true"></span>slice-2</span></td><td><span class="slice-chips"><span class="slice-chip" data-slice-id="slice-1" style="--chip-accent: #1084FE"><span class="slice-chip-dot" aria-hidden="true"></span>slice-1</span> <span class="slice-chip" data-slice-id="merge-1" style="--chip-accent: #00BCA6"><span class="slice-chip-dot" aria-hidden="true"></span>merge-1</span> <span class="slice-chip" data-slice-id="merge-1" style="--chip-accent: #00BCA6"><span class="slice-chip-dot" aria-hidden="true"></span>merge-1</span></span></td></tr><tr><td><code>Add-on storage</code></td><td>config</td><td><code>factory-kept storage scoped to one add-on (replaces PORTAL_STORE_FILE on local disk)</code></td><td><span class="slice-chip" data-slice-id="slice-1" style="--chip-accent: #1084FE"><span class="slice-chip-dot" aria-hidden="true"></span>slice-1</span></td><td><span class="slice-chips"><span class="slice-chip" data-slice-id="slice-2" style="--chip-accent: #FF9800"><span class="slice-chip-dot" aria-hidden="true"></span>slice-2</span></span></td></tr><tr><td><code>Factory skill package</code></td><td>schema</td><td><code>skill.yaml in the factory skill manifest format, with tests; checked by factory skill pack</code></td><td><span class="slice-chip" data-slice-id="slice-3" style="--chip-accent: #8B5CF6"><span class="slice-chip-dot" aria-hidden="true"></span>slice-3</span></td><td><span class="slice-chips"><span class="slice-chip" data-slice-id="slice-3" style="--chip-accent: #8B5CF6"><span class="slice-chip-dot" aria-hidden="true"></span>slice-3</span></span></td></tr><tr><td><code>GitHub App keys</code></td><td>config</td><td><code>Keymaster github-app-&lt;agent&gt;-id, github-app-&lt;agent&gt;-private-key</code></td><td><span class="slice-chip" data-slice-id="merge-1" style="--chip-accent: #00BCA6"><span class="slice-chip-dot" aria-hidden="true"></span>merge-1</span></td><td><span class="slice-chips"><span class="slice-chip" data-slice-id="slice-3" style="--chip-accent: #8B5CF6"><span class="slice-chip-dot" aria-hidden="true"></span>slice-3</span> <span class="slice-chip" data-slice-id="merge-1" style="--chip-accent: #00BCA6"><span class="slice-chip-dot" aria-hidden="true"></span>merge-1</span></span></td></tr></tbody></table></div></section>
+</main>
+<script type="application/json" id="map-data">{"approval": {"approver": "Dale Sackrider", "required": true, "state": "approved"}, "closure": {"check": {"driver": "harness-driven", "execution": "DETERMINISTIC", "summary": "Run fleet status against the deployed factory and assert every readiness item passes", "surfaces": ["api"]}, "confirm": {"driver": "human-driven", "execution": "INTERACTIVE", "summary": "The fleet admin opens the readiness list at /fleet and sees every item green", "surfaces": ["ui"]}, "criteria": ["One install command, then guided setup at https://<factory>/fleet, with no other step.", "Readiness is green: all six agents running with a model, the fleet budget set, and each agent's GitHub App installed with its minimum permissions."], "owner": "fleet admin", "title": "Fleet admin finishes setup on a deployed factory"}, "demos": [{"acceptance_criteria": ["Install, read, upgrade and remove go through the factory API with one named privilege.", "The image is pinned by digest; a mutable tag is refused.", "A platform deploy leaves installed add-ons unchanged.", "Works on the compose landing zone in CI and on AWS."], "actions": [{"driver": "harness-driven", "execution": "DETERMINISTIC", "id": "d1-a1", "intervention": "none", "summary": "Install a test add-on service through the factory API with a digest-pinned image", "surfaces": ["api"]}, {"driver": "harness-driven", "execution": "DETERMINISTIC", "id": "d1-a2", "intervention": "none", "summary": "Read the add-on back and assert it is running and healthy, then remove it", "surfaces": ["api"]}], "demo": 1, "demo_line": "An admin installs a test add-on service through the factory API and the factory reports it running and healthy.", "execution": "DETERMINISTIC", "execution_reasons": [], "id": "d1", "lane_id": "slice-1", "name": "Install an add-on service", "observable": "Call the factory API to install a test add-on with an image pinned by digest and its settings, then read it back: state running, health ok. Remove it and see it gone.", "phase": 1, "sample_output": {"body": "$ factory addon install hello --image ghcr.io/example/hello@sha256:9f2c... \ninstalled hello: running, health ok, path /hello\n$ factory addon remove hello\nremoved hello", "heading": "Add-on install"}, "status": "Planned", "status_tone": "neutral", "value_statement": "A product such as the fleet can have a web service of its own without bringing its own hosting."}, {"acceptance_criteria": ["Only the factory front door reaches the add-on.", "The add-on has no identity provider of its own.", "The page shows the signed-in person from whoami."], "actions": [{"driver": "human-driven", "execution": "INTERACTIVE", "id": "d2-a1", "intervention": "none", "summary": "Open the add-on path while signed out and sign in through the factory login page", "surfaces": ["ui"]}, {"driver": "human-driven", "execution": "INTERACTIVE", "id": "d2-a2", "intervention": "none", "summary": "See the add-on page name the signed-in person", "surfaces": ["ui"]}], "demo": 4, "demo_line": "A signed-out person opens /<name> on the factory host, signs in with the factory's sign-in, and lands on the add-on page.", "execution": "INTERACTIVE", "execution_reasons": ["A human-driven action is INTERACTIVE.", "Any UI interaction is INTERACTIVE, even when a backend check is automatable."], "id": "d2", "lane_id": "slice-1", "name": "Reach the add-on behind factory sign-in", "observable": "Open https://<factory>/hello while signed out: the factory login page shows. Sign in with Microsoft and land on the add-on page, which shows who you are from GET /api/v1/whoami.", "phase": 2, "status": "Planned", "status_tone": "neutral", "value_statement": "People use the add-on with the sign-in they already have, so no separate identity app is needed."}, {"acceptance_criteria": ["No egress by default.", "Every outbound call goes through the gatekeeper-egress and is ledgered.", "The add-on holds no real secret."], "actions": [{"driver": "harness-driven", "execution": "DETERMINISTIC", "id": "d3-a1", "intervention": "none", "summary": "Call GitHub from the add-on with no grant and assert it is refused", "surfaces": ["api"]}, {"driver": "harness-driven", "execution": "DETERMINISTIC", "id": "d3-a2", "intervention": "none", "summary": "Grant the github route, call again, and assert a 200 and a ledger row", "surfaces": ["api"]}], "demo": 5, "demo_line": "The test add-on's call to api.github.com is refused until an admin grants the route, then goes through the gatekeeper-egress and is ledgered.", "execution": "DETERMINISTIC", "execution_reasons": [], "id": "d3", "lane_id": "slice-1", "name": "Add-on egress is gated", "observable": "From the test add-on, call api.github.com: refused with no policy. Grant the github route to the add-on, call again: 200, and a ledger row names the add-on and the route.", "phase": 2, "status": "Planned", "status_tone": "neutral", "value_statement": "An add-on cannot reach the internet behind the factory's back, the same as an agent."}, {"acceptance_criteria": ["One image, pinned by digest, published by bcl-fleet CI.", "Every page, asset and redirect works under /fleet.", "No secret is baked into the image."], "actions": [{"driver": "harness-driven", "execution": "DETERMINISTIC", "id": "d4-a1", "intervention": "none", "summary": "Build the Portal image and start it under base path /fleet against a fake factory", "surfaces": ["api"]}, {"driver": "harness-driven", "execution": "DETERMINISTIC", "id": "d4-a2", "intervention": "none", "summary": "Request the Portal pages and assert they answer and every link stays under /fleet", "surfaces": ["api"]}], "demo": 2, "demo_line": "The Portal's container image starts with the factory settings and serves every page under /fleet.", "execution": "DETERMINISTIC", "execution_reasons": [], "id": "d4", "lane_id": "slice-2", "name": "Portal image serves under a base path", "observable": "Build the Portal image, start it with PORTAL_FACTORY_URL and base path /fleet against a fake factory, and request /fleet and /fleet/ui/setup: both answer, and every link stays under /fleet.", "phase": 1, "status": "Planned", "status_tone": "neutral", "value_statement": "The Product Portal can be shipped and run like any other service instead of only on a laptop."}, {"acceptance_criteria": ["Portal data is stored in the factory's per-add-on storage, not the container's disk.", "A restart and an upgrade both keep it."], "actions": [{"driver": "harness-driven", "execution": "DETERMINISTIC", "id": "d5-a1", "intervention": "none", "summary": "Register a product, restart the Portal on a new image, and read the product back", "surfaces": ["api"]}], "demo": 6, "demo_line": "Portal data lives in storage the factory keeps for the add-on, so a restart or new image keeps it.", "execution": "DETERMINISTIC", "execution_reasons": [], "id": "d5", "lane_id": "slice-2", "name": "Portal data survives a redeploy", "observable": "Register a product in the Portal, replace the container with a new image, and read the product back unchanged.", "phase": 2, "status": "Planned", "status_tone": "neutral", "value_statement": "Registered products, approvals and setup answers are not lost when the Portal is upgraded."}, {"acceptance_criteria": ["All nine skills pass the factory's package check (manifest and tests).", "The test fake refuses to adopt an unregistered skill, like the real factory."], "actions": [{"driver": "harness-driven", "execution": "DETERMINISTIC", "id": "d6-a1", "intervention": "none", "summary": "Pack every fleet skill with the factory skill packer and assert none fails", "surfaces": ["api"]}, {"driver": "harness-driven", "execution": "DETERMINISTIC", "id": "d6-a2", "intervention": "none", "summary": "Register the skills on a test factory and assert they are in the catalog", "surfaces": ["api"]}], "demo": 3, "demo_line": "Every fleet skill packs as a factory skill package and registers in the factory's skill catalog.", "execution": "DETERMINISTIC", "execution_reasons": [], "id": "d6", "lane_id": "slice-3", "name": "Fleet skills register on a factory", "observable": "Run factory skill pack on each of the nine fleet skills: all pass. Register them on a test factory and list them in the catalog.", "phase": 1, "status": "Planned", "status_tone": "neutral", "stories": ["#180"], "value_statement": "Each fleet agent can get its skills on a real factory, not only against a test fake."}, {"acceptance_criteria": ["No question about models, budget or GitHub Apps.", "Every agent has the github and models routes.", "Every agent has adopted its skills.", "Re-running changes nothing."], "actions": [{"driver": "harness-driven", "execution": "DETERMINISTIC", "id": "d7-a1", "intervention": "none", "summary": "Run the one install command against a test factory with no answers given", "surfaces": ["api"]}, {"driver": "harness-driven", "execution": "DETERMINISTIC", "id": "d7-a2", "intervention": "none", "summary": "Assert agents, juror, routes and adopted skills, and that no question was asked", "surfaces": ["api"]}], "demo": 7, "demo_line": "One command registers the six agents and the juror, gives each its routes (github, models), and adopts its skills, without asking about models, budget or GitHub Apps.", "execution": "DETERMINISTIC", "execution_reasons": [], "id": "d7", "lane_id": "slice-3", "name": "Install sets everything that needs no answer", "observable": "Run node fleet/cli.ts against a test factory with no terminal answers: the six agents, the juror helper, their routes and their skills are all in place, and the run asked no question.", "phase": 2, "status": "Planned", "status_tone": "neutral", "stories": ["#179", "#181"], "value_statement": "The fleet admin is asked nothing during the install; everything that needs no choice is done for them."}, {"acceptance_criteria": ["Each app is created from a manifest with that agent's minimum permissions.", "The private key goes straight to the Keymaster; nobody sees or pastes it.", "Readiness shows each app installed with its permissions met."], "actions": [{"driver": "human-driven", "execution": "INTERACTIVE", "id": "d8-a1", "intervention": "person", "summary": "Choose Create GitHub Apps in guided setup and approve each app on GitHub", "surfaces": ["ui"]}, {"driver": "harness-driven", "execution": "DETERMINISTIC", "id": "d8-a2", "intervention": "none", "summary": "Assert each agent's app is stored in the Keymaster with its minimum permissions", "surfaces": ["api"]}], "demo": 9, "demo_line": "In guided setup on the installed Portal at https://<factory>/fleet, the fleet admin creates each agent's GitHub App from a prepared manifest and installs it on the product repos; the keys go to the Keymaster.", "execution": "INTERACTIVE", "execution_reasons": ["A human-driven action is INTERACTIVE.", "Any UI interaction is INTERACTIVE, even when a backend check is automatable."], "id": "d8", "lane_id": "merge-1", "name": "Guided setup creates each GitHub App", "observable": "Sign in to /fleet as fleet admin, open setup, choose Create GitHub Apps, approve each app on GitHub, pick the repos, and see each agent's app shown with its minimum permissions met.", "phase": 4, "status": "Planned", "status_tone": "neutral", "value_statement": "The fleet admin gets every agent its own GitHub App with the right permissions without pasting keys anywhere."}, {"acceptance_criteria": ["The admin picks the budget from structured choices.", "Finley admits the six agents within it.", "Agents stay pending until then."], "actions": [{"driver": "human-driven", "execution": "INTERACTIVE", "id": "d9-a1", "intervention": "person", "summary": "Pick the fleet budget in guided setup and confirm", "surfaces": ["ui"]}, {"driver": "harness-driven", "execution": "DETERMINISTIC", "id": "d9-a2", "intervention": "none", "summary": "Assert the six agents are admitted within that budget", "surfaces": ["api"]}], "demo": 10, "demo_line": "Guided setup on the installed Portal asks the fleet admin for the fleet's monthly budget and has Chuck Finley admit the six agents within it.", "execution": "INTERACTIVE", "execution_reasons": ["A human-driven action is INTERACTIVE.", "Any UI interaction is INTERACTIVE, even when a backend check is automatable."], "id": "d9", "lane_id": "merge-1", "name": "Guided setup sets the fleet budget", "observable": "At https://<factory>/fleet, in guided setup, pick a monthly budget for the fleet, confirm, and see the six agents move from pending budget to ready, with the budget shown.", "phase": 4, "status": "Planned", "status_tone": "neutral", "value_statement": "The fleet starts spending only within a budget the admin chose."}, {"acceptance_criteria": ["Only approved catalog models are offered, with their price.", "The factory default is preselected.", "Each agent's model is set as chosen."], "actions": [{"driver": "human-driven", "execution": "INTERACTIVE", "id": "d10-a1", "intervention": "person", "summary": "Pick the fleet's model, or one agent's model, from the approved list", "surfaces": ["ui"]}, {"driver": "harness-driven", "execution": "DETERMINISTIC", "id": "d10-a2", "intervention": "none", "summary": "Assert each agent's model is set as chosen", "surfaces": ["api"]}], "demo": 11, "demo_line": "Guided setup on the installed Portal shows the factory's approved models with their price and lets the fleet admin pick a model for the fleet or per agent.", "execution": "INTERACTIVE", "execution_reasons": ["A human-driven action is INTERACTIVE.", "Any UI interaction is INTERACTIVE, even when a backend check is automatable."], "id": "d10", "lane_id": "merge-1", "name": "Guided setup picks each agent's model", "observable": "At https://<factory>/fleet, in guided setup, see the approved models with prices, pick one for all six agents (or change one agent), and see each agent's model updated.", "phase": 4, "status": "Planned", "status_tone": "neutral", "value_statement": "Each agent runs on a model the admin chose, at a cost the admin understands."}, {"acceptance_criteria": ["The install installs or upgrades the Portal add-on.", "The install prints the Portal address.", "Re-running keeps the Portal and its data."], "actions": [{"driver": "harness-driven", "execution": "DETERMINISTIC", "id": "d11-a1", "intervention": "none", "summary": "Run the install and assert it installs the Portal add-on and prints its address", "surfaces": ["api"]}], "demo": 8, "demo_line": "The install also installs the Portal as an add-on and ends by printing its address.", "execution": "DETERMINISTIC", "execution_reasons": [], "id": "d11", "lane_id": "merge-1", "name": "Install puts the Portal at /fleet", "observable": "Run node fleet/cli.ts against a factory: it ends with 'Portal: https://<factory>/fleet', and that address answers.", "phase": 3, "status": "Planned", "status_tone": "neutral", "value_statement": "One command gives the fleet admin a working Portal to finish setup in."}], "edges": [{"from": "d1", "intent": "Sign-in at the add-on path needs an add-on the factory is running.", "label": "Running add-on", "to": "d2"}, {"from": "d1", "intent": "Egress gating is shown on an add-on the factory is running.", "label": "Running add-on", "to": "d3"}, {"from": "d4", "intent": "Restart and upgrade are shown on the running Portal container.", "label": "Portal container", "to": "d5"}, {"from": "d6", "intent": "The install can adopt skills only once they are in the factory catalog.", "label": "Registered skills", "to": "d7"}, {"from": "d3", "intent": "The install uses the factory's add-on install and gated egress.", "label": "Add-on hosting", "to": "d11"}, {"from": "d2", "intent": "The Portal at /fleet is reached through the factory front door and sign-in.", "label": "Factory sign-in", "to": "d11"}, {"from": "d5", "intent": "The install ships the Portal image whose data survives upgrades.", "label": "Portal image", "to": "d11"}, {"from": "d11", "intent": "The fleet admin creates the GitHub Apps in guided setup on the Portal the install put at /fleet.", "label": "Installed Portal", "to": "d8"}, {"from": "d11", "intent": "The fleet admin sets the budget in guided setup on the Portal the install put at /fleet.", "label": "Installed Portal", "to": "d9"}, {"from": "d11", "intent": "The fleet admin picks models in guided setup on the Portal the install put at /fleet.", "label": "Installed Portal", "to": "d10"}, {"from": "d7", "intent": "The Portal step extends the install that already sets agents, routes and skills.", "label": "Install core", "to": "d11"}], "epic": {"id": "epic-fleet-install-portal", "outcome": "A fleet admin runs one command, signs in to the Product Portal at /fleet with the factory's own sign-in, and finishes GitHub Apps, budget and model setup in guided setup.", "repo": "BeerCanLabs/bcl-fleet", "title": "One-command fleet install with the Product Portal at /fleet"}, "kind": "epic-map", "lanes": [{"id": "slice-1", "kind": "slice", "name": "Factory add-on services (agent-factory)"}, {"id": "slice-2", "kind": "slice", "name": "Portal as an add-on (bcl-fleet portal)"}, {"id": "slice-3", "kind": "slice", "name": "Install needs no answers (bcl-fleet installer)"}, {"id": "merge-1", "kind": "merge", "name": "Install with the Portal, then guided setup on it", "span": [1, 4]}], "phases": [{"phase": 1, "working": "Phase 1 delivers: Install an add-on service; Portal image serves under a base path; Fleet skills register on a factory."}, {"phase": 2, "working": "Phase 2 delivers: Reach the add-on behind factory sign-in; Add-on egress is gated; Portal data survives a redeploy; Install sets everything that needs no answer."}, {"phase": 3, "working": "Phase 3 delivers: Install puts the Portal at /fleet."}, {"phase": 4, "working": "Phase 4 delivers: Guided setup creates each GitHub App; Guided setup sets the fleet budget; Guided setup picks each agent's model."}], "shared_contract": [{"consumers": ["slice-2", "merge-1"], "kind": "endpoint", "name": "Add-on service API", "owner_slice": "slice-1", "value_or_signature": "PUT/GET/DELETE /api/v1/addons/:name { image: <repo>@sha256:<digest>, settings: {..} } -> { state, health, path }"}, {"consumers": ["slice-2", "merge-1"], "kind": "config", "name": "Add-on path and sign-in", "owner_slice": "slice-1", "value_or_signature": "https://<factory>/<name>; factory OAuth client; identity from GET /api/v1/whoami"}, {"consumers": ["slice-1", "merge-1", "merge-1"], "kind": "env", "name": "Portal base path and settings", "owner_slice": "slice-2", "value_or_signature": "PORTAL_BASE_PATH=/fleet, PORTAL_FACTORY_URL, PORTAL_PUBLIC_URL=https://<factory>/fleet"}, {"consumers": ["slice-2"], "kind": "config", "name": "Add-on storage", "owner_slice": "slice-1", "value_or_signature": "factory-kept storage scoped to one add-on (replaces PORTAL_STORE_FILE on local disk)"}, {"consumers": ["slice-3"], "kind": "schema", "name": "Factory skill package", "owner_slice": "slice-3", "value_or_signature": "skill.yaml in the factory skill manifest format, with tests; checked by factory skill pack"}, {"consumers": ["slice-3", "merge-1"], "kind": "config", "name": "GitHub App keys", "owner_slice": "merge-1", "value_or_signature": "Keymaster github-app-<agent>-id, github-app-<agent>-private-key"}], "template": "epic-map-v3", "version": 2}</script>
+<script>
+(function () {
+  var data = JSON.parse(document.getElementById("map-data").textContent);
+  var panel = document.getElementById("detail-panel");
+  var cards = Array.prototype.slice.call(document.querySelectorAll(".map-card"));
+  var edgeEls = Array.prototype.slice.call(document.querySelectorAll(".edge-path"));
+  var selectedId = null;
+
+  function esc(str) {
+    return String(str == null ? "" : str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function setExpanded(cid, open) {
+    cards.forEach(function (c) {
+      c.setAttribute("aria-expanded", (open && c.getAttribute("data-card-id") === cid) ? "true" : "false");
+    });
+  }
+
+  function cardById(cid) {
+    for (var i = 0; i < cards.length; i++) {
+      if (cards[i].getAttribute("data-card-id") === cid) return cards[i];
+    }
+    return null;
+  }
+
+  function clearSelection(returnFocus) {
+    var prev = selectedId;
+    selectedId = null;
+    setExpanded(null, false);
+    cards.forEach(function (c) { c.classList.remove("is-selected"); });
+    edgeEls.forEach(function (e) { e.classList.remove("is-connected", "is-dimmed"); });
+    panel.hidden = true;
+    panel.innerHTML = "";
+    document.body.classList.remove("tray-open");
+    if (returnFocus && prev) {
+      var el = cardById(prev);
+      if (el) el.focus();
+    }
+  }
+
+  function renderEpicDetail(demo, accent) {
+    var lanes = data.lanes || [];
+    var lane = null;
+    for (var i = 0; i < lanes.length; i++) {
+      if (lanes[i].id === demo.lane_id) { lane = lanes[i]; break; }
+    }
+    var edges = data.edges || [];
+    var incoming = edges.filter(function (e) { return e.to === demo.id; });
+    var outgoing = edges.filter(function (e) { return e.from === demo.id; });
+    var byId = {};
+    (data.demos || []).forEach(function (d) { byId[d.id] = d; });
+
+    var execKind = demo.execution || "INTERACTIVE";
+    var execLower = String(execKind).toLowerCase();
+    var reasons = demo.execution_reasons || [];
+    var reasonText = reasons.length
+      ? reasons.join(" ")
+      : "All actions are harness-driven (config/API) with no human eyes or UI intervention.";
+    var statusHtml = demo.status
+      ? '<span class="html-pill neutral">' + esc(demo.status) + '</span>'
+      : "";
+
+    var sampleHtml = "";
+    if (demo.sample_output) {
+      var sHead = typeof demo.sample_output === "object" ? (demo.sample_output.heading || "Sample Output") : "Sample Output";
+      var sBody = typeof demo.sample_output === "object" ? (demo.sample_output.body || "") : String(demo.sample_output);
+      sampleHtml = '<div class="detail-block"><h3>' + esc(sHead) + '</h3>' +
+        '<pre class="sample-output">' + esc(sBody) + '</pre></div>';
+    }
+
+    var criteriaHtml = "";
+    if (demo.acceptance_criteria && demo.acceptance_criteria.length) {
+      var items = demo.acceptance_criteria.map(function (c) {
+        return "<li>" + esc(c) + "</li>";
+      }).join("");
+      criteriaHtml = '<div class="detail-block"><h3>Acceptance Criteria</h3>' +
+        '<ul class="detail-list">' + items + '</ul></div>';
+    }
+
+    var edgesHtml = "";
+    if (incoming.length || outgoing.length) {
+      var parts = [];
+      incoming.forEach(function (e) {
+        var src = byId[e.from];
+        var srcLabel = src ? ("Demo " + src.demo + " (" + src.name + ")") : e.from;
+        parts.push('<div class="edge-chip"><strong>From ' + esc(srcLabel) + '</strong> — ' +
+          esc(e.label) + '<span class="edge-intent">' + esc(e.intent) + '</span></div>');
+      });
+      outgoing.forEach(function (e) {
+        var dst = byId[e.to];
+        var dstLabel = dst ? ("Demo " + dst.demo + " (" + dst.name + ")") : e.to;
+        parts.push('<div class="edge-chip"><strong>To ' + esc(dstLabel) + '</strong> — ' +
+          esc(e.label) + '<span class="edge-intent">' + esc(e.intent) + '</span></div>');
+      });
+      edgesHtml = '<div class="detail-block"><h3>Connected Edges</h3>' + parts.join("") + '</div>';
+    }
+
+    panel.innerHTML =
+      '<div class="detail-header">' +
+        '<div>' +
+          '<div class="detail-coord" style="color:' + esc(accent) + '">Demo ' + esc(demo.demo) +
+            ' · Phase ' + esc(demo.phase) + ' · ' + esc(lane ? lane.name : demo.lane_id) + '</div>' +
+          '<h2 class="detail-title" id="detail-title">' + esc(demo.name) + '</h2>' +
+        '</div>' +
+        '<div class="detail-badges">' +
+          '<span class="html-pill exec-pill ' + esc(execLower) + '">' + execIcon(execKind) + '<span>' + esc(execKind) + '</span></span>' +
+          statusHtml +
+          '<button type="button" class="close-btn" id="close-detail" aria-label="Close demo details">Close</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="detail-grid">' +
+        '<div class="detail-block">' +
+          '<h3>Value Statement</h3>' +
+          '<p>' + esc(demo.value_statement || demo.demo_line) + '</p>' +
+          '<h3>What you should expect from this demo</h3>' +
+          '<p>' + esc(demo.observable) + '</p>' +
+          '<h3>Execution Classification</h3>' +
+          '<p><strong>' + esc(execKind) + '</strong> — ' + esc(reasonText) + '</p>' +
+                    (execKind === "DETERMINISTIC"
+            ? '<p class="exec-note">Machine-verifiable: it passes or fails on its own, so no human approval is needed to count it as done.</p>'
+            : '<div class="exec-note"><p>Your part (interactive, needs you):</p><ul class="detail-list">' +
+              (demo.actions || []).filter(function (a) { return a.execution === "INTERACTIVE"; }).map(function (a) {
+                var s = String(a.summary || "");
+                return '<li>You will ' + esc(s.charAt(0).toLowerCase() + s.slice(1)) + '</li>';
+              }).join("") +
+              '</ul><p>The demo counts as done only after you complete these steps.</p></div>') +
+        '</div>' +
+        '<div>' + sampleHtml + criteriaHtml + edgesHtml + '</div>' +
+      '</div>';
+  }
+
+  function renderInitiativeDetail(epic, accent) {
+    var tracks = data.tracks || [];
+    var track = null;
+    for (var i = 0; i < tracks.length; i++) {
+      if (tracks[i].id === epic.track_id) { track = tracks[i]; break; }
+    }
+    var edges = data.edges || [];
+    var incoming = edges.filter(function (e) { return e.to === epic.id; });
+    var outgoing = edges.filter(function (e) { return e.from === epic.id; });
+    var byId = {};
+    (data.epics || []).forEach(function (ep) { byId[ep.id] = ep; });
+
+    var statePill = epic.approval_state
+      ? '<span class="html-pill neutral">' + esc(String(epic.approval_state).toUpperCase()) + '</span>'
+      : "";
+    var mapRef = "";
+    if (typeof epic.epic_map === "string" && epic.epic_map) {
+      mapRef = '<p><a href="' + esc(epic.epic_map) + '">Epic Map: ' + esc(epic.epic_map) + ' →</a></p>';
+    } else if (epic.epic_map && epic.epic_map.url) {
+      mapRef = '<p><a href="' + esc(epic.epic_map.url) + '" target="_blank" rel="noopener">Open Epic Map →</a></p>';
+    }
+
+    var edgeItems = [];
+    incoming.forEach(function (e) {
+      var src = byId[e.from];
+      edgeItems.push('<div class="edge-chip"><strong>After ' + esc(src ? src.title : e.from) + '</strong> — ' +
+        esc(e.label) + '<span class="edge-intent">' + esc(e.intent) + '</span></div>');
+    });
+    outgoing.forEach(function (e) {
+      var dst = byId[e.to];
+      edgeItems.push('<div class="edge-chip"><strong>Unblocks ' + esc(dst ? dst.title : e.to) + '</strong> — ' +
+        esc(e.label) + '<span class="edge-intent">' + esc(e.intent) + '</span></div>');
+    });
+
+    var coordPrefix = epic.kind === "workstream"
+      ? (epic.number != null ? ("Workstream · #" + esc(epic.number)) : (epic.child_issues && epic.child_issues.length ? ("Workstream · " + epic.child_issues.length + " issues") : "Workstream"))
+      : (epic.number != null ? ("Epic #" + esc(epic.number)) : esc(epic.id));
+    var childHtml = "";
+    if (epic.child_issues && epic.child_issues.length) {
+      childHtml = '<div class="detail-block"><h3>Child Issues</h3><p>' +
+        epic.child_issues.map(function (c) { return '<code>' + esc(c) + '</code>'; }).join(" ") + '</p></div>';
+    }
+    panel.innerHTML =
+      '<div class="detail-header">' +
+        '<div>' +
+          '<div class="detail-coord" style="color:' + esc(accent) + '">' + coordPrefix +
+            ' · Layer ' + esc(epic.layer) + ' · ' + esc(track ? track.name : epic.track_id) + '</div>' +
+          '<h2 class="detail-title" id="detail-title">' + esc(epic.title) + '</h2>' +
+        '</div>' +
+        '<div class="detail-badges">' +
+          statePill +
+          '<button type="button" class="close-btn" id="close-detail" aria-label="Close demo details">Close</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="detail-grid">' +
+        '<div class="detail-block">' +
+          '<h3>Client-Facing Outcome</h3>' +
+          '<p>' + esc(epic.summary || epic.outcome || "") + '</p>' +
+          childHtml +
+          mapRef +
+        '</div>' +
+        '<div class="detail-block">' +
+          '<h3>Cross-Epic Dependencies</h3>' +
+          (edgeItems.length ? edgeItems.join("") : "<p>No cross-epic dependencies.</p>") +
+        '</div>' +
+      '</div>';
+  }
+
+  function execIcon(kind) {
+    if (kind === "DETERMINISTIC") {
+      return '<svg class="pill-icon" data-icon="check-box" viewBox="0 0 11 11" width="11" height="11" aria-hidden="true" focusable="false">' +
+        '<rect x="0.8" y="0.8" width="9.4" height="9.4" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/>' +
+        '<path d="M 3.0 5.7 L 4.8 7.5 L 8.1 3.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    }
+    return '<svg class="pill-icon" data-icon="cursor" viewBox="0 0 11 11" width="11" height="11" aria-hidden="true" focusable="false">' +
+      '<path d="M 2.2 0.8 L 2.2 9.6 L 4.5 7.4 L 6.1 10.4 L 7.7 9.6 L 6.1 6.7 L 9.2 6.5 Z" fill="currentColor" stroke="currentColor" stroke-width="0.6" stroke-linejoin="round"/></svg>';
+  }
+
+  function selectCard(cardEl) {
+    var cid = cardEl.getAttribute("data-card-id");
+    if (selectedId === cid) {
+      clearSelection(false);
+      return;
+    }
+    selectedId = cid;
+    setExpanded(cid, true);
+    cards.forEach(function (c) {
+      if (c.getAttribute("data-card-id") === cid) {
+        c.classList.add("is-selected");
+      } else {
+        c.classList.remove("is-selected");
+      }
+    });
+    edgeEls.forEach(function (e) {
+      var connected = (e.getAttribute("data-from") || "").split(" ").indexOf(cid) >= 0 || (e.getAttribute("data-to") || "").split(" ").indexOf(cid) >= 0;
+      e.classList.toggle("is-connected", connected);
+      e.classList.toggle("is-dimmed", !connected);
+    });
+
+    var accent = cardEl.getAttribute("data-accent") || "#1084FE";
+    if (data.kind === "initiative-map") {
+      var epics = data.epics || [];
+      for (var i = 0; i < epics.length; i++) {
+        if (epics[i].id === cid) { renderInitiativeDetail(epics[i], accent); break; }
+      }
+    } else {
+      var demos = data.demos || [];
+      for (var j = 0; j < demos.length; j++) {
+        if (demos[j].id === cid) { renderEpicDetail(demos[j], accent); break; }
+      }
+    }
+    panel.hidden = false;
+    document.body.classList.add("tray-open");
+    var closeBtn = document.getElementById("close-detail");
+    if (closeBtn) closeBtn.addEventListener("click", function () { clearSelection(true); });
+  }
+
+  cards.forEach(function (cardEl) {
+    cardEl.addEventListener("click", function () { selectCard(cardEl); });
+    cardEl.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        selectCard(cardEl);
+      }
+    });
+  });
+
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && selectedId) clearSelection(true);
+  });
+
+  // Clicking outside the tray (and not on a demo card) closes it.
+  document.addEventListener("click", function (ev) {
+    if (!selectedId) return;
+    if (panel.contains(ev.target)) return;
+    if (ev.target.closest && ev.target.closest(".map-card")) return;
+    clearSelection(false);
+  });
+})();
+</script>
+</body>
+</html>

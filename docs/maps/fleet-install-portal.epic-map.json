@@ -1,0 +1,635 @@
+{
+  "kind": "epic-map",
+  "template": "epic-map-v3",
+  "version": 2,
+  "epic": {
+    "id": "epic-fleet-install-portal",
+    "title": "One-command fleet install with the Product Portal at /fleet",
+    "outcome": "A fleet admin runs one command, signs in to the Product Portal at /fleet with the factory's own sign-in, and finishes GitHub Apps, budget and model setup in guided setup.",
+    "repo": "BeerCanLabs/bcl-fleet"
+  },
+  "approval": {
+    "required": true,
+    "state": "approved",
+    "approver": "Dale Sackrider"
+  },
+  "lanes": [
+    {
+      "id": "slice-1",
+      "name": "Factory add-on services (agent-factory)",
+      "kind": "slice"
+    },
+    {
+      "id": "slice-2",
+      "name": "Portal as an add-on (bcl-fleet portal)",
+      "kind": "slice"
+    },
+    {
+      "id": "slice-3",
+      "name": "Install needs no answers (bcl-fleet installer)",
+      "kind": "slice"
+    },
+    {
+      "id": "merge-1",
+      "name": "Install with the Portal, then guided setup on it",
+      "kind": "merge",
+      "span": [
+        1,
+        4
+      ]
+    }
+  ],
+  "phases": [
+    {
+      "phase": 1,
+      "working": "Phase 1 delivers: Install an add-on service; Portal image serves under a base path; Fleet skills register on a factory."
+    },
+    {
+      "phase": 2,
+      "working": "Phase 2 delivers: Reach the add-on behind factory sign-in; Add-on egress is gated; Portal data survives a redeploy; Install sets everything that needs no answer."
+    },
+    {
+      "phase": 3,
+      "working": "Phase 3 delivers: Install puts the Portal at /fleet."
+    },
+    {
+      "phase": 4,
+      "working": "Phase 4 delivers: Guided setup creates each GitHub App; Guided setup sets the fleet budget; Guided setup picks each agent's model."
+    }
+  ],
+  "demos": [
+    {
+      "id": "d1",
+      "demo": 1,
+      "name": "Install an add-on service",
+      "lane_id": "slice-1",
+      "phase": 1,
+      "status": "Planned",
+      "status_tone": "neutral",
+      "value_statement": "A product such as the fleet can have a web service of its own without bringing its own hosting.",
+      "demo_line": "An admin installs a test add-on service through the factory API and the factory reports it running and healthy.",
+      "observable": "Call the factory API to install a test add-on with an image pinned by digest and its settings, then read it back: state running, health ok. Remove it and see it gone.",
+      "acceptance_criteria": [
+        "Install, read, upgrade and remove go through the factory API with one named privilege.",
+        "The image is pinned by digest; a mutable tag is refused.",
+        "A platform deploy leaves installed add-ons unchanged.",
+        "Works on the compose landing zone in CI and on AWS."
+      ],
+      "actions": [
+        {
+          "id": "d1-a1",
+          "summary": "Install a test add-on service through the factory API with a digest-pinned image",
+          "driver": "harness-driven",
+          "execution": "DETERMINISTIC",
+          "surfaces": [
+            "api"
+          ],
+          "intervention": "none"
+        },
+        {
+          "id": "d1-a2",
+          "summary": "Read the add-on back and assert it is running and healthy, then remove it",
+          "driver": "harness-driven",
+          "execution": "DETERMINISTIC",
+          "surfaces": [
+            "api"
+          ],
+          "intervention": "none"
+        }
+      ],
+      "sample_output": {
+        "heading": "Add-on install",
+        "body": "$ factory addon install hello --image ghcr.io/example/hello@sha256:9f2c... \ninstalled hello: running, health ok, path /hello\n$ factory addon remove hello\nremoved hello"
+      }
+    },
+    {
+      "id": "d2",
+      "demo": 4,
+      "name": "Reach the add-on behind factory sign-in",
+      "lane_id": "slice-1",
+      "phase": 2,
+      "status": "Planned",
+      "status_tone": "neutral",
+      "value_statement": "People use the add-on with the sign-in they already have, so no separate identity app is needed.",
+      "demo_line": "A signed-out person opens /<name> on the factory host, signs in with the factory's sign-in, and lands on the add-on page.",
+      "observable": "Open https://<factory>/hello while signed out: the factory login page shows. Sign in with Microsoft and land on the add-on page, which shows who you are from GET /api/v1/whoami.",
+      "acceptance_criteria": [
+        "Only the factory front door reaches the add-on.",
+        "The add-on has no identity provider of its own.",
+        "The page shows the signed-in person from whoami."
+      ],
+      "actions": [
+        {
+          "id": "d2-a1",
+          "summary": "Open the add-on path while signed out and sign in through the factory login page",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "ui"
+          ],
+          "intervention": "none"
+        },
+        {
+          "id": "d2-a2",
+          "summary": "See the add-on page name the signed-in person",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "ui"
+          ],
+          "intervention": "none"
+        }
+      ]
+    },
+    {
+      "id": "d3",
+      "demo": 5,
+      "name": "Add-on egress is gated",
+      "lane_id": "slice-1",
+      "phase": 2,
+      "status": "Planned",
+      "status_tone": "neutral",
+      "value_statement": "An add-on cannot reach the internet behind the factory's back, the same as an agent.",
+      "demo_line": "The test add-on's call to api.github.com is refused until an admin grants the route, then goes through the gatekeeper-egress and is ledgered.",
+      "observable": "From the test add-on, call api.github.com: refused with no policy. Grant the github route to the add-on, call again: 200, and a ledger row names the add-on and the route.",
+      "acceptance_criteria": [
+        "No egress by default.",
+        "Every outbound call goes through the gatekeeper-egress and is ledgered.",
+        "The add-on holds no real secret."
+      ],
+      "actions": [
+        {
+          "id": "d3-a1",
+          "summary": "Call GitHub from the add-on with no grant and assert it is refused",
+          "driver": "harness-driven",
+          "execution": "DETERMINISTIC",
+          "surfaces": [
+            "api"
+          ],
+          "intervention": "none"
+        },
+        {
+          "id": "d3-a2",
+          "summary": "Grant the github route, call again, and assert a 200 and a ledger row",
+          "driver": "harness-driven",
+          "execution": "DETERMINISTIC",
+          "surfaces": [
+            "api"
+          ],
+          "intervention": "none"
+        }
+      ]
+    },
+    {
+      "id": "d4",
+      "demo": 2,
+      "name": "Portal image serves under a base path",
+      "lane_id": "slice-2",
+      "phase": 1,
+      "status": "Planned",
+      "status_tone": "neutral",
+      "value_statement": "The Product Portal can be shipped and run like any other service instead of only on a laptop.",
+      "demo_line": "The Portal's container image starts with the factory settings and serves every page under /fleet.",
+      "observable": "Build the Portal image, start it with PORTAL_FACTORY_URL and base path /fleet against a fake factory, and request /fleet and /fleet/ui/setup: both answer, and every link stays under /fleet.",
+      "acceptance_criteria": [
+        "One image, pinned by digest, published by bcl-fleet CI.",
+        "Every page, asset and redirect works under /fleet.",
+        "No secret is baked into the image."
+      ],
+      "actions": [
+        {
+          "id": "d4-a1",
+          "summary": "Build the Portal image and start it under base path /fleet against a fake factory",
+          "driver": "harness-driven",
+          "execution": "DETERMINISTIC",
+          "surfaces": [
+            "api"
+          ],
+          "intervention": "none"
+        },
+        {
+          "id": "d4-a2",
+          "summary": "Request the Portal pages and assert they answer and every link stays under /fleet",
+          "driver": "harness-driven",
+          "execution": "DETERMINISTIC",
+          "surfaces": [
+            "api"
+          ],
+          "intervention": "none"
+        }
+      ]
+    },
+    {
+      "id": "d5",
+      "demo": 6,
+      "name": "Portal data survives a redeploy",
+      "lane_id": "slice-2",
+      "phase": 2,
+      "status": "Planned",
+      "status_tone": "neutral",
+      "value_statement": "Registered products, approvals and setup answers are not lost when the Portal is upgraded.",
+      "demo_line": "Portal data lives in storage the factory keeps for the add-on, so a restart or new image keeps it.",
+      "observable": "Register a product in the Portal, replace the container with a new image, and read the product back unchanged.",
+      "acceptance_criteria": [
+        "Portal data is stored in the factory's per-add-on storage, not the container's disk.",
+        "A restart and an upgrade both keep it."
+      ],
+      "actions": [
+        {
+          "id": "d5-a1",
+          "summary": "Register a product, restart the Portal on a new image, and read the product back",
+          "driver": "harness-driven",
+          "execution": "DETERMINISTIC",
+          "surfaces": [
+            "api"
+          ],
+          "intervention": "none"
+        }
+      ]
+    },
+    {
+      "id": "d6",
+      "demo": 3,
+      "name": "Fleet skills register on a factory",
+      "lane_id": "slice-3",
+      "phase": 1,
+      "status": "Planned",
+      "status_tone": "neutral",
+      "value_statement": "Each fleet agent can get its skills on a real factory, not only against a test fake.",
+      "demo_line": "Every fleet skill packs as a factory skill package and registers in the factory's skill catalog.",
+      "observable": "Run factory skill pack on each of the nine fleet skills: all pass. Register them on a test factory and list them in the catalog.",
+      "acceptance_criteria": [
+        "All nine skills pass the factory's package check (manifest and tests).",
+        "The test fake refuses to adopt an unregistered skill, like the real factory."
+      ],
+      "actions": [
+        {
+          "id": "d6-a1",
+          "summary": "Pack every fleet skill with the factory skill packer and assert none fails",
+          "driver": "harness-driven",
+          "execution": "DETERMINISTIC",
+          "surfaces": [
+            "api"
+          ],
+          "intervention": "none"
+        },
+        {
+          "id": "d6-a2",
+          "summary": "Register the skills on a test factory and assert they are in the catalog",
+          "driver": "harness-driven",
+          "execution": "DETERMINISTIC",
+          "surfaces": [
+            "api"
+          ],
+          "intervention": "none"
+        }
+      ],
+      "stories": [
+        "#180"
+      ]
+    },
+    {
+      "id": "d7",
+      "demo": 7,
+      "name": "Install sets everything that needs no answer",
+      "lane_id": "slice-3",
+      "phase": 2,
+      "status": "Planned",
+      "status_tone": "neutral",
+      "value_statement": "The fleet admin is asked nothing during the install; everything that needs no choice is done for them.",
+      "demo_line": "One command registers the six agents and the juror, gives each its routes (github, models), and adopts its skills, without asking about models, budget or GitHub Apps.",
+      "observable": "Run node fleet/cli.ts against a test factory with no terminal answers: the six agents, the juror helper, their routes and their skills are all in place, and the run asked no question.",
+      "acceptance_criteria": [
+        "No question about models, budget or GitHub Apps.",
+        "Every agent has the github and models routes.",
+        "Every agent has adopted its skills.",
+        "Re-running changes nothing."
+      ],
+      "actions": [
+        {
+          "id": "d7-a1",
+          "summary": "Run the one install command against a test factory with no answers given",
+          "driver": "harness-driven",
+          "execution": "DETERMINISTIC",
+          "surfaces": [
+            "api"
+          ],
+          "intervention": "none"
+        },
+        {
+          "id": "d7-a2",
+          "summary": "Assert agents, juror, routes and adopted skills, and that no question was asked",
+          "driver": "harness-driven",
+          "execution": "DETERMINISTIC",
+          "surfaces": [
+            "api"
+          ],
+          "intervention": "none"
+        }
+      ],
+      "stories": [
+        "#179",
+        "#181"
+      ]
+    },
+    {
+      "id": "d8",
+      "demo": 9,
+      "name": "Guided setup creates each GitHub App",
+      "lane_id": "merge-1",
+      "phase": 4,
+      "status": "Planned",
+      "status_tone": "neutral",
+      "value_statement": "The fleet admin gets every agent its own GitHub App with the right permissions without pasting keys anywhere.",
+      "demo_line": "In guided setup on the installed Portal at https://<factory>/fleet, the fleet admin creates each agent's GitHub App from a prepared manifest and installs it on the product repos; the keys go to the Keymaster.",
+      "observable": "Sign in to /fleet as fleet admin, open setup, choose Create GitHub Apps, approve each app on GitHub, pick the repos, and see each agent's app shown with its minimum permissions met.",
+      "acceptance_criteria": [
+        "Each app is created from a manifest with that agent's minimum permissions.",
+        "The private key goes straight to the Keymaster; nobody sees or pastes it.",
+        "Readiness shows each app installed with its permissions met."
+      ],
+      "actions": [
+        {
+          "id": "d8-a1",
+          "summary": "Choose Create GitHub Apps in guided setup and approve each app on GitHub",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "ui"
+          ],
+          "intervention": "person"
+        },
+        {
+          "id": "d8-a2",
+          "summary": "Assert each agent's app is stored in the Keymaster with its minimum permissions",
+          "driver": "harness-driven",
+          "execution": "DETERMINISTIC",
+          "surfaces": [
+            "api"
+          ],
+          "intervention": "none"
+        }
+      ]
+    },
+    {
+      "id": "d9",
+      "demo": 10,
+      "name": "Guided setup sets the fleet budget",
+      "lane_id": "merge-1",
+      "phase": 4,
+      "status": "Planned",
+      "status_tone": "neutral",
+      "value_statement": "The fleet starts spending only within a budget the admin chose.",
+      "demo_line": "Guided setup on the installed Portal asks the fleet admin for the fleet's monthly budget and has Chuck Finley admit the six agents within it.",
+      "observable": "At https://<factory>/fleet, in guided setup, pick a monthly budget for the fleet, confirm, and see the six agents move from pending budget to ready, with the budget shown.",
+      "acceptance_criteria": [
+        "The admin picks the budget from structured choices.",
+        "Finley admits the six agents within it.",
+        "Agents stay pending until then."
+      ],
+      "actions": [
+        {
+          "id": "d9-a1",
+          "summary": "Pick the fleet budget in guided setup and confirm",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "ui"
+          ],
+          "intervention": "person"
+        },
+        {
+          "id": "d9-a2",
+          "summary": "Assert the six agents are admitted within that budget",
+          "driver": "harness-driven",
+          "execution": "DETERMINISTIC",
+          "surfaces": [
+            "api"
+          ],
+          "intervention": "none"
+        }
+      ]
+    },
+    {
+      "id": "d10",
+      "demo": 11,
+      "name": "Guided setup picks each agent's model",
+      "lane_id": "merge-1",
+      "phase": 4,
+      "status": "Planned",
+      "status_tone": "neutral",
+      "value_statement": "Each agent runs on a model the admin chose, at a cost the admin understands.",
+      "demo_line": "Guided setup on the installed Portal shows the factory's approved models with their price and lets the fleet admin pick a model for the fleet or per agent.",
+      "observable": "At https://<factory>/fleet, in guided setup, see the approved models with prices, pick one for all six agents (or change one agent), and see each agent's model updated.",
+      "acceptance_criteria": [
+        "Only approved catalog models are offered, with their price.",
+        "The factory default is preselected.",
+        "Each agent's model is set as chosen."
+      ],
+      "actions": [
+        {
+          "id": "d10-a1",
+          "summary": "Pick the fleet's model, or one agent's model, from the approved list",
+          "driver": "human-driven",
+          "execution": "INTERACTIVE",
+          "surfaces": [
+            "ui"
+          ],
+          "intervention": "person"
+        },
+        {
+          "id": "d10-a2",
+          "summary": "Assert each agent's model is set as chosen",
+          "driver": "harness-driven",
+          "execution": "DETERMINISTIC",
+          "surfaces": [
+            "api"
+          ],
+          "intervention": "none"
+        }
+      ]
+    },
+    {
+      "id": "d11",
+      "demo": 8,
+      "name": "Install puts the Portal at /fleet",
+      "lane_id": "merge-1",
+      "phase": 3,
+      "status": "Planned",
+      "status_tone": "neutral",
+      "value_statement": "One command gives the fleet admin a working Portal to finish setup in.",
+      "demo_line": "The install also installs the Portal as an add-on and ends by printing its address.",
+      "observable": "Run node fleet/cli.ts against a factory: it ends with 'Portal: https://<factory>/fleet', and that address answers.",
+      "acceptance_criteria": [
+        "The install installs or upgrades the Portal add-on.",
+        "The install prints the Portal address.",
+        "Re-running keeps the Portal and its data."
+      ],
+      "actions": [
+        {
+          "id": "d11-a1",
+          "summary": "Run the install and assert it installs the Portal add-on and prints its address",
+          "driver": "harness-driven",
+          "execution": "DETERMINISTIC",
+          "surfaces": [
+            "api"
+          ],
+          "intervention": "none"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "d1",
+      "to": "d2",
+      "label": "Running add-on",
+      "intent": "Sign-in at the add-on path needs an add-on the factory is running."
+    },
+    {
+      "from": "d1",
+      "to": "d3",
+      "label": "Running add-on",
+      "intent": "Egress gating is shown on an add-on the factory is running."
+    },
+    {
+      "from": "d4",
+      "to": "d5",
+      "label": "Portal container",
+      "intent": "Restart and upgrade are shown on the running Portal container."
+    },
+    {
+      "from": "d6",
+      "to": "d7",
+      "label": "Registered skills",
+      "intent": "The install can adopt skills only once they are in the factory catalog."
+    },
+    {
+      "from": "d3",
+      "to": "d11",
+      "label": "Add-on hosting",
+      "intent": "The install uses the factory's add-on install and gated egress."
+    },
+    {
+      "from": "d2",
+      "to": "d11",
+      "label": "Factory sign-in",
+      "intent": "The Portal at /fleet is reached through the factory front door and sign-in."
+    },
+    {
+      "from": "d5",
+      "to": "d11",
+      "label": "Portal image",
+      "intent": "The install ships the Portal image whose data survives upgrades."
+    },
+    {
+      "from": "d11",
+      "to": "d8",
+      "label": "Installed Portal",
+      "intent": "The fleet admin creates the GitHub Apps in guided setup on the Portal the install put at /fleet."
+    },
+    {
+      "from": "d11",
+      "to": "d9",
+      "label": "Installed Portal",
+      "intent": "The fleet admin sets the budget in guided setup on the Portal the install put at /fleet."
+    },
+    {
+      "from": "d11",
+      "to": "d10",
+      "label": "Installed Portal",
+      "intent": "The fleet admin picks models in guided setup on the Portal the install put at /fleet."
+    },
+    {
+      "from": "d7",
+      "to": "d11",
+      "label": "Install core",
+      "intent": "The Portal step extends the install that already sets agents, routes and skills."
+    }
+  ],
+  "closure": {
+    "title": "Fleet admin finishes setup on a deployed factory",
+    "owner": "fleet admin",
+    "criteria": [
+      "One install command, then guided setup at https://<factory>/fleet, with no other step.",
+      "Readiness is green: all six agents running with a model, the fleet budget set, and each agent's GitHub App installed with its minimum permissions."
+    ],
+    "check": {
+      "summary": "Run fleet status against the deployed factory and assert every readiness item passes",
+      "driver": "harness-driven",
+      "execution": "DETERMINISTIC",
+      "surfaces": [
+        "api"
+      ]
+    },
+    "confirm": {
+      "summary": "The fleet admin opens the readiness list at /fleet and sees every item green",
+      "driver": "human-driven",
+      "execution": "INTERACTIVE",
+      "surfaces": [
+        "ui"
+      ]
+    }
+  },
+  "shared_contract": [
+    {
+      "name": "Add-on service API",
+      "kind": "endpoint",
+      "value_or_signature": "PUT/GET/DELETE /api/v1/addons/:name { image: <repo>@sha256:<digest>, settings: {..} } -> { state, health, path }",
+      "owner_slice": "slice-1",
+      "consumers": [
+        "slice-2",
+        "merge-1"
+      ]
+    },
+    {
+      "name": "Add-on path and sign-in",
+      "kind": "config",
+      "value_or_signature": "https://<factory>/<name>; factory OAuth client; identity from GET /api/v1/whoami",
+      "owner_slice": "slice-1",
+      "consumers": [
+        "slice-2",
+        "merge-1"
+      ]
+    },
+    {
+      "name": "Portal base path and settings",
+      "kind": "env",
+      "value_or_signature": "PORTAL_BASE_PATH=/fleet, PORTAL_FACTORY_URL, PORTAL_PUBLIC_URL=https://<factory>/fleet",
+      "owner_slice": "slice-2",
+      "consumers": [
+        "slice-1",
+        "merge-1",
+        "merge-1"
+      ]
+    },
+    {
+      "name": "Add-on storage",
+      "kind": "config",
+      "value_or_signature": "factory-kept storage scoped to one add-on (replaces PORTAL_STORE_FILE on local disk)",
+      "owner_slice": "slice-1",
+      "consumers": [
+        "slice-2"
+      ]
+    },
+    {
+      "name": "Factory skill package",
+      "kind": "schema",
+      "value_or_signature": "skill.yaml in the factory skill manifest format, with tests; checked by factory skill pack",
+      "owner_slice": "slice-3",
+      "consumers": [
+        "slice-3"
+      ]
+    },
+    {
+      "name": "GitHub App keys",
+      "kind": "config",
+      "value_or_signature": "Keymaster github-app-<agent>-id, github-app-<agent>-private-key",
+      "owner_slice": "merge-1",
+      "consumers": [
+        "slice-3",
+        "merge-1"
+      ]
+    }
+  ]
+}
