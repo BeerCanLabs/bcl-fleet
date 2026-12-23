@@ -13,7 +13,7 @@ import { fleetReadiness } from '../src/setup/guided.ts';
 import { fillSettings } from '../src/admin/schema.ts';
 
 const ROLES = ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'];
-type Owner = { org?: string; installed?: boolean };
+type Owner = { org?: string; installed?: boolean; repositorySelection?: string; error?: string };
 type AppAnswer = { status: number; body?: unknown };
 
 function fakeFactory(apps: (id: string) => AppAnswer) {
@@ -30,13 +30,19 @@ function fakeFactory(apps: (id: string) => AppAnswer) {
   return { fetchFn, calls };
 }
 
-const owners = (list: Owner[]): AppAnswer => ({ status: 200, body: { configured: true, owners: list.map((o) => ({ installed: true, repositories: [], ...o })) } });
+// The shape of the factory's list_github_app_installations answer (agent-factory control-plane, github-app-install.ts).
+const owners = (list: Owner[]): AppAnswer => ({ status: 200, body: { configured: true, owners: list.map((o) => ({ installed: true, repositorySelection: 'all', repositories: [], ...o })) } });
 
-async function check(apps: (id: string) => AppAnswer, org = 'widget-co') {
+function reader(apps: (id: string) => AppAnswer, now: () => number = Date.now) {
   const { fetchFn, calls } = fakeFactory(apps);
   const sessions = new MemorySessionStore();
   const session = sessions.create('user:admin', { accessToken: 'tok-1', tokenEndpoint: 'http://factory.test/token', clientId: 'c', resource: 'r' } as never);
-  const fr = new FactoryReadiness({ factoryUrl: 'http://factory.test', sessions, fetch: fetchFn, env: {} });
+  const fr = new FactoryReadiness({ factoryUrl: 'http://factory.test', sessions, fetch: fetchFn, env: {}, now });
+  return { fr, session, sessions, calls };
+}
+
+async function check(apps: (id: string) => AppAnswer, org = 'widget-co') {
+  const { fr, session, calls } = reader(apps);
   const item = await fr.orgAccessFor(session, org);
   assert.ok(calls.every((c) => c.startsWith('GET ')), 'the check only reads');
   assert.ok(calls.every((c) => !/github\.com/.test(c)), 'the portal never calls GitHub itself');
@@ -48,7 +54,7 @@ test('every fleet agent\'s app installed on the organization: Ready', async () =
   assert.equal(item.id, 'github-org');
   assert.equal(item.label, 'Fleet can reach the GitHub organization widget-co');
   assert.equal(item.state, 'ready', item.detail);
-  assert.equal(item.detail, "Ready: all six fleet agents' GitHub Apps are installed on widget-co.");
+  assert.equal(item.detail, "Ready: all six fleet agents' GitHub Apps are installed on all of widget-co.");
 });
 
 test('no fleet agent has a GitHub App yet: Not checked, and says it will check once the apps are installed', async () => {
@@ -105,6 +111,67 @@ test('with no factory, the readiness list and the chat check say the organizatio
     const body = await r.json() as { item: { state: string; detail: string } };
     assert.equal(body.item.state, 'not-checked');
     assert.equal((await fetch(base + '/portal-api/github-org-access?org=not%20an%20org', { headers: { cookie } })).status, 400);
+    assert.equal((await fetch(base + '/portal-api/github-org-access?org=acme-', { headers: { cookie } })).status, 400);
     assert.equal((await fetch(base + '/portal-api/github-org-access?org=widget-co')).status, 401);
   } finally { server.close(); }
+});
+
+test('an app installed on selected repos only: Not ready, because new repos need it on the whole organization', async () => {
+  const item = await check((id) => owners([{ org: 'widget-co', repositorySelection: id === 'acme-cody' ? 'selected' : 'all' }]));
+  assert.equal(item.state, 'not-ready', item.detail);
+  assert.match(item.detail, /Cody \(acme-cody\): the app is installed on some repos only; new repos need it on the whole organization/);
+});
+
+test('an installation whose repository selection the factory did not report: Not checked, never Ready', async () => {
+  const item = await check(() => owners([{ org: 'widget-co', repositorySelection: undefined }]));
+  assert.equal(item.state, 'not-checked');
+  assert.match(item.detail, /did not say whether its GitHub App covers all of widget-co/);
+});
+
+test('the factory could not read the installation from GitHub: Not checked, with the reason', async () => {
+  const item = await check(() => owners([{ org: 'widget-co', repositorySelection: undefined, error: 'github_unavailable' }]));
+  assert.equal(item.state, 'not-checked');
+  assert.match(item.detail, /could not read its installation on widget-co \(github_unavailable\)/);
+});
+
+test('apps chosen for the organization but not installed there yet: Not checked, with the once-installed message', async () => {
+  const item = await check(() => owners([{ org: 'widget-co', installed: false, error: 'not_installed', repositorySelection: undefined }]));
+  assert.equal(item.state, 'not-checked');
+  assert.equal(item.detail, "Not checked yet: I'll check that the fleet can reach widget-co once its GitHub Apps are installed.");
+});
+
+test('an older answer that lists repositories only cannot show whole-organization access: Not checked', async () => {
+  const item = await check(() => ({ status: 200, body: { repositories: ['widget-co/web'], permissions: {} } }));
+  assert.equal(item.state, 'not-checked');
+});
+
+test('the check is reused for one session and organization for about a minute, then read again', async () => {
+  let t = 1_000_000;
+  const { fr, session, sessions, calls } = reader(() => owners([{ org: 'widget-co' }]), () => t);
+  await fr.orgAccessFor(session, 'widget-co');
+  const first = calls.length;
+  assert.ok(first > 0);
+  t += 30_000;
+  await fr.orgAccessFor(session, 'Widget-Co');
+  assert.equal(calls.length, first, 'read once within the minute');
+  await fr.orgAccessFor(session, 'other-org');
+  assert.ok(calls.length > first, 'another organization is read');
+  const other = sessions.create('user:other', { accessToken: 'tok-2', tokenEndpoint: 'http://factory.test/token', clientId: 'c', resource: 'r' } as never);
+  const before = calls.length;
+  await fr.orgAccessFor(other, 'widget-co');
+  assert.ok(calls.length > before, 'another session is read');
+  t += 61_000;
+  const again = calls.length;
+  await fr.orgAccessFor(session, 'widget-co');
+  assert.ok(calls.length > again, 'read again after a minute');
+});
+
+test('an organization name with a trailing hyphen is refused on the client and the server', async () => {
+  const js = await (await import('node:fs/promises')).readFile(new URL('../src/ui/flow-client.js', import.meta.url), 'utf8');
+  const clientOrg = new RegExp(/var ORG = \/(.*)\/;/.exec(js)![1]!);
+  for (const bad of ['acme-', '-acme', 'ac--me-', 'a'.repeat(40)]) assert.equal(clientOrg.test(bad), false, bad);
+  for (const good of ['acme', 'widget-co', 'a1-b2-c3', 'a'.repeat(39)]) assert.equal(clientOrg.test(good), true, good);
+  const { validateSettings } = await import('../src/admin/schema.ts');
+  assert.match(validateSettings({ new_product: { github_org: 'acme-' } }).join('\n'), /GitHub organization/);
+  assert.deepEqual(validateSettings({ new_product: { github_org: 'widget-co' } }), []);
 });

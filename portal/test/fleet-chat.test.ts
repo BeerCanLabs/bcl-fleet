@@ -78,9 +78,11 @@ function page() {
 
 // ---------------------------------------------------------------- the portal and the chat
 
-async function startChat(opts: { products?: boolean } = {}) {
+type OrgItem = { id: string; label: string; state: string; detail: string };
+async function startChat(opts: { products?: boolean; saved?: Record<string, unknown>; stored?: (settings: unknown) => unknown; orgAccess?: (org: string) => OrgItem } = {}) {
   const registry = new InMemoryProductRegistry();
   const settings = new InMemoryAdminSettingsStore();
+  if (opts.saved) await settings.put(opts.saved as never, 'user:admin');
   if (opts.products) await registry.register({ name: 'Widget Shop', repos: ['acme/widget-shop'], techLead: 'user:admin', pm: 'user:admin', owner: 'user:admin' }, 1);
   const server = createPortal({
     registry, configs: new InMemoryConfigStore(), adminSettings: settings, apps: [], inspector: unconfiguredInspector,
@@ -98,11 +100,21 @@ async function startChat(opts: { products?: boolean } = {}) {
   const pageFetch = async (path: string, init: RequestInit = {}) => {
     pending += 1;
     calls.push(`${init.method ?? 'GET'} ${path}`);
+    const org = /^\/portal-api\/github-org-access\?org=(.*)$/.exec(path);
+    if (org && opts.orgAccess) {
+      pending -= 1;
+      const name = decodeURIComponent(org[1]!);
+      return new Response(JSON.stringify({ org: name, item: opts.orgAccess(name) }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
     try {
       return await fetch(base + path, { ...init, redirect: 'manual', headers: { ...(init.headers as Record<string, string>), cookie } });
     } finally { pending -= 1; }
   };
   const store = new Map<string, string>();
+  if (opts.stored) {
+    const ctx = await (await fetch(base + '/portal-api/guided-setup', { headers: { cookie } })).json() as { settings: unknown };
+    store.set('portal-setup:user:admin', JSON.stringify(opts.stored(ctx.settings)));
+  }
   const sessionStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } };
   const p = page();
   const src = await readFile(new URL('../src/ui/flow-client.js', import.meta.url), 'utf8');
@@ -137,7 +149,7 @@ async function startChat(opts: { products?: boolean } = {}) {
   };
   const recap = () => p.log.querySelectorAll('div.recap').filter((c) => c.querySelector('button.save') || c.querySelector('ul.status')).pop()!;
   await settle();
-  return { server, settings, p, calls, chipLabels, chipEls, messages, lastSaid, click, fill, recap, settle, close: () => server.close() };
+  return { server, base, cookie, store, settings, p, calls, chipLabels, chipEls, messages, lastSaid, click, fill, recap, settle, close: () => server.close() };
 }
 
 test('the fleet chat asks only what the fleet can\'t decide, shows its defaults in plain words, and leads to the next setup step', async () => {
@@ -204,13 +216,20 @@ test('the fleet chat asks only what the fleet can\'t decide, shows its defaults 
     assert.equal(saved.company_name, 'Acme');
     assert.equal(saved.new_product.github_org, 'acme');
     assert.equal(saved.new_product.repo_name_rule, 'app-{scope_id}');
-    assert.equal(saved.cloud.environment, 'dev');
-    assert.equal(saved.new_product.repo_visibility, 'private');
-    assert.deepEqual(saved.new_product.board_columns, ['Backlog', 'Ready', 'In progress', 'In review', 'Done']);
+    // A setting equal to its fleet default is saved empty, so a later change to the defaults reaches this fleet;
+    // the server fills it on read.
+    assert.equal(saved.cloud.environment, '');
+    assert.equal(saved.new_product.repo_visibility, '');
+    assert.deepEqual(saved.new_product.board_columns, []);
+    assert.equal(saved.new_product.board_title_rule, '');
     assert.deepEqual(saved.new_product.required_checks, []);
     assert.deepEqual(saved.draft, { answer: 'want-to-adopt', drafting_table: 'acme/widget-drafting-table' });
 
     // Readiness: plain detail text, and chips that lead to the next setup step.
+    const read = await (await fetch(c.base + '/portal-api/fleet-settings', { headers: { cookie: c.cookie } })).json() as { settings: { cloud: { environment: string }; new_product: { board_columns: string[]; repo_name_rule: string } } };
+    assert.equal(read.settings.cloud.environment, 'dev');
+    assert.deepEqual(read.settings.new_product.board_columns, ['Backlog', 'Ready', 'In progress', 'In review', 'Done']);
+    assert.equal(read.settings.new_product.repo_name_rule, 'app-{scope_id}', 'a chosen value is kept');
     const status = c.p.log.querySelectorAll('ul.status').pop()!;
     assert.doesNotMatch(status.textContent, /GA gap/);
     assert.match(status.textContent, /Fleet can reach the GitHub organization acme/);
@@ -245,5 +264,90 @@ test('already adopted DRAFT asks which repo holds the drafting table, accepts ow
     await c.settle();
     // A product exists, so Thanos's product environment is offered.
     assert.ok(c.chipLabels().includes("Set up Thanos's environment for a product"), c.chipLabels().join(' | '));
+  } finally { c.close(); }
+});
+
+const savedFleet = {
+  company_name: 'Acme',
+  cloud: { target: 'aws', region: 'us-east-1', environment: '' },
+  new_product: { github_org: 'acme', backlog_tool: 'github' },
+  draft: { answer: 'want-to-adopt', drafting_table: 'acme/acme-drafting-table' },
+};
+const recapOf = (c: Awaited<ReturnType<typeof startChat>>) => c.recap().textContent;
+const change = async (c: Awaited<ReturnType<typeof startChat>>, key: string) => {
+  c.recap().querySelector(`button[data-change="${key}"]`)!.click();
+  await c.settle();
+};
+
+test('changing the cloud from the recap asks the region again and goes back to the recap', async () => {
+  const c = await startChat({ saved: savedFleet, stored: (settings) => ({ step: 'fleet:recap', f: settings, fBase: JSON.stringify(settings) }) });
+  try {
+    assert.ok(c.recap(), 'the kept recap is shown');
+    await change(c, 'cloud');
+    await c.click('Google Cloud (GCP)');
+    assert.match(c.lastSaid(), /Which region/);
+    await c.click('europe-west1');
+    const text = recapOf(c);
+    assert.match(text, /Google Cloud \(GCP\)/);
+    assert.match(text, /europe-west1/);
+    assert.doesNotMatch(c.lastSaid(), /In which GitHub organization|company's name/);
+  } finally { c.close(); }
+});
+
+test('changing the organization clears a drafting table in the old one and proposes the new one again', async () => {
+  const c = await startChat({ saved: savedFleet, stored: (settings) => ({ step: 'fleet:recap', f: settings, fBase: JSON.stringify(settings) }) });
+  try {
+    await change(c, 'org');
+    assert.equal(await c.fill('widget-co'), '');
+    assert.match(c.lastSaid(), /I suggest widget-co\/acme-drafting-table\./);
+    assert.ok(!c.chipLabels().some((l) => /acme\/acme-drafting-table/.test(l)), 'the old drafting table is not offered');
+    await c.click('Use "widget-co/acme-drafting-table"');
+    const text = recapOf(c);
+    assert.match(text, /widget-co\/acme-drafting-table/);
+    assert.doesNotMatch(text, /acme\/acme-drafting-table/);
+  } finally { c.close(); }
+});
+
+test('an organization the fleet cannot reach is not written into the answers unless the admin uses it anyway', async () => {
+  const notReady = (org: string): OrgItem => ({ id: 'github-org', label: 'x', state: 'not-ready', detail: `Not ready: all six fleet agents: its GitHub App is installed on acme, not on ${org}.` });
+  const c = await startChat({ saved: savedFleet, orgAccess: notReady, stored: (settings) => ({ step: 'fleet:recap', f: settings, fBase: JSON.stringify(settings) }) });
+  try {
+    await change(c, 'org');
+    await c.fill('typo-org');
+    assert.match(c.messages().join('\n'), /The fleet can't reach typo-org yet/);
+    await c.click('Enter another organization');
+    assert.equal(c.chipLabels()[0], 'Keep "acme"', 'the unverified organization was not kept');
+    await c.fill('typo-org');
+    await c.click('Use "typo-org" anyway');
+    await c.click('Use "typo-org/acme-drafting-table"');
+    assert.match(recapOf(c), /GitHub organizationtypo-org/);
+  } finally { c.close(); }
+});
+
+test('a session draft is not resumed over settings someone saved since; the chat says so and starts again', async () => {
+  const c = await startChat({
+    saved: savedFleet,
+    stored: (settings) => {
+      const old = JSON.parse(JSON.stringify(settings)) as { company_name: string };
+      const draft = { ...old, company_name: 'Old Draft Name' };
+      return { step: 'fleet:recap', f: draft, fBase: JSON.stringify({ ...old, company_name: 'Before Someone Saved' }) };
+    },
+  });
+  try {
+    assert.ok(c.messages().some((m) => /saved since you started these answers, so I'm starting again from what is saved now/.test(m)), c.messages().join('\n'));
+    assert.match(c.lastSaid(), /What is the company's name\?/);
+    assert.equal(c.chipLabels()[0], 'Keep "Acme"', 'the saved company name, not the stale draft');
+    assert.ok(!c.p.log.textContent.includes('Old Draft Name'));
+  } finally { c.close(); }
+});
+
+test('a session draft started from the settings still saved is resumed as it was', async () => {
+  const c = await startChat({
+    saved: savedFleet,
+    stored: (settings) => ({ step: 'fleet:recap', f: { ...(settings as object), company_name: 'Acme Renamed' }, fBase: JSON.stringify(settings) }),
+  });
+  try {
+    assert.ok(c.messages().some((m) => /I still have the answers from this session/.test(m)));
+    assert.match(recapOf(c), /Acme Renamed/);
   } finally { c.close(); }
 });

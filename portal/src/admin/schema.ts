@@ -117,6 +117,32 @@ export function withFleetDefaults(settings: FleetAdminSettings): FleetAdminSetti
   };
 }
 
+/**
+ * A submitted settings document with every setting that equals its fleet default made empty, so the saved settings
+ * hold only what the admin chose and a later change to a default reaches this fleet too. The schema has no separate
+ * "unset", so empty means "use the fleet default"; withFleetDefaults fills it on read. Anything that is not a plain
+ * object is returned as it is, for validation to refuse.
+ */
+export function withoutFleetDefaults(input: unknown): unknown {
+  if (!isPlainObject(input)) return input;
+  const d = FLEET_SETTING_DEFAULTS;
+  const out: Record<string, unknown> = { ...input };
+  if (isPlainObject(input.cloud)) {
+    const c = { ...input.cloud };
+    if (str(c.environment) === d.environment) c.environment = '';
+    out.cloud = c;
+  }
+  if (isPlainObject(input.new_product)) {
+    const n: Record<string, unknown> = { ...input.new_product };
+    for (const k of ['repo_name_rule', 'repo_visibility', 'board_title_rule', 'jira_project_key_rule'] as const) {
+      if (str(n[k]) === d[k]) n[k] = '';
+    }
+    if (n.board_columns !== undefined && list(n.board_columns).join('|') === d.board_columns.join('|')) n.board_columns = [];
+    out.new_product = n;
+  }
+  return out;
+}
+
 /** Human labels used when a brand-new product setup names a missing setting. */
 export const SETTING_LABELS: Record<string, string> = {
   company_name: 'Company name',
@@ -133,7 +159,7 @@ export const SETTING_LABELS: Record<string, string> = {
   'new_product.jira_project_key_rule': 'Jira project key rule',
 };
 
-const ORG = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const ORG = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const BOARD = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/projects\/[1-9][0-9]{0,8}$/;
 const SLUG = /^[a-z][a-z0-9-]{0,62}$/;

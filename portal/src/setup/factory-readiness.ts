@@ -61,6 +61,9 @@ interface AppRead { role: string; name: string; id: string; ambiguous?: string[]
 /** What an agent in state PENDING_BUDGET waits for, said once for every agent that shares it. */
 const BUDGET_WAIT = 'waiting for the fleet budget';
 
+/** How long the chat's organization access check is reused for one session and organization. */
+export const ORG_ACCESS_TTL_MS = 60_000;
+
 /**
  * One phrase per distinct problem, naming every agent that shares it, so six agents with the same problem are
  * named once ("all six fleet agents are waiting for the fleet budget") rather than six times.
@@ -104,6 +107,7 @@ export class FactoryReadiness {
   private readonly timeoutMs: number;
   private readonly now: () => number;
   private readonly hostCompany: string;
+  private readonly orgCache = new Map<string, { at: number; item: ReadinessItem }>();
 
   constructor(opts: FactoryReadinessOptions) {
     this.apiOrigin = new URL(opts.factoryUrl).origin;
@@ -157,6 +161,17 @@ export class FactoryReadiness {
   async orgAccessFor(session: PortalSession | null, org: string): Promise<ReadinessItem> {
     const grant = session?.factoryGrant;
     if (!session || !grant) return orgAccessNotChecked(org, 'the portal has no factory authorization for you; sign in with the Agent Factory to check the factory.');
+    // One factory read per session and organization for about a minute, so repeated picks do not read again.
+    const key = session.id + '\u0000' + org.toLowerCase();
+    const hit = this.orgCache.get(key);
+    if (hit && this.now() - hit.at < ORG_ACCESS_TTL_MS) return hit.item;
+    const item = await this.orgAccessRead(session, grant, org);
+    for (const [k, v] of this.orgCache) if (this.now() - v.at >= ORG_ACCESS_TTL_MS) this.orgCache.delete(k);
+    this.orgCache.set(key, { at: this.now(), item });
+    return item;
+  }
+
+  private async orgAccessRead(session: PortalSession, grant: FactoryGrant, org: string): Promise<ReadinessItem> {
     const call = (path: string) => this.call(session, grant, path);
     const list = await call('/api/v1/registry/agents');
     if (!list || list.status !== 200 || !agentListOf(list.body)) {
@@ -197,26 +212,38 @@ export class FactoryReadiness {
       if (a.status !== 200) return { ...base, result: 'unknown', reason: `the factory ${a.status === 401 || a.status === 403 ? 'refused to show' : 'could not report'} its GitHub App (HTTP ${a.status})` };
       const b = rec(a.body);
       if (Array.isArray(b.owners)) {
+        // The factory's list_github_app_installations answer (agent-factory, control-plane github-app-install.ts):
+        // { configured, owners: [{ org, installed, error?, repositorySelection?: 'all' | 'selected', repositories, truncated? }] }.
         if (b.configured === false) return { ...base, result: 'no-app', reason: 'no GitHub App yet' };
-        const owners = b.owners.map(rec).filter((o) => o.installed !== false);
-        if (!owners.length) return { ...base, result: 'no-app', reason: 'its GitHub App is not installed yet' };
-        if (owners.some((o) => String(o.org ?? '').toLowerCase() === want)) return { ...base, result: 'reaches', reason: '' };
-        const orgs = owners.map((o) => String(o.org ?? '')).filter(Boolean);
-        if (orgs.length !== owners.length) return { ...base, result: 'unknown', reason: "the factory did not name every organization its GitHub App is installed on" };
-        return { ...base, result: 'elsewhere', reason: `its GitHub App is installed on ${[...new Set(orgs)].join(', ')}, not on ${org}` };
+        const all = b.owners.map(rec);
+        const here = all.filter((o) => String(o.org ?? '').toLowerCase() === want);
+        if (!here.length) {
+          const live = all.filter((o) => o.installed !== false);
+          if (!live.length) return { ...base, result: 'no-app', reason: 'its GitHub App is not installed yet' };
+          const orgs = live.map((o) => String(o.org ?? '')).filter(Boolean);
+          if (orgs.length !== live.length) return { ...base, result: 'unknown', reason: 'the factory did not name every organization its GitHub App is installed on' };
+          return { ...base, result: 'elsewhere', reason: `its GitHub App is installed on ${[...new Set(orgs)].join(', ')}, not on ${org}` };
+        }
+        if (here.some((o) => o.installed === true && o.repositorySelection === 'all' && typeof o.error !== 'string')) return { ...base, result: 'reaches', reason: '' };
+        if (here.some((o) => o.installed === true && o.repositorySelection === 'selected')) {
+          return { ...base, result: 'elsewhere', reason: 'the app is installed on some repos only; new repos need it on the whole organization' };
+        }
+        if (here.every((o) => o.installed === false && (o.error === 'not_installed' || o.error === 'github_app_missing' || o.error === undefined))) {
+          return { ...base, result: 'no-app', reason: `its GitHub App is not installed on ${org} yet` };
+        }
+        const err = here.map((o) => (typeof o.error === 'string' ? o.error : '')).find(Boolean);
+        return { ...base, result: 'unknown', reason: err ? `the factory could not read its installation on ${org} (${err})` : `the factory did not say whether its GitHub App covers all of ${org}` };
       }
-      const repos = Array.isArray(b.repositories) ? b.repositories : Array.isArray(b.installedRepos) ? b.installedRepos : null;
-      if (repos) {
-        const names = repos.map((x) => (typeof x === 'string' ? x : String(rec(x).full_name ?? rec(x).name ?? '')));
-        if (names.some((n) => n.toLowerCase().startsWith(want + '/'))) return { ...base, result: 'reaches', reason: '' };
-        return { ...base, result: 'unknown', reason: `the factory's answer for its GitHub App does not show ${org}` };
+      // An older answer lists repositories only, so it cannot say the app covers the whole organization.
+      if (Array.isArray(b.repositories) || Array.isArray(b.installedRepos)) {
+        return { ...base, result: 'unknown', reason: `the factory's answer does not say whether its GitHub App covers all of ${org}` };
       }
       return { ...base, result: 'unknown', reason: "the factory's answer for its GitHub App was not understood" };
     });
     const label = orgAccessLabel(org);
     const item = (state: ReadinessItem['state'], detail: string): ReadinessItem => ({ id: 'github-org', label, state, detail, gap: GITHUB_APPS_GAP });
     if (results.every((r) => r.result === 'reaches')) {
-      return item('ready', `Ready: all six fleet agents' GitHub Apps are installed on ${org}.`);
+      return item('ready', `Ready: all six fleet agents' GitHub Apps are installed on all of ${org}.`);
     }
     if (results.every((r) => r.result === 'no-app')) {
       return item('not-checked', `Not checked yet: I'll check that the fleet can reach ${org} once its GitHub Apps are installed.`);

@@ -4,7 +4,7 @@
 (function () {
   var REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
   var HANDLE = /^[A-Za-z0-9][A-Za-z0-9._@:-]{0,99}$/;
-  var ORG = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+  var ORG = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
   var SLUG = /^[a-z][a-z0-9-]{0,62}$/;
   var BRANCH = /^[A-Za-z0-9][A-Za-z0-9._\/-]{0,99}$/;
   var BOARD = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/projects\/[1-9][0-9]{0,8}$/;
@@ -23,6 +23,7 @@
   var ctx = null;
   var a = freshProduct();
   var f = null; // fleet configuration draft (admin only)
+  var fBase = null; // the saved settings, as JSON, that the draft started from
   var step = null, sub = null, busy = false, changing = false;
 
   function freshProduct() {
@@ -186,7 +187,7 @@
   }
   function storeKey() { return 'portal-setup:' + ((ctx && ctx.principal) || ''); }
   function saveAnswers() {
-    try { sessionStorage.setItem(storeKey(), JSON.stringify({ a: a, step: step, sub: sub, f: f })); } catch (e) { /* private mode */ }
+    try { sessionStorage.setItem(storeKey(), JSON.stringify({ a: a, step: step, sub: sub, f: f, fBase: fBase })); } catch (e) { /* private mode */ }
   }
   function loadAnswers() {
     try { return JSON.parse(sessionStorage.getItem(storeKey()) || 'null'); } catch (e) { return null; }
@@ -250,6 +251,18 @@
     if (!n.board_columns || !n.board_columns.length) n.board_columns = FLEET_DEFAULTS.board_columns.slice();
     if (!n.jira_project_key_rule) n.jira_project_key_rule = FLEET_DEFAULTS.jira_project_key_rule;
     if (!n.required_checks) n.required_checks = [];
+    return s;
+  }
+
+  // A setting equal to its fleet default is saved empty, so a later change to the defaults reaches this fleet too.
+  // The server fills empty settings from the defaults when it reads them (withFleetDefaults).
+  function withoutFleetDefaults(s) {
+    var n = s.new_product || {};
+    if (s.cloud && s.cloud.environment === FLEET_DEFAULTS.environment) s.cloud.environment = '';
+    ['repo_name_rule', 'repo_visibility', 'board_title_rule', 'jira_project_key_rule'].forEach(function (k) {
+      if (n[k] === FLEET_DEFAULTS[k]) n[k] = '';
+    });
+    if ((n.board_columns || []).join('|') === FLEET_DEFAULTS.board_columns.join('|')) n.board_columns = [];
     return s;
   }
 
@@ -387,7 +400,7 @@
     var before = f.cloud.target;
     f.cloud.target = c;
     if (before !== c && f.cloud.region && REGIONS[c] && REGIONS[c].indexOf(f.cloud.region) < 0) {
-      changing = false;
+      // A change from the recap goes back to the recap once the region is answered.
       f.cloud.region = '';
       return askFleet('region');
     }
@@ -415,8 +428,20 @@
   // After the admin names the organization, check that the fleet can reach it, through the fleet's GitHub Apps in the
   // factory (docs/guided-setup.md, "The fleet admin's GitHub organization is checked through the fleet's GitHub Apps").
   // Access is never claimed unless the factory confirmed it.
-  async function orgChosen(v) {
+  // The organization is written into the answers only once it is accepted: after the check, or "Use anyway".
+  // A drafting table in the old organization is cleared, and the new organization's one is proposed again.
+  function commitOrg(v) {
+    var before = f.new_product.github_org;
     f.new_product.github_org = v;
+    var table = f.draft.drafting_table || '';
+    var moved = !!before && before.toLowerCase() !== v.toLowerCase() && table.split('/')[0].toLowerCase() === before.toLowerCase();
+    if (moved) f.draft.drafting_table = '';
+    var adopted = f.draft.answer === 'already-adopted' || f.draft.answer === 'want-to-adopt';
+    // From the recap, go straight to the drafting table again; on the first pass it is asked later anyway.
+    if (moved && adopted && changing) return askFleet('draftingTable');
+    fleetNext('org');
+  }
+  async function orgChosen(v) {
     busy = true;
     clearAnswers();
     var r = await api('GET', '/portal-api/github-org-access?org=' + encodeURIComponent(v));
@@ -424,25 +449,25 @@
     var item = r.status === 200 && r.body ? r.body.item : null;
     if (!item) {
       say('I couldn\'t check ' + v + ' just now. The readiness list checks it again after you save.');
-      return fleetNext('org');
+      return commitOrg(v);
     }
     if (item.state === 'ready') {
-      say('The fleet can reach ' + v + ': every fleet agent\'s GitHub App is installed on it.');
-      return fleetNext('org');
+      say('The fleet can reach ' + v + ': every fleet agent\'s GitHub App is installed on the whole organization.');
+      return commitOrg(v);
     }
     var why = String(item.detail || '').replace(/^Not (checked|ready)( yet)?: /, '');
     if (item.state === 'not-ready') {
       say('The fleet can\'t reach ' + v + ' yet: ' + why, { cls: 'warn' });
-      say('Check the name. If it is right, install the fleet\'s GitHub Apps on ' + v + '.');
+      say('Check the name. If it is right, install the fleet\'s GitHub Apps on all of ' + v + '.');
       chips([
-        { label: 'Use "' + v + '" anyway', go: function () { fleetNext('org'); } },
+        { label: 'Use "' + v + '" anyway', go: function () { commitOrg(v); } },
         { label: 'Enter another organization', go: function () { askFleet('org'); } },
       ]);
       markAsk();
       return;
     }
     say(/^I'll check/.test(why) ? why : 'I can\'t confirm that the fleet can reach ' + v + ' yet: ' + why + ' The readiness list shows it.');
-    fleetNext('org');
+    commitOrg(v);
   }
   FLEET.org = {
     ask: function () {
@@ -615,7 +640,8 @@
   }
 
   function startFleetConfig() {
-    f = applyFleetDefaults(JSON.parse(JSON.stringify(ctx.settings)));
+    fBase = JSON.stringify(ctx.settings);
+    f = applyFleetDefaults(JSON.parse(fBase));
     changing = false;
     openAdvanced = false;
     say('Let\'s set up the fleet configuration. I only ask what the fleet can\'t decide; you can change its defaults at the end.');
@@ -677,7 +703,7 @@
     busy = true;
     var btn = ev && ev.currentTarget;
     if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
-    var payload = JSON.parse(JSON.stringify(f));
+    var payload = withoutFleetDefaults(JSON.parse(JSON.stringify(f)));
     delete payload.updated;
     var r = await api('PUT', '/portal-api/fleet-settings', payload);
     busy = false;
@@ -686,6 +712,7 @@
       ctx.settings = r.body.settings;
       ctx.readiness = r.body.readiness;
       f = null;
+      fBase = null;
       openAdvanced = false;
       try { sessionStorage.removeItem(storeKey()); } catch (e) { /* ignore */ }
       await refreshContext();
@@ -1139,7 +1166,7 @@
   }
   function saveEnvState() {
     step = 'env:' + (ev ? ev.q : 'start');
-    try { sessionStorage.setItem(storeKey(), JSON.stringify({ a: a, step: step, sub: sub, f: f, ev: ev })); } catch (e) { /* private mode */ }
+    try { sessionStorage.setItem(storeKey(), JSON.stringify({ a: a, step: step, sub: sub, f: f, fBase: fBase, ev: ev })); } catch (e) { /* private mode */ }
   }
   function envAsk(q) {
     ev.q = q;
@@ -1341,8 +1368,16 @@
   function resume(saved) {
     a = saved.a || freshProduct();
     f = saved.f || null;
-    say('I still have the answers from this session.');
+    fBase = saved.fBase || null;
     var s = saved.step || '';
+    // A fleet configuration draft from this session is used only while the saved settings are the ones it started
+    // from. If someone saved the fleet configuration since, start again from what is saved, so nothing is overwritten.
+    if (s.indexOf('fleet:') === 0 && ctx.isAdmin && f && fBase !== JSON.stringify(ctx.settings)) {
+      say(fBase ? 'The fleet configuration was saved since you started these answers, so I\'m starting again from what is saved now.'
+        : 'I can\'t tell whether the fleet configuration was saved since you started these answers, so I\'m starting again from what is saved now.', { cls: 'warn' });
+      return startFleetConfig();
+    }
+    say('I still have the answers from this session.');
     if (s.indexOf('fleet:') === 0 && ctx.isAdmin && f) {
       applyFleetDefaults(f);
       var k = s.slice(6);

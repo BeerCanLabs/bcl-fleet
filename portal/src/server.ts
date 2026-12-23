@@ -78,7 +78,7 @@ import { FactoryGitHubApps } from './github/factory-installations.ts';
 import { assertNoSecrets } from './secrets/detect.ts';
 import { type AdminSettingsStore, FileAdminSettingsStore, InMemoryAdminSettingsStore } from './admin/store.ts';
 import { MemoryFleetSettingsStore, type FleetSettingsStore } from './setup/settings.ts';
-import { fillSettings, withFleetDefaults } from './admin/schema.ts';
+import { fillSettings, withFleetDefaults, withoutFleetDefaults } from './admin/schema.ts';
 import { configuredAppsText, fleetReadiness, orgAccessNotChecked, setupChoices, type ReadinessItem } from './setup/guided.ts';
 import { FactoryReadiness } from './setup/factory-readiness.ts';
 import { fleetStateDir, productEnvironmentView, saveProductEnvironment, thanosAndTessaReadiness } from './setup/thanos-env.ts';
@@ -249,7 +249,7 @@ const FLOW_MASCOT = readFileSync(new URL('./ui/flow-mascot.webp', import.meta.ur
 
 const HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9._@:-]{0,99}$/;
 const SCOPE_RE = /^[a-z0-9][a-z0-9-]*$/;
-const GITHUB_ORG_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const GITHUB_ORG_RE = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 
 /** The largest request body the portal reads. */
 const MAX_BODY_BYTES = 512_000;
@@ -1252,7 +1252,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           if (req.method === 'GET') return send(res, 200, { settings, readiness: await readinessFor(settings, session) });
           if (req.method === 'PUT') {
             try {
-              const saved = await adminStore.put(await jsonBody(req), session.principal);
+              const saved = await adminStore.put(withoutFleetDefaults(await jsonBody(req)), session.principal);
               return send(res, 200, { settings: withFleetDefaults(saved), readiness: await readinessFor(withFleetDefaults(saved), session) });
             } catch (err) {
               const e = err as { code?: string; errors?: string[]; message?: string };
@@ -1695,7 +1695,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (!admin) return send(res, 403, { error: 'forbidden', errors: ['only a fleet admin can read or change the settings'] });
         if (req.method === 'GET') return send(res, 200, settings);
         if (req.method === 'PUT') {
-          const saved = await adminStore.put(await jsonBody(req), session.principal);
+          const saved = await adminStore.put(withoutFleetDefaults(await jsonBody(req)), session.principal);
           return send(res, 200, saved);
         }
         return send(res, 404, { error: 'not_found' });

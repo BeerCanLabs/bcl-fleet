@@ -73,6 +73,13 @@ The drafting table name field takes a bare repo name, which goes in the organiza
 becomes `acme/acme-drafting-table`), or `owner/name`. Anything else gets "Enter a repo name, like
 `<company-slug>-drafting-table`, or owner/name." It never says "A repo is owner/name" for a bare name. Picking
 **Already adopted DRAFT** or **Want to adopt DRAFT** from the recap with no drafting table saved goes on to F7.
+Changing the organization from the recap clears a drafting table whose owner is the old organization and asks F7
+again, proposing the new organization's `<org>/<company-slug>-drafting-table`. Changing the cloud from the recap
+asks the region again when the kept region is not one of the new cloud's, then goes back to the recap.
+
+A fleet configuration draft kept in the browser session is resumed only while the saved settings are the ones it
+started from. If someone saved the fleet configuration since (or the draft does not record what it started from),
+the chat says so and starts again from what is saved, so a stale draft never overwrites a newer save.
 
 ### The organization access check
 
@@ -83,16 +90,24 @@ fleet reaches GitHub only through each fleet agent's GitHub App, so the check re
 agent list and each fleet agent's installations (`GET /api/v1/keymaster/agents/<id>/github-app/installations`),
 with the signed-in fleet admin's own factory authorization. It reads only and never calls GitHub itself.
 
-- Every one of the six apps is installed on the organization: "The fleet can reach `<org>`", and the readiness item
-  is **Ready**.
+- Every one of the six apps is installed on the whole organization (the factory reports `repositorySelection: "all"`
+  for that organization's installation): "The fleet can reach `<org>`", and the readiness item is **Ready**. The
+  fleet creates new repos there, so an installation on selected repos only is **Not ready**: "the app is installed
+  on some repos only; new repos need it on the whole organization". An answer that does not say which repos the
+  installation covers (no `repositorySelection`, an older answer listing repositories only, or an installation the
+  factory could not read from GitHub) is **Not checked**.
 - No fleet agent has a GitHub App installed yet: "I'll check that the fleet can reach `<org>` once its GitHub Apps
   are installed", and the item is **Not checked yet**.
-- An app is installed, but only on other organizations: the chat says the fleet can't reach `<org>` yet, names
-  where the app is installed, and offers **Use "`<org>`" anyway** and **Enter another organization**. The item is
-  **Not ready**.
+- An app is installed, but only on other organizations or only on some repos: the chat says the fleet can't reach
+  `<org>` yet and why, and offers **Use "`<org>`" anyway** and **Enter another organization**. The item is
+  **Not ready**. The organization is written into the answers only once it is accepted (after the check, or with
+  **Use anyway**), never while the check runs.
 - Anything the factory would not confirm (a refused read, an agent it does not have, no factory configured): the
   chat says it can't confirm access yet and why, and the item is **Not checked**. Access is never claimed unless the
-  factory confirmed it. A typo-shaped name is still refused by the format check before any of this.
+  factory confirmed it. A typo-shaped name is still refused by the format check before any of this; the client and
+the server use the same check, `/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/`, which also refuses a
+leading or trailing hyphen. The chat's check is reused for one portal session and organization for about a minute
+(`ORG_ACCESS_TTL_MS`), so picking the same organization again does not read the factory again.
 
 The readiness list carries the same check as **Fleet can reach the GitHub organization `<org>`**.
 
@@ -122,6 +137,11 @@ The defaults fill only empty settings. The chat fills them when it loads the sav
 the same defaults (`withFleetDefaults` in `portal/src/admin/schema.ts`) when it reads the settings, so
 `missingNewProductSettings` and the new-product plan never call a defaulted setting missing. Only the company name,
 cloud target, region, GitHub organization and backlog tool can be missing. Saved values stay as they are.
+
+A setting that equals its fleet default is saved empty. The settings schema has no separate "unset", so empty means
+"use the fleet default": the chat leaves default values out of what it sends, and `PUT /portal-api/fleet-settings`
+also empties any submitted value equal to its default (`withoutFleetDefaults`) before saving. A later change to a
+fleet default therefore reaches fleets that never chose a value of their own; a value the admin chose is kept.
 
 After saving, Flow shows the readiness list. For **Want to adopt DRAFT**, the DRAFT item says the choice is recorded
 and that pulling in the DRAFT installation is still done by the command-line DRAFT setup step
