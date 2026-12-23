@@ -4,8 +4,9 @@
 // and the check that Chuck Finley is available from the factory house staff. Finley is never registered.
 
 import { runFleet } from '../installer/src/command.ts';
+import { requestBody } from '../installer/src/factory.ts';
 import { factoryOrigin } from './factory.ts';
-import { discoverAuth, deviceCodeSignIn, savedSignInCandidates, tokenFromEnv, type SignInIo } from './auth.ts';
+import { savedSignInCandidates, signInInteractively, tokenFromEnv, type SignInIo } from './auth.ts';
 import type { FleetNameConfig } from './config.ts';
 
 export interface InstallIo extends SignInIo {
@@ -46,8 +47,7 @@ export async function installFleet(opts: InstallOptions): Promise<InstallResult>
   }
   let interactiveSignIn = false;
   if (!token) {
-    const discovery = await discoverAuth(origin, fetchImpl);
-    token = await deviceCodeSignIn(discovery, opts.io, fetchImpl);
+    token = await signInInteractively(origin, opts.io, fetchImpl, opts.env);
     interactiveSignIn = true;
   }
   let bearer = token;
@@ -56,14 +56,11 @@ export async function installFleet(opts: InstallOptions): Promise<InstallResult>
   const canFallBack = () => fixedToken === undefined && !interactiveSignIn && savedIndex + 1 < savedCandidates.length;
 
   const sendOnce = async (method: string, path: string, body?: unknown) => {
+    const sent = requestBody(body);
     const res = await fetchImpl(`${origin}${path}`, {
       method,
-      headers: {
-        authorization: `Bearer ${bearer}`,
-        accept: 'application/json',
-        ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
-      },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      headers: { authorization: `Bearer ${bearer}`, accept: 'application/json', ...sent.headers },
+      ...(sent.body !== undefined ? { body: sent.body } : {}),
       redirect: 'error',
       signal: AbortSignal.timeout(15_000),
     });

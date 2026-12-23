@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { runFleet } from '../src/command.ts';
 import { captureIo, tempHome, withFactory } from './helpers.ts';
 import type { FakeFactory } from './fake-factory.ts';
+import { requestBody } from '../src/factory.ts';
 
 const SIX = ['acme-flow', 'acme-cody', 'acme-rev', 'acme-archie', 'acme-tessa', 'acme-thanos'];
 
@@ -11,8 +12,8 @@ function ctxFor(factory: FakeFactory, env: Record<string, string>) {
     env,
     request: async (method: string, path: string, body?: unknown) => {
       const res = await fetch(`${factory.url}${path}`, {
-        method, headers: { authorization: 'Bearer test-token', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
-        body: body !== undefined ? JSON.stringify(body) : undefined,
+        method, headers: { authorization: 'Bearer test-token', ...requestBody(body).headers },
+        body: requestBody(body).body,
       });
       const text = await res.text();
       return { status: res.status, body: text ? JSON.parse(text) : null };
@@ -24,6 +25,8 @@ async function installed(factory: FakeFactory) {
   const ctx = ctxFor(factory, { BCL_FLEET_HOME: tempHome() });
   const io = captureIo();
   await runFleet(['install', '--url', factory.url, '--yes'], io.io, ctx);
+  // The install chooses no model; guided setup does. The fake stands in for that here.
+  factory.chooseModels();
   return ctx;
 }
 

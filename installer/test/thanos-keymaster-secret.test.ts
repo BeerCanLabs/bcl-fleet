@@ -8,12 +8,13 @@ import { buildDefinition, loadPublishedDefinition } from '../src/definition.ts';
 import { keymasterVariableNames } from '../../thanos/src/credentials.ts';
 import { tempHome, withFactory, captureIo } from './helpers.ts';
 import type { FakeFactory } from './fake-factory.ts';
+import { requestBody } from '../src/factory.ts';
 
 function factoryRequest(base: string) {
   return async (method: string, path: string, body?: unknown) => {
     const res = await fetch(`${base}${path}`, {
-      method, headers: { authorization: 'Bearer test-token', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      method, headers: { authorization: 'Bearer test-token', ...requestBody(body).headers },
+      body: requestBody(body).body,
     });
     const text = await res.text();
     return { status: res.status, body: text ? JSON.parse(text) : null };

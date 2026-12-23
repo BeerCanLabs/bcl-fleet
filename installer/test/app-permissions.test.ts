@@ -34,6 +34,7 @@ async function installed(f: FakeFactory, e: NodeJS.ProcessEnv) {
   const first = await oneCommand(f.url, e);
   assert.equal(first.code, 4, first.out);
   for (const r of ROLES) f.grantApp(`acme-${r}`, ['acme/web'], []);
+  f.chooseModels();
 }
 
 function setPerms(f: FakeFactory, role: string, permissions: Record<string, string> | undefined) {

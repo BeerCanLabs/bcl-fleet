@@ -4,12 +4,13 @@ import assert from 'node:assert/strict';
 import { runFleet } from '../src/command.ts';
 import { installFleet } from '../../fleet/install.ts';
 import { tempHome, withFactory, captureIo } from './helpers.ts';
+import { requestBody } from '../src/factory.ts';
 
 function factoryRequest(base: string) {
   return async (method: string, path: string, body?: unknown) => {
     const res = await fetch(`${base}${path}`, {
-      method, headers: { authorization: 'Bearer test-token', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      method, headers: { authorization: 'Bearer test-token', ...requestBody(body).headers },
+      body: requestBody(body).body,
     });
     const text = await res.text();
     return { status: res.status, body: text ? JSON.parse(text) : null };

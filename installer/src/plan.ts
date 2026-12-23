@@ -3,7 +3,7 @@ import { THANOS_CLOUD_CREDENTIALS } from './definition.ts';
 // Pure: no I/O, no secrets.
 
 import { envBudget } from './factory.ts';
-import { chooseModel } from './setup-checks.ts';
+import { approvedModels } from './setup-checks.ts';
 import { assertNoSecrets } from './secrets.ts';
 import { referenceNames } from './cloud.ts';
 import type {
@@ -45,11 +45,9 @@ export function planFleet(opts: {
   lastApplied?: LastApplied;
   factory: string;
   actor: string;
-  /** Factory default model, when the factory reports one. */
-  defaultModel?: string;
-  /** When true, a missing answers.models entry is filled from the catalog (one-command install). */
-  autoModels?: boolean;
 }): FleetPlan {
+  // The install chooses no model (docs/ga.md, "What the install does, and what guided setup does"): each agent's model
+  // is chosen in guided setup in the Product Portal. An agent with no approved catalog model is an open setup step.
   const { definition, answers, catalog, live, factory, actor } = opts;
   assertNoSecrets(answers);
   const roles = selectedRoles(definition, answers);
@@ -64,20 +62,10 @@ export function planFleet(opts: {
   for (const role of definition.roles) {
     const id = ids[role.role]!;
     const liveAgent = live.agents[id];
-    const liveModelNow = liveAgent?.models?.currentModel ?? (typeof liveAgent?.policy.currentModel === 'string' ? liveAgent.policy.currentModel : undefined);
-    const requested = answers.models[role.role];
-    const choice = chooseModel({
-      catalog,
-      defaultModel: opts.defaultModel,
-      current: liveModelNow,
-      requested: opts.autoModels && requested === undefined ? undefined : requested,
-    });
-    const modelId = choice.model;
-    const model = catalogModel(modelId, catalog);
-    if (!modelId || !model) {
-      checks.push({ id: 'models', status: 'fail', detail: `${id} (${role.name}) has no model: ${choice.reason}` });
-    } else {
-      checks.push({ id: 'models', status: 'ok', detail: `${id}: model ${modelId} (${choice.reason})` });
+    const liveModel = liveAgent?.models?.currentModel ?? (typeof liveAgent?.policy.currentModel === 'string' ? liveAgent.policy.currentModel : undefined);
+    const hasModel = Boolean(liveModel && approvedModels(catalog).some((m) => m.id === liveModel));
+    if (!hasModel) {
+      items.push({ op: 'needs', kind: 'model', id, summary: `choose a model for ${id} (${role.name}) in guided setup`, approver: 'fleet admin, in guided setup in the Product Portal' });
     }
 
     const routes = [...new Set([...role.routes, ...answers.chatSurfaces.map((s) => definition.chatSurfaces.find((c) => c.id === s)?.route ?? s)])];
@@ -90,12 +78,7 @@ export function planFleet(opts: {
     const budget = envBudget(Object.entries(env).map(([name, value]) => ({ name, value })));
     if (budget.overBudget) checks.push({ id: 'env-budget', status: 'fail', detail: `${id}: policy env is over the factory budget` });
 
-    const desiredPolicy = {
-      routes, wakeAgents, subagents, env,
-      models: modelId ? [modelId] : [],
-      currentModel: modelId,
-      primaryModel: modelId,
-    };
+    const desiredPolicy = { routes, wakeAgents, subagents, env };
 
     if (!liveAgent) {
       items.push({ op: 'create', kind: 'agent', id, summary: `create ${role.name} (${id})` });
@@ -104,7 +87,6 @@ export function planFleet(opts: {
         record: { id, name: role.name, soul: role.soul, memory: { archetype: 'purpose-built' }, roles: [] },
         policy: desiredPolicy,
       });
-      if (modelId) writes.push({ kind: 'models', id, role: role.role, models: { currentModel: modelId, models: [modelId] } });
     } else {
       const livePolicy = liveAgent.policy ?? {};
       const changed = !sameSet(livePolicy.routes, routes)
@@ -121,19 +103,20 @@ export function planFleet(opts: {
         items.push({ op: 'update', kind: 'name', id, summary: `set display name ${role.name} on ${id}` });
         writes.push({ kind: 'name', id, role: role.role, name: role.name });
       }
-      const liveModel = liveAgent.models?.currentModel ?? (typeof livePolicy.currentModel === 'string' ? livePolicy.currentModel : undefined);
-      if (modelId && liveModel !== modelId) {
-        items.push({ op: 'update', kind: 'models', id, summary: `set model ${modelId} on ${id}` });
-        writes.push({ kind: 'models', id, role: role.role, models: { currentModel: modelId, models: [...new Set([...(liveAgent.models?.models ?? []), modelId])] } });
-      }
     }
 
-    nextApplied.agents[id] = { routes, wakeAgents, subagents, env, model: modelId };
+    nextApplied.agents[id] = { routes, wakeAgents, subagents, env };
 
     const haveSkills = new Map((liveAgent?.skills ?? []).map((s) => [s.id, s.version]));
     for (const s of role.skills) {
       if (haveSkills.get(s.id) === s.version) continue;
       items.push({ op: 'needs', kind: 'skill-adoption', id, summary: `adopt ${s.id} ${s.version} on ${id}`, approver: 'person holding skills.adopt.decide' });
+      // A skill must be in the factory's skill catalog before an agent can adopt it, so the install registers the
+      // fleet's package for it first (once per skill version), then asks for the adoption.
+      if (!writes.some((w) => w.kind === 'skill-register' && w.skill?.id === s.id && w.skill.version === s.version)) {
+        items.push({ op: 'create', kind: 'skill-package', id: `${s.id}@${s.version}`, summary: `register the ${s.id} ${s.version} skill package in the factory catalog, unless it is there` });
+        writes.push({ kind: 'skill-register', id: `${s.id}@${s.version}`, skill: s });
+      }
       writes.push({ kind: 'skill-adopt', id, role: role.role, skill: s });
     }
 
@@ -246,5 +229,5 @@ export function renderPlan(plan: FleetPlan): string {
 }
 
 export function isEmptyPlan(plan: FleetPlan): boolean {
-  return plan.writes.filter((w) => w.kind !== 'skill-adopt').length === 0 && plan.writes.every((w) => w.kind !== 'agent-create' && w.kind !== 'policy' && w.kind !== 'models' && w.kind !== 'helper-create');
+  return plan.writes.every((w) => w.kind === 'skill-adopt' || w.kind === 'skill-register');
 }

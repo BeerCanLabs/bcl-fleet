@@ -11,6 +11,7 @@ import { runFleet } from '../src/command.ts';
 import { installFleet } from '../../fleet/install.ts';
 import { captureIo, tempHome, withFactory } from './helpers.ts';
 import type { FakeFactoryOptions } from './fake-factory.ts';
+import { requestBody } from '../src/factory.ts';
 
 const installerCli = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
 const fleetCli = fileURLToPath(new URL('../../fleet/cli.ts', import.meta.url));
@@ -118,8 +119,8 @@ test('factory fleet install --json: a failed skill adoption prints the reason on
     const code = await runFleet(['install', '--url', factory.url, '--yes', '--json'], cap.io, {
       request: async (method, path, body) => {
         const res = await fetch(`${factory.url}${path}`, {
-          method, headers: { authorization: 'Bearer test-token', accept: 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
-          body: body !== undefined ? JSON.stringify(body) : undefined,
+          method, headers: { authorization: 'Bearer test-token', accept: 'application/json', ...requestBody(body).headers },
+          body: requestBody(body).body,
         });
         const text = await res.text();
         return { status: res.status, body: text ? JSON.parse(text) : null };

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { runFleet } from '../src/command.ts';
 import { parseFleetArgs } from '../src/args.ts';
 import { captureIo, sampleAnswers, tempHome, withFactory } from './helpers.ts';
+import { requestBody } from '../src/factory.ts';
 
 test('parse install, upgrade and status', () => {
   assert.equal(parseFleetArgs(['install', '--url', 'https://factory.example', '--yes']).command, 'install');
@@ -19,8 +20,8 @@ test('install refuses a person who may not admit agents', async () => {
       env: { BCL_FLEET_HOME: tempHome() },
       request: async (method, path, body) => {
         const res = await fetch(`${factory.url}${path}`, {
-          method, headers: { authorization: 'Bearer test-token', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
-          body: body !== undefined ? JSON.stringify(body) : undefined,
+          method, headers: { authorization: 'Bearer test-token', ...requestBody(body).headers },
+          body: requestBody(body).body,
         });
         return { status: res.status, body: await res.json() };
       },
@@ -63,6 +64,8 @@ test('install plans, applies through the factory API, parks on approvals, and a 
     for (const id of ['acme-flow', 'acme-cody', 'acme-rev', 'acme-archie', 'acme-tessa', 'acme-thanos']) {
       factory.grantApp(id, ['acme/web'], [`github-app-${id.slice(5)}-id`, `github-app-${id.slice(5)}-private-key`, 'discord-bot-token']);
     }
+    // The install chooses no model; guided setup does. The fake stands in for that here.
+    factory.chooseModels();
     const third = captureIo();
     const done = await runFleet(['upgrade', '--url', factory.url, '--yes'], third.io, ctx);
     assert.equal(done, 0, third.stderr + third.stdout);
@@ -95,21 +98,10 @@ test('standalone install discovers auth, signs in with a device code, and plans'
   });
 });
 
-test('interactive install asks for repos, apps, models and chat surfaces', async () => {
+test('interactive install asks for the company, repos and chat surfaces, and nothing about models, budget or GitHub Apps', async () => {
   await withFactory({}, async (factory) => {
     const questions: string[] = [];
-    const answers = [
-      'acme',
-      'acme/web',
-      '', '', '', '', '', '',
-      'model-economy',
-      'model-standard',
-      'model-standard',
-      'model-standard',
-      'model-standard',
-      'model-standard',
-      'discord',
-    ];
+    const answers = ['acme', 'acme/web', 'discord'];
     const cap = captureIo();
     const code = await runFleet(['install', '--url', factory.url, '--plan-only'], cap.io, {
       env: { BCL_FLEET_HOME: tempHome() },
@@ -120,11 +112,9 @@ test('interactive install asks for repos, apps, models and chat surfaces', async
       },
     });
     assert.equal(code, 0, cap.stderr + cap.stdout);
-    assert.ok(questions.some((q) => /Company slug/.test(q)));
-    assert.ok(questions.some((q) => /Target repos/.test(q)));
-    assert.ok(questions.some((q) => /GitHub App/.test(q)));
-    assert.ok(questions.some((q) => /Model for/.test(q)));
-    assert.ok(questions.some((q) => /Chat surfaces/.test(q)));
+    assert.deepEqual(questions.map((q) => q.split(' (')[0]!.replace(/:.*$/, '')), ['Company slug', 'Target repos', 'Chat surfaces to enable']);
+    assert.ok(!questions.some((q) => /model|budget|GitHub App/i.test(q)), questions.join('\n'));
+    assert.doesNotMatch(cap.stdout, /Factory model catalog/);
     assert.equal(factory.writes.length, 0);
   });
 });
@@ -149,8 +139,8 @@ function factoryRequest(base: string) {
   return async (method: string, path: string, body?: unknown) => {
     const res = await fetch(`${base}${path}`, {
       method,
-      headers: { authorization: 'Bearer test-token', accept: 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      headers: { authorization: 'Bearer test-token', accept: 'application/json', ...requestBody(body).headers },
+      body: requestBody(body).body,
     });
     const text = await res.text();
     return { status: res.status, body: text ? JSON.parse(text) : null };

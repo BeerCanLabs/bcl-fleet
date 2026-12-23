@@ -1,58 +1,15 @@
+# Factory skill package manifest (spec: 1). The fleet's own description of this skill (needs, actions,
+# rules, errors) is fleet-skill.yaml, in the format of skills/SKILL_SPEC.md; qa_browser.py serves it to the agent.
+spec: 1
 id: qa-browser
 version: 0.1.0
-summary: Run a story's UI acceptance criteria in a real browser against a preview and report pass or fail per criterion with screenshots and error logs.
-needs:
-  access:
-    github: { permissions: { contents: read, pull_requests: write, issues: read } }
-    secrets: []
-  models: none
-  config: [qa.browser.check_timeout_seconds, qa.browser.run_timeout_seconds]
-inputs:
-  type: object
-  required: [repo, pr, head_sha, story, target_url, allowed_hosts]
-  properties:
-    repo: { type: string, pattern: "^[^/]+/[^/]+$" }
-    pr: { type: integer, minimum: 1 }
-    head_sha: { type: string, pattern: "^[0-9a-f]{40}$" }
-    story: { type: string, description: "Story markdown with a YAML header (process/templates/story.md)" }
-    target_url: { type: string, description: "Preview or non-production URL. Production hosts are refused." }
-    target_kind: { enum: [preview, non-prod] }
-    allowed_hosts: { type: array, items: { type: string }, minItems: 1 }
-    post: { type: boolean, description: "When true, post or update the evidence comment on the pull request." }
-outputs:
-  type: object
-  required: [kind, check, repo, pr, head_sha, target_url, verdict, criteria]
-  properties:
-    kind: { const: qa-result }
-    check: { const: browser }
-    repo: { type: string }
-    pr: { type: integer }
-    head_sha: { type: string }
-    target_url: { type: string }
-    verdict: { enum: [pass, fail, blocked] }
-    criteria:
-      type: array
-      items:
-        type: object
-        required: [id, text, result, evidence]
-        properties:
-          id: { type: string }
-          text: { type: string }
-          result: { enum: [pass, fail, skipped] }
-          evidence:
-            type: object
-            properties:
-              screenshot: { type: string }
-              console_errors: { type: array, items: { type: string } }
-              network_errors: { type: array, items: { type: string } }
-              log: { type: string }
-              reason: { type: string }
-errors:
-  - blocked: the target URL is missing, not on the allow-list, or looks like production
-  - timeout: a check or the whole run exceeded its timeout
-  - secret_rejected: evidence or the PR comment contained a secret-shaped value
-  - preview_unreachable: the preview never loaded
-side_effects:
-  - writes screenshots and error logs under the run's artifact directory
-  - posts or updates one pull-request comment with pass or fail per criterion
-idempotency: keyed by (repo, pr, head_sha, check=browser); a re-run updates the marked comment instead of adding a silent duplicate
+name: QA Browser
+description: "Run a story's UI acceptance criteria in a real browser against a preview and report pass or fail per criterion with screenshots and error logs."
+language: python
+entry: qa_browser
+requires:
+  routes: [github]
+smoke:
+  action: qa_browser_instructions
+  input: {}
+  dryRun: true

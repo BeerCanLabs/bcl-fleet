@@ -1,0 +1,96 @@
+// Map demo d7, "Install sets everything that needs no answer": node fleet/cli.ts, with no terminal and no answers,
+// registers the six agents and the juror, gives each its routes and adopts its skills (registering the fleet's skill
+// packages first), asks nothing about models, budget or GitHub Apps, and a second run changes nothing.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { loadPublishedDefinition, REPO_ROOT } from '../src/definition.ts';
+import { FakeFactory, type FakeFactoryOptions } from './fake-factory.ts';
+import { tempHome } from './helpers.ts';
+
+const definition = loadPublishedDefinition();
+const ids = definition.roles.map((r) => `acme-${r.role}`);
+
+async function oneCommand(url: string, home: string) {
+  return await new Promise<{ status: number | null; out: string }>((resolve) => {
+    // No terminal: standard input is closed, so any question would fail the run instead of waiting.
+    const c = spawn(process.execPath, ['fleet/cli.ts', url], {
+      cwd: REPO_ROOT, stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, BCL_FLEET_HOME: home, FACTORY_TOKEN: 'test-admin-token', FACTORY_OPERATOR_TOKEN: '', BCL_INTENT_MAP_UPDATE: 'off', BCL_FACTORY_DEPLOYMENTS_DIR: `${home}/no-deployments` },
+    });
+    let out = '';
+    c.stdout.on('data', (d) => { out += d; });
+    c.stderr.on('data', (d) => { out += d; });
+    const timer = setTimeout(() => c.kill('SIGKILL'), 60_000);
+    c.on('close', (status) => { clearTimeout(timer); resolve({ status, out }); });
+  });
+}
+
+async function withFake(opts: FakeFactoryOptions, fn: (f: FakeFactory) => Promise<void>) {
+  const f = new FakeFactory({ realSkillShapes: true, ...opts });
+  await f.listen();
+  try { await fn(f); } finally { await f.close(); }
+}
+
+/** The questions the interactive installer asked before (prompts.ts), and any line that ends as a question does. */
+const QUESTION = /\?\s*$|Model for |Company slug|Target repos|GitHub App installs for|[Bb]udget/m;
+
+test('d7: one command on a factory with an empty skill catalog sets up agents, juror, routes and skills, and asks nothing', async () => {
+  await withFake({}, async (f) => {
+    assert.equal(f.catalogSkills.size, 0, 'the factory starts with no fleet skill');
+    const home = tempHome();
+    const first = await oneCommand(f.url, home);
+    assert.notEqual(first.status, null, first.out);
+    assert.notEqual(first.status, 1, first.out);
+    assert.doesNotMatch(first.out, QUESTION);
+    assert.doesNotMatch(first.out, /Factory model catalog/);
+
+    assert.deepEqual([...f.agents.keys()].sort(), [...ids].sort());
+    assert.ok(f.helpers.has('acme-juror'), 'juror helper registered');
+    for (const role of definition.roles) {
+      const a = f.agents.get(`acme-${role.role}`)!;
+      const routes = (a.policy.routes as string[] | undefined) ?? [];
+      assert.ok(routes.includes('github') && routes.includes('models'), `${a.id} routes ${routes.join(', ')}`);
+      assert.deepEqual(a.skills.map((s) => `${s.id}@${s.version}`).sort(), role.skills.map((s) => `${s.id}@${s.version}`).sort(), a.id);
+      // The install chooses no model: that is guided setup.
+      assert.equal(a.models.currentModel, undefined, `${a.id} has no model from the install`);
+    }
+    const wanted = [...new Set(definition.roles.flatMap((r) => r.skills.map((s) => `${s.id}@${s.version}`)))].sort();
+    assert.deepEqual([...f.catalogSkills.keys()].sort(), wanted, 'every skill the agents adopt was registered by the install');
+    assert.equal(f.skillUploads.length, wanted.length, 'each skill version is registered once');
+    assert.equal(f.writes.filter((w) => w.path.endsWith('/models')).length, 0, 'no model write');
+    assert.match(first.out, /choose a model for acme-flow/);
+
+    // Re-running changes nothing.
+    const writes = f.writes.length;
+    const again = await oneCommand(f.url, home);
+    assert.notEqual(again.status, 1, again.out);
+    assert.doesNotMatch(again.out, QUESTION);
+    assert.deepEqual(f.writes.slice(writes), [], again.out);
+    assert.equal(f.skillUploads.length, wanted.length);
+  });
+});
+
+test('d7: on a factory where a new skill version waits for approval, the install registers each once and reports the adoptions as open steps', async () => {
+  await withFake({ approveOnRegister: false }, async (f) => {
+    const home = tempHome();
+    const first = await oneCommand(f.url, home);
+    assert.equal(first.status, 4, first.out);
+    assert.ok([...f.catalogSkills.values()].every((s) => s === 'pending'));
+    assert.match(first.out, /Open step: the factory refused the board-ops skill adoption on acme-flow \(HTTP 409, skill_not_approved\)\. Once a factory admin approves it/);
+    for (const id of ids) assert.deepEqual(f.agents.get(id)!.skills, []);
+    const uploads = f.skillUploads.length;
+    const again = await oneCommand(f.url, home);
+    assert.equal(again.status, 4, again.out);
+    assert.equal(f.skillUploads.length, uploads, 'a registered version is not sent again');
+  });
+});
+
+test('d7: a skill registration the factory refuses is an open step, and the adoption it needs too; the install does not fail', async () => {
+  await withFake({ refuseSkills: ['qa-load'], approveOnRegister: true }, async (f) => {
+    const out = (await oneCommand(f.url, tempHome())).out;
+    assert.match(out, /Open step: the factory did not register the qa-load@0\.1\.0 skill package \(HTTP 422, skill_refused\)/);
+    assert.match(out, /Open step: the factory refused the qa-load skill adoption on acme-tessa \(HTTP 404, not_found\)/);
+    assert.ok(f.agents.get('acme-tessa')!.skills.some((s) => s.id === 'qa'), 'the other skills are adopted');
+  });
+});

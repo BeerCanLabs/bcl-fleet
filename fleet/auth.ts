@@ -1,104 +1,29 @@
-// Admin sign-in for the one-command install. Discovers the factory's auth, then uses a saved
-// token, the factory CLI loopback login, or device code. Tokens are never printed or written.
+// Admin sign-in for the one-command install: a token in the environment, a saved sign-in, or an interactive sign-in
+// through the installer's sign-in (installer/src/auth.ts). Tokens are never printed.
 
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { loadSession } from '../installer/src/store.ts';
+import { discoverAuth as discoverInstallerAuth, signIn as installerSignIn } from '../installer/src/auth.ts';
 import { factoryOrigin } from './factory.ts';
-
-export interface AuthDiscovery {
-  origin: string;
-  issuer: string;
-  deviceAuthorizationEndpoint?: string;
-  tokenEndpoint?: string;
-  loginPath: string;
-}
 
 export interface SignInIo {
   say: (text: string) => void;
   openBrowser?: (url: string) => Promise<void>;
 }
 
-async function getJson(url: string, fetchImpl: typeof fetch): Promise<Record<string, unknown> | null> {
-  try {
-    const res = await fetchImpl(url, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(10_000) });
-    if (!res.ok) return null;
-    const body = await res.json();
-    return body && typeof body === 'object' ? body as Record<string, unknown> : null;
-  } catch {
-    return null;
-  }
-}
-
-export async function discoverAuth(factoryUrl: string, fetchImpl: typeof fetch = fetch): Promise<AuthDiscovery> {
-  const origin = factoryOrigin(factoryUrl);
-  const protectedResource = await getJson(`${origin}/.well-known/oauth-protected-resource`, fetchImpl);
-  const issuer = typeof protectedResource?.authorization_servers === 'object' && Array.isArray(protectedResource.authorization_servers)
-    && typeof protectedResource.authorization_servers[0] === 'string'
-    ? protectedResource.authorization_servers[0]
-    : origin;
-  const meta = await getJson(`${issuer.replace(/\/$/, '')}/.well-known/oauth-authorization-server`, fetchImpl)
-    ?? await getJson(`${issuer.replace(/\/$/, '')}/.well-known/openid-configuration`, fetchImpl)
-    ?? await getJson(`${origin}/.well-known/oauth-authorization-server`, fetchImpl);
-  return {
-    origin,
-    issuer,
-    deviceAuthorizationEndpoint: typeof meta?.device_authorization_endpoint === 'string' ? meta.device_authorization_endpoint : undefined,
-    tokenEndpoint: typeof meta?.token_endpoint === 'string' ? meta.token_endpoint : undefined,
-    loginPath: '/login',
-  };
-}
-
-export async function deviceCodeSignIn(
-  discovery: AuthDiscovery,
-  io: SignInIo,
-  fetchImpl: typeof fetch = fetch,
-  clientId = 'fleet-install',
-): Promise<string> {
-  if (!discovery.deviceAuthorizationEndpoint || !discovery.tokenEndpoint) {
-    throw new Error('this factory does not advertise device-code sign-in');
-  }
-  const start = await fetchImpl(discovery.deviceAuthorizationEndpoint, {
-    method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ client_id: clientId, scope: 'api' }).toString(),
-    redirect: 'error',
-  });
-  if (!start.ok) throw new Error(`device sign-in failed to start (HTTP ${start.status})`);
-  const body = await start.json() as Record<string, unknown>;
-  const deviceCode = typeof body.device_code === 'string' ? body.device_code : '';
-  const userCode = typeof body.user_code === 'string' ? body.user_code : '';
-  const verify = typeof body.verification_uri_complete === 'string'
-    ? body.verification_uri_complete
-    : typeof body.verification_uri === 'string' ? body.verification_uri : '';
-  if (!deviceCode || !userCode || !verify) throw new Error('device sign-in returned an incomplete challenge');
-  io.say(`Sign in as admin at ${verify}`);
-  io.say(`User code: ${userCode}`);
-  if (io.openBrowser) await io.openBrowser(verify).catch(() => undefined);
-
-  const intervalMs = Math.max(1, Number(body.interval) || 5) * 1000;
-  const deadline = Date.now() + Math.max(30, Number(body.expires_in) || 600) * 1000;
-  while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, intervalMs));
-    const poll = await fetchImpl(discovery.tokenEndpoint, {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
-        device_code: deviceCode,
-        client_id: clientId,
-      }).toString(),
-      redirect: 'error',
-    });
-    const tokenBody = await poll.json() as Record<string, unknown>;
-    if (poll.ok && typeof tokenBody.access_token === 'string') return tokenBody.access_token;
-    const err = typeof tokenBody.error === 'string' ? tokenBody.error : '';
-    if (err === 'authorization_pending' || err === 'slow_down') continue;
-    throw new Error(`device sign-in failed (${err || `HTTP ${poll.status}`})`);
-  }
-  throw new Error('device sign-in timed out');
+/**
+ * Interactive admin sign-in (#181): the same sign-in as `node installer/src/cli.ts fleet install`. It discovers how
+ * the factory authenticates and signs in through the browser (the factory login, or OAuth with PKCE, on a loopback
+ * address), or with a device code when the factory offers nothing else. The OAuth and device-code sign-ins register
+ * a client with the factory first; no fixed client id is sent. The session is kept where the installer keeps it.
+ */
+export async function signInInteractively(origin: string, io: SignInIo, fetchImpl: typeof fetch = fetch, env?: NodeJS.ProcessEnv): Promise<string> {
+  const discovery = await discoverInstallerAuth(origin, { fetch: fetchImpl, say: io.say });
+  const session = await installerSignIn(discovery, undefined, { fetch: fetchImpl, say: io.say, openBrowser: io.openBrowser, env });
+  return session.token;
 }
 
 /** Token from the environment, never from argv. Empty when the operator has not signed in yet. */

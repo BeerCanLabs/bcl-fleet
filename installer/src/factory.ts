@@ -4,7 +4,15 @@ import type { CatalogModel, LiveAgent, LiveApp, LiveState } from './types.ts';
 import { factoryGithubAppSecretNames } from './cloud.ts';
 
 export type FactoryResponse = { status: number; body: unknown };
+/** A body that is a Uint8Array (a skill package) is sent as application/gzip; any other body is sent as JSON. */
 export type RequestFn = (method: string, path: string, body?: unknown) => Promise<FactoryResponse>;
+
+/** Fetch headers and body for a factory request body (JSON, or a gzipped skill package). */
+export function requestBody(body: unknown): { headers: Record<string, string>; body?: string | Uint8Array<ArrayBuffer> } {
+  if (body === undefined) return { headers: {} };
+  if (body instanceof Uint8Array) return { headers: { 'content-type': 'application/gzip' }, body: new Uint8Array(body) };
+  return { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
+}
 
 export interface FactoryTransport {
   request: RequestFn;
@@ -13,14 +21,11 @@ export interface FactoryTransport {
 
 export function httpTransport(baseUrl: string, token: string, fetchImpl: typeof fetch = fetch): FactoryTransport {
   const request: RequestFn = async (method, path, body) => {
+    const sent = requestBody(body);
     const res = await fetchImpl(`${baseUrl}${path}`, {
       method,
-      headers: {
-        authorization: `Bearer ${token}`,
-        accept: 'application/json',
-        ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
-      },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      headers: { authorization: `Bearer ${token}`, accept: 'application/json', ...sent.headers },
+      ...(sent.body !== undefined ? { body: sent.body } : {}),
       redirect: 'manual',
     });
     const text = await res.text();

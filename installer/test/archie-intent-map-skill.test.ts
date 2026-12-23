@@ -116,8 +116,9 @@ test('factory fleet upgrade uses FACTORY_TOKEN and moves Archie from an earlier 
   }
 });
 
-test('when the factory has no registered intent-map, the install reports that skill step as open and carries on', async () => {
-  const factory = new FakeFactory({ realSkillShapes: true, registeredSkills: REGISTERED });
+test('when the factory has not approved intent-map yet, the install registers it, reports the adoption as an open step and carries on', async () => {
+  // The install registers intent-map's package; like a real factory, the new version waits for its checks and an admin's approval.
+  const factory = new FakeFactory({ realSkillShapes: true, registeredSkills: REGISTERED, approveOnRegister: false });
   await factory.listen();
   try {
     const lines: string[] = [];
@@ -128,7 +129,8 @@ test('when the factory has no registered intent-map, the install reports that sk
       io: { say: (t) => lines.push(t), err: (t) => lines.push(t) },
     });
     const text = lines.join('\n');
-    assert.match(text, /Open step: the factory refused the intent-map skill adoption on acme-archie \(HTTP 404, not_found\)/, text);
+    assert.equal(factory.catalogSkills.get('intent-map@3.0.0'), 'pending', text);
+    assert.match(text, /Open step: the factory refused the intent-map skill adoption on acme-archie \(HTTP 409, skill_not_approved\)/, text);
     assert.equal(result.code, 4, text);
     assert.equal(factory.agents.has('acme-thanos'), true);
   } finally {

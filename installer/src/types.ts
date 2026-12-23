@@ -53,6 +53,7 @@ export interface Answers {
   agents: string[];
   repos: string[];
   githubApps: Record<string, { installRepos: string[] }>;
+  /** Kept so answers and install records written by earlier installs still read. The install no longer uses it: models are chosen in guided setup. */
   models: Record<string, string>;
   chatSurfaces: string[];
 }
@@ -126,12 +127,11 @@ export interface PlanCheck {
 }
 
 export interface PlanWrite {
-  kind: 'agent-create' | 'policy' | 'models' | 'helper-create' | 'skill-adopt' | 'name';
+  kind: 'agent-create' | 'policy' | 'helper-create' | 'skill-register' | 'skill-adopt' | 'name';
   id: string;
   role?: string;
   record?: Record<string, unknown>;
   policy?: Record<string, unknown>;
-  models?: { currentModel: string; models: string[] };
   helper?: FleetHelper;
   skill?: { id: string; version: string };
   name?: string;

@@ -1,0 +1,54 @@
+id: tally
+version: 0.2.0
+summary: Merge juror findings without adding or dropping one, then tally pass 2 keep/drop votes into the verdict record.
+needs:
+  access: {}
+  models: none
+  config: [review.keep_threshold.blocker, review.keep_threshold.bug]
+actions:
+  merge:
+    inputs:
+      type: object
+      required: [reviews]
+      properties:
+        reviews: { type: array, minItems: 1, maxItems: 5, description: "juror-review outputs" }
+        groups: { type: array, description: "optional Rev merge groups of source finding ids" }
+    outputs:
+      type: object
+      required: [merged, voter_list]
+      properties:
+        merged: { type: array }
+        voter_list: { type: array, description: "merged findings with no juror names" }
+  decide:
+    inputs:
+      type: object
+      required: [repo, pr, head_sha, round, merged, ballots]
+      properties:
+        repo: { type: string }
+        pr: { type: integer }
+        head_sha: { type: string }
+        round: { type: integer, minimum: 1 }
+        prior_send_backs: { type: integer, minimum: 0 }
+        merged: { type: array }
+        ballots: { type: array, minItems: 1, maxItems: 5, description: "juror-vote outputs" }
+    outputs:
+      type: object
+      required: [outcome, kept, send_backs]
+      properties:
+        outcome: { enum: [approve, send_back, close_rethink, review_error] }
+        send_backs: { type: integer }
+        kept:
+          type: array
+          items:
+            type: object
+            required: [id, severity, raised_by, kept_by]
+rules:
+  merge: every original finding is in exactly one merged finding; no merged finding lacks a source
+  severity_of_merged: majority of source severities; on a tie, the higher severity
+  keep: blocker or bug kept when keep votes meet review.keep_threshold for that severity
+  nits: notes only; never block
+  owner_decision: kept owner-decision findings become open questions; they never send the pull request back and never block merge
+  contradiction: same file and rule with the opposite change stops send-backs, applies the safe default, and records an owner question (process/review-loop.md)
+errors:
+  - merge_invalid: a finding was added, dropped, or placed in two merged findings
+  - not_enough_ballots: fewer usable votes than the panel requires

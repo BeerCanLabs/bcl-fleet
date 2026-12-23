@@ -1,0 +1,34 @@
+id: epic-map
+version: 0.2.0
+summary: Check and render an epic map. JSON maps use the shared sdlc-map CLI and map design system, the same package local command-line users run. YAML v1 maps still use the portal checker. Deterministic, no model.
+needs:
+  access:
+    github: { permissions: { contents: write, pull_requests: write, issues: write } }   # PR with the map; comment and label on the epic
+  models: none   # the check and the render are pure code; only writing the data file needs a model (Archie)
+actions:
+  check:
+    inputs:  { type: object, required: [path], properties: { path: { type: string }, epic_stories: { type: array, items: { type: string } } } }
+    outputs: { type: object, required: [ok, errors, warnings], properties: { ok: { type: boolean }, errors: { type: array, items: { type: string } }, warnings: { type: array, items: { type: string } } } }
+    rules:
+      - JSON maps are validated with sdlc-map validate
+      - YAML maps keep the portal epic-map rules (demo line, phase from dependencies, stories, shared_contract, generated svg and md)
+  render:
+    inputs:  { type: object, required: [path], properties: { path: { type: string }, out: { type: string }, theme: { type: string } } }
+    outputs: { type: object, required: [html], properties: { html: { type: string }, svg: { type: string }, md: { type: string } } }
+    rules:
+      - JSON maps are built with sdlc-map build and the map design system
+      - refuses an invalid map; same input gives the same bytes as a local sdlc-map build
+      - YAML maps still write the svg and md beside the data file
+  propose:
+    inputs:  { type: object, required: [epic_issue, path, commit], properties: { epic_issue: { type: integer }, path: { type: string }, commit: { type: string } } }
+    outputs: { type: object, required: [comment_url, label] }
+    rules:
+      - posts the picture (commit-pinned link) and table link on the epic issue and sets label epic-map:proposed
+      - never sets epic-map:approved; only a human on the product team does (process/epic-map.md)
+errors:
+  - map_invalid: check failed; the errors say what to change
+  - artifacts_stale: the svg or md differs from a fresh render; run render
+  - approval_refused: an agent identity or a person without a product-lens signing role applied epic-map:approved
+side_effects: [writes HTML through sdlc-map for JSON maps, or docs/epic-maps/epic-<number>.svg and .md for YAML maps; comments on and labels the epic issue]
+idempotency: render is a pure function of the data file; propose is keyed by (epic_issue, map version, commit)
+reference_implementation: skills/epic-map/cli.ts (JSON via ./sdlc-map; YAML via portal/src/epicmap/cli.ts)

@@ -1,5 +1,5 @@
 // Setup checks for the one fleet install path (docs/it/install-path.md):
-// catalog model choice, Chuck Finley availability from the factory house staff, and earlier-install agents.
+// approved catalog models, Chuck Finley availability from the factory house staff, and earlier-install agents.
 
 import type { FactoryTransport } from './factory.ts';
 import type { CatalogModel } from './types.ts';
@@ -18,32 +18,6 @@ function listOf(body: unknown): unknown[] {
 
 export function approvedModels(catalog: CatalogModel[]): CatalogModel[] {
   return catalog.filter((m) => m.approved !== false && !m.blocked);
-}
-
-/**
- * The catalog model an agent should run:
- * - its current model, when that is still an approved catalog model;
- * - else a model chosen in the answers, when that is an approved catalog model;
- * - else the factory default model, when offered and approved;
- * - else the first approved model the catalog offers.
- * Undefined when the catalog offers no approved model, or the chosen model is not approved.
- */
-export function chooseModel(opts: {
-  catalog: CatalogModel[];
-  defaultModel?: string;
-  current?: string;
-  requested?: string;
-}): { model?: string; reason: string } {
-  const approved = approvedModels(opts.catalog);
-  const ok = (id: string | undefined) => Boolean(id) && approved.some((m) => m.id === id);
-  if (ok(opts.current)) return { model: opts.current, reason: 'keeps its approved catalog model' };
-  if (opts.requested !== undefined) {
-    if (ok(opts.requested)) return { model: opts.requested, reason: 'chosen in the answers' };
-    return { model: undefined, reason: `model ${opts.requested} is not an approved model in the factory catalog` };
-  }
-  if (ok(opts.defaultModel)) return { model: opts.defaultModel, reason: 'factory default model' };
-  if (approved.length) return { model: approved[0]!.id, reason: 'first approved catalog model' };
-  return { model: undefined, reason: 'the factory catalog offers no approved model' };
 }
 
 export const FINLEY_HOUSE_STAFF_ID = 'finley';

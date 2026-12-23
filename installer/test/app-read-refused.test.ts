@@ -33,6 +33,7 @@ async function installed(f: FakeFactory, e: NodeJS.ProcessEnv, url = f.url) {
   const first = await oneCommand(url, e);
   assert.equal(first.code, 4, first.out);
   for (const r of ROLES) f.grantApp(`acme-${r}`, ['acme/web'], []);
+  f.chooseModels();
 }
 
 interface Proxy { url: string; answer: number | 'drop' | null; only?: string; server: Server; seen: string[] }

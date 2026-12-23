@@ -4,7 +4,9 @@ Portable skill definitions. Each skill is a contract, usable as an agent skill o
 id, version, inputs (JSON Schema), outputs (JSON Schema), errors, side effects, and what it needs from `access/`.
 A skill never names a harness and never holds a credential.
 
-See [SKILL_SPEC.md](SKILL_SPEC.md) for the format.
+See [SKILL_SPEC.md](SKILL_SPEC.md) for the format. The skills the fleet agents adopt (`board-ops`, `epic-map`,
+`review`, `tally`, `qa`, `qa-browser`, `qa-load`, `aws-deploy`, `cloud-deploy`) are also factory skill packages: their
+`skill.yaml` is the factory manifest and their contract is in `fleet-skill.yaml`.
 
 | Skill | Purpose | Status |
 |---|---|---|

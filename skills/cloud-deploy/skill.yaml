@@ -1,25 +1,13 @@
+# Factory skill package manifest (spec: 1). The fleet's own description of this skill (needs, actions,
+# rules, errors) is fleet-skill.yaml, in the format of skills/SKILL_SPEC.md; cloud_deploy.py serves it to the agent.
+spec: 1
 id: cloud-deploy
 version: 0.1.0
-summary: Provision, deploy, record and destroy a product's infrastructure with the cloud-neutral thanos/ commands, in the product's recorded environment on AWS or GCP.
-needs:
-  access:
-    secrets: []   # credentials are named references in the product's environment record; never values
-inputs:
-  required: [product]
-  properties:
-    product: { description: "product id whose environment record names the cloud (aws, gcp or local), account or project, region and credential reference" }
-    sha: { description: "merged head SHA to deploy, 40 hex characters, for a deploy" }
-outputs:
-  required: [status]
-  properties:
-    status: { enum: [planned, created, deployed, destroyed, refused, failed] }
-errors: [environment_missing, credential_not_checked, approval_missing, real_cloud_not_allowed, health_check_failed]
-side_effects: [creates, changes or destroys infrastructure in the product's recorded environment; records the test environment URL; may post the deploy record on the pull request]
-steps:
-  - Read the product's environment record (node thanos/cli.ts readiness --product <product>). If there is none, stop and report environment_missing.
-  - Use the cloud in that record. Never assume AWS, and never use an AWS-only tool for a GCP environment.
-  - Check the credential reference (node thanos/cli.ts check --product <product>). A reference that cannot be checked is reported as not checked, never as ready.
-  - Plan before creating (node thanos/cli.ts plan --product <product>). Create only with approval (node thanos/cli.ts apply --product <product>).
-  - Deploy a merged head (node thanos/cli.ts deploy --product <product> --sha <sha>), then read the recorded test environment (node thanos/cli.ts deployment --product <product>) so Tessa can test it.
-  - Set up the CI/CD job for the recorded cloud (node thanos/cli.ts cicd --product <product>).
-  - Never bypass deploy approval, push code, approve or merge. Never print or record a secret value.
+name: Cloud Deploy
+description: "Provision, deploy, record and destroy a product's infrastructure with the cloud-neutral thanos/ commands, in the product's recorded environment on AWS or GCP."
+language: python
+entry: cloud_deploy
+smoke:
+  action: cloud_deploy_instructions
+  input: {}
+  dryRun: true

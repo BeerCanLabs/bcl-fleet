@@ -7,6 +7,7 @@ import { createServer } from 'node:http';
 import { runFleet } from '../src/command.ts';
 import { captureIo, tempHome, withFactory } from './helpers.ts';
 import type { FakeFactory } from './fake-factory.ts';
+import { requestBody } from '../src/factory.ts';
 
 type Answer = { status: number; body: unknown };
 
@@ -23,7 +24,7 @@ async function scenario(fn: (s: { url: string; factory: FakeFactory; ctx: Return
       }
       const up = await fetch(`${factory.url}${req.url}`, {
         method: req.method,
-        headers: { authorization: String(req.headers.authorization ?? ''), ...(chunks.length ? { 'content-type': 'application/json' } : {}) },
+        headers: { authorization: String(req.headers.authorization ?? ''), ...(chunks.length ? { 'content-type': String(req.headers['content-type'] ?? 'application/json') } : {}) },
         body: chunks.length ? Buffer.concat(chunks) : undefined,
       });
       res.writeHead(up.status, { 'content-type': up.headers.get('content-type') ?? 'application/json' });
@@ -34,6 +35,8 @@ async function scenario(fn: (s: { url: string; factory: FakeFactory; ctx: Return
     const ctx = ctxFor(factory, url);
     try {
       await runFleet(['install', '--url', url, '--yes'], captureIo().io, ctx);
+      // The install chooses no model; guided setup does. The fake stands in for that here.
+      factory.chooseModels();
       await fn({ url, factory, ctx, setList: (a) => { list = a; } });
     } finally { proxy.close(); }
   });
@@ -44,8 +47,8 @@ function ctxFor(factory: FakeFactory, url: string) {
     env: { BCL_FLEET_HOME: tempHome() },
     request: async (method: string, path: string, body?: unknown) => {
       const res = await fetch(`${url}${path}`, {
-        method, headers: { authorization: 'Bearer test-token', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
-        body: body !== undefined ? JSON.stringify(body) : undefined,
+        method, headers: { authorization: 'Bearer test-token', ...requestBody(body).headers },
+        body: requestBody(body).body,
       });
       const text = await res.text();
       let b: unknown = null;

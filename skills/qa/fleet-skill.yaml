@@ -1,0 +1,37 @@
+id: qa
+version: 0.1.0
+summary: Tessa derives test cases from a Ready story's acceptance criteria, runs browser and load checks on a PR head, and returns one qa-result. Flow gates on that result.
+needs:
+  access:
+    github: { permissions: { contents: read, pull_requests: write, issues: read, checks: read, statuses: read } }
+  models: unset   # qa.model_tier is open; the instance picks a model only after that tunable is decided
+  config: [qa.relative_to_review, qa.failure_counts_toward_send_back_limit, qa.model_tier]
+actions:
+  run:
+    inputs:
+      type: object
+      required: [repo, pr, head_sha, story]
+      properties:
+        repo: { type: string, pattern: "^[^/]+/[^/]+$" }
+        pr: { type: integer, minimum: 1 }
+        head_sha: { type: string, pattern: "^[0-9a-f]{40}$" }
+        story: { type: integer, minimum: 1 }
+    outputs:
+      $ref: "../../harness/schemas/qa-result.schema.json"
+    rules:
+      - reads the Ready story and derives test cases from its acceptance criteria
+      - reports pass or fail per criterion with evidence
+      - overall is pass only when every criterion is pass
+      - never merges, deploys, edits the code under test, or judges review
+      - evidence never contains a secret
+      - tests the test environment Thanos deployed for the product, found from the deployment record Thanos wrote (node qa/src/environment-cli.ts --product <product>), not a preview URL given by hand
+      - fails every criterion and says why when no test environment is recorded, the last deploy failed, the recorded or running commit is not the pull request head, or the recorded URL does not answer
+      - runs the story's browser checks and a database integration check against that environment
+      - needs its Playwright browser set up by node qa/src/setup.ts, which records whether the browser launches
+errors:
+  - story_not_ready: the story is not Ready
+  - head_moved: the PR head changed during QA
+  - result_invalid: the qa-result failed schema or consistency checks
+  - secret_rejected: a write contained a secret-shaped value
+side_effects: [posts pass or fail per criterion with evidence on the pull request]
+idempotency: keyed by (repo, pr, head_sha, story)
