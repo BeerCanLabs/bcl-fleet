@@ -212,6 +212,44 @@ On #145, run on December 21, 2026 at about 1:44 AM MST in the same way: with a s
 6. **Confirms Chuck Finley is available** from the factory house staff (see below).
 7. **Reports** each of the six agents with its model, or "no model" with the open step "choose a model ... in guided
    setup", the GitHub App steps still open, any earlier Finley fleet agent, and the Finley availability result.
+8. **Puts the Product Portal at `/fleet`** on the factory, as the factory add-on service `fleet`, and prints
+   `<factory>/fleet` as the place the fleet admin signs in. See "The install puts the Portal at /fleet" below.
+
+### The install puts the Portal at /fleet (intent, December 22, 2026)
+
+Dale's intent ([ga.md](ga.md), "What the install does, and what guided setup does";
+[portal-sign-in.md](../portal-sign-in.md), "The Portal as a factory add-on service"): the factory runs the Product
+Portal at `/fleet` on its own address and signs people in to it with its own sign-in, so the fleet brings no hosting
+and no identity provider of its own. Map demo d11, "Install puts the Portal at /fleet"
+([maps/fleet-install-portal.epic-map.json](../maps/fleet-install-portal.epic-map.json)). The factory side is
+`agent-factory` `docs/design/addon-services.md` (DESIGN_AUTHORITY.md section 6.20).
+
+- **The Portal image is an install input, not a question.** It is given with `--portal-image` on
+  `node installer/src/cli.ts fleet install` or `upgrade`, or as `portalImage` in the local `fleet.json` that
+  `node fleet/cli.ts` reads. It must be pinned by digest (`<repository>@sha256:<64 hex>`), the same rule the factory
+  applies; an image given with a tag is refused before anything is written (exit 2).
+- **With no image**, the install does not fail. On a factory that already runs the Portal, the image it runs is kept.
+  Otherwise the install reports the open step "build the Portal image (docker build -f portal/Dockerfile .), push it
+  to a registry the factory pulls from, and rerun with --portal-image", and exits 4.
+- **The write.** The install reads `GET /api/v1/addons/fleet`, then sends `PUT /api/v1/addons/fleet` with the image,
+  port `8080`, health path `/healthz`, and only the plain Portal settings it needs: `PORTAL_FLEET_COMPANY`, the company
+  slug, from which the Portal finds `<company>-flow` and `<company>-archie`. No secret is sent. The factory itself
+  sets `ADDON_NAME`, `ADDON_BASE_PATH`, `FACTORY_URL`, `FACTORY_PUBLIC_URL`, `ADDON_DATA_DIR` and `PORT`. When the
+  factory already has the same image and settings, the install writes nothing. A new image is an upgrade (HTTP 200,
+  next revision); the Portal's data survives it.
+- **Waiting.** After the write, the install reads the add-on until its state is `running`, for up to about
+  3 minutes, then prints "The fleet admin signs in at `<factory>/fleet`".
+- **What the factory answers:**
+  - HTTP 501, the factory has no add-on host: an open step ("this factory has no add-on host"), exit 4.
+  - HTTP 400, 401, 403 or a 5xx (502 when the add-on host could not start it): the install fails (exit 1) and prints
+    the factory's reasons. The fleet agents it already registered stay.
+  - State `failed`, or not `running` at the timeout: an open step that includes the factory's health text, exit 4.
+- **Status.** `factory fleet status` reads `GET /api/v1/addons/fleet` and reports the Portal: installed or not, its
+  state and health, its image and its URL (`portal` in `--json`). It does not change the exit code.
+- **Tests.** `installer/test/portal-install.test.ts`, against the add-on routes in `installer/test/fake-factory.ts`:
+  a first install, a rerun with no writes, an upgrade to a new digest, a tagged image, 501, a missing image, 400,
+  401, 403, 500 and 502, a Portal still starting at the timeout, one that fails, and status. All of them fail on `main`
+  at `bb3c040`, where the install made no add-on write.
 
 ### The install asks nothing; guided setup asks the rest (intent, December 22, 2026)
 

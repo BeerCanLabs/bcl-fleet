@@ -20,18 +20,21 @@ export interface FleetArgs {
   unsignedDefinition: boolean;
   /** The cloud the factory runs on, when the operator says so. */
   cloud?: 'aws' | 'gcp';
+  /** The Product Portal image, pinned by digest, that the install runs at <factory>/fleet (map d11). */
+  portalImage?: string;
 }
 
 const FLAGS: Record<FleetArgs['command'], { value: string[]; bool: string[] }> = {
-  install: { value: ['--url', '--answers', '--definition', '--company', '--auth', '--cloud'], bool: ['--plan-only', '--yes', '--json', '--unsigned-definition'] },
-  upgrade: { value: ['--url', '--to', '--auth', '--definition', '--cloud'], bool: ['--plan-only', '--yes', '--json', '--unsigned-definition'] },
+  install: { value: ['--url', '--answers', '--definition', '--company', '--auth', '--cloud', '--portal-image'], bool: ['--plan-only', '--yes', '--json', '--unsigned-definition'] },
+  upgrade: { value: ['--url', '--to', '--auth', '--definition', '--cloud', '--portal-image'], bool: ['--plan-only', '--yes', '--json', '--unsigned-definition'] },
   status: { value: ['--url', '--auth', '--cloud'], bool: ['--verify', '--yes', '--json'] },
 };
 
 export const USAGE = [
   'usage: factory fleet install  --url <factory> [--answers <file>] [--definition <file>] [--company <slug>]',
-  '                              [--auth pkce|device] [--cloud aws|gcp] [--plan-only] [--yes] [--json]',
-  '       factory fleet upgrade  [--url <factory>] [--to <version>] [--auth pkce|device] [--cloud aws|gcp] [--plan-only] [--yes] [--json]',
+  '                              [--auth pkce|device] [--cloud aws|gcp] [--portal-image <repo>@sha256:<digest>] [--plan-only] [--yes] [--json]',
+  '       factory fleet upgrade  [--url <factory>] [--to <version>] [--auth pkce|device] [--cloud aws|gcp] [--portal-image <repo>@sha256:<digest>]',
+  '                              [--plan-only] [--yes] [--json]',
   '       factory fleet status   [--url <factory>] [--cloud aws|gcp] [--verify] [--yes] [--json]',
 ].join('\n');
 

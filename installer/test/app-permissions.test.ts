@@ -9,6 +9,7 @@ import { installFleet } from '../../fleet/install.ts';
 import { REQUIRED_PERMISSIONS } from '../../portal/src/github/identities.ts';
 import { tempHome, withFactory, captureIo } from './helpers.ts';
 import type { FakeFactory } from './fake-factory.ts';
+import { TEST_PORTAL_IMAGE } from './fake-factory.ts';
 
 const ROLES = ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'] as const;
 
@@ -25,7 +26,7 @@ async function run(args: string[], e: NodeJS.ProcessEnv) {
 
 async function oneCommand(url: string, e: NodeJS.ProcessEnv) {
   const lines: string[] = [];
-  const result = await installFleet({ factoryUrl: url, token: 'test-token', env: e, io: { say: (t) => lines.push(t), err: (t) => lines.push(t) } });
+  const result = await installFleet({ factoryUrl: url, token: 'test-token', env: e, fleet: { portalImage: TEST_PORTAL_IMAGE }, io: { say: (t) => lines.push(t), err: (t) => lines.push(t) } });
   return { code: result.code, out: lines.join('\n') };
 }
 

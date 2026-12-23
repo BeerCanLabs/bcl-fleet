@@ -28,7 +28,9 @@ factory house staff:
 Chuck Finley is factory house staff for budget governance, not a fleet agent. The install does not register
 Finley. It checks that the house staff agent `finley` is registered and reports whether he is available.
 
-Re-running the command is safe. An optional local `fleet.json` may set the company slug.
+Re-running the command is safe. An optional local `fleet.json` may set the company slug, and `portalImage`, the
+Product Portal image pinned by digest, which the install runs on the factory at `<factory>/fleet` (see
+[install-path.md](install-path.md), "The install puts the Portal at /fleet").
 
 `factory fleet install`, `upgrade` and `status` run the same install (see [`installer/README.md`](../../installer/README.md)).
 The separate Tessa install path is retired.

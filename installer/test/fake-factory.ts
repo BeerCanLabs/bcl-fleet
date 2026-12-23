@@ -60,6 +60,22 @@ export interface FakeFactoryOptions {
   answer?: (method: string, path: string) => { status: number; body: unknown; headers?: Record<string, string> } | undefined;
   /** Offer only device-code sign-in: no factory login page and no authorization endpoint. */
   deviceSignInOnly?: boolean;
+  /** Whether the factory has an add-on host (agent-factory docs/design/addon-services.md). Default true; false: PUT answers 501. */
+  addonHost?: boolean;
+  /** The state an add-on reaches on this factory. Default running. */
+  addonState?: 'running' | 'failed' | 'starting';
+  /** The health text the factory reports for an add-on that is not running. */
+  addonHealth?: string;
+  /** How many reads after a PUT still answer `starting` before the add-on reaches addonState. Default 0. */
+  addonStartingReads?: number;
+}
+
+/** A Portal image pinned by digest, as the install needs (map d11). Not a real image. */
+export const TEST_PORTAL_IMAGE = `registry.example/bcl-fleet-portal@sha256:${'a'.repeat(64)}`;
+
+export interface FakeAddon {
+  name: string; path: string; image: string; port: number; healthPath: string; settings: Record<string, string>;
+  state: 'starting' | 'running' | 'failed'; health?: string; revision: number; installedBy: string;
 }
 
 interface Agent {
@@ -87,6 +103,9 @@ export class FakeFactory {
   /** Every skill package registered, with the files it held. */
   readonly skillUploads: Array<{ id: string; version: string; files: string[] }> = [];
   readonly writes: Array<{ method: string; path: string }> = [];
+  /** Add-on services installed on this factory, by name. */
+  readonly addons = new Map<string, FakeAddon>();
+  private addonStartingLeft = new Map<string, number>();
   /** Every request the fake received, reads included, so a test can show no wake was made. */
   readonly requests: Array<{ method: string; path: string }> = [];
   readonly opts: FakeFactoryOptions;
@@ -119,6 +138,47 @@ export class FakeFactory {
 
   async close(): Promise<void> {
     await new Promise<void>((resolve, reject) => this.server.close((e) => e ? reject(e) : resolve()));
+  }
+
+  /** PUT and GET /api/v1/addons/:name, with the factory's rules (agent-factory packages/control-plane/src/addons.ts). */
+  private addon(res: ServerResponse, method: string, name: string, body: Record<string, unknown>) {
+    if (method === 'GET') {
+      const a = this.addons.get(name);
+      if (!a) return this.json(res, 404, { error: 'not_found' });
+      const left = this.addonStartingLeft.get(name) ?? 0;
+      if (left > 0) this.addonStartingLeft.set(name, left - 1);
+      else this.settle(a);
+      return this.json(res, 200, a);
+    }
+    if (method !== 'PUT') return this.json(res, 405, { error: 'method_not_allowed' });
+    this.writes.push({ method, path: `/api/v1/addons/${name}` });
+    if (this.opts.addonHost === false) return this.json(res, 501, { error: 'addons_not_supported', message: 'this factory has no add-on host' });
+    const errors: Array<{ field: string; message: string }> = [];
+    const allowed = new Set(['image', 'port', 'healthPath', 'settings', 'egress']);
+    for (const k of Object.keys(body)) if (!allowed.has(k)) errors.push({ field: k, message: 'unknown field' });
+    const image = typeof body.image === 'string' ? body.image : '';
+    if (!/^[a-z0-9][a-z0-9._\-/:]*@sha256:[0-9a-f]{64}$/.test(image)) errors.push({ field: 'image', message: 'image must be pinned by digest: <repository>@sha256:<64 hex>' });
+    const settings = (body.settings ?? {}) as Record<string, string>;
+    for (const [k, v] of Object.entries(settings)) {
+      if (typeof v !== 'string') errors.push({ field: `settings.${k}`, message: 'a setting is a string' });
+      else if (/(SECRET|TOKEN|PASSWORD|API_KEY|CREDENTIAL|(?:^|_)KEY(?:$|_))/i.test(k)) errors.push({ field: `settings.${k}`, message: 'a setting may not hold a secret; keep credentials in the Keymaster' });
+    }
+    if (errors.length) return this.json(res, 400, { error: 'invalid_addon', errors });
+    const current = this.addons.get(name);
+    const record: FakeAddon = {
+      name, path: `/${name}`, image, port: Number(body.port ?? 8080), healthPath: String(body.healthPath ?? '/healthz'), settings,
+      state: 'starting', revision: (current?.revision ?? 0) + 1, installedBy: current?.installedBy ?? String(this.opts.actor),
+    };
+    this.addons.set(name, record);
+    const starting = this.opts.addonStartingReads ?? 0;
+    this.addonStartingLeft.set(name, starting);
+    if (starting === 0) this.settle(record);
+    return this.json(res, current ? 200 : 201, record);
+  }
+
+  private settle(a: FakeAddon) {
+    a.state = this.opts.addonState ?? 'running';
+    a.health = a.state === 'running' ? 'ok' : (this.opts.addonHealth ?? 'not answering yet');
   }
 
   /** What guided setup in the Product Portal does for models: gives every agent on the factory a catalog model. */
@@ -315,6 +375,9 @@ export class FakeFactory {
       this.helpers.set(id, body);
       return this.json(res, 201, body);
     }
+
+    const addonPath = /^\/api\/v1\/addons\/([^/]+)$/.exec(path);
+    if (addonPath) return this.addon(res, method, decodeURIComponent(addonPath[1]!), body);
 
     let m = /^\/api\/v1\/skills\/([^/]+)\/versions\/([^/]+)$/.exec(path);
     if (m && method === 'GET') {

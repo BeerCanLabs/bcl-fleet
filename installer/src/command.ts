@@ -26,6 +26,7 @@ import { renderVerify, verifyFleet } from './verify.ts';
 import { checkAgentsRunning, renderAgentsRunning } from './agents-running.ts';
 import { checkThanosCloudCredentials, renderThanosCloudCredentials } from './thanos-credentials.ts';
 import { definitionForCloud, detectCloud, renderCloud, renderThanosSkill, type CloudDetection } from './cloud.ts';
+import { installPortal, portalImageIssue, portalStatus, renderPortal, renderPortalStatus } from './portal.ts';
 
 export interface CommandIo {
   stdout: { write(text: string): void; isTTY?: boolean };
@@ -46,7 +47,10 @@ export interface CommandCtx {
   /** Set by the one-command install (node fleet/cli.ts <factory-url>): no questions, defaults for everything. */
   /** Tokens the caller signed in with, removed from any factory error text that is printed. */
   tokens?: Array<string | undefined>;
-  oneCommand?: { company?: string; say: (t: string) => void; onResult?: (r: { code: number; company?: string }) => void };
+  oneCommand?: { company?: string; portalImage?: string; say: (t: string) => void; onResult?: (r: { code: number; company?: string }) => void };
+  /** How long the install waits for the Portal add-on to run (default about 3 minutes), and how often it reads it. */
+  portalTimeoutMs?: number;
+  portalPollMs?: number;
   authTimeoutMs?: number;
   pollMs?: number;
 }
@@ -306,6 +310,9 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   const record = loadRecord(factory, ctx.env);
   if (o.command === 'install' && record && !ctx.oneCommand) throw new UsageError('a fleet is already installed on this factory: run factory fleet upgrade');
   if (o.command === 'upgrade' && !record) throw new UsageError('no fleet is installed on this factory: run factory fleet install');
+  const portalImage = (o.portalImage ?? ctx.oneCommand?.portalImage)?.trim() || undefined;
+  const portalIssue = portalImage ? portalImageIssue(portalImage) : undefined;
+  if (portalIssue) throw new UsageError(`${portalIssue}. Nothing was written.`);
 
   const transport = await sessionTransport(factory, o, io, ctx);
   const admit = await checkAdmitAgents(transport);
@@ -408,11 +415,24 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   report.cloud = cloud;
   // A missing model is an open step for guided setup (plan.ts), not a failed install.
   code = setupExit(code, setup.finley);
+  // Map d11: the Product Portal runs on the factory as the add-on service `fleet`, at <factory>/fleet.
+  const portal = await installPortal({
+    transport, factory, company: answers.company, image: portalImage, tokens: tokensInUse,
+    timeoutMs: ctx.portalTimeoutMs, pollMs: ctx.portalPollMs,
+  });
+  report.portal = portal;
+  const openSteps = [...applied.humanSteps, ...(portal.status === 'open-step' ? [{ summary: `Portal: ${portal.step}` }] : [])];
+  if (portal.status === 'failed') {
+    err(io, `Portal: failed: ${portal.reason}\n`);
+    code = EXIT.error;
+  } else if (portal.status === 'open-step' && code === EXIT.ok) {
+    code = EXIT.parked;
+  }
   if (ctx.oneCommand) {
-    ctx.oneCommand.say(oneCommandSummary(factory, admit.actor, applied.status, applied.humanSteps, `${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${renderThanosCloudCredentials(thanosCreds)}${refused}${intentMap.line}${intentMap.packageLine}\n${setup.text}${renderAppPermissions(appPermissions)}`, code, anyAppPermissionsMissing(appPermissions)));
+    ctx.oneCommand.say(oneCommandSummary(factory, admit.actor, applied.status, openSteps, `${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${renderThanosCloudCredentials(thanosCreds)}${refused}${intentMap.line}${intentMap.packageLine}\n${setup.text}${renderAppPermissions(appPermissions)}${renderPortal(portal)}`, code, anyAppPermissionsMissing(appPermissions)));
     ctx.oneCommand.onResult?.({ code, company: answers.company });
   } else if (!o.json) {
-    out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${renderThanosCloudCredentials(thanosCreds)}${refused}${intentMap.line}${intentMap.packageLine}\n${setup.text}\n${renderAppPermissions(appPermissions)}`);
+    out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${renderThanosCloudCredentials(thanosCreds)}${refused}${intentMap.line}${intentMap.packageLine}\n${setup.text}\n${renderAppPermissions(appPermissions)}\n${renderPortal(portal)}`);
   }
   report.intentMap = intentMap.json;
   report.githubAppPermissions = appPermissions;
@@ -498,6 +518,10 @@ async function statusCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: Comm
   payload.githubAppPermissions = appPermissions;
   if (!o.json) out(io, `\n${renderAppPermissions(appPermissions)}`);
   if (anyAppPermissionsMissing(appPermissions) && code === EXIT.ok) code = EXIT.check;
+  // Map d11: the Product Portal add-on at <factory>/fleet (read only).
+  const portal = await portalStatus(transport, factory);
+  payload.portal = portal;
+  if (!o.json) out(io, `\n${renderPortalStatus(portal)}`);
   if (o.json) out(io, `${JSON.stringify(payload, null, 2)}\n`);
   return code;
 }
