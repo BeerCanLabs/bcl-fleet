@@ -35,7 +35,7 @@ export interface DorItem { id: string; text: string }
 
 export interface DraftSetupInput {
   /** Left out: the proposed drafting table means want-to-adopt, any other repo means already-adopted. */
-  answer?: DraftAnswer;
+  answer?: string;
   drafting_table?: string;
   /** GitHub organization and company name, to propose <org>/<company-slug>-drafting-table. */
   org?: string;
@@ -119,7 +119,8 @@ export async function applyDraftSetup(
   const root = opts.root ?? ROOT;
   const installer = opts.installer ?? { pull: defaultPull };
   const next_steps: string[] = [];
-  if ((input.answer as string) === 'no-draft') throw new Error(NO_DRAFT_REFUSED);
+  // Any given answer goes through the same parser as the CLI, so no-draft, none and unknown answers are refused.
+  const answer: DraftAnswer | undefined = input.answer === undefined ? undefined : parseDraftAnswer(input.answer);
 
   const proposal = defaultDraftingTable(input.org ?? '', input.company ?? '');
   // A bare repo name is a repo in the organization.
@@ -128,22 +129,22 @@ export async function applyDraftSetup(
   const given = raw && !raw.includes('/') && org ? `${org}/${raw}` : raw;
   const table = given || proposal;
   if (!table) throw new Error('drafting table repository is required (org/name)');
-  const adoption: DraftAdoption = input.answer ?? (given ? adoptionFor(given, proposal) : 'want-to-adopt');
-  let install_dir: string | null = null;
-  if (adoption === 'want-to-adopt') {
-    install_dir = input.install_dir?.trim() || join(process.cwd(), 'draft-framework');
+  const adoption: DraftAdoption = answer ?? (given ? adoptionFor(given, proposal) : 'want-to-adopt');
+  const install_dir = adoption === 'want-to-adopt' ? input.install_dir?.trim() || join(process.cwd(), 'draft-framework') : null;
+  const fleet: FleetConfig = resolveFleetConfig({
+    draft: { enabled: true, adoption, drafting_table: table, install_dir },
+  });
+
+  // Check everything before pulling anything in.
+  assertNoSecrets(fleet);
+  const errors = validateFleetConfig(fleet);
+  if (errors.length) throw new Error(errors.join('; '));
+  if (install_dir) {
     await installer.pull(install_dir);
     next_steps.push(
       `DRAFT installation is in ${install_dir}. Set up the drafting table with install-draft-table.sh or the draftsman-bootstrap skill, then keep draft.drafting_table pointed at ${table}.`,
     );
   }
-  const fleet: FleetConfig = resolveFleetConfig({
-    draft: { enabled: true, adoption, drafting_table: table, install_dir },
-  });
-
-  assertNoSecrets(fleet);
-  const errors = validateFleetConfig(fleet);
-  if (errors.length) throw new Error(errors.join('; '));
 
   const epicDor = {
     definition_of_ready: {

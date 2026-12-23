@@ -245,7 +245,8 @@
     if (!s.cloud) s.cloud = { target: '', region: '', environment: '' };
     if (!s.new_product) s.new_product = {};
     if (!s.draft) s.draft = { answer: '', drafting_table: '' };
-    if (DRAFT_ANSWERS.indexOf(s.draft.answer) < 0) s.draft = { answer: '', drafting_table: '' };
+    // The answer and the drafting table go together; either one without the other is not answered (as the server reads it).
+    if (DRAFT_ANSWERS.indexOf(s.draft.answer) < 0 || !s.draft.drafting_table) s.draft = { answer: '', drafting_table: '' };
     var n = s.new_product;
     if (!s.cloud.environment) s.cloud.environment = FLEET_DEFAULTS.environment;
     if (!n.repo_name_rule) n.repo_name_rule = FLEET_DEFAULTS.repo_name_rule;
@@ -505,6 +506,10 @@
       if (cur && cur !== proposal) list = keepButton(cur, '', function () { fleetNext('draftingTable'); });
       if (proposal) list.push({ label: (cur === proposal ? 'Keep "' : 'Use "') + proposal + '"', value: proposal, cls: 'primary',
         go: function () { if (cur === proposal && f.draft.answer) return fleetNext('draftingTable'); done(proposal); } });
+      // A new drafting table becomes an existing DRAFT install once the setup step has put DRAFT in it.
+      if (cur && f.draft.answer === 'want-to-adopt') {
+        list.push({ label: 'DRAFT is now set up in "' + cur + '"', value: cur, go: function () { f.draft.answer = 'already-adopted'; fleetNext('draftingTable'); } });
+      }
       list = list.concat(listPick(ctx.choices.repos, done, [cur, proposal]));
       chips(list);
       nameField({ label: 'Repo where DRAFT is already installed', repo: true, check: repoProblem(bare),
@@ -830,8 +835,11 @@
     var r = (ctx.readiness || []).filter(function (x) { return x.id === id; })[0];
     return !!r && r.state === 'done';
   }
+  // A drafting table that is chosen but still waits for the DRAFT setup step (not-set-up) does not send the admin
+  // back into the chat; the readiness list says what to run.
   function fleetConfigDone() {
-    return readinessDone('fleet-config') && readinessDone('draft');
+    var d = (ctx.readiness || []).filter(function (x) { return x.id === 'draft'; })[0];
+    return readinessDone('fleet-config') && !!d && (d.state === 'done' || d.state === 'not-set-up');
   }
 
   // ---------------------------------------------------------------- product setup

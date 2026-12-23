@@ -112,8 +112,8 @@ DRAFT is fleet-level, not per-product, and required: setup always turns it on. S
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `draft.enabled` | bool | `true` | DRAFT add-on. The Epic Definition of Ready and working agreement include the DRAFT architecture check. `false` only means setup has not run yet. |
-| `draft.adoption` | `already-adopted` \| `want-to-adopt` | `want-to-adopt` | `want-to-adopt`: the proposed drafting table was accepted and DRAFT is set up there. `already-adopted`: the admin named a repo DRAFT is already installed in. A saved `none` or `no-draft` reads as not set up yet. |
+| `draft.enabled` | bool | `true` | DRAFT add-on. The Epic Definition of Ready and working agreement include the DRAFT architecture check. A `fleet.yaml` with `false` fails validation and the DoR DRAFT gate. |
+| `draft.adoption` | `already-adopted` \| `want-to-adopt` | `want-to-adopt` | `want-to-adopt`: the proposed drafting table was accepted and DRAFT is set up there. `already-adopted`: the admin named a repo DRAFT is already installed in. Setup checks the configuration before pulling anything in. A file with `none`, `no-draft` or no adoption fails validation. |
 | `draft.drafting_table` | `org/name` | `<org>/<company-slug>-drafting-table` | The company's drafting table repository. |
 | `draft.install_dir` | path \| null | `null` | Local DRAFT installation pulled in for `want-to-adopt`. |
 

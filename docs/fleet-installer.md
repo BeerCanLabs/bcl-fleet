@@ -20,8 +20,15 @@ company name. The admin either:
   nothing in. A bare name is a repo in the chosen organization; `owner/name` is used as given.
 
 Either way the Epic Definition of Ready and the working agreement include the DRAFT architecture
-check. There is no "No DRAFT" answer. A configuration saved before DRAFT was required that says
-`no-draft` (or `adoption: none`) is read as not set up yet, and setup asks for the drafting table again.
+check. There is no "No DRAFT" answer. Portal settings saved before DRAFT was required with "No DRAFT"
+read as not answered, so the chat asks for the drafting table again. A `fleet.yaml` that says DRAFT is
+off (`enabled: false`, such as an old `adoption: none` file) fails validation and the DoR DRAFT gate with
+"DRAFT is required, and this fleet configuration has no drafting table": run the setup step again.
+A DoR check run with no fleet configuration at all skips the DRAFT check, as before.
+
+Until DRAFT is set up in a new drafting table, readiness shows it as not set up and names the setup
+command to run. Once it is, the admin picks **DRAFT is now set up in "..."** in the chat, which records
+`already-adopted`.
 
 ## What setup writes
 

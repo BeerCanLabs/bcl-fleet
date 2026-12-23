@@ -144,9 +144,11 @@ also empties any submitted value equal to its default (`withoutFleetDefaults`) b
 fleet default therefore reaches fleets that never chose a value of their own; a value the admin chose is kept.
 
 After saving, Flow shows the readiness list. Its **DRAFT drafting table** item says "Needed: ..." until a drafting
-table is set. For a new drafting table (`want-to-adopt`), it says that setting DRAFT up in it is still done by the
-command-line DRAFT setup step
-(`portal/src/setup/cli.ts`), not by the chat.
+table and its answer are saved (the settings API refuses one without the other). For a new drafting table
+(`want-to-adopt`) it is **Not set up**, and says "Next: run the DRAFT setup step" with the command, because that is
+done by the command-line DRAFT setup step
+(`portal/src/setup/cli.ts`), not by the chat. Once DRAFT is set up there, the admin picks **DRAFT is now set up in
+"..."** on the drafting table question, which records `already-adopted` and marks the item done.
 
 ## Fleet readiness status (fleet admin only)
 

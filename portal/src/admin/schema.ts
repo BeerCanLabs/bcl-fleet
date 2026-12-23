@@ -232,8 +232,10 @@ export function fillSettings(input: unknown): FleetAdminSettings {
       board_template_project: str(np.board_template_project),
       jira_project_key_rule: str(np.jira_project_key_rule),
     },
-    // A retired answer (saved before DRAFT was required) is read as not answered.
-    draft: RETIRED_DRAFT_ANSWERS.includes(str(draft.answer))
+    // The answer and the drafting table go together. A retired answer (no-draft, saved before DRAFT was required),
+    // or a table saved with no answer, is read as not answered, so setup asks for the drafting table again. The chat
+    // does the same (applyFleetDefaults). Unknown answers are kept so validation can refuse them.
+    draft: RETIRED_DRAFT_ANSWERS.includes(str(draft.answer)) || !str(draft.answer)
       ? { answer: '', drafting_table: '' }
       : { answer: str(draft.answer), drafting_table: str(draft.drafting_table) },
   };
@@ -291,12 +293,15 @@ export function validateSettings(input: unknown): string[] {
     errors.push('The Jira project key rule must use {scope_id}, {name} or {SCOPE}.');
   if (src.draft !== undefined) rejectUnknown(src.draft, ['answer', 'drafting_table'], 'draft.', errors);
   // Checked as submitted: reading a saved retired answer is fine, but a new one is refused.
-  const d = { answer: isPlainObject(src.draft) ? str(src.draft.answer) : '', drafting_table: s.draft.drafting_table };
+  const raw = isPlainObject(src.draft) ? src.draft : {};
+  const d = { answer: str(raw.answer), drafting_table: str(raw.drafting_table) };
   if (RETIRED_DRAFT_ANSWERS.includes(d.answer))
     errors.push('DRAFT is required, so "No DRAFT" is no longer an answer. Name the drafting table instead.');
   else if (d.answer && !(DRAFT_SETTING_ANSWERS as readonly string[]).includes(d.answer))
     errors.push('The DRAFT answer must be already-adopted or want-to-adopt.');
   else if (d.answer && !d.drafting_table) errors.push('Name the drafting table repository, as owner/name.');
+  else if (!d.answer && d.drafting_table)
+    errors.push('Say how the drafting table came to be: already-adopted (DRAFT is installed there) or want-to-adopt (set DRAFT up there).');
   if (d.drafting_table && !REPO.test(d.drafting_table)) errors.push('The drafting table repository must be owner/name.');
   return errors;
 }

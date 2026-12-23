@@ -16,8 +16,9 @@ export interface FleetConfig {
 }
 
 /**
- * The configuration before the DRAFT setup step has run: there is no drafting table to check against yet, so the
- * add-on cannot be on. Setup never writes this; it always writes the add-on on, with a drafting table.
+ * Used only when no fleet configuration is given at all (for example a DoR check run without --fleet): there is no
+ * drafting table to check against, so the DRAFT architecture check is skipped, as before. It is not a valid fleet
+ * configuration: setup never writes it, and a file that says DRAFT is off fails validation and the DoR DRAFT gate.
  */
 export const FLEET_DEFAULTS: FleetConfig = Object.freeze({
   draft: {
@@ -50,34 +51,28 @@ export function fleetConfigFor(org: string, company = ''): FleetConfig {
 }
 
 /**
- * A fleet configuration from a file or overrides. A file written before DRAFT was required may have the add-on off
- * (adoption none, or no-draft): that is read as not set up yet, never as an error, so setup asks for the drafting
- * table again.
+ * A fleet configuration from a file or overrides, as written: nothing is quietly changed. validateFleetConfig refuses
+ * a file that has DRAFT off (such as one written before DRAFT was required, with adoption none or no-draft) or an
+ * unknown adoption, and says to name the drafting table.
  */
 export function resolveFleetConfig(overrides: Partial<FleetConfig> | { draft?: Partial<FleetConfig['draft']> } = {}): FleetConfig {
-  const draft = { ...FLEET_DEFAULTS.draft, ...(overrides.draft ?? {}) };
-  if (draft.enabled !== true || !ADOPTIONS.includes(String(draft.adoption))) return { draft: { ...FLEET_DEFAULTS.draft } };
-  return { draft };
+  return { draft: { ...FLEET_DEFAULTS.draft, ...(overrides.draft ?? {}) } };
 }
 
-/** True until the DRAFT setup step has run (including a file written before DRAFT was required). */
-export function draftNotSetUp(c: FleetConfig): boolean {
-  return c.draft.enabled !== true;
-}
+/** The plain message for a fleet configuration with DRAFT off or no drafting table. */
+export const DRAFT_REQUIRED_MESSAGE =
+  'DRAFT is required, and this fleet configuration has no drafting table. Run the DRAFT setup step (node portal/src/setup/cli.ts --org <org>) to name one.';
 
 export function validateFleetConfig(c: FleetConfig): string[] {
   const e: string[] = [];
   const d = c.draft;
-  if (typeof d.enabled !== 'boolean') e.push('draft.enabled must be a boolean');
-  if (d.enabled) {
-    if (!ADOPTIONS.includes(String(d.adoption))) e.push('draft.adoption must be already-adopted or want-to-adopt');
-    if (typeof d.drafting_table !== 'string' || !REPO.test(d.drafting_table)) e.push('draft.drafting_table must be org/name');
-  } else {
-    // Not set up yet: nothing else is filled in.
-    if (d.adoption !== null) e.push('draft.adoption must be null until DRAFT setup has run');
-    if (d.drafting_table !== null) e.push('draft.drafting_table must be null until DRAFT setup has run');
-    if (d.install_dir !== null) e.push('draft.install_dir must be null until DRAFT setup has run');
+  // A fleet configuration is only ever written by the DRAFT setup step, so DRAFT is on in every valid one.
+  if (d.enabled !== true) {
+    e.push(DRAFT_REQUIRED_MESSAGE);
+    return e;
   }
+  if (!ADOPTIONS.includes(String(d.adoption))) e.push('draft.adoption must be already-adopted or want-to-adopt');
+  if (typeof d.drafting_table !== 'string' || !REPO.test(d.drafting_table)) e.push('draft.drafting_table must be org/name');
   if (d.install_dir !== null && (typeof d.install_dir !== 'string' || d.install_dir.length === 0)) {
     e.push('draft.install_dir must be a non-empty path or null');
   }

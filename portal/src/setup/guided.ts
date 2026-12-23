@@ -4,7 +4,7 @@
 // from the real checks in thanos-env.ts.
 
 import type { IdentityApp } from '../github/identities.ts';
-import { type FleetAdminSettings, missingNewProductSettings } from '../admin/schema.ts';
+import { DRAFT_SETTING_ANSWERS, type FleetAdminSettings, missingNewProductSettings } from '../admin/schema.ts';
 
 export interface KnownProduct {
   repos?: string[];
@@ -86,26 +86,31 @@ export function orgAccessNotChecked(org: string, why: string): ReadinessItem {
   };
 }
 
-/** The readiness item for the DRAFT drafting table. DRAFT is required, so it is needed until one is set. */
+/**
+ * The readiness item for the DRAFT drafting table. DRAFT is required, so it is needed until a drafting table and a
+ * valid answer are saved. A new drafting table (want-to-adopt) is not done until DRAFT is set up in it: the chat
+ * records that as already-adopted once the admin says DRAFT is now installed there.
+ */
 export function draftReadiness(settings: FleetAdminSettings): ReadinessItem {
   const table = settings.draft?.drafting_table ?? '';
   const answer = settings.draft?.answer ?? '';
-  if (!table) {
+  const label = 'DRAFT drafting table';
+  if (!table || !(DRAFT_SETTING_ANSWERS as readonly string[]).includes(answer)) {
     return {
-      id: 'draft',
-      label: 'DRAFT drafting table',
-      state: 'missing',
+      id: 'draft', label, state: 'missing',
       detail: 'Needed: DRAFT keeps the company\'s architecture work in a repo called the drafting table, and none is set yet. Fleet setup suggests one.',
     };
   }
-  return {
-    id: 'draft',
-    label: 'DRAFT drafting table',
-    state: 'done',
-    detail: `Drafting table: ${table}.`
-      + (answer === 'already-adopted' ? ' DRAFT is already installed there.' : '')
-      + (answer === 'want-to-adopt' ? ' This is a new drafting table: setting DRAFT up in it is still done by the command-line DRAFT setup step.' : ''),
-  };
+  if (answer === 'want-to-adopt') {
+    const org = settings.new_product?.github_org || table.split('/')[0];
+    return {
+      id: 'draft', label, state: 'not-set-up',
+      detail: `Drafting table: ${table}, but DRAFT is not set up in it yet. Next: run the DRAFT setup step, `
+        + `node portal/src/setup/cli.ts --org ${org} --drafting-table ${table} --answer want-to-adopt --out-dir ./fleet-setup, `
+        + 'then set the drafting table up from that checkout. When it is done, tell Flow DRAFT is now set up there.',
+    };
+  }
+  return { id: 'draft', label, state: 'done', detail: `Drafting table: ${table}. DRAFT is installed there.` };
 }
 
 const FLEET_AGENTS = ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'] as const;

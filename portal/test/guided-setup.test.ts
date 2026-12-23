@@ -11,7 +11,7 @@ import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { FileAdminSettingsStore, InMemoryAdminSettingsStore } from '../src/admin/store.ts';
 import { FileKnownPeopleStore } from '../src/setup/known-people.ts';
 import { fleetReadiness, setupChoices } from '../src/setup/guided.ts';
-import { EMPTY_SETTINGS } from '../src/admin/schema.ts';
+import { EMPTY_SETTINGS, fillSettings } from '../src/admin/schema.ts';
 
 async function withPortal(opts: { admin?: boolean; registry?: InMemoryProductRegistry; settings?: InMemoryAdminSettingsStore; people?: FileKnownPeopleStore } = {}) {
   const registry = opts.registry ?? new InMemoryProductRegistry();
@@ -107,7 +107,7 @@ test('a fleet admin saves fleet configuration, including the DRAFT answer, from 
     assert.equal(state.draft, 'done');
     const draftItem = body.readiness.find((r) => r.id === 'draft') as unknown as { label: string; detail: string };
     assert.equal(draftItem.label, 'DRAFT drafting table');
-    assert.equal(draftItem.detail, 'Drafting table: acme/drafting-table. DRAFT is already installed there.');
+    assert.equal(draftItem.detail, 'Drafting table: acme/drafting-table. DRAFT is installed there.');
     assert.doesNotMatch(JSON.stringify(body.readiness), /Answered: No DRAFT|No DRAFT/);
     assert.equal(state.agents, 'not-checked');
     assert.equal(state.finley, 'not-checked');
@@ -134,6 +134,9 @@ test('a fleet admin saves fleet configuration, including the DRAFT answer, from 
     assert.match(await noDraft.text(), /DRAFT is required/);
     const noTable = await fetch(base + '/portal-api/fleet-settings', { method: 'PUT', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ ...complete, draft: { answer: 'want-to-adopt', drafting_table: '' } }) });
     assert.equal(noTable.status, 400);
+    // A drafting table with no answer is refused too: the two go together.
+    const noAnswer = await fetch(base + '/portal-api/fleet-settings', { method: 'PUT', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ ...complete, draft: { answer: '', drafting_table: 'acme/drafting-table' } }) });
+    assert.equal(noAnswer.status, 400);
 
     const old = await fetch(base + '/ui/admin/settings', { headers: { cookie }, redirect: 'manual' });
     assert.equal(old.status, 303);
@@ -244,4 +247,18 @@ test('a saved "No DRAFT" from before DRAFT was required reads as not answered, a
     assert.equal(saved.company_name, 'Acme 3');
     assert.deepEqual(saved.draft, { answer: '', drafting_table: '' });
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('readiness: a drafting table needs a valid answer, and a new one is not done until DRAFT is set up in it', async () => {
+  const withDraft = (draft: { answer: string; drafting_table: string }) =>
+    fleetReadiness(fillSettings({ ...complete, draft }), []).find((r) => r.id === 'draft')!;
+  // A table saved with no answer reads as not answered (the chat asks again), never as done.
+  const noAnswer = withDraft({ answer: '', drafting_table: 'acme/drafting-table' });
+  assert.equal(noAnswer.state, 'missing');
+  assert.match(noAnswer.detail, /^Needed: /);
+  assert.equal(withDraft({ answer: 'maybe', drafting_table: 'acme/drafting-table' }).state, 'missing');
+  const fresh = withDraft({ answer: 'want-to-adopt', drafting_table: 'acme/acme-drafting-table' });
+  assert.equal(fresh.state, 'not-set-up');
+  assert.match(fresh.detail, /DRAFT is not set up in it yet\. Next: run the DRAFT setup step, node portal\/src\/setup\/cli\.ts --org acme --drafting-table acme\/acme-drafting-table --answer want-to-adopt --out-dir \.\/fleet-setup/);
+  assert.equal(withDraft({ answer: 'already-adopted', drafting_table: 'acme/drafting-table' }).state, 'done');
 });

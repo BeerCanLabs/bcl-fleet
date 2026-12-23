@@ -312,6 +312,23 @@ test('with every other setting saved but no drafting table, the chat goes straig
     const status = c.p.log.querySelectorAll('ul.status').pop()!;
     assert.match(status.textContent, /DRAFT drafting table/);
     assert.doesNotMatch(status.textContent, /Needed:/);
+    // A new drafting table is not done yet: readiness names the DRAFT setup step to run.
+    assert.match(status.textContent, /Not set up.*DRAFT is not set up in it yet\. Next: run the DRAFT setup step, node portal\/src\/setup\/cli\.ts --org acme --drafting-table acme\/acme-drafting-table/);
+  } finally { c.close(); }
+});
+
+test('once DRAFT is set up in a new drafting table, the admin says so and readiness shows it done', async () => {
+  const c = await startChat({ saved: savedFleet, stored: (settings) => ({ step: 'fleet:recap', f: settings, fBase: JSON.stringify(settings) }) });
+  try {
+    c.recap().querySelector('button[data-change="draftingTable"]')!.click();
+    await c.settle();
+    assert.deepEqual(c.chipLabels().slice(0, 2), ['Keep "acme/acme-drafting-table"', 'DRAFT is now set up in "acme/acme-drafting-table"']);
+    await c.click('DRAFT is now set up in "acme/acme-drafting-table"');
+    c.recap().querySelector('button.save')!.click();
+    await c.settle();
+    assert.deepEqual((await c.settings.get()).draft, { answer: 'already-adopted', drafting_table: 'acme/acme-drafting-table' });
+    const status = c.p.log.querySelectorAll('ul.status').pop()!;
+    assert.match(status.textContent, /DoneDRAFT drafting tableDrafting table: acme\/acme-drafting-table\. DRAFT is installed there\./);
   } finally { c.close(); }
 });
 

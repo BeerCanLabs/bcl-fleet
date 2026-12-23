@@ -24,7 +24,7 @@ import {
 import {
   FLEET_DEFAULTS,
   defaultDraftingTable,
-  draftNotSetUp,
+  DRAFT_REQUIRED_MESSAGE,
   fleetConfigFor,
   resolveFleetConfig,
   validateFleetConfig,
@@ -89,21 +89,48 @@ test('the default fleet configuration is DRAFT on with the default drafting tabl
 test('no-draft is no longer an answer: the setup step refuses it', async () => {
   for (const v of ['no-draft', 'no draft', 'none']) assert.throws(() => parseDraftAnswer(v), /DRAFT is required/);
   assert.throws(() => parseDraftAnswer('3'), /already-adopted or want-to-adopt/);
-  await assert.rejects(applyDraftSetup({ answer: 'no-draft' as never, drafting_table: 'acme/t' }), /DRAFT is required/);
+  await assert.rejects(applyDraftSetup({ answer: 'no-draft', drafting_table: 'acme/t' }), /DRAFT is required/);
   await assert.rejects(applyDraftSetup({}), /drafting table repository is required/);
 });
 
-test('a fleet file written before DRAFT was required reads as not set up yet, never as an error', () => {
+test('a fleet file that says DRAFT is off, or names no valid adoption, fails validation with a plain message', () => {
   for (const draft of [
     { enabled: false, adoption: 'none', drafting_table: null, install_dir: null },
     { enabled: false, adoption: 'no-draft', drafting_table: null, install_dir: null },
-    { enabled: true, adoption: 'none', drafting_table: 'acme/t', install_dir: null },
+    { enabled: false, adoption: null, drafting_table: null, install_dir: null },
   ]) {
     const c = resolveFleetConfig({ draft } as never);
-    assert.equal(draftNotSetUp(c), true, JSON.stringify(draft));
-    assert.deepEqual(c, FLEET_DEFAULTS);
-    assert.deepEqual(validateFleetConfig(c), []);
+    assert.deepEqual(c.draft, draft, 'read as written, never quietly changed');
+    assert.deepEqual(validateFleetConfig(c), [DRAFT_REQUIRED_MESSAGE], JSON.stringify(draft));
   }
+  assert.match(DRAFT_REQUIRED_MESSAGE, /DRAFT is required.*drafting table/);
+  for (const adoption of ['none', 'no-draft', undefined]) {
+    const c = resolveFleetConfig({ draft: { enabled: true, adoption, drafting_table: 'acme/t', install_dir: null } } as never);
+    assert.equal(c.draft.enabled, true, 'not turned off');
+    assert.deepEqual(validateFleetConfig(c), ['draft.adoption must be already-adopted or want-to-adopt'], String(adoption));
+  }
+});
+
+test('with a fleet configuration that says DRAFT is off, the DoR DRAFT gate fails and asks for the drafting table', () => {
+  const epic = parseFrontMatter(epicMd);
+  const off = resolveFleetConfig({ draft: { enabled: false, adoption: 'none', drafting_table: null, install_dir: null } } as never);
+  const r = checkStory(epic, undefined, ctx(), off);
+  assert.equal(r.ready, false);
+  assert.ok(r.errors.includes(DRAFT_REQUIRED_MESSAGE), r.errors.join('\n'));
+  // Even with a check recorded, an off configuration still fails: there is no drafting table to check against.
+  epic.draft_architecture_check = 'Checked against acme/drafting-table; gaps: none.';
+  assert.equal(checkStory(epic, undefined, ctx(), off).ready, false);
+});
+
+test('want to adopt checks the configuration before pulling anything in', async () => {
+  const pulled: string[] = [];
+  await assert.rejects(
+    applyDraftSetup({ answer: 'want-to-adopt', drafting_table: 'not/a/repo', install_dir: '/tmp/x' }, fakeInstaller(pulled)),
+    /drafting_table must be org\/name/,
+  );
+  await assert.rejects(applyDraftSetup({ answer: 'none', drafting_table: 'acme/t' }, fakeInstaller(pulled)), /DRAFT is required/);
+  await assert.rejects(applyDraftSetup({ answer: 'maybe', drafting_table: 'acme/t' }, fakeInstaller(pulled)), /already-adopted or want-to-adopt/);
+  assert.deepEqual(pulled, [], 'nothing was cloned');
 });
 
 test('base epic DoR and working agreement contain no DRAFT rule', async () => {
@@ -178,7 +205,7 @@ test('with the add-on on, an epic needs the DRAFT architecture check recorded', 
   assert.equal(checkStory(epic, undefined, ctx(), fleet).ready, true);
 });
 
-test('before DRAFT setup has run there is no drafting table, so an epic is Ready without a DRAFT check', () => {
+test('with no fleet configuration given at all, an epic is Ready without a DRAFT check (unchanged)', () => {
   const epic = parseFrontMatter(epicMd);
   assert.equal(checkStory(epic, undefined, ctx()).ready, true);
   assert.equal(checkStory(parseFrontMatter(example), undefined, ctx()).ready, true);
