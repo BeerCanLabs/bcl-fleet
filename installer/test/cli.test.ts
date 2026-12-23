@@ -6,6 +6,7 @@ import { runFleet } from '../src/command.ts';
 import { parseFleetArgs } from '../src/args.ts';
 import { captureIo, sampleAnswers, tempHome, withFactory } from './helpers.ts';
 import { requestBody } from '../src/factory.ts';
+import { TEST_PORTAL_IMAGE } from './fake-factory.ts';
 
 test('parse install, upgrade and status', () => {
   assert.equal(parseFleetArgs(['install', '--url', 'https://factory.example', '--yes']).command, 'install');
@@ -67,7 +68,8 @@ test('install plans, applies through the factory API, parks on approvals, and a 
     // The install chooses no model; guided setup does. The fake stands in for that here.
     factory.chooseModels();
     const third = captureIo();
-    const done = await runFleet(['upgrade', '--url', factory.url, '--yes'], third.io, ctx);
+    // A complete setup includes the Portal at /fleet (map d11).
+    const done = await runFleet(['upgrade', '--url', factory.url, '--yes', '--portal-image', TEST_PORTAL_IMAGE], third.io, ctx);
     assert.equal(done, 0, third.stderr + third.stdout);
     assert.match(third.stdout, /Verification passed/);
     assert.match(third.stdout, /Flow reached Rev and Cody/);

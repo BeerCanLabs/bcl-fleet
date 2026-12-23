@@ -60,6 +60,71 @@ export interface FakeFactoryOptions {
   answer?: (method: string, path: string) => { status: number; body: unknown; headers?: Record<string, string> } | undefined;
   /** Offer only device-code sign-in: no factory login page and no authorization endpoint. */
   deviceSignInOnly?: boolean;
+  /** Whether the factory has an add-on host (agent-factory docs/design/addon-services.md). Default true; false: PUT answers 501. */
+  addonHost?: boolean;
+  /** The state an add-on reaches on this factory. Default running. */
+  addonState?: 'running' | 'failed' | 'starting';
+  /** The health text the factory reports for an add-on that is not running. */
+  addonHealth?: string;
+  /** How many reads after a PUT still answer `starting` before the add-on reaches addonState. Default 0. */
+  addonStartingReads?: number;
+  /** How many reads after a PUT (and the starting reads) answer `failed`, as while the app boots, before addonState. */
+  addonFailedReads?: number;
+}
+
+/** A Portal image pinned by digest, as the install needs (map d11). Not a real image. */
+export const TEST_PORTAL_IMAGE = `registry.example/bcl-fleet-portal@sha256:${'a'.repeat(64)}`;
+
+export interface FakeAddon {
+  name: string; path: string; image: string; port: number; healthPath: string; settings: Record<string, string>;
+  egress: { routes: string[] };
+  state: 'starting' | 'running' | 'failed'; health?: string; revision: number; installedBy: string;
+}
+
+// The factory's add-on rules (agent-factory packages/contract/src/addon.ts, validateAddon), ported.
+const ADDON_NAME = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
+const RESERVED_ADDON_NAMES = new Set([
+  'api', 'ui', 'bff', 'lens', 'models', 'ws', 'login', 'logout', 'mcp', 'oauth', 'chat', 'garrison', 'connect', 'jwks', 'token', 'authorize', 'revoke',
+  'register', 'device', 'device-authorization', 'setup', 'health', 'healthz', 'well-known', 'static', 'assets', 'auth',
+  'webhooks', 'hooks', 'admin', 'console', 'factory', 'favicon', 'robots', 'metrics', 'status', 'docs', 'addons', 'routes',
+]);
+const PINNED_IMAGE = /^[a-z0-9][a-z0-9._\-/:]*@sha256:[0-9a-f]{64}$/;
+const HEALTH_PATH = /^\/[A-Za-z0-9._~\-/]*$/;
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+const FACTORY_ENV = ['ADDON_NAME', 'ADDON_BASE_PATH', 'ADDON_DATA_DIR', 'FACTORY_URL', 'FACTORY_PUBLIC_URL', 'PORT'];
+const PROXY_ENV = /^(?:https?|no|all)_proxy$/i;
+const SECRET_NAME = /(SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE_KEY|API_KEY|APIKEY|CREDENTIAL|ACCESS_KEY|(?:^|_)KEY(?:$|_))/i;
+const URL_USERINFO = /^[a-z][a-z0-9+.-]*:\/\/[^/@\s]*:[^/@\s]*@/i;
+const SECRET_VALUE = /^(fk_|fk1:|ghp_|gho_|ghs_|ghu_|github_pat_|sk-|xox[abpr]-|AKIA|ASIA)|-----BEGIN [A-Z ]*PRIVATE KEY-----/;
+const ROUTE_NAME = /^[a-z0-9][a-z0-9-]*$/;
+
+export function addonErrors(name: string, body: Record<string, unknown>): Array<{ field: string; message: string }> {
+  const errors: Array<{ field: string; message: string }> = [];
+  if (!ADDON_NAME.test(name)) errors.push({ field: 'name', message: 'an add-on name is a slug of 3 to 32 lowercase letters, digits and -' });
+  else if (RESERVED_ADDON_NAMES.has(name)) errors.push({ field: 'name', message: `/${name} is a path the factory already serves` });
+  const allowed = new Set(['image', 'port', 'healthPath', 'settings', 'egress']);
+  for (const k of Object.keys(body)) if (!allowed.has(k)) errors.push({ field: k, message: 'unknown field' });
+  if (typeof body.image !== 'string' || !PINNED_IMAGE.test(body.image)) errors.push({ field: 'image', message: 'image must be pinned by digest: <repository>@sha256:<64 hex>' });
+  if (body.port !== undefined && !(Number.isInteger(body.port) && (body.port as number) >= 1 && (body.port as number) <= 65535)) errors.push({ field: 'port', message: 'port is an integer from 1 to 65535' });
+  if (body.healthPath !== undefined && !(typeof body.healthPath === 'string' && HEALTH_PATH.test(body.healthPath) && body.healthPath.length <= 128)) errors.push({ field: 'healthPath', message: 'healthPath is a path such as /healthz' });
+  const settings = body.settings ?? {};
+  if (typeof settings !== 'object' || settings === null || Array.isArray(settings)) errors.push({ field: 'settings', message: 'settings is an object of strings' });
+  else {
+    for (const [k, v] of Object.entries(settings as Record<string, unknown>)) {
+      if (typeof v !== 'string') errors.push({ field: `settings.${k}`, message: 'a setting is a string' });
+      else if (!ENV_NAME.test(k)) errors.push({ field: `settings.${k}`, message: 'a setting name is an environment variable name' });
+      else if (FACTORY_ENV.includes(k) || PROXY_ENV.test(k)) errors.push({ field: `settings.${k}`, message: `${k} is set by the factory` });
+      else if (SECRET_NAME.test(k) || SECRET_VALUE.test(v) || URL_USERINFO.test(v)) errors.push({ field: `settings.${k}`, message: 'a setting may not hold a secret; keep credentials in the Keymaster' });
+    }
+  }
+  if (body.egress !== undefined) {
+    const e = body.egress as { routes?: unknown } | null;
+    const extra = e && typeof e === 'object' ? Object.keys(e).filter((k) => k !== 'routes') : [];
+    if (!e || typeof e !== 'object' || extra.length || (e.routes !== undefined && !(Array.isArray(e.routes) && e.routes.every((r) => typeof r === 'string' && ROUTE_NAME.test(r))))) {
+      errors.push({ field: 'egress', message: 'egress is { routes: [<route name>] }' });
+    }
+  }
+  return errors;
 }
 
 interface Agent {
@@ -87,6 +152,13 @@ export class FakeFactory {
   /** Every skill package registered, with the files it held. */
   readonly skillUploads: Array<{ id: string; version: string; files: string[] }> = [];
   readonly writes: Array<{ method: string; path: string }> = [];
+  /** Add-on services installed on this factory, by name. */
+  readonly addons = new Map<string, FakeAddon>();
+  private addonStartingLeft = new Map<string, number>();
+  private addonFailingLeft = new Map<string, number>();
+  private addonSettled = new Set<string>();
+  /** The body of every PUT /api/v1/addons/:name, in order. */
+  readonly addonPutBodies: Array<Record<string, unknown>> = [];
   /** Every request the fake received, reads included, so a test can show no wake was made. */
   readonly requests: Array<{ method: string; path: string }> = [];
   readonly opts: FakeFactoryOptions;
@@ -119,6 +191,53 @@ export class FakeFactory {
 
   async close(): Promise<void> {
     await new Promise<void>((resolve, reject) => this.server.close((e) => e ? reject(e) : resolve()));
+  }
+
+  /**
+   * PUT and GET /api/v1/addons/:name, with the factory's rules: agent-factory packages/contract/src/addon.ts
+   * (validateAddon), ported here because the fleet does not depend on the factory's packages.
+   */
+  private addon(res: ServerResponse, method: string, name: string, body: Record<string, unknown>) {
+    if (method === 'GET') {
+      const a = this.addons.get(name);
+      if (!a) return this.json(res, 404, { error: 'not_found' });
+      const starting = this.addonStartingLeft.get(name) ?? 0;
+      const failing = this.addonFailingLeft.get(name) ?? 0;
+      if (starting > 0) this.addonStartingLeft.set(name, starting - 1);
+      else if (failing > 0) {
+        this.addonFailingLeft.set(name, failing - 1);
+        a.state = 'failed';
+        a.health = this.opts.addonHealth ?? 'HTTP 503';
+      } else if (!this.addonSettled.has(name)) this.settle(a);
+      return this.json(res, 200, a);
+    }
+    if (method !== 'PUT') return this.json(res, 405, { error: 'method_not_allowed' });
+    this.writes.push({ method, path: `/api/v1/addons/${name}` });
+    this.addonPutBodies.push(body);
+    if (this.opts.addonHost === false) return this.json(res, 501, { error: 'addons_not_supported', message: 'this factory has no add-on host' });
+    const errors = addonErrors(name, body);
+    if (errors.length) return this.json(res, 400, { error: 'invalid_addon', errors });
+    const current = this.addons.get(name);
+    const record: FakeAddon = {
+      name, path: `/${name}`, image: String(body.image), port: Number(body.port ?? 8080), healthPath: String(body.healthPath ?? '/healthz'),
+      settings: (body.settings ?? {}) as Record<string, string>,
+      egress: { routes: ((body.egress as { routes?: string[] } | undefined)?.routes ?? []) },
+      state: 'starting', revision: (current?.revision ?? 0) + 1, installedBy: current?.installedBy ?? String(this.opts.actor),
+    };
+    this.addons.set(name, record);
+    this.addonSettled.delete(name);
+    const starting = this.opts.addonStartingReads ?? 0;
+    this.addonStartingLeft.set(name, starting);
+    this.addonFailingLeft.set(name, this.opts.addonFailedReads ?? 0);
+    if (starting === 0 && !(this.opts.addonFailedReads ?? 0)) this.settle(record);
+    return this.json(res, current ? 200 : 201, record);
+  }
+
+  // Like the factory's host: once an add-on has settled it stays so; only a PUT starts it again.
+  private settle(a: FakeAddon) {
+    this.addonSettled.add(a.name);
+    a.state = this.opts.addonState ?? 'running';
+    a.health = a.state === 'running' ? 'ok' : (this.opts.addonHealth ?? 'not answering yet');
   }
 
   /** What guided setup in the Product Portal does for models: gives every agent on the factory a catalog model. */
@@ -315,6 +434,9 @@ export class FakeFactory {
       this.helpers.set(id, body);
       return this.json(res, 201, body);
     }
+
+    const addonPath = /^\/api\/v1\/addons\/([^/]+)$/.exec(path);
+    if (addonPath) return this.addon(res, method, decodeURIComponent(addonPath[1]!), body);
 
     let m = /^\/api\/v1\/skills\/([^/]+)\/versions\/([^/]+)$/.exec(path);
     if (m && method === 'GET') {

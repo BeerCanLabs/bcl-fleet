@@ -22,6 +22,9 @@ export interface InstallOptions {
   env?: NodeJS.ProcessEnv;
   /** True when standard input is a terminal, so an interactive sign-in can be completed. */
   interactive?: boolean;
+  /** How long the install waits for the Portal add-on to run, and how often it reads it (tests). */
+  portalTimeoutMs?: number;
+  portalPollMs?: number;
 }
 
 export interface InstallResult {
@@ -91,8 +94,11 @@ export async function installFleet(opts: InstallOptions): Promise<InstallResult>
     env: opts.env,
     fetch: fetchImpl,
     tokens: [bearer, ...savedCandidates],
+    portalTimeoutMs: opts.portalTimeoutMs,
+    portalPollMs: opts.portalPollMs,
     oneCommand: {
       company: opts.fleet?.company,
+      portalImage: opts.fleet?.portalImage,
       say: (t) => opts.io.say(t),
       onResult: (r) => { result = r; },
     },

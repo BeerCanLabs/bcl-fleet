@@ -5,6 +5,8 @@ import { FLEET_AGENTS, displayName } from './names.ts';
 
 export interface FleetNameConfig {
   company?: string;
+  /** The Product Portal image, pinned by digest, that the install runs at <factory>/fleet (map d11). */
+  portalImage?: string;
   existing_agents?: Partial<Record<'conductor' | 'ops-leader' | 'finops' | 'architect', string>>;
   finops?: { name?: string };
   conductor?: { name?: string };

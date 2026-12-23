@@ -5,7 +5,8 @@ Installs the SDLC fleet onto an **existing** Agent Factory through the factory A
 the six fleet agents Flow, Archie, Cody, Rev, Tessa and Thanos, each with its routes, its skills (the fleet's skill
 packages are registered in the factory's skill catalog first) and its own GitHub App plan, and the check that Chuck
 Finley is available from the factory house staff. It chooses no model: guided setup in the Product Portal does. It never registers
-Finley as a fleet agent. It needs the factory URL and an admin sign-in. It needs no cloud credentials and no Terraform.
+Finley as a fleet agent. With `--portal-image <repository>@sha256:<digest>` it runs the Product Portal on the factory
+as the add-on service `fleet`, at `<factory>/fleet`; without one it reports building the image as an open step. It needs the factory URL and an admin sign-in. It needs no cloud credentials and no Terraform.
 
 This is the `fleet` command for the factory command-line tool (`factory fleet install | upgrade | status`). The factory CLI loads it as a command module (`run(argv, io, ctx)`). It can also run on its own:
 
