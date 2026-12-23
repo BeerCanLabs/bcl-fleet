@@ -219,16 +219,56 @@ PENDING_BUDGET stops it from running" six times. The agents item also lists what
 
 The buttons after the readiness list lead to what the fleet admin needs to do next, in this order: create the
 GitHub App for each fleet agent, set the fleet budget, choose each agent's model (map demos d8, d9 and d10 in
-[maps/fleet-install-portal.epic-map.json](maps/fleet-install-portal.epic-map.json)). None of them is in the Portal
-yet, so the first button is one honest primary button for the first unfinished step:
+[maps/fleet-install-portal.epic-map.json](maps/fleet-install-portal.epic-map.json)). The first button is one honest
+primary button for the first unfinished step. Creating the GitHub Apps is in the Portal (see "Guided setup creates
+each fleet agent's GitHub App" below); the budget and the models are not yet, so those buttons say what is coming:
 
 1. **Next: create each agent's GitHub App** while the GitHub Apps item is not Ready;
 2. else **Next: set the fleet budget** while an agent waits for the fleet budget;
 3. else **Next: choose each agent's model** while an agent has no approved model.
 
-Picking it says what is coming and that it isn't in the portal yet, and offers the buttons again. Then come
+Picking the budget or models button says what is coming and that it isn't in the portal yet, and offers the
+buttons again. Then come
 **Set up a product**, **Change fleet configuration**, **Set up Thanos's environment for a product** (only once a
 product is registered, since that environment is per product) and **Check again**.
+
+### Guided setup creates each fleet agent's GitHub App (map demo d8, December 23, 2026)
+
+Each fleet agent gets its own GitHub App, created from a manifest with that agent's minimum permissions; the
+app's private key goes straight to the factory's Keymaster, and nobody sees or pastes it. The factory owns the
+manifest: it computes each agent's permissions from the skills the agent adopted
+(agent-factory, `packages/control-plane/src/github-app-setup.ts`). The Portal never chooses a permission.
+
+1. **The list.** On fleet setup (`/ui/setup`, fleet admin only), **Next: create each agent's GitHub App** (or
+   `/ui/setup?apps=1`) lists the six fleet agents with their app on the fleet's GitHub organization
+   (`GET /portal-api/github-apps`): **No app yet**, **Not installed**, **Installed** (with its minimum
+   permissions), **Missing permissions** or **Not checked yet**, from the same factory reads as the readiness item.
+   An agent with no app gets **Create GitHub App for `<agent>`**; an agent whose app is not installed on the
+   organization gets **Install `<agent>`'s app on GitHub**.
+2. **Create.** The chat posts a form to `POST /ui/setup/github-app/start` (`agent=<role>`). The Portal calls the
+   factory's `POST /api/v1/keymaster/agents/<id>/github-app/start` with `{ org }` (the saved GitHub organization)
+   as the signed-in fleet admin, with their own factory authorization. It answers with a page that posts the
+   factory's manifest, unchanged except `redirect_url`, to the factory's `action` on GitHub. The signed state stays
+   in that URL only. `redirect_url` is `<portal public URL>/ui/setup/github-app/callback`, with the base path
+   (for example `https://<factory>/fleet/ui/setup/github-app/callback`).
+3. **Already there.** When the factory answers that the agent already has an app (`github_app_exists`), the
+   Portal records the organization for that app (`POST .../github-app/installations` with `{ orgs: [org] }`) and
+   sends the admin to the app's install page, where they pick the repos.
+4. **GitHub's return.** GitHub sends the admin to `/ui/setup/github-app/callback?code&state`. The Portal accepts
+   only a state this same session started in the last ten minutes, and only once. It hands `{ code, state }` to the
+   factory's `POST /api/v1/keymaster/github-app/conversions`, which converts the code and stores the app id,
+   private key and webhook secret in the Keymaster, answering with the app's id, slug and install page only. The
+   Portal records the organization for the app and sends the admin to the install page to pick the repos. Back on
+   fleet setup, the readiness item and the list show the app installed with its permissions met.
+5. **Plain words.** A refusal or an error is shown in plain words with a way back to fleet setup, never with an
+   internal code or HTTP text. The one-time code and the signed state are never logged, stored or shown; the
+   Portal keeps only a hash of the state to match GitHub's return to the session. A person who is not a fleet
+   admin is refused, and no GitHub App call reaches the factory for them.
+6. **Not set up.** With no factory, no saved GitHub organization, or no public URL for the Portal, nothing is
+   started and the chat says why.
+
+Tests: `portal/test/github-app-create.test.ts` (fake factory) and the GitHub Apps cases in
+`portal/test/fleet-chat.test.ts`.
 
 ### Readiness checks the fleet agents and Chuck Finley from the factory (intent, December 21, 2026)
 

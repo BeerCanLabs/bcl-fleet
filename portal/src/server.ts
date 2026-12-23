@@ -81,6 +81,7 @@ import { MemoryFleetSettingsStore, type FleetSettingsStore } from './setup/setti
 import { fillSettings, withFleetDefaults, withoutFleetDefaults } from './admin/schema.ts';
 import { configuredAppsText, fleetReadiness, orgAccessNotChecked, setupChoices, type ReadinessItem } from './setup/guided.ts';
 import { FactoryReadiness } from './setup/factory-readiness.ts';
+import { GITHUB_APP_CALLBACK_PATH, GITHUB_APP_START_PATH, GitHubAppSetup, manifestPostPage, setupProblemPage } from './setup/github-app-create.ts';
 import { fleetStateDir, productEnvironmentView, saveProductEnvironment, thanosAndTessaReadiness } from './setup/thanos-env.ts';
 import type { EnvironmentRecord } from '../../thanos/src/record.ts';
 import type { CredentialCheck } from '../../thanos/src/provision.ts';
@@ -210,6 +211,11 @@ export interface PortalDeps {
   locks?: MapLockStore;
   /** Factory sign-in (#104). Default: none. The process entrypoint sets it from PORTAL_FACTORY_URL and PORTAL_PUBLIC_URL. */
   factorySignIn?: FactorySignIn | null;
+  /**
+   * The portal's public URL with its base path, such as https://factory.example/fleet, for GitHub to send the fleet
+   * admin back to (guided setup step d8). Default: the factory sign-in's, else PORTAL_PUBLIC_URL.
+   */
+  publicUrl?: string;
   /**
    * Development typed-name sign-in (#104). Off unless true. Default: on only inside the Node test runner.
    * The process entrypoint sets it from PORTAL_DEV_TYPED_LOGIN, and never when PORTAL_FACTORY_URL is set.
@@ -1029,6 +1035,13 @@ export function createPortal(deps: PortalDeps) {
       if (run.runner === 'factory' && (run.state === 'queued' || run.state === 'running')) await refreshArchie(run, session, productName);
     }
   };
+  // Guided setup creates each fleet agent's GitHub App from the factory's manifest (map demo d8; docs/guided-setup.md,
+  // "Guided setup creates each fleet agent's GitHub App"). Only on a portal pointed at a factory that knows its own
+  // public address, which GitHub sends the fleet admin back to.
+  // It lives as long as the portal, so GitHub's return finds the setup this session started.
+  const appSetupFactory = factoryUrl ? new FactoryReadiness({ factoryUrl, sessions, ...factoryFetchOpt }) : null;
+  const publicBase = (deps.publicUrl ?? factorySignIn?.publicBase ?? process.env.PORTAL_PUBLIC_URL ?? '').trim().replace(/\/+$/, '');
+  const githubAppSetup = appSetupFactory && /^https?:\/\/[^/]/.test(publicBase) ? new GitHubAppSetup({ readiness: appSetupFactory, publicBase }) : null;
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     try {
       // A path the portal cannot parse, such as `//` or `///`, is an unknown path: 404, not a server error
@@ -1241,6 +1254,33 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         }
         return html(res, 200, setupPageHtml);
       }
+      // Guided setup step d8: create or install one fleet agent's GitHub App (fleet admin only). The portal asks the
+      // factory to start the setup as the signed-in fleet admin, then sends the factory's manifest on to GitHub.
+      if (url.pathname === GITHUB_APP_START_PATH || url.pathname === GITHUB_APP_CALLBACK_PATH) {
+        const noStore = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' };
+        const isStart = url.pathname === GITHUB_APP_START_PATH;
+        if (isStart ? req.method !== 'POST' : req.method !== 'GET') return send(res, 405, { error: 'method_not_allowed' });
+        if (!session) return html(res, 401, signInPage('/ui/setup?apps=1'), noStore);
+        if (!admin) return sendHtml(res, 403, setupProblemPage('Only a fleet admin can create the fleet agents\' GitHub Apps.'), noStore);
+        if (!githubAppSetup) {
+          return sendHtml(res, 409, setupProblemPage(factoryUrl
+            ? 'This portal does not know its own public address, so GitHub could not send you back here. A factory admin sets it, then you can create the apps.'
+            : 'This portal is not pointed at a factory. The fleet agents\' GitHub Apps are created through the factory, which keeps their keys.'), noStore);
+        }
+        if (isStart) {
+          const form = new URLSearchParams(await rawBody(req));
+          const role = String(form.get('agent') ?? '');
+          const org = settings.new_product.github_org;
+          if (!GITHUB_ORG_RE.test(org)) return sendHtml(res, 409, setupProblemPage('Save the fleet\'s GitHub organization in fleet configuration first. Each GitHub App is created there.'), noStore);
+          const started = await githubAppSetup.start(session, role, org);
+          if (started.kind === 'post') return sendHtml(res, 200, manifestPostPage(started), noStore);
+          if (started.kind === 'install') return redirect(res, started.installUrl, noStore);
+          return sendHtml(res, started.status, setupProblemPage(started.message), noStore);
+        }
+        const done = await githubAppSetup.finish(session, url.searchParams.get('code') ?? '', url.searchParams.get('state') ?? '');
+        if (done.kind === 'install') return redirect(res, done.installUrl, noStore);
+        return sendHtml(res, done.status, setupProblemPage(done.message), noStore);
+      }
       if (req.method === 'GET' && url.pathname === '/api/new-product/plan') {
         const plan = newProductPlan(settings, {
           name: url.searchParams.get('name') ?? '',
@@ -1313,6 +1353,19 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             ? await factoryReadiness.orgAccessFor(session, org)
             : orgAccessNotChecked(org, `this portal is not pointed at a factory, and the fleet reaches GitHub only through its GitHub Apps there.`);
           return send(res, 200, { org, item });
+        }
+        // Each fleet agent's GitHub App on the fleet's GitHub organization, for the GitHub Apps step (map demo d8).
+        if (req.method === 'GET' && url.pathname === '/portal-api/github-apps') {
+          if (!admin) return send(res, 403, { error: 'forbidden', errors: ['only a fleet admin can create the fleet agents\' GitHub Apps'] });
+          const org = settings.new_product.github_org;
+          if (!factoryReadiness) return send(res, 200, { org, agents: [], message: 'This portal is not pointed at a factory. The fleet agents\' GitHub Apps are created through the factory, which keeps their keys.' });
+          if (!GITHUB_ORG_RE.test(org)) return send(res, 200, { org: '', agents: [], message: 'Save the fleet\'s GitHub organization in fleet configuration first. Each GitHub App is created there.' });
+          const read = await factoryReadiness.fleetAppRows(session, org);
+          if ('problem' in read) return send(res, 200, { org, agents: [], message: read.problem });
+          return send(res, 200, {
+            org, agents: read.rows, canCreate: Boolean(githubAppSetup),
+            ...(githubAppSetup ? {} : { message: 'This portal does not know its own public address, so GitHub could not send you back here. A factory admin sets it, then you can create the apps.' }),
+          });
         }
         // Thanos environment for a product, recorded from guided setup (#108). Fleet admin only.
         if (parts[1] === 'thanos-environments' && parts[2] && parts.length === 3) {

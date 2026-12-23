@@ -99,6 +99,46 @@ function missingAcross(role: string, granted: Array<Record<string, string>>): st
   return Object.keys(required).map((k) => `${k}:${required[k as keyof GitHubPermissions]}`).filter((m) => missing.has(m));
 }
 
+/** One fleet agent's GitHub App on the fleet's GitHub organization, in plain words, for the GitHub Apps step. */
+export interface FleetAppRow {
+  role: string;
+  name: string;
+  id: string;
+  /** no-app: create it; not-installed: install it on the organization; installed: done; missing-permissions, unknown: say why. */
+  state: 'no-app' | 'not-installed' | 'installed' | 'missing-permissions' | 'unknown';
+  detail: string;
+  /** GitHub's install page for the app, when the factory named it for this organization. */
+  installUrl?: string;
+}
+
+const HTTPS_GITHUB_INSTALL = /^https:\/\/[^/\s]+\/apps\/[A-Za-z0-9-]+\/installations\/new$/;
+
+function appRow(r: AppRead, org: string): FleetAppRow {
+  const base = { role: r.role, name: r.name, id: r.id };
+  const unknown = (detail: string): FleetAppRow => ({ ...base, state: 'unknown', detail });
+  if (r.ambiguous) return unknown(`The factory lists more than one agent that could be ${r.name} (${r.ambiguous.join(', ')}).`);
+  const a = r.answer;
+  if (!a) return unknown('The factory did not answer for its GitHub App.');
+  if (a.status === 404) return r.listed ? { ...base, state: 'no-app', detail: 'No GitHub App yet.' } : unknown(`${r.id} is not installed on the factory yet.`);
+  if (a.status === 401 || a.status === 403) return unknown('The factory did not let you see its GitHub App.');
+  if (a.status !== 200) return unknown('The factory could not report its GitHub App just now.');
+  const b = rec(a.body);
+  if (!Array.isArray(b.owners)) return unknown("The factory's answer for its GitHub App was not understood.");
+  if (b.configured === false) return { ...base, state: 'no-app', detail: 'No GitHub App yet.' };
+  const want = org.toLowerCase();
+  const here = b.owners.map(rec).filter((o) => String(o.org ?? '').toLowerCase() === want);
+  const link = here.map((o) => (typeof o.installUrl === 'string' && HTTPS_GITHUB_INSTALL.test(o.installUrl) ? o.installUrl : '')).find(Boolean);
+  const withLink = link ? { installUrl: link } : {};
+  const installed = here.filter((o) => o.installed === true);
+  if (!installed.length) return { ...base, state: 'not-installed', detail: `Its GitHub App is not installed on ${org} yet.`, ...withLink };
+  const granted = installed.map((o) => permsOf(o.permissions));
+  const known = granted.filter((x): x is Record<string, string> => x !== undefined);
+  const missing = missingAcross(r.role, known);
+  if (missing.length) return { ...base, state: 'missing-permissions', detail: `Its GitHub App is installed on ${org} but lacks ${missing.join(', ')}.`, ...withLink };
+  if (known.length !== granted.length) return unknown(`Its GitHub App is installed on ${org}, but the factory did not report its permissions.`);
+  return { ...base, state: 'installed', detail: `Installed on ${org} with its minimum permissions.`, ...withLink };
+}
+
 export class FactoryReadiness {
   private readonly apiOrigin: string;
   private readonly sessions: SessionStore;
@@ -178,6 +218,48 @@ export class FactoryReadiness {
       return orgAccessNotChecked(org, `could not read the factory agent list${list ? ` (HTTP ${list.status})` : ' (the factory did not answer)'}.`);
     }
     return this.orgAccess(await this.appReads((agentListOf(list.body) ?? []).map(rec), call), org);
+  }
+
+  /**
+   * A factory write as the signed-in fleet admin, with their own factory authorization (guided setup step d8,
+   * docs/guided-setup.md, "Guided setup creates each fleet agent's GitHub App"). Null when the session has no
+   * factory authorization or the factory did not answer. The authorization is never logged or returned.
+   */
+  async post(session: PortalSession, path: string, body: unknown): Promise<Answer | null> {
+    const grant = this.sessions.get(session.id)?.factoryGrant ?? session.factoryGrant;
+    if (!grant) return null;
+    return this.call(session, grant, path, 'POST', body);
+  }
+
+  /**
+   * Each of the six fleet agents and its GitHub App on the organization, for the GitHub Apps step of fleet setup.
+   * Reads the agent list and each agent's installations, like the readiness item; nothing else.
+   */
+  async fleetAppRows(session: PortalSession | null, org: string): Promise<{ problem: string } | { rows: FleetAppRow[] }> {
+    const grant = session?.factoryGrant;
+    if (!session || !grant) return { problem: 'The portal has no factory sign-in for you. Sign in with the Agent Factory, then try again.' };
+    const call = (path: string) => this.call(session, grant, path);
+    const list = await call('/api/v1/registry/agents');
+    if (!list) return { problem: 'The factory did not answer, so I could not read the fleet agents. Try again in a moment.' };
+    if (list.status === 401 || list.status === 403) return { problem: 'The factory did not let you read the fleet agents. Sign in again as a fleet admin, then try again.' };
+    if (list.status !== 200 || !agentListOf(list.body)) return { problem: 'The factory could not list the fleet agents just now. Try again in a moment.' };
+    const reads = await this.appReads((agentListOf(list.body) ?? []).map(rec), call);
+    return { rows: reads.map((r) => appRow(r, org)) };
+  }
+
+  /** The factory agent id for one fleet role, found the way readiness finds it. */
+  async agentIdFor(session: PortalSession, role: string): Promise<{ id: string; name: string } | { problem: string }> {
+    const grant = session.factoryGrant;
+    const name = ROLES.find(([r]) => r === role)?.[1];
+    if (!name) return { problem: 'That is not one of the six fleet agents.' };
+    if (!grant) return { problem: 'The portal has no factory sign-in for you. Sign in with the Agent Factory, then try again.' };
+    const list = await this.call(session, grant, '/api/v1/registry/agents');
+    if (!list || list.status !== 200 || !agentListOf(list.body)) return { problem: 'The factory could not list the fleet agents just now. Try again in a moment.' };
+    const rows = (agentListOf(list.body) ?? []).map(rec);
+    const p = this.pick(role, rows);
+    if (p.ambiguous) return { problem: `The factory lists more than one agent that could be ${name} (${p.ambiguous.join(', ')}). A factory admin retires the extra one first.` };
+    if (!rows.some((x) => String(x.id ?? x.agentId ?? '') === p.id)) return { problem: `${name} (${p.id}) is not installed on the factory yet. Install the fleet first.` };
+    return { id: p.id, name };
   }
 
   /** One installations read per fleet agent, shared by the GitHub Apps item and the organization access item. */
@@ -475,12 +557,13 @@ export class FactoryReadiness {
     }
   }
 
-  private async call(session: PortalSession, grant: FactoryGrant, path: string): Promise<Answer | null> {
+  private async call(session: PortalSession, grant: FactoryGrant, path: string, method: 'GET' | 'POST' = 'GET', body?: unknown): Promise<Answer | null> {
     let g = this.sessions.get(session.id)?.factoryGrant ?? grant;
     if (g.expiresAt && g.expiresAt <= this.now() + 5_000) g = (await this.refresh(session, g)) ?? g;
     const send = (token: string) => this.fetchImpl(this.apiOrigin + path, {
-      method: 'GET',
-      headers: { authorization: 'Bearer ' + token, accept: 'application/json' },
+      method,
+      headers: { authorization: 'Bearer ' + token, accept: 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       redirect: 'manual',
       signal: AbortSignal.timeout(this.timeoutMs),
     });
