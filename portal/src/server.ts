@@ -81,6 +81,7 @@ import { MemoryFleetSettingsStore, type FleetSettingsStore } from './setup/setti
 import { fillSettings, withFleetDefaults, withoutFleetDefaults } from './admin/schema.ts';
 import { configuredAppsText, fleetReadiness, orgAccessNotChecked, setupChoices, type ReadinessItem } from './setup/guided.ts';
 import { FactoryReadiness } from './setup/factory-readiness.ts';
+import { githubWebOrigin } from './setup/github-urls.ts';
 import { GITHUB_APP_CALLBACK_PATH, GITHUB_APP_START_PATH, GitHubAppSetup, manifestPostPage, setupProblemPage } from './setup/github-app-create.ts';
 import { fleetStateDir, productEnvironmentView, saveProductEnvironment, thanosAndTessaReadiness } from './setup/thanos-env.ts';
 import type { EnvironmentRecord } from '../../thanos/src/record.ts';
@@ -387,6 +388,20 @@ class ModuleOffWork {
     if (!this.work.get(productId)?.active) this.activate(productId);
     return run;
   }
+}
+
+/**
+ * Whether the portal's public URL can be GitHub's way back (map demo d8): https (http only on this machine), no
+ * credentials, query or fragment, and ending with the base path when one is set.
+ */
+function usablePublicBase(publicBase: string, basePath: string): boolean {
+  let u: URL;
+  try { u = new URL(publicBase); } catch { return false; }
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname);
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && local)) return false;
+  if (u.username || u.password || u.search || u.hash) return false;
+  const path = u.pathname.replace(/\/+$/, '');
+  return !basePath || path === basePath || path.endsWith(basePath);
 }
 
 function safeReturnTo(value: string | null): string {
@@ -1041,7 +1056,8 @@ export function createPortal(deps: PortalDeps) {
   // It lives as long as the portal, so GitHub's return finds the setup this session started.
   const appSetupFactory = factoryUrl ? new FactoryReadiness({ factoryUrl, sessions, ...factoryFetchOpt }) : null;
   const publicBase = (deps.publicUrl ?? factorySignIn?.publicBase ?? process.env.PORTAL_PUBLIC_URL ?? '').trim().replace(/\/+$/, '');
-  const githubAppSetup = appSetupFactory && /^https?:\/\/[^/]/.test(publicBase) ? new GitHubAppSetup({ readiness: appSetupFactory, publicBase }) : null;
+  const githubAppSetup = appSetupFactory && usablePublicBase(publicBase, normalizeBasePath(deps.basePath)) ? new GitHubAppSetup({ readiness: appSetupFactory, publicBase }) : null;
+  const publicOrigin = githubAppSetup ? new URL(publicBase).origin : '';
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     try {
       // A path the portal cannot parse, such as `//` or `///`, is an unknown path: 404, not a server error
@@ -1268,6 +1284,14 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             : 'This portal is not pointed at a factory. The fleet agents\' GitHub Apps are created through the factory, which keeps their keys.'), noStore);
         }
         if (isStart) {
+          // Only the portal's own pages start a setup: the browser's Origin (or Sec-Fetch-Site) says so, and the
+          // body is the chat's form post. Checked before the body is read.
+          const origin = String(req.headers.origin ?? '');
+          const sameSite = origin ? origin === publicOrigin : req.headers['sec-fetch-site'] === 'same-origin';
+          const ctype = String(req.headers['content-type'] ?? '').split(';')[0]!.trim().toLowerCase();
+          if (!sameSite || ctype !== 'application/x-www-form-urlencoded') {
+            return sendHtml(res, 403, setupProblemPage('Start each GitHub App from fleet setup in the portal.'), noStore);
+          }
           const form = new URLSearchParams(await rawBody(req));
           const role = String(form.get('agent') ?? '');
           const org = settings.new_product.github_org;
@@ -1363,7 +1387,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const read = await factoryReadiness.fleetAppRows(session, org);
           if ('problem' in read) return send(res, 200, { org, agents: [], message: read.problem });
           return send(res, 200, {
-            org, agents: read.rows, canCreate: Boolean(githubAppSetup),
+            org, agents: read.rows, canCreate: Boolean(githubAppSetup), githubOrigin: githubWebOrigin(),
             ...(githubAppSetup ? {} : { message: 'This portal does not know its own public address, so GitHub could not send you back here. A factory admin sets it, then you can create the apps.' }),
           });
         }

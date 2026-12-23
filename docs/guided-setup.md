@@ -247,7 +247,12 @@ manifest: it computes each agent's permissions from the skills the agent adopted
    organization gets **Install `<agent>`'s app on GitHub**.
 2. **Create.** The chat posts a form to `POST /ui/setup/github-app/start` (`agent=<role>`). The Portal calls the
    factory's `POST /api/v1/keymaster/agents/<id>/github-app/start` with `{ org }` (the saved GitHub organization)
-   as the signed-in fleet admin, with their own factory authorization. It answers with a page that posts the
+   as the signed-in fleet admin, with their own factory authorization, plus `permissions`: that agent's minimum
+   permissions (`REQUIRED_PERMISSIONS` in `portal/src/github/identities.ts`, the same ones readiness checks). A
+   factory that knows the field builds the manifest with exactly these (`metadata: read` added); an older one
+   ignores it. Only the portal's own page may start a setup: the browser's `Origin` must be the portal's public
+   origin (or, with no `Origin`, `Sec-Fetch-Site: same-origin`), and the body must be the chat's form post
+   (`application/x-www-form-urlencoded`), checked before the body is read. It answers with a page that posts the
    factory's manifest, unchanged except `redirect_url`, to the factory's `action` on GitHub. The signed state stays
    in that URL only. `redirect_url` is `<portal public URL>/ui/setup/github-app/callback`, with the base path
    (for example `https://<factory>/fleet/ui/setup/github-app/callback`).
@@ -264,8 +269,19 @@ manifest: it computes each agent's permissions from the skills the agent adopted
    internal code or HTTP text. The one-time code and the signed state are never logged, stored or shown; the
    Portal keeps only a hash of the state to match GitHub's return to the session. A person who is not a fleet
    admin is refused, and no GitHub App call reaches the factory for them.
-6. **Not set up.** With no factory, no saved GitHub organization, or no public URL for the Portal, nothing is
-   started and the chat says why.
+6. **Only GitHub.** The create page and every install page the Portal redirects to, or lists for the browser,
+   must be on GitHub's web origin (`https://github.com`, or a GitHub Enterprise Server set with
+   `PORTAL_GITHUB_WEB_URL`), with no user name, password or fragment, and the expected path
+   (`/organizations/<org>/settings/apps/new` or `/settings/apps/new` carrying only the signed state;
+   `/apps/<slug>/installations/new`). Anything else is refused and nothing is sent there.
+7. **Not set up.** With no factory, no saved GitHub organization, or no usable public URL for the Portal, nothing
+   is started and the chat says why. The public URL must be https (http only on localhost) and, when a base path
+   such as `/fleet` is set, end with it.
+8. **Known limits.** A started setup is kept in the portal's memory only: a restart, a redeploy or a second
+   replica during the GitHub round trip refuses GitHub's return (it fails closed; the app created on GitHub is then
+   not stored and is deleted there by hand). GitHub's return carries the one-time code in its query, so a proxy or
+   load balancer in front of the portal that logs query strings would record it; the code is single use and bound
+   to the person who started.
 
 Tests: `portal/test/github-app-create.test.ts` (fake factory) and the GitHub Apps cases in
 `portal/test/fleet-chat.test.ts`.

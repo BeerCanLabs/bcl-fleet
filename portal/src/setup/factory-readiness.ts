@@ -11,6 +11,7 @@ import { orgAccessLabel, orgAccessNotChecked, type ReadinessItem } from './guide
 import { companyFromHost } from '../../../fleet/company.ts';
 import { REQUIRED_PERMISSIONS, missingPermissions } from '../github/identities.ts';
 import type { GitHubPermissions } from '../../../access/interface.ts';
+import { githubInstallUrl, githubWebOrigin } from './github-urls.ts';
 
 const rec = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
@@ -111,9 +112,7 @@ export interface FleetAppRow {
   installUrl?: string;
 }
 
-const HTTPS_GITHUB_INSTALL = /^https:\/\/[^/\s]+\/apps\/[A-Za-z0-9-]+\/installations\/new$/;
-
-function appRow(r: AppRead, org: string): FleetAppRow {
+function appRow(r: AppRead, org: string, github: string): FleetAppRow {
   const base = { role: r.role, name: r.name, id: r.id };
   const unknown = (detail: string): FleetAppRow => ({ ...base, state: 'unknown', detail });
   if (r.ambiguous) return unknown(`The factory lists more than one agent that could be ${r.name} (${r.ambiguous.join(', ')}).`);
@@ -127,7 +126,7 @@ function appRow(r: AppRead, org: string): FleetAppRow {
   if (b.configured === false) return { ...base, state: 'no-app', detail: 'No GitHub App yet.' };
   const want = org.toLowerCase();
   const here = b.owners.map(rec).filter((o) => String(o.org ?? '').toLowerCase() === want);
-  const link = here.map((o) => (typeof o.installUrl === 'string' && HTTPS_GITHUB_INSTALL.test(o.installUrl) ? o.installUrl : '')).find(Boolean);
+  const link = here.map((o) => githubInstallUrl(o.installUrl, github)).find(Boolean);
   const withLink = link ? { installUrl: link } : {};
   const installed = here.filter((o) => o.installed === true);
   if (!installed.length) return { ...base, state: 'not-installed', detail: `Its GitHub App is not installed on ${org} yet.`, ...withLink };
@@ -244,7 +243,8 @@ export class FactoryReadiness {
     if (list.status === 401 || list.status === 403) return { problem: 'The factory did not let you read the fleet agents. Sign in again as a fleet admin, then try again.' };
     if (list.status !== 200 || !agentListOf(list.body)) return { problem: 'The factory could not list the fleet agents just now. Try again in a moment.' };
     const reads = await this.appReads((agentListOf(list.body) ?? []).map(rec), call);
-    return { rows: reads.map((r) => appRow(r, org)) };
+    const github = githubWebOrigin(this.env);
+    return { rows: reads.map((r) => appRow(r, org, github)) };
   }
 
   /** The factory agent id for one fleet role, found the way readiness finds it. */

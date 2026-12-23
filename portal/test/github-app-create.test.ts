@@ -11,6 +11,7 @@ import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { InMemoryAdminSettingsStore } from '../src/admin/store.ts';
 import { FactorySignIn } from '../src/factory-signin.ts';
+import { REQUIRED_PERMISSIONS } from '../src/github/identities.ts';
 
 const ROLES = ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'];
 const GITHUB = 'https://github.com';
@@ -28,6 +29,9 @@ interface Opts {
   installs?: Record<string, { configured: boolean; owners: Array<Record<string, unknown>> }>;
   startStatus?: number;
   conversionStatus?: number;
+  /** Where the factory says GitHub is, for the action and install pages; default https://github.com. */
+  actionBase?: string;
+  installBase?: string;
 }
 
 async function fakeFactory(opts: Opts = {}) {
@@ -77,14 +81,14 @@ async function fakeFactory(opts: Opts = {}) {
       const id = start[1]!;
       if (opts.startStatus) return json(opts.startStatus, { error: 'github_app_setup_unconfigured', message: 'FACTORY_PUBLIC_BASE_URL and a factory signing key are required' });
       if (opts.existing?.includes(id)) {
-        return json(409, { error: 'github_app_exists', slug: `${id}-app`, installUrl: `${GITHUB}/apps/${id}-app/installations/new`, message: 'This agent already has the GitHub App' });
+        return json(409, { error: 'github_app_exists', slug: `${id}-app`, installUrl: `${opts.installBase ?? GITHUB}/apps/${id}-app/installations/new`, message: 'This agent already has the GitHub App' });
       }
       const org = (body as { org?: string }).org!;
       const signed = `signed.${id}.${Math.random().toString(36).slice(2)}`;
       states.set(signed, id);
       const role = id.replace(/^acme-/, '');
       return json(200, {
-        action: `${GITHUB}/organizations/${org}/settings/apps/new?state=${encodeURIComponent(signed)}`,
+        action: `${opts.actionBase ?? GITHUB}/organizations/${org}/settings/apps/new?state=${encodeURIComponent(signed)}`,
         manifest: {
           name: `${role} (factory) ab12`, url: base, redirect_url: `${base}/api/v1/keymaster/github-app/callback`,
           hook_attributes: { url: `${base}/api/v1/hooks/${id}`, active: true },
@@ -100,7 +104,7 @@ async function fakeFactory(opts: Opts = {}) {
       const id = states.get(b.state ?? '');
       if (!id || !b.code) return json(400, { error: 'setup_failed', message: 'bad state' });
       // The factory stores the key; it answers with names only. The portal must not pass anything else on.
-      return json(200, { appId: 42, slug: `${id}-app`, installUrl: `${GITHUB}/apps/${id}-app/installations/new` });
+      return json(200, { appId: 42, slug: `${id}-app`, installUrl: `${opts.installBase ?? GITHUB}/apps/${id}-app/installations/new` });
     }
     const inst = /^\/api\/v1\/keymaster\/agents\/([a-z0-9-]+)\/github-app\/installations$/.exec(url.pathname);
     if (inst && req.method === 'GET') return json(200, opts.installs?.[inst[1]!] ?? { agentId: inst[1], configured: false, owners: [] });
@@ -114,7 +118,7 @@ async function fakeFactory(opts: Opts = {}) {
 const cookieOf = (res: Response, name: string) =>
   (res.headers.getSetCookie() ?? []).map((c) => (c.split(';')[0] ?? '')).find((c) => c.startsWith(name + '=')) ?? '';
 
-async function startPortal(factoryUrl: string, o: { admin?: boolean; basePath?: string; org?: string } = {}) {
+async function startPortal(factoryUrl: string, o: { admin?: boolean; basePath?: string; org?: string; publicUrl?: (origin: string) => string } = {}) {
   const port = await new Promise<number>((resolve) => {
     const p = createServer();
     p.listen(0, '127.0.0.1', () => { const k = (p.address() as AddressInfo).port; p.close(() => resolve(k)); });
@@ -133,6 +137,7 @@ async function startPortal(factoryUrl: string, o: { admin?: boolean; basePath?: 
     isAdmin: () => o.admin ?? true,
     factorySignIn: new FactorySignIn({ factoryUrl, publicUrl }), factoryUrl,
     ...(o.basePath ? { basePath: o.basePath } : {}),
+    ...(o.publicUrl ? { publicUrl: o.publicUrl(origin) } : {}),
   });
   await new Promise<void>((r) => app.listen(port, '127.0.0.1', r));
   return { app, base: publicUrl, origin };
@@ -156,8 +161,9 @@ function formOf(page: string) {
   const fields = [...page.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g)].map((m) => [m[1]!, decode(m[2]!)] as const);
   return { action: action ? decode(action) : '', fields: Object.fromEntries(fields) };
 }
-const create = (base: string, cookie: string, agent: string) => fetch(`${base}/ui/setup/github-app/start`, {
-  method: 'POST', redirect: 'manual', headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ agent }),
+// The chat's form post, as a browser sends it from the portal's own page.
+const create = (base: string, cookie: string, agent: string, headers: Record<string, string> = { origin: new URL(base).origin }) => fetch(`${base}/ui/setup/github-app/start`, {
+  method: 'POST', redirect: 'manual', headers: { cookie, 'content-type': 'application/x-www-form-urlencoded', ...headers }, body: new URLSearchParams({ agent }),
 });
 
 test('Create GitHub App: the factory starts it with the fleet org as the admin, and its manifest goes to GitHub with only redirect_url changed', async () => {
@@ -172,7 +178,7 @@ test('Create GitHub App: the factory starts it with the fleet org as the admin, 
     const starts = ff.calls.filter((c) => c.path.endsWith('/github-app/start'));
     assert.equal(starts.length, 1);
     assert.equal(starts[0]!.path, '/api/v1/keymaster/agents/acme-flow/github-app/start');
-    assert.deepEqual(starts[0]!.body, { org: 'acme' });
+    assert.deepEqual(starts[0]!.body, { org: 'acme', permissions: REQUIRED_PERMISSIONS.flow }, 'the start carries the fleet org and Flow\'s minimum permissions');
     assert.match(starts[0]!.auth, /^tok-/, 'the start uses the signed-in admin\'s own factory authorization');
 
     const form = formOf(page);
@@ -348,7 +354,7 @@ test('under the /fleet base path, the redirect_url and every link carry the base
     const bad = await fetch(`${base}/ui/setup/github-app/callback?code=c&state=unknown`, { redirect: 'manual', headers: { cookie } });
     assert.equal(bad.status, 400);
     assert.match(await bad.text(), /href="\/fleet\/ui\/setup\?apps=1"/);
-    const outside = await fetch(`${origin}/ui/setup/github-app/start`, { method: 'POST', redirect: 'manual', headers: { cookie }, body: new URLSearchParams({ agent: 'flow' }) });
+    const outside = await fetch(`${origin}/ui/setup/github-app/start`, { method: 'POST', redirect: 'manual', headers: { cookie, origin, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ agent: 'flow' }) });
     assert.equal(outside.status, 404, 'outside the base path nothing is served');
   } finally { await close(app, ff.server); }
 });
@@ -365,5 +371,92 @@ test('with no fleet GitHub organization saved, nothing is started and the admin 
     assert.deepEqual(list.agents, []);
     assert.match(list.message, /Save the fleet's GitHub organization/);
     assert.equal(ff.calls.filter((c) => c.path.includes('github-app')).length, 0);
+  } finally { await close(app, ff.server); }
+});
+
+test('each agent\'s start carries that agent\'s minimum permissions', async () => {
+  const ff = await fakeFactory();
+  const { app, base, origin } = await startPortal(ff.url);
+  try {
+    const cookie = await signIn(base, origin);
+    for (const role of ROLES) assert.equal((await create(base, cookie, role)).status, 200, role);
+    const bodies = Object.fromEntries(ff.calls.filter((c) => c.path.endsWith('/github-app/start')).map((c) => [c.path.split('/')[5]!.replace(/^acme-/, ''), c.body]));
+    for (const role of ROLES) assert.deepEqual(bodies[role], { org: 'acme', permissions: (REQUIRED_PERMISSIONS as Record<string, unknown>)[role] }, role);
+  } finally { await close(app, ff.server); }
+});
+
+test('a start that does not come from the portal\'s own page is refused before anything is sent to the factory', async () => {
+  const ff = await fakeFactory();
+  const { app, base, origin } = await startPortal(ff.url);
+  try {
+    const cookie = await signIn(base, origin);
+    const none = await create(base, cookie, 'flow', {});
+    assert.equal(none.status, 403);
+    assert.match(await none.text(), /Start each GitHub App from fleet setup in the portal/);
+    assert.equal((await create(base, cookie, 'flow', { origin: 'https://sibling.example' })).status, 403);
+    assert.equal((await create(base, cookie, 'flow', { 'sec-fetch-site': 'same-site' })).status, 403);
+    const json = await fetch(`${base}/ui/setup/github-app/start`, { method: 'POST', redirect: 'manual', headers: { cookie, origin, 'content-type': 'text/plain' }, body: 'agent=flow' });
+    assert.equal(json.status, 403, 'only the chat\'s form post is accepted');
+    assert.equal(ff.calls.filter((c) => c.path.endsWith('/github-app/start')).length, 0);
+    // A browser that sends no Origin but says the request is from the same origin is accepted.
+    assert.equal((await create(base, cookie, 'flow', { 'sec-fetch-site': 'same-origin' })).status, 200);
+  } finally { await close(app, ff.server); }
+});
+
+test('an action or install page that is not on GitHub is refused, and the admin is not sent there', async () => {
+  for (const bad of ['https://evil.example', 'https://github.com@evil.example', 'http://github.com']) {
+    const ff = await fakeFactory({ actionBase: bad, installBase: bad, existing: ['acme-cody'] });
+    const { app, base, origin } = await startPortal(ff.url);
+    try {
+      const cookie = await signIn(base, origin);
+      const post = await create(base, cookie, 'flow');
+      assert.equal(post.status, 502, bad);
+      const text = await post.text();
+      assert.match(text, /was not understood, so nothing was sent to GitHub/);
+      assert.ok(!text.includes('evil.example') && !text.includes('signed.'), 'neither the address nor the state is shown');
+      const exists = await create(base, cookie, 'cody');
+      assert.equal(exists.status, 502, bad);
+      assert.equal(exists.headers.get('location'), null);
+      assert.equal(ff.calls.filter((c) => c.method === 'POST' && c.path.endsWith('/installations')).length, 0);
+    } finally { await close(app, ff.server); }
+  }
+});
+
+test('an install page on another host is not listed for the browser to follow', async () => {
+  const ff = await fakeFactory({ installs: { 'acme-archie': { configured: true, owners: [{ org: 'acme', installed: false, installUrl: 'https://github.com@evil.example/apps/x/installations/new' }] } } });
+  const { app, base, origin } = await startPortal(ff.url);
+  try {
+    const cookie = await signIn(base, origin);
+    const body = await (await fetch(`${base}/portal-api/github-apps`, { headers: { cookie } })).json() as { githubOrigin: string; agents: Array<{ role: string; state: string; installUrl?: string }> };
+    assert.equal(body.githubOrigin, 'https://github.com');
+    const archie = body.agents.find((a) => a.role === 'archie')!;
+    assert.equal(archie.state, 'not-installed');
+    assert.equal(archie.installUrl, undefined);
+  } finally { await close(app, ff.server); }
+});
+
+test('a public URL without the /fleet base path is refused: nothing is started', async () => {
+  const ff = await fakeFactory();
+  const { app, base, origin } = await startPortal(ff.url, { basePath: '/fleet', publicUrl: (o) => o });
+  try {
+    const cookie = await signIn(base, origin);
+    const res = await create(base, cookie, 'flow', { origin });
+    assert.equal(res.status, 409);
+    assert.match(await res.text(), /does not know its own public address/);
+    assert.equal(ff.calls.filter((c) => c.path.endsWith('/github-app/start')).length, 0);
+    const list = await (await fetch(`${base}/portal-api/github-apps`, { headers: { cookie } })).json() as { canCreate: boolean; message: string };
+    assert.equal(list.canCreate, false);
+    assert.match(list.message, /does not know its own public address/);
+  } finally { await close(app, ff.server); }
+});
+
+test('a public URL on plain http away from this machine is refused', async () => {
+  const ff = await fakeFactory();
+  const { app, base, origin } = await startPortal(ff.url, { publicUrl: () => 'http://portal.example' });
+  try {
+    const cookie = await signIn(base, origin);
+    const res = await create(base, cookie, 'flow', { origin: 'http://portal.example' });
+    assert.equal(res.status, 409);
+    assert.equal(ff.calls.filter((c) => c.path.endsWith('/github-app/start')).length, 0);
   } finally { await close(app, ff.server); }
 });

@@ -821,6 +821,12 @@
     document.body.appendChild(form);
     form.submit();
   }
+  // Only GitHub's own install page for an app, on the GitHub the portal names; anything else goes through the portal.
+  function isInstallPage(url, origin) {
+    var o = origin || 'https://github.com';
+    if (typeof url !== 'string' || url.indexOf(o + '/apps/') !== 0) return false;
+    return /^\/apps\/[A-Za-z0-9][A-Za-z0-9-]{0,99}\/installations\/new$/.test(url.slice(o.length));
+  }
   async function showGitHubApps() {
     step = 'readiness';
     var r = await api('GET', '/portal-api/github-apps');
@@ -859,7 +865,7 @@
       } else if (row.state === 'not-installed') {
         // With the install page the factory named, go straight there; otherwise the portal finds it from the factory.
         list.push({ label: 'Install ' + row.name + '\'s app on GitHub', value: row.role, go: function () {
-          if (row.installUrl) goTo(row.installUrl); else postTo(GITHUB_APP_START, { agent: row.role });
+          if (isInstallPage(row.installUrl, r.body.githubOrigin)) goTo(row.installUrl); else postTo(GITHUB_APP_START, { agent: row.role });
         } });
       }
     });
