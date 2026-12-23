@@ -9,8 +9,11 @@ remaining GA gap.
 
 ## Principles
 
-- **One guide.** Flow's robot chat at `/ui/setup` is the only place to set up and configure the fleet and to
-  set up a product. Fleet configuration is not a separate admin form outside the chat.
+- **One guide, two screens.** Flow's robot chat is the only place to set up and configure the fleet and to
+  enable a product for the fleet. Fleet setup at `/ui/setup` is for the fleet admin. Product onboarding at
+  `/ui/setup/product` is for a product team enabling their product for fleet management, so the fleet's agents
+  can work on it. Each screen shows only its own checklist. Fleet configuration is not a separate admin form
+  outside the chat.
 - **Deterministic.** Every question offers structured answers: buttons, lists, picks, multi-selects, or a
   confirm button on a suggestion. No answer is read and interpreted. There is no "Type your answer here..."
   box in the setup chat.
@@ -31,9 +34,39 @@ remaining GA gap.
 | Signed-in person | Opens `/ui/setup` and sees |
 |---|---|
 | Not signed in | The sign-in page. Portal API calls without a session get 401. |
-| Fleet admin, fleet configuration incomplete | The fleet configuration questions first, then the readiness status, then the choice to set up a product. |
-| Fleet admin, fleet configuration complete | The start question: **Set up or change fleet configuration**, **Check fleet readiness**, **Set up a product**. |
-| Not a fleet admin | Product setup. Fleet configuration is not offered. If a brand-new product cannot be planned because fleet settings are missing, Flow names the missing settings and says a fleet admin needs to fill them in. |
+| Fleet admin, fleet configuration incomplete | Fleet setup: the fleet configuration questions first, then the readiness status, then the choice to set up a product. |
+| Fleet admin, fleet configuration complete | Fleet setup's start question: **Set up or change fleet configuration**, **Check fleet readiness**, **Set up a product**. |
+| Not a fleet admin | Sent on (303) to product onboarding at `/ui/setup/product`. Fleet setup is not offered. If a brand-new product cannot be planned because fleet settings are missing, Flow names the missing settings and says a fleet admin needs to fill them in. |
+
+### Fleet setup and product onboarding are separate screens (intent, December 23, 2026)
+
+Fleet setup is for the fleet admin. Once the fleet is set up, product teams enable their products for fleet
+management, which lets the fleet's agents work on them. The two are different jobs for different people, so
+they are two screens, and the setup chat calls the second one a product, never a project.
+
+- **Fleet setup**, `/ui/setup`, heading "Set up the fleet". Its checklist is the fleet checklist only: fleet
+  configuration, DRAFT drafting table, agents running with LLM access, Chuck Finley available, GitHub App per
+  agent, fleet can reach the GitHub organization, Thanos cloud credentials and Tessa test infrastructure. It
+  asks no product questions. **Set up a product**, on the start question and on the readiness list, opens
+  product onboarding; once nothing is left in the readiness next steps, it is the highlighted choice.
+- **Product onboarding**, `/ui/setup/product`, heading "Enable your product for the fleet". Its checklist,
+  "Your product", is: new or existing product, name and who it's for, where the code lives, and tech lead and
+  product manager. It asks the product setup questions below and nothing about the fleet configuration. A
+  fleet admin who opens it also gets a **Back to fleet setup** link, and the plan question's **Set up fleet
+  configuration now** opens fleet setup.
+- **Who goes where.** The portal decides with the fleet admin check below. A fleet admin who opens `/ui/setup`
+  gets fleet setup. A signed-in person who is not a fleet admin and opens `/ui/setup` (including
+  `/ui/setup?fleet=1`) is sent on with 303 to `/ui/setup/product`, keeping any other query. Anyone signed in can
+  open `/ui/setup/product`; not signed in, both addresses give the sign-in page.
+- **Addresses kept working.** `/`, sign-in and the wordmark still lead to `/ui/setup`, which sends each person to
+  their screen. `/ui/register` and a link that names a product, `/ui/setup?name=<product>`, go to product
+  onboarding (303), keeping the query. The "Set up a product" links on the portal pages lead to
+  `/ui/setup/product`.
+- Each screen keeps its own answers for the browser session, so an unfinished product does not reappear on fleet
+  setup.
+
+The portal tests cover both screens, the redirects and the product wording (`portal/test/guided-setup.test.ts`,
+`portal/test/setup.test.ts`, `portal/test/fleet-chat.test.ts`).
 
 The old admin settings address `/ui/admin/settings` sends a fleet admin to the guided chat and gives
 anyone else the same refusal as before (401 when not signed in, 403 when signed in but not an admin).
@@ -313,9 +346,11 @@ installed on a particular product repo; the repo check does that.
 
 ## Product setup questions
 
+Product onboarding (`/ui/setup/product`) asks these.
+
 | # | Question | Structured answers | Saves |
 |---|---|---|---|
-| P1 | Is this an existing project, with code already in GitHub, or a brand-new one? | Buttons: **Existing project**, **Brand-new project**. | product `kind` |
+| P1 | Is this an existing product, with code already in GitHub, or a brand-new one? | Buttons: **Existing product**, **Brand-new product**. | product `kind` |
 | P2 | What is the product called? | Name field "Product name". Flow then proposes the short ID made from the name (adding a number if taken) and asks **Use "<id>"** to confirm. | product `name`, `productId` |
 | P3 | Who is it for? | Buttons: **Our customers**, **Our own staff**, **Our customers and staff**, **Other teams in the company**. Plus **Skip this**. | product `purpose`, as "For our customers." and so on |
 | P4 | What kind of product is it? | Buttons: **A website people use**, **A web app with accounts**, **An online store**, **An internal tool**, **An API or service**. Plus **Skip this**. | added to `purpose`, for example "A website people use. For our customers." |
@@ -334,7 +369,7 @@ Flow's run for a brand-new product then stops with a plain failure saying that c
 built yet, instead of naming a missing setting.
 
 After **Save**, the chat shows Flow's run in time order and never contradicts itself: while the run is going
-it shows the progress text, and when the run has finished it shows the result (or the failure). For an existing project the result says that Flow onboarded <product> on <repo>, not that it is still onboarding it.
+it shows the progress text, and when the run has finished it shows the result (or the failure). For an existing product the result says that Flow onboarded <product> on <repo>, not that it is still onboarding it.
 
 The signed-in person's GitHub repositories are not listed yet. Sign-in now identifies a real factory
 person, and the portal keeps that person's factory access token with their session on the server (never

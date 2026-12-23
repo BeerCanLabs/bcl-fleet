@@ -55,7 +55,7 @@ function shell(opts: { title: string; company: string; isAdmin: boolean; body: s
     <nav>
       <a href="/">Register</a>
       <a href="/ui/products">Products</a>
-      <a href="/ui/setup">Set up a product</a>
+      <a href="/ui/setup/product">Set up a product</a>
       ${opts.isAdmin ? '<a href="/ui/admin/settings">Fleet admin</a>' : ''}
     </nav>
   </header>
@@ -150,7 +150,7 @@ Board: ${escapeHtml(opts.plan.boardDescription)}</div>`
   const body = `
   <h1>Set up a brand-new product</h1>
   <p>The portal uses the fleet admin settings to plan the repo, board and cloud defaults. If a setting is missing, it is named here.</p>
-  <form method="get" action="/ui/setup">
+  <form method="get" action="/ui/setup/product">
     <label for="name">Product name<span class="hint">Used with the saved repo and board naming rules.</span></label>
     <input id="name" name="name" value="${escapeHtml(opts.name)}" required minlength="2">
     <p><button type="submit">Show new-product plan</button></p>
@@ -176,7 +176,7 @@ export function withPortalChrome(html: string, company: string, isAdmin: boolean
     <nav>
       <a href="/">Register</a>
       <a href="/ui/products">Products</a>
-      <a href="/ui/setup">Set up a product</a>
+      <a href="/ui/setup/product">Set up a product</a>
       ${isAdmin ? '<a href="/ui/admin/settings">Fleet admin</a>' : ''}
     </nav>
   </header>`;

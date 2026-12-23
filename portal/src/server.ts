@@ -820,8 +820,33 @@ function wordmark(company: string): string {
   return `<a class="wordmark" id="wordmark" href="/ui/setup"><span class="co">${escapeHtml(name)}</span><span class="sep" aria-hidden="true">|</span><span class="portal">Product portal</span></a>`;
 }
 
-function renderSetup(company: string, principal: string): string {
-  return SETUP.replace('<!--WORDMARK-->', wordmark(company)).replace('<!--WHO-->', escapeHtml(principal));
+// Fleet setup (for the fleet admin) and product onboarding (for a product team) are two screens from one page
+// (docs/guided-setup.md, "Fleet setup and product onboarding are separate screens"). Each keeps only its own checklist.
+export const PRODUCT_SETUP_PATH = '/ui/setup/product';
+const SETUP_SCREENS = {
+  fleet: {
+    title: 'Fleet setup',
+    heading: 'Set up the fleet',
+    sub: 'For the fleet admin. Flow will ask a few quick questions. Pick an answer each time. No forms.',
+    keep: 'FLEET', drop: 'PRODUCT',
+  },
+  product: {
+    title: 'Enable your product',
+    heading: 'Enable your product for the fleet',
+    sub: 'Flow will ask a few quick questions so the fleet\'s agents can work on your product. Pick an answer each time. No forms.',
+    keep: 'PRODUCT', drop: 'FLEET',
+  },
+} as const;
+function renderSetup(company: string, principal: string, mode: 'fleet' | 'product', admin: boolean): string {
+  const screen = SETUP_SCREENS[mode];
+  const switchLink = mode === 'product' && admin ? '<a class="switch" href="/ui/setup">Back to fleet setup</a>' : '';
+  return SETUP
+    .replace(new RegExp(`<!--${screen.drop}-->[\\s\\S]*?<!--/${screen.drop}-->\\n?`), '')
+    .replace(`<!--${screen.keep}-->\n`, '').replace(`<!--/${screen.keep}-->\n`, '')
+    .replace('<!--TITLE-->', screen.title).replace('<!--MODE-->', mode)
+    .replace('<!--HEADING-->', screen.heading).replace('<!--SUB-->', screen.sub)
+    .replace('<!--SWITCH-->', switchLink)
+    .replace('<!--WORDMARK-->', wordmark(company)).replace('<!--WHO-->', escapeHtml(principal));
 }
 
 
@@ -1018,7 +1043,8 @@ export function createPortal(deps: PortalDeps) {
       if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname === '/healthz') return send(res, 200, { ok: true });
       const parts = url.pathname.split('/').filter(Boolean);
       const session = sessionFromRequest(sessions, req);
-      // On a portal pointed at a factory, links to the old registration form at `/` lead to guided setup instead.
+      // On a portal pointed at a factory, links to the old registration form at `/` lead to guided setup instead
+      // (`/ui/setup` sends a person who is not a fleet admin on to product onboarding).
       const guidedLinks = (page: string) => (factoryUrl ? page.replaceAll('href="/">', 'href="/ui/setup">') : page);
       const html = (r: ServerResponse, status: number, page: string, headers: Record<string, string | string[]> = {}) =>
         sendHtml(r, status, guidedLinks(session && !page.includes('<h1>Sign in</h1>') ? withSignOut(page, session.principal) : page), headers);
@@ -1175,14 +1201,24 @@ export function createPortal(deps: PortalDeps) {
         res.writeHead(200, { 'content-type': 'image/webp', 'cache-control': 'no-cache' });
         return res.end(FLOW_MASCOT);
       }
-      if (req.method === 'GET' && (url.pathname === '/ui/setup' || url.pathname === '/ui/register')) {
+      if (req.method === 'GET' && (url.pathname === '/ui/setup' || url.pathname === '/ui/register' || url.pathname === PRODUCT_SETUP_PATH)) {
         if (!session) return html(res, 401, signInPage(url.pathname));
-        if (url.pathname === '/ui/register') return redirect(res, '/ui/setup');
-        // Admin settings (#64): name a missing new-product setting on the guided setup page.
-        const setupName = url.searchParams.get('name') ?? '';
+        // The old product registration address leads to product onboarding.
+        if (url.pathname === '/ui/register') return redirect(res, PRODUCT_SETUP_PATH);
+        // Fleet setup is for the fleet admin. Anyone else, and a link that names a product (?name=), goes to product
+        // onboarding, keeping the query (docs/guided-setup.md, "Fleet setup and product onboarding are separate screens").
+        if (url.pathname === '/ui/setup' && (!admin || url.searchParams.has('name'))) {
+          const keep = new URLSearchParams(url.search);
+          keep.delete('fleet');
+          const q = keep.toString();
+          return redirect(res, PRODUCT_SETUP_PATH + (q ? '?' + q : ''));
+        }
+        const setupMode = url.pathname === PRODUCT_SETUP_PATH ? 'product' : 'fleet';
+        // Admin settings (#64): name a missing new-product setting on product onboarding.
+        const setupName = setupMode === 'product' ? (url.searchParams.get('name') ?? '') : '';
         const setupAdm = await adminStore.get();
         const setupPlan = setupName ? newProductPlan(setupAdm, { name: setupName, scope_id: url.searchParams.get('scope_id') ?? undefined }) : null;
-        let setupPageHtml = renderSetup(settings.company_name, session!.principal);
+        let setupPageHtml = renderSetup(settings.company_name, session!.principal, setupMode, admin);
         if (setupPlan && setupPlan.configured) {
           const esc = (v: string) => v.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch] as string));
           const notice = `<div class="notice">New-product plan from the saved admin settings</div>

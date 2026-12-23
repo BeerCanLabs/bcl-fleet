@@ -79,13 +79,21 @@ test('signed-in owner can open setup and every chat portal call succeeds', async
     const cookie = await signIn(base);
     const headers = { cookie, accept: 'application/json' };
 
+    // This owner is not a fleet admin, so setup opens product onboarding, not fleet setup.
+    const landing = await fetch(base + '/ui/setup', { headers: { cookie }, redirect: 'manual' });
+    assert.equal(landing.status, 303);
+    assert.equal(landing.headers.get('location'), '/ui/setup/product');
     const page = await fetch(base + '/ui/setup', { headers: { cookie } });
     assert.equal(page.status, 200);
     const html = await page.text();
     assert.match(html, /Flow - your scrum master/);
     assert.match(html, /\/ui\/flow-client\.js/);
-    assert.match(html, /Let's get set up/);
-    assert.match(html, /Flow will ask a few quick questions\. Pick an answer each time\. No forms\./);
+    assert.match(html, /data-mode="product"/);
+    assert.match(html, /<h1>Enable your product for the fleet<\/h1>/);
+    assert.match(html, /Flow will ask a few quick questions so the fleet's agents can work on your product\. Pick an answer each time\. No forms\./);
+    assert.match(html, /Your product/);
+    assert.doesNotMatch(html, /[Pp]roject/, 'product onboarding never says project');
+    assert.doesNotMatch(html, /id="fleet-card"|Fleet setup/, 'product onboarding has no fleet checklist');
     assert.match(html, /class="mascot"/);
     assert.match(html, /\/ui\/flow-mascot\.webp/);
     assert.match(html, /id="flow-step"/);

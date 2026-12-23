@@ -34,7 +34,8 @@ LLM-backed agent, and the experience should still feel smart. In practice that m
 - It does not rely on free-form typed text that then has to be read and interpreted.
 
 Guided setup covers **fleet** setup and configuration as well as product setup. Fleet configuration is not a
-separate admin form outside the guided flow.
+separate admin form outside the guided flow. Fleet setup (for the fleet admin) and product onboarding (for a
+product team enabling their product for the fleet) are separate screens of the guided chat.
 
 The questions, their structured answers and what each answer saves are specified in
 [guided-setup.md](guided-setup.md).

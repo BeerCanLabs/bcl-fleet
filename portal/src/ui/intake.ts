@@ -71,7 +71,7 @@ function shell(opts: { title: string; company: string; principal: string; isAdmi
     ${wordmarkHtml(opts.company)}
     <nav>
       <a href="/ui/products">Products</a>
-      <a href="/ui/setup">Set up a product</a>
+      <a href="/ui/setup/product">Set up a product</a>
       ${opts.isAdmin ? '<a href="/ui/admin/settings">Fleet admin</a>' : ''}
       <span class="who">${escapeHtml(opts.principal)}</span>
     </nav>

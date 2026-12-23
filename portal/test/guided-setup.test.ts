@@ -68,6 +68,56 @@ test('the setup chat has no free-text answer box and offers structured answers o
   } finally { server.close(); }
 });
 
+test('fleet setup shows only the fleet checklist; product onboarding is its own screen', async () => {
+  const { server, base } = await withPortal();
+  try {
+    const cookie = await signIn(base, 'user:admin');
+    const fleet = await fetch(base + '/ui/setup', { headers: { cookie }, redirect: 'manual' });
+    assert.equal(fleet.status, 200, 'a fleet admin lands on fleet setup');
+    const fleetHtml = await fleet.text();
+    assert.match(fleetHtml, /data-mode="fleet"/);
+    assert.match(fleetHtml, /<h1>Set up the fleet<\/h1>/);
+    assert.match(fleetHtml, /For the fleet admin\./);
+    assert.match(fleetHtml, /id="fleet-card"/);
+    assert.doesNotMatch(fleetHtml, /data-check=|Your project|Your product|Project type/, 'no product checklist on fleet setup');
+
+    const product = await fetch(base + '/ui/setup/product', { headers: { cookie }, redirect: 'manual' });
+    assert.equal(product.status, 200, 'a fleet admin can open product onboarding too');
+    const productHtml = await product.text();
+    assert.match(productHtml, /data-mode="product"/);
+    assert.match(productHtml, /<title>Enable your product - Product portal<\/title>/);
+    for (const item of ['kind">New or existing product', 'name">Name and who it\'s for', 'code">Where the code lives', 'people">Tech lead and product manager']) {
+      assert.ok(productHtml.includes('data-check="' + item + '</li>'), item);
+    }
+    assert.doesNotMatch(productHtml, /id="fleet-card"|data-fleet=/, 'no fleet checklist on product onboarding');
+    assert.doesNotMatch(productHtml, /[Pp]roject/);
+    assert.match(productHtml, /<a class="switch" href="\/ui\/setup">Back to fleet setup<\/a>/);
+
+    // Old and product-naming addresses lead to product onboarding.
+    const reg = await fetch(base + '/ui/register', { headers: { cookie }, redirect: 'manual' });
+    assert.equal(reg.headers.get('location'), '/ui/setup/product');
+    const named = await fetch(base + '/ui/setup?name=Widget%20Shop', { headers: { cookie }, redirect: 'manual' });
+    assert.equal(named.status, 303);
+    assert.equal(named.headers.get('location'), '/ui/setup/product?name=Widget+Shop');
+    assert.equal((await fetch(base + '/ui/setup/product')).status, 401, 'product onboarding needs sign-in');
+  } finally { server.close(); }
+});
+
+test('a signed-in person who is not a fleet admin goes straight to product onboarding', async () => {
+  const { server, base } = await withPortal({ admin: false });
+  try {
+    const cookie = await signIn(base, 'user:member');
+    for (const path of ['/ui/setup', '/ui/setup?fleet=1']) {
+      const res = await fetch(base + path, { headers: { cookie }, redirect: 'manual' });
+      assert.equal(res.status, 303, path);
+      assert.equal(res.headers.get('location'), '/ui/setup/product', path);
+    }
+    const page = await (await fetch(base + '/ui/setup/product', { headers: { cookie } })).text();
+    assert.match(page, /Enable your product for the fleet/);
+    assert.doesNotMatch(page, /Back to fleet setup|id="fleet-card"/);
+  } finally { server.close(); }
+});
+
 test('unsigned guided setup calls are rejected', async () => {
   const { server, base } = await withPortal();
   try {
