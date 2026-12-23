@@ -56,6 +56,8 @@ export interface FakeFactoryOptions {
    * and an admin approved it). Default true. False: it stays pending, as on a real factory until an admin approves it.
    */
   approveOnRegister?: boolean;
+  /** Answers that replace the fake's own for a request (method and path), e.g. a 500 from one route. */
+  answer?: (method: string, path: string) => { status: number; body: unknown; headers?: Record<string, string> } | undefined;
   /** Offer only device-code sign-in: no factory login page and no authorization endpoint. */
   deviceSignInOnly?: boolean;
 }
@@ -165,7 +167,8 @@ export class FakeFactory {
     if (![...files.keys()].some((f) => f.startsWith('tests/') || f.includes('/tests/') || (f.split('/').pop() ?? '').startsWith('test_'))) reasons.push('package must contain tests outside vendor/ (A1, A2)');
     const id = field('id') ?? '';
     const version = field('version') ?? '';
-    if (this.opts.refuseSkills?.includes(id)) reasons.push(`${id} is refused by this factory`);
+    // A skill this factory refuses: the signed-in person may not register it (a factory-side refusal).
+    if (this.opts.refuseSkills?.includes(id)) return this.json(res, 403, { error: 'forbidden', message: `registering ${id} is not allowed here` });
     if (this.catalogSkills.has(`${id}@${version}`)) reasons.push(`version: ${id}@${version} is already registered; versions are immutable, register a new version`);
     if (reasons.length) return this.json(res, 422, { error: 'skill_refused', reasons });
     this.writes.push({ method: 'POST', path: '/api/v1/registry/skills' });
@@ -186,6 +189,11 @@ export class FakeFactory {
     const method = req.method ?? 'GET';
     this.requests.push({ method, path });
     const rawBytes = method === 'GET' || method === 'HEAD' ? Buffer.alloc(0) : await this.read(req);
+    const forced = this.opts.answer?.(method, path);
+    if (forced) {
+      for (const [k, v] of Object.entries(forced.headers ?? {})) res.setHeader(k, v);
+      return this.json(res, forced.status, forced.body);
+    }
     if (path === '/api/v1/registry/skills' && method === 'POST') {
       if (!this.authed(req)) return this.json(res, 401, { error: 'unauthorized' });
       if (!String(req.headers['content-type'] ?? '').includes('application/gzip')) {

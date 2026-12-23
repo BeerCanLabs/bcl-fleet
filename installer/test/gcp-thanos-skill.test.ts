@@ -121,7 +121,7 @@ test('review #134: a definition saved by a GCP install (cloud-deploy) is read as
   });
 });
 
-for (const [status, error] of [[401, 'unauthorized'], [403, 'forbidden'], [403, 'skill_private'], [400, 'invalid_skill'], [500, 'internal']] as const) {
+for (const [status, error] of [[401, 'unauthorized'], [403, 'forbidden'], [403, 'skill_private'], [400, 'invalid_skill'], [422, 'skill_refused'], [500, 'internal']] as const) {
   test(`review #134: GCP, cloud-deploy adoption fails with HTTP ${status} ${error}: the install fails`, async () => {
     await withFactory({ cloudProviders: GCP, refuseSkills: ['cloud-deploy'], refuseSkillStatus: status, refuseSkillError: error }, async (f) => {
       const { code, out } = await oneCommand(f.url, env());
@@ -131,7 +131,7 @@ for (const [status, error] of [[401, 'unauthorized'], [403, 'forbidden'], [403, 
   });
 }
 
-for (const [status, error] of [[409, 'skill_not_approved'], [409, 'skill_retired'], [422, 'skill_refused']] as const) {
+for (const [status, error] of [[409, 'skill_not_approved'], [409, 'skill_retired']] as const) {
   test(`review #134: GCP, cloud-deploy refused with HTTP ${status} ${error}: open step, install does not fail`, async () => {
     await withFactory({ cloudProviders: GCP, refuseSkills: ['cloud-deploy'], refuseSkillStatus: status, refuseSkillError: error }, async (f) => {
       const { code, out } = await oneCommand(f.url, env());

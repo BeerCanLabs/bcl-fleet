@@ -12,6 +12,7 @@ import { buildDefinition, INTENT_MAP_SKILL, REPO_ROOT } from '../src/definition.
 import { fleetSkillPackage, packSkillDir, readManifest, skillDir, skillPackageIssues } from '../src/skill-package.ts';
 import { GCP_THANOS_SKILL } from '../src/cloud.ts';
 import { requestBody } from '../src/factory.ts';
+import { applyFleet } from '../src/apply.ts';
 import { withFactory } from './helpers.ts';
 
 /** The nine fleet skills the six agents adopt (Thanos's cloud-deploy on GCP included), without the vendored intent map skill. */
@@ -118,7 +119,7 @@ test('the test factory refuses to adopt a skill that is not in its catalog, and 
   });
 });
 
-test('a fleet skill folder that is not a valid package gets no package, so the install reports it instead of sending it', () => {
+test('a fleet skill folder that is not a valid package gets no package, and the install fails as a fleet defect instead of sending it', async () => {
   const work = mkdtempSync(join(tmpdir(), 'no-tests-'));
   try {
     cpSync(skillDir('board-ops'), join(work, 'skills', 'board-ops'), { recursive: true });
@@ -126,6 +127,21 @@ test('a fleet skill folder that is not a valid package gets no package, so the i
     assert.equal(fleetSkillPackage({ id: 'board-ops', version: '0.1.0' }, {}, work), undefined);
     assert.ok(fleetSkillPackage({ id: 'board-ops', version: '0.1.0' }));
     assert.equal(fleetSkillPackage({ id: 'board-ops', version: '9.9.9' }), undefined);
+    const sent: string[] = [];
+    const transport = { request: async (method: string, path: string) => { sent.push(`${method} ${path}`); return { status: 404, body: { error: 'not_found' } }; } };
+    const result = await applyFleet({
+      plan: {
+        version: 1, company: 'acme', factory: 'http://127.0.0.1', definition: { version: '0.1.0', commit: 'abcdef1' }, actor: 'user:admin',
+        items: [], checks: [], humanSteps: [], secretRefs: [], approvals: [], nextApplied: { agents: {} },
+        writes: [{ kind: 'skill-register', id: 'board-ops@0.1.0', skill: { id: 'board-ops', version: '0.1.0' } }],
+        summary: { creates: 0, updates: 0, humanSteps: 0, blocked: false },
+      },
+      transport,
+      skillPackage: (skill) => fleetSkillPackage(skill, {}, work),
+    });
+    assert.equal(result.status, 'failed');
+    assert.match(result.reason!, /fleet defect/);
+    assert.ok(!sent.some((r) => r.startsWith('POST')), 'nothing was sent');
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

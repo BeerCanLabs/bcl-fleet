@@ -154,6 +154,7 @@ export const openBrowser = (url: string): Promise<void> => new Promise((resolve)
 async function registerClient(discovery: AuthDiscovery, redirectUri: string, grants: string[], fetchImpl: typeof fetch): Promise<string> {
   const res = await fetchImpl(discovery.registrationEndpoint!, {
     method: 'POST',
+    redirect: 'error',
     headers: { 'content-type': 'application/json', accept: 'application/json' },
     body: JSON.stringify({
       client_name: 'bcl-fleet-installer',
@@ -186,6 +187,7 @@ async function factoryLoginPkce(discovery: AuthDiscovery, deps: AuthDeps): Promi
     const code = await loop.wait(state, deps.timeoutMs ?? 5 * 60 * 1000);
     const r = await fetchImpl(`${discovery.factoryUrl}/api/v1/auth/cli/token`, {
       method: 'POST',
+      redirect: 'error',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ code, verifier }),
     });
@@ -220,6 +222,7 @@ async function oauthPkce(discovery: AuthDiscovery, deps: AuthDeps): Promise<Sess
     const code = await loop.wait(state, deps.timeoutMs ?? 5 * 60 * 1000);
     const tokenRes = await fetchImpl(discovery.tokenEndpoint!, {
       method: 'POST',
+      redirect: 'error',
       headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
       body: new URLSearchParams({
         grant_type: 'authorization_code',
@@ -244,6 +247,7 @@ async function deviceCode(discovery: AuthDiscovery, deps: AuthDeps): Promise<Ses
   const clientId = await registerClient(discovery, 'http://127.0.0.1/callback', [DEVICE_GRANT, 'refresh_token'], fetchImpl);
   const start = await fetchImpl(discovery.deviceAuthorizationEndpoint!, {
     method: 'POST',
+    redirect: 'error',
     headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
     body: new URLSearchParams({ client_id: clientId, resource: discovery.resource }).toString(),
   });
@@ -260,6 +264,7 @@ async function deviceCode(discovery: AuthDiscovery, deps: AuthDeps): Promise<Ses
     await new Promise((r) => setTimeout(r, poll));
     const tokenRes = await fetchImpl(discovery.tokenEndpoint!, {
       method: 'POST',
+      redirect: 'error',
       headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
       body: new URLSearchParams({ grant_type: DEVICE_GRANT, device_code: device, client_id: clientId }).toString(),
     });

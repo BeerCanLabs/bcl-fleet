@@ -30,7 +30,9 @@ browser, on a loopback address (the factory login, or OAuth with PKCE), when the
 code only when the factory offers nothing else. The OAuth and device-code sign-ins register a client with the
 factory first (its registration endpoint) and use the client id the factory gives; no fixed client id is sent. The
 browser sign-in does not depend on the factory's device authorization endpoint. The session is kept where the
-installer keeps it, so the next run uses it.
+installer keeps it, so the next run uses it. Every sign-in request that sends a code, a client or a token (client registration, the CLI token,
+the token exchange, the device authorization and the device poll) refuses to follow a redirect, so none of them is
+resent to another address.
 
 **Sign-in for `factory fleet install`, `upgrade` and `status` (intent, December 20, 2026).** These commands,
 and the same commands run as `node installer/src/cli.ts fleet ...`, never block on a sign-in prompt when they
@@ -254,16 +256,23 @@ catalog held them. Map demo d6, "Fleet skills register on a factory".
 - **The install registers each skill version the agents adopt, before it adopts it**, through the same intake as
   `factory skill register`: `POST /api/v1/registry/skills` with the gzipped package. It first reads
   `GET /api/v1/skills/<id>/versions/<version>`: a version the catalog already holds is not sent again (versions are
-  immutable), and a refusal that says the version is already registered counts as registered too.
-- A registration the factory refuses (for example HTTP 403, 422, or 501 when the factory cannot check packages) is an
-  open step, "the factory did not register the `<id>@<version>` skill package", and the install carries on.
-  HTTP 401 or a 5xx fails the install.
+  immutable), and a refusal that says the version is already registered counts as registered too. Any answer to
+  that read other than 200 or 404 (401, 403, 5xx) fails the install.
+- A registration the factory refuses on its side (HTTP 403, not allowed; 501, the factory cannot check packages) is
+  an open step, "the factory did not register the `<id>@<version>` skill package", and the install carries on.
+  A 422 for a package the fleet ships means the package is wrong, so it fails the install and prints the factory's
+  reasons. Any other failure (400, 401, 5xx) fails the install too.
+- A skill the fleet names but has no valid package for (`skills/<id>` missing, at another version, or breaking the
+  package rules) fails the install before anything is sent: it is a fleet defect, not a factory refusal.
+- The `intent-map` version the install registers and Archie adopts is the version of the copy in use, so a newer
+  copy (from `BCL_INTENT_MAP_SOURCE` or the update check) is registered and adopted at its own version.
 - A registered version is checked by the factory and approved by a factory admin before agents can use it. Until
   then, each adoption is refused with HTTP 409 `skill_not_approved`, and the install reports it as an open step:
   "Once a factory admin approves it in the skill catalog (factory skill approve, after its checks pass), run factory
-  fleet upgrade." The same holds for every fleet skill, not only `intent-map` and `cloud-deploy`: an adoption refused
-  with HTTP 404, 422, or 409 `skill_not_approved` or `skill_retired` is an open step. Another 409 (the skill is
-  already adopted, or a request is waiting) is kept. Any other failure (400, 401, 403, 5xx) fails the install.
+  fleet upgrade." The same holds for every fleet skill, not only `intent-map` and `cloud-deploy`: only an adoption
+  refused with HTTP 404 naming that skill (not registered) or 409 `skill_not_approved` or `skill_retired` is an
+  open step. A 409 `already_adopted` is kept. Any other failure fails the install: a 404 that does not name the
+  skill (the agent is not on the factory), 400, 401, 403, 422, another 409, or a 5xx.
 - The installer's test factory (`installer/test/fake-factory.ts`) refuses, like the real factory, to adopt a skill
   that is not in its catalog (404 `not_found`) or not approved (409 `skill_not_approved`). It accepts a registered
   package only when it has a `skill.yaml` with `spec: 1`, a smoke check and tests.
@@ -298,9 +307,9 @@ The factory skill package for `intent-map` is built from this copy by `node scri
 - The install registers the `intent-map` package built from the copy in use (see "Each skill is registered first"),
   then asks the factory to adopt `intent-map` on Archie. The factory can only adopt a skill registered and
   approved in its catalog. When the factory refuses that adoption because `intent-map` is not registered, not
-  approved or not usable there (HTTP 404, 422, or 409 `skill_not_approved` or `skill_retired`), the install reports
-  it as an open step and does not fail, the same as any other refused skill adoption. Any other failure (401, 403,
-  400, 5xx) fails the install.
+  approved or retired there (HTTP 404 naming the skill, or 409 `skill_not_approved` or `skill_retired`), the install
+  reports it as an open step and does not fail, the same as any other refused skill adoption. Any other failure
+  (401, 403, 400, 422, an unknown agent, 5xx) fails the install.
 - The install reads an agent's adopted skills from the factory's answer to `GET /api/v1/agents/<id>/skills`, which a
   real factory gives as `{ agentId, adopted, requests, revoked, available }`, and plans an adoption only for a skill
   the agent does not have.
@@ -600,12 +609,13 @@ runs on.
   and version. The factory can adopt only a skill registered in its catalog, so `cloud-deploy` must be
   registered and approved on the factory before Thanos can adopt it.
   - When the factory refuses the `cloud-deploy` adoption because the skill is not in its catalog or not usable
-    there (HTTP 404, not registered; 409 `skill_not_approved` or `skill_retired`; 422, refused by the factory's
-    skill check), the install does not fail: `node fleet/cli.ts`, `factory fleet install` and
+    there (HTTP 404 naming the skill, not registered; 409 `skill_not_approved` or `skill_retired`), the install
+    does not fail: `node fleet/cli.ts`, `factory fleet install` and
     `factory fleet upgrade` report the refusal, its HTTP status and the factory's reason as an open step, and
     Thanos's cloud-neutral provisioning and deploy stay the `thanos/` commands.
   - Any other failure of the `cloud-deploy` adoption fails the install, as for the other skills: 401 (not signed
-    in), 403 (not allowed, or a private skill), 400, 5xx, or a 409 whose reason is not a skill refusal. A 409
+    in), 403 (not allowed, or a private skill), 400, 422, an unknown agent, 5xx, or a 409 whose reason is not a
+    skill refusal. A 409
     `already_adopted` means Thanos already has it and is kept.
 - **Saved definition.** The install saves the fleet definition it used. On a factory in GCP that saved
   definition lists `cloud-deploy` for Thanos. The choice of Thanos's skill is made again from the factory's

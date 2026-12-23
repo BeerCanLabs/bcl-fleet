@@ -3,7 +3,10 @@
 // packages first), asks nothing about models, budget or GitHub Apps, and a second run changes nothing.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { loadPublishedDefinition, REPO_ROOT } from '../src/definition.ts';
 import { FakeFactory, type FakeFactoryOptions } from './fake-factory.ts';
 import { tempHome } from './helpers.ts';
@@ -11,12 +14,12 @@ import { tempHome } from './helpers.ts';
 const definition = loadPublishedDefinition();
 const ids = definition.roles.map((r) => `acme-${r.role}`);
 
-async function oneCommand(url: string, home: string) {
+async function oneCommand(url: string, home: string, extra: Record<string, string> = {}) {
   return await new Promise<{ status: number | null; out: string }>((resolve) => {
     // No terminal: standard input is closed, so any question would fail the run instead of waiting.
     const c = spawn(process.execPath, ['fleet/cli.ts', url], {
       cwd: REPO_ROOT, stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, BCL_FLEET_HOME: home, FACTORY_TOKEN: 'test-admin-token', FACTORY_OPERATOR_TOKEN: '', BCL_INTENT_MAP_UPDATE: 'off', BCL_FACTORY_DEPLOYMENTS_DIR: `${home}/no-deployments` },
+      env: { ...process.env, BCL_FLEET_HOME: home, FACTORY_TOKEN: 'test-admin-token', FACTORY_OPERATOR_TOKEN: '', BCL_INTENT_MAP_UPDATE: 'off', BCL_FACTORY_DEPLOYMENTS_DIR: `${home}/no-deployments`, ...extra },
     });
     let out = '';
     c.stdout.on('data', (d) => { out += d; });
@@ -86,11 +89,35 @@ test('d7: on a factory where a new skill version waits for approval, the install
   });
 });
 
-test('d7: a skill registration the factory refuses is an open step, and the adoption it needs too; the install does not fail', async () => {
+test('d7: a skill registration the factory refuses (403, not allowed) is an open step, and the adoption it needs too; the install does not fail', async () => {
   await withFake({ refuseSkills: ['qa-load'], approveOnRegister: true }, async (f) => {
     const out = (await oneCommand(f.url, tempHome())).out;
-    assert.match(out, /Open step: the factory did not register the qa-load@0\.1\.0 skill package \(HTTP 422, skill_refused\)/);
+    assert.match(out, /Open step: the factory did not register the qa-load@0\.1\.0 skill package \(HTTP 403, forbidden\)/);
     assert.match(out, /Open step: the factory refused the qa-load skill adoption on acme-tessa \(HTTP 404, not_found\)/);
     assert.ok(f.agents.get('acme-tessa')!.skills.some((s) => s.id === 'qa'), 'the other skills are adopted');
   });
+});
+
+test('review of #183: when the intent map copy in use is at another version, Archie adopts the version the install registers', async () => {
+  const gitEnv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' };
+  // A local intent-map repository whose main is a newer copy, at version 3.1.0.
+  const src = mkdtempSync(join(tmpdir(), 'intent-map-src-'));
+  execFileSync('git', ['init', '-q', '-b', 'main', src]);
+  cpSync(join(REPO_ROOT, 'skills', 'intent-map'), src, { recursive: true });
+  rmSync(join(src, 'SOURCE.md'));
+  const manifest = join(src, 'adapters', 'github-issues', 'skill.yaml');
+  writeFileSync(manifest, readFileSync(manifest, 'utf8').replace(/^version: .*$/m, 'version: 3.1.0'));
+  execFileSync('git', ['-C', src, 'add', '-A'], { env: gitEnv });
+  execFileSync('git', ['-C', src, 'commit', '-q', '-m', 'intent-map 3.1.0'], { env: gitEnv });
+  await withFake({}, async (f) => {
+    const home = tempHome();
+    const r = await oneCommand(f.url, home, { BCL_INTENT_MAP_UPDATE: '', BCL_INTENT_MAP_SOURCE: src });
+    assert.notEqual(r.status, 1, r.out);
+    assert.match(r.out, /intent-map 3\.1\.0/);
+    assert.equal(f.catalogSkills.get('intent-map@3.1.0'), 'approved', r.out);
+    assert.equal(f.catalogSkills.has('intent-map@3.0.0'), false);
+    assert.ok(f.agents.get('acme-archie')!.skills.some((s) => s.id === 'intent-map' && s.version === '3.1.0'), JSON.stringify(f.agents.get('acme-archie')!.skills));
+    assert.doesNotMatch(r.out, /refused the intent-map skill adoption/);
+  });
+  rmSync(src, { recursive: true, force: true });
 });

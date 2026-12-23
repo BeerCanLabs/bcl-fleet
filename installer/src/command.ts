@@ -99,6 +99,15 @@ function definitionForArchie(definition: FleetDefinition): FleetDefinition {
   };
 }
 
+/** The definition with Archie's intent-map skill at `version` (the copy whose package is registered), when given. */
+function withIntentMapVersion(definition: FleetDefinition, version: string | undefined): FleetDefinition {
+  if (!version) return definition;
+  return {
+    ...definition,
+    roles: definition.roles.map((r) => ({ ...r, skills: r.skills.map((k) => k.id === INTENT_MAP_SKILL.id ? { ...k, version } : k) })),
+  };
+}
+
 async function resolveDefinition(o: FleetArgs, record: InstallRecord | null, factory: string, env?: NodeJS.ProcessEnv): Promise<FleetDefinition> {
   return withThanosCloudCredentials(definitionForArchie(await resolveDefinitionAsSaved(o, record, factory, env)));
 }
@@ -307,8 +316,10 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   err(io, `Signed in as ${admit.actor}; admit-agents check passed.\n`);
   const cloud = await detectCloud({ transport, factoryUrl: factory, given: o.cloud, env: ctx.env });
 
-  const definition = definitionForCloud(await resolveDefinition(o, record, factory, ctx.env), cloud.cloud);
   const intentMap = await prepareIntentMap(ctx.env ?? process.env);
+  // Archie adopts the intent-map version whose package the install registers: the version of the copy in use, which
+  // an automatic update can move past the version the definition was published with.
+  const definition = withIntentMapVersion(definitionForCloud(await resolveDefinition(o, record, factory, ctx.env), cloud.cloud), intentMap.packageFile ? intentMap.resolution.copy.version : undefined);
   const answersRaw = await answersFor(o, definition, transport, io, ctx, record, factory);
   const answers: Answers = { ...answersRaw, agents: definition.roles.map((r) => r.role) };
   const ids = selectedRoles(definition, answers).map((r) => agentId(answers.company, r.role));
@@ -357,7 +368,8 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   const tokensInUse = [envForTokens.FACTORY_TOKEN, envForTokens.FACTORY_OPERATOR_TOKEN, savedSignInToken(factory, envForTokens), savedFactoryLoginKeyWithPrefix(factory, envForTokens), ...(ctx.tokens ?? [])];
   // The intent map skill's package is built from the copy in use (installer/src/intent-map.ts); the others are the
   // fleet's skills/<id> folders (installer/src/skill-package.ts).
-  const builtPackages: Record<string, string> = intentMap.packageFile ? { [`${INTENT_MAP_SKILL.id}@${intentMap.resolution.copy.version}`]: intentMap.packageFile } : {};
+  const archieIntentMap = definition.roles.flatMap((r) => r.skills).find((k) => k.id === INTENT_MAP_SKILL.id);
+  const builtPackages: Record<string, string> = intentMap.packageFile && archieIntentMap ? { [`${INTENT_MAP_SKILL.id}@${archieIntentMap.version}`]: intentMap.packageFile } : {};
   const applied = await applyFleet({
     plan, transport, lastApplied: record?.lastApplied, tokens: tokensInUse,
     skillPackage: (skill) => fleetSkillPackage(skill, builtPackages),

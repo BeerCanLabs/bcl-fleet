@@ -4,11 +4,19 @@ import type { FactoryTransport } from './factory.ts';
 import { redact } from './secrets.ts';
 import type { FleetPlan, LastApplied, PlanWrite } from './types.ts';
 
-/** Factory answers that mean the skill itself is not in its catalog or not usable there (BeerCanLabs/agent-factory packages/control-plane/src/skills.ts). */
-const SKILL_UNUSABLE_REASONS = new Set(['skill_not_approved', 'skill_retired']);
-function skillUnusable(status: number, reason: string): boolean {
-  if (status === 404 || status === 422) return true;
-  return status === 409 && SKILL_UNUSABLE_REASONS.has(reason);
+/**
+ * Whether a refused adoption says the skill itself is not usable on the factory yet: not registered (404 not_found
+ * naming the skill), not approved or retired (409). Those are open steps. Anything else (an unknown agent, a bad
+ * request, a refusal of the person) is a failure (BeerCanLabs/agent-factory packages/control-plane/src/skills.ts).
+ */
+function skillUnusable(status: number, body: unknown, skillId: string): boolean {
+  const reason = errorOf(body);
+  if (status === 409) return reason === 'skill_not_approved' || reason === 'skill_retired';
+  if (status === 404) {
+    const named = body && typeof body === 'object' ? (body as { skillId?: unknown }).skillId : undefined;
+    return reason === 'not_found' && named === skillId;
+  }
+  return false;
 }
 
 /** The fleet's package for a skill version (installer/src/skill-package.ts), or undefined when it has none. */
@@ -79,32 +87,34 @@ async function writeOne(t: FactoryTransport, w: PlanWrite, tokens: Array<string 
     return 'created';
   }
   if (w.kind === 'skill-register' && w.skill) {
+    const label = `${w.skill.id} ${w.skill.version}`;
     // Registered already (by an earlier install or by anyone): versions are immutable, so there is nothing to send.
-    const path = `/api/v1/skills/${encodeURIComponent(w.skill.id)}/versions/${encodeURIComponent(w.skill.version)}`;
-    const have = await t.request('GET', path);
+    const have = await t.request('GET', `/api/v1/skills/${encodeURIComponent(w.skill.id)}/versions/${encodeURIComponent(w.skill.version)}`);
     if (have.status === 200) return 'kept';
-    if (have.status === 401) throw new Error(`could not read skill ${w.skill.id} ${w.skill.version} from the factory catalog (HTTP 401)`);
+    if (have.status !== 404) throw new Error(`could not read skill ${label} from the factory catalog (HTTP ${have.status}${errorOf(have.body) ? `, ${safeFactoryError(errorOf(have.body), tokens)}` : ''})`);
+    // The fleet names this skill, so it must ship its package; a missing or invalid package is a fleet defect.
     const pkg = skillPackage(w.skill);
-    if (!pkg) return `refused (the fleet has no package for ${w.skill.id} ${w.skill.version})`;
+    if (!pkg) throw new Error(`the fleet has no valid skill package for ${label} (skills/${w.skill.id}); this is a fleet defect, not a factory refusal`);
     // The same intake as `factory skill register`: POST /api/v1/registry/skills with the gzipped package.
     const reg = await t.request('POST', '/api/v1/registry/skills', pkg);
     if (reg.status === 200 || reg.status === 201) return 'registered';
     const reasons = reg.body && typeof reg.body === 'object' && Array.isArray((reg.body as { reasons?: unknown }).reasons) ? (reg.body as { reasons: unknown[] }).reasons.map(String) : [];
-    if (reg.status === 422 && reasons.some((r) => /already registered/.test(r))) return 'kept';
+    if (reg.status === 422 && reasons.length && reasons.every((r) => /already registered/.test(r))) return 'kept';
     const reason = errorOf(reg.body);
-    if (reg.status === 401 || reg.status >= 500) throw new Error(`skill registration ${w.skill.id} ${w.skill.version} failed (HTTP ${reg.status}${reason ? `, ${safeFactoryError(reason, tokens)}` : ''})`);
-    // Refused (403, 413, 415, 422, or 501 when the factory cannot check packages): an open step, not a failed install.
-    return `refused (HTTP ${reg.status}${reason ? `, ${safeFactoryError(reason, tokens)}` : ''})`;
+    const why = `HTTP ${reg.status}${reason ? `, ${safeFactoryError(reason, tokens)}` : ''}`;
+    // A refusal on the factory's side (the person may not register skills, or the factory cannot check packages) is an
+    // open step. Anything else, including a package the factory's check refuses, fails the install with its reasons.
+    if (reg.status === 403 || reg.status === 501) return `refused (${why})`;
+    throw new Error(`skill registration ${label} failed (${why})${reasons.length ? `: ${reasons.map((r) => safeFactoryError(r, tokens)).join('; ')}` : ''}`);
   }
   if (w.kind === 'skill-adopt' && w.skill) {
     const req = await t.request('POST', `/api/v1/agents/${encodeURIComponent(w.id)}/skills`, { skillId: w.skill.id, version: w.skill.version });
     if (req.status === 200 || req.status === 201 || req.status === 202) return 'requested';
     const reason = errorOf(req.body);
-    // A skill the factory does not have, has not approved or has retired (HTTP 404, 422, or 409 skill_not_approved or
-    // skill_retired) is an open step, not a failed install. Another 409 (already adopted, or a request is waiting) is
-    // kept. Any other failure (401, 403, 400, 5xx) fails the install.
-    if (skillUnusable(req.status, reason)) return `refused (HTTP ${req.status}${reason ? `, ${safeFactoryError(reason, tokens)}` : ''})`;
-    if (req.status === 409) return 'kept';
+    // A skill the factory does not have, has not approved or has retired is an open step. A 409 already_adopted is
+    // kept. Any other answer (an unknown agent, 400, 401, 403, 422, another 409, 5xx) fails.
+    if (skillUnusable(req.status, req.body, w.skill.id)) return `refused (HTTP ${req.status}${reason ? `, ${safeFactoryError(reason, tokens)}` : ''})`;
+    if (req.status === 409 && reason === 'already_adopted') return 'kept';
     throw new Error(`skill adoption ${w.skill.id} on ${w.id} failed (HTTP ${req.status}${reason ? `, ${safeFactoryError(reason, tokens)}` : ''})`);
   }
   return 'skipped';

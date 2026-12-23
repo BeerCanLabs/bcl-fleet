@@ -72,3 +72,29 @@ test('#181: the test factory refuses a client it did not register, as the real f
     assert.equal((await res.json() as { error: string }).error, 'invalid_client');
   });
 });
+
+test('review of #183: a sign-in request answered with a redirect is not followed, so the client registration is not resent elsewhere', async () => {
+  // A second server stands for another address the redirect points at; it must never be reached.
+  const other = new FakeFactory({});
+  await other.listen();
+  try {
+    await withFactory({
+      deviceSignInOnly: true,
+      answer: (method, path) => path === '/api/v1/auth/register' && method === 'POST'
+        ? { status: 307, body: {}, headers: { location: `${other.url}/api/v1/auth/register` } }
+        : undefined,
+    }, async (factory) => {
+      const lines: string[] = [];
+      // The refused redirect ends the sign-in with an error ("unexpected redirect"); nothing is installed.
+      await assert.rejects(installFleet({
+        factoryUrl: factory.url,
+        interactive: true,
+        env: isolatedEnv(),
+        io: { say: (t) => lines.push(t), err: (t) => lines.push(t), openBrowser: async () => {} },
+      }), (e: Error) => /redirect/.test(String((e as { cause?: unknown }).cause ?? e)));
+      assert.equal(factory.requests.some((r) => r.path.startsWith('/api/v1/agents') && r.method === 'POST'), false);
+      assert.equal(other.requests.some((r) => r.path === '/api/v1/auth/register'), false, 'the redirect was followed');
+      assert.equal(factory.requests.some((r) => r.path === '/device_authorization'), false);
+    });
+  } finally { await other.close(); }
+});
