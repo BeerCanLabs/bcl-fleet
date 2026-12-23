@@ -44,6 +44,8 @@ class El {
   addEventListener(t: string, fn: (ev: unknown) => unknown) { (this.listeners[t] ??= []).push(fn); }
   dispatch(t: string) { for (const fn of this.listeners[t] ?? []) fn({ currentTarget: this, preventDefault() {} }); }
   click() { this.dispatch('click'); }
+  submitted = false;
+  submit() { this.submitted = true; }
   all(): El[] { return this.children.flatMap((c) => [c, ...c.all()]); }
   matches(sel: string): boolean {
     const m = /^([a-z]*)((?:\.[\w-]+)*)((?:\[[\w-]+="[^"]*"\])*)$/i.exec(sel.trim());
@@ -85,7 +87,7 @@ function page(mode: 'fleet' | 'product' = 'fleet') {
 // ---------------------------------------------------------------- the portal and the chat
 
 type OrgItem = { id: string; label: string; state: string; detail: string };
-async function startChat(opts: { products?: boolean; saved?: Record<string, unknown>; stored?: (settings: unknown) => unknown; orgAccess?: (org: string) => OrgItem; mode?: 'fleet' | 'product'; admin?: boolean; search?: string; storedRaw?: Record<string, string> } = {}) {
+async function startChat(opts: { products?: boolean; saved?: Record<string, unknown>; stored?: (settings: unknown) => unknown; orgAccess?: (org: string) => OrgItem; githubApps?: () => unknown; mode?: 'fleet' | 'product'; admin?: boolean; search?: string; storedRaw?: Record<string, string> } = {}) {
   const registry = new InMemoryProductRegistry();
   const settings = new InMemoryAdminSettingsStore();
   if (opts.saved) await settings.put(opts.saved as never, 'user:admin');
@@ -111,6 +113,10 @@ async function startChat(opts: { products?: boolean; saved?: Record<string, unkn
       pending -= 1;
       const name = decodeURIComponent(org[1]!);
       return new Response(JSON.stringify({ org: name, item: opts.orgAccess(name) }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (path === '/portal-api/github-apps' && opts.githubApps) {
+      pending -= 1;
+      return new Response(JSON.stringify(opts.githubApps()), { status: 200, headers: { 'content-type': 'application/json' } });
     }
     try {
       return await fetch(base + path, { ...init, redirect: 'manual', headers: { ...(init.headers as Record<string, string>), cookie } });
@@ -243,8 +249,10 @@ test('the fleet chat asks only what the fleet can\'t decide, shows its defaults 
     assert.deepEqual(c.chipLabels(), ["Next: create each agent's GitHub App", 'Set up a product', 'Change fleet configuration', 'Check again']);
     assert.ok(c.chipEls()[0]!.classList.contains('primary'));
     await c.click("Next: create each agent's GitHub App");
-    assert.match(c.lastSaid(), /coming soon/);
-    assert.match(c.lastSaid(), /It isn't in the portal yet\./);
+    // With no factory, the GitHub Apps step says plainly why no app can be created here.
+    assert.ok(c.calls.includes('GET /portal-api/github-apps'), c.calls.join('\n'));
+    assert.match(c.lastSaid(), /This portal is not pointed at a factory\. The fleet agents' GitHub Apps are created through the factory, which keeps their keys\./);
+    assert.doesNotMatch(c.lastSaid(), /coming soon/);
     assert.ok(c.chipLabels().includes('Set up a product'), 'the readiness chips are offered again');
   } finally { c.close(); }
 });
@@ -512,5 +520,53 @@ test('fleet setup moves old product answers to product onboarding and says where
     assert.match(c.lastSaid(), /What would you like to do\?/);
     assert.match(c.store.get('portal-product-setup:user:admin')!, /"step":"code"/);
     assert.doesNotMatch(c.store.get('portal-setup:user:admin') ?? '', /Pantry/, 'fleet setup keeps no product answers');
+  } finally { c.close(); }
+});
+
+// Guided setup creates each fleet agent's GitHub App (map demo d8; docs/guided-setup.md, "Guided setup creates each
+// fleet agent's GitHub App"). The list is the portal's answer from the factory, stubbed here.
+const appRows = [
+  { role: 'flow', name: 'Flow', id: 'acme-flow', state: 'no-app', detail: 'No GitHub App yet.' },
+  { role: 'archie', name: 'Archie', id: 'acme-archie', state: 'not-installed', detail: 'Its GitHub App is not installed on acme yet.', installUrl: 'https://github.com/apps/acme-archie/installations/new' },
+  { role: 'cody', name: 'Cody', id: 'acme-cody', state: 'installed', detail: 'Installed on acme with its minimum permissions.' },
+  { role: 'rev', name: 'Rev', id: 'acme-rev', state: 'not-installed', detail: 'Its GitHub App is not installed on acme yet.' },
+  { role: 'tessa', name: 'Tessa', id: 'acme-tessa', state: 'missing-permissions', detail: 'Its GitHub App is installed on acme but lacks checks:read.' },
+  { role: 'thanos', name: 'Thanos', id: 'acme-thanos', state: 'unknown', detail: 'The factory could not report its GitHub App just now.' },
+];
+
+test('the GitHub Apps step lists each fleet agent and creates or installs its app from the chat', async () => {
+  const c = await startChat({ saved: savedFleet, search: '?apps=1', githubApps: () => ({ org: 'acme', canCreate: true, agents: appRows }) });
+  try {
+    assert.ok(c.calls.includes('GET /portal-api/github-apps'), c.calls.join('\n'));
+    const list = c.p.log.querySelectorAll('ul.status').pop()!;
+    for (const row of appRows) assert.ok(list.querySelector(`li[data-app="${row.role}"]`), row.role);
+    assert.match(list.textContent, /No app yetFlowNo GitHub App yet\./);
+    assert.match(list.textContent, /InstalledCodyInstalled on acme with its minimum permissions\./);
+    assert.match(c.p.log.textContent, /its key goes straight to the factory's Keymaster, so nobody sees or pastes it/);
+    assert.deepEqual(c.chipLabels(), ['Create GitHub App for Flow', "Install Archie's app on GitHub", "Install Rev's app on GitHub", 'Check again', 'Back to fleet readiness']);
+    assert.ok(c.chipEls()[0]!.classList.contains('primary'));
+
+    await c.click('Create GitHub App for Flow');
+    const forms = c.p.root.querySelectorAll('form').filter((f) => f.getAttribute('action') === '/ui/setup/github-app/start');
+    assert.equal(forms.length, 1);
+    assert.equal(forms[0]!.getAttribute('method'), 'post');
+    assert.ok(forms[0]!.submitted, 'the form is sent to the portal');
+    const inputs = forms[0]!.querySelectorAll('input');
+    assert.deepEqual(inputs.map((i) => [i.getAttribute('name'), i.value]), [['agent', 'flow']]);
+
+    await c.click("Install Archie's app on GitHub");
+    assert.equal(c.location.href, 'https://github.com/apps/acme-archie/installations/new');
+    await c.click("Install Rev's app on GitHub");
+    const revForm = c.p.root.querySelectorAll('form').filter((f) => f.getAttribute('action') === '/ui/setup/github-app/start').pop()!;
+    assert.deepEqual(revForm.querySelectorAll('input').map((i) => i.value), ['rev'], 'with no install page named, the portal finds it through the factory');
+  } finally { c.close(); }
+});
+
+test('the GitHub Apps step says when every app is installed, and offers only checking again', async () => {
+  const done = appRows.map((r) => ({ ...r, state: 'installed', detail: 'Installed on acme with its minimum permissions.' }));
+  const c = await startChat({ saved: savedFleet, search: '?apps=1', githubApps: () => ({ org: 'acme', canCreate: true, agents: done }) });
+  try {
+    assert.equal(c.lastSaid(), "All six fleet agents' GitHub Apps are installed on acme with their minimum permissions.");
+    assert.deepEqual(c.chipLabels(), ['Check again', 'Back to fleet readiness']);
   } finally { c.close(); }
 });

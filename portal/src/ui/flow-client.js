@@ -759,11 +759,11 @@
   }
 
   // What the admin does next, in order: each agent's GitHub App, then the fleet budget, then each agent's model
-  // (map demos d8, d9, d10). None of these is in the portal yet, so the chip says what is coming.
+  // (map demos d8, d9, d10). The GitHub Apps step is in the portal; the other two say what is coming.
   var NEXT_STEPS = {
     'github-apps': {
       label: 'Next: create each agent\'s GitHub App',
-      text: 'Next, each fleet agent gets its own GitHub App, so the fleet can reach your GitHub organization. Creating the apps from this chat is coming soon: you\'ll approve each app on GitHub, and its key goes straight to the factory\'s Keymaster, so nobody pastes it. It isn\'t in the portal yet.',
+      go: function () { return showGitHubApps(); },
     },
     budget: {
       label: 'Next: set the fleet budget',
@@ -788,7 +788,7 @@
     var nextKey = nextSetupStep();
     if (nextKey) {
       var n = NEXT_STEPS[nextKey];
-      list.push({ label: n.label, cls: 'primary', go: function () { say(n.text); readinessChips(); markAsk(); } });
+      list.push({ label: n.label, cls: 'primary', go: n.go || function () { say(n.text); readinessChips(); markAsk(); } });
     }
     list.push({ label: 'Set up a product', cls: nextKey ? '' : 'primary', go: startProduct });
     list.push({ label: 'Change fleet configuration', go: startFleetConfig });
@@ -797,6 +797,88 @@
     if (ctx.productCount > 0) list.push({ label: "Set up Thanos's environment for a product", go: function () { goTo(THANOS_PAGE); } });
     list.push({ label: 'Check again', go: async function () { await refreshContext(); showReadiness(); } });
     chips(list);
+  }
+
+  // Guided setup creates each fleet agent's GitHub App (map demo d8; docs/guided-setup.md, "Guided setup creates each
+  // fleet agent's GitHub App"). Creating or installing an app leaves the portal for GitHub, so it is a form post to the
+  // portal, which asks the factory for the agent's manifest and sends it on to GitHub. No key is ever shown here.
+  var GITHUB_APP_START = '/ui/setup/github-app/start';
+  var APP_STATE_TEXT = {
+    'no-app': 'No app yet', 'not-installed': 'Not installed', installed: 'Installed',
+    'missing-permissions': 'Missing permissions', unknown: 'Not checked yet',
+  };
+  function postTo(path, fields) {
+    var form = el('form');
+    form.setAttribute('method', 'post');
+    form.setAttribute('action', path);
+    Object.keys(fields).forEach(function (k) {
+      var input = el('input');
+      input.type = 'hidden';
+      input.setAttribute('name', k);
+      input.value = fields[k];
+      form.appendChild(input);
+    });
+    document.body.appendChild(form);
+    form.submit();
+  }
+  // Only GitHub's own install page for an app, on the GitHub the portal names; anything else goes through the portal.
+  function isInstallPage(url, origin) {
+    var o = origin || 'https://github.com';
+    if (typeof url !== 'string' || url.indexOf(o + '/apps/') !== 0) return false;
+    return /^\/apps\/[A-Za-z0-9][A-Za-z0-9-]{0,99}\/installations\/new$/.test(url.slice(o.length));
+  }
+  async function showGitHubApps() {
+    step = 'readiness';
+    var r = await api('GET', '/portal-api/github-apps');
+    if (r.status !== 200 || !r.body) {
+      say(r.status === 403 ? 'Only a fleet admin can create the fleet agents\' GitHub Apps.' : 'I couldn\'t read the fleet agents\' GitHub Apps just now. Try again in a moment.', { cls: 'warn' });
+      readinessChips();
+      return markAsk();
+    }
+    var rows = r.body.agents || [];
+    var org = r.body.org || '';
+    if (!rows.length) {
+      say(r.body.message || 'I couldn\'t read the fleet agents\' GitHub Apps just now. Try again in a moment.');
+      readinessChips();
+      return markAsk();
+    }
+    var card = el('div', 'msg flow recap');
+    card.appendChild(el('div', '', 'Each fleet agent gets its own GitHub App on ' + org + ', with only the permissions that agent needs. You approve each app on GitHub, and its key goes straight to the factory\'s Keymaster, so nobody sees or pastes it.'));
+    var ul = el('ul', 'status');
+    rows.forEach(function (row) {
+      var li = el('li');
+      li.setAttribute('data-app', row.role);
+      li.appendChild(el('span', 'st' + (row.state === 'installed' ? ' ok' : ''), APP_STATE_TEXT[row.state] || row.state));
+      li.appendChild(el('strong', '', row.name));
+      li.appendChild(el('small', '', row.detail));
+      ul.appendChild(li);
+    });
+    card.appendChild(ul);
+    log.appendChild(card);
+    var canCreate = r.body.canCreate !== false;
+    if (r.body.message) say(r.body.message, { cls: 'warn' });
+    var list = [];
+    rows.forEach(function (row) {
+      if (!canCreate) return;
+      if (row.state === 'no-app') {
+        list.push({ label: 'Create GitHub App for ' + row.name, value: row.role, go: function () { postTo(GITHUB_APP_START, { agent: row.role }); } });
+      } else if (row.state === 'not-installed') {
+        // With the install page the factory named, go straight there; otherwise the portal finds it from the factory.
+        list.push({ label: 'Install ' + row.name + '\'s app on GitHub', value: row.role, go: function () {
+          if (isInstallPage(row.installUrl, r.body.githubOrigin)) goTo(row.installUrl); else postTo(GITHUB_APP_START, { agent: row.role });
+        } });
+      }
+    });
+    if (list.length) list[0].cls = 'primary';
+    if (!list.length && rows.every(function (x) { return x.state === 'installed'; })) {
+      say('All six fleet agents\' GitHub Apps are installed on ' + org + ' with their minimum permissions.');
+    } else if (list.length) {
+      say('Pick an agent to create or install its app. On GitHub, approve the app, then choose the repos it may use.');
+    }
+    list.push({ label: 'Check again', go: function () { return showGitHubApps(); } });
+    list.push({ label: 'Back to fleet readiness', go: async function () { await refreshContext(); showReadiness(); } });
+    chips(list);
+    markAsk();
   }
 
   function showReadiness() {
@@ -1482,6 +1564,11 @@
     document.body.classList.add('flow-in');
     var moved = moveOldProductAnswers();
     if (moved && MODE !== 'product') say('Your unfinished product answers are kept on product onboarding.', { links: [{ label: 'Go on with your product', url: PRODUCT_PAGE }] });
+    // Back from GitHub (or a GitHub App setup page): go straight to the GitHub Apps step.
+    if (MODE !== 'product' && ctx.isAdmin && /[?&]apps=1/.test(location.search)) {
+      say('Welcome back. Here are the fleet agents\' GitHub Apps.');
+      return showGitHubApps();
+    }
     var saved = loadAnswers();
     if (saved && saved.step) return resume(saved);
     begin();
