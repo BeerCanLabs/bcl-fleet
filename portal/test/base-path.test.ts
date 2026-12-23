@@ -499,7 +499,7 @@ test('sign-in on the factory auth hostname: the browser goes to the auth host, s
   const state = new URL(started.location).searchParams.get('state')!;
   const done = await s.finish(new URLSearchParams({ code: 'c', state }), started.browser);
   assert.equal(done?.actor, 'user:pat.owner');
-  assert.equal(done?.grant.tokenEndpoint, `${internal}/token`, 'refreshes go to the internal address too');
+  assert.equal(done?.grant?.tokenEndpoint, `${internal}/token`, 'refreshes go to the internal address too');
   for (const c of f.calls) assert.ok(c.url.startsWith(internal + '/'), `${c.url} went to the internal address`);
 });
 
