@@ -108,14 +108,14 @@ default that pretends the decision is already made.
 | `qa.browser.run_timeout_seconds` | int 1-1800 | `180` | Longest a whole browser run may take. Remaining UI criteria fail with a timeout. |
 ## Fleet setup: DRAFT add-on
 
-DRAFT is fleet-level, not per-product. Defaults are off. Setup writes `fleet.yaml`.
+DRAFT is fleet-level, not per-product, and required: setup always turns it on. Setup writes `fleet.yaml`.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `draft.enabled` | bool | `false` | DRAFT add-on. When true, the Epic Definition of Ready and working agreement include the DRAFT architecture check. |
-| `draft.adoption` | `none` \| `already-adopted` \| `want-to-adopt` | `none` | Answer given at fleet setup. |
-| `draft.drafting_table` | `org/name` \| null | `null` | The company's drafting table repository. Required when the add-on is on. |
-| `draft.install_dir` | path \| null | `null` | Local DRAFT installation pulled in when the company wants to adopt. |
+| `draft.enabled` | bool | `true` | DRAFT add-on. The Epic Definition of Ready and working agreement include the DRAFT architecture check. A `fleet.yaml` with `false` fails validation and the DoR DRAFT gate. |
+| `draft.adoption` | `already-adopted` \| `want-to-adopt` | `want-to-adopt` | `want-to-adopt`: the proposed drafting table was accepted and DRAFT is set up there. `already-adopted`: the admin named a repo DRAFT is already installed in. Setup checks the configuration before pulling anything in. A file with `none`, `no-draft` or no adoption fails validation. |
+| `draft.drafting_table` | `org/name` | `<org>/<company-slug>-drafting-table` | The company's drafting table repository. |
+| `draft.install_dir` | path \| null | `null` | Local DRAFT installation pulled in for `want-to-adopt`. |
 
 ## Access and repos
 <!-- rule-owner: dale -->

@@ -12,12 +12,9 @@ Docs are split by audience. **Product teams never see the IT docs.**
 1. **IT sets up the fleet once.** One GitHub App for each of the six fleet agents (Flow, Archie, Cody, Rev, Tessa and Thanos), plus one for the
    UX Designer only if `fleet.uxDesigner` is set, private keys in the secrets manager, portal deployed. (IT docs only.) A fleet admin then saves company name, cloud
    defaults, and new-product GitHub and board settings by answering Flow's fleet configuration questions in the guided chat at `/ui/setup` (the old `/ui/admin/settings` address leads there). Those settings hold
-   names and rules only, never secrets. During fleet setup the installer asks whether the
-   company uses DRAFT (the Deployable Reference Architecture Framework Toolkit), with three answers: already adopted,
-   want to adopt, or no DRAFT. Already adopted: setup asks for the drafting table repository, points fleet
-   configuration at it, and turns the DRAFT add-on on. Want to adopt: setup pulls in the DRAFT installation so the
-   company can set up a drafting table, and turns the add-on on. No DRAFT: the DRAFT rule is absent from the
-   Definition of Ready and the working agreement. See [fleet-installer.md](fleet-installer.md).
+   names and rules only, never secrets. DRAFT (the Deployable Reference Architecture Framework Toolkit) is
+   required: fleet setup proposes the drafting table `<org>/<company-slug>-drafting-table`, and the admin accepts it
+   or names the repo where DRAFT is already installed. See [fleet-installer.md](fleet-installer.md).
    There is one install path ([it/install-path.md](it/install-path.md)): `node fleet/cli.ts <factory>`. It installs
    Flow, Archie, Cody, Rev, Tessa and Thanos, gives each a model from the factory catalog, and confirms
    Chuck Finley is available from the factory house staff. Chuck Finley is factory house staff for budget

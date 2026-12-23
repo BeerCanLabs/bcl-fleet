@@ -9,7 +9,7 @@ import { type Schema, validateSchema } from './jsonschema.ts';
 import { type EpicMap, checkEpicMap } from '../epicmap/validate.ts';
 import { checkUxGrooming } from '../uxgroom/groom.ts';
 import { checkStoryLayer } from './frontend.ts';
-import { type FleetConfig, FLEET_DEFAULTS, isDraftAddonOn } from '../setup/fleet-config.ts';
+import { DRAFT_REQUIRED_MESSAGE, type FleetConfig, FLEET_DEFAULTS, isDraftAddonOn } from '../setup/fleet-config.ts';
 import { hashTicketText } from '../../../skills/review/src/ticket.ts';
 import { classifyApproval, type TeamMember } from '../approval/count.ts';
 
@@ -174,7 +174,10 @@ export function checkEpicGate(
 
 /** When the DRAFT add-on is on, the epic records the architecture check against DRAFT, with gaps listed. */
 export function checkDraftArchitecture(kind: 'story' | 'epic', header: Record<string, unknown>, ctx: EpicContext, fleet: FleetConfig): string[] {
-  if (!isDraftAddonOn(fleet)) return [];
+  // No fleet configuration given at all: nothing to check against (unchanged behaviour).
+  if (fleet === FLEET_DEFAULTS) return [];
+  // A fleet configuration that has DRAFT off: DRAFT is required, so this fails until a drafting table is named.
+  if (!isDraftAddonOn(fleet)) return [DRAFT_REQUIRED_MESSAGE];
   const epic = kind === 'epic' ? header : ctx.epic;
   if (!epic) return [];
   const recorded = epic.draft_architecture_check;

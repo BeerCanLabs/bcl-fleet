@@ -1,5 +1,6 @@
-// DRAFT add-on setup: the fleet-setup question, the three answers, and the files
-// written into the adopting company's Definition of Ready and working agreement.
+// DRAFT add-on setup: DRAFT is required. Setup asks only for the drafting table, proposing
+// <org>/<company-slug>-drafting-table, and writes the DRAFT rule into the adopting company's
+// Definition of Ready and working agreement.
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -9,7 +10,7 @@ import { assertNoSecrets } from '../secrets/detect.ts';
 import {
   type DraftAdoption,
   type FleetConfig,
-  FLEET_DEFAULTS,
+  defaultDraftingTable,
   resolveFleetConfig,
   validateFleetConfig,
 } from './fleet-config.ts';
@@ -18,20 +19,27 @@ const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 
 export const DRAFT_INSTALL_REPO = 'https://github.com/getdraft/draftsman.git';
 export const DRAFT_QUESTION =
-  'Does this company use DRAFT (the Deployable Reference Architecture Framework Toolkit)?';
+  'Which repo is the drafting table? DRAFT (the Deployable Reference Architecture Framework Toolkit) keeps the company\'s architecture work there.';
+/** How the drafting table came to be. There is no "no DRAFT" answer: DRAFT is required. */
 export const DRAFT_ANSWERS = [
-  { id: 'already-adopted', label: 'Already adopted DRAFT' },
-  { id: 'want-to-adopt', label: 'Want to adopt DRAFT' },
-  { id: 'no-draft', label: 'No DRAFT' },
+  { id: 'already-adopted', label: 'DRAFT is already installed in this repo' },
+  { id: 'want-to-adopt', label: 'Set up DRAFT in this new repo' },
 ] as const;
 
 export type DraftAnswer = (typeof DRAFT_ANSWERS)[number]['id'];
 
+export const NO_DRAFT_REFUSED =
+  'DRAFT is required, so no-draft is no longer an answer. Name the drafting table instead (--drafting-table org/name).';
+
 export interface DorItem { id: string; text: string }
 
 export interface DraftSetupInput {
-  answer: DraftAnswer;
+  /** Left out: the proposed drafting table means want-to-adopt, any other repo means already-adopted. */
+  answer?: string;
   drafting_table?: string;
+  /** GitHub organization and company name, to propose <org>/<company-slug>-drafting-table. */
+  org?: string;
+  company?: string;
   install_dir?: string;
 }
 
@@ -51,8 +59,13 @@ export function parseDraftAnswer(raw: string): DraftAnswer {
   const v = raw.trim().toLowerCase();
   if (v === 'already-adopted' || v === 'already adopted' || v === '1') return 'already-adopted';
   if (v === 'want-to-adopt' || v === 'want to adopt' || v === '2') return 'want-to-adopt';
-  if (v === 'no-draft' || v === 'no draft' || v === 'none' || v === '3') return 'no-draft';
-  throw new Error('answer must be already-adopted, want-to-adopt, or no-draft');
+  if (v === 'no-draft' || v === 'no draft' || v === 'none') throw new Error(NO_DRAFT_REFUSED);
+  throw new Error('answer must be already-adopted or want-to-adopt');
+}
+
+/** Accepting the proposed drafting table sets DRAFT up there; naming another repo means DRAFT is already installed. */
+export function adoptionFor(table: string, proposal: string): DraftAnswer {
+  return proposal && table.toLowerCase() === proposal.toLowerCase() ? 'want-to-adopt' : 'already-adopted';
 }
 
 export async function loadBaseEpicDor(root = ROOT): Promise<DorItem[]> {
@@ -106,50 +119,44 @@ export async function applyDraftSetup(
   const root = opts.root ?? ROOT;
   const installer = opts.installer ?? { pull: defaultPull };
   const next_steps: string[] = [];
-  let fleet: FleetConfig;
+  // Any given answer goes through the same parser as the CLI, so no-draft, none and unknown answers are refused.
+  const answer: DraftAnswer | undefined = input.answer === undefined ? undefined : parseDraftAnswer(input.answer);
 
-  if (input.answer === 'no-draft') {
-    fleet = resolveFleetConfig(FLEET_DEFAULTS);
-  } else {
-    const table = input.drafting_table?.trim() ?? '';
-    if (!table) throw new Error('drafting table repository is required (org/name)');
-    let install_dir: string | null = null;
-    if (input.answer === 'want-to-adopt') {
-      install_dir = input.install_dir?.trim() || join(process.cwd(), 'draft-framework');
-      await installer.pull(install_dir);
-      next_steps.push(
-        `DRAFT installation is in ${install_dir}. Set up the drafting table with install-draft-table.sh or the draftsman-bootstrap skill, then keep draft.drafting_table pointed at ${table}.`,
-      );
-    }
-    const adoption: DraftAdoption = input.answer;
-    fleet = resolveFleetConfig({
-      draft: { enabled: true, adoption, drafting_table: table, install_dir },
-    });
-  }
+  const proposal = defaultDraftingTable(input.org ?? '', input.company ?? '');
+  // A bare repo name is a repo in the organization.
+  const raw = input.drafting_table?.trim() ?? '';
+  const org = input.org?.trim() ?? '';
+  const given = raw && !raw.includes('/') && org ? `${org}/${raw}` : raw;
+  const table = given || proposal;
+  if (!table) throw new Error('drafting table repository is required (org/name)');
+  const adoption: DraftAdoption = answer ?? (given ? adoptionFor(given, proposal) : 'want-to-adopt');
+  const install_dir = adoption === 'want-to-adopt' ? input.install_dir?.trim() || join(process.cwd(), 'draft-framework') : null;
+  const fleet: FleetConfig = resolveFleetConfig({
+    draft: { enabled: true, adoption, drafting_table: table, install_dir },
+  });
 
+  // Check everything before pulling anything in.
   assertNoSecrets(fleet);
   const errors = validateFleetConfig(fleet);
   if (errors.length) throw new Error(errors.join('; '));
+  if (install_dir) {
+    await installer.pull(install_dir);
+    next_steps.push(
+      `DRAFT installation is in ${install_dir}. Set up the drafting table with install-draft-table.sh or the draftsman-bootstrap skill, then keep draft.drafting_table pointed at ${table}.`,
+    );
+  }
 
-  const enabled = fleet.draft.enabled;
   const epicDor = {
     definition_of_ready: {
       level: 'epic' as const,
-      items: composeEpicDor(await loadBaseEpicDor(root), enabled ? await loadDraftDorItem(root) : null, enabled),
+      items: composeEpicDor(await loadBaseEpicDor(root), await loadDraftDorItem(root), true),
     },
   };
   const workingAgreement = composeWorkingAgreement(
     await loadBaseWorkingAgreement(root),
-    enabled ? await loadDraftWorkingAgreementAddon(root) : null,
-    enabled,
+    await loadDraftWorkingAgreementAddon(root),
+    true,
   );
-
-  if (!enabled) {
-    const dorText = epicDor.definition_of_ready.items.map((i) => `${i.id} ${i.text}`).join('\n');
-    if (mentionsDraft(dorText) || mentionsDraft(workingAgreement)) {
-      throw new Error('no-draft setup left a DRAFT rule in the Definition of Ready or working agreement');
-    }
-  }
 
   return { fleet, epicDor, workingAgreement, next_steps };
 }

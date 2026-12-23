@@ -230,7 +230,9 @@
   function cloudName(t) {
     return knownCloud(t) ? CLOUD_NAMES[t] : '';
   }
-  var DRAFT_LABELS = { 'already-adopted': 'Already adopted DRAFT', 'want-to-adopt': 'Want to adopt DRAFT', 'no-draft': 'No DRAFT' };
+  // DRAFT is required: the only DRAFT answers are how the drafting table came to be. A "no DRAFT" answer saved before
+  // that is read as not answered, so the chat asks for the drafting table again.
+  var DRAFT_ANSWERS = ['already-adopted', 'want-to-adopt'];
 
   // The fleet's opinionated defaults (docs/guided-setup.md, "Fleet defaults and Advanced options"). The chat asks only
   // what the fleet can't decide; everything else starts from these and can be changed under Advanced options in the
@@ -243,6 +245,8 @@
     if (!s.cloud) s.cloud = { target: '', region: '', environment: '' };
     if (!s.new_product) s.new_product = {};
     if (!s.draft) s.draft = { answer: '', drafting_table: '' };
+    // The answer and the drafting table go together; either one without the other is not answered (as the server reads it).
+    if (DRAFT_ANSWERS.indexOf(s.draft.answer) < 0 || !s.draft.drafting_table) s.draft = { answer: '', drafting_table: '' };
     var n = s.new_product;
     if (!s.cloud.environment) s.cloud.environment = FLEET_DEFAULTS.environment;
     if (!n.repo_name_rule) n.repo_name_rule = FLEET_DEFAULTS.repo_name_rule;
@@ -268,9 +272,7 @@
 
   // The questions the chat asks: only what the fleet can't decide.
   function fleetQuestions() {
-    var q = ['company', 'cloud', 'region', 'org', 'boardTool', 'draft'];
-    if (f.draft.answer === 'already-adopted' || f.draft.answer === 'want-to-adopt') q.push('draftingTable');
-    return q;
+    return ['company', 'cloud', 'region', 'org', 'boardTool', 'draftingTable'];
   }
   // The fleet defaults, shown under Advanced options in the recap and never asked unless the admin picks Change.
   function advancedQuestions() {
@@ -436,9 +438,8 @@
     var table = f.draft.drafting_table || '';
     var moved = !!before && before.toLowerCase() !== v.toLowerCase() && table.split('/')[0].toLowerCase() === before.toLowerCase();
     if (moved) f.draft.drafting_table = '';
-    var adopted = f.draft.answer === 'already-adopted' || f.draft.answer === 'want-to-adopt';
     // From the recap, go straight to the drafting table again; on the first pass it is asked later anyway.
-    if (moved && adopted && changing) return askFleet('draftingTable');
+    if (moved && changing) return askFleet('draftingTable');
     fleetNext('org');
   }
   async function orgChosen(v) {
@@ -484,34 +485,34 @@
   FLEET.boardTool = pickQuestion('boardTool', 'new_product.backlog_tool', 'Where does a new product\'s backlog live?', function () {
     return [{ label: 'GitHub Projects', value: 'github' }, { label: 'Jira', value: 'jira' }];
   }, { keepLabel: function (v) { return v === 'jira' ? 'Jira' : 'GitHub Projects'; } });
-  // Picking a DRAFT answer that needs a drafting table always goes on to the drafting table, even from a Change.
-  function needsDraftingTable() { if (!f.draft.drafting_table) changing = false; }
-  FLEET.draft = pickQuestion('draft', 'draft.answer', 'Does this company use DRAFT (the Deployable Reference Architecture Framework Toolkit)?', function () {
-    return [
-      { label: 'Already adopted DRAFT', value: 'already-adopted', after: needsDraftingTable },
-      { label: 'Want to adopt DRAFT', value: 'want-to-adopt', after: needsDraftingTable },
-      { label: 'No DRAFT', value: 'no-draft', after: function () { f.draft.drafting_table = ''; } },
-    ];
-  }, { keepLabel: function (v) { return DRAFT_LABELS[v] || v; } });
+  // DRAFT is required, so the only DRAFT question is the drafting table. Accepting the proposed
+  // <org>/<company-slug>-drafting-table records want-to-adopt (DRAFT is set up there); naming another repo, where DRAFT
+  // is already installed, records already-adopted.
   FLEET.draftingTable = {
     ask: function () {
       var proposal = draftingTableDefault();
       var cur = f.draft.drafting_table;
       var bare = proposal ? proposal.split('/')[1] : 'drafting-table';
-      var want = f.draft.answer === 'want-to-adopt';
-      if (want) {
-        say('DRAFT keeps its architecture work in a repo called the drafting table.'
-          + (proposal ? ' I suggest ' + proposal + '.' : ' Which repo should it be?'));
-      } else {
-        say('Which repo holds the company\'s drafting table?');
-      }
-      var done = function (v) { f.draft.drafting_table = v; fleetNext('draftingTable'); };
+      say('DRAFT keeps the company\'s architecture work in a repo called the drafting table.'
+        + (proposal ? ' I suggest ' + proposal + '. If DRAFT is already installed in another repo, name that one instead.'
+          : ' Which repo should it be? If DRAFT is already installed, name that repo.'));
+      var done = function (v) {
+        f.draft.drafting_table = v;
+        f.draft.answer = proposal && v.toLowerCase() === proposal.toLowerCase() ? 'want-to-adopt' : 'already-adopted';
+        fleetNext('draftingTable');
+      };
       var list = [];
+      // Keep leaves the saved answer as it was.
       if (cur && cur !== proposal) list = keepButton(cur, '', function () { fleetNext('draftingTable'); });
-      if (proposal) list.push({ label: (cur === proposal ? 'Keep "' : 'Use "') + proposal + '"', value: proposal, cls: 'primary', go: function () { done(proposal); } });
-      if (!want) list = list.concat(listPick(ctx.choices.repos, done, [cur, proposal]));
+      if (proposal) list.push({ label: (cur === proposal ? 'Keep "' : 'Use "') + proposal + '"', value: proposal, cls: 'primary',
+        go: function () { if (cur === proposal && f.draft.answer) return fleetNext('draftingTable'); done(proposal); } });
+      // A new drafting table becomes an existing DRAFT install once the setup step has put DRAFT in it.
+      if (cur && f.draft.answer === 'want-to-adopt') {
+        list.push({ label: 'DRAFT is now set up in "' + cur + '"', value: cur, go: function () { f.draft.answer = 'already-adopted'; fleetNext('draftingTable'); } });
+      }
+      list = list.concat(listPick(ctx.choices.repos, done, [cur, proposal]));
       chips(list);
-      nameField({ label: want ? 'Another repo name' : 'Repo name', repo: true, check: repoProblem(bare),
+      nameField({ label: 'Repo where DRAFT is already installed', repo: true, check: repoProblem(bare),
         go: function (v) { done(repoIn(v)); } });
       markAsk();
     },
@@ -608,7 +609,7 @@
 
   var FLEET_LABELS = {
     company: 'Company name', cloud: 'Cloud', region: 'Cloud region', org: 'GitHub organization', boardTool: 'Backlog',
-    draft: 'DRAFT add-on', draftingTable: 'Drafting table',
+    draftingTable: 'DRAFT drafting table',
     environment: 'Environment', repoRule: 'Repo names', visibility: 'Repo visibility', template: 'New repos', branch: 'Base branch',
     checks: 'Required checks', boardTitle: 'Board names', boardColumns: 'Board columns',
     boardCopy: 'Copy columns and fields from an existing board (optional)', jiraKey: 'Jira project keys',
@@ -621,8 +622,9 @@
       case 'region': return f.cloud.region || '(not set)';
       case 'org': return n.github_org || '(not set)';
       case 'boardTool': return n.backlog_tool === 'jira' ? 'Jira' : (n.backlog_tool ? 'GitHub Projects' : '(not set)');
-      case 'draft': return DRAFT_LABELS[f.draft.answer] || '(not answered)';
-      case 'draftingTable': return f.draft.drafting_table || '(not set)';
+      case 'draftingTable': return f.draft.drafting_table
+        ? f.draft.drafting_table + (f.draft.answer === 'already-adopted' ? ' (DRAFT is already installed there)' : ' (new: DRAFT is set up there)')
+        : '(not set)';
       case 'environment': return f.cloud.environment ? 'New products use the ' + f.cloud.environment + ' environment' : '(not set)';
       case 'repoRule': return repoRuleText(n.repo_name_rule);
       case 'visibility': return n.repo_visibility ? 'New repos are ' + n.repo_visibility : '(not set)';
@@ -639,11 +641,16 @@
     return '';
   }
 
-  function startFleetConfig() {
+  function startFleetConfig(first) {
     fBase = JSON.stringify(ctx.settings);
     f = applyFleetDefaults(JSON.parse(fBase));
     changing = false;
     openAdvanced = false;
+    if (first === 'draftingTable') {
+      // Everything else is saved; only the drafting table is missing (DRAFT is required).
+      say('DRAFT is required, and the fleet configuration has no drafting table yet. Everything else is saved.');
+      return askFleet('draftingTable');
+    }
     say('Let\'s set up the fleet configuration. I only ask what the fleet can\'t decide; you can change its defaults at the end.');
     askFleet('company');
   }
@@ -675,6 +682,11 @@
       changing = false;
       say('The cloud in these answers is "' + f.cloud.target + '", which can no longer be saved. Pick AWS or Google Cloud (GCP).');
       return askFleet('cloud');
+    }
+    // DRAFT is required: a recap with no drafting table (such as a session kept from before) asks for it first.
+    if (!f.draft.drafting_table) {
+      changing = false;
+      return askFleet('draftingTable');
     }
     step = 'fleet:recap';
     progress('fleet');
@@ -818,9 +830,16 @@
     markAsk();
   }
 
-  function fleetConfigDone() {
-    var r = (ctx.readiness || []).filter(function (x) { return x.id === 'fleet-config'; })[0];
+  // Fleet setup is done once every new-product setting and the DRAFT drafting table are saved.
+  function readinessDone(id) {
+    var r = (ctx.readiness || []).filter(function (x) { return x.id === id; })[0];
     return !!r && r.state === 'done';
+  }
+  // A drafting table that is chosen but still waits for the DRAFT setup step (not-set-up) does not send the admin
+  // back into the chat; the readiness list says what to run.
+  function fleetConfigDone() {
+    var d = (ctx.readiness || []).filter(function (x) { return x.id === 'draft'; })[0];
+    return readinessDone('fleet-config') && !!d && (d.state === 'done' || d.state === 'not-set-up');
   }
 
   // ---------------------------------------------------------------- product setup
@@ -1402,7 +1421,7 @@
     var wantsFleet = /[?&]fleet=1/.test(location.search);
     if (ctx.isAdmin && (wantsFleet || !fleetConfigDone())) {
       say('Hi, I\'m Flow. First, let\'s make sure the fleet is set up.');
-      return startFleetConfig();
+      return startFleetConfig(!wantsFleet && readinessDone('fleet-config') ? 'draftingTable' : undefined);
     }
     say('Hi, I\'m Flow and I\'ll be your scrum master.');
     if (ctx.isAdmin) return startMenu();

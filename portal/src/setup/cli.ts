@@ -1,13 +1,14 @@
-// Fleet setup DRAFT step.
+// Fleet setup DRAFT step. DRAFT is required; this step only settles the drafting table.
 // Usage:
-//   node src/setup/cli.ts --answer already-adopted|want-to-adopt|no-draft [--drafting-table org/name] [--install-dir path] [--out-dir dir]
+//   node src/setup/cli.ts --org org [--company name] [--drafting-table org/name] [--answer already-adopted|want-to-adopt] [--install-dir path] [--out-dir dir]
 //   node src/setup/cli.ts --keep-existing-draft --drafting-table org/name [--out-dir dir]
-// With no --answer, asks the three-way DRAFT question on stdin.
+// The proposed drafting table is <org>/<company-slug>-drafting-table. Accepting it sets DRAFT up there (want-to-adopt);
+// naming another repo, where DRAFT is already installed, records already-adopted. With no --drafting-table, asks on stdin.
 
 import { createInterface } from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
+import { defaultDraftingTable } from './fleet-config.ts';
 import {
-  DRAFT_ANSWERS,
   DRAFT_QUESTION,
   applyDraftSetup,
   keepExistingDraft,
@@ -44,21 +45,20 @@ async function main() {
     }
     result = await keepExistingDraft(table);
   } else {
-    let answer: DraftAnswer;
-    if (typeof flags.get('--answer') === 'string') {
-      answer = parseDraftAnswer(String(flags.get('--answer')));
-    } else {
-      console.log(DRAFT_QUESTION);
-      for (const [i, a] of DRAFT_ANSWERS.entries()) console.log(`  ${i + 1}. ${a.label}`);
-      answer = parseDraftAnswer(await ask('Answer (1, 2, or 3): '));
-    }
-
+    const answer: DraftAnswer | undefined = typeof flags.get('--answer') === 'string'
+      ? parseDraftAnswer(String(flags.get('--answer')))
+      : undefined;
+    const org = typeof flags.get('--org') === 'string' ? String(flags.get('--org')) : '';
+    const company = typeof flags.get('--company') === 'string' ? String(flags.get('--company')) : '';
     let drafting_table = typeof flags.get('--drafting-table') === 'string' ? String(flags.get('--drafting-table')) : undefined;
-    if (answer !== 'no-draft' && !drafting_table) {
-      drafting_table = await ask('Drafting table repository (org/name): ');
+    if (!drafting_table) {
+      const proposal = defaultDraftingTable(org, company);
+      console.log(DRAFT_QUESTION);
+      if (proposal) console.log(`Press Enter to use ${proposal}, or name the repo where DRAFT is already installed.`);
+      drafting_table = (await ask(proposal ? `Drafting table [${proposal}]: ` : 'Drafting table (org/name): ')) || undefined;
     }
     const install_dir = typeof flags.get('--install-dir') === 'string' ? String(flags.get('--install-dir')) : undefined;
-    result = await applyDraftSetup({ answer, drafting_table, install_dir });
+    result = await applyDraftSetup({ answer, drafting_table, org, company, install_dir });
   }
 
   if (outDir) await writeSetupOutput(outDir, result);

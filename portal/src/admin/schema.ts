@@ -42,9 +42,14 @@ export interface NewProductSettings {
   jira_project_key_rule: string;
 }
 
-export const DRAFT_SETTING_ANSWERS = ['already-adopted', 'want-to-adopt', 'no-draft'] as const;
+/**
+ * How the drafting table came to be: DRAFT already installed there, or set up there new. DRAFT is required, so there
+ * is no "no DRAFT" answer; one saved before that (no-draft) is read as not answered, and setup asks again.
+ */
+export const DRAFT_SETTING_ANSWERS = ['already-adopted', 'want-to-adopt'] as const;
+const RETIRED_DRAFT_ANSWERS = ['no-draft', 'none'];
 
-/** DRAFT add-on answer recorded by guided fleet setup. Empty answer: not answered yet. */
+/** DRAFT drafting table recorded by guided fleet setup. Empty answer and table: not set yet. */
 export interface DraftSettings {
   answer: string;
   drafting_table: string;
@@ -83,7 +88,7 @@ export const EMPTY_SETTINGS: FleetAdminSettings = Object.freeze({
 
 /**
  * The fleet's opinionated defaults (docs/guided-setup.md, "Fleet defaults and Advanced options"). Guided setup
- * asks only what the fleet cannot decide (company, cloud, region, GitHub organization, backlog tool, DRAFT); every
+ * asks only what the fleet cannot decide (company, cloud, region, GitHub organization, backlog tool, drafting table); every
  * other new-product setting starts from these and can be changed under Advanced options. An empty template, base
  * branch, required-checks list and board to copy mean: start empty, use the new repo's default branch, no extra
  * required checks (the fleet's own merge gate still applies), and build the board from the columns.
@@ -227,10 +232,12 @@ export function fillSettings(input: unknown): FleetAdminSettings {
       board_template_project: str(np.board_template_project),
       jira_project_key_rule: str(np.jira_project_key_rule),
     },
-    draft: {
-      answer: str(draft.answer),
-      drafting_table: str(draft.drafting_table),
-    },
+    // The answer and the drafting table go together. A retired answer (no-draft, saved before DRAFT was required),
+    // or a table saved with no answer, is read as not answered, so setup asks for the drafting table again. The chat
+    // does the same (applyFleetDefaults). Unknown answers are kept so validation can refuse them.
+    draft: RETIRED_DRAFT_ANSWERS.includes(str(draft.answer)) || !str(draft.answer)
+      ? { answer: '', drafting_table: '' }
+      : { answer: str(draft.answer), drafting_table: str(draft.drafting_table) },
   };
   return out;
 }
@@ -285,11 +292,17 @@ export function validateSettings(input: unknown): string[] {
   if (p.jira_project_key_rule && !/\{scope_id\}|\{name\}|\{SCOPE\}/.test(p.jira_project_key_rule))
     errors.push('The Jira project key rule must use {scope_id}, {name} or {SCOPE}.');
   if (src.draft !== undefined) rejectUnknown(src.draft, ['answer', 'drafting_table'], 'draft.', errors);
-  const d = s.draft;
-  if (d.answer && !(DRAFT_SETTING_ANSWERS as readonly string[]).includes(d.answer))
-    errors.push('The DRAFT answer must be already-adopted, want-to-adopt or no-draft.');
+  // Checked as submitted: reading a saved retired answer is fine, but a new one is refused.
+  const raw = isPlainObject(src.draft) ? src.draft : {};
+  const d = { answer: str(raw.answer), drafting_table: str(raw.drafting_table) };
+  if (RETIRED_DRAFT_ANSWERS.includes(d.answer))
+    errors.push('DRAFT is required, so "No DRAFT" is no longer an answer. Name the drafting table instead.');
+  else if (d.answer && !(DRAFT_SETTING_ANSWERS as readonly string[]).includes(d.answer))
+    errors.push('The DRAFT answer must be already-adopted or want-to-adopt.');
+  else if (d.answer && !d.drafting_table) errors.push('Name the drafting table repository, as owner/name.');
+  else if (!d.answer && d.drafting_table)
+    errors.push('Say how the drafting table came to be: already-adopted (DRAFT is installed there) or want-to-adopt (set DRAFT up there).');
   if (d.drafting_table && !REPO.test(d.drafting_table)) errors.push('The drafting table repository must be owner/name.');
-  if (d.answer === 'no-draft' && d.drafting_table) errors.push('The drafting table repository must be empty when the answer is no DRAFT.');
   return errors;
 }
 

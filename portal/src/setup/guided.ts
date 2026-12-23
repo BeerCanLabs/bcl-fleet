@@ -4,7 +4,7 @@
 // from the real checks in thanos-env.ts.
 
 import type { IdentityApp } from '../github/identities.ts';
-import { type FleetAdminSettings, missingNewProductSettings } from '../admin/schema.ts';
+import { DRAFT_SETTING_ANSWERS, type FleetAdminSettings, missingNewProductSettings } from '../admin/schema.ts';
 
 export interface KnownProduct {
   repos?: string[];
@@ -86,11 +86,32 @@ export function orgAccessNotChecked(org: string, why: string): ReadinessItem {
   };
 }
 
-export const DRAFT_ANSWER_LABELS: Record<string, string> = {
-  'already-adopted': 'Already adopted DRAFT',
-  'want-to-adopt': 'Want to adopt DRAFT',
-  'no-draft': 'No DRAFT',
-};
+/**
+ * The readiness item for the DRAFT drafting table. DRAFT is required, so it is needed until a drafting table and a
+ * valid answer are saved. A new drafting table (want-to-adopt) is not done until DRAFT is set up in it: the chat
+ * records that as already-adopted once the admin says DRAFT is now installed there.
+ */
+export function draftReadiness(settings: FleetAdminSettings): ReadinessItem {
+  const table = settings.draft?.drafting_table ?? '';
+  const answer = settings.draft?.answer ?? '';
+  const label = 'DRAFT drafting table';
+  if (!table || !(DRAFT_SETTING_ANSWERS as readonly string[]).includes(answer)) {
+    return {
+      id: 'draft', label, state: 'missing',
+      detail: 'Needed: DRAFT keeps the company\'s architecture work in a repo called the drafting table, and none is set yet. Fleet setup suggests one.',
+    };
+  }
+  if (answer === 'want-to-adopt') {
+    const org = settings.new_product?.github_org || table.split('/')[0];
+    return {
+      id: 'draft', label, state: 'not-set-up',
+      detail: `Drafting table: ${table}, but DRAFT is not set up in it yet. Next: run the DRAFT setup step, `
+        + `node portal/src/setup/cli.ts --org ${org} --drafting-table ${table} --answer want-to-adopt --out-dir ./fleet-setup, `
+        + 'then set the drafting table up from that checkout. When it is done, tell Flow DRAFT is now set up there.',
+    };
+  }
+  return { id: 'draft', label, state: 'done', detail: `Drafting table: ${table}. DRAFT is installed there.` };
+}
 
 const FLEET_AGENTS = ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'] as const;
 const AGENT_NAMES: Record<string, string> = {
@@ -118,7 +139,6 @@ export function fleetReadiness(settings: FleetAdminSettings, apps: IdentityApp[]
   const cloudText = cloud.target || cloud.region || cloud.environment
     ? `Saved cloud names: ${cloud.target || '(not set)'} / ${cloud.region || '(not set)'} / ${cloud.environment || '(not set)'}.`
     : 'No cloud target, region or environment is saved yet.';
-  const draft = settings.draft?.answer ?? '';
   return [
     {
       id: 'fleet-config',
@@ -128,15 +148,7 @@ export function fleetReadiness(settings: FleetAdminSettings, apps: IdentityApp[]
         ? 'Missing: ' + missing.map((m) => m.label).join(', ') + '.'
         : 'Every setting a brand-new product needs is saved.',
     },
-    {
-      id: 'draft',
-      label: 'DRAFT add-on',
-      state: draft ? 'answered' : 'not-answered',
-      detail: draft
-        ? 'Answered: ' + (DRAFT_ANSWER_LABELS[draft] ?? draft) + (settings.draft.drafting_table ? `. Drafting table: ${settings.draft.drafting_table}.` : '.')
-          + (draft === 'want-to-adopt' ? ' Pulling in the DRAFT installation is still done by the command-line DRAFT setup step.' : '')
-        : 'Not answered yet.',
-    },
+    draftReadiness(settings),
     {
       id: 'agents',
       label: 'Fleet agents running with LLM access (Flow, Archie, Cody, Rev, Tessa, Thanos)',
