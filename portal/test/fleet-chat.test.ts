@@ -168,22 +168,21 @@ test('the fleet chat asks only what the fleet can\'t decide, shows its defaults 
     assert.ok(c.messages().some((m) => /I can't confirm that the fleet can reach acme yet: this portal is not pointed at a factory/.test(m)), c.messages().join('\n'));
     assert.match(c.lastSaid(), /Where does a new product's backlog live\?/);
     await c.click('GitHub Projects');
-    assert.match(c.lastSaid(), /Does this company use DRAFT/);
-    await c.click('Want to adopt DRAFT');
-    assert.equal(c.lastSaid(), 'DRAFT keeps its architecture work in a repo called the drafting table. I suggest acme/acme-drafting-table.');
+    // DRAFT is required: the chat never asks whether the company uses it, only for the drafting table.
+    assert.equal(c.lastSaid(), "DRAFT keeps the company's architecture work in a repo called the drafting table. I suggest acme/acme-drafting-table. If DRAFT is already installed in another repo, name that one instead.");
     assert.equal(c.chipLabels()[0], 'Use "acme/acme-drafting-table"');
     assert.ok(c.chipEls()[0]!.classList.contains('primary'));
-    // A bare repo name goes in the configured organization; it is never refused as "owner/name".
-    assert.equal(await c.fill('widget-drafting-table'), '');
+    assert.ok(!c.chipLabels().some((l) => /No DRAFT/.test(l)), c.chipLabels().join(' | '));
+    await c.click('Use "acme/acme-drafting-table"');
 
     const all = c.p.log.textContent;
-    for (const never of [/How should new repos be named/, /start from a template/, /Which CI checks/, /How should a new product's board be named/,
+    for (const never of [/Does this company use DRAFT/, /No DRAFT/, /How should new repos be named/, /start from a template/, /Which CI checks/, /How should a new product's board be named/,
       /Which columns should a new board have/, /copied from an existing board/, /default environment name/, /A repo is owner\/name/]) {
       assert.doesNotMatch(all, never);
     }
     const card = c.recap();
     const text = card.textContent;
-    assert.match(text, /acme\/widget-drafting-table/);
+    assert.match(text, /acme\/acme-drafting-table \(new: DRAFT is set up there\)/);
     assert.match(text, /Repos are named after the product ID, e.g\. widget-shop/);
     assert.match(text, /New repos start empty/);
     assert.match(text, /No extra required checks\. The fleet's own merge gate still applies: Rev's review, the jury's tally, and whatever CI the repo runs\./);
@@ -223,7 +222,8 @@ test('the fleet chat asks only what the fleet can\'t decide, shows its defaults 
     assert.deepEqual(saved.new_product.board_columns, []);
     assert.equal(saved.new_product.board_title_rule, '');
     assert.deepEqual(saved.new_product.required_checks, []);
-    assert.deepEqual(saved.draft, { answer: 'want-to-adopt', drafting_table: 'acme/widget-drafting-table' });
+    // Accepting the proposed drafting table records want-to-adopt.
+    assert.deepEqual(saved.draft, { answer: 'want-to-adopt', drafting_table: 'acme/acme-drafting-table' });
 
     // Readiness: plain detail text, and chips that lead to the next setup step.
     const read = await (await fetch(c.base + '/portal-api/fleet-settings', { headers: { cookie: c.cookie } })).json() as { settings: { cloud: { environment: string }; new_product: { board_columns: string[]; repo_name_rule: string } } };
@@ -242,7 +242,7 @@ test('the fleet chat asks only what the fleet can\'t decide, shows its defaults 
   } finally { c.close(); }
 });
 
-test('already adopted DRAFT asks which repo holds the drafting table, accepts owner/name, and explains a bad answer plainly', async () => {
+test('a drafting table DRAFT is already installed in is named instead of the proposal; a bad answer is explained plainly', async () => {
   const c = await startChat({ products: true });
   try {
     await c.fill('Widget Co');
@@ -250,20 +250,68 @@ test('already adopted DRAFT asks which repo holds the drafting table, accepts ow
     await c.click('us-central1');
     await c.fill('widget-co');
     await c.click('Jira');
-    await c.click('Already adopted DRAFT');
-    assert.equal(c.lastSaid(), "Which repo holds the company's drafting table?");
-    assert.ok(c.chipLabels().includes('Use "widget-co/widget-co-drafting-table"'), c.chipLabels().join(' | '));
+    assert.match(c.lastSaid(), /I suggest widget-co\/widget-co-drafting-table\. If DRAFT is already installed in another repo, name that one instead\./);
+    assert.equal(c.chipLabels()[0], 'Use "widget-co/widget-co-drafting-table"');
+    assert.ok(c.chipLabels().includes('acme/widget-shop'), 'repos the portal knows are offered: ' + c.chipLabels().join(' | '));
     const err = await c.fill('not a repo');
     assert.equal(err, 'Enter a repo name, like widget-co-drafting-table, or owner/name.');
     assert.equal(await c.fill('other-org/architecture'), '');
     const text = c.recap().textContent;
-    assert.match(text, /other-org\/architecture/);
+    assert.match(text, /other-org\/architecture \(DRAFT is already installed there\)/);
     assert.match(text, /Jira keys are the product ID in capitals, e\.g\. WIDGETSHOP/);
     assert.doesNotMatch(text, /Boards are named/, 'board defaults are for GitHub Projects only');
     c.recap().querySelector('button.save')!.click();
     await c.settle();
     // A product exists, so Thanos's product environment is offered.
     assert.ok(c.chipLabels().includes("Set up Thanos's environment for a product"), c.chipLabels().join(' | '));
+    // Naming a different existing repo records already-adopted.
+    assert.deepEqual((await c.settings.get()).draft, { answer: 'already-adopted', drafting_table: 'other-org/architecture' });
+  } finally { c.close(); }
+});
+
+test('a bare repo name for the drafting table is a repo in the chosen organization', async () => {
+  const c = await startChat({ saved: savedFleet, stored: (settings) => ({ step: 'fleet:recap', f: settings, fBase: JSON.stringify(settings) }) });
+  try {
+    c.recap().querySelector('button[data-change="draftingTable"]')!.click();
+    await c.settle();
+    assert.equal(c.chipLabels()[0], 'Keep "acme/acme-drafting-table"');
+    assert.equal(await c.fill('architecture'), '');
+    assert.match(c.recap().textContent, /acme\/architecture \(DRAFT is already installed there\)/);
+    c.recap().querySelector('button.save')!.click();
+    await c.settle();
+    assert.deepEqual((await c.settings.get()).draft, { answer: 'already-adopted', drafting_table: 'acme/architecture' });
+  } finally { c.close(); }
+});
+
+test('a session kept from before with "No DRAFT" is treated as not answered: the chat asks for the drafting table again', async () => {
+  const c = await startChat({
+    saved: savedFleet,
+    stored: (settings) => {
+      const old = { ...(settings as Record<string, unknown>), draft: { answer: 'no-draft', drafting_table: '' } };
+      return { step: 'fleet:recap', f: old, fBase: JSON.stringify(settings) };
+    },
+  });
+  try {
+    assert.match(c.lastSaid(), /I suggest acme\/acme-drafting-table\./);
+    assert.ok(!c.chipLabels().some((l) => /No DRAFT/.test(l)), c.chipLabels().join(' | '));
+    await c.click('Use "acme/acme-drafting-table"');
+    assert.match(c.recap().textContent, /acme\/acme-drafting-table/);
+  } finally { c.close(); }
+});
+
+test('with every other setting saved but no drafting table, the chat goes straight to the drafting table', async () => {
+  const { draft: _d, ...noDraft } = savedFleet;
+  const c = await startChat({ saved: noDraft });
+  try {
+    assert.ok(c.messages().some((m) => /DRAFT is required, and the fleet configuration has no drafting table yet/.test(m)), c.messages().join('\n'));
+    assert.match(c.lastSaid(), /I suggest acme\/acme-drafting-table\./);
+    await c.click('Use "acme/acme-drafting-table"');
+    c.recap().querySelector('button.save')!.click();
+    await c.settle();
+    assert.deepEqual((await c.settings.get()).draft, { answer: 'want-to-adopt', drafting_table: 'acme/acme-drafting-table' });
+    const status = c.p.log.querySelectorAll('ul.status').pop()!;
+    assert.match(status.textContent, /DRAFT drafting table/);
+    assert.doesNotMatch(status.textContent, /Needed:/);
   } finally { c.close(); }
 });
 

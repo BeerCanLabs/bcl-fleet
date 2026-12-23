@@ -86,11 +86,27 @@ export function orgAccessNotChecked(org: string, why: string): ReadinessItem {
   };
 }
 
-export const DRAFT_ANSWER_LABELS: Record<string, string> = {
-  'already-adopted': 'Already adopted DRAFT',
-  'want-to-adopt': 'Want to adopt DRAFT',
-  'no-draft': 'No DRAFT',
-};
+/** The readiness item for the DRAFT drafting table. DRAFT is required, so it is needed until one is set. */
+export function draftReadiness(settings: FleetAdminSettings): ReadinessItem {
+  const table = settings.draft?.drafting_table ?? '';
+  const answer = settings.draft?.answer ?? '';
+  if (!table) {
+    return {
+      id: 'draft',
+      label: 'DRAFT drafting table',
+      state: 'missing',
+      detail: 'Needed: DRAFT keeps the company\'s architecture work in a repo called the drafting table, and none is set yet. Fleet setup suggests one.',
+    };
+  }
+  return {
+    id: 'draft',
+    label: 'DRAFT drafting table',
+    state: 'done',
+    detail: `Drafting table: ${table}.`
+      + (answer === 'already-adopted' ? ' DRAFT is already installed there.' : '')
+      + (answer === 'want-to-adopt' ? ' This is a new drafting table: setting DRAFT up in it is still done by the command-line DRAFT setup step.' : ''),
+  };
+}
 
 const FLEET_AGENTS = ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'] as const;
 const AGENT_NAMES: Record<string, string> = {
@@ -118,7 +134,6 @@ export function fleetReadiness(settings: FleetAdminSettings, apps: IdentityApp[]
   const cloudText = cloud.target || cloud.region || cloud.environment
     ? `Saved cloud names: ${cloud.target || '(not set)'} / ${cloud.region || '(not set)'} / ${cloud.environment || '(not set)'}.`
     : 'No cloud target, region or environment is saved yet.';
-  const draft = settings.draft?.answer ?? '';
   return [
     {
       id: 'fleet-config',
@@ -128,15 +143,7 @@ export function fleetReadiness(settings: FleetAdminSettings, apps: IdentityApp[]
         ? 'Missing: ' + missing.map((m) => m.label).join(', ') + '.'
         : 'Every setting a brand-new product needs is saved.',
     },
-    {
-      id: 'draft',
-      label: 'DRAFT add-on',
-      state: draft ? 'answered' : 'not-answered',
-      detail: draft
-        ? 'Answered: ' + (DRAFT_ANSWER_LABELS[draft] ?? draft) + (settings.draft.drafting_table ? `. Drafting table: ${settings.draft.drafting_table}.` : '.')
-          + (draft === 'want-to-adopt' ? ' Pulling in the DRAFT installation is still done by the command-line DRAFT setup step.' : '')
-        : 'Not answered yet.',
-    },
+    draftReadiness(settings),
     {
       id: 'agents',
       label: 'Fleet agents running with LLM access (Flow, Archie, Cody, Rev, Tessa, Thanos)',

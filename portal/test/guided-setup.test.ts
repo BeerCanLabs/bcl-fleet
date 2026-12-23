@@ -2,13 +2,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
-import { InMemoryAdminSettingsStore } from '../src/admin/store.ts';
+import { FileAdminSettingsStore, InMemoryAdminSettingsStore } from '../src/admin/store.ts';
 import { FileKnownPeopleStore } from '../src/setup/known-people.ts';
 import { fleetReadiness, setupChoices } from '../src/setup/guided.ts';
 import { EMPTY_SETTINGS } from '../src/admin/schema.ts';
@@ -104,7 +104,11 @@ test('a fleet admin saves fleet configuration, including the DRAFT answer, from 
     assert.deepEqual(body.settings.draft, { answer: 'already-adopted', drafting_table: 'acme/drafting-table' });
     const state = Object.fromEntries(body.readiness.map((r) => [r.id, r.state]));
     assert.equal(state['fleet-config'], 'done');
-    assert.equal(state.draft, 'answered');
+    assert.equal(state.draft, 'done');
+    const draftItem = body.readiness.find((r) => r.id === 'draft') as unknown as { label: string; detail: string };
+    assert.equal(draftItem.label, 'DRAFT drafting table');
+    assert.equal(draftItem.detail, 'Drafting table: acme/drafting-table. DRAFT is already installed there.');
+    assert.doesNotMatch(JSON.stringify(body.readiness), /Answered: No DRAFT|No DRAFT/);
     assert.equal(state.agents, 'not-checked');
     assert.equal(state.finley, 'not-checked');
     assert.equal(state['github-apps'], 'not-configured');
@@ -124,6 +128,12 @@ test('a fleet admin saves fleet configuration, including the DRAFT answer, from 
     assert.equal(secret.status, 400);
     const bad = await fetch(base + '/portal-api/fleet-settings', { method: 'PUT', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ ...complete, draft: { answer: 'maybe', drafting_table: '' } }) });
     assert.equal(bad.status, 400);
+    // DRAFT is required: "No DRAFT" is refused as a new answer, and so is an answer with no drafting table.
+    const noDraft = await fetch(base + '/portal-api/fleet-settings', { method: 'PUT', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ ...complete, draft: { answer: 'no-draft', drafting_table: '' } }) });
+    assert.equal(noDraft.status, 400);
+    assert.match(await noDraft.text(), /DRAFT is required/);
+    const noTable = await fetch(base + '/portal-api/fleet-settings', { method: 'PUT', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ ...complete, draft: { answer: 'want-to-adopt', drafting_table: '' } }) });
+    assert.equal(noTable.status, 400);
 
     const old = await fetch(base + '/ui/admin/settings', { headers: { cookie }, redirect: 'manual' });
     assert.equal(old.status, 303);
@@ -215,4 +225,23 @@ test('a brand-new product with Jira saved as the backlog tool fails with a plain
     const body = await res.json() as { flowRun?: { failure?: string } };
     if (body.flowRun) assert.match(body.flowRun.failure ?? '', /creating a Jira project for a brand-new product is not built yet/);
   } finally { server.close(); }
+});
+
+test('a saved "No DRAFT" from before DRAFT was required reads as not answered, and readiness says the drafting table is needed', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'retired-no-draft-'));
+  try {
+    await writeFile(join(dir, 'fleet-settings.json'), JSON.stringify({ ...complete, draft: { answer: 'no-draft', drafting_table: '' }, updated: null }));
+    const store = new FileAdminSettingsStore(dir);
+    const got = await store.get();
+    assert.deepEqual(got.draft, { answer: '', drafting_table: '' });
+    const item = fleetReadiness(got, []).find((r) => r.id === 'draft')!;
+    assert.equal(item.state, 'missing');
+    assert.match(item.detail, /^Needed: .*drafting table/);
+    assert.doesNotMatch(item.detail, /Answered|No DRAFT/);
+    // Saving other settings over it still works.
+    const { draft: _draft, ...rest } = complete;
+    const saved = await store.put({ ...rest, company_name: 'Acme 3' }, 'user:admin');
+    assert.equal(saved.company_name, 'Acme 3');
+    assert.deepEqual(saved.draft, { answer: '', drafting_table: '' });
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });

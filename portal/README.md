@@ -32,7 +32,7 @@ node src/qa-load/cli.ts suite --url http://127.0.0.1:PORT/health --allow-host 12
 npm run qa-gate -- ../harness/schemas/examples/qa-result.pass.json   # Flow gate on a qa-result
 node src/workonline/cli.ts check-docs                               # work-online rules in process docs
 node src/workonline/cli.ts check test/fixtures/workonline-run.json  # board, resume, push gate
-node src/setup/cli.ts --answer no-draft --out-dir /tmp/fleet-setup   # DRAFT add-on setup step
+node src/setup/cli.ts --org acme --company Acme --out-dir /tmp/fleet-setup   # DRAFT setup step: asks for the drafting table
 node src/uxdesigner/cli.ts demo             # Flow wakes the UX Designer; it loads its skill and replies
 node src/uxoptional/cli.ts demo             # Fleet without UX Designer unchanged
 node src/grooming/cli.ts propose ../process/templates/examples/prd.example.md --role product

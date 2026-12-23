@@ -65,17 +65,17 @@ DRAFT answer. The chat now asks only these, one at a time:
 | F3 | Which region should new products use by default? | Buttons with common regions for the chosen cloud: AWS `us-east-1`, `us-east-2`, `us-west-2`, `eu-west-1`, `eu-central-1`; GCP `us-central1`, `us-east1`, `us-west1`, `europe-west1`. Plus a name field "Another region" for a region not listed (lowercase slug). | `cloud.region` |
 | F4 | In which GitHub organization should new products' repos be created? | List of GitHub owners of repos already registered in the portal and the saved organization, if any. Plus a name field "Another organization" (just the name, like `acme`). Then the organization access check below. | `new_product.github_org` |
 | F5 | Where does a new product's backlog live? | Buttons: **GitHub Projects**, **Jira**. | `new_product.backlog_tool` |
-| F6 | Does this company use DRAFT (the Deployable Reference Architecture Framework Toolkit)? | Buttons: **Already adopted DRAFT**, **Want to adopt DRAFT**, **No DRAFT**. | `draft.answer` |
-| F7 (Want to adopt) | "DRAFT keeps its architecture work in a repo called the drafting table. I suggest `<org>/<company-slug>-drafting-table`." | Primary button **Use "`<org>/<company-slug>-drafting-table`"** (the company name made into a slug, so "Acme" gives `acme/acme-drafting-table`). Plus a name field "Another repo name". | `draft.drafting_table` |
-| F7 (Already adopted) | Which repo holds the company's drafting table? | The same proposal as the primary button, the repos already registered in the portal, and a name field "Repo name". | `draft.drafting_table` |
+| F6 | "DRAFT keeps the company's architecture work in a repo called the drafting table. I suggest `<org>/<company-slug>-drafting-table`. If DRAFT is already installed in another repo, name that one instead." | Primary button **Use "`<org>/<company-slug>-drafting-table`"** (the company name made into a slug, so "Acme" gives `acme/acme-drafting-table`), the repos already registered in the portal, and a name field "Repo where DRAFT is already installed". | `draft.drafting_table`, `draft.answer` |
 
-The drafting table name field takes a bare repo name, which goes in the organization from F4 (`acme-drafting-table`
-becomes `acme/acme-drafting-table`), or `owner/name`. Anything else gets "Enter a repo name, like
-`<company-slug>-drafting-table`, or owner/name." It never says "A repo is owner/name" for a bare name. Picking
-**Already adopted DRAFT** or **Want to adopt DRAFT** from the recap with no drafting table saved goes on to F7.
-Changing the organization from the recap clears a drafting table whose owner is the old organization and asks F7
-again, proposing the new organization's `<org>/<company-slug>-drafting-table`. Changing the cloud from the recap
-asks the region again when the kept region is not one of the new cloud's, then goes back to the recap.
+DRAFT is required (owner decision, December 23, 2026), so the chat never asks whether the company uses it. Accepting
+the proposal records `want-to-adopt`; naming any other repo records `already-adopted`. The portal cannot see whether
+a repo exists, so the choice of button decides it. The name field takes a bare repo name, which goes in the
+organization from F4 (`architecture` becomes `acme/architecture`), or `owner/name`. Anything else gets "Enter a repo
+name, like `<company-slug>-drafting-table`, or owner/name." A "No DRAFT" answer saved before is read as not
+answered: the chat asks F6 again, and the settings API refuses `no-draft` as a new answer. Changing the organization
+from the recap clears a drafting table whose owner is the old organization and asks F6 again, proposing the new
+organization's `<org>/<company-slug>-drafting-table`. Changing the cloud from the recap asks the region again when
+the kept region is not one of the new cloud's, then goes back to the recap.
 
 A fleet configuration draft kept in the browser session is resumed only while the saved settings are the ones it
 started from. If someone saved the fleet configuration since (or the draft does not record what it started from),
@@ -143,8 +143,9 @@ A setting that equals its fleet default is saved empty. The settings schema has 
 also empties any submitted value equal to its default (`withoutFleetDefaults`) before saving. A later change to a
 fleet default therefore reaches fleets that never chose a value of their own; a value the admin chose is kept.
 
-After saving, Flow shows the readiness list. For **Want to adopt DRAFT**, the DRAFT item says the choice is recorded
-and that pulling in the DRAFT installation is still done by the command-line DRAFT setup step
+After saving, Flow shows the readiness list. Its **DRAFT drafting table** item says "Needed: ..." until a drafting
+table is set. For a new drafting table (`want-to-adopt`), it says that setting DRAFT up in it is still done by the
+command-line DRAFT setup step
 (`portal/src/setup/cli.ts`), not by the chat.
 
 ## Fleet readiness status (fleet admin only)

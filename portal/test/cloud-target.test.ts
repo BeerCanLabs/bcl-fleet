@@ -135,7 +135,7 @@ test('a cloud target naming an inherited object property, such as constructor, i
   try {
     const js = await (await fetch(base + '/ui/flow-client.js')).text();
     const start = js.indexOf("var CLOUD_NAMES = { aws: 'AWS', gcp: 'Google Cloud (GCP)' };");
-    const end = js.indexOf('var DRAFT_LABELS');
+    const end = js.indexOf('var DRAFT_ANSWERS');
     assert.ok(start > 0 && end > start, 'cloud name helpers are in the client');
     const helpers = new Function(js.slice(start, end) + '; return { knownCloud, cloudName };')() as { knownCloud: (t: unknown) => boolean; cloudName: (t: unknown) => string };
     assert.equal(helpers.knownCloud('aws'), true);
