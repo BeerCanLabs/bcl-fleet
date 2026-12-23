@@ -10,6 +10,7 @@ npm run sandbox:round   # send-back round, clean round, failed-juror panel
 npm run sandbox:epic    # epic readiness, send-back once, then pass to the team
 npm run typecheck # tsc --noEmit
 node src/server.ts                          # UI + JSON API stub on :8787
+ADDON_BASE_PATH=/fleet node src/server.ts   # same, served under /fleet as the factory add-on service does
 # Quality settings UI: http://localhost:8787/settings
 FLEET_MODULES=cost node src/server.ts       # same, with the optional cost module listed (FinOps included)
 # Brand-new product: POST /api/setup/new-product/confirm then GET /api/products/:id
@@ -38,6 +39,10 @@ node src/grooming/cli.ts propose ../process/templates/examples/prd.example.md --
 node src/grooming/cli.ts breakdown --product widget-shop --epic 1 --data .portal-data   # refused until approved
 node src/quality/cli.ts --product widget-shop --team team.yaml story.md  # quality loop Ready check
 ```
+
+As a factory add-on service the Portal runs from its image (`docker build -f portal/Dockerfile -t bcl-fleet-portal .`
+from the repo root) at `/fleet` on the factory's address, with its data in `ADDON_DATA_DIR` and a health check at
+`/fleet/healthz`. See [../docs/portal-sign-in.md](../docs/portal-sign-in.md), "The Portal as a factory add-on service".
 
 | Area | File | Status |
 |---|---|---|

@@ -1,0 +1,23 @@
+# Used by `docker build -f portal/Dockerfile .` (BuildKit reads <Dockerfile>.dockerignore).
+.git
+.github
+.claude
+**/node_modules
+**/test
+**/tests
+**/*.test.ts
+docs
+installer
+infra
+**/.portal-data
+**/.bcl-fleet-state
+**/dist
+.env
+.env.*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.secret
+secrets
+portal/secrets
+.DS_Store

@@ -199,3 +199,76 @@ authorize, token and whoami. It needs no change to the factory platform. Two dep
 for whoever deploys the portal: the portal needs a public URL whose callback the factory accepts
 (`https:`, or loopback `http:`), and the first sign-in shows the factory's consent screen unless an
 admin marks the portal client trusted.
+
+## The Portal as a factory add-on service (intent, December 22, 2026)
+
+Dale, December 22, 2026: the fleet install puts the Product Portal on the Agent Factory as an add-on service at
+`/fleet` on the factory's own address (for example `https://factory.example/fleet`), signed in with the factory's own
+sign-in ([ga.md](ga.md), "What the install does, and what guided setup does"). The factory side is `agent-factory`
+DESIGN_AUTHORITY.md section 6.20 and `docs/design/addon-services.md` there. Map demos d4 ("Portal image serves under
+a base path") and d5 ("Portal data survives a redeploy") in
+[maps/fleet-install-portal.epic-map.json](maps/fleet-install-portal.epic-map.json).
+
+### What the factory gives the Portal
+
+The factory runs the Portal image and sets:
+
+| Variable | What the Portal does with it |
+|---|---|
+| `ADDON_BASE_PATH` | The path the Portal lives under, for example `/fleet`. |
+| `FACTORY_PUBLIC_URL` | The factory's public address. People sign in through it, and it is the OAuth issuer. |
+| `FACTORY_URL` | The factory's internal API address. The Portal's own calls to the factory go here. |
+| `ADDON_DATA_DIR` | A folder that survives restarts and upgrades. All Portal data is kept here. |
+| `ADDON_NAME`, `HTTPS_PROXY`, `HTTP_PROXY` | Not read by the Portal today. |
+
+The factory's front door sends `/fleet` and everything under it to the Portal with the path unchanged. It removes
+the factory's own `factory_session` cookie and any `Authorization` header first, so the Portal never sees a
+person's factory session and must sign people in itself, as described above.
+
+### How the Portal behaves under a base path
+
+- **Every page, file, API route, redirect and link is under the base path.** `/fleet` opens the Portal's start
+  page, `/fleet/ui/setup` is guided setup, `/fleet/api/...` is the API. A redirect from the Portal goes to a
+  `/fleet/...` address, and every link and form in a page and in the browser code points under `/fleet`. A path
+  outside the base path gets `404`.
+- **Health check.** `GET <base path>/healthz` (for example `/fleet/healthz`) answers `200` with `{"ok":true}`
+  and needs no sign-in. The factory and the image's `HEALTHCHECK` use it. With no base path it is `/healthz`.
+- **Sign-in.** The portal's public address is `FACTORY_PUBLIC_URL` plus the base path, so the callback is
+  `<FACTORY_PUBLIC_URL>/fleet/auth/callback`, and the portal registers that redirect URI with the factory. The
+  browser is sent to the factory's public sign-in. The code exchange, the token refresh and `whoami` are server
+  calls and go to `FACTORY_URL`. The token is still asked for `resource=<issuer>/api`, where the issuer is the
+  public factory address.
+- **Cookies.** The Portal's session cookie has `Path=/fleet` and its sign-in cookie `Path=/fleet/auth`, so the
+  browser sends them only to the Portal, never to the rest of the factory.
+- **Data.** Products, team and config, approvals, grooming records, maps and comments, drafts, setup answers,
+  known people, the fleet state Thanos and Tessa share, and the Intent Map copy are kept under `ADDON_DATA_DIR`.
+  A restart, or a new image started with the same folder, keeps them. Sign-in sessions are kept in memory, so
+  after a restart people sign in again.
+- **Settings the Portal fills in.** When they are not set, the Portal sets `PORTAL_BASE_PATH` from
+  `ADDON_BASE_PATH`, `PORTAL_FACTORY_URL` from `FACTORY_PUBLIC_URL`, `PORTAL_PUBLIC_URL` from `FACTORY_PUBLIC_URL`
+  plus the base path, `PORTAL_FACTORY_INTERNAL_URL` from `FACTORY_URL`, `PORTAL_DATA_DIR` from `ADDON_DATA_DIR`,
+  `BCL_FLEET_STATE_DIR` to `<ADDON_DATA_DIR>/fleet-state` and `BCL_FLEET_HOME` to `<ADDON_DATA_DIR>/fleet-home`.
+  The image sets `PORTAL_PORT` to `8080`. A value that is already set is kept, so the `PORTAL_*` settings above still work.
+- **No base path.** With neither `ADDON_BASE_PATH` nor `PORTAL_BASE_PATH` set, the Portal behaves as before: it
+  serves from `/` with cookies on `Path=/`.
+
+How links get the base path: the Portal's pages and browser code are written with paths from `/`. Under a base
+path the Portal adds the base path to each `Location` header and cookie path, to each `href`, `src`, `action` and
+quoted portal path (`/ui/...`, `/api/...`, `/portal-api/...`, `/auth/...`, `/settings`) in a page or in the browser
+code, and to link fields (`url`, `href` and names ending in `Url` or `Href`) in a JSON answer. One known edge: text
+that is itself a quoted portal path inside a page's embedded data (for example a story whose text starts with
+`/api/`) is shown with the base path in front.
+
+### The image
+
+`portal/Dockerfile` builds one image from the repo root (`docker build -f portal/Dockerfile .`):
+
+- Node 22 on a small base, the Portal and the fleet code it imports, production dependencies only, no tests, no
+  build step (Node runs the TypeScript directly).
+- Runs as a non-root user. It writes only to `ADDON_DATA_DIR` (default `/data` in the image) and `/tmp`, so it runs
+  with a read-only root file system.
+- Listens on `8080`. `HEALTHCHECK` calls `<base path>/healthz`.
+- No secrets, keys or company names are in the image. The factory supplies everything at run time.
+
+Publishing the image from bcl-fleet CI, pinned by digest, is the install's part of the map (demo d11), not this
+change.

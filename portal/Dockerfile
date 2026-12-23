@@ -1,0 +1,30 @@
+# syntax=docker/dockerfile:1
+# The Product Portal image, run by the Agent Factory as an add-on service at /fleet
+# (docs/portal-sign-in.md, "The Portal as a factory add-on service"; map demos d4 and d5).
+# Build from the repo root: docker build -f portal/Dockerfile -t bcl-fleet-portal .
+# The portal imports fleet code from the rest of the repo (access/, harness/, fleet/, thanos/, packages/, skills/,
+# process/, modules/), so the build context is the repo root. portal/Dockerfile.dockerignore keeps tests, docs,
+# git history, local data and secret files out of the image.
+# No secrets, keys or company names are in the image: the factory supplies everything at run time.
+
+FROM node:22-alpine AS deps
+WORKDIR /app/portal
+COPY portal/package.json portal/package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
+
+FROM node:22-alpine
+ENV NODE_ENV=production \
+    PORTAL_PORT=8080 \
+    ADDON_DATA_DIR=/data \
+    NPM_CONFIG_UPDATE_NOTIFIER=false
+WORKDIR /app
+# Source is owned by root and read-only to the portal user; the portal writes only to ADDON_DATA_DIR and /tmp.
+COPY . .
+COPY --from=deps /app/portal/node_modules /app/portal/node_modules
+RUN mkdir -p /data && chown node:node /data && chmod 0750 /data
+USER node
+VOLUME ["/data"]
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD ["node", "-e", "const b=(process.env.ADDON_BASE_PATH||process.env.PORTAL_BASE_PATH||'').replace(/\\/+$/,'');fetch('http://127.0.0.1:'+(process.env.PORTAL_PORT||8080)+b+'/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+CMD ["node", "portal/src/server.ts"]
