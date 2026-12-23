@@ -318,7 +318,8 @@ It never reports **Ready** for something it did not check.
 ### Guided setup records the environment
 
 Guided setup in the Product Portal chat ([guided-setup.md](guided-setup.md), "Thanos environment questions for a
-product") asks a fleet admin, after a product is saved, where Thanos should create that product's infrastructure:
+product") asks a fleet admin on product onboarding, after a product is saved or for a product already registered,
+where Thanos should create that product's infrastructure:
 the fleet default cloud, region and environment or the product's own; the AWS account or GCP project; and which
 credential Thanos uses, offered as the reference forms in section 1 for that cloud. Every answer is a button or a
 labelled name field. It writes the same record `env set` writes, with the same validation, secret refusal (the

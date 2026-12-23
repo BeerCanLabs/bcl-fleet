@@ -20,6 +20,11 @@
   var $ = function (id) { return document.getElementById(id); };
   var log = $('flow-log'), chipsEl = $('flow-chips'), answersEl = $('flow-answers'), who = $('who');
   var bar = $('flow-bar'), stepEl = $('flow-step'), mark = document.getElementById('wordmark');
+  // Two screens share this chat (docs/guided-setup.md, "Fleet setup and product onboarding are separate screens"):
+  // fleet setup at /ui/setup for the fleet admin, and product onboarding at /ui/setup/product for a product team.
+  var MODE = document.body && document.body.getAttribute && document.body.getAttribute('data-mode') === 'product' ? 'product' : 'fleet';
+  var PRODUCT_PAGE = '/ui/setup/product', FLEET_PAGE = '/ui/setup?fleet=1', THANOS_PAGE = '/ui/setup/product?thanos=1';
+  function goTo(path) { location.href = path; }
   var ctx = null;
   var a = freshProduct();
   var f = null; // fleet configuration draft (admin only)
@@ -185,7 +190,22 @@
     mark.appendChild(sep);
     mark.appendChild(el('span', 'portal', 'Product portal'));
   }
-  function storeKey() { return 'portal-setup:' + ((ctx && ctx.principal) || ''); }
+  // Each screen keeps its own answers for the browser session.
+  function storeKey() { return (MODE === 'product' ? 'portal-product-setup:' : 'portal-setup:') + ((ctx && ctx.principal) || ''); }
+  // Product answers (and a product's Thanos environment answers) kept under fleet setup's key, from before the two
+  // screens were split, move to product onboarding's key so they are resumed there, never lost.
+  function isProductStep(s) { return !!s && (!!handlers[s] || s === 'recap' || s.indexOf('env:') === 0); }
+  function moveOldProductAnswers() {
+    try {
+      var who = (ctx && ctx.principal) || '';
+      var oldKey = 'portal-setup:' + who, newKey = 'portal-product-setup:' + who;
+      var old = JSON.parse(sessionStorage.getItem(oldKey) || 'null');
+      if (!old || !isProductStep(old.step)) return false;
+      if (!sessionStorage.getItem(newKey)) sessionStorage.setItem(newKey, JSON.stringify({ a: old.a, step: old.step, sub: old.sub, ev: old.ev }));
+      sessionStorage.removeItem(oldKey);
+      return true;
+    } catch (e) { return false; }
+  }
   function saveAnswers() {
     try { sessionStorage.setItem(storeKey(), JSON.stringify({ a: a, step: step, sub: sub, f: f, fBase: fBase })); } catch (e) { /* private mode */ }
   }
@@ -770,10 +790,11 @@
       var n = NEXT_STEPS[nextKey];
       list.push({ label: n.label, cls: 'primary', go: function () { say(n.text); readinessChips(); markAsk(); } });
     }
-    list.push({ label: 'Set up a product', go: startProduct });
+    list.push({ label: 'Set up a product', cls: nextKey ? '' : 'primary', go: startProduct });
     list.push({ label: 'Change fleet configuration', go: startFleetConfig });
     // Thanos's environment is set up per product, so it is offered only once a product exists.
-    if (ctx.productCount > 0) list.push({ label: "Set up Thanos's environment for a product", go: pickEnvProduct });
+    // It is a question about one product, so it is asked on product onboarding.
+    if (ctx.productCount > 0) list.push({ label: "Set up Thanos's environment for a product", go: function () { goTo(THANOS_PAGE); } });
     list.push({ label: 'Check again', go: async function () { await refreshContext(); showReadiness(); } });
     chips(list);
   }
@@ -805,14 +826,14 @@
     var r = await api('GET', '/portal-api/products');
     var products = (r.status === 200 && r.body && r.body.products) || [];
     if (!products.length) {
-      say('No product is registered yet. Set up a product first; after it is saved I ask where Thanos creates its infrastructure.');
-      return showReadiness();
+      say('No product is registered yet. Enable a product first; after it is saved I ask where Thanos creates its infrastructure.');
+      return startProduct();
     }
     say("Which product should I set up Thanos's environment for?");
     var list = products.map(function (p) {
       return { label: (p.name || p.productId) + ' (' + p.productId + ')', value: p.productId, said: p.name || p.productId, go: function () { return startEnvSetup(p.productId, p.name || p.productId); } };
     });
-    list.push({ label: 'Back to fleet readiness', go: showReadiness });
+    list.push({ label: 'Enable a new product instead', go: startProduct });
     chips(list);
     markAsk();
   }
@@ -844,7 +865,9 @@
 
   // ---------------------------------------------------------------- product setup
 
+  // On fleet setup, "Set up a product" opens product onboarding, its own screen.
   function startProduct() {
+    if (MODE !== 'product') return goTo(PRODUCT_PAGE);
     a = freshProduct();
     changing = false;
     ask('kind');
@@ -869,10 +892,10 @@
 
   handlers.kind = {
     ask: function () {
-      say('Is this an existing project, with code already in GitHub, or a brand-new one?');
+      say('Is this an existing product, with code already in GitHub, or a brand-new one?');
       chips([
-        { label: 'Existing project', go: function () { a.kind = 'existing'; a.repos = []; a.plannedRepo = ''; tick('kind', true); next('kind'); } },
-        { label: 'Brand-new project', go: function () { a.kind = 'new'; a.repos = []; tick('kind', true); next('kind'); } },
+        { label: 'Existing product', go: function () { a.kind = 'existing'; a.repos = []; a.plannedRepo = ''; tick('kind', true); next('kind'); } },
+        { label: 'Brand-new product', go: function () { a.kind = 'new'; a.repos = []; tick('kind', true); next('kind'); } },
       ]);
       markAsk();
     },
@@ -975,10 +998,10 @@
       return chips([{ label: 'Try again', go: askNew }, { label: 'Use an existing repo instead', go: useExisting }]);
     }
     if (!p.configured) {
-      say((p.message || 'Your fleet admin hasn\'t set up the defaults for new products yet, so I can\'t plan a repo for you.') + '\nIf you already have a repo, we can carry on as an existing project.');
+      say((p.message || 'Your fleet admin hasn\'t set up the defaults for new products yet, so I can\'t plan a repo for you.') + '\nIf you already have a repo, we can carry on as an existing product.');
       markAsk();
       var list = [];
-      if (ctx.isAdmin) list.push({ label: 'Set up fleet configuration now', cls: 'primary', go: function () { startFleetConfig(); } });
+      if (ctx.isAdmin) list.push({ label: 'Set up fleet configuration now', cls: 'primary', go: function () { goTo(FLEET_PAGE); } });
       list.push({ label: 'Use an existing repo instead', go: useExisting });
       return chips(list);
     }
@@ -1081,7 +1104,7 @@
     card.appendChild(el('div', '', 'Here\'s everything. Check it, then save. Use Change to pick a different answer.'));
     var dl = el('dl');
     [
-      ['kind', 'Project', a.kind === 'new' ? 'Brand-new' : 'Existing'],
+      ['kind', 'New or existing', a.kind === 'new' ? 'Brand-new product' : 'Existing product'],
       ['name', 'Name and ID', a.name + ' (' + a.scope_id + ')'],
       ['purpose', 'Who it\'s for', composePurpose() || '(skipped)'],
       ['code', 'Code', a.repos.join(', ') || a.plannedRepo || 'Flow will create the repo'],
@@ -1211,6 +1234,7 @@
     ev = null;
     clearAnswers();
     try { sessionStorage.removeItem(storeKey()); } catch (e) { /* ignore */ }
+    if (MODE === 'product') chips([{ label: 'Enable another product', go: startProduct }]);
   }
   var laterButton = function () { return { label: 'Set up later', go: envLater }; };
 
@@ -1397,36 +1421,53 @@
       return startFleetConfig();
     }
     say('I still have the answers from this session.');
+    if (MODE === 'product') {
+      if (s.indexOf('env:') === 0 && ctx.isAdmin && saved.ev) return resumeEnv(saved.ev, s);
+      if (handlers[s]) return ask(s, saved.sub);
+      if (s === 'recap') return recap();
+      return begin();
+    }
     if (s.indexOf('fleet:') === 0 && ctx.isAdmin && f) {
       applyFleetDefaults(f);
       var k = s.slice(6);
       if (k === 'recap' || !FLEET[k]) return fleetRecap();
       return askFleet(k);
     }
-    if (s.indexOf('env:') === 0 && ctx.isAdmin && saved.ev) {
-      ev = saved.ev;
-      say('Let us finish setting up where Thanos creates infrastructure for ' + ev.name + '.');
-      var q = s.slice(4);
-      return envAsk(ENV[q] ? q : 'start');
-    }
     if (s === 'saved' && ctx.isAdmin) return startMenu();
     if (s === 'readiness' && ctx.isAdmin) return showReadiness();
     if (s === 'start' && ctx.isAdmin) return startMenu();
-    if (handlers[s]) return ask(s, saved.sub);
-    if (s === 'recap') return recap();
     return begin();
+  }
+  function resumeEnv(saved, s) {
+    ev = saved;
+    say('Let us finish setting up where Thanos creates infrastructure for ' + ev.name + '.');
+    var q = s.slice(4);
+    return envAsk(ENV[q] ? q : 'start');
   }
 
   function begin() {
+    if (MODE === 'product') {
+      say('Hi, I\'m Flow and I\'ll be your scrum master.');
+      // From fleet setup's readiness list: a fleet admin sets up where Thanos creates a product's infrastructure.
+      if (/[?&]thanos=1/.test(location.search)) {
+        if (ctx.isAdmin) return pickEnvProduct();
+        say("A fleet admin sets up where Thanos creates a product's infrastructure.");
+      }
+      say('Let\'s enable your product for the fleet, so the fleet\'s agents can work on it.');
+      return ask('kind');
+    }
+    // Fleet setup is for the fleet admin; the portal sends anyone else to product onboarding.
+    if (!ctx.isAdmin) {
+      say('Fleet setup is for the fleet admin. To enable your product for the fleet, go to product onboarding.', { links: [{ label: 'Enable your product for the fleet', url: PRODUCT_PAGE }] });
+      return;
+    }
     var wantsFleet = /[?&]fleet=1/.test(location.search);
-    if (ctx.isAdmin && (wantsFleet || !fleetConfigDone())) {
+    if (wantsFleet || !fleetConfigDone()) {
       say('Hi, I\'m Flow. First, let\'s make sure the fleet is set up.');
       return startFleetConfig(!wantsFleet && readinessDone('fleet-config') ? 'draftingTable' : undefined);
     }
     say('Hi, I\'m Flow and I\'ll be your scrum master.');
-    if (ctx.isAdmin) return startMenu();
-    say('Let\'s talk about your project.');
-    return ask('kind');
+    return startMenu();
   }
 
   (async function start() {
@@ -1439,6 +1480,8 @@
     if (who) who.textContent = ctx.principal || '';
     paintBrand(ctx.company);
     document.body.classList.add('flow-in');
+    var moved = moveOldProductAnswers();
+    if (moved && MODE !== 'product') say('Your unfinished product answers are kept on product onboarding.', { links: [{ label: 'Go on with your product', url: PRODUCT_PAGE }] });
     var saved = loadAnswers();
     if (saved && saved.step) return resume(saved);
     begin();

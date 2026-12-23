@@ -14,7 +14,8 @@ ADDON_BASE_PATH=/fleet node src/server.ts   # same, served under /fleet as the f
 # Quality settings UI: http://localhost:8787/settings
 FLEET_MODULES=cost node src/server.ts       # same, with the optional cost module listed (FinOps included)
 # Brand-new product: POST /api/setup/new-product/confirm then GET /api/products/:id
-# Sign in at /auth/login, then open /ui/setup for Flow's guided setup.
+# Sign in at /auth/login, then open /ui/setup for Flow's guided setup: fleet setup for a fleet admin,
+# product onboarding (/ui/setup/product) for everyone else.
 # After a product is registered, a team member opens /ui/products, pastes a PRD, and a session with Archie opens.
 # The session shows the submitted PRD as readable formatted text. Archie then publishes draft epics and an epic map.
 # Open /ui/products/<id>/drafts to read them.
@@ -74,10 +75,10 @@ from the repo root) at `/fleet` on the factory's address, with its data in `ADDO
 | Single-repo fleet paths, bounded recovery, GitHub-call budget | `src/fleet/` | Reference paths for story start, review round, and recovery-scan; budget in `docs/scale.md` |
 | UX verdict planner, checklist and comment | `src/ux/` | Reference implementation of `process/ux-verdict.md` |
 | Brand-new product confirm: create repo, linked board, `sdlc.yaml` first commit, Cody/Rev visibility | `src/setup/new-product.ts` | Done for this slice |
-| Guided setup while signed in | `src/ui/setup.html`, `src/ui/flow-client.js`, `src/session.ts`, `src/setup/` | Flow's chat at `/ui/setup`; setup-context, scope check, repo check, new-product plan and Save require the session cookie |
+| Guided setup while signed in | `src/ui/setup.html`, `src/ui/flow-client.js`, `src/session.ts`, `src/setup/` | Flow's chat on two screens: fleet setup at `/ui/setup` for the fleet admin, and product onboarding at `/ui/setup/product`, where a product team enables their product for the fleet. A person who is not a fleet admin is sent from `/ui/setup` to product onboarding. Setup-context, scope check, repo check, new-product plan and Save require the session cookie. See [`docs/guided-setup.md`](../docs/guided-setup.md), "Fleet setup and product onboarding are separate screens" |
 | Real sign-in through the Agent Factory | `src/factory-signin.ts`, `src/server.ts`, `src/ui/login.html` | `/auth/login` offers **Sign in with the Agent Factory**. The portal is an OAuth client of the factory (authorization code + PKCE), asks `GET /api/v1/whoami` who signed in, and creates a session only for that verified `actor`. A typed name creates no session unless the development stub is on. Pages show who is signed in and a **Sign out** button. See [`docs/portal-sign-in.md`](../docs/portal-sign-in.md) |
 | Fleet admin settings (company name, cloud, new-product GitHub and board rules) | `src/admin/` | Done; names and rules only, never secrets |
-| Admin settings and new-product plan pages | `src/ui/html.ts`, `/ui/admin/settings`, `/ui/setup` | Admin saves settings and sees them; a missing setting is named on brand-new product setup |
+| Admin settings and new-product plan pages | `src/ui/html.ts`, `/ui/admin/settings`, `/ui/setup/product` | Admin saves settings and sees them; a missing setting is named on brand-new product onboarding |
 | Submit a PRD and open a session with Archie | `src/intake/`, `src/ui/intake.ts`, `src/ui/prd.ts` | A signed-in team member opens a registered product, pastes a PRD, and a session with Archie opens. The session shows the PRD as readable formatted text. Flow and Rev are not in that session |
 | Archie drafts epics and the epic map | `src/intake/drafts.ts`, `src/intake/maps.ts` | After the PRD is submitted, Archie publishes draft epics and an epic map, stored with revision history. The map is rendered with the map design system. Team comments, revised maps, and approval are later slices |
 | UX Designer live wake (Flow wakes the agent; it loads its skill and replies; no merge or deploy) | `src/uxdesigner/` | Done for the live-agent demo; model stays unset until chosen |

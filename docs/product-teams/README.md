@@ -1,6 +1,6 @@
 # Product teams
 
-- **PM:** register your product and name your tech lead. You don't need the repo.
+- **PM:** sign in to the Product Portal and enable your product for the fleet in Flow's chat (product onboarding, `/ui/setup/product`), so the fleet's agents can work on it. Name your tech lead. You don't need the repo.
 - **Tech lead:** sign in, open your product, record the repo (one in v1), and send the install link to the repo owner.
 - **Repo owner:** approve each fleet app's install (one approval per app).
 - **Done when:** every agent shows a green check.

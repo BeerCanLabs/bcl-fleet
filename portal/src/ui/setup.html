@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Set up a product - Product portal</title>
+  <title><!--TITLE--> - Product portal</title>
   <style>
     *{box-sizing:border-box}
     html,body{margin:0;min-height:100%}
@@ -15,6 +15,7 @@
     .wordmark .sep{font-weight:400;color:rgba(148,184,204,.55)}
     .wordmark .portal{font-weight:500;font-size:16px;color:#b7d0dc}
     .who{color:#8fb3c2;font-size:13px}
+    .who .switch{margin-right:14px;font-weight:600}
     .wrap{max-width:1180px;margin:0 auto;padding:36px 32px 120px}
     h1{font-size:40px;line-height:1.15;margin:0 0 8px;color:#fff}
     .sub{color:#a9cbd6;font-size:18px;margin:0 0 28px}
@@ -71,7 +72,6 @@
     .chip.keep{border-style:dashed}
     .chip.on{background:#14b8a6;color:#04131c}
     .chip.primary{background:rgba(20,184,166,.25)}
-    #fleet-card{margin-bottom:18px;padding-bottom:12px;border-bottom:1px solid rgba(56,189,248,.14)}
     .status{list-style:none;margin:.4rem 0 0;padding:0}
     .status li{padding:6px 0;border-top:1px solid rgba(56,189,248,.12)}
     .status .st{display:inline-block;font-size:12px;font-weight:700;border-radius:999px;padding:1px 8px;margin-right:6px;background:#4a3a22;color:#ffd9a3}
@@ -86,17 +86,18 @@
     @keyframes pop{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
   </style>
 </head>
-<body>
+<body data-mode="<!--MODE-->">
   <header class="top">
     <!--WORDMARK-->
-    <span class="who" id="who"><!--WHO--></span>
+    <span class="who"><!--SWITCH--><span id="who"><!--WHO--></span></span>
   </header>
   <main class="wrap">
-    <h1>Let's get set up</h1>
-    <p class="sub">Flow will ask a few quick questions. Pick an answer each time. No forms.</p>
+    <h1><!--HEADING--></h1>
+    <p class="sub"><!--SUB--></p>
     <div class="grid">
       <aside class="card">
-        <div id="fleet-card" hidden>
+<!--FLEET-->
+        <div id="fleet-card">
         <h2>Fleet setup</h2>
         <ul class="checks" id="fleet-checks">
           <li data-fleet="fleet-config">Fleet configuration</li>
@@ -109,16 +110,19 @@
           <li data-fleet="tessa">Tessa test infrastructure</li>
         </ul>
         </div>
-        <h2 id="project-heading">
+<!--/FLEET-->
+<!--PRODUCT-->
+        <h2 id="product-heading">
           <svg class="clip" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="4" width="10" height="3" rx="1" fill="#8fd8cd"/><rect x="5" y="6" width="14" height="15" rx="2" fill="none" stroke="#8fd8cd" stroke-width="1.6"/><path d="M8 11h8M8 14.5h8M8 18h5" stroke="#8fd8cd" stroke-width="1.4" stroke-linecap="round"/></svg>
-          Your project
+          Your product
         </h2>
-        <ul class="checks">
-          <li data-check="kind">Project type</li>
-          <li data-check="name">Product and who it's for</li>
-          <li data-check="code">Code</li>
-          <li data-check="people">People</li>
+        <ul class="checks" id="product-checks">
+          <li data-check="kind">New or existing product</li>
+          <li data-check="name">Name and who it's for</li>
+          <li data-check="code">Where the code lives</li>
+          <li data-check="people">Tech lead and product manager</li>
         </ul>
+<!--/PRODUCT-->
       </aside>
       <div class="chat-stage">
         <section class="chat" aria-label="Chat with Flow">
