@@ -275,3 +275,17 @@ that is itself a quoted portal path inside a page's embedded data (for example a
 
 Publishing the image from bcl-fleet CI, pinned by digest, is the install's part of the map (demo d11), not this
 change.
+
+### A factory whose sign-in has its own hostname (December 23, 2026)
+
+A factory can run sign-in on an auth hostname of its own: its discovery
+(`/.well-known/oauth-protected-resource`) names an authorization server such as `https://factory-auth.example`, not
+the factory origin. The Portal reads that discovery from the factory itself (the internal address when factory-hosted),
+so it trusts the origin named there as the factory's own. A hostile discovery would already control the sign-in, so
+this adds no new trust. With that origin:
+
+- The Portal's server calls (metadata, registration, token, whoami, and the token endpoint stored for refreshes) go to
+  the internal address, because the same control plane serves the auth hostname.
+- The browser goes to the auth hostname's public `/authorize`.
+- An authorization, token or registration endpoint, or a resource, on any other origin is refused, and nothing is sent
+  there. The auth origin belongs to one discovery run: a run that fails leaves nothing behind.

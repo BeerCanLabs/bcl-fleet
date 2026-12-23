@@ -519,3 +519,45 @@ test('with an auth hostname, an endpoint on any other origin is still refused', 
     assert.ok(!f.calls.some((c) => c.url.includes('evil.example')));
   }
 });
+
+test('an authorization endpoint or resource off the factory origins is refused, with or without an auth hostname', async () => {
+  const internal = 'http://control-plane.internal:4000';
+  const cases: Array<[string, Record<string, unknown>, string]> = [
+    [ORIGIN, { ...goodMeta, authorization_endpoint: 'https://evil.example/authorize' }, `${ORIGIN}/api`],
+    [AUTH, { ...authMeta, authorization_endpoint: 'https://evil.example/authorize' }, `${AUTH}/api`],
+    [AUTH, authMeta, 'https://evil.example/api'],
+  ];
+  for (const [server, meta, resource] of cases) {
+    const f = metaFactory(server, meta, resource, () => new Response(JSON.stringify({ access_token: 't' }), { status: 200 }));
+    const s = new FactorySignIn({ factoryUrl: ORIGIN, internalUrl: internal, publicUrl: ORIGIN + '/fleet', fetch: f.fetchImpl });
+    await assert.rejects(s.start('/ui/setup'), /not the factory/);
+    assert.ok(!f.calls.some((c) => c.url.includes('evil.example')));
+  }
+});
+
+test('an authorization server named on the factory or internal origin is not treated as an auth hostname', async () => {
+  const internal = 'http://control-plane.internal:4000';
+  for (const server of [ORIGIN, internal]) {
+    const meta = { issuer: server, authorization_endpoint: `${server}/authorize`, token_endpoint: `${server}/token`, registration_endpoint: `${server}/api/v1/auth/register` };
+    const f = metaFactory(server, meta, `${server}/api`, () => new Response(JSON.stringify({ access_token: 't' }), { status: 200 }));
+    const s = new FactorySignIn({ factoryUrl: ORIGIN, internalUrl: internal, publicUrl: ORIGIN + '/fleet', fetch: f.fetchImpl });
+    const started = await s.start('/ui/setup');
+    assert.ok(started.location.startsWith(`${ORIGIN}/authorize?`), `the browser goes to the public factory (${started.location})`);
+    for (const c of f.calls) assert.ok(c.url.startsWith(internal + '/'), `${c.url} went to the internal address`);
+  }
+});
+
+test('a discovery that fails leaves nothing behind: the next one starts from the factory again', async () => {
+  const internal = 'http://control-plane.internal:4000';
+  let bad = true;
+  const good = metaFactory(ORIGIN, goodMeta, `${ORIGIN}/api`, () => new Response(JSON.stringify({ access_token: 't' }), { status: 200 }));
+  const evil = metaFactory(AUTH, { ...authMeta, token_endpoint: 'https://evil.example/token' }, `${AUTH}/api`, () => new Response(null, { status: 500 }));
+  const fetchImpl = ((input: string | URL | Request, init?: RequestInit) => (bad ? evil : good).fetchImpl(input, init)) as typeof fetch;
+  const s = new FactorySignIn({ factoryUrl: ORIGIN, internalUrl: internal, publicUrl: ORIGIN + '/fleet', fetch: fetchImpl });
+  await assert.rejects(s.start('/ui/setup'), /not the factory/);
+  bad = false;
+  const started = await s.start('/ui/setup');
+  assert.ok(started.location.startsWith(`${ORIGIN}/authorize?`), started.location);
+  const state = new URL(started.location).searchParams.get('state')!;
+  assert.equal((await s.finish(new URLSearchParams({ code: 'c', state }), started.browser))?.actor, 'user:pat.owner');
+});

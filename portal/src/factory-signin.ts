@@ -28,6 +28,8 @@ interface Endpoints {
   tokenEndpoint: string;
   registrationEndpoint: string;
   resource: string;
+  /** The factory's own auth hostname origin, when its discovery names one apart from the factory origins. */
+  authOrigin?: string;
 }
 
 interface Pending {
@@ -100,11 +102,6 @@ export class FactorySignIn {
   private configuredClientId?: string;
   private clientId?: string;
   private endpoints?: Promise<Endpoints>;
-  /**
-   * The factory's own authorization server origin, as its discovery names it. A factory may run sign-in on a host of
-   * its own (an auth hostname). Discovery is read from the factory itself, so that origin counts as the factory.
-   */
-  private authOrigin?: string;
   private pending = new Map<string, Pending>();
 
   constructor(config: FactorySignInConfig) {
@@ -137,7 +134,6 @@ export class FactorySignIn {
         return auth && this.apiOrigin !== this.factoryOrigin ? onOrigin(moved, auth, this.apiOrigin) : moved;
       };
       const toBrowser = (u: string) => onOrigin(u, this.apiOrigin, auth ?? this.factoryOrigin);
-      this.authOrigin = auth;
       const meta = await getJson(this.fetchImpl, toApi(hint) + '/.well-known/oauth-authorization-server')
         ?? await getJson(this.fetchImpl, toApi(hint) + '/.well-known/openid-configuration');
       const issuer = (str(meta?.issuer) ?? hint).replace(/\/$/, '');
@@ -150,11 +146,13 @@ export class FactorySignIn {
         tokenEndpoint: toApi(tokenEndpoint),
         registrationEndpoint: toApi(str(meta?.registration_endpoint) ?? issuer + '/api/v1/auth/register'),
         resource: str(pr?.resource) ?? issuer + '/api',
+        ...(auth ? { authOrigin: auth } : {}),
       };
-      // The portal sends codes, verifiers and tokens only to the factory itself: an endpoint or resource that
-      // discovery names on any other origin is refused.
-      for (const u of [ep.tokenEndpoint, ep.registrationEndpoint, ep.resource]) {
-        if (!this.onFactory(u)) throw new Error('factory sign-in named an address that is not the factory');
+      // The portal sends codes, verifiers and tokens, and the browser, only to the factory itself: an endpoint or
+      // resource that discovery names on any other origin is refused. The auth hostname counts as the factory because
+      // the factory's own discovery, read from the factory, names it as its authorization server.
+      for (const u of [ep.authorizationEndpoint, ep.tokenEndpoint, ep.registrationEndpoint, ep.resource]) {
+        if (!this.onFactory(u, auth)) throw new Error('factory sign-in named an address that is not the factory');
       }
       return ep;
     })().catch((err) => { this.endpoints = undefined; throw err; });
@@ -164,11 +162,11 @@ export class FactorySignIn {
   /** How many sign-ins are waiting for their callback. */
   get pendingCount(): number { return this.pending.size; }
 
-  /** Whether a URL is on the factory's public or internal origin. */
-  private onFactory(raw: string): boolean {
+  /** Whether a URL is on the factory's public or internal origin, or the auth hostname its discovery named. */
+  private onFactory(raw: string, authOrigin?: string): boolean {
     try {
       const o = new URL(raw).origin;
-      return o === this.factoryOrigin || o === this.apiOrigin || (this.authOrigin !== undefined && o === this.authOrigin);
+      return o === this.factoryOrigin || o === this.apiOrigin || (authOrigin !== undefined && o === authOrigin);
     } catch {
       return false;
     }
@@ -273,7 +271,7 @@ export class FactorySignIn {
       const token = str(tb?.access_token);
       if (tokenRes.status !== 200 || !token) return null;
       // whoami lives on the factory API; the resource names it (<issuer>/api). Try the resource origin, then the factory URL.
-      const actor = await this.whoami(token, ep.resource);
+      const actor = await this.whoami(token, ep.resource, ep.authOrigin);
       if (!actor) return null;
       // Keep the person's factory authorization for the portal session, so the portal can start Flow as them.
       const refresh = str(tb?.refresh_token);
@@ -292,13 +290,13 @@ export class FactorySignIn {
     }
   }
 
-  private async whoami(token: string, resource: string): Promise<string | null> {
+  private async whoami(token: string, resource: string, authOrigin?: string): Promise<string | null> {
     // Only the factory's own addresses: a resource on any other origin is not asked (and discovery refuses it).
     const toApi = (u: string) => {
       const moved = onOrigin(u, this.factoryOrigin, this.apiOrigin);
-      return this.authOrigin && this.apiOrigin !== this.factoryOrigin ? onOrigin(moved, this.authOrigin, this.apiOrigin) : moved;
+      return authOrigin && this.apiOrigin !== this.factoryOrigin ? onOrigin(moved, authOrigin, this.apiOrigin) : moved;
     };
-    const fromResource = this.onFactory(resource) ? [toApi(originOf(resource))] : [];
+    const fromResource = this.onFactory(resource, authOrigin) ? [toApi(originOf(resource))] : [];
     const bases = [...new Set([...fromResource, this.apiOrigin])];
     for (const base of bases) {
       let res: Response;
