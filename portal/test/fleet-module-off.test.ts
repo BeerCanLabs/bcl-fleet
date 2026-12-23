@@ -84,7 +84,7 @@ test('module off: a product runs end to end with no estimate, billing approval o
     assert.doesNotMatch(html, /Cost center/);
     assert.doesNotMatch(html, /Biller/);
 
-    const info = await (await fetch(base + '/api/fleet')).json() as {
+    const info = await (await fetch(base + '/api/fleet', { headers: { cookie } })).json() as {
       modules: string[];
       costEnabled: boolean;
       agents: Array<{ role: string }>;
@@ -162,7 +162,7 @@ test('module on: estimate, billing approval and charge appear for the same produ
     const html = await (await fetch(base + '/')).text();
     assert.match(html, /Cost center/);
 
-    const info = await (await fetch(base + '/api/fleet')).json() as {
+    const info = await (await fetch(base + '/api/fleet', { headers: { cookie } })).json() as {
       costEnabled: boolean;
       agents: Array<{ role: string }>;
     };

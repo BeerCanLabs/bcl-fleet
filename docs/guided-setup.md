@@ -61,9 +61,19 @@ they are two screens, and the setup chat calls the second one a product, never a
 - **Addresses kept working.** `/`, sign-in and the wordmark still lead to `/ui/setup`, which sends each person to
   their screen. `/ui/register` and a link that names a product, `/ui/setup?name=<product>`, go to product
   onboarding (303), keeping the query. The "Set up a product" links on the portal pages lead to
-  `/ui/setup/product`.
+  `/ui/setup/product`. Signed out, each of these addresses gives the sign-in page, which returns to the same
+  address, query included, after sign-in.
+- **Thanos's environment for a product is asked on product onboarding.** It is a question about one product. The
+  fleet readiness list keeps its Thanos cloud credentials item, and its **Set up Thanos's environment for a
+  product** button opens `/ui/setup/product?thanos=1`, where a fleet admin picks the product (or **Enable a new
+  product instead**). A person who is not a fleet admin who opens that address is told a fleet admin sets it up,
+  and goes on to enable their product.
 - Each screen keeps its own answers for the browser session, so an unfinished product does not reappear on fleet
-  setup.
+  setup. Product answers (and a product's Thanos environment answers) kept under fleet setup's key from before the
+  split are moved to product onboarding's key and resumed there; fleet setup says they are kept on product
+  onboarding, with a link.
+- `GET /api/fleet` (the fleet's modules and agent names) needs a signed-in session, as the setup routes do; with no
+  session it answers 401.
 
 The portal tests cover both screens, the redirects and the product wording (`portal/test/guided-setup.test.ts`,
 `portal/test/setup.test.ts`, `portal/test/fleet-chat.test.ts`).
@@ -577,6 +587,8 @@ as an admin, not everyone who can sign in. On a portal pointed at a factory (`PO
   admins, compared exactly with the signed-in person's identity, and the factory is not asked.
 - The check fails closed. If the session has no factory authorization, the factory cannot be reached, refuses
   the read, or answers in a shape that is not a whoami answer, the person is not a fleet admin.
+  So during a factory outage a fleet admin who opens `/ui/setup` is sent to product onboarding, on purpose, until
+  the factory answers again.
 - An expired factory authorization is refreshed once, the same way the Flow and Archie calls refresh it.
 - The answer is kept for that portal session for 60 seconds, so a page and its API calls do not ask the
   factory again and again. A change to the person's factory role takes effect within a minute.
@@ -606,7 +618,8 @@ whoami reads and no wake. Not yet run on a deployed factory.
 Thanos needs cloud credentials and an identified environment where he can create cloud infrastructure, and
 that environment can be per product ([ga.md](ga.md), "What setup includes";
 [thanos-environments.md](thanos-environments.md)). Guided setup asks for it with structured answers only, in
-Flow's chat, when a product is registered. The answers are written to the same per-product environment record
+Flow's chat on product onboarding (`/ui/setup/product`), when a product is registered, or for a product
+already registered from fleet setup's readiness list (**Set up Thanos's environment for a product**). The answers are written to the same per-product environment record
 that `node thanos/cli.ts env set` writes, so Thanos's commands and the portal read one record.
 
 After **Save** on a product (P8), once the chat has shown Flow's status for the run it started (started, running, finished or failed), the chat continues for a fleet admin. It does not wait for Flow's run to finish:
@@ -693,7 +706,7 @@ The intended behavior:
 
 On `main` since [PR #155](https://github.com/BeerCanLabs/bcl-fleet/pull/155), merged on December 21, 2026 at 6:22 AM MST (reviewed head `81645e5`,
 merge commit `fccf6cb`). On the #155 branch, run on December 21, 2026 at about 6:10 AM MST in the same way: a request carrying `portal_session=%E0%A4%A`, `%ZZ`, `%` or `%C3%28`
-was answered as with no session cookie: `GET /api/fleet` answered 200 (that route needs no sign-in), `GET /ui/setup` and `GET /` answered 401 with the
+was answered as with no session cookie: `GET /api/fleet` answered 200 (that route needed no sign-in then; it needs one since the fleet setup and product onboarding split), `GET /ui/setup` and `GET /` answered 401 with the
 sign-in page, and `GET /portal-api/guided-setup` answered 401 `unauthorized` ("sign in required"), where `main` before #155 answered 500. With no
 factory configured, the same cookie was also answered as with no session cookie: `GET /ui/setup` answered 401 with the sign-in page, and `GET /`
 answered 200 with the old registration form, which is what `GET /` returns there with no cookie, where `main` before #155 answered 500. A valid session cookie still opened `GET /ui/setup` (200). `GET /auth/callback?code=abc&state=xyz` with `portal_login=%E0%A4%A`

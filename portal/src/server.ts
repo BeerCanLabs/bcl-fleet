@@ -1078,6 +1078,8 @@ export function createPortal(deps: PortalDeps) {
         return html(res, 200, withPortalChrome(registrationForm(await fleetFor(), factoryUrl ? (session?.principal ?? '') : undefined), adm.company_name, admin));
       }
       if (req.method === 'GET' && url.pathname === '/api/fleet') {
+        // The fleet's modules and agent names are for signed-in people only.
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
         const f = await fleetFor();
         return send(res, 200, { modules: f.moduleNames, costEnabled: f.costEnabled, agents: fleetAgents(f) });
       }
@@ -1202,9 +1204,10 @@ export function createPortal(deps: PortalDeps) {
         return res.end(FLOW_MASCOT);
       }
       if (req.method === 'GET' && (url.pathname === '/ui/setup' || url.pathname === '/ui/register' || url.pathname === PRODUCT_SETUP_PATH)) {
-        if (!session) return html(res, 401, signInPage(url.pathname));
-        // The old product registration address leads to product onboarding.
-        if (url.pathname === '/ui/register') return redirect(res, PRODUCT_SETUP_PATH);
+        // After sign-in the person comes back to the same address, query included (safeReturnTo checks it).
+        if (!session) return html(res, 401, signInPage(url.pathname + url.search));
+        // The old product registration address leads to product onboarding, keeping the query.
+        if (url.pathname === '/ui/register') return redirect(res, PRODUCT_SETUP_PATH + url.search);
         // Fleet setup is for the fleet admin. Anyone else, and a link that names a product (?name=), goes to product
         // onboarding, keeping the query (docs/guided-setup.md, "Fleet setup and product onboarding are separate screens").
         if (url.pathname === '/ui/setup' && (!admin || url.searchParams.has('name'))) {

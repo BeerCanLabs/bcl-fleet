@@ -96,10 +96,45 @@ test('fleet setup shows only the fleet checklist; product onboarding is its own 
     // Old and product-naming addresses lead to product onboarding.
     const reg = await fetch(base + '/ui/register', { headers: { cookie }, redirect: 'manual' });
     assert.equal(reg.headers.get('location'), '/ui/setup/product');
+    const regQuery = await fetch(base + '/ui/register?name=Widget%20Shop&scope_id=widget-shop', { headers: { cookie }, redirect: 'manual' });
+    assert.equal(regQuery.status, 303);
+    assert.equal(regQuery.headers.get('location'), '/ui/setup/product?name=Widget%20Shop&scope_id=widget-shop', 'the query is kept');
     const named = await fetch(base + '/ui/setup?name=Widget%20Shop', { headers: { cookie }, redirect: 'manual' });
     assert.equal(named.status, 303);
     assert.equal(named.headers.get('location'), '/ui/setup/product?name=Widget+Shop');
     assert.equal((await fetch(base + '/ui/setup/product')).status, 401, 'product onboarding needs sign-in');
+  } finally { server.close(); }
+});
+
+test('signed out, setup addresses that name a product return to the same address, query included, after sign-in', async () => {
+  const { server, base } = await withPortal();
+  try {
+    for (const path of ['/ui/setup?name=Widget%20Shop', '/ui/setup/product?name=Widget%20Shop', '/ui/register?name=Widget%20Shop']) {
+      const res = await fetch(base + path, { redirect: 'manual' });
+      assert.equal(res.status, 401, path);
+      const page = await res.text();
+      assert.ok(page.includes('name="returnTo" value="' + path + '"'), path);
+    }
+    // Signing in with that returnTo lands on product onboarding with the product named.
+    const login = await fetch(base + '/auth/login', {
+      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ principal: 'user:admin', returnTo: '/ui/setup/product?name=Widget%20Shop' }), redirect: 'manual',
+    });
+    assert.equal(login.status, 303);
+    assert.equal(login.headers.get('location'), '/ui/setup/product?name=Widget%20Shop');
+  } finally { server.close(); }
+});
+
+test('GET /api/fleet needs a signed-in session', async () => {
+  const { server, base } = await withPortal({ admin: false });
+  try {
+    const anon = await fetch(base + '/api/fleet');
+    assert.equal(anon.status, 401);
+    assert.doesNotMatch(await anon.text(), /Flow|Archie|Cody/, 'no agent names without sign-in');
+    const cookie = await signIn(base, 'user:member');
+    const ok = await fetch(base + '/api/fleet', { headers: { cookie } });
+    assert.equal(ok.status, 200);
+    assert.ok(Array.isArray(((await ok.json()) as { agents: unknown[] }).agents));
   } finally { server.close(); }
 });
 

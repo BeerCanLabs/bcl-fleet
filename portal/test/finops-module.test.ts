@@ -84,6 +84,16 @@ const MODEL_RATES = {
   'claude-haiku-5-5': { inputPerMTok: 0.10, outputPerMTok: 0.50 },
 };
 
+// GET /api/fleet needs a signed-in session.
+async function signedInFleet(base: string): Promise<Response> {
+  const login = await fetch(base + '/auth/login', {
+    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ principal: 'pat.po', returnTo: '/ui/setup' }), redirect: 'manual',
+  });
+  const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+  return fetch(base + '/api/fleet', { headers: { cookie } });
+}
+
 async function withPortal(fleet: Awaited<ReturnType<typeof startFleet>>, fn: (base: string) => Promise<void>) {
   const server = createPortal({
     registry: new InMemoryProductRegistry(),
@@ -162,7 +172,7 @@ test('given the cost module listed, FinOps engine, skill, registration and name 
   assert.equal((finops as { skillPath?: string }).skillPath, 'modules/cost/skills/finops');
 
   await withPortal(fleet, async (base) => {
-    const info = await (await fetch(base + '/api/fleet')).json() as {
+    const info = await (await signedInFleet(base)).json() as {
       costEnabled: boolean;
       agents: Array<{ role: string; name: string; skillPath?: string }>;
     };

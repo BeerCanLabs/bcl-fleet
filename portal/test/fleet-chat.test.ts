@@ -85,7 +85,7 @@ function page(mode: 'fleet' | 'product' = 'fleet') {
 // ---------------------------------------------------------------- the portal and the chat
 
 type OrgItem = { id: string; label: string; state: string; detail: string };
-async function startChat(opts: { products?: boolean; saved?: Record<string, unknown>; stored?: (settings: unknown) => unknown; orgAccess?: (org: string) => OrgItem; mode?: 'fleet' | 'product'; admin?: boolean } = {}) {
+async function startChat(opts: { products?: boolean; saved?: Record<string, unknown>; stored?: (settings: unknown) => unknown; orgAccess?: (org: string) => OrgItem; mode?: 'fleet' | 'product'; admin?: boolean; search?: string; storedRaw?: Record<string, string> } = {}) {
   const registry = new InMemoryProductRegistry();
   const settings = new InMemoryAdminSettingsStore();
   if (opts.saved) await settings.put(opts.saved as never, 'user:admin');
@@ -116,7 +116,7 @@ async function startChat(opts: { products?: boolean; saved?: Record<string, unkn
       return await fetch(base + path, { ...init, redirect: 'manual', headers: { ...(init.headers as Record<string, string>), cookie } });
     } finally { pending -= 1; }
   };
-  const store = new Map<string, string>();
+  const store = new Map<string, string>(Object.entries(opts.storedRaw ?? {}));
   if (opts.stored) {
     const ctx = await (await fetch(base + '/portal-api/guided-setup', { headers: { cookie } })).json() as { settings: unknown };
     store.set('portal-setup:user:admin', JSON.stringify(opts.stored(ctx.settings)));
@@ -124,7 +124,7 @@ async function startChat(opts: { products?: boolean; saved?: Record<string, unkn
   const sessionStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } };
   const p = page(opts.mode);
   const src = await readFile(new URL('../src/ui/flow-client.js', import.meta.url), 'utf8');
-  const location: { search: string; href?: string } = { search: '' };
+  const location: { search: string; href?: string } = { search: opts.search ?? '' };
   new Function('document', 'sessionStorage', 'location', 'fetch', src)(p.document, sessionStorage, location, pageFetch);
 
   const settle = async () => {
@@ -459,5 +459,58 @@ test('product onboarding asks about the product, never a project, and keeps its 
     assert.ok(c.store.has('portal-product-setup:user:admin'), 'answers are kept under the product onboarding key');
     assert.ok(!c.store.has('portal-setup:user:admin'));
     assert.doesNotMatch(c.p.log.textContent, /project/i);
+  } finally { c.close(); }
+});
+
+test('fleet setup sends the Thanos environment question for a product to product onboarding', async () => {
+  const c = await startChat({ saved: complete, products: true });
+  try {
+    await c.click('Check fleet readiness');
+    await c.click("Set up Thanos's environment for a product");
+    assert.equal(c.location.href, '/ui/setup/product?thanos=1');
+    assert.doesNotMatch(c.lastSaid(), /Which product should I set up/, 'fleet setup does not ask it');
+  } finally { c.close(); }
+});
+
+test('product onboarding asks a fleet admin which product Thanos\'s environment is for', async () => {
+  const c = await startChat({ mode: 'product', saved: complete, products: true, search: '?thanos=1' });
+  try {
+    assert.equal(c.lastSaid(), "Which product should I set up Thanos's environment for?");
+    assert.ok(c.chipLabels().includes('Enable a new product instead'), c.chipLabels().join(' | '));
+    await c.click(/Widget Shop/);
+    assert.match(c.lastSaid(), /Where should Thanos create the cloud infrastructure for Widget Shop\?/);
+    assert.ok(c.store.has('portal-product-setup:user:admin'));
+    await c.click('Set up later');
+    assert.deepEqual(c.chipLabels(), ['Enable another product']);
+  } finally { c.close(); }
+});
+
+test('product onboarding tells a non-admin who comes for Thanos that a fleet admin does it, then asks about the product', async () => {
+  const c = await startChat({ mode: 'product', admin: false, saved: complete, search: '?thanos=1' });
+  try {
+    assert.ok(c.messages().some((m) => /A fleet admin sets up where Thanos creates a product's infrastructure\./.test(m)), c.messages().join('\n'));
+    assert.equal(c.lastSaid(), 'Is this an existing product, with code already in GitHub, or a brand-new one?');
+  } finally { c.close(); }
+});
+
+const oldProductSession = JSON.stringify({ a: { repos: [], kind: 'existing', name: 'Pantry', purposeFor: null, purposeKind: null, scope_id: 'pantry', techLead: '', pm: '', plannedRepo: '' }, step: 'code', sub: null, f: null, fBase: null });
+
+test('product answers kept under fleet setup\'s old key are moved to product onboarding and resumed there', async () => {
+  const c = await startChat({ mode: 'product', saved: complete, storedRaw: { 'portal-setup:user:admin': oldProductSession } });
+  try {
+    assert.ok(c.messages().some((m) => /I still have the answers from this session\./.test(m)), c.messages().join('\n'));
+    assert.match(c.lastSaid(), /Where does the code live\?/);
+    assert.ok(!c.store.has('portal-setup:user:admin'), 'the old key is cleared');
+    assert.match(c.store.get('portal-product-setup:user:admin')!, /"name":"Pantry"/);
+  } finally { c.close(); }
+});
+
+test('fleet setup moves old product answers to product onboarding and says where they are', async () => {
+  const c = await startChat({ saved: complete, storedRaw: { 'portal-setup:user:admin': oldProductSession } });
+  try {
+    assert.ok(c.messages().some((m) => /Your unfinished product answers are kept on product onboarding\./.test(m)), c.messages().join('\n'));
+    assert.match(c.lastSaid(), /What would you like to do\?/);
+    assert.match(c.store.get('portal-product-setup:user:admin')!, /"step":"code"/);
+    assert.doesNotMatch(c.store.get('portal-setup:user:admin') ?? '', /Pantry/, 'fleet setup keeps no product answers');
   } finally { c.close(); }
 });

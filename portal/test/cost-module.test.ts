@@ -9,6 +9,16 @@ import { presentProduct, startFleet } from '../../harness/fleet.ts';
 
 const product = { name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'tl', pm: 'pm' };
 
+// GET /api/fleet needs a signed-in session.
+async function signedInFleet(base: string): Promise<Response> {
+  const login = await fetch(base + '/auth/login', {
+    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ principal: 'pat.po', returnTo: '/ui/setup' }), redirect: 'manual',
+  });
+  const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+  return fetch(base + '/api/fleet', { headers: { cookie } });
+}
+
 async function withPortal(fleet: Awaited<ReturnType<typeof startFleet>>, fn: (base: string) => Promise<void>) {
   const server = createPortal({
     registry: new InMemoryProductRegistry(),
@@ -32,7 +42,7 @@ test('given the cost module not listed, when the fleet starts, no cost code load
     const html = await (await fetch(base + '/')).text();
     assert.doesNotMatch(html, /Cost center/);
     assert.doesNotMatch(html, /Biller/);
-    const fleetInfo = await (await fetch(base + '/api/fleet')).json() as { modules: string[]; costEnabled: boolean; agents: Array<{ role: string }> };
+    const fleetInfo = await (await signedInFleet(base)).json() as { modules: string[]; costEnabled: boolean; agents: Array<{ role: string }> };
     assert.deepEqual(fleetInfo.modules, []);
     assert.equal(fleetInfo.costEnabled, false);
     assert.equal(fleetInfo.agents.some((a) => a.role === 'finops'), false);
