@@ -129,6 +129,36 @@ test('the factory add-on variables fill the PORTAL_* settings, and a value alrea
   assert.deepEqual(none, {});
 });
 
+test("the factory's add-on client is used, and with it the Portal asks for admin", async () => {
+  const env: NodeJS.ProcessEnv = { ADDON_BASE_PATH: '/fleet', FACTORY_PUBLIC_URL: 'https://factory.example', ADDON_OAUTH_CLIENT_ID: 'addon-fleet' };
+  applyAddonEnv(env);
+  assert.equal(env.PORTAL_FACTORY_CLIENT_ID, 'addon-fleet');
+  assert.equal(env.PORTAL_FACTORY_SCOPE, 'admin');
+
+  // A client the deploying team set is kept, and no scope is added for it.
+  const own: NodeJS.ProcessEnv = { FACTORY_PUBLIC_URL: 'https://factory.example', ADDON_OAUTH_CLIENT_ID: 'addon-fleet', PORTAL_FACTORY_CLIENT_ID: 'team-client' };
+  applyAddonEnv(own);
+  assert.equal(own.PORTAL_FACTORY_CLIENT_ID, 'team-client');
+  assert.equal(own.PORTAL_FACTORY_SCOPE, undefined);
+
+  // No registration call is made, and the authorize request carries the client and scope.
+  let registered = false;
+  const f = (async (input: string | URL | Request) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url.endsWith('/.well-known/oauth-protected-resource')) return new Response(JSON.stringify({ resource: 'https://factory.example/api', authorization_servers: ['https://factory.example'] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    if (url.includes('/.well-known/oauth-authorization-server')) return new Response(JSON.stringify({ issuer: 'https://factory.example', authorization_endpoint: 'https://factory.example/authorize', token_endpoint: 'https://factory.example/token', registration_endpoint: 'https://factory.example/api/v1/auth/register' }), { status: 200, headers: { 'content-type': 'application/json' } });
+    if (url.endsWith('/register')) registered = true;
+    return new Response('{}', { status: 404 });
+  }) as typeof fetch;
+  const signIn = factorySignInFromEnv(env, f)!;
+  const { location } = await signIn.start('/ui/setup');
+  const q = new URL(location).searchParams;
+  assert.equal(q.get('client_id'), 'addon-fleet');
+  assert.equal(q.get('scope'), 'admin');
+  assert.equal(q.get('redirect_uri'), 'https://factory.example/fleet/auth/callback');
+  assert.equal(registered, false);
+});
+
 // --- Served under /fleet ----------------------------------------------------------------------------------------
 
 test('health check: <base>/healthz answers 200 with no sign-in; /healthz without a base path', async () => {

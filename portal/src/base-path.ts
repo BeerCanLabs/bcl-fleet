@@ -34,6 +34,12 @@ export function applyAddonEnv(env: NodeJS.ProcessEnv = process.env): void {
   set('PORTAL_FACTORY_URL', publicFactory);
   if (publicFactory) set('PORTAL_PUBLIC_URL', publicFactory + normalizeBasePath(env.PORTAL_BASE_PATH));
   set('PORTAL_FACTORY_INTERNAL_URL', env.FACTORY_URL?.trim());
+  // The factory registers a first-party client for the add-on (its AS5); with it the Portal asks for `admin`.
+  const addonClient = env.ADDON_OAUTH_CLIENT_ID?.trim();
+  if (addonClient && !env.PORTAL_FACTORY_CLIENT_ID?.trim()) {
+    env.PORTAL_FACTORY_CLIENT_ID = addonClient;
+    set('PORTAL_FACTORY_SCOPE', 'admin');
+  }
   if (dataDir) {
     set('PORTAL_DATA_DIR', dataDir);
     set('BCL_FLEET_STATE_DIR', join(dataDir, 'fleet-state'));

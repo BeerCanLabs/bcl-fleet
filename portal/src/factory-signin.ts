@@ -18,6 +18,11 @@ export interface FactorySignInConfig {
   publicUrl: string;
   /** Optional client id registered with the factory. Otherwise the portal registers itself once. */
   clientId?: string;
+  /**
+   * Optional OAuth scope to ask for. The factory-issued add-on client is first-party and asks for `admin`, so the
+   * person keeps their own grants (the factory's AS5). Without it the factory gives its default, below admin.
+   */
+  scope?: string;
   fetch?: typeof fetch;
   now?: () => number;
 }
@@ -100,6 +105,7 @@ export class FactorySignIn {
   private fetchImpl: typeof fetch;
   private now: () => number;
   private configuredClientId?: string;
+  private scope?: string;
   private clientId?: string;
   private endpoints?: Promise<Endpoints>;
   private pending = new Map<string, Pending>();
@@ -114,6 +120,7 @@ export class FactorySignIn {
     this.fetchImpl = config.fetch ?? globalThis.fetch;
     this.now = config.now ?? Date.now;
     this.configuredClientId = config.clientId?.trim() || undefined;
+    this.scope = config.scope?.trim() || undefined;
   }
 
   private discover(): Promise<Endpoints> {
@@ -230,6 +237,7 @@ export class FactorySignIn {
       code_challenge: b64url(createHash('sha256').update(verifier).digest()),
       code_challenge_method: 'S256',
       resource: ep.resource,
+      ...(this.scope ? { scope: this.scope } : {}),
     }).toString();
     return { location: u.toString(), browser };
   }
@@ -350,7 +358,7 @@ export function factorySignInFromEnv(env: NodeJS.ProcessEnv = process.env, fetch
   if (!factoryUrl || !publicUrl) return null;
   try {
     return new FactorySignIn({
-      factoryUrl, publicUrl, clientId: env.PORTAL_FACTORY_CLIENT_ID, fetch: fetchImpl,
+      factoryUrl, publicUrl, clientId: env.PORTAL_FACTORY_CLIENT_ID, scope: env.PORTAL_FACTORY_SCOPE, fetch: fetchImpl,
       ...(env.PORTAL_FACTORY_INTERNAL_URL?.trim() ? { internalUrl: env.PORTAL_FACTORY_INTERNAL_URL.trim() } : {}),
     });
   } catch {
