@@ -1,6 +1,6 @@
 import { createInterface } from 'node:readline/promises';
 import { assertNoSecrets } from './secrets.ts';
-import type { Answers, CatalogModel, FleetDefinition } from './types.ts';
+import type { Answers, FleetDefinition } from './types.ts';
 
 export interface PromptIo {
   question(q: string): Promise<string>;
@@ -19,20 +19,18 @@ function splitList(raw: string): string[] {
   return raw.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
 }
 
-function defaultModel(roleTier: string, catalog: CatalogModel[]): string | undefined {
-  const approved = catalog.filter((m) => m.approved !== false && !m.blocked);
-  return (approved.find((m) => m.tier === roleTier) ?? approved[0])?.id;
-}
-
-/** Ask which repos, GitHub App installs, catalog models and chat surfaces to use. */
+/**
+ * Ask for the company slug, the target repos and the chat surfaces. The install asks nothing about models, budget or
+ * GitHub Apps: guided setup in the Product Portal does (docs/ga.md, "What the install does, and what guided setup does").
+ * Each agent's GitHub App is planned for the target repos.
+ */
 export async function collectAnswers(opts: {
   definition: FleetDefinition;
-  catalog: CatalogModel[];
   surfaces: string[];
   io: PromptIo;
   seed?: Partial<Answers>;
 }): Promise<Answers> {
-  const { definition, catalog, surfaces, io } = opts;
+  const { definition, surfaces, io } = opts;
   const seed = opts.seed ?? {};
 
   const company = (seed.company ?? (await io.question('Company slug (agent id prefix): '))).trim();
@@ -46,24 +44,7 @@ export async function collectAnswers(opts: {
   for (const r of repos) if (!/^[^/\s]+\/[^/\s]+$/.test(r)) throw new Error(`repo must be owner/name: ${r}`);
 
   const githubApps: Answers['githubApps'] = { ...(seed.githubApps ?? {}) };
-  for (const role of definition.roles.filter((r) => agents.includes(r.role) && r.github)) {
-    if (!githubApps[role.role]) {
-      const raw = await io.question(`GitHub App installs for ${role.name} (repos, empty for all target repos): `);
-      githubApps[role.role] = { installRepos: raw.trim() ? splitList(raw) : [...repos] };
-    }
-  }
-
-  io.write('Factory model catalog:\n');
-  for (const m of catalog) io.write(`  ${m.id}${m.tier ? ` (${m.tier})` : ''}\n`);
   const models: Record<string, string> = { ...(seed.models ?? {}) };
-  for (const role of definition.roles.filter((r) => agents.includes(r.role))) {
-    if (!models[role.role]) {
-      const fallback = defaultModel(role.modelTier, catalog) ?? '';
-      const picked = (await io.question(`Model for ${role.name} [${fallback}]: `)).trim() || fallback;
-      if (!catalog.some((m) => m.id === picked)) throw new Error(`model ${picked} is not in the factory catalog`);
-      models[role.role] = picked;
-    }
-  }
 
   io.write(`Chat surfaces available: ${surfaces.join(', ') || '(none)'}\n`);
   const chatSurfaces = seed.chatSurfaces ?? splitList(await io.question('Chat surfaces to enable (comma-separated, empty for none): '));

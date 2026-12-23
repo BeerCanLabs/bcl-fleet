@@ -2,8 +2,9 @@
 
 Installs the SDLC fleet onto an **existing** Agent Factory through the factory API. It runs the one install path
 ([`docs/it/install-path.md`](../docs/it/install-path.md)), the same install as `node fleet/cli.ts <factory-url>`:
-the six fleet agents Flow, Archie, Cody, Rev, Tessa and Thanos, each with a model from the factory catalog and its
-own GitHub App plan, and the check that Chuck Finley is available from the factory house staff. It never registers
+the six fleet agents Flow, Archie, Cody, Rev, Tessa and Thanos, each with its routes, its skills (the fleet's skill
+packages are registered in the factory's skill catalog first) and its own GitHub App plan, and the check that Chuck
+Finley is available from the factory house staff. It chooses no model: guided setup in the Product Portal does. It never registers
 Finley as a fleet agent. It needs the factory URL and an admin sign-in. It needs no cloud credentials and no Terraform.
 
 This is the `fleet` command for the factory command-line tool (`factory fleet install | upgrade | status`). The factory CLI loads it as a command module (`run(argv, io, ctx)`). It can also run on its own:
@@ -30,11 +31,12 @@ factory fleet status   [--url <factory>] [--verify] [--yes] [--json]
 2. Discovers how the factory authenticates from `/.well-known` and the login page.
 3. Uses `FACTORY_TOKEN` (or `FACTORY_OPERATOR_TOKEN`) when set. Otherwise signs in with a browser (PKCE / factory login loopback) or a device code, only on a terminal; a non-interactive run with no session fails promptly and says the factory session is missing ([docs/it/install-path.md](../docs/it/install-path.md), "Sign-in for `factory fleet install`, `upgrade` and `status`"). The session stays in a local 0600 file. The installer never asks for a GitHub token, a cloud credential or a model key.
 4. Checks that the signed-in person may admit agents (`agents.create` and the other privileges a plan needs).
-5. Asks which agents, target repos, GitHub App installs, models from the factory catalog, and chat surfaces to use.
+5. On a terminal without `--answers`, asks for the company slug, the target repos and the chat surfaces. It asks nothing about models, the budget or GitHub Apps; `node fleet/cli.ts` asks nothing at all.
 6. Prints a plan: agents to create or update, secret **references** (Keymaster names, never values), and approvals needed. Nothing is written until the plan is confirmed.
 7. Applies the plan through the factory REST API only.
-8. Parks when a human approval is still open (GitHub App setup, Keymaster paste, skill adoption). Re-running is safe: completed steps plan as no change.
-9. Verifies the result: each agent wakes, Flow can reach Rev and Cody, and a smoke-test pull request completes review.
+8. Registers each skill version the agents adopt, unless the factory catalog has it, then asks for each adoption.
+9. Parks when a setup step is still open (a model to choose in guided setup, GitHub App setup, Keymaster paste, a skill version to approve). Re-running is safe: completed steps plan as no change.
+10. Verifies the result: each agent wakes, Flow can reach Rev and Cody, and a smoke-test pull request completes review.
 
 ## Versioned fleet definitions
 

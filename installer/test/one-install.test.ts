@@ -2,9 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { buildDefinition } from '../src/definition.ts';
-import { checkFinley, chooseModel } from '../src/setup-checks.ts';
+import { checkFinley } from '../src/setup-checks.ts';
 import { runFleet } from '../src/command.ts';
 import { captureIo, tempHome, withFactory } from './helpers.ts';
+import { requestBody } from '../src/factory.ts';
 
 const definition = buildDefinition({ version: '0.1.0', commit: 'abcdef1' });
 
@@ -29,22 +30,6 @@ test('Thanos has his own GitHub App secret references and minimum permissions fo
   assert.deepEqual(tessa.skills.map((s) => s.id), ['qa', 'qa-browser', 'qa-load']);
 });
 
-test('model choice: keeps an approved current model, prefers the factory default, falls back to the first approved, reports none', () => {
-  const catalog = [
-    { id: 'a', approved: false },
-    { id: 'b', approved: true },
-    { id: 'c', approved: true },
-  ];
-  assert.equal(chooseModel({ catalog, current: 'c', defaultModel: 'b' }).model, 'c');
-  assert.equal(chooseModel({ catalog, current: 'a', defaultModel: 'b' }).model, 'b');
-  assert.equal(chooseModel({ catalog, defaultModel: 'a' }).model, 'b');
-  assert.equal(chooseModel({ catalog }).model, 'b');
-  assert.equal(chooseModel({ catalog, requested: 'zzz' }).model, undefined);
-  const none = chooseModel({ catalog: [{ id: 'a', approved: false }] });
-  assert.equal(none.model, undefined);
-  assert.match(none.reason, /no approved model/);
-});
-
 test('Finley check reads the registry and never writes', async () => {
   const calls: string[] = [];
   const t = (rows: unknown, status = 200) => ({
@@ -63,8 +48,8 @@ test('factory fleet status reports Chuck Finley availability', async () => {
       env: { BCL_FLEET_HOME: tempHome() },
       request: async (method: string, path: string, body?: unknown) => {
         const res = await fetch(`${factory.url}${path}`, {
-          method, headers: { authorization: 'Bearer test-token', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
-          body: body !== undefined ? JSON.stringify(body) : undefined,
+          method, headers: { authorization: 'Bearer test-token', ...requestBody(body).headers },
+          body: requestBody(body).body,
         });
         const text = await res.text();
         return { status: res.status, body: text ? JSON.parse(text) : null };

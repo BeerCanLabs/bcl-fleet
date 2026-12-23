@@ -1,0 +1,21 @@
+id: board-ops
+version: 0.1.0
+summary: Phase issue lifecycle and card moves on the product's board. Every item's column matches its real state. Never edits board views.
+needs:
+  access:
+    github: { permissions: { issues: write, organization_projects: write } }
+actions:
+  open-phase:    { inputs: { required: [product, epic, phase, start, stories] }, outputs: { required: [phase_issue] } }
+  move-card:     { inputs: { required: [item, status] }, outputs: { required: [item, status] } }
+  check-columns: { inputs: { required: [items] }, outputs: { required: [ok, mismatches] } }
+  close-phase:   { inputs: { required: [phase_issue] }, outputs: { required: [carried_over] } }
+rules:
+  - one phase issue per phase; status moves in progress -> In Review -> Done (status option names are the adopter's board; never renamed)
+  - every epic and story is a board item; its column is one of Not Ready, Ready, In Progress, In Review, Done, mapped to the adopter's names
+  - during a run, every item's board column matches its real state (process/work-online.md)
+  - only Flow moves items; a send-back keeps the item In Review; a blocked item stays where it is and gets the blocked label
+  - record duration_hours on the phase issue only when the owner set a time box for this phase at start; do not invent one, and do not require an end time when none was set
+  - a slice may start once every slice it depends on is demoed and accepted; do not wait for unrelated slices in an earlier phase
+  - never create, edit or delete board views
+errors: [board_not_found, status_unknown, view_edit_refused, column_mismatch]
+reference_implementation: portal/src/workonline (node portal/src/workonline/cli.ts check <snapshot.json>)

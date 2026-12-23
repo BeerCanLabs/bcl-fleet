@@ -1,5 +1,22 @@
 # Skill spec
 
+Each fleet skill folder `skills/<id>` is a factory skill package (agent-factory `docs/SKILLS.md`, `spec: 1`), so the
+install can register it in the factory's skill catalog ([docs/it/install-path.md](../docs/it/install-path.md), "Each
+skill is registered first"):
+
+- `skill.yaml` is the factory manifest: `spec: 1`, id, version, name, description, `language: python`, the entry
+  module, the routes it needs and a smoke check. Only the keys the factory allows.
+- `fleet-skill.yaml` is the fleet's description of the skill, in the format below. Its id and version match
+  `skill.yaml`.
+- `<id>.py` (with `-` as `_`) is the entry. Its one tool, `<id>_instructions`, gives the agent `fleet-skill.yaml` and the
+  skill's `SKILL.md` or `README.md`.
+- `tests/` holds the package's tests (`python -m unittest discover`).
+
+`factory skill pack skills/<id>` packs each of them. The intent map skill (`skills/intent-map`) is the unchanged
+intent-map repository; `node scripts/pack-intent-map.mjs` builds its package.
+
+`fleet-skill.yaml`:
+
 ```yaml
 id: <kebab-case>
 version: <semver>

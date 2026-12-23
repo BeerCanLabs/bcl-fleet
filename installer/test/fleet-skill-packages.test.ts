@@ -1,0 +1,148 @@
+// Map demo d6, "Fleet skills register on a factory" (#180): every fleet skill is a factory skill package, packs, and
+// registers in the factory's skill catalog; the test factory refuses to adopt a skill that is not registered.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { gunzipSync } from 'node:zlib';
+import { buildDefinition, INTENT_MAP_SKILL, REPO_ROOT } from '../src/definition.ts';
+import { fleetSkillPackage, packSkillDir, readManifest, skillDir, skillPackageIssues } from '../src/skill-package.ts';
+import { GCP_THANOS_SKILL } from '../src/cloud.ts';
+import { requestBody } from '../src/factory.ts';
+import { applyFleet } from '../src/apply.ts';
+import { withFactory } from './helpers.ts';
+
+/** The nine fleet skills the six agents adopt (Thanos's cloud-deploy on GCP included), without the vendored intent map skill. */
+const FLEET_SKILLS = ['board-ops', 'epic-map', 'review', 'tally', 'qa', 'qa-browser', 'qa-load', 'aws-deploy', GCP_THANOS_SKILL];
+
+const definition = buildDefinition({ commit: 'abcdef1' });
+
+test('the definition names only skills the fleet ships as packages', () => {
+  const named = new Set(definition.roles.flatMap((r) => r.skills.map((s) => s.id)));
+  for (const id of named) assert.ok(id === INTENT_MAP_SKILL.id || FLEET_SKILLS.includes(id), `${id} has a package`);
+});
+
+for (const id of FLEET_SKILLS) {
+  test(`${id}: skills/${id} passes the factory package check, and its fleet description is kept in fleet-skill.yaml`, () => {
+    const dir = skillDir(id);
+    assert.deepEqual(skillPackageIssues(dir), []);
+    const manifest = readManifest(dir);
+    assert.equal(manifest.id, id);
+    const spec = readFileSync(join(dir, 'fleet-skill.yaml'), 'utf8');
+    assert.match(spec, new RegExp(`^id: ${id}$`, 'm'));
+    assert.match(spec, new RegExp(`^version: ${manifest.version!.replace(/\./g, '\\.')}$`, 'm'));
+    // The package holds the manifest, the fleet description, the Python entry and the tests.
+    const pkg = packSkillDir(dir);
+    const tar = gunzipSync(pkg).toString('latin1');
+    for (const f of ['skill.yaml', 'fleet-skill.yaml', `${id.replace(/-/g, '_')}.py`, `tests/test_${id.replace(/-/g, '_')}.py`]) assert.ok(tar.includes(f), `${id} package holds ${f}`);
+    // Packing is deterministic: the same folder gives the same bytes.
+    assert.deepEqual(packSkillDir(dir), pkg);
+  });
+
+  test(`${id}: the package's own tests pass (python -m unittest discover, as the factory's skill check runs them)`, () => {
+    const out = execFileSync('python3', ['-B', '-m', 'unittest', 'discover'], { cwd: skillDir(id), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
+    assert.equal(typeof out, 'string');
+  });
+}
+
+test('the old fleet skill.yaml is refused for the reasons the factory gives (#180)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'old-skill-'));
+  try {
+    copyFileSync(join(skillDir('board-ops'), 'fleet-skill.yaml'), join(dir, 'skill.yaml'));
+    const issues = skillPackageIssues(dir);
+    assert.ok(issues.includes("manifest.(root): Unrecognized key 'summary'"), issues.join('\n'));
+    assert.ok(issues.includes('package must contain tests outside vendor/ (A1, A2)'), issues.join('\n'));
+    assert.ok(issues.includes('skill package skill.yaml must declare spec: 1 (A22)'), issues.join('\n'));
+    assert.throws(() => packSkillDir(dir), /is not a factory skill package/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('intent-map: skills/intent-map is the unchanged intent-map repository, and its package (scripts/pack-intent-map.mjs) passes the check', async () => {
+  assert.deepEqual(skillPackageIssues(skillDir(INTENT_MAP_SKILL.id)), ['package must contain a skill.yaml at root (A1, A19)']);
+  const packer = await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'pack-intent-map.mjs')).href) as { packDir(outDir: string): string };
+  const work = mkdtempSync(join(tmpdir(), 'intent-map-pkg-'));
+  try {
+    const dir = packer.packDir(join(work, 'intent-map'));
+    assert.deepEqual(skillPackageIssues(dir), []);
+    assert.equal(readManifest(dir).id, 'intent-map');
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('each package registers in the test factory\'s skill catalog, a second registration is refused as already registered, and adoption then works', async () => {
+  await withFactory({ realSkillShapes: true }, async (f) => {
+    const send = async (method: string, path: string, body?: unknown) => {
+      const sent = requestBody(body);
+      const res = await fetch(`${f.url}${path}`, { method, headers: { authorization: 'Bearer test-token', ...sent.headers }, body: sent.body });
+      return { status: res.status, body: await res.json() as Record<string, unknown> };
+    };
+    for (const id of FLEET_SKILLS) {
+      const { version } = readManifest(skillDir(id));
+      const pkg = fleetSkillPackage({ id, version: version! });
+      assert.ok(pkg, `${id} has a package`);
+      assert.equal((await send('GET', `/api/v1/skills/${id}/versions/${version}`)).status, 404);
+      assert.equal((await send('POST', '/api/v1/registry/skills', pkg)).status, 201, id);
+      assert.equal((await send('GET', `/api/v1/skills/${id}/versions/${version}`)).status, 200, id);
+      const again = await send('POST', '/api/v1/registry/skills', pkg);
+      assert.equal(again.status, 422);
+      assert.match(String((again.body.reasons as string[])[0]), /already registered/);
+    }
+    assert.deepEqual(f.skillUploads.map((u) => u.id), FLEET_SKILLS);
+  });
+});
+
+test('the test factory refuses to adopt a skill that is not in its catalog, and one not yet approved, like the real factory', async () => {
+  await withFactory({ realSkillShapes: true, approveOnRegister: false }, async (f) => {
+    f.agents.set('acme-cody', { id: 'acme-cody', policy: {}, models: { models: [] }, skills: [], credentials: [] });
+    const adopt = async () => {
+      const res = await fetch(`${f.url}/api/v1/agents/acme-cody/skills`, {
+        method: 'POST', headers: { authorization: 'Bearer test-token', 'content-type': 'application/json' }, body: JSON.stringify({ skillId: 'board-ops', version: '0.1.0' }),
+      });
+      return { status: res.status, body: await res.json() as { error?: string } };
+    };
+    const unregistered = await adopt();
+    assert.equal(unregistered.status, 404);
+    assert.equal(unregistered.body.error, 'not_found');
+    const pkg = fleetSkillPackage({ id: 'board-ops', version: '0.1.0' })!;
+    const reg = await fetch(`${f.url}/api/v1/registry/skills`, { method: 'POST', headers: { authorization: 'Bearer test-token', 'content-type': 'application/gzip' }, body: new Uint8Array(pkg) });
+    assert.equal(reg.status, 201);
+    const pending = await adopt();
+    assert.equal(pending.status, 409);
+    assert.equal(pending.body.error, 'skill_not_approved');
+    assert.deepEqual(f.agents.get('acme-cody')!.skills, []);
+  });
+});
+
+test('a fleet skill folder that is not a valid package gets no package, and the install fails as a fleet defect instead of sending it', async () => {
+  const work = mkdtempSync(join(tmpdir(), 'no-tests-'));
+  try {
+    cpSync(skillDir('board-ops'), join(work, 'skills', 'board-ops'), { recursive: true });
+    rmSync(join(work, 'skills', 'board-ops', 'tests'), { recursive: true });
+    assert.equal(fleetSkillPackage({ id: 'board-ops', version: '0.1.0' }, {}, work), undefined);
+    assert.ok(fleetSkillPackage({ id: 'board-ops', version: '0.1.0' }));
+    assert.equal(fleetSkillPackage({ id: 'board-ops', version: '9.9.9' }), undefined);
+    const sent: string[] = [];
+    const transport = { request: async (method: string, path: string) => { sent.push(`${method} ${path}`); return { status: 404, body: { error: 'not_found' } }; } };
+    const result = await applyFleet({
+      plan: {
+        version: 1, company: 'acme', factory: 'http://127.0.0.1', definition: { version: '0.1.0', commit: 'abcdef1' }, actor: 'user:admin',
+        items: [], checks: [], humanSteps: [], secretRefs: [], approvals: [], nextApplied: { agents: {} },
+        writes: [{ kind: 'skill-register', id: 'board-ops@0.1.0', skill: { id: 'board-ops', version: '0.1.0' } }],
+        summary: { creates: 0, updates: 0, humanSteps: 0, blocked: false },
+      },
+      transport,
+      skillPackage: (skill) => fleetSkillPackage(skill, {}, work),
+    });
+    assert.equal(result.status, 'failed');
+    assert.match(result.reason!, /fleet defect/);
+    assert.ok(!sent.some((r) => r.startsWith('POST')), 'nothing was sent');
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});

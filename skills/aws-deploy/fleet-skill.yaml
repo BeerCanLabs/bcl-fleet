@@ -1,0 +1,16 @@
+id: aws-deploy
+version: 0.0.1
+summary: Deploy a merged head SHA to an AWS target the adopter declares, then report health.
+needs:
+  access:
+    secrets: [aws-deploy-role]   # a named reference; the harness assumes the role, the skill never sees keys
+inputs:
+  required: [repo, sha, target]
+  properties:
+    target: { description: "adopter-declared target id (for example an ECS service); declared in the instance, not here" }
+outputs:
+  required: [status, deployed_sha]
+  properties:
+    status: { enum: [deployed, rolled-back, failed] }
+errors: [target_unknown, approval_missing, health_check_failed]
+side_effects: [deploys to the declared target; records a deploy result]

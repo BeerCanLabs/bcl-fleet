@@ -33,7 +33,7 @@ async function install(url: string, fleet?: Parameters<typeof installFleet>[0]['
   return { result, out: lines.join('\n') };
 }
 
-test('one command installs the six fleet agents with display names and a catalog model, and never registers Finley', async () => {
+test('one command installs the six fleet agents with display names, chooses no model, and never registers Finley', async () => {
   await withFactory({}, async (url, factory) => {
     const { result, out } = await install(url);
     assert.equal(result.company, 'acme');
@@ -41,43 +41,48 @@ test('one command installs the six fleet agents with display names and a catalog
       const a = factory.agents.get(id);
       assert.ok(a, `${id} installed`);
       assert.equal(a!.name, NAMES[i]);
-      assert.ok(a!.models.currentModel, `${id} has a model`);
-      assert.ok(['model-economy', 'model-standard'].includes(a!.models.currentModel!));
+      // Models are chosen in guided setup in the Product Portal, not by the install (docs/ga.md).
+      assert.equal(a!.models.currentModel, undefined, `${id} has no model from the install`);
+      assert.match(out, new RegExp(`choose a model for ${id} \\(${NAMES[i]!.replace(/[()]/g, '\\$&')}\\) in guided setup`));
     }
+    assert.equal(factory.writes.filter((w) => w.path.endsWith('/models')).length, 0, 'no model write');
     assert.equal(factory.agents.size, 6);
     assert.ok(![...factory.agents.keys()].some((id) => /finops|finley/.test(id)), 'Finley is not registered');
     assert.ok(factory.helpers.has('acme-juror'));
     assert.match(out, /Chuck Finley \(factory house staff\): available/);
     assert.equal(adopterVisibleHits(out).length, 0);
-    assert.equal(result.code, 4, out); // parked on GitHub App and skill steps, which are human steps
+    assert.equal(result.code, 4, out); // parked on the model, GitHub App and skill steps, which are setup steps
   });
 });
 
-test('uses the factory default model when it is offered', async () => {
+test('the factory default model is not set by the install either', async () => {
   await withFactory({ defaultModel: 'model-standard' }, async (url, factory) => {
     await install(url);
-    for (const id of SIX) assert.equal(factory.agents.get(id)?.models.currentModel, 'model-standard');
+    for (const id of SIX) assert.equal(factory.agents.get(id)?.models.currentModel, undefined);
+    assert.equal(factory.writes.filter((w) => w.path.endsWith('/models')).length, 0);
   });
 });
 
-test('reports clearly when no approved catalog model exists, and writes nothing', async () => {
+test('a catalog with no approved model does not stop the install: the six are installed and models are open steps', async () => {
   await withFactory({ catalog: [{ id: 'model-blocked', approved: false }] }, async (url, factory) => {
     const { result, out } = await install(url);
-    assert.equal(result.code, 3, out);
-    assert.match(out, /has no model: the factory catalog offers no approved model/);
-    assert.equal(factory.agents.size, 0);
+    assert.equal(result.code, 4, out);
+    assert.equal(factory.agents.size, 6);
+    assert.doesNotMatch(out, /has no model: the factory catalog offers no approved model/);
+    assert.match(out, /choose a model for acme-flow/);
   });
 });
 
-test('re-running is safe: no second create, same agents and models', async () => {
+test('re-running is safe: no second create, and a model chosen in guided setup is kept', async () => {
   await withFactory({}, async (url, factory) => {
     await install(url);
-    const models = SIX.map((id) => factory.agents.get(id)?.models.currentModel);
+    factory.chooseModels('model-economy');
     const { out } = await install(url);
     const creates = factory.writes.filter((w) => w.method === 'POST' && w.path === '/api/v1/agents').length;
     assert.equal(creates, 6, out);
     assert.equal(factory.agents.size, 6);
-    assert.deepEqual(SIX.map((id) => factory.agents.get(id)?.models.currentModel), models);
+    for (const id of SIX) assert.equal(factory.agents.get(id)?.models.currentModel, 'model-economy');
+    assert.doesNotMatch(out, /choose a model for/);
   });
 });
 

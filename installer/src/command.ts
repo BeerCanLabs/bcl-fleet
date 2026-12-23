@@ -8,7 +8,8 @@ import { applyFleet } from './apply.ts';
 import { bearer, discoverAuth, signIn, type AuthDeps } from './auth.ts';
 import { buildDefinition, gitCommit, loadDefinitionFile, loadPublishedDefinition, withThanosCloudCredentials, INTENT_MAP_SKILL } from './definition.ts';
 import { prepareIntentMap } from './intent-map.ts';
-import { checkAdmitAgents, factoryRelease, httpTransport, listChatSurfaces, listModels, readCatalog, readLive, whoami, type FactoryTransport } from './factory.ts';
+import { checkAdmitAgents, factoryRelease, httpTransport, listChatSurfaces, readLive, whoami, type FactoryTransport } from './factory.ts';
+import { fleetSkillPackage } from './skill-package.ts';
 import { checkFinley, findEarlierAgents, renderEarlier, renderFinley, type FinleyCheck } from './setup-checks.ts';
 import { companyOf } from '../../fleet/company.ts';
 import { factoryCliKeychainKey, factoryCliSavedKey, savedSessionStored, savedSignInCandidates } from '../../fleet/auth.ts';
@@ -95,6 +96,15 @@ function definitionForArchie(definition: FleetDefinition): FleetDefinition {
       ...r,
       skills: r.skills.map((k) => k.id === 'epic-map' ? { id: INTENT_MAP_SKILL.id, version: INTENT_MAP_SKILL.version } : k),
     }),
+  };
+}
+
+/** The definition with Archie's intent-map skill at `version` (the copy whose package is registered), when given. */
+function withIntentMapVersion(definition: FleetDefinition, version: string | undefined): FleetDefinition {
+  if (!version) return definition;
+  return {
+    ...definition,
+    roles: definition.roles.map((r) => ({ ...r, skills: r.skills.map((k) => k.id === INTENT_MAP_SKILL.id ? { ...k, version } : k) })),
   };
 }
 
@@ -195,13 +205,12 @@ async function answersFor(o: FleetArgs, definition: FleetDefinition, transport: 
       agents: allRoles, repos: [], githubApps: {}, models: {}, chatSurfaces: [],
     };
   }
-  const catalog = await listModels(transport);
   const surfaces = await listChatSurfaces(transport, definition.chatSurfaces.map((s) => s.id));
   const prompts = ctx.prompts ?? {
     question: async () => { throw new UsageError('interactive questions need a terminal'); },
     write: (t: string) => out(io, t),
   };
-  return collectAnswers({ definition, catalog, surfaces, io: prompts, seed: o.company ? { company: o.company } : undefined });
+  return collectAnswers({ definition, surfaces, io: prompts, seed: o.company ? { company: o.company } : undefined });
 }
 
 async function confirmApply(o: FleetArgs, io: CommandIo, ctx: CommandCtx, writes: number): Promise<boolean> {
@@ -237,21 +246,28 @@ async function setupReport(transport: FactoryTransport, company: string, definit
   return { finley, text, agents, thanosSkills };
 }
 
-/** Open steps for skill adoptions the factory refused (cloud-deploy on a factory whose catalog does not have it). */
+/** Open steps for skill registrations and adoptions the factory refused (for example a version not yet approved). */
 function refusedSkillLines(steps: Array<{ kind: string; id: string; result: string; skill?: string }>): string {
-  const lines = steps.filter((st) => st.kind === 'skill-adopt' && st.result.startsWith('refused')).map((st) => {
+  const lines = steps.filter((st) => (st.kind === 'skill-adopt' || st.kind === 'skill-register') && st.result.startsWith('refused')).map((st) => {
     const why = st.result.slice('refused '.length).replace(/^\(|\)$/g, '');
-    if (st.skill === INTENT_MAP_SKILL.id) {
-      return `Open step: the factory refused the intent-map skill adoption on ${st.id} (${why}). Register and approve intent-map in the factory catalog, then run factory fleet upgrade. Until then, Archie gets the intent map skill from the Product Portal with each PRD.`;
+    if (st.kind === 'skill-register') {
+      return `Open step: the factory did not register the ${st.id} skill package (${why}). Register it with factory skill register, then run factory fleet upgrade.`;
     }
-    return `Open step: the factory refused the cloud-deploy skill adoption on ${st.id} (${why}). Register and approve cloud-deploy in the factory catalog, then run factory fleet upgrade. Thanos's cloud-neutral provisioning and deploy stay the thanos/ commands.`;
+    const after = 'Once a factory admin approves it in the skill catalog (factory skill approve, after its checks pass), run factory fleet upgrade.';
+    if (st.skill === INTENT_MAP_SKILL.id) {
+      return `Open step: the factory refused the intent-map skill adoption on ${st.id} (${why}). ${after} Until then, Archie gets the intent map skill from the Product Portal with each PRD.`;
+    }
+    if (st.skill === 'cloud-deploy') {
+      return `Open step: the factory refused the cloud-deploy skill adoption on ${st.id} (${why}). ${after} Thanos's cloud-neutral provisioning and deploy stay the thanos/ commands.`;
+    }
+    return `Open step: the factory refused the ${st.skill} skill adoption on ${st.id} (${why}). ${after}`;
   });
   return lines.length ? `${lines.join('\n')}\n` : '';
 }
 
-function setupExit(code: number, finley: FinleyCheck, agentsMissingModel: boolean): number {
+function setupExit(code: number, finley: FinleyCheck): number {
   if (code !== EXIT.ok && code !== EXIT.parked) return code;
-  if (finley.status !== 'available' || agentsMissingModel) return EXIT.check;
+  if (finley.status !== 'available') return EXIT.check;
   return code;
 }
 
@@ -300,17 +316,15 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   err(io, `Signed in as ${admit.actor}; admit-agents check passed.\n`);
   const cloud = await detectCloud({ transport, factoryUrl: factory, given: o.cloud, env: ctx.env });
 
-  const definition = definitionForCloud(await resolveDefinition(o, record, factory, ctx.env), cloud.cloud);
   const intentMap = await prepareIntentMap(ctx.env ?? process.env);
+  // Archie adopts the intent-map version whose package the install registers: the version of the copy in use, which
+  // an automatic update can move past the version the definition was published with.
+  const definition = withIntentMapVersion(definitionForCloud(await resolveDefinition(o, record, factory, ctx.env), cloud.cloud), intentMap.packageFile ? intentMap.resolution.copy.version : undefined);
   const answersRaw = await answersFor(o, definition, transport, io, ctx, record, factory);
   const answers: Answers = { ...answersRaw, agents: definition.roles.map((r) => r.role) };
   const ids = selectedRoles(definition, answers).map((r) => agentId(answers.company, r.role));
   const { live, catalog } = await readLive(transport, ids);
-  const { defaultModel } = await readCatalog(transport).catch(() => ({ defaultModel: undefined }));
-  const plan = planFleet({
-    definition, answers, catalog, live, lastApplied: record?.lastApplied, factory, actor: admit.actor,
-    defaultModel, autoModels: true,
-  });
+  const plan = planFleet({ definition, answers, catalog, live, lastApplied: record?.lastApplied, factory, actor: admit.actor });
   const report: Record<string, unknown> = { command: o.command, plan };
   const appPermissions = checkAppPermissions(definition, answers.company, live, { createsMissingAgents: true });
   if (!o.json) out(io, renderPlan(plan));
@@ -352,7 +366,14 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   // Tokens that must never appear in printed factory error text: the environment tokens and a saved sign-in.
   const envForTokens = ctx.env ?? process.env;
   const tokensInUse = [envForTokens.FACTORY_TOKEN, envForTokens.FACTORY_OPERATOR_TOKEN, savedSignInToken(factory, envForTokens), savedFactoryLoginKeyWithPrefix(factory, envForTokens), ...(ctx.tokens ?? [])];
-  const applied = await applyFleet({ plan, transport, lastApplied: record?.lastApplied, tokens: tokensInUse });
+  // The intent map skill's package is built from the copy in use (installer/src/intent-map.ts); the others are the
+  // fleet's skills/<id> folders (installer/src/skill-package.ts).
+  const archieIntentMap = definition.roles.flatMap((r) => r.skills).find((k) => k.id === INTENT_MAP_SKILL.id);
+  const builtPackages: Record<string, string> = intentMap.packageFile && archieIntentMap ? { [`${INTENT_MAP_SKILL.id}@${archieIntentMap.version}`]: intentMap.packageFile } : {};
+  const applied = await applyFleet({
+    plan, transport, lastApplied: record?.lastApplied, tokens: tokensInUse,
+    skillPackage: (skill) => fleetSkillPackage(skill, builtPackages),
+  });
   report.apply = applied;
   if (!o.json) out(io, `\nApply: ${applied.status}${applied.reason ? ` (${applied.reason})` : ''}\n`);
   if (applied.status === 'failed' || applied.status === 'refused') {
@@ -385,7 +406,8 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   const refused = refusedSkillLines(applied.steps);
   report.setup = { finley: setup.finley, agents: setup.agents };
   report.cloud = cloud;
-  code = setupExit(code, setup.finley, setup.agents.some((a) => !a.model));
+  // A missing model is an open step for guided setup (plan.ts), not a failed install.
+  code = setupExit(code, setup.finley);
   if (ctx.oneCommand) {
     ctx.oneCommand.say(oneCommandSummary(factory, admit.actor, applied.status, applied.humanSteps, `${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${renderThanosCloudCredentials(thanosCreds)}${refused}${intentMap.line}${intentMap.packageLine}\n${setup.text}${renderAppPermissions(appPermissions)}`, code, anyAppPermissionsMissing(appPermissions)));
     ctx.oneCommand.onResult?.({ code, company: answers.company });
