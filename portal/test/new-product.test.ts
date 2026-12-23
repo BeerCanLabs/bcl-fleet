@@ -342,7 +342,8 @@ test('HTTP confirm no longer creates a repo from the portal', async () => {
     const bareBase = `http://127.0.0.1:${(bare.address() as AddressInfo).port}`;
     try {
       const plan = await (await fetch(bareBase + '/api/setup/new-product/plan?name=Widget%20Shop')).json() as { missing: string[] };
-      assert.deepEqual(plan.missing, ['github_org', 'repo_name_rule', 'board_title_rule']);
+      // The fleet defaults fill the repo naming and board naming rules, so only the GitHub organization is missing.
+      assert.deepEqual(plan.missing, ['github_org']);
     } finally { bare.close(); }
   } finally { server.close(); }
 });

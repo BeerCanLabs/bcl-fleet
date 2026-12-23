@@ -10,6 +10,8 @@ import {
   missingNewProductSettings,
   missingSettingsMessage,
   validateSettings,
+  withFleetDefaults,
+  withoutFleetDefaults,
   wordmarkText,
 } from '../src/admin/schema.ts';
 import { FileAdminSettingsStore, InMemoryAdminSettingsStore } from '../src/admin/store.ts';
@@ -32,18 +34,16 @@ const complete = fillSettings({
   },
 });
 
-test('empty settings are valid to save and name every required field as missing', () => {
+test('empty settings are valid to save and name only what the fleet cannot decide as missing', () => {
   assert.deepEqual(validateSettings(EMPTY_SETTINGS), []);
   const missing = missingNewProductSettings(EMPTY_SETTINGS);
+  // Environment, repo naming rule and board naming rule have fleet defaults, so they are never missing.
   assert.deepEqual(missing.map((m) => m.label), [
     'Company name',
     'Cloud target',
     'Cloud region',
-    'Cloud environment',
     'GitHub organization for new repos',
-    'Repo naming rule',
     'Board tool',
-    'Board naming rule',
   ]);
   assert.match(missingSettingsMessage(missing), /Company name/);
   assert.match(missingSettingsMessage(missing), /Cloud target/);
@@ -250,4 +250,65 @@ test('the old admin settings form address leads a fleet admin to the guided chat
   try {
     assert.equal((await fetch(denied.base + '/ui/admin/settings', { headers: { cookie: denied.cookie }, redirect: 'manual' })).status, 403);
   } finally { denied.server.close(); }
+});
+
+test('the fleet defaults fill only empty settings, and a plan from just the asked answers uses them', () => {
+  const asked = fillSettings({
+    company_name: 'Acme',
+    cloud: { target: 'aws', region: 'us-east-1' },
+    new_product: { github_org: 'acme', backlog_tool: 'github' },
+  });
+  const d = withFleetDefaults(asked);
+  assert.equal(d.cloud.environment, 'dev');
+  assert.equal(d.new_product.repo_name_rule, '{scope_id}');
+  assert.equal(d.new_product.repo_visibility, 'private');
+  assert.equal(d.new_product.repo_template, '', 'new repos start empty');
+  assert.equal(d.new_product.base_branch, '', "the new repo's default branch");
+  assert.deepEqual(d.new_product.required_checks, [], 'no extra required checks');
+  assert.equal(d.new_product.board_title_rule, '{name}');
+  assert.deepEqual(d.new_product.board_columns, ['Backlog', 'Ready', 'In progress', 'In review', 'Done']);
+  assert.equal(d.new_product.board_template_project, '');
+  assert.equal(d.new_product.jira_project_key_rule, '{SCOPE}');
+  assert.equal(asked.new_product.repo_name_rule, '', 'the saved settings are not changed');
+  assert.deepEqual(missingNewProductSettings(asked), []);
+  const plan = newProductPlan(asked, { name: 'Widget Shop', scope_id: 'widget-shop' });
+  assert.equal(plan.configured, true);
+  if (plan.configured) {
+    assert.equal(plan.repo, 'acme/widget-shop');
+    assert.equal(plan.visibility, 'private');
+    assert.equal(plan.title, 'Widget Shop');
+    assert.deepEqual(plan.columns, ['Backlog', 'Ready', 'In progress', 'In review', 'Done']);
+  }
+  // Saved values stay as they are.
+  const saved = withFleetDefaults(fillSettings({ ...asked, cloud: { ...asked.cloud, environment: 'devspace' }, new_product: { ...asked.new_product, repo_name_rule: 'app-{scope_id}', board_columns: ['Todo', 'Done'] } }));
+  assert.equal(saved.cloud.environment, 'devspace');
+  assert.equal(saved.new_product.repo_name_rule, 'app-{scope_id}');
+  assert.deepEqual(saved.new_product.board_columns, ['Todo', 'Done']);
+});
+
+test('a setting equal to its fleet default is saved empty, so a later change to the defaults reaches the fleet', () => {
+  const out = withoutFleetDefaults({
+    company_name: 'Acme',
+    cloud: { target: 'aws', region: 'us-east-1', environment: 'dev' },
+    new_product: {
+      github_org: 'acme', repo_name_rule: '{scope_id}', repo_visibility: 'private', board_title_rule: '{name}',
+      board_columns: ['Backlog', 'Ready', 'In progress', 'In review', 'Done'], jira_project_key_rule: '{SCOPE}', backlog_tool: 'github',
+    },
+  }) as ReturnType<typeof fillSettings>;
+  assert.equal(out.cloud.environment, '');
+  assert.equal(out.new_product.repo_name_rule, '');
+  assert.equal(out.new_product.repo_visibility, '');
+  assert.equal(out.new_product.board_title_rule, '');
+  assert.deepEqual(out.new_product.board_columns, []);
+  assert.equal(out.new_product.jira_project_key_rule, '');
+  assert.equal(out.new_product.github_org, 'acme', 'asked settings are kept');
+  const back = withFleetDefaults(fillSettings(out));
+  assert.equal(back.cloud.environment, 'dev');
+  assert.deepEqual(back.new_product.board_columns, ['Backlog', 'Ready', 'In progress', 'In review', 'Done']);
+  // A value the admin chose is kept, and anything that is not an object is left for validation to refuse.
+  const chosen = withoutFleetDefaults({ cloud: { environment: 'devspace' }, new_product: { repo_name_rule: 'app-{scope_id}', board_columns: ['Todo', 'Done'] } }) as ReturnType<typeof fillSettings>;
+  assert.equal(chosen.cloud.environment, 'devspace');
+  assert.equal(chosen.new_product.repo_name_rule, 'app-{scope_id}');
+  assert.deepEqual(chosen.new_product.board_columns, ['Todo', 'Done']);
+  assert.equal(withoutFleetDefaults(null), null);
 });

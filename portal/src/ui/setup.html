@@ -54,6 +54,9 @@
     .recap dl{display:grid;grid-template-columns:130px 1fr;gap:6px 12px;margin:0 0 12px}
     .recap dt{color:#8fd8cd;font-size:14px}
     .recap dd{margin:0}
+    .recap details.advanced{margin:0 0 12px;border-top:1px solid rgba(56,189,248,.14);padding-top:8px}
+    .recap details.advanced summary{cursor:pointer;color:#8fd8cd;font-weight:600;margin-bottom:8px}
+    .recap details.advanced p{margin:0 0 8px;color:#9fb9c4;font-size:14px}
     .save{background:#14b8a6;color:#04131c;border:0;border-radius:10px;padding:10px 22px;font-weight:700;font-size:15px;cursor:pointer}
     .answers{padding:12px 148px 14px 18px;border-top:1px solid rgba(56,189,248,.14);min-height:64px}
     .answers:empty{display:none}
@@ -101,6 +104,7 @@
           <li data-fleet="agents">Agents running with LLM access</li>
           <li data-fleet="finley">Chuck Finley available</li>
           <li data-fleet="github-apps">GitHub App per agent</li>
+          <li data-fleet="github-org">Fleet can reach the GitHub organization</li>
           <li data-fleet="thanos">Thanos cloud credentials</li>
           <li data-fleet="tessa">Tessa test infrastructure</li>
         </ul>

@@ -78,8 +78,8 @@ import { FactoryGitHubApps } from './github/factory-installations.ts';
 import { assertNoSecrets } from './secrets/detect.ts';
 import { type AdminSettingsStore, FileAdminSettingsStore, InMemoryAdminSettingsStore } from './admin/store.ts';
 import { MemoryFleetSettingsStore, type FleetSettingsStore } from './setup/settings.ts';
-import { fillSettings } from './admin/schema.ts';
-import { configuredAppsText, fleetReadiness, setupChoices, type ReadinessItem } from './setup/guided.ts';
+import { fillSettings, withFleetDefaults, withoutFleetDefaults } from './admin/schema.ts';
+import { configuredAppsText, fleetReadiness, orgAccessNotChecked, setupChoices, type ReadinessItem } from './setup/guided.ts';
 import { FactoryReadiness } from './setup/factory-readiness.ts';
 import { fleetStateDir, productEnvironmentView, saveProductEnvironment, thanosAndTessaReadiness } from './setup/thanos-env.ts';
 import type { EnvironmentRecord } from '../../thanos/src/record.ts';
@@ -249,6 +249,7 @@ const FLOW_MASCOT = readFileSync(new URL('./ui/flow-mascot.webp', import.meta.ur
 
 const HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9._@:-]{0,99}$/;
 const SCOPE_RE = /^[a-z0-9][a-z0-9-]*$/;
+const GITHUB_ORG_RE = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 
 /** The largest request body the portal reads. */
 const MAX_BODY_BYTES = 512_000;
@@ -1021,7 +1022,8 @@ export function createPortal(deps: PortalDeps) {
       const guidedLinks = (page: string) => (factoryUrl ? page.replaceAll('href="/">', 'href="/ui/setup">') : page);
       const html = (r: ServerResponse, status: number, page: string, headers: Record<string, string | string[]> = {}) =>
         sendHtml(r, status, guidedLinks(session && !page.includes('<h1>Sign in</h1>') ? withSignOut(page, session.principal) : page), headers);
-      const settings = await adminStore.get();
+      // The fleet's opinionated defaults fill every empty defaulted setting; saved values stay as they are.
+      const settings = withFleetDefaults(await adminStore.get());
       const admin = Boolean(session) && await isAdmin(req);
   const stateDir = deps.fleetStateDir ?? fleetStateDir();
   // Readiness list with Thanos and Tessa from the real checks (#108, #111).
@@ -1032,10 +1034,10 @@ export function createPortal(deps: PortalDeps) {
     const items = fleetReadiness(st, deps.apps);
     const ids = (await deps.registry.list()).map((p) => p.productId).sort();
     const real = await thanosAndTessaReadiness(stateDir, ids, deps.thanosCredentialCheck);
-    const fleet = factoryReadiness ? await factoryReadiness.itemsFor(session, configuredAppsText(deps.apps)) : null;
+    const fleet = factoryReadiness ? await factoryReadiness.itemsFor(session, configuredAppsText(deps.apps), st.new_product.github_org) : null;
     return items.map((i) => (i.id === 'thanos' ? real.thanos : i.id === 'tessa' ? real.tessa
       : fleet && i.id === 'agents' ? fleet.agents : fleet && i.id === 'finley' ? fleet.finley
-      : fleet && i.id === 'github-apps' ? fleet.githubApps : i));
+      : fleet && i.id === 'github-apps' ? fleet.githubApps : fleet && i.id === 'github-org' ? fleet.githubOrg : i));
   };
       const defaults = async () => (await deps.newProductDefaults?.()) ?? defaultsFromAdmin(settings);
 
@@ -1242,7 +1244,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             newProductConfigured: plan.configured,
             missing: plan.configured ? [] : plan.missing.filter((m) => m.key !== 'name'),
             choices: setupChoices(products, settings, session.principal, await knownPeople.list(), Boolean(factoryUrl)),
-            ...(admin ? { settings, readiness: await readinessFor(settings, session) } : {}),
+            ...(admin ? { productCount: products.length, settings, readiness: await readinessFor(settings, session) } : {}),
           });
         }
         if (url.pathname === '/portal-api/fleet-settings') {
@@ -1250,8 +1252,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           if (req.method === 'GET') return send(res, 200, { settings, readiness: await readinessFor(settings, session) });
           if (req.method === 'PUT') {
             try {
-              const saved = await adminStore.put(await jsonBody(req), session.principal);
-              return send(res, 200, { settings: saved, readiness: await readinessFor(saved, session) });
+              const saved = await adminStore.put(withoutFleetDefaults(await jsonBody(req)), session.principal);
+              return send(res, 200, { settings: withFleetDefaults(saved), readiness: await readinessFor(withFleetDefaults(saved), session) });
             } catch (err) {
               const e = err as { code?: string; errors?: string[]; message?: string };
               if (e.code === 'settings_invalid' || e.code === 'secret_rejected') {
@@ -1261,6 +1263,17 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             }
           }
           return send(res, 405, { error: 'method_not_allowed' });
+        }
+        // Whether the fleet can reach a GitHub organization, checked through the fleet's GitHub Apps in the factory
+        // (docs/guided-setup.md, "The fleet admin's GitHub organization is checked through the fleet's GitHub Apps").
+        if (req.method === 'GET' && url.pathname === '/portal-api/github-org-access') {
+          if (!admin) return send(res, 403, { error: 'forbidden', errors: ['only a fleet admin can check the fleet\'s GitHub organization'] });
+          const org = (url.searchParams.get('org') ?? '').trim();
+          if (!GITHUB_ORG_RE.test(org)) return send(res, 400, { error: 'validation_failed', errors: ['The GitHub organization should be just its name, like acme.'] });
+          const item = factoryReadiness
+            ? await factoryReadiness.orgAccessFor(session, org)
+            : orgAccessNotChecked(org, `this portal is not pointed at a factory, and the fleet reaches GitHub only through its GitHub Apps there.`);
+          return send(res, 200, { org, item });
         }
         // Thanos environment for a product, recorded from guided setup (#108). Fleet admin only.
         if (parts[1] === 'thanos-environments' && parts[2] && parts.length === 3) {
@@ -1682,7 +1695,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (!admin) return send(res, 403, { error: 'forbidden', errors: ['only a fleet admin can read or change the settings'] });
         if (req.method === 'GET') return send(res, 200, settings);
         if (req.method === 'PUT') {
-          const saved = await adminStore.put(await jsonBody(req), session.principal);
+          const saved = await adminStore.put(withoutFleetDefaults(await jsonBody(req)), session.principal);
           return send(res, 200, saved);
         }
         return send(res, 404, { error: 'not_found' });

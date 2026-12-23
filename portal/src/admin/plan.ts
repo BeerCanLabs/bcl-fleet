@@ -6,6 +6,7 @@ import {
   missingNewProductSettings,
   missingSettingsMessage,
   type MissingSetting,
+  withFleetDefaults,
 } from './schema.ts';
 
 export interface NewProductPlanInput {
@@ -51,7 +52,8 @@ function repoNameFromRule(rule: string, ids: { scope_id: string; name: string })
 }
 
 /** Plan the repo, board and cloud defaults for a brand-new product, or name every missing setting. */
-export function newProductPlan(settings: FleetAdminSettings, input: NewProductPlanInput): NewProductPlan {
+export function newProductPlan(saved: FleetAdminSettings, input: NewProductPlanInput): NewProductPlan {
+  const settings = withFleetDefaults(saved);
   const name = String(input.name ?? '').trim();
   const scope_id = (input.scope_id && String(input.scope_id).trim()) || slugify(name);
   const missing = missingNewProductSettings(settings);

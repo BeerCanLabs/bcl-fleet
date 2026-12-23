@@ -4,7 +4,7 @@
 (function () {
   var REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
   var HANDLE = /^[A-Za-z0-9][A-Za-z0-9._@:-]{0,99}$/;
-  var ORG = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+  var ORG = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
   var SLUG = /^[a-z][a-z0-9-]{0,62}$/;
   var BRANCH = /^[A-Za-z0-9][A-Za-z0-9._\/-]{0,99}$/;
   var BOARD = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/projects\/[1-9][0-9]{0,8}$/;
@@ -23,6 +23,7 @@
   var ctx = null;
   var a = freshProduct();
   var f = null; // fleet configuration draft (admin only)
+  var fBase = null; // the saved settings, as JSON, that the draft started from
   var step = null, sub = null, busy = false, changing = false;
 
   function freshProduct() {
@@ -186,7 +187,7 @@
   }
   function storeKey() { return 'portal-setup:' + ((ctx && ctx.principal) || ''); }
   function saveAnswers() {
-    try { sessionStorage.setItem(storeKey(), JSON.stringify({ a: a, step: step, sub: sub, f: f })); } catch (e) { /* private mode */ }
+    try { sessionStorage.setItem(storeKey(), JSON.stringify({ a: a, step: step, sub: sub, f: f, fBase: fBase })); } catch (e) { /* private mode */ }
   }
   function loadAnswers() {
     try { return JSON.parse(sessionStorage.getItem(storeKey()) || 'null'); } catch (e) { return null; }
@@ -231,15 +232,54 @@
   }
   var DRAFT_LABELS = { 'already-adopted': 'Already adopted DRAFT', 'want-to-adopt': 'Want to adopt DRAFT', 'no-draft': 'No DRAFT' };
 
+  // The fleet's opinionated defaults (docs/guided-setup.md, "Fleet defaults and Advanced options"). The chat asks only
+  // what the fleet can't decide; everything else starts from these and can be changed under Advanced options in the
+  // recap. Saved values stay as they are: only an empty setting is filled. The server applies the same defaults.
+  var FLEET_DEFAULTS = {
+    environment: 'dev', repo_name_rule: '{scope_id}', repo_visibility: 'private', board_title_rule: '{name}',
+    board_columns: ['Backlog', 'Ready', 'In progress', 'In review', 'Done'], jira_project_key_rule: '{SCOPE}',
+  };
+  function applyFleetDefaults(s) {
+    if (!s.cloud) s.cloud = { target: '', region: '', environment: '' };
+    if (!s.new_product) s.new_product = {};
+    if (!s.draft) s.draft = { answer: '', drafting_table: '' };
+    var n = s.new_product;
+    if (!s.cloud.environment) s.cloud.environment = FLEET_DEFAULTS.environment;
+    if (!n.repo_name_rule) n.repo_name_rule = FLEET_DEFAULTS.repo_name_rule;
+    if (!n.repo_visibility) n.repo_visibility = FLEET_DEFAULTS.repo_visibility;
+    if (!n.board_title_rule) n.board_title_rule = FLEET_DEFAULTS.board_title_rule;
+    if (!n.board_columns || !n.board_columns.length) n.board_columns = FLEET_DEFAULTS.board_columns.slice();
+    if (!n.jira_project_key_rule) n.jira_project_key_rule = FLEET_DEFAULTS.jira_project_key_rule;
+    if (!n.required_checks) n.required_checks = [];
+    return s;
+  }
+
+  // A setting equal to its fleet default is saved empty, so a later change to the defaults reaches this fleet too.
+  // The server fills empty settings from the defaults when it reads them (withFleetDefaults).
+  function withoutFleetDefaults(s) {
+    var n = s.new_product || {};
+    if (s.cloud && s.cloud.environment === FLEET_DEFAULTS.environment) s.cloud.environment = '';
+    ['repo_name_rule', 'repo_visibility', 'board_title_rule', 'jira_project_key_rule'].forEach(function (k) {
+      if (n[k] === FLEET_DEFAULTS[k]) n[k] = '';
+    });
+    if ((n.board_columns || []).join('|') === FLEET_DEFAULTS.board_columns.join('|')) n.board_columns = [];
+    return s;
+  }
+
+  // The questions the chat asks: only what the fleet can't decide.
   function fleetQuestions() {
-    var q = ['company', 'cloud', 'region', 'environment', 'org', 'repoRule', 'visibility', 'template', 'branch', 'checks', 'boardTool'];
-    var tool = f.new_product.backlog_tool;
-    if (tool === 'jira') q.push('jiraKey');
-    else q.push('boardTitle', 'boardColumns', 'boardCopy');
-    q.push('draft');
+    var q = ['company', 'cloud', 'region', 'org', 'boardTool', 'draft'];
     if (f.draft.answer === 'already-adopted' || f.draft.answer === 'want-to-adopt') q.push('draftingTable');
     return q;
   }
+  // The fleet defaults, shown under Advanced options in the recap and never asked unless the admin picks Change.
+  function advancedQuestions() {
+    var q = ['environment', 'repoRule', 'visibility', 'template', 'branch', 'checks'];
+    if (f.new_product.backlog_tool === 'jira') q.push('jiraKey');
+    else q.push('boardTitle', 'boardColumns', 'boardCopy');
+    return q;
+  }
+  var openAdvanced = false;
   function fleetNext(after) {
     if (changing) { changing = false; return fleetRecap(); }
     var qs = fleetQuestions();
@@ -270,7 +310,7 @@
   function pickQuestion(key, path, text, options, name) {
     return {
       ask: function () {
-        say(text);
+        say(typeof text === 'function' ? text() : text);
         var cur = get(path);
         var list = keepButton(cur, name && name.keepLabel ? name.keepLabel(cur) : cur, function () { fleetNext(key); });
         options().forEach(function (o) {
@@ -285,9 +325,65 @@
     };
   }
   function listPick(values, go, exclude) {
-    return (values || []).filter(function (v) { return v && v !== exclude; }).map(function (v) {
+    return (values || []).filter(function (v) { return v && exclude.indexOf(v) < 0; }).map(function (v) {
       return { label: v, value: v, go: function () { go(v); } };
     });
+  }
+
+  // Plain words for each rule, with an example for a product named "Widget Shop" (ID widget-shop). Never a raw rule.
+  function repoExample(rule) {
+    return expand(rule, 'widget-shop', 'Widget Shop').replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '');
+  }
+  function repoRuleText(rule) {
+    if (!rule) return '(not set)';
+    var ex = repoExample(rule);
+    if (rule === '{scope_id}') return 'Repos are named after the product ID, e.g. ' + ex;
+    if (rule === '{name}') return 'Repos are named after the product name, e.g. ' + ex;
+    var parts = String(rule).split('{scope_id}');
+    if (parts.length === 2 && rule.indexOf('{name}') < 0) {
+      var around = [];
+      if (parts[0]) around.push('"' + parts[0] + '" in front');
+      if (parts[1]) around.push('"' + parts[1] + '" after');
+      return 'Repos are named after the product ID with ' + around.join(' and ') + ', e.g. ' + ex;
+    }
+    return 'Repos are named like ' + ex + ' for a product called Widget Shop';
+  }
+  function boardTitleText(rule) {
+    if (!rule) return '(not set)';
+    var ex = expand(rule, 'widget-shop', 'Widget Shop');
+    if (rule === '{name}') return 'Boards are named after the product, e.g. "' + ex + '"';
+    if (rule === '{scope_id}') return 'Boards are named after the product ID, e.g. "' + ex + '"';
+    return 'Boards are named like "' + ex + '" for a product called Widget Shop';
+  }
+  function jiraKeyText(rule) {
+    if (!rule) return '(not set)';
+    var ex = expand(rule, 'widget-shop', 'Widget Shop');
+    if (rule === '{SCOPE}') return 'Jira keys are the product ID in capitals, e.g. ' + ex;
+    if (rule === '{scope_id}') return 'Jira keys are the product ID, e.g. ' + ex;
+    return 'Jira keys look like ' + ex + ' for a product called Widget Shop';
+  }
+  var MERGE_GATE = "The fleet's own merge gate still applies: Rev's review, the jury's tally, and whatever CI the repo runs.";
+
+  // A repo answer: owner/name as given, or a bare name, which goes in the configured GitHub organization.
+  var BARE_REPO = /^[A-Za-z0-9_.-]+$/;
+  function repoIn(v) {
+    var s = String(v || '').trim();
+    if (REPO.test(s)) return s;
+    var org = f && f.new_product ? f.new_product.github_org : '';
+    if (org && BARE_REPO.test(s)) return org + '/' + s;
+    return '';
+  }
+  function repoProblem(example) {
+    return function (v) {
+      if (repoIn(v)) return '';
+      var org = f.new_product.github_org;
+      return org ? 'Enter a repo name, like ' + example + ', or owner/name.' : 'Enter owner/name, like acme/' + example + '.';
+    };
+  }
+  function draftingTableDefault() {
+    var org = f.new_product.github_org;
+    var slug = slugify(f.company_name) || slugify(org);
+    return org && slug ? org + '/' + slug + '-drafting-table' : '';
   }
 
   var FLEET = {};
@@ -304,7 +400,7 @@
     var before = f.cloud.target;
     f.cloud.target = c;
     if (before !== c && f.cloud.region && REGIONS[c] && REGIONS[c].indexOf(f.cloud.region) < 0) {
-      changing = false;
+      // A change from the recap goes back to the recap once the region is answered.
       f.cloud.region = '';
       return askFleet('region');
     }
@@ -328,60 +424,137 @@
     var t = f.cloud.target;
     return (REGIONS[t] || [].concat(REGIONS.aws, REGIONS.gcp)).map(function (r) { return { label: r, value: r }; });
   }, { field: 'Another region', check: function (v) { return SLUG.test(v) ? '' : 'A region is a lowercase slug, like us-east-1.'; } });
-  FLEET.environment = pickQuestion('environment', 'cloud.environment', 'What is the default environment name for new products?', function () {
-    return ['devspace', 'dev', 'test', 'staging', 'prod'].map(function (e) { return { label: e, value: e }; });
-  }, { field: 'Another environment name', check: function (v) { return SLUG.test(v) ? '' : 'An environment name is a lowercase slug, like devspace.'; } });
+
+  // After the admin names the organization, check that the fleet can reach it, through the fleet's GitHub Apps in the
+  // factory (docs/guided-setup.md, "The fleet admin's GitHub organization is checked through the fleet's GitHub Apps").
+  // Access is never claimed unless the factory confirmed it.
+  // The organization is written into the answers only once it is accepted: after the check, or "Use anyway".
+  // A drafting table in the old organization is cleared, and the new organization's one is proposed again.
+  function commitOrg(v) {
+    var before = f.new_product.github_org;
+    f.new_product.github_org = v;
+    var table = f.draft.drafting_table || '';
+    var moved = !!before && before.toLowerCase() !== v.toLowerCase() && table.split('/')[0].toLowerCase() === before.toLowerCase();
+    if (moved) f.draft.drafting_table = '';
+    var adopted = f.draft.answer === 'already-adopted' || f.draft.answer === 'want-to-adopt';
+    // From the recap, go straight to the drafting table again; on the first pass it is asked later anyway.
+    if (moved && adopted && changing) return askFleet('draftingTable');
+    fleetNext('org');
+  }
+  async function orgChosen(v) {
+    busy = true;
+    clearAnswers();
+    var r = await api('GET', '/portal-api/github-org-access?org=' + encodeURIComponent(v));
+    busy = false;
+    var item = r.status === 200 && r.body ? r.body.item : null;
+    if (!item) {
+      say('I couldn\'t check ' + v + ' just now. The readiness list checks it again after you save.');
+      return commitOrg(v);
+    }
+    if (item.state === 'ready') {
+      say('The fleet can reach ' + v + ': every fleet agent\'s GitHub App is installed on the whole organization.');
+      return commitOrg(v);
+    }
+    var why = String(item.detail || '').replace(/^Not (checked|ready)( yet)?: /, '');
+    if (item.state === 'not-ready') {
+      say('The fleet can\'t reach ' + v + ' yet: ' + why, { cls: 'warn' });
+      say('Check the name. If it is right, install the fleet\'s GitHub Apps on all of ' + v + '.');
+      chips([
+        { label: 'Use "' + v + '" anyway', go: function () { commitOrg(v); } },
+        { label: 'Enter another organization', go: function () { askFleet('org'); } },
+      ]);
+      markAsk();
+      return;
+    }
+    say(/^I'll check/.test(why) ? why : 'I can\'t confirm that the fleet can reach ' + v + ' yet: ' + why + ' The readiness list shows it.');
+    commitOrg(v);
+  }
   FLEET.org = {
     ask: function () {
       say('In which GitHub organization should new products\' repos be created?');
       var cur = f.new_product.github_org;
-      var list = keepButton(cur, '', function () { fleetNext('org'); });
-      list = list.concat(listPick(ctx.choices.orgs, function (v) { f.new_product.github_org = v; fleetNext('org'); }, cur));
+      var list = keepButton(cur, '', function () { return orgChosen(cur); });
+      list = list.concat(listPick(ctx.choices.orgs, function (v) { return orgChosen(v); }, [cur]));
       chips(list);
       nameField({ label: ctx.choices.orgs.length ? 'Another organization' : 'GitHub organization', check: function (v) { return ORG.test(v) ? '' : 'Just the organization name, like acme.'; },
-        go: function (v) { f.new_product.github_org = v; fleetNext('org'); } });
+        go: function (v) { return orgChosen(v); } });
       markAsk();
     },
   };
+  FLEET.boardTool = pickQuestion('boardTool', 'new_product.backlog_tool', 'Where does a new product\'s backlog live?', function () {
+    return [{ label: 'GitHub Projects', value: 'github' }, { label: 'Jira', value: 'jira' }];
+  }, { keepLabel: function (v) { return v === 'jira' ? 'Jira' : 'GitHub Projects'; } });
+  // Picking a DRAFT answer that needs a drafting table always goes on to the drafting table, even from a Change.
+  function needsDraftingTable() { if (!f.draft.drafting_table) changing = false; }
+  FLEET.draft = pickQuestion('draft', 'draft.answer', 'Does this company use DRAFT (the Deployable Reference Architecture Framework Toolkit)?', function () {
+    return [
+      { label: 'Already adopted DRAFT', value: 'already-adopted', after: needsDraftingTable },
+      { label: 'Want to adopt DRAFT', value: 'want-to-adopt', after: needsDraftingTable },
+      { label: 'No DRAFT', value: 'no-draft', after: function () { f.draft.drafting_table = ''; } },
+    ];
+  }, { keepLabel: function (v) { return DRAFT_LABELS[v] || v; } });
+  FLEET.draftingTable = {
+    ask: function () {
+      var proposal = draftingTableDefault();
+      var cur = f.draft.drafting_table;
+      var bare = proposal ? proposal.split('/')[1] : 'drafting-table';
+      var want = f.draft.answer === 'want-to-adopt';
+      if (want) {
+        say('DRAFT keeps its architecture work in a repo called the drafting table.'
+          + (proposal ? ' I suggest ' + proposal + '.' : ' Which repo should it be?'));
+      } else {
+        say('Which repo holds the company\'s drafting table?');
+      }
+      var done = function (v) { f.draft.drafting_table = v; fleetNext('draftingTable'); };
+      var list = [];
+      if (cur && cur !== proposal) list = keepButton(cur, '', function () { fleetNext('draftingTable'); });
+      if (proposal) list.push({ label: (cur === proposal ? 'Keep "' : 'Use "') + proposal + '"', value: proposal, cls: 'primary', go: function () { done(proposal); } });
+      if (!want) list = list.concat(listPick(ctx.choices.repos, done, [cur, proposal]));
+      chips(list);
+      nameField({ label: want ? 'Another repo name' : 'Repo name', repo: true, check: repoProblem(bare),
+        go: function (v) { done(repoIn(v)); } });
+      markAsk();
+    },
+  };
+
+  // ---- Advanced options: reached only from Change in the recap.
+  FLEET.environment = pickQuestion('environment', 'cloud.environment', 'Which environment name should new products use?', function () {
+    return ['dev', 'devspace', 'test', 'staging', 'prod'].map(function (e) { return { label: e, value: e }; });
+  }, { field: 'Another environment name', check: function (v) { return SLUG.test(v) ? '' : 'An environment name is a lowercase slug, like dev.'; } });
   FLEET.repoRule = pickQuestion('repoRule', 'new_product.repo_name_rule', 'How should new repos be named?', function () {
-    return [['{scope_id}', 'Product ID'], ['app-{scope_id}', 'app- prefix'], ['{name}', 'Product name']].map(function (r) {
-      return { label: r[1] + ': ' + expand(r[0], 'widget-shop', 'widget-shop').toLowerCase() + ' (rule ' + r[0] + ')', value: r[0] };
-    });
-  });
-  FLEET.visibility = pickQuestion('visibility', 'new_product.repo_visibility', 'How visible should new repos be?', function () {
+    return ['{scope_id}', 'app-{scope_id}', '{name}'].map(function (r) { return { label: repoRuleText(r), value: r }; });
+  }, { keepLabel: repoRuleText });
+  FLEET.visibility = pickQuestion('visibility', 'new_product.repo_visibility', 'Who should see new repos?', function () {
     return [{ label: 'Private', value: 'private' }, { label: 'Internal', value: 'internal' }, { label: 'Public', value: 'public' }];
   });
   FLEET.template = {
     ask: function () {
-      say('Should new repos start from a template?');
+      say('New repos start empty. Should they start as a copy of a template repo instead?');
       var cur = f.new_product.repo_template;
+      var done = function (v) { f.new_product.repo_template = v; fleetNext('template'); };
       var list = keepButton(cur, '', function () { fleetNext('template'); });
-      if (cur) list.push({ label: 'No template (empty repo)', value: '', go: function () { f.new_product.repo_template = ''; fleetNext('template'); } });
-      else list.push({ label: 'No template (empty repo)', value: '', cls: 'primary', go: function () { f.new_product.repo_template = ''; fleetNext('template'); } });
-      list = list.concat(listPick(ctx.choices.repos, function (v) { f.new_product.repo_template = v; fleetNext('template'); }, cur));
+      list.push({ label: 'Start empty', value: '', cls: cur ? '' : 'primary', go: function () { done(''); } });
+      list = list.concat(listPick(ctx.choices.repos, done, [cur]));
       chips(list);
-      nameField({ label: (ctx.choices.repos.length ? 'Another template repo' : 'Template repo') + ' (owner/name)', repo: true, check: function (v) { return REPO.test(v) ? '' : 'A repo is owner/name, like acme/template.'; },
-        go: function (v) { f.new_product.repo_template = v; fleetNext('template'); } });
+      nameField({ label: 'Template repo', repo: true, check: repoProblem('template'), go: function (v) { done(repoIn(v)); } });
       markAsk();
     },
   };
-  FLEET.branch = pickQuestion('branch', 'new_product.base_branch', 'Which branch is the base branch for new products?', function () {
+  FLEET.branch = pickQuestion('branch', 'new_product.base_branch', 'Which branch do changes merge into?', function () {
     return [{ label: 'main', value: 'main' }, { label: 'master', value: 'master' }];
   }, {
     extra: function () {
-      return [{ label: "The new repo's default branch", value: '', go: function () { f.new_product.base_branch = ''; fleetNext('branch'); } }];
+      return f.new_product.base_branch ? [{ label: "The new repo's default branch", value: '', go: function () { f.new_product.base_branch = ''; fleetNext('branch'); } }] : [];
     },
+    keepLabel: function (v) { return v; },
     field: 'Another branch name', check: function (v) { return BRANCH.test(v) ? '' : 'A branch name has no spaces.'; },
   });
   FLEET.checks = {
     ask: function () {
-      say('Which CI checks must pass before a change merges? Pick any that apply.');
+      say(MERGE_GATE + ' Pick any extra CI checks that must also pass before a change merges.');
       var chosen = (f.new_product.required_checks || []).slice();
       function paint() {
         var list = [];
-        if ((f.new_product.required_checks || []).length) {
-          list.push({ label: 'Keep "' + f.new_product.required_checks.join(', ') + '"', cls: 'keep', silent: true, go: function () { fleetNext('checks'); } });
-        }
         ['test', 'build', 'lint'].concat(chosen.filter(function (c) { return ['test', 'build', 'lint'].indexOf(c) < 0; })).forEach(function (c) {
           var on = chosen.indexOf(c) >= 0;
           list.push({ label: c, value: c, cls: on ? 'on' : '', pressed: on, silent: true, go: function () {
@@ -389,7 +562,7 @@
             paint();
           } });
         });
-        list.push({ label: chosen.length ? 'Use these checks: ' + chosen.join(', ') : 'None', cls: 'primary', said: chosen.length ? chosen.join(', ') : 'None', go: function () {
+        list.push({ label: chosen.length ? 'Use these checks: ' + chosen.join(', ') : 'No extra checks', cls: 'primary', said: chosen.length ? chosen.join(', ') : 'No extra checks', go: function () {
           f.new_product.required_checks = chosen.slice();
           fleetNext('checks');
         } });
@@ -399,28 +572,19 @@
       markAsk();
     },
   };
-  FLEET.boardTool = pickQuestion('boardTool', 'new_product.backlog_tool', 'Where does a new product\'s backlog live?', function () {
-    return [{ label: 'GitHub Projects', value: 'github' }, { label: 'Jira', value: 'jira' }];
-  }, { keepLabel: function (v) { return v === 'jira' ? 'Jira' : 'GitHub Projects'; } });
   FLEET.boardTitle = pickQuestion('boardTitle', 'new_product.board_title_rule', 'How should a new product\'s board be named?', function () {
-    return [['{name}', 'Product name'], ['{name} board', 'Product name + " board"'], ['{scope_id}', 'Product ID']].map(function (r) {
-      return { label: r[1] + ': "' + expand(r[0], 'widget-shop', 'Widget Shop') + '" (rule ' + r[0] + ')', value: r[0] };
-    });
-  });
+    return ['{name}', '{name} board', '{scope_id}'].map(function (r) { return { label: boardTitleText(r), value: r }; });
+  }, { keepLabel: boardTitleText });
   FLEET.boardColumns = {
     ask: function () {
       say('Which columns should a new board have?');
       var cur = f.new_product.board_columns || [];
-      var presets = [
-        ['Backlog', 'Ready', 'In progress', 'In review', 'Done'],
-        ['Backlog', 'In progress', 'Done'],
-      ];
+      var presets = [FLEET_DEFAULTS.board_columns, ['Backlog', 'In progress', 'Done']];
       var list = [];
-      if (cur.length && !presets.some(function (p) { return p.join('|') === cur.join('|'); })) {
-        list.push({ label: 'Keep "' + cur.join(', ') + '"', cls: 'keep', go: function () { fleetNext('boardColumns'); } });
-      }
+      if (cur.length) list.push({ label: 'Keep "' + cur.join(', ') + '"', cls: 'keep', go: function () { fleetNext('boardColumns'); } });
       presets.forEach(function (p) {
-        list.push({ label: 'Default: ' + p.join(', '), value: p.join(', '), go: function () { f.new_product.board_columns = p.slice(); fleetNext('boardColumns'); } });
+        if (p.join('|') === cur.join('|')) return;
+        list.push({ label: p.join(', '), value: p.join(', '), go: function () { f.new_product.board_columns = p.slice(); fleetNext('boardColumns'); } });
       });
       chips(list);
       markAsk();
@@ -428,10 +592,10 @@
   };
   FLEET.boardCopy = {
     ask: function () {
-      say('Should new boards be copied from an existing board?');
+      say('This is optional. Should new boards copy their columns and fields from an existing board?');
       var cur = f.new_product.board_template_project;
       var list = keepButton(cur, '', function () { fleetNext('boardCopy'); });
-      list.push({ label: 'Don\'t copy a board', value: '', go: function () { f.new_product.board_template_project = ''; fleetNext('boardCopy'); } });
+      list.push({ label: 'Don\'t copy a board', value: '', cls: cur ? '' : 'primary', go: function () { f.new_product.board_template_project = ''; fleetNext('boardCopy'); } });
       chips(list);
       nameField({ label: 'Board to copy (org/projects/number)', check: function (v) { return BOARD.test(v) ? '' : 'A board is org/projects/number, like acme/projects/3.'; },
         go: function (v) { f.new_product.board_template_project = v; fleetNext('boardCopy'); } });
@@ -439,35 +603,15 @@
     },
   };
   FLEET.jiraKey = pickQuestion('jiraKey', 'new_product.jira_project_key_rule', 'How should a new Jira project key be formed?', function () {
-    return [['{SCOPE}', 'Product ID in capitals'], ['{scope_id}', 'Product ID']].map(function (r) {
-      return { label: r[1] + ': ' + expand(r[0], 'widget-shop', 'Widget Shop') + ' (rule ' + r[0] + ')', value: r[0] };
-    });
-  });
-  FLEET.draft = pickQuestion('draft', 'draft.answer', 'Does this company use DRAFT (the Deployable Reference Architecture Framework Toolkit)?', function () {
-    return [
-      { label: 'Already adopted DRAFT', value: 'already-adopted' },
-      { label: 'Want to adopt DRAFT', value: 'want-to-adopt' },
-      { label: 'No DRAFT', value: 'no-draft', after: function () { f.draft.drafting_table = ''; } },
-    ];
-  }, { keepLabel: function (v) { return DRAFT_LABELS[v] || v; } });
-  FLEET.draftingTable = {
-    ask: function () {
-      say('Which repository is the company\'s drafting table?');
-      var cur = f.draft.drafting_table;
-      var list = keepButton(cur, '', function () { fleetNext('draftingTable'); });
-      list = list.concat(listPick(ctx.choices.repos, function (v) { f.draft.drafting_table = v; fleetNext('draftingTable'); }, cur));
-      chips(list);
-      nameField({ label: (ctx.choices.repos.length ? 'Another repository' : 'Repository') + ' (owner/name)', repo: true, check: function (v) { return REPO.test(v) ? '' : 'A repo is owner/name, like acme/drafting-table.'; },
-        go: function (v) { f.draft.drafting_table = v; fleetNext('draftingTable'); } });
-      markAsk();
-    },
-  };
+    return ['{SCOPE}', '{scope_id}'].map(function (r) { return { label: jiraKeyText(r), value: r }; });
+  }, { keepLabel: jiraKeyText });
 
   var FLEET_LABELS = {
-    company: 'Company name', cloud: 'Cloud', region: 'Cloud region', environment: 'Cloud environment', org: 'GitHub organization',
-    repoRule: 'Repo naming rule', visibility: 'Repo visibility', template: 'Template repo', branch: 'Base branch', checks: 'Required checks',
-    boardTool: 'Board tool', boardTitle: 'Board naming rule', boardColumns: 'Board columns', boardCopy: 'Board to copy',
-    jiraKey: 'Jira project key rule', draft: 'DRAFT add-on', draftingTable: 'Drafting table',
+    company: 'Company name', cloud: 'Cloud', region: 'Cloud region', org: 'GitHub organization', boardTool: 'Backlog',
+    draft: 'DRAFT add-on', draftingTable: 'Drafting table',
+    environment: 'Environment', repoRule: 'Repo names', visibility: 'Repo visibility', template: 'New repos', branch: 'Base branch',
+    checks: 'Required checks', boardTitle: 'Board names', boardColumns: 'Board columns',
+    boardCopy: 'Copy columns and fields from an existing board (optional)', jiraKey: 'Jira project keys',
   };
   function fleetValue(key) {
     var n = f.new_product;
@@ -475,29 +619,32 @@
       case 'company': return f.company_name || '(not set)';
       case 'cloud': return cloudName(f.cloud.target) || f.cloud.target || '(not set)';
       case 'region': return f.cloud.region || '(not set)';
-      case 'environment': return f.cloud.environment || '(not set)';
       case 'org': return n.github_org || '(not set)';
-      case 'repoRule': return n.repo_name_rule || '(not set)';
-      case 'visibility': return n.repo_visibility || '(new repo default)';
-      case 'template': return n.repo_template || 'No template';
-      case 'branch': return n.base_branch || 'The new repo\'s default branch';
-      case 'checks': return (n.required_checks || []).join(', ') || 'None';
       case 'boardTool': return n.backlog_tool === 'jira' ? 'Jira' : (n.backlog_tool ? 'GitHub Projects' : '(not set)');
-      case 'boardTitle': return n.board_title_rule || '(not set)';
-      case 'boardColumns': return (n.board_columns || []).join(', ') || '(not set)';
-      case 'boardCopy': return n.board_template_project || 'Don\'t copy a board';
-      case 'jiraKey': return n.jira_project_key_rule || '(not set)';
       case 'draft': return DRAFT_LABELS[f.draft.answer] || '(not answered)';
       case 'draftingTable': return f.draft.drafting_table || '(not set)';
+      case 'environment': return f.cloud.environment ? 'New products use the ' + f.cloud.environment + ' environment' : '(not set)';
+      case 'repoRule': return repoRuleText(n.repo_name_rule);
+      case 'visibility': return n.repo_visibility ? 'New repos are ' + n.repo_visibility : '(not set)';
+      case 'template': return n.repo_template ? 'New repos start as a copy of ' + n.repo_template : 'New repos start empty';
+      case 'branch': return n.base_branch ? 'Changes merge into ' + n.base_branch : 'Changes merge into the new repo\'s default branch';
+      case 'checks': return (n.required_checks || []).length
+        ? 'These checks must also pass before a change merges: ' + n.required_checks.join(', ') + '. ' + MERGE_GATE
+        : 'No extra required checks. ' + MERGE_GATE;
+      case 'boardTitle': return boardTitleText(n.board_title_rule);
+      case 'boardColumns': return (n.board_columns || []).join(', ') || '(not set)';
+      case 'boardCopy': return n.board_template_project ? 'Copied from ' + n.board_template_project : 'Not copied: boards are built from the columns';
+      case 'jiraKey': return jiraKeyText(n.jira_project_key_rule);
     }
     return '';
   }
 
   function startFleetConfig() {
-    f = JSON.parse(JSON.stringify(ctx.settings));
-    if (!f.draft) f.draft = { answer: '', drafting_table: '' };
+    fBase = JSON.stringify(ctx.settings);
+    f = applyFleetDefaults(JSON.parse(fBase));
     changing = false;
-    say('Let\'s set up the fleet configuration. Names and rules only, never secrets.');
+    openAdvanced = false;
+    say('Let\'s set up the fleet configuration. I only ask what the fleet can\'t decide; you can change its defaults at the end.');
     askFleet('company');
   }
 
@@ -506,6 +653,22 @@
   function cloudCannotBeSaved() {
     var t = f && f.cloud ? f.cloud.target : '';
     return !!t && !knownCloud(t);
+  }
+  function recapList(keys, advanced) {
+    var dl = el('dl');
+    keys.forEach(function (k) {
+      dl.appendChild(el('dt', '', FLEET_LABELS[k]));
+      var dd = el('dd', '', fleetValue(k) + ' ');
+      var ch = el('button', 'chip', 'Change');
+      ch.type = 'button';
+      ch.setAttribute('data-change', k);
+      ch.style.padding = '2px 10px';
+      ch.style.fontSize = '12px';
+      ch.addEventListener('click', function () { if (busy) return; changing = true; openAdvanced = advanced; askFleet(k); });
+      dd.appendChild(ch);
+      dl.appendChild(dd);
+    });
+    return dl;
   }
   function fleetRecap() {
     if (cloudCannotBeSaved()) {
@@ -518,20 +681,14 @@
     saveAnswers();
     var card = el('div', 'msg flow recap');
     card.appendChild(el('div', '', 'Here is the fleet configuration. Check it, then save. Use Change to pick a different answer.'));
-    var dl = el('dl');
-    fleetQuestions().forEach(function (k) {
-      dl.appendChild(el('dt', '', FLEET_LABELS[k]));
-      var dd = el('dd', '', fleetValue(k) + ' ');
-      var ch = el('button', 'chip', 'Change');
-      ch.type = 'button';
-      ch.setAttribute('data-change', k);
-      ch.style.padding = '2px 10px';
-      ch.style.fontSize = '12px';
-      ch.addEventListener('click', function () { if (busy) return; changing = true; askFleet(k); });
-      dd.appendChild(ch);
-      dl.appendChild(dd);
-    });
-    card.appendChild(dl);
+    card.appendChild(recapList(fleetQuestions(), false));
+    // The fleet's defaults, collapsed until the admin opens them.
+    var adv = el('details', 'advanced');
+    adv.open = !!openAdvanced;
+    adv.appendChild(el('summary', '', 'Advanced options'));
+    adv.appendChild(el('p', '', 'These are the fleet\'s defaults. Change one only if this company needs something else.'));
+    adv.appendChild(recapList(advancedQuestions(), true));
+    card.appendChild(adv);
     var save = el('button', 'save', 'Save fleet configuration');
     save.type = 'button';
     save.addEventListener('click', saveFleet);
@@ -546,7 +703,7 @@
     busy = true;
     var btn = ev && ev.currentTarget;
     if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
-    var payload = JSON.parse(JSON.stringify(f));
+    var payload = withoutFleetDefaults(JSON.parse(JSON.stringify(f)));
     delete payload.updated;
     var r = await api('PUT', '/portal-api/fleet-settings', payload);
     busy = false;
@@ -555,6 +712,8 @@
       ctx.settings = r.body.settings;
       ctx.readiness = r.body.readiness;
       f = null;
+      fBase = null;
+      openAdvanced = false;
       try { sessionStorage.removeItem(storeKey()); } catch (e) { /* ignore */ }
       await refreshContext();
       paintBrand(ctx.company);
@@ -567,6 +726,46 @@
     say(msg, { cls: 'warn' });
   }
 
+  // What the admin does next, in order: each agent's GitHub App, then the fleet budget, then each agent's model
+  // (map demos d8, d9, d10). None of these is in the portal yet, so the chip says what is coming.
+  var NEXT_STEPS = {
+    'github-apps': {
+      label: 'Next: create each agent\'s GitHub App',
+      text: 'Next, each fleet agent gets its own GitHub App, so the fleet can reach your GitHub organization. Creating the apps from this chat is coming soon: you\'ll approve each app on GitHub, and its key goes straight to the factory\'s Keymaster, so nobody pastes it. It isn\'t in the portal yet.',
+    },
+    budget: {
+      label: 'Next: set the fleet budget',
+      text: 'Next, the fleet needs a budget. The six fleet agents wait until Chuck Finley admits them within it. Setting the budget from this chat is coming soon. It isn\'t in the portal yet.',
+    },
+    model: {
+      label: 'Next: choose each agent\'s model',
+      text: 'Next, each fleet agent needs an approved model. Picking the models from this chat is coming soon. It isn\'t in the portal yet.',
+    },
+  };
+  function nextSetupStep() {
+    var by = {};
+    (ctx.readiness || []).forEach(function (r) { by[r.id] = r; });
+    if (by['github-apps'] && by['github-apps'].state !== 'ready') return 'github-apps';
+    var needs = (by.agents && by.agents.needs) || [];
+    if (needs.indexOf('budget') >= 0) return 'budget';
+    if (needs.indexOf('model') >= 0) return 'model';
+    return '';
+  }
+  function readinessChips() {
+    var list = [];
+    var nextKey = nextSetupStep();
+    if (nextKey) {
+      var n = NEXT_STEPS[nextKey];
+      list.push({ label: n.label, cls: 'primary', go: function () { say(n.text); readinessChips(); markAsk(); } });
+    }
+    list.push({ label: 'Set up a product', go: startProduct });
+    list.push({ label: 'Change fleet configuration', go: startFleetConfig });
+    // Thanos's environment is set up per product, so it is offered only once a product exists.
+    if (ctx.productCount > 0) list.push({ label: "Set up Thanos's environment for a product", go: pickEnvProduct });
+    list.push({ label: 'Check again', go: async function () { await refreshContext(); showReadiness(); } });
+    chips(list);
+  }
+
   function showReadiness() {
     step = 'readiness';
     progress('readiness');
@@ -576,21 +775,17 @@
     var ul = el('ul', 'status');
     (ctx.readiness || []).forEach(function (r) {
       var li = el('li');
-      var st = el('span', 'st' + (r.state === 'done' || r.state === 'answered' ? ' ok' : ''), STATE_TEXT[r.state] || r.state);
+      var st = el('span', 'st' + (r.state === 'done' || r.state === 'answered' || r.state === 'ready' ? ' ok' : ''), STATE_TEXT[r.state] || r.state);
       li.appendChild(st);
       li.appendChild(el('strong', '', r.label));
-      li.appendChild(el('small', '', r.detail + (r.gap ? ' (' + r.gap + ')' : '')));
+      // The GA gap an item belongs to is kept in the data, not shown to the admin.
+      li.appendChild(el('small', '', r.detail));
       ul.appendChild(li);
     });
     card.appendChild(ul);
     log.appendChild(card);
     paintFleetCard();
-    chips([
-      { label: 'Check again', go: async function () { await refreshContext(); showReadiness(); } },
-      { label: 'Change fleet configuration', go: startFleetConfig },
-      { label: "Set up Thanos's environment for a product", go: pickEnvProduct },
-      { label: 'Set up a product', go: startProduct },
-    ]);
+    readinessChips();
     scroll();
   }
 
@@ -971,7 +1166,7 @@
   }
   function saveEnvState() {
     step = 'env:' + (ev ? ev.q : 'start');
-    try { sessionStorage.setItem(storeKey(), JSON.stringify({ a: a, step: step, sub: sub, f: f, ev: ev })); } catch (e) { /* private mode */ }
+    try { sessionStorage.setItem(storeKey(), JSON.stringify({ a: a, step: step, sub: sub, f: f, fBase: fBase, ev: ev })); } catch (e) { /* private mode */ }
   }
   function envAsk(q) {
     ev.q = q;
@@ -1173,9 +1368,18 @@
   function resume(saved) {
     a = saved.a || freshProduct();
     f = saved.f || null;
-    say('I still have the answers from this session.');
+    fBase = saved.fBase || null;
     var s = saved.step || '';
+    // A fleet configuration draft from this session is used only while the saved settings are the ones it started
+    // from. If someone saved the fleet configuration since, start again from what is saved, so nothing is overwritten.
+    if (s.indexOf('fleet:') === 0 && ctx.isAdmin && f && fBase !== JSON.stringify(ctx.settings)) {
+      say(fBase ? 'The fleet configuration was saved since you started these answers, so I\'m starting again from what is saved now.'
+        : 'I can\'t tell whether the fleet configuration was saved since you started these answers, so I\'m starting again from what is saved now.', { cls: 'warn' });
+      return startFleetConfig();
+    }
+    say('I still have the answers from this session.');
     if (s.indexOf('fleet:') === 0 && ctx.isAdmin && f) {
+      applyFleetDefaults(f);
       var k = s.slice(6);
       if (k === 'recap' || !FLEET[k]) return fleetRecap();
       return askFleet(k);
