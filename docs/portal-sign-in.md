@@ -74,6 +74,7 @@ redirect URI `<portal>/auth/callback`.
 | `PORTAL_FACTORY_URL` | The factory URL. The portal discovers the authorization server from it. Required for sign-in on a deployed portal. |
 | `PORTAL_PUBLIC_URL` | The portal's own public URL, used to build the callback `<portal>/auth/callback`. Required for sign-in. |
 | `PORTAL_FACTORY_CLIENT_ID` | Optional. A client id registered with the factory for this portal. |
+| `PORTAL_FACTORY_SCOPE` | Optional. The scope the portal asks for. Unset, the factory gives its default, which is below admin. |
 | `PORTAL_DEV_TYPED_LOGIN` | Development only. See below. |
 
 When `PORTAL_FACTORY_URL` or `PORTAL_PUBLIC_URL` is missing, the portal creates no sessions at all
@@ -251,6 +252,10 @@ person's factory session and must sign people in itself, as described above.
   `ADDON_BASE_PATH`, `PORTAL_FACTORY_URL` from `FACTORY_PUBLIC_URL`, `PORTAL_PUBLIC_URL` from `FACTORY_PUBLIC_URL`
   plus the base path, `PORTAL_FACTORY_INTERNAL_URL` from `FACTORY_URL`, `PORTAL_DATA_DIR` from `ADDON_DATA_DIR`,
   `BCL_FLEET_STATE_DIR` to `<ADDON_DATA_DIR>/fleet-state` and `BCL_FLEET_HOME` to `<ADDON_DATA_DIR>/fleet-home`.
+  When the factory gives the add-on its own sign-in client (`ADDON_OAUTH_CLIENT_ID`, the factory's AS5), the Portal
+  uses it as `PORTAL_FACTORY_CLIENT_ID` and asks for `admin` (`PORTAL_FACTORY_SCOPE`). That client is first-party,
+  so the person signs in with their own grants and the admin can do setup work such as reading GitHub App
+  installations. A `PORTAL_FACTORY_CLIENT_ID` that is already set is kept, with no scope added.
   The image sets `PORTAL_PORT` to `8080`. A value that is already set is kept, so the `PORTAL_*` settings above still work.
 - **No base path.** With neither `ADDON_BASE_PATH` nor `PORTAL_BASE_PATH` set, the Portal behaves as before: it
   serves from `/` with cookies on `Path=/`.
