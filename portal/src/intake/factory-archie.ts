@@ -208,6 +208,7 @@ export class FactoryArchieRunner {
     try {
       const res = await this.fetchImpl(grant.tokenEndpoint, {
         method: 'POST',
+        redirect: 'manual', // never follow a redirect with a refresh token
         headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
         body: new URLSearchParams({
           grant_type: 'refresh_token',
@@ -218,7 +219,7 @@ export class FactoryArchieRunner {
         signal: AbortSignal.timeout(this.o.timeoutMs ?? 10_000),
       });
       const b = rec(await res.json().catch(() => null));
-      if (!res.ok || typeof b.access_token !== 'string') return null;
+      if (res.status !== 200 || typeof b.access_token !== 'string') return null;
       const next: FactoryGrant = {
         ...grant,
         accessToken: b.access_token,

@@ -7,9 +7,14 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { FactoryGrant } from './session.ts';
 
 export interface FactorySignInConfig {
-  /** Factory URL, for example https://factory-dashboard.example.com */
+  /** Factory URL people sign in through, for example https://factory-dashboard.example.com */
   factoryUrl: string;
-  /** The portal's own public URL; the callback is <publicUrl>/auth/callback */
+  /**
+   * Optional internal factory API address for the portal's own server calls (discovery, client registration,
+   * code exchange, whoami). The browser is still sent to factoryUrl. Default: factoryUrl.
+   */
+  internalUrl?: string;
+  /** The portal's own public URL, with its base path if any; the callback is <publicUrl>/auth/callback */
   publicUrl: string;
   /** Optional client id registered with the factory. Otherwise the portal registers itself once. */
   clientId?: string;
@@ -33,6 +38,8 @@ interface Pending {
 }
 
 const PENDING_TTL_MS = 10 * 60 * 1000;
+/** The most sign-ins kept waiting at once. /auth/factory/start needs no sign-in, so the oldest are dropped past this. */
+export const MAX_PENDING = 1000;
 export const LOGIN_COOKIE = 'portal_login';
 
 const b64url = (b: Buffer) => b.toString('base64url');
@@ -42,6 +49,27 @@ function originOf(raw: string): string {
   const u = new URL(raw);
   if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('URL must be http or https');
   return u.origin;
+}
+
+/** Origin plus path, without a trailing slash: https://factory.example/fleet */
+function baseOf(raw: string): string {
+  const u = new URL(raw);
+  originOf(raw);
+  return u.origin + u.pathname.replace(/\/+$/, '');
+}
+
+/** Moves a URL from one origin to another when it is on the first one. */
+function onOrigin(raw: string, from: string, to: string): string {
+  if (from === to) return raw;
+  try {
+    const u = new URL(raw);
+    if (u.origin !== from) return raw;
+    // A bare origin ("https://factory.example") stays bare, so a path added after it is not doubled.
+    const path = u.pathname === '/' && !/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*\//i.test(raw) ? '' : u.pathname;
+    return to + path + u.search + u.hash;
+  } catch {
+    return raw;
+  }
 }
 
 async function getJson(fetchImpl: typeof fetch, url: string): Promise<Record<string, unknown> | null> {
@@ -58,8 +86,13 @@ async function getJson(fetchImpl: typeof fetch, url: string): Promise<Record<str
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
 
 export class FactorySignIn {
+  /** The factory people sign in through (public). */
   readonly factoryOrigin: string;
+  /** Where the portal's own server calls to the factory go: the internal address when given, else factoryOrigin. */
+  readonly apiOrigin: string;
   readonly publicOrigin: string;
+  /** The portal's public URL with its base path, for example https://factory.example/fleet */
+  readonly publicBase: string;
   readonly redirectUri: string;
   readonly secureCookies: boolean;
   private fetchImpl: typeof fetch;
@@ -71,8 +104,10 @@ export class FactorySignIn {
 
   constructor(config: FactorySignInConfig) {
     this.factoryOrigin = originOf(config.factoryUrl);
+    this.apiOrigin = config.internalUrl?.trim() ? originOf(config.internalUrl.trim()) : this.factoryOrigin;
     this.publicOrigin = originOf(config.publicUrl);
-    this.redirectUri = this.publicOrigin + '/auth/callback';
+    this.publicBase = baseOf(config.publicUrl);
+    this.redirectUri = this.publicBase + '/auth/callback';
     this.secureCookies = this.publicOrigin.startsWith('https:');
     this.fetchImpl = config.fetch ?? globalThis.fetch;
     this.now = config.now ?? Date.now;
@@ -81,24 +116,47 @@ export class FactorySignIn {
 
   private discover(): Promise<Endpoints> {
     this.endpoints ??= (async () => {
-      const pr = await getJson(this.fetchImpl, this.factoryOrigin + '/.well-known/oauth-protected-resource');
+      // Server calls go to the internal address; the browser goes to the public one (docs/portal-sign-in.md,
+      // "The Portal as a factory add-on service"). The issuer and resource are the factory's own values.
+      const toApi = (u: string) => onOrigin(u, this.factoryOrigin, this.apiOrigin);
+      const toBrowser = (u: string) => onOrigin(u, this.apiOrigin, this.factoryOrigin);
+      const pr = await getJson(this.fetchImpl, this.apiOrigin + '/.well-known/oauth-protected-resource');
       const servers = Array.isArray(pr?.authorization_servers) ? pr!.authorization_servers : [];
       const hint = (str(servers[0]) ?? this.factoryOrigin).replace(/\/$/, '');
-      const meta = await getJson(this.fetchImpl, hint + '/.well-known/oauth-authorization-server')
-        ?? await getJson(this.fetchImpl, hint + '/.well-known/openid-configuration');
+      const meta = await getJson(this.fetchImpl, toApi(hint) + '/.well-known/oauth-authorization-server')
+        ?? await getJson(this.fetchImpl, toApi(hint) + '/.well-known/openid-configuration');
       const issuer = (str(meta?.issuer) ?? hint).replace(/\/$/, '');
       const authorizationEndpoint = str(meta?.authorization_endpoint);
       const tokenEndpoint = str(meta?.token_endpoint);
       if (!authorizationEndpoint || !tokenEndpoint) throw new Error('factory sign-in could not be discovered');
-      return {
+      const ep: Endpoints = {
         issuer,
-        authorizationEndpoint,
-        tokenEndpoint,
-        registrationEndpoint: str(meta?.registration_endpoint) ?? issuer + '/api/v1/auth/register',
+        authorizationEndpoint: toBrowser(authorizationEndpoint),
+        tokenEndpoint: toApi(tokenEndpoint),
+        registrationEndpoint: toApi(str(meta?.registration_endpoint) ?? issuer + '/api/v1/auth/register'),
         resource: str(pr?.resource) ?? issuer + '/api',
       };
+      // The portal sends codes, verifiers and tokens only to the factory itself: an endpoint or resource that
+      // discovery names on any other origin is refused.
+      for (const u of [ep.tokenEndpoint, ep.registrationEndpoint, ep.resource]) {
+        if (!this.onFactory(u)) throw new Error('factory sign-in named an address that is not the factory');
+      }
+      return ep;
     })().catch((err) => { this.endpoints = undefined; throw err; });
     return this.endpoints;
+  }
+
+  /** How many sign-ins are waiting for their callback. */
+  get pendingCount(): number { return this.pending.size; }
+
+  /** Whether a URL is on the factory's public or internal origin. */
+  private onFactory(raw: string): boolean {
+    try {
+      const o = new URL(raw).origin;
+      return o === this.factoryOrigin || o === this.apiOrigin;
+    } catch {
+      return false;
+    }
   }
 
   private async client(ep: Endpoints): Promise<string> {
@@ -106,6 +164,7 @@ export class FactorySignIn {
     if (this.clientId) return this.clientId;
     const res = await this.fetchImpl(ep.registrationEndpoint, {
       method: 'POST',
+      redirect: 'manual',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify({
         client_name: 'BCL Fleet Product Portal',
@@ -136,6 +195,13 @@ export class FactorySignIn {
     const state = random();
     const verifier = random(48);
     const browser = random();
+    // Sweep on every insert, then drop the oldest past the cap (a Map keeps insertion order).
+    this.sweep();
+    while (this.pending.size >= MAX_PENDING) {
+      const oldest = this.pending.keys().next().value;
+      if (oldest === undefined) break;
+      this.pending.delete(oldest);
+    }
     this.pending.set(state, {
       verifier,
       returnTo,
@@ -176,6 +242,7 @@ export class FactorySignIn {
       const clientId = await this.client(ep);
       const tokenRes = await this.fetchImpl(ep.tokenEndpoint, {
         method: 'POST',
+        redirect: 'manual', // never follow a redirect with a code and verifier
         headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
         body: new URLSearchParams({
           grant_type: 'authorization_code',
@@ -189,7 +256,7 @@ export class FactorySignIn {
       });
       const tb = ((await tokenRes.json().catch(() => null)) as Record<string, unknown> | null);
       const token = str(tb?.access_token);
-      if (!tokenRes.ok || !token) return null;
+      if (tokenRes.status !== 200 || !token) return null;
       // whoami lives on the factory API; the resource names it (<issuer>/api). Try the resource origin, then the factory URL.
       const actor = await this.whoami(token, ep.resource);
       if (!actor) return null;
@@ -211,7 +278,9 @@ export class FactorySignIn {
   }
 
   private async whoami(token: string, resource: string): Promise<string | null> {
-    const bases = [...new Set([originOf(resource), this.factoryOrigin])];
+    // Only the factory's own addresses: a resource on any other origin is not asked (and discovery refuses it).
+    const fromResource = this.onFactory(resource) ? [onOrigin(originOf(resource), this.factoryOrigin, this.apiOrigin)] : [];
+    const bases = [...new Set([...fromResource, this.apiOrigin])];
     for (const base of bases) {
       let res: Response;
       try {
@@ -242,13 +311,31 @@ export class FactorySignIn {
   }
 }
 
+/**
+ * A fetch that sends requests for the public factory address to its internal address instead, for the portal's
+ * own server calls on a factory-hosted portal (FACTORY_URL). Other requests are unchanged.
+ */
+export function internalFactoryFetch(fetchImpl: typeof fetch, publicUrl: string, internalUrl: string): typeof fetch {
+  const from = originOf(publicUrl);
+  const to = originOf(internalUrl);
+  if (from === to) return fetchImpl;
+  return ((input: string | URL | Request, init?: RequestInit) => {
+    if (typeof input === 'string' || input instanceof URL) return fetchImpl(onOrigin(String(input), from, to), init);
+    const moved = onOrigin(input.url, from, to);
+    return fetchImpl(moved === input.url ? input : new Request(moved, input), init);
+  }) as typeof fetch;
+}
+
 /** Reads the sign-in settings for a deployed portal. Null when the factory or the portal URL is not configured. */
 export function factorySignInFromEnv(env: NodeJS.ProcessEnv = process.env, fetchImpl?: typeof fetch): FactorySignIn | null {
   const factoryUrl = env.PORTAL_FACTORY_URL?.trim();
   const publicUrl = env.PORTAL_PUBLIC_URL?.trim();
   if (!factoryUrl || !publicUrl) return null;
   try {
-    return new FactorySignIn({ factoryUrl, publicUrl, clientId: env.PORTAL_FACTORY_CLIENT_ID, fetch: fetchImpl });
+    return new FactorySignIn({
+      factoryUrl, publicUrl, clientId: env.PORTAL_FACTORY_CLIENT_ID, fetch: fetchImpl,
+      ...(env.PORTAL_FACTORY_INTERNAL_URL?.trim() ? { internalUrl: env.PORTAL_FACTORY_INTERNAL_URL.trim() } : {}),
+    });
   } catch {
     return null;
   }

@@ -16,12 +16,17 @@ Not for product teams.
    factory's **Keymaster** credentials API (`packages/control-plane/src/credentials.ts`, `packages/keymaster`).
 3. **Harness.** Run on the Agent Factory (reference) or another harness that meets `harness/contract.md`.
 4. **Fleet installer.** On an existing factory, run the one install command `node fleet/cli.ts <factory>` ([install-path.md](install-path.md)), or `factory fleet install --url <factory>`, which runs the same install (see [`installer/README.md`](../../installer/README.md)). Sign in as an admin, confirm the plan, and let the installer apply through the factory API. No cloud credentials and no Terraform.
-5. **Portal.** Deploy the Product Portal and point it at the access layer for validation.
-   Set `PORTAL_FACTORY_URL` (the factory URL) and `PORTAL_PUBLIC_URL` (the portal's own public URL) so people
-   sign in through the factory. The factory must accept the callback `<PORTAL_PUBLIC_URL>/auth/callback`, which
-   means `https:`, or `http:` on `127.0.0.1` or `localhost`. Optionally set `PORTAL_FACTORY_CLIENT_ID` to a client
-   registered with the factory; otherwise the portal registers itself. Do not set `PORTAL_DEV_TYPED_LOGIN` on a
-   deployed portal; it is ignored anyway once `PORTAL_FACTORY_URL` is set. See [portal-sign-in.md](../portal-sign-in.md).
+5. **Portal.** The fleet install puts the Product Portal on the Agent Factory as an add-on service at `/fleet` on
+   the factory's own address (for example `https://factory.example/fleet`); see [ga.md](../ga.md), "What the install
+   does, and what guided setup does". The factory runs the Portal image (`portal/Dockerfile`) and sets
+   `ADDON_BASE_PATH`, `FACTORY_URL`, `FACTORY_PUBLIC_URL` and `ADDON_DATA_DIR`; the Portal reads them, serves every
+   page under `/fleet`, signs people in with the factory's own sign-in, and keeps its data in `ADDON_DATA_DIR`. Nothing
+   else needs setting. See [portal-sign-in.md](../portal-sign-in.md), "The Portal as a factory add-on service".
+   Run outside the factory (local development), set `PORTAL_FACTORY_URL` (the factory URL) and `PORTAL_PUBLIC_URL`
+   (the portal's own public URL) so people sign in through the factory. The factory must accept the callback
+   `<PORTAL_PUBLIC_URL>/auth/callback`, which means `https:`, or `http:` on `127.0.0.1` or `localhost`. Optionally set
+   `PORTAL_FACTORY_CLIENT_ID` to a client registered with the factory; otherwise the portal registers itself. Do not
+   set `PORTAL_DEV_TYPED_LOGIN` on a deployed portal; it is ignored anyway once a factory URL is set.
 6. **Fleet admin settings.** A fleet admin answers Flow's fleet configuration questions in the guided chat at `/ui/setup` and saves the company name (the portal
    wordmark), the cloud section (target, region, environment), and the new-product GitHub and board rules.
    Settings hold names and rules only. Never put a key, token or other secret in them. Thanos, the fleet's

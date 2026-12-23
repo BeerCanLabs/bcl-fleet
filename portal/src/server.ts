@@ -1,7 +1,8 @@
 // Minimal HTTP head for the portal. Sign-in goes through the BCL Agent Factory (docs/portal-sign-in.md):
 // the portal is an OAuth client of the factory and creates a session only for a person the factory verified.
 // Dependencies are injected. A development typed-name stub exists, off by default (PORTAL_DEV_TYPED_LOGIN).
-// Usage: node src/server.ts  (PORTAL_PORT, default 8787; PORTAL_DATA_DIR, default ./.portal-data;
+// Usage: node src/server.ts  (PORTAL_PORT, default 8787; PORTAL_DATA_DIR, default ./.portal-data; PORTAL_BASE_PATH or
+// ADDON_BASE_PATH, default none (served from /);
 // PORTAL_FALLBACK_PRODUCT_ID, default fallback)
 
 // List the cost module with FLEET_MODULES=cost or FLEET_CONFIG pointing at { "modules": ["cost"] }.
@@ -69,9 +70,10 @@ import {
   MemorySessionStore, type PortalSession, type SessionStore, clearSessionCookie, cookieValue, sessionCookie, sessionFromRequest,
 } from './session.ts';
 import {
-  FactorySignIn, LOGIN_COOKIE, devTypedLoginFromEnv, factorySignInFromEnv,
+  FactorySignIn, LOGIN_COOKIE, devTypedLoginFromEnv, factorySignInFromEnv, internalFactoryFetch,
 } from './factory-signin.ts';
 import { checkRepo, isRepoName } from './setup/repo-check.ts';
+import { applyAddonEnv, normalizeBasePath, withBasePath } from './base-path.ts';
 import { FactoryGitHubApps } from './github/factory-installations.ts';
 import { assertNoSecrets } from './secrets/detect.ts';
 import { type AdminSettingsStore, FileAdminSettingsStore, InMemoryAdminSettingsStore } from './admin/store.ts';
@@ -127,6 +129,11 @@ import { holdsDecisionAuthority } from './approval/authority.ts';
 import { classifyApproval } from './approval/count.ts';
 
 export interface PortalDeps {
+  /**
+   * The path the portal is served under, for example `/fleet` when the factory hosts it as an add-on service
+   * (docs/portal-sign-in.md, "The Portal as a factory add-on service"). Default: none, served from `/`.
+   */
+  basePath?: string;
   registry: InMemoryProductRegistry;
   configs: ConfigStore;
   apps: IdentityApp[];            // from instance config
@@ -913,6 +920,14 @@ export function createPortal(deps: PortalDeps) {
   const commits = deps.firstCommit ?? unconfiguredFirstCommitWriter;
   const visibility = deps.visibility ?? unconfiguredRepoVisibility;
   const factoryUrl = (deps.factoryUrl ?? factorySignIn?.factoryOrigin ?? process.env.PORTAL_FACTORY_URL ?? '').trim();
+  // The portal's own server calls to the factory go to its internal address when one is known (FACTORY_URL on a
+  // factory-hosted portal); the browser still signs in through the public factory, and agent names still come
+  // from the public factory host (docs/portal-sign-in.md, "The Portal as a factory add-on service").
+  const factoryInternalUrl = (factorySignIn && factorySignIn.apiOrigin !== factorySignIn.factoryOrigin
+    ? factorySignIn.apiOrigin : process.env.PORTAL_FACTORY_INTERNAL_URL?.trim()) || '';
+  const factoryFetch = factoryUrl && factoryInternalUrl
+    ? internalFactoryFetch(deps.fetch ?? globalThis.fetch, factoryUrl, factoryInternalUrl) : deps.fetch;
+  const factoryFetchOpt = factoryFetch ? { fetch: factoryFetch } : {};
   // Team members through the products API: only on a portal pointed at a factory.
   const teamIdentityErrors = async (input: { pm?: unknown; techLead?: unknown; team?: unknown }, principal?: string): Promise<string[]> => {
     if (!factoryUrl) return [];
@@ -921,12 +936,12 @@ export function createPortal(deps: PortalDeps) {
   };
   // Fleet admin check (docs/guided-setup.md, "Fleet admin check"). A check passed in is kept. Otherwise, on a portal
   // pointed at a factory, a fleet admin is a factory admin (or named in PORTAL_FLEET_ADMINS). With no factory, not an admin.
-  const factoryAdminCheck = !deps.isAdmin && factoryUrl ? new FactoryAdminCheck({ factoryUrl, sessions, fetch: deps.fetch }) : null;
+  const factoryAdminCheck = !deps.isAdmin && factoryUrl ? new FactoryAdminCheck({ factoryUrl, sessions, fetch: factoryFetch }) : null;
   // GitHub App checks (docs/guided-setup.md, "The repo check reads each fleet agent's GitHub App from the factory").
   // On a portal pointed at a factory whose inspector is the unconfigured one, read each fleet agent's GitHub App from
   // the factory with the signed-in person's own factory authorization. An inspector passed in is kept.
   const factoryGitHubApps = factoryUrl && deps.inspector === unconfiguredInspector
-    ? new FactoryGitHubApps({ factoryUrl, sessions, ...(deps.fetch ? { fetch: deps.fetch } : {}) })
+    ? new FactoryGitHubApps({ factoryUrl, sessions, ...factoryFetchOpt })
     : null;
   const inspectorFor = (req: IncomingMessage): InstallationInspector =>
     factoryGitHubApps ? factoryGitHubApps.inspectorFor(sessionFromRequest(sessions, req)) : deps.inspector;
@@ -950,7 +965,7 @@ export function createPortal(deps: PortalDeps) {
         if (!found) return undefined;
         try { return revisions.get(productId, mapId, revision, found.data).data; } catch { return undefined; }
       },
-      ...(deps.fetch ? { fetch: deps.fetch } : {}),
+      ...factoryFetchOpt,
     })
     : new LocalFlowRunner({
         registry: deps.registry,
@@ -971,7 +986,7 @@ export function createPortal(deps: PortalDeps) {
   // The local stand-in drafts the map itself only when no factory is configured.
   const archieRunner: FactoryArchieRunner | null = deps.archieRunner ?? (factoryUrl
     ? new FactoryArchieRunner({
-      archieAgentId: archieAgentIdFromEnv(process.env, factoryUrl), findInstalled: !agentIdIsExplicit(process.env, 'archie'), factoryUrl, sessions, ...(deps.fetch ? { fetch: deps.fetch } : {}),
+      archieAgentId: archieAgentIdFromEnv(process.env, factoryUrl), findInstalled: !agentIdIsExplicit(process.env, 'archie'), factoryUrl, sessions, ...factoryFetchOpt,
       ...(deps.intentMapUpdater ? { intentMapUpdater: deps.intentMapUpdater } : {}),
     })
     : null);
@@ -988,7 +1003,7 @@ export function createPortal(deps: PortalDeps) {
       if (run.runner === 'factory' && (run.state === 'queued' || run.state === 'running')) await refreshArchie(run, session, productName);
     }
   };
-  return createServer(async (req, res) => {
+  const handle = async (req: IncomingMessage, res: ServerResponse) => {
     try {
       // A path the portal cannot parse, such as `//` or `///`, is an unknown path: 404, not a server error
       // (docs/guided-setup.md, "A malformed path or a body that is not JSON gets a 4xx, not a server error").
@@ -998,6 +1013,8 @@ export function createPortal(deps: PortalDeps) {
       } catch {
         return send(res, 404, { error: 'not_found' });
       }
+      // Health check for the factory and the image's HEALTHCHECK: no sign-in, no data read.
+      if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname === '/healthz') return send(res, 200, { ok: true });
       const parts = url.pathname.split('/').filter(Boolean);
       const session = sessionFromRequest(sessions, req);
       // On a portal pointed at a factory, links to the old registration form at `/` lead to guided setup instead.
@@ -1010,7 +1027,7 @@ export function createPortal(deps: PortalDeps) {
   // Readiness list with Thanos and Tessa from the real checks (#108, #111).
   // Readiness of the fleet agents and Chuck Finley from the factory, on a portal pointed at a factory
   // (docs/guided-setup.md, "Readiness checks the fleet agents and Chuck Finley from the factory").
-  const factoryReadiness = factoryUrl ? new FactoryReadiness({ factoryUrl, sessions, ...(deps.fetch ? { fetch: deps.fetch } : {}) }) : null;
+  const factoryReadiness = factoryUrl ? new FactoryReadiness({ factoryUrl, sessions, ...factoryFetchOpt }) : null;
   const readinessFor = async (st: typeof settings, session: PortalSession | null = null): Promise<ReadinessItem[]> => {
     const items = fleetReadiness(st, deps.apps);
     const ids = (await deps.registry.list()).map((p) => p.productId).sort();
@@ -2450,7 +2467,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         : 500;
       send(res, status, errorBody(err));
     }
-  });
+  };
+  return createServer(withBasePath(handle, normalizeBasePath(deps.basePath)));
 }
 
 /** Inspector used when no adapter is configured: everything reports not installed. */
@@ -2473,11 +2491,15 @@ export const unconfiguredInspector: InstallationInspector = {
 };
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  // On a factory-hosted portal, fill the PORTAL_* settings from the factory's add-on variables (ADDON_BASE_PATH,
+  // FACTORY_PUBLIC_URL, FACTORY_URL, ADDON_DATA_DIR). A value already set is kept.
+  applyAddonEnv(process.env);
   const port = Number(process.env.PORTAL_PORT ?? 8787);
   const fleet = await startFleet(await readFleetConfig());
   const dataDir = process.env.PORTAL_DATA_DIR ?? '.portal-data';
   const intentMapUpdater = new IntentMapUpdater();
   createPortal({
+    basePath: process.env.PORTAL_BASE_PATH,
     registry: (() => {
       try {
         return new FileProductRegistry(dataDir);
