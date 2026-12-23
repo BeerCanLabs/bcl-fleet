@@ -34,10 +34,11 @@ interface AddonRecord {
   port?: number;
   healthPath?: string;
   settings?: Record<string, string>;
+  egress?: { routes?: string[] };
 }
 
 export type PortalResult =
-  | { status: 'installed' | 'upgraded' | 'unchanged'; url: string; image: string; state: 'running'; revision?: number }
+  | { status: 'installed' | 'upgraded' | 'restarted' | 'unchanged'; url: string; image: string; state: 'running'; revision?: number }
   | { status: 'open-step'; url: string; image?: string; step: string; state?: string; health?: string }
   | { status: 'failed'; url: string; image?: string; reason: string };
 
@@ -107,15 +108,22 @@ export async function installPortal(opts: InstallPortalOptions): Promise<PortalR
   // With no image given, the image the factory already runs is kept.
   const image = opts.image ?? current.record?.image;
   if (!image) return { status: 'open-step', url, step: BUILD_PORTAL_STEP };
-  const keep = Boolean(current.record && current.record.image === image && sameSettings(current.record.settings, settings));
+  // Kept only when the factory runs (or is starting) exactly this definition. A failed add-on is sent again: only a
+  // PUT makes the factory start its host again.
+  const rec = current.record;
+  const keep = Boolean(rec && rec.image === image && sameSettings(rec.settings, settings)
+    && (rec.port ?? PORTAL_PORT) === PORTAL_PORT && (rec.healthPath ?? PORTAL_HEALTH_PATH) === PORTAL_HEALTH_PATH
+    && (rec.state === 'running' || rec.state === 'starting'));
 
   let revision = current.record?.revision;
   let state = current.record?.state;
   let health = current.record?.health;
-  let written: 'installed' | 'upgraded' | 'unchanged' = 'unchanged';
+  let written: 'installed' | 'upgraded' | 'restarted' | 'unchanged' = 'unchanged';
   if (!keep) {
     const put = await opts.transport.request('PUT', `/api/v1/addons/${PORTAL_ADDON}`, {
       image, port: PORTAL_PORT, healthPath: PORTAL_HEALTH_PATH, settings,
+      // A PUT replaces the whole definition: the egress routes an admin granted are sent back as they are.
+      ...(rec?.egress ? { egress: rec.egress } : {}),
     });
     if (put.status === 501) {
       return { status: 'open-step', url, image, step: `this factory has no add-on host, so the Portal cannot run on it (${scrub(reasonsOf(put.status, put.body), opts.tokens)}); a factory admin enables add-on services, then rerun the install` };
@@ -123,7 +131,7 @@ export async function installPortal(opts: InstallPortalOptions): Promise<PortalR
     if (put.status !== 200 && put.status !== 201) {
       return { status: 'failed', url, image, reason: scrub(`the factory refused the Portal add-on (${reasonsOf(put.status, put.body)})`, opts.tokens) };
     }
-    written = put.status === 201 ? 'installed' : 'upgraded';
+    written = put.status === 201 ? 'installed' : rec?.image === image && rec.state === 'failed' ? 'restarted' : 'upgraded';
     const r = record(put.body);
     revision = r.revision ?? revision;
     state = r.state;
@@ -134,7 +142,9 @@ export async function installPortal(opts: InstallPortalOptions): Promise<PortalR
   const now = opts.now ?? Date.now;
   const deadline = now() + (opts.timeoutMs ?? 180_000);
   const pollMs = opts.pollMs ?? 3000;
-  while (state !== 'running' && state !== 'failed') {
+  // `failed` does not end the wait: the factory reports failed for any 5xx from the health path, also while the
+  // Portal is still booting. The wait ends when it runs, or at the deadline with the last health text.
+  while (state !== 'running') {
     if (now() >= deadline) break;
     await sleep(pollMs);
     const r = await readPortal(opts.transport);

@@ -234,21 +234,28 @@ and no identity provider of its own. Map demo d11, "Install puts the Portal at /
 - **The write.** The install reads `GET /api/v1/addons/fleet`, then sends `PUT /api/v1/addons/fleet` with the image,
   port `8080`, health path `/healthz`, and only the plain Portal settings it needs: `PORTAL_FLEET_COMPANY`, the company
   slug, from which the Portal finds `<company>-flow` and `<company>-archie`. No secret is sent. The factory itself
-  sets `ADDON_NAME`, `ADDON_BASE_PATH`, `FACTORY_URL`, `FACTORY_PUBLIC_URL`, `ADDON_DATA_DIR` and `PORT`. When the
-  factory already has the same image and settings, the install writes nothing. A new image is an upgrade (HTTP 200,
-  next revision); the Portal's data survives it.
+  sets `ADDON_NAME`, `ADDON_BASE_PATH`, `FACTORY_URL`, `FACTORY_PUBLIC_URL`, `ADDON_DATA_DIR` and `PORT`. A `PUT`
+  replaces the whole definition, so the egress routes the record already has are sent back unchanged. The install
+  writes nothing only when the factory's record has the same image, settings, port and health path and its state is
+  `running` or `starting`. A record in state `failed` is sent again, because only a `PUT` makes the factory start the
+  add-on's host again. A new image is an upgrade (HTTP 200, next revision); the Portal's data survives it.
 - **Waiting.** After the write, the install reads the add-on until its state is `running`, for up to about
-  3 minutes, then prints "The fleet admin signs in at `<factory>/fleet`".
+  3 minutes. A `failed` state does not end the wait: the factory reports `failed` for any 5xx from the health path,
+  also while the Portal is still starting. When it runs, the install prints "The fleet admin signs in at `<factory>/fleet`".
 - **What the factory answers:**
   - HTTP 501, the factory has no add-on host: an open step ("this factory has no add-on host"), exit 4.
   - HTTP 400, 401, 403 or a 5xx (502 when the add-on host could not start it): the install fails (exit 1) and prints
     the factory's reasons. The fleet agents it already registered stay.
-  - State `failed`, or not `running` at the timeout: an open step that includes the factory's health text, exit 4.
+  - Not `running` at the timeout (still `starting`, or `failed`): an open step that includes the last health text
+    the factory reported, exit 4.
 - **Status.** `factory fleet status` reads `GET /api/v1/addons/fleet` and reports the Portal: installed or not, its
   state and health, its image and its URL (`portal` in `--json`). It does not change the exit code.
 - **Tests.** `installer/test/portal-install.test.ts`, against the add-on routes in `installer/test/fake-factory.ts`:
   a first install, a rerun with no writes, an upgrade to a new digest, a tagged image, 501, a missing image, 400,
-  401, 403, 500 and 502, a Portal still starting at the timeout, one that fails, and status. All of them fail on `main`
+  401, 403, 500 and 502, a Portal still starting at the timeout, one that fails until the timeout, one that reports
+  `failed` while it boots and then runs, a rerun on a failed record, a record with another port or health path, the
+  egress routes kept, and status. The fake validates add-on definitions with the factory's rules (`validateAddon`
+  in `agent-factory` `packages/contract/src/addon.ts`, ported). All of them fail on `main`
   at `bb3c040`, where the install made no add-on write.
 
 ### The install asks nothing; guided setup asks the rest (intent, December 22, 2026)

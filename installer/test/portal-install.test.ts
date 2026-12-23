@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { runFleet } from '../src/command.ts';
 import { installFleet } from '../../fleet/install.ts';
-import { TEST_PORTAL_IMAGE, type FakeFactory, type FakeFactoryOptions } from './fake-factory.ts';
+import { addonErrors, TEST_PORTAL_IMAGE, type FakeFactory, type FakeFactoryOptions } from './fake-factory.ts';
 import { captureIo, tempHome, withFactory } from './helpers.ts';
 
 const NEW_IMAGE = `registry.example/bcl-fleet-portal@sha256:${'b'.repeat(64)}`;
@@ -145,10 +145,12 @@ test('d11: the install polls until the Portal runs; a Portal that fails is an op
     const r = await oneCommand(f.url, env(), TEST_PORTAL_IMAGE, { portalTimeoutMs: 5000, portalPollMs: 5 });
     assert.match(r.out, /Portal: installed, running/, r.out);
   });
+  // Failed until the deadline: the wait does not stop at the first failed read, and reports the last health text.
   await withPortalFactory({ addonState: 'failed', addonHealth: 'HTTP 503' }, async (f) => {
-    const r = await oneCommand(f.url, env(), TEST_PORTAL_IMAGE, { portalTimeoutMs: 5000, portalPollMs: 5 });
+    const r = await oneCommand(f.url, env(), TEST_PORTAL_IMAGE, { portalTimeoutMs: 80, portalPollMs: 10 });
     assert.equal(r.code, 4, r.out);
     assert.match(r.out, /the Portal add-on failed on the factory \(health: HTTP 503\)/);
+    assert.ok(f.requests.filter((q) => q.method === 'GET' && q.path === '/api/v1/addons/fleet').length >= 3, 'the install stopped at the first failed read');
   });
 });
 
@@ -168,4 +170,68 @@ test('d11: fleet status reports the Portal: installed, its state and its URL', a
     const st = await cli(['status', '--url', f.url], e);
     assert.match(st.out, /Portal: not installed at .*\/fleet/);
   });
+});
+
+test('review of #185: a Portal the factory reports failed while it boots is waited for, and the install succeeds once it runs', async () => {
+  await withPortalFactory({ addonFailedReads: 3, addonHealth: 'HTTP 503' }, async (f) => {
+    const r = await oneCommand(f.url, env(), TEST_PORTAL_IMAGE, { portalTimeoutMs: 5000, portalPollMs: 5 });
+    assert.notEqual(r.code, 1, r.out);
+    assert.match(r.out, /Portal: installed, running/);
+    assert.doesNotMatch(r.out, /Portal: open step/);
+    assert.equal(f.addons.get('fleet')!.state, 'running');
+  });
+});
+
+test('review of #185: a rerun on a failed Portal record sends the PUT again, so the factory starts it, and reaches running', async () => {
+  await withPortalFactory({ addonState: 'failed', addonHealth: 'not started: pull failed' }, async (f) => {
+    const e = env();
+    const first = await oneCommand(f.url, e, TEST_PORTAL_IMAGE, { portalTimeoutMs: 30, portalPollMs: 10 });
+    assert.match(first.out, /the Portal add-on failed on the factory \(health: not started: pull failed\)/);
+    f.opts.addonState = 'running';
+    const again = await oneCommand(f.url, e, TEST_PORTAL_IMAGE, { portalTimeoutMs: 5000, portalPollMs: 5 });
+    assert.equal(addonPuts(f).length, 2, again.out);
+    assert.match(again.out, /Portal: restarted, running/);
+    assert.equal(f.addons.get('fleet')!.state, 'running');
+  });
+});
+
+test('review of #185: a record with another port or health path is sent again; the PUT keeps the egress routes it had', async () => {
+  for (const change of [(a: { port: number }) => { a.port = 9090; }, (a: { healthPath: string }) => { a.healthPath = '/ready'; }]) {
+    await withPortalFactory({}, async (f) => {
+      const e = env();
+      await oneCommand(f.url, e, TEST_PORTAL_IMAGE);
+      const a = f.addons.get('fleet')!;
+      change(a as never);
+      a.egress = { routes: ['github'] };
+      const again = await oneCommand(f.url, e, TEST_PORTAL_IMAGE);
+      assert.equal(addonPuts(f).length, 2, again.out);
+      const body = f.addonPutBodies.at(-1)!;
+      assert.equal(body.port, 8080);
+      assert.equal(body.healthPath, '/healthz');
+      assert.deepEqual(body.egress, { routes: ['github'] });
+      assert.deepEqual(f.addons.get('fleet')!.egress, { routes: ['github'] });
+    });
+  }
+});
+
+test('review of #185: the fake factory refuses add-on definitions the real factory refuses', () => {
+  const ok = { image: TEST_PORTAL_IMAGE, port: 8080, healthPath: '/healthz', settings: { PORTAL_FLEET_COMPANY: 'acme' } };
+  assert.deepEqual(addonErrors('fleet', ok), []);
+  const fields = (name: string, body: Record<string, unknown>) => addonErrors(name, body).map((x) => x.field);
+  assert.deepEqual(fields('fleet', { ...ok, image: 'registry.example/portal:latest' }), ['image']);
+  assert.deepEqual(fields('fleet', { ...ok, port: 0 }), ['port']);
+  assert.deepEqual(fields('fleet', { ...ok, port: 70000 }), ['port']);
+  assert.deepEqual(fields('fleet', { ...ok, healthPath: 'healthz' }), ['healthPath']);
+  assert.deepEqual(fields('fleet', { ...ok, settings: { 'BAD-NAME': 'x' } }), ['settings.BAD-NAME']);
+  for (const k of ['ADDON_NAME', 'ADDON_BASE_PATH', 'ADDON_DATA_DIR', 'FACTORY_URL', 'FACTORY_PUBLIC_URL', 'PORT', 'https_proxy', 'NO_PROXY', 'ALL_PROXY']) {
+    assert.deepEqual(fields('fleet', { ...ok, settings: { [k]: 'x' } }), [`settings.${k}`], k);
+  }
+  assert.deepEqual(fields('fleet', { ...ok, settings: { DATABASE_URL: 'postgres://u:p@db.example/x' } }), ['settings.DATABASE_URL']);
+  assert.deepEqual(fields('fleet', { ...ok, settings: { NOTE: 'ghp_abc' } }), ['settings.NOTE']);
+  assert.deepEqual(fields('fleet', { ...ok, settings: { GITHUB_TOKEN: 'x' } }), ['settings.GITHUB_TOKEN']);
+  assert.deepEqual(fields('fleet', { ...ok, egress: { routes: ['GitHub'] } }), ['egress']);
+  assert.deepEqual(fields('fleet', { ...ok, egress: { routes: ['github'] } }), []);
+  assert.deepEqual(fields('ui', ok), ['name']);
+  assert.deepEqual(fields('api', ok), ['name']);
+  assert.deepEqual(fields('x', ok), ['name']);
 });
