@@ -55,8 +55,8 @@ decides who can approve ([GitHub's installation rules](https://docs.github.com/e
   organization permissions and not the "Repository administration" permission. The minimum permissions of
   Archie, Cody, Rev, Tessa and Thanos are repository permissions and none is repository administration, so a
   repository admin can normally install them. Flo's minimum includes Administration (write) and Organization
-  projects (write), so a repository admin cannot install Flo's app; an organization owner or an organization
-  member with GitHub App manager rights creates and installs it (next items).
+  projects (write), so a repository admin cannot install Flo's app. An organization member with GitHub App
+  manager rights can create it, but only an organization owner can install it (next items).
 - **An app an organization owner already installed:** a repository admin can add the repos they administer to
   that installation, whatever permissions the app has.
 - **Organization setting:** an organization owner can turn off "Allow repository admins to install GitHub Apps
@@ -66,9 +66,10 @@ decides who can approve ([GitHub's installation rules](https://docs.github.com/e
   also needs Administration (write) on the organization and Organization projects (write) (step 1 above). These
   are part of Flo's minimum permissions (#202): Flo creates a brand-new product's repo, board and `sdlc.yaml`
   with the `onboard-product` skill. Because of them, a repository admin cannot install it the first time; an
-  organization owner, or an organization member with GitHub App manager rights, creates and installs it. GitHub
-  does not let the app's permissions be raised later without that person accepting them, so create Flo's app with
-  these permissions from the start. After that, a repository admin can add their repo unless the organization turned that off.
+  organization member with GitHub App manager rights can create it, but only an organization owner can install
+  it: the manager sees **Request** instead of Install, and the owner approves the request. GitHub also does not
+  let the app's permissions be raised later without an organization owner accepting them, so create Flo's app
+  with these permissions from the start, and line up an organization owner before setup. After that, a repository admin can add their repo unless the organization turned that off.
   Archie's app lists Organization projects (write) as optional, so the same applies if it is given that.
 - **Everyone else:** a member who cannot install an app can send a request, which GitHub emails to the
   organization owner to approve.
