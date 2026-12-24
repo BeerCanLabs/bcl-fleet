@@ -759,7 +759,7 @@
   }
 
   // What the admin does next, in order: each agent's GitHub App, then the fleet budget, then each agent's model
-  // (map demos d8, d9, d10). The GitHub Apps step is in the portal; the other two say what is coming.
+  // (map demos d8, d9, d10). The GitHub Apps and budget steps are in the portal; the models step says what is coming.
   var NEXT_STEPS = {
     'github-apps': {
       label: 'Next: create each agent\'s GitHub App',
@@ -767,7 +767,7 @@
     },
     budget: {
       label: 'Next: set the fleet budget',
-      text: 'Next, the fleet needs a budget. The six fleet agents wait until Chuck Finley admits them within it. Setting the budget from this chat is coming soon. It isn\'t in the portal yet.',
+      go: function () { return showFleetBudget(); },
     },
     model: {
       label: 'Next: choose each agent\'s model',
@@ -878,6 +878,76 @@
     list.push({ label: 'Check again', go: function () { return showGitHubApps(); } });
     list.push({ label: 'Back to fleet readiness', go: async function () { await refreshContext(); showReadiness(); } });
     chips(list);
+    markAsk();
+  }
+
+  // Guided setup sets the fleet budget (map demo d9; docs/guided-setup.md, "Guided setup sets the fleet budget"). The
+  // admin picks one monthly amount; the portal splits it evenly across the six agents on the factory and starts the
+  // deploy of each agent that waited for its budget.
+  function usd(n) { return '$' + (Number.isInteger(n) ? String(n) : n.toFixed(2)); }
+  async function showFleetBudget() {
+    step = 'readiness';
+    var r = await api('GET', '/portal-api/fleet-budget');
+    if (r.status !== 200 || !r.body) {
+      say(r.status === 403 ? 'Only a fleet admin can set the fleet budget.' : 'I couldn\'t read the fleet budget just now. Try again in a moment.', { cls: 'warn' });
+      readinessChips();
+      return markAsk();
+    }
+    var b = r.body;
+    if (!b.agents || !b.agents.length) {
+      say(b.message || 'I couldn\'t read the fleet agents just now. Try again in a moment.', { cls: 'warn' });
+      readinessChips();
+      return markAsk();
+    }
+    var card = el('div', 'msg flow recap');
+    card.appendChild(el('div', '', 'The fleet budget is what the six fleet agents may spend on AI models each month. Chuck Finley holds each agent to its share. Nothing is spent until an agent works.'));
+    var ul = el('ul', 'status');
+    b.agents.forEach(function (a) {
+      var li = el('li');
+      li.setAttribute('data-budget', a.role);
+      var has = typeof a.perMonthUsd === 'number';
+      li.appendChild(el('span', 'st' + (has ? ' ok' : ''), has ? usd(a.perMonthUsd) + ' a month' : 'No budget yet'));
+      li.appendChild(el('strong', '', a.name));
+      li.appendChild(el('small', '', a.state === 'PENDING_BUDGET' ? 'Waiting for its budget' : a.state === 'PENDING_DEPLOY' ? 'Waiting to be deployed' : 'Running'));
+      ul.appendChild(li);
+    });
+    card.appendChild(ul);
+    log.appendChild(card);
+    if (typeof b.factoryMonthUsd === 'number') say('This factory allows ' + usd(b.factoryMonthUsd) + ' a month in all, so the fleet budget can be at most that.');
+    if (!b.choices || !b.choices.length) {
+      say(b.message || 'This factory\'s monthly budget is $0, so there is no amount to give the fleet. A factory admin raises it first.', { cls: 'warn' });
+      readinessChips();
+      return markAsk();
+    }
+    say(typeof b.fleetMonthUsd === 'number' ? 'The fleet budget is ' + usd(b.fleetMonthUsd) + ' a month now. Pick a new monthly amount, or go back.' : 'Pick the fleet\'s monthly budget. I split it evenly across the six agents.');
+    var list = b.choices.map(function (amount) {
+      return { label: usd(amount) + ' a month', value: String(amount), go: function () { confirmFleetBudget(amount); } };
+    });
+    list.push({ label: 'Back to fleet readiness', go: async function () { await refreshContext(); showReadiness(); } });
+    chips(list);
+    markAsk();
+  }
+  function confirmFleetBudget(amount) {
+    var each = Math.floor(amount * 100 / 6) / 100;
+    say('Set the fleet budget to ' + usd(amount) + ' a month? Each agent gets about ' + usd(each) + ' a month, and each agent waiting for its budget is then deployed.');
+    chips([
+      { label: 'Set ' + usd(amount) + ' a month', cls: 'primary', go: function () { setFleetBudget(amount); } },
+      { label: 'Pick another amount', go: function () { return showFleetBudget(); } },
+    ]);
+    markAsk();
+  }
+  async function setFleetBudget(amount) {
+    if (busy) return;
+    busy = true;
+    var r = await api('POST', '/portal-api/fleet-budget', { monthlyUsd: amount });
+    busy = false;
+    var msg = (r.body && r.body.message) || (r.status === 403 ? 'Only a fleet admin can set the fleet budget.' : 'Setting the budget didn\'t work. Try again in a moment.');
+    say(msg, r.status === 200 ? {} : { cls: 'warn' });
+    await refreshContext();
+    chips([
+      { label: 'Check again', cls: 'primary', go: async function () { await refreshContext(); showReadiness(); } },
+      { label: 'See the fleet budget', go: function () { return showFleetBudget(); } },
+    ]);
     markAsk();
   }
 
@@ -1569,6 +1639,8 @@
       say('Welcome back. Here are the fleet agents\' GitHub Apps.');
       return showGitHubApps();
     }
+    // A link straight to the fleet budget step.
+    if (MODE !== 'product' && ctx.isAdmin && /[?&]budget=1/.test(location.search)) return showFleetBudget();
     var saved = loadAnswers();
     if (saved && saved.step) return resume(saved);
     begin();

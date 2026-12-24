@@ -231,6 +231,36 @@ export class FactoryReadiness {
   }
 
   /**
+   * A factory read or write as the signed-in fleet admin, with their own factory authorization (the fleet budget
+   * step, map demo d9). Null when the session has no factory authorization or the factory did not answer.
+   */
+  async request(session: PortalSession, method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown): Promise<Answer | null> {
+    const grant = this.sessions.get(session.id)?.factoryGrant ?? session.factoryGrant;
+    if (!grant) return null;
+    return this.call(session, grant, path, method, body);
+  }
+
+  /** The six fleet agents as the factory lists them (id, name, state), found the way readiness finds them. */
+  async fleetAgents(session: PortalSession): Promise<{ problem: string } | { agents: Array<{ role: string; name: string; id: string; state: string }> }> {
+    const grant = this.sessions.get(session.id)?.factoryGrant ?? session.factoryGrant;
+    if (!grant) return { problem: 'The portal has no factory sign-in for you. Sign in with the Agent Factory, then try again.' };
+    const list = await this.call(session, grant, '/api/v1/registry/agents');
+    if (!list) return { problem: 'The factory did not answer, so I could not read the fleet agents. Try again in a moment.' };
+    if (list.status === 401 || list.status === 403) return { problem: 'The factory did not let you read the fleet agents. Sign in again as a fleet admin, then try again.' };
+    if (list.status !== 200 || !agentListOf(list.body)) return { problem: 'The factory could not list the fleet agents just now. Try again in a moment.' };
+    const rows = (agentListOf(list.body) ?? []).map(rec);
+    const agents: Array<{ role: string; name: string; id: string; state: string }> = [];
+    for (const [role, name] of ROLES) {
+      const p = this.pick(role, rows);
+      if (p.ambiguous) return { problem: `The factory lists more than one agent that could be ${name} (${p.ambiguous.join(', ')}). A factory admin retires the extra one first.` };
+      const row = rows.find((x) => String(x.id ?? x.agentId ?? '') === p.id);
+      if (!row) return { problem: `${name} (${p.id}) is not installed on the factory yet. Install the fleet first.` };
+      agents.push({ role, name, id: p.id!, state: typeof row.state === 'string' ? row.state : '' });
+    }
+    return { agents };
+  }
+
+  /**
    * Each of the six fleet agents and its GitHub App on the organization, for the GitHub Apps step of fleet setup.
    * Reads the agent list and each agent's installations, like the readiness item; nothing else.
    */
@@ -557,7 +587,7 @@ export class FactoryReadiness {
     }
   }
 
-  private async call(session: PortalSession, grant: FactoryGrant, path: string, method: 'GET' | 'POST' = 'GET', body?: unknown): Promise<Answer | null> {
+  private async call(session: PortalSession, grant: FactoryGrant, path: string, method: 'GET' | 'POST' | 'PUT' = 'GET', body?: unknown): Promise<Answer | null> {
     let g = this.sessions.get(session.id)?.factoryGrant ?? grant;
     if (g.expiresAt && g.expiresAt <= this.now() + 5_000) g = (await this.refresh(session, g)) ?? g;
     const send = (token: string) => this.fetchImpl(this.apiOrigin + path, {

@@ -220,17 +220,46 @@ PENDING_BUDGET stops it from running" six times. The agents item also lists what
 The buttons after the readiness list lead to what the fleet admin needs to do next, in this order: create the
 GitHub App for each fleet agent, set the fleet budget, choose each agent's model (map demos d8, d9 and d10 in
 [maps/fleet-install-portal.epic-map.json](maps/fleet-install-portal.epic-map.json)). The first button is one honest
-primary button for the first unfinished step. Creating the GitHub Apps is in the Portal (see "Guided setup creates
-each fleet agent's GitHub App" below); the budget and the models are not yet, so those buttons say what is coming:
+primary button for the first unfinished step. Creating the GitHub Apps and setting the fleet budget are in the Portal
+(see "Guided setup creates each fleet agent's GitHub App" and "Guided setup sets the fleet budget" below); the models
+are not yet, so that button says what is coming:
 
 1. **Next: create each agent's GitHub App** while the GitHub Apps item is not Ready;
 2. else **Next: set the fleet budget** while an agent waits for the fleet budget;
 3. else **Next: choose each agent's model** while an agent has no approved model.
 
-Picking the budget or models button says what is coming and that it isn't in the portal yet, and offers the
+Picking the models button says what is coming and that it isn't in the portal yet, and offers the
 buttons again. Then come
 **Set up a product**, **Change fleet configuration**, **Set up Thanos's environment for a product** (only once a
 product is registered, since that environment is per product) and **Check again**.
+
+### Guided setup sets the fleet budget (map demo d9, December 23, 2026)
+
+The fleet admin picks one monthly budget for the whole fleet. The portal splits it across the six fleet agents and
+sets each agent's monthly budget on the factory, which is the budget Chuck Finley holds each agent to. An agent stays
+held for its budget until then.
+
+1. **The view.** **Next: set the fleet budget** (or `/ui/setup?budget=1`) lists the six agents with their monthly
+   budget (**No budget yet** or the amount) and whether each is waiting for its budget, waiting to be deployed, or
+   running (`GET /portal-api/fleet-budget`, fleet admin only). It says the factory's own monthly total when the
+   factory states one (`GET /api/v1/spend/budgets`).
+2. **The amounts.** The admin picks from $50, $100, $150, $200, $300 and $500 a month, trimmed to the factory's
+   monthly total (the total itself when it is below $50; none when it is $0, or when the factory's total cannot be
+   read, so an amount is never offered uncapped). No amount is typed in.
+3. **Confirm.** The portal says the amount and each agent's share before anything is set.
+4. **Set.** `POST /portal-api/fleet-budget` with `{ "monthlyUsd": <an offered amount> }` (a JSON body only; any other
+   amount is refused with the offered list). The portal splits the amount evenly in cents (the leftover cents go to
+   Cody, who writes the code) and sets each agent's monthly budget with the admin's own factory authorization
+   (`PUT /api/v1/budget/agents/:id`, body `{ "budgetUsd": { "perMonth": <share> } }`). The factory then moves each
+   agent held for its budget to waiting for a deploy, and the portal starts that deploy
+   (`POST /api/v1/registry/agents/:id/deploy`). An agent already running is not deployed again.
+5. **Plain answers.** A budget the factory refuses is named with the reason (for example, only a factory admin or
+   budget owner can set it). Then no agent is deployed, because the fleet total is short of the amount chosen; the
+   answer names who has the new share. An agent that was not deployed (the factory did not move it to waiting for a
+   deploy, or its deploy was refused) is named too, and the answer is never a plain success.
+
+Code: `portal/src/setup/fleet-budget.ts`, the routes in `portal/src/server.ts`, and the step in
+`portal/src/ui/flow-client.js`. Tests: `portal/test/fleet-budget.test.ts`, `portal/test/fleet-chat.test.ts`.
 
 ### Guided setup creates each fleet agent's GitHub App (map demo d8, December 23, 2026)
 

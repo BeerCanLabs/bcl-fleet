@@ -87,7 +87,7 @@ function page(mode: 'fleet' | 'product' = 'fleet') {
 // ---------------------------------------------------------------- the portal and the chat
 
 type OrgItem = { id: string; label: string; state: string; detail: string };
-async function startChat(opts: { products?: boolean; saved?: Record<string, unknown>; stored?: (settings: unknown) => unknown; orgAccess?: (org: string) => OrgItem; githubApps?: () => unknown; mode?: 'fleet' | 'product'; admin?: boolean; search?: string; storedRaw?: Record<string, string> } = {}) {
+async function startChat(opts: { products?: boolean; saved?: Record<string, unknown>; stored?: (settings: unknown) => unknown; orgAccess?: (org: string) => OrgItem; githubApps?: () => unknown; fleetBudget?: (method: string, body: unknown) => { status: number; body: unknown }; mode?: 'fleet' | 'product'; admin?: boolean; search?: string; storedRaw?: Record<string, string> } = {}) {
   const registry = new InMemoryProductRegistry();
   const settings = new InMemoryAdminSettingsStore();
   if (opts.saved) await settings.put(opts.saved as never, 'user:admin');
@@ -113,6 +113,11 @@ async function startChat(opts: { products?: boolean; saved?: Record<string, unkn
       pending -= 1;
       const name = decodeURIComponent(org[1]!);
       return new Response(JSON.stringify({ org: name, item: opts.orgAccess(name) }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (path === '/portal-api/fleet-budget' && opts.fleetBudget) {
+      pending -= 1;
+      const a = opts.fleetBudget(init.method ?? 'GET', init.body ? JSON.parse(String(init.body)) : undefined);
+      return new Response(JSON.stringify(a.body), { status: a.status, headers: { 'content-type': 'application/json' } });
     }
     if (path === '/portal-api/github-apps' && opts.githubApps) {
       pending -= 1;
@@ -568,5 +573,33 @@ test('the GitHub Apps step says when every app is installed, and offers only che
   try {
     assert.equal(c.lastSaid(), "All six fleet agents' GitHub Apps are installed on acme with their minimum permissions.");
     assert.deepEqual(c.chipLabels(), ['Check again', 'Back to fleet readiness']);
+  } finally { c.close(); }
+});
+
+// Guided setup sets the fleet budget (map demo d9; docs/guided-setup.md, "Guided setup sets the fleet budget"). The
+// portal's answers from the factory are stubbed here.
+test('the fleet budget step offers monthly amounts, confirms the split, and sets it', async () => {
+  const posted: unknown[] = [];
+  const agents = ['Flow', 'Archie', 'Cody', 'Rev', 'Tessa', 'Thanos'].map((name) => ({ role: name.toLowerCase(), name, id: 'acme-' + name.toLowerCase(), state: 'PENDING_BUDGET', perMonthUsd: null }));
+  const c = await startChat({
+    saved: savedFleet, search: '?budget=1',
+    fleetBudget: (method, body) => {
+      if (method === 'POST') { posted.push(body); return { status: 200, body: { message: 'The fleet budget is $100 a month, split across the six agents. Their deploys have started; check again in a minute or two.' } }; }
+      return { status: 200, body: { agents, factoryMonthUsd: 300, choices: [50, 100, 150, 200, 300], fleetMonthUsd: null } };
+    },
+  });
+  try {
+    const list = c.p.log.querySelectorAll('ul.status').pop()!;
+    assert.match(list.textContent, /No budget yetFlowWaiting for its budget/);
+    assert.match(c.p.log.textContent, /This factory allows \$300 a month in all/);
+    assert.equal(c.lastSaid(), 'Pick the fleet\'s monthly budget. I split it evenly across the six agents.');
+    assert.deepEqual(c.chipLabels(), ['$50 a month', '$100 a month', '$150 a month', '$200 a month', '$300 a month', 'Back to fleet readiness']);
+    await c.click('$100 a month');
+    assert.equal(c.lastSaid(), 'Set the fleet budget to $100 a month? Each agent gets about $16.66 a month, and each agent waiting for its budget is then deployed.');
+    assert.deepEqual(posted, [], 'nothing is set before the admin confirms');
+    await c.click('Set $100 a month');
+    assert.deepEqual(posted, [{ monthlyUsd: 100 }]);
+    assert.match(c.p.log.textContent, /The fleet budget is \$100 a month, split across the six agents\./);
+    assert.deepEqual(c.chipLabels(), ['Check again', 'See the fleet budget']);
   } finally { c.close(); }
 });
