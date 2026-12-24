@@ -1,5 +1,5 @@
 /**
- * Flow asks Rev for an epic review once the epic passes the rest of its readiness check,
+ * Flo asks Rev for an epic review once the epic passes the rest of its readiness check,
  * sends surviving findings to Archie, and after a clean round passes the epic to the team.
  * One review is asked for each distinct epic text. A redelivered event does nothing new.
  */

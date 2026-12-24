@@ -17,5 +17,5 @@ configuration (`FLEET_CONFIG` JSON with a `modules` array, or `FLEET_MODULES` as
 
 The cost module, when listed, adds `costCenter`, `costCenterOwner` and `biller` to the product record, and contributes the
 FinOps agent (engine, skill, registration, name setting, estimates, billing and charges live in the module). Starting the fleet without
-that module leaves those fields absent and runs a product with no estimate, billing approval or charge. Core registration lists Flow, Cody and Rev; FinOps arrives only
+that module leaves those fields absent and runs a product with no estimate, billing approval or charge. Core registration lists Flo, Cody and Rev; FinOps arrives only
 through [`modules.ts`](modules.ts) `contributedAgents()`.

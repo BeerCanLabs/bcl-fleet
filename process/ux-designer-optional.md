@@ -15,13 +15,13 @@ Whether a UX verdict is required or advisory stays unset (`fleet.uxDesigner.verd
 
 On a fleet with `fleet.uxDesigner` unset:
 
-1. **Grooming.** Flow does not wake a UX Designer. A story that adds a new screen is left unchanged: no UX
+1. **Grooming.** Flo does not wake a UX Designer. A story that adds a new screen is left unchanged: no UX
    acceptance criteria are added, and no mockup is requested. The Definition of Ready does not wait on UX
    criteria or a mockup request ([ux-grooming.md](ux-grooming.md)).
 2. **Review.** A pull request that changes a screen follows today's review path only. Rev still runs the
-   quality gate ([quality-dial.md](quality-dial.md)). Flow does not request a UX verdict
+   quality gate ([quality-dial.md](quality-dial.md)). Flo does not request a UX verdict
    ([ux-verdict.md](ux-verdict.md)).
-3. **Identities.** Install links stay the six fleet agents: Flow, Archie, Cody, Rev, Tessa and Thanos.
+3. **Identities.** Install links stay the six fleet agents: Flo, Archie, Cody, Rev, Tessa and Thanos.
    The UX Designer identity is not issued.
 
 A signed UI story that was Ready with the role off stays Ready. Rev's juror plan for a screen-changing
@@ -31,7 +31,7 @@ diff is the same plan the fleet uses today.
 
 On a fleet with `fleet.uxDesigner` set (model left unset):
 
-1. Flow can wake the live UX Designer. The agent starts, loads its skill, and replies
+1. Flo can wake the live UX Designer. The agent starts, loads its skill, and replies
    ([ux-designer-live.md](ux-designer-live.md)).
 2. Grooming of a new-screen story adds UX criteria and a mockup request.
 3. A pull request that changes a screen gets a UX verdict plan next to Rev's review.

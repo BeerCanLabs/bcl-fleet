@@ -1,6 +1,6 @@
 // The one fleet install path (docs/it/install-path.md): node fleet/cli.ts <factory-url>
 // Signs in as admin, then runs the same install as `factory fleet install`: the six fleet agents
-// Flow, Archie, Cody, Rev, Tessa and Thanos, each with a catalog model and its own GitHub App plan,
+// Flo, Archie, Cody, Rev, Tessa and Thanos, each with a catalog model and its own GitHub App plan,
 // and the check that Chuck Finley is available from the factory house staff. Finley is never registered.
 
 import { runFleet } from '../installer/src/command.ts';

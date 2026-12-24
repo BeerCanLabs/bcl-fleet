@@ -1,5 +1,5 @@
 // Deterministic triage for ad hoc small work: find the product from the repo,
-// record Archie's size check, then run Flow's start check before the work starts.
+// record Archie's size check, then run Flo's start check before the work starts.
 
 import { randomUUID } from 'node:crypto';
 import type { ProductRegistry } from '../../../access/interface.ts';
@@ -129,7 +129,7 @@ export interface StartDeps {
 }
 
 /**
- * Flow runs the start check, then starts the work only when the check allows.
+ * Flo runs the start check, then starts the work only when the check allows.
  * A refusal or a wait is recorded on the request and the work does not start.
  * Idempotent: a request that already started returns that record unchanged.
  * A waiting or refused request is checked again, so a lifted freeze or a later allow can start it.

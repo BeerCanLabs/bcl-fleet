@@ -1,4 +1,4 @@
-// Flow's guided setup chat. Fixed questions, no model. Every answer is a structured control:
+// Flo's guided setup chat. Fixed questions, no model. Every answer is a structured control:
 // buttons, pick lists, multi-selects, a confirm button, or a labelled name field for one name.
 // There is no free-text answer box. Every portal call uses the signed-in session cookie.
 (function () {
@@ -969,9 +969,9 @@
   function backToReadiness() { return { label: 'Back to fleet readiness', go: async function () { await refreshContext(); showReadiness(); } }; }
   function sayFlowRun(run) {
     if (!run || !run.state) return;
-    if (run.state === 'succeeded') say(run.result || 'Flow finished setting up the fleet\'s test product.');
-    else if (run.state === 'failed') say(run.failure || 'Flow could not finish setting up the fleet\'s test product.', { cls: 'warn' });
-    else say(run.progress || 'Flow is still setting up the fleet\'s test product.');
+    if (run.state === 'succeeded') say(run.result || 'Flo finished setting up the fleet\'s test product.');
+    else if (run.state === 'failed') say(run.failure || 'Flo could not finish setting up the fleet\'s test product.', { cls: 'warn' });
+    else say(run.progress || 'Flo is still setting up the fleet\'s test product.');
   }
   function testProductEnvChip(r) {
     var env = r && r.environment;
@@ -1021,16 +1021,16 @@
     });
     card.appendChild(dl);
     log.appendChild(card);
-    say('Create it? Flow then creates the repo ' + plan.repo + ', the board ' + plan.title + ' and the first commit of sdlc.yaml, as for any brand-new product.');
+    say('Create it? Flo then creates the repo ' + plan.repo + ', the board ' + plan.title + ' and the first commit of sdlc.yaml, as for any brand-new product.');
     chips([
       { label: 'Create the fleet\'s test product', cls: 'primary', go: function () { return createFleetTestProduct(); } },
       backToReadiness(),
     ]);
     markAsk();
   }
-  // A failed Flow run is started again by the same POST, with the same defaults.
+  // A failed Flo run is started again by the same POST, with the same defaults.
   function startFlowAgainChip() {
-    return { label: 'Start Flow again', cls: 'primary', go: function () { return createFleetTestProduct(); } };
+    return { label: 'Start Flo again', cls: 'primary', go: function () { return createFleetTestProduct(); } };
   }
   async function createFleetTestProduct() {
     if (busy) return;
@@ -1040,7 +1040,7 @@
     if (r.status === 201 || r.status === 200) {
       var p = (r.body && r.body.product) || {};
       var run = (r.body && r.body.flowRun) || {};
-      say(r.status === 201 ? 'Created the fleet\'s test product ' + (p.productId || TEST_PRODUCT_ID) + '. Flow is creating its repo, board and sdlc.yaml.' : 'The fleet\'s test product already exists, so I didn\'t make a second one.');
+      say(r.status === 201 ? 'Created the fleet\'s test product ' + (p.productId || TEST_PRODUCT_ID) + '. Flo is creating its repo, board and sdlc.yaml.' : 'The fleet\'s test product already exists, so I didn\'t make a second one.');
       sayFlowRun(run);
       if (run.state === 'failed') {
         await refreshContext();
@@ -1268,7 +1268,7 @@
       list.push({ label: 'Use an existing repo instead', go: useExisting });
       return chips(list);
     }
-    say('Here\'s what Flow would create after you save:\n- Repo: ' + p.repo + ' (' + p.visibility + ')' + (p.template ? ', from the template ' + p.template : '') + '\n- Board: ' + p.boardDescription + '\nSave hands this product to Flow. Flow creates the repo and board.');
+    say('Here\'s what Flo would create after you save:\n- Repo: ' + p.repo + ' (' + p.visibility + ')' + (p.template ? ', from the template ' + p.template : '') + '\n- Board: ' + p.boardDescription + '\nSave hands this product to Flo. Flo creates the repo and board.');
     markAsk();
     chips([
       { label: 'Use this plan', cls: 'primary', go: function () { a.repos = []; a.plannedRepo = p.repo; tick('code', true); next('code'); } },
@@ -1302,7 +1302,7 @@
     chips([
       { label: 'Check again', go: checkRepos },
       { label: 'Change the repo', go: function () { ask('code'); } },
-      { label: 'Continue (Flow checks again at onboarding)', go: function () { tick('code', true); next('code'); } },
+      { label: 'Continue (Flo checks again at onboarding)', go: function () { tick('code', true); next('code'); } },
     ]);
   }
 
@@ -1370,7 +1370,7 @@
       ['kind', 'New or existing', a.kind === 'new' ? 'Brand-new product' : 'Existing product'],
       ['name', 'Name and ID', a.name + ' (' + a.scope_id + ')'],
       ['purpose', 'Who it\'s for', composePurpose() || '(skipped)'],
-      ['code', 'Code', a.repos.join(', ') || a.plannedRepo || 'Flow will create the repo'],
+      ['code', 'Code', a.repos.join(', ') || a.plannedRepo || 'Flo will create the repo'],
       ['people', 'Tech lead', a.techLead],
       ['people', 'Product manager', a.pm],
     ].forEach(function (row) {
@@ -1420,16 +1420,16 @@
       var run = (r.body && r.body.flowRun) || product.flowRun || {};
       if (btn) { btn.disabled = true; btn.textContent = 'Saved'; }
       progress('saved');
-      say('Saved! ' + a.name + ' is registered. Flow is starting.', product.productId ? { links: [{ label: 'Open this product', url: '/ui/products/' + encodeURIComponent(product.productId) }] } : undefined);
+      say('Saved! ' + a.name + ' is registered. Flo is starting.', product.productId ? { links: [{ label: 'Open this product', url: '/ui/products/' + encodeURIComponent(product.productId) }] } : undefined);
       if (run.progress && run.state !== 'succeeded' && run.state !== 'failed') say(run.progress);
-      if (run.state === 'succeeded') say(run.result || 'Flow finished onboarding.');
-      else if (run.state === 'failed') say(run.failure || 'Flow could not finish onboarding.', { cls: 'warn' });
+      if (run.state === 'succeeded') say(run.result || 'Flo finished onboarding.');
+      else if (run.state === 'failed') say(run.failure || 'Flo could not finish onboarding.', { cls: 'warn' });
       else if (product.productId) {
         var poll = await api('GET', '/portal-api/products/' + encodeURIComponent(product.productId));
         var later = (poll.body && (poll.body.flowRun || (poll.body.product && poll.body.product.flowRun))) || {};
         if (later.progress && later.state !== 'succeeded' && later.state !== 'failed') say(later.progress);
-        if (later.state === 'succeeded') say(later.result || 'Flow finished onboarding.');
-        else if (later.state === 'failed') say(later.failure || 'Flow could not finish onboarding.', { cls: 'warn' });
+        if (later.state === 'succeeded') say(later.result || 'Flo finished onboarding.');
+        else if (later.state === 'failed') say(later.failure || 'Flo could not finish onboarding.', { cls: 'warn' });
       }
       clearAnswers();
       await afterProductSaved(product.productId, a.name);
@@ -1717,7 +1717,7 @@
 
   function begin() {
     if (MODE === 'product') {
-      say('Hi, I\'m Flow and I\'ll be your scrum master.');
+      say('Hi, I\'m Flo and I\'ll be your scrum master.');
       // From fleet setup's readiness list: a fleet admin sets up where Thanos creates a product's infrastructure.
       if (/[?&]thanos=1/.test(location.search)) {
         if (ctx.isAdmin && /[?&]product=fleet-test-product(&|$)/.test(location.search)) return startEnvSetup(TEST_PRODUCT_ID, 'the fleet\'s test product', true);
@@ -1734,10 +1734,10 @@
     }
     var wantsFleet = /[?&]fleet=1/.test(location.search);
     if (wantsFleet || !fleetConfigDone()) {
-      say('Hi, I\'m Flow. First, let\'s make sure the fleet is set up.');
+      say('Hi, I\'m Flo. First, let\'s make sure the fleet is set up.');
       return startFleetConfig(!wantsFleet && readinessDone('fleet-config') ? 'draftingTable' : undefined);
     }
-    say('Hi, I\'m Flow and I\'ll be your scrum master.');
+    say('Hi, I\'m Flo and I\'ll be your scrum master.');
     return startMenu();
   }
 

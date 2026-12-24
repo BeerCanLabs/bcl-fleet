@@ -72,7 +72,7 @@ export interface NewProductPlan {
   boardDescription?: string;
 }
 
-/** What Flow would create for a brand-new product. Does not create anything. */
+/** What Flo would create for a brand-new product. Does not create anything. */
 export function newProductPlan(settings: FleetSettings, input: { name: string; scope_id: string }): NewProductPlan {
   const p = settings.newProduct;
   const configured = Boolean(

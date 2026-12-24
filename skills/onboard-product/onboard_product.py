@@ -1,9 +1,9 @@
 """Factory entry for the fleet's onboard-product skill.
 
-Flow uses it on a factory to onboard a brand-new product: create its repo in the organization, create a Projects v2
+Flo uses it on a factory to onboard a brand-new product: create its repo in the organization, create a Projects v2
 board linked to that repo with the configured columns, and commit the sdlc.yaml the Product Portal built. Each tool
 calls GitHub through the factory's gatekeeper-egress: `$GITHUB_BASE_URL/...` with `Authorization: Bearer
-$FACTORY_RUN_TOKEN`. The egress puts Flow's own GitHub App installation token on the call for the organization the
+$FACTORY_RUN_TOKEN`. The egress puts Flo's own GitHub App installation token on the call for the organization the
 path names (`/orgs/{org}/...`, `/repos/{org}/...`), or the `X-GitHub-Org` header for GraphQL. The skill never sees a
 GitHub token, never prints the run token, and never invents a value the portal did not give it.
 
@@ -132,7 +132,7 @@ def _message(body: object) -> str:
 def _graphql(org: str, query: str, variables: dict) -> dict:
     status, body = _request("POST", "/graphql", {"query": query, "variables": variables}, org=org)
     if status in (401, 403, 404):
-        raise GitHubError("app_cannot_use_boards", status, f"Flow's GitHub App cannot use boards in {org}: it needs Organization projects (write) there and must be installed on {org}.")
+        raise GitHubError("app_cannot_use_boards", status, f"Flo's GitHub App cannot use boards in {org}: it needs Organization projects (write) there and must be installed on {org}.")
     if status != 200 or not isinstance(body, dict):
         raise GitHubError("github_failed", status, f"GitHub's GraphQL API answered {status}{': ' + _message(body) if _message(body) else ''}.")
     errors = body.get("errors")
@@ -143,7 +143,7 @@ def _graphql(org: str, query: str, variables: dict) -> dict:
         if kind == "NOT_FOUND":
             raise GitHubError("not_found", 404, text)
         if kind in ("FORBIDDEN", "INSUFFICIENT_SCOPES"):
-            raise GitHubError("app_cannot_use_boards", 403, f"Flow's GitHub App cannot use boards in {org}: it needs Organization projects (write) there. GitHub said: {text}")
+            raise GitHubError("app_cannot_use_boards", 403, f"Flo's GitHub App cannot use boards in {org}: it needs Organization projects (write) there. GitHub said: {text}")
         raise GitHubError("github_failed", status, f"GitHub refused the board request: {text}")
     return body.get("data") or {}
 
@@ -209,13 +209,13 @@ def _create_repo(arguments: dict, context: dict) -> str:
         return _ok(dryRun=True, repo={"fullName": full}, request={"method": "POST", "path": path, "body": body})
 
     def answer(view: dict, existed: bool) -> str:
-        note = (f"A repo named {full} already existed, so Flow did not create it. Onboarding goes on only if its "
+        note = (f"A repo named {full} already existed, so Flo did not create it. Onboarding goes on only if its "
                 f"{SDLC_PATH} is missing or identical; commit_sdlc_yaml never overwrites a different one.") if existed else ""
         have = view.get("defaultBranch") or ""
         if base_branch and have and have != base_branch:
             return json.dumps({"ok": False, "error": "base_branch_mismatch", "status": 0, "existed": existed, "repo": view,
                                "reason": f"{full}'s default branch is {have}, but fleet configuration says the base branch is {base_branch}. "
-                                         f"{SDLC_PATH} was not committed. Set the base branch to {have} in fleet configuration, or create {base_branch} in {full}, then start Flow again."})
+                                         f"{SDLC_PATH} was not committed. Set the base branch to {have} in fleet configuration, or create {base_branch} in {full}, then start Flo again."})
         return _ok(existed=existed, repo=view, **({"note": note} if note else {}))
 
     status, created = _request("POST", path, body)
@@ -228,11 +228,11 @@ def _create_repo(arguments: dict, context: dict) -> str:
             return answer(_repo_view(existing), True)
         return _fail("repo_not_created", f"GitHub refused to create {full}: {_message(created) or 'the request was not valid'}.", status)
     if status in (401, 403):
-        return _fail("app_cannot_create_repos", f"Flow's GitHub App cannot create repos in {org}: it needs Administration (write) there.", status)
+        return _fail("app_cannot_create_repos", f"Flo's GitHub App cannot create repos in {org}: it needs Administration (write) there.", status)
     if status == 404:
         if template:
-            return _fail("template_not_found", f"Flow's GitHub App cannot read the template {template}, or it is not a template repo. Install the app on it or fix the template.", status)
-        return _fail("app_cannot_create_repos", f"Flow's GitHub App cannot create repos in {org}: it needs Administration (write) there, and must be installed on {org}.", status)
+            return _fail("template_not_found", f"Flo's GitHub App cannot read the template {template}, or it is not a template repo. Install the app on it or fix the template.", status)
+        return _fail("app_cannot_create_repos", f"Flo's GitHub App cannot create repos in {org}: it needs Administration (write) there, and must be installed on {org}.", status)
     return _fail("repo_not_created", f"GitHub did not create {full} (status {status}{': ' + _message(created) if _message(created) else ''}).", status)
 
 
@@ -331,7 +331,7 @@ def _create_board(arguments: dict, context: dict) -> str:
         repo_data = {}
     repo_id = repo_data.get("id")
     if not repo_id:
-        return _fail("repo_not_found", f"Flow's GitHub App cannot see {repo}. Create the repo first, or install the app on it.", 404)
+        return _fail("repo_not_found", f"Flo's GitHub App cannot see {repo}. Create the repo first, or install the app on it.", 404)
     for p in (repo_data.get("projectsV2") or {}).get("nodes") or []:
         if isinstance(p, dict) and p.get("title") == title:
             done = _set_status_columns(org, p["id"], columns) if columns and not template else columns
@@ -342,7 +342,7 @@ def _create_board(arguments: dict, context: dict) -> str:
     org_data = _graphql(org, ORG_ID, {"l": org}).get("organization") or {}
     owner_id = org_data.get("id")
     if not owner_id:
-        return _fail("app_cannot_use_boards", f"Flow's GitHub App cannot use boards in {org}: it needs Organization projects (write) there.", 403)
+        return _fail("app_cannot_use_boards", f"Flo's GitHub App cannot use boards in {org}: it needs Organization projects (write) there.", 403)
     if tm:
         tmpl = _graphql(tm.group(1), TEMPLATE_PROJECT, {"l": tm.group(1), "n": int(tm.group(2))})
         tmpl_id = ((tmpl.get("organization") or {}).get("projectV2") or {}).get("id")
@@ -360,7 +360,7 @@ def _create_board(arguments: dict, context: dict) -> str:
         # A copied board is linked after it is made.
         linked = _graphql(org, LINK_PROJECT, {"p": project["id"], "r": repo_id})
         if not ((linked.get("linkProjectV2ToRepository") or {}).get("repository") or {}).get("id"):
-            return _fail("board_not_linked", f"GitHub copied the board {title} but did not link it to {repo}. Link it to {repo} on GitHub, then start Flow again.")
+            return _fail("board_not_linked", f"GitHub copied the board {title} but did not link it to {repo}. Link it to {repo} on GitHub, then start Flo again.")
     return result(project, False, done)
 
 
@@ -401,16 +401,16 @@ def _commit_sdlc(arguments: dict, context: dict) -> str:
             if got == 200:
                 break
             if got in (401, 403):
-                return _fail("app_cannot_write", f"Flow's GitHub App cannot read {repo}: it needs Contents (write) there and must be installed on it.", got)
+                return _fail("app_cannot_write", f"Flo's GitHub App cannot read {repo}: it needs Contents (write) there and must be installed on it.", got)
             if got in (404, 409) and waits:
                 time.sleep(waits.pop(0))
                 continue
             seen, info = _request("GET", f"/repos/{repo}")
             have = info.get("default_branch") if seen == 200 and isinstance(info, dict) else ""
             if seen != 200:
-                return _fail("app_cannot_write", f"Flow's GitHub App cannot see {repo}: install the app on the repo.", seen)
+                return _fail("app_cannot_write", f"Flo's GitHub App cannot see {repo}: install the app on the repo.", seen)
             return _fail("branch_not_found", f"{repo} has no branch {branch}" + (f" (its default branch is {have})" if have else "") +
-                         f", so {SDLC_PATH} was not committed. Set the base branch in fleet configuration, or create {branch}, then start Flow again.", got)
+                         f", so {SDLC_PATH} was not committed. Set the base branch in fleet configuration, or create {branch}, then start Flo again.", got)
 
     while True:
         status, current = _request("GET", path + ref)
@@ -425,10 +425,10 @@ def _commit_sdlc(arguments: dict, context: dict) -> str:
                 commit = commits[0].get("sha") if got == 200 and isinstance(commits, list) and commits and isinstance(commits[0], dict) else ""
                 return _ok(unchanged=True, repo=repo, branch=branch or None, path=SDLC_PATH, commit=commit or "", blob=current.get("sha") or "")
             # Never overwrite an sdlc.yaml someone else wrote.
-            return _fail("sdlc_yaml_exists", f"{repo} already has a different {SDLC_PATH}{' on ' + branch if branch else ''}, so Flow did not overwrite it. "
-                         f"A person who owns {repo} decides: remove it, or make it match the portal's, then start Flow again.", 409)
+            return _fail("sdlc_yaml_exists", f"{repo} already has a different {SDLC_PATH}{' on ' + branch if branch else ''}, so Flo did not overwrite it. "
+                         f"A person who owns {repo} decides: remove it, or make it match the portal's, then start Flo again.", 409)
         if status in (401, 403):
-            return _fail("app_cannot_write", f"Flow's GitHub App cannot read {repo}: it needs Contents (write) there and must be installed on it.", status)
+            return _fail("app_cannot_write", f"Flo's GitHub App cannot read {repo}: it needs Contents (write) there and must be installed on it.", status)
         if status not in (404, 409):
             # 404: no sdlc.yaml yet. 409: the repo is empty.
             return _fail("github_failed", f"GitHub did not answer for {repo}/{SDLC_PATH} (status {status}{': ' + _message(current) if _message(current) else ''}).", status)
@@ -448,11 +448,11 @@ def _commit_sdlc(arguments: dict, context: dict) -> str:
             time.sleep(waits.pop(0))
             continue
         if put in (401, 403):
-            return _fail("app_cannot_write", f"Flow's GitHub App cannot write {SDLC_PATH} to {repo}: it needs Contents (write) there and must be installed on it.", put)
+            return _fail("app_cannot_write", f"Flo's GitHub App cannot write {SDLC_PATH} to {repo}: it needs Contents (write) there and must be installed on it.", put)
         if put == 404:
-            return _fail("app_cannot_write", f"Flow's GitHub App cannot see {repo}{' or its branch ' + branch if branch else ''}: install the app on the repo, or check the branch.", put)
+            return _fail("app_cannot_write", f"Flo's GitHub App cannot see {repo}{' or its branch ' + branch if branch else ''}: install the app on the repo, or check the branch.", put)
         if put == 409:
-            return _fail("commit_conflict", f"{SDLC_PATH} on {repo} kept changing while Flow wrote it. Call this again.", 409)
+            return _fail("commit_conflict", f"{SDLC_PATH} on {repo} kept changing while Flo wrote it. Call this again.", 409)
         if put == 422:
             return _fail("commit_refused", f"GitHub refused the {SDLC_PATH} commit on {repo}: {_message(written) or 'the request was not valid'}.", put)
         return _fail("github_failed", f"GitHub did not commit {SDLC_PATH} to {repo} (status {put}).", put)
@@ -470,7 +470,7 @@ def tools() -> list[dict]:
         },
         {
             "name": "create_product_repo",
-            "description": "Create a brand-new product's repo in the organization (from a template repo when one is given). A repo of that name that already exists is returned with existed: true and a note saying Flow did not create it.",
+            "description": "Create a brand-new product's repo in the organization (from a template repo when one is given). A repo of that name that already exists is returned with existed: true and a note saying Flo did not create it.",
             "parameters": {
                 "type": "object",
                 "properties": {

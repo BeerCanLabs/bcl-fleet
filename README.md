@@ -42,7 +42,7 @@ Each layer depends only on the layer below through a written contract. A skill n
 
 | Layer | Owns | Must not contain |
 |---|---|---|
-| [`process/`](process/) | Roles (Flow, Archie, Cody, Rev, Tessa, Thanos, UX Designer), workflows, QA contract, epic maps, phase rules, DoR/DoD, quality dial, secrets rule, work-online rule | Code, tool names of a specific harness |
+| [`process/`](process/) | Roles (Flo, Archie, Cody, Rev, Tessa, Thanos, UX Designer), workflows, QA contract, epic maps, phase rules, DoR/DoD, quality dial, secrets rule, work-online rule | Code, tool names of a specific harness |
 | [`skills/`](skills/) | Skill definitions: DRAFT, AWS deploy, review, UX verdict, tally, board ops, work online, front-end conventions, QA, UX Designer | Credentials, harness API calls, adopter config |
 | [`access/`](access/) | `token_for(identity, repos, permissions)`, secret-store interface, factory and standalone adapters | Private keys, tokens, real app ids |
 | [`harness/`](harness/) | Event schema, agent message/status schema, loop contract, module loader | Copied factory code (link to it instead) |
@@ -69,7 +69,7 @@ Each layer depends only on the layer below through a written contract. A skill n
 
 ## Minimum Lovable Product
 
-See [`MLP.md`](MLP.md): Product Portal (register products and DoR signers), DoR templates, the six fleet agents Flow, Archie, Cody, Rev, Tessa and Thanos, with the
+See [`MLP.md`](MLP.md): Product Portal (register products and DoR signers), DoR templates, the six fleet agents Flo, Archie, Cody, Rev, Tessa and Thanos, with the
 UX Designer only if `fleet.uxDesigner` is set, GitHub access through the `access/` interface, and the v1 onboarding flow in
 [`docs/onboarding.md`](docs/onboarding.md) (IT docs and product-team docs are separate). Install on an existing
 factory with one command: [`docs/it/install.md`](docs/it/install.md).

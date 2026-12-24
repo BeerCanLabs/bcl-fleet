@@ -138,8 +138,8 @@ test('a team member signs in, opens a registered product, pastes a PRD, and meet
     assert.match(sessionHtml, /Draft revision 1 is published/);
     assert.match(sessionHtml, /Open the draft epic map/);
     assert.match(sessionHtml, /Epic #1: Customers can self-serve their orders/);
-    assert.doesNotMatch(sessionHtml, /Flow - your scrum master/);
-    assert.doesNotMatch(sessionHtml, /Chat with Flow/);
+    assert.doesNotMatch(sessionHtml, /Flo - your scrum master/);
+    assert.doesNotMatch(sessionHtml, /Chat with Flo/);
     assert.doesNotMatch(sessionHtml, /\bRev\b/);
     assert.doesNotMatch(sessionHtml, /comment on/i);
     assert.doesNotMatch(sessionHtml, /Approve/);
@@ -169,7 +169,7 @@ test('a team member signs in, opens a registered product, pastes a PRD, and meet
   } finally { server.close(); }
 });
 
-test('JSON paste opens an Archie session and does not involve Flow or Rev', async () => {
+test('JSON paste opens an Archie session and does not involve Flo or Rev', async () => {
   const { server, base } = await withPortal();
   try {
     await registerWidget(base);
@@ -186,7 +186,7 @@ test('JSON paste opens an Archie session and does not involve Flow or Rev', asyn
     };
     assert.equal(body.session.agent, 'archie');
     assert.deepEqual(body.session.participants, ['archie']);
-    assert.equal(body.session.messages.some((m) => /Flow|Rev/.test(m.text) && m.from !== 'member'), false);
+    assert.equal(body.session.messages.some((m) => /Flo|Rev/.test(m.text) && m.from !== 'member'), false);
     assert.match(body.url, /\/archie\//);
     assert.match(body.session.messages.find((m) => m.from === 'archie')?.text ?? '', /Draft revision 1 is published/);
   } finally { server.close(); }

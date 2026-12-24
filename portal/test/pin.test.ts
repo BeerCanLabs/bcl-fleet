@@ -78,7 +78,7 @@ test('a pin-only pull request is approved by the pin check and a mixed pull requ
   assert.equal(mixed.merge.reason, 'full_round_required');
 });
 
-test('Flow routes deploy-repo pull requests to the pin check and every other repo to the full round', () => {
+test('Flo routes deploy-repo pull requests to the pin check and every other repo to the full round', () => {
   assert.equal(routePullRequest('example/widget-deploy', settings), 'pin-check');
   assert.equal(routePullRequest('example/widget', settings), 'full-round');
   assert.equal(routePullRequest('example/widget-deploy', { ...settings, deployRepo: null }), 'full-round');
@@ -122,7 +122,7 @@ test('a rename of the pin file or an empty diff is not pin-only', () => {
   assert.equal(empty.outcome, 'full-review');
 });
 
-test('Flow does not merge a pin-check approval outside the deploy repo, on a moved head, or on red CI', () => {
+test('Flo does not merge a pin-check approval outside the deploy repo, on a moved head, or on red CI', () => {
   const approval = {
     identity: 'rev',
     kind: 'pin-check' as const,

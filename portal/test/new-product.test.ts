@@ -326,7 +326,7 @@ test('HTTP confirm no longer creates a repo from the portal', async () => {
     assert.equal(refused.status, 409);
     const err = await refused.json() as { error: string; errors: string[] };
     assert.equal(err.error, 'save_starts_flow');
-    assert.match(err.errors.join(), /Flow run/);
+    assert.match(err.errors.join(), /Flo run/);
     assert.deepEqual(created, []);
     assert.deepEqual(boarded, []);
     assert.deepEqual(committed, []);

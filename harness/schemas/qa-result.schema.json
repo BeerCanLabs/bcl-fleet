@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "bcl-fleet/harness/qa-result",
   "title": "qa-result",
-  "description": "Tessa's structured QA result: pass/fail per acceptance criterion with evidence. Flow gates on this object. Pinned shared-contract name: qa-result.",
+  "description": "Tessa's structured QA result: pass/fail per acceptance criterion with evidence. Flo gates on this object. Pinned shared-contract name: qa-result.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "story", "repo", "pr", "head_sha", "overall", "criteria"],

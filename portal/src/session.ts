@@ -8,7 +8,7 @@ export const SESSION_COOKIE = 'portal_session';
 
 /**
  * The signed-in person's own factory authorization, kept on the server for the life of the portal session
- * (docs/flow-handoff.md). Used to start Flow in the factory as that person. Never sent to the browser, never
+ * (docs/flow-handoff.md). Used to start Flo in the factory as that person. Never sent to the browser, never
  * written to disk, never logged.
  */
 export interface FactoryGrant {

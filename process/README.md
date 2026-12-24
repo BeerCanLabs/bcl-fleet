@@ -8,13 +8,13 @@ against it. It has no code and names no harness.
 |---|---|
 | [hard-rules.md](hard-rules.md) | Rules no configuration can turn off: no hard-coded tunables, secrets never in text, nits never block, owner decisions never send back |
 | [work-online.md](work-online.md) | Push as you go, issues are the backlog, project board tracks every item, resume from GitHub, stop if nowhere to push |
-| [roles.md](roles.md) | Flow, Archie, Cody, Rev, Tessa and Thanos (the six fleet agents, all required), UX Designer (optional, off unless configured), and Finley (factory house staff) |
-| [ux-designer-live.md](ux-designer-live.md) | Flow wakes the UX Designer; the agent starts, loads its skill, replies, and cannot merge or deploy |
+| [roles.md](roles.md) | Flo, Archie, Cody, Rev, Tessa and Thanos (the six fleet agents, all required), UX Designer (optional, off unless configured), and Finley (factory house staff) |
+| [ux-designer-live.md](ux-designer-live.md) | Flo wakes the UX Designer; the agent starts, loads its skill, replies, and cannot merge or deploy |
 | [ux-designer-optional.md](ux-designer-optional.md) | A fleet that does not set up the UX Designer grooms and reviews a UI story as it does today |
 | [workflow.md](workflow.md) | The delivery loop: Ready story to Done (with diagram) |
-| [ux-grooming.md](ux-grooming.md) | When `fleet.uxDesigner` is set: Flow brings the UX Designer into grooming for a new-screen story; UX criteria and a mockup request land on the story |
-| [qa-contract.md](qa-contract.md) | When Tessa runs, the `qa-result` she reports, and how Flow gates on pass or fail |
-| [small-work.md](small-work.md) | Ad hoc small work: a one-story request enters through triage, which records the product from the repo; Archie checks the size and sends a request that is too big for one story to grooming; Flow runs the start check before the work starts |
+| [ux-grooming.md](ux-grooming.md) | When `fleet.uxDesigner` is set: Flo brings the UX Designer into grooming for a new-screen story; UX criteria and a mockup request land on the story |
+| [qa-contract.md](qa-contract.md) | When Tessa runs, the `qa-result` she reports, and how Flo gates on pass or fail |
+| [small-work.md](small-work.md) | Ad hoc small work: a one-story request enters through triage, which records the product from the repo; Archie checks the size and sends a request that is too big for one story to grooming; Flo runs the start check before the work starts |
 | [epic-map.md](epic-map.md) | Epic maps: slices (= demos) and phases from dependencies, when to name an Initiative and its informational Initiative Map, the data file Archie writes, the validator and renderer, and the product-team approval gate |
 | [grooming.md](grooming.md) | Archie proposes epics from a PRD; role views; a decision is posted only after explicit instruction; only approved epics move on; product teams do not see each other's grooming |
 | [approval-comment.md](approval-comment.md) | Fixed format of a grooming approval comment, including the version stamp |
@@ -25,7 +25,7 @@ against it. It has no code and names no harness.
 | [working-agreement.md](working-agreement.md) | Base working agreement written at fleet setup |
 | [definition-of-done.md](definition-of-done.md) | When a story is finished: deploy to the configured environment if the product deploys, otherwise merged with green CI; front-end stories also need a visual or browser check and a preview link |
 | [quality-dial.md](quality-dial.md) | Review levels, two-pass jury, merge gate |
-| [pin-pull-requests.md](pin-pull-requests.md) | Pin-only deploy pull requests: Rev's pin check, Flow routing, merge on pin-check approval |
+| [pin-pull-requests.md](pin-pull-requests.md) | Pin-only deploy pull requests: Rev's pin check, Flo routing, merge on pin-check approval |
 | [qa-browser.md](qa-browser.md) | Tessa's browser and UI acceptance checks against a preview |
 | [ux-verdict.md](ux-verdict.md) | Optional UX Designer verdict on pull requests that change a screen |
 | [severity-rubric.md](severity-rubric.md) | Blocker, bug and nit; later-round scope |

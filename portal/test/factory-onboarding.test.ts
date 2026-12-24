@@ -1,5 +1,5 @@
-// #202, #203: Save of a brand-new product wakes Flow in the factory with everything the onboard-product skill needs, and
-// the portal reports onboarding as succeeded only when Flow's result names the repo, the board and the sdlc.yaml commit.
+// #202, #203: Save of a brand-new product wakes Flo in the factory with everything the onboard-product skill needs, and
+// the portal reports onboarding as succeeded only when Flo's result names the repo, the board and the sdlc.yaml commit.
 // The factory is a fake fetch; no real factory, GitHub or token is used.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -59,7 +59,7 @@ async function finish(s: Awaited<ReturnType<typeof setup>>, run: Record<string, 
   return { flow, product: (await s.registry.get(s.product.productId))! };
 }
 
-test('the wake input carries the onboarding Flow needs, computed from fleet configuration, and the message names the skill and its order', async () => {
+test('the wake input carries the onboarding Flo needs, computed from fleet configuration, and the message names the skill and its order', async () => {
   const s = await setup();
   await s.runner.start({ product: s.product, authorization: s.auth, defaults: DEFAULTS });
   const input = s.fake.wakes[0]!.input as Record<string, any>;
@@ -96,8 +96,8 @@ test('DONE without a structured result: the run is failed and says plainly that 
   const s = await setup();
   const { flow, product } = await finish(s, { state: 'DONE', result: 'handled 1 turn(s)' });
   assert.equal(flow.state, 'failed');
-  assert.equal(flow.failure, "Flow's run run-1 in the factory finished, but no repo was created, no board was created and sdlc.yaml was not committed for Brand New Notes. Start Flow again to finish onboarding; each step is safe to repeat.");
-  assert.equal(flow.progress, "Flow's run run-1 in the factory finished without onboarding Brand New Notes.");
+  assert.equal(flow.failure, "Flo's run run-1 in the factory finished, but no repo was created, no board was created and sdlc.yaml was not committed for Brand New Notes. Start Flo again to finish onboarding; each step is safe to repeat.");
+  assert.equal(flow.progress, "Flo's run run-1 in the factory finished without onboarding Brand New Notes.");
   assert.deepEqual(product.repos, []);
   assert.equal(product.board, undefined);
   assert.equal(product.flowRun?.state, 'failed');
@@ -107,7 +107,7 @@ test('DONE with only the repo: the repo is claimed, the run is failed and names 
   const s = await setup();
   const { flow, product } = await finish(s, { state: 'DONE', result: '```json\n{"onboarding": {"repo": "example-org/brand-new-notes"}}\n```' });
   assert.equal(flow.state, 'failed');
-  assert.equal(flow.failure, "Flow's run run-1 in the factory finished, but no board was created and sdlc.yaml was not committed for Brand New Notes. The repo example-org/brand-new-notes is recorded. Start Flow again to finish onboarding; each step is safe to repeat.");
+  assert.equal(flow.failure, "Flo's run run-1 in the factory finished, but no board was created and sdlc.yaml was not committed for Brand New Notes. The repo example-org/brand-new-notes is recorded. Start Flo again to finish onboarding; each step is safe to repeat.");
   assert.deepEqual(product.repos, ['example-org/brand-new-notes']);
   assert.equal(product.sdlcCommit, undefined);
 });
@@ -116,7 +116,7 @@ test('DONE with the repo, board and commit: they are recorded and the run succee
   const s = await setup();
   const { flow, product } = await finish(s, { state: 'DONE', result: GOOD });
   assert.equal(flow.state, 'succeeded');
-  assert.equal(flow.progress, "Flow's run run-1 in the factory onboarded Brand New Notes: repo example-org/brand-new-notes, board example-org/projects/7, sdlc.yaml commit 0123456789ab.");
+  assert.equal(flow.progress, "Flo's run run-1 in the factory onboarded Brand New Notes: repo example-org/brand-new-notes, board example-org/projects/7, sdlc.yaml commit 0123456789ab.");
   assert.deepEqual(product.repos, ['example-org/brand-new-notes']);
   assert.equal(product.board, 'example-org/projects/7');
   assert.equal(product.boardUrl, 'https://github.com/orgs/example-org/projects/7');
@@ -131,7 +131,7 @@ test('a board in another org than the plan is refused plainly, and nothing is re
   const s = await setup();
   const { flow, product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', board: 'other-org/projects/7', sdlcCommit: SHA } }) });
   assert.equal(flow.state, 'failed');
-  assert.equal(flow.failure, "Flow's run run-1 in the factory reported the board other-org/projects/7, but the board must be in example-org for Brand New Notes, so nothing was recorded. Start Flow again.");
+  assert.equal(flow.failure, "Flo's run run-1 in the factory reported the board other-org/projects/7, but the board must be in example-org for Brand New Notes, so nothing was recorded. Start Flo again.");
   assert.deepEqual(product.repos, []);
 });
 
@@ -146,7 +146,7 @@ test('a repo other than the planned one is refused plainly, naming both, and is 
   const s = await setup();
   const { flow, product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/someone-elses-repo', board: 'example-org/projects/7', sdlcCommit: SHA } }) });
   assert.equal(flow.state, 'failed');
-  assert.equal(flow.failure, "Flow's run run-1 in the factory reported the repo example-org/someone-elses-repo, but onboarding asked for example-org/brand-new-notes for Brand New Notes, so nothing was recorded. Start Flow again.");
+  assert.equal(flow.failure, "Flo's run run-1 in the factory reported the repo example-org/someone-elses-repo, but onboarding asked for example-org/brand-new-notes for Brand New Notes, so nothing was recorded. Start Flo again.");
   assert.deepEqual(product.repos, []);
   assert.equal(product.board, undefined);
 });
@@ -156,7 +156,7 @@ test('the planned repo matches without case, and the plan is kept on the run rec
   const { flow, product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'Example-Org/Brand-New-Notes', repoExisted: true, board: 'Example-Org/projects/7', sdlcCommit: SHA } }) });
   assert.equal(flow.state, 'succeeded', flow.failure);
   assert.deepEqual(flow.onboarding?.planned, { org: 'example-org', repo: 'example-org/brand-new-notes', boardTitle: 'Brand New Notes board' });
-  assert.match(flow.progress, /repo Example-Org\/Brand-New-Notes \(it already existed; Flow did not create it\)/);
+  assert.match(flow.progress, /repo Example-Org\/Brand-New-Notes \(it already existed; Flo did not create it\)/);
   assert.deepEqual(product.repos, ['Example-Org/Brand-New-Notes']);
 });
 
@@ -189,12 +189,12 @@ test('a run the factory answers DONE at once is checked the same way', async () 
 
 test('a run recorded as succeeded before #203 without the repo is shown as failed when it is next read', async () => {
   const s = await setup();
-  const legacy: FlowRunRecord = { runId: 'run-0', state: 'succeeded', progress: "Flow's run run-0 in the factory finished.", result: 'handled 1 turn(s)', startedBy: 'user:pat.po' };
+  const legacy: FlowRunRecord = { runId: 'run-0', state: 'succeeded', progress: "Flo's run run-0 in the factory finished.", result: 'handled 1 turn(s)', startedBy: 'user:pat.po' };
   await s.registry.recordFlowRun(s.product.productId, legacy);
   const saved = (await s.registry.get(s.product.productId))!;
   const flow = await s.runner.refreshRun(saved.flowRun!, s.auth, saved);
   assert.equal(flow.state, 'failed');
-  assert.match(flow.failure!, /^Flow's run run-0 in the factory finished, but no repo was created/);
+  assert.match(flow.failure!, /^Flo's run run-0 in the factory finished, but no repo was created/);
 });
 
 test('a map go run recorded on a brand-new product is never checked as onboarding', async () => {
@@ -222,12 +222,12 @@ test('an existing product, and a map go run, are not onboarding: DONE stays succ
   assert.equal((await s.runner.refreshRun(started, s.auth, existing)).state, 'succeeded');
 });
 
-test('fleet configuration that is not filled in: Flow is not woken and the run says what is missing', async () => {
+test('fleet configuration that is not filled in: Flo is not woken and the run says what is missing', async () => {
   const s = await setup();
   const flow = await s.runner.start({ product: s.product, authorization: s.auth, defaults: { ...DEFAULTS, github_org: '' } });
   assert.equal(s.fake.wakes.length, 0);
   assert.equal(flow.state, 'failed');
-  assert.equal(flow.failure, 'Flow was not started, because fleet configuration is missing github_org. Fill it in, then start Flow again.');
+  assert.equal(flow.failure, 'Flo was not started, because fleet configuration is missing github_org. Fill it in, then start Flo again.');
 });
 
 test('onboardingReport reads the last json block, a bare object, or an object result', () => {

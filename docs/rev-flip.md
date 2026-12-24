@@ -63,7 +63,7 @@ Reference implementation of the round: `skills/review/` and `skills/tally/`.
 7. **Tally.** A blocker or bug is kept when keep votes meet the effective `keep_threshold`. Nits are notes.
 8. **Verdict.**
    - No kept blocker or bug, CI green on the reviewed head: Rev **approves** pinned to the head SHA.
-   - Kept blocker or bug: Rev posts the findings as a comment (never REQUEST_CHANGES), Flow sends the PR back to
+   - Kept blocker or bug: Rev posts the findings as a comment (never REQUEST_CHANGES), Flo sends the PR back to
      Cody, send-back count + 1. At `max_retry_loops` Cody closes the PR and writes a rethink note.
    - Nits: posted in the report as notes.
    - Incomplete panel: `review-error`, no approval and no send-back.

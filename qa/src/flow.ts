@@ -1,4 +1,4 @@
-// Local Flow loop: ask Tessa to QA a story PR, then gate on her qa-result.
+// Local Flo loop: ask Tessa to QA a story PR, then gate on her qa-result.
 
 import { pathToFileURL } from 'node:url';
 import { runTessa, type TessaRunInput, type TessaRunOutput } from './tessa.ts';

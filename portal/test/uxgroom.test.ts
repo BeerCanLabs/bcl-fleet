@@ -27,7 +27,7 @@ test('a story that adds a new screen is classified as a new screen', () => {
   assert.equal(addsNewScreen(parseFrontMatter(existing)), false);
 });
 
-test('Flow wakes the UX Designer only when the role is set and the story adds a new screen', () => {
+test('Flo wakes the UX Designer only when the role is set and the story adds a new screen', () => {
   assert.equal(shouldWakeUxDesigner(parseFrontMatter(neu), withUx), true);
   assert.equal(shouldWakeUxDesigner(parseFrontMatter(neu)), false);
   assert.equal(shouldWakeUxDesigner(parseFrontMatter(existing), withUx), false);

@@ -1,4 +1,4 @@
-// The portal finds the Flow and Archie the fleet install registered on the factory agent list, when the
+// The portal finds the Flo and Archie the fleet install registered on the factory agent list, when the
 // installed company slug is not the factory host's first label (docs/flow-handoff.md, docs/archie-intent-map.md,
 // "Find the installed agent"; GA gaps 11 and 12). The factory here is a local fake.
 import { test } from 'node:test';
@@ -193,7 +193,7 @@ test('pickInstalledAgent follows the documented order', () => {
   assert.equal(agentIdIsExplicit({ PORTAL_FLOW_AGENT_ID: 'x-flow' }, 'flow'), true);
 });
 
-test('Save and the owner go wake the installed Flow when the company slug is not the host label', async () => {
+test('Save and the owner go wake the installed Flo when the company slug is not the host label', async () => {
   await withEnv({}, async () => {
     const ff = await fakeFactory({ agents: fleet('acme') });
     const { app, base } = await startPortal(ff.url);
@@ -223,7 +223,7 @@ test('a PRD wakes the installed Archie when the company slug is not the host lab
   });
 });
 
-test('the host guess is kept when it is listed, even if another Flow is listed too', async () => {
+test('the host guess is kept when it is listed, even if another Flo is listed too', async () => {
   await withEnv({}, async () => {
     const ff = await fakeFactory({ agents: [...fleet('acme'), ...fleet('127')] });
     const { app, base } = await startPortal(ff.url);
@@ -235,7 +235,7 @@ test('the host guess is kept when it is listed, even if another Flow is listed t
   });
 });
 
-test('more than one Flow and no host guess listed: nothing is woken and the failure names the candidates', async () => {
+test('more than one Flo and no host guess listed: nothing is woken and the failure names the candidates', async () => {
   await withEnv({}, async () => {
     const ff = await fakeFactory({ agents: [...fleet('acme'), ...fleet('beta')] });
     const { app, base } = await startPortal(ff.url);
@@ -243,7 +243,7 @@ test('more than one Flow and no host guess listed: nothing is woken and the fail
       const cookie = await factorySignIn(base);
       const saved = await saveProduct(base, cookie);
       assert.equal(saved.flowRun?.state, 'failed');
-      assert.match(saved.flowRun?.failure ?? '', /more than one Flow \(acme-flow, beta-flow\)/);
+      assert.match(saved.flowRun?.failure ?? '', /more than one Flo \(acme-flow, beta-flow\)/);
       assert.match(saved.flowRun?.failure ?? '', /PORTAL_FLOW_AGENT_ID/);
       assert.deepEqual(wakes(ff.calls), []);
     } finally { await closeAll(app, ff.server); }

@@ -16,7 +16,7 @@ form: [templates/story.schema.json](templates/story.schema.json) (checked by `pr
 4. **Scope.** In scope and out of scope. Fits one PR (under the review split limit) and one phase of the map
    (one dependency layer). A phase is not a clock. Split a story to fit a time box only when the product owner
    set one for that phase.
-5. **Size.** An estimate in hours. Flow uses it to tell the owner how long the phase's slices should take, and
+5. **Size.** An estimate in hours. Flo uses it to tell the owner how long the phase's slices should take, and
    to fit stories into a time box only when one was set for that phase.
 6. **Dependencies.** Each named and either done or explicitly stubbed.
 7. **Version.** A version number, bumped on every edit to goal, criteria or scope.
@@ -46,7 +46,7 @@ A story is Ready only when **all** of these hold, on top of the fields, lenses a
 5. **The story is assigned to a slice** in that map, and that slice lists the story.
 
 A map changed after approval loses Ready for every story of the epic until the product team approves it again.
-Flow re-checks the gate on every `epic-map-changed` and `epic-map-approved` event, and the reference checker applies
+Flo re-checks the gate on every `epic-map-changed` and `epic-map-approved` event, and the reference checker applies
 it with the epic, the map and the approval it is given; with none of them, a story is **not** Ready (fail closed).
 Nothing here defines how the product team grooms or collaborates on a map; only that its approval is required.
 

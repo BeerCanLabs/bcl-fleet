@@ -4,7 +4,7 @@
 Tessa, the fleet QA engineer, runs a story's UI acceptance criteria in a real browser against a preview or other
 non-production URL. She posts pass or fail per criterion on the pull request, with screenshots and error logs.
 
-This file covers the browser checks. The shared `qa-result` shape and Flow gating belong to the QA contract.
+This file covers the browser checks. The shared `qa-result` shape and Flo gating belong to the QA contract.
 Tessa's combined run maps this slice's browser evidence into that contract result. Load and performance
 checks fill the same result.
 

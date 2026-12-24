@@ -59,7 +59,7 @@ export function screenName(header: Record<string, unknown>): string {
   return title || 'new screen';
 }
 
-/** Flow wakes the UX Designer only when the role is configured and the story adds a new screen. */
+/** Flo wakes the UX Designer only when the role is configured and the story adds a new screen. */
 export function shouldWakeUxDesigner(header: Record<string, unknown>, config: ProductConfig = DEFAULTS): boolean {
   return uxDesignerEnabled(config) && addsNewScreen(header);
 }

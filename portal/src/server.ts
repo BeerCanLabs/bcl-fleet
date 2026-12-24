@@ -192,10 +192,10 @@ export interface PortalDeps {
   estimates?: EstimateStoreLike;
   factory?: unknown;
   roleAgents?: unknown;
-  /** Starts a Flow run with the signed-in person's authorization. The portal never creates repos or boards. */
+  /** Starts a Flo run with the signed-in person's authorization. The portal never creates repos or boards. */
   flowRunner?: FlowRunner;
   /**
-   * Factory API URL used to start Flow (docs/flow-handoff.md). Default: the sign-in factory, else
+   * Factory API URL used to start Flo (docs/flow-handoff.md). Default: the sign-in factory, else
    * PORTAL_FACTORY_URL. When a factory is known and no flowRunner is injected, the factory runner is the default.
    */
   factoryUrl?: string;
@@ -852,13 +852,13 @@ const SETUP_SCREENS = {
   fleet: {
     title: 'Fleet setup',
     heading: 'Set up the fleet',
-    sub: 'For the fleet admin. Flow will ask a few quick questions. Pick an answer each time. No forms.',
+    sub: 'For the fleet admin. Flo will ask a few quick questions. Pick an answer each time. No forms.',
     keep: 'FLEET', drop: 'PRODUCT',
   },
   product: {
     title: 'Enable your product',
     heading: 'Enable your product for the fleet',
-    sub: 'Flow will ask a few quick questions so the fleet\'s agents can work on your product. Pick an answer each time. No forms.',
+    sub: 'Flo will ask a few quick questions so the fleet\'s agents can work on your product. Pick an answer each time. No forms.',
     keep: 'PRODUCT', drop: 'FLEET',
   },
 } as const;
@@ -1003,7 +1003,7 @@ export function createPortal(deps: PortalDeps) {
     if (factoryAdminCheck) return factoryAdminCheck.isAdmin(s);
     return false;
   };
-  // With a factory configured, Flow is started in the factory. The local stand-in is only for development and tests.
+  // With a factory configured, Flo is started in the factory. The local stand-in is only for development and tests.
   const flowRunner: FlowRunner = deps.flowRunner ?? (factoryUrl
     ? new FactoryFlowRunner({
       factoryUrl,
@@ -1026,7 +1026,7 @@ export function createPortal(deps: PortalDeps) {
         visibility,
       }));
 
-  /** Goes in progress, per locked map, so concurrent goes start Flow once (docs/flow-handoff.md). */
+  /** Goes in progress, per locked map, so concurrent goes start Flo once (docs/flow-handoff.md). */
   const goInFlight = new Map<string, Promise<void>>();
   /** A POST that is making or restarting the fleet's test product, so concurrent POSTs get one answer. */
   let testProductInFlight: Promise<{ status: number; body: Record<string, unknown> }> | null = null;
@@ -1112,7 +1112,7 @@ export function createPortal(deps: PortalDeps) {
   };
       const defaults = async () => (await deps.newProductDefaults?.()) ?? defaultsFromAdmin(settings);
       // One path for every brand-new or existing product the portal saves, the fleet's test product included: the
-      // saved guidelines check for a brand-new product, the team identity check, registration, then Flow's run.
+      // saved guidelines check for a brand-new product, the team identity check, registration, then Flo's run.
       const saveProductAndStartFlow = async (
         signedIn: PortalSession,
         registration: RegistrationInput,
@@ -1133,7 +1133,7 @@ export function createPortal(deps: PortalDeps) {
         const saved = await deps.registry.get(product.productId) ?? product;
         return { status: 201, body: { product: saved, flowRun } };
       };
-      // A product's Flow run as it stands now, refreshed from the harness while it is still going.
+      // A product's Flo run as it stands now, refreshed from the harness while it is still going.
       const withFreshFlowRun = async (saved: Product, signedIn: PortalSession): Promise<Product> => {
         // #203: a brand-new product's run shown as succeeded is checked against what onboarding promised.
         const unconfirmed = needsOnboardingCheck(saved);
@@ -1558,7 +1558,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             if (found) {
               const fresh = await withFreshFlowRun(found, session);
               if (fresh.flowRun?.state !== 'failed') return viewOf(fresh, 200);
-              // Flow's run failed: start it again with the same defaults and record the new run.
+              // Flo's run failed: start it again with the same defaults and record the new run.
               const flowRun = await flowRunner.start({
                 product: fresh,
                 authorization: { principal: session.principal, sessionId: session.id },
@@ -1954,7 +1954,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (req.method === 'POST' && url.pathname === '/api/setup/new-product/confirm') {
         return send(res, 409, {
           error: 'save_starts_flow',
-          errors: ['Save stores the product and starts a Flow run. The portal does not create repos or boards.'],
+          errors: ['Save stores the product and starts a Flo run. The portal does not create repos or boards.'],
         });
       }
 
@@ -2269,11 +2269,11 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (!authority.allowed || !decision.counts) {
           throw new LockError('approval_refused', [authority.reason || decision.reason]);
         }
-        // docs/flow-handoff.md: approval locks the map. Flow starts only when the owner tells Flow to go.
+        // docs/flow-handoff.md: approval locks the map. Flo starts only when the owner tells Flo to go.
         const flow: FlowRunRecord = {
           runId: '',
           state: 'queued',
-          progress: 'The map is approved and locked. Tell Flow to go to start Flow.',
+          progress: 'The map is approved and locked. Tell Flo to go to start Flo.',
           startedBy: actor,
         };
         const lock = locks.lock({
@@ -2298,11 +2298,11 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       }
 
 
-      // The owner's go (docs/flow-handoff.md): after approval locked the map, the owner tells Flow to go.
+      // The owner's go (docs/flow-handoff.md): after approval locked the map, the owner tells Flo to go.
       if (parts[3] === 'maps' && parts[5] === 'go' && parts.length === 6 && req.method !== 'POST') {
-        // Only POST is the go: a GET from a linked or pasted address must not start Flow.
+        // Only POST is the go: a GET from a linked or pasted address must not start Flo.
         res.setHeader('allow', 'POST');
-        return send(res, 405, { error: 'method_not_allowed', errors: ['tell Flow to go with the Tell Flow to go button (POST)'] });
+        return send(res, 405, { error: 'method_not_allowed', errors: ['tell Flo to go with the Tell Flo to go button (POST)'] });
       }
       if (parts[3] === 'maps' && parts[5] === 'go' && parts.length === 6 && req.method === 'POST') {
         const actor = session?.principal ?? '';
@@ -2321,15 +2321,15 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const config = resolveConfig((await deps.configs.latest(id))?.overrides ?? {});
         const authority = holdsDecisionAuthority(team, actor, config.approval_rule.roles);
         if (!authority.allowed)
-          return send(res, 403, { error: 'go_refused', errors: [authority.reason || 'only a team member whose role holds decision authority may tell Flow to go'] });
-        // Two goes that arrive together start Flow once: the second waits for the first and returns its record.
+          return send(res, 403, { error: 'go_refused', errors: [authority.reason || 'only a team member whose role holds decision authority may tell Flo to go'] });
+        // Two goes that arrive together start Flo once: the second waits for the first and returns its record.
         const goKey = `${id}::${mapId}`;
         const earlier = goInFlight.get(goKey);
         if (earlier) {
           await earlier;
           const lock = locks.get(id, mapId);
           if (!lock)
-            return send(res, 409, { error: 'map_not_approved', errors: ['approve the map before you tell Flow to go'] });
+            return send(res, 409, { error: 'map_not_approved', errors: ['approve the map before you tell Flo to go'] });
           if (wantsPage) return redirect(res, back);
           return send(res, lock.flow.state === 'failed' ? 502 : 200, {
             productId: id,
@@ -2346,7 +2346,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         try {
         const lock = locks.get(id, mapId);
         if (!lock)
-          return send(res, 409, { error: 'map_not_approved', errors: ['approve the map before you tell Flow to go'] });
+          return send(res, 409, { error: 'map_not_approved', errors: ['approve the map before you tell Flo to go'] });
         const already = Boolean(lock.flow.runId) && lock.flow.state !== 'failed';
         let flow = lock.flow;
         if (!already) {
@@ -2363,8 +2363,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             : {
               runId: '',
               state: 'failed' as const,
-              progress: 'Flow could not start.',
-              failure: 'No harness is configured to start a Flow run.',
+              progress: 'Flo could not start.',
+              failure: 'No harness is configured to start a Flo run.',
               startedBy: actor,
             };
           locks.setFlow(id, mapId, flow);
@@ -2815,7 +2815,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     boardCreator: unconfiguredBoardCreator,
     firstCommit: unconfiguredFirstCommitWriter,
     visibility: unconfiguredRepoVisibility,
-    // No override: Flow's run for a brand-new product uses the fleet configuration saved in the chat (#103).
+    // No override: Flo's run for a brand-new product uses the fleet configuration saved in the chat (#103).
     sessions: new MemorySessionStore(),
     factorySignIn: factorySignInFromEnv(),
     devTypedLogin: devTypedLoginFromEnv(),

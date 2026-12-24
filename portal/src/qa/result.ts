@@ -1,5 +1,5 @@
 // qa-result: Tessa's structured report. Schema: harness/schemas/qa-result.schema.json.
-// Flow gates on this object. Browser and load checks fill evidence; they do not invent another format.
+// Flo gates on this object. Browser and load checks fill evidence; they do not invent another format.
 
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

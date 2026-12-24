@@ -8,7 +8,7 @@ slice: tessa-gating
 product: bcl-fleet
 repos: [BeerCanLabs/bcl-fleet]
 title: Tessa deployed and gating a story
-goal: As Flow, I can gate a story on Tessa's browser and load evidence so that review starts only after QA.
+goal: As Flo, I can gate a story on Tessa's browser and load evidence so that review starts only after QA.
 size_hours: 2
 scope:
   in: ["Portal home", "Register page", "Preview health"]

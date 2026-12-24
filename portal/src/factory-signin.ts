@@ -281,7 +281,7 @@ export class FactorySignIn {
       // whoami lives on the factory API; the resource names it (<issuer>/api). Try the resource origin, then the factory URL.
       const actor = await this.whoami(token, ep.resource, ep.authOrigin);
       if (!actor) return null;
-      // Keep the person's factory authorization for the portal session, so the portal can start Flow as them.
+      // Keep the person's factory authorization for the portal session, so the portal can start Flo as them.
       const refresh = str(tb?.refresh_token);
       const expiresIn = typeof tb?.expires_in === 'number' ? tb.expires_in : undefined;
       const grant: FactoryGrant = {

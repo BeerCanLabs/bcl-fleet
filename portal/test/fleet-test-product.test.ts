@@ -42,17 +42,17 @@ async function withPortal(opts: { admin?: boolean; configured?: boolean; registr
       started.push(input);
       if (opts.slowStart) await new Promise((r) => setTimeout(r, opts.slowStart));
       if (opts.failFirst && started.length === 1) {
-        const failed = { runId: 'run-1', state: 'failed' as const, progress: '', failure: 'Flow could not create the repo.', startedBy: input.authorization.principal };
+        const failed = { runId: 'run-1', state: 'failed' as const, progress: '', failure: 'Flo could not create the repo.', startedBy: input.authorization.principal };
         await registry.recordFlowRun(input.product.productId, failed);
         return failed;
       }
-      const run = { runId: 'run-' + started.length, state: 'running' as const, progress: 'Flow is creating the repo.', startedBy: input.authorization.principal };
+      const run = { runId: 'run-' + started.length, state: 'running' as const, progress: 'Flo is creating the repo.', startedBy: input.authorization.principal };
       await registry.recordFlowRun(input.product.productId, run);
       return run;
     },
     async refreshRun(record) {
       refreshed += 1;
-      return { ...record, state: 'succeeded', progress: 'done', result: 'Flow created the repo, the board and sdlc.yaml.' };
+      return { ...record, state: 'succeeded', progress: 'done', result: 'Flo created the repo, the board and sdlc.yaml.' };
     },
   };
   const server = createPortal({
@@ -104,7 +104,7 @@ test('only a signed-in fleet admin may see or create the fleet\'s test product, 
   } finally { a.server.close(); }
 });
 
-test('the fleet admin creates the test product from the saved guidelines, and Flow starts with the same defaults', async () => {
+test('the fleet admin creates the test product from the saved guidelines, and Flo starts with the same defaults', async () => {
   const p = await withPortal();
   try {
     const cookie = await signIn(p.base);
@@ -141,7 +141,7 @@ test('the fleet admin creates the test product from the saved guidelines, and Fl
   } finally { p.server.close(); }
 });
 
-test('a second POST returns the test product it already made, with its Flow run refreshed, and makes no second one', async () => {
+test('a second POST returns the test product it already made, with its Flo run refreshed, and makes no second one', async () => {
   const p = await withPortal();
   try {
     const cookie = await signIn(p.base);
@@ -152,7 +152,7 @@ test('a second POST returns the test product it already made, with its Flow run 
     assert.equal(body.product.productId, 'fleet-test-product');
     assert.equal(body.flowRun.state, 'succeeded');
     assert.equal(p.refreshedCount(), 1);
-    assert.equal(p.started.length, 1, 'Flow is started once');
+    assert.equal(p.started.length, 1, 'Flo is started once');
     assert.equal((await p.registry.list()).length, 1);
     const view = await (await fetch(p.base + '/portal-api/fleet-test-product', { headers: { cookie } })).json() as { product: { flowRun: { state: string } } };
     assert.equal(view.product.flowRun.state, 'succeeded');
@@ -215,7 +215,7 @@ test('a product team\'s product that already holds the id (from an older product
   } finally { p.server.close(); }
 });
 
-test('when Flow\'s run for the test product failed, the next POST starts Flow again with the same defaults', async () => {
+test('when Flo\'s run for the test product failed, the next POST starts Flo again with the same defaults', async () => {
   const p = await withPortal({ failFirst: true });
   try {
     const cookie = await signIn(p.base);
@@ -285,7 +285,7 @@ test('product teams\' lists leave the test product out, and its repo claim still
     const cookie = await signIn(p.base);
     await p.registry.register({ name: 'Widget Shop', repos: ['acme/widget-shop'], techLead: 'user:admin', pm: 'user:admin', productId: 'widget-shop' }, 1);
     assert.equal((await post(p.base, cookie)).status, 201);
-    // Flow claims the repo it creates for the test product.
+    // Flo claims the repo it creates for the test product.
     await p.registry.claimRepo('fleet-test-product', 'example-org/fleet-test-product');
 
     const mine = await (await fetch(p.base + '/portal-api/products', { headers: { cookie } })).json() as { products: { productId: string }[] };

@@ -18,7 +18,7 @@ factory house staff:
 
 | Display name | Agent id |
 |---|---|
-| Flow (Fleet Scrum Master) | `<company>-flow` |
+| Flo (Fleet Scrum Master) | `<company>-flow` |
 | Archie (Fleet Architect) | `<company>-archie` |
 | Cody (Fleet Software Engineer) | `<company>-cody` |
 | Rev (Fleet Code Reviewer) | `<company>-rev` |

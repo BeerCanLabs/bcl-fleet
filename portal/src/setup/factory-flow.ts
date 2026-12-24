@@ -1,6 +1,6 @@
-// Start Flow in the factory for a saved product or for the owner's "go" on an approved map
-// (docs/flow-handoff.md, #105, #29). The portal wakes Flow with the signed-in person's own factory
-// authorization. It never creates repos or boards, never stores a token on a record, and never does Flow's work.
+// Start Flo in the factory for a saved product or for the owner's "go" on an approved map
+// (docs/flow-handoff.md, #105, #29). The portal wakes Flo with the signed-in person's own factory
+// authorization. It never creates repos or boards, never stores a token on a record, and never does Flo's work.
 
 import type { FlowOnboardingReport, FlowRunRecord, InMemoryProductRegistry, Product } from '../registry/product.ts';
 import type { FactoryGrant, SessionStore } from '../session.ts';
@@ -13,7 +13,7 @@ import { ambiguousMessage, pickInstalledAgent } from './installed-agent.ts';
 import { planNewProduct, type NewProductDefaults } from './new-product.ts';
 import { buildSdlcYaml } from './sdlc-yaml.ts';
 
-/** Reads the approved map revision the owner approved, to hand to Flow. */
+/** Reads the approved map revision the owner approved, to hand to Flo. */
 export type MapDataReader = (productId: string, mapId: string, revision: number) => unknown;
 
 export interface FactoryFlowOptions {
@@ -25,11 +25,11 @@ export interface FactoryFlowOptions {
   fetch?: typeof fetch;
   now?: () => number;
   timeoutMs?: number;
-  /** Look up the installed Flow on the factory agent list when no id or company was set. Default true. */
+  /** Look up the installed Flo on the factory agent list when no id or company was set. Default true. */
   findInstalled?: boolean;
 }
 
-/** Flow's agent id on the factory: explicit, else <company>-flow with the installer's company rule. */
+/** Flo's agent id on the factory: explicit, else <company>-flow with the installer's company rule. */
 export function flowAgentIdFromEnv(env: Record<string, string | undefined>, factoryUrl: string): string {
   const explicit = env.PORTAL_FLOW_AGENT_ID?.trim();
   if (explicit) return explicit;
@@ -53,14 +53,14 @@ function productContext(p: Product): Record<string, unknown> {
 }
 
 /**
- * Where the board goes in the sdlc.yaml the portal builds for Flow: the board does not exist yet when the portal
+ * Where the board goes in the sdlc.yaml the portal builds for Flo: the board does not exist yet when the portal
  * builds the file. The onboard-product skill's commit_sdlc_yaml puts the board (org/projects/N) there (#202).
  */
 export const SDLC_BOARD_PLACEHOLDER = '__board__';
 
 /**
- * What Flow needs to onboard a brand-new product with the onboard-product skill, computed from the fleet
- * configuration, so Flow invents nothing (#202). `ready: false` names the settings that are missing.
+ * What Flo needs to onboard a brand-new product with the onboard-product skill, computed from the fleet
+ * configuration, so Flo invents nothing (#202). `ready: false` names the settings that are missing.
  */
 export function onboardingInput(p: Product, defaults: NewProductDefaults):
   | { ready: false; missing: string[]; jiraNotBuilt?: true }
@@ -115,7 +115,7 @@ function onboardingMessage(by: string, name: string): string {
 
 export type OnboardingReport = FlowOnboardingReport;
 
-/** Flow's onboarding answer: the last json object in its result that names onboarding (or repo/board/sdlcCommit). */
+/** Flo's onboarding answer: the last json object in its result that names onboarding (or repo/board/sdlcCommit). */
 export function onboardingReport(result: unknown): OnboardingReport {
   const pick = (v: unknown): OnboardingReport | null => {
     const o = rec(v);
@@ -173,7 +173,7 @@ function listOf(parts: string[]): string {
 
 const END_FAILED = new Set(['FAILED', 'TIMED_OUT', 'CANCELLED', 'PRE_FLIGHT_MISSING_SECRET']);
 
-/** Map a factory run record onto the portal's Flow run record. */
+/** Map a factory run record onto the portal's Flo run record. */
 export function applyRunState(current: FlowRunRecord, run: Record<string, unknown>, flow: string): FlowRunRecord {
   const state = String(run.state ?? '');
   const id = current.runId;
@@ -183,17 +183,17 @@ export function applyRunState(current: FlowRunRecord, run: Record<string, unknow
   if (state === 'DONE') {
     const result = run.result;
     const text = typeof result === 'string' ? result : result && typeof result === 'object' ? JSON.stringify(result) : '';
-    // An onboarding run's report is read from the whole result before it is cut: Flow's json block comes last.
+    // An onboarding run's report is read from the whole result before it is cut: Flo's json block comes last.
     const onboarding = current.purpose === 'onboarding' ? { onboarding: { ...current.onboarding, report: onboardingReport(result) } } : {};
-    return { ...base, state: 'succeeded', progress: `Flow's run ${id} in the factory finished.`, ...(text ? { result: text.slice(0, 2000) } : {}), ...onboarding };
+    return { ...base, state: 'succeeded', progress: `Flo's run ${id} in the factory finished.`, ...(text ? { result: text.slice(0, 2000) } : {}), ...onboarding };
   }
   if (END_FAILED.has(state)) {
     const err = typeof run.error === 'string' && run.error ? run.error : state;
-    return { ...base, state: 'failed', progress: `Flow's run ${id} in the factory ended ${state}.`, failure: err.slice(0, 500) };
+    return { ...base, state: 'failed', progress: `Flo's run ${id} in the factory ended ${state}.`, failure: err.slice(0, 500) };
   }
-  if (state === 'QUEUED') return { ...base, state: 'queued', progress: `Flow is queued in the factory (run ${id}).` };
-  if (state.startsWith('BLOCKED')) return { ...base, state: 'running', progress: `Flow's run ${id} in the factory is ${state}.` };
-  if (state) return { ...base, state: 'running', progress: `Flow is running in the factory (run ${id}, ${state}) on ${flow}.` };
+  if (state === 'QUEUED') return { ...base, state: 'queued', progress: `Flo is queued in the factory (run ${id}).` };
+  if (state.startsWith('BLOCKED')) return { ...base, state: 'running', progress: `Flo's run ${id} in the factory is ${state}.` };
+  if (state) return { ...base, state: 'running', progress: `Flo is running in the factory (run ${id}, ${state}) on ${flow}.` };
   return current;
 }
 
@@ -285,20 +285,20 @@ export class FactoryFlowRunner implements FlowRunner {
   private async wake(auth: FlowRunAuthorization, input: Record<string, unknown>, what: 'start' | 'go', extra: Partial<FlowRunRecord> = {}): Promise<FlowRunRecord> {
     const by = auth.principal;
     let flow = this.flowAgentId;
-    const again = what === 'go' ? 'tell Flow to go' : 'save the product again';
+    const again = what === 'go' ? 'tell Flo to go' : 'save the product again';
     if (!auth.principal || !auth.sessionId)
-      throw new FlowRunError('Starting a Flow run needs the signed-in person\'s factory authorization.');
+      throw new FlowRunError('Starting a Flo run needs the signed-in person\'s factory authorization.');
     assertNoSecrets(input);
     let { grant } = this.grantFor(auth);
     if (!grant) {
-      return this.failure(by, 'Flow was not started.',
+      return this.failure(by, 'Flo was not started.',
         `The portal has no factory authorization for you. Sign in with the Agent Factory, then ${again}.`);
     }
     if (this.findInstalled) {
       const list = await this.call(auth.sessionId, grant, 'GET', '/api/v1/registry/agents');
       const pick = pickInstalledAgent('flow', flow, list);
       if (pick.kind === 'ambiguous') {
-        return this.failure(by, 'Flow was not started.', ambiguousMessage('flow', flow, pick.candidates));
+        return this.failure(by, 'Flo was not started.', ambiguousMessage('flow', flow, pick.candidates));
       }
       flow = pick.id;
       // The list read may have refreshed an expired token; use the grant as it is now.
@@ -306,31 +306,31 @@ export class FactoryFlowRunner implements FlowRunner {
     }
     const res = await this.call(auth.sessionId, grant, 'POST', `/api/v1/agents/${encodeURIComponent(flow)}/wake`, { input });
     if (!res) {
-      return this.failure(by, 'Flow was not started.',
-        `The factory could not be reached, so Flow was not started. ${what === 'go' ? 'Tell Flow to go again' : 'Save again'} when it is back.`);
+      return this.failure(by, 'Flo was not started.',
+        `The factory could not be reached, so Flo was not started. ${what === 'go' ? 'Tell Flo to go again' : 'Save again'} when it is back.`);
     }
     const b = rec(res.body);
     if (res.status === 200 || res.status === 202) {
       const runId = typeof b.runId === 'string' ? b.runId : '';
-      if (!runId) return this.failure(by, 'Flow was not started.', 'The factory accepted the start but returned no run id.');
+      if (!runId) return this.failure(by, 'Flo was not started.', 'The factory accepted the start but returned no run id.');
       const state = String(b.state ?? '');
       const started: FlowRunRecord = state === 'QUEUED'
-        ? { runId, state: 'queued', progress: `Flow is queued in the factory (run ${runId}).`, startedBy: by, ...extra }
-        : { runId, state: 'running', progress: `Flow started in the factory (run ${runId}).`, startedBy: by, ...extra };
+        ? { runId, state: 'queued', progress: `Flo is queued in the factory (run ${runId}).`, startedBy: by, ...extra }
+        : { runId, state: 'running', progress: `Flo started in the factory (run ${runId}).`, startedBy: by, ...extra };
       return END_FAILED.has(state) || state === 'DONE' ? applyRunState(started, b, flow) : started;
     }
     if (res.status === 412 && typeof b.runId === 'string') {
-      return this.failure(by, 'Flow could not start.', 'Flow cannot start: a required secret is not bound on the factory.', b.runId);
+      return this.failure(by, 'Flo could not start.', 'Flo cannot start: a required secret is not bound on the factory.', b.runId);
     }
     const reasons: Record<number, string> = {
       401: `Your factory sign-in has expired. Sign in again, then ${again}.`,
-      403: `The factory refused: you are not allowed to start Flow (${flow}).`,
-      404: `Flow (${flow}) is not installed on the factory.`,
-      409: `Flow (${flow}) is paused or isolated on the factory.`,
-      402: "The factory refused: Flow's budget is exceeded.",
-      412: 'Flow cannot start: a required secret is not bound on the factory.',
+      403: `The factory refused: you are not allowed to start Flo (${flow}).`,
+      404: `Flo (${flow}) is not installed on the factory.`,
+      409: `Flo (${flow}) is paused or isolated on the factory.`,
+      402: "The factory refused: Flo's budget is exceeded.",
+      412: 'Flo cannot start: a required secret is not bound on the factory.',
     };
-    return this.failure(by, 'Flow could not start.', reasons[res.status] ?? `The factory could not start Flow (HTTP ${res.status}).`);
+    return this.failure(by, 'Flo could not start.', reasons[res.status] ?? `The factory could not start Flo (HTTP ${res.status}).`);
   }
 
   async start(input: StartFlowRunInput): Promise<FlowRunRecord> {
@@ -338,11 +338,11 @@ export class FactoryFlowRunner implements FlowRunner {
     const by = input.authorization.principal;
     const onboarding = p.kind === 'new' ? onboardingInput(p, input.defaults) : null;
     if (onboarding && !onboarding.ready) {
-      // Flow would have nothing true to create: say what is missing instead of waking it.
+      // Flo would have nothing true to create: say what is missing instead of waking it.
       const failure = onboarding.jiraNotBuilt
-        ? 'Jira is saved as the backlog tool, but creating a Jira project for a brand-new product is not built yet. Change the backlog tool to GitHub Projects in fleet configuration, then start Flow again.'
-        : `Flow was not started, because fleet configuration is missing ${onboarding.missing.join(', ')}. Fill it in, then start Flow again.`;
-      const run: FlowRunRecord = { runId: '', state: 'failed', progress: 'Flow was not started.', failure, startedBy: by, purpose: 'onboarding' };
+        ? 'Jira is saved as the backlog tool, but creating a Jira project for a brand-new product is not built yet. Change the backlog tool to GitHub Projects in fleet configuration, then start Flo again.'
+        : `Flo was not started, because fleet configuration is missing ${onboarding.missing.join(', ')}. Fill it in, then start Flo again.`;
+      const run: FlowRunRecord = { runId: '', state: 'failed', progress: 'Flo was not started.', failure, startedBy: by, purpose: 'onboarding' };
       await this.o.registry.recordFlowRun(p.productId, run);
       return run;
     }
@@ -352,7 +352,7 @@ export class FactoryFlowRunner implements FlowRunner {
       savedBy: by,
       product: { ...productContext(p), techLead: p.techLead, pm: p.pm },
       // docs/guided-setup.md: a brand-new product is onboarded with the fleet configuration saved in the chat, and
-      // the exact repo, board and sdlc.yaml Flow creates with the onboard-product skill (#202).
+      // the exact repo, board and sdlc.yaml Flo creates with the onboard-product skill (#202).
       ...(onboarding ? { fleetConfiguration: { ...input.defaults }, onboarding } : {}),
       message: onboarding
         ? onboardingMessage(by, p.name)
@@ -371,9 +371,9 @@ export class FactoryFlowRunner implements FlowRunner {
   }
 
   /**
-   * #203: Flow's onboarding run finished. It succeeded only when Flow's result names the repo, the board and the
+   * #203: Flo's onboarding run finished. It succeeded only when Flo's result names the repo, the board and the
    * sdlc.yaml commit; those are recorded on the product. Otherwise the run is failed and says plainly what is missing.
-   * The portal cannot read GitHub on a factory, so it relies on Flow's structured answer, which holds only values the
+   * The portal cannot read GitHub on a factory, so it relies on Flo's structured answer, which holds only values the
    * onboard-product skill returned.
    */
   private async finishOnboarding(p: Product, run: FlowRunRecord): Promise<FlowRunRecord> {
@@ -382,15 +382,15 @@ export class FactoryFlowRunner implements FlowRunner {
     const planned = run.onboarding?.planned;
     const id = run.runId;
     const fail = (failure: string): FlowRunRecord =>
-      ({ ...run, state: 'failed', progress: `Flow's run ${id} in the factory finished without onboarding ${p.name}.`, failure });
+      ({ ...run, state: 'failed', progress: `Flo's run ${id} in the factory finished without onboarding ${p.name}.`, failure });
     const repo = got.repo && REPO_RE.test(got.repo) ? got.repo : '';
     if (repo && planned && repo.toLowerCase() !== planned.repo.toLowerCase()) {
-      return fail(`Flow's run ${id} in the factory reported the repo ${repo}, but onboarding asked for ${planned.repo} for ${p.name}, so nothing was recorded. Start Flow again.`);
+      return fail(`Flo's run ${id} in the factory reported the repo ${repo}, but onboarding asked for ${planned.repo} for ${p.name}, so nothing was recorded. Start Flo again.`);
     }
     const org = (planned?.org ?? (repo ? repo.split('/')[0]! : '')).toLowerCase();
     const boardOrg = got.board ? BOARD_RE.exec(got.board)?.[1]?.toLowerCase() : undefined;
     if (got.board && boardOrg && org && boardOrg !== org) {
-      return fail(`Flow's run ${id} in the factory reported the board ${got.board}, but the board must be in ${planned?.org ?? org} for ${p.name}, so nothing was recorded. Start Flow again.`);
+      return fail(`Flo's run ${id} in the factory reported the board ${got.board}, but the board must be in ${planned?.org ?? org} for ${p.name}, so nothing was recorded. Start Flo again.`);
     }
     const board = got.board && boardOrg && org ? got.board : '';
     const sdlcCommit = got.sdlcCommit && COMMIT_RE.test(got.sdlcCommit) ? got.sdlcCommit : '';
@@ -398,7 +398,7 @@ export class FactoryFlowRunner implements FlowRunner {
       try {
         await this.o.registry.claimRepo(p.productId, repo);
       } catch (e) {
-        return fail(`Flow's run ${id} in the factory reported the repo ${repo}, but the portal could not record it for ${p.name}: ${e instanceof Error ? e.message : String(e)}.`);
+        return fail(`Flo's run ${id} in the factory reported the repo ${repo}, but the portal could not record it for ${p.name}: ${e instanceof Error ? e.message : String(e)}.`);
       }
     }
     if (repo && board && sdlcCommit) {
@@ -408,7 +408,7 @@ export class FactoryFlowRunner implements FlowRunner {
       return {
         ...run,
         state: 'succeeded',
-        progress: `Flow's run ${id} in the factory onboarded ${p.name}: repo ${repo}${got.repoExisted ? ' (it already existed; Flow did not create it)' : ''}, board ${board}, sdlc.yaml commit ${sdlcCommit.slice(0, 12)}.`,
+        progress: `Flo's run ${id} in the factory onboarded ${p.name}: repo ${repo}${got.repoExisted ? ' (it already existed; Flo did not create it)' : ''}, board ${board}, sdlc.yaml commit ${sdlcCommit.slice(0, 12)}.`,
       };
     }
     const missing = [
@@ -416,9 +416,9 @@ export class FactoryFlowRunner implements FlowRunner {
       ...(board ? [] : ['no board was created']),
       ...(sdlcCommit ? [] : ['sdlc.yaml was not committed']),
     ];
-    return fail(`Flow's run ${id} in the factory finished, but ${listOf(missing)} for ${p.name}.` +
+    return fail(`Flo's run ${id} in the factory finished, but ${listOf(missing)} for ${p.name}.` +
       (repo ? ` The repo ${repo} is recorded.` : '') +
-      ' Start Flow again to finish onboarding; each step is safe to repeat.');
+      ' Start Flo again to finish onboarding; each step is safe to repeat.');
   }
 
   async takeOverApprovedMap(input: MapHandoffInput): Promise<FlowRunRecord> {
@@ -438,7 +438,7 @@ export class FactoryFlowRunner implements FlowRunner {
         ...(input.lockedAt ? { lockedAt: input.lockedAt } : {}),
         ...(data !== undefined ? { data } : {}),
       },
-      message: `${input.authorization.principal} approved epic map ${input.mapId} revision ${input.revision} for ${p.name} and told Flow to go. ` +
+      message: `${input.authorization.principal} approved epic map ${input.mapId} revision ${input.revision} for ${p.name} and told Flo to go. ` +
         'Build and deploy the product from the approved map, using Cody, Rev, Thanos and Tessa.',
     };
     return this.wake(input.authorization, payload, 'go', { purpose: 'map-handoff' });

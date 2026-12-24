@@ -11,7 +11,7 @@ const definition = buildDefinition({ version: '0.1.0', commit: 'abcdef1' });
 
 test('definition lists the six fleet agents, all required, with fixed display names and no Finley', () => {
   assert.deepEqual(definition.roles.map((r) => r.name), [
-    'Flow (Fleet Scrum Master)', 'Cody (Fleet Software Engineer)', 'Rev (Fleet Code Reviewer)',
+    'Flo (Fleet Scrum Master)', 'Cody (Fleet Software Engineer)', 'Rev (Fleet Code Reviewer)',
     'Archie (Fleet Architect)', 'Tessa (Fleet QA Engineer)', 'Thanos (Fleet CloudOps)',
   ]);
   assert.ok(definition.roles.every((r) => r.required));

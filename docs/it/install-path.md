@@ -77,7 +77,7 @@ On `main` since [PR #136](https://github.com/BeerCanLabs/bcl-fleet/pull/136) (me
 board-ops on acme-flow failed (HTTP 500, internal_error)).", and `factory fleet install` and
 `factory fleet upgrade` with `--json` print it on standard error too. The reason names the factory's error
 when the factory gives one. Run on December 20, 2026 at about 10:19 PM MST with `node fleet/cli.ts` against a
-local factory fake that refused the `board-ops` adoption on Flow with HTTP 500 `internal_error`: on `main` at
+local factory fake that refused the `board-ops` adoption on Flo with HTTP 500 `internal_error`: on `main` at
 `4fb6d93` it printed only "Signed in as user:admin; admit-agents check passed." and exited 1; on #136 it
 also printed the line above and exited 1.
 
@@ -190,7 +190,7 @@ On #145, run on December 21, 2026 at about 1:44 AM MST in the same way: with a s
 
    | Agent | Display name | Agent id |
    |---|---|---|
-   | Flow | Flow (Fleet Scrum Master) | `<company>-flow` |
+   | Flo | Flo (Fleet Scrum Master) | `<company>-flow` |
    | Archie | Archie (Fleet Architect) | `<company>-archie` |
    | Cody | Cody (Fleet Software Engineer) | `<company>-cody` |
    | Rev | Rev (Fleet Code Reviewer) | `<company>-rev` |
@@ -201,7 +201,7 @@ On #145, run on December 21, 2026 at about 1:44 AM MST in the same way: with a s
    The juror helper `<company>-juror` is registered for Rev. It is not a fleet agent.
 3. **Sets each agent's routes.** The fleet supports GitHub, so every agent gets the `github` route, and every agent
    gets the `models` route (and the route of each chat surface chosen). A route needs no answer from the fleet admin.
-4. **Registers the fleet's skills and adopts each agent's skills**: Flow `board-ops`, `epic-map` and `onboard-product`; Archie
+4. **Registers the fleet's skills and adopts each agent's skills**: Flo `board-ops`, `epic-map` and `onboard-product`; Archie
    `intent-map` (the intent map skill from `BeerCanLabs/intent-map`, not the fleet's `epic-map`; see "Archie and the
    intent map skill" below); Cody `board-ops`; Rev `review` and `tally`; Tessa `qa`, `qa-browser` and `qa-load`;
    Thanos `aws-deploy`, or `cloud-deploy` on a factory in GCP (see "Thanos's skill and GCP"). See "Each skill is
@@ -331,7 +331,7 @@ Map as a core skill for planning with Archie, and that it should update automati
 **Intent.**
 
 - The install gives Archie `intent-map`, the intent map skill from `BeerCanLabs/intent-map`, in place of the
-  fleet's `epic-map`. Flow keeps `epic-map` for the epic map gate.
+  fleet's `epic-map`. Flo keeps `epic-map` for the epic map gate.
 - The fleet ships the whole intent map skill, unchanged, as a core skill, and keeps it at the latest `main` of
   `BeerCanLabs/intent-map` on its own.
 - Archie has the skill even when the factory's skill catalog does not hold `intent-map`.
@@ -402,7 +402,7 @@ Run at 6:21 PM MST against a local factory fake that answers skill routes like a
 the one install command:
 
 - On `main` at `794cbcb`, Archie ended with `epic-map` 0.2.0, and the install printed nothing about the intent map skill.
-- On this branch, with `intent-map` 3.0.0 registered on the fake, Archie ended with `intent-map` 3.0.0. Flow kept
+- On this branch, with `intent-map` 3.0.0 registered on the fake, Archie ended with `intent-map` 3.0.0. Flo kept
   `board-ops` and `epic-map`. The install printed "Intent Map skill (Archie): intent-map 3.0.0 from the intent-map
   repository at 1525ddb (latest on main; the vendored copy)" and the factory package it built.
 - On this branch, with `intent-map` not registered on the fake, as on the deployed factory, Archie ended with no
@@ -422,7 +422,7 @@ registered, passes the factory's skill check and is approved. No install has run
 `factory fleet status` (without `--verify`) confirms whether the six fleet agents are set up to run, and it wakes no agent.
 
 - **Where the state comes from.** The factory lists its agents at `GET /api/v1/registry/agents` (privilege `agents.read`). Each entry has the agent's `state`, as the factory reports it. A sleeping agent is listed as `SLEEPING`; an agent with a run in progress is listed as `RUNNING`. Other states include `PAUSED`, `ISOLATED`, `ERROR`, `PENDING_DEPLOY`, `BLOCKED_FOR_HUMAN`, `RETIRED_PENDING_PURGE` and `PURGED`. The status reads this list once and reports each fleet agent's state exactly as the list gives it. It does not wake, resume or change any agent.
-- **What it reports for each of the six** (Flow, Archie, Cody, Rev, Tessa, Thanos): the agent id, its state as the factory's agent list reports it, and its model. An agent has a model when the model set for it is an approved model in the factory model catalog (`GET /api/v1/models`).
+- **What it reports for each of the six** (Flo, Archie, Cody, Rev, Tessa, Thanos): the agent id, its state as the factory's agent list reports it, and its model. An agent has a model when the model set for it is an approved model in the factory model catalog (`GET /api/v1/models`).
 - **Results per agent:**
   - **ok**: the agent is listed, its state is one in which it can run (`SLEEPING`, `IDLE`, `RUNNING`, `WORKING` or `TRAINING`), and it has an approved model.
   - **attention**: the agent is listed, but its state stops it from running (`PAUSED`, `ISOLATED`, `ERROR`, `PENDING_BUDGET`, `PENDING_DEPLOY`, `DEPLOYING`, `BLOCKED_FOR_HUMAN`, `DRAFT` or another state), or it is retired (`RETIRED_PENDING_PURGE`, `PURGED`, or marked retired), or it has no model, or its model is not an approved catalog model. The line says which.
@@ -507,7 +507,7 @@ permissions, never remove these. Secret references are names only (`github-app-<
 
 | Agent | Minimum permissions | Why |
 |---|---|---|
-| Flow | metadata read, contents write, pull requests write, issues write, checks read, statuses read | Moves work, updates issues and the board, merges when the gate passes |
+| Flo | metadata read, contents write, pull requests write, issues write, checks read, statuses read | Moves work, updates issues and the board, merges when the gate passes |
 | Archie | metadata read, contents read, issues write | Reads the repo, writes epic and story issues |
 | Cody | metadata read, contents write, pull requests write, issues read | Pushes code and opens pull requests |
 | Rev | metadata read, contents read, pull requests write, checks read, statuses read | Reviews and approves; never writes code |
@@ -537,7 +537,7 @@ The intended behavior:
 5. The permissions come from the same read the installer already makes, so no new factory request is added. The report names permission levels only, never a key.
 6. `factory fleet status` exits 3 when any configured app is missing a minimum permission, and does not exit 3 only because permissions could not be confirmed. The install and upgrade exit codes do not change for this.
 
-On #147, run on December 21, 2026 at about 2:48 AM MST in the same way: `node installer/src/cli.ts fleet status --url <fake-url>` added a "GitHub App permissions" section naming, for each of the six apps, the minimum permissions it is missing (for example `acme-thanos: GitHub App is missing minimum permissions contents:read, pull_requests:read, issues:write, checks:read, statuses:write, actions:read; open step for the person who manages acme-thanos's GitHub App on GitHub`), said "Not healthy: a GitHub App is missing minimum permissions" and exited 3; `--json` listed the same under `githubAppPermissions`. `node installer/src/cli.ts fleet upgrade --url <fake-url> --plan-only`, with and without `--json`, listed the same section, and running `node fleet/cli.ts` again listed it and ended with "Setup is not complete: a GitHub App is missing minimum permissions" (exit 0, unchanged). No factory write was made for this. The installer tests add 10 cases (`installer/test/app-permissions.test.ts`); 9 of them fail on `main` at `6bfc7c3`. The test factory fake's `grantApp` now gives each agent's app that agent's minimum permissions; before, it gave every app Flow's permissions, which lack Thanos's `statuses:write` and `actions:read`.
+On #147, run on December 21, 2026 at about 2:48 AM MST in the same way: `node installer/src/cli.ts fleet status --url <fake-url>` added a "GitHub App permissions" section naming, for each of the six apps, the minimum permissions it is missing (for example `acme-thanos: GitHub App is missing minimum permissions contents:read, pull_requests:read, issues:write, checks:read, statuses:write, actions:read; open step for the person who manages acme-thanos's GitHub App on GitHub`), said "Not healthy: a GitHub App is missing minimum permissions" and exited 3; `--json` listed the same under `githubAppPermissions`. `node installer/src/cli.ts fleet upgrade --url <fake-url> --plan-only`, with and without `--json`, listed the same section, and running `node fleet/cli.ts` again listed it and ended with "Setup is not complete: a GitHub App is missing minimum permissions" (exit 0, unchanged). No factory write was made for this. The installer tests add 10 cases (`installer/test/app-permissions.test.ts`); 9 of them fail on `main` at `6bfc7c3`. The test factory fake's `grantApp` now gives each agent's app that agent's minimum permissions; before, it gave every app Flo's permissions, which lack Thanos's `statuses:write` and `actions:read`.
 
 **#147 is on `main`.** [PR #147](https://github.com/BeerCanLabs/bcl-fleet/pull/147) was merged on December 21, 2026 at 3:03 AM MST (reviewed head `495f826`, merge commit `dd30eea`). Since then, on `main`, the install, upgrade and status commands, and `node fleet/cli.ts`, compare each configured fleet agent's GitHub App permissions with that agent's minimum as described above.
 

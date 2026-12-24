@@ -6,7 +6,7 @@ delivery loop. This file is the front-end skill pack Cody follows, the layer tag
 UI work, and the extra Done checks a front-end story must meet.
 
 A second coder is out of scope. Split only if front-end work later needs a separate toolchain or runtime, or
-reviews show a consistent quality gap on one layer. Until then, Flow assigns every Ready story to Cody.
+reviews show a consistent quality gap on one layer. Until then, Flo assigns every Ready story to Cody.
 
 ## Conventions Cody follows
 
@@ -71,7 +71,7 @@ Every story also carries `api_contract`:
 | `none` | This story neither defines nor consumes an API contract. |
 
 **API contract first.** A front-end story that consumes a contract depends on the back-end story that
-defines it. Flow does not assign the front-end story until that dependency is done or explicitly stubbed
+defines it. Flo does not assign the front-end story until that dependency is done or explicitly stubbed
 (Definition of Ready, dependencies). The contract story is `backend` with `role: defines`. The UI story
 is `frontend` with `role: consumes`.
 
@@ -98,7 +98,7 @@ On top of the usual Definition of Done, a `frontend` story is Done only when:
    test, or a recorded manual browser pass). The PR links that evidence.
 2. The PR body contains the preview link (`Preview: https://…`).
 
-Rev does not approve a front-end PR that lacks either item. Flow does not treat the story as Done
+Rev does not approve a front-end PR that lacks either item. Flo does not treat the story as Done
 without them. The reference checker is `portal/src/dor/frontend.ts`.
 
 ## Helpers, still one coder

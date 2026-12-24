@@ -9,7 +9,7 @@ This note is the design for the reference gate in `portal/src/review/loop.ts`.
 
 Rev (or a juror) marks a finding `owner-decision` when only the product owner can settle it. The gate never
 counts that finding as a send-back. Cody writes the safe placeholder and lists the question on the pull
-request. Merge proceeds on a clean bug/blocker verdict plus green CI. Flow's digest is where the owner sees
+request. Merge proceeds on a clean bug/blocker verdict plus green CI. Flo's digest is where the owner sees
 the question.
 
 ## Contradicting rounds (#19)

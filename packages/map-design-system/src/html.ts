@@ -642,10 +642,10 @@ export function renderHtml(map: NormalizedMap, layout: MapLayout, theme: MapThem
       `<h2>Approval</h2>` +
       (approval.locked
         ? `<p class="approval-ok">This epic map is locked at revision ${approval.lockedRevision ?? approval.revision}. ${esc(approval.approvedBy ?? '')} approved it as ${esc(approval.approvedRole ?? '')}.</p>` +
-          `<p>${esc(approval.flowProgress ?? 'Flow has taken over the work.')}</p>` +
+          `<p>${esc(approval.flowProgress ?? 'Flo has taken over the work.')}</p>` +
           (approval.flowResult ? `<p>${esc(approval.flowResult)}</p>` : '')
         : `<p>Signed in as ${esc(approval.actor)}${approval.role ? ` · role ${esc(approval.role)}` : ''}.</p>` +
-          `<p>Approve the stored revision the team agreed on. Approval locks that revision. Then a team member whose role holds decision authority tells Flow to go.</p>` +
+          `<p>Approve the stored revision the team agreed on. Approval locks that revision. Then a team member whose role holds decision authority tells Flo to go.</p>` +
           (approval.canApprove
             ? `<p><button type="button" id="approve-map">Approve revision ${approval.revision}</button></p><p class="approval-error" id="approval-error" hidden></p>`
             : `<p class="hint">Open the current revision to approve the map the team agreed on.</p>`)) +

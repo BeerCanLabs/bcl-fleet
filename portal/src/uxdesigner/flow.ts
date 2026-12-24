@@ -1,4 +1,4 @@
-// Flow wakes the UX Designer (process/ux-designer-live.md). Off when fleet.uxDesigner is unset.
+// Flo wakes the UX Designer (process/ux-designer-live.md). Off when fleet.uxDesigner is unset.
 
 import { randomUUID } from 'node:crypto';
 import type { ProductConfig } from '../config/schema.ts';
@@ -25,7 +25,7 @@ export interface FlowWakeInput {
   at?: string;
 }
 
-/** Flow wakes the UX Designer only when fleet.uxDesigner is set. The agent starts, loads its skill, and replies. */
+/** Flo wakes the UX Designer only when fleet.uxDesigner is set. The agent starts, loads its skill, and replies. */
 export function flowWakeUxDesigner(input: FlowWakeInput): FlowWakeResult {
   if (!uxDesignerEnabled(input.config)) {
     return { woke: false, skipped: 'role_disabled', started: false, skill: null, model: null, rights: null, reply: null };

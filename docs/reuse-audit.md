@@ -30,11 +30,11 @@ Legend: **as-is** = copy with path changes only; **adapt** = keep logic, move fa
 | `engine/finops.mjs`, `skills/sdlc-finops` | modules/cost | adapted, post-MLP | FinOps engine and skill live in the optional cost module; core does not import them |
 | `skills/sdlc-reviewer` | skills/review + tally | adapt (big) | See rev-flip.md; robust JSON parsing, re-ask, fallback and fail-closed logic survive |
 | `skills/sdlc-merge` | skills | adapt | Gate checks survive; `tallied()` changes to the new verdict marker; GitHub via TokenBroker |
-| `skills/sdlc-conductor` | skills (Flow) | adapt | Gate logic reusable; factory holds/wakes behind harness |
+| `skills/sdlc-conductor` | skills (Flo) | adapt | Gate logic reusable; factory holds/wakes behind harness |
 | `skills/sdlc-coder` | skills (Cody) | adapt | |
 | `skills/sdlc-backlog-github` | skills/board-ops | adapt | Add one-phase-one-issue lifecycle; no view edits |
 | `skills/sdlc-dor-checker` | skills | as-is | Checks against process/ rules |
-| `skills/sdlc-story-breaker`, `sdlc-submit-plan`, `sdlc-triage` | skills (Archie/Flow) | adapt | |
+| `skills/sdlc-story-breaker`, `sdlc-submit-plan`, `sdlc-triage` | skills (Archie/Flo) | adapt | |
 | `skills/sdlc-onboard` | skills/portal | rewrite | v1 onboarding flow (docs/onboarding.md) |
 | `skills/sdlc-ops` | skills/aws-deploy | adapt, post-MLP | Waits on the DRAFT decision |
 | `skills/start-helper` | harness | adapt | Helper spawning is a harness capability |

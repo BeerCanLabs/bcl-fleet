@@ -4,7 +4,7 @@ spec: 1
 id: onboard-product
 version: 0.1.0
 name: Onboard Product
-description: "Flow onboards a brand-new product on a factory: creates its repo, a board linked to it, and commits the sdlc.yaml the Product Portal built. Each step is safe to repeat."
+description: "Flo onboards a brand-new product on a factory: creates its repo, a board linked to it, and commits the sdlc.yaml the Product Portal built. Each step is safe to repeat."
 language: python
 entry: onboard_product
 requires:

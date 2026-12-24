@@ -1,6 +1,6 @@
 id: triage
 version: 0.3.0
-summary: Accept a single-story request against one repo, record the product that owns that repo, record Archie's size check, and run Flow's start check before the work starts. Deterministic lookup, sizing table, and start check; no model in the routing. A request that is too big for one story is sent to grooming and stays in the backlog. A start-check refusal is recorded on the request and the work does not start.
+summary: Accept a single-story request against one repo, record the product that owns that repo, record Archie's size check, and run Flo's start check before the work starts. Deterministic lookup, sizing table, and start check; no model in the routing. A request that is too big for one story is sent to grooming and stays in the backlog. A start-check refusal is recorded on the request and the work does not start.
 needs:
   access:
     github: { permissions: { issues: read } }
@@ -93,7 +93,7 @@ actions:
             module: { type: string }
             checkedAt: { type: string }
     rules:
-      - Flow runs the start check before the work starts
+      - Flo runs the start check before the work starts
       - only a request the size check recorded as fitting one story may start
       - with no module registered, a sized request is allowed and starts; the request leaves the backlog
       - a module may only refuse; a refusing module records the refusal on the request and the work does not start
@@ -124,6 +124,6 @@ errors:
   - secret_rejected: a secret-shaped value was present; the location is named, the value is not echoed
   - lookup_unavailable: the product registry could not be read; nothing was recorded
   - request_not_found: no request with that id
-side_effects: [records the request and the product triage found; records Archie's size check; sends a too-big request to grooming; records Flow's start check on the request; starts the work only when the start check allows]
+side_effects: [records the request and the product triage found; records Archie's size check; sends a too-big request to grooming; records Flo's start check on the request; starts the work only when the start check allows]
 idempotency: submit creates a new request id; sizeCheck on an already-checked id returns the recorded result; start on an already-started id returns the recorded result; get and list are reads
 reference_implementation: portal/src/triage (POST /api/small-work, GET /api/small-work, GET /api/small-work/:id, POST /api/small-work/:id/size-check, POST /api/small-work/:id/start)

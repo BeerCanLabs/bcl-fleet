@@ -1,4 +1,4 @@
-// Gate a qa-result the way Flow does.
+// Gate a qa-result the way Flo does.
 // Usage: node src/qa/cli.ts <qa-result.json> [--head <sha>]
 
 import { readFileSync } from 'node:fs';

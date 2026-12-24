@@ -36,7 +36,7 @@ const row = (role: FleetRole, idSuffix: string, earlierIdSuffix: string, name: s
 
 /** The six fixed-name fleet agents. */
 export const FLEET_AGENTS: readonly FleetAgentName[] = Object.freeze([
-  row('conductor', 'flow', 'conductor', 'Flow', 'Scrum Master'),
+  row('conductor', 'flow', 'conductor', 'Flo', 'Scrum Master'),
   row('architect', 'archie', 'architect', 'Archie', 'Architect'),
   row('coder', 'cody', 'coder', 'Cody', 'Software Engineer'),
   row('reviewer', 'rev', 'pr-reviewer', 'Rev', 'Code Reviewer'),

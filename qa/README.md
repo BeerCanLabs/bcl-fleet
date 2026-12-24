@@ -3,7 +3,7 @@
 Reference runner for [`skills/qa-browser`](../skills/qa-browser/) and Tessa's combined run
 ([`skills/qa`](../skills/qa/)). Harness-neutral TypeScript on Node 22.18+.
 The combined run reads a Ready story, runs browser checks and load checks against a preview, and
-returns one contract `qa-result` that Flow gates on.
+returns one contract `qa-result` that Flo gates on.
 
 ```
 npm install

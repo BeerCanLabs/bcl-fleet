@@ -13,7 +13,7 @@ const ROOT = join(import.meta.dirname, '..', '..');
 
 test('six fixed display names and titles; Finley is not a fleet agent', () => {
   assert.deepEqual(FLEET_AGENTS.map((a) => a.displayName), [
-    'Flow (Fleet Scrum Master)',
+    'Flo (Fleet Scrum Master)',
     'Archie (Fleet Architect)',
     'Cody (Fleet Software Engineer)',
     'Rev (Fleet Code Reviewer)',

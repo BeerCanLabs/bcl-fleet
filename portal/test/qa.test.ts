@@ -19,7 +19,7 @@ test('example qa-result files match the contract', () => {
   assert.equal(fail().overall, 'fail');
 });
 
-test('Flow moves a story to review only with a passing QA result', () => {
+test('Flo moves a story to review only with a passing QA result', () => {
   const decision = gateQaResult({ result: pass(), current_head_sha: pass().head_sha });
   assert.equal(decision.action, 'move-to-review');
   if (decision.action !== 'move-to-review') return;
@@ -28,7 +28,7 @@ test('Flow moves a story to review only with a passing QA result', () => {
   assert.equal(decision.repo, 'example-org/widget-shop');
 });
 
-test('Flow sends a failing result back to Cody with the failing criteria listed', () => {
+test('Flo sends a failing result back to Cody with the failing criteria listed', () => {
   const decision = gateQaResult({ result: fail() });
   assert.equal(decision.action, 'send-back-to-cody');
   if (decision.action !== 'send-back-to-cody') return;

@@ -36,7 +36,7 @@ the fleet maps them and never renames them ([phases.md](phases.md), [skills/boar
 | In Review | A pull request is open and in the reviewer and jury loop, or is clean and waiting to merge. |
 | Done | Meets the Definition of Done. |
 
-Only Flow (or the harness when it dispatches) moves items. During a run, every item's board column matches its
+Only Flo (or the harness when it dispatches) moves items. During a run, every item's board column matches its
 real state. A send-back keeps the item In Review. A reworked story that fails readiness goes back to Not Ready.
 A blocked item stays where it is, gets a `blocked` label, and posts a plain-words decision brief on the issue.
 
@@ -58,7 +58,7 @@ Each issue and pull request carries a short note in plain words:
 - **Next:** what the next session should do
 - **Branch:** the branch name, or `none` if no branch exists yet
 
-Template: [templates/handoff.md](templates/handoff.md). Flow writes the note on the issue after each coder
+Template: [templates/handoff.md](templates/handoff.md). Flo writes the note on the issue after each coder
 session. Cody keeps the same three lines current on the pull request.
 
 ## Resume

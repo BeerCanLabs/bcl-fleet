@@ -129,7 +129,7 @@ test('real Keymaster shapes: GitHub App references stored under the factory name
     assert.equal(ref('acme-flow', 'github-app-flow-private-key')?.present, true);
     assert.equal(ref('acme-cody', 'github-app-cody-id')?.present, false);
     assert.ok(plan.items.some((i) => i.kind === 'github-app' && i.id === 'acme-cody'), 'Cody app not created');
-    assert.ok(!plan.items.some((i) => i.kind === 'github-app' && i.id === 'acme-flow'), 'Flow app created');
+    assert.ok(!plan.items.some((i) => i.kind === 'github-app' && i.id === 'acme-flow'), 'Flo app created');
     const st = captureIo();
     await runFleet(['status', '--url', f.url, '--json'], st.io, { env: e, request: factoryRequest(f.url) });
     const status = JSON.parse(st.stdout);
@@ -168,7 +168,7 @@ test('review #119: a configured GitHub App counts its id and private key referen
     assert.equal(ref('acme-flow', 'github-app-flow-id')?.present, true);
     assert.equal(ref('acme-flow', 'github-app-flow-private-key')?.present, true);
     assert.equal(ref('acme-cody', 'github-app-cody-id')?.present, false);
-    assert.ok(!plan.items.some((i) => i.kind === 'credential' && i.id === 'acme-flow'), 'no store step for Flow');
+    assert.ok(!plan.items.some((i) => i.kind === 'credential' && i.id === 'acme-flow'), 'no store step for Flo');
     assert.ok(plan.items.some((i) => i.kind === 'credential' && i.id === 'acme-cody'), 'store step for Cody');
   });
 });

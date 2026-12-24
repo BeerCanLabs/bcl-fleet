@@ -1,4 +1,4 @@
-// Guided fleet configuration in Flow's chat asks only what the fleet can't decide, shows the fleet's defaults in plain
+// Guided fleet configuration in Flo's chat asks only what the fleet can't decide, shows the fleet's defaults in plain
 // words under Advanced options, proposes the drafting table, and ends with honest next steps (docs/guided-setup.md,
 // "Fleet configuration questions", "Fleet defaults and Advanced options", "Readiness next steps").
 // The chat client runs here against the real portal, in a small fake DOM.
@@ -542,7 +542,7 @@ test('fleet setup moves old product answers to product onboarding and says where
 // Guided setup creates each fleet agent's GitHub App (map demo d8; docs/guided-setup.md, "Guided setup creates each
 // fleet agent's GitHub App"). The list is the portal's answer from the factory, stubbed here.
 const appRows = [
-  { role: 'flow', name: 'Flow', id: 'acme-flow', state: 'no-app', detail: 'No GitHub App yet.' },
+  { role: 'flow', name: 'Flo', id: 'acme-flow', state: 'no-app', detail: 'No GitHub App yet.' },
   { role: 'archie', name: 'Archie', id: 'acme-archie', state: 'not-installed', detail: 'Its GitHub App is not installed on acme yet.', installUrl: 'https://github.com/apps/acme-archie/installations/new' },
   { role: 'cody', name: 'Cody', id: 'acme-cody', state: 'installed', detail: 'Installed on acme with its minimum permissions.' },
   { role: 'rev', name: 'Rev', id: 'acme-rev', state: 'not-installed', detail: 'Its GitHub App is not installed on acme yet.' },
@@ -556,13 +556,13 @@ test('the GitHub Apps step lists each fleet agent and creates or installs its ap
     assert.ok(c.calls.includes('GET /portal-api/github-apps'), c.calls.join('\n'));
     const list = c.p.log.querySelectorAll('ul.status').pop()!;
     for (const row of appRows) assert.ok(list.querySelector(`li[data-app="${row.role}"]`), row.role);
-    assert.match(list.textContent, /No app yetFlowNo GitHub App yet\./);
+    assert.match(list.textContent, /No app yetFloNo GitHub App yet\./);
     assert.match(list.textContent, /InstalledCodyInstalled on acme with its minimum permissions\./);
     assert.match(c.p.log.textContent, /its key goes straight to the factory's Keymaster, so nobody sees or pastes it/);
-    assert.deepEqual(c.chipLabels(), ['Create GitHub App for Flow', "Install Archie's app on GitHub", "Install Rev's app on GitHub", 'Check again', 'Back to fleet readiness']);
+    assert.deepEqual(c.chipLabels(), ['Create GitHub App for Flo', "Install Archie's app on GitHub", "Install Rev's app on GitHub", 'Check again', 'Back to fleet readiness']);
     assert.ok(c.chipEls()[0]!.classList.contains('primary'));
 
-    await c.click('Create GitHub App for Flow');
+    await c.click('Create GitHub App for Flo');
     const forms = c.p.root.querySelectorAll('form').filter((f) => f.getAttribute('action') === '/ui/setup/github-app/start');
     assert.equal(forms.length, 1);
     assert.equal(forms[0]!.getAttribute('method'), 'post');
@@ -591,7 +591,7 @@ test('the GitHub Apps step says when every app is installed, and offers only che
 // portal's answers from the factory are stubbed here.
 test('the fleet budget step offers monthly amounts, confirms the split, and sets it', async () => {
   const posted: unknown[] = [];
-  const agents = ['Flow', 'Archie', 'Cody', 'Rev', 'Tessa', 'Thanos'].map((name) => ({ role: name.toLowerCase(), name, id: 'acme-' + name.toLowerCase(), state: 'PENDING_BUDGET', perMonthUsd: null }));
+  const agents = ['Flo', 'Archie', 'Cody', 'Rev', 'Tessa', 'Thanos'].map((name) => ({ role: name.toLowerCase(), name, id: 'acme-' + name.toLowerCase(), state: 'PENDING_BUDGET', perMonthUsd: null }));
   const c = await startChat({
     saved: savedFleet, search: '?budget=1',
     fleetBudget: (method, body) => {
@@ -601,7 +601,7 @@ test('the fleet budget step offers monthly amounts, confirms the split, and sets
   });
   try {
     const list = c.p.log.querySelectorAll('ul.status').pop()!;
-    assert.match(list.textContent, /No budget yetFlowWaiting for its budget/);
+    assert.match(list.textContent, /No budget yetFloWaiting for its budget/);
     assert.match(c.p.log.textContent, /This factory allows \$300 a month in all/);
     assert.equal(c.lastSaid(), 'Pick the fleet\'s monthly budget. I split it evenly across the six agents.');
     assert.deepEqual(c.chipLabels(), ['$50 a month', '$100 a month', '$150 a month', '$200 a month', '$300 a month', 'Back to fleet readiness']);
@@ -630,10 +630,10 @@ test('the proposed drafting table is not assumed to be new: saying DRAFT is inst
 });
 
 // The fleet's test product (docs/guided-setup.md, "The fleet's test product"): the step shows the plan from the saved
-// guidelines, confirms, creates it, and says what Flow is doing; Thanos's questions then ask only what is left.
+// guidelines, confirms, creates it, and says what Flo is doing; Thanos's questions then ask only what is left.
 test('the fleet\'s test product step shows the plan, confirms, creates it, and leads to Thanos\'s questions', async () => {
   const runningFlow: FlowRunner = {
-    async start(input) { return { runId: 'run-1', state: 'running', progress: 'Flow is creating the repo.', startedBy: input.authorization.principal }; },
+    async start(input) { return { runId: 'run-1', state: 'running', progress: 'Flo is creating the repo.', startedBy: input.authorization.principal }; },
   };
   const c = await startChat({ saved: complete, search: '?testproduct=1', flowRunner: runningFlow });
   try {
@@ -641,11 +641,11 @@ test('the fleet\'s test product step shows the plan, confirms, creates it, and l
     const card = c.p.log.querySelectorAll('div.recap').pop()!;
     assert.match(card.textContent, /Repoacme\/fleet-test-product \(private\)/);
     assert.match(card.textContent, /BoardFleet test product/);
-    assert.match(c.lastSaid(), /^Create it\? Flow then creates the repo acme\/fleet-test-product, the board Fleet test product/);
+    assert.match(c.lastSaid(), /^Create it\? Flo then creates the repo acme\/fleet-test-product, the board Fleet test product/);
     assert.ok(!c.calls.includes('POST /portal-api/fleet-test-product'), 'nothing is made before the admin confirms');
     await c.click("Create the fleet's test product");
     assert.ok(c.calls.includes('POST /portal-api/fleet-test-product'));
-    assert.ok(c.messages().some((m) => /^Created the fleet's test product fleet-test-product\. Flow is creating its repo, board and sdlc\.yaml\./.test(m)), c.messages().join('\n'));
+    assert.ok(c.messages().some((m) => /^Created the fleet's test product fleet-test-product\. Flo is creating its repo, board and sdlc\.yaml\./.test(m)), c.messages().join('\n'));
     assert.match(c.lastSaid(), /Thanos still needs the test product's cloud account and credential reference\. Those are not in the guidelines, so you answer them\. Cloud, region and environment come from the saved guidelines\./);
     assert.doesNotMatch(c.p.log.textContent, /project/i);
     await c.click("Answer Thanos's questions for the fleet's test product");
@@ -671,16 +671,16 @@ test('readiness offers creating the fleet\'s test product once the budget and ap
   } finally { c.close(); }
 });
 
-test('when Flow\'s run for the test product failed, the chat offers to start Flow again and POSTs again', async () => {
-  // With no factory and no GitHub creators configured, the local Flow stand-in cannot create the repo, so its run fails.
+test('when Flo\'s run for the test product failed, the chat offers to start Flo again and POSTs again', async () => {
+  // With no factory and no GitHub creators configured, the local Flo stand-in cannot create the repo, so its run fails.
   const c = await startChat({ saved: complete, search: '?testproduct=1' });
   try {
     await c.click("Create the fleet's test product");
-    assert.ok(c.chipLabels().includes('Start Flow again'), c.chipLabels().join(' | ') + '\n' + c.messages().join('\n'));
+    assert.ok(c.chipLabels().includes('Start Flo again'), c.chipLabels().join(' | ') + '\n' + c.messages().join('\n'));
     const posts = () => c.calls.filter((x) => x === 'POST /portal-api/fleet-test-product').length;
     assert.equal(posts(), 1);
-    await c.click('Start Flow again');
+    await c.click('Start Flo again');
     assert.equal(posts(), 2);
-    assert.ok(c.chipLabels().includes('Start Flow again'), 'it failed again, so the retry is offered again');
+    assert.ok(c.chipLabels().includes('Start Flo again'), 'it failed again, so the retry is offered again');
   } finally { c.close(); }
 });

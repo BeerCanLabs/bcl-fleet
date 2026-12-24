@@ -1,4 +1,4 @@
-// Start check for ad hoc small work. Flow runs this before any small work starts.
+// Start check for ad hoc small work. Flo runs this before any small work starts.
 // The check can only refuse or wait; it never grants a start the rest of the path would not allow.
 // With no module registered, a sized one-story request is allowed. A module that refuses, fails to
 // answer, or answers badly refuses the start (fail closed). A deploy freeze on the product waits.
@@ -90,7 +90,7 @@ function preconditionRefusal(request: SmallWorkRequest): StartCheck | null {
 }
 
 /**
- * Run Flow's start check. Does not start the work; the caller starts only when verdict is allow.
+ * Run Flo's start check. Does not start the work; the caller starts only when verdict is allow.
  * A module may only refuse. With no module, a sized request is allowed unless the product is frozen.
  */
 export async function runStartCheck(

@@ -1,4 +1,4 @@
-// Flow gating on a qa-result (process/qa-contract.md).
+// Flo gating on a qa-result (process/qa-contract.md).
 // Pass → move the story to review. Fail → send the story back to Cody with the failing criteria listed.
 // Open tunables stay null until a person decides them; this gate does not invent those decisions.
 
@@ -51,7 +51,7 @@ function listFailing(result: QaResult): FailingCriterion[] {
   }));
 }
 
-/** Flow's action on one qa-result. Missing, invalid, or stale results never move the story to review. */
+/** Flo's action on one qa-result. Missing, invalid, or stale results never move the story to review. */
 export function gateQaResult(input: QaGateInput): QaGateDecision {
   const checked = checkQaResult(input.result);
   if (!checked.ok || !checked.result) {

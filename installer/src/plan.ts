@@ -14,7 +14,7 @@ export function agentId(company: string, role: string): string {
   return `${company}-${role}`;
 }
 
-/** The one install path installs every fleet agent in the definition: Flow, Archie, Cody, Rev, Tessa and Thanos. */
+/** The one install path installs every fleet agent in the definition: Flo, Archie, Cody, Rev, Tessa and Thanos. */
 export function selectedRoles(definition: FleetDefinition, _answers?: Answers) {
   return definition.roles;
 }

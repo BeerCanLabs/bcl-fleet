@@ -7,18 +7,18 @@
     "number": 40,
     "repo": "BeerCanLabs/bcl-fleet",
     "title": "Product Portal engagement loop",
-    "outcome": "Product teams submit a PRD and debate, revise and approve epics and epic maps with Archie inside the Product Portal; Flow takes over after approval."
+    "outcome": "Product teams submit a PRD and debate, revise and approve epics and epic maps with Archie inside the Product Portal; Flo takes over after approval."
   },
   "approval": { "required": true, "state": "proposed" },
   "lanes": [
     { "id": "intake", "kind": "slice", "name": "PRD intake with Archie" },
     { "id": "review", "kind": "slice", "name": "Review the interactive epic map" },
-    { "id": "handoff", "kind": "merge", "name": "Approval hands the map to Flow", "span": [1, 3] }
+    { "id": "handoff", "kind": "merge", "name": "Approval hands the map to Flo", "span": [1, 3] }
   ],
   "phases": [
     { "phase": 1, "working": "Phase 1 delivers: A product team submits a PRD and opens a session with Archie." },
     { "phase": 2, "working": "Phase 2 delivers: The team reviews the interactive epic map and sends feedback." },
-    { "phase": 3, "working": "Phase 3 delivers: Approval locks the map and hands it to Flow." }
+    { "phase": 3, "working": "Phase 3 delivers: Approval locks the map and hands it to Flo." }
   ],
   "demos": [
     {
@@ -66,16 +66,16 @@
     {
       "id": "el-handoff",
       "demo": 3,
-      "name": "Approval hands the map to Flow",
+      "name": "Approval hands the map to Flo",
       "lane_id": "handoff",
       "phase": 3,
-      "value_statement": "Approved work moves to Flow without a second review in GitHub.",
-      "demo_line": "A required product-team role approves the map, which locks it and hands it to Flow.",
-      "observable": "Approve the current epic map as a required role. The map locks and Flow takes over.",
+      "value_statement": "Approved work moves to Flo without a second review in GitHub.",
+      "demo_line": "A required product-team role approves the map, which locks it and hands it to Flo.",
+      "observable": "Approve the current epic map as a required role. The map locks and Flo takes over.",
       "actions": [
         {
           "id": "el-handoff-a1",
-          "summary": "Approve the map and see it lock and hand off to Flow",
+          "summary": "Approve the map and see it lock and hand off to Flo",
           "driver": "human-driven",
           "execution": "INTERACTIVE",
           "surfaces": ["ui"],

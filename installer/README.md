@@ -2,7 +2,7 @@
 
 Installs the SDLC fleet onto an **existing** Agent Factory through the factory API. It runs the one install path
 ([`docs/it/install-path.md`](../docs/it/install-path.md)), the same install as `node fleet/cli.ts <factory-url>`:
-the six fleet agents Flow, Archie, Cody, Rev, Tessa and Thanos, each with its routes, its skills (the fleet's skill
+the six fleet agents Flo, Archie, Cody, Rev, Tessa and Thanos, each with its routes, its skills (the fleet's skill
 packages are registered in the factory's skill catalog first) and its own GitHub App plan, and the check that Chuck
 Finley is available from the factory house staff. It chooses no model: guided setup in the Product Portal does. It never registers
 Finley as a fleet agent. With `--portal-image <repository>@sha256:<digest>` it runs the Product Portal on the factory
@@ -37,7 +37,7 @@ factory fleet status   [--url <factory>] [--verify] [--yes] [--json]
 7. Applies the plan through the factory REST API only.
 8. Registers each skill version the agents adopt, unless the factory catalog has it, then asks for each adoption.
 9. Parks when a setup step is still open (a model to choose in guided setup, GitHub App setup, Keymaster paste, a skill version to approve). Re-running is safe: completed steps plan as no change.
-10. Verifies the result: each agent wakes, Flow can reach Rev and Cody, and a smoke-test pull request completes review.
+10. Verifies the result: each agent wakes, Flo can reach Rev and Cody, and a smoke-test pull request completes review.
 
 ## Versioned fleet definitions
 

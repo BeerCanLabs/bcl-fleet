@@ -1,4 +1,4 @@
-// Verification: each agent wakes, Flow can reach Rev and Cody, a smoke-test pull request completes review.
+// Verification: each agent wakes, Flo can reach Rev and Cody, a smoke-test pull request completes review.
 
 import type { FactoryTransport } from './factory.ts';
 import { agentId } from './plan.ts';
@@ -61,7 +61,7 @@ export async function verifyFleet(opts: {
     checks.push({
       id: 'reach',
       status: ok ? 'pass' : 'fail',
-      detail: ok ? 'Flow reached Rev and Cody' : `Flow reach failed (rev=${revOk}, cody=${codyOk})`,
+      detail: ok ? 'Flo reached Rev and Cody' : `Flo reach failed (rev=${revOk}, cody=${codyOk})`,
       runId: reach.runId,
     });
   } else {

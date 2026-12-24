@@ -106,7 +106,7 @@ test('epic review tasks fence the epic text and name no other juror', () => {
   assert.equal(/\bjuror-[1-5]\b/.test(vote), false);
 });
 
-test('Flow asks once per text, hands send-back to Archie, and holds after the send-back limit', async () => {
+test('Flo asks once per text, hands send-back to Archie, and holds after the send-back limit', async () => {
   let state = emptyEpicFlow(40);
   const planted = plantedEpic();
   const input = {

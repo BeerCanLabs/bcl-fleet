@@ -12,7 +12,7 @@ export interface CoreAgent {
 
 /** Agents every fleet registers. FinOps is not among them: the cost module contributes it. */
 export const CORE_AGENTS: readonly CoreAgent[] = Object.freeze([
-  { role: 'flow', id: 'flow', name: 'Flow' },
+  { role: 'flow', id: 'flow', name: 'Flo' },
   { role: 'cody', id: 'cody', name: 'Cody' },
   { role: 'rev', id: 'rev', name: 'Rev' },
 ]);

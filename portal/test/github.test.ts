@@ -12,7 +12,7 @@ const apps = [
   { identity: 'rev', appSlug: 'acme-fleet-rev' },
 ];
 
-test('one install link per fleet identity: Flow, Archie, Cody, Rev, Tessa and Thanos', () => {
+test('one install link per fleet identity: Flo, Archie, Cody, Rev, Tessa and Thanos', () => {
   const links = installLinks(apps, identitiesFor([]), (id) => `nonce-${id}`);
   assert.equal(links.length, 6);
   assert.deepEqual(identitiesFor([]), ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos']);

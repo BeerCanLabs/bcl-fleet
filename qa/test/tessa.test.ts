@@ -14,7 +14,7 @@ const failStory = readFileSync(new URL('../fixtures/story-gating-fail.md', impor
 const previewDir = fileURLToPath(new URL('../fixtures/preview', import.meta.url));
 const failDir = fileURLToPath(new URL('../fixtures/preview-fail', import.meta.url));
 
-test('Tessa runs browser and load checks and Flow moves a passing story to review', async () => {
+test('Tessa runs browser and load checks and Flo moves a passing story to review', async () => {
   const preview = await startPreview(previewDir);
   try {
     const outcome = await flowQaStory({
@@ -40,7 +40,7 @@ test('Tessa runs browser and load checks and Flow moves a passing story to revie
   }
 });
 
-test('Flow sends a failing UI story back to Cody with the failing criterion listed', async () => {
+test('Flo sends a failing UI story back to Cody with the failing criterion listed', async () => {
   const preview = await startPreview(failDir);
   try {
     const outcome = await flowQaStory({

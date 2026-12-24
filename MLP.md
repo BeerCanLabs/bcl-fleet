@@ -13,7 +13,7 @@ The smallest fleet a product owner would actually want to adopt.
    Registration is what grants the fleet access: `access/` mints tokens only for repos a registered product claims.
 2. **DoR templates.** Story, epic, epic-map and phase templates in `process/templates/` with the required fields and who signs each.
 3. **Agents.**
-   - **The six fleet agents (all required):** Flow (conductor / Scrum Master), Archie (architect: spikes, grooming, deploy gates), Cody (coder), Rev (reviewer + jury), Tessa (QA), and Thanos (ops).
+   - **The six fleet agents (all required):** Flo (conductor / Scrum Master), Archie (architect: spikes, grooming, deploy gates), Cody (coder), Rev (reviewer + jury), Tessa (QA), and Thanos (ops).
    - **Optional:** UX Designer (`fleet.uxDesigner`, off unless configured: UX criteria, mockups, UX verdicts; never merges, deploys, or makes product decisions).
    - Finley (treasury) is factory house staff for budget governance, not a fleet agent the fleet installs.
 4. **GitHub access interface.** `access/token_for()` with a factory adapter and a standalone adapter.
@@ -35,7 +35,7 @@ The smallest fleet a product owner would actually want to adopt.
 
 - A PM registers a product and names a tech lead; the tech lead records one repo; the repo owner approves each app; every identity shows a green check.
 - The product names two DoR signers.
-- A signed-Ready story is picked up by Flow, implemented by Cody, reviewed by Rev, and merged by Flow on green CI. If the product deploys, it is also deployed to the configured environment with a passing smoke check.
+- A signed-Ready story is picked up by Flo, implemented by Cody, reviewed by Rev, and merged by Flo on green CI. If the product deploys, it is also deployed to the configured environment with a passing smoke check.
 - The same run works on the factory harness and on one non-factory harness using only this repo's contracts.
 - No secret appears in any file, comment, log or memory during the run (checked by the secrets scan).
 

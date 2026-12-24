@@ -2,7 +2,7 @@
 //   node portal/src/uxdesigner/cli.ts demo [--config product-config.yaml]
 //   node portal/src/uxdesigner/cli.ts wake [--config product-config.yaml] [--message text]
 //   node portal/src/uxdesigner/cli.ts permissions
-// demo enables fleet.uxDesigner with the model left unset, has Flow wake the agent, and prints the reply
+// demo enables fleet.uxDesigner with the model left unset, has Flo wake the agent, and prints the reply
 // plus merge/deploy refusals. Exit 0 when the agent answers and cannot merge or deploy.
 
 import { readFileSync } from 'node:fs';

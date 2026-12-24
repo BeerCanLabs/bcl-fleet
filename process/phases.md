@@ -18,7 +18,7 @@ when the product owner wants one for this phase, is `phase.duration_hours` ([tun
 ```mermaid
 flowchart LR
   A[Epic map<br/>approved by the product team] --> B[Phase planning]
-  B --> C[The phase<br/>Flow runs the delivery loop]
+  B --> C[The phase<br/>Flo runs the delivery loop]
   C --> D[Slice demos<br/>owner accepts each one]
   D --> E[Retro]
   E -- next slices whose<br/>dependencies are accepted --> B
@@ -47,12 +47,12 @@ has set a time box and a slice does not fit it, the slice is cut smaller on the 
 ## Time box is optional
 
 - `phase.duration_hours` has no default. It stays unset unless the product owner sets a time box for this phase
-  at phase start. Flow records the value, or that it is unset, on the phase issue. Code reads that record and
+  at phase start. Flo records the value, or that it is unset, on the phase issue. Code reads that record and
   never fills in a duration.
 - When it is unset, the phase runs until each of its slices has been demoed and the owner has accepted the demo.
-  Flow may add up the stories' size estimates and tell the owner roughly how long those slices should take. It
+  Flo may add up the stories' size estimates and tell the owner roughly how long those slices should take. It
   does not refuse, trim, or split work to fit a time box that was not set.
-- When the owner sets one, Flow only plans stories it expects to finish (reach Done: merged, and deployed to the
+- When the owner sets one, Flo only plans stories it expects to finish (reach Done: merged, and deployed to the
   configured environment when the product deploys) inside that box, using each story's size estimate. A story too
   big for that box is not Ready: it is split first (Archie or the author), and the epic map is updated to match.
 - The demo is live either way. The owner's availability is when the demo happens. A time box, if set, limits what
@@ -63,13 +63,13 @@ has set a time box and a slice does not fit it, the slice is cut smaller on the 
 
 - `phase.budget_usd` (default **unset** = no cap; a product that sets it gets a hard cap) is the most the fleet may
   spend on model and compute calls during the phase.
-- Flow tracks spend against the cap. At `phase.budget_warn_pct` (default **80**) Flow warns the PO on the phase
-  issue. At 100% Flow stops assigning new stories; work in flight may finish its current review round, then stops.
+- Flo tracks spend against the cap. At `phase.budget_warn_pct` (default **80**) Flo warns the PO on the phase
+  issue. At 100% Flo stops assigning new stories; work in flight may finish its current review round, then stops.
 - Raising the cap mid-phase is a PO decision recorded on the phase issue.
 
 ## One phase, one phase issue
 
-Each phase gets exactly one tracking issue on the product's board ([templates/phase.md](templates/phase.md)). Flow
+Each phase gets exactly one tracking issue on the product's board ([templates/phase.md](templates/phase.md)). Flo
 opens it when the owner starts the phase and closes it after the retro. The time box, if the owner set one, is
 recorded on this issue at phase start. Unset means the phase has no time box. Its board status moves through three
 stages:
@@ -86,15 +86,15 @@ the epic issue are named on the phase issue.
 
 ## Planning before, demo after
 
-1. **Phase planning** (when the owner starts the phase). Flow takes the approved map's slices for this phase,
+1. **Phase planning** (when the owner starts the phase). Flo takes the approved map's slices for this phase,
    checks every story is Ready, and checks the stories against `phase.budget_usd`. If the phase issue records a
-   time box, Flow also checks the stories fit `phase.duration_hours`, and the owner confirms or sends a slice back
-   to be cut smaller. If no time box is set, Flow reports the sum of the size estimates and does not drop, trim,
+   time box, Flo also checks the stories fit `phase.duration_hours`, and the owner confirms or sends a slice back
+   to be cut smaller. If no time box is set, Flo reports the sum of the size estimates and does not drop, trim,
    or split stories to fit a clock. The confirmed list, the estimate, the time box or "unset", and the budget go
    on the phase issue.
-2. **The work.** Flow runs the delivery loop ([workflow.md](workflow.md)). A slice is assigned only once the
+2. **The work.** Flo runs the delivery loop ([workflow.md](workflow.md)). A slice is assigned only once the
    slices it depends on are demoed and accepted.
-3. **Demos.** Flow shows each slice's demo: what the map's "Working at end of phase" line promised for this layer,
+3. **Demos.** Flo shows each slice's demo: what the map's "Working at end of phase" line promised for this layer,
    running. Each story that is Done is shown (merged, and deployed with a passing smoke check when the product
    deploys). The owner accepts or reopens each slice. With no time box, the phase runs until those demos are
    accepted. With a time box, the demos are still live; planning had already kept the stories inside the box.

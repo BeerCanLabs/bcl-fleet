@@ -294,7 +294,7 @@ posted on the pull request as a commit status and a comment by Thanos's GitHub A
    database reachable, and a record written through the app (the UI in the browser, or its API) must be read
    back afterwards, which only works if the build is really connected to its database.
 5. Returns one contract `qa-result` with pass or fail per acceptance criterion, plus the integration check,
-   naming the environment URL and SHA it tested. Flow gates on that result.
+   naming the environment URL and SHA it tested. Flo gates on that result.
 
 ### Tessa's test infrastructure
 
@@ -349,7 +349,7 @@ the environment run in section 6 (`node qa/src/environment-cli.ts`), not against
 When no environment or deployment is recorded, the deploy failed, or the recorded or running commit is not the
 pull request head, the result fails every criterion and says why. Her browser skill (`skills/qa-browser`) runs
 the checks against that recorded URL. Tessa's combined runner (`node qa/src/tessa-cli.ts`) takes `--product <product>`
-and then uses the environment run instead of `--target-url`, and prints Flow's gate decision on that result.
+and then uses the environment run instead of `--target-url`, and prints Flo's gate decision on that result.
 
 ## GA gap 6 build (December 20, 2026)
 

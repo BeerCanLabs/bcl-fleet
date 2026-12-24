@@ -1,4 +1,4 @@
-// Guided fleet setup and product setup in Flow's chat (#103, docs/guided-setup.md).
+// Guided fleet setup and product setup in Flo's chat (#103, docs/guided-setup.md).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
@@ -130,7 +130,7 @@ test('GET /api/fleet needs a signed-in session', async () => {
   try {
     const anon = await fetch(base + '/api/fleet');
     assert.equal(anon.status, 401);
-    assert.doesNotMatch(await anon.text(), /Flow|Archie|Cody/, 'no agent names without sign-in');
+    assert.doesNotMatch(await anon.text(), /Flo|Archie|Cody/, 'no agent names without sign-in');
     const cookie = await signIn(base, 'user:member');
     const ok = await fetch(base + '/api/fleet', { headers: { cookie } });
     assert.equal(ok.status, 200);
@@ -259,14 +259,14 @@ test('readiness reports missing fleet settings by name and never marks unbuilt c
 });
 
 
-test('the portal process lets Flow use the fleet configuration saved in the chat for a brand-new product', async () => {
+test('the portal process lets Flo use the fleet configuration saved in the chat for a brand-new product', async () => {
   const src = await readFile(new URL('../src/server.ts', import.meta.url), 'utf8');
   const entry = src.slice(src.indexOf('if (import.meta.url === pathToFileURL(process.argv[1] ?? \'\').href)'));
   assert.ok(entry.length > 0);
   assert.doesNotMatch(entry, /newProductDefaults:\s*\(\)\s*=>\s*\(\{\}\)/, 'the entrypoint must not override the saved fleet configuration with empty defaults');
 });
 
-test('a brand-new product saved after fleet configuration gets past the settings check in Flow\'s run', async () => {
+test('a brand-new product saved after fleet configuration gets past the settings check in Flo\'s run', async () => {
   const { server, base } = await withPortal();
   try {
     const cookie = await signIn(base, 'user:admin');
@@ -278,7 +278,7 @@ test('a brand-new product saved after fleet configuration gets past the settings
   } finally { server.close(); }
 });
 
-test('an existing product\'s finished onboarding does not say Flow is still onboarding it', async () => {
+test('an existing product\'s finished onboarding does not say Flo is still onboarding it', async () => {
   const { server, base } = await withPortal();
   try {
     const cookie = await signIn(base, 'user:admin');
@@ -286,7 +286,7 @@ test('an existing product\'s finished onboarding does not say Flow is still onbo
     assert.equal(res.status, 201);
     const body = await res.json() as { flowRun: { state: string; result?: string } };
     assert.equal(body.flowRun.state, 'succeeded');
-    assert.equal(body.flowRun.result, 'Flow onboarded Existing One on octocat/Hello-World.');
+    assert.equal(body.flowRun.result, 'Flo onboarded Existing One on octocat/Hello-World.');
     const js = await (await fetch(base + '/ui/flow-client.js')).text();
     assert.match(js, /run\.state !== 'succeeded'/);
   } finally { server.close(); }
