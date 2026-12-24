@@ -172,7 +172,7 @@ def _repo_view(body: dict) -> dict:
     full = body.get("full_name") or ""
     return {
         "fullName": full,
-        "htmlUrl": body.get("html_url") or (f"https://github.com/{full}" if full else ""),
+        "htmlUrl": body.get("html_url") or "",
         "defaultBranch": body.get("default_branch") or "",
         "nodeId": body.get("node_id") or "",
         "private": bool(body.get("private", True)),
@@ -316,7 +316,7 @@ def _create_board(arguments: dict, context: dict) -> str:
                 "board": f"{org}/projects/{number}",
                 "id": project.get("id") or "",
                 "number": number,
-                "url": project.get("url") or f"https://github.com/orgs/{org}/projects/{number}",
+                "url": project.get("url") or "",
                 "title": project.get("title") or title,
                 "columns": set_columns,
                 "repo": repo,
