@@ -1,4 +1,4 @@
-// Find the Flow or Archie the fleet install registered, when the portal was not told which company slug
+// Find the Flo or Archie the fleet install registered, when the portal was not told which company slug
 // the install used (docs/flow-handoff.md and docs/archie-intent-map.md, "Find the installed agent").
 // The portal reads the factory's agent list with the signed-in person's authorization. A read wakes no agent.
 
@@ -57,7 +57,7 @@ export function pickInstalledAgent(role: FleetRoleSuffix, guessed: string, list:
 }
 
 export function ambiguousMessage(role: FleetRoleSuffix, guessed: string, candidates: string[]): string {
-  const name = role === 'flow' ? 'Flow' : 'Archie';
+  const name = role === 'flow' ? 'Flo' : 'Archie';
   const envName = role === 'flow' ? 'PORTAL_FLOW_AGENT_ID' : 'PORTAL_ARCHIE_AGENT_ID';
   return `${name} was not started: the factory lists more than one ${name} (${candidates.join(', ')}), and ${guessed} is not one of them, ` +
     `so the portal cannot tell which ${name} the fleet installed. Set ${envName} to the right one.`;

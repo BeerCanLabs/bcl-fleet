@@ -8,15 +8,15 @@
   "criteria": [
     {
       "id": "AC1",
-      "criterion": "Given a passing QA result, when Flow gates the story, then the story moves to review.",
+      "criterion": "Given a passing QA result, when Flo gates the story, then the story moves to review.",
       "result": "pass",
       "evidence": [
-        { "kind": "other", "summary": "Flow gate returned move-to-review", "ref": "portal/test/qa.test.ts" }
+        { "kind": "other", "summary": "Flo gate returned move-to-review", "ref": "portal/test/qa.test.ts" }
       ]
     },
     {
       "id": "AC2",
-      "criterion": "Given a failing QA result, when Flow gates the story, then the story goes back to Cody with the failing criteria listed.",
+      "criterion": "Given a failing QA result, when Flo gates the story, then the story goes back to Cody with the failing criteria listed.",
       "result": "fail",
       "evidence": [
         { "kind": "log", "summary": "AC2 failed: failing criteria were not listed", "ref": "qa-run.log" }

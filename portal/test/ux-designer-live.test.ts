@@ -33,7 +33,7 @@ test('permissions show the UX Designer cannot merge or deploy', () => {
   assert.equal(mergeOrDeployBlocked(rights), true);
 });
 
-test('Flow does not wake the UX Designer when fleet.uxDesigner is unset', () => {
+test('Flo does not wake the UX Designer when fleet.uxDesigner is unset', () => {
   assert.equal(uxDesignerEnabled(DEFAULTS), false);
   const r = flowWakeUxDesigner({ config: DEFAULTS, root });
   assert.equal(r.woke, false);
@@ -41,7 +41,7 @@ test('Flow does not wake the UX Designer when fleet.uxDesigner is unset', () => 
   assert.equal(r.reply, null);
 });
 
-test('Flow wakes the UX Designer; it starts, loads its skill, and replies with model unset', () => {
+test('Flo wakes the UX Designer; it starts, loads its skill, and replies with model unset', () => {
   assert.equal(on.fleet.uxDesigner?.model, null);
   const r = flowWakeUxDesigner({ config: on, message: 'Are you live?', root, id: 'wake-1', at: '2026-12-20T00:00:00Z' });
   assert.equal(r.woke, true);
@@ -90,11 +90,11 @@ test('live demo transcript: wake, reply, no merge or deploy rights, model unset'
   assert.equal(demo.wake.model, null);
 });
 
-test('process and harness describe Flow waking the live UX Designer', () => {
+test('process and harness describe Flo waking the live UX Designer', () => {
   const processDoc = readFileSync(join(root, 'process/ux-designer-live.md'), 'utf8');
   const contract = readFileSync(join(root, 'harness/contract.md'), 'utf8');
   const events = readFileSync(join(root, 'harness/schemas/event.schema.json'), 'utf8');
-  assert.match(processDoc, /Flow wakes the UX Designer/);
+  assert.match(processDoc, /Flo wakes the UX Designer/);
   assert.match(processDoc, /loads its skill/);
   assert.match(processDoc, /cannot merge or deploy/);
   assert.match(processDoc, /model.+unset|stays `null`/i);

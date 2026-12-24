@@ -1,6 +1,6 @@
 id: ux-groom
 version: 0.1.0
-summary: At grooming, add Given/When/Then UX acceptance criteria that map to browser tests, and request a mockup of any new screen. Flow wakes this skill only when fleet.uxDesigner is set and the story adds a new screen (process/ux-grooming.md).
+summary: At grooming, add Given/When/Then UX acceptance criteria that map to browser tests, and request a mockup of any new screen. Flo wakes this skill only when fleet.uxDesigner is set and the story adds a new screen (process/ux-grooming.md).
 needs:
   access:
     github: { permissions: { contents: read, issues: write } }
@@ -44,7 +44,7 @@ actions:
       - a second groom on the same story updates the UX section in place and does not duplicate criteria
       - does not sign the story, mark it Ready, merge, deploy, or make product decisions
 errors:
-  - ux_designer_unset: fleet.uxDesigner is unset; Flow must not wake this skill
+  - ux_designer_unset: fleet.uxDesigner is unset; Flo must not wake this skill
   - not_new_screen: the story does not add a new screen
   - secret_rejected: a write would have placed a secret in text
 side_effects: [writes UX criteria and a mockup request onto the story]

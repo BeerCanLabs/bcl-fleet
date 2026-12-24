@@ -26,14 +26,14 @@ Nits have no threshold: they are always notes and never block (hard rule 3).
 
 ## Phases
 
-A phase is one dependency layer of an approved epic map: the longest chain of dependent slices, not a time box (see [phases.md](phases.md) and [phase-breakdown.md](phase-breakdown.md)). An optional time box and the budget are read from these keys only; they are never hard-coded in process or code. `phase.duration_hours` has no preset. A time box exists only when the product owner sets one for that phase at phase start, and Flow records it on the phase issue. A stored block under the keys' earlier name is rejected with a pointer to `phase.*`.
+A phase is one dependency layer of an approved epic map: the longest chain of dependent slices, not a time box (see [phases.md](phases.md) and [phase-breakdown.md](phase-breakdown.md)). An optional time box and the budget are read from these keys only; they are never hard-coded in process or code. `phase.duration_hours` has no preset. A time box exists only when the product owner sets one for that phase at phase start, and Flo records it on the phase issue. A stored block under the keys' earlier name is rejected with a pointer to `phase.*`.
 
 
 | Key | Type / range | Default | Meaning |
 |---|---|---|---|
 | `phase.duration_hours` | number 1-40 or unset | unset | Optional time box for one phase. Unset unless the product owner sets it for that phase at phase start; recorded on the phase issue. When unset, planning does not fit, trim, or split work to a clock. When set, it sizes what planning accepts for that phase. |
 | `phase.budget_usd` | number \| unset | unset | Hard spend cap for the phase. |
-| `phase.budget_warn_pct` | int 1-100 | `80` | Flow warns the PO at this share of the budget. |
+| `phase.budget_warn_pct` | int 1-100 | `80` | Flo warns the PO at this share of the budget. |
 
 ## Definition of Ready and Done
 
@@ -47,7 +47,7 @@ A phase is one dependency layer of an approved epic map: the longest chain of de
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `fleet.uxDesigner` | bool, agent id, or unset | unset | Optional UX Designer. Off when unset. When set, Flow brings the UX Designer into grooming for a story that adds a new screen ([ux-grooming.md](ux-grooming.md)). |
+| `fleet.uxDesigner` | bool, agent id, or unset | unset | Optional UX Designer. Off when unset. When set, Flo brings the UX Designer into grooming for a story that adds a new screen ([ux-grooming.md](ux-grooming.md)). |
 ## Approvals
 
 Who may approve a grooming item is a per-product rule. The checker is in [approval.md](approval.md).
@@ -98,7 +98,7 @@ default that pretends the decision is already made.
 | Key | Type / range | Default | Meaning |
 |---|---|---|---|
 | `qa.relative_to_review` | `before-review` \| `after-review` \| `parallel` \| unset | unset | Where Tessa's QA run sits relative to Rev. Open. |
-| `qa.failure_counts_toward_send_back_limit` | bool \| unset | unset | Whether a QA failure increments the send-back counter. Open. While unset, Flow still sends a failing result back to Cody and does not increment `review.max_retry_loops`. |
+| `qa.failure_counts_toward_send_back_limit` | bool \| unset | unset | Whether a QA failure increments the send-back counter. Open. While unset, Flo still sends a failing result back to Cody and does not increment `review.max_retry_loops`. |
 | `qa.model_tier` | `economy` \| `standard` \| `premium` \| unset | unset | Model tier for Tessa. Open. The instance picks the model id after a tier is chosen. |
 ## QA browser checks
 

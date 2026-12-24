@@ -107,7 +107,7 @@ export function draftReadiness(settings: FleetAdminSettings): ReadinessItem {
       id: 'draft', label, state: 'not-set-up',
       detail: `Drafting table: ${table}, but DRAFT is not set up in it yet. Next: run the DRAFT setup step, `
         + `node portal/src/setup/cli.ts --org ${org} --drafting-table ${table} --answer want-to-adopt --out-dir ./fleet-setup, `
-        + 'then set the drafting table up from that checkout. When it is done, tell Flow DRAFT is now set up there.',
+        + 'then set the drafting table up from that checkout. When it is done, tell Flo DRAFT is now set up there.',
     };
   }
   return { id: 'draft', label, state: 'done', detail: `Drafting table: ${table}. DRAFT is installed there.` };
@@ -115,7 +115,7 @@ export function draftReadiness(settings: FleetAdminSettings): ReadinessItem {
 
 const FLEET_AGENTS = ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'] as const;
 const AGENT_NAMES: Record<string, string> = {
-  flow: 'Flow', archie: 'Archie', cody: 'Cody', rev: 'Rev', tessa: 'Tessa', thanos: 'Thanos',
+  flow: 'Flo', archie: 'Archie', cody: 'Cody', rev: 'Rev', tessa: 'Tessa', thanos: 'Thanos',
 };
 
 /** Which apps the portal's own instance config names, for the GitHub Apps readiness item. */
@@ -151,7 +151,7 @@ export function fleetReadiness(settings: FleetAdminSettings, apps: IdentityApp[]
     draftReadiness(settings),
     {
       id: 'agents',
-      label: 'Fleet agents running with LLM access (Flow, Archie, Cody, Rev, Tessa, Thanos)',
+      label: 'Fleet agents running with LLM access (Flo, Archie, Cody, Rev, Tessa, Thanos)',
       state: 'not-checked',
       detail: 'Not checked yet: nothing confirms the six fleet agents are running with LLM access.',
       gap: 'GA gap: fleet agents running with access to LLMs',

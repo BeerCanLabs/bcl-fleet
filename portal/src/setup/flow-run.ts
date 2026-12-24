@@ -1,4 +1,4 @@
-// Start a Flow run for a saved product. The portal asks a harness to start the run with the
+// Start a Flo run for a saved product. The portal asks a harness to start the run with the
 // signed-in person's authorization. It never creates repos or boards itself, and it stores no secret.
 
 import { randomUUID } from 'node:crypto';
@@ -33,7 +33,7 @@ export interface MapHandoffInput {
 
 export interface FlowRunner {
   start(input: StartFlowRunInput): Promise<FlowRunRecord>;
-  /** After the owner tells Flow to go on a locked map, Flow takes over that map revision. */
+  /** After the owner tells Flo to go on a locked map, Flo takes over that map revision. */
   /**
    * Refresh a recorded run from the harness, when the runner can. `product` is the product whose own run this is
    * (Save's run), so an onboarding run that finished can be checked against what it promised.
@@ -51,10 +51,10 @@ export class FlowRunError extends Error {
 
 function requireAuthorization(auth: FlowRunAuthorization): void {
   if (!auth.principal || !auth.sessionId)
-    throw new FlowRunError('Starting a Flow run needs the signed-in person\'s factory authorization.');
+    throw new FlowRunError('Starting a Flo run needs the signed-in person\'s factory authorization.');
 }
 
-/** Test double and local harness: records the start and, for a brand-new product, lets Flow create the repo and board. */
+/** Test double and local harness: records the start and, for a brand-new product, lets Flo create the repo and board. */
 export class LocalFlowRunner implements FlowRunner {
   readonly starts: StartFlowRunInput[] = [];
   private readonly registry: InMemoryProductRegistry;
@@ -87,12 +87,12 @@ export class LocalFlowRunner implements FlowRunner {
     const runId = randomUUID();
     const startedBy = input.authorization.principal;
     await this.registry.recordFlowRun(input.product.productId, {
-      runId, state: 'running', progress: 'Local stand-in: Flow is onboarding this product.', startedBy,
+      runId, state: 'running', progress: 'Local stand-in: Flo is onboarding this product.', startedBy,
     });
 
     if (this.failWith) {
       const failed: FlowRunRecord = {
-        runId, state: 'failed', progress: 'Flow could not finish onboarding.', failure: this.failWith, startedBy,
+        runId, state: 'failed', progress: 'Flo could not finish onboarding.', failure: this.failWith, startedBy,
       };
       await this.registry.recordFlowRun(input.product.productId, failed);
       return failed;
@@ -112,7 +112,7 @@ export class LocalFlowRunner implements FlowRunner {
         const done: FlowRunRecord = {
           runId,
           state: 'succeeded',
-          progress: 'Local stand-in: Flow finished onboarding.',
+          progress: 'Local stand-in: Flo finished onboarding.',
           result: `Created ${out.repo} and board ${out.board}. sdlc.yaml is commit ${out.sdlcCommit}.`,
           startedBy,
         };
@@ -124,16 +124,16 @@ export class LocalFlowRunner implements FlowRunner {
       const done: FlowRunRecord = {
         runId,
         state: 'succeeded',
-        progress: 'Local stand-in: Flow finished onboarding.',
-        result: repo ? `Flow onboarded ${input.product.name} on ${repo}.` : `Flow onboarded ${input.product.name}.`,
+        progress: 'Local stand-in: Flo finished onboarding.',
+        result: repo ? `Flo onboarded ${input.product.name} on ${repo}.` : `Flo onboarded ${input.product.name}.`,
         startedBy,
       };
       await this.registry.recordFlowRun(input.product.productId, done);
       return done;
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Flow run failed';
+      const message = err instanceof Error ? err.message : 'Flo run failed';
       const failed: FlowRunRecord = {
-        runId, state: 'failed', progress: 'Flow could not finish onboarding.', failure: message, startedBy,
+        runId, state: 'failed', progress: 'Flo could not finish onboarding.', failure: message, startedBy,
       };
       await this.registry.recordFlowRun(input.product.productId, failed);
       return failed;
@@ -149,7 +149,7 @@ export class LocalFlowRunner implements FlowRunner {
       return {
         runId,
         state: 'failed',
-        progress: 'Flow could not take over the approved map.',
+        progress: 'Flo could not take over the approved map.',
         failure: this.failWith,
         startedBy,
       };
@@ -157,8 +157,8 @@ export class LocalFlowRunner implements FlowRunner {
     return {
       runId,
       state: 'succeeded',
-      progress: 'Local stand-in: Flow has taken over the approved epic map.',
-      result: `Flow is running ${input.product.name} from epic map ${input.mapId} revision ${input.revision}.`,
+      progress: 'Local stand-in: Flo has taken over the approved epic map.',
+      result: `Flo is running ${input.product.name} from epic map ${input.mapId} revision ${input.revision}.`,
       startedBy,
     };
   }
@@ -171,8 +171,8 @@ export const unconfiguredFlowRunner: FlowRunner = {
     return {
       runId: '',
       state: 'failed',
-      progress: 'Flow could not start.',
-      failure: 'No harness is configured to start a Flow run.',
+      progress: 'Flo could not start.',
+      failure: 'No harness is configured to start a Flo run.',
       startedBy: input.authorization.principal,
     };
   },
@@ -181,8 +181,8 @@ export const unconfiguredFlowRunner: FlowRunner = {
     return {
       runId: '',
       state: 'failed',
-      progress: 'Flow could not take over the approved map.',
-      failure: 'No harness is configured to start a Flow run.',
+      progress: 'Flo could not take over the approved map.',
+      failure: 'No harness is configured to start a Flo run.',
       startedBy: input.authorization.principal,
     };
   },

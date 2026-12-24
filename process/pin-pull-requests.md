@@ -54,14 +54,14 @@ whose commit is missing from the default branch, or whose required checks are re
   "pin_path":"<path>","pinned_sha":"<40 hex>","outcome":"approve"} -->
 ```
 
-The marker holds no secret and no pull request text. Flow accepts it only from the Rev identity.
+The marker holds no secret and no pull request text. Flo accepts it only from the Rev identity.
 
-## Flow routing
+## Flo routing
 
 When a pull request opens or its head changes:
 
-1. If the pull request is in the product's deploy repo, Flow sends it to Rev's pin check first.
-2. A pin-check `approve` is the review approval for that head. Flow starts no jury.
+1. If the pull request is in the product's deploy repo, Flo sends it to Rev's pin check first.
+2. A pin-check `approve` is the review approval for that head. Flo starts no jury.
 3. A pin-check `full-review` answer, or any pull request outside the deploy repo, goes to the full jury
    round ([quality-dial.md](quality-dial.md)).
 4. A pin pull request that also changes an unrelated file is not pin-only, so it takes the full jury
@@ -69,7 +69,7 @@ When a pull request opens or its head changes:
 
 ## Merge
 
-Flow merges a pin-check approval only when all of these hold:
+Flo merges a pin-check approval only when all of these hold:
 
 - the pull request is in `deploy.repo`;
 - Rev's pin-check marker has `outcome: approve` and `head_sha` equal to the current head;

@@ -6,27 +6,27 @@ Every wake carries exactly one event (`schemas/event.schema.json`). No polling, 
 
 | Event | Sent to | When |
 |---|---|---|
-| `story-grooming` | Flow | A drafted story enters grooming. When `fleet.uxDesigner` is set and the story adds a new screen, Flow wakes the UX Designer ([process/ux-grooming.md](../process/ux-grooming.md)) |
-| `ux-designer-wake` | UX Designer | Flow wakes the optional UX Designer when `fleet.uxDesigner` is set. The agent starts, loads `skills/ux-designer`, and replies. It cannot merge or deploy ([process/ux-designer-live.md](../process/ux-designer-live.md)) |
-| `story-ready` | Flow | A story's DoR is fully signed and its epic gate holds (approved epic map, story in a slice) |
-| `epic-map-changed` | Flow | An epic map data file changes on the default branch. Flow sets `epic-map:proposed`, posts the new map on the epic, and re-checks the epic's stories: they lose Ready until the map is approved again |
-| `epic-ready-for-review` | Flow | An epic passes the rest of its readiness check (fields, product lens, valid map). Flow asks Rev for the two-pass epic review |
-| `epic-review-outcome` | Flow, Archie | Rev posts the epic round report. A send-back goes to Archie with the surviving findings; a clean round passes the epic to the team for approval |
-| `epic-map-approved` | Flow | The label `epic-map:approved` is applied. Flow accepts it only from a human whose role signs the product lens; otherwise it reverts the label |
-| `phase-start` / `phase-end` | Flow | The owner starts a phase, or the phase ends when each of its slices has been demoed and accepted. `phase.duration_hours` is unset unless the owner set a time box for this phase at start. A slice starts only after the slices it depends on are accepted, not after the whole previous phase |
-| `pr-opened` / `pr-updated` | Flow, Rev | A fleet PR opens or its head changes. A pull request in the product's deploy repo goes to Rev's pin check first (`process/pin-pull-requests.md`) |
-| `qa-requested` | Tessa | Flow asks Tessa to QA a story PR head |
-| `qa-result` | Flow | Tessa reports a `qa-result` (`schemas/qa-result.schema.json`). Flow moves the story to review on pass, or sends it back to Cody with the failing criteria on fail |
-| `review-requested` | Rev | Flow hands a PR to review, or to the pin check when the pull request is in the deploy repo |
-| `ux-review-requested` | UX Designer | Flow hands a screen-changing PR to the UX Designer, only when `fleet.uxDesigner` is set |
+| `story-grooming` | Flo | A drafted story enters grooming. When `fleet.uxDesigner` is set and the story adds a new screen, Flo wakes the UX Designer ([process/ux-grooming.md](../process/ux-grooming.md)) |
+| `ux-designer-wake` | UX Designer | Flo wakes the optional UX Designer when `fleet.uxDesigner` is set. The agent starts, loads `skills/ux-designer`, and replies. It cannot merge or deploy ([process/ux-designer-live.md](../process/ux-designer-live.md)) |
+| `story-ready` | Flo | A story's DoR is fully signed and its epic gate holds (approved epic map, story in a slice) |
+| `epic-map-changed` | Flo | An epic map data file changes on the default branch. Flo sets `epic-map:proposed`, posts the new map on the epic, and re-checks the epic's stories: they lose Ready until the map is approved again |
+| `epic-ready-for-review` | Flo | An epic passes the rest of its readiness check (fields, product lens, valid map). Flo asks Rev for the two-pass epic review |
+| `epic-review-outcome` | Flo, Archie | Rev posts the epic round report. A send-back goes to Archie with the surviving findings; a clean round passes the epic to the team for approval |
+| `epic-map-approved` | Flo | The label `epic-map:approved` is applied. Flo accepts it only from a human whose role signs the product lens; otherwise it reverts the label |
+| `phase-start` / `phase-end` | Flo | The owner starts a phase, or the phase ends when each of its slices has been demoed and accepted. `phase.duration_hours` is unset unless the owner set a time box for this phase at start. A slice starts only after the slices it depends on are accepted, not after the whole previous phase |
+| `pr-opened` / `pr-updated` | Flo, Rev | A fleet PR opens or its head changes. A pull request in the product's deploy repo goes to Rev's pin check first (`process/pin-pull-requests.md`) |
+| `qa-requested` | Tessa | Flo asks Tessa to QA a story PR head |
+| `qa-result` | Flo | Tessa reports a `qa-result` (`schemas/qa-result.schema.json`). Flo moves the story to review on pass, or sends it back to Cody with the failing criteria on fail |
+| `review-requested` | Rev | Flo hands a PR to review, or to the pin check when the pull request is in the deploy repo |
+| `ux-review-requested` | UX Designer | Flo hands a screen-changing PR to the UX Designer, only when `fleet.uxDesigner` is set |
 | `helper-ended` | Rev | A juror run ends |
-| `check-completed` | Flow | Required CI finishes on a head |
-| `review-outcome` | Flow, Cody | Rev posts a verdict |
-| `ux-verdict` | Flow | The UX Designer posts approve, or changes requested with the failed checklist rows. This is not a `review-outcome` and does not start a Rev round |
-| `pr-comment` | Flow | A comment lands on a fleet pull request. A person's comment on a blocked story's pull request wakes the story and resets its round count ([process/review-loop.md](../process/review-loop.md)) |
-| `deploy-completed` | Flow | A deploy to the product's configured environment after a merge finishes (success or failure, with smoke-check result). Emitted only when `deploy.enabled` is true. |
+| `check-completed` | Flo | Required CI finishes on a head |
+| `review-outcome` | Flo, Cody | Rev posts a verdict |
+| `ux-verdict` | Flo | The UX Designer posts approve, or changes requested with the failed checklist rows. This is not a `review-outcome` and does not start a Rev round |
+| `pr-comment` | Flo | A comment lands on a fleet pull request. A person's comment on a blocked story's pull request wakes the story and resets its round count ([process/review-loop.md](../process/review-loop.md)) |
+| `deploy-completed` | Flo | A deploy to the product's configured environment after a merge finishes (success or failure, with smoke-check result). Emitted only when `deploy.enabled` is true. |
 | `fleet-paused` / `fleet-resumed` | all | Kill switch toggled |
-| `recovery-scan` | Flow | Catch-up after un-pause. Names one product (or a resume `cursor`) and a `limit`. Touches only that bound, then emits the next cursor if work remains |
+| `recovery-scan` | Flo | Catch-up after un-pause. Names one product (or a resume `cursor`) and a `limit`. Touches only that bound, then emits the next cursor if work remains |
 
 ## Messages and status out
 

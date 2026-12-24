@@ -28,6 +28,6 @@ The FinOps engine, skill, agent registration and name setting live in this packa
 | Agent registration | [`registration.ts`](registration.ts) |
 | Name setting | `module_config.cost.finops.name` (default `Finley`), read by [`names.ts`](names.ts) |
 
-The loader exposes the contributed FinOps agent through `contributedAgents()`. Core registration lists Flow, Cody and Rev only.
+The loader exposes the contributed FinOps agent through `contributedAgents()`. Core registration lists Flo, Cody and Rev only.
 
 Estimates use each agent's live factory model and the factory model list. There is no hard-coded default model or price table.

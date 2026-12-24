@@ -72,7 +72,7 @@ test('install plans, applies through the factory API, parks on approvals, and a 
     const done = await runFleet(['upgrade', '--url', factory.url, '--yes', '--portal-image', TEST_PORTAL_IMAGE], third.io, ctx);
     assert.equal(done, 0, third.stderr + third.stdout);
     assert.match(third.stdout, /Verification passed/);
-    assert.match(third.stdout, /Flow reached Rev and Cody/);
+    assert.match(third.stdout, /Flo reached Rev and Cody/);
     assert.match(third.stdout, /completed review/);
 
     const status = captureIo();

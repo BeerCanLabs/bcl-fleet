@@ -1,7 +1,7 @@
 <!-- rule-owner: agent -->
 # UX Designer agent is live
 
-When `fleet.uxDesigner` is set, Flow can wake the UX Designer. The agent starts, loads
+When `fleet.uxDesigner` is set, Flo can wake the UX Designer. The agent starts, loads
 [skills/ux-designer](../skills/ux-designer/), and replies. Its permissions show it cannot merge or deploy.
 
 This file is the live-agent path only. Grooming criteria and the UX verdict on pull requests are separate slices.
@@ -9,12 +9,12 @@ This file is the live-agent path only. Grooming criteria and the UX verdict on p
 The enablement key is `fleet.uxDesigner` ([tunables.md](tunables.md), [roles.md](roles.md)): unset or `null` means
 the role is off. Setting `fleet.uxDesigner` to an object turns the role on.
 
-## When Flow wakes the UX Designer
+## When Flo wakes the UX Designer
 
-Flow wakes the UX Designer only when `fleet.uxDesigner` is set. The wake is one event, `ux-designer-wake`
+Flo wakes the UX Designer only when `fleet.uxDesigner` is set. The wake is one event, `ux-designer-wake`
 ([harness/contract.md](../harness/contract.md)).
 
-When `fleet.uxDesigner` is unset, Flow does not wake a UX Designer. A fleet that does not set the role works as it
+When `fleet.uxDesigner` is unset, Flo does not wake a UX Designer. A fleet that does not set the role works as it
 does today.
 
 ## What the agent does on that wake
@@ -57,7 +57,7 @@ Whether a UX verdict is required or advisory is also still undecided (`fleet.uxD
 
 On a fleet with `fleet.uxDesigner` set (model left unset):
 
-1. Flow wakes the UX Designer.
+1. Flo wakes the UX Designer.
 2. The agent starts, loads the `ux-designer` skill, and replies.
 3. The reply and the permission report show it cannot merge or deploy.
 

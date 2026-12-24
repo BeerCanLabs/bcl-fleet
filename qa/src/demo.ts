@@ -1,6 +1,6 @@
 // Demo: Tessa deployed and gating a story.
 // Starts a factory double, installs Tessa through the installer, runs both kinds of checks,
-// and lets Flow gate on her qa-result. Never talks to a live factory.
+// and lets Flo gate on her qa-result. Never talks to a live factory.
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

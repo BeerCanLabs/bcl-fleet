@@ -27,7 +27,7 @@ function listOf(body: unknown): unknown[] {
 
 const COMPANY_SLUG = /^[a-z0-9][a-z0-9-]{0,40}$/;
 const ROLES = [
-  ['flow', 'Flow'], ['archie', 'Archie'], ['cody', 'Cody'], ['rev', 'Rev'], ['tessa', 'Tessa'], ['thanos', 'Thanos'],
+  ['flow', 'Flo'], ['archie', 'Archie'], ['cody', 'Cody'], ['rev', 'Rev'], ['tessa', 'Tessa'], ['thanos', 'Thanos'],
 ] as const;
 const RUNNABLE_STATES = ['SLEEPING', 'IDLE', 'RUNNING', 'WORKING', 'TRAINING'];
 
@@ -47,7 +47,7 @@ export interface FactoryReadinessOptions {
 const notChecked = (id: 'agents' | 'finley' | 'github-apps', label: string, why: string, gap: string): ReadinessItem =>
   ({ id, label, state: 'not-checked', detail: `Not checked: ${why}`, gap });
 
-export const AGENTS_LABEL = 'Fleet agents running with LLM access (Flow, Archie, Cody, Rev, Tessa, Thanos)';
+export const AGENTS_LABEL = 'Fleet agents running with LLM access (Flo, Archie, Cody, Rev, Tessa, Thanos)';
 export const FINLEY_LABEL = 'Chuck Finley available (factory house staff, budget governance)';
 const AGENTS_GAP = 'GA gap: fleet agents running with access to LLMs';
 const FINLEY_GAP = 'GA gap: Chuck Finley availability';

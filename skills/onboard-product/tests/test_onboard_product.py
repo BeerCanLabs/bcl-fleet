@@ -264,7 +264,7 @@ class OnboardProductSkillTest(unittest.TestCase):
         self.assertTrue(out["ok"], out)
         self.assertTrue(out["existed"])
         self.assertEqual(out["repo"]["fullName"], "acme/acme-widgets")
-        self.assertIn("already existed, so Flow did not create it", out["note"])
+        self.assertIn("already existed, so Flo did not create it", out["note"])
         self.assertIn("never overwrites a different one", out["note"])
 
     def test_a_default_branch_other_than_the_base_branch_is_reported_plainly(self):
@@ -273,7 +273,7 @@ class OnboardProductSkillTest(unittest.TestCase):
         self.assertFalse(out["ok"])
         self.assertEqual(out["error"], "base_branch_mismatch")
         self.assertEqual(out["repo"]["fullName"], "acme/acme-widgets")
-        self.assertEqual(out["reason"], "acme/acme-widgets's default branch is master, but fleet configuration says the base branch is main. sdlc.yaml was not committed. Set the base branch to master in fleet configuration, or create main in acme/acme-widgets, then start Flow again.")
+        self.assertEqual(out["reason"], "acme/acme-widgets's default branch is master, but fleet configuration says the base branch is main. sdlc.yaml was not committed. Set the base branch to master in fleet configuration, or create main in acme/acme-widgets, then start Flo again.")
         ok = call("create_product_repo", org="acme", name="other", visibility="private", base_branch="main")
         self.assertTrue(ok["ok"], ok)
 
@@ -288,7 +288,7 @@ class OnboardProductSkillTest(unittest.TestCase):
         self.gh.refuse_repo_create = 403
         out = call("create_product_repo", org="acme", name="acme-widgets", visibility="private")
         self.assertEqual(out, {"ok": False, "error": "app_cannot_create_repos", "status": 403,
-                               "reason": "Flow's GitHub App cannot create repos in acme: it needs Administration (write) there."})
+                               "reason": "Flo's GitHub App cannot create repos in acme: it needs Administration (write) there."})
 
     def test_bad_input_is_refused_before_any_call(self):
         self.assertEqual(call("create_product_repo", org="acme", name="bad name", visibility="private")["error"], "input_invalid")
@@ -398,7 +398,7 @@ class OnboardProductSkillTest(unittest.TestCase):
         changed = call("commit_sdlc_yaml", repo="acme/acme-widgets", branch="main", content="a: 2\n", message="m")
         self.assertFalse(changed["ok"])
         self.assertEqual(changed["error"], "sdlc_yaml_exists")
-        self.assertEqual(changed["reason"], "acme/acme-widgets already has a different sdlc.yaml on main, so Flow did not overwrite it. A person who owns acme/acme-widgets decides: remove it, or make it match the portal's, then start Flow again.")
+        self.assertEqual(changed["reason"], "acme/acme-widgets already has a different sdlc.yaml on main, so Flo did not overwrite it. A person who owns acme/acme-widgets decides: remove it, or make it match the portal's, then start Flo again.")
         self.assertEqual(sum(1 for c in self.gh.calls if c["method"] == "PUT"), 1)
         self.assertEqual(self.gh.files[("acme/acme-widgets", "main")][0], "a: 1\n")
 
@@ -413,7 +413,7 @@ class OnboardProductSkillTest(unittest.TestCase):
         self.gh.add_repo("acme/acme-widgets", default_branch="master")
         out = call("commit_sdlc_yaml", repo="acme/acme-widgets", branch="main", content="a: 1\n", message="m")
         self.assertEqual(out["error"], "branch_not_found")
-        self.assertEqual(out["reason"], "acme/acme-widgets has no branch main (its default branch is master), so sdlc.yaml was not committed. Set the base branch in fleet configuration, or create main, then start Flow again.")
+        self.assertEqual(out["reason"], "acme/acme-widgets has no branch main (its default branch is master), so sdlc.yaml was not committed. Set the base branch in fleet configuration, or create main, then start Flo again.")
         self.assertFalse(any(c["method"] == "PUT" for c in self.gh.calls))
 
     def test_board_placeholder_needs_a_board_and_secrets_are_refused(self):
@@ -431,7 +431,7 @@ class OnboardProductSkillTest(unittest.TestCase):
         self.assertEqual(out["error"], "app_cannot_write")
         self.assertIn("install the app on the repo", out["reason"])
 
-    # --- the three in order, as Flow runs them ---
+    # --- the three in order, as Flo runs them ---
 
     def test_full_onboarding_then_again_changes_nothing(self):
         def onboard():

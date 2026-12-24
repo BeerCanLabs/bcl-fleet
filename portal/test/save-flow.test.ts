@@ -99,7 +99,7 @@ async function withPortal(opts: { failWith?: string; settings?: InMemoryAdminSet
   return { server, base, registry, settings, runner, created, boarded, committed };
 }
 
-test('Save stores a brand-new product and the Flow run creates the repo and board from saved admin settings', async () => {
+test('Save stores a brand-new product and the Flo run creates the repo and board from saved admin settings', async () => {
   const { server, base, settings, runner, created, boarded, committed } = await withPortal();
   try {
     await settings.put(complete, 'admin');
@@ -146,7 +146,7 @@ test('Save stores a brand-new product and the Flow run creates the repo and boar
   } finally { server.close(); }
 });
 
-test('Save of a brand-new product names a missing admin setting and does not start Flow', async () => {
+test('Save of a brand-new product names a missing admin setting and does not start Flo', async () => {
   const { server, base, settings, runner, created } = await withPortal();
   try {
     await settings.put({ ...complete, new_product: { ...complete.new_product, github_org: '' } }, 'admin');
@@ -167,8 +167,8 @@ test('Save of a brand-new product names a missing admin setting and does not sta
   } finally { server.close(); }
 });
 
-test('a Flow failure is stored on the product and shown plainly', async () => {
-  const { server, base, settings } = await withPortal({ failWith: 'The factory refused to start Flow.' });
+test('a Flo failure is stored on the product and shown plainly', async () => {
+  const { server, base, settings } = await withPortal({ failWith: 'The factory refused to start Flo.' });
   try {
     await settings.put(complete, 'admin');
     const cookie = await signIn(base);
@@ -183,13 +183,13 @@ test('a Flow failure is stored on the product and shown plainly', async () => {
     const body = await save.json() as { product: { productId: string }; flowRun: { state: string; failure?: string } };
     assert.equal(body.product.productId, 'widget-shop');
     assert.equal(body.flowRun.state, 'failed');
-    assert.equal(body.flowRun.failure, 'The factory refused to start Flow.');
+    assert.equal(body.flowRun.failure, 'The factory refused to start Flo.');
     const shown = await (await fetch(base + '/api/products/widget-shop')).json() as { product: { flowRun: { failure: string } } };
-    assert.equal(shown.product.flowRun.failure, 'The factory refused to start Flow.');
+    assert.equal(shown.product.flowRun.failure, 'The factory refused to start Flo.');
   } finally { server.close(); }
 });
 
-test('Save of an existing product starts Flow without creating a repo', async () => {
+test('Save of an existing product starts Flo without creating a repo', async () => {
   const { server, base, runner, created } = await withPortal();
   try {
     const cookie = await signIn(base);

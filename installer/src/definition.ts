@@ -59,9 +59,9 @@ export function withThanosCloudCredentials(def: FleetDefinition): FleetDefinitio
 function roles(): FleetRole[] {
   return [
     {
-      role: 'flow', identity: 'flow', name: 'Flow (Fleet Scrum Master)', required: true, kind: 'config-only',
-      soul: 'You are Flow (Fleet Scrum Master), the conductor of this fleet. You move work through gates on events, assign Cody, hand pull requests to Rev, and merge when the gate passes. You never write code, review, or approve a map. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.',
-      // onboard-product: Flow creates a brand-new product's repo, linked board and sdlc.yaml on a factory (#202).
+      role: 'flow', identity: 'flow', name: 'Flo (Fleet Scrum Master)', required: true, kind: 'config-only',
+      soul: 'You are Flo (Fleet Scrum Master), the conductor of this fleet. You move work through gates on events, assign Cody, hand pull requests to Rev, and merge when the gate passes. You never write code, review, or approve a map. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.',
+      // onboard-product: Flo creates a brand-new product's repo, linked board and sdlc.yaml on a factory (#202).
       skills: [skill('board-ops'), skill('epic-map'), skill('onboard-product')],
       routes: ['github', 'models'],
       wakeAgents: ['cody', 'rev', 'archie'],
@@ -189,7 +189,7 @@ export function validateDefinition(def: unknown): string[] {
   if (d.schema !== 1) errors.push('schema must be 1');
   if (typeof d.version !== 'string' || !/^[0-9]+\.[0-9]+\.[0-9]+/.test(d.version)) errors.push('version must be semver');
   if (typeof d.bclFleetCommit !== 'string' || d.bclFleetCommit.length < 7) errors.push('bclFleetCommit is required');
-  if (!Array.isArray(d.roles) || d.roles.length < 3) errors.push('roles must list Flow, Archie, Cody, Rev, Tessa and Thanos');
+  if (!Array.isArray(d.roles) || d.roles.length < 3) errors.push('roles must list Flo, Archie, Cody, Rev, Tessa and Thanos');
   const ids = new Set<string>();
   for (const role of (d.roles as FleetRole[] | undefined) ?? []) {
     if (!role?.role) errors.push('a role is missing role');

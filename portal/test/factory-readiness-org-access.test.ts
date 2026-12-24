@@ -73,7 +73,7 @@ test('an app installed only on another organization: Not ready, naming where it 
   const item = await check((id) => (id === 'acme-rev' ? owners([{ org: 'other-org' }]) : owners([{ org: 'widget-co' }])));
   assert.equal(item.state, 'not-ready', item.detail);
   assert.match(item.detail, /Rev \(acme-rev\): its GitHub App is installed on other-org, not on widget-co/);
-  assert.match(item.detail, /Flow, Archie, Cody, Tessa, Thanos reach widget-co/);
+  assert.match(item.detail, /Flo, Archie, Cody, Tessa, Thanos reach widget-co/);
 });
 
 test('the factory refusing every app (HTTP 403): Not checked, said once for all six', async () => {
@@ -85,7 +85,7 @@ test('the factory refusing every app (HTTP 403): Not checked, said once for all 
 test('some apps reach the organization and the rest have no app yet: Not checked, access is not claimed', async () => {
   const item = await check((id) => (id === 'acme-flow' ? owners([{ org: 'widget-co' }]) : { status: 404 }));
   assert.equal(item.state, 'not-checked');
-  assert.match(item.detail, /Flow reaches widget-co/);
+  assert.match(item.detail, /Flo reaches widget-co/);
   assert.doesNotMatch(item.detail, /^Ready/);
 });
 

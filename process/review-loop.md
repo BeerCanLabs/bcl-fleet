@@ -29,7 +29,7 @@ class. A finding that is really a bug stays a bug.
 2. Cody applies the **safe placeholder** the schema or the finding names (an explicit open / TBD / fail-closed
    value) and lists the question in the pull request body under `## Open questions`.
 3. When the head has no kept blocker or bug and CI is green, Rev approves. The pull request **can merge**.
-4. Only the open question waits for a person. Flow puts it on the owner **digest**. Answering the digest does
+4. Only the open question waits for a person. Flo puts it on the owner **digest**. Answering the digest does
    not reopen a merged pull request; the owner files follow-up work if the placeholder must change.
 5. A later round must not send the pull request back for the same file and rule. The review loop between Cody
    and Rev on a question no agent can answer stops.
@@ -54,7 +54,7 @@ The same file and rule with the **same** change is not a contradiction; a kept b
 
 ## Digest
 
-Flow keeps one digest of open questions per product. Each entry names the story, the pull request, the file,
+Flo keeps one digest of open questions per product. Each entry names the story, the pull request, the file,
 the rule, the question, and the placeholder in use. The digest is how a person sees questions that survived
 merge. It holds no secrets.
 

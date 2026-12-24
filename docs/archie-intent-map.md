@@ -10,7 +10,7 @@ in the factory, reads the PRD and turns it into an intent map with the intent ma
 an epic map for one cohesive outcome, or an initiative map plus one epic map per epic when the PRD needs two
 or more epics that can each ship on their own. The map shows initiatives, epics, phases, slices, merge
 points and demos, in Dale's terms. The portal stores Archie's map as a draft map revision the owner can
-review, comment on and approve. Approval then waits for the owner to tell Flow to go, as
+review, comment on and approve. Approval then waits for the owner to tell Flo to go, as
 [flow-handoff.md](flow-handoff.md) specifies.
 
 The portal does not draw the map itself and does not fake Archie's work. It hands the PRD to Archie, records
@@ -50,7 +50,7 @@ When a factory is configured (`PORTAL_FACTORY_URL`), submitting a PRD:
    A plain-language PRD is accepted, because the intent map skill reads a PRD, an issue or a conversation.
 2. Opens a session with Archie for that member and records an Archie run for it.
 3. Asks the factory to start Archie: `POST /api/v1/agents/<archie>/wake`, with the signed-in person's own
-   factory authorization, the same way the Flow handoff does. The token stays on the server, tied to the
+   factory authorization, the same way the Flo handoff does. The token stays on the server, tied to the
    portal session, and is never sent to the browser, written to disk, logged or stored on a record.
 4. Records the factory's answer on the Archie run and shows the session with Archie.
 
@@ -58,7 +58,7 @@ The portal does not draft a map on this path.
 
 **Which Archie.** `PORTAL_ARCHIE_AGENT_ID` when set; otherwise `<company>-archie`, where `<company>` is
 `PORTAL_FLEET_COMPANY`, else the company slug from the factory host, the same rule the installer and the
-Flow handoff use. A wrong id is reported plainly as "Archie (`<archie>`) is not installed on the factory."
+Flo handoff use. A wrong id is reported plainly as "Archie (`<archie>`) is not installed on the factory."
 
 **Find the installed agent (intent, December 20, 2026).** The portal should start the Archie that the fleet install actually registered, without anyone having to set `PORTAL_ARCHIE_AGENT_ID` or `PORTAL_FLEET_COMPANY`. So when neither is set, before it wakes Archie, the portal reads the factory's agent list (`GET /api/v1/registry/agents`) with the signed-in person's own factory authorization. Reading the list wakes no agent. It picks Archie like this:
 
@@ -72,7 +72,7 @@ An explicit `PORTAL_ARCHIE_AGENT_ID` or `PORTAL_FLEET_COMPANY` is always used as
 **Retired agents are not candidates (intent, December 20, 2026, independent review of #130).** The factory keeps a retired agent on its agent list (`GET /api/v1/registry/agents`) with state `RETIRED_PENDING_PURGE` and `retiredAt` set until it is purged. A retired agent cannot be the Archie the fleet installed, so the portal leaves out every agent the list reports as retired (`retiredAt` set, or state `RETIRED_PENDING_PURGE` or `PURGED`) before it picks. A retired `<company>-archie` guessed from the host does not count as listed. A retired agent ending in `-archie` is not a candidate, so it neither makes the choice ambiguous nor gets woken as the only one.
 
 
-**On `main` since [PR #130](https://github.com/BeerCanLabs/bcl-fleet/pull/130).** The lookup is in `portal/src/setup/installed-agent.ts`, used by the Archie runner (`portal/src/intake/factory-archie.ts`) before a submitted PRD wakes Archie; the Archie run records the id that was woken. Run on December 20, 2026 at 7:07 PM MST: the portal ran as its own process against a local factory fake on `127.0.0.1` whose agents are registered as `acme-*`, with no `PORTAL_*` id or company set, and a person signed in through the fake's factory sign-in. On `main` at `987705a`, saving Pantry List, submitting its PRD and **Tell Flow to go** woke `127-flow`, `127-archie` and `127-flow`, and the fake answered 404 each time ("Flow (127-flow) is not installed on the factory."). On #130 the portal read the agent list three times and woke `acme-flow`, `acme-archie` and `acme-flow`, and the fake answered 202 each time. The product page names the Archie that was woken (`acme-archie`). Not yet run on a deployed factory.
+**On `main` since [PR #130](https://github.com/BeerCanLabs/bcl-fleet/pull/130).** The lookup is in `portal/src/setup/installed-agent.ts`, used by the Archie runner (`portal/src/intake/factory-archie.ts`) before a submitted PRD wakes Archie; the Archie run records the id that was woken. Run on December 20, 2026 at 7:07 PM MST: the portal ran as its own process against a local factory fake on `127.0.0.1` whose agents are registered as `acme-*`, with no `PORTAL_*` id or company set, and a person signed in through the fake's factory sign-in. On `main` at `987705a`, saving Pantry List, submitting its PRD and **Tell Flo to go** woke `127-flow`, `127-archie` and `127-flow`, and the fake answered 404 each time ("Flo (127-flow) is not installed on the factory."). On #130 the portal read the agent list three times and woke `acme-flow`, `acme-archie` and `acme-flow`, and the fake answered 202 each time. The product page names the Archie that was woken (`acme-archie`). Not yet run on a deployed factory.
 
 
 **What Archie is given** (`input`):
@@ -140,7 +140,7 @@ A finished run is stored once, even when several pages read the run at the same 
 has no "Send comments to Archie" button, because sending comments revises an epic map.
 
 The owner reviews, comments and approves the map as today. Approval locks the map and waits for the owner's
-**Tell Flow to go**.
+**Tell Flo to go**.
 
 When the run is `DONE` but the result holds no intent map, or the map fails the check, the Archie run is
 recorded as `failed` with the reason, and no map is published.

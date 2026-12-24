@@ -29,11 +29,11 @@ On a pass Rev approves the exact head and records:
   "pin_path":"<path>","pinned_sha":"<40 hex>","outcome":"approve"} -->
 ```
 
-On any miss Rev answers `full-review` and changes nothing. Flow then starts the full jury round.
+On any miss Rev answers `full-review` and changes nothing. Flo then starts the full jury round.
 
-## Flow and merge
+## Flo and merge
 
-Flow sends every deploy-repo pull request to the pin check first. A pin-check approval is enough for Flow to
+Flo sends every deploy-repo pull request to the pin check first. A pin-check approval is enough for Flo to
 merge when required checks on the pull request head are green. A pin-check approval never merges a pull request
 outside the deploy repo.
 

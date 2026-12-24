@@ -1,4 +1,4 @@
-// Owner approves the map and tells Flow to go; the portal starts Flow in the factory (docs/flow-handoff.md, #105, #29).
+// Owner approves the map and tells Flo to go; the portal starts Flo in the factory (docs/flow-handoff.md, #105, #29).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
@@ -175,13 +175,13 @@ async function closeAll(...servers: Server[]) {
   for (const s of servers) await new Promise<void>((r) => s.close(() => r()));
 }
 
-test('Flow agent id follows the installer company rule', () => {
+test('Flo agent id follows the installer company rule', () => {
   assert.equal(flowAgentIdFromEnv({}, 'https://factory-dashboard.dalesackrider.com'), 'factory-dashboard-flow');
   assert.equal(flowAgentIdFromEnv({ PORTAL_FLEET_COMPANY: 'acme' }, 'https://x.example'), 'acme-flow');
   assert.equal(flowAgentIdFromEnv({ PORTAL_FLOW_AGENT_ID: 'beercanlabs-flow' }, 'https://x.example'), 'beercanlabs-flow');
 });
 
-test('approval locks the map without starting Flow; the owner go wakes Flow in the factory with product, map and repo, and records the run id', async () => {
+test('approval locks the map without starting Flo; the owner go wakes Flo in the factory with product, map and repo, and records the run id', async () => {
   const ff = await fakeFactory();
   const { app, base, registry } = await startPortal(ff.url);
   try {
@@ -190,8 +190,8 @@ test('approval locks the map without starting Flow; the owner go wakes Flow in t
     assert.equal(approve.status, 201);
     const approved = await approve.json() as { flow: { state: string; runId: string; progress: string } };
     assert.equal(approved.flow.runId, '');
-    assert.match(approved.flow.progress, /Tell Flow to go/);
-    // Save started Flow in the factory, approval started nothing.
+    assert.match(approved.flow.progress, /Tell Flo to go/);
+    // Save started Flo in the factory, approval started nothing.
     assert.equal(ff.calls.length, 1);
     assert.equal(regBody.flowRun?.runId, 'run-1');
     const saveInput = (ff.calls[0]!.body as { input: Record<string, unknown> }).input;
@@ -199,7 +199,7 @@ test('approval locks the map without starting Flow; the owner go wakes Flow in t
 
     const page = await (await fetch(base + `/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
     assert.match(page, /id="flow-go"/);
-    assert.match(page, /Flow runs in the factory/);
+    assert.match(page, /Flo runs in the factory/);
 
     const res = await go(base, cookie);
     assert.equal(res.status, 200);
@@ -220,8 +220,8 @@ test('approval locks the map without starting Flow; the owner go wakes Flow in t
     assert.equal(input.map.id, MAP);
     assert.equal(input.map.revision, 1);
     assert.equal(input.map.approvedBy, 'user:pat.po');
-    assert.ok(input.map.data, 'the approved map data is handed to Flow');
-    assert.match(input.message, /told Flow to go/);
+    assert.ok(input.map.data, 'the approved map data is handed to Flo');
+    assert.match(input.message, /told Flo to go/);
     assert.equal((await registry.get('widget-shop'))?.flowRun?.runId, 'run-2');
 
     // A second go starts nothing new.
@@ -259,7 +259,7 @@ test('go is refused before approval, and for a team member without decision auth
 });
 
 for (const [status, pattern] of [
-  [403, /not allowed to start Flow/],
+  [403, /not allowed to start Flo/],
   [404, /is not installed on the factory/],
   [409, /paused or isolated/],
   [402, /budget is exceeded/],
@@ -279,7 +279,7 @@ for (const [status, pattern] of [
       assert.match(body.flow.failure, pattern);
       const page = await (await fetch(base + `/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
       assert.match(page, /locked at revision 1/);
-      assert.match(page, /Tell Flow to go again/);
+      assert.match(page, /Tell Flo to go again/);
       assert.match(page, pattern);
     } finally { await closeAll(app, ff.server); }
   });
@@ -298,14 +298,14 @@ test('factory unreachable: the go fails plainly and nothing falls back to the lo
     assert.equal(body.runner, 'factory');
     assert.equal(body.flow.state, 'failed');
     assert.equal(body.flow.runId, '');
-    assert.match(body.flow.failure, /factory could not be reached, so Flow was not started/);
+    assert.match(body.flow.failure, /factory could not be reached, so Flo was not started/);
     const page = await (await fetch(base + `/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
     assert.match(page, /could not be reached/);
     assert.doesNotMatch(page, /Local stand-in/);
   } finally { await closeAll(app); }
 });
 
-test('an expired factory token is refreshed before Flow is started', async () => {
+test('an expired factory token is refreshed before Flo is started', async () => {
   const ff = await fakeFactory({ expireFirstToken: true });
   const { app, base } = await startPortal(ff.url);
   try {
@@ -330,7 +330,7 @@ test('without a factory, the local stand-in handles go and says so', async () =>
   } finally { await closeAll(app); }
 });
 
-test('review #117: a GET on the go address starts nothing; only POST tells Flow to go', async () => {
+test('review #117: a GET on the go address starts nothing; only POST tells Flo to go', async () => {
   const ff = await fakeFactory();
   const { app, base } = await startPortal(ff.url);
   try {
@@ -339,8 +339,8 @@ test('review #117: a GET on the go address starts nothing; only POST tells Flow 
     assert.equal(reg.status, 201);
     const beforePage = await (await fetch(`${base}/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
     const beforeBox = beforePage.match(/<div class="approval-box"[\s\S]*?<\/div>/)?.[0] ?? '';
-    assert.match(beforeBox, /Then a team member whose role holds decision authority tells Flow to go/);
-    assert.doesNotMatch(beforeBox, /hands the map to Flow/);
+    assert.match(beforeBox, /Then a team member whose role holds decision authority tells Flo to go/);
+    assert.doesNotMatch(beforeBox, /hands the map to Flo/);
     const approve = await fetch(`${base}/api/products/widget-shop/maps/${MAP}/approve`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ revision: 1 }) });
     assert.equal(approve.status, 201);
     const before = ff.calls.filter((c) => c.method === 'POST').length;
@@ -349,11 +349,11 @@ test('review #117: a GET on the go address starts nothing; only POST tells Flow 
     assert.equal(ff.calls.filter((c) => c.method === 'POST').length, before);
     const page = await (await fetch(`${base}/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
     assert.match(page, /id="flow-go"/);
-    assert.doesNotMatch(page, /hands the map to Flow\./);
+    assert.doesNotMatch(page, /hands the map to Flo\./);
   } finally { await closeAll(app, ff.server); }
 });
 
-test('review #117: two goes that arrive together start Flow once', async () => {
+test('review #117: two goes that arrive together start Flo once', async () => {
   const ff = await fakeFactory();
   const { app, base } = await startPortal(ff.url);
   try {
@@ -367,7 +367,7 @@ test('review #117: two goes that arrive together start Flow once', async () => {
   } finally { await closeAll(app, ff.server); }
 });
 
-test('merge with guided setup: Save of a brand-new product wakes Flow in the factory with the saved fleet configuration', async () => {
+test('merge with guided setup: Save of a brand-new product wakes Flo in the factory with the saved fleet configuration', async () => {
   const ff = await fakeFactory();
   const { app, base } = await startPortal(ff.url, new InMemoryProductRegistry(), true);
   try {
@@ -387,7 +387,7 @@ test('merge with guided setup: Save of a brand-new product wakes Flow in the fac
     });
     assert.equal(reg.status, 201, await reg.clone().text());
     const wake = ff.calls.find((c) => c.path.endsWith('/wake'));
-    assert.ok(wake, 'Save woke Flow in the factory');
+    assert.ok(wake, 'Save woke Flo in the factory');
     const input = (wake!.body as { input: Record<string, any> }).input;
     assert.equal(input.event.type, 'product-saved');
     assert.equal(input.fleetConfiguration.github_org, 'example-org');

@@ -188,7 +188,7 @@ test('brand-new product setup names a missing setting instead of failing silentl
     assert.match(chatBody.message, /GitHub organization for new repos/);
 
     const chatPage = await (await fetch(base + '/ui/setup', { headers: { cookie } })).text();
-    assert.match(chatPage, /Flow - your scrum master/);
+    assert.match(chatPage, /Flo - your scrum master/);
 
     await settings.put(complete, 'tester');
     const planRes = await fetch(base + '/api/new-product/plan?name=Widget%20Shop');

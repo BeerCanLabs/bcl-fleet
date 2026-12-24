@@ -1,5 +1,5 @@
 // Confirm a brand-new product: create its repo, linked board, and sdlc.yaml first commit, then record
-// whether Cody and Rev can see that repo. Guided setup, admin settings pages, and Save-to-Flow are later slices.
+// whether Cody and Rev can see that repo. Guided setup, admin settings pages, and Save-to-Flo are later slices.
 
 import type {
   BoardCreator, FirstCommitWriter, FleetIdentity, RepoCreator, RepoVisibility, RepoVisibilityChecker,
@@ -227,7 +227,7 @@ export async function confirmNewProduct(opts: {
   };
 }
 
-/** Flow's onboarding for a product that Save already stored. Creates the repo and board; the portal does not. */
+/** Flo's onboarding for a product that Save already stored. Creates the repo and board; the portal does not. */
 export async function onboardSavedNewProduct(opts: {
   registry: InMemoryProductRegistry;
   repoCreator: RepoCreator;

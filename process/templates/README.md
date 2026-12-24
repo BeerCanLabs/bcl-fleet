@@ -1,7 +1,7 @@
 # DoR templates
 
 Templates a product picks in the portal (`dor.template`). Each is Markdown with a **YAML front matter header**
-that Flow and Cody parse; the Markdown body is for people. The header must match its JSON Schema.
+that Flo and Cody parse; the Markdown body is for people. The header must match its JSON Schema.
 
 | Template | Header schema | Example |
 |---|---|---|

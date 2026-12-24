@@ -212,7 +212,7 @@ test('six agents waiting for the fleet budget are said once, and the item says t
 test('two agents waiting for the budget and one with no model: each problem is named once, budget first in what they need', async () => {
   await run({ agents: six('acme', { flow: { state: 'PENDING_BUDGET' }, rev: { state: 'PENDING_BUDGET' } }), models: { 'acme-cody': { currentModel: null } } }, (r) => {
     const a = r.items.agents! as { state: string; detail: string; needs?: string[] };
-    assert.match(a.detail, /Flow \(acme-flow\) and Rev \(acme-rev\) are waiting for the fleet budget/);
+    assert.match(a.detail, /Flo \(acme-flow\) and Rev \(acme-rev\) are waiting for the fleet budget/);
     assert.match(a.detail, /Cody \(acme-cody\) attention: no model/);
     assert.deepEqual(a.needs, ['budget', 'model']);
   });
@@ -241,7 +241,7 @@ test('the model is read from the policy when the models answer has none', async 
 test('agents registered under another company slug are found by the -<role> ending', async () => {
   await run({ agents: six('other') }, (r) => {
     assert.equal(r.items.agents!.state, 'ready', r.items.agents!.detail);
-    assert.match(r.items.agents!.detail, /Flow other-flow/);
+    assert.match(r.items.agents!.detail, /Flo other-flow/);
   });
 });
 

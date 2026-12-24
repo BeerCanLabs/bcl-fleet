@@ -50,7 +50,7 @@ An Initiative Map is informational only and has no approval gate. Only the neste
 5. **Rev reviews the epic, then the product team approves the map.** The review is the same two-pass round as a
    story pull request. Until the review is clean and the team approves, none of the epic's stories can be planned
    into a phase.
-6. **Each phase runs** ([phases.md](phases.md)): the owner starts it, Flow plans the slices whose dependencies are already accepted, the work runs, and each slice is demoed and accepted. A later slice does not wait for unrelated slices in an earlier phase.
+6. **Each phase runs** ([phases.md](phases.md)): the owner starts it, Flo plans the slices whose dependencies are already accepted, the work runs, and each slice is demoed and accepted. A later slice does not wait for unrelated slices in an earlier phase.
 7. **Human checkpoint.** At every phase demo, product leadership sees what is working and decides whether delivery is on track.
 
 Output: the epic map. Each node is one slice and one demo, labelled with something someone can see, not the technical

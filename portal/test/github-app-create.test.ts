@@ -178,7 +178,7 @@ test('Create GitHub App: the factory starts it with the fleet org as the admin, 
     const starts = ff.calls.filter((c) => c.path.endsWith('/github-app/start'));
     assert.equal(starts.length, 1);
     assert.equal(starts[0]!.path, '/api/v1/keymaster/agents/acme-flow/github-app/start');
-    assert.deepEqual(starts[0]!.body, { org: 'acme', permissions: REQUIRED_PERMISSIONS.flow }, 'the start carries the fleet org and Flow\'s minimum permissions');
+    assert.deepEqual(starts[0]!.body, { org: 'acme', permissions: REQUIRED_PERMISSIONS.flow }, 'the start carries the fleet org and Flo\'s minimum permissions');
     assert.match(starts[0]!.auth, /^tok-/, 'the start uses the signed-in admin\'s own factory authorization');
 
     const form = formOf(page);

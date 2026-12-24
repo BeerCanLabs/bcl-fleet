@@ -1,4 +1,4 @@
-// Map browser and load fragments into the pinned qa-result Flow gates on.
+// Map browser and load fragments into the pinned qa-result Flo gates on.
 
 import { criterionText } from './story.ts';
 import type { AcceptanceCriterion } from './types.ts';

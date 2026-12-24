@@ -14,27 +14,27 @@ ADDON_BASE_PATH=/fleet node src/server.ts   # same, served under /fleet as the f
 # Quality settings UI: http://localhost:8787/settings
 FLEET_MODULES=cost node src/server.ts       # same, with the optional cost module listed (FinOps included)
 # Brand-new product: POST /api/setup/new-product/confirm then GET /api/products/:id
-# Sign in at /auth/login, then open /ui/setup for Flow's guided setup: fleet setup for a fleet admin,
+# Sign in at /auth/login, then open /ui/setup for Flo's guided setup: fleet setup for a fleet admin,
 # product onboarding (/ui/setup/product) for everyone else.
 # After a product is registered, a team member opens /ui/products, pastes a PRD, and a session with Archie opens.
 # The session shows the submitted PRD as readable formatted text. Archie then publishes draft epics and an epic map.
 # Open /ui/products/<id>/drafts to read them.
 # Admin settings: http://localhost:8787/ui/admin/settings
-# Save stores the product and starts a Flow run. For a brand-new product that run creates the repo and board.
-# GET /api/products/:id shows the repo, board, sdlc.yaml commit, Cody/Rev visibility, and Flow's progress.
+# Save stores the product and starts a Flo run. For a brand-new product that run creates the repo and board.
+# GET /api/products/:id shows the repo, board, sdlc.yaml commit, Cody/Rev visibility, and Flo's progress.
 # After Save, sign in as a team member and open /ui/products/<id>/maps to review maps and leave comments.
 # Send those comments to Archie. A new epic map revision appears with a summary of what changed.
 # Earlier revisions stay available at /ui/products/<id>/maps/<mapId>/revisions/<n>.
-# A team member whose role holds decision authority can approve the current revision. Approval locks the map. Then that team member tells Flow to go.
+# A team member whose role holds decision authority can approve the current revision. Approval locks the map. Then that team member tells Flo to go.
 node src/dor/cli.ts ../process/templates/examples/story.example.md   # DoR check
 node src/grooming/cli.ts view ../process/templates/examples/story.example.md --role design
 node src/uxgroom/cli.ts groom ../process/templates/examples/story-new-screen.example.md --ux-designer
 node src/qa-load/cli.ts suite --url http://127.0.0.1:PORT/health --allow-host 127.0.0.1
-npm run qa-gate -- ../harness/schemas/examples/qa-result.pass.json   # Flow gate on a qa-result
+npm run qa-gate -- ../harness/schemas/examples/qa-result.pass.json   # Flo gate on a qa-result
 node src/workonline/cli.ts check-docs                               # work-online rules in process docs
 node src/workonline/cli.ts check test/fixtures/workonline-run.json  # board, resume, push gate
 node src/setup/cli.ts --org acme --company Acme --out-dir /tmp/fleet-setup   # DRAFT setup step: asks for the drafting table
-node src/uxdesigner/cli.ts demo             # Flow wakes the UX Designer; it loads its skill and replies
+node src/uxdesigner/cli.ts demo             # Flo wakes the UX Designer; it loads its skill and replies
 node src/uxoptional/cli.ts demo             # Fleet without UX Designer unchanged
 node src/grooming/cli.ts propose ../process/templates/examples/prd.example.md --role product
 node src/grooming/cli.ts breakdown --product widget-shop --epic 1 --data .portal-data   # refused until approved
@@ -48,21 +48,21 @@ from the repo root) at `/fleet` on the factory's address, with its data in `ADDO
 | Area | File | Status |
 |---|---|---|
 | Per-product config: schema, defaults, validation, clamp | `src/config/schema.ts` | Done; must match `process/tunables.md` |
-| Pin check, Flow routing, and merge on pin-check approval | `src/review/pin.ts` | Done; must match `process/pin-pull-requests.md` |
-| QA result check and Flow gate (`qa-result` → review or send-back) | `src/qa/` | Done; `POST /api/qa/gate` and `npm run qa-gate` |
+| Pin check, Flo routing, and merge on pin-check approval | `src/review/pin.ts` | Done; must match `process/pin-pull-requests.md` |
+| QA result check and Flo gate (`qa-result` → review or send-back) | `src/qa/` | Done; `POST /api/qa/gate` and `npm run qa-gate` |
 | Review loop: owner questions, contradicting rounds, blocked-story wake | `src/review/loop.ts` | Done; matches `process/review-loop.md` |
 | Config store (versioned) + resolver with last-resolved fallback | `src/config/store.ts` | In-memory and JSON-file stores done; a database store is the deployment's job |
 | Review round reads juror count, juror model tier and retry loop count, and records the settings version | `src/config/review-round.ts` | Done |
 | Quality settings UI (per product) | `src/ui/quality-settings.html` | Done; served at `/settings` |
 | Secret-shape rejection on every write | `src/secrets/detect.ts` | Done (pattern list; extend per adopter) |
 | Product registration model + registry (`ProductRegistry` from `access/interface.ts`) | `src/registry/product.ts` | In-memory and JSON-file registries. The running portal uses the JSON-file registry (`products.json` under `PORTAL_DATA_DIR`), so registered products survive a restart. Cost center and biller appear only when the cost module is listed |
-| Ad hoc small-work triage: record the product that owns the request's repo, Archie's size check, then Flow's start check | `src/triage/` | In-memory; fallback product when the repo is unclaimed; a request too big for one story is sent to grooming; the start check runs before work starts and a refusal is recorded on the request |
+| Ad hoc small-work triage: record the product that owns the request's repo, Archie's size check, then Flo's start check | `src/triage/` | In-memory; fallback product when the repo is unclaimed; a request too big for one story is sent to grooming; the start check runs before work starts and a refusal is recorded on the request |
 | DoR checker (schema, observable criteria, signers per config) | `src/dor/` | Done; checks layer tags and front-end Ready/Done checks |
 | Grooming role views and explicit-instruction approval posting | `src/grooming/` | Done; counting approvals is the approve slice |
 | UX grooming (new-screen classify, UX criteria, mockup request) | `src/uxgroom/` | Done; runs only when `fleet.uxDesigner` is set |
 | Work-online checker (board column vs real state, resume from GitHub, stop if nowhere to push) | `src/workonline/` | Done |
 | Archie proposes epics and an epic map from a PRD | `src/grooming/propose.ts` | Done; proposals stay `proposed` and are shown through the role views |
-| Install links per agent identity (Flow, Archie, Cody, Rev, Tessa and Thanos, and the UX Designer only if `fleet.uxDesigner` is set) | `src/github/identities.ts` | Done; `state` nonce issuing/verification is stubbed (random UUID, not stored) |
+| Install links per agent identity (Flo, Archie, Cody, Rev, Tessa and Thanos, and the UX Designer only if `fleet.uxDesigner` is set) | `src/github/identities.ts` | Done; `state` nonce issuing/verification is stubbed (random UUID, not stored) |
 | Quality loop Ready check (each story against the product's own DoR; signatures use the approval count) | `src/quality/` | Done |
 | Only approved epics move on; per-product grooming isolation | `src/grooming/gate.ts`, `src/grooming/workspace.ts` | Done; uses the approval count; other teams cannot see a product's grooming |
 | Green check per identity per repo | `src/github/validate.ts` | Done against the `InstallationInspector` interface |
@@ -75,24 +75,24 @@ from the repo root) at `/fleet` on the factory's address, with its data in `ADDO
 | Single-repo fleet paths, bounded recovery, GitHub-call budget | `src/fleet/` | Reference paths for story start, review round, and recovery-scan; budget in `docs/scale.md` |
 | UX verdict planner, checklist and comment | `src/ux/` | Reference implementation of `process/ux-verdict.md` |
 | Brand-new product confirm: create repo, linked board, `sdlc.yaml` first commit, Cody/Rev visibility | `src/setup/new-product.ts` | Done for this slice |
-| Guided setup while signed in | `src/ui/setup.html`, `src/ui/flow-client.js`, `src/session.ts`, `src/setup/` | Flow's chat on two screens: fleet setup at `/ui/setup` for the fleet admin, and product onboarding at `/ui/setup/product`, where a product team enables their product for the fleet. A person who is not a fleet admin is sent from `/ui/setup` to product onboarding. Setup-context, scope check, repo check, new-product plan and Save require the session cookie. On fleet setup, the fleet admin creates each fleet agent's GitHub App from the factory's manifest and installs it; the key goes straight to the factory's Keymaster (`src/setup/github-app-create.ts`). See [`docs/guided-setup.md`](../docs/guided-setup.md), "Fleet setup and product onboarding are separate screens" and "Guided setup creates each fleet agent's GitHub App" |
+| Guided setup while signed in | `src/ui/setup.html`, `src/ui/flow-client.js`, `src/session.ts`, `src/setup/` | Flo's chat on two screens: fleet setup at `/ui/setup` for the fleet admin, and product onboarding at `/ui/setup/product`, where a product team enables their product for the fleet. A person who is not a fleet admin is sent from `/ui/setup` to product onboarding. Setup-context, scope check, repo check, new-product plan and Save require the session cookie. On fleet setup, the fleet admin creates each fleet agent's GitHub App from the factory's manifest and installs it; the key goes straight to the factory's Keymaster (`src/setup/github-app-create.ts`). See [`docs/guided-setup.md`](../docs/guided-setup.md), "Fleet setup and product onboarding are separate screens" and "Guided setup creates each fleet agent's GitHub App" |
 | Real sign-in through the Agent Factory | `src/factory-signin.ts`, `src/server.ts`, `src/ui/login.html` | `/auth/login` offers **Sign in with the Agent Factory**. The portal is an OAuth client of the factory (authorization code + PKCE), asks `GET /api/v1/whoami` who signed in, and creates a session only for that verified `actor`. A typed name creates no session unless the development stub is on. Pages show who is signed in and a **Sign out** button. See [`docs/portal-sign-in.md`](../docs/portal-sign-in.md) |
 | Fleet admin settings (company name, cloud, new-product GitHub and board rules) | `src/admin/` | Done; names and rules only, never secrets |
 | Admin settings and new-product plan pages | `src/ui/html.ts`, `/ui/admin/settings`, `/ui/setup/product` | Admin saves settings and sees them; a missing setting is named on brand-new product onboarding |
-| Submit a PRD and open a session with Archie | `src/intake/`, `src/ui/intake.ts`, `src/ui/prd.ts` | A signed-in team member opens a registered product, pastes a PRD, and a session with Archie opens. The session shows the PRD as readable formatted text. Flow and Rev are not in that session |
+| Submit a PRD and open a session with Archie | `src/intake/`, `src/ui/intake.ts`, `src/ui/prd.ts` | A signed-in team member opens a registered product, pastes a PRD, and a session with Archie opens. The session shows the PRD as readable formatted text. Flo and Rev are not in that session |
 | Archie drafts epics and the epic map | `src/intake/drafts.ts`, `src/intake/maps.ts` | After the PRD is submitted, Archie publishes draft epics and an epic map, stored with revision history. The map is rendered with the map design system. Team comments, revised maps, and approval are later slices |
-| UX Designer live wake (Flow wakes the agent; it loads its skill and replies; no merge or deploy) | `src/uxdesigner/` | Done for the live-agent demo; model stays unset until chosen |
+| UX Designer live wake (Flo wakes the agent; it loads its skill and replies; no merge or deploy) | `src/uxdesigner/` | Done for the live-agent demo; model stays unset until chosen |
 | UX Designer optionality check (fleet without the role grooms and reviews a UI story as today) | `src/uxoptional/` | Done for the merge demo; model and verdict policy stay unset |
 | Billing approval, activation, start check, team cost approval | `src/cost/billing.ts` | With `cost` listed: `POST /api/products/:id/billing/approve`, `POST .../activate`, `POST /api/runs/start`, `POST .../costs/:runId/approve`. Activation and start require approved billing on the product cost center. Module off skips those checks. Estimates are a later slice. |
 | Finley estimates from live factory models and catalog prices | `src/cost/estimates.ts`, `src/cost/factory.ts` | `POST /api/products/:id/estimates` asks Finley. Role models come from each agent's live factory configuration; prices come from the factory model list; the estimate names those sources. A missing price fails and names the model. Tests inject a factory double. |
-| Brand-new product onboarding: create repo, linked board, `sdlc.yaml` first commit, Cody/Rev visibility | `src/setup/new-product.ts` | Flow's run does this after Save. The portal does not create repos or boards |
-| Save hands the product to Flow | `src/setup/flow-run.ts` | Save stores the product and starts a Flow run with the signed-in person's authorization. The product shows progress, result, or a plain failure |
+| Brand-new product onboarding: create repo, linked board, `sdlc.yaml` first commit, Cody/Rev visibility | `src/setup/new-product.ts` | Flo's run does this after Save. The portal does not create repos or boards |
+| Save hands the product to Flo | `src/setup/flow-run.ts` | Save stores the product and starts a Flo run with the signed-in person's authorization. The product shows progress, result, or a plain failure |
 | Admin settings and new-product plan | `src/ui/html.ts`, `/ui/admin/settings` | Admin saves settings and sees them; a missing setting is named on brand-new product setup. Save uses those saved settings |
 | Approval counting (required role + current version) | `src/approval/` | Done; rule in `process/approval.md` |
 | Team comments on interactive maps | `src/maps/` | Done; any team member can comment on an epic, slice, demo, or dependency. Comments stay anchored to that target |
 | Archie publishes revised maps | `src/maps/revise.ts`, `src/maps/revisions.ts` | Done; sending comments to Archie publishes a new epic map revision with a change summary. Earlier revisions stay available. Maps stay proposed until an authorized approval |
-| Authorized approval hands off to Flow | `src/approval/authority.ts`, `src/maps/lock.ts` | Done; only a roster member whose role holds decision authority can approve. Approval locks the stored revision the team agreed on. Then a team member whose role holds decision authority tells Flow to go. Review stays in the portal |
-| Submit a PRD and open a session with Archie | `src/intake/`, `src/ui/intake.ts`, `src/ui/prd.ts` | A signed-in team member opens a registered product, pastes a PRD, and a session with Archie opens. The session shows the PRD as readable formatted text. Flow and Rev are not in that session |
+| Authorized approval hands off to Flo | `src/approval/authority.ts`, `src/maps/lock.ts` | Done; only a roster member whose role holds decision authority can approve. Approval locks the stored revision the team agreed on. Then a team member whose role holds decision authority tells Flo to go. Review stays in the portal |
+| Submit a PRD and open a session with Archie | `src/intake/`, `src/ui/intake.ts`, `src/ui/prd.ts` | A signed-in team member opens a registered product, pastes a PRD, and a session with Archie opens. The session shows the PRD as readable formatted text. Flo and Rev are not in that session |
 | Archie drafts epics and the epic map | `src/intake/drafts.ts`, `src/intake/maps.ts` | After the PRD is submitted, Archie publishes draft epics and an epic map, stored with revision history. The map is rendered with the map design system |
 
 Rules this package follows: no secrets in files or config (writes with secret-shaped values return `secret_rejected`),
@@ -106,8 +106,8 @@ revisions, locks, comments, fleet admin settings (`fleet-settings.json`), known 
 record (`grooming/<product>.json`), the grooming items and approvals recorded on them (`approvals.json`), deploy freezes, small-work requests and review rounds.
 
 - Every change to a registered product is written to `products.json`: registering a product, and later changes to its
-  team, the repo Flow claims for a brand-new product, the new-product setup record (board, first `sdlc.yaml` commit,
-  Cody and Rev visibility) and Flow's run. The write goes to a temporary file that replaces `products.json` in one
+  team, the repo Flo claims for a brand-new product, the new-product setup record (board, first `sdlc.yaml` commit,
+  Cody and Rev visibility) and Flo's run. The write goes to a temporary file that replaces `products.json` in one
   step, so a crash during a write leaves the previous file whole.
 - When the portal starts, it loads `products.json` again, so a product registered before a restart is listed and its
   product page, drafts, Archie sessions and kept maps open as before.

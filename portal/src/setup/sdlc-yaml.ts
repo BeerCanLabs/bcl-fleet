@@ -45,6 +45,6 @@ export function buildSdlcYaml(input: SdlcYamlInput): string {
     },
   };
   assertNoSecrets(doc);
-  const header = `# SDLC config for ${input.repo}, written by Flow as the first commit. Names repos and steps only; never tokens.\n`;
+  const header = `# SDLC config for ${input.repo}, written by Flo as the first commit. Names repos and steps only; never tokens.\n`;
   return header + stringify(doc);
 }

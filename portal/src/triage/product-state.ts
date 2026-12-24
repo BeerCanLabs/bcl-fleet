@@ -1,4 +1,4 @@
-// Per-product start state used by Flow's start check. A deploy freeze holds new small work.
+// Per-product start state used by Flo's start check. A deploy freeze holds new small work.
 
 import { join } from 'node:path';
 import { assertNoSecrets } from '../secrets/detect.ts';

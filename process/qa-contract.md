@@ -1,8 +1,8 @@
 <!-- rule-owner: agent -->
-# QA contract (Tessa) and Flow gating
+# QA contract (Tessa) and Flo gating
 
 Tessa is the fleet QA engineer. She independently runs a story's acceptance criteria and reports one
-structured result, **`qa-result`**. Flow acts on that result. Browser checks and load checks produce
+structured result, **`qa-result`**. Flo acts on that result. Browser checks and load checks produce
 evidence that fills the same result; they do not invent a second format.
 
 This file is the source of truth for when Tessa runs and what she reports. The machine-readable
@@ -11,7 +11,7 @@ The reference gate is `portal/src/qa/`.
 
 ## When Tessa runs
 
-Tessa runs when Flow asks her to QA a story pull request. Flow emits `qa-requested` for that story,
+Tessa runs when Flo asks her to QA a story pull request. Flo emits `qa-requested` for that story,
 repo, PR and head SHA. Tessa does not pick up work on her own.
 
 On that request she:
@@ -26,7 +26,7 @@ On that request she:
 She never merges, deploys, edits the code under test, or judges Rev's review. The agent that
 verifies never writes the code it verifies.
 
-A new head SHA needs a new `qa-result`. Flow ignores a result whose `head_sha` is not the current
+A new head SHA needs a new `qa-result`. Flo ignores a result whose `head_sha` is not the current
 PR head.
 
 ## What Tessa reports
@@ -48,18 +48,18 @@ short `summary`, and an optional `ref` (test name, CI link, screenshot path, or 
 Evidence never contains a secret.
 
 `overall` is derived from the criteria: any `fail` makes the result `fail`. A result with no
-criteria is invalid. Flow fails closed on a missing, malformed, or stale result: the story does
+criteria is invalid. Flo fails closed on a missing, malformed, or stale result: the story does
 not move to review.
 
-## What Flow does with the result
+## What Flo does with the result
 
 Given a valid `qa-result` for the current head:
 
-- **Pass.** Flow moves the story to review.
-- **Fail.** Flow sends the story back to Cody and lists every failing criterion (`id`, `criterion`,
+- **Pass.** Flo moves the story to review.
+- **Fail.** Flo sends the story back to Cody and lists every failing criterion (`id`, `criterion`,
   and the evidence summaries).
 
-Flow does not invent a pass from a missing result, a result for another SHA, or a result whose
+Flo does not invent a pass from a missing result, a result for another SHA, or a result whose
 `overall` disagrees with its criteria.
 
 ## Still open
@@ -71,11 +71,11 @@ pretends the decision is already made. See [tunables.md](tunables.md).
 | Open question | Config key | Until decided |
 |---|---|---|
 | Where QA sits relative to review | `qa.relative_to_review` | `null`. Allowed values once chosen: `before-review`, `after-review`, `parallel`. |
-| Whether a QA failure counts toward the send-back limit | `qa.failure_counts_toward_send_back_limit` | `null`. Flow still sends a failing result back to Cody; it does not increment `review.max_retry_loops` while this is unset. |
+| Whether a QA failure counts toward the send-back limit | `qa.failure_counts_toward_send_back_limit` | `null`. Flo still sends a failing result back to Cody; it does not increment `review.max_retry_loops` while this is unset. |
 | Which model Tessa runs on | `qa.model_tier` | `null`. The instance picks the model id after a tier is chosen. This contract names no model. |
 
 ## Shared name
 
 Parallel slices of epic #21 use the pinned name **`qa-result`**: pass/fail per acceptance criterion
 with evidence. Browser checks and load checks write into that shape. They do not publish a
-separate result type for Flow to interpret.
+separate result type for Flo to interpret.

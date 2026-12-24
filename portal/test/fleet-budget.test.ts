@@ -208,7 +208,7 @@ test('A refused budget is named, and no agent is deployed until every agent has 
     const res = await budget(base, cookie, { monthlyUsd: 300 });
     assert.equal(res.status, 207);
     const done = await res.json() as { message: string };
-    assert.equal(done.message, "The fleet budget is not complete: 5 of six agents have their new share (Flow, Archie, Cody, Rev, Tessa). Thanos: The factory did not let you set Thanos's budget. Only a factory admin or budget owner can. No agent was deployed. Fix that, then set the budget again.");
+    assert.equal(done.message, "The fleet budget is not complete: 5 of six agents have their new share (Flo, Archie, Cody, Rev, Tessa). Thanos: The factory did not let you set Thanos's budget. Only a factory admin or budget owner can. No agent was deployed. Fix that, then set the budget again.");
     assert.equal(ff.calls.filter((c) => c.path.endsWith('/deploy')).length, 0);
   } finally { await close(app, ff.server); }
 });

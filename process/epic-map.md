@@ -134,7 +134,7 @@ less than guaranteeing that parallel workers cannot invent divergent names for t
 
 ## Showing it on the epic issue
 
-Flow posts one comment on the epic issue that embeds the picture and links the table:
+Flo posts one comment on the epic issue that embeds the picture and links the table:
 
 ```markdown
 ![Epic map](https://github.com/<org>/<repo>/blob/<commit>/docs/epic-maps/epic-<number>.svg?raw=true)
@@ -142,7 +142,7 @@ Flow posts one comment on the epic issue that embeds the picture and links the t
 ```
 
 The links use the **commit** the map was proposed at, so the version the product team approved never changes under
-them. Flow also sets the label `epic-map:proposed`.
+them. Flo also sets the label `epic-map:proposed`.
 
 ## Approval gate
 <!-- rule-owner: dale -->
@@ -157,17 +157,17 @@ flowchart LR
 
 - The epic issue carries exactly one of `epic-map:proposed` or `epic-map:approved`.
 - **Only a human approves**: the person who applies `epic-map:approved` must hold a role that signs the product lens
-  in the product's `dor.signers`. Flow reverts the label if an agent identity, or someone without that role, applies it.
+  in the product's `dor.signers`. Flo reverts the label if an agent identity, or someone without that role, applies it.
   Agents never approve a map.
-- When the label is applied Flow comments the record: map version, commit, approver.
+- When the label is applied Flo comments the record: map version, commit, approver.
 - **A change after approval needs re-approval.** Any change to the data file on the default branch bumps its `version`;
-  Flow then sets the label back to `epic-map:proposed` and re-checks the epic's stories. A story is Ready only while
+  Flo then sets the label back to `epic-map:proposed` and re-checks the epic's stories. A story is Ready only while
   the label is approved **and** the approved version equals the map's current version, so every story of that epic
   loses Ready until the product team approves again. Work already merged is not undone; no new story is assigned
   until the map is approved again.
 - Stories are never planned into a phase unless they are Ready, so this gate sits in front of phase planning
   ([definition-of-ready.md](definition-of-ready.md#the-epic-gate)).
-- **Review before approval.** When the epic passes the rest of its readiness check, Flow asks Rev for a two-pass
+- **Review before approval.** When the epic passes the rest of its readiness check, Flo asks Rev for a two-pass
   review of the epic text ([quality-dial.md](quality-dial.md#epic-review)). Surviving blockers and bugs go back to
   Archie. A clean review passes the epic to the team. The team is asked to approve only after that clean review.
 

@@ -8,7 +8,7 @@ slice: tessa-gating
 product: bcl-fleet
 repos: [BeerCanLabs/bcl-fleet]
 title: Tessa sends a failing story back to Cody
-goal: As Flow, I can send a story back when Tessa's UI evidence fails.
+goal: As Flo, I can send a story back when Tessa's UI evidence fails.
 size_hours: 1
 scope:
   in: ["Portal home", "Preview health"]
@@ -31,7 +31,7 @@ acceptance_criteria:
     then: p95 latency and error rate stay within the thresholds
     verify: smoke
 lenses:
-  product: Fail path for Flow gating.
+  product: Fail path for Flo gating.
   design: Home page.
   architecture: Preview URL only.
   security: none

@@ -9,7 +9,7 @@ remaining GA gap.
 
 ## Principles
 
-- **One guide, two screens.** Flow's robot chat is the only place to set up and configure the fleet and to
+- **One guide, two screens.** Flo's robot chat is the only place to set up and configure the fleet and to
   enable a product for the fleet. Fleet setup at `/ui/setup` is for the fleet admin. Product onboarding at
   `/ui/setup/product` is for a product team enabling their product for fleet management, so the fleet's agents
   can work on it. Each screen shows only its own checklist. Fleet configuration is not a separate admin form
@@ -36,7 +36,7 @@ remaining GA gap.
 | Not signed in | The sign-in page. Portal API calls without a session get 401. |
 | Fleet admin, fleet configuration incomplete | Fleet setup: the fleet configuration questions first, then the readiness status, then the choice to set up a product. |
 | Fleet admin, fleet configuration complete | Fleet setup's start question: **Set up or change fleet configuration**, **Check fleet readiness**, **Set up a product**. |
-| Not a fleet admin | Sent on (303) to product onboarding at `/ui/setup/product`. Fleet setup is not offered. If a brand-new product cannot be planned because fleet settings are missing, Flow names the missing settings and says a fleet admin needs to fill them in. |
+| Not a fleet admin | Sent on (303) to product onboarding at `/ui/setup/product`. Fleet setup is not offered. If a brand-new product cannot be planned because fleet settings are missing, Flo names the missing settings and says a fleet admin needs to fill them in. |
 
 ### Fleet setup and product onboarding are separate screens (intent, December 23, 2026)
 
@@ -83,7 +83,7 @@ anyone else the same refusal as before (401 when not signed in, 403 when signed 
 
 ## Fleet configuration questions (fleet admin only)
 
-Flow asks these in order. Before each answer is saved, Flow shows a recap and a **Save fleet configuration**
+Flo asks these in order. Before each answer is saved, Flo shows a recap and a **Save fleet configuration**
 button. Saving writes the fleet admin settings (the same record `/api/admin/settings` reads and writes),
 with the same validation and secret refusal.
 
@@ -186,7 +186,7 @@ A setting that equals its fleet default is saved empty. The settings schema has 
 also empties any submitted value equal to its default (`withoutFleetDefaults`) before saving. A later change to a
 fleet default therefore reaches fleets that never chose a value of their own; a value the admin chose is kept.
 
-After saving, Flow shows the readiness list. Its **DRAFT drafting table** item says "Needed: ..." until a drafting
+After saving, Flo shows the readiness list. Its **DRAFT drafting table** item says "Needed: ..." until a drafting
 table and its answer are saved (the settings API refuses one without the other). For a new drafting table
 (`want-to-adopt`) it is **Not set up**, and says "Next: run the DRAFT setup step" with the command, because that is
 done by the command-line DRAFT setup step
@@ -195,14 +195,14 @@ done by the command-line DRAFT setup step
 
 ## Fleet readiness status (fleet admin only)
 
-After fleet configuration, Flow shows one status line per setup item from [ga.md](ga.md) ("What setup
+After fleet configuration, Flo shows one status line per setup item from [ga.md](ga.md) ("What setup
 includes"). Each line says what the portal can actually tell:
 
 | Item | What the status says today |
 |---|---|
 | Fleet configuration | **Done** when every setting a brand-new product needs is saved; otherwise **Missing:** the names of the missing settings. |
 | DRAFT add-on | **Answered:** the saved answer; or **Not answered yet**. |
-| Fleet agents running with LLM access (Flow, Archie, Cody, Rev, Tessa, Thanos) | On a portal pointed at a factory, from the factory (see "Readiness checks the fleet agents and Chuck Finley from the factory" below): **Ready**, **Not ready** or **Not checked**, with each agent that is not ok named. With no factory configured, **Not checked yet**. |
+| Fleet agents running with LLM access (Flo, Archie, Cody, Rev, Tessa, Thanos) | On a portal pointed at a factory, from the factory (see "Readiness checks the fleet agents and Chuck Finley from the factory" below): **Ready**, **Not ready** or **Not checked**, with each agent that is not ok named. With no factory configured, **Not checked yet**. |
 | Chuck Finley available (factory house staff) | On a portal pointed at a factory, from the factory's agent list (see below): **Ready**, **Not ready** or **Not checked**, with the reason. With no factory configured, **Not checked yet**. |
 | One GitHub App per fleet agent | With no factory configured: **Partly configured** or **Not configured:** lists which agents have a configured app, Thanos included. On a portal pointed at a factory, see "Readiness checks each fleet agent's GitHub App from the factory" below. |
 | Fleet can reach the GitHub organization `<org>` | From the organization access check above: **Ready**, **Not ready** or **Not checked yet**. With no factory configured, **Not checked yet**. |
@@ -279,16 +279,16 @@ before any product team registers a product (#197).
    purpose saying it is the fleet's test product, the fleet admin as product owner, tech lead and owner, and the mark
    `fleetTest: true` (kept in the registered products file across restarts). It goes through exactly the same path as
    a product team's brand-new product (`POST /portal-api/products` with `kind: "new"`): the saved guidelines check, the
-   team identity check, registration, then Flow's run with the same defaults, so Flow creates the repo, the board and
-   the first commit of `sdlc.yaml` as for any product. The answer is 201 with the product and Flow's run.
-3. **Once only.** When the test product already exists, the same POST answers 200 with it (and its Flow run, refreshed
+   team identity check, registration, then Flo's run with the same defaults, so Flo creates the repo, the board and
+   the first commit of `sdlc.yaml` as for any product. The answer is 201 with the product and Flo's run.
+3. **Once only.** When the test product already exists, the same POST answers 200 with it (and its Flo run, refreshed
    from the harness while it is still going), and makes no second one. Two POSTs at the same time get the same answer:
    the second waits for the first. `GET /portal-api/fleet-test-product` shows it (or `product: null` with the plan
    before it is made). When the guidelines are not complete, the POST answers 409 `new_product_not_configured` with
    the missing settings, as the products route does.
-4. **A failed Flow run is started again.** When the test product exists and its Flow run failed (after refreshing it
-   from the harness), the POST starts Flow again with the same defaults, records the new run, and answers 200 with it.
-   The chat then offers **Start Flow again**, which sends that POST.
+4. **A failed Flo run is started again.** When the test product exists and its Flo run failed (after refreshing it
+   from the harness), the POST starts Flo again with the same defaults, records the new run, and answers 200 with it.
+   The chat then offers **Start Flo again**, which sends that POST.
 5. **The id is kept.** The id `fleet-test-product` is kept for the fleet's test product: registering any other product
    with it (for example one named "Fleet test product", whose id would be that) is refused with "the product id
    fleet-test-product is kept for the fleet's test product; choose another id or name", and
@@ -320,49 +320,49 @@ Not part of this step: running Tessa's Playwright setup, and the Keymaster secre
 Code: `portal/src/setup/thanos-env.ts` (`fleetTestProductReadiness`), the route in `portal/src/server.ts`, and the
 step in `portal/src/ui/flow-client.js`. Tests: `portal/test/fleet-test-product.test.ts`.
 
-### A brand-new product on a factory: Flow creates its repo, board and sdlc.yaml (decision, December 24, 2026)
+### A brand-new product on a factory: Flo creates its repo, board and sdlc.yaml (decision, December 24, 2026)
 
-On a factory, Flow onboards a brand-new product, including the fleet's test product, with the `onboard-product` skill
+On a factory, Flo onboards a brand-new product, including the fleet's test product, with the `onboard-product` skill
 ([skills/onboard-product](../skills/onboard-product/README.md), #202). The portal does not create repos or boards and
 never calls GitHub for it.
 
-1. **What Flow is given.** When a brand-new product is saved (or the test product is created, or **Start Flow again**
-   is sent), the portal wakes Flow with `product-saved`, the fleet configuration, and an `onboarding` object computed
+1. **What Flo is given.** When a brand-new product is saved (or the test product is created, or **Start Flo again**
+   is sent), the portal wakes Flo with `product-saved`, the fleet configuration, and an `onboarding` object computed
    from the saved new-product guidelines (`planNewProduct` and `buildSdlcYaml`): `org`, `repoName`, `repo`,
    `visibility`, `template`, `description`, `boardTitle`, `boardColumns`, `boardTemplate`, `baseBranch`,
-   `commitMessage` and `sdlcYaml`, the exact file text. The board is not known before Flow creates it, so `sdlcYaml`
-   has `__board__` where the board goes, and the skill puts the board (`org/projects/N`) there. Flow invents nothing.
-   When the guidelines are not complete, Flow is not woken and the run is failed with "Flow was not started, because
-   fleet configuration is missing <settings>. Fill it in, then start Flow again."
-2. **What Flow does.** It calls `create_product_repo`, then `create_linked_board`, then `commit_sdlc_yaml`, and ends
+   `commitMessage` and `sdlcYaml`, the exact file text. The board is not known before Flo creates it, so `sdlcYaml`
+   has `__board__` where the board goes, and the skill puts the board (`org/projects/N`) there. Flo invents nothing.
+   When the guidelines are not complete, Flo is not woken and the run is failed with "Flo was not started, because
+   fleet configuration is missing <settings>. Fill it in, then start Flo again."
+2. **What Flo does.** It calls `create_product_repo`, then `create_linked_board`, then `commit_sdlc_yaml`, and ends
    its final answer with one json block: `{"onboarding": {"repo", "board", "boardUrl", "sdlcCommit"}}`, holding only
-   values the tools returned. Each tool is safe to repeat: an existing repo (with a note that Flow did not create it),
+   values the tools returned. Each tool is safe to repeat: an existing repo (with a note that Flo did not create it),
    a board with that title already linked to the repo, or an identical `sdlc.yaml` is returned as it is. A board that
    is not linked to the repo is never touched, a different `sdlc.yaml` is never overwritten, and nothing is committed
    to a branch that does not exist.
-3. **Flow's GitHub App permissions.** Flow's minimum permissions include Administration (write) and Organization
+3. **Flo's GitHub App permissions.** Flo's minimum permissions include Administration (write) and Organization
    projects (write) on the organization, so readiness ("GitHub Apps with the permissions correct for that agent") and
-   the GitHub App guided setup creates both ask for them. Without Administration (write), the skill answers "Flow's
+   the GitHub App guided setup creates both ask for them. Without Administration (write), the skill answers "Flo's
    GitHub App cannot create repos in <org>: it needs Administration (write) there."
-4. **Success only when it happened (#203).** When the factory reports Flow's run DONE, the portal reads Flow's
+4. **Success only when it happened (#203).** When the factory reports Flo's run DONE, the portal reads Flo's
    answer, read from the whole result (the shown result is cut at 2000 characters) and kept on the run record. The
-   planned organization, repo and board title are kept on the run record when it starts. Only when Flow's answer
+   planned organization, repo and board title are kept on the run record when it starts. Only when Flo's answer
    names the planned repo (compared without case), a board in the planned organization (`org/projects/N`) and the
    `sdlc.yaml` commit does the portal claim the repo, record the board, its address and the commit on the product, and
-   show "Flow's run <id> in the factory onboarded <name>: repo ..., board ..., sdlc.yaml commit ...". Otherwise the
-   run is **failed** and says what is missing, for example "Flow's run <id> in the factory finished, but no repo was
-   created, no board was created and sdlc.yaml was not committed for Fleet test product. Start Flow again to finish
-   onboarding; each step is safe to repeat." A repo Flow did report is still claimed ("The repo <repo> is
+   show "Flo's run <id> in the factory onboarded <name>: repo ..., board ..., sdlc.yaml commit ...". Otherwise the
+   run is **failed** and says what is missing, for example "Flo's run <id> in the factory finished, but no repo was
+   created, no board was created and sdlc.yaml was not committed for Fleet test product. Start Flo again to finish
+   onboarding; each step is safe to repeat." A repo Flo did report is still claimed ("The repo <repo> is
    recorded."). Another repo or a board in another organization is refused and nothing is recorded, for example
-   "Flow's run <id> in the factory reported the repo <repo>, but onboarding asked for <planned> for <name>, so nothing
-   was recorded. Start Flow again." For the fleet's test product, **Start Flow again** then retries. A run recorded as succeeded before
+   "Flo's run <id> in the factory reported the repo <repo>, but onboarding asked for <planned> for <name>, so nothing
+   was recorded. Start Flo again." For the fleet's test product, **Start Flo again** then retries. A run recorded as succeeded before
    this check, on a brand-new product with no repo, board or commit, is checked the same way the next time it is read.
    A run the owner's go on an approved map started is marked `map-handoff` and is never checked as onboarding.
-   The portal on a factory cannot read GitHub, so it relies on Flow's structured answer; it does not record whether
+   The portal on a factory cannot read GitHub, so it relies on Flo's structured answer; it does not record whether
    Cody and Rev can see the new repo (readiness checks the apps' installations).
-5. **Getting the skill onto an installed Flow.** Run the installer again (`node fleet/cli.ts <factory-url>`). It
-   registers the `onboard-product` package in the factory's skill catalog and asks to adopt it on Flow; a factory
-   admin approves the adoption, which redeploys Flow with the skill.
+5. **Getting the skill onto an installed Flo.** Run the installer again (`node fleet/cli.ts <factory-url>`). It
+   registers the `onboard-product` package in the factory's skill catalog and asks to adopt it on Flo; a factory
+   admin approves the adoption, which redeploys Flo with the skill.
 
 Code: `onboardingInput`, `onboardingReport` and `finishOnboarding` in `portal/src/setup/factory-flow.ts`; the skill in
 `skills/onboard-product`. Tests: `portal/test/factory-onboarding.test.ts`, `skills/onboard-product/tests`.
@@ -442,7 +442,7 @@ The intended behavior, on a portal pointed at a factory, when a fleet admin read
 
 1. **Fleet agents.** The portal reads the factory's agent list (`GET /api/v1/registry/agents`), each of the six
    agents' models and the factory model catalog (`GET /api/v1/models`), with the signed-in fleet admin's own
-   factory authorization. It finds each agent the way it finds Flow and Archie ([flow-handoff.md](flow-handoff.md),
+   factory authorization. It finds each agent the way it finds Flo and Archie ([flow-handoff.md](flow-handoff.md),
    "Find the installed agent"): the id set by `PORTAL_FLEET_COMPANY`, else the guess from the factory host when it
    is listed, else the one listed agent ending in `-<role>`. It applies the rules of `factory fleet status`
    without `--verify`: an agent is ok when it is listed, in a state that lets it run (`SLEEPING`, `IDLE`,
@@ -467,7 +467,7 @@ The intended behavior, on a portal pointed at a factory, when a fleet admin read
 On #148, run on December 21, 2026 at about 3:09 AM MST in the same way, with the portal started as it runs from #148:
 
 - With all six agents `SLEEPING` with the approved model, and Chuck Finley registered, the readiness list said
-  "Ready: all six fleet agents are set up to run, each with an approved model (Flow acme-flow, Archie acme-archie,
+  "Ready: all six fleet agents are set up to run, each with an approved model (Flo acme-flow, Archie acme-archie,
   Cody acme-cody, Rev acme-rev, Tessa acme-tessa, Thanos acme-thanos)" and "Ready: Chuck Finley is available from
   the factory house staff (state PENDING_DEPLOY)". During that read the portal sent the fake eight GET requests:
   the agent list, the model catalog, and each of the six agents' models. None was a write, and no agent was woken.
@@ -532,7 +532,7 @@ On #149, run on December 21, 2026 at about 3:29 AM MST in the same way, with the
 from #149:
 
 - With all six apps installed on `acme/web` with that agent's minimum permissions, the GitHub Apps item said
-  "Ready: all six fleet agents have a GitHub App with the permissions correct for that agent (Flow acme-flow, Archie
+  "Ready: all six fleet agents have a GitHub App with the permissions correct for that agent (Flo acme-flow, Archie
   acme-archie, Cody acme-cody, Rev acme-rev, Tessa acme-tessa, Thanos acme-thanos)." During that readiness read the
   portal read each of the six agents' GitHub App installations once from the fake, with the signed-in fleet admin's
   factory authorization, and made no request other than GET.
@@ -552,25 +552,25 @@ Product onboarding (`/ui/setup/product`) asks these.
 | # | Question | Structured answers | Saves |
 |---|---|---|---|
 | P1 | Is this an existing product, with code already in GitHub, or a brand-new one? | Buttons: **Existing product**, **Brand-new product**. | product `kind` |
-| P2 | What is the product called? | Name field "Product name". Flow then proposes the short ID made from the name (adding a number if taken) and asks **Use "<id>"** to confirm. | product `name`, `productId` |
+| P2 | What is the product called? | Name field "Product name". Flo then proposes the short ID made from the name (adding a number if taken) and asks **Use "<id>"** to confirm. | product `name`, `productId` |
 | P3 | Who is it for? | Buttons: **Our customers**, **Our own staff**, **Our customers and staff**, **Other teams in the company**. Plus **Skip this**. | product `purpose`, as "For our customers." and so on |
 | P4 | What kind of product is it? | Buttons: **A website people use**, **A web app with accounts**, **An online store**, **An internal tool**, **An API or service**. Plus **Skip this**. | added to `purpose`, for example "A website people use. For our customers." |
-| P5 (existing) | Where does the code live? | List of repos already registered in the portal, each shown once. Plus a name field "Another repository (owner/name)". Flow then checks the repo as today and offers **Check again**, **Change the repo**, **Continue**. | product `repos` |
-| P5 (brand-new) | Here is what Flow would create after you save. | Buttons: **Use this plan**, **Use an existing repo instead**. If fleet settings are missing, Flow names them; a fleet admin gets **Set up fleet configuration now**, and everyone gets **Use an existing repo instead**. | planned repo (created by Flow's run after save) |
+| P5 (existing) | Where does the code live? | List of repos already registered in the portal, each shown once. Plus a name field "Another repository (owner/name)". Flo then checks the repo as today and offers **Check again**, **Change the repo**, **Continue**. | product `repos` |
+| P5 (brand-new) | Here is what Flo would create after you save. | Buttons: **Use this plan**, **Use an existing repo instead**. If fleet settings are missing, Flo names them; a fleet admin gets **Set up fleet configuration now**, and everyone gets **Use an existing repo instead**. | planned repo (created by Flo's run after save) |
 | P6 | Who is the tech lead? | Buttons only, one per factory identity the portal knows: the signed-in person and everyone who has signed in to the portal. No typed name. Intended (December 20, 2026): on a portal pointed at a factory, people who appear only on earlier product teams are not offered, because an earlier team may hold typed names (such as `pat.po`) that the products API refuses with `team_not_factory_identity`; a recap kept in the same browser session that holds such a name asks who the tech lead is again, and so does a session kept at the product manager question whose kept tech lead is such a name; the recap never offers Save while the tech lead or product manager is not offered. On `main` since [PR #138](https://github.com/BeerCanLabs/bcl-fleet/pull/138) (merged December 20, 2026, 11:26 PM MST), people already on product teams in the portal are no longer offered when the portal is pointed at a factory. With no factory configured, people already on product teams are offered as well. If the person is not listed, they sign in to the portal once and then appear in the list. | product `techLead`, as the factory identity |
 | P7 | Who is the product manager? | Same as P6. | product `pm`, as the factory identity |
-| P8 | Recap. | Buttons: **Save**, and **Change** for each answer. | registers the product and starts Flow's run, as today |
+| P8 | Recap. | Buttons: **Save**, and **Change** for each answer. | registers the product and starts Flo's run, as today |
 
-After **Save**, Flow's run for a brand-new product uses the fleet configuration saved in the chat (GitHub
+After **Save**, Flo's run for a brand-new product uses the fleet configuration saved in the chat (GitHub
 organization, repo naming rule, visibility, template, base branch, required checks, board naming rule,
 columns and board to copy). The portal process uses those saved settings unless a deployment supplies its
-own defaults. When the saved backlog tool is **Jira**, the plan says so, and also says that Flow creates a
+own defaults. When the saved backlog tool is **Jira**, the plan says so, and also says that Flo creates a
 GitHub Projects board for a brand-new product today; creating a Jira project is not built yet.
-Flow's run for a brand-new product then stops with a plain failure saying that creating a Jira project is not
+Flo's run for a brand-new product then stops with a plain failure saying that creating a Jira project is not
 built yet, instead of naming a missing setting.
 
-After **Save**, the chat shows Flow's run in time order and never contradicts itself: while the run is going
-it shows the progress text, and when the run has finished it shows the result (or the failure). For an existing product the result says that Flow onboarded <product> on <repo>, not that it is still onboarding it.
+After **Save**, the chat shows Flo's run in time order and never contradicts itself: while the run is going
+it shows the progress text, and when the run has finished it shows the result (or the failure). For an existing product the result says that Flo onboarded <product> on <repo>, not that it is still onboarding it.
 
 The signed-in person's GitHub repositories are not listed yet. Sign-in now identifies a real factory
 person, and the portal keeps that person's factory access token with their session on the server (never
@@ -590,8 +590,8 @@ On `main` at `551dfee`, run on December 21, 2026 at about 2:16 AM MST: the fleet
 
 The intended behavior, on a portal pointed at a factory:
 
-1. The repo check and the product's green checks ask the factory, with the signed-in person's own factory authorization (kept on the server for the portal session, as for starting Flow and Archie), where each fleet agent's GitHub App is installed: `GET /api/v1/keymaster/agents/<agent id>/github-app/installations`. The factory built this read for the fleet installer and the Product Portal (BeerCanLabs/agent-factory `docs/design/fleet-installer-factory-contract.md`); it needs `credentials.agent.read`, and it answers names only, never a key.
-2. The portal finds each fleet agent's id the same way it finds the installed Flow and Archie: an explicit `PORTAL_FLEET_COMPANY`, else the factory's agent list (`GET /api/v1/registry/agents`), else the company guessed from the factory host. Each role is matched by its id ending, for example `-flow` for Flow and `-rev` for Rev.
+1. The repo check and the product's green checks ask the factory, with the signed-in person's own factory authorization (kept on the server for the portal session, as for starting Flo and Archie), where each fleet agent's GitHub App is installed: `GET /api/v1/keymaster/agents/<agent id>/github-app/installations`. The factory built this read for the fleet installer and the Product Portal (BeerCanLabs/agent-factory `docs/design/fleet-installer-factory-contract.md`); it needs `credentials.agent.read`, and it answers names only, never a key.
+2. The portal finds each fleet agent's id the same way it finds the installed Flo and Archie: an explicit `PORTAL_FLEET_COMPANY`, else the factory's agent list (`GET /api/v1/registry/agents`), else the company guessed from the factory host. Each role is matched by its id ending, for example `-flow` for Flo and `-rev` for Rev.
 3. For each of the six agents, the app is installed on the repo when the factory reports the app configured and an owner whose installation is installed lists the repo (GitHub owner and repo names are compared without regard to case), or whose installation covers all repositories (`repositorySelection: "all"`) and is not truncated. The app is validated when it is installed on the repo and its permissions meet that agent's minimum permissions (`portal/src/github/identities.ts`); write satisfies read. An app installed on the repo without a minimum permission is `failed`, with the missing permissions named. An app the factory reports as not configured, or not installed on the repo, is `not-installed`.
 4. When the factory does not report the app's permissions, the app is not validated; it is `failed` with the reason that its permissions could not be read.
 5. When the factory refuses the read (HTTP 401 or 403, for example because the signed-in person does not have `credentials.agent.read`), the agent cannot be found, or the factory cannot be reached, that app is `failed` with a reason saying the check could not confirm it. The repo check then says it couldn't confirm the fleet's apps can work in the repo (`verdict: "unknown"`), and never says the apps are not installed. Nothing is reported as validated unless the factory said so.
@@ -606,7 +606,7 @@ On #146, run on December 21, 2026 at about 2:22 AM MST in the same way: guided s
 
 ### The old registration form at `/` gives way to guided setup (intent, December 21, 2026)
 
-Flow's robot chat at `/ui/setup` is the only place to set up a product, and the tech lead and product manager are only
+Flo's robot chat at `/ui/setup` is the only place to set up a product, and the tech lead and product manager are only
 ever picked from factory identities, never typed ("Principles" above). `/ui/register` already sends a signed-in person to
 `/ui/setup`. The older registration form at `/` ("Register a product") is still served, though, with typed fields for the
 product name, the repo, the tech lead and the product manager.
@@ -780,10 +780,10 @@ as an admin, not everyone who can sign in. On a portal pointed at a factory (`PO
   the read, or answers in a shape that is not a whoami answer, the person is not a fleet admin.
   So during a factory outage a fleet admin who opens `/ui/setup` is sent to product onboarding, on purpose, until
   the factory answers again.
-- An expired factory authorization is refreshed once, the same way the Flow and Archie calls refresh it.
+- An expired factory authorization is refreshed once, the same way the Flo and Archie calls refresh it.
 - The answer is kept for that portal session for 60 seconds, so a page and its API calls do not ask the
   factory again and again. A change to the person's factory role takes effect within a minute.
-- A person who is not a fleet admin is still signed in: they register products, review maps and tell Flow to
+- A person who is not a fleet admin is still signed in: they register products, review maps and tell Flo to
   go as their team role allows. They are not offered fleet configuration, and the fleet configuration routes
   refuse them with 403.
 
@@ -809,11 +809,11 @@ whoami reads and no wake. Not yet run on a deployed factory.
 Thanos needs cloud credentials and an identified environment where he can create cloud infrastructure, and
 that environment can be per product ([ga.md](ga.md), "What setup includes";
 [thanos-environments.md](thanos-environments.md)). Guided setup asks for it with structured answers only, in
-Flow's chat on product onboarding (`/ui/setup/product`), when a product is registered, or for a product
+Flo's chat on product onboarding (`/ui/setup/product`), when a product is registered, or for a product
 already registered from fleet setup's readiness list (**Set up Thanos's environment for a product**). The answers are written to the same per-product environment record
 that `node thanos/cli.ts env set` writes, so Thanos's commands and the portal read one record.
 
-After **Save** on a product (P8), once the chat has shown Flow's status for the run it started (started, running, finished or failed), the chat continues for a fleet admin. It does not wait for Flow's run to finish:
+After **Save** on a product (P8), once the chat has shown Flo's status for the run it started (started, running, finished or failed), the chat continues for a fleet admin. It does not wait for Flo's run to finish:
 
 | # | Question | Structured answers | Saves |
 |---|---|---|---|
@@ -1043,7 +1043,7 @@ a restart, small work that the freeze was holding can start.
 The intended behavior:
 
 1. On the running portal, a product's deploy freeze, set or cleared with `PUT /api/start-state/:productId`, is kept in
-   the portal data folder (`PORTAL_DATA_DIR`, default `.portal-data`) and is still set after a restart, so Flow's start
+   the portal data folder (`PORTAL_DATA_DIR`, default `.portal-data`) and is still set after a restart, so Flo's start
    check still makes small work for that product wait.
 2. Small-work requests submitted with `POST /api/small-work`, with their size checks, start checks, status and backlog
    flag, are kept in the portal data folder and are still there after a restart, with the same ids, so they can still be
@@ -1888,7 +1888,7 @@ portal answers a marked error with 500 `data_folder_unwritable`. A failed read i
 Checked on December 21, 2026 at about 2:20 PM to 2:35 PM MST, with the portal started as it runs:
 
 - Read-only data folder, while running, with a comment already on the map: submitting a PRD, a map comment, the map
-  approve and telling Flow to go each answered 500 `data_folder_unwritable`, without the file path, both by default and
+  approve and telling Flo to go each answered 500 `data_folder_unwritable`, without the file path, both by default and
   with `--stack-trace-limit=0`. In factory sign-in mode, with a local factory fake, submitting a PRD answered the same.
 - With `archie-sessions.json` or `drafts.json` made unreadable (mode 000) while the portal runs, submitting a PRD
   answered 500 `data_folder_unwritable`, because the failed operation is the write of that file. The branch before this
@@ -2079,7 +2079,7 @@ PRD submitted. Both sign-in modes gave the same lists, apart from the maps draft
 
 - Recipe Box, newly registered, with no maps of its own: the maps list answered 200 and listed the 6 fleet sample
   onboarding maps from `packages/map-design-system/examples/onboarding-maps`: "Small ad hoc work (#17)",
-  "Grooming: PRD to approved epics and maps (#18)", "Flow-led product portal setup (#25)", "Product Portal
+  "Grooming: PRD to approved epics and maps (#18)", "Flo-led product portal setup (#25)", "Product Portal
   engagement loop (#40)", "Map design system and sdlc-map CLI (#42)" and "Product onboarding and planning". The
   page did not say that none are published yet. Each sample map also opened by its own address, for example
   `/ui/products/recipe-box/maps/epic-18-grooming` answered 200.
@@ -2111,7 +2111,7 @@ The intended behavior, and the decisions made for it:
 5. Opening a map by its own address is not changed by this demo: a map made for the product opens as before, and a
    fleet sample onboarding map opened by its own address, such as `/ui/products/<id>/maps/epic-18-grooming`, still
    opens. The demo and its acceptance criteria are about what the maps list shows, and existing portal tests use the
-   sample maps by their own addresses to check comments, revisions, approval and telling Flow to go. Whether those
+   sample maps by their own addresses to check comments, revisions, approval and telling Flo to go. Whether those
    addresses should also stop opening sample maps is left open.
 6. Unchanged: the maps list is still only for the product's team. A request with no sign-in still gets 401, and a
    signed-in person not on the team still gets 404. The list still shows a locked epic map's locked revision, and the
@@ -2178,9 +2178,9 @@ as Pantry List's epic map `epic-1`.
 - Under both products, the sample map `epic-40-engagement-loop` also answered on its other addresses: its revision
   page `/ui/products/<id>/maps/epic-40-engagement-loop/revisions/1` answered 200, reading its comments
   (`GET /api/products/<id>/maps/epic-40-engagement-loop/comments`) answered 200, adding a comment (POST) answered 201,
-  reading its revisions answered 200, approving it answered 201, and telling Flow to go answered 200. Sending comments
+  reading its revisions answered 200, approving it answered 201, and telling Flo to go answered 200. Sending comments
   to Archie answered 409, because the sample map had just been approved and locked. So a sample map could be reviewed,
-  commented on, approved and handed to Flow under a product it was not made for.
+  commented on, approved and handed to Flo under a product it was not made for.
 - Pantry List's own map `epic-1` opened under Pantry List (200) and its revision page answered 200. Under Recipe Box,
   `/ui/products/recipe-box/maps/epic-1` and its comments answered 404, so one product's own maps were not served
   under another product.
@@ -2188,7 +2188,7 @@ as Pantry List's epic map `epic-1`.
   404.
 
 The cause of the first gap is in `portal/src/maps/resolve.ts`: `resolveProductMap`, which the map page, revision
-pages, comments, revisions, approval, telling Flow to go and sending comments to Archie all use to find a map, first
+pages, comments, revisions, approval, telling Flo to go and sending comments to Archie all use to find a map, first
 looks the map id up among the fleet sample onboarding maps (`getCatalogMap`), and only then in the product's stored
 draft. The cause of the second is in `portal/src/ui/intake.ts`: `productPage` shows the maps list link only in the
 draft card.
@@ -2199,7 +2199,7 @@ The intended behavior, and the decisions made for it:
    epic maps stored from a submitted PRD, whether Archie in the factory or the local stand-in made them. This covers
    the map page (`GET /ui/products/<id>/maps/<map>`), its revision pages
    (`GET /ui/products/<id>/maps/<map>/revisions/<n>`), and the map's API addresses for comments, revisions, approval,
-   telling Flow to go and sending comments to Archie.
+   telling Flo to go and sending comments to Archie.
 2. A fleet sample onboarding map opened by its own address under any product, such as
    `/ui/products/<id>/maps/epic-18-grooming`, answers 404 not found, on the page, its revision pages and its API
    addresses. The sample maps stay in the repository as examples for the map design system and the `sdlc-map`
@@ -2208,13 +2208,13 @@ The intended behavior, and the decisions made for it:
 3. A map made for one product is not served under another product, as on `main`.
 4. Unchanged: a request with no sign-in still gets 401, and a signed-in person not on the team still gets 404, before
    the map is looked up. A product's own maps still open, and can still be commented on, revised, approved and handed
-   to Flow, as before. The maps list is unchanged from PR #170.
+   to Flo, as before. The maps list is unchanged from PR #170.
 5. Every product page (`GET /ui/products/<id>`) has a clear link to that product's maps list
    (`/ui/products/<id>/maps`), whether or not the product has a draft yet, so someone who has just registered a
    product can open its maps list from the product page. The link in the draft card stays.
 
 Existing portal tests that used a fleet sample onboarding map by its address under a product, to check comments,
-revisions, approval and telling Flow to go (`map-comments`, `map-revisions`, `map-approval`, `flow-handoff`,
+revisions, approval and telling Flo to go (`map-comments`, `map-revisions`, `map-approval`, `flow-handoff`,
 `installed-agent` and `product-own-maps`), move to a map made for the product: the same sample map content, stored as
 the product's own draft as if Archie in the factory had published it, at the product's own map addresses `epic-40`
 and `initiative`.
@@ -2228,9 +2228,9 @@ On this branch, run on December 21, 2026 at about 7:28 PM MST in the same way, w
 - Recipe Box, with no maps of its own: each of the 6 fleet sample onboarding maps opened by its own address under
   Recipe Box answered 404, where on `main` each answered 200. The same under Pantry List, which has its own map.
 - Under both products, the sample map `epic-40-engagement-loop` answered 404 on its revision page, reading its
-  comments, adding a comment, reading its revisions, sending comments to Archie, approving it and telling Flow to go,
+  comments, adding a comment, reading its revisions, sending comments to Archie, approving it and telling Flo to go,
   where on `main` the revision page, reading comments and reading revisions answered 200, adding a comment and
-  approving answered 201, telling Flow to go answered 200, and sending comments to Archie answered 409.
+  approving answered 201, telling Flo to go answered 200, and sending comments to Archie answered 409.
 - Unchanged: Pantry List's own map `epic-1` opened under Pantry List (200), and its revision page answered 200. Under
   Recipe Box, Pantry List's map `epic-1` and its comments answered 404. A sample map address with no sign-in answered
   401, and a signed-in person not on the team answered 404.
@@ -2272,11 +2272,11 @@ approved and locked Pantry List's `epic-40`.
     `rita.po` and `sam.outsider`, and to `pat.po` too.
   - `POST .../initiative/comments` answered 400 `comment_invalid` ("comment target is not on this map") to
     `rita.po` and `sam.outsider`.
-- **Tell Flow to go with another method.** `GET` and `PUT /api/products/pantry-list/maps/<map>/go` answered 405
+- **Tell Flo to go with another method.** `GET` and `PUT /api/products/pantry-list/maps/<map>/go` answered 405
   `method_not_allowed` to everyone, including `rita.po`, `sam.outsider`, a request with no sign-in, and for a map
   that does not exist.
 - Already 404 for `rita.po` and `sam.outsider`: the map page and its revision pages, the draft map pages
-  (`/ui/products/pantry-list/drafts/maps/<map>`), reading comments, reading revisions, approving and telling Flow
+  (`/ui/products/pantry-list/drafts/maps/<map>`), reading comments, reading revisions, approving and telling Flo
   to go (POST). Other methods on these addresses answered 404 `not_found` to everyone.
 
 The cause is in `portal/src/server.ts`. On the comments addresses, the lock check on POST, the `revision` query
@@ -2290,7 +2290,7 @@ The intended behavior, and the decisions made for it:
 1. On every address of a product's maps, a signed-in person who is not on that product's team gets 404
    `comment_forbidden`, before the map is looked up and before any lock, revision, request body or method check.
    This covers the map page and revision pages, the draft map pages, and the API addresses for comments, revisions,
-   approval, telling Flow to go and sending comments to Archie, with every method. Someone outside the team then
+   approval, telling Flo to go and sending comments to Archie, with every method. Someone outside the team then
    gets the same 404 whether the map exists, does not exist, is locked, or the request is malformed, so the answer
    does not tell them whether another product's map exists or is locked.
 2. A request with no sign-in still gets 401 first, as on `main`, except on `go` with a method other than POST,
@@ -2305,7 +2305,7 @@ as it runs (`node portal/src/server.ts`), with no factory configured and the dev
 (`pat.po`) and Recipe Box (`rita.po`) were registered, and the Pantry List PRD was submitted, which the local
 stand-in mapped as Pantry List's epic map `epic-1`. `pat.po` approved and locked `epic-1`. Each of `rita.po` and
 `sam.outsider` then sent 165 requests to Pantry List's map addresses: the map page, a revision page and the draft
-map page, and the API addresses for comments, revisions, approval, telling Flow to go and sending comments to
+map page, and the API addresses for comments, revisions, approval, telling Flo to go and sending comments to
 Archie, for `epic-1`, `initiative` and a map that does not exist (`epic-99`), each with GET, POST, PUT, PATCH and
 DELETE, including `?revision=0` and `?revision=5` on the comments addresses.
 
@@ -2314,7 +2314,7 @@ DELETE, including `?revision=0` and `?revision=5` on the comments addresses.
   answered 409 `map_locked`.
 - `rita.po` and `sam.outsider`, `POST /api/products/pantry-list/maps/epic-1/comments` and
   `POST .../epic-1/send-to-archie` on the locked map: 404 `comment_forbidden`, where on `main` both answered 409
-  `map_locked`. Their POSTs to approve and tell Flow to go answered 404, as on `main`.
+  `map_locked`. Their POSTs to approve and tell Flo to go answered 404, as on `main`.
 - A request with no sign-in: all 165 answered 401, where on `main` 102 answered 401, 51 answered 404 `not_found`
   (methods and addresses with no map route) and 12 answered 405 `method_not_allowed` (`go` with another method).
 - Unchanged for the owning team: `pat.po` posting a comment to, sending comments to Archie for, and approving the

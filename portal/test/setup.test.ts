@@ -86,11 +86,11 @@ test('signed-in owner can open setup and every chat portal call succeeds', async
     const page = await fetch(base + '/ui/setup', { headers: { cookie } });
     assert.equal(page.status, 200);
     const html = await page.text();
-    assert.match(html, /Flow - your scrum master/);
+    assert.match(html, /Flo - your scrum master/);
     assert.match(html, /\/ui\/flow-client\.js/);
     assert.match(html, /data-mode="product"/);
     assert.match(html, /<h1>Enable your product for the fleet<\/h1>/);
-    assert.match(html, /Flow will ask a few quick questions so the fleet's agents can work on your product\. Pick an answer each time\. No forms\./);
+    assert.match(html, /Flo will ask a few quick questions so the fleet's agents can work on your product\. Pick an answer each time\. No forms\./);
     assert.match(html, /Your product/);
     assert.doesNotMatch(html, /[Pp]roject/, 'product onboarding never says project');
     assert.doesNotMatch(html, /id="fleet-card"|Fleet setup/, 'product onboarding has no fleet checklist');

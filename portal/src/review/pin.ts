@@ -78,7 +78,7 @@ export function pinRoutingEnabled(settings: PinSettings): boolean {
   return Boolean(settings.deployRepo && settings.pinPath);
 }
 
-/** Flow sends a deploy-repo pull request to the pin check first. Everything else takes the jury. */
+/** Flo sends a deploy-repo pull request to the pin check first. Everything else takes the jury. */
 export function routePullRequest(repo: string, settings: PinSettings): FlowRoute {
   if (pinRoutingEnabled(settings) && repo === settings.deployRepo) return 'pin-check';
   return 'full-round';
@@ -204,7 +204,7 @@ export interface FlowHandleResult {
 }
 
 /**
- * Flow's handling of one pull request event: pin check first in the deploy repo,
+ * Flo's handling of one pull request event: pin check first in the deploy repo,
  * otherwise the full jury round. A mixed pin pull request never merges on the pin check.
  */
 export function flowHandlePullRequest(input: {

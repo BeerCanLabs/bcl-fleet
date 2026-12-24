@@ -2,10 +2,10 @@
 
 Not for product teams.
 
-1. **GitHub Apps, one per agent identity** (Flow, Archie, Cody, Rev, Tessa and Thanos; UX Designer optional and off unless
+1. **GitHub Apps, one per agent identity** (Flo, Archie, Cody, Rev, Tessa and Thanos; UX Designer optional and off unless
    `fleet.uxDesigner` is set). Minimum permissions per agent, including Thanos, are in [install-path.md](install-path.md). Each with only the permissions its role
    needs. The UX Designer app can comment and
-   post a verdict; it cannot merge or deploy. Separate apps keep author and approver distinct. To create a brand-new product repo, Flow's app also needs
+   post a verdict; it cannot merge or deploy. Separate apps keep author and approver distinct. To create a brand-new product repo, Flo's app also needs
    Administration (write) on the organization. To create and link that product's board and write `sdlc.yaml` as the
    first commit, it also needs Organization projects (write) and Contents (write). The access layer mints an
    installation token from that app; nobody pastes a key into the portal. Cody and Rev still need to be installed on
@@ -27,7 +27,7 @@ Not for product teams.
    `<PORTAL_PUBLIC_URL>/auth/callback`, which means `https:`, or `http:` on `127.0.0.1` or `localhost`. Optionally set
    `PORTAL_FACTORY_CLIENT_ID` to a client registered with the factory; otherwise the portal registers itself. Do not
    set `PORTAL_DEV_TYPED_LOGIN` on a deployed portal; it is ignored anyway once a factory URL is set.
-6. **Fleet admin settings.** A fleet admin answers Flow's fleet configuration questions in the guided chat at `/ui/setup` and saves the company name (the portal
+6. **Fleet admin settings.** A fleet admin answers Flo's fleet configuration questions in the guided chat at `/ui/setup` and saves the company name (the portal
    wordmark), the cloud section (target, region, environment), and the new-product GitHub and board rules.
    Settings hold names and rules only. Never put a key, token or other secret in them. Thanos, the fleet's
    CloudOps agent, provisions the cloud infrastructure a product needs, using cloud credentials and an environment
@@ -38,14 +38,14 @@ Not for product teams.
    "no DRAFT" answer. A deployment that already uses DRAFT keeps the architecture check by turning the add-on on
    (`--keep-existing-draft`). See [fleet-installer.md](../fleet-installer.md).
 8. **One install path.** There is one install path ([install-path.md](install-path.md)). It installs six agents:
-   Flow (Fleet Scrum Master), Archie (Fleet Architect), Cody (Fleet Software Engineer), Rev (Fleet Code Reviewer),
+   Flo (Fleet Scrum Master), Archie (Fleet Architect), Cody (Fleet Software Engineer), Rev (Fleet Code Reviewer),
    Tessa (Fleet QA Engineer) and Thanos (Fleet CloudOps), gives each a model from the factory catalog, and confirms
    Chuck Finley is available from the factory house staff. Chuck Finley is factory house staff for budget governance,
    not a fleet agent the fleet installs.
 
 ## Who can approve a GitHub App install
 
-Each of the six fleet agents (Flow, Archie, Cody, Rev, Tessa and Thanos) has its own GitHub App, so each app
+Each of the six fleet agents (Flo, Archie, Cody, Rev, Tessa and Thanos) has its own GitHub App, so each app
 needs its own install approval on a product repo. The UX Designer app is added only if `fleet.uxDesigner` is
 set. Chuck Finley is factory house staff and has no fleet app. On a repo in a GitHub organization, GitHub
 decides who can approve ([GitHub's installation rules](https://docs.github.com/en/apps/using-github-apps/installing-a-github-app-from-a-third-party)):
@@ -54,20 +54,20 @@ decides who can approve ([GitHub's installation rules](https://docs.github.com/e
 - **Repository admins**, by default, can install an app on the repos they administer, if the app asks for no
   organization permissions and not the "Repository administration" permission. The minimum permissions of
   Archie, Cody, Rev, Tessa and Thanos are repository permissions and none is repository administration, so a
-  repository admin can normally install them. Flow's minimum includes Administration (write) and Organization
-  projects (write), so a repository admin cannot install Flow's app; an organization owner or an organization
+  repository admin can normally install them. Flo's minimum includes Administration (write) and Organization
+  projects (write), so a repository admin cannot install Flo's app; an organization owner or an organization
   member with GitHub App manager rights creates and installs it (next items).
 - **An app an organization owner already installed:** a repository admin can add the repos they administer to
   that installation, whatever permissions the app has.
 - **Organization setting:** an organization owner can turn off "Allow repository admins to install GitHub Apps
   for their repositories" ([limiting app installs](https://docs.github.com/en/organizations/managing-programmatic-access-to-your-organization/limiting-oauth-app-and-github-app-access-requests-and-installations)).
   Then repository admins cannot install apps or add their repos, and must request it from an organization owner.
-- **Flow's app with organization permissions:** to create a brand-new product repo and its board, Flow's app
+- **Flo's app with organization permissions:** to create a brand-new product repo and its board, Flo's app
   also needs Administration (write) on the organization and Organization projects (write) (step 1 above). These
-  are part of Flow's minimum permissions (#202): Flow creates a brand-new product's repo, board and `sdlc.yaml`
+  are part of Flo's minimum permissions (#202): Flo creates a brand-new product's repo, board and `sdlc.yaml`
   with the `onboard-product` skill. Because of them, a repository admin cannot install it the first time; an
   organization owner, or an organization member with GitHub App manager rights, creates and installs it. GitHub
-  does not let the app's permissions be raised later without that person accepting them, so create Flow's app with
+  does not let the app's permissions be raised later without that person accepting them, so create Flo's app with
   these permissions from the start. After that, a repository admin can add their repo unless the organization turned that off.
   Archie's app lists Organization projects (write) as optional, so the same applies if it is given that.
 - **Everyone else:** a member who cannot install an app can send a request, which GitHub emails to the

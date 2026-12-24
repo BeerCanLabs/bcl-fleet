@@ -5,7 +5,7 @@
   "initiative": {
     "id": "bcl-fleet-onboarding-and-planning",
     "title": "Product onboarding and planning",
-    "summary": "A product team sets up its product by chatting with Flow in the Product Portal, then turns a PRD into approved epics and epic maps inside the portal, with small ad hoc requests routed to the right product."
+    "summary": "A product team sets up its product by chatting with Flo in the Product Portal, then turns a PRD into approved epics and epic maps inside the portal, with small ad hoc requests routed to the right product."
   },
   "approval": {
     "required": false
@@ -13,7 +13,7 @@
   "layers": [
     {
       "layer": 1,
-      "summary": "Layer 1: Flow-led product portal setup; Grooming: PRD to approved epics and maps; Small ad hoc work; Map design system and sdlc-map CLI."
+      "summary": "Layer 1: Flo-led product portal setup; Grooming: PRD to approved epics and maps; Small ad hoc work; Map design system and sdlc-map CLI."
     },
     {
       "layer": 2,
@@ -40,10 +40,10 @@
   "epics": [
     {
       "id": "portal-setup",
-      "title": "Flow-led product portal setup",
+      "title": "Flo-led product portal setup",
       "track_id": "portal",
       "layer": 1,
-      "summary": "A product owner sets up a new or existing product by chatting with Flow. Remaining stories: new-product repo and board, admin settings, and Save handing the product to Flow.",
+      "summary": "A product owner sets up a new or existing product by chatting with Flo. Remaining stories: new-product repo and board, admin settings, and Save handing the product to Flo.",
       "kind": "epic",
       "number": 25,
       "child_issues": [
@@ -60,7 +60,7 @@
       "title": "Product Portal engagement loop",
       "track_id": "portal",
       "layer": 2,
-      "summary": "Product teams submit a PRD and debate, revise and approve epics and epic maps with Archie in the portal; Flow takes over after approval.",
+      "summary": "Product teams submit a PRD and debate, revise and approve epics and epic maps with Archie in the portal; Flo takes over after approval.",
       "kind": "epic",
       "number": 40,
       "epic_map": "epic-40-engagement-loop.json",

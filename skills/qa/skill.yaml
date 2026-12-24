@@ -4,7 +4,7 @@ spec: 1
 id: qa
 version: 0.1.0
 name: QA
-description: "Tessa derives test cases from a Ready story's acceptance criteria, runs browser and load checks on a PR head, and returns one qa-result. Flow gates on that result."
+description: "Tessa derives test cases from a Ready story's acceptance criteria, runs browser and load checks on a PR head, and returns one qa-result. Flo gates on that result."
 language: python
 entry: qa
 requires:

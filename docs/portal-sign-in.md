@@ -114,7 +114,7 @@ products API still takes typed names. The old registration form at `/` ("Registe
 to `POST /api/products` with a typed tech lead and product manager, and `POST /portal-api/products`
 and `PUT /api/products/:id/team` accept the same. A product registered that way lists its team by
 names that are not anyone's factory `actor`, so the real people cannot open its maps, comment,
-approve the map or tell Flow to go.
+approve the map or tell Flo to go.
 
 Intended: on a portal pointed at a factory, team members are recorded by their factory `actor`,
 whichever way the product is registered or its team changed.

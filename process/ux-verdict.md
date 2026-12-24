@@ -10,13 +10,13 @@ the role on).
 
 ## When it runs
 
-Flow wakes the UX Designer on `pr-opened` or `pr-updated` only when **both** hold:
+Flo wakes the UX Designer on `pr-opened` or `pr-updated` only when **both** hold:
 
 1. `fleet.uxDesigner` is set (the role is configured for this fleet).
 2. The pull request **changes a screen**: at least one changed path is a user-interface file (see the reference
    checker in `portal/src/ux/screen-change.ts`). Docs-only and server-only diffs do not qualify.
 
-When `fleet.uxDesigner` is unset, Flow does not wake a UX Designer and the pull request follows today's review
+When `fleet.uxDesigner` is unset, Flo does not wake a UX Designer and the pull request follows today's review
 path only. Rev still runs.
 
 A non-screen pull request does not get a UX verdict, even when the role is configured.
@@ -61,7 +61,7 @@ If the head moves during the run, the verdict is discarded and a new run starts 
 
 - Rev is still woken and still runs the quality gate in [quality-dial.md](quality-dial.md). Juror count, synthesis,
   and Rev's approval are unchanged.
-- A UX verdict is not a `review-outcome`. Flow does not treat it as Rev's verdict, does not start a jury round
+- A UX verdict is not a `review-outcome`. Flo does not treat it as Rev's verdict, does not start a jury round
   because of it, and does not count it toward `review.max_retry_loops`.
 - The UX Designer never approves in place of Rev, never merges, and never deploys.
 

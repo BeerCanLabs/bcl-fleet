@@ -1,6 +1,6 @@
 # Product teams
 
-- **PM:** sign in to the Product Portal and enable your product for the fleet in Flow's chat (product onboarding, `/ui/setup/product`), so the fleet's agents can work on it. Name your tech lead. You don't need the repo.
+- **PM:** sign in to the Product Portal and enable your product for the fleet in Flo's chat (product onboarding, `/ui/setup/product`), so the fleet's agents can work on it. Name your tech lead. You don't need the repo.
 - **Tech lead:** sign in, open your product, record the repo (one in v1), and send the install link to the repo owner.
 - **Repo owner:** approve each fleet app's install (one approval per app).
 - **Done when:** every agent shows a green check.
@@ -9,7 +9,7 @@
 
 ## Reading the checks
 
-One row per fleet agent (Flow, Archie, Cody, Rev, Tessa and Thanos, and the UX Designer only if `fleet.uxDesigner` is set):
+One row per fleet agent (Flo, Archie, Cody, Rev, Tessa and Thanos, and the UX Designer only if `fleet.uxDesigner` is set):
 
 | You see | Meaning | What to do |
 |---|---|---|
@@ -23,7 +23,7 @@ One row per fleet agent (Flow, Archie, Cody, Rev, Tessa and Thanos, and the UX D
 
 If your repo is in a GitHub organization, an organization owner can always approve each app. By default, a
 repository admin can also approve an app on the repos they administer, but not the first time for an app that
-has organization permissions (Flow's app can have them, to create new product repos and boards), and not if
+has organization permissions (Flo's app can have them, to create new product repos and boards), and not if
 your organization turned off installs by repository admins. If GitHub will not let you approve, it offers to
 send a request to an organization owner.
 

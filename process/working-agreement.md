@@ -10,13 +10,13 @@ appended only when fleet setup turns that add-on on.
 1. A story starts only when it meets the Definition of Ready and every required signer has signed
    its current version.
 2. No story is Ready without an approved epic map.
-3. Flow assigns Ready stories. Cody implements one story per pull request.
+3. Flo assigns Ready stories. Cody implements one story per pull request.
 
 ## How work is reviewed and merged
 
 1. Every pull request takes the product's configured review path.
 2. The author and the approver are different identities.
-3. Flow merges only on a clean review and green required checks on the reviewed head.
+3. Flo merges only on a clean review and green required checks on the reviewed head.
 
 ## How work finishes
 

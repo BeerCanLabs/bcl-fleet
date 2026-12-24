@@ -1,4 +1,4 @@
-// A locked epic map revision. Approval stores the revision the team agreed on; Flow starts only when the owner tells Flow to go.
+// A locked epic map revision. Approval stores the revision the team agreed on; Flo starts only when the owner tells Flo to go.
 
 import { mkdirSync, readFileSync } from 'node:fs';
 import { writeDataFileSync } from '../data-folder-write.ts';
@@ -73,7 +73,7 @@ export class MapLockStore {
     return this.get(productId, mapId) !== null;
   }
 
-  /** Replace the Flow record on an existing lock (the owner's go, or a refreshed factory run). */
+  /** Replace the Flo record on an existing lock (the owner's go, or a refreshed factory run). */
   setFlow(productId: string, mapId: string, flow: FlowRunRecord): MapLock | null {
     assertNoSecrets(flow);
     this.load(productId);

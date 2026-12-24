@@ -1,9 +1,9 @@
 id: onboard-product
 version: 0.1.0
-summary: Flow onboards a brand-new product on a factory. It creates the repo, creates a board linked to it, and commits the sdlc.yaml the portal built. Each step is safe to repeat.
+summary: Flo onboards a brand-new product on a factory. It creates the repo, creates a board linked to it, and commits the sdlc.yaml the portal built. Each step is safe to repeat.
 needs:
   access:
-    # Flow's own GitHub App, through the factory's gatekeeper-egress. Creating a repo needs Administration (write) on
+    # Flo's own GitHub App, through the factory's gatekeeper-egress. Creating a repo needs Administration (write) on
     # the organization; creating and linking a board needs Organization projects (write).
     github: { permissions: { administration: write, organization_projects: write, contents: write, metadata: read } }
     secrets: []
@@ -22,7 +22,7 @@ rules:
   - pass onboarding.sdlcYaml to commit_sdlc_yaml exactly as given; the tool replaces __board__ with the board
   - a tool that answers ok false stops onboarding; report its reason plainly and do not report that step as done
   - never report a repo, board or commit a tool did not return
-  - calling a tool again is safe: an existing repo (with a note that Flow did not create it), a board already linked to the repo with that title, or an identical sdlc.yaml is returned as it is
+  - calling a tool again is safe: an existing repo (with a note that Flo did not create it), a board already linked to the repo with that title, or an identical sdlc.yaml is returned as it is
   - a board that is not linked to the repo is never touched, even with the same title; a new board is made, created already linked
   - a different sdlc.yaml already in the repo is never overwritten (sdlc_yaml_exists); a person who owns the repo decides
   - a repo whose default branch is not the base branch is reported (base_branch_mismatch) and nothing is committed to a branch that does not exist (branch_not_found)

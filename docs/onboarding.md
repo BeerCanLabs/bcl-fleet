@@ -9,14 +9,14 @@ Docs are split by audience. **Product teams never see the IT docs.**
 
 ## v1 flow
 
-1. **IT sets up the fleet once.** One GitHub App for each of the six fleet agents (Flow, Archie, Cody, Rev, Tessa and Thanos), plus one for the
+1. **IT sets up the fleet once.** One GitHub App for each of the six fleet agents (Flo, Archie, Cody, Rev, Tessa and Thanos), plus one for the
    UX Designer only if `fleet.uxDesigner` is set, private keys in the secrets manager, portal deployed. (IT docs only.) A fleet admin then saves company name, cloud
-   defaults, and new-product GitHub and board settings by answering Flow's fleet configuration questions in the guided chat at `/ui/setup` (the old `/ui/admin/settings` address leads there). Those settings hold
+   defaults, and new-product GitHub and board settings by answering Flo's fleet configuration questions in the guided chat at `/ui/setup` (the old `/ui/admin/settings` address leads there). Those settings hold
    names and rules only, never secrets. DRAFT (the Deployable Reference Architecture Framework Toolkit) is
    required: fleet setup proposes the drafting table `<org>/<company-slug>-drafting-table`, and the admin accepts it
    or names the repo where DRAFT is already installed. See [fleet-installer.md](fleet-installer.md).
    There is one install path ([it/install-path.md](it/install-path.md)): `node fleet/cli.ts <factory>`. It installs
-   Flow, Archie, Cody, Rev, Tessa and Thanos, gives each a model from the factory catalog, and confirms
+   Flo, Archie, Cody, Rev, Tessa and Thanos, gives each a model from the factory catalog, and confirms
    Chuck Finley is available from the factory house staff. Chuck Finley is factory house staff for budget
    governance, not a fleet agent the fleet installs.
 2. **PM registers the product** in the portal's product onboarding (`/ui/setup/product`, "Enable your product
@@ -44,7 +44,7 @@ Docs are split by audience. **Product teams never see the IT docs.**
 A product needs a GitHub repository before the tech lead can record it in the portal (step 3). Two paths:
 
 - **Path A (works now).** IT or the tech lead creates the repo outside the portal, then the tech lead links it in the portal as usual.
-- **Path B.** Save stores the product and starts a Flow run with the signed-in person's authorization. For a brand-new product that run creates the repo in the org through the access layer, creates a linked Projects board, writes `sdlc.yaml` as the first commit, and records whether the Cody and Rev apps can see the repo. The portal does not create repos or boards, and it never takes a pasted key. Flow's GitHub App needs Administration (write) on the org, Organization projects (write), and Contents (write). The product record shows Flow's progress and result, or a plain failure. Tracked in [#5](https://github.com/BeerCanLabs/bcl-fleet/issues/5), [#27](https://github.com/BeerCanLabs/bcl-fleet/issues/27) and [#29](https://github.com/BeerCanLabs/bcl-fleet/issues/29).
+- **Path B.** Save stores the product and starts a Flo run with the signed-in person's authorization. For a brand-new product that run creates the repo in the org through the access layer, creates a linked Projects board, writes `sdlc.yaml` as the first commit, and records whether the Cody and Rev apps can see the repo. The portal does not create repos or boards, and it never takes a pasted key. Flo's GitHub App needs Administration (write) on the org, Organization projects (write), and Contents (write). The product record shows Flo's progress and result, or a plain failure. Tracked in [#5](https://github.com/BeerCanLabs/bcl-fleet/issues/5), [#27](https://github.com/BeerCanLabs/bcl-fleet/issues/27) and [#29](https://github.com/BeerCanLabs/bcl-fleet/issues/29).
   Before a brand-new product is planned, the fleet admin settings must include company name, cloud target, region
   and environment, and the new-product GitHub and board rules. If one is missing, setup names that setting instead
   of failing silently. The new-product plan uses the saved values.

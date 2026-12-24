@@ -74,7 +74,7 @@ export function newProductPlan(saved: FleetAdminSettings, input: NewProductPlanI
     ? 'a GitHub Projects board "' + title + '" in ' + p.github_org
       + (p.board_template_project ? ', copied from ' + p.board_template_project : (p.board_columns.length ? ', with columns ' + p.board_columns.join(', ') : ''))
       + ', linked to the repo'
-    : 'a Jira project with key ' + title + ' (Jira is saved as the backlog tool, but Flow creates a GitHub Projects board for a brand-new product today; creating a Jira project is not built yet)';
+    : 'a Jira project with key ' + title + ' (Jira is saved as the backlog tool, but Flo creates a GitHub Projects board for a brand-new product today; creating a Jira project is not built yet)';
 
   return {
     configured: true,

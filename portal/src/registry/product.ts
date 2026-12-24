@@ -53,11 +53,11 @@ export interface FlowRunRecord {
   startedBy: string;
   /**
    * 'onboarding': the run Save started to onboard a brand-new product (#202). The portal records it as succeeded only
-   * when Flow's result names the planned repo, a board in its org and the sdlc.yaml commit (#203).
+   * when Flo's result names the planned repo, a board in its org and the sdlc.yaml commit (#203).
    * 'map-handoff': the run the owner's go on an approved map started. It is never checked as onboarding.
    */
   purpose?: 'onboarding' | 'map-handoff';
-  /** An onboarding run's plan (set at start) and Flow's report (read from the full result when the run finished). */
+  /** An onboarding run's plan (set at start) and Flo's report (read from the full result when the run finished). */
   onboarding?: FlowOnboardingRecord;
 }
 
@@ -87,7 +87,7 @@ export interface Product extends RegistrationInput {
   sdlcCommit?: string;
   /** Whether the Cody and Rev apps can see the product repo. */
   appVisibility?: AppVisibilityRecord;
-  /** Flow run started when the product was saved. */
+  /** Flo run started when the product was saved. */
   flowRun?: FlowRunRecord;
   team: TeamMember[];
 }
@@ -271,7 +271,7 @@ export class InMemoryProductRegistry implements ProductRegistry {
     return next;
   }
 
-  /** Claims the repo Flow created for a saved brand-new product. */
+  /** Claims the repo Flo created for a saved brand-new product. */
   async claimRepo(productId: string, repo: string): Promise<Product> {
     assertNoSecrets({ repo });
     const current = this.products.get(productId);

@@ -7,7 +7,7 @@ import { FakeFactory, type FakeFactoryOptions } from '../../installer/test/fake-
 
 const SIX = ['acme-flow', 'acme-archie', 'acme-cody', 'acme-rev', 'acme-tessa', 'acme-thanos'];
 const NAMES = [
-  'Flow (Fleet Scrum Master)',
+  'Flo (Fleet Scrum Master)',
   'Archie (Fleet Architect)',
   'Cody (Fleet Software Engineer)',
   'Rev (Fleet Code Reviewer)',
@@ -142,7 +142,7 @@ test('lists agents from an earlier install, including an earlier Finley fleet ag
   await withFactory({
     registryExtra: [
       { id: 'finley', name: 'Chuck Finley', houseStaff: true },
-      { id: 'acme-conductor', name: 'Flow (Fleet Scrum Master)' },
+      { id: 'acme-conductor', name: 'Flo (Fleet Scrum Master)' },
       { id: 'acme-finops', name: 'Finley (Fleet FinOps)' },
     ],
   }, async (url, factory) => {

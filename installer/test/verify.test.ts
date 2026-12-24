@@ -6,7 +6,7 @@ import { verifyFleet } from '../src/verify.ts';
 import { parseAnswers } from '../src/prompts.ts';
 import { sampleAnswers, withFactory } from './helpers.ts';
 
-test('verification wakes agents, checks Flow reach, and completes a smoke review', async () => {
+test('verification wakes agents, checks Flo reach, and completes a smoke review', async () => {
   await withFactory({}, async (factory) => {
     for (const id of ['acme-flow', 'acme-cody', 'acme-rev']) {
       factory.agents.set(id, { id, policy: {}, models: { models: [] }, skills: [], credentials: [] });

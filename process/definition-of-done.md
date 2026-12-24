@@ -1,7 +1,7 @@
 <!-- rule-owner: agent -->
 # Definition of Done
 
-A story is Done only when **all** of the items that apply hold. Flow checks them after merge (and after deploy, when
+A story is Done only when **all** of the items that apply hold. Flo checks them after merge (and after deploy, when
 the product deploys); any failure reopens the story.
 
 The question is whether the product **has a deploy environment at all**, not whether it skips a step.
@@ -22,9 +22,9 @@ future capability, explicitly out of v1.**
    blockers. Open owner questions do not keep a story from Done; they stay on the digest for a person
    ([review-loop.md](review-loop.md)).
 3. **CI green** on the PR head that merged, and the default branch is not red after the merge.
-4. **Merged** by Flow at the reviewed head SHA.
+4. **Merged** by Flo at the reviewed head SHA.
 5. **Deployed** (only if `deploy.enabled`). The merge deployed to `deploy.environment`, and the smoke check passed
-   there. A failed deploy or smoke check means the story is not Done: Flow reopens it and files a fix-forward or
+   there. A failed deploy or smoke check means the story is not Done: Flo reopens it and files a fix-forward or
    revert story.
 6. **Docs updated** where behavior changed (user docs, runbook, or API reference).
 7. **No secret** in the diff, PR text, comments, logs or memory (secrets scan green). See [secrets-rule.md](secrets-rule.md).

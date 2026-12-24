@@ -9,7 +9,7 @@ import { installFleet } from '../../fleet/install.ts';
 import { FakeFactory } from './fake-factory.ts';
 import { tempHome } from './helpers.ts';
 
-test('the definition gives Archie the intent-map skill, and Flow keeps epic-map (and onboard-product)', () => {
+test('the definition gives Archie the intent-map skill, and Flo keeps epic-map (and onboard-product)', () => {
   for (const def of [buildDefinition({ version: '0.1.0', commit: 'abcdef1' }), loadPublishedDefinition('0.1.0')]) {
     const archie = def.roles.find((r) => r.role === 'archie')!;
     assert.deepEqual(archie.skills, [{ id: 'intent-map', version: '3.0.0' }]);

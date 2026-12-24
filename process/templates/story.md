@@ -1,5 +1,5 @@
 ---
-# Machine-readable header. Flow and Cody parse this block; schema: story.schema.json.
+# Machine-readable header. Flo and Cody parse this block; schema: story.schema.json.
 # Replace every <...>. Keep the keys. Lens answers may be short, but none may be empty.
 kind: story
 template: story-v1

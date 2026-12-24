@@ -273,7 +273,7 @@ test('PORTAL_FLEET_COMPANY names agents the factory does not list, and installat
 test('agents registered under another company slug are found by the -<role> ending', async () => {
   await run({ company: 'zeta' }, (item) => {
     assert.equal(item.state, 'ready', item.detail);
-    assert.match(item.detail, /Flow zeta-flow/);
+    assert.match(item.detail, /Flo zeta-flow/);
   });
 });
 

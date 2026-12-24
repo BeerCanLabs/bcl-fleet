@@ -7,7 +7,7 @@
 // With --product, Tessa tests the test environment Thanos deployed for that product (docs/thanos-environments.md
 // section 6) instead of a preview URL given by hand, and fails every criterion, saying why, when no matching
 // environment is recorded.
-// Prints the contract qa-result and Flow's gate decision. Never prints a token.
+// Prints the contract qa-result and Flo's gate decision. Never prints a token.
 
 import { mkdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
