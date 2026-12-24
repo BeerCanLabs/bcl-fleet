@@ -84,5 +84,5 @@ change to the goal, criteria or scope after signing needs new signatures. Cody s
 
 change to the goal, criteria or scope after signing needs new signatures.
 
-If fleet setup turned the DRAFT add-on on, each epic also records the architecture check against DRAFT, with gaps
-listed. If the company chose no DRAFT, that rule is not part of your Definition of Ready.
+Each epic also records the architecture check against DRAFT, the company's architecture catalog, with gaps listed.
+DRAFT is part of every fleet, so this rule is always in your Definition of Ready.

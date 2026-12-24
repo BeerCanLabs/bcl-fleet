@@ -32,10 +32,10 @@ Not for product teams.
    Settings hold names and rules only. Never put a key, token or other secret in them. Thanos, the fleet's
    CloudOps agent, provisions the cloud infrastructure a product needs, using cloud credentials and an environment
    where he can create it (possibly per product). See [ga.md](../ga.md). Today no code creates infrastructure.
-7. **DRAFT add-on.** During fleet setup, answer whether the company uses DRAFT (already adopted, want to adopt, or
-   no DRAFT). Already adopted: name the drafting table repository. Want to adopt: setup pulls in the DRAFT
-   installation. No DRAFT: the add-on stays off and the DRAFT rule is absent from the Definition of Ready and the
-   working agreement. A deployment that already uses DRAFT keeps the architecture check by turning the add-on on
+7. **DRAFT add-on (required).** The fleet uses DRAFT by design, even when the company does not use it yet. During
+   fleet setup, answer whether DRAFT is already installed in the company's drafting table (already adopted: name
+   the drafting table repository) or not yet (want to adopt: setup pulls in the DRAFT installation). There is no
+   "no DRAFT" answer. A deployment that already uses DRAFT keeps the architecture check by turning the add-on on
    (`--keep-existing-draft`). See [fleet-installer.md](../fleet-installer.md).
 8. **One install path.** There is one install path ([install-path.md](install-path.md)). It installs six agents:
    Flow (Fleet Scrum Master), Archie (Fleet Architect), Cody (Fleet Software Engineer), Rev (Fleet Code Reviewer),
