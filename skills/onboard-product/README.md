@@ -7,21 +7,25 @@ board columns, board template, base branch and the exact `sdlc.yaml` text. Flow 
 
 Flow calls the tools in this order:
 
-1. `create_product_repo` `{org, name, visibility, description, template?}`: `POST /orgs/{org}/repos`, or
-   `POST /repos/{template}/generate` when a template repo is set. A repo of that name that already exists is read and
-   returned with `existed: true`.
-2. `create_linked_board` `{org, repo, title, columns[], template_project?}`: finds or creates (or copies from the
-   template board) a Projects v2 board with that title, sets its Status options to the columns, and links it to the
-   repo. A board with that title already linked to the repo is returned with `existed: true`.
+1. `create_product_repo` `{org, name, visibility, description, template?, base_branch?}`: `POST /orgs/{org}/repos`
+   (with `auto_init: true`, so the default branch exists), or `POST /repos/{template}/generate` when a template repo
+   is set. A repo of that name that already exists is read and returned with `existed: true` and a note saying Flow
+   did not create it. When the repo's default branch is not `base_branch`, it answers `base_branch_mismatch` plainly.
+2. `create_linked_board` `{org, repo, title, columns[], template_project?}`: reuses a board with that title only when
+   it is already linked to the repo (`existed: true`). Otherwise it creates one already linked to the repo (or copies
+   the template board and links it). A board elsewhere in the org with the same title is never touched. It sets the
+   Status options to the columns; options that stay keep their ids.
 3. `commit_sdlc_yaml` `{repo, branch, content, message, board}`: writes `sdlc.yaml` with
    `PUT /repos/{repo}/contents/sdlc.yaml`. The portal writes `__board__` where the board goes, because the board does
    not exist yet when the portal builds the file; the tool puts the board (`org/projects/N`) there. An identical file
-   is left alone and the commit that wrote it is returned.
+   is left alone and the commit that wrote it is returned. A different `sdlc.yaml` already in the repo is never
+   overwritten (`sdlc_yaml_exists`). A branch that does not exist is not committed to (`branch_not_found`). A repo
+   GitHub is still generating from a template is waited for briefly (about 7 seconds).
 
 Flow then ends its final answer with one fenced json block:
 
 ```json
-{"onboarding": {"repo": "acme/acme-widgets", "board": "acme/projects/7", "boardUrl": "https://github.com/orgs/acme/projects/7", "sdlcCommit": "<sha>"}}
+{"onboarding": {"repo": "acme/acme-widgets", "repoExisted": false, "board": "acme/projects/7", "boardUrl": "https://github.com/orgs/acme/projects/7", "sdlcCommit": "<sha>"}}
 ```
 
 The portal records onboarding as done only when that block names the repo, the board and the commit. Otherwise the

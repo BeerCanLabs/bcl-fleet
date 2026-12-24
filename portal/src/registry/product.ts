@@ -53,9 +53,25 @@ export interface FlowRunRecord {
   startedBy: string;
   /**
    * 'onboarding': the run Save started to onboard a brand-new product (#202). The portal records it as succeeded only
-   * when Flow's result names the repo, the board and the sdlc.yaml commit (#203).
+   * when Flow's result names the planned repo, a board in its org and the sdlc.yaml commit (#203).
+   * 'map-handoff': the run the owner's go on an approved map started. It is never checked as onboarding.
    */
-  purpose?: 'onboarding';
+  purpose?: 'onboarding' | 'map-handoff';
+  /** An onboarding run's plan (set at start) and Flow's report (read from the full result when the run finished). */
+  onboarding?: FlowOnboardingRecord;
+}
+
+export interface FlowOnboardingReport {
+  repo?: string;
+  board?: string;
+  boardUrl?: string;
+  sdlcCommit?: string;
+  repoExisted?: boolean;
+}
+
+export interface FlowOnboardingRecord {
+  planned?: { org: string; repo: string; boardTitle: string };
+  report?: FlowOnboardingReport;
 }
 
 export interface Product extends RegistrationInput {

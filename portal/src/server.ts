@@ -114,7 +114,7 @@ interface BillingStoreLike {
   putRun(run: { runId: string; productId: string; startedAt: string }): Promise<unknown>;
 }
 import { LocalFlowRunner, type FlowRunner } from './setup/flow-run.ts';
-import { FactoryFlowRunner, flowAgentIdFromEnv, isFactoryFlowRunner, isOnboarded } from './setup/factory-flow.ts';
+import { FactoryFlowRunner, flowAgentIdFromEnv, isFactoryFlowRunner, needsOnboardingCheck } from './setup/factory-flow.ts';
 import { agentIdIsExplicit } from './setup/installed-agent.ts';
 import type { RepoVisibility } from '../../access/interface.ts';
 import { type FleetAdminSettings } from './admin/schema.ts';
@@ -1136,7 +1136,7 @@ export function createPortal(deps: PortalDeps) {
       // A product's Flow run as it stands now, refreshed from the harness while it is still going.
       const withFreshFlowRun = async (saved: Product, signedIn: PortalSession): Promise<Product> => {
         // #203: a brand-new product's run shown as succeeded is checked against what onboarding promised.
-        const unconfirmed = saved.kind === 'new' && saved.flowRun?.state === 'succeeded' && !isOnboarded(saved);
+        const unconfirmed = needsOnboardingCheck(saved);
         if (flowRunner.refreshRun && saved.flowRun?.runId && (saved.flowRun.state === 'queued' || saved.flowRun.state === 'running' || unconfirmed)) {
           const fresh = await flowRunner.refreshRun(saved.flowRun, { principal: signedIn.principal, sessionId: signedIn.id }, saved);
           if (fresh !== saved.flowRun) {

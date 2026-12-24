@@ -31,7 +31,9 @@ class FakeGitHub:
         self.commits = {}  # (repo, path) -> commit sha
         self.refuse_repo_create = None  # status to answer POST /orgs/{org}/repos with
         self.refuse_graphql = None
+        self.not_ready = {}  # full name -> how many more branch reads answer 404 (a repo GitHub is still generating)
         self.next_number = 1
+        self.generate_delay = 0
         self.seq = 0
         fake = self
 
@@ -40,7 +42,7 @@ class FakeGitHub:
                 pass
 
             def _send(self, status, body):
-                raw = json.dumps(body).encode("utf-8")
+                raw = json.dumps(body, default=sorted).encode("utf-8")
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(raw)))
@@ -67,11 +69,11 @@ class FakeGitHub:
         self.seq += 1
         return f"{self.seq:040x}"
 
-    def add_repo(self, full, size=0):
+    def add_repo(self, full, size=0, default_branch="main"):
         org, name = full.split("/")
         self.repos[full] = {
-            "full_name": full, "html_url": f"https://github.com/{full}", "default_branch": "main",
-            "node_id": f"R_{name}", "private": True, "visibility": "private", "size": size,
+            "full_name": full, "html_url": f"https://github.com/{full}", "default_branch": default_branch,
+            "node_id": f"R_{name}", "private": True, "visibility": "private", "size": size, "branches": {default_branch},
         }
         return self.repos[full]
 
@@ -95,6 +97,7 @@ class FakeGitHub:
                 return 422, {"message": "Repository creation failed.", "errors": [{"message": "name already exists on this account"}]}
             repo = self.add_repo(full)
             repo["visibility"] = body.get("visibility", "private")
+            repo["auto_init"] = body.get("auto_init")
             return 201, repo
         m = re.match(r"^/repos/([^/]+/[^/]+)/generate$", path)
         if method == "POST" and m:
@@ -103,7 +106,19 @@ class FakeGitHub:
             full = f"{body['owner']}/{body['name']}"
             if full in self.repos:
                 return 422, {"message": "Name already exists on this account"}
-            return 201, self.add_repo(full, size=5)
+            src = self.repos[m.group(1)]
+            repo = self.add_repo(full, size=5, default_branch=src["default_branch"])
+            self.not_ready[full] = self.generate_delay
+            return 201, repo
+        m = re.match(r"^/repos/([^/]+/[^/]+)/branches/([^/]+)$", path)
+        if method == "GET" and m:
+            repo = self.repos.get(m.group(1))
+            if not repo:
+                return 404, {"message": "Not Found"}
+            if self.not_ready.get(m.group(1)):
+                self.not_ready[m.group(1)] -= 1
+                return 404, {"message": "Branch not found"}
+            return (200, {"name": m.group(2)}) if m.group(2) in repo["branches"] else (404, {"message": "Branch not found"})
         m = re.match(r"^/repos/([^/]+/[^/]+)/contents/sdlc\.yaml$", path)
         if m:
             repo = m.group(1)
@@ -118,6 +133,8 @@ class FakeGitHub:
             if method == "PUT":
                 branch = body.get("branch", "main")
                 have = self.files.get((repo, branch))
+                if have and not body.get("sha"):
+                    return 422, {"message": "Invalid request. \"sha\" wasn't supplied."}
                 if have and body.get("sha") != have[1]:
                     return 409, {"message": "sdlc.yaml does not match"}
                 if not have and body.get("sha"):
@@ -148,14 +165,14 @@ class FakeGitHub:
                 return 200, {"data": {"repository": None}, "errors": [{"type": "NOT_FOUND", "message": "Could not resolve to a Repository"}]}
             nodes = [self.view(p) for p in self.projects.values() if repo["node_id"] in p["linked"]]
             return 200, {"data": {"repository": {"id": repo["node_id"], "projectsV2": {"nodes": nodes}}}}
-        if q.startswith("query($l:String!,$q:String!){organization"):
-            nodes = [self.view(p) for p in self.projects.values() if p["org"] == v["l"] and v["q"] in p["title"]]
-            return 200, {"data": {"organization": {"id": f"O_{v['l']}", "projectsV2": {"nodes": nodes}}}}
+        if q.startswith("query($l:String!){organization"):
+            return 200, {"data": {"organization": {"id": f"O_{v['l']}"}}}
         if q.startswith("query($l:String!,$n:Int!)"):
             p = next((p for p in self.projects.values() if p["org"] == v["l"] and p["number"] == v["n"]), None)
             return 200, {"data": {"organization": {"projectV2": {"id": p["id"]} if p else None}}}
         if "createProjectV2" in q:
             p = self.add_project(v["o"][2:], v["t"])
+            p["linked"].add(v["r"])
             return 200, {"data": {"createProjectV2": {"projectV2": self.view(p)}}}
         if "copyProjectV2" in q:
             src = self.projects[v["p"]]
@@ -190,6 +207,8 @@ def call(tool_name, **arguments):
 
 class OnboardProductSkillTest(unittest.TestCase):
     def setUp(self):
+        self.delays = onboard_product.RETRY_DELAYS
+        onboard_product.RETRY_DELAYS = (0.01, 0.01, 0.01, 0.01)
         self.gh = FakeGitHub()
         self.gh.thread.start()
         self.env = {k: os.environ.get(k) for k in ("GITHUB_BASE_URL", "FACTORY_RUN_TOKEN")}
@@ -197,6 +216,7 @@ class OnboardProductSkillTest(unittest.TestCase):
         os.environ["FACTORY_RUN_TOKEN"] = RUN_TOKEN
 
     def tearDown(self):
+        onboard_product.RETRY_DELAYS = self.delays
         self.gh.server.shutdown()
         self.gh.server.server_close()
         for k, v in self.env.items():
@@ -235,7 +255,7 @@ class OnboardProductSkillTest(unittest.TestCase):
         c = self.gh.calls[0]
         self.assertEqual((c["method"], c["path"]), ("POST", "/orgs/acme/repos"))
         self.assertEqual(c["headers"]["authorization"], f"Bearer {RUN_TOKEN}")
-        self.assertEqual(c["body"], {"name": "acme-widgets", "description": "Widgets", "private": True, "visibility": "private", "auto_init": False})
+        self.assertEqual(c["body"], {"name": "acme-widgets", "description": "Widgets", "private": True, "visibility": "private", "auto_init": True})
         self.assertNotIn(RUN_TOKEN, json.dumps(out))
 
     def test_an_existing_repo_is_returned_with_existed_true(self):
@@ -244,6 +264,18 @@ class OnboardProductSkillTest(unittest.TestCase):
         self.assertTrue(out["ok"], out)
         self.assertTrue(out["existed"])
         self.assertEqual(out["repo"]["fullName"], "acme/acme-widgets")
+        self.assertIn("already existed, so Flow did not create it", out["note"])
+        self.assertIn("never overwrites a different one", out["note"])
+
+    def test_a_default_branch_other_than_the_base_branch_is_reported_plainly(self):
+        self.gh.add_repo("acme/template-service", size=10, default_branch="master")
+        out = call("create_product_repo", org="acme", name="acme-widgets", visibility="private", template="acme/template-service", base_branch="main")
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["error"], "base_branch_mismatch")
+        self.assertEqual(out["repo"]["fullName"], "acme/acme-widgets")
+        self.assertEqual(out["reason"], "acme/acme-widgets's default branch is master, but fleet configuration says the base branch is main. sdlc.yaml was not committed. Set the base branch to master in fleet configuration, or create main in acme/acme-widgets, then start Flow again.")
+        ok = call("create_product_repo", org="acme", name="other", visibility="private", base_branch="main")
+        self.assertTrue(ok["ok"], ok)
 
     def test_from_a_template_repo(self):
         self.gh.add_repo("acme/template-service", size=10)
@@ -306,13 +338,23 @@ class OnboardProductSkillTest(unittest.TestCase):
         # Columns already right: no second update.
         self.assertEqual(sum(1 for c in self.gh.calls if "updateProjectV2Field" in c["body"]["query"]), 1)
 
-    def test_an_unlinked_board_with_that_title_is_reused_and_linked(self):
+    def test_an_unlinked_org_board_with_that_title_is_never_touched(self):
         self.gh.add_repo("acme/acme-widgets")
         p = self.gh.add_project("acme", "Acme Widgets", ["Todo", "Done"])
         out = call("create_linked_board", org="acme", repo="acme/acme-widgets", title="Acme Widgets", columns=["Done", "Ready"])
+        self.assertTrue(out["ok"], out)
+        self.assertFalse(out["existed"])
+        self.assertNotEqual(out["board"]["id"], p["id"])
+        self.assertEqual(p["linked"], set())
+        self.assertEqual([o["name"] for o in p["options"]], ["Todo", "Done"])
+
+    def test_a_linked_board_keeps_its_option_ids_when_columns_change(self):
+        self.gh.add_repo("acme/acme-widgets")
+        p = self.gh.add_project("acme", "Acme Widgets", ["Todo", "Done"])
+        p["linked"].add("R_acme-widgets")
+        out = call("create_linked_board", org="acme", repo="acme/acme-widgets", title="Acme Widgets", columns=["Done", "Ready"])
         self.assertTrue(out["existed"])
         self.assertEqual(out["board"]["id"], p["id"])
-        self.assertIn("R_acme-widgets", p["linked"])
         self.assertEqual([(o["id"], o["name"]) for o in p["options"]], [("o1", "Done"), ("n1", "Ready")])
 
     def test_copies_a_template_board(self):
@@ -346,7 +388,7 @@ class OnboardProductSkillTest(unittest.TestCase):
         self.assertNotIn("sha", put["body"])
         self.assertEqual(put["body"]["branch"], "main")
 
-    def test_identical_content_is_a_no_op_and_changed_content_sends_the_sha(self):
+    def test_identical_content_is_a_no_op_and_a_different_sdlc_yaml_is_never_overwritten(self):
         self.gh.add_repo("acme/acme-widgets")
         first = call("commit_sdlc_yaml", repo="acme/acme-widgets", branch="main", content="a: 1\n", message="m")
         again = call("commit_sdlc_yaml", repo="acme/acme-widgets", branch="main", content="a: 1\n", message="m")
@@ -354,9 +396,25 @@ class OnboardProductSkillTest(unittest.TestCase):
         self.assertEqual(again["commit"], first["commit"])
         self.assertEqual(sum(1 for c in self.gh.calls if c["method"] == "PUT"), 1)
         changed = call("commit_sdlc_yaml", repo="acme/acme-widgets", branch="main", content="a: 2\n", message="m")
-        self.assertFalse(changed["unchanged"])
-        put = [c for c in self.gh.calls if c["method"] == "PUT"][-1]
-        self.assertEqual(put["body"]["sha"], first["blob"])
+        self.assertFalse(changed["ok"])
+        self.assertEqual(changed["error"], "sdlc_yaml_exists")
+        self.assertEqual(changed["reason"], "acme/acme-widgets already has a different sdlc.yaml on main, so Flow did not overwrite it. A person who owns acme/acme-widgets decides: remove it, or make it match the portal's, then start Flow again.")
+        self.assertEqual(sum(1 for c in self.gh.calls if c["method"] == "PUT"), 1)
+        self.assertEqual(self.gh.files[("acme/acme-widgets", "main")][0], "a: 1\n")
+
+    def test_a_repo_still_being_generated_is_waited_for_briefly(self):
+        self.gh.add_repo("acme/template-service", size=10)
+        self.gh.generate_delay = 2
+        call("create_product_repo", org="acme", name="acme-widgets", visibility="private", template="acme/template-service")
+        out = call("commit_sdlc_yaml", repo="acme/acme-widgets", branch="main", content="a: 1\n", message="m")
+        self.assertTrue(out["ok"], out)
+
+    def test_a_branch_that_does_not_exist_is_not_committed_to(self):
+        self.gh.add_repo("acme/acme-widgets", default_branch="master")
+        out = call("commit_sdlc_yaml", repo="acme/acme-widgets", branch="main", content="a: 1\n", message="m")
+        self.assertEqual(out["error"], "branch_not_found")
+        self.assertEqual(out["reason"], "acme/acme-widgets has no branch main (its default branch is master), so sdlc.yaml was not committed. Set the base branch in fleet configuration, or create main, then start Flow again.")
+        self.assertFalse(any(c["method"] == "PUT" for c in self.gh.calls))
 
     def test_board_placeholder_needs_a_board_and_secrets_are_refused(self):
         self.gh.add_repo("acme/acme-widgets")

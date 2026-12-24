@@ -9,24 +9,27 @@ needs:
     secrets: []
   models: none
 tools:
-  create_product_repo:  { inputs: { required: [org, name, visibility], optional: [description, template, dryRun] }, outputs: { required: [ok, existed, repo] } }
+  create_product_repo:  { inputs: { required: [org, name, visibility], optional: [description, template, base_branch, dryRun] }, outputs: { required: [ok, existed, repo], optional: [note] } }
   create_linked_board:  { inputs: { required: [org, repo, title], optional: [columns, template_project, dryRun] }, outputs: { required: [ok, existed, board] } }
   commit_sdlc_yaml:     { inputs: { required: [repo, content, message], optional: [branch, board, dryRun] }, outputs: { required: [ok, unchanged, commit] } }
 order:
-  - create_product_repo with onboarding.org, onboarding.repoName, onboarding.visibility, onboarding.description and onboarding.template
+  - create_product_repo with onboarding.org, onboarding.repoName, onboarding.visibility, onboarding.description, onboarding.template and base_branch onboarding.baseBranch
   - create_linked_board with onboarding.org, the repo's fullName, onboarding.boardTitle, onboarding.boardColumns and onboarding.boardTemplate
   - commit_sdlc_yaml with the repo's fullName, onboarding.baseBranch, onboarding.sdlcYaml unchanged, onboarding.commitMessage and the board's board
-  - end the final answer with one fenced json block {"onboarding": {"repo", "board", "boardUrl", "sdlcCommit"}} from the three results
+  - end the final answer with one fenced json block {"onboarding": {"repo", "repoExisted", "board", "boardUrl", "sdlcCommit"}} from the three results
 rules:
   - use only the values in the wake's onboarding object; never invent a repo name, board title, column or sdlc.yaml line
   - pass onboarding.sdlcYaml to commit_sdlc_yaml exactly as given; the tool replaces __board__ with the board
   - a tool that answers ok false stops onboarding; report its reason plainly and do not report that step as done
   - never report a repo, board or commit a tool did not return
-  - calling a tool again is safe: an existing repo, a board already linked with that title, or an identical sdlc.yaml is returned as it is
+  - calling a tool again is safe: an existing repo (with a note that Flow did not create it), a board already linked to the repo with that title, or an identical sdlc.yaml is returned as it is
+  - a board that is not linked to the repo is never touched, even with the same title; a new board is made, created already linked
+  - a different sdlc.yaml already in the repo is never overwritten (sdlc_yaml_exists); a person who owns the repo decides
+  - a repo whose default branch is not the base branch is reported (base_branch_mismatch) and nothing is committed to a branch that does not exist (branch_not_found)
 side_effects:
   - creates a repo in the organization (POST /orgs/{org}/repos, or POST /repos/{template}/generate)
   - creates or copies a Projects v2 board, sets its Status options, links it to the repo
   - commits sdlc.yaml to the repo (PUT /repos/{repo}/contents/sdlc.yaml)
-idempotency: a repo name that already exists is read and returned with existed true; a board with the same title linked to the repo (or in the org) is reused; an identical sdlc.yaml is not committed again
-errors: [input_invalid, github_not_configured, github_unreachable, app_cannot_create_repos, template_not_found, repo_not_created, repo_not_found, app_cannot_use_boards, board_not_created, board_not_linked, app_cannot_write, commit_refused, commit_conflict, secret_rejected, github_failed]
+idempotency: a repo name that already exists is read and returned with existed true and a note; a board with the same title linked to the repo is reused; an identical sdlc.yaml is not committed again
+errors: [input_invalid, github_not_configured, github_unreachable, app_cannot_create_repos, template_not_found, repo_not_created, base_branch_mismatch, branch_not_found, sdlc_yaml_exists, repo_not_found, app_cannot_use_boards, board_not_created, board_not_linked, app_cannot_write, commit_refused, commit_conflict, secret_rejected, github_failed]
 reference_implementation: access/create-repo.ts, access/create-board.ts, access/first-commit.ts (the portal's local stand-in)

@@ -2,7 +2,7 @@
 // (docs/flow-handoff.md, #105, #29). The portal wakes Flow with the signed-in person's own factory
 // authorization. It never creates repos or boards, never stores a token on a record, and never does Flow's work.
 
-import type { FlowRunRecord, InMemoryProductRegistry, Product } from '../registry/product.ts';
+import type { FlowOnboardingReport, FlowRunRecord, InMemoryProductRegistry, Product } from '../registry/product.ts';
 import type { FactoryGrant, SessionStore } from '../session.ts';
 import type { FlowRunner, FlowRunAuthorization, MapHandoffInput, StartFlowRunInput } from './flow-run.ts';
 import { FlowRunError } from './flow-run.ts';
@@ -102,18 +102,18 @@ export function onboardingInput(p: Product, defaults: NewProductDefaults):
   };
 }
 
-const ONBOARDING_ANSWER = '{"onboarding": {"repo": "<owner/name>", "board": "<org/projects/N>", "boardUrl": "<board url>", "sdlcCommit": "<commit sha>"}}';
+const ONBOARDING_ANSWER = '{"onboarding": {"repo": "<owner/name>", "repoExisted": <true|false>, "board": "<org/projects/N>", "boardUrl": "<board url>", "sdlcCommit": "<commit sha>"}}';
 
 function onboardingMessage(by: string, name: string): string {
   return `${by} saved the brand-new product ${name} in the Product Portal. Onboard it for the fleet with the onboard-product skill, ` +
-    'using only the values in onboarding: call create_product_repo (org, name: repoName, visibility, description, template), ' +
+    'using only the values in onboarding: call create_product_repo (org, name: repoName, visibility, description, template, base_branch: baseBranch), ' +
     'then create_linked_board (org, repo: the fullName it returned, title: boardTitle, columns: boardColumns, template_project: boardTemplate), ' +
     'then commit_sdlc_yaml (repo, branch: baseBranch, content: sdlcYaml exactly as given, message: commitMessage, board: the board it returned). ' +
     'If a tool answers ok: false, stop and say its reason plainly. ' +
     `End your final answer with one fenced json block, ${ONBOARDING_ANSWER}, holding only values the tools returned.`;
 }
 
-export interface OnboardingReport { repo?: string; board?: string; boardUrl?: string; sdlcCommit?: string }
+export type OnboardingReport = FlowOnboardingReport;
 
 /** Flow's onboarding answer: the last json object in its result that names onboarding (or repo/board/sdlcCommit). */
 export function onboardingReport(result: unknown): OnboardingReport {
@@ -123,7 +123,10 @@ export function onboardingReport(result: unknown): OnboardingReport {
     const src = Object.keys(inner).length ? inner : o;
     const str = (k: string) => typeof src[k] === 'string' && (src[k] as string).trim() ? (src[k] as string).trim() : undefined;
     const r: OnboardingReport = { repo: str('repo'), board: str('board'), boardUrl: str('boardUrl'), sdlcCommit: str('sdlcCommit') };
-    return r.repo || r.board || r.sdlcCommit ? r : null;
+    if (!(r.repo || r.board || r.sdlcCommit)) return null;
+    for (const k of Object.keys(r) as Array<keyof OnboardingReport>) if (r[k] === undefined) delete r[k];
+    if (typeof src.repoExisted === 'boolean') r.repoExisted = src.repoExisted;
+    return r;
   };
   if (result && typeof result === 'object') return pick(result) ?? {};
   if (typeof result !== 'string' || !result.trim()) return {};
@@ -153,6 +156,17 @@ export function isOnboarded(p: Product): boolean {
   return Boolean(p.repos?.length && p.board && p.sdlcCommit);
 }
 
+/**
+ * #203: the product's recorded run is an onboarding run that says succeeded while the product is not onboarded, so it
+ * is checked against what onboarding promised. A map-handoff run never is. A run recorded before runs had a purpose
+ * is checked only on a brand-new product that has no repo yet.
+ */
+export function needsOnboardingCheck(p: Product): boolean {
+  const r = p.flowRun;
+  if (p.kind !== 'new' || !r?.runId || r.state !== 'succeeded' || isOnboarded(p)) return false;
+  return r.purpose === 'onboarding' || (r.purpose === undefined && !(p.repos?.length));
+}
+
 function listOf(parts: string[]): string {
   return parts.length <= 1 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 }
@@ -169,7 +183,9 @@ export function applyRunState(current: FlowRunRecord, run: Record<string, unknow
   if (state === 'DONE') {
     const result = run.result;
     const text = typeof result === 'string' ? result : result && typeof result === 'object' ? JSON.stringify(result) : '';
-    return { ...base, state: 'succeeded', progress: `Flow's run ${id} in the factory finished.`, ...(text ? { result: text.slice(0, 2000) } : {}) };
+    // An onboarding run's report is read from the whole result before it is cut: Flow's json block comes last.
+    const onboarding = current.purpose === 'onboarding' ? { onboarding: { ...current.onboarding, report: onboardingReport(result) } } : {};
+    return { ...base, state: 'succeeded', progress: `Flow's run ${id} in the factory finished.`, ...(text ? { result: text.slice(0, 2000) } : {}), ...onboarding };
   }
   if (END_FAILED.has(state)) {
     const err = typeof run.error === 'string' && run.error ? run.error : state;
@@ -266,7 +282,7 @@ export class FactoryFlowRunner implements FlowRunner {
     return { runId, state: 'failed', progress, failure, startedBy };
   }
 
-  private async wake(auth: FlowRunAuthorization, input: Record<string, unknown>, what: 'start' | 'go'): Promise<FlowRunRecord> {
+  private async wake(auth: FlowRunAuthorization, input: Record<string, unknown>, what: 'start' | 'go', extra: Partial<FlowRunRecord> = {}): Promise<FlowRunRecord> {
     const by = auth.principal;
     let flow = this.flowAgentId;
     const again = what === 'go' ? 'tell Flow to go' : 'save the product again';
@@ -299,8 +315,8 @@ export class FactoryFlowRunner implements FlowRunner {
       if (!runId) return this.failure(by, 'Flow was not started.', 'The factory accepted the start but returned no run id.');
       const state = String(b.state ?? '');
       const started: FlowRunRecord = state === 'QUEUED'
-        ? { runId, state: 'queued', progress: `Flow is queued in the factory (run ${runId}).`, startedBy: by }
-        : { runId, state: 'running', progress: `Flow started in the factory (run ${runId}).`, startedBy: by };
+        ? { runId, state: 'queued', progress: `Flow is queued in the factory (run ${runId}).`, startedBy: by, ...extra }
+        : { runId, state: 'running', progress: `Flow started in the factory (run ${runId}).`, startedBy: by, ...extra };
       return END_FAILED.has(state) || state === 'DONE' ? applyRunState(started, b, flow) : started;
     }
     if (res.status === 412 && typeof b.runId === 'string') {
@@ -342,10 +358,13 @@ export class FactoryFlowRunner implements FlowRunner {
         ? onboardingMessage(by, p.name)
         : `${by} saved the product ${p.name} in the Product Portal. Onboard it for the fleet.`,
     };
-    let run = await this.wake(input.authorization, payload, 'start');
+    const marks: Partial<FlowRunRecord> = onboarding
+      ? { purpose: 'onboarding', onboarding: { planned: { org: onboarding.org, repo: onboarding.repo, boardTitle: onboarding.boardTitle } } }
+      : {};
+    let run = await this.wake(input.authorization, payload, 'start', marks);
     if (onboarding) {
-      run = { ...run, purpose: 'onboarding' };
-      if (run.state === 'succeeded') run = await this.finishOnboarding(p, run, run.result);
+      run = { ...marks, ...run };
+      if (run.state === 'succeeded') run = await this.finishOnboarding(p, run);
     }
     await this.o.registry.recordFlowRun(p.productId, run);
     return run;
@@ -357,15 +376,24 @@ export class FactoryFlowRunner implements FlowRunner {
    * The portal cannot read GitHub on a factory, so it relies on Flow's structured answer, which holds only values the
    * onboard-product skill returned.
    */
-  private async finishOnboarding(p: Product, run: FlowRunRecord, result: unknown): Promise<FlowRunRecord> {
-    const got = onboardingReport(result);
+  private async finishOnboarding(p: Product, run: FlowRunRecord): Promise<FlowRunRecord> {
+    // The report read from the whole result when the run finished; a run recorded before that keeps only its result.
+    const got = run.onboarding?.report ?? onboardingReport(run.result);
+    const planned = run.onboarding?.planned;
     const id = run.runId;
-    const repo = got.repo && REPO_RE.test(got.repo) ? got.repo : '';
-    const org = repo ? repo.split('/')[0]!.toLowerCase() : '';
-    const board = got.board && BOARD_RE.exec(got.board)?.[1]?.toLowerCase() === org && org ? got.board : '';
-    const sdlcCommit = got.sdlcCommit && COMMIT_RE.test(got.sdlcCommit) ? got.sdlcCommit : '';
     const fail = (failure: string): FlowRunRecord =>
       ({ ...run, state: 'failed', progress: `Flow's run ${id} in the factory finished without onboarding ${p.name}.`, failure });
+    const repo = got.repo && REPO_RE.test(got.repo) ? got.repo : '';
+    if (repo && planned && repo.toLowerCase() !== planned.repo.toLowerCase()) {
+      return fail(`Flow's run ${id} in the factory reported the repo ${repo}, but onboarding asked for ${planned.repo} for ${p.name}, so nothing was recorded. Start Flow again.`);
+    }
+    const org = (planned?.org ?? (repo ? repo.split('/')[0]! : '')).toLowerCase();
+    const boardOrg = got.board ? BOARD_RE.exec(got.board)?.[1]?.toLowerCase() : undefined;
+    if (got.board && boardOrg && org && boardOrg !== org) {
+      return fail(`Flow's run ${id} in the factory reported the board ${got.board}, but the board must be in ${planned?.org ?? org} for ${p.name}, so nothing was recorded. Start Flow again.`);
+    }
+    const board = got.board && boardOrg && org ? got.board : '';
+    const sdlcCommit = got.sdlcCommit && COMMIT_RE.test(got.sdlcCommit) ? got.sdlcCommit : '';
     if (repo) {
       try {
         await this.o.registry.claimRepo(p.productId, repo);
@@ -380,7 +408,7 @@ export class FactoryFlowRunner implements FlowRunner {
       return {
         ...run,
         state: 'succeeded',
-        progress: `Flow's run ${id} in the factory onboarded ${p.name}: repo ${repo}, board ${board}, sdlc.yaml commit ${sdlcCommit.slice(0, 12)}.`,
+        progress: `Flow's run ${id} in the factory onboarded ${p.name}: repo ${repo}${got.repoExisted ? ' (it already existed; Flow did not create it)' : ''}, board ${board}, sdlc.yaml commit ${sdlcCommit.slice(0, 12)}.`,
       };
     }
     const missing = [
@@ -413,15 +441,15 @@ export class FactoryFlowRunner implements FlowRunner {
       message: `${input.authorization.principal} approved epic map ${input.mapId} revision ${input.revision} for ${p.name} and told Flow to go. ` +
         'Build and deploy the product from the approved map, using Cody, Rev, Thanos and Tessa.',
     };
-    return this.wake(input.authorization, payload, 'go');
+    return this.wake(input.authorization, payload, 'go', { purpose: 'map-handoff' });
   }
 
   /** Refresh a recorded factory run. Returns the record unchanged when it cannot be read. */
   async refreshRun(record: FlowRunRecord, auth: FlowRunAuthorization, product?: Product): Promise<FlowRunRecord> {
     // A brand-new product's onboarding run recorded as succeeded before #203, without the repo, board and commit, is
     // checked again from the result it recorded. A product that is onboarded is never re-checked.
-    if (product?.kind === 'new' && record.runId && record.state === 'succeeded' && !isOnboarded(product)) {
-      return this.finishOnboarding(product, { ...record, purpose: 'onboarding' }, record.result);
+    if (product && product.flowRun?.runId === record.runId && needsOnboardingCheck({ ...product, flowRun: record })) {
+      return this.finishOnboarding(product, { ...record, purpose: 'onboarding' });
     }
     if (!record.runId || record.state === 'succeeded' || record.state === 'failed') return record;
     const { grant } = this.grantFor(auth);
@@ -430,7 +458,7 @@ export class FactoryFlowRunner implements FlowRunner {
     if (!res || res.status !== 200) return record;
     const run = rec(res.body);
     const next = applyRunState(record, run, this.flowAgentId);
-    if (record.purpose === 'onboarding' && product?.kind === 'new' && next.state === 'succeeded') return this.finishOnboarding(product, next, run.result);
+    if (record.purpose === 'onboarding' && product?.kind === 'new' && next.state === 'succeeded') return this.finishOnboarding(product, next);
     return next;
   }
 }

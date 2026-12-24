@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from 'yaml';
-import { FactoryFlowRunner, SDLC_BOARD_PLACEHOLDER, onboardingInput, onboardingReport } from '../src/setup/factory-flow.ts';
+import { FactoryFlowRunner, SDLC_BOARD_PLACEHOLDER, needsOnboardingCheck, onboardingInput, onboardingReport } from '../src/setup/factory-flow.ts';
 import { InMemoryProductRegistry, type FlowRunRecord, type Product } from '../src/registry/product.ts';
 import { MemorySessionStore } from '../src/session.ts';
 import type { NewProductDefaults } from '../src/setup/new-product.ts';
@@ -87,7 +87,7 @@ test('the wake input carries the onboarding Flow needs, computed from fleet conf
   assert.equal(doc.product.backlog.board, SDLC_BOARD_PLACEHOLDER);
   assert.equal(doc.product.scope_id, 'brand-new-notes');
   assert.match(input.message, /onboard-product skill/);
-  assert.match(input.message, /create_product_repo.*then create_linked_board.*then commit_sdlc_yaml/);
+  assert.match(input.message, /create_product_repo \(.*base_branch: baseBranch\).*then create_linked_board.*then commit_sdlc_yaml/);
   assert.match(input.message, /"onboarding": \{"repo"/);
   assert.equal(input.fleetConfiguration.github_org, 'example-org');
 });
@@ -127,11 +127,56 @@ test('DONE with the repo, board and commit: they are recorded and the run succee
   assert.equal(again, product.flowRun);
 });
 
-test('a board in another org than the repo, or a malformed commit, is not accepted', async () => {
+test('a board in another org than the plan is refused plainly, and nothing is recorded', async () => {
   const s = await setup();
-  const { flow } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', board: 'other-org/projects/7', sdlcCommit: 'not-a-sha' } }) });
+  const { flow, product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', board: 'other-org/projects/7', sdlcCommit: SHA } }) });
   assert.equal(flow.state, 'failed');
-  assert.match(flow.failure!, /but no board was created and sdlc\.yaml was not committed for Brand New Notes/);
+  assert.equal(flow.failure, "Flow's run run-1 in the factory reported the board other-org/projects/7, but the board must be in example-org for Brand New Notes, so nothing was recorded. Start Flow again.");
+  assert.deepEqual(product.repos, []);
+});
+
+test('a malformed commit is not accepted', async () => {
+  const s = await setup();
+  const { flow } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', board: 'example-org/projects/7', sdlcCommit: 'not-a-sha' } }) });
+  assert.equal(flow.state, 'failed');
+  assert.match(flow.failure!, /but sdlc\.yaml was not committed for Brand New Notes/);
+});
+
+test('a repo other than the planned one is refused plainly, naming both, and is not claimed', async () => {
+  const s = await setup();
+  const { flow, product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/someone-elses-repo', board: 'example-org/projects/7', sdlcCommit: SHA } }) });
+  assert.equal(flow.state, 'failed');
+  assert.equal(flow.failure, "Flow's run run-1 in the factory reported the repo example-org/someone-elses-repo, but onboarding asked for example-org/brand-new-notes for Brand New Notes, so nothing was recorded. Start Flow again.");
+  assert.deepEqual(product.repos, []);
+  assert.equal(product.board, undefined);
+});
+
+test('the planned repo matches without case, and the plan is kept on the run record', async () => {
+  const s = await setup();
+  const { flow, product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'Example-Org/Brand-New-Notes', repoExisted: true, board: 'Example-Org/projects/7', sdlcCommit: SHA } }) });
+  assert.equal(flow.state, 'succeeded', flow.failure);
+  assert.deepEqual(flow.onboarding?.planned, { org: 'example-org', repo: 'example-org/brand-new-notes', boardTitle: 'Brand New Notes board' });
+  assert.match(flow.progress, /repo Example-Org\/Brand-New-Notes \(it already existed; Flow did not create it\)/);
+  assert.deepEqual(product.repos, ['Example-Org/Brand-New-Notes']);
+});
+
+test('a result longer than 2000 characters: the report is read from the whole result and kept, so the run succeeds and a re-check agrees', async () => {
+  const s = await setup();
+  const long = 'Step log. '.repeat(400) + GOOD;
+  assert.ok(long.length > 2000);
+  const { flow, product } = await finish(s, { state: 'DONE', result: long });
+  assert.equal(flow.state, 'succeeded', flow.failure);
+  assert.equal(flow.result!.length, 2000, 'the shown result is still cut');
+  assert.equal(flow.onboarding?.report?.sdlcCommit, SHA);
+  assert.equal(product.sdlcCommit, SHA);
+  // An old succeeded record that only kept the cut result, but has the stored report, is re-checked from the report.
+  const s2 = await setup();
+  const stored: FlowRunRecord = { runId: 'run-9', state: 'succeeded', progress: 'x', result: long.slice(0, 2000), startedBy: 'user:pat.po', purpose: 'onboarding',
+    onboarding: { planned: { org: 'example-org', repo: 'example-org/brand-new-notes', boardTitle: 'Brand New Notes board' }, report: flow.onboarding!.report! } };
+  await s2.registry.recordFlowRun(s2.product.productId, stored);
+  const saved = (await s2.registry.get(s2.product.productId))!;
+  const again = await s2.runner.refreshRun(saved.flowRun!, s2.auth, saved);
+  assert.equal(again.state, 'succeeded', again.failure);
 });
 
 test('a run the factory answers DONE at once is checked the same way', async () => {
@@ -150,6 +195,21 @@ test('a run recorded as succeeded before #203 without the repo is shown as faile
   const flow = await s.runner.refreshRun(saved.flowRun!, s.auth, saved);
   assert.equal(flow.state, 'failed');
   assert.match(flow.failure!, /^Flow's run run-0 in the factory finished, but no repo was created/);
+});
+
+test('a map go run recorded on a brand-new product is never checked as onboarding', async () => {
+  const s = await setup();
+  const go: FlowRunRecord = { runId: 'run-5', state: 'succeeded', progress: 'done', result: 'Slice 1 demo ready.', startedBy: 'user:pat.po', purpose: 'map-handoff' };
+  await s.registry.recordFlowRun(s.product.productId, go);
+  const saved = (await s.registry.get(s.product.productId))!;
+  assert.equal(needsOnboardingCheck(saved), false);
+  assert.equal(await s.runner.refreshRun(saved.flowRun!, s.auth, saved), saved.flowRun);
+  // A run with no purpose on a brand-new product that already has its repo is not checked either.
+  const old: FlowRunRecord = { runId: 'run-6', state: 'succeeded', progress: 'done', startedBy: 'user:pat.po' };
+  await s.registry.claimRepo(s.product.productId, 'example-org/brand-new-notes');
+  await s.registry.recordFlowRun(s.product.productId, old);
+  const withRepo = (await s.registry.get(s.product.productId))!;
+  assert.equal(needsOnboardingCheck(withRepo), false);
 });
 
 test('an existing product, and a map go run, are not onboarding: DONE stays succeeded', async () => {
@@ -189,4 +249,13 @@ test('onboardingInput: a template repo and board template pass through; Jira is 
   }
   const jira = onboardingInput(p, { ...DEFAULTS, backlog_tool: 'jira' });
   assert.deepEqual(jira, { ready: false, missing: ['jira'], jiraNotBuilt: true });
+});
+
+test('the owner go on a brand-new product starts a map-handoff run, which DONE leaves succeeded', async () => {
+  const s = await setup();
+  const go = await s.runner.takeOverApprovedMap({ product: s.product, mapId: 'epic-1', revision: 1, authorization: s.auth });
+  assert.equal(go.purpose, 'map-handoff');
+  s.fake.run = { runId: 'run-1', state: 'DONE', result: 'Slice 1 demo ready.' };
+  const after = await s.runner.refreshRun(go, s.auth, s.product);
+  assert.equal(after.state, 'succeeded');
 });
