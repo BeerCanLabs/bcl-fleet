@@ -52,18 +52,20 @@ decides who can approve ([GitHub's installation rules](https://docs.github.com/e
 
 - **Organization owners** can install any GitHub App on the organization.
 - **Repository admins**, by default, can install an app on the repos they administer, if the app asks for no
-  organization permissions and not the "Repository administration" permission. The minimum permissions of all
-  six fleet apps are repository permissions and none is repository administration, so a repository admin can
-  normally install them.
+  organization permissions and not the "Repository administration" permission. The minimum permissions of
+  Archie, Cody, Rev, Tessa and Thanos are repository permissions and none is repository administration, so a
+  repository admin can normally install them. Flow's minimum includes Administration (write) and Organization
+  projects (write), so an organization owner installs Flow's app (next items).
 - **An app an organization owner already installed:** a repository admin can add the repos they administer to
   that installation, whatever permissions the app has.
 - **Organization setting:** an organization owner can turn off "Allow repository admins to install GitHub Apps
   for their repositories" ([limiting app installs](https://docs.github.com/en/organizations/managing-programmatic-access-to-your-organization/limiting-oauth-app-and-github-app-access-requests-and-installations)).
   Then repository admins cannot install apps or add their repos, and must request it from an organization owner.
 - **Flow's app with organization permissions:** to create a brand-new product repo and its board, Flow's app
-  also needs Administration (write) on the organization and Organization projects (write) (step 1 above). If
-  Flow's app is given those, a repository admin cannot install it the first time; an organization owner must
-  install it once. After that, a repository admin can add their repo unless the organization turned that off.
+  also needs Administration (write) on the organization and Organization projects (write) (step 1 above). These
+  are part of Flow's minimum permissions (#202): Flow creates a brand-new product's repo, board and `sdlc.yaml`
+  with the `onboard-product` skill. Because of them, a repository admin cannot install it the first time; an
+  organization owner must install it once. After that, a repository admin can add their repo unless the organization turned that off.
   Archie's app lists Organization projects (write) as optional, so the same applies if it is given that.
 - **Everyone else:** a member who cannot install an app can send a request, which GitHub emails to the
   organization owner to approve.

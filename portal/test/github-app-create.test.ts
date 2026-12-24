@@ -17,7 +17,7 @@ const ROLES = ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'];
 const GITHUB = 'https://github.com';
 const FAKE_PEM = '-----BEGIN RSA PRIVATE KEY-----\nfake-key-for-tests\n-----END RSA PRIVATE KEY-----';
 const MANIFEST_PERMS: Record<string, Record<string, string>> = {
-  flow: { contents: 'write', pull_requests: 'write', issues: 'write', metadata: 'read', organization_projects: 'write', checks: 'read', statuses: 'read' },
+  flow: { contents: 'write', pull_requests: 'write', issues: 'write', metadata: 'read', organization_projects: 'write', administration: 'write', checks: 'read', statuses: 'read' },
   cody: { contents: 'write', pull_requests: 'write', issues: 'write', metadata: 'read' },
 };
 

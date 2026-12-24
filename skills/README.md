@@ -5,7 +5,7 @@ id, version, inputs (JSON Schema), outputs (JSON Schema), errors, side effects, 
 A skill never names a harness and never holds a credential.
 
 See [SKILL_SPEC.md](SKILL_SPEC.md) for the format. The skills the fleet agents adopt (`board-ops`, `epic-map`,
-`review`, `tally`, `qa`, `qa-browser`, `qa-load`, `aws-deploy`, `cloud-deploy`) are also factory skill packages: their
+`onboard-product`, `review`, `tally`, `qa`, `qa-browser`, `qa-load`, `aws-deploy`, `cloud-deploy`) are also factory skill packages: their
 `skill.yaml` is the factory manifest and their contract is in `fleet-skill.yaml`.
 
 | Skill | Purpose | Status |
@@ -19,6 +19,7 @@ See [SKILL_SPEC.md](SKILL_SPEC.md) for the format. The skills the fleet agents a
 | [tally/](tally/) | Merge findings without adding or dropping one; tally keep/drop votes | reference implementation |
 | [open-questions/](open-questions/) | Owner questions, safe placeholders, PR listing, and the owner digest | contract draft |
 | [board-ops/](board-ops/) | Phase issue lifecycle, card moves, field updates on the product board | contract draft |
+| [onboard-product/](onboard-product/) | Flow, on a factory: create a brand-new product's repo, its linked board, and commit the portal's `sdlc.yaml` | implementation |
 | [work-online/](work-online/) | Push as you go, handoff notes, resume from GitHub, stop if nowhere to push | contract draft |
 | [epic-map/](epic-map/) | Check and render an epic map; JSON maps use the shared `sdlc-map` CLI and map design system | JSON render via sdlc-map |
 | [sdlc-trio/](sdlc-trio/) | Show a product-team member the grooming view for their role; post an approval only after explicit instruction | contract draft |

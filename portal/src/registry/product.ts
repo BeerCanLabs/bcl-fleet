@@ -51,6 +51,11 @@ export interface FlowRunRecord {
   result?: string;
   failure?: string;
   startedBy: string;
+  /**
+   * 'onboarding': the run Save started to onboard a brand-new product (#202). The portal records it as succeeded only
+   * when Flow's result names the repo, the board and the sdlc.yaml commit (#203).
+   */
+  purpose?: 'onboarding';
 }
 
 export interface Product extends RegistrationInput {
@@ -75,7 +80,8 @@ export interface NewProductSetupRecord {
   board: string;
   boardUrl: string;
   sdlcCommit: string;
-  appVisibility: AppVisibilityRecord;
+  /** Left out when it was not checked (a factory onboarding run cannot check what Cody and Rev can see). */
+  appVisibility?: AppVisibilityRecord;
 }
 
 /** Id reserved for the fleet's test product (docs/guided-setup.md, "The fleet's test product"). */

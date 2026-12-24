@@ -10,6 +10,8 @@ import { assertNoSecrets } from '../secrets/detect.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
 import { COMPANY_SLUG } from '../../../fleet/ids.ts';
 import { ambiguousMessage, pickInstalledAgent } from './installed-agent.ts';
+import { planNewProduct, type NewProductDefaults } from './new-product.ts';
+import { buildSdlcYaml } from './sdlc-yaml.ts';
 
 /** Reads the approved map revision the owner approved, to hand to Flow. */
 export type MapDataReader = (productId: string, mapId: string, revision: number) => unknown;
@@ -48,6 +50,111 @@ function productContext(p: Product): Record<string, unknown> {
     repos: p.repos ?? [],
     ...(p.board ? { board: p.board } : {}),
   };
+}
+
+/**
+ * Where the board goes in the sdlc.yaml the portal builds for Flow: the board does not exist yet when the portal
+ * builds the file. The onboard-product skill's commit_sdlc_yaml puts the board (org/projects/N) there (#202).
+ */
+export const SDLC_BOARD_PLACEHOLDER = '__board__';
+
+/**
+ * What Flow needs to onboard a brand-new product with the onboard-product skill, computed from the fleet
+ * configuration, so Flow invents nothing (#202). `ready: false` names the settings that are missing.
+ */
+export function onboardingInput(p: Product, defaults: NewProductDefaults):
+  | { ready: false; missing: string[]; jiraNotBuilt?: true }
+  | {
+    ready: true; skill: 'onboard-product'; org: string; repoName: string; repo: string; visibility: string;
+    template: string | null; description: string; boardTitle: string; boardColumns: string[]; boardTemplate: string | null;
+    baseBranch: string; sdlcYaml: string; commitMessage: string; boardPlaceholder: string;
+  } {
+  const plan = planNewProduct(defaults, { name: p.name, scope_id: p.productId });
+  if (!plan.configured) return { ready: false, missing: plan.missing, ...(plan.jiraNotBuilt ? { jiraNotBuilt: true as const } : {}) };
+  const baseBranch = plan.baseBranch || 'main';
+  const sdlcYaml = buildSdlcYaml({
+    repo: plan.repo!,
+    baseBranch,
+    requiredChecks: plan.requiredChecks,
+    board: SDLC_BOARD_PLACEHOLDER,
+    scopeId: p.productId,
+    name: p.name,
+    pm: p.pm,
+    techLead: p.techLead,
+    purpose: p.purpose,
+  });
+  return {
+    ready: true,
+    skill: 'onboard-product',
+    org: plan.org!,
+    repoName: plan.repoName!,
+    repo: plan.repo!,
+    visibility: plan.visibility!,
+    template: plan.template ?? null,
+    description: (p.purpose ?? p.name).slice(0, 300),
+    boardTitle: plan.boardTitle!,
+    boardColumns: plan.boardColumns ?? [],
+    boardTemplate: plan.boardTemplate ?? null,
+    baseBranch,
+    sdlcYaml,
+    commitMessage: `Add sdlc.yaml for ${p.name}`,
+    boardPlaceholder: SDLC_BOARD_PLACEHOLDER,
+  };
+}
+
+const ONBOARDING_ANSWER = '{"onboarding": {"repo": "<owner/name>", "board": "<org/projects/N>", "boardUrl": "<board url>", "sdlcCommit": "<commit sha>"}}';
+
+function onboardingMessage(by: string, name: string): string {
+  return `${by} saved the brand-new product ${name} in the Product Portal. Onboard it for the fleet with the onboard-product skill, ` +
+    'using only the values in onboarding: call create_product_repo (org, name: repoName, visibility, description, template), ' +
+    'then create_linked_board (org, repo: the fullName it returned, title: boardTitle, columns: boardColumns, template_project: boardTemplate), ' +
+    'then commit_sdlc_yaml (repo, branch: baseBranch, content: sdlcYaml exactly as given, message: commitMessage, board: the board it returned). ' +
+    'If a tool answers ok: false, stop and say its reason plainly. ' +
+    `End your final answer with one fenced json block, ${ONBOARDING_ANSWER}, holding only values the tools returned.`;
+}
+
+export interface OnboardingReport { repo?: string; board?: string; boardUrl?: string; sdlcCommit?: string }
+
+/** Flow's onboarding answer: the last json object in its result that names onboarding (or repo/board/sdlcCommit). */
+export function onboardingReport(result: unknown): OnboardingReport {
+  const pick = (v: unknown): OnboardingReport | null => {
+    const o = rec(v);
+    const inner = rec(o.onboarding);
+    const src = Object.keys(inner).length ? inner : o;
+    const str = (k: string) => typeof src[k] === 'string' && (src[k] as string).trim() ? (src[k] as string).trim() : undefined;
+    const r: OnboardingReport = { repo: str('repo'), board: str('board'), boardUrl: str('boardUrl'), sdlcCommit: str('sdlcCommit') };
+    return r.repo || r.board || r.sdlcCommit ? r : null;
+  };
+  if (result && typeof result === 'object') return pick(result) ?? {};
+  if (typeof result !== 'string' || !result.trim()) return {};
+  const candidates: string[] = [result];
+  for (const m of result.matchAll(/```(?:json)?\s*\n([\s\S]*?)```/g)) candidates.push(m[1]!);
+  const lastBrace = result.lastIndexOf('{"onboarding"');
+  if (lastBrace >= 0) candidates.push(result.slice(lastBrace));
+  for (const text of candidates.reverse()) {
+    let parsed: unknown;
+    try { parsed = JSON.parse(text.trim()); } catch {
+      // A trailing sentence after the object: cut at the last closing brace.
+      const end = text.lastIndexOf('}');
+      try { parsed = end > 0 ? JSON.parse(text.slice(0, end + 1).trim()) : undefined; } catch { parsed = undefined; }
+    }
+    const got = pick(parsed);
+    if (got) return got;
+  }
+  return {};
+}
+
+const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const BOARD_RE = /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/projects\/([1-9][0-9]*)$/;
+const COMMIT_RE = /^[0-9a-f]{7,40}$/i;
+
+/** A brand-new product is onboarded when its repo is claimed, its board recorded and sdlc.yaml committed. */
+export function isOnboarded(p: Product): boolean {
+  return Boolean(p.repos?.length && p.board && p.sdlcCommit);
+}
+
+function listOf(parts: string[]): string {
+  return parts.length <= 1 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 }
 
 const END_FAILED = new Set(['FAILED', 'TIMED_OUT', 'CANCELLED', 'PRE_FLIGHT_MISSING_SECRET']);
@@ -212,19 +319,78 @@ export class FactoryFlowRunner implements FlowRunner {
 
   async start(input: StartFlowRunInput): Promise<FlowRunRecord> {
     const p = input.product;
+    const by = input.authorization.principal;
+    const onboarding = p.kind === 'new' ? onboardingInput(p, input.defaults) : null;
+    if (onboarding && !onboarding.ready) {
+      // Flow would have nothing true to create: say what is missing instead of waking it.
+      const failure = onboarding.jiraNotBuilt
+        ? 'Jira is saved as the backlog tool, but creating a Jira project for a brand-new product is not built yet. Change the backlog tool to GitHub Projects in fleet configuration, then start Flow again.'
+        : `Flow was not started, because fleet configuration is missing ${onboarding.missing.join(', ')}. Fill it in, then start Flow again.`;
+      const run: FlowRunRecord = { runId: '', state: 'failed', progress: 'Flow was not started.', failure, startedBy: by, purpose: 'onboarding' };
+      await this.o.registry.recordFlowRun(p.productId, run);
+      return run;
+    }
     const payload = {
       event: { type: 'product-saved', product: p.productId },
       source: 'product-portal',
-      savedBy: input.authorization.principal,
+      savedBy: by,
       product: { ...productContext(p), techLead: p.techLead, pm: p.pm },
-      // docs/guided-setup.md: a brand-new product is onboarded with the fleet configuration saved in the chat.
-      ...(p.kind === 'new' ? { fleetConfiguration: { ...input.defaults } } : {}),
-      message: `${input.authorization.principal} saved the product ${p.name} in the Product Portal. Onboard it for the fleet` +
-        (p.kind === 'new' ? ': create its repo and board and commit sdlc.yaml.' : '.'),
+      // docs/guided-setup.md: a brand-new product is onboarded with the fleet configuration saved in the chat, and
+      // the exact repo, board and sdlc.yaml Flow creates with the onboard-product skill (#202).
+      ...(onboarding ? { fleetConfiguration: { ...input.defaults }, onboarding } : {}),
+      message: onboarding
+        ? onboardingMessage(by, p.name)
+        : `${by} saved the product ${p.name} in the Product Portal. Onboard it for the fleet.`,
     };
-    const run = await this.wake(input.authorization, payload, 'start');
+    let run = await this.wake(input.authorization, payload, 'start');
+    if (onboarding) {
+      run = { ...run, purpose: 'onboarding' };
+      if (run.state === 'succeeded') run = await this.finishOnboarding(p, run, run.result);
+    }
     await this.o.registry.recordFlowRun(p.productId, run);
     return run;
+  }
+
+  /**
+   * #203: Flow's onboarding run finished. It succeeded only when Flow's result names the repo, the board and the
+   * sdlc.yaml commit; those are recorded on the product. Otherwise the run is failed and says plainly what is missing.
+   * The portal cannot read GitHub on a factory, so it relies on Flow's structured answer, which holds only values the
+   * onboard-product skill returned.
+   */
+  private async finishOnboarding(p: Product, run: FlowRunRecord, result: unknown): Promise<FlowRunRecord> {
+    const got = onboardingReport(result);
+    const id = run.runId;
+    const repo = got.repo && REPO_RE.test(got.repo) ? got.repo : '';
+    const org = repo ? repo.split('/')[0]!.toLowerCase() : '';
+    const board = got.board && BOARD_RE.exec(got.board)?.[1]?.toLowerCase() === org && org ? got.board : '';
+    const sdlcCommit = got.sdlcCommit && COMMIT_RE.test(got.sdlcCommit) ? got.sdlcCommit : '';
+    const fail = (failure: string): FlowRunRecord =>
+      ({ ...run, state: 'failed', progress: `Flow's run ${id} in the factory finished without onboarding ${p.name}.`, failure });
+    if (repo) {
+      try {
+        await this.o.registry.claimRepo(p.productId, repo);
+      } catch (e) {
+        return fail(`Flow's run ${id} in the factory reported the repo ${repo}, but the portal could not record it for ${p.name}: ${e instanceof Error ? e.message : String(e)}.`);
+      }
+    }
+    if (repo && board && sdlcCommit) {
+      const n = BOARD_RE.exec(board)![2];
+      const boardUrl = got.boardUrl && /^https:\/\/[^\s]+$/.test(got.boardUrl) ? got.boardUrl : `https://github.com/orgs/${board.split('/')[0]}/projects/${n}`;
+      await this.o.registry.recordNewProductSetup(p.productId, { board, boardUrl, sdlcCommit });
+      return {
+        ...run,
+        state: 'succeeded',
+        progress: `Flow's run ${id} in the factory onboarded ${p.name}: repo ${repo}, board ${board}, sdlc.yaml commit ${sdlcCommit.slice(0, 12)}.`,
+      };
+    }
+    const missing = [
+      ...(repo ? [] : ['no repo was created']),
+      ...(board ? [] : ['no board was created']),
+      ...(sdlcCommit ? [] : ['sdlc.yaml was not committed']),
+    ];
+    return fail(`Flow's run ${id} in the factory finished, but ${listOf(missing)} for ${p.name}.` +
+      (repo ? ` The repo ${repo} is recorded.` : '') +
+      ' Start Flow again to finish onboarding; each step is safe to repeat.');
   }
 
   async takeOverApprovedMap(input: MapHandoffInput): Promise<FlowRunRecord> {
@@ -251,13 +417,21 @@ export class FactoryFlowRunner implements FlowRunner {
   }
 
   /** Refresh a recorded factory run. Returns the record unchanged when it cannot be read. */
-  async refreshRun(record: FlowRunRecord, auth: FlowRunAuthorization): Promise<FlowRunRecord> {
+  async refreshRun(record: FlowRunRecord, auth: FlowRunAuthorization, product?: Product): Promise<FlowRunRecord> {
+    // A brand-new product's onboarding run recorded as succeeded before #203, without the repo, board and commit, is
+    // checked again from the result it recorded. A product that is onboarded is never re-checked.
+    if (product?.kind === 'new' && record.runId && record.state === 'succeeded' && !isOnboarded(product)) {
+      return this.finishOnboarding(product, { ...record, purpose: 'onboarding' }, record.result);
+    }
     if (!record.runId || record.state === 'succeeded' || record.state === 'failed') return record;
     const { grant } = this.grantFor(auth);
     if (!grant) return record;
     const res = await this.call(auth.sessionId, grant, 'GET', `/api/v1/runs/${encodeURIComponent(record.runId)}`);
     if (!res || res.status !== 200) return record;
-    return applyRunState(record, rec(res.body), this.flowAgentId);
+    const run = rec(res.body);
+    const next = applyRunState(record, run, this.flowAgentId);
+    if (record.purpose === 'onboarding' && product?.kind === 'new' && next.state === 'succeeded') return this.finishOnboarding(product, next, run.result);
+    return next;
   }
 }
 

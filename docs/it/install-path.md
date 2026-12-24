@@ -201,7 +201,7 @@ On #145, run on December 21, 2026 at about 1:44 AM MST in the same way: with a s
    The juror helper `<company>-juror` is registered for Rev. It is not a fleet agent.
 3. **Sets each agent's routes.** The fleet supports GitHub, so every agent gets the `github` route, and every agent
    gets the `models` route (and the route of each chat surface chosen). A route needs no answer from the fleet admin.
-4. **Registers the fleet's skills and adopts each agent's skills**: Flow `board-ops` and `epic-map`; Archie
+4. **Registers the fleet's skills and adopts each agent's skills**: Flow `board-ops`, `epic-map` and `onboard-product`; Archie
    `intent-map` (the intent map skill from `BeerCanLabs/intent-map`, not the fleet's `epic-map`; see "Archie and the
    intent map skill" below); Cody `board-ops`; Rev `review` and `tally`; Tessa `qa`, `qa-browser` and `qa-load`;
    Thanos `aws-deploy`, or `cloud-deploy` on a factory in GCP (see "Thanos's skill and GCP"). See "Each skill is

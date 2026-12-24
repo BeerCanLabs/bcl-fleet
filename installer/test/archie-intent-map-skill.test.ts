@@ -9,13 +9,13 @@ import { installFleet } from '../../fleet/install.ts';
 import { FakeFactory } from './fake-factory.ts';
 import { tempHome } from './helpers.ts';
 
-test('the definition gives Archie the intent-map skill, and Flow keeps epic-map', () => {
+test('the definition gives Archie the intent-map skill, and Flow keeps epic-map (and onboard-product)', () => {
   for (const def of [buildDefinition({ version: '0.1.0', commit: 'abcdef1' }), loadPublishedDefinition('0.1.0')]) {
     const archie = def.roles.find((r) => r.role === 'archie')!;
     assert.deepEqual(archie.skills, [{ id: 'intent-map', version: '3.0.0' }]);
     assert.match(archie.soul, /intent map skill/);
     const flow = def.roles.find((r) => r.role === 'flow')!;
-    assert.deepEqual(flow.skills.map((s) => s.id), ['board-ops', 'epic-map']);
+    assert.deepEqual(flow.skills.map((s) => s.id), ['board-ops', 'epic-map', 'onboard-product']);
   }
 });
 
@@ -43,7 +43,7 @@ test('the one install command gives Archie intent-map on a local factory fake', 
       io: { say: (t) => lines.push(t), err: (t) => lines.push(t) },
     });
     assert.deepEqual(factory.agents.get('acme-archie')?.skills, [{ id: 'intent-map', version: '3.0.0' }], lines.join('\n'));
-    assert.deepEqual(factory.agents.get('acme-flow')?.skills.map((s) => s.id), ['board-ops', 'epic-map']);
+    assert.deepEqual(factory.agents.get('acme-flow')?.skills.map((s) => s.id), ['board-ops', 'epic-map', 'onboard-product']);
   } finally {
     await factory.close();
   }

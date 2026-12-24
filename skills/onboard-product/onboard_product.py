@@ -1,0 +1,484 @@
+"""Factory entry for the fleet's onboard-product skill.
+
+Flow uses it on a factory to onboard a brand-new product: create its repo in the organization, create a Projects v2
+board linked to that repo with the configured columns, and commit the sdlc.yaml the Product Portal built. Each tool
+calls GitHub through the factory's gatekeeper-egress: `$GITHUB_BASE_URL/...` with `Authorization: Bearer
+$FACTORY_RUN_TOKEN`. The egress puts Flow's own GitHub App installation token on the call for the organization the
+path names (`/orgs/{org}/...`, `/repos/{org}/...`), or the `X-GitHub-Org` header for GraphQL. The skill never sees a
+GitHub token, never prints the run token, and never invents a value the portal did not give it.
+
+Every tool is safe to call again: an existing repo, a board with the same title or an identical sdlc.yaml is returned
+as it is. Every tool takes `dryRun` and then calls nothing. Errors are plain JSON: {ok: false, error, status, reason}.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SKILL_ID = "onboard-product"
+DOC_FILES = ("fleet-skill.yaml", "SKILL.md", "README.md")
+TIMEOUT_SECONDS = 20
+SDLC_PATH = "sdlc.yaml"
+#: The portal writes this where the board reference goes in sdlc.yaml; the board is not known until it exists.
+BOARD_PLACEHOLDER = "__board__"
+
+ORG = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+REPO_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
+FULL_REPO = re.compile(r"^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/([A-Za-z0-9_.-]{1,100})$")
+PROJECT_REF = re.compile(r"^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/projects/([1-9][0-9]*)$")
+BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$")
+VISIBILITIES = ("private", "public", "internal")
+SECRET_SHAPES = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16})")
+
+
+class GitHubError(Exception):
+    def __init__(self, error: str, status: int, reason: str):
+        super().__init__(reason)
+        self.error = error
+        self.status = status
+        self.reason = reason
+
+
+def _fail(error: str, reason: str, status: int = 0) -> str:
+    return json.dumps({"ok": False, "error": error, "status": status, "reason": _scrub(reason)})
+
+
+def _ok(**fields) -> str:
+    return json.dumps({"ok": True, **fields})
+
+
+def _scrub(text: str) -> str:
+    """Never echo the run token or anything shaped like a credential."""
+    out = str(text or "")
+    token = (os.environ.get("FACTORY_RUN_TOKEN") or "").strip()
+    if len(token) >= 4:
+        out = out.replace(token, "[redacted]")
+    return SECRET_SHAPES.sub("[redacted]", out)[:500]
+
+
+def _dry(arguments: dict, context: dict) -> bool:
+    return bool((context or {}).get("dryRun") or (arguments or {}).get("dryRun"))
+
+
+def _connection() -> tuple[str, str]:
+    base = (os.environ.get("GITHUB_BASE_URL") or "").strip().rstrip("/")
+    token = (os.environ.get("FACTORY_RUN_TOKEN") or "").strip()
+    if not base or not token:
+        raise GitHubError("github_not_configured", 0, "This agent has no GitHub route: GITHUB_BASE_URL or FACTORY_RUN_TOKEN is not set. The factory sets both when the agent's policy has the github route.")
+    return base, token
+
+
+def _request(method: str, path: str, body: object | None = None, org: str | None = None) -> tuple[int, object]:
+    """One call to GitHub through the egress. Returns (status, parsed JSON or None). Raises GitHubError when unreachable."""
+    base, token = _connection()
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "fleet-onboard-product",
+    }
+    if org:
+        headers["X-GitHub-Org"] = org
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(base + path, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT_SECONDS) as resp:
+            raw = resp.read()
+            status = getattr(resp, "status", 200)
+    except urllib.error.HTTPError as err:
+        try:
+            raw = err.read()
+        except OSError:
+            raw = b""
+        finally:
+            err.close()
+        status = err.code
+    except (urllib.error.URLError, TimeoutError, OSError) as err:
+        reason = getattr(err, "reason", err)
+        raise GitHubError("github_unreachable", 0, f"GitHub could not be reached through the factory ({reason}). Try again in a moment.")
+    try:
+        parsed = json.loads(raw.decode("utf-8")) if raw else None
+    except (ValueError, UnicodeDecodeError):
+        parsed = None
+    return status, parsed
+
+
+def _message(body: object) -> str:
+    if isinstance(body, dict):
+        msg = body.get("message") or body.get("error") or ""
+        errors = body.get("errors")
+        if isinstance(errors, list) and errors:
+            first = errors[0]
+            detail = first.get("message") if isinstance(first, dict) else str(first)
+            if detail:
+                msg = f"{msg}: {detail}" if msg else str(detail)
+        return _scrub(str(msg))
+    return ""
+
+
+def _graphql(org: str, query: str, variables: dict) -> dict:
+    status, body = _request("POST", "/graphql", {"query": query, "variables": variables}, org=org)
+    if status in (401, 403, 404):
+        raise GitHubError("app_cannot_use_boards", status, f"Flow's GitHub App cannot use boards in {org}: it needs Organization projects (write) there and must be installed on {org}.")
+    if status != 200 or not isinstance(body, dict):
+        raise GitHubError("github_failed", status, f"GitHub's GraphQL API answered {status}{': ' + _message(body) if _message(body) else ''}.")
+    errors = body.get("errors")
+    if errors:
+        first = errors[0] if isinstance(errors, list) and errors else {}
+        kind = first.get("type") if isinstance(first, dict) else ""
+        text = _scrub(first.get("message", "") if isinstance(first, dict) else str(first))
+        if kind == "NOT_FOUND":
+            raise GitHubError("not_found", 404, text)
+        if kind in ("FORBIDDEN", "INSUFFICIENT_SCOPES"):
+            raise GitHubError("app_cannot_use_boards", 403, f"Flow's GitHub App cannot use boards in {org}: it needs Organization projects (write) there. GitHub said: {text}")
+        raise GitHubError("github_failed", status, f"GitHub refused the board request: {text}")
+    return body.get("data") or {}
+
+
+def _run(fn, arguments: dict, context: dict) -> str:
+    try:
+        return fn(arguments or {}, context or {})
+    except GitHubError as err:
+        return _fail(err.error, err.reason, err.status)
+
+
+# --- instructions -------------------------------------------------------------------------------------------------
+
+def instructions(arguments: dict, context: dict) -> str:
+    parts = []
+    for name in DOC_FILES:
+        path = HERE / name
+        if path.is_file():
+            parts.append(f"# {name}\n\n" + path.read_text(encoding="utf-8"))
+    return f"Instructions for the fleet skill {SKILL_ID}.\n\n" + "\n\n".join(parts)
+
+
+# --- create_product_repo ------------------------------------------------------------------------------------------
+
+def _repo_view(body: dict) -> dict:
+    full = body.get("full_name") or ""
+    return {
+        "fullName": full,
+        "htmlUrl": body.get("html_url") or (f"https://github.com/{full}" if full else ""),
+        "defaultBranch": body.get("default_branch") or "",
+        "nodeId": body.get("node_id") or "",
+        "private": bool(body.get("private", True)),
+        "visibility": body.get("visibility") or ("private" if body.get("private", True) else "public"),
+        "empty": int(body.get("size") or 0) == 0,
+    }
+
+
+def _create_repo(arguments: dict, context: dict) -> str:
+    org = str(arguments.get("org") or "").strip()
+    name = str(arguments.get("name") or "").strip()
+    visibility = str(arguments.get("visibility") or "private").strip()
+    description = str(arguments.get("description") or name)[:300]
+    template = str(arguments.get("template") or "").strip()
+    if not ORG.match(org):
+        return _fail("input_invalid", f'"{org}" is not a GitHub organization name.')
+    if not REPO_NAME.match(name):
+        return _fail("input_invalid", f'"{name}" is not a valid repo name.')
+    if visibility not in VISIBILITIES:
+        return _fail("input_invalid", f'visibility must be one of {", ".join(VISIBILITIES)}, not "{visibility}".')
+    if template and not FULL_REPO.match(template):
+        return _fail("input_invalid", f'template "{template}" must be owner/name.')
+    full = f"{org}/{name}"
+    if template:
+        path = f"/repos/{template}/generate"
+        body = {"owner": org, "name": name, "description": description, "private": visibility != "public", "include_all_branches": False}
+    else:
+        path = f"/orgs/{urllib.parse.quote(org)}/repos"
+        body = {"name": name, "description": description, "private": visibility != "public", "visibility": visibility, "auto_init": False}
+    if _dry(arguments, context):
+        return _ok(dryRun=True, repo={"fullName": full}, request={"method": "POST", "path": path, "body": body})
+
+    status, created = _request("POST", path, body)
+    if status == 201 and isinstance(created, dict):
+        return _ok(existed=False, repo=_repo_view(created))
+    if status == 422:
+        # Most often "name already exists on this account". Read it: an existing repo is returned as it is.
+        got, existing = _request("GET", f"/repos/{full}")
+        if got == 200 and isinstance(existing, dict):
+            return _ok(existed=True, repo=_repo_view(existing))
+        return _fail("repo_not_created", f"GitHub refused to create {full}: {_message(created) or 'the request was not valid'}.", status)
+    if status in (401, 403):
+        return _fail("app_cannot_create_repos", f"Flow's GitHub App cannot create repos in {org}: it needs Administration (write) there.", status)
+    if status == 404:
+        if template:
+            return _fail("template_not_found", f"Flow's GitHub App cannot read the template {template}, or it is not a template repo. Install the app on it or fix the template.", status)
+        return _fail("app_cannot_create_repos", f"Flow's GitHub App cannot create repos in {org}: it needs Administration (write) there, and must be installed on {org}.", status)
+    return _fail("repo_not_created", f"GitHub did not create {full} (status {status}{': ' + _message(created) if _message(created) else ''}).", status)
+
+
+# --- create_linked_board ------------------------------------------------------------------------------------------
+
+REPO_PROJECTS = (
+    "query($o:String!,$n:String!){repository(owner:$o,name:$n){id projectsV2(first:50){nodes{id number title url}}}}"
+)
+ORG_PROJECTS = (
+    "query($l:String!,$q:String!){organization(login:$l){id projectsV2(first:50,query:$q){nodes{id number title url}}}}"
+)
+TEMPLATE_PROJECT = "query($l:String!,$n:Int!){organization(login:$l){projectV2(number:$n){id}}}"
+CREATE_PROJECT = "mutation($o:ID!,$t:String!){createProjectV2(input:{ownerId:$o,title:$t}){projectV2{id number url title}}}"
+COPY_PROJECT = (
+    "mutation($o:ID!,$p:ID!,$t:String!){copyProjectV2(input:{ownerId:$o,projectId:$p,title:$t,includeDraftIssues:false})"
+    "{projectV2{id number url title}}}"
+)
+LINK_PROJECT = "mutation($p:ID!,$r:ID!){linkProjectV2ToRepository(input:{projectId:$p,repositoryId:$r}){repository{id}}}"
+STATUS_FIELD = (
+    'query($p:ID!){node(id:$p){... on ProjectV2{field(name:"Status"){... on ProjectV2SingleSelectField{id options{id name color description}}}}}}'
+)
+# UpdateProjectV2FieldInput.singleSelectOptions replaces the field's options with the list given
+# ([ProjectV2SingleSelectFieldOptionInput!]: id?, name!, color!, description!). An option sent with its id keeps that id.
+UPDATE_STATUS = (
+    "mutation($f:ID!,$o:[ProjectV2SingleSelectFieldOptionInput!]){updateProjectV2Field(input:{fieldId:$f,singleSelectOptions:$o})"
+    "{projectV2Field{... on ProjectV2SingleSelectField{id options{name}}}}}"
+)
+
+
+def _set_status_columns(org: str, project_id: str, columns: list[str]) -> list[str]:
+    """Make the board's Status options exactly `columns`, in order. Kept options keep their ids. Returns the names set."""
+    data = _graphql(org, STATUS_FIELD, {"p": project_id})
+    field = ((data.get("node") or {}).get("field") or {})
+    field_id = field.get("id")
+    if not field_id:
+        raise GitHubError("board_not_created", 0, "GitHub did not return the board's Status field, so its columns were not set.")
+    current = field.get("options") or []
+    if [o.get("name") for o in current] == columns:
+        return columns
+    by_name = {o.get("name"): o for o in current if isinstance(o, dict)}
+    options = []
+    for name in columns:
+        have = by_name.get(name)
+        option = {"name": name, "color": (have or {}).get("color") or "GRAY", "description": (have or {}).get("description") or ""}
+        if have and have.get("id"):
+            option["id"] = have["id"]
+        options.append(option)
+    updated = _graphql(org, UPDATE_STATUS, {"f": field_id, "o": options})
+    got = ((updated.get("updateProjectV2Field") or {}).get("projectV2Field") or {})
+    if not got.get("id"):
+        raise GitHubError("board_not_created", 0, "GitHub did not set the board's columns.")
+    return columns
+
+
+def _create_board(arguments: dict, context: dict) -> str:
+    org = str(arguments.get("org") or "").strip()
+    repo = str(arguments.get("repo") or "").strip()
+    title = str(arguments.get("title") or "").strip()[:120]
+    columns = [str(c).strip() for c in (arguments.get("columns") or []) if str(c).strip()]
+    template = str(arguments.get("template_project") or "").strip()
+    if not ORG.match(org):
+        return _fail("input_invalid", f'"{org}" is not a GitHub organization name.')
+    if "/" not in repo:
+        repo = f"{org}/{repo}"
+    m = FULL_REPO.match(repo)
+    if not m:
+        return _fail("input_invalid", f'repo "{repo}" must be owner/name.')
+    owner, name = m.group(1), m.group(2)
+    if not title:
+        return _fail("input_invalid", "The board title is required.")
+    tm = PROJECT_REF.match(template) if template else None
+    if template and not tm:
+        return _fail("input_invalid", f'board template "{template}" must be org/projects/N.')
+    if _dry(arguments, context):
+        return _ok(dryRun=True, board={"title": title, "org": org, "repo": repo, "columns": columns, "template": template or None})
+
+    def result(project: dict, existed: bool, set_columns: list[str]) -> str:
+        number = int(project.get("number") or 0)
+        return _ok(
+            existed=existed,
+            board={
+                "board": f"{org}/projects/{number}",
+                "id": project.get("id") or "",
+                "number": number,
+                "url": project.get("url") or f"https://github.com/orgs/{org}/projects/{number}",
+                "title": project.get("title") or title,
+                "columns": set_columns,
+                "repo": repo,
+            },
+        )
+
+    try:
+        repo_data = _graphql(owner, REPO_PROJECTS, {"o": owner, "n": name}).get("repository") or {}
+    except GitHubError as err:
+        if err.error != "not_found":
+            raise
+        repo_data = {}
+    repo_id = repo_data.get("id")
+    if not repo_id:
+        return _fail("repo_not_found", f"Flow's GitHub App cannot see {repo}. Create the repo first, or install the app on it.", 404)
+    for p in (repo_data.get("projectsV2") or {}).get("nodes") or []:
+        if isinstance(p, dict) and p.get("title") == title:
+            done = _set_status_columns(org, p["id"], columns) if columns and not template else columns
+            return result(p, True, done)
+
+    org_data = _graphql(org, ORG_PROJECTS, {"l": org, "q": title}).get("organization") or {}
+    owner_id = org_data.get("id")
+    if not owner_id:
+        return _fail("app_cannot_use_boards", f"Flow's GitHub App cannot use boards in {org}: it needs Organization projects (write) there.", 403)
+    project = next((p for p in (org_data.get("projectsV2") or {}).get("nodes") or [] if isinstance(p, dict) and p.get("title") == title), None)
+    existed = project is not None
+    if not project:
+        if tm:
+            tmpl = _graphql(tm.group(1), TEMPLATE_PROJECT, {"l": tm.group(1), "n": int(tm.group(2))})
+            tmpl_id = ((tmpl.get("organization") or {}).get("projectV2") or {}).get("id")
+            if not tmpl_id:
+                return _fail("template_not_found", f"GitHub did not find the board template {template}.", 404)
+            copied = _graphql(org, COPY_PROJECT, {"o": owner_id, "p": tmpl_id, "t": title})
+            project = (copied.get("copyProjectV2") or {}).get("projectV2")
+        else:
+            created = _graphql(org, CREATE_PROJECT, {"o": owner_id, "t": title})
+            project = (created.get("createProjectV2") or {}).get("projectV2")
+        if not project or not project.get("id"):
+            return _fail("board_not_created", f"GitHub did not create the board {title} in {org}.")
+    done = _set_status_columns(org, project["id"], columns) if columns and not template else columns
+    linked = _graphql(org, LINK_PROJECT, {"p": project["id"], "r": repo_id})
+    if not ((linked.get("linkProjectV2ToRepository") or {}).get("repository") or {}).get("id"):
+        return _fail("board_not_linked", f"GitHub created the board {title} but did not link it to {repo}. Call this again to link it.")
+    return result(project, existed, done)
+
+
+# --- commit_sdlc_yaml ---------------------------------------------------------------------------------------------
+
+def _commit_sdlc(arguments: dict, context: dict) -> str:
+    repo = str(arguments.get("repo") or "").strip()
+    branch = str(arguments.get("branch") or "").strip()
+    content = arguments.get("content")
+    message = str(arguments.get("message") or "Add sdlc.yaml").strip()[:200]
+    board = str(arguments.get("board") or "").strip()
+    m = FULL_REPO.match(repo)
+    if not m:
+        return _fail("input_invalid", f'repo "{repo}" must be owner/name.')
+    if branch and not BRANCH.match(branch):
+        return _fail("input_invalid", f'"{branch}" is not a valid branch name.')
+    if not isinstance(content, str) or not content.strip():
+        return _fail("input_invalid", "content is required: the exact sdlc.yaml text from the portal.")
+    if BOARD_PLACEHOLDER in content:
+        if not PROJECT_REF.match(board):
+            return _fail("input_invalid", f"This sdlc.yaml names the board as {BOARD_PLACEHOLDER}: pass board (org/projects/N) from create_linked_board.")
+        content = content.replace(BOARD_PLACEHOLDER, board)
+    if SECRET_SHAPES.search(content) or SECRET_SHAPES.search(message):
+        return _fail("secret_rejected", "sdlc.yaml must never hold a token or key, so it was not committed.")
+    if not content.endswith("\n"):
+        content += "\n"
+    path = f"/repos/{repo}/contents/{SDLC_PATH}"
+    if _dry(arguments, context):
+        return _ok(dryRun=True, repo=repo, branch=branch or None, path=SDLC_PATH, bytes=len(content.encode("utf-8")))
+
+    ref = f"?ref={urllib.parse.quote(branch, safe='')}" if branch else ""
+    for _attempt in range(2):
+        status, current = _request("GET", path + ref)
+        sha = None
+        if status == 200 and isinstance(current, dict):
+            sha = current.get("sha")
+            try:
+                existing = base64.b64decode(str(current.get("content") or "")).decode("utf-8")
+            except (ValueError, UnicodeDecodeError):
+                existing = None
+            if existing == content:
+                q = f"?path={SDLC_PATH}&per_page=1" + (f"&sha={urllib.parse.quote(branch, safe='')}" if branch else "")
+                got, commits = _request("GET", f"/repos/{repo}/commits{q}")
+                commit = commits[0].get("sha") if got == 200 and isinstance(commits, list) and commits and isinstance(commits[0], dict) else ""
+                return _ok(unchanged=True, repo=repo, branch=branch or None, path=SDLC_PATH, commit=commit or "", blob=sha or "")
+        elif status in (401, 403):
+            return _fail("app_cannot_write", f"Flow's GitHub App cannot read {repo}: it needs Contents (write) there and must be installed on it.", status)
+        elif status not in (404, 409):
+            # 404: no sdlc.yaml yet (or the repo is empty). 409: the repo is empty.
+            return _fail("github_failed", f"GitHub did not answer for {repo}/{SDLC_PATH} (status {status}{': ' + _message(current) if _message(current) else ''}).", status)
+
+        body = {"message": message, "content": base64.b64encode(content.encode("utf-8")).decode("ascii")}
+        if branch:
+            body["branch"] = branch
+        if sha:
+            body["sha"] = sha
+        put, written = _request("PUT", path, body)
+        if put in (200, 201) and isinstance(written, dict):
+            commit = (written.get("commit") or {}).get("sha") or ""
+            blob = (written.get("content") or {}).get("sha") or ""
+            if not commit:
+                return _fail("github_failed", f"GitHub wrote {SDLC_PATH} to {repo} but did not return the commit.", put)
+            return _ok(unchanged=False, repo=repo, branch=branch or None, path=SDLC_PATH, commit=commit, blob=blob)
+        if put == 409:
+            continue  # someone changed the file between the read and the write: read it again once
+        if put in (401, 403):
+            return _fail("app_cannot_write", f"Flow's GitHub App cannot write {SDLC_PATH} to {repo}: it needs Contents (write) there and must be installed on it.", put)
+        if put == 404:
+            return _fail("app_cannot_write", f"Flow's GitHub App cannot see {repo}{' or its branch ' + branch if branch else ''}: install the app on the repo, or check the branch.", put)
+        if put == 422:
+            return _fail("commit_refused", f"GitHub refused the {SDLC_PATH} commit on {repo}: {_message(written) or 'the request was not valid'}.", put)
+        return _fail("github_failed", f"GitHub did not commit {SDLC_PATH} to {repo} (status {put}).", put)
+    return _fail("commit_conflict", f"{SDLC_PATH} on {repo} kept changing while Flow wrote it. Call this again.", 409)
+
+
+# --- tools --------------------------------------------------------------------------------------------------------
+
+def tools() -> list[dict]:
+    return [
+        {
+            "name": "onboard_product_instructions",
+            "description": "Returns the instructions of the fleet's onboard-product skill: its needs, tools, order, rules and errors. Call this before using the skill.",
+            "parameters": {"type": "object", "properties": {}},
+            "handler": instructions,
+        },
+        {
+            "name": "create_product_repo",
+            "description": "Create a brand-new product's repo in the organization (from a template repo when one is given). An existing repo of that name is returned with existed: true.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "org": {"type": "string", "description": "GitHub organization."},
+                    "name": {"type": "string", "description": "Repo name, exactly as the portal gave it."},
+                    "visibility": {"type": "string", "enum": list(VISIBILITIES)},
+                    "description": {"type": "string"},
+                    "template": {"type": "string", "description": "Optional template repo, owner/name."},
+                    "dryRun": {"type": "boolean"},
+                },
+                "required": ["org", "name", "visibility"],
+            },
+            "handler": lambda a, c: _run(_create_repo, a, c),
+        },
+        {
+            "name": "create_linked_board",
+            "description": "Create a Projects v2 board in the organization, set its Status columns and link it to the repo (or copy a template board). A board with the same title already linked to the repo is returned with existed: true.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "org": {"type": "string"},
+                    "repo": {"type": "string", "description": "owner/name of the repo create_product_repo returned."},
+                    "title": {"type": "string"},
+                    "columns": {"type": "array", "items": {"type": "string"}},
+                    "template_project": {"type": "string", "description": "Optional template board, org/projects/N."},
+                    "dryRun": {"type": "boolean"},
+                },
+                "required": ["org", "repo", "title"],
+            },
+            "handler": lambda a, c: _run(_create_board, a, c),
+        },
+        {
+            "name": "commit_sdlc_yaml",
+            "description": "Commit the exact sdlc.yaml text the portal gave to the repo's sdlc.yaml. Replaces __board__ with board. An identical file is left alone and its commit returned.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "repo": {"type": "string"},
+                    "branch": {"type": "string"},
+                    "content": {"type": "string", "description": "The sdlc.yaml text, unchanged."},
+                    "message": {"type": "string"},
+                    "board": {"type": "string", "description": "org/projects/N from create_linked_board; replaces __board__ in content."},
+                    "dryRun": {"type": "boolean"},
+                },
+                "required": ["repo", "content", "message"],
+            },
+            "handler": lambda a, c: _run(_commit_sdlc, a, c),
+        },
+    ]
