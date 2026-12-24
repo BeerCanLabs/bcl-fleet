@@ -330,14 +330,14 @@ exists. **Set up later** writes nothing, and readiness then shows **Not configur
 
 The portal readiness list (guided setup) shows these two items from the real checks:
 
-- **Thanos cloud credentials and environment:** for each product registered in the portal, the same check as
-  `thanos readiness --product <product>`, listed per product with its reason. The item is **Not configured** when
-  no product is registered or a registered product has no environment; otherwise the worst state among the
-  products (**Not reachable**, then **Not checked**, then **Ready**). **Ready** only when every registered product
-  is Ready.
+- **Thanos cloud credentials and environment:** for the fleet's test product (`fleet-test-product`, made by the
+  fleet admin from the saved new-product guidelines; docs/guided-setup.md, "The fleet's test product"), the same
+  check as `thanos readiness --product fleet-test-product`, named as the fleet's test product. The item is
+  **Not configured** while the test product has not been created or has no environment recorded; otherwise
+  Thanos's own state for it (**Ready**, **Not reachable** or **Not checked**).
 - **Tessa Playwright and test infrastructure:** Tessa's recorded setup state (`tessa/setup.json`), **Ready**,
-  **Not set up**, or **Not checked** when the state cannot be read, plus, per product, whether a test environment
-  deployed by Thanos is recorded.
+  **Not set up**, or **Not checked** when the state cannot be read, plus whether a test environment deployed by
+  Thanos is recorded for the fleet's test product.
 
 The portal uses the state directory `BCL_FLEET_STATE_DIR` (default `.bcl-fleet-state/`), the same as these
 commands.

@@ -19,7 +19,7 @@ import { type ReviewRoundRecord, startReviewRound } from './config/review-round.
 import { FileReviewRoundStore, InMemoryReviewRoundStore } from './config/review-rounds-store.ts';
 import { KeptFileError } from './kept-file.ts';
 import { isDataFolderWrite } from './data-folder-write.ts';
-import { FileProductRegistry, InMemoryProductRegistry, RegistryFileError, slugify, type FlowRunRecord, type Product } from './registry/product.ts';
+import { FileProductRegistry, InMemoryProductRegistry, RegistryFileError, slugify, type FlowRunRecord, type Product, type RegistrationInput } from './registry/product.ts';
 import { type TeamMember } from './registry/product.ts';
 import { GroomingWorkspace } from './grooming/workspace.ts';
 import { actorOnTeam } from './grooming/gate.ts';
@@ -84,7 +84,10 @@ import { FactoryReadiness } from './setup/factory-readiness.ts';
 import { githubWebOrigin } from './setup/github-urls.ts';
 import { FleetBudget } from './setup/fleet-budget.ts';
 import { GITHUB_APP_CALLBACK_PATH, GITHUB_APP_START_PATH, GitHubAppSetup, manifestPostPage, setupProblemPage } from './setup/github-app-create.ts';
-import { fleetStateDir, productEnvironmentView, saveProductEnvironment, thanosAndTessaReadiness } from './setup/thanos-env.ts';
+import {
+  cloudPrefill, FLEET_TEST_PRODUCT_ID, FLEET_TEST_PRODUCT_NAME, fleetStateDir, fleetTestProductReadiness, productEnvironmentView,
+  saveProductEnvironment,
+} from './setup/thanos-env.ts';
 import type { EnvironmentRecord } from '../../thanos/src/record.ts';
 import type { CredentialCheck } from '../../thanos/src/provision.ts';
 import { type KnownPeopleStore, FileKnownPeopleStore, InMemoryKnownPeopleStore } from './setup/known-people.ts';
@@ -1088,16 +1091,54 @@ export function createPortal(deps: PortalDeps) {
   // Readiness of the fleet agents and Chuck Finley from the factory, on a portal pointed at a factory
   // (docs/guided-setup.md, "Readiness checks the fleet agents and Chuck Finley from the factory").
   const factoryReadiness = factoryUrl ? new FactoryReadiness({ factoryUrl, sessions, ...factoryFetchOpt }) : null;
+  // The fleet's test product (docs/guided-setup.md, "The fleet's test product"): only a product marked fleetTest counts.
+  const fleetTestProduct = async (): Promise<Product | null> => {
+    const p = await deps.registry.get(FLEET_TEST_PRODUCT_ID);
+    return p && p.fleetTest ? p : null;
+  };
+  // Products as product teams see them: the fleet's test product is left out (it still holds its repo claim).
+  const teamProducts = async (): Promise<Product[]> => (await deps.registry.list()).filter((p) => !p.fleetTest);
+  // Thanos and Tessa are checked against the fleet's test product, not the product teams' products.
   const readinessFor = async (st: typeof settings, session: PortalSession | null = null): Promise<ReadinessItem[]> => {
     const items = fleetReadiness(st, deps.apps);
-    const ids = (await deps.registry.list()).map((p) => p.productId).sort();
-    const real = await thanosAndTessaReadiness(stateDir, ids, deps.thanosCredentialCheck);
+    const testProduct = await fleetTestProduct();
+    const real = await fleetTestProductReadiness(stateDir, testProduct?.productId ?? null, cloudPrefill(st.cloud), deps.thanosCredentialCheck);
     const fleet = factoryReadiness ? await factoryReadiness.itemsFor(session, configuredAppsText(deps.apps), st.new_product.github_org) : null;
     return items.map((i) => (i.id === 'thanos' ? real.thanos : i.id === 'tessa' ? real.tessa
       : fleet && i.id === 'agents' ? fleet.agents : fleet && i.id === 'finley' ? fleet.finley
       : fleet && i.id === 'github-apps' ? fleet.githubApps : fleet && i.id === 'github-org' ? fleet.githubOrg : i));
   };
       const defaults = async () => (await deps.newProductDefaults?.()) ?? defaultsFromAdmin(settings);
+      // One path for every brand-new or existing product the portal saves, the fleet's test product included: the
+      // saved guidelines check for a brand-new product, the team identity check, registration, then Flow's run.
+      const saveProductAndStartFlow = async (
+        signedIn: PortalSession,
+        registration: RegistrationInput,
+        maxRepos: number,
+      ): Promise<{ status: number; body: Record<string, unknown> }> => {
+        if (registration.kind === 'new') {
+          const plan = newProductPlan(settings, { name: registration.name, scope_id: registration.productId });
+          if (!plan.configured) return { status: 409, body: { error: 'new_product_not_configured', errors: [plan.message], missing: plan.missing } };
+        }
+        const teamErrors = await teamIdentityErrors({ pm: registration.pm, techLead: registration.techLead }, signedIn.principal);
+        if (teamErrors.length) return { status: 400, body: { error: 'team_not_factory_identity', errors: teamErrors } };
+        const product = await deps.registry.register(registration, maxRepos);
+        const flowRun = await flowRunner.start({
+          product,
+          authorization: { principal: signedIn.principal, sessionId: signedIn.id },
+          defaults: await defaults(),
+        });
+        const saved = await deps.registry.get(product.productId) ?? product;
+        return { status: 201, body: { product: saved, flowRun } };
+      };
+      // A product's Flow run as it stands now, refreshed from the harness while it is still going.
+      const withFreshFlowRun = async (saved: Product, signedIn: PortalSession): Promise<Product> => {
+        if (flowRunner.refreshRun && saved.flowRun?.runId && (saved.flowRun.state === 'queued' || saved.flowRun.state === 'running')) {
+          const fresh = await flowRunner.refreshRun(saved.flowRun, { principal: signedIn.principal, sessionId: signedIn.id });
+          if (fresh !== saved.flowRun) return deps.registry.recordFlowRun(saved.productId, fresh);
+        }
+        return saved;
+      };
 
       if (req.method === 'GET' && url.pathname === '/') {
         // On a portal pointed at a factory, the old registration form gives way to guided setup
@@ -1341,8 +1382,9 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           });
         }
         if (req.method === 'GET' && url.pathname === '/portal-api/guided-setup') {
-          const products = await deps.registry.list();
+          const products = await teamProducts();
           const plan = newProductPlan(settings, { name: 'Example', scope_id: 'example' });
+          const testProduct = admin ? await fleetTestProduct() : null;
           return send(res, 200, {
             principal: session.principal,
             isAdmin: admin,
@@ -1350,7 +1392,10 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             newProductConfigured: plan.configured,
             missing: plan.configured ? [] : plan.missing.filter((m) => m.key !== 'name'),
             choices: setupChoices(products, settings, session.principal, await knownPeople.list(), Boolean(factoryUrl)),
-            ...(admin ? { productCount: products.length, settings, readiness: await readinessFor(settings, session) } : {}),
+            ...(admin ? {
+              productCount: products.length, settings, readiness: await readinessFor(settings, session),
+              fleetTestProduct: testProduct ? { productId: testProduct.productId, name: testProduct.name } : null,
+            } : {}),
           });
         }
         if (url.pathname === '/portal-api/fleet-settings') {
@@ -1454,19 +1499,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const input = (await jsonBody(req)) as Record<string, unknown>;
           const config = resolveConfig();
           const kind = input.kind === 'new' || input.kind === 'existing' ? input.kind : undefined;
-          if (kind === 'new') {
-            const plan = newProductPlan(settings, {
-              name: String(input.name ?? ''),
-              scope_id: typeof input.productId === 'string' ? input.productId : undefined,
-            });
-            if (!plan.configured) return send(res, 409, { error: 'new_product_not_configured', errors: [plan.message], missing: plan.missing });
-          }
-          const teamErrors = await teamIdentityErrors({
-            pm: String(input.pm ?? session.principal),
-            techLead: String(input.techLead ?? ''),
-          }, session.principal);
-          if (teamErrors.length) return send(res, 400, { error: 'team_not_factory_identity', errors: teamErrors });
-          const product = await deps.registry.register({
+          const done = await saveProductAndStartFlow(session, {
             name: String(input.name ?? ''),
             repos: Array.isArray(input.repos) ? input.repos.map(String) : [],
             techLead: String(input.techLead ?? ''),
@@ -1477,28 +1510,58 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             owner: session.principal,
             costCenter: typeof input.costCenter === 'string' ? input.costCenter : undefined,
           }, config.repos.max_per_product);
-          const flowRun = await flowRunner.start({
-            product,
-            authorization: { principal: session.principal, sessionId: session.id },
-            defaults: await defaults(),
-          });
-          const saved = await deps.registry.get(product.productId) ?? product;
-          return send(res, 201, { product: saved, flowRun });
+          return send(res, done.status, done.body);
+        }
+        // The fleet's test product (docs/guided-setup.md, "The fleet's test product"). Fleet admin only. Made from the
+        // saved new-product guidelines by the same path as any brand-new product, so Thanos and Tessa are checked
+        // against it. Product teams' lists leave it out.
+        if (url.pathname === '/portal-api/fleet-test-product') {
+          if (!admin) return send(res, 403, { error: 'forbidden', errors: ["only a fleet admin can see or create the fleet's test product"] });
+          if (req.method !== 'GET' && req.method !== 'POST') return send(res, 405, { error: 'method_not_allowed' });
+          if (req.method === 'POST' && !String(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) {
+            return send(res, 415, { error: 'unsupported_media_type' });
+          }
+          const plan = chatPlan(settings, { name: FLEET_TEST_PRODUCT_NAME, scope_id: FLEET_TEST_PRODUCT_ID });
+          const taken = await deps.registry.get(FLEET_TEST_PRODUCT_ID);
+          if (taken && !taken.fleetTest) {
+            return send(res, 409, { error: 'fleet_test_product_id_taken', errors: [`A product team's product already uses the id ${FLEET_TEST_PRODUCT_ID}, so the fleet's test product cannot be made with it.`] });
+          }
+          const view = async (p: Product | null, status: number) => {
+            const environment = p ? await productEnvironmentView(stateDir, p.productId) : null;
+            // Account and credential reference are not in the guidelines; only cloud, region and environment are offered.
+            const prefill = environment && !environment.recorded ? cloudPrefill(settings.cloud) : null;
+            return send(res, status, { product: p, flowRun: p?.flowRun ?? null, plan, environment, prefill });
+          };
+          if (taken) return view(await withFreshFlowRun(taken, session), 200);
+          if (req.method === 'GET') return view(null, 200);
+          try { await jsonBody(req); } catch (err) {
+            if (err instanceof RequestBodyTooLargeError) throw err;
+            // An empty body, {} or anything else: the test product takes nothing from the request.
+          }
+          const done = await saveProductAndStartFlow(session, {
+            name: FLEET_TEST_PRODUCT_NAME,
+            repos: [],
+            techLead: session.principal,
+            pm: session.principal,
+            productId: FLEET_TEST_PRODUCT_ID,
+            purpose: "The fleet's test product, made from the fleet admin's new-product guidelines, for checking Thanos's environment and Tessa's tests.",
+            kind: 'new',
+            owner: session.principal,
+            fleetTest: true,
+          }, resolveConfig().repos.max_per_product);
+          if (done.status !== 201) return send(res, done.status, done.body);
+          return view(done.body.product as Product, 201);
         }
         if (!session && parts[1] === 'products') return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
         if (req.method === 'GET' && parts[1] === 'products' && !parts[2]) {
-          const products = (await deps.registry.list()).filter((p) => isProductMember(p, session.principal));
+          const products = (await teamProducts()).filter((p) => isProductMember(p, session.principal));
           return send(res, 200, { products });
         }
         if (req.method === 'GET' && parts[1] === 'products' && parts[2] && parts.length === 3) {
           const saved = await deps.registry.get(parts[2]);
           if (!saved) return send(res, 404, { error: 'product_not_found' });
           if (!isProductMember(saved, session.principal)) return send(res, 404, { error: 'product_not_found' });
-          let shown = saved;
-          if (flowRunner.refreshRun && saved.flowRun?.runId && (saved.flowRun.state === 'queued' || saved.flowRun.state === 'running')) {
-            const fresh = await flowRunner.refreshRun(saved.flowRun, { principal: session.principal, sessionId: session.id });
-            if (fresh !== saved.flowRun) shown = await deps.registry.recordFlowRun(saved.productId, fresh);
-          }
+          const shown = await withFreshFlowRun(saved, session);
           return send(res, 200, { product: shown, flowRun: shown.flowRun ?? null });
         }
         if (req.method === 'POST' && parts[1] === 'products' && parts[2] && parts[3] === 'prd' && parts.length === 4) {
@@ -1662,7 +1725,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
 
       if (req.method === 'GET' && url.pathname === '/ui/products') {
         if (!session) return html(res, 401, signInPage('/ui/products'));
-        const products = (await deps.registry.list()).filter((p) => isProductMember(p, session.principal));
+        const products = (await teamProducts()).filter((p) => isProductMember(p, session.principal));
         return html(res, 200, productsPage({
           company: settings.company_name,
           principal: session.principal,
@@ -1929,7 +1992,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (parts[1] !== 'products') return send(res, 404, { error: 'not_found' });
 
       if (req.method === 'GET' && parts.length === 2)
-        return send(res, 200, await deps.registry.list());
+        return send(res, 200, await teamProducts());
       if (req.method === 'POST' && parts.length === 2) {
         // File-backed stores only accept slug product ids, so a missing or unreadable
         // __defaults__ record falls back to the shipped defaults.

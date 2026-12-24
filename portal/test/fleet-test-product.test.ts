@@ -1,0 +1,253 @@
+// The fleet's test product (docs/guided-setup.md, "The fleet's test product"; #197). The fleet admin makes it from the
+// saved new-product guidelines by the same path as any brand-new product; Thanos and Tessa readiness are checked
+// against it, and product teams' lists leave it out.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createPortal, unconfiguredInspector } from '../src/server.ts';
+import { InMemoryConfigStore } from '../src/config/store.ts';
+import { FileProductRegistry, InMemoryProductRegistry } from '../src/registry/product.ts';
+import { InMemoryAdminSettingsStore } from '../src/admin/store.ts';
+import { fillSettings } from '../src/admin/schema.ts';
+import type { FlowRunner, StartFlowRunInput } from '../src/setup/flow-run.ts';
+
+const complete = fillSettings({
+  company_name: 'Acme',
+  cloud: { target: 'aws', region: 'us-east-1', environment: 'devspace' },
+  new_product: {
+    github_org: 'example-org',
+    repo_name_rule: '{scope_id}',
+    repo_visibility: 'private',
+    backlog_tool: 'github',
+    board_title_rule: '{name} board',
+    board_columns: ['Backlog', 'Done'],
+  },
+  draft: { answer: 'already-adopted', drafting_table: 'example-org/drafting-table' },
+});
+
+const NOT_CREATED = "Not configured: the fleet's test product has not been created yet. Create it from the saved new-product guidelines.";
+const NO_ENV = "Not configured: the fleet's test product fleet-test-product has no environment recorded yet: answer its cloud account and credential reference. Its cloud, region and environment come from the saved guidelines (aws / us-east-1 / devspace).";
+
+async function withPortal(opts: { admin?: boolean; configured?: boolean; registry?: InMemoryProductRegistry } = {}) {
+  const registry = opts.registry ?? new InMemoryProductRegistry();
+  const settings = new InMemoryAdminSettingsStore();
+  if (opts.configured ?? true) await settings.put(complete, 'user:admin');
+  const started: StartFlowRunInput[] = [];
+  let refreshed = 0;
+  const flowRunner: FlowRunner = {
+    async start(input) {
+      started.push(input);
+      const run = { runId: 'run-' + started.length, state: 'running' as const, progress: 'Flow is creating the repo.', startedBy: input.authorization.principal };
+      await registry.recordFlowRun(input.product.productId, run);
+      return run;
+    },
+    async refreshRun(record) {
+      refreshed += 1;
+      return { ...record, state: 'succeeded', progress: 'done', result: 'Flow created the repo, the board and sdlc.yaml.' };
+    },
+  };
+  const server = createPortal({
+    registry, configs: new InMemoryConfigStore(), adminSettings: settings, apps: [], inspector: unconfiguredInspector,
+    actor: () => 'tester', isAdmin: () => opts.admin ?? true, flowRunner,
+    fleetStateDir: await mkdtemp(join(tmpdir(), 'fleet-state-')),
+    thanosCredentialCheck: async () => ({ status: 'reachable' as const, detail: 'test cloud accepts the credential' }),
+  });
+  await new Promise<void>((r) => server.listen(0, r));
+  const base = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
+  return { server, base, registry, settings, started, refreshedCount: () => refreshed };
+}
+
+async function signIn(base: string, principal = 'user:admin') {
+  const res = await fetch(base + '/auth/login', {
+    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ principal, returnTo: '/ui/setup' }), redirect: 'manual',
+  });
+  assert.equal(res.status, 303);
+  return res.headers.get('set-cookie')!.split(';')[0]!;
+}
+
+const post = (base: string, cookie: string | null, type = 'application/json') => fetch(base + '/portal-api/fleet-test-product', {
+  method: 'POST', headers: { ...(cookie ? { cookie } : {}), 'content-type': type }, body: '{}',
+});
+
+async function readiness(base: string, cookie: string) {
+  const ctx = await (await fetch(base + '/portal-api/guided-setup', { headers: { cookie } })).json() as { readiness: { id: string; state: string; detail: string }[] };
+  return Object.fromEntries(ctx.readiness.map((r) => [r.id, r]));
+}
+
+test('only a signed-in fleet admin may see or create the fleet\'s test product, with a JSON body', async () => {
+  const p = await withPortal({ admin: false });
+  try {
+    assert.equal((await post(p.base, null)).status, 401);
+    assert.equal((await fetch(p.base + '/portal-api/fleet-test-product')).status, 401);
+    const cookie = await signIn(p.base, 'user:member');
+    assert.equal((await post(p.base, cookie)).status, 403);
+    assert.equal((await fetch(p.base + '/portal-api/fleet-test-product', { headers: { cookie } })).status, 403);
+    assert.equal(p.started.length, 0);
+    assert.equal(await p.registry.get('fleet-test-product'), null);
+  } finally { p.server.close(); }
+  const a = await withPortal();
+  try {
+    const cookie = await signIn(a.base);
+    assert.equal((await post(a.base, cookie, 'application/x-www-form-urlencoded')).status, 415);
+    assert.equal((await post(a.base, cookie, 'text/plain')).status, 415);
+    assert.equal(a.started.length, 0, 'nothing is made from a form post');
+  } finally { a.server.close(); }
+});
+
+test('the fleet admin creates the test product from the saved guidelines, and Flow starts with the same defaults', async () => {
+  const p = await withPortal();
+  try {
+    const cookie = await signIn(p.base);
+    const before = await (await fetch(p.base + '/portal-api/fleet-test-product', { headers: { cookie } })).json() as { product: unknown; plan: { configured: boolean; repo: string; title: string } };
+    assert.equal(before.product, null);
+    assert.equal(before.plan.configured, true);
+    assert.equal(before.plan.repo, 'example-org/fleet-test-product');
+    assert.equal(before.plan.title, 'Fleet test product board');
+
+    const res = await post(p.base, cookie);
+    assert.equal(res.status, 201);
+    const body = await res.json() as { product: Record<string, unknown>; flowRun: { state: string }; prefill: unknown; environment: { recorded: boolean } };
+    assert.equal(body.product.productId, 'fleet-test-product');
+    assert.equal(body.product.name, 'Fleet test product');
+    assert.equal(body.product.kind, 'new');
+    assert.equal(body.product.fleetTest, true);
+    assert.equal(body.product.pm, 'user:admin');
+    assert.equal(body.product.techLead, 'user:admin');
+    assert.equal(body.product.owner, 'user:admin');
+    assert.match(String(body.product.purpose), /fleet's test product.*Thanos's environment and Tessa's tests/);
+    assert.equal(body.flowRun.state, 'running');
+    assert.equal(body.environment.recorded, false);
+    // Account and credential reference are not in the guidelines, so only cloud, region and environment are offered.
+    assert.deepEqual(body.prefill, { cloud: 'aws', region: 'us-east-1', environment: 'devspace' });
+
+    assert.equal(p.started.length, 1);
+    const run = p.started[0]!;
+    assert.equal(run.product.productId, 'fleet-test-product');
+    assert.deepEqual(run.authorization.principal, 'user:admin');
+    assert.equal(run.defaults.github_org, 'example-org');
+    assert.equal(run.defaults.repo_name_rule, '{scope_id}');
+    assert.equal(run.defaults.board_title_rule, '{name} board');
+    assert.deepEqual(run.defaults.board_columns, ['Backlog', 'Done']);
+  } finally { p.server.close(); }
+});
+
+test('a second POST returns the test product it already made, with its Flow run refreshed, and makes no second one', async () => {
+  const p = await withPortal();
+  try {
+    const cookie = await signIn(p.base);
+    assert.equal((await post(p.base, cookie)).status, 201);
+    const again = await post(p.base, cookie);
+    assert.equal(again.status, 200);
+    const body = await again.json() as { product: { productId: string }; flowRun: { state: string; result: string } };
+    assert.equal(body.product.productId, 'fleet-test-product');
+    assert.equal(body.flowRun.state, 'succeeded');
+    assert.equal(p.refreshedCount(), 1);
+    assert.equal(p.started.length, 1, 'Flow is started once');
+    assert.equal((await p.registry.list()).length, 1);
+    const view = await (await fetch(p.base + '/portal-api/fleet-test-product', { headers: { cookie } })).json() as { product: { flowRun: { state: string } } };
+    assert.equal(view.product.flowRun.state, 'succeeded');
+  } finally { p.server.close(); }
+});
+
+test('with the new-product guidelines incomplete, the POST answers 409 new_product_not_configured as the products route does', async () => {
+  const p = await withPortal({ configured: false });
+  try {
+    const cookie = await signIn(p.base);
+    const res = await post(p.base, cookie);
+    assert.equal(res.status, 409);
+    const body = await res.json() as { error: string; missing: { key: string }[] };
+    assert.equal(body.error, 'new_product_not_configured');
+    assert.ok(body.missing.some((m) => m.key === 'new_product.github_org'), JSON.stringify(body.missing));
+    const products = await fetch(p.base + '/portal-api/products', {
+      method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ kind: 'new', name: 'Widget Shop', productId: 'widget-shop', techLead: 'user:admin' }),
+    });
+    assert.equal(products.status, 409);
+    assert.equal((await products.json() as { error: string }).error, 'new_product_not_configured');
+    assert.equal(p.started.length, 0);
+    assert.equal(await p.registry.get('fleet-test-product'), null);
+  } finally { p.server.close(); }
+});
+
+test('a product team\'s product that already uses the id is not taken over', async () => {
+  const p = await withPortal();
+  try {
+    const cookie = await signIn(p.base);
+    await p.registry.register({ name: 'Fleet test product', repos: ['acme/other'], techLead: 'user:pat', pm: 'user:pat', productId: 'fleet-test-product' }, 1);
+    const res = await post(p.base, cookie);
+    assert.equal(res.status, 409);
+    assert.equal((await res.json() as { error: string }).error, 'fleet_test_product_id_taken');
+    assert.equal(p.started.length, 0);
+  } finally { p.server.close(); }
+});
+
+test('Thanos and Tessa readiness are checked against the fleet\'s test product and name it', async () => {
+  const p = await withPortal();
+  try {
+    const cookie = await signIn(p.base);
+    // A product team's product does not stand in for the test product.
+    await p.registry.register({ name: 'Widget Shop', repos: ['acme/widget-shop'], techLead: 'user:admin', pm: 'user:admin', productId: 'widget-shop' }, 1);
+    let r = await readiness(p.base, cookie);
+    assert.equal(r.thanos!.state, 'not-configured');
+    assert.equal(r.thanos!.detail, NOT_CREATED);
+    assert.match(r.tessa!.detail, /The fleet's test product has not been created yet, so no test environment can be checked\.$/);
+
+    assert.equal((await post(p.base, cookie)).status, 201);
+    r = await readiness(p.base, cookie);
+    assert.equal(r.thanos!.state, 'not-configured');
+    assert.equal(r.thanos!.detail, NO_ENV);
+    assert.match(r.tessa!.detail, /No environment is recorded for the fleet's test product fleet-test-product\.$/);
+    assert.doesNotMatch(r.thanos!.detail + r.tessa!.detail, /widget-shop/);
+
+    const put = await fetch(p.base + '/portal-api/thanos-environments/fleet-test-product', {
+      method: 'PUT', headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'devspace', credentialRef: 'aws-default' }),
+    });
+    assert.equal(put.status, 200);
+    r = await readiness(p.base, cookie);
+    assert.equal(r.thanos!.state, 'ready');
+    assert.match(r.thanos!.detail, /^Ready: the fleet's test product fleet-test-product: Ready: aws 123456789012 \/ us-east-1 \/ environment devspace/);
+    assert.match(r.tessa!.detail, /No test environment deployed by Thanos is recorded for the fleet's test product fleet-test-product\.$/);
+  } finally { p.server.close(); }
+});
+
+test('product teams\' lists leave the test product out, and its repo claim still counts', async () => {
+  const p = await withPortal();
+  try {
+    const cookie = await signIn(p.base);
+    await p.registry.register({ name: 'Widget Shop', repos: ['acme/widget-shop'], techLead: 'user:admin', pm: 'user:admin', productId: 'widget-shop' }, 1);
+    assert.equal((await post(p.base, cookie)).status, 201);
+    // Flow claims the repo it creates for the test product.
+    await p.registry.claimRepo('fleet-test-product', 'example-org/fleet-test-product');
+
+    const mine = await (await fetch(p.base + '/portal-api/products', { headers: { cookie } })).json() as { products: { productId: string }[] };
+    assert.deepEqual(mine.products.map((x) => x.productId), ['widget-shop']);
+    const all = await (await fetch(p.base + '/api/products', { headers: { cookie } })).json() as { productId: string }[];
+    assert.deepEqual(all.map((x) => x.productId), ['widget-shop']);
+    const pageText = await (await fetch(p.base + '/ui/products', { headers: { cookie } })).text();
+    assert.match(pageText, /Widget Shop/);
+    assert.doesNotMatch(pageText, /fleet-test-product|Fleet test product/);
+    const ctx = await (await fetch(p.base + '/portal-api/guided-setup', { headers: { cookie } })).json() as { productCount: number; fleetTestProduct: { productId: string } | null; choices: { repos: string[] } };
+    assert.equal(ctx.productCount, 1);
+    assert.deepEqual(ctx.fleetTestProduct, { productId: 'fleet-test-product', name: 'Fleet test product' });
+    assert.ok(!ctx.choices.repos.includes('example-org/fleet-test-product'));
+
+    await assert.rejects(
+      p.registry.register({ name: 'Copycat', repos: ['example-org/fleet-test-product'], techLead: 'user:pat', pm: 'user:pat' }, 1),
+      /already claimed by fleet-test-product/,
+    );
+  } finally { p.server.close(); }
+});
+
+test('the products file keeps the fleetTest mark across a restart, and refuses a mark that is not true', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'fleet-registry-'));
+  const first = new FileProductRegistry(dir);
+  await first.register({ name: 'Fleet test product', repos: [], techLead: 'user:admin', pm: 'user:admin', productId: 'fleet-test-product', kind: 'new', fleetTest: true }, 1);
+  const again = new FileProductRegistry(dir);
+  assert.equal((await again.get('fleet-test-product'))!.fleetTest, true);
+  await assert.rejects(new InMemoryProductRegistry().register({ name: 'Bad', repos: ['a/b'], techLead: 'x', pm: 'x', fleetTest: 'yes' as unknown as true }, 1), /fleetTest must be true/);
+});

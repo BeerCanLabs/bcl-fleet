@@ -772,6 +772,10 @@
       label: 'Next: set the fleet budget',
       go: function () { return showFleetBudget(); },
     },
+    testproduct: {
+      label: 'Next: create the fleet\'s test product',
+      go: function () { return showFleetTestProduct(); },
+    },
     model: {
       label: 'Next: choose each agent\'s model',
       text: 'Next, each fleet agent needs an approved model. Picking the models from this chat is coming soon. It isn\'t in the portal yet.',
@@ -783,6 +787,8 @@
     if (by['github-apps'] && by['github-apps'].state !== 'ready') return 'github-apps';
     var needs = (by.agents && by.agents.needs) || [];
     if (needs.indexOf('budget') >= 0) return 'budget';
+    // Thanos and Tessa are checked against the fleet's test product, so it comes before the models step.
+    if (!ctx.fleetTestProduct && by.thanos && by.thanos.state !== 'ready') return 'testproduct';
     if (needs.indexOf('model') >= 0) return 'model';
     return '';
   }
@@ -793,6 +799,8 @@
       var n = NEXT_STEPS[nextKey];
       list.push({ label: n.label, cls: 'primary', go: n.go || function () { say(n.text); readinessChips(); markAsk(); } });
     }
+    if (!ctx.fleetTestProduct && nextKey !== 'testproduct') list.push({ label: 'Create the fleet\'s test product', go: function () { return showFleetTestProduct(); } });
+    if (ctx.fleetTestProduct) list.push({ label: 'See the fleet\'s test product', go: function () { return showFleetTestProduct(); } });
     list.push({ label: 'Set up a product', cls: nextKey ? '' : 'primary', go: startProduct });
     list.push({ label: 'Change fleet configuration', go: startFleetConfig });
     // Thanos's environment is set up per product, so it is offered only once a product exists.
@@ -951,6 +959,95 @@
       { label: 'Check again', cls: 'primary', go: async function () { await refreshContext(); showReadiness(); } },
       { label: 'See the fleet budget', go: function () { return showFleetBudget(); } },
     ]);
+    markAsk();
+  }
+
+  // The fleet's test product (docs/guided-setup.md, "The fleet's test product"). The fleet admin makes it from the saved
+  // new-product guidelines, by the same path as any brand-new product, so Thanos and Tessa are checked against it.
+  var TEST_PRODUCT_ID = 'fleet-test-product', TEST_PRODUCT_NAME = 'Fleet test product';
+  var TEST_PRODUCT_ENV_PAGE = THANOS_PAGE + '&product=' + TEST_PRODUCT_ID;
+  function backToReadiness() { return { label: 'Back to fleet readiness', go: async function () { await refreshContext(); showReadiness(); } }; }
+  function sayFlowRun(run) {
+    if (!run || !run.state) return;
+    if (run.state === 'succeeded') say(run.result || 'Flow finished setting up the fleet\'s test product.');
+    else if (run.state === 'failed') say(run.failure || 'Flow could not finish setting up the fleet\'s test product.', { cls: 'warn' });
+    else say(run.progress || 'Flow is still setting up the fleet\'s test product.');
+  }
+  function testProductEnvChip(r) {
+    var env = r && r.environment;
+    if (env && env.recorded) return null;
+    return { label: 'Answer Thanos\'s questions for the fleet\'s test product', cls: 'primary', go: function () { goTo(TEST_PRODUCT_ENV_PAGE); } };
+  }
+  async function showFleetTestProduct() {
+    step = 'readiness';
+    var r = await api('GET', '/portal-api/fleet-test-product');
+    if (r.status !== 200 || !r.body) {
+      say(r.status === 403 ? 'Only a fleet admin can create the fleet\'s test product.' : (r.body && r.body.errors ? r.body.errors.join(' ') : 'I couldn\'t read the fleet\'s test product just now. Try again in a moment.'), { cls: 'warn' });
+      readinessChips();
+      return markAsk();
+    }
+    var b = r.body;
+    if (b.product) {
+      say('The fleet\'s test product is ' + b.product.productId + (b.product.repos && b.product.repos.length ? ', with the repo ' + b.product.repos[0] : '') + '. Thanos and Tessa are checked against it. Product teams don\'t see it in their lists.');
+      sayFlowRun(b.flowRun);
+      if (b.environment && b.environment.recorded && b.environment.environment) {
+        var c = b.environment.environment;
+        say('Thanos environment for the fleet\'s test product: ' + (CLOUD_NAMES[c.cloud] || c.cloud) + ' ' + c.account + ' / ' + c.region + ' / environment ' + c.environment + ', credential reference ' + c.credentialRef + '.');
+      } else {
+        say('No environment is recorded yet for Thanos to create the test product\'s infrastructure. Answer its cloud account and credential reference.' + (b.prefill ? ' Cloud, region and environment come from the saved new-product guidelines.' : ''));
+      }
+      var list = [];
+      var envChip = testProductEnvChip(b);
+      if (envChip) list.push(envChip);
+      list.push({ label: 'Check again', go: function () { return showFleetTestProduct(); } });
+      list.push(backToReadiness());
+      chips(list);
+      return markAsk();
+    }
+    var plan = (await api('GET', '/portal-api/new-product/plan?name=' + encodeURIComponent(TEST_PRODUCT_NAME) + '&scope_id=' + TEST_PRODUCT_ID)).body || b.plan || {};
+    if (!plan.configured) {
+      say((plan.message || 'The new-product guidelines are not complete yet.') + ' The fleet\'s test product is made from them, so finish them first.', { cls: 'warn' });
+      chips([{ label: 'Change fleet configuration', cls: 'primary', go: startFleetConfig }, backToReadiness()]);
+      return markAsk();
+    }
+    var card = el('div', 'msg flow recap');
+    card.appendChild(el('div', '', 'The fleet\'s test product is a brand-new product made from your saved new-product guidelines, with exactly the rules a product team\'s brand-new product gets. Thanos\'s environment and Tessa\'s tests are checked against it, so fleet setup can finish before any product team signs up. You are its product owner and tech lead. Product teams don\'t see it in their lists.'));
+    var dl = el('dl');
+    [['Product', TEST_PRODUCT_NAME + ' (' + TEST_PRODUCT_ID + ')'], ['Repo', plan.repo + (plan.visibility ? ' (' + plan.visibility + ')' : '')], ['Board', plan.title],
+      ['Cloud', plan.cloud ? (CLOUD_NAMES[plan.cloud.target] || plan.cloud.target) + ' / ' + plan.cloud.region + ' / ' + plan.cloud.environment : '(not set)']].forEach(function (row) {
+      dl.appendChild(el('dt', '', row[0]));
+      dl.appendChild(el('dd', '', row[1]));
+    });
+    card.appendChild(dl);
+    log.appendChild(card);
+    say('Create it? Flow then creates the repo ' + plan.repo + ', the board ' + plan.title + ' and the first commit of sdlc.yaml, as for any brand-new product.');
+    chips([
+      { label: 'Create the fleet\'s test product', cls: 'primary', go: function () { return createFleetTestProduct(); } },
+      backToReadiness(),
+    ]);
+    markAsk();
+  }
+  async function createFleetTestProduct() {
+    if (busy) return;
+    busy = true;
+    var r = await api('POST', '/portal-api/fleet-test-product', {});
+    busy = false;
+    if (r.status === 201 || r.status === 200) {
+      var p = (r.body && r.body.product) || {};
+      say(r.status === 201 ? 'Created the fleet\'s test product ' + (p.productId || TEST_PRODUCT_ID) + '. Flow is creating its repo, board and sdlc.yaml.' : 'The fleet\'s test product already exists, so I didn\'t make a second one.');
+      sayFlowRun(r.body && r.body.flowRun);
+      say('Thanos still needs the test product\'s cloud account and credential reference. Those are not in the guidelines, so you answer them.' + (r.body && r.body.prefill ? ' Cloud, region and environment come from the saved guidelines.' : ''));
+      await refreshContext();
+      var list = [];
+      var envChip = testProductEnvChip(r.body);
+      if (envChip) list.push(envChip);
+      list.push(backToReadiness());
+      chips(list);
+      return markAsk();
+    }
+    var msg = (r.body && (r.body.errors || [r.body.message || r.body.error]).join(' ')) || (r.status === 403 ? 'Only a fleet admin can create the fleet\'s test product.' : 'Creating the fleet\'s test product didn\'t work. Try again in a moment.');
+    say(msg, { cls: 'warn' });
+    chips([{ label: 'Try again', go: function () { return showFleetTestProduct(); } }, backToReadiness()]);
     markAsk();
   }
 
@@ -1526,7 +1623,7 @@
     markAsk();
   }
 
-  async function startEnvSetup(productId, name) {
+  async function startEnvSetup(productId, name, prefillFromGuidelines) {
     var r = await api('GET', '/portal-api/thanos-environments/' + encodeURIComponent(productId));
     var cur = r.status === 200 ? r.body : null;
     ev = { product: productId, name: name || productId, q: 'start', source: '', cloud: '', region: '', environment: '', account: '', credentialRef: '', changing: false };
@@ -1534,6 +1631,13 @@
       var c = cur.environment;
       ev.cloud = c.cloud; ev.region = c.region; ev.environment = c.environment; ev.account = c.account; ev.credentialRef = c.credentialRef; ev.credentialCloud = c.cloud; ev.source = 'choose';
       say('An environment is already recorded for ' + ev.name + ': ' + CLOUD_NAMES[c.cloud] + ' ' + c.account + ' / ' + c.region + ' / environment ' + c.environment + ', credential reference ' + c.credentialRef + '.');
+    } else if (prefillFromGuidelines && fleetDefault()) {
+      // The fleet's test product: cloud, region and environment come from the saved guidelines; the account and
+      // credential reference are not in them, so those are the questions left.
+      var d = fleetDefault();
+      ev.source = 'default'; ev.cloud = d.target; ev.region = d.region; ev.environment = d.environment;
+      say('Cloud, region and environment for ' + ev.name + ' come from the saved new-product guidelines: ' + CLOUD_NAMES[d.target] + ' / ' + d.region + ' / ' + d.environment + '. Two questions are left: the cloud account and the credential reference.');
+      return envAsk('account');
     }
     envAsk('start');
   }
@@ -1605,6 +1709,7 @@
       say('Hi, I\'m Flow and I\'ll be your scrum master.');
       // From fleet setup's readiness list: a fleet admin sets up where Thanos creates a product's infrastructure.
       if (/[?&]thanos=1/.test(location.search)) {
+        if (ctx.isAdmin && /[?&]product=fleet-test-product(&|$)/.test(location.search)) return startEnvSetup(TEST_PRODUCT_ID, 'the fleet\'s test product', true);
         if (ctx.isAdmin) return pickEnvProduct();
         say("A fleet admin sets up where Thanos creates a product's infrastructure.");
       }
@@ -1644,6 +1749,8 @@
     }
     // A link straight to the fleet budget step.
     if (MODE !== 'product' && ctx.isAdmin && /[?&]budget=1/.test(location.search)) return showFleetBudget();
+    // A link straight to the fleet's test product step.
+    if (MODE !== 'product' && ctx.isAdmin && /[?&]testproduct=1/.test(location.search)) return showFleetTestProduct();
     var saved = loadAnswers();
     if (saved && saved.step) return resume(saved);
     begin();
