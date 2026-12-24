@@ -11,6 +11,13 @@ import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { InMemoryAdminSettingsStore } from '../src/admin/store.ts';
 import type { CredentialCheck } from '../../thanos/src/provision.ts';
 import type { EnvironmentRecord } from '../../thanos/src/record.ts';
+import { FLEET_TEST_PRODUCT_ID, saveProductEnvironment, thanosAndTessaReadiness } from '../src/setup/thanos-env.ts';
+
+// Thanos and Tessa readiness are checked against the fleet's test product (docs/guided-setup.md, "The fleet's test product").
+const T = FLEET_TEST_PRODUCT_ID;
+const registerTestProduct = (registry: InMemoryProductRegistry) => registry.register({
+  name: 'Fleet test product', repos: [], techLead: 'user:admin', pm: 'user:admin', owner: 'user:admin', productId: T, kind: 'new', fleetTest: true,
+}, 5);
 
 async function withPortal(opts: { admin?: boolean; check?: (env: EnvironmentRecord) => Promise<CredentialCheck>; realCheck?: boolean } = {}) {
   const registry = new InMemoryProductRegistry();
@@ -55,15 +62,15 @@ test('guided setup records a product environment in the record Thanos reads, ref
   const { server, base, registry, stateDir } = await withPortal({ realCheck: true });
   try {
     const cookie = await signIn(base, 'user:admin');
-    await registry.register({ name: 'Notes', repos: ['acme/notes'], techLead: 'user:admin', pm: 'user:admin', owner: 'user:admin', productId: 'notes' }, 5);
+    await registerTestProduct(registry);
     let r = await readiness(base, cookie);
     assert.equal(r.thanos!.state, 'not-configured');
-    assert.match(r.thanos!.detail, /no environment is recorded for product notes/);
+    assert.equal(r.thanos!.detail, "Not configured: the fleet's test product fleet-test-product has no environment recorded yet: answer its cloud account and credential reference. The saved guidelines have no complete cloud, region and environment, so answer those too.");
 
-    assert.deepEqual(await (await fetch(base + '/portal-api/thanos-environments/notes', { headers: { cookie } })).json(), { product: 'notes', recorded: false, infrastructureExists: false });
-    const saved = await put(base, cookie, 'notes', notes);
+    assert.deepEqual(await (await fetch(base + '/portal-api/thanos-environments/' + T, { headers: { cookie } })).json(), { product: T, recorded: false, infrastructureExists: false });
+    const saved = await put(base, cookie, T, notes);
     assert.equal(saved.status, 200);
-    const rec = JSON.parse(await readFile(join(stateDir, 'environments', 'notes.json'), 'utf8'));
+    const rec = JSON.parse(await readFile(join(stateDir, 'environments', T + '.json'), 'utf8'));
     assert.equal(rec.credentialRef, 'keymaster:thanos/gcp');
     assert.equal(rec.account, 'notes-project-1');
     assert.equal(rec.stack, 'database-website');
@@ -72,27 +79,39 @@ test('guided setup records a product environment in the record Thanos reads, ref
     // factory run here, so it was not delivered: Not reachable with the reason, never Not checked and never Ready.
     r = await readiness(base, cookie);
     assert.equal(r.thanos!.state, 'not-reachable');
-    assert.match(r.thanos!.detail, /notes: Not reachable: gcp notes-project-1/);
+    assert.match(r.thanos!.detail, /^Not reachable: the fleet's test product fleet-test-product: Not reachable: gcp notes-project-1/);
     assert.match(r.thanos!.detail, /did not deliver/);
     assert.doesNotMatch(r.thanos!.detail, /Not checked/);
 
   } finally { server.close(); }
 });
 
-test('a product whose credential the cloud accepts is Ready', async () => {
+test('the fleet\'s test product whose credential the cloud accepts is Ready, and product teams\' products do not change it', async () => {
   const { server, base, registry } = await withPortal();
   try {
     const cookie = await signIn(base, 'user:admin');
-    await registry.register({ name: 'Notes', repos: ['acme/notes'], techLead: 'user:admin', pm: 'user:admin', owner: 'user:admin', productId: 'notes' }, 5);
-    assert.equal((await put(base, cookie, 'notes', { ...notes, credentialRef: 'gcp-default' })).status, 200);
+    await registerTestProduct(registry);
+    assert.equal((await put(base, cookie, T, { ...notes, credentialRef: 'gcp-default' })).status, 200);
     let r = await readiness(base, cookie);
     assert.equal(r.thanos!.state, 'ready');
+    assert.match(r.thanos!.detail, /^Ready: the fleet's test product fleet-test-product: Ready: gcp notes-project-1/);
 
     await registry.register({ name: 'Shop', repos: ['acme/shop'], techLead: 'user:admin', pm: 'user:admin', owner: 'user:admin', productId: 'shop' }, 5);
     r = await readiness(base, cookie);
-    assert.equal(r.thanos!.state, 'not-configured', 'one product without an environment keeps the item Not configured');
-    assert.match(r.thanos!.detail, /shop: Not configured: no environment is recorded/);
+    assert.equal(r.thanos!.state, 'ready', 'a product team\'s product without an environment does not change the fleet item');
+    assert.doesNotMatch(r.thanos!.detail, /shop/);
   } finally { server.close(); }
+});
+
+test('per-product readiness still lists every product it is given, and one product without an environment keeps it Not configured', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'fleet-state-'));
+  assert.equal((await saveProductEnvironment(stateDir, 'notes', { ...notes, credentialRef: 'gcp-default' })).status, 200);
+  const ok = async () => ({ status: 'reachable' as const, detail: 'test cloud accepts the credential' });
+  assert.equal((await thanosAndTessaReadiness(stateDir, ['notes'], ok)).thanos.state, 'ready');
+  const r = await thanosAndTessaReadiness(stateDir, ['notes', 'shop'], ok);
+  assert.equal(r.thanos.state, 'not-configured');
+  assert.match(r.thanos.detail, /notes: Ready: /);
+  assert.match(r.thanos.detail, /shop: Not configured: no environment is recorded/);
 });
 
 test('a refused credential is Not reachable, and a check that cannot run is Not checked', async () => {
@@ -100,8 +119,8 @@ test('a refused credential is Not reachable, and a check that cannot run is Not 
   const { server, base, registry } = await withPortal({ check: async () => result });
   try {
     const cookie = await signIn(base, 'user:admin');
-    await registry.register({ name: 'Notes', repos: ['acme/notes'], techLead: 'user:admin', pm: 'user:admin', owner: 'user:admin', productId: 'notes' }, 5);
-    assert.equal((await put(base, cookie, 'notes', { cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'test', credentialRef: 'aws-default' })).status, 200);
+    await registerTestProduct(registry);
+    assert.equal((await put(base, cookie, T, { cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'test', credentialRef: 'aws-default' })).status, 200);
     let r = await readiness(base, cookie);
     assert.equal(r.thanos!.state, 'not-reachable');
     result = { status: 'not-checked', detail: 'the AWS CLI is not installed where Thanos runs' };
@@ -175,19 +194,20 @@ test('the environment questions in the chat use buttons and labelled name fields
   } finally { server.close(); }
 });
 
-test('review #118: each product keeps its own state in the Thanos readiness detail, and a wrong-cloud reference is refused with the accepted forms, not the value', async () => {
-  const { server, base, registry } = await withPortal({ check: async (env: EnvironmentRecord) => (env.product === 'notes'
+test('review #118: each product keeps its own state in the per-product Thanos readiness detail, and a wrong-cloud reference is refused with the accepted forms, not the value', async () => {
+  const check = async (env: EnvironmentRecord) => (env.product === 'notes'
     ? { status: 'not-checked' as const, detail: 'the AWS CLI is not installed where Thanos runs' }
-    : { status: 'not-reachable' as const, detail: 'GCP refused the credential' }) });
+    : { status: 'not-reachable' as const, detail: 'GCP refused the credential' });
+  const { server, base, registry, stateDir } = await withPortal({ check });
   try {
     const cookie = await signIn(base, 'user:admin');
     for (const id of ['notes', 'shop']) await registry.register({ name: id, repos: ['acme/' + id], techLead: 'user:admin', pm: 'user:admin', owner: 'user:admin', productId: id }, 5);
     assert.equal((await put(base, cookie, 'notes', { cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'test', credentialRef: 'aws-default' })).status, 200);
     assert.equal((await put(base, cookie, 'shop', { cloud: 'gcp', account: 'notes-project-1', region: 'us-central1', environment: 'test', credentialRef: 'gcp-default' })).status, 200);
-    const r = await readiness(base, cookie);
-    assert.equal(r.thanos!.state, 'not-reachable');
-    assert.match(r.thanos!.detail, /notes: Not checked: /);
-    assert.match(r.thanos!.detail, /shop: Not reachable: /);
+    const r = await thanosAndTessaReadiness(stateDir, ['notes', 'shop'], check);
+    assert.equal(r.thanos.state, 'not-reachable');
+    assert.match(r.thanos.detail, /notes: Not checked: /);
+    assert.match(r.thanos.detail, /shop: Not reachable: /);
     const bad = await put(base, cookie, 'notes', { cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'test', credentialRef: 'gcp-account:someone' });
     assert.equal(bad.status, 400);
     const text = JSON.stringify(await bad.json());

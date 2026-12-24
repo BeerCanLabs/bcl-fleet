@@ -10,6 +10,7 @@ import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { InMemoryAdminSettingsStore } from '../src/admin/store.ts';
+import type { FlowRunner } from '../src/setup/flow-run.ts';
 
 // ---------------------------------------------------------------- a fake DOM, just enough for flow-client.js
 
@@ -87,7 +88,7 @@ function page(mode: 'fleet' | 'product' = 'fleet') {
 // ---------------------------------------------------------------- the portal and the chat
 
 type OrgItem = { id: string; label: string; state: string; detail: string };
-async function startChat(opts: { products?: boolean; saved?: Record<string, unknown>; stored?: (settings: unknown) => unknown; orgAccess?: (org: string) => OrgItem; githubApps?: () => unknown; fleetBudget?: (method: string, body: unknown) => { status: number; body: unknown }; mode?: 'fleet' | 'product'; admin?: boolean; search?: string; storedRaw?: Record<string, string> } = {}) {
+async function startChat(opts: { products?: boolean; saved?: Record<string, unknown>; stored?: (settings: unknown) => unknown; orgAccess?: (org: string) => OrgItem; githubApps?: () => unknown; fleetBudget?: (method: string, body: unknown) => { status: number; body: unknown }; mode?: 'fleet' | 'product'; admin?: boolean; search?: string; storedRaw?: Record<string, string>; flowRunner?: FlowRunner } = {}) {
   const registry = new InMemoryProductRegistry();
   const settings = new InMemoryAdminSettingsStore();
   if (opts.saved) await settings.put(opts.saved as never, 'user:admin');
@@ -95,6 +96,7 @@ async function startChat(opts: { products?: boolean; saved?: Record<string, unkn
   const server = createPortal({
     registry, configs: new InMemoryConfigStore(), adminSettings: settings, apps: [], inspector: unconfiguredInspector,
     actor: () => 'tester', isAdmin: () => opts.admin ?? true,
+    ...(opts.flowRunner ? { flowRunner: opts.flowRunner } : {}),
   });
   await new Promise<void>((r) => server.listen(0, r));
   const base = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
@@ -253,7 +255,7 @@ test('the fleet chat asks only what the fleet can\'t decide, shows its defaults 
     const status = c.p.log.querySelectorAll('ul.status').pop()!;
     assert.doesNotMatch(status.textContent, /GA gap/);
     assert.match(status.textContent, /Fleet can reach the GitHub organization acme/);
-    assert.deepEqual(c.chipLabels(), ["Next: create each agent's GitHub App", 'Set up a product', 'Change fleet configuration', 'Check again']);
+    assert.deepEqual(c.chipLabels(), ["Next: create each agent's GitHub App", "Create the fleet's test product", 'Set up a product', 'Change fleet configuration', 'Check again']);
     assert.ok(c.chipEls()[0]!.classList.contains('primary'));
     await c.click("Next: create each agent's GitHub App");
     // With no factory, the GitHub Apps step says plainly why no app can be created here.
@@ -624,5 +626,61 @@ test('the proposed drafting table is not assumed to be new: saying DRAFT is inst
     c.recap().querySelector('button.save')!.click();
     await c.settle();
     assert.deepEqual((await c.settings.get()).draft, { answer: 'already-adopted', drafting_table: 'acme/acme-drafting-table' });
+  } finally { c.close(); }
+});
+
+// The fleet's test product (docs/guided-setup.md, "The fleet's test product"): the step shows the plan from the saved
+// guidelines, confirms, creates it, and says what Flow is doing; Thanos's questions then ask only what is left.
+test('the fleet\'s test product step shows the plan, confirms, creates it, and leads to Thanos\'s questions', async () => {
+  const runningFlow: FlowRunner = {
+    async start(input) { return { runId: 'run-1', state: 'running', progress: 'Flow is creating the repo.', startedBy: input.authorization.principal }; },
+  };
+  const c = await startChat({ saved: complete, search: '?testproduct=1', flowRunner: runningFlow });
+  try {
+    assert.ok(c.calls.includes('GET /portal-api/new-product/plan?name=Fleet%20test%20product&scope_id=fleet-test-product'), c.calls.join('\n'));
+    const card = c.p.log.querySelectorAll('div.recap').pop()!;
+    assert.match(card.textContent, /Repoacme\/fleet-test-product \(private\)/);
+    assert.match(card.textContent, /BoardFleet test product/);
+    assert.match(c.lastSaid(), /^Create it\? Flow then creates the repo acme\/fleet-test-product, the board Fleet test product/);
+    assert.ok(!c.calls.includes('POST /portal-api/fleet-test-product'), 'nothing is made before the admin confirms');
+    await c.click("Create the fleet's test product");
+    assert.ok(c.calls.includes('POST /portal-api/fleet-test-product'));
+    assert.ok(c.messages().some((m) => /^Created the fleet's test product fleet-test-product\. Flow is creating its repo, board and sdlc\.yaml\./.test(m)), c.messages().join('\n'));
+    assert.match(c.lastSaid(), /Thanos still needs the test product's cloud account and credential reference\. Those are not in the guidelines, so you answer them\. Cloud, region and environment come from the saved guidelines\./);
+    assert.doesNotMatch(c.p.log.textContent, /project/i);
+    await c.click("Answer Thanos's questions for the fleet's test product");
+    assert.equal(c.location.href, '/ui/setup/product?thanos=1&product=fleet-test-product');
+  } finally { c.close(); }
+});
+
+test('Thanos\'s questions for the fleet\'s test product start with cloud, region and environment from the guidelines', async () => {
+  const c = await startChat({ mode: 'product', saved: complete, search: '?thanos=1&product=fleet-test-product' });
+  try {
+    assert.ok(c.messages().some((m) => /come from the saved new-product guidelines: AWS \/ us-east-1 \/ dev\. Two questions are left: the cloud account and the credential reference\./.test(m)), c.messages().join('\n'));
+    assert.equal(c.lastSaid(), "Which AWS account should Thanos create the fleet's test product's infrastructure in?");
+  } finally { c.close(); }
+});
+
+test('readiness offers creating the fleet\'s test product once the budget and apps steps are done', async () => {
+  const c = await startChat({ saved: complete });
+  try {
+    await c.click('Check fleet readiness');
+    assert.ok(c.chipLabels().includes("Create the fleet's test product"), c.chipLabels().join(' | '));
+    await c.click("Create the fleet's test product");
+    assert.match(c.lastSaid(), /^Create it\?/);
+  } finally { c.close(); }
+});
+
+test('when Flow\'s run for the test product failed, the chat offers to start Flow again and POSTs again', async () => {
+  // With no factory and no GitHub creators configured, the local Flow stand-in cannot create the repo, so its run fails.
+  const c = await startChat({ saved: complete, search: '?testproduct=1' });
+  try {
+    await c.click("Create the fleet's test product");
+    assert.ok(c.chipLabels().includes('Start Flow again'), c.chipLabels().join(' | ') + '\n' + c.messages().join('\n'));
+    const posts = () => c.calls.filter((x) => x === 'POST /portal-api/fleet-test-product').length;
+    assert.equal(posts(), 1);
+    await c.click('Start Flow again');
+    assert.equal(posts(), 2);
+    assert.ok(c.chipLabels().includes('Start Flow again'), 'it failed again, so the retry is offered again');
   } finally { c.close(); }
 });

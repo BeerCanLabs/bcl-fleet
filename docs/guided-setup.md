@@ -206,8 +206,8 @@ includes"). Each line says what the portal can actually tell:
 | Chuck Finley available (factory house staff) | On a portal pointed at a factory, from the factory's agent list (see below): **Ready**, **Not ready** or **Not checked**, with the reason. With no factory configured, **Not checked yet**. |
 | One GitHub App per fleet agent | With no factory configured: **Partly configured** or **Not configured:** lists which agents have a configured app, Thanos included. On a portal pointed at a factory, see "Readiness checks each fleet agent's GitHub App from the factory" below. |
 | Fleet can reach the GitHub organization `<org>` | From the organization access check above: **Ready**, **Not ready** or **Not checked yet**. With no factory configured, **Not checked yet**. |
-| Thanos cloud credentials and environment | From `thanos readiness` for each registered product (see "Thanos environment questions for a product" below): **Ready**, **Not configured**, **Not reachable** or **Not checked**, with the reason. |
-| Tessa Playwright and test infrastructure | From Tessa's recorded setup state (`node qa/src/setup.ts`): **Ready**, **Not set up** or **Not checked**, with the reason. |
+| Thanos cloud credentials and environment | From `thanos readiness` for the fleet's test product (see "The fleet's test product" below): **Ready**, **Not configured**, **Not reachable** or **Not checked**, with the reason. **Not configured** until the fleet's test product is created. |
+| Tessa Playwright and test infrastructure | From Tessa's recorded setup state (`node qa/src/setup.ts`): **Ready**, **Not set up** or **Not checked**, with the reason, and whether a test environment is recorded for the fleet's test product. |
 
 The detail text is plain: the GA gap an item belongs to is kept in the readiness data (`gap`) but not shown to the
 fleet admin. Agents that share a problem are named once: when all six agents are in `PENDING_BUDGET`, the agents
@@ -226,10 +226,13 @@ are not yet, so that button says what is coming:
 
 1. **Next: create each agent's GitHub App** while the GitHub Apps item is not Ready;
 2. else **Next: set the fleet budget** while an agent waits for the fleet budget;
-3. else **Next: choose each agent's model** while an agent has no approved model.
+3. else **Next: create the fleet's test product** while it has not been created and the Thanos item is not Ready
+   (see "The fleet's test product" below);
+4. else **Next: choose each agent's model** while an agent has no approved model.
 
 Picking the models button says what is coming and that it isn't in the portal yet, and offers the
-buttons again. Then come
+buttons again. Then come **Create the fleet's test product** (while it has not been created and it is not the next
+step) or **See the fleet's test product** (once it exists),
 **Set up a product**, **Change fleet configuration**, **Set up Thanos's environment for a product** (only once a
 product is registered, since that environment is per product) and **Check again**.
 
@@ -260,6 +263,62 @@ held for its budget until then.
 
 Code: `portal/src/setup/fleet-budget.ts`, the routes in `portal/src/server.ts`, and the step in
 `portal/src/ui/flow-client.js`. Tests: `portal/test/fleet-budget.test.ts`, `portal/test/fleet-chat.test.ts`.
+
+### The fleet's test product (intent, December 23, 2026)
+
+The fleet admin's new-product guidelines (fleet configuration: GitHub organization, repo name rule, board title rule,
+backlog tool, cloud, region and environment) also make the **fleet's test product**: a brand-new product the fleet
+admin owns, which Thanos's environment and Tessa's tests are set up and checked against. So fleet setup can finish
+before any product team registers a product (#197).
+
+1. **The step.** **Next: create the fleet's test product** (or `/ui/setup?testproduct=1`) shows the plan from the
+   saved guidelines (`GET /portal-api/new-product/plan?name=Fleet%20test%20product&scope_id=fleet-test-product`): the
+   repo name, the board title and the cloud. The fleet admin confirms before anything is made.
+2. **Create.** `POST /portal-api/fleet-test-product` (fleet admin only, a JSON body only; anything in the body is
+   ignored). It registers a brand-new product with the id `fleet-test-product`, the name "Fleet test product", a
+   purpose saying it is the fleet's test product, the fleet admin as product owner, tech lead and owner, and the mark
+   `fleetTest: true` (kept in the registered products file across restarts). It goes through exactly the same path as
+   a product team's brand-new product (`POST /portal-api/products` with `kind: "new"`): the saved guidelines check, the
+   team identity check, registration, then Flow's run with the same defaults, so Flow creates the repo, the board and
+   the first commit of `sdlc.yaml` as for any product. The answer is 201 with the product and Flow's run.
+3. **Once only.** When the test product already exists, the same POST answers 200 with it (and its Flow run, refreshed
+   from the harness while it is still going), and makes no second one. Two POSTs at the same time get the same answer:
+   the second waits for the first. `GET /portal-api/fleet-test-product` shows it (or `product: null` with the plan
+   before it is made). When the guidelines are not complete, the POST answers 409 `new_product_not_configured` with
+   the missing settings, as the products route does.
+4. **A failed Flow run is started again.** When the test product exists and its Flow run failed (after refreshing it
+   from the harness), the POST starts Flow again with the same defaults, records the new run, and answers 200 with it.
+   The chat then offers **Start Flow again**, which sends that POST.
+5. **The id is kept.** The id `fleet-test-product` is kept for the fleet's test product: registering any other product
+   with it (for example one named "Fleet test product", whose id would be that) is refused with "the product id
+   fleet-test-product is kept for the fleet's test product; choose another id or name", and
+   `/portal-api/scope-available?id=fleet-test-product` answers `available: false` with `reason: "reserved"`. A product
+   that already held the id in an older products file is not taken over: 409 `fleet_test_product_id_taken`.
+6. **Thanos's environment from the guidelines.** Thanos's environment record needs a cloud account and a credential
+   reference, and those are not in the guidelines, so the portal does not write a partial record and never invents
+   them. The route's answer carries `prefill` (cloud, region and environment from the saved cloud settings) while no
+   environment is recorded, and the chat's button **Answer Thanos's questions for the fleet's test product** opens the
+   Thanos environment questions (`/ui/setup/product?thanos=1&product=fleet-test-product`) with cloud, region and
+   environment already filled in from the guidelines, asking only the account and the credential reference.
+7. **Readiness from the test product.** The Thanos and Tessa readiness items are checked against the fleet's test
+   product, not the product teams' products, and name it:
+   - no test product: "Not configured: the fleet's test product has not been created yet. Create it from the saved
+     new-product guidelines." (plus any environments recorded outside the portal); Tessa's item adds that no test
+     environment can be checked yet;
+   - test product with no environment: "Not configured: the fleet's test product fleet-test-product has no environment
+     recorded yet: answer its cloud account and credential reference." followed by where its cloud, region and
+     environment come from;
+   - with an environment: the state, then "the fleet's test product fleet-test-product:" and Thanos's own check (for
+     example "Ready: the fleet's test product fleet-test-product: Ready: aws ..."). Tessa's item says whether a test
+     environment deployed by Thanos is recorded for the fleet's test product.
+8. **Out of product teams' lists.** `GET /portal-api/products`, `GET /api/products`, the products page, and the
+   guided setup choices and product count leave the test product out. The fleet admin sees it only on fleet setup and
+   this route. Its repo claim still counts, so a product team's product cannot claim the same repo.
+
+Not part of this step: running Tessa's Playwright setup, and the Keymaster secret for Thanos.
+
+Code: `portal/src/setup/thanos-env.ts` (`fleetTestProductReadiness`), the route in `portal/src/server.ts`, and the
+step in `portal/src/ui/flow-client.js`. Tests: `portal/test/fleet-test-product.test.ts`.
 
 ### Guided setup creates each fleet agent's GitHub App (map demo d8, December 23, 2026)
 
@@ -741,7 +800,10 @@ that Thanos has somewhere to create infrastructure.
 
 The readiness list uses the real checks, never a fixed "Not checked yet":
 
-- **Thanos cloud credentials and environment.** For every product registered in the portal, the portal runs the
+- **Thanos cloud credentials and environment.** For the fleet's test product (see "The fleet's test product" above),
+  the portal runs the same check as `node thanos/cli.ts readiness --product fleet-test-product`. With no test product
+  the item is **Not configured** and says it has not been created yet. The per-product check below still works for
+  any list of products (`thanosAndTessaReadiness`): for every product it is given, the portal runs the
   same check as `node thanos/cli.ts readiness --product <product>`. Each product is listed with its state and
   reason, each starting with that product's own state (for example `notes-site: Not checked: ...`). The item's own state is **Not configured** when no product is registered or some registered product has
   no environment recorded; otherwise the worst state among the products: **Not reachable** before

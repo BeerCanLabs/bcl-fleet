@@ -28,6 +28,11 @@ export interface RegistrationInput {
   purpose?: string;
   kind?: 'existing' | 'new';
   owner?: string;
+  /**
+   * The fleet's test product (docs/guided-setup.md, "The fleet's test product"): made by the fleet admin from the
+   * saved new-product guidelines, so Thanos and Tessa are checked against it. Product teams' lists leave it out.
+   */
+  fleetTest?: true;
   /** Product team. Omitted: seed from pm (product_owner) and techLead (tech_lead). */
   team?: TeamMember[];
 }
@@ -72,6 +77,9 @@ export interface NewProductSetupRecord {
   sdlcCommit: string;
   appVisibility: AppVisibilityRecord;
 }
+
+/** Id reserved for the fleet's test product (docs/guided-setup.md, "The fleet's test product"). */
+export const FLEET_TEST_PRODUCT_ID = 'fleet-test-product';
 
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9._@:-]{0,99}$/;
@@ -138,6 +146,7 @@ export function validateRegistration(input: Partial<RegistrationInput>, maxRepos
     e.push('kind must be existing or new');
   if (input.owner !== undefined && input.owner !== '' && !HANDLE_RE.test(input.owner))
     e.push('owner must be a person handle');
+  if (input.fleetTest !== undefined && input.fleetTest !== true) e.push('fleetTest must be true when given');
   e.push(...validateTeam(input.team));
   return e;
 }
@@ -158,6 +167,9 @@ export class InMemoryProductRegistry implements ProductRegistry {
     const errors = validateRegistration(input, maxRepos);
     const productId = (input.productId && SCOPE_RE.test(input.productId) ? input.productId : slugify(input.name ?? ''));
     if (this.products.has(productId)) errors.push(`product id ${productId} already exists`);
+    else if (productId === FLEET_TEST_PRODUCT_ID && input.fleetTest !== true) {
+      errors.push(`the product id ${FLEET_TEST_PRODUCT_ID} is kept for the fleet's test product; choose another id or name`);
+    }
     for (const r of input.repos ?? []) {
       const owner = await this.productForRepo(r);
       if (owner) errors.push(`repo ${r} is already claimed by ${owner.productId}`);
@@ -176,6 +188,7 @@ export class InMemoryProductRegistry implements ProductRegistry {
     if (input.purpose !== undefined) p.purpose = input.purpose;
     if (input.kind !== undefined) p.kind = input.kind;
     if (input.owner !== undefined) p.owner = input.owner;
+    if (input.fleetTest === true) p.fleetTest = true;
     // Callers that register directly (not through the portal route) may still pass costCenter on the input.
     const inputCost = (input as { costCenter?: unknown }).costCenter;
     if (typeof extra.costCenter === 'string') p.costCenter = extra.costCenter;
@@ -315,6 +328,9 @@ export class FileProductRegistry extends InMemoryProductRegistry {
       }
       if (p.team !== undefined && validateTeam(p.team).length) {
         throw new RegistryFileError(this.file, `the team of product ${p.productId} in it is not a valid team`);
+      }
+      if (p.fleetTest !== undefined && p.fleetTest !== true) {
+        throw new RegistryFileError(this.file, `product ${p.productId} in it has a fleetTest mark that is not true`);
       }
       const copy = structuredClone(p);
       if (copy.team === undefined) copy.team = defaultTeam(copy.pm, copy.techLead);

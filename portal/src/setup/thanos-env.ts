@@ -181,3 +181,67 @@ export async function thanosAndTessaReadiness(
   }
   return { thanos, tessa, products: perProduct };
 }
+
+/** The fleet's test product (docs/guided-setup.md, "The fleet's test product"). Fixed id, one per fleet. */
+import { FLEET_TEST_PRODUCT_ID } from '../registry/product.ts';
+export { FLEET_TEST_PRODUCT_ID };
+export const FLEET_TEST_PRODUCT_NAME = 'Fleet test product';
+
+/** Cloud, region and environment from the saved guidelines, when all three are set. Thanos's account and credential
+ * reference are not in the guidelines, so they are never filled in here. */
+export interface CloudPrefill { cloud: 'aws' | 'gcp'; region: string; environment: string }
+
+export function cloudPrefill(cloud: { target?: string; region?: string; environment?: string } | undefined): CloudPrefill | null {
+  const target = cloud?.target ?? '';
+  if (target !== 'aws' && target !== 'gcp') return null;
+  const region = (cloud?.region ?? '').trim();
+  const environment = (cloud?.environment ?? '').trim();
+  return region && environment ? { cloud: target, region, environment } : null;
+}
+
+/**
+ * Thanos and Tessa readiness checked against the fleet's test product, not the product teams' products. With no
+ * test product, the Thanos item says it has not been created yet. The detail names it as the fleet's test product.
+ */
+export async function fleetTestProductReadiness(
+  stateDir: string,
+  testProduct: string | null,
+  prefill: CloudPrefill | null,
+  checker?: (env: EnvironmentRecord) => Promise<CredentialCheck>,
+): Promise<{ thanos: ReadinessItem; tessa: ReadinessItem }> {
+  const named = `the fleet's test product ${testProduct ?? ''}`.trim();
+  if (!testProduct) {
+    const base = await thanosAndTessaReadiness(stateDir, [], checker);
+    const recorded = await recordedProducts(stateDir);
+    return {
+      thanos: {
+        ...base.thanos, state: 'not-configured',
+        detail: "Not configured: the fleet's test product has not been created yet. Create it from the saved new-product guidelines."
+          + (recorded.length ? ` Environments recorded outside the portal for: ${recorded.join(', ')}.` : ''),
+      },
+      tessa: { ...base.tessa, detail: `${base.tessa.detail} The fleet's test product has not been created yet, so no test environment can be checked.` },
+    };
+  }
+  const base = await thanosAndTessaReadiness(stateDir, [testProduct], checker);
+  const one = base.products[0];
+  let thanos: ReadinessItem;
+  const env = isSlug(testProduct) ? await readEnvironment(stateDir, testProduct).catch(() => undefined) : undefined;
+  if (isSlug(testProduct) && one && one.thanos.state === 'not-configured' && !env) {
+    const fromGuidelines = prefill
+      ? ` Its cloud, region and environment come from the saved guidelines (${prefill.cloud} / ${prefill.region} / ${prefill.environment}).`
+      : ' The saved guidelines have no complete cloud, region and environment, so answer those too.';
+    thanos = {
+      ...base.thanos, state: 'not-configured',
+      detail: `Not configured: ${named} has no environment recorded yet: answer its cloud account and credential reference.${fromGuidelines}`,
+    };
+  } else {
+    const label = base.thanos.detail.slice(0, base.thanos.detail.indexOf(':'));
+    thanos = { ...base.thanos, detail: `${label}: ${named}: ${one ? one.thanos.detail : base.thanos.detail}` };
+  }
+  const tessaEnv = one?.tessaEnvironment ?? '';
+  const tessaDetail = tessaEnv ? base.tessa.detail.slice(0, base.tessa.detail.length - tessaEnv.length).trimEnd() : base.tessa.detail;
+  const renamed = tessaEnv
+    .replace(`for product ${testProduct}`, `for ${named}`)
+    .replace(`for ${testProduct}`, `for ${named}`);
+  return { thanos, tessa: { ...base.tessa, detail: renamed ? `${tessaDetail} ${renamed}` : tessaDetail } };
+}
