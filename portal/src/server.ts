@@ -1028,6 +1028,8 @@ export function createPortal(deps: PortalDeps) {
 
   /** Goes in progress, per locked map, so concurrent goes start Flow once (docs/flow-handoff.md). */
   const goInFlight = new Map<string, Promise<void>>();
+  /** A POST that is making or restarting the fleet's test product, so concurrent POSTs get one answer. */
+  let testProductInFlight: Promise<{ status: number; body: Record<string, unknown> }> | null = null;
   /** Sends to Archie in progress, per map, so concurrent sends start Archie once (section 6). */
   const archieSendInFlight = new Map<string, Promise<void>>();
   const comments = deps.comments ?? new MapCommentStore();
@@ -1478,6 +1480,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (req.method === 'GET' && url.pathname === '/portal-api/scope-available') {
           const id = url.searchParams.get('id') ?? '';
           if (!SCOPE_RE.test(id)) return send(res, 200, { id, available: false, reason: 'invalid' });
+          // Kept for the fleet's test product (docs/guided-setup.md, "The fleet's test product").
+          if (id === FLEET_TEST_PRODUCT_ID) return send(res, 200, { id, available: false, reason: 'reserved' });
           return send(res, 200, { id, available: (await deps.registry.get(id)) === null });
         }
         if (req.method === 'POST' && url.pathname === '/portal-api/repo-check') {
@@ -1522,35 +1526,64 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             return send(res, 415, { error: 'unsupported_media_type' });
           }
           const plan = chatPlan(settings, { name: FLEET_TEST_PRODUCT_NAME, scope_id: FLEET_TEST_PRODUCT_ID });
-          const taken = await deps.registry.get(FLEET_TEST_PRODUCT_ID);
-          if (taken && !taken.fleetTest) {
-            return send(res, 409, { error: 'fleet_test_product_id_taken', errors: [`A product team's product already uses the id ${FLEET_TEST_PRODUCT_ID}, so the fleet's test product cannot be made with it.`] });
-          }
-          const view = async (p: Product | null, status: number) => {
+          const viewOf = async (p: Product | null, status: number) => {
             const environment = p ? await productEnvironmentView(stateDir, p.productId) : null;
             // Account and credential reference are not in the guidelines; only cloud, region and environment are offered.
             const prefill = environment && !environment.recorded ? cloudPrefill(settings.cloud) : null;
-            return send(res, status, { product: p, flowRun: p?.flowRun ?? null, plan, environment, prefill });
+            return { status, body: { product: p, flowRun: p?.flowRun ?? null, plan, environment, prefill } as Record<string, unknown> };
           };
-          if (taken) return view(await withFreshFlowRun(taken, session), 200);
-          if (req.method === 'GET') return view(null, 200);
+          const idTaken = (p: Product | null) => Boolean(p && !p.fleetTest);
+          const takenAnswer = () => ({ status: 409, body: { error: 'fleet_test_product_id_taken', errors: [`A product team's product already uses the id ${FLEET_TEST_PRODUCT_ID}, so the fleet's test product cannot be made with it.`] } });
+          if (req.method === 'GET') {
+            const found = await deps.registry.get(FLEET_TEST_PRODUCT_ID);
+            if (idTaken(found)) { const a = takenAnswer(); return send(res, a.status, a.body); }
+            const a = await viewOf(found ? await withFreshFlowRun(found, session) : null, 200);
+            return send(res, a.status, a.body);
+          }
           try { await jsonBody(req); } catch (err) {
             if (err instanceof RequestBodyTooLargeError) throw err;
             // An empty body, {} or anything else: the test product takes nothing from the request.
           }
-          const done = await saveProductAndStartFlow(session, {
-            name: FLEET_TEST_PRODUCT_NAME,
-            repos: [],
-            techLead: session.principal,
-            pm: session.principal,
-            productId: FLEET_TEST_PRODUCT_ID,
-            purpose: "The fleet's test product, made from the fleet admin's new-product guidelines, for checking Thanos's environment and Tessa's tests.",
-            kind: 'new',
-            owner: session.principal,
-            fleetTest: true,
-          }, resolveConfig().repos.max_per_product);
-          if (done.status !== 201) return send(res, done.status, done.body);
-          return view(done.body.product as Product, 201);
+          // Two POSTs at once get the same answer: the second waits for the first instead of registering again.
+          const earlier = testProductInFlight;
+          if (earlier) { const a = await earlier; return send(res, a.status, a.body); }
+          const work = (async (): Promise<{ status: number; body: Record<string, unknown> }> => {
+            const found = await deps.registry.get(FLEET_TEST_PRODUCT_ID);
+            if (idTaken(found)) return takenAnswer();
+            if (found) {
+              const fresh = await withFreshFlowRun(found, session);
+              if (fresh.flowRun?.state !== 'failed') return viewOf(fresh, 200);
+              // Flow's run failed: start it again with the same defaults and record the new run.
+              const flowRun = await flowRunner.start({
+                product: fresh,
+                authorization: { principal: session.principal, sessionId: session.id },
+                defaults: await defaults(),
+              });
+              const saved = await deps.registry.get(fresh.productId) ?? fresh;
+              const shown = saved.flowRun?.runId === flowRun.runId ? saved : await deps.registry.recordFlowRun(fresh.productId, flowRun);
+              return viewOf(shown, 200);
+            }
+            const done = await saveProductAndStartFlow(session, {
+              name: FLEET_TEST_PRODUCT_NAME,
+              repos: [],
+              techLead: session.principal,
+              pm: session.principal,
+              productId: FLEET_TEST_PRODUCT_ID,
+              purpose: "The fleet's test product, made from the fleet admin's new-product guidelines, for checking Thanos's environment and Tessa's tests.",
+              kind: 'new',
+              owner: session.principal,
+              fleetTest: true,
+            }, resolveConfig().repos.max_per_product);
+            if (done.status !== 201) return done;
+            return viewOf(done.body.product as Product, 201);
+          })();
+          testProductInFlight = work;
+          try {
+            const a = await work;
+            return send(res, a.status, a.body);
+          } finally {
+            if (testProductInFlight === work) testProductInFlight = null;
+          }
         }
         if (!session && parts[1] === 'products') return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
         if (req.method === 'GET' && parts[1] === 'products' && !parts[2]) {

@@ -997,6 +997,7 @@
         say('No environment is recorded yet for Thanos to create the test product\'s infrastructure. Answer its cloud account and credential reference.' + (b.prefill ? ' Cloud, region and environment come from the saved new-product guidelines.' : ''));
       }
       var list = [];
+      if (b.flowRun && b.flowRun.state === 'failed') list.push(startFlowAgainChip());
       var envChip = testProductEnvChip(b);
       if (envChip) list.push(envChip);
       list.push({ label: 'Check again', go: function () { return showFleetTestProduct(); } });
@@ -1027,6 +1028,10 @@
     ]);
     markAsk();
   }
+  // A failed Flow run is started again by the same POST, with the same defaults.
+  function startFlowAgainChip() {
+    return { label: 'Start Flow again', cls: 'primary', go: function () { return createFleetTestProduct(); } };
+  }
   async function createFleetTestProduct() {
     if (busy) return;
     busy = true;
@@ -1034,8 +1039,14 @@
     busy = false;
     if (r.status === 201 || r.status === 200) {
       var p = (r.body && r.body.product) || {};
+      var run = (r.body && r.body.flowRun) || {};
       say(r.status === 201 ? 'Created the fleet\'s test product ' + (p.productId || TEST_PRODUCT_ID) + '. Flow is creating its repo, board and sdlc.yaml.' : 'The fleet\'s test product already exists, so I didn\'t make a second one.');
-      sayFlowRun(r.body && r.body.flowRun);
+      sayFlowRun(run);
+      if (run.state === 'failed') {
+        await refreshContext();
+        chips([startFlowAgainChip(), backToReadiness()]);
+        return markAsk();
+      }
       say('Thanos still needs the test product\'s cloud account and credential reference. Those are not in the guidelines, so you answer them.' + (r.body && r.body.prefill ? ' Cloud, region and environment come from the saved guidelines.' : ''));
       await refreshContext();
       var list = [];

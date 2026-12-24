@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
@@ -31,7 +31,7 @@ const complete = fillSettings({
 const NOT_CREATED = "Not configured: the fleet's test product has not been created yet. Create it from the saved new-product guidelines.";
 const NO_ENV = "Not configured: the fleet's test product fleet-test-product has no environment recorded yet: answer its cloud account and credential reference. Its cloud, region and environment come from the saved guidelines (aws / us-east-1 / devspace).";
 
-async function withPortal(opts: { admin?: boolean; configured?: boolean; registry?: InMemoryProductRegistry } = {}) {
+async function withPortal(opts: { admin?: boolean; configured?: boolean; registry?: InMemoryProductRegistry; failFirst?: boolean; slowStart?: number } = {}) {
   const registry = opts.registry ?? new InMemoryProductRegistry();
   const settings = new InMemoryAdminSettingsStore();
   if (opts.configured ?? true) await settings.put(complete, 'user:admin');
@@ -40,6 +40,12 @@ async function withPortal(opts: { admin?: boolean; configured?: boolean; registr
   const flowRunner: FlowRunner = {
     async start(input) {
       started.push(input);
+      if (opts.slowStart) await new Promise((r) => setTimeout(r, opts.slowStart));
+      if (opts.failFirst && started.length === 1) {
+        const failed = { runId: 'run-1', state: 'failed' as const, progress: '', failure: 'Flow could not create the repo.', startedBy: input.authorization.principal };
+        await registry.recordFlowRun(input.product.productId, failed);
+        return failed;
+      }
       const run = { runId: 'run-' + started.length, state: 'running' as const, progress: 'Flow is creating the repo.', startedBy: input.authorization.principal };
       await registry.recordFlowRun(input.product.productId, run);
       return run;
@@ -173,15 +179,73 @@ test('with the new-product guidelines incomplete, the POST answers 409 new_produ
   } finally { p.server.close(); }
 });
 
-test('a product team\'s product that already uses the id is not taken over', async () => {
+test('the id fleet-test-product is kept for the fleet\'s test product: nobody else can take it first', async () => {
   const p = await withPortal();
   try {
+    const cookie = await signIn(p.base, 'user:pat');
+    await assert.rejects(
+      p.registry.register({ name: 'Fleet test product', repos: ['acme/other'], techLead: 'user:pat', pm: 'user:pat' }, 1),
+      /the product id fleet-test-product is kept for the fleet's test product; choose another id or name/,
+    );
+    const viaRoute = await fetch(p.base + '/portal-api/products', {
+      method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ kind: 'existing', name: 'Fleet test product', repos: ['acme/other'], techLead: 'user:pat' }),
+    });
+    assert.equal(viaRoute.status, 400);
+    assert.match(await viaRoute.text(), /kept for the fleet's test product/);
+    assert.equal(await p.registry.get('fleet-test-product'), null);
+    const scope = await (await fetch(p.base + '/portal-api/scope-available?id=fleet-test-product', { headers: { cookie } })).json();
+    assert.deepEqual(scope, { id: 'fleet-test-product', available: false, reason: 'reserved' });
+    assert.equal(p.started.length, 0);
+  } finally { p.server.close(); }
+});
+
+test('a product team\'s product that already holds the id (from an older products file) is not taken over', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'fleet-registry-'));
+  await writeFile(join(dir, 'products.json'), JSON.stringify({ version: 1, products: [
+    { productId: 'fleet-test-product', name: 'Fleet test product', repos: ['acme/other'], techLead: 'user:pat', pm: 'user:pat', createdAt: '2026-12-01T00:00:00.000Z' },
+  ] }));
+  const p = await withPortal({ registry: new FileProductRegistry(dir) });
+  try {
     const cookie = await signIn(p.base);
-    await p.registry.register({ name: 'Fleet test product', repos: ['acme/other'], techLead: 'user:pat', pm: 'user:pat', productId: 'fleet-test-product' }, 1);
     const res = await post(p.base, cookie);
     assert.equal(res.status, 409);
     assert.equal((await res.json() as { error: string }).error, 'fleet_test_product_id_taken');
     assert.equal(p.started.length, 0);
+  } finally { p.server.close(); }
+});
+
+test('when Flow\'s run for the test product failed, the next POST starts Flow again with the same defaults', async () => {
+  const p = await withPortal({ failFirst: true });
+  try {
+    const cookie = await signIn(p.base);
+    const first = await post(p.base, cookie);
+    assert.equal(first.status, 201);
+    assert.equal((await first.json() as { flowRun: { state: string } }).flowRun.state, 'failed');
+    const again = await post(p.base, cookie);
+    assert.equal(again.status, 200);
+    const body = await again.json() as { flowRun: { runId: string; state: string }; product: { flowRun: { runId: string } } };
+    assert.equal(body.flowRun.state, 'running');
+    assert.equal(body.flowRun.runId, 'run-2');
+    assert.equal((await p.registry.get('fleet-test-product'))!.flowRun!.runId, 'run-2', 'the new run is recorded');
+    assert.equal(p.started.length, 2);
+    assert.deepEqual(p.started[1]!.defaults, p.started[0]!.defaults);
+    assert.equal(p.started[1]!.product.productId, 'fleet-test-product');
+    assert.equal((await p.registry.list()).length, 1);
+  } finally { p.server.close(); }
+});
+
+test('two POSTs at once get the same answer and make one test product', async () => {
+  const p = await withPortal({ slowStart: 50 });
+  try {
+    const cookie = await signIn(p.base);
+    const [a, b] = await Promise.all([post(p.base, cookie), post(p.base, cookie)]);
+    assert.equal(a.status, 201);
+    assert.equal(b.status, 201);
+    const [ja, jb] = await Promise.all([a.json(), b.json()]) as [{ product: { productId: string } }, { product: { productId: string } }];
+    assert.equal(ja.product.productId, 'fleet-test-product');
+    assert.deepEqual(jb, ja);
+    assert.equal(p.started.length, 1);
   } finally { p.server.close(); }
 });
 

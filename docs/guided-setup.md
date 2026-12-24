@@ -282,17 +282,25 @@ before any product team registers a product (#197).
    team identity check, registration, then Flow's run with the same defaults, so Flow creates the repo, the board and
    the first commit of `sdlc.yaml` as for any product. The answer is 201 with the product and Flow's run.
 3. **Once only.** When the test product already exists, the same POST answers 200 with it (and its Flow run, refreshed
-   from the harness while it is still going), and makes no second one. `GET /portal-api/fleet-test-product` shows it
-   (or `product: null` with the plan before it is made). When the guidelines are not complete, the POST answers 409
-   `new_product_not_configured` with the missing settings, as the products route does. A product team's product that
-   already uses the id `fleet-test-product` is not taken over: 409 `fleet_test_product_id_taken`.
-4. **Thanos's environment from the guidelines.** Thanos's environment record needs a cloud account and a credential
+   from the harness while it is still going), and makes no second one. Two POSTs at the same time get the same answer:
+   the second waits for the first. `GET /portal-api/fleet-test-product` shows it (or `product: null` with the plan
+   before it is made). When the guidelines are not complete, the POST answers 409 `new_product_not_configured` with
+   the missing settings, as the products route does.
+4. **A failed Flow run is started again.** When the test product exists and its Flow run failed (after refreshing it
+   from the harness), the POST starts Flow again with the same defaults, records the new run, and answers 200 with it.
+   The chat then offers **Start Flow again**, which sends that POST.
+5. **The id is kept.** The id `fleet-test-product` is kept for the fleet's test product: registering any other product
+   with it (for example one named "Fleet test product", whose id would be that) is refused with "the product id
+   fleet-test-product is kept for the fleet's test product; choose another id or name", and
+   `/portal-api/scope-available?id=fleet-test-product` answers `available: false` with `reason: "reserved"`. A product
+   that already held the id in an older products file is not taken over: 409 `fleet_test_product_id_taken`.
+6. **Thanos's environment from the guidelines.** Thanos's environment record needs a cloud account and a credential
    reference, and those are not in the guidelines, so the portal does not write a partial record and never invents
    them. The route's answer carries `prefill` (cloud, region and environment from the saved cloud settings) while no
    environment is recorded, and the chat's button **Answer Thanos's questions for the fleet's test product** opens the
    Thanos environment questions (`/ui/setup/product?thanos=1&product=fleet-test-product`) with cloud, region and
    environment already filled in from the guidelines, asking only the account and the credential reference.
-5. **Readiness from the test product.** The Thanos and Tessa readiness items are checked against the fleet's test
+7. **Readiness from the test product.** The Thanos and Tessa readiness items are checked against the fleet's test
    product, not the product teams' products, and name it:
    - no test product: "Not configured: the fleet's test product has not been created yet. Create it from the saved
      new-product guidelines." (plus any environments recorded outside the portal); Tessa's item adds that no test
@@ -303,7 +311,7 @@ before any product team registers a product (#197).
    - with an environment: the state, then "the fleet's test product fleet-test-product:" and Thanos's own check (for
      example "Ready: the fleet's test product fleet-test-product: Ready: aws ..."). Tessa's item says whether a test
      environment deployed by Thanos is recorded for the fleet's test product.
-6. **Out of product teams' lists.** `GET /portal-api/products`, `GET /api/products`, the products page, and the
+8. **Out of product teams' lists.** `GET /portal-api/products`, `GET /api/products`, the products page, and the
    guided setup choices and product count leave the test product out. The fleet admin sees it only on fleet setup and
    this route. Its repo claim still counts, so a product team's product cannot claim the same repo.
 

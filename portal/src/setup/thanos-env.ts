@@ -183,7 +183,8 @@ export async function thanosAndTessaReadiness(
 }
 
 /** The fleet's test product (docs/guided-setup.md, "The fleet's test product"). Fixed id, one per fleet. */
-export const FLEET_TEST_PRODUCT_ID = 'fleet-test-product';
+import { FLEET_TEST_PRODUCT_ID } from '../registry/product.ts';
+export { FLEET_TEST_PRODUCT_ID };
 export const FLEET_TEST_PRODUCT_NAME = 'Fleet test product';
 
 /** Cloud, region and environment from the saved guidelines, when all three are set. Thanos's account and credential

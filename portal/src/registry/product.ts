@@ -78,6 +78,9 @@ export interface NewProductSetupRecord {
   appVisibility: AppVisibilityRecord;
 }
 
+/** Id reserved for the fleet's test product (docs/guided-setup.md, "The fleet's test product"). */
+export const FLEET_TEST_PRODUCT_ID = 'fleet-test-product';
+
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9._@:-]{0,99}$/;
 const CORE_KEYS = new Set(['name', 'repos', 'techLead', 'pm', 'team']);
@@ -164,6 +167,9 @@ export class InMemoryProductRegistry implements ProductRegistry {
     const errors = validateRegistration(input, maxRepos);
     const productId = (input.productId && SCOPE_RE.test(input.productId) ? input.productId : slugify(input.name ?? ''));
     if (this.products.has(productId)) errors.push(`product id ${productId} already exists`);
+    else if (productId === FLEET_TEST_PRODUCT_ID && input.fleetTest !== true) {
+      errors.push(`the product id ${FLEET_TEST_PRODUCT_ID} is kept for the fleet's test product; choose another id or name`);
+    }
     for (const r of input.repos ?? []) {
       const owner = await this.productForRepo(r);
       if (owner) errors.push(`repo ${r} is already claimed by ${owner.productId}`);
