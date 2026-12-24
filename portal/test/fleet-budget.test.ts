@@ -149,9 +149,9 @@ test('an even split in cents adds up to the fleet budget exactly, the leftover c
   assert.deepEqual(splitBudget(300, ROLES), Object.fromEntries(ROLES.map((r) => [r, 50])));
 });
 
-test('the amounts offered stop at the factory\'s monthly total; with none, the full list; below the smallest, the total itself', () => {
+test('the amounts offered stop at the factory\'s monthly total; unknown, none; below the smallest, the total itself', () => {
   assert.deepEqual(budgetChoices(300), [50, 100, 150, 200, 300]);
-  assert.deepEqual(budgetChoices(null), [50, 100, 150, 200, 300, 500]);
+  assert.deepEqual(budgetChoices(null), []);
   assert.deepEqual(budgetChoices(30), [30]);
   assert.deepEqual(budgetChoices(0), []);
 });
@@ -200,7 +200,7 @@ test('Only an offered amount is accepted: no amount over the factory total, and 
   } finally { await close(app, ff.server); }
 });
 
-test('A refused budget is named, that agent is not deployed, and the others still get theirs', async () => {
+test('A refused budget is named, and no agent is deployed until every agent has its share', async () => {
   const ff = await fakeFactory({ factoryMonthUsd: 300, refuseBudget: ['acme-thanos'] });
   const { app, base, origin } = await startPortal(ff.url);
   try {
@@ -208,9 +208,35 @@ test('A refused budget is named, that agent is not deployed, and the others stil
     const res = await budget(base, cookie, { monthlyUsd: 300 });
     assert.equal(res.status, 207);
     const done = await res.json() as { message: string };
-    assert.match(done.message, /^Set the budget for 5 of six agents\. Thanos: The factory did not let you set Thanos's budget\. Only a factory admin or budget owner can\.$/);
-    assert.ok(!ff.calls.some((c) => c.path === '/api/v1/registry/agents/acme-thanos/deploy'));
+    assert.equal(done.message, "The fleet budget is not complete: 5 of six agents have their new share (Flow, Archie, Cody, Rev, Tessa). Thanos: The factory did not let you set Thanos's budget. Only a factory admin or budget owner can. No agent was deployed. Fix that, then set the budget again.");
+    assert.equal(ff.calls.filter((c) => c.path.endsWith('/deploy')).length, 0);
+  } finally { await close(app, ff.server); }
+});
+
+test('An agent the factory did not move to waiting for a deploy is named, and the answer is not a plain success', async () => {
+  const ff = await fakeFactory({ factoryMonthUsd: 300, states: { tessa: 'PAUSED' } });
+  const { app, base, origin } = await startPortal(ff.url);
+  try {
+    const cookie = await signIn(base, origin);
+    const res = await budget(base, cookie, { monthlyUsd: 300 });
+    assert.equal(res.status, 207);
+    const done = await res.json() as { message: string };
+    assert.equal(done.message, 'The fleet budget is $300 a month, split across the six agents, but 1 of six was not deployed. Tessa: $50 a month; not deployed: the factory says it is PAUSED');
     assert.equal(ff.calls.filter((c) => c.path.endsWith('/deploy')).length, 5);
+  } finally { await close(app, ff.server); }
+});
+
+test('With the factory\'s monthly total unknown, no amount is offered and none is accepted', async () => {
+  const ff = await fakeFactory({});
+  const { app, base, origin } = await startPortal(ff.url);
+  try {
+    const cookie = await signIn(base, origin);
+    const view = await (await fetch(`${base}/portal-api/fleet-budget`, { headers: { cookie } })).json() as { choices: number[]; message: string };
+    assert.deepEqual(view.choices, []);
+    assert.match(view.message, /I couldn't read this factory's monthly budget/);
+    const res = await budget(base, cookie, { monthlyUsd: 50 });
+    assert.equal(res.status, 409);
+    assert.equal(ff.calls.filter((c) => c.method !== 'GET').length, 0, 'nothing was written');
   } finally { await close(app, ff.server); }
 });
 

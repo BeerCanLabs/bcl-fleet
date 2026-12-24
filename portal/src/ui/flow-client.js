@@ -915,7 +915,7 @@
     log.appendChild(card);
     if (typeof b.factoryMonthUsd === 'number') say('This factory allows ' + usd(b.factoryMonthUsd) + ' a month in all, so the fleet budget can be at most that.');
     if (!b.choices || !b.choices.length) {
-      say('This factory\'s monthly budget is $0, so there is no amount to give the fleet. A factory admin raises it first.', { cls: 'warn' });
+      say(b.message || 'This factory\'s monthly budget is $0, so there is no amount to give the fleet. A factory admin raises it first.', { cls: 'warn' });
       readinessChips();
       return markAsk();
     }

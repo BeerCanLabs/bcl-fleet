@@ -244,7 +244,8 @@ held for its budget until then.
    running (`GET /portal-api/fleet-budget`, fleet admin only). It says the factory's own monthly total when the
    factory states one (`GET /api/v1/spend/budgets`).
 2. **The amounts.** The admin picks from $50, $100, $150, $200, $300 and $500 a month, trimmed to the factory's
-   monthly total (the total itself when it is below $50; none when it is $0). No amount is typed in.
+   monthly total (the total itself when it is below $50; none when it is $0, or when the factory's total cannot be
+   read, so an amount is never offered uncapped). No amount is typed in.
 3. **Confirm.** The portal says the amount and each agent's share before anything is set.
 4. **Set.** `POST /portal-api/fleet-budget` with `{ "monthlyUsd": <an offered amount> }` (a JSON body only; any other
    amount is refused with the offered list). The portal splits the amount evenly in cents (the leftover cents go to
@@ -253,7 +254,9 @@ held for its budget until then.
    agent held for its budget to waiting for a deploy, and the portal starts that deploy
    (`POST /api/v1/registry/agents/:id/deploy`). An agent already running is not deployed again.
 5. **Plain answers.** A budget the factory refuses is named with the reason (for example, only a factory admin or
-   budget owner can set it), that agent is not deployed, and the others still get theirs.
+   budget owner can set it). Then no agent is deployed, because the fleet total is short of the amount chosen; the
+   answer names who has the new share. An agent that was not deployed (the factory did not move it to waiting for a
+   deploy, or its deploy was refused) is named too, and the answer is never a plain success.
 
 Code: `portal/src/setup/fleet-budget.ts`, the routes in `portal/src/server.ts`, and the step in
 `portal/src/ui/flow-client.js`. Tests: `portal/test/fleet-budget.test.ts`, `portal/test/fleet-chat.test.ts`.

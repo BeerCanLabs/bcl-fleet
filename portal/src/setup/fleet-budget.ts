@@ -3,7 +3,7 @@
 // across the six fleet agents and sets each agent's monthly budget on the factory with the admin's own factory
 // authorization (`PUT /api/v1/budget/agents/:id`, the budget Chuck Finley governs). That admits each agent held for
 // its budget; the portal then starts the deploy of each agent waiting for one. The amounts never exceed the
-// factory's own monthly total when the factory states one. Nothing is spent here.
+// factory's own monthly total: when the factory's total cannot be read, no amount is offered. Nothing is spent here.
 
 import type { PortalSession } from '../session.ts';
 import type { FactoryReadiness } from './factory-readiness.ts';
@@ -20,12 +20,12 @@ const rec = (v: unknown): Record<string, unknown> =>
 const money = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
 
 export interface BudgetAgent { role: string; name: string; id: string; state: string; perMonthUsd: number | null }
-export interface BudgetView { agents: BudgetAgent[]; factoryMonthUsd: number | null; choices: number[]; fleetMonthUsd: number | null }
+export interface BudgetView { agents: BudgetAgent[]; factoryMonthUsd: number | null; choices: number[]; fleetMonthUsd: number | null; message?: string }
 export interface BudgetAgentResult { role: string; name: string; id: string; perMonthUsd: number; budget: 'set' | 'failed'; deploy: 'started' | 'not-needed' | 'failed' | 'skipped'; detail: string }
 
-/** The amounts to offer: the list, trimmed to the factory's monthly total when it has one (the total itself if none fit). */
+/** The amounts to offer: the list, trimmed to the factory's monthly total (the total itself if none fit); none when it is unknown. */
 export function budgetChoices(factoryMonthUsd: number | null): number[] {
-  if (factoryMonthUsd === null) return [...BUDGET_AMOUNTS];
+  if (factoryMonthUsd === null) return [];
   const fit = BUDGET_AMOUNTS.filter((a) => a <= factoryMonthUsd);
   return fit.length ? fit : factoryMonthUsd > 0 ? [factoryMonthUsd] : [];
 }
@@ -77,13 +77,17 @@ export class FleetBudget {
     const factoryMonthUsd = await this.factoryMonth(session);
     const set = agents.map((a) => a.perMonthUsd);
     const fleetMonthUsd = set.every((v) => typeof v === 'number') ? Math.round(set.reduce((n, v) => n + (v as number), 0) * 100) / 100 : null;
-    return { agents, factoryMonthUsd, choices: budgetChoices(factoryMonthUsd), fleetMonthUsd };
+    return {
+      agents, factoryMonthUsd, choices: budgetChoices(factoryMonthUsd), fleetMonthUsd,
+      ...(factoryMonthUsd === null ? { message: 'I couldn\'t read this factory\'s monthly budget, so I can\'t offer an amount that fits inside it. Try again in a moment, or ask a factory admin to set the factory budget.' } : {}),
+    };
   }
 
   /** Set the fleet's monthly budget: one of the offered amounts, split across the six agents, then deploy who waits. */
   async set(session: PortalSession, monthlyUsd: unknown): Promise<{ status: number; message: string; results?: BudgetAgentResult[] }> {
     const view = await this.view(session);
     if ('problem' in view) return { status: 409, message: view.problem };
+    if (!view.choices.length) return { status: 409, message: view.message ?? 'This factory\'s monthly budget is $0, so there is no amount to give the fleet.' };
     if (typeof monthlyUsd !== 'number' || !view.choices.includes(monthlyUsd)) {
       return { status: 400, message: `Pick one of the amounts offered: ${view.choices.map(money).join(', ')} a month.` };
     }
@@ -98,11 +102,25 @@ export class FleetBudget {
         results.push({ ...a, perMonthUsd, budget: 'set', deploy: 'not-needed', detail: `${money(perMonthUsd)} a month` });
       }
     }
+    const unset = results.filter((r) => r.budget === 'failed');
+    if (unset.length) {
+      // A partial split leaves the fleet total short of what was chosen: deploy nothing, and say who has which budget.
+      for (const r of results) if (r.budget === 'set') { r.deploy = 'skipped'; r.detail += '; not deployed until every agent has its share'; }
+      const set = results.filter((r) => r.budget === 'set');
+      return {
+        status: 207,
+        message: `The fleet budget is not complete: ${set.length} of six agents have their new share${set.length ? ` (${set.map((r) => r.name).join(', ')})` : ''}. ${unset.map((r) => `${r.name}: ${r.detail}`).join(' ')} No agent was deployed. Fix that, then set the budget again.`,
+        results,
+      };
+    }
     // Setting a budget moves an agent held for it to waiting for a deploy; start each of those deploys.
     const after = await this.readiness.fleetAgents(session);
-    const stateOf = new Map('agents' in after ? after.agents.map((a) => [a.id, a.state] as const) : []);
+    if ('problem' in after) {
+      for (const r of results) { r.deploy = 'skipped'; r.detail += '; not deployed: the factory agent list could not be read'; }
+      return { status: 207, message: `The fleet budget is ${money(monthlyUsd)} a month, split across the six agents, but I couldn't check which agents to deploy. ${after.problem}`, results };
+    }
+    const stateOf = new Map(after.agents.map((a) => [a.id, a.state] as const));
     for (const r of results) {
-      if (r.budget !== 'set') continue;
       const state = stateOf.get(r.id) ?? '';
       if (DEPLOYED.has(state)) continue;
       if (state !== 'PENDING_DEPLOY') { r.deploy = 'skipped'; r.detail += `; not deployed: the factory says it is ${state || 'in an unknown state'}`; continue; }
@@ -110,9 +128,9 @@ export class FleetBudget {
       if (dep && (dep.status === 200 || dep.status === 202)) { r.deploy = 'started'; r.detail += '; deploy started'; }
       else { r.deploy = 'failed'; r.detail += `; ${refusal(dep?.status, r.name, 'deploy')}${typeof rec(dep?.body).message === 'string' ? ` ${String(rec(dep?.body).message)}` : ''}`; }
     }
-    const failed = results.filter((r) => r.budget === 'failed' || r.deploy === 'failed');
+    const failed = results.filter((r) => r.deploy === 'failed' || r.deploy === 'skipped');
     const message = failed.length
-      ? `Set the budget for ${results.length - failed.length} of six agents. ${failed.map((r) => `${r.name}: ${r.detail}`).join(' ')}`
+      ? `The fleet budget is ${money(monthlyUsd)} a month, split across the six agents, but ${failed.length} of six ${failed.length === 1 ? 'was' : 'were'} not deployed. ${failed.map((r) => `${r.name}: ${r.detail}`).join(' ')}`
       : `The fleet budget is ${money(monthlyUsd)} a month, split across the six agents.${results.some((r) => r.deploy === 'started') ? ' Their deploys have started; check again in a minute or two.' : ''}`;
     return { status: failed.length ? 207 : 200, message, results };
   }

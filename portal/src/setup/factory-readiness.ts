@@ -242,7 +242,7 @@ export class FactoryReadiness {
 
   /** The six fleet agents as the factory lists them (id, name, state), found the way readiness finds them. */
   async fleetAgents(session: PortalSession): Promise<{ problem: string } | { agents: Array<{ role: string; name: string; id: string; state: string }> }> {
-    const grant = session.factoryGrant;
+    const grant = this.sessions.get(session.id)?.factoryGrant ?? session.factoryGrant;
     if (!grant) return { problem: 'The portal has no factory sign-in for you. Sign in with the Agent Factory, then try again.' };
     const list = await this.call(session, grant, '/api/v1/registry/agents');
     if (!list) return { problem: 'The factory did not answer, so I could not read the fleet agents. Try again in a moment.' };
