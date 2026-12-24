@@ -54,7 +54,7 @@ test('every fleet agent\'s app installed on the organization: Ready', async () =
   assert.equal(item.id, 'github-org');
   assert.equal(item.label, 'Fleet can reach the GitHub organization widget-co');
   assert.equal(item.state, 'ready', item.detail);
-  assert.equal(item.detail, "Ready: all six fleet agents' GitHub Apps are installed on all of widget-co.");
+  assert.equal(item.detail, "Ready: all six fleet agents' GitHub Apps are installed on widget-co. Each product team enables its own repos for them during product onboarding.");
 });
 
 test('no fleet agent has a GitHub App yet: Not checked, and says it will check once the apps are installed', async () => {
@@ -116,16 +116,15 @@ test('with no factory, the readiness list and the chat check say the organizatio
   } finally { server.close(); }
 });
 
-test('an app installed on selected repos only: Not ready, because new repos need it on the whole organization', async () => {
+test('an app installed on selected repos only reaches the organization: product teams enable their own repos', async () => {
   const item = await check((id) => owners([{ org: 'widget-co', repositorySelection: id === 'acme-cody' ? 'selected' : 'all' }]));
-  assert.equal(item.state, 'not-ready', item.detail);
-  assert.match(item.detail, /Cody \(acme-cody\): the app is installed on some repos only; new repos need it on the whole organization/);
+  assert.equal(item.state, 'ready', item.detail);
+  assert.match(item.detail, /Each product team enables its own repos for them during product onboarding/);
 });
 
-test('an installation whose repository selection the factory did not report: Not checked, never Ready', async () => {
+test('an installation whose repository selection the factory did not report still reaches the organization', async () => {
   const item = await check(() => owners([{ org: 'widget-co', repositorySelection: undefined }]));
-  assert.equal(item.state, 'not-checked');
-  assert.match(item.detail, /did not say whether its GitHub App covers all of widget-co/);
+  assert.equal(item.state, 'ready', item.detail);
 });
 
 test('the factory could not read the installation from GitHub: Not checked, with the reason', async () => {

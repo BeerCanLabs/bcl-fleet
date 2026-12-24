@@ -192,6 +192,8 @@ test('the fleet chat asks only what the fleet can\'t decide, shows its defaults 
     assert.ok(c.chipEls()[0]!.classList.contains('primary'));
     assert.ok(!c.chipLabels().some((l) => /No DRAFT/.test(l)), c.chipLabels().join(' | '));
     await c.click('Use "acme/acme-drafting-table"');
+    assert.equal(c.lastSaid(), 'Is DRAFT already installed in acme/acme-drafting-table?');
+    await c.click('No, set DRAFT up there');
 
     const all = c.p.log.textContent;
     for (const never of [/Does this company use DRAFT/, /No DRAFT/, /How should new repos be named/, /start from a template/, /Which CI checks/, /How should a new product's board be named/,
@@ -240,7 +242,7 @@ test('the fleet chat asks only what the fleet can\'t decide, shows its defaults 
     assert.deepEqual(saved.new_product.board_columns, []);
     assert.equal(saved.new_product.board_title_rule, '');
     assert.deepEqual(saved.new_product.required_checks, []);
-    // Accepting the proposed drafting table records want-to-adopt.
+    // Saying DRAFT is not installed in the proposed drafting table records want-to-adopt.
     assert.deepEqual(saved.draft, { answer: 'want-to-adopt', drafting_table: 'acme/acme-drafting-table' });
 
     // Readiness: plain detail text, and chips that lead to the next setup step.
@@ -276,6 +278,7 @@ test('a drafting table DRAFT is already installed in is named instead of the pro
     const err = await c.fill('not a repo');
     assert.equal(err, 'Enter a repo name, like widget-co-drafting-table, or owner/name.');
     assert.equal(await c.fill('other-org/architecture'), '');
+    await c.click('Yes, DRAFT is installed there');
     const text = c.recap().textContent;
     assert.match(text, /other-org\/architecture \(DRAFT is already installed there\)/);
     assert.match(text, /Jira keys are the product ID in capitals, e\.g\. WIDGETSHOP/);
@@ -284,7 +287,7 @@ test('a drafting table DRAFT is already installed in is named instead of the pro
     await c.settle();
     // A product exists, so Thanos's product environment is offered.
     assert.ok(c.chipLabels().includes("Set up Thanos's environment for a product"), c.chipLabels().join(' | '));
-    // Naming a different existing repo records already-adopted.
+    // Saying DRAFT is installed in the named repo records already-adopted.
     assert.deepEqual((await c.settings.get()).draft, { answer: 'already-adopted', drafting_table: 'other-org/architecture' });
   } finally { c.close(); }
 });
@@ -296,6 +299,7 @@ test('a bare repo name for the drafting table is a repo in the chosen organizati
     await c.settle();
     assert.equal(c.chipLabels()[0], 'Keep "acme/acme-drafting-table"');
     assert.equal(await c.fill('architecture'), '');
+    await c.click('Yes, DRAFT is installed there');
     assert.match(c.recap().textContent, /acme\/architecture \(DRAFT is already installed there\)/);
     c.recap().querySelector('button.save')!.click();
     await c.settle();
@@ -315,6 +319,7 @@ test('a session kept from before with "No DRAFT" is treated as not answered: the
     assert.match(c.lastSaid(), /I suggest acme\/acme-drafting-table\./);
     assert.ok(!c.chipLabels().some((l) => /No DRAFT/.test(l)), c.chipLabels().join(' | '));
     await c.click('Use "acme/acme-drafting-table"');
+    await c.click('Yes, DRAFT is installed there');
     assert.match(c.recap().textContent, /acme\/acme-drafting-table/);
   } finally { c.close(); }
 });
@@ -326,6 +331,8 @@ test('with every other setting saved but no drafting table, the chat goes straig
     assert.ok(c.messages().some((m) => /DRAFT is required, and the fleet configuration has no drafting table yet/.test(m)), c.messages().join('\n'));
     assert.match(c.lastSaid(), /I suggest acme\/acme-drafting-table\./);
     await c.click('Use "acme/acme-drafting-table"');
+    assert.equal(c.lastSaid(), 'Is DRAFT already installed in acme/acme-drafting-table?');
+    await c.click('No, set DRAFT up there');
     c.recap().querySelector('button.save')!.click();
     await c.settle();
     assert.deepEqual((await c.settings.get()).draft, { answer: 'want-to-adopt', drafting_table: 'acme/acme-drafting-table' });
@@ -387,6 +394,7 @@ test('changing the organization clears a drafting table in the old one and propo
     assert.match(c.lastSaid(), /I suggest widget-co\/acme-drafting-table\./);
     assert.ok(!c.chipLabels().some((l) => /acme\/acme-drafting-table/.test(l)), 'the old drafting table is not offered');
     await c.click('Use "widget-co/acme-drafting-table"');
+    await c.click('Yes, DRAFT is installed there');
     const text = recapOf(c);
     assert.match(text, /widget-co\/acme-drafting-table/);
     assert.doesNotMatch(text, /acme\/acme-drafting-table/);
@@ -405,6 +413,7 @@ test('an organization the fleet cannot reach is not written into the answers unl
     await c.fill('typo-org');
     await c.click('Use "typo-org" anyway');
     await c.click('Use "typo-org/acme-drafting-table"');
+    await c.click('Yes, DRAFT is installed there');
     assert.match(recapOf(c), /GitHub organizationtypo-org/);
   } finally { c.close(); }
 });
@@ -601,5 +610,19 @@ test('the fleet budget step offers monthly amounts, confirms the split, and sets
     assert.deepEqual(posted, [{ monthlyUsd: 100 }]);
     assert.match(c.p.log.textContent, /The fleet budget is \$100 a month, split across the six agents\./);
     assert.deepEqual(c.chipLabels(), ['Check again', 'See the fleet budget']);
+  } finally { c.close(); }
+});
+
+test('the proposed drafting table is not assumed to be new: saying DRAFT is installed there records already-adopted', async () => {
+  const { draft: _d, ...noDraft } = savedFleet;
+  const c = await startChat({ saved: noDraft });
+  try {
+    await c.click('Use "acme/acme-drafting-table"');
+    assert.equal(c.lastSaid(), 'Is DRAFT already installed in acme/acme-drafting-table?');
+    assert.deepEqual(c.chipLabels(), ['Yes, DRAFT is installed there', 'No, set DRAFT up there']);
+    await c.click('Yes, DRAFT is installed there');
+    c.recap().querySelector('button.save')!.click();
+    await c.settle();
+    assert.deepEqual((await c.settings.get()).draft, { answer: 'already-adopted', drafting_table: 'acme/acme-drafting-table' });
   } finally { c.close(); }
 });
