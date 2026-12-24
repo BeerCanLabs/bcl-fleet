@@ -133,15 +133,15 @@ fleet reaches GitHub only through each fleet agent's GitHub App, so the check re
 agent list and each fleet agent's installations (`GET /api/v1/keymaster/agents/<id>/github-app/installations`),
 with the signed-in fleet admin's own factory authorization. It reads only and never calls GitHub itself.
 
-- Every one of the six apps is installed on the whole organization (the factory reports `repositorySelection: "all"`
-  for that organization's installation): "The fleet can reach `<org>`", and the readiness item is **Ready**. The
-  fleet creates new repos there, so an installation on selected repos only is **Not ready**: "the app is installed
-  on some repos only; new repos need it on the whole organization". An answer that does not say which repos the
-  installation covers (no `repositorySelection`, an older answer listing repositories only, or an installation the
-  factory could not read from GitHub) is **Not checked**.
+- Every one of the six apps is installed on the organization, on all of its repos or on selected ones: "The fleet
+  can reach `<org>`", and the readiness item is **Ready**. Installing on selected repos is the design, not a gap: the
+  agents must not reach every repo in a large organization, so each product team enables its own repos for the apps
+  during product onboarding (intent, Dale, December 23, 2026). An answer that does not say which organization an
+  installation is on (an older answer listing repositories only, or an installation the factory could not read from
+  GitHub) is **Not checked**.
 - No fleet agent has a GitHub App installed yet: "I'll check that the fleet can reach `<org>` once its GitHub Apps
   are installed", and the item is **Not checked yet**.
-- An app is installed, but only on other organizations or only on some repos: the chat says the fleet can't reach
+- An app is installed, but only on other organizations: the chat says the fleet can't reach
   `<org>` yet and why, and offers **Use "`<org>`" anyway** and **Enter another organization**. The item is
   **Not ready**. The organization is written into the answers only once it is accepted (after the check, or with
   **Use anyway**), never while the check runs.

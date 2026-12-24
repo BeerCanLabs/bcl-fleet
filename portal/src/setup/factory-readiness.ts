@@ -336,26 +336,25 @@ export class FactoryReadiness {
           if (orgs.length !== live.length) return { ...base, result: 'unknown', reason: 'the factory did not name every organization its GitHub App is installed on' };
           return { ...base, result: 'elsewhere', reason: `its GitHub App is installed on ${[...new Set(orgs)].join(', ')}, not on ${org}` };
         }
-        if (here.some((o) => o.installed === true && o.repositorySelection === 'all' && typeof o.error !== 'string')) return { ...base, result: 'reaches', reason: '' };
-        if (here.some((o) => o.installed === true && o.repositorySelection === 'selected')) {
-          return { ...base, result: 'elsewhere', reason: 'the app is installed on some repos only; new repos need it on the whole organization' };
-        }
+        // Installed on the organization is enough, on all repos or selected ones: by design each app covers only the repos
+        // a product team enables for it during product onboarding, never the whole organization by default.
+        if (here.some((o) => o.installed === true && typeof o.error !== 'string')) return { ...base, result: 'reaches', reason: '' };
         if (here.every((o) => o.installed === false && (o.error === 'not_installed' || o.error === 'github_app_missing' || o.error === undefined))) {
           return { ...base, result: 'no-app', reason: `its GitHub App is not installed on ${org} yet` };
         }
         const err = here.map((o) => (typeof o.error === 'string' ? o.error : '')).find(Boolean);
-        return { ...base, result: 'unknown', reason: err ? `the factory could not read its installation on ${org} (${err})` : `the factory did not say whether its GitHub App covers all of ${org}` };
+        return { ...base, result: 'unknown', reason: err ? `the factory could not read its installation on ${org} (${err})` : `the factory did not say whether its GitHub App is installed on ${org}` };
       }
-      // An older answer lists repositories only, so it cannot say the app covers the whole organization.
+      // An older answer lists repositories only, so it does not say which organization the app is installed on.
       if (Array.isArray(b.repositories) || Array.isArray(b.installedRepos)) {
-        return { ...base, result: 'unknown', reason: `the factory's answer does not say whether its GitHub App covers all of ${org}` };
+        return { ...base, result: 'unknown', reason: `the factory's answer does not say whether its GitHub App is installed on ${org}` };
       }
       return { ...base, result: 'unknown', reason: "the factory's answer for its GitHub App was not understood" };
     });
     const label = orgAccessLabel(org);
     const item = (state: ReadinessItem['state'], detail: string): ReadinessItem => ({ id: 'github-org', label, state, detail, gap: GITHUB_APPS_GAP });
     if (results.every((r) => r.result === 'reaches')) {
-      return item('ready', `Ready: all six fleet agents' GitHub Apps are installed on all of ${org}.`);
+      return item('ready', `Ready: all six fleet agents' GitHub Apps are installed on ${org}. Each product team enables its own repos for them during product onboarding.`);
     }
     if (results.every((r) => r.result === 'no-app')) {
       return item('not-checked', `Not checked yet: I'll check that the fleet can reach ${org} once its GitHub Apps are installed.`);

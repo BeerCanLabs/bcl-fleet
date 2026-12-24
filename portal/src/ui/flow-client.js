@@ -473,13 +473,13 @@
       return commitOrg(v);
     }
     if (item.state === 'ready') {
-      say('The fleet can reach ' + v + ': every fleet agent\'s GitHub App is installed on the whole organization.');
+      say('The fleet can reach ' + v + ': every fleet agent\'s GitHub App is installed there. Each product team enables its own repos for the apps during product onboarding.');
       return commitOrg(v);
     }
     var why = String(item.detail || '').replace(/^Not (checked|ready)( yet)?: /, '');
     if (item.state === 'not-ready') {
       say('The fleet can\'t reach ' + v + ' yet: ' + why, { cls: 'warn' });
-      say('Check the name. If it is right, install the fleet\'s GitHub Apps on all of ' + v + '.');
+      say('Check the name. If it is right, install the fleet\'s GitHub Apps on ' + v + '.');
       chips([
         { label: 'Use "' + v + '" anyway', go: function () { commitOrg(v); } },
         { label: 'Enter another organization', go: function () { askFleet('org'); } },
@@ -505,9 +505,8 @@
   FLEET.boardTool = pickQuestion('boardTool', 'new_product.backlog_tool', 'Where does a new product\'s backlog live?', function () {
     return [{ label: 'GitHub Projects', value: 'github' }, { label: 'Jira', value: 'jira' }];
   }, { keepLabel: function (v) { return v === 'jira' ? 'Jira' : 'GitHub Projects'; } });
-  // DRAFT is required, so the only DRAFT question is the drafting table. Accepting the proposed
-  // <org>/<company-slug>-drafting-table records want-to-adopt (DRAFT is set up there); naming another repo, where DRAFT
-  // is already installed, records already-adopted.
+  // DRAFT is required, so the DRAFT questions are the drafting table and whether DRAFT is already installed in it. A repo
+  // name says nothing about what is in it, so the portal asks rather than guessing from the suggested name.
   FLEET.draftingTable = {
     ask: function () {
       var proposal = draftingTableDefault();
@@ -518,8 +517,12 @@
           : ' Which repo should it be? If DRAFT is already installed, name that repo.'));
       var done = function (v) {
         f.draft.drafting_table = v;
-        f.draft.answer = proposal && v.toLowerCase() === proposal.toLowerCase() ? 'want-to-adopt' : 'already-adopted';
-        fleetNext('draftingTable');
+        say('Is DRAFT already installed in ' + v + '?');
+        chips([
+          { label: 'Yes, DRAFT is installed there', value: 'already-adopted', cls: 'primary', go: function () { f.draft.answer = 'already-adopted'; fleetNext('draftingTable'); } },
+          { label: 'No, set DRAFT up there', value: 'want-to-adopt', go: function () { f.draft.answer = 'want-to-adopt'; fleetNext('draftingTable'); } },
+        ]);
+        markAsk();
       };
       var list = [];
       // Keep leaves the saved answer as it was.
