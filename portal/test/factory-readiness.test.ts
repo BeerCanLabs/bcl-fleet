@@ -187,6 +187,17 @@ test('an agent with no model, and an agent whose model is not approved, are atte
   });
 });
 
+test('a model is approved by its catalog name; an agent pinned to the provider id is not (agent-factory #1387)', async () => {
+  const catalog = [{ name: 'claude-fable-5-1', id: 'us.anthropic.claude-fable-5-1', approved: true }];
+  const named = Object.fromEntries(ROLES.map((r) => [`acme-${r}`, { currentModel: 'claude-fable-5-1' }]));
+  await run({ catalog, models: named }, (r) => {
+    assert.equal(r.items.agents!.state, 'ready', r.items.agents!.detail);
+  });
+  await run({ catalog, models: { ...named, 'acme-rev': { currentModel: 'us.anthropic.claude-fable-5-1' } } }, (r) => {
+    assert.match(r.items.agents!.detail, /Rev \(acme-rev\) attention: model us\.anthropic\.claude-fable-5-1 is not an approved model/);
+  });
+});
+
 test('six agents waiting for the fleet budget are said once, and the item says the budget is what they wait for', async () => {
   const pending = Object.fromEntries(ROLES.map((r) => [r, { state: 'PENDING_BUDGET' }]));
   await run({ agents: six('acme', pending) }, (r) => {

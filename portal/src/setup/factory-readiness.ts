@@ -478,7 +478,7 @@ export class FactoryReadiness {
     let approved: string[] | undefined;
     let catalogProblem = '';
     if (catalogAnswer && catalogAnswer.status === 200) {
-      approved = listOf(catalogAnswer.body).map(rec).filter((m) => m.approved !== false && !m.blocked).map((m) => String(m.id ?? m.name ?? '')).filter(Boolean);
+      approved = listOf(catalogAnswer.body).map(rec).filter((m) => m.approved !== false && !m.blocked).map((m) => String(m.name ?? m.id ?? '')).filter(Boolean); // the catalog name an agent is pinned to (agent-factory #1387)
     } else {
       catalogProblem = catalogAnswer ? `the factory model catalog could not be read (HTTP ${catalogAnswer.status})` : 'the factory model catalog could not be read (the factory did not answer)';
     }

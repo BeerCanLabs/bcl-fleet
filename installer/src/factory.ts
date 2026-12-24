@@ -109,7 +109,9 @@ export async function readCatalog(t: FactoryTransport): Promise<{ models: Catalo
   const models = listOf(r.body).map((m) => {
     const o = rec(m);
     return {
-      id: String(o.id ?? o.name ?? ''),
+      // The catalog name, which agents are pinned to and the factory's model calls resolve; the provider id only when
+      // an entry has no name. An agent pinned to a provider id cannot call its model (agent-factory #1387).
+      id: String(o.name ?? o.id ?? ''),
       tier: o.tier as CatalogModel['tier'],
       approved: o.approved as boolean | undefined,
       blocked: o.blocked as boolean | undefined,
