@@ -82,6 +82,7 @@ import { fillSettings, withFleetDefaults, withoutFleetDefaults } from './admin/s
 import { configuredAppsText, fleetReadiness, orgAccessNotChecked, setupChoices, type ReadinessItem } from './setup/guided.ts';
 import { FactoryReadiness } from './setup/factory-readiness.ts';
 import { githubWebOrigin } from './setup/github-urls.ts';
+import { FleetBudget } from './setup/fleet-budget.ts';
 import { GITHUB_APP_CALLBACK_PATH, GITHUB_APP_START_PATH, GitHubAppSetup, manifestPostPage, setupProblemPage } from './setup/github-app-create.ts';
 import { fleetStateDir, productEnvironmentView, saveProductEnvironment, thanosAndTessaReadiness } from './setup/thanos-env.ts';
 import type { EnvironmentRecord } from '../../thanos/src/record.ts';
@@ -1058,6 +1059,8 @@ export function createPortal(deps: PortalDeps) {
   const publicBase = (deps.publicUrl ?? factorySignIn?.publicBase ?? process.env.PORTAL_PUBLIC_URL ?? '').trim().replace(/\/+$/, '');
   const githubAppSetup = appSetupFactory && usablePublicBase(publicBase, normalizeBasePath(deps.basePath)) ? new GitHubAppSetup({ readiness: appSetupFactory, publicBase }) : null;
   const publicOrigin = githubAppSetup ? new URL(publicBase).origin : '';
+  // Guided setup sets the fleet budget (map demo d9; docs/guided-setup.md, "Guided setup sets the fleet budget").
+  const fleetBudget = appSetupFactory ? new FleetBudget(appSetupFactory) : null;
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     try {
       // A path the portal cannot parse, such as `//` or `///`, is an unknown path: 404, not a server error
@@ -1390,6 +1393,24 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             org, agents: read.rows, canCreate: Boolean(githubAppSetup), githubOrigin: githubWebOrigin(),
             ...(githubAppSetup ? {} : { message: 'This portal does not know its own public address, so GitHub could not send you back here. A factory admin sets it, then you can create the apps.' }),
           });
+        }
+        // The fleet's monthly budget, split across the six fleet agents on the factory (map demo d9). Fleet admin only.
+        if (url.pathname === '/portal-api/fleet-budget') {
+          if (!admin) return send(res, 403, { error: 'forbidden', errors: ['only a fleet admin can see or set the fleet budget'] });
+          if (!fleetBudget) return send(res, 200, { agents: [], choices: [], message: 'This portal is not pointed at a factory. The fleet budget is set on the factory.' });
+          if (req.method === 'GET') {
+            const view = await fleetBudget.view(session);
+            return send(res, 200, 'problem' in view ? { agents: [], choices: [], message: view.problem } : view);
+          }
+          if (req.method === 'POST') {
+            // A JSON body only, so another site's form cannot set it (a cross-site JSON post needs the portal's consent).
+            if (!String(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) return send(res, 415, { error: 'unsupported_media_type' });
+            let b: unknown;
+            try { b = await jsonBody(req); } catch { return send(res, 400, { error: 'invalid_json' }); }
+            const done = await fleetBudget.set(session, (b as { monthlyUsd?: unknown } | null)?.monthlyUsd);
+            return send(res, done.status, { message: done.message, ...(done.results ? { results: done.results } : {}) });
+          }
+          return send(res, 405, { error: 'method_not_allowed' });
         }
         // Thanos environment for a product, recorded from guided setup (#108). Fleet admin only.
         if (parts[1] === 'thanos-environments' && parts[2] && parts.length === 3) {
