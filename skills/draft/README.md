@@ -1,10 +1,12 @@
 # DRAFT (Deployable Reference Architecture Framework Toolkit)
 
-DRAFT is an **optional installer add-on**, not a default fleet rule.
+DRAFT is **required by the fleet's design**, even when the adopting company does not use DRAFT yet.
 
-Fleet setup asks whether the company uses DRAFT, with three answers: already adopted, want to adopt, or no DRAFT.
-The architecture check is added to the Epic Definition of Ready and the working agreement only when the add-on is on.
+Fleet setup asks whether DRAFT is already installed in the company's drafting table, with two answers: already
+adopted (name the drafting table repository) or want to adopt (setup sets DRAFT up there). There is no "no DRAFT"
+answer. The architecture check is always part of the Epic Definition of Ready and the working agreement.
 See [addons/draft/](../../addons/draft/) and [docs/fleet-installer.md](../../docs/fleet-installer.md).
 
-`aws-deploy` still takes an adopter-declared target. DRAFT, when present, is the company's architecture catalog
-(the drafting table), not a hard requirement for deploy.
+DRAFT is the company's architecture catalog, and it is where the company's infrastructure guidelines come from.
+Today `aws-deploy` and Thanos still take an adopter-declared target and a fixed stack. Building from DRAFT instead
+is tracked in #199.
