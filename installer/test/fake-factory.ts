@@ -251,7 +251,7 @@ export class FakeFactory {
     // Each agent's app gets that agent's minimum permissions (docs/it/install-path.md, "GitHub App for each fleet agent").
     const role = id.slice(id.lastIndexOf('-') + 1);
     const minimum: Record<string, Record<string, string>> = {
-      flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read' },
+      flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read', administration: 'write', organization_projects: 'write' },
       archie: { metadata: 'read', contents: 'read', issues: 'write' },
       cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read' },
       rev: { metadata: 'read', contents: 'read', pull_requests: 'write', checks: 'read', statuses: 'read' },

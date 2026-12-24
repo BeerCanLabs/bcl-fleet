@@ -5,7 +5,8 @@ import type { FleetIdentity, GitHubPermissions } from '../../../access/interface
 
 /** Process minimum per identity (process/roles.md). An instance may add permissions, never remove these. */
 export const REQUIRED_PERMISSIONS: Record<'flow' | 'cody' | 'rev' | 'archie' | 'uxDesigner' | 'tessa' | 'thanos', GitHubPermissions> = {
-  flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read' },
+  // Administration (write) and Organization projects (write): Flow creates a brand-new product's repo and board (#202).
+  flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read', administration: 'write', organization_projects: 'write' },
   cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read' },
   rev: { metadata: 'read', contents: 'read', pull_requests: 'write', checks: 'read', statuses: 'read' },
   archie: { metadata: 'read', contents: 'read', issues: 'write' },

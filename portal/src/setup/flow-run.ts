@@ -34,8 +34,11 @@ export interface MapHandoffInput {
 export interface FlowRunner {
   start(input: StartFlowRunInput): Promise<FlowRunRecord>;
   /** After the owner tells Flow to go on a locked map, Flow takes over that map revision. */
-  /** Refresh a recorded run from the harness, when the runner can. */
-  refreshRun?(record: FlowRunRecord, authorization: FlowRunAuthorization): Promise<FlowRunRecord>;
+  /**
+   * Refresh a recorded run from the harness, when the runner can. `product` is the product whose own run this is
+   * (Save's run), so an onboarding run that finished can be checked against what it promised.
+   */
+  refreshRun?(record: FlowRunRecord, authorization: FlowRunAuthorization, product?: Product): Promise<FlowRunRecord>;
   takeOverApprovedMap?(input: MapHandoffInput): Promise<FlowRunRecord>;
 }
 

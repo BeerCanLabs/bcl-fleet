@@ -320,6 +320,53 @@ Not part of this step: running Tessa's Playwright setup, and the Keymaster secre
 Code: `portal/src/setup/thanos-env.ts` (`fleetTestProductReadiness`), the route in `portal/src/server.ts`, and the
 step in `portal/src/ui/flow-client.js`. Tests: `portal/test/fleet-test-product.test.ts`.
 
+### A brand-new product on a factory: Flow creates its repo, board and sdlc.yaml (decision, December 24, 2026)
+
+On a factory, Flow onboards a brand-new product, including the fleet's test product, with the `onboard-product` skill
+([skills/onboard-product](../skills/onboard-product/README.md), #202). The portal does not create repos or boards and
+never calls GitHub for it.
+
+1. **What Flow is given.** When a brand-new product is saved (or the test product is created, or **Start Flow again**
+   is sent), the portal wakes Flow with `product-saved`, the fleet configuration, and an `onboarding` object computed
+   from the saved new-product guidelines (`planNewProduct` and `buildSdlcYaml`): `org`, `repoName`, `repo`,
+   `visibility`, `template`, `description`, `boardTitle`, `boardColumns`, `boardTemplate`, `baseBranch`,
+   `commitMessage` and `sdlcYaml`, the exact file text. The board is not known before Flow creates it, so `sdlcYaml`
+   has `__board__` where the board goes, and the skill puts the board (`org/projects/N`) there. Flow invents nothing.
+   When the guidelines are not complete, Flow is not woken and the run is failed with "Flow was not started, because
+   fleet configuration is missing <settings>. Fill it in, then start Flow again."
+2. **What Flow does.** It calls `create_product_repo`, then `create_linked_board`, then `commit_sdlc_yaml`, and ends
+   its final answer with one json block: `{"onboarding": {"repo", "board", "boardUrl", "sdlcCommit"}}`, holding only
+   values the tools returned. Each tool is safe to repeat: an existing repo (with a note that Flow did not create it),
+   a board with that title already linked to the repo, or an identical `sdlc.yaml` is returned as it is. A board that
+   is not linked to the repo is never touched, a different `sdlc.yaml` is never overwritten, and nothing is committed
+   to a branch that does not exist.
+3. **Flow's GitHub App permissions.** Flow's minimum permissions include Administration (write) and Organization
+   projects (write) on the organization, so readiness ("GitHub Apps with the permissions correct for that agent") and
+   the GitHub App guided setup creates both ask for them. Without Administration (write), the skill answers "Flow's
+   GitHub App cannot create repos in <org>: it needs Administration (write) there."
+4. **Success only when it happened (#203).** When the factory reports Flow's run DONE, the portal reads Flow's
+   answer, read from the whole result (the shown result is cut at 2000 characters) and kept on the run record. The
+   planned organization, repo and board title are kept on the run record when it starts. Only when Flow's answer
+   names the planned repo (compared without case), a board in the planned organization (`org/projects/N`) and the
+   `sdlc.yaml` commit does the portal claim the repo, record the board, its address and the commit on the product, and
+   show "Flow's run <id> in the factory onboarded <name>: repo ..., board ..., sdlc.yaml commit ...". Otherwise the
+   run is **failed** and says what is missing, for example "Flow's run <id> in the factory finished, but no repo was
+   created, no board was created and sdlc.yaml was not committed for Fleet test product. Start Flow again to finish
+   onboarding; each step is safe to repeat." A repo Flow did report is still claimed ("The repo <repo> is
+   recorded."). Another repo or a board in another organization is refused and nothing is recorded, for example
+   "Flow's run <id> in the factory reported the repo <repo>, but onboarding asked for <planned> for <name>, so nothing
+   was recorded. Start Flow again." For the fleet's test product, **Start Flow again** then retries. A run recorded as succeeded before
+   this check, on a brand-new product with no repo, board or commit, is checked the same way the next time it is read.
+   A run the owner's go on an approved map started is marked `map-handoff` and is never checked as onboarding.
+   The portal on a factory cannot read GitHub, so it relies on Flow's structured answer; it does not record whether
+   Cody and Rev can see the new repo (readiness checks the apps' installations).
+5. **Getting the skill onto an installed Flow.** Run the installer again (`node fleet/cli.ts <factory-url>`). It
+   registers the `onboard-product` package in the factory's skill catalog and asks to adopt it on Flow; a factory
+   admin approves the adoption, which redeploys Flow with the skill.
+
+Code: `onboardingInput`, `onboardingReport` and `finishOnboarding` in `portal/src/setup/factory-flow.ts`; the skill in
+`skills/onboard-product`. Tests: `portal/test/factory-onboarding.test.ts`, `skills/onboard-product/tests`.
+
 ### Guided setup creates each fleet agent's GitHub App (map demo d8, December 23, 2026)
 
 Each fleet agent gets its own GitHub App, created from a manifest with that agent's minimum permissions; the

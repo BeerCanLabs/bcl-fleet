@@ -18,6 +18,10 @@
         {
           "id": "epic-map",
           "version": "0.2.0"
+        },
+        {
+          "id": "onboard-product",
+          "version": "0.1.0"
         }
       ],
       "routes": [
@@ -41,10 +45,11 @@
           "metadata": "read",
           "contents": "write",
           "pull_requests": "write",
-          "issues": "write"
+          "issues": "write",
+          "administration": "write",
+          "organization_projects": "write"
         },
         "optional": {
-          "organization_projects": "write",
           "workflows": "write"
         }
       },

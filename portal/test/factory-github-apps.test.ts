@@ -27,7 +27,7 @@ interface Opts {
 }
 
 const PERMS: Record<string, Record<string, string>> = {
-  flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read' },
+  flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read', administration: 'write', organization_projects: 'write' },
   archie: { metadata: 'read', contents: 'read', issues: 'write' },
   cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read' },
   rev: { metadata: 'read', contents: 'read', pull_requests: 'write', checks: 'read', statuses: 'read' },
@@ -316,7 +316,7 @@ test('the product green checks read the factory too', async () => {
 test('an inspector passed in is kept on a portal pointed at a factory', async () => {
   await withEnv({}, async () => {
     const ff = await fakeFactory();
-    const green: InstallationInspector = { installation: async () => ({ installed: true, permissions: { metadata: 'write', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'write', statuses: 'write', actions: 'write' } }), probe: async () => ({ ok: true }) };
+    const green: InstallationInspector = { installation: async () => ({ installed: true, permissions: { metadata: 'write', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'write', statuses: 'write', actions: 'write', administration: 'write', organization_projects: 'write' } }), probe: async () => ({ ok: true }) };
     const { app, base } = await startPortal(ff.url, green);
     try {
       const cookie = await factorySignIn(base);
