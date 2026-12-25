@@ -17,7 +17,7 @@ import {
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 
-export const DRAFT_INSTALL_REPO = 'https://github.com/getdraft/draftsman.git';
+export const DRAFT_INSTALL_REPO = 'https://github.com/BeerCanLabs/draftsman.git';
 export const DRAFT_QUESTION =
   'Which repo is the drafting table? DRAFT (the Deployable Reference Architecture Framework Toolkit) keeps the company\'s architecture work there.';
 /** How the drafting table came to be. There is no "no DRAFT" answer: DRAFT is required. */

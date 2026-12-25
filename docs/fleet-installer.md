@@ -13,7 +13,7 @@ Setup proposes `<org>/<company-slug>-drafting-table`, built from the GitHub orga
 company name. The admin either:
 
 - **accepts the proposal.** Setup pulls in the DRAFT installation
-  (`https://github.com/getdraft/draftsman`) so the company can set up the drafting table there, and
+  (`https://github.com/BeerCanLabs/draftsman`) so the company can set up the drafting table there, and
   records `want-to-adopt`. The DRAFT install script is interactive: the company (or its assistant)
   then runs the drafting-table bootstrap from that checkout.
 - **names the repo where DRAFT is already installed.** Setup records `already-adopted` and pulls
