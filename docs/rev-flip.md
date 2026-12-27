@@ -60,8 +60,7 @@ Reference implementation of the round: `skills/review/` and `skills/tally/`.
 5. **Merge.** Rev groups findings that describe the same problem. Code checks that every original finding is in
    exactly one merged finding and that no merged finding lacks a source. Findings merge on
    what they say, never on a shared line number alone. The merged finding keeps every distinct text and the highest
-   severity among its sources. (`process/quality-dial.md` step 3 says the
-   majority's severity; this differs from it on purpose and needs the rule owner's decision.) Finding ids that jurors reused are made
+   severity among its sources. Finding ids that jurors reused are made
    unique first. The voter list carries no juror names. A merge that adds or drops a finding is asked once more, then the
    round fails closed with `review-error`.
 6. **Pass 2.** `juror_count` **new** jurors receive the diff and the merged list and vote keep or drop on each

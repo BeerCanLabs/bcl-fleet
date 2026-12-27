@@ -32,7 +32,7 @@ Rev's own review, because Rev does not review.
    required checks are green.
 3. **Merge.** Rev combines the juror lists into one list. Findings that describe the same problem become one
    finding. Rev adds nothing and drops nothing. The list handed to voters does not name which juror raised a
-   finding. Severity is the majority's; on a tie, the higher severity.
+   finding. When jurors disagree on the severity, the highest one wins.
 4. **Pass 2, vote.** The same number of **new** jurors, not the pass 1 jurors, each vote keep or drop on every
    finding in the merged list, without seeing the other votes.
 5. **Tally.** A blocker or bug is kept when keep votes meet `review.keep_threshold` for that severity. Nits are
