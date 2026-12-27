@@ -23,7 +23,7 @@ class ReviewSkillTest(unittest.TestCase):
 
     def test_the_tools_and_the_smoke_action(self):
         names = [t["name"] for t in review.tools()]
-        self.assertEqual(names, ["review_instructions", "review_check_findings", "review_pin_check"])
+        self.assertEqual(names, ["review_instructions", "review_check_findings", "review_pin_check", "review_record_epic"])
         self.assertIn("review_instructions", (HERE / "skill.yaml").read_text(encoding="utf-8"))
 
     def test_instructions_carry_the_fleet_spec(self):

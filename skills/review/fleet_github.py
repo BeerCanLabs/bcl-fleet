@@ -29,7 +29,7 @@ class GateReadError(Exception):
         self.reason = reason
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
+class NoRedirect(urllib.request.HTTPRedirectHandler):
     """A redirect would carry the run token to another host, so it is an answer the gate does not accept."""
 
     def redirect_request(self, *args, **kwargs):
@@ -46,7 +46,7 @@ def _request(path: str) -> tuple[int, object]:
         "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "fleet-gate",
     })
     try:
-        with urllib.request.build_opener(_NoRedirect).open(req, timeout=TIMEOUT_SECONDS) as resp:
+        with urllib.request.build_opener(NoRedirect).open(req, timeout=TIMEOUT_SECONDS) as resp:
             status, raw = resp.status, resp.read()
     except urllib.error.HTTPError as err:
         with err:

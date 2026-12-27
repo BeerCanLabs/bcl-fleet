@@ -10,6 +10,7 @@ tools:
   # What an agent calls. The pure steps of a round are plain code; Rev merges and counts with the tally skill.
   review_check_findings: { inputs: { required: [juror, round, reply, changed_files], optional: [changed_lines, previous_kept] }, outputs: { required: [ok, juror, findings, late_blockers] } }
   review_pin_check:      { inputs: { required: [repo, pr], optional: [dryRun] }, outputs: { required: [ok, outcome, jurors, head_sha], optional: [reason, record, comment] } }
+  review_record_epic:    { inputs: { required: [product_id, epic, epic_text, outcome], optional: [dryRun] }, outputs: { required: [ok, recorded, product_id, epic, outcome, text_sha256, recorded_at] } }
 actions:
   juror-review:
     inputs:
@@ -108,6 +109,11 @@ rules:
   - post the report of tally_votes unchanged; its last line is the only fleet record in the comment (docs/rev-flip.md section 4)
   - review_pin_check reads the pull request, the pin and the checks from GitHub; approve head_sha with its comment, or start the full round
   - a blocker found on an unchanged line in a later round is recorded (late_blockers); it is not voted on
+  - after every epic round, record the outcome with review_record_epic and the exact text the jurors read; without it the portal never answers ready true for the epic's stories
+  - never write the portal token into a file, comment, log or answer
+environment:
+  FLEET_PORTAL_URL: the Product Portal's address, with its base path
+  FLEET_PORTAL_AGENT_TOKEN: Rev's portal credential, a secret the instance injects. The portal lists the same value as rev in PORTAL_AGENT_TOKENS. It is sent in X-Portal-Agent-Token, because the factory's front door removes Authorization
 settings: deploy.repo, deploy.pin_path, deploy.source_repo and optionally deploy.source_branch, from sdlc.yaml on the deploy repo's default branch
 errors:
   - incomplete_diff: the diff could not be loaded in full
@@ -117,6 +123,7 @@ errors:
   - review_error: the panel could not be filled or the merge added or dropped a finding
   - finding_out_of_scope: a later-round finding that is not a blocker pointed at an unchanged line that was not a kept finding
   - github_not_configured, github_unreachable, github_failed, incomplete_read, settings_unreadable, input_invalid: a gate could not read what it needs, so it decides nothing
-side_effects: [run-round posts the round report and verdict; juror-review and juror-vote post nothing]
-idempotency: keyed by (repo, pr, head_sha, round, juror|voter)
+  - portal_not_configured, portal_unreachable, portal_refused_credential, portal_agent_not_rev, portal_product_not_found, portal_failed: the epic review was not recorded
+side_effects: [review_record_epic records the epic review in the Product Portal; run-round posts the round report and verdict; juror-review and juror-vote post nothing]
+idempotency: recording an epic review again replaces it; a round is keyed by (repo, pr, head_sha, round, juror|voter)
 scale: acts on the repo named in the inputs; does not list or read any other fleet repo (process/scale.md)

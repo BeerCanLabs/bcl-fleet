@@ -16,6 +16,7 @@ import { mergeReviews } from '../../tally/src/merge.ts';
 import { parseMarker } from '../src/gate.ts';
 import { runRound } from '../src/round.ts';
 import { DEFAULT_REVIEW_CONFIG, SANDBOX_SHA_1 } from '../src/sandbox.ts';
+import { hashTicketText } from '../src/ticket.ts';
 import type { Finding, Severity } from '../src/types.ts';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -195,6 +196,12 @@ test('both readers accept and refuse the same records', () => {
   ];
   const out = execFileSync('python3', ['-I', '-B', '-c', 'import json,sys; sys.path.append(sys.argv[1]); import fleet_markers as m; print(json.dumps([m.parse_verdict(t) is not None for t in json.loads(sys.argv[2])]))', skillDir('review'), JSON.stringify(texts)], { encoding: 'utf8' });
   assert.deepEqual(JSON.parse(out), texts.map((t) => parseMarker(t) !== null));
+});
+
+test('both hash an epic text alike', () => {
+  const texts = ['a\r\nb\n', 'a\rb', '# Épic — 日本\r\n\r\n', '', '\ufeffx'];
+  const out = execFileSync('python3', ['-I', '-B', '-c', 'import json,sys; sys.path.append(sys.argv[1]); import portal_record as p; print(json.dumps([p.hash_epic_text(t) for t in json.loads(sys.argv[2])]))', skillDir('review'), JSON.stringify(texts)], { encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(out), texts.map(hashTicketText));
 });
 
 for (const [skill, call] of [

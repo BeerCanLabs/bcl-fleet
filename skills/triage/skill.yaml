@@ -5,6 +5,7 @@ needs:
   access:
     github: { permissions: { issues: read } }
   models: none
+  portal: agent credential   # every /api/small-work call by an agent, reads included; see portal_calls
   registry: productForRepo   # access/interface.ts ProductRegistry; exact repo, case-insensitive
 actions:
   submit:
@@ -126,4 +127,9 @@ errors:
   - request_not_found: no request with that id
 side_effects: [records the request and the product triage found; records Archie's size check; sends a too-big request to grooming; records Flo's start check on the request; starts the work only when the start check allows]
 idempotency: submit creates a new request id; sizeCheck on an already-checked id returns the recorded result; start on an already-started id returns the recorded result; get and list are reads
+portal_calls:
+  - an agent has no portal session, so each call sends the agent's own portal credential in X-Portal-Agent-Token; without it the portal answers 401
+  - do not send it as Authorization; the factory's front door removes that header
+  - the credential is the value the portal lists for that agent in PORTAL_AGENT_TOKENS (archie for the size check, flow for the start check); it comes from the environment as FLEET_PORTAL_AGENT_TOKEN and is never written, logged or returned
+  - when it is missing, stop and report that; do not record or start anything
 reference_implementation: portal/src/triage (POST /api/small-work, GET /api/small-work, GET /api/small-work/:id, POST /api/small-work/:id/size-check, POST /api/small-work/:id/start)

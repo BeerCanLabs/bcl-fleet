@@ -3,7 +3,9 @@
 The factory loads a skill's tools from `tools()`. `review_check_findings` checks one juror's reply against the rubric's
 classes and the round's scope. `review_pin_check` runs the pin check of a deploy-repo pull request on facts it reads
 from GitHub itself. `review_instructions` gives the agent the fleet's description of the skill (fleet-skill.yaml).
-Merging the reviews and counting the votes is the tally skill. Nothing here writes to GitHub or holds a credential.
+`review_record_epic`
+records Rev's review of an epic in the Product Portal, the one thing here that writes. Merging the reviews and counting the votes is the tally skill. Nothing here writes to GitHub, and no
+result holds a credential.
 """
 from __future__ import annotations
 
@@ -11,6 +13,7 @@ import json
 from pathlib import Path
 
 import pin_check
+import portal_record
 from fleet_findings import FindingError, parse_findings, scope_later_round
 from fleet_github import answer, is_dry
 from fleet_markers import format_marker, is_int
@@ -59,6 +62,11 @@ def pin_check_tool(arguments: dict, context: dict) -> str:
     return answer(_pin_check, repo, pr, dry=is_dry(arguments, context), plan={"repo": repo, "pr": pr})
 
 
+def record_epic(arguments: dict, context: dict) -> str:
+    values = [arguments.get(k) for k in ("product_id", "epic", "epic_text", "outcome")]
+    return answer(portal_record.record, *values, dry=is_dry(arguments, context), plan={"product_id": values[0], "epic": values[1], "outcome": values[3]})
+
+
 def tools() -> list[dict]:
     return [
         {
@@ -97,5 +105,21 @@ def tools() -> list[dict]:
                 "required": ["repo", "pr"],
             },
             "handler": pin_check_tool,
+        },
+        {
+            "name": "review_record_epic",
+            "description": "Records Rev's finished review of an epic in the Product Portal. Call it after every epic round, also after a send-back: until the portal holds a pass_to_approval for the epic's current text, no story of the epic can be Ready. ok false means nothing was recorded; report the reason.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "product_id": {"type": "string", "description": "The product's id in the portal."},
+                    "epic": {"type": "integer", "minimum": 1, "description": "The epic's issue number."},
+                    "epic_text": {"type": "string", "description": "The exact epic text the jurors reviewed. Only its sha256 is sent."},
+                    "outcome": {"type": "string", "enum": list(portal_record.OUTCOMES), "description": "The round's outcome. From a tally: approve is pass_to_approval, close_rethink is needs_human, the others keep their name."},
+                    "dryRun": {"type": "boolean"},
+                },
+                "required": ["product_id", "epic", "epic_text", "outcome"],
+            },
+            "handler": record_epic,
         },
     ]
