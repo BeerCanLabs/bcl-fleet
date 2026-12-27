@@ -141,7 +141,26 @@ flowchart TD
     until its slice demos are accepted.
 
 **Promotion from a lower environment to an upper environment is a future capability, explicitly out of v1.** v1
-deploys only to the product's single configured environment.
+deploys only to the product's single configured environment, which is the product's first runtime environment.
+Promotion beyond it belongs to the adopting company's CD pipeline; see
+[Principle: the fleet checks intent, it does not gate runtime environments](#principle-the-fleet-checks-intent-it-does-not-gate-runtime-environments).
+
+## Principle: the fleet checks intent, it does not gate runtime environments
+
+The aim of the fleet is to make sure that what gets built matches the intent. The fleet does not gate work from
+being realized in a runtime environment. (Dale Sackrider, December 27, 2026.)
+
+- **Merge.** The fleet merges on its own gate: green required checks and a clean review on the current head
+  (step 13).
+- **Deploy.** When the product deploys, Thanos deploys only to the product's first runtime environment
+  (`deploy.environment`, step 14). The fleet does not deploy on to production.
+- **No human gate from the fleet.** The fleet never pauses a merge or a deploy to wait for a human approval.
+  Deploying to a lower runtime environment is not irreversible, so long as a human-in-the-loop gate can sit in
+  the company's CD pipeline. Whether to have that gate is a company decision, not a fleet one.
+- **The company's responsibility.** Promotion beyond the first runtime environment, and any human gate in CD,
+  is the adopting company's decision. The company makes it through its branch protection and its runtime CD
+  pipeline, and companies must be intentional about both. If the company's own pipeline holds a deploy for an
+  approval, the fleet respects that hold and never bypasses it; the fleet does not add a hold of its own.
 
 ## Events, not polling
 

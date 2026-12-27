@@ -61,6 +61,9 @@ Who may approve a grooming item is a per-product rule. The checker is in [approv
 
 The Definition of Done asks whether the product has a deploy environment, not whether it skips a step. v1 assumes
 DevSpace as that environment. Promotion from a lower environment to an upper environment is out of v1.
+`deploy.environment` is the product's first runtime environment; promotion beyond it, and any human gate in
+CD, belongs to the adopting company's CD pipeline
+([workflow.md](workflow.md#principle-the-fleet-checks-intent-it-does-not-gate-runtime-environments)).
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|

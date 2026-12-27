@@ -17,6 +17,10 @@ appended only when fleet setup turns that add-on on.
 1. Every pull request takes the product's configured review path.
 2. The author and the approver are different identities.
 3. Flo merges only on a clean review and green required checks on the reviewed head.
+4. The fleet never pauses a merge or a deploy to wait for a human approval. Promotion beyond the product's
+   first runtime environment, and any human gate in CD, belongs to the adopting company's branch protection
+   and CD pipeline
+   ([workflow.md](workflow.md#principle-the-fleet-checks-intent-it-does-not-gate-runtime-environments)).
 
 ## How work finishes
 

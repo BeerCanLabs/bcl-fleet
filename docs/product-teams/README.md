@@ -39,7 +39,11 @@ The full list is in [`process/tunables.md`](../../process/tunables.md).
 
 If your product deploys (the default), a story is not Done until it is deployed to the configured environment (v1
 default: DevSpace) with a passing smoke check. If it does not deploy, turn `deploy.enabled` off; Done then ends at
-merged with green CI. Promoting a build from one environment to another is not in v1.
+merged with green CI. Promoting a build from one environment to another is not in v1. The configured
+environment is your product's first runtime environment. The fleet merges on its own gate and never pauses a
+merge or a deploy to wait for a human approval; promotion beyond the first runtime environment, and any human
+gate in CD, is your company's decision, made through your branch protection and runtime CD pipeline. See
+[the fleet principle](../../process/workflow.md#principle-the-fleet-checks-intent-it-does-not-gate-runtime-environments).
 
 ## Handing over a PRD
 

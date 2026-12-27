@@ -43,6 +43,17 @@ Not for product teams.
    Chuck Finley is available from the factory house staff. Chuck Finley is factory house staff for budget governance,
    not a fleet agent the fleet installs.
 
+## Branch protection and CD pipelines
+
+The fleet's aim is to make sure that what gets built matches the intent. It does not gate work from being
+realized in a runtime environment. The fleet merges on its own gate (green required checks and a clean review
+on the current head), and Thanos deploys only to the product's first runtime environment
+(`deploy.environment`). The fleet never pauses a merge or a deploy to wait for a human approval. Promotion
+beyond the first runtime environment, and any human-in-the-loop gate in CD, is your company's decision: set it
+up deliberately in your branch protection and your runtime CD pipeline. If your pipeline holds a deploy for an
+approval, the fleet respects that hold and never bypasses it. See
+[the fleet principle](../../process/workflow.md#principle-the-fleet-checks-intent-it-does-not-gate-runtime-environments).
+
 ## Who can approve a GitHub App install
 
 Each of the six fleet agents (Flo, Archie, Cody, Rev, Tessa and Thanos) has its own GitHub App, so each app
