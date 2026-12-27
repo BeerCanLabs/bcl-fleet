@@ -49,7 +49,12 @@ node installer/src/definition-cli.ts
 
 The command writes the artifact for `DEFINITION_VERSION` in `installer/src/definition.ts`. A change to what the
 definition says takes a new version: raise `DEFINITION_VERSION`, run the command, and leave earlier artifacts as they
-are. An upgrade of an installed fleet reads the published definition when it is newer than the one the install saved.
+are. `installer/artifacts/content-lock.json` records what the definition and each fleet skill held at each version;
+the tests fail, and the command refuses, when content changes under a version already recorded. A skill that changes
+takes a new `version` in its `skill.yaml`, which also means a new definition version. An upgrade of an installed fleet
+reads the published definition unless the install was given its own with `--definition`. How the commands behave
+against a slow or failing factory, and what an upgrade notices, is in
+[`docs/it/install-path.md`](../docs/it/install-path.md), "A slow or failing factory".
 
 ## Factory CLI wiring
 

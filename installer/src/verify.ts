@@ -17,7 +17,16 @@ export interface VerifyReport {
   checks: VerifyCheck[];
 }
 
+/** Wakes an agent and waits for its run. A factory that does not answer fails the check; the wake is not sent again. */
 async function wake(t: FactoryTransport, id: string, input: Record<string, unknown>, timeoutSeconds: number) {
+  try {
+    return await wakeAndWait(t, id, input, timeoutSeconds);
+  } catch (e) {
+    return { ok: false, runId: undefined as string | undefined, run: undefined as Record<string, unknown> | undefined, detail: `wake ${id} failed: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
+async function wakeAndWait(t: FactoryTransport, id: string, input: Record<string, unknown>, timeoutSeconds: number) {
   const r = await t.request('POST', `/api/v1/agents/${encodeURIComponent(id)}/wake`, { input });
   if (r.status !== 200 && r.status !== 201 && r.status !== 202) {
     return { ok: false, runId: undefined as string | undefined, run: undefined as Record<string, unknown> | undefined, detail: `wake ${id} failed (HTTP ${r.status})` };

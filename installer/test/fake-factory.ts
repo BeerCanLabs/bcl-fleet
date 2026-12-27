@@ -74,6 +74,8 @@ export interface FakeFactoryOptions {
   addonFailedReads?: number;
   /** How long every request takes, to measure a command against a slow factory. */
   latencyMs?: number;
+  /** Requests the factory never answers, as on a stalled connection. */
+  stall?: (method: string, path: string) => boolean;
 }
 
 /** A Portal image pinned by digest, as the install needs (map d11). Not a real image. */
@@ -165,6 +167,10 @@ export class FakeFactory {
   readonly addonPutBodies: Array<Record<string, unknown>> = [];
   /** Every request the fake received, reads included, so a test can show no wake was made. */
   readonly requests: Array<{ method: string; path: string }> = [];
+  /** Each request with its query, and the most that were open at once. */
+  readonly urls: string[] = [];
+  maxOpen = 0;
+  private open = 0;
   readonly opts: FakeFactoryOptions;
   server: Server;
   url = '';
@@ -194,6 +200,7 @@ export class FakeFactory {
   }
 
   async close(): Promise<void> {
+    this.server.closeAllConnections();
     await new Promise<void>((resolve, reject) => this.server.close((e) => e ? reject(e) : resolve()));
   }
 
@@ -311,6 +318,10 @@ export class FakeFactory {
     const path = url.pathname;
     const method = req.method ?? 'GET';
     this.requests.push({ method, path });
+    this.urls.push(`${method} ${path}${url.search}`);
+    this.maxOpen = Math.max(this.maxOpen, ++this.open);
+    res.on('close', () => { this.open -= 1; });
+    if (this.opts.stall?.(method, path)) return;
     if (this.opts.latencyMs) await new Promise((ok) => setTimeout(ok, this.opts.latencyMs));
     const rawBytes = method === 'GET' || method === 'HEAD' ? Buffer.alloc(0) : await this.read(req);
     const forced = this.opts.answer?.(method, path);

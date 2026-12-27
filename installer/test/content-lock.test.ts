@@ -1,0 +1,35 @@
+// Content that changes without a version bump fails here (installer/src/content-lock.ts).
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { appendFileSync, cpSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { contentLockIssues, currentContent, loadContentLock, recordContent } from '../src/content-lock.ts';
+import { buildDefinition, loadPublishedDefinition, REPO_ROOT } from '../src/definition.ts';
+
+test('the definition and every fleet skill hold what was recorded for their version', () => {
+  assert.deepEqual(contentLockIssues(loadContentLock(), currentContent()), []);
+  // The published artifact is the definition that was recorded.
+  assert.deepEqual(contentLockIssues(loadContentLock(), currentContent(REPO_ROOT, loadPublishedDefinition())), []);
+});
+
+test('a skill that changes under the same version is found, and cannot be recorded', () => {
+  const root = mkdtempSync(join(tmpdir(), 'content-lock-'));
+  cpSync(join(REPO_ROOT, 'skills'), join(root, 'skills'), { recursive: true });
+  const lockFile = join(root, 'content-lock.json');
+  recordContent(currentContent(root), lockFile);
+  appendFileSync(join(root, 'skills', 'board-ops', 'README.md'), '\nOne more line.\n');
+  assert.match(contentLockIssues(loadContentLock(lockFile), currentContent(root)).join('\n'), /skill board-ops@\S+ changed without a version bump/);
+  assert.throws(() => recordContent(currentContent(root), lockFile), /without a version bump/);
+
+  const yaml = join(root, 'skills', 'board-ops', 'skill.yaml');
+  writeFileSync(yaml, readFileSync(yaml, 'utf8').replace(/^version: .*$/m, 'version: 9.0.0'));
+  assert.doesNotThrow(() => recordContent(currentContent(root), lockFile));
+});
+
+test('a soul text that changes under the same definition version is found', () => {
+  const def = buildDefinition({ commit: 'abcdef1' });
+  def.roles[0]!.soul += ' Always.';
+  assert.match(contentLockIssues(loadContentLock(), currentContent(REPO_ROOT, def)).join('\n'), /fleet definition \S+ changed without a version bump/);
+});

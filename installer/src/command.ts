@@ -8,8 +8,8 @@ import { applyFleet } from './apply.ts';
 import { bearer, discoverAuth, signIn, type AuthDeps } from './auth.ts';
 import { buildDefinition, DEFINITION_VERSION, gitCommit, loadDefinitionFile, loadPublishedDefinition, withThanosCloudCredentials, INTENT_MAP_SKILL } from './definition.ts';
 import { prepareIntentMap } from './intent-map.ts';
-import { checkAdmitAgents, factoryRelease, httpTransport, listChatSurfaces, readLive, whoami, type FactoryTransport } from './factory.ts';
-import { fleetSkillPackage } from './skill-package.ts';
+import { checkAdmitAgents, factoryRelease, httpTransport, listChatSurfaces, readLive, reliableTransport, whoami, type FactoryTransport } from './factory.ts';
+import { fleetSkillPackage, packageContentHash } from './skill-package.ts';
 import { checkFinley, findEarlierAgents, renderEarlier, renderFinley, type FinleyCheck } from './setup-checks.ts';
 import { companyOf } from '../../fleet/company.ts';
 import { factoryCliKeychainKey, factoryCliSavedKey, savedSessionStored, savedSignInCandidates } from '../../fleet/auth.ts';
@@ -22,6 +22,7 @@ import { anyAppPermissionsMissing, checkAppPermissions, renderAppPermissions } f
 import type { Answers, FleetDefinition, InstallRecord } from './types.ts';
 import { EXIT } from './types.ts';
 import { normalizeFactoryUrl } from './url.ts';
+import type { Timeouts } from './factory.ts';
 import { renderVerify, verifyFleet } from './verify.ts';
 import { checkAgentsRunning, renderAgentsRunning } from './agents-running.ts';
 import { checkThanosCloudCredentials, renderThanosCloudCredentials } from './thanos-credentials.ts';
@@ -53,6 +54,9 @@ export interface CommandCtx {
   portalPollMs?: number;
   authTimeoutMs?: number;
   pollMs?: number;
+  /** How long one factory request may take, and the waits before a read is tried again (tests). */
+  requestTimeoutMs?: number;
+  retryDelaysMs?: number[];
 }
 
 /**
@@ -129,8 +133,9 @@ async function resolveDefinitionAsSaved(o: FleetArgs, record: InstallRecord | nu
   if (record) {
     const saved = loadSavedDefinition(factory, record.definitionVersion, env);
     // A definition saved by an earlier install may list fewer agents; the one install path always uses all six.
-    // A newer published definition replaces the saved one, so an upgrade brings the fleet forward.
-    if (saved && SIX_ROLES.every((r) => saved.roles.some((x) => x.role === r)) && !newerThan(DEFINITION_VERSION, saved.version)) return saved;
+    // The published definition is the one to bring the fleet to. The saved one stands only when the install was
+    // given its own with --definition, or when it is newer than the one this installer ships.
+    if (saved && SIX_ROLES.every((r) => saved.roles.some((x) => x.role === r)) && (record.customDefinition || newerThan(saved.version, DEFINITION_VERSION))) return saved;
   }
   try { return loadPublishedDefinition(); } catch {
     return buildDefinition({ commit: gitCommit() });
@@ -151,13 +156,13 @@ function savedSignInToken(factory: string, env: NodeJS.ProcessEnv): string | und
  * with HTTP 401, the request is sent again with the next saved sign-in (a saved session the factory refuses falls back
  * to the credentials.json key, then on macOS the Keychain key). Any other answer is returned as is.
  */
-function fallbackTransport(factory: string, candidates: string[], fetchImpl: typeof fetch): FactoryTransport {
+function fallbackTransport(factory: string, candidates: string[], fetchImpl: typeof fetch, timeouts: Timeouts): FactoryTransport {
   let index = 0;
   const request: FactoryTransport['request'] = async (method, path, body) => {
-    let r = await httpTransport(factory, candidates[index]!, fetchImpl).request(method, path, body);
+    let r = await httpTransport(factory, candidates[index]!, fetchImpl, timeouts).request(method, path, body);
     while (r.status === 401 && index + 1 < candidates.length) {
       index += 1;
-      r = await httpTransport(factory, candidates[index]!, fetchImpl).request(method, path, body);
+      r = await httpTransport(factory, candidates[index]!, fetchImpl, timeouts).request(method, path, body);
     }
     return r;
   };
@@ -171,13 +176,19 @@ function savedFactoryLoginKeyWithPrefix(factory: string, env: NodeJS.ProcessEnv)
 }
 
 async function sessionTransport(factory: string, o: FleetArgs, io: CommandIo, ctx: CommandCtx): Promise<FactoryTransport> {
-  if (ctx.request) return { request: ctx.request, waitRun: ctx.waitRun };
+  const inner = await signedInTransport(factory, o, io, ctx);
+  return reliableTransport(inner, { timeoutMs: ctx.requestTimeoutMs, retryDelaysMs: ctx.retryDelaysMs, waitRun: ctx.waitRun });
+}
+
+async function signedInTransport(factory: string, o: FleetArgs, io: CommandIo, ctx: CommandCtx): Promise<FactoryTransport> {
+  if (ctx.request) return { request: ctx.request };
+  const timeouts = { readMs: ctx.requestTimeoutMs, writeMs: ctx.requestTimeoutMs };
   const env = ctx.env ?? process.env;
   // A token given in the environment is used as is, and never saved.
   const envToken = (env.FACTORY_TOKEN || env.FACTORY_OPERATOR_TOKEN || '').trim();
-  if (envToken) return httpTransport(factory, envToken, ctx.fetch ?? fetch);
+  if (envToken) return httpTransport(factory, envToken, ctx.fetch ?? fetch, timeouts);
   const candidates = savedSignInCandidates(factory, env);
-  if (candidates.length) return fallbackTransport(factory, candidates, ctx.fetch ?? fetch);
+  if (candidates.length) return fallbackTransport(factory, candidates, ctx.fetch ?? fetch, timeouts);
   // No session. Sign in interactively only on a terminal; otherwise fail promptly instead of waiting at a prompt.
   if (!io.stdin?.isTTY) {
     throw new Error(`the factory session is missing for ${factory}: no FACTORY_TOKEN is set and no saved sign-in was found. `
@@ -191,7 +202,7 @@ async function sessionTransport(factory: string, o: FleetArgs, io: CommandIo, ct
     env: ctx.env, timeoutMs: ctx.authTimeoutMs, pollMs: ctx.pollMs,
   };
   const session = await signIn(discovery, o.auth, authDeps);
-  return httpTransport(factory, session.token, ctx.fetch ?? fetch);
+  return httpTransport(factory, session.token, ctx.fetch ?? fetch, timeouts);
 }
 
 async function answersFor(o: FleetArgs, definition: FleetDefinition, transport: FactoryTransport, io: CommandIo, ctx: CommandCtx, record: InstallRecord | null, factory: string): Promise<Answers> {
@@ -275,6 +286,9 @@ function refusedSkillLines(steps: Array<{ kind: string; id: string; result: stri
     }
     return `Open step: the factory refused the ${st.skill} skill adoption on ${st.id} (${why}). ${after}`;
   });
+  for (const st of steps) {
+    if (st.kind === 'soul' && st.result.startsWith('refused')) lines.push(`Open step: the factory did not take the soul text of ${st.id} ${st.result.slice('refused '.length)}. A factory admin updates it.`);
+  }
   return lines.length ? `${lines.join('\n')}\n` : '';
 }
 
@@ -317,7 +331,7 @@ async function runFleetWithSavedSignInsHidden(argv: string[], io: CommandIo, ctx
 
 async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ctx: CommandCtx): Promise<number> {
   const record = loadRecord(factory, ctx.env);
-  if (o.command === 'install' && record && !ctx.oneCommand) throw new UsageError('a fleet is already installed on this factory: run factory fleet upgrade');
+  if (o.command === 'install' && record && !record.incomplete && !ctx.oneCommand) throw new UsageError('a fleet is already installed on this factory: run factory fleet upgrade');
   if (o.command === 'upgrade' && !record) throw new UsageError('no fleet is installed on this factory: run factory fleet install');
   const portalImage = (o.portalImage ?? ctx.oneCommand?.portalImage)?.trim() || undefined;
   const portalIssue = portalImage ? portalImageIssue(portalImage) : undefined;
@@ -340,7 +354,28 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   const answers: Answers = { ...answersRaw, agents: definition.roles.map((r) => r.role) };
   const ids = selectedRoles(definition, answers).map((r) => agentId(answers.company, r.role));
   const { live, catalog } = await readLive(transport, ids);
-  const plan = planFleet({ definition, answers, catalog, live, lastApplied: record?.lastApplied, factory, actor: admit.actor });
+  // The intent map skill's package is built from the copy in use (installer/src/intent-map.ts); the others are the
+  // fleet's skills/<id> folders (installer/src/skill-package.ts).
+  const archieIntentMap = definition.roles.flatMap((r) => r.skills).find((k) => k.id === INTENT_MAP_SKILL.id);
+  const builtPackages: Record<string, string> = intentMap.packageFile && archieIntentMap ? { [`${INTENT_MAP_SKILL.id}@${archieIntentMap.version}`]: intentMap.packageFile } : {};
+  const skillContent: Record<string, string> = {};
+  for (const k of definition.roles.flatMap((r) => r.skills)) {
+    const pkg = fleetSkillPackage(k, builtPackages);
+    if (pkg) skillContent[`${k.id}@${k.version}`] = packageContentHash(pkg);
+  }
+  // Soul text an earlier install wrote: recorded since, else in the definition that install saved.
+  const savedBefore = record ? loadSavedDefinition(factory, record.definitionVersion, ctx.env) : null;
+  const lastApplied = record ? {
+    ...record.lastApplied,
+    agents: { ...record.lastApplied.agents },
+  } : undefined;
+  if (lastApplied && savedBefore && !record!.incomplete) {
+    for (const r of savedBefore.roles) {
+      const id = agentId(answers.company, r.role);
+      lastApplied.agents[id] = { soul: r.soul, ...lastApplied.agents[id] };
+    }
+  }
+  const plan = planFleet({ definition, answers, catalog, live, lastApplied, factory, actor: admit.actor, skillContent });
   const report: Record<string, unknown> = { command: o.command, plan };
   const appPermissions = checkAppPermissions(definition, answers.company, live, { createsMissingAgents: true });
   if (!o.json) out(io, renderPlan(plan));
@@ -382,10 +417,17 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   // Tokens that must never appear in printed factory error text: the environment tokens and a saved sign-in.
   const envForTokens = ctx.env ?? process.env;
   const tokensInUse = [envForTokens.FACTORY_TOKEN, envForTokens.FACTORY_OPERATOR_TOKEN, savedSignInToken(factory, envForTokens), savedFactoryLoginKeyWithPrefix(factory, envForTokens), ...(ctx.tokens ?? [])];
-  // The intent map skill's package is built from the copy in use (installer/src/intent-map.ts); the others are the
-  // fleet's skills/<id> folders (installer/src/skill-package.ts).
-  const archieIntentMap = definition.roles.flatMap((r) => r.skills).find((k) => k.id === INTENT_MAP_SKILL.id);
-  const builtPackages: Record<string, string> = intentMap.packageFile && archieIntentMap ? { [`${INTENT_MAP_SKILL.id}@${archieIntentMap.version}`]: intentMap.packageFile } : {};
+  // The record is written before the first factory write, so that a run that stops part way can be finished by
+  // running install or upgrade again.
+  const customDefinition = Boolean(o.definition) || record?.customDefinition === true;
+  const recordFor = (applied: InstallRecord['lastApplied'], incomplete: boolean): InstallRecord => ({
+    company: answers.company, factory, answers, definitionVersion: definition.version, lastApplied: applied,
+    ...(incomplete ? { incomplete } : {}), ...(customDefinition ? { customDefinition } : {}),
+  });
+  if (!record || record.incomplete) {
+    saveRecord(factory, recordFor({ agents: {} }, true), ctx.env);
+    saveDefinition(factory, definition, ctx.env);
+  }
   const applied = await applyFleet({
     plan, transport, lastApplied: record?.lastApplied, tokens: tokensInUse,
     skillPackage: (skill) => fleetSkillPackage(skill, builtPackages),
@@ -393,16 +435,14 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   report.apply = applied;
   if (!o.json) out(io, `\nApply: ${applied.status}${applied.reason ? ` (${applied.reason})` : ''}\n`);
   if (applied.status === 'failed' || applied.status === 'refused') {
+    if (applied.status === 'failed') err(io, `Some of the fleet may be in place. Run factory fleet upgrade --url ${factory} to finish; what is done is not done again.\n`);
     // With --json the apply result is only in the JSON on stdout, which the one-command install does not print.
     if (o.json) err(io, `Apply: ${applied.status}${applied.reason ? ` (${applied.reason})` : ''}.\n`);
     if (o.json) out(io, `${JSON.stringify(report, null, 2)}\n`);
     return EXIT.error;
   }
 
-  const next: InstallRecord = {
-    company: answers.company, factory, answers, definitionVersion: definition.version, lastApplied: applied.record,
-  };
-  saveRecord(factory, next, ctx.env);
+  saveRecord(factory, recordFor(applied.record, false), ctx.env);
   saveDefinition(factory, definition, ctx.env);
 
   let code: number;
@@ -491,6 +531,7 @@ async function statusCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: Comm
   let statusText = renderStatus(report);
   if (!running.allOk) statusText = statusText.replace(/\nHealthy\.\n$/, '\nNot healthy: see "Fleet agents running" below.\n');
   if (anyAppPermissionsMissing(report.appPermissions ?? [])) statusText = statusText.replace(/\nHealthy\.\n$/, '\nNot healthy: a GitHub App is missing minimum permissions; see "GitHub App permissions" below.\n');
+  if (record.incomplete) statusText = `${statusText.replace(/\nHealthy\.\n$/, '\n')}Not healthy: the last install did not finish. Run factory fleet upgrade.\n`;
   if (!o.json) out(io, statusText);
   const statusSetup = await setupReport(transport, record.company, definition);
   const statusIntentMap = await prepareIntentMap(ctx.env ?? process.env);

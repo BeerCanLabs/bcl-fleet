@@ -1,0 +1,17 @@
+{
+  "definition": {
+    "0.2.0": "sha256:864eacc23c00894a335aaa010522bfa8d44e7876ef8f8b9533c97d28acb0045f"
+  },
+  "skills": {
+    "aws-deploy@0.0.1": "sha256:919f8562f229f2851b25273dad22a2adb706086f236d68f9224f7ffa81f8edfe",
+    "board-ops@0.1.0": "sha256:f82db7ba40fbc814283c9b4c1eac338fbfc992c2aa52e092bfe2e4608cec3fce",
+    "cloud-deploy@0.1.0": "sha256:cc3126767c974667794c9c5228ff4a626378a962179146e4d928e317821171b1",
+    "epic-map@0.2.0": "sha256:059faee5c66deb2530f77ef2dc2d4dedb47a229be3b750e92e5a32f92a782f81",
+    "onboard-product@0.1.1": "sha256:0ab49b683d66b575a7df4d76dd4d01ab51660c169b2cb59d9aef11f3c15ff589",
+    "qa@0.1.0": "sha256:d16c75c0ea3ac0db100fdb891b197afc53cb6517dfab613fb6b138c0924bb768",
+    "qa-browser@0.1.0": "sha256:313b97c802d8b19231655b64e7afc13759f2c1f50871e9d9f5f6b6179ec34d80",
+    "qa-load@0.1.0": "sha256:7313f47796e3e50c7f28bb520058c9d49a5fbcdec358999a8c04a250d6352fb8",
+    "review@0.2.0": "sha256:fad0066a34b1b945bfc7ffc9b218e11b173abd15f9407131c80793acb76b9bfd",
+    "tally@0.2.0": "sha256:c7885972158d9e9741f348ceda41a1305810f9eca347094b52cdd23fa7589c6e"
+  }
+}

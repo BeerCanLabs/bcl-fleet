@@ -220,8 +220,7 @@ On #145, run on December 21, 2026 at about 1:44 AM MST in the same way: with a s
 reaches Rev, Cody, Tessa and Thanos, and fails when any of the four is not reached.
 
 **Definition versions.** A change to the fleet definition takes a new version (this list is version `0.2.0`; `0.1.0`
-did not let Flo wake Tessa or Thanos). `factory fleet upgrade` and `status` read the published definition when it is
-newer than the one the earlier install saved.
+did not let Flo wake Tessa or Thanos). See "What an upgrade notices" below.
 
 ### The install puts the Portal at /fleet (intent, December 22, 2026)
 
@@ -440,6 +439,28 @@ registered, passes the factory's skill check and is approved. No install has run
 - **Summary.** The status ends with one line: all six are set up to run with a model, or which agents need attention and why. When any of the six is not **ok**, `factory fleet status` exits with code 3 (check), the same code it uses when an agent is missing.
 - **`--json`** adds `agentsRunning` with each agent's id, name, state, model, whether that model is approved, the result and the reason.
 - **`--verify` is separate.** `factory fleet status --verify` wakes every agent (and asks first, or needs `--yes`). It stays the way to prove that each agent answers with its model. Plain `factory fleet status` never wakes an agent. With `--verify`, the new section is still printed, but its heading does not say that no agent is woken, because `--verify` woke them, and the new check does not change `--verify`'s exit code, which stays what verification and the older checks decide.
+
+### A slow or failing factory
+
+- Within one command each thing is read from the factory once, up to 8 reads at a time, until the command writes
+  something.
+- No request waits for ever: a read is given up after 15 seconds and a write after 60.
+- A read that gets no answer, or HTTP 429, 502, 503 or 504, is tried twice more. A write is sent once and never
+  retried: the message says it may or may not have been applied.
+- A first install that stops part way is recorded as unfinished. `factory fleet upgrade`, or `install` again,
+  finishes it without creating anything twice, and `status` says the install did not finish.
+
+### What an upgrade notices
+
+- **The definition.** `upgrade` and `status` use the definition published with the installer, also when its version
+  is the one installed before. An install given its own with `--definition` keeps using that one, as does a saved
+  definition newer than the installer's.
+- **Soul text.** An agent whose soul text is what the installer last wrote gets the definition's text. A soul
+  edited on the factory is left as it is and reported as an open step.
+- **Skill content.** The installer records a content hash of each skill version it first registers or adopts. A
+  skill whose content changed under the same version is reported as an open step until it has a new version: the
+  factory's catalog keeps the version it has. A fleet installed before this has no recorded hashes, so its first
+  upgrade records what the installer ships then.
 
 **Re-running is safe.** A second run creates nothing that exists, writes no model, registers no skill version the
 catalog holds, and reports the same state.

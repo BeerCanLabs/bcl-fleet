@@ -45,6 +45,8 @@ export function planFleet(opts: {
   lastApplied?: LastApplied;
   factory: string;
   actor: string;
+  /** Content hash of each skill version (`id@version`) the fleet ships now. */
+  skillContent?: Record<string, string>;
 }): FleetPlan {
   // The install chooses no model (docs/ga.md, "What the install does, and what guided setup does"): each agent's model
   // is chosen in guided setup in the Product Portal. An agent with no approved catalog model is an open setup step.
@@ -55,7 +57,7 @@ export function planFleet(opts: {
   const items: PlanItem[] = [];
   const checks: PlanCheck[] = [];
   const writes: PlanWrite[] = [];
-  const nextApplied: LastApplied = { agents: {} };
+  const nextApplied: LastApplied = { agents: {}, skills: { ...opts.lastApplied?.skills } };
   const secretRefs: FleetPlan['secretRefs'] = [];
   const configText = fleetConfig(answers, ids);
 
@@ -80,6 +82,25 @@ export function planFleet(opts: {
 
     const desiredPolicy = { routes, wakeAgents, subagents, env };
 
+    if (liveAgent?.policyUnread) {
+      checks.push({ id: 'policy-read', status: 'fail', detail: `could not read the policy of ${id} (HTTP ${liveAgent.policyUnread}); run the command again` });
+    }
+
+    // The soul text the fleet last wrote, if known: a soul edited on the factory since then is left as it is.
+    const wrote = opts.lastApplied?.agents[id]?.soul;
+    let soul = wrote;
+    if (!liveAgent) soul = role.soul;
+    else if (liveAgent.record.soul === role.soul) soul = role.soul;
+    else if (liveAgent.record.soul !== undefined) {
+      if (liveAgent.record.soul === wrote) {
+        soul = role.soul;
+        items.push({ op: 'update', kind: 'soul', id, summary: `update the soul text of ${id}` });
+        writes.push({ kind: 'soul', id, role: role.role, soul: role.soul });
+      } else {
+        items.push({ op: 'needs', kind: 'soul', id, summary: `${id}'s soul text differs from the definition and was not written by this installer's last run, so it is left as it is; compare the two and update it on the factory`, approver: 'fleet admin' });
+      }
+    }
+
     if (!liveAgent) {
       items.push({ op: 'create', kind: 'agent', id, summary: `create ${role.name} (${id})` });
       writes.push({
@@ -87,7 +108,7 @@ export function planFleet(opts: {
         record: { id, name: role.name, soul: role.soul, memory: { archetype: 'purpose-built' }, roles: [] },
         policy: desiredPolicy,
       });
-    } else {
+    } else if (!liveAgent.policyUnread) {
       const livePolicy = liveAgent.policy ?? {};
       const changed = !sameSet(livePolicy.routes, routes)
         || !sameSet(livePolicy.wakeAgents, wakeAgents)
@@ -105,10 +126,17 @@ export function planFleet(opts: {
       }
     }
 
-    nextApplied.agents[id] = { routes, wakeAgents, subagents, env };
+    nextApplied.agents[id] = { routes, wakeAgents, subagents, env, ...(soul !== undefined ? { soul } : {}) };
 
     const haveSkills = new Map((liveAgent?.skills ?? []).map((s) => [s.id, s.version]));
     for (const s of role.skills) {
+      const key = `${s.id}@${s.version}`;
+      const now = opts.skillContent?.[key];
+      const before = opts.lastApplied?.skills?.[key];
+      if (now && !before) nextApplied.skills![key] = now;
+      if (now && before && now !== before && !items.some((i) => i.kind === 'skill-version' && i.id === key)) {
+        items.push({ op: 'needs', kind: 'skill-version', id: key, summary: `${s.id} changed without a new version: the factory keeps the ${s.version} it has, so publish the change under a new version`, approver: 'fleet maintainer' });
+      }
       if (haveSkills.get(s.id) === s.version) continue;
       items.push({ op: 'needs', kind: 'skill-adoption', id, summary: `adopt ${s.id} ${s.version} on ${id}`, approver: 'person holding skills.adopt.decide' });
       // A skill must be in the factory's skill catalog before an agent can adopt it, so the install registers the
