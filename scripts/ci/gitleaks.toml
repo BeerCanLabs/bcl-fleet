@@ -1,0 +1,11 @@
+# Secret scan rules for scripts/ci/secret-scan.sh: the gitleaks default rules.
+# No allow-list entry is needed today: the default rules already pass over the made-up values in the tests.
+# If a test fixture is ever reported, add the narrowest entry that works, naming both the file and the exact value:
+#
+# [[allowlists]]
+# description = "what the fixture is and which test uses it"
+# condition = "AND"
+# paths = ['''^portal/test/example\.test\.ts$''']
+# regexes = ['''^the-exact-fake-value$''']
+[extend]
+useDefault = true

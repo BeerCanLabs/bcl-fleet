@@ -2,6 +2,7 @@
 //   node src/cli.ts --story <story.md> --target-url <url> --allowed-hosts <h1,h2>
 //     --repo <org/repo> --pr <n> --head-sha <40 hex> [--target-kind preview|non-prod]
 //     [--out <dir>] [--post] [--check-timeout <s>] [--run-timeout <s>]
+//     [--allow-private-network] [--production true|false]
 //
 // Exit 0 on pass, 1 on fail or blocked, 2 on usage error. Never prints a token.
 
@@ -10,6 +11,7 @@ import { resolve } from 'node:path';
 import { renderComment } from './comment.ts';
 import { hasGitHubToken, livePoster, postEvidenceComment } from './github.ts';
 import { runBrowserChecks } from './runner.ts';
+import { productionFlag } from './flags.ts';
 import { DEFAULT_CHECK_TIMEOUT_SECONDS, DEFAULT_RUN_TIMEOUT_SECONDS, type TargetKind } from './types.ts';
 
 const argv = process.argv.slice(2);
@@ -17,7 +19,7 @@ const flags = new Map<string, string>();
 const bools = new Set<string>();
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i]!;
-  if (a === '--post') bools.add(a);
+  if (a === '--post' || a === '--allow-private-network') bools.add(a);
   else if (a.startsWith('--')) flags.set(a, argv[++i] ?? '');
 }
 
@@ -59,6 +61,8 @@ const result = await runBrowserChecks({
   target_url,
   target_kind,
   allowed_hosts,
+  allow_private_network: bools.has('--allow-private-network'),
+  production: productionFlag(flags.get('--production')),
   artifact_dir: out,
   check_timeout_seconds,
   run_timeout_seconds,

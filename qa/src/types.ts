@@ -70,6 +70,10 @@ export interface BrowserRunInput {
   target_url: string;
   target_kind: TargetKind;
   allowed_hosts: string[];
+  /** Allow loopback and private addresses, for testing locally. Link-local and metadata addresses stay refused. */
+  allow_private_network?: boolean;
+  /** true refuses the target; false says a production-looking host name is not production. */
+  production?: boolean;
   artifact_dir: string;
   check_timeout_seconds: number;
   run_timeout_seconds: number;

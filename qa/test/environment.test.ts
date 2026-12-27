@@ -119,7 +119,7 @@ test('integration check fails when the app answers but does not keep what the UI
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
   const port = (server.address() as { port: number }).port;
   try {
-    const r = await integrationCheck('http://127.0.0.1:' + port + '/');
+    const r = await integrationCheck('http://127.0.0.1:' + port + '/', { allowed_hosts: ['127.0.0.1'], allow_private_network: true });
     assert.equal(r.result, 'fail');
     assert.ok(r.evidence.some((e) => /not read back from the API/.test(e)), r.evidence.join('; '));
   } finally {

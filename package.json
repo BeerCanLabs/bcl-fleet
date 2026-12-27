@@ -7,8 +7,9 @@
   "engines": { "node": ">=22.18" },
   "bin": { "fleet-install": "./fleet/cli.ts" },
   "scripts": {
-    "test": "npm test --prefix portal",
-    "typecheck": "npm run typecheck --prefix portal",
+    "test": "node scripts/ci/test.mjs",
+    "typecheck": "node scripts/ci/test.mjs --typecheck",
+    "deps": "npm ci --prefix portal && npm ci --prefix installer && npm ci --prefix qa",
     "fleet-install": "node fleet/cli.ts"
   }
 }

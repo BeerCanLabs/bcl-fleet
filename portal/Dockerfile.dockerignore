@@ -1,14 +1,35 @@
 # Used by `docker build -f portal/Dockerfile .` (BuildKit reads <Dockerfile>.dockerignore).
-.git
-.github
-.claude
+# An allow list: a file or folder added to the repository root, or lying there on a build machine, stays out of the
+# image until it is named here.
+*
+!access
+!addons
+!factory
+!fleet
+!harness
+!modules
+!packages
+!portal
+!process
+!qa
+!sdlc-map
+!scripts
+!skills
+!thanos
+!MLP.md
+!README.md
+!SECURITY.md
+!package.json
+
+# Within what is allowed: no tests, installed packages, local data or secret files.
 **/node_modules
 **/test
 **/tests
 **/*.test.ts
-docs
-installer
-infra
+**/__pycache__
+**/*.pyc
+scripts/ci
+scripts/test
 **/.portal-data
 **/.bcl-fleet-state
 **/dist
@@ -18,6 +39,8 @@ infra
 **/*.key
 **/*.p12
 **/*.secret
-secrets
+**/secrets.json
+**/*.log
+**/.DS_Store
+**/.claude
 portal/secrets
-.DS_Store

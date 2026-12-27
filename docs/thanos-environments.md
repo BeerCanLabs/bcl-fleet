@@ -476,7 +476,10 @@ AWS (AWS with stand-in tools only, not yet in a real account). Remaining:
 `node qa/src/environment-cli.ts --product <product> --story <story.md> --repo <org/repo> --pr <n> --head-sha <sha>`
 (`qa/src/environment.ts`):
 
-1. Reads the deployment record Thanos wrote for the product's test environment.
+1. Asks Thanos to refresh the deployment record (`thanos deployment --product <id> --refresh`), then reads it. If the
+   refresh fails, the record on this machine is used, and a refusal below says the refresh failed. After the result is
+   written, and also when the checks fail or throw, she releases the pull request's turn in the environment
+   (`thanos turn release`). A Thanos without these commands is used as before.
 2. Refuses to pass, and says why, when:
    - no environment record exists for the product ("no test environment is recorded for product X");
    - no deployment is recorded, or the last deploy failed;
@@ -485,7 +488,9 @@ AWS (AWS with stand-in tools only, not yet in a real account). Remaining:
    - the running build's health check reports a commit (`sha`) different from the pull request head, even when
      the record names the head ("the running build reports commit <sha>").
 3. Otherwise runs her Playwright browser checks for the story's UI acceptance criteria against that URL, with
-   the environment's host on the allow-list and `target_kind` `non-prod`.
+   the environment's host on the allow-list and `target_kind` `non-prod`. The browser and the checks reach no other host.
+   A private or loopback address is accepted only for the local cloud, or with `--allow-private-network`
+   ([`process/qa-browser.md`](../process/qa-browser.md), "Safety").
 4. Runs an **integration check** against the database-backed app: the app's health endpoint must report the
    database reachable, and a record written through the app (the UI in the browser, or its API) must be read
    back afterwards, which only works if the build is really connected to its database.
