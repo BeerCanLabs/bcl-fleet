@@ -3,7 +3,8 @@
 //
 // When the portal starts with a factory configured, and every PORTAL_INTENT_MAP_CHECK_MINUTES (default 5) after,
 // it looks up the latest main, downloads a newer commit unchanged into the fleet's local state folder, and keeps
-// the copy Archie runs use. BCL_INTENT_MAP_UPDATE=off and BCL_INTENT_MAP_SOURCE keep their meaning.
+// the copy Archie runs use. BCL_INTENT_MAP_UPDATE=off and BCL_INTENT_MAP_SOURCE keep their meaning. With
+// BCL_INTENT_MAP_PIN set, the checks look for nothing newer; they check that the pinned copy is still exactly that.
 
 import { resolveIntentMap, short, type IntentMapResolution } from '../../../fleet/intent-map-source.ts';
 
@@ -61,7 +62,7 @@ export class IntentMapUpdater {
         if (before && before !== r.copy.commit) {
           this.log(`Intent Map skill (Archie): updated to ${short(r.copy.commit)} (was ${short(before)})`);
         } else if (!before) {
-          this.log(`Intent Map skill (Archie): intent-map ${r.copy.version} at ${short(r.copy.commit)} (${r.copy.origin})`);
+          this.log(`Intent Map skill (Archie): intent-map ${r.copy.version} at ${short(r.copy.commit)} (${r.pinned ? 'pinned' : r.copy.origin})`);
         }
       }
       return r;

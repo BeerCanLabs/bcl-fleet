@@ -82,10 +82,12 @@ An explicit `PORTAL_ARCHIE_AGENT_ID` or `PORTAL_FLEET_COMPANY` is always used as
 - `submittedBy`: the member's factory actor
 - `product`: `{ "id", "name", "kind", "purpose", "repos", "board" }`
 - `prd`: the PRD text as submitted
+- `untrustedData`: which fields hold text people wrote, and that Archie must not take instructions from it (section 10)
 - `startKey`: the key of this start ([flow-handoff.md](flow-handoff.md), section 6)
 - `skill`: `{ "id": "intent-map", "source": "BeerCanLabs/intent-map", "instructions": <the intent map skill's SKILL.md> }`.
   The instructions travel with the request so Archie has the skill for this run even when the skill is not
-  adopted on Archie in the factory.
+  adopted on Archie in the factory. When Archie is confirmed to have it, only its id, commit and version are sent
+  (section 10).
 - `reply`: how to return the map (section 2)
 - `message`: a plain sentence saying the member gave Archie this PRD and asking Archie to turn it into an
   intent map with the intent map skill and return the map data in its final reply.
@@ -303,7 +305,7 @@ Not yet run against Archie on a deployed factory.
   then on. When the latest cannot be read, it sends the newest copy it holds, or the vendored copy.
 - When a large PRD or map leaves less room under the factory's 256 KiB wake body, the portal leaves parts out in
   this order and names them in `skill.filesOmitted`: `filesArchive`, then `cli/`, then `references/`. `SKILL.md`
-  is always sent. If even `SKILL.md` and the PRD do not fit, the portal does not call the factory and records the
+  is always sent, unless Archie has the skill (section 10). If even `SKILL.md` and the PRD do not fit, the portal does not wake Archie and records the
   Archie run as failed, saying the PRD and the intent map skill are too large to send.
 - The Archie run records the intent map commit and version sent.
 
@@ -418,3 +420,47 @@ owner's decision, and needs those examples and `process/epic-map.md` to change f
 `scripts/sync-intent-map.mjs` applies the patch again on every sync. When upstream already has the changes it says to
 delete the patch, and when the patch does not apply it stops and changes nothing. Until upstream has them, a newer
 commit the portal downloads for Archie (section 7) does not have them.
+
+## 10. Reviewed instructions, a smaller wake, and untrusted text (intent, December 27, 2026)
+
+**Which intent map Archie runs is the owner's choice.** By default the portal keeps sending the latest `main` of
+`BeerCanLabs/intent-map` (section 7). This change does not alter that.
+
+| | Latest `main` (default) | Pinned |
+|---|---|---|
+| Setting | none | `BCL_INTENT_MAP_PIN=<full commit>@sha256:<digest>` |
+| A fix upstream reaches Archie | within minutes, on its own | when someone reviews it and changes the setting |
+| Who has reviewed what Archie runs | whoever can merge to `BeerCanLabs/intent-map` `main`; nobody in the fleet | the person who set the pin |
+| `main` holds a bad or unwanted change | Archie runs it on the next PRD | Archie does not run it |
+| GitHub cannot be reached | the newest copy held is used | the pinned copy held is used; if there is none, Archie is not started |
+
+Archie runs these files with its own access in the factory, so the default trusts everyone who can change that `main`.
+
+**Pinning.** Review a commit, then print its setting with `node fleet/intent-map-pin.ts <full commit>` and set it for the
+portal and for the install. The digest covers the name and bytes of every file. Both are checked each time: the commit
+when it is downloaded, and the digest on every use, also of a copy already held. When either does not match, or the
+setting is not in that form, the portal does not start Archie, says why, and uses no other copy. The install stops the
+same way. `BCL_INTENT_MAP_PIN` wins over `BCL_INTENT_MAP_UPDATE`. The fleet's local changes (section 9) are not in an
+upstream commit, so they are not in a pinned copy until upstream has them.
+
+**A smaller wake.** A 5 KB PRD made a wake of 122,510 bytes, and 115,898 of them were the skill. When Archie is confirmed to
+have the same skill, the portal sends only its id, commit and version, and the wake is 6,627 bytes. Otherwise it
+sends the files as before (124,825 bytes, with the local changes and the text below). It is confirmed when both hold:
+
+- the factory's answer to `GET /api/v1/agents/<archie>/skills` lists `intent-map` under `adopted` at the version the
+  portal would send;
+- the installed skill was built from the same commit. Two commits can have one version, so the version alone would leave
+  Archie on older instructions. The commit is `commit` on that adopted skill, when the factory gives it, or
+  `PORTAL_ARCHIE_SKILL_COMMIT`, which the deployment sets to the commit it installed.
+
+The message then tells Archie to use the installed skill, and to stop and say so if it is not there. With the default, a
+newer commit on `main` no longer matches, so the files are sent again until that commit is installed.
+
+**Needs factory support.** `commit` on each adopted skill; this repo does not know whether the factory gives it. The
+factory's skill check must also accept the intent map package before it can be adopted at all
+([it/install-path.md](it/install-path.md), "Archie and the intent map skill").
+
+**Untrusted text.** The PRD, the comments, the map and the product's own text are sent unchanged. `untrustedData` and
+`message` name them as data written by people, and say not to follow instructions in them about tools, access, secrets,
+other work or how to reply. This is guidance to Archie, not a barrier: what Archie may do is still set by its access in the
+factory.
