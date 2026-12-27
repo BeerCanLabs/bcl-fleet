@@ -1,4 +1,5 @@
 import { createInterface } from 'node:readline/promises';
+import { reviewerLoginIssue } from './reviewer-login.ts';
 import { assertNoSecrets } from './secrets.ts';
 import type { Answers, FleetDefinition } from './types.ts';
 
@@ -72,5 +73,10 @@ export function parseAnswers(raw: unknown): Answers {
     chatSurfaces: Array.isArray(a.chatSurfaces) ? a.chatSurfaces.map(String) : [],
   };
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(answers.company)) throw new Error('answers.company is required');
+  if (a.reviewerLogin !== undefined && a.reviewerLogin !== '') {
+    const issue = reviewerLoginIssue(String(a.reviewerLogin));
+    if (issue) throw new Error(`answers.reviewerLogin: ${issue}`);
+    answers.reviewerLogin = String(a.reviewerLogin);
+  }
   return answers;
 }

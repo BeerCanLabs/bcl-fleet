@@ -4,6 +4,7 @@ import { THANOS_CLOUD_CREDENTIALS } from './definition.ts';
 
 import { envBudget } from './factory.ts';
 import { approvedModels } from './setup-checks.ts';
+import { REVIEWER_LOGIN_ENV, reviewerLoginMissing } from './reviewer-login.ts';
 import { assertNoSecrets } from './secrets.ts';
 import { referenceNames } from './cloud.ts';
 import type {
@@ -47,6 +48,8 @@ export function planFleet(opts: {
   actor: string;
   /** Content hash of each skill version (`id@version`) the fleet ships now. */
   skillContent?: Record<string, string>;
+  /** A reviewer login given for this run; it replaces the one on Flo. */
+  reviewerLogin?: string;
 }): FleetPlan {
   // The install chooses no model (docs/ga.md, "What the install does, and what guided setup does"): each agent's model
   // is chosen in guided setup in the Product Portal. An agent with no approved catalog model is an open setup step.
@@ -76,6 +79,16 @@ export function planFleet(opts: {
     const env: Record<string, string> = {};
     if (role.env.includes('SDLC_FLEET_CONFIG')) env.SDLC_FLEET_CONFIG = configText;
     if (role.env.includes('SDLC_JUROR_ID')) env.SDLC_JUROR_ID = `${answers.company}-juror`;
+
+    if (role.role === 'flow') {
+      // A login given now wins; else what is on Flo stays; else the one given to an earlier run is put back.
+      const onFlo = (liveAgent?.policy.env as Record<string, string> | undefined)?.[REVIEWER_LOGIN_ENV]?.trim();
+      const login = opts.reviewerLogin ?? (onFlo ? undefined : answers.reviewerLogin);
+      if (login) env[REVIEWER_LOGIN_ENV] = login;
+      checks.push(login || onFlo
+        ? { id: 'reviewer-login', status: 'ok', detail: `${id} counts ${login ?? onFlo} as the reviewer` }
+        : { id: 'reviewer-login', status: 'warn', detail: reviewerLoginMissing(id) });
+    }
 
     const budget = envBudget(Object.entries(env).map(([name, value]) => ({ name, value })));
     if (budget.overBudget) checks.push({ id: 'env-budget', status: 'fail', detail: `${id}: policy env is over the factory budget` });

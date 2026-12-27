@@ -3,6 +3,7 @@
 
 import type { FactoryTransport } from './factory.ts';
 import { agentId } from './plan.ts';
+import { REVIEWER_LOGIN_ENV, reviewerLoginMissing } from './reviewer-login.ts';
 import type { Answers, FleetDefinition } from './types.ts';
 
 export interface VerifyCheck {
@@ -15,6 +16,8 @@ export interface VerifyCheck {
 export interface VerifyReport {
   status: 'passed' | 'failed';
   checks: VerifyCheck[];
+  /** Setup that is missing but does not fail verification. */
+  warnings: string[];
 }
 
 /** Wakes an agent and waits for its run. A factory that does not answer fails the check; the wake is not sent again. */
@@ -108,12 +111,19 @@ export async function verifyFleet(opts: {
     checks.push({ id: 'smoke', status: 'fail', detail: 'smoke check skipped because a required agent did not wake' });
   }
 
-  return { status: checks.every((c) => c.status === 'pass') ? 'passed' : 'failed', checks };
+  const warnings: string[] = [];
+  if (ids.flow) {
+    const policy = await opts.transport.request('GET', `/api/v1/agents/${encodeURIComponent(ids.flow)}/policy?include=revision`).catch(() => undefined);
+    const env = (policy?.body as { env?: Record<string, string> } | undefined)?.env;
+    if (policy?.status === 200 && !env?.[REVIEWER_LOGIN_ENV]?.trim()) warnings.push(reviewerLoginMissing(ids.flow));
+  }
+  return { status: checks.every((c) => c.status === 'pass') ? 'passed' : 'failed', checks, warnings };
 }
 
 export function renderVerify(report: VerifyReport): string {
   const lines = ['Verification:'];
   for (const c of report.checks) lines.push(`  ${c.status.padEnd(4)} ${c.id}: ${c.detail}${c.runId ? ` (run ${c.runId})` : ''}`);
+  for (const w of report.warnings) lines.push(`  warn ${w}`);
   lines.push(report.status === 'passed' ? 'Verification passed.' : 'Verification failed.');
   return `${lines.join('\n')}\n`;
 }

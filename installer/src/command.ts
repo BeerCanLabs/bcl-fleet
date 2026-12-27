@@ -15,6 +15,7 @@ import { companyOf } from '../../fleet/company.ts';
 import { factoryCliKeychainKey, factoryCliSavedKey, savedSessionStored, savedSignInCandidates } from '../../fleet/auth.ts';
 import { agentId, planFleet, renderPlan, selectedRoles } from './plan.ts';
 import { collectAnswers, parseAnswers, type PromptIo } from './prompts.ts';
+import { renderReviewerLogin, REVIEWER_LOGIN_ENV, reviewerLoginIssue } from './reviewer-login.ts';
 import { redact } from './secrets.ts';
 import { loadRecord, loadSavedDefinition, saveDefinition, saveRecord, saveSnapshot } from './store.ts';
 import { renderStatus, statusFleet } from './status.ts';
@@ -48,7 +49,7 @@ export interface CommandCtx {
   /** Set by the one-command install (node fleet/cli.ts <factory-url>): no questions, defaults for everything. */
   /** Tokens the caller signed in with, removed from any factory error text that is printed. */
   tokens?: Array<string | undefined>;
-  oneCommand?: { company?: string; portalImage?: string; say: (t: string) => void; onResult?: (r: { code: number; company?: string }) => void };
+  oneCommand?: { company?: string; portalImage?: string; reviewerLogin?: string; say: (t: string) => void; onResult?: (r: { code: number; company?: string }) => void };
   /** How long the install waits for the Portal add-on to run (default about 3 minutes), and how often it reads it. */
   portalTimeoutMs?: number;
   portalPollMs?: number;
@@ -252,6 +253,7 @@ async function setupReport(transport: FactoryTransport, company: string, definit
   agents: Array<{ id: string; name: string; model?: string }>;
   /** Skill ids Thanos has on the factory now. */
   thanosSkills: string[];
+  reviewerLogin: string | null;
 }> {
   const ids = definition.roles.map((r) => agentId(company, r.role));
   const { live } = await readLive(transport, ids);
@@ -266,8 +268,10 @@ async function setupReport(transport: FactoryTransport, company: string, definit
   const earlier = await findEarlierAgents(transport, company);
   const lines = ['Fleet agents:'];
   for (const a of agents) lines.push(`  ${a.model ? 'ok     ' : 'no model'}  ${a.name}  ${a.id}  model ${a.model ?? '(none)'}`);
-  const text = `${lines.join('\n')}\n${renderEarlier(earlier)}${renderFinley(finley)}`;
-  return { finley, text, agents, thanosSkills };
+  const floId = agentId(company, 'flow');
+  const login = (live.agents[floId]?.policy.env as Record<string, string> | undefined)?.[REVIEWER_LOGIN_ENV]?.trim();
+  const text = `${lines.join('\n')}\n${renderEarlier(earlier)}${renderFinley(finley)}${renderReviewerLogin(floId, login)}`;
+  return { finley, text, agents, thanosSkills, reviewerLogin: login ?? null };
 }
 
 /** Open steps for skill registrations and adoptions the factory refused (for example a version not yet approved). */
@@ -337,6 +341,10 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   const portalIssue = portalImage ? portalImageIssue(portalImage) : undefined;
   if (portalIssue) throw new UsageError(`${portalIssue}. Nothing was written.`);
 
+  const givenLogin = (o.reviewerLogin ?? ctx.oneCommand?.reviewerLogin)?.trim() || undefined;
+  const loginIssue = givenLogin ? reviewerLoginIssue(givenLogin) : undefined;
+  if (loginIssue) throw new UsageError(`${loginIssue}. Nothing was written.`);
+
   const transport = await sessionTransport(factory, o, io, ctx);
   const admit = await checkAdmitAgents(transport);
   if (!admit.allowed) {
@@ -351,7 +359,10 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   // an automatic update can move past the version the definition was published with.
   const definition = withIntentMapVersion(definitionForCloud(await resolveDefinition(o, record, factory, ctx.env), cloud.cloud), intentMap.packageFile ? intentMap.resolution.copy.version : undefined);
   const answersRaw = await answersFor(o, definition, transport, io, ctx, record, factory);
-  const answers: Answers = { ...answersRaw, agents: definition.roles.map((r) => r.role) };
+  // Given on the command line, in fleet.json, or in this run's answers file; else kept from an earlier run.
+  const explicitLogin = givenLogin ?? (o.answers ? answersRaw.reviewerLogin : undefined);
+  const reviewerLogin = explicitLogin ?? answersRaw.reviewerLogin ?? record?.answers.reviewerLogin;
+  const answers: Answers = { ...answersRaw, agents: definition.roles.map((r) => r.role), ...(reviewerLogin ? { reviewerLogin } : {}) };
   const ids = selectedRoles(definition, answers).map((r) => agentId(answers.company, r.role));
   const { live, catalog } = await readLive(transport, ids);
   // The intent map skill's package is built from the copy in use (installer/src/intent-map.ts); the others are the
@@ -375,7 +386,7 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
       lastApplied.agents[id] = { soul: r.soul, ...lastApplied.agents[id] };
     }
   }
-  const plan = planFleet({ definition, answers, catalog, live, lastApplied, factory, actor: admit.actor, skillContent });
+  const plan = planFleet({ definition, answers, catalog, live, lastApplied, factory, actor: admit.actor, skillContent, reviewerLogin: explicitLogin });
   const report: Record<string, unknown> = { command: o.command, plan };
   const appPermissions = checkAppPermissions(definition, answers.company, live, { createsMissingAgents: true });
   if (!o.json) out(io, renderPlan(plan));
@@ -460,7 +471,7 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   report.thanosCloudCredentials = thanosCreds;
   const setup = await setupReport(transport, answers.company, definition);
   const refused = refusedSkillLines(applied.steps);
-  report.setup = { finley: setup.finley, agents: setup.agents };
+  report.setup = { finley: setup.finley, agents: setup.agents, reviewerLogin: setup.reviewerLogin };
   report.cloud = cloud;
   // A missing model is an open step for guided setup (plan.ts), not a failed install.
   code = setupExit(code, setup.finley);
@@ -555,7 +566,7 @@ async function statusCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: Comm
     if (verify.status !== 'passed') code = EXIT.verify;
   }
   const setup = await setupReport(transport, record.company, definition);
-  payload.setup = { finley: setup.finley, agents: setup.agents };
+  payload.setup = { finley: setup.finley, agents: setup.agents, reviewerLogin: setup.reviewerLogin };
   if (!o.json) out(io, `\n${setup.text}`);
   if ((setup.finley.status !== 'available' || setup.agents.some((a) => !a.model)) && code === EXIT.ok) code = EXIT.check;
   payload.agentsRunning = running;

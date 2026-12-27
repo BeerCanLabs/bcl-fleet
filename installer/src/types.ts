@@ -56,6 +56,8 @@ export interface Answers {
   /** Kept so answers and install records written by earlier installs still read. The install no longer uses it: models are chosen in guided setup. */
   models: Record<string, string>;
   chatSurfaces: string[];
+  /** The reviewer's GitHub login, when the admin gave one; set on Flo as FLEET_REVIEWER_LOGIN. */
+  reviewerLogin?: string;
 }
 
 export interface CatalogModel {

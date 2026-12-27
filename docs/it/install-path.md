@@ -450,6 +450,33 @@ registered, passes the factory's skill check and is approved. No install has run
 - A first install that stops part way is recorded as unfinished. `factory fleet upgrade`, or `install` again,
   finishes it without creating anything twice, and `status` says the install did not finish.
 
+### The reviewer's GitHub login
+
+Flo's merge gate accepts an approval only from the reviewer it is told about: `FLEET_REVIEWER_LOGIN` on Flo's agent,
+or `review.reviewer_login` in a repo's `sdlc.yaml`. With neither it holds every merge. The login is usually that of
+Rev's GitHub App, such as `acme-rev[bot]`, which is known once the app exists.
+
+- Give it with `--reviewer-login` on `factory fleet install` or `upgrade`, as `reviewerLogin` in an `--answers` file,
+  or as `reviewerLogin` in the optional `fleet.json` for `node fleet/cli.ts`. The installer asks no question for it
+  and never works it out.
+- A login given to a run replaces the one on Flo. Otherwise the one on Flo is left as it is.
+- While Flo has none, the plan has a `warn reviewer-login` check, and the install, upgrade, status and verification
+  reports say so. The installer cannot read a repo's `sdlc.yaml`, and this does not change the exit code.
+
+### Regenerating the content lock after a version bump
+
+`installer/artifacts/content-lock.json` records what the definition and each fleet skill held at each version. After
+a skill changes:
+
+1. Raise `version` in its `skill.yaml` (and in its `fleet-skill.yaml`).
+2. Raise `DEFINITION_VERSION` in `installer/src/definition.ts`, because the definition lists skill versions.
+3. Run `node installer/src/definition-cli.ts`. It adds the new versions to the lock and writes the new artifact.
+4. Run the installer tests.
+
+`installer/src/tessa-definition.ts` and `installer/artifacts/tessa-definition.json` list Tessa's skill versions too
+and are edited by hand. The command
+refuses when content changed under a version already recorded.
+
 ### What an upgrade notices
 
 - **The definition.** `upgrade` and `status` use the definition published with the installer, also when its version
