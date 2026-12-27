@@ -69,3 +69,6 @@ Green required checks plus an approval on the current head from a reviewer ident
 carrying the verdict record. A pin-only pull request in the deploy repo may carry Rev's pin-check record in place
 of a jury verdict ([pin-pull-requests.md](pin-pull-requests.md)). A pin-check approval never merges a pull request
 outside the deploy repo. A clean rebase keeps the approval; a code-changing conflict needs a fresh review.
+
+**Required checks** are the ones branch protection, rulesets or `required_checks` in `sdlc.yaml` name. When a repo names
+none, every check on the head must pass and there must be at least one.
