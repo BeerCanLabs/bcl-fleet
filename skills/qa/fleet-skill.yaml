@@ -6,6 +6,8 @@ needs:
     github: { permissions: { contents: read, pull_requests: write, issues: read, checks: read, statuses: read } }
   models: unset   # qa.model_tier is open; the instance picks a model only after that tunable is decided
   config: [qa.relative_to_review, qa.failure_counts_toward_send_back_limit, qa.model_tier]
+tools:
+  qa_result_gate: { inputs: { required: [result], optional: [failure_counts_toward_send_back_limit, dryRun] }, outputs: { required: [ok, action], optional: [story, repo, pr, head_sha, failing_criteria, reason, errors] } }
 actions:
   run:
     inputs:
@@ -30,6 +32,7 @@ actions:
       - needs its Playwright browser set up by node qa/src/setup.ts, which records whether the browser launches
 errors:
   - story_not_ready: the story is not Ready
+  - github_not_configured, github_unreachable, github_failed: the current head could not be read, so nothing is decided
   - head_moved: the PR head changed during QA
   - result_invalid: the qa-result failed schema or consistency checks
   - secret_rejected: a write contained a secret-shaped value

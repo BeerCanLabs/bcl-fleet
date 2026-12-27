@@ -1,9 +1,21 @@
-import type { ChangedLine, Finding, MergedFinding, Severity } from './types.ts';
+import type { ChangedLine, Finding, MergedFinding, Severity, Vote } from './types.ts';
 
-const SEVERITIES: Severity[] = ['blocker', 'bug', 'nit'];
+const SEVERITIES: Severity[] = ['blocker', 'bug', 'nit', 'owner-decision'];
 
 export class FindingParseError extends Error {
   readonly code = 'model_reply_invalid';
+}
+
+function optionalFields(o: Record<string, unknown>): Pick<Finding, 'suggested_fix' | 'rule' | 'change' | 'safe_placeholder'> {
+  const text = (key: string) => (typeof o[key] === 'string' && (o[key] as string).trim() ? (o[key] as string).trim() : undefined);
+  const out: Pick<Finding, 'suggested_fix' | 'rule' | 'change' | 'safe_placeholder'> = {
+    suggested_fix: typeof o.suggested_fix === 'string' ? o.suggested_fix : undefined,
+  };
+  for (const key of ['rule', 'change', 'safe_placeholder'] as const) {
+    const value = text(key);
+    if (value !== undefined) out[key] = value;
+  }
+  return out;
 }
 
 function asFinding(raw: unknown, index: number, juror: string): Finding {
@@ -20,7 +32,7 @@ function asFinding(raw: unknown, index: number, juror: string): Finding {
     file: o.file,
     line: o.line as number,
     finding: o.finding,
-    suggested_fix: typeof o.suggested_fix === 'string' ? o.suggested_fix : undefined,
+    ...optionalFields(o),
   };
 }
 
@@ -51,7 +63,7 @@ function asTicketFinding(raw: unknown, index: number, juror: string, sections: s
     line: 1,
     section,
     finding: o.finding,
-    suggested_fix: typeof o.suggested_fix === 'string' ? o.suggested_fix : undefined,
+    ...optionalFields(o),
   };
 }
 
@@ -85,4 +97,37 @@ export function refuseOutOfScope(findings: Finding[], round: number, changed: Ch
     }
   }
   return findings;
+}
+
+/**
+ * Scope of a later round. A blocker on an unchanged line is set apart so it is recorded without failing the round; the
+ * rubric still refuses every other new finding there.
+ */
+export function scopeLaterRound(findings: Finding[], round: number, changed: ChangedLine[], previousKept: MergedFinding[]): { findings: Finding[]; late_blockers: Finding[] } {
+  if (round <= 1) return { findings, late_blockers: [] };
+  const late = new Set(findings.filter((f) => f.severity === 'blocker' && !lineChanged(changed, f.file, f.line) && !matchesKept(f, previousKept)));
+  return {
+    findings: refuseOutOfScope(findings.filter((f) => !late.has(f)), round, changed, previousKept),
+    late_blockers: [...late],
+  };
+}
+
+/** One voter's ballot: exactly one keep or drop for every merged finding. */
+export function parseBallot(reply: unknown, voter: string, mergedIds: string[]): Vote[] {
+  const list = Array.isArray(reply) ? reply : (reply && typeof reply === 'object' && Array.isArray((reply as { votes?: unknown }).votes) ? (reply as { votes: unknown[] }).votes : null);
+  if (!list) throw new Error('vote reply is not a list');
+  const seen = new Set<string>();
+  const votes = list.map((raw) => {
+    if (!raw || typeof raw !== 'object') throw new Error('vote is not an object');
+    const o = raw as Record<string, unknown>;
+    if (typeof o.finding_id !== 'string' || (o.vote !== 'keep' && o.vote !== 'drop')) throw new Error('vote missing finding_id or vote');
+    if (!mergedIds.includes(o.finding_id)) throw new Error(`vote names unknown finding ${o.finding_id}`);
+    if (seen.has(o.finding_id)) throw new Error(`ballot votes twice on ${o.finding_id}`);
+    seen.add(o.finding_id);
+    return { voter, finding_id: o.finding_id, vote: o.vote as 'keep' | 'drop' };
+  });
+  for (const id of mergedIds) {
+    if (!seen.has(id)) throw new Error(`ballot missing vote for ${id}`);
+  }
+  return votes;
 }

@@ -292,8 +292,9 @@ catalog held them. Map demo d6, "Fleet skills register on a factory".
   is the factory manifest: id, version, name, description, `language: python`, its entry module, the routes it
   needs and a smoke check. The fleet's own description of the skill (what it needs, its actions, rules and errors,
   in the format of [skills/SKILL_SPEC.md](../../skills/SKILL_SPEC.md)) moved, unchanged, to
-  `skills/<id>/fleet-skill.yaml`. `skills/<id>/<id>.py` (with `-` as `_`) is the entry: one tool,
-  `<id>_instructions`, that gives the agent `fleet-skill.yaml` and the skill's `SKILL.md` or `README.md`.
+  `skills/<id>/fleet-skill.yaml`. `skills/<id>/<id>.py` (with `-` as `_`) is the entry: its first tool,
+  `<id>_instructions`, gives the agent `fleet-skill.yaml` and the skill's `SKILL.md` or `README.md`; the tools that
+  do the skill's work follow it.
   `skills/<id>/tests/` holds its tests, which `python -m unittest discover` runs, as the factory's skill check does.
   This holds for `board-ops`, `epic-map`, `review`, `tally`, `qa`, `qa-browser`, `qa-load`, `aws-deploy` and
   `cloud-deploy`. The intent map skill stays the unchanged `BeerCanLabs/intent-map` repository in

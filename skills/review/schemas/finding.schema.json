@@ -7,11 +7,14 @@
       "additionalProperties": false,
       "properties": {
         "id": { "type": "string", "minLength": 1 },
-        "severity": { "enum": ["blocker", "bug", "nit"] },
+        "severity": { "enum": ["blocker", "bug", "nit", "owner-decision"] },
         "file": { "type": "string", "minLength": 1 },
         "line": { "type": "integer", "minimum": 1 },
         "finding": { "type": "string", "minLength": 1 },
-        "suggested_fix": { "type": "string" }
+        "suggested_fix": { "type": "string" },
+        "rule": { "type": "string", "minLength": 1 },
+        "change": { "type": "string", "minLength": 1 },
+        "safe_placeholder": { "type": "string", "minLength": 1 }
       }
     },
     {
@@ -20,10 +23,13 @@
       "additionalProperties": false,
       "properties": {
         "id": { "type": "string", "minLength": 1 },
-        "severity": { "enum": ["blocker", "bug", "nit"] },
+        "severity": { "enum": ["blocker", "bug", "nit", "owner-decision"] },
         "section": { "type": "string", "minLength": 1 },
         "finding": { "type": "string", "minLength": 1 },
-        "suggested_fix": { "type": "string" }
+        "suggested_fix": { "type": "string" },
+        "rule": { "type": "string", "minLength": 1 },
+        "change": { "type": "string", "minLength": 1 },
+        "safe_placeholder": { "type": "string", "minLength": 1 }
       }
     }
   ]

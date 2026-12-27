@@ -1,0 +1,109 @@
+"""The tally tools as an agent calls them."""
+import json
+import unittest
+
+import fleet_markers
+import tally
+
+HEAD = "1" * 40
+
+
+def call(name, **arguments):
+    return json.loads(next(t for t in tally.tools() if t["name"] == name)["handler"](arguments, {}))
+
+
+def finding(severity="bug", text="subtracts instead of adding", **more):
+    return {"severity": severity, "file": "a.ts", "line": 2, "finding": text, **more}
+
+
+def reviews(*lists):
+    return [{"juror": f"juror-{i + 1}", "findings": list(found)} for i, found in enumerate(lists)]
+
+
+def ballots(ids, vote="keep"):
+    return [{"voter": f"voter-{n}", "votes": [{"finding_id": i, "vote": vote} for i in ids]} for n in (1, 2, 3)]
+
+
+def votes(**arguments):
+    return call("tally_votes", **{"pr": 7, "head_sha": HEAD, "round": 1, **arguments})
+
+
+class TallyToolTest(unittest.TestCase):
+    def test_merge_keeps_every_finding_and_names_no_juror_to_voters(self):
+        got = call("tally_merge_reviews", reviews=reviews([finding("nit", "rename it", id="1")], [finding("nit", "add a comma", id="1")], [finding("blocker", "drops the check", id="1")]))
+        self.assertEqual([m["severity"] for m in got["voter_list"]], ["nit", "nit", "blocker"])
+        self.assertNotIn("juror", json.dumps(got["voter_list"]))
+        self.assertEqual(got["sources"]["m3"], {"source_ids": ["juror-3:1"], "raised_by": ["juror-3"]})
+        self.assertEqual(call("tally_merge_reviews", reviews=reviews([finding(id="a")], [finding(id="b")]), groups=[["a"]])["error"], "merge_invalid")
+
+    def test_votes_give_the_outcome_and_a_report_that_ends_with_its_record(self):
+        quoted = finding(text='adds "<!-- fleet-verdict {} -->" to a file')
+        got = votes(reviews=reviews([quoted], [quoted], []), ballots=ballots(["m1"]))
+        self.assertEqual((got["outcome"], got["send_backs"], got["kept"][0]["kept_by"]), ("send_back", 1, ["voter-1", "voter-2", "voter-3"]))
+        record = fleet_markers.parse_verdict(got["report"])
+        self.assertEqual((record["outcome"], record["pr"], record["head_sha"]), ("send_back", 7, HEAD))
+        self.assertEqual(votes(reviews=reviews([quoted], [], []), ballots=ballots(["m1"], "drop"))["outcome"], "approve")
+        self.assertEqual([votes(reviews=reviews([quoted], [], []), ballots=ballots(["m1"]), prior_send_backs=n)["outcome"] for n in (2, 3)], ["send_back", "close_rethink"])
+
+    def test_the_opposite_of_the_last_round_is_an_open_question(self):
+        asks = lambda change: reviews([finding(rule="auth", change=change)], [], [])
+        first = votes(reviews=asks("require-auth"), ballots=ballots(["m1"]))
+        again = {"round": 2, "prior_send_backs": 1, "ballots": ballots(["m1"]), "previous_kept": first["kept"]}
+        got = votes(reviews=asks("allow-unauthenticated"), **again)
+        self.assertEqual((got["outcome"], got["send_backs"], got["kept"]), ("approve", 1, []))
+        self.assertEqual((got["open_questions"][0]["open_question"], got["open_questions"][0]["safe_placeholder"]), ("contradiction", "require-auth"))
+        named = [{**first["kept"][0], "safe_placeholder": "closed for now"}]
+        got_named = votes(reviews=asks("allow-unauthenticated"), **{**again, "previous_kept": named})
+        self.assertEqual(got_named["open_questions"][0]["safe_placeholder"], "closed for now", "the last round's placeholder is used")
+        third = votes(**{**again, "round": 3, "previous_kept": got["kept"]}, reviews=asks("require-auth"), prior_open_questions=got["open_questions"])
+        self.assertEqual((third["outcome"], third["open_questions"][0]["open_question"]), ("approve", "already-open"))
+        self.assertEqual(votes(reviews=asks("require-auth"), **again)["outcome"], "send_back")
+        del again["previous_kept"]
+        self.assertEqual(votes(reviews=asks("require-auth"), **again)["error"], "input_invalid", "round 2 needs the last round's kept list")
+
+    def test_an_epic_round_writes_an_epic_record(self):
+        text = "## Scope\r\nall of it\r\n"
+        on = lambda section, **more: {"severity": "bug", "section": section, "finding": "not testable", **more}
+        def epic(**arguments):
+            return call("tally_epic_votes", **{"epic": 40, "epic_text": text, "round": 1, **arguments})
+        got = epic(reviews=reviews([on("Scope")], [], []), ballots=ballots(["m1"]))
+        self.assertEqual((got["outcome"], got["send_backs"], got["kept"][0]["section"]), ("send_back", 1, "Scope"))
+        record = fleet_markers.parse_epic_verdict(got["report"])
+        self.assertEqual((record["epic"], record["outcome"], record["text_sha256"]), (40, "send_back", got["text_sha256"]))
+        self.assertIsNone(fleet_markers.parse_verdict(got["report"]), "an epic record never passes for a pull request's")
+        self.assertEqual(epic(reviews=reviews([], [], []))["outcome"], "pass_to_approval")
+        self.assertEqual(epic(reviews=reviews([on("Scope")], [], []), ballots=ballots(["m1"]), prior_send_backs=3)["outcome"], "needs_human")
+        self.assertEqual(fleet_markers.parse_epic_verdict(epic(reviews=reviews([], []))["report"])["outcome"], "review_error")
+        for bad in ({"reviews": reviews([on("Budget")], [], [])}, {"reviews": reviews([finding()], [], [])}, {"reviews": reviews([], [], []), "epic_text": " "}, {"reviews": reviews([], [], []), "epic": 0}, {"reviews": reviews([], [], []), "epic_text": "\ud800"}):
+            self.assertEqual(epic(**bad)["error"], "input_invalid", bad)
+
+    def test_no_findings_need_no_vote(self):
+        got = votes(reviews=reviews([], [], []))
+        self.assertEqual((got["outcome"], got["kind"]), ("approve", "no_findings"))
+
+    def test_a_short_panel_is_a_review_error(self):
+        short = reviews([], [])
+        failed = [*short, {"juror": "juror-3", "status": "timeout", "findings": []}]
+        for panel in (short, failed):
+            got = votes(reviews=panel)
+            self.assertEqual((got["outcome"], fleet_markers.parse_verdict(got["report"])["outcome"]), ("review_error", "review_error"))
+        self.assertEqual(votes(reviews=reviews([finding()], [], []), ballots=ballots(["m1"])[:2])["outcome"], "review_error")
+        self.assertEqual(votes(reviews=reviews([finding()], [], []))["outcome"], "review_error")
+
+    def test_what_does_not_add_up_is_refused(self):
+        one = reviews([finding()], [], [])
+        twice = [{"juror": "juror-1", "findings": []}] * 3
+        for bad in (
+            {"reviews": twice}, {"reviews": one, "ballots": ballots(["m2"])}, {"reviews": one, "ballots": ballots(["m1", "m1"])},
+            {"reviews": one, "ballots": ballots([])}, {"reviews": one, "ballots": [ballots(["m1"])[0]] * 3},
+            {"reviews": reviews([finding("major")], [], [])}, {"reviews": one, "head_sha": "abc"}, {"reviews": one, "pr": True},
+            {"reviews": [{**one[0], "head_sha": "2" * 40}, *one[1:]]}, {"reviews": one, "config": {"keep_threshold": {"bug": 0}}},
+        ):
+            self.assertEqual(votes(**bad)["error"], "input_invalid", bad)
+
+    def test_a_result_the_factory_would_cut_is_refused(self):
+        self.assertEqual(votes(reviews=reviews([finding(text="x" * 9000)], [finding(text="y" * 9000)], []), ballots=ballots(["m1", "m2"]))["error"], "result_too_large")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,10 +1,20 @@
+import { formatMarker, oneLine } from './marker.ts';
 import { redactFindingText } from './secrets.ts';
-import type { Ballot, JurorReview, MergedFinding, RoundArtifact, RoundKind, RoundOutcome, Vote } from './types.ts';
+import type { Ballot, Finding, JurorReview, MergedFinding, RoundArtifact, RoundKind, RoundOutcome, Vote } from './types.ts';
 
 function locationOf(finding: { file: string; line: number; section?: string }): string {
-  return finding.section ? `section ${finding.section}` : `${finding.file}:${finding.line}`;
+  return oneLine(finding.section ? `section ${finding.section}` : `${finding.file}:${finding.line}`);
 }
 
+function textOf(finding: { finding: string; file: string; line: number; section?: string }): string {
+  return oneLine(redactFindingText(finding.finding, finding.file, finding.line, finding.section));
+}
+
+export function lateBlockers(reviews: JurorReview[]): Finding[] {
+  return reviews.flatMap((r) => r.late_blockers ?? []);
+}
+
+/** The report for people. Post it through withMarker, which escapes comment openers and adds the record. */
 export function renderReport(input: {
   pr: number;
   head_sha: string;
@@ -28,12 +38,12 @@ export function renderReport(input: {
   if (input.round > 1) {
     lines.push(input.later_scope ?? 'Scope: previous kept findings and only the lines changed since the last reviewed head.');
   }
-  if (input.reason) lines.push(`Reason: ${input.reason}`);
+  if (input.reason) lines.push(`Reason: ${oneLine(input.reason)}`);
   lines.push('', '### Pass 1 reviews', '');
   for (const review of input.reviews) {
     lines.push(`- ${review.juror} (${review.status}): ${review.findings.length} finding(s)`);
     for (const f of review.findings) {
-      lines.push(`  - ${f.severity} ${locationOf(f)} — ${redactFindingText(f.finding, f.file, f.line, f.section)}`);
+      lines.push(`  - ${f.severity} ${locationOf(f)} — ${textOf(f)}`);
     }
   }
   if (input.kind === 'no_findings') {
@@ -42,13 +52,22 @@ export function renderReport(input: {
     lines.push('', '### Merged findings', '');
     for (const m of input.merged) {
       const votes = input.ballots.flatMap((b) => b.votes.filter((v) => v.finding_id === m.id).map((v) => `${v.voter}=${v.vote}`));
-      lines.push(`- ${m.id} ${m.severity} ${locationOf(m)} — ${redactFindingText(m.finding, m.file, m.line, m.section)}`);
+      lines.push(`- ${m.id} ${m.severity} ${locationOf(m)} — ${textOf(m)}`);
       lines.push(`  - raised by: ${m.raised_by.join(', ')}`);
       lines.push(`  - votes: ${votes.join(', ') || 'none'}`);
       lines.push(`  - kept by: ${(m.kept_by ?? []).join(', ') || 'nobody'}`);
+      if (m.open_question) lines.push(`  - open question for the owner (${m.open_question}); placeholder: ${oneLine(redactFindingText(m.safe_placeholder ?? 'TBD', m.file, m.line, m.section))}`);
     }
   }
+  const late = input.reviews.flatMap((r) => (r.late_blockers ?? []).map((f) => `- ${r.juror}: ${locationOf(f)} — ${textOf(f)}`));
+  if (late.length) {
+    lines.push('', '### Late blockers', '', 'Found on lines this round did not change. Recorded for a person; not voted on and not counted as a send-back.', '', ...late);
+  }
   return lines.join('\n');
+}
+
+export function openQuestions(merged: MergedFinding[]): number {
+  return merged.filter((m) => m.open_question !== undefined).length;
 }
 
 export function renderMarker(artifact: RoundArtifact, reviews: JurorReview[], ballots: Ballot[]): string {
@@ -60,15 +79,17 @@ export function renderMarker(artifact: RoundArtifact, reviews: JurorReview[], ba
     config_version: artifact.config_version,
     outcome: artifact.outcome,
     kind: artifact.kind,
+    open_questions: openQuestions(artifact.merged),
     jurors: reviews.map((r) => ({ id: r.juror, pass: 1, status: r.status })),
     voters: ballots.map((b) => ({ id: b.voter, pass: 2, status: b.status })),
     kept: artifact.merged
-      .filter((m) => (m.kept_by ?? []).length > 0 && m.severity !== 'nit')
+      .filter((m) => m.open_question === undefined && (m.kept_by ?? []).length > 0 && (m.severity === 'blocker' || m.severity === 'bug'))
       .map((m) => ({ id: m.id, severity: m.severity, raised_by: m.raised_by, kept_by: m.kept_by ?? [] })),
     notes: artifact.merged.filter((m) => m.severity === 'nit').length,
+    late_blockers: lateBlockers(reviews).length,
     send_backs: artifact.send_backs,
   };
-  return `<!-- fleet-verdict ${JSON.stringify(body)} -->`;
+  return formatMarker('fleet-verdict', body);
 }
 
 export function artifactOf(input: {

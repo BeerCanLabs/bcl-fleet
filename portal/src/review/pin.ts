@@ -3,6 +3,8 @@
 // can supply them through access/. The pin SHA is read from the pin file at the
 // pull request head, never from the pull request title, body, or comments.
 
+import { formatMarker, readMarker } from '../../../skills/review/src/marker.ts';
+
 export const COMMIT_SHA = /^[0-9a-f]{40}$/;
 const PIN_ASSIGNMENT = /^(?:sha|commit|pin|ref)\s*[:=]\s*([0-9a-f]{40})$/i;
 
@@ -143,22 +145,18 @@ export function runPinCheck(
 }
 
 export function formatPinCheckMarker(record: PinCheckRecord): string {
-  return `<!-- fleet-pin-check ${JSON.stringify(record)} -->`;
+  return formatMarker('fleet-pin-check', record);
 }
 
+/** The pin-check record of a comment. Null unless it is the only fleet record and alone on the last line. */
 export function parsePinCheckMarker(text: string): PinCheckRecord | null {
-  const match = /<!--\s*fleet-pin-check\s+(\{.*?\})\s*-->/.exec(text);
-  if (!match?.[1]) return null;
-  try {
-    const value = JSON.parse(match[1]) as PinCheckRecord;
-    if (value.v !== 1 || value.outcome !== 'approve') return null;
-    if (!COMMIT_SHA.test(value.head_sha) || !COMMIT_SHA.test(value.pinned_sha)) return null;
-    if (!Number.isInteger(value.pr) || value.pr < 1) return null;
-    if (typeof value.repo !== 'string' || typeof value.pin_path !== 'string') return null;
-    return value;
-  } catch {
-    return null;
-  }
+  const value = readMarker(text, 'fleet-pin-check');
+  if (!value || value.outcome !== 'approve') return null;
+  if (typeof value.head_sha !== 'string' || !COMMIT_SHA.test(value.head_sha)) return null;
+  if (typeof value.pinned_sha !== 'string' || !COMMIT_SHA.test(value.pinned_sha)) return null;
+  if (!Number.isInteger(value.pr) || (value.pr as number) < 1) return null;
+  if (typeof value.repo !== 'string' || typeof value.pin_path !== 'string') return null;
+  return value as unknown as PinCheckRecord;
 }
 
 /**

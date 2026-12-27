@@ -1,0 +1,267 @@
+"""Merge juror findings, tally the votes and write the round report with its verdict record.
+
+Python twin of skills/tally/src/merge.ts and tally.ts and skills/review/src/report.ts. Parity is checked on the same
+inputs by skills/review/test/python-parity.test.ts.
+"""
+from __future__ import annotations
+
+import re
+
+from fleet_findings import SEVERITY_RANK
+from fleet_markers import format_marker, one_line, redact, with_marker
+
+
+class MergeInvalid(ValueError):
+    pass
+
+
+def with_unique_ids(reviews: list[dict]) -> list[dict]:
+    ids = [f["id"] for r in reviews for f in r["findings"]]
+    reused = {i for i in ids if ids.count(i) > 1}
+    if not reused:
+        return reviews
+    taken = set(ids)
+
+    def rename(juror: str, fid: str) -> str:
+        name, n = f"{juror}:{fid}", 2
+        while name in taken:
+            name, n = f"{juror}:{fid}#{n}", n + 1
+        taken.add(name)
+        return name
+
+    return [{**r, "findings": [{**f, "id": rename(r["juror"], f["id"])} if f["id"] in reused else f for f in r["findings"]]} for r in reviews]
+
+
+def _normalize(text: str) -> str:
+    return one_line(text.lower())
+
+
+def _same_text(a: str, b: str) -> bool:
+    short, long = (a, b) if len(a) <= len(b) else (b, a)
+    return short == long or (len(short.split(" ")) >= 3 and short in long)
+
+
+def _differ(a, b) -> bool:
+    return a is not None and b is not None and _normalize(a) != _normalize(b)
+
+
+def _similar(a: dict, b: dict) -> bool:
+    if a["file"] != b["file"] or abs(a["line"] - b["line"]) > 5:
+        return False
+    if _differ(a.get("rule"), b.get("rule")) or _differ(a.get("change"), b.get("change")):
+        return False
+    if (a["severity"] == "owner-decision") != (b["severity"] == "owner-decision"):
+        return False
+    return _same_text(_normalize(a["finding"]), _normalize(b["finding"]))
+
+
+def _cluster(sources: list[dict]) -> list[list[str]]:
+    groups: list[list[dict]] = []
+    for src in sources:
+        for group in groups:
+            if all(_similar(src, other) for other in group):
+                group.append(src)
+                break
+        else:
+            groups.append([src])
+    return [[s["id"] for s in g] for g in groups]
+
+
+def _validate(sources: list[dict], groups) -> None:
+    expected = [s["id"] for s in sources]
+    if not isinstance(groups, list) or any(not isinstance(g, list) or any(not isinstance(i, str) for i in g) for g in groups):
+        raise MergeInvalid("groups must be lists of source finding ids")
+    seen: set[str] = set()
+    for group in groups:
+        if not group:
+            raise MergeInvalid("merged finding lacks a source")
+        for fid in group:
+            if fid not in expected:
+                raise MergeInvalid(f"merged finding invents source {fid}")
+            if fid in seen:
+                raise MergeInvalid(f"finding {fid} placed in two merged findings")
+            seen.add(fid)
+    for fid in expected:
+        if fid not in seen:
+            raise MergeInvalid(f"finding {fid} dropped from the merged list")
+
+
+def _place(f: dict) -> str:
+    return f"section {f['section']}" if f.get("section") else f"{f['file']}:{f['line']}"
+
+
+def _join(members: list[dict], key: str) -> str | None:
+    seen: set[str] = set()
+    parts: list[str] = []
+    for m in members:
+        text = m.get(key)
+        if text is None or _normalize(text) in seen:
+            continue
+        seen.add(_normalize(text))
+        parts.append(f"Also at {_place(m)}: {text}" if parts else text)
+    return "\n".join(parts) if parts else None
+
+
+def merge(reviews: list[dict], groups=None) -> list[dict]:
+    sources = [{**f, "juror": r["juror"]} for r in with_unique_ids(reviews) for f in r["findings"]]
+    if groups is None:
+        groups = _cluster(sources)
+    _validate(sources, groups)
+    by_id = {s["id"]: s for s in sources}
+    merged = []
+    for i, ids in enumerate(groups):
+        members = [by_id[fid] for fid in ids]
+        ranked = sorted(members, key=lambda m: -SEVERITY_RANK[m["severity"]])
+        lead = ranked[0]
+        ruled = next((m for m in ranked if m.get("rule") is not None), None) \
+            or next((m for m in ranked if m.get("change") is not None or m.get("safe_placeholder") is not None), lead)
+        for m in members:
+            if ruled.get("rule") is not None and m.get("rule") is not None and not _differ(m["rule"], ruled["rule"]) and _differ(m.get("change"), ruled.get("change")):
+                raise MergeInvalid(f"findings {ruled['id']} and {m['id']} ask for different changes under one rule")
+        item = {
+            "id": f"m{i + 1}", "severity": lead["severity"], "file": lead["file"], "line": lead["line"],
+            "finding": _join(ranked, "finding"), "suggested_fix": _join(ranked, "suggested_fix"),
+            "rule": ruled.get("rule"), "change": ruled.get("change"), "safe_placeholder": ruled.get("safe_placeholder"),
+            "source_ids": ids, "raised_by": list(dict.fromkeys(m["juror"] for m in members)), "section": lead.get("section"),
+        }
+        merged.append({k: v for k, v in item.items() if v is not None})
+    return merged
+
+
+def voter_list(merged: list[dict]) -> list[dict]:
+    return [{k: v for k, v in m.items() if k not in ("source_ids", "raised_by", "kept_by")} for m in merged]
+
+
+_OPPOSITES = {frozenset(pair) for pair in (
+    ("require-auth", "allow-unauthenticated"), ("enable", "disable"), ("add", "remove"), ("true", "false"),
+    ("on", "off"), ("open", "close"), ("allow", "deny"), ("require", "omit"))}
+
+
+def _token(value: str) -> str:
+    return re.sub(r"[\s_]+", "-", value.strip().lower())
+
+
+def _contradicts(a: dict, b: dict) -> bool:
+    """Same file and rule, opposite change. Twin of contradicts in portal/src/review/loop.ts."""
+    if a["file"] != b["file"] or not a.get("rule") or a["rule"] != b.get("rule"):
+        return False
+    x, y = (_token(f["change"] if f.get("change") is not None else f.get("suggested_fix") or "") for f in (a, b))
+    return bool(x and y) and (frozenset((x, y)) in _OPPOSITES or x == f"not-{y}" or y == f"not-{x}")
+
+
+def _placeholder(finding: dict, prior: dict | None = None) -> str:
+    named = finding["safe_placeholder"] if finding.get("safe_placeholder") is not None else (prior or {}).get("safe_placeholder")
+    if named and named.strip():
+        return named.strip()
+    change = _token(finding.get("change") or "")
+    if change in ("require-auth", "allow-unauthenticated"):
+        return "require-auth"
+    return "false" if change in ("true", "false") else "TBD"
+
+
+def tally(merged: list[dict], ballots: list[dict], config: dict, prior_send_backs: int, previous_kept=(), prior_open_questions=()) -> dict:
+    """`merged` gets kept_by, and open_question where a finding waits for the owner (process/review-loop.md).
+
+    Every ballot given counts; the caller has checked that the panel is full.
+    """
+    kept = []
+
+    def ask(m: dict, why: str, prior: dict | None = None) -> None:
+        m["safe_placeholder"] = _placeholder(m, prior)
+        m["open_question"] = why
+
+    for m in merged:
+        m["kept_by"] = [b["voter"] for b in ballots if any(v["finding_id"] == m["id"] and v["vote"] == "keep" for v in b["votes"])]
+        if m["severity"] in ("blocker", "bug") and len(m["kept_by"]) >= max(1, min(config["keep_threshold"][m["severity"]], len(ballots))):
+            prior = next((p for p in previous_kept if _contradicts(p, m)), None)
+            if any(q["file"] == m["file"] and q["rule"] == m.get("rule") for q in prior_open_questions):
+                ask(m, "already-open")
+            elif prior:
+                ask(m, "contradiction", prior)
+            else:
+                kept.append(m)
+        elif m["severity"] == "owner-decision" and m["kept_by"]:
+            ask(m, "owner-decision")
+    questions = [m for m in merged if "open_question" in m]
+    if not kept:
+        outcome, send_backs = "approve", prior_send_backs
+    elif prior_send_backs >= config["max_retry_loops"]:
+        # Closed after max_retry_loops send-backs: process/tunables.md, process/workflow.md step 12.
+        outcome, send_backs = "close_rethink", prior_send_backs
+    else:
+        outcome, send_backs = "send_back", prior_send_backs + 1
+    return {"outcome": outcome, "kept": kept, "open_questions": questions, "send_backs": send_backs}
+
+
+def _line(f: dict) -> str:
+    return f"{one_line(_place(f))} — {one_line(redact(f['finding'], _place(f)))}"
+
+
+PULL_SCOPE = "Scope: previous kept findings and only the lines changed since the last reviewed head."
+EPIC_SCOPE = "Scope: previous kept findings and only the sections changed since the last reviewed text."
+EPIC_OUTCOMES = {"approve": "pass_to_approval", "close_rethink": "needs_human", "send_back": "send_back", "review_error": "review_error"}
+_HANDOFF = {"pass_to_approval": "\n\nPassed to the team for approval.", "send_back": "\n\nSent back to Archie with the surviving findings.",
+            "needs_human": "\n\nHeld for a person after the send-back limit."}
+
+
+def _body(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dict], reason: str | None, scope: str) -> str:
+    lines = [f"## Round {head['round']} report", "", f"Head: `{head['head_sha']}`", f"Outcome: **{head['outcome']}** ({head['kind']})", f"Send-backs: {head['send_backs']}"]
+    if head["round"] > 1:
+        lines.append(scope)
+    if reason:
+        lines.append(f"Reason: {one_line(reason)}")
+    lines += ["", "### Pass 1 reviews", ""]
+    for r in reviews:
+        lines.append(f"- {r['juror']} ({r['status']}): {len(r['findings'])} finding(s)")
+        lines += [f"  - {f['severity']} {_line(f)}" for f in r["findings"]]
+    if head["kind"] == "no_findings":
+        lines += ["", "All juror reviews found nothing. No vote ran."]
+    elif merged:
+        lines += ["", "### Merged findings", ""]
+        for m in merged:
+            votes = [f"{b['voter']}={v['vote']}" for b in ballots for v in b["votes"] if v["finding_id"] == m["id"]]
+            lines += [f"- {m['id']} {m['severity']} {_line(m)}", f"  - raised by: {', '.join(m['raised_by'])}",
+                      f"  - votes: {', '.join(votes) or 'none'}", f"  - kept by: {', '.join(m.get('kept_by') or []) or 'nobody'}"]
+            if "open_question" in m:
+                lines.append(f"  - open question for the owner ({m['open_question']}); placeholder: {one_line(redact(m['safe_placeholder'], _place(m)))}")
+    late = [f"- {r['juror']}: {_line(f)}" for r in reviews for f in r.get("late_blockers") or []]
+    if late:
+        lines += ["", "### Late blockers", "", "Found on lines this round did not change. Recorded for a person; not voted on and not counted as a send-back.", "", *late]
+    return "\n".join(lines)
+
+
+def _counts(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dict], epic: bool) -> dict:
+    """The part of the record that pull request and epic rounds share."""
+    where = lambda m: {"section": m.get("section") or m["file"]} if epic else {}
+    return {
+        "open_questions": sum(1 for m in merged if "open_question" in m),
+        "jurors": [{"id": r["juror"], "pass": 1, "status": r["status"]} for r in reviews],
+        "voters": [{"id": b["voter"], "pass": 2, "status": b["status"]} for b in ballots],
+        "kept": [{"id": m["id"], "severity": m["severity"], **where(m), "raised_by": m["raised_by"], "kept_by": m["kept_by"]}
+                 for m in merged if "open_question" not in m and m.get("kept_by") and m["severity"] in ("blocker", "bug")],
+        "notes": sum(1 for m in merged if m["severity"] == "nit"),
+        "late_blockers": sum(len(r.get("late_blockers") or []) for r in reviews),
+        "send_backs": head["send_backs"],
+    }
+
+
+def report(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dict], reason: str | None = None) -> str:
+    """A pull request round's report, ending in its fleet-verdict record.
+
+    `head` holds pr, head_sha, round, config_version, outcome, kind and send_backs.
+    """
+    marker = format_marker("fleet-verdict", {"v": 1, **{k: head[k] for k in ("pr", "head_sha", "round", "config_version", "outcome", "kind")},
+                                             **_counts(head, reviews, merged, ballots, False)})
+    return with_marker(_body(head, reviews, merged, ballots, reason, PULL_SCOPE), marker)
+
+
+def epic_report(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dict], reason: str | None = None) -> str:
+    """An epic round's report, ending in its fleet-epic-verdict record. Twin of runEpicRound in skills/review/src/epic-round.ts.
+
+    `head` holds epic and text_sha256 in place of pr and head_sha; its outcome is the tally's.
+    """
+    outcome = EPIC_OUTCOMES[head["outcome"]]
+    marker = format_marker("fleet-epic-verdict", {"v": 1, **{k: head[k] for k in ("epic", "text_sha256", "round", "config_version")}, "outcome": outcome, "kind": head["kind"],
+                                                  **_counts(head, reviews, merged, ballots, True)})
+    body = _body({**head, "head_sha": head["text_sha256"][:40]}, reviews, merged, ballots, reason, EPIC_SCOPE)
+    return with_marker(body + _HANDOFF.get(outcome, ""), marker)
