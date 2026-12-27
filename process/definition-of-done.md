@@ -13,7 +13,10 @@ The question is whether the product **has a deploy environment at all**, not whe
   items below. The demo records that the product does not deploy.
 
 v1 assumes DevSpace as the deploy environment. **Promotion from a lower environment to an upper environment is a
-future capability, explicitly out of v1.**
+future capability, explicitly out of v1.** The configured environment is the product's first runtime
+environment. Promotion beyond it, and any human gate in CD, belongs to the adopting company's branch
+protection and CD pipeline; the fleet never pauses a merge or a deploy to wait for a human approval
+([workflow.md](workflow.md#principle-the-fleet-checks-intent-it-does-not-gate-runtime-environments)).
 
 1. **Criteria met.** Every acceptance criterion is met and evidenced on the PR (test name, CI link, screenshot or
    doc link), one piece of evidence per criterion.

@@ -11,7 +11,7 @@ against it. It has no code and names no harness.
 | [roles.md](roles.md) | Flo, Archie, Cody, Rev, Tessa and Thanos (the six fleet agents, all required), UX Designer (optional, off unless configured), and Finley (factory house staff) |
 | [ux-designer-live.md](ux-designer-live.md) | Flo wakes the UX Designer; the agent starts, loads its skill, replies, and cannot merge or deploy |
 | [ux-designer-optional.md](ux-designer-optional.md) | A fleet that does not set up the UX Designer grooms and reviews a UI story as it does today |
-| [workflow.md](workflow.md) | The delivery loop: Ready story to Done (with diagram) |
+| [workflow.md](workflow.md) | The delivery loop: Ready story to Done (with diagram), and the principle that the fleet checks intent and never pauses a merge or deploy for a human approval |
 | [ux-grooming.md](ux-grooming.md) | When `fleet.uxDesigner` is set: Flo brings the UX Designer into grooming for a new-screen story; UX criteria and a mockup request land on the story |
 | [qa-contract.md](qa-contract.md) | When Tessa runs, the `qa-result` she reports, and how Flo gates on pass or fail |
 | [small-work.md](small-work.md) | Ad hoc small work: a one-story request enters through triage, which records the product from the repo; Archie checks the size and sends a request that is too big for one story to grooming; Flo runs the start check before the work starts |
