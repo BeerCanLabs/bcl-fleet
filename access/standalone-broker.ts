@@ -12,7 +12,22 @@ export interface AppIdentityConfig {
   appId: string;
   /** Secret-store name of the PEM private key. Never the key itself. */
   privateKeySecret: string;
+  /** The most this app's token may be asked for, when an instance gives it more or less than its role's default. */
+  maxPermissions?: GitHubPermissions;
 }
+
+/** The most each role's token may be asked for: what process/roles.md and the fleet definition give that role. */
+export const ROLE_CEILINGS: Readonly<Record<string, GitHubPermissions>> = {
+  flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read', administration: 'write', organization_projects: 'write' },
+  cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read', checks: 'read', statuses: 'read' },
+  rev: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read' },
+  archie: { metadata: 'read', contents: 'read', issues: 'write', checks: 'read', statuses: 'read', organization_projects: 'write' },
+  tessa: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'read', checks: 'read', statuses: 'read' },
+  thanos: { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'read' },
+  uxDesigner: { metadata: 'read', contents: 'read', issues: 'write', pull_requests: 'write' },
+};
+
+const LEVEL: Record<string, number> = { read: 1, write: 2 };
 
 export class StandaloneTokenBroker implements TokenBroker {
   private readonly apps: Partial<Record<string, AppIdentityConfig>>;
@@ -63,6 +78,12 @@ export class StandaloneTokenBroker implements TokenBroker {
   ): Promise<{ token: string; expiresAt: string }> {
     const app = this.apps[identity];
     if (!app) throw new AccessLayerError('identity_unknown', `identity ${identity} is unknown`, 400);
+    const ceiling = app.maxPermissions ?? (Object.hasOwn(ROLE_CEILINGS, identity) ? ROLE_CEILINGS[identity]! : {});
+    for (const [name, level] of Object.entries(permissions)) {
+      const most = Object.hasOwn(ceiling, name) ? ceiling[name as keyof GitHubPermissions]! : undefined;
+      if (!most || !(LEVEL[level as string]! <= LEVEL[most]!))
+        throw new AccessLayerError('permission_exceeds_grant', `the ${identity} role may not ask for ${name}: ${level}`, 403);
+    }
     let pem: string;
     try {
       pem = await this.secrets.get(app.privateKeySecret);

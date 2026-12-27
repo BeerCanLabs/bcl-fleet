@@ -8,7 +8,8 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { gzipSync } from 'node:zlib';
+import { createHash } from 'node:crypto';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { REPO_ROOT } from './definition.ts';
 
 /** The top-level keys a factory skill package manifest may hold (agent-factory packages/contract/src/skill.ts). */
@@ -140,4 +141,29 @@ export function fleetSkillPackage(skill: { id: string; version: string }, extra:
   const m = readManifest(dir);
   if (m.id !== skill.id || m.version !== skill.version || skillPackageIssues(dir).length) return undefined;
   return packSkillDir(dir);
+}
+
+/**
+ * A hash of what a package holds (file names and bytes), the same for the same content whenever and however it was
+ * packed. The intent map package names the commit it was built from, which is left out.
+ */
+export function packageContentHash(pkg: Buffer): string {
+  const tar = gunzipSync(pkg);
+  const entries: Array<[string, Buffer]> = [];
+  for (let off = 0; off + 512 <= tar.length;) {
+    const h = tar.subarray(off, off + 512);
+    if (h.every((b) => b === 0)) break;
+    const str = (a: number, n: number) => h.subarray(a, a + n).toString('utf8').replace(/\0.*$/s, '');
+    const name = `${str(345, 155) ? `${str(345, 155)}/` : ''}${str(0, 100)}`.replace(/^\.\//, '');
+    const size = parseInt(str(124, 12).trim() || '0', 8);
+    if (str(156, 1) === '0' || str(156, 1) === '') {
+      let content = tar.subarray(off + 512, off + 512 + size);
+      if (name === 'skill.yaml') content = Buffer.from(content.toString('utf8').replace(/(BeerCanLabs\/intent-map at )[0-9a-f]{7,40}/g, '$1'));
+      entries.push([name, content]);
+    }
+    off += 512 + Math.ceil(size / 512) * 512;
+  }
+  const hash = createHash('sha256');
+  for (const [name, content] of entries.sort((a, b) => (a[0] < b[0] ? -1 : 1))) hash.update(`${name}\0${content.length}\0`).update(content);
+  return `sha256:${hash.digest('hex')}`;
 }

@@ -99,6 +99,7 @@ export async function installFleet(opts: InstallOptions): Promise<InstallResult>
     oneCommand: {
       company: opts.fleet?.company,
       portalImage: opts.fleet?.portalImage,
+      reviewerLogin: opts.fleet?.reviewerLogin,
       say: (t) => opts.io.say(t),
       onResult: (r) => { result = r; },
     },

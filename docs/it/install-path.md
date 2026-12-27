@@ -215,6 +215,13 @@ On #145, run on December 21, 2026 at about 1:44 AM MST in the same way: with a s
 8. **Puts the Product Portal at `/fleet`** on the factory, as the factory add-on service `fleet`, and prints
    `<factory>/fleet` as the place the fleet admin signs in. See "The install puts the Portal at /fleet" below.
 
+**Who may wake whom.** Flo may wake Cody, Rev, Tessa and Thanos, the agents she builds and deploys with
+([../flow-handoff.md](../flow-handoff.md)), and Archie. When every agent wakes, verification asks Flo to confirm she
+reaches Rev, Cody, Tessa and Thanos, and fails when any of the four is not reached.
+
+**Definition versions.** A change to the fleet definition takes a new version (this list is version `0.2.0`; `0.1.0`
+did not let Flo wake Tessa or Thanos). See "What an upgrade notices" below.
+
 ### The install puts the Portal at /fleet (intent, December 22, 2026)
 
 Dale's intent ([ga.md](ga.md), "What the install does, and what guided setup does";
@@ -434,6 +441,79 @@ registered, passes the factory's skill check and is approved. No install has run
 - **`--json`** adds `agentsRunning` with each agent's id, name, state, model, whether that model is approved, the result and the reason.
 - **`--verify` is separate.** `factory fleet status --verify` wakes every agent (and asks first, or needs `--yes`). It stays the way to prove that each agent answers with its model. Plain `factory fleet status` never wakes an agent. With `--verify`, the new section is still printed, but its heading does not say that no agent is woken, because `--verify` woke them, and the new check does not change `--verify`'s exit code, which stays what verification and the older checks decide.
 
+### A slow or failing factory
+
+- Within one command each thing is read from the factory once, up to 8 reads at a time, until the command writes
+  something.
+- No request waits for ever: a read is given up after 15 seconds and a write after 60.
+- A read that gets no answer, or HTTP 429, 502, 503 or 504, is tried twice more. A write is sent once and never
+  retried: the message says it may or may not have been applied.
+- A first install that stops part way is recorded as unfinished. `factory fleet upgrade`, or `install` again,
+  finishes it without creating anything twice, and `status` says the install did not finish.
+
+### Agent tokens for the Portal
+
+The Portal admits an agent only with a token it knows (`PORTAL_AGENT_TOKENS`, [portal-sign-in.md](../portal-sign-in.md)).
+The install does not set it: an add-on definition holds `image`, `port`, `healthPath`, `settings` and `egress`, a
+setting is plain text, and the factory refuses one whose name or value is a secret. The plan has a
+`warn portal-agent-tokens` check, and install, upgrade, status and verification say it is not set. No token goes in a
+setting, `fleet.json`, the plan or a log. For the install to set it, the factory would need:
+
+- A secret reference in the add-on definition, for example `secrets: [{ "env": "PORTAL_AGENT_TOKENS", "name": "<name>" }]`,
+  delivered to the add-on as that environment variable (or as a file, with `PORTAL_AGENT_TOKENS_FILE`).
+- A Keymaster store for an add-on's secrets (today it holds them per agent): write-only values, names and presence
+  readable, kept across a `PUT` of the definition.
+- For the other side, a way to declare a `PORTAL_AGENT_TOKEN` secret on each agent the install creates, delivered into
+  its runs, so the agent can send it as `X-Portal-Agent-Token`.
+
+### Wake lists added by hand
+
+The install writes each agent's `wakeAgents` from the definition. When an upgrade would remove an entry the installer
+did not write, the plan has a `warn wake-list` check naming it, and `node fleet/cli.ts` and `--json` runs print the
+warning before they write. Add the entry again on the factory after the upgrade.
+
+### The reviewer's GitHub login
+
+Two agents need to know who the reviewer is: Flo's merge gate accepts an approval only from that login, and Rev
+records an epic review only from a report by it. Each reads `FLEET_REVIEWER_LOGIN` on its own agent, or
+`review.reviewer_login` in a repo's `sdlc.yaml`. With neither, Flo holds every merge and Rev records nothing. The
+login is usually that of Rev's GitHub App, such as `acme-rev[bot]`, which is known once the app exists.
+
+- Give it with `--reviewer-login` on `factory fleet install` or `upgrade`, as `reviewerLogin` in an `--answers` file,
+  or as `reviewerLogin` in the optional `fleet.json` for `node fleet/cli.ts`. The installer asks no question for it
+  and never works it out.
+- A login given to a run is set on both agents and replaces what is there. Otherwise what an agent has is left as it
+  is.
+- While either has none, the plan has a `warn reviewer-login` check for that agent, and the install, upgrade, status
+  and verification reports say so. The installer cannot read a repo's `sdlc.yaml`, and this does not change the exit
+  code.
+
+### Regenerating the content lock after a version bump
+
+`installer/artifacts/content-lock.json` records what the definition and each fleet skill held at each version. After
+a skill changes:
+
+1. Raise `version` in its `skill.yaml` (and in its `fleet-skill.yaml`).
+2. Raise `DEFINITION_VERSION` in `installer/src/definition.ts`, because the definition lists skill versions.
+3. Run `node installer/src/definition-cli.ts`. It adds the new versions to the lock and writes the new artifact.
+4. Run the installer tests.
+
+`installer/src/tessa-definition.ts` and `installer/artifacts/tessa-definition.json` list Tessa's skill versions too
+and are edited by hand. The command
+refuses when content changed under a version already recorded.
+
+### What an upgrade notices
+
+- **The definition.** `upgrade` and `status` use the definition published with the installer, also when its version
+  is the one installed before. An install given its own with `--definition` keeps using that one, as does a saved
+  definition newer than the installer's.
+- **Soul text.** An agent whose soul text is what the installer last wrote gets the definition's text. A soul
+  edited on the factory is left as it is and reported as an open step.
+- **Skill content.** The installer records a content hash of each skill version it first registers or adopts. A
+  skill whose content changed under the same version is reported as an open step until it has a new version: the
+  factory's catalog keeps the version it has. A fleet installed before this has no recorded hashes, so its first
+  upgrade records what the installer ships then.
+
 **Re-running is safe.** A second run creates nothing that exists, writes no model, registers no skill version the
 catalog holds, and reports the same state.
 
@@ -508,7 +588,7 @@ permissions, never remove these. Secret references are names only (`github-app-<
 
 | Agent | Minimum permissions | Why |
 |---|---|---|
-| Flo | metadata read, contents write, pull requests write, issues write, checks read, statuses read | Moves work, updates issues and the board, merges when the gate passes |
+| Flo | metadata read, contents write, pull requests write, issues write, checks read, statuses read, administration write, organization projects write | Moves work, updates issues and the board, merges when the gate passes; creates a brand-new product's repo and its default branch ruleset (administration) and its board (organization projects) |
 | Archie | metadata read, contents read, issues write | Reads the repo, writes epic and story issues |
 | Cody | metadata read, contents write, pull requests write, issues read | Pushes code and opens pull requests |
 | Rev | metadata read, contents read, pull requests write, checks read, statuses read | Reviews and approves; never writes code |

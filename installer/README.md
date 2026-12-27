@@ -17,8 +17,8 @@ node installer/src/cli.ts fleet install --url https://factory.example
 ## Commands
 
 ```
-factory fleet install  --url <factory> [--answers <file>] [--auth pkce|device] [--plan-only] [--yes] [--json]
-factory fleet upgrade  [--url <factory>] [--to <version>] [--plan-only] [--yes] [--json]
+factory fleet install  --url <factory> [--answers <file>] [--auth pkce|device] [--reviewer-login <login>] [--plan-only] [--yes] [--json]
+factory fleet upgrade  [--url <factory>] [--to <version>] [--reviewer-login <login>] [--plan-only] [--yes] [--json]
 factory fleet status   [--url <factory>] [--verify] [--yes] [--json]
 ```
 
@@ -37,15 +37,24 @@ factory fleet status   [--url <factory>] [--verify] [--yes] [--json]
 7. Applies the plan through the factory REST API only.
 8. Registers each skill version the agents adopt, unless the factory catalog has it, then asks for each adoption.
 9. Parks when a setup step is still open (a model to choose in guided setup, GitHub App setup, Keymaster paste, a skill version to approve). Re-running is safe: completed steps plan as no change.
-10. Verifies the result: each agent wakes, Flo can reach Rev and Cody, and a smoke-test pull request completes review.
+10. Verifies the result: each agent wakes, Flo can reach Rev, Cody, Tessa and Thanos, and a smoke-test pull request completes review.
 
 ## Versioned fleet definitions
 
 Each release publishes `installer/artifacts/fleet-definition-<version>.json` (schema `installer/schemas/fleet-definition.schema.json`). The definition lists roles, skills, GitHub permissions, secret reference names, chat surfaces and compatibility. It names no model id and holds no secret.
 
 ```bash
-node installer/src/definition-cli.ts --version 0.1.0 --out installer/artifacts/fleet-definition-0.1.0.json
+node installer/src/definition-cli.ts
 ```
+
+The command writes the artifact for `DEFINITION_VERSION` in `installer/src/definition.ts`. A change to what the
+definition says takes a new version: raise `DEFINITION_VERSION`, run the command, and leave earlier artifacts as they
+are. `installer/artifacts/content-lock.json` records what the definition and each fleet skill held at each version;
+the tests fail, and the command refuses, when content changes under a version already recorded. A skill that changes
+takes a new `version` in its `skill.yaml`, which also means a new definition version. An upgrade of an installed fleet
+reads the published definition unless the install was given its own with `--definition`. How the commands behave
+against a slow or failing factory, and what an upgrade notices, is in
+[`docs/it/install-path.md`](../docs/it/install-path.md), "A slow or failing factory".
 
 ## Factory CLI wiring
 

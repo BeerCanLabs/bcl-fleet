@@ -11,7 +11,7 @@
 //
 // A sync also records the intent map version and commit in installer/src/definition.ts and the factory manifest
 // factory/intent-map/skill.yaml, and rewrites the published fleet definition
-// installer/artifacts/fleet-definition-0.1.0.json (which a fresh install reads first) from the builder, keeping the
+// installer/artifacts/fleet-definition-<current version>.json (which a fresh install reads first) from the builder, keeping the
 // bclFleetCommit it records. When the vendored copy is already the latest but one of those files disagrees, a sync
 // brings it back in line. --check also verifies those files agree with the vendored skill, and exits 3 when one does
 // not, even when the vendored copy is the latest (docs/archie-intent-map.md, section 8).
@@ -34,8 +34,9 @@ const REPO = 'BeerCanLabs/intent-map';
 const DEF_TS = join(ROOT, 'installer', 'src', 'definition.ts');
 const MANIFEST = join(ROOT, 'factory', 'intent-map', 'skill.yaml');
 const LOCAL_CHANGES = join(ROOT, 'factory', 'intent-map', 'local-changes.patch');
-const PUBLISHED = join(ROOT, 'installer', 'artifacts', 'fleet-definition-0.1.0.json');
-const PUBLISHED_NAME = 'installer/artifacts/fleet-definition-0.1.0.json';
+const DEFINITION_VERSION = /^export const DEFINITION_VERSION = '([^']+)';/m.exec(readFileSync(DEF_TS, 'utf8'))?.[1];
+const PUBLISHED = join(ROOT, 'installer', 'artifacts', `fleet-definition-${DEFINITION_VERSION}.json`);
+const PUBLISHED_NAME = `installer/artifacts/fleet-definition-${DEFINITION_VERSION}.json`;
 
 function arg(name) { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; }
 function git(args, opts = {}) {
@@ -147,7 +148,7 @@ async function recordPins(commit7, version) {
   // definition still matches the builder (installer/test/definition.test.ts).
   const published = JSON.parse(readFileSync(PUBLISHED, 'utf8'));
   const { buildDefinition } = await import(pathToFileURL(DEF_TS).href);
-  const built = buildDefinition({ version: published.version ?? '0.1.0', commit: published.bclFleetCommit });
+  const built = buildDefinition({ version: published.version ?? DEFINITION_VERSION, commit: published.bclFleetCommit });
   const text = `${JSON.stringify(built, null, 2)}\n`;
   if (text !== readFileSync(PUBLISHED, 'utf8')) writeFileSync(PUBLISHED, text);
 }

@@ -335,11 +335,18 @@ never calls GitHub for it.
    When the guidelines are not complete, Flo is not woken and the run is failed with "Flo was not started, because
    fleet configuration is missing <settings>. Fill it in, then start Flo again."
 2. **What Flo does.** It calls `create_product_repo`, then `create_linked_board`, then `commit_sdlc_yaml`, and ends
-   its final answer with one json block: `{"onboarding": {"repo", "board", "boardUrl", "sdlcCommit"}}`, holding only
+   its final answer with one json block: `{"onboarding": {"repo", "board", "boardUrl", "sdlcCommit", "branchProtected"}}`, holding only
    values the tools returned. Each tool is safe to repeat: an existing repo (with a note that Flo did not create it),
    a board with that title already linked to the repo, or an identical `sdlc.yaml` is returned as it is. A board that
-   is not linked to the repo is never touched, a different `sdlc.yaml` is never overwritten, and nothing is committed
-   to a branch that does not exist.
+   is not linked to the repo is never touched (except that a template board copied but left unlinked, with that title
+   and no item, is linked rather than copied again), a different `sdlc.yaml` is never overwritten, and nothing is
+   committed to a branch that does not exist. A repo that more people can see than the configuration asks for, such as
+   a public one when private is asked, is refused.
+
+   After the commit, the skill protects the default branch with a ruleset (pull request with one approval, approvals
+   dismissed on new commits, status check `test`, no force push or deletion) and reads it back. When the GitHub plan
+   or permission does not allow a ruleset, Flo's answer says the branch is not protected and why. The portal does not
+   yet show this.
 3. **Flo's GitHub App permissions.** Flo's minimum permissions include Administration (write) and Organization
    projects (write) on the organization, so readiness ("GitHub Apps with the permissions correct for that agent") and
    the GitHub App guided setup creates both ask for them. Without Administration (write), the skill answers "Flo's

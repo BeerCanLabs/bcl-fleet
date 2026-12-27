@@ -99,10 +99,18 @@ export function factoryCliKeychainKey(factoryUrl: string, env: NodeJS.ProcessEnv
 /** Keychain reads already made in this run, by factory origin, home, PATH and platform. Held in memory only. */
 const keychainReads = new Map<string, string | undefined>();
 
+const KEYCHAIN_TIMEOUT_MS = 10_000;
+
+/** How long a Keychain read may take. BCL_FLEET_KEYCHAIN_TIMEOUT_MS can only shorten it (tests). */
+function keychainTimeoutMs(env: NodeJS.ProcessEnv): number {
+  const n = Number(env.BCL_FLEET_KEYCHAIN_TIMEOUT_MS);
+  return Number.isInteger(n) && n > 0 && n < KEYCHAIN_TIMEOUT_MS ? n : KEYCHAIN_TIMEOUT_MS;
+}
+
 function readKeychainKey(want: string, env: NodeJS.ProcessEnv): string | undefined {
   try {
     const r = spawnSync('security', ['find-generic-password', '-s', FACTORY_CLI_KEYCHAIN_SERVICE, '-a', want, '-w'], {
-      encoding: 'utf8', timeout: 10_000, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'ignore'], env, maxBuffer: 1024 * 1024,
+      encoding: 'utf8', timeout: keychainTimeoutMs(env), killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'ignore'], env, maxBuffer: 1024 * 1024,
     });
     if (r.error || r.status !== 0 || typeof r.stdout !== 'string') return undefined;
     return factoryLoginKeyFrom(r.stdout);

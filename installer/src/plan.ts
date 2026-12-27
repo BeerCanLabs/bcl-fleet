@@ -4,6 +4,8 @@ import { THANOS_CLOUD_CREDENTIALS } from './definition.ts';
 
 import { envBudget } from './factory.ts';
 import { approvedModels } from './setup-checks.ts';
+import { AGENT_TOKENS_MISSING } from './portal.ts';
+import { REVIEWER_LOGIN_ENV, REVIEWER_LOGIN_ROLES, reviewerLoginMissing } from './reviewer-login.ts';
 import { assertNoSecrets } from './secrets.ts';
 import { referenceNames } from './cloud.ts';
 import type {
@@ -45,6 +47,10 @@ export function planFleet(opts: {
   lastApplied?: LastApplied;
   factory: string;
   actor: string;
+  /** Content hash of each skill version (`id@version`) the fleet ships now. */
+  skillContent?: Record<string, string>;
+  /** A reviewer login given for this run; it replaces the one on Flo. */
+  reviewerLogin?: string;
 }): FleetPlan {
   // The install chooses no model (docs/ga.md, "What the install does, and what guided setup does"): each agent's model
   // is chosen in guided setup in the Product Portal. An agent with no approved catalog model is an open setup step.
@@ -55,7 +61,7 @@ export function planFleet(opts: {
   const items: PlanItem[] = [];
   const checks: PlanCheck[] = [];
   const writes: PlanWrite[] = [];
-  const nextApplied: LastApplied = { agents: {} };
+  const nextApplied: LastApplied = { agents: {}, skills: { ...opts.lastApplied?.skills } };
   const secretRefs: FleetPlan['secretRefs'] = [];
   const configText = fleetConfig(answers, ids);
 
@@ -75,10 +81,39 @@ export function planFleet(opts: {
     if (role.env.includes('SDLC_FLEET_CONFIG')) env.SDLC_FLEET_CONFIG = configText;
     if (role.env.includes('SDLC_JUROR_ID')) env.SDLC_JUROR_ID = `${answers.company}-juror`;
 
+    if (Object.hasOwn(REVIEWER_LOGIN_ROLES, role.role)) {
+      // A login given now wins; else what is on the agent stays; else the one given to an earlier run is put back.
+      const onAgent = (liveAgent?.policy.env as Record<string, string> | undefined)?.[REVIEWER_LOGIN_ENV]?.trim();
+      const login = opts.reviewerLogin ?? (onAgent ? undefined : answers.reviewerLogin);
+      if (login) env[REVIEWER_LOGIN_ENV] = login;
+      checks.push(login || onAgent
+        ? { id: 'reviewer-login', status: 'ok', detail: `${id} counts ${login ?? onAgent} as the reviewer` }
+        : { id: 'reviewer-login', status: 'warn', detail: reviewerLoginMissing(role.role, id) });
+    }
+
     const budget = envBudget(Object.entries(env).map(([name, value]) => ({ name, value })));
     if (budget.overBudget) checks.push({ id: 'env-budget', status: 'fail', detail: `${id}: policy env is over the factory budget` });
 
     const desiredPolicy = { routes, wakeAgents, subagents, env };
+
+    if (liveAgent?.policyUnread) {
+      checks.push({ id: 'policy-read', status: 'fail', detail: `could not read the policy of ${id} (HTTP ${liveAgent.policyUnread}); run the command again` });
+    }
+
+    // The soul text the fleet last wrote, if known: a soul edited on the factory since then is left as it is.
+    const wrote = opts.lastApplied?.agents[id]?.soul;
+    let soul = wrote;
+    if (!liveAgent) soul = role.soul;
+    else if (liveAgent.record.soul === role.soul) soul = role.soul;
+    else if (liveAgent.record.soul !== undefined) {
+      if (liveAgent.record.soul === wrote) {
+        soul = role.soul;
+        items.push({ op: 'update', kind: 'soul', id, summary: `update the soul text of ${id}` });
+        writes.push({ kind: 'soul', id, role: role.role, soul: role.soul });
+      } else {
+        items.push({ op: 'needs', kind: 'soul', id, summary: `${id}'s soul text differs from the definition and was not written by this installer's last run, so it is left as it is; compare the two and update it on the factory`, approver: 'fleet admin' });
+      }
+    }
 
     if (!liveAgent) {
       items.push({ op: 'create', kind: 'agent', id, summary: `create ${role.name} (${id})` });
@@ -87,12 +122,18 @@ export function planFleet(opts: {
         record: { id, name: role.name, soul: role.soul, memory: { archetype: 'purpose-built' }, roles: [] },
         policy: desiredPolicy,
       });
-    } else {
+    } else if (!liveAgent.policyUnread) {
       const livePolicy = liveAgent.policy ?? {};
       const changed = !sameSet(livePolicy.routes, routes)
         || !sameSet(livePolicy.wakeAgents, wakeAgents)
         || !sameSet(livePolicy.subagents, subagents)
         || JSON.stringify(livePolicy.env ?? {}) !== JSON.stringify({ ...(livePolicy.env as object ?? {}), ...env });
+      // The policy write replaces the wake list. An entry the installer never wrote was added on the factory.
+      const added = (Array.isArray(livePolicy.wakeAgents) ? livePolicy.wakeAgents.map(String) : [])
+        .filter((x) => !wakeAgents.includes(x) && !opts.lastApplied?.agents[id]?.wakeAgents?.includes(x));
+      if (added.length) {
+        checks.push({ id: 'wake-list', status: 'warn', detail: `applying this removes ${added.join(', ')} from ${id}'s wakeAgents: the definition does not list ${added.length > 1 ? 'them' : 'it'} and this installer did not add ${added.length > 1 ? 'them' : 'it'}. To keep ${added.length > 1 ? 'them' : 'it'}, add ${added.length > 1 ? 'them' : 'it'} again on the factory afterwards.` });
+      }
       if (changed) {
         items.push({ op: 'update', kind: 'policy', id, summary: `update owned policy fields on ${id}` });
         writes.push({ kind: 'policy', id, role: role.role, policy: { ...livePolicy, ...desiredPolicy, env: { ...(livePolicy.env as Record<string, string> ?? {}), ...env } } });
@@ -105,10 +146,17 @@ export function planFleet(opts: {
       }
     }
 
-    nextApplied.agents[id] = { routes, wakeAgents, subagents, env };
+    nextApplied.agents[id] = { routes, wakeAgents, subagents, env, ...(soul !== undefined ? { soul } : {}) };
 
     const haveSkills = new Map((liveAgent?.skills ?? []).map((s) => [s.id, s.version]));
     for (const s of role.skills) {
+      const key = `${s.id}@${s.version}`;
+      const now = opts.skillContent?.[key];
+      const before = opts.lastApplied?.skills?.[key];
+      if (now && !before) nextApplied.skills![key] = now;
+      if (now && before && now !== before && !items.some((i) => i.kind === 'skill-version' && i.id === key)) {
+        items.push({ op: 'needs', kind: 'skill-version', id: key, summary: `${s.id} changed without a new version: the factory keeps the ${s.version} it has, so publish the change under a new version`, approver: 'fleet maintainer' });
+      }
       if (haveSkills.get(s.id) === s.version) continue;
       items.push({ op: 'needs', kind: 'skill-adoption', id, summary: `adopt ${s.id} ${s.version} on ${id}`, approver: 'person holding skills.adopt.decide' });
       // A skill must be in the factory's skill catalog before an agent can adopt it, so the install registers the
@@ -158,6 +206,8 @@ export function planFleet(opts: {
       }
     }
   }
+
+  checks.push({ id: 'portal-agent-tokens', status: 'warn', detail: AGENT_TOKENS_MISSING });
 
   const helperId = `${answers.company}-juror`;
   if (!live.helpers.includes(helperId) && !live.helpers.includes('juror')) {

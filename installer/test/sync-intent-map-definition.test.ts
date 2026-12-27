@@ -5,10 +5,10 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { REPO_ROOT } from '../src/definition.ts';
+import { DEFINITION_VERSION, REPO_ROOT } from '../src/definition.ts';
 
 const gitEnv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' };
-const PUBLISHED = join('installer', 'artifacts', 'fleet-definition-0.1.0.json');
+const PUBLISHED = join('installer', 'artifacts', `fleet-definition-${DEFINITION_VERSION}.json`);
 const SKILL_YAML = join('adapters', 'github-issues', 'skill.yaml');
 
 /** A copy of this repository that a sync may change, without .git or installed packages. */
@@ -56,8 +56,8 @@ function publishedIntentMap(fleet: string): string | undefined {
 
 /** Whether the published definition equals what the builder in that copy builds, as definition.test.ts checks. */
 function publishedMatchesBuilder(fleet: string): boolean {
-  const code = "const m = await import(process.argv[1]); const p = m.loadPublishedDefinition('0.1.0');"
-    + "const b = m.buildDefinition({ version: '0.1.0', commit: p.bclFleetCommit });"
+  const code = "const m = await import(process.argv[1]); const p = m.loadPublishedDefinition();"
+    + "const b = m.buildDefinition({ version: m.DEFINITION_VERSION, commit: p.bclFleetCommit });"
     + "console.log(JSON.stringify(p) === JSON.stringify(b) ? 'same' : 'different');";
   const out = execFileSync(process.execPath, ['--input-type=module', '-e', code,
     pathToFileURL(join(fleet, 'installer', 'src', 'definition.ts')).href], { cwd: fleet, encoding: 'utf8' });
@@ -107,7 +107,7 @@ test('--check detects a published fleet definition that disagrees with the vendo
   setPublishedIntentMap(fleet, '2.9.0');
   const r = sync(fleet, src.dir, '--check');
   assert.equal(r.status, 3, r.out);
-  assert.match(r.out, /installer\/artifacts\/fleet-definition-0\.1\.0\.json lists intent-map 2\.9\.0 for Archie, but the vendored skill is intent-map 3\.0\.0/);
+  assert.match(r.out, /installer\/artifacts\/fleet-definition-0\.2\.0\.json lists intent-map 2\.9\.0 for Archie, but the vendored skill is intent-map 3\.0\.0/);
   assert.equal(publishedIntentMap(fleet), '2.9.0', '--check changes nothing');
 });
 
@@ -119,7 +119,7 @@ test('after a sync left the published fleet definition behind, --check detects i
   setPublishedIntentMap(fleet, '3.0.0');
   const check = sync(fleet, src.dir, '--check');
   assert.equal(check.status, 3, check.out);
-  assert.match(check.out, /fleet-definition-0\.1\.0\.json lists intent-map 3\.0\.0 for Archie, but the vendored skill is intent-map 3\.1\.0/);
+  assert.match(check.out, /fleet-definition-0\.2\.0\.json lists intent-map 3\.0\.0 for Archie, but the vendored skill is intent-map 3\.1\.0/);
   const fix = sync(fleet, src.dir);
   assert.equal(fix.status, 0, fix.out);
   assert.equal(publishedIntentMap(fleet), '3.1.0');

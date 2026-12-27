@@ -27,6 +27,8 @@ export const P90_BUFFER = 1.15;
 export const INFRA_USD_PER_STORY = 0.14;
 export const INFRA_USD_PER_DEPLOY_POINT = 0.20;
 export const DEFAULT_JUROR_COUNT = 3;
+/** A review round runs the jury twice: reviewers, then as many new voters on the merged findings (docs/rev-flip.md). */
+export const JURY_PASSES_PER_ROUND = 2;
 
 const ROLE_LABELS: Record<string, string> = Object.freeze({
   chiefArchitect: 'Chief Architect',
@@ -276,9 +278,9 @@ export async function askFinleyEstimate(
   }
 
   const storyPasses = input.stories * PASSES_PER_STORY;
-  const juryPasses = input.stories * Math.max(0, PASSES_PER_STORY - 1);
+  const juryPasses = input.stories * Math.max(0, PASSES_PER_STORY - 1) * JURY_PASSES_PER_ROUND;
   const p90StoryPasses = input.stories * Math.max(PASSES_PER_STORY, P90_PASSES_PER_STORY);
-  const p90JuryPasses = input.stories * Math.max(0, Math.max(PASSES_PER_STORY, P90_PASSES_PER_STORY) - 1);
+  const p90JuryPasses = input.stories * Math.max(0, Math.max(PASSES_PER_STORY, P90_PASSES_PER_STORY) - 1) * JURY_PASSES_PER_ROUND;
 
   const tokensFor = (role: string, expected: boolean): { input: number; output: number } => {
     const passes = expected ? storyPasses : p90StoryPasses;

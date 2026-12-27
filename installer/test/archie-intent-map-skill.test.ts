@@ -4,13 +4,13 @@ import { existsSync, readFileSync, readdirSync, mkdtempSync } from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildDefinition, loadPublishedDefinition, REPO_ROOT, INTENT_MAP_SKILL } from '../src/definition.ts';
+import { buildDefinition, DEFINITION_VERSION, loadPublishedDefinition, REPO_ROOT, INTENT_MAP_SKILL } from '../src/definition.ts';
 import { installFleet } from '../../fleet/install.ts';
 import { FakeFactory } from './fake-factory.ts';
 import { tempHome } from './helpers.ts';
 
 test('the definition gives Archie the intent-map skill, and Flo keeps epic-map (and onboard-product)', () => {
-  for (const def of [buildDefinition({ version: '0.1.0', commit: 'abcdef1' }), loadPublishedDefinition('0.1.0')]) {
+  for (const def of [buildDefinition({ version: '0.1.0', commit: 'abcdef1' }), loadPublishedDefinition()]) {
     const archie = def.roles.find((r) => r.role === 'archie')!;
     assert.deepEqual(archie.skills, [{ id: 'intent-map', version: '3.0.0' }]);
     assert.match(archie.soul, /intent map skill/);
@@ -73,7 +73,7 @@ function makeEarlierInstall(factory: FakeFactory, home: string) {
   archie.soul = 'You are Archie (Fleet Architect), the architect of this fleet. You spike, groom, and write epic map data files.';
   const dir = join(home, 'fleet');
   for (const d of readdirSync(dir)) {
-    const file = join(dir, d, 'definitions', '0.1.0.json');
+    const file = join(dir, d, 'definitions', `${DEFINITION_VERSION}.json`);
     if (!existsSync(file)) continue;
     const def = JSON.parse(readFileSync(file, 'utf8').replace(/^\\uFEFF/, ''));
     const role = def.roles.find((x: { role: string }) => x.role === 'archie');

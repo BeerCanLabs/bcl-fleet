@@ -10,10 +10,13 @@ Flo calls the tools in this order:
 1. `create_product_repo` `{org, name, visibility, description, template?, base_branch?}`: `POST /orgs/{org}/repos`
    (with `auto_init: true`, so the default branch exists), or `POST /repos/{template}/generate` when a template repo
    is set. A repo of that name that already exists is read and returned with `existed: true` and a note saying Flo
-   did not create it. When the repo's default branch is not `base_branch`, it answers `base_branch_mismatch` plainly.
+   did not create it. A repo more people can see than were asked for, such as a public one when private was asked,
+   is refused (`repo_visibility_mismatch`). When the repo's default branch is not `base_branch`, it answers `base_branch_mismatch` plainly.
 2. `create_linked_board` `{org, repo, title, columns[], template_project?}`: reuses a board with that title only when
    it is already linked to the repo (`existed: true`). Otherwise it creates one already linked to the repo (or copies
-   the template board and links it). A board elsewhere in the org with the same title is never touched. It sets the
+   the template board and links it). Before copying, it looks for a copy an earlier try left unlinked: an open board of
+   the organization with that title, no linked repo and no item. Otherwise a board elsewhere in the org with the same
+   title is never touched. It sets the
    Status options to the columns; options that stay keep their ids.
 3. `commit_sdlc_yaml` `{repo, branch, content, message, board}`: writes `sdlc.yaml` with
    `PUT /repos/{repo}/contents/sdlc.yaml`. The portal writes `__board__` where the board goes, because the board does
@@ -21,11 +24,17 @@ Flo calls the tools in this order:
    is left alone and the commit that wrote it is returned. A different `sdlc.yaml` already in the repo is never
    overwritten (`sdlc_yaml_exists`). A branch that does not exist is not committed to (`branch_not_found`). A repo
    GitHub is still generating from a template is waited for briefly (about 7 seconds).
+4. After the commit, `commit_sdlc_yaml` protects the default branch with the ruleset `fleet-default-branch`: a pull
+   request with one approval, approvals dismissed on new commits, the status check `test`, no force push, no deletion
+   and no bypass. It comes after the commit so that it does not block it. The tool reads back the rules in force and
+   answers `protection: {protected, branch, ruleset, reason}`. When the GitHub plan or the app's permission does not
+   allow a ruleset, `protected` is false and `reason` says so. Pull requests cannot merge until the repo's CI reports
+   a check named `test`.
 
 Flo then ends its final answer with one fenced json block:
 
 ```json
-{"onboarding": {"repo": "acme/acme-widgets", "repoExisted": false, "board": "acme/projects/7", "boardUrl": "https://github.com/orgs/acme/projects/7", "sdlcCommit": "<sha>"}}
+{"onboarding": {"repo": "acme/acme-widgets", "repoExisted": false, "board": "acme/projects/7", "boardUrl": "https://github.com/orgs/acme/projects/7", "sdlcCommit": "<sha>", "branchProtected": true}}
 ```
 
 The portal records onboarding as done only when that block names the repo, the board and the commit. Otherwise the
@@ -44,7 +53,7 @@ or prints a GitHub token. Calls time out after 20 seconds.
 
 Flo's GitHub App needs, on the organization:
 
-- **Administration (write)**, to create repos. Without it: "Flo's GitHub App cannot create repos in {org}: it needs
+- **Administration (write)**, to create repos and the default branch ruleset. Without it: "Flo's GitHub App cannot create repos in {org}: it needs
   Administration (write) there."
 - **Organization projects (write)**, to create and link the board.
 - **Contents (write)**, to commit `sdlc.yaml`.
