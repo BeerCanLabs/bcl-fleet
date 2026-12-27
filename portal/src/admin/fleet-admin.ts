@@ -38,6 +38,11 @@ export function whoamiIsFactoryAdmin(body: unknown): boolean {
   return false;
 }
 
+/** How long a request waits for the factory's answer. The factory call itself goes on, and its answer is kept. */
+export const FLEET_ADMIN_WAIT_MS = 2_500;
+/** How long an unanswered check counts as "not an admin" before the factory is asked again. */
+export const FLEET_ADMIN_FAILURE_MS = 5_000;
+
 export interface FactoryAdminCheckOptions {
   factoryUrl: string;
   sessions: SessionStore;
@@ -46,6 +51,7 @@ export interface FactoryAdminCheckOptions {
   now?: () => number;
   timeoutMs?: number;
   cacheMs?: number;
+  waitMs?: number;
 }
 
 export class FactoryAdminCheck {
@@ -56,6 +62,9 @@ export class FactoryAdminCheck {
   private readonly now: () => number;
   private readonly timeoutMs: number;
   private readonly cacheMs: number;
+  private readonly waitMs: number;
+  /** One factory check at a time for a session, shared by every request that needs it. */
+  private readonly asking = new Map<string, Promise<{ status: number; body: unknown } | null>>();
   private readonly cache = new Map<string, { admin: boolean; until: number }>();
 
   constructor(opts: FactoryAdminCheckOptions) {
@@ -66,6 +75,7 @@ export class FactoryAdminCheck {
     this.now = opts.now ?? Date.now;
     this.timeoutMs = opts.timeoutMs ?? 10_000;
     this.cacheMs = opts.cacheMs ?? FLEET_ADMIN_CACHE_MS;
+    this.waitMs = opts.waitMs ?? FLEET_ADMIN_WAIT_MS;
   }
 
   /** Whether the signed-in person of this session is a fleet admin. Fails closed. */
@@ -76,12 +86,31 @@ export class FactoryAdminCheck {
     if (hit && hit.until > this.now()) return hit.admin;
     const grant = session.factoryGrant;
     if (!grant) return false;
-    const answer = await this.whoami(session, grant);
-    if (!answer || answer.status !== 200) return false; // unreachable or refused: not cached, so the next request asks again
-    const admin = whoamiIsFactoryAdmin(answer.body);
-    this.cache.set(session.id, { admin, until: this.now() + this.cacheMs });
+    const answer = await this.ask(session, grant);
     if (this.cache.size > 1000) this.prune();
-    return admin;
+    if (answer && answer.status === 200) return whoamiIsFactoryAdmin(answer.body);
+    // No answer in time: not an admin, and the next requests do not each wait for it too. An answer that comes later
+    // replaces this. A refusal is not kept, so the next request asks again.
+    if (!answer) this.cache.set(session.id, { admin: false, until: this.now() + FLEET_ADMIN_FAILURE_MS });
+    return false;
+  }
+
+  /** The factory's answer, or null when there is none within the wait. */
+  private async ask(session: PortalSession, grant: FactoryGrant): Promise<{ status: number; body: unknown } | null> {
+    let asked = this.asking.get(session.id);
+    if (!asked) {
+      asked = this.whoami(session, grant).then((answer) => {
+        if (answer?.status === 200) this.cache.set(session.id, { admin: whoamiIsFactoryAdmin(answer.body), until: this.now() + this.cacheMs });
+        return answer;
+      }).finally(() => { this.asking.delete(session.id); });
+      this.asking.set(session.id, asked);
+    }
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([asked, new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), this.waitMs); })]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /**
@@ -94,14 +123,13 @@ export class FactoryAdminCheck {
     this.cache.delete(session.id);
     const grant = session.factoryGrant;
     if (!grant) return 'ended';
-    const answer = await this.whoami(session, grant);
+    const answer = await this.ask(session, grant);
     if (!answer) return 'unknown';
     if (answer.status === 401 || answer.status === 403) return 'ended';
     if (answer.status !== 200) return 'unknown';
     const body = rec(answer.body);
     const actor = [body.actor, body.principal].find((v): v is string => typeof v === 'string' && v.trim() !== '')?.trim();
-    if (actor !== session.principal) return 'ended';
-    this.cache.set(session.id, { admin: whoamiIsFactoryAdmin(answer.body), until: this.now() + this.cacheMs });
+    if (actor !== session.principal) { this.cache.delete(session.id); return 'ended'; }
     return 'same';
   }
 

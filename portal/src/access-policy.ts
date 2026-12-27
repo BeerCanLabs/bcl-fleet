@@ -53,6 +53,7 @@ const repair = 'list or repair products with typed team names';
 export const ROUTES: readonly RouteRule[] = [
   // Public.
   { methods: 'GET HEAD', path: '/healthz', access: 'public' },
+  { methods: 'GET HEAD', path: '/readyz', access: 'public' },
   { methods: 'GET POST', path: '/auth/login', access: 'public' },
   { methods: 'GET', path: '/auth/factory/start', access: 'public' },
   { methods: 'GET', path: '/auth/callback', access: 'public' },

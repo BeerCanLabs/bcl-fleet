@@ -2,8 +2,9 @@
 // to a temporary file, which then replaces the old one in one step. Whoever reads the file sees the old content or the
 // new content, never a part of it.
 import { randomUUID } from 'node:crypto';
-import { renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { rename, rm, writeFile } from 'node:fs/promises';
+import { closeSync, fsyncSync, openSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { open, rename, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 
 /** Set on a file system error from these writes, so the portal can tell it from a failed read. */
 const DATA_FOLDER_WRITE = Symbol.for('bcl-fleet.portal.dataFolderWrite');
@@ -17,11 +18,18 @@ function markWrite(err: unknown): void {
 /**
  * Replaces a file in the data folder. When it fails, the file is as it was and the error is marked as a write
  * (docs/guided-setup.md, "A portal error when the data folder cannot be written or read leaves out the file path").
+ * The content is on the disk before it replaces the old file. `tmp` names the temporary file for a caller that holds a
+ * lock on the file; otherwise each write has its own, so two portals on one folder do not share one.
  */
-export function writeDataFileSync(path: string, data: string): void {
-  const tmp = `${path}.tmp`;
+export function writeDataFileSync(path: string, data: string, tmp = `${path}.${process.pid}.${randomUUID()}.tmp`): void {
   try {
-    writeFileSync(tmp, data);
+    const fd = openSync(tmp, 'w');
+    try {
+      writeFileSync(fd, data);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
     renameSync(tmp, path);
   } catch (err) {
     try { unlinkSync(tmp); } catch { /* it was not made */ }
@@ -34,12 +42,33 @@ export function writeDataFileSync(path: string, data: string): void {
 export async function writeDataFile(path: string, data: string): Promise<void> {
   const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    await writeFile(tmp, data);
+    const file = await open(tmp, 'w');
+    try {
+      await file.writeFile(data);
+      await file.sync();
+    } finally {
+      await file.close();
+    }
     await rename(tmp, path);
   } catch (err) {
     await rm(tmp, { force: true }).catch(() => {});
     markWrite(err);
     throw err;
+  }
+}
+
+const LEFTOVER_AGE_MS = 60 * 60 * 1000;
+
+/** Removes temporary files a stopped portal left in the data folder over an hour ago. Called once, at start. */
+export function removeLeftoverTemporaryFiles(dir: string, depth = 2): void {
+  let entries;
+  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+  for (const entry of entries) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) { if (depth > 0) removeLeftoverTemporaryFiles(path, depth - 1); continue; }
+    // Only names this module makes: <file>.json.<pid>.<uuid>.tmp
+    if (!/\.json\.\d+\.[0-9a-f-]{36}\.tmp$/.test(entry.name)) continue;
+    try { if (Date.now() - statSync(path).mtimeMs > LEFTOVER_AGE_MS) unlinkSync(path); } catch { /* gone, or not ours to remove */ }
   }
 }
 

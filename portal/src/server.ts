@@ -9,8 +9,11 @@
 // Core never imports the cost module; listed modules arrive through the fleet loader.
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { readFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { constants, readFileSync } from 'node:fs';
+import { access, mkdir } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { gzipSync } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import { type ConfigStore, ConfigResolver, FileConfigStore, InMemoryLastResolvedLog, type LastResolvedLog } from './config/store.ts';
 import { resolveConfig, uxDesignerEnabled, type ConfigOverrides } from './config/schema.ts';
@@ -18,7 +21,8 @@ import { gateQaResult } from './qa/gate.ts';
 import { type ReviewRoundRecord, startReviewRound } from './config/review-round.ts';
 import { FileReviewRoundStore, InMemoryReviewRoundStore } from './config/review-rounds-store.ts';
 import { KeptFileError } from './kept-file.ts';
-import { isDataFolderWrite } from './data-folder-write.ts';
+import { isDataFolderWrite, removeLeftoverTemporaryFiles } from './data-folder-write.ts';
+import { errorEntry, writeLog, type LogEntry } from './request-log.ts';
 import { FileProductRegistry, InMemoryProductRegistry, RegistryFileError, slugify, type FlowRunRecord, type Product, type RegistrationInput } from './registry/product.ts';
 import { type TeamMember } from './registry/product.ts';
 import { GroomingWorkspace } from './grooming/workspace.ts';
@@ -77,7 +81,7 @@ import {
   FactorySignIn, LOGIN_COOKIE, devTypedLoginFromEnv, factorySignInFromEnv, internalFactoryFetch,
 } from './factory-signin.ts';
 import { checkRepo, isRepoName } from './setup/repo-check.ts';
-import { applyAddonEnv, normalizeBasePath, withBasePath } from './base-path.ts';
+import { applyAddonEnv, normalizeBasePath, rewriteDocument, withBasePath } from './base-path.ts';
 import { FactoryGitHubApps } from './github/factory-installations.ts';
 import { assertNoSecrets } from './secrets/detect.ts';
 import { type AdminSettingsStore, FileAdminSettingsStore, InMemoryAdminSettingsStore } from './admin/store.ts';
@@ -223,6 +227,10 @@ export interface PortalDeps {
   agentCredentials?: AgentCredentials;
   /** Rev's recorded epic reviews, read by the Ready check. Default: in memory. */
   epicReviews?: EpicReviewStore;
+  /** Where request and error entries go. Default: nowhere. The process entrypoint writes them to standard error. */
+  log?: (entry: LogEntry) => void;
+  /** Whether the portal can take work, for /readyz. Default: always. */
+  ready?: () => boolean | Promise<boolean>;
   /** Factory sign-in (#104). Default: none. The process entrypoint sets it from PORTAL_FACTORY_URL and PORTAL_PUBLIC_URL. */
   factorySignIn?: FactorySignIn | null;
   /**
@@ -462,6 +470,11 @@ function safeReturnTo(value: string | null): string {
     return '/ui/setup';
   }
 }
+const MIN_GZIP_CHARS = 4_000;
+function acceptsGzip(req: IncomingMessage): boolean {
+  return /\bgzip\b(?!\s*;\s*q=0(?:\.0*)?(?:,|$))/.test(String(req.headers['accept-encoding'] ?? ''));
+}
+
 /** Where a person who must sign in first comes back to, and whether they get the sign-in page rather than JSON. */
 function signInReturn(url: URL, req: IncomingMessage): { to: string; page: boolean } {
   if (url.pathname === '/') return { to: '/ui/setup', page: true };
@@ -705,7 +718,9 @@ async function refreshArchieRunOnce(opts: {
   } else if (read.state) {
     next = { ...run, state: 'running', progress: 'Archie is running in the factory (run ' + id + ', ' + read.state + ').' };
   }
-  const saved = next === run ? run : opts.runs.put(next);
+  // A page view asks how the run is going; an answer that says nothing new writes nothing.
+  if (isDeepStrictEqual(next, run)) return run;
+  const saved = opts.runs.put(next);
   opts.intake.setArchieReply(run.sessionId, archieReplyText(saved, run.productId));
   return saved;
 }
@@ -822,7 +837,7 @@ async function refreshArchieRevisionOnce(opts: {
   } else if (read.state) {
     next = { ...record, state: 'running', progress: `Archie is revising ${record.mapId} in the factory (run ${id}, ${read.state}).` };
   }
-  return next === record ? record : opts.store.put(next);
+  return isDeepStrictEqual(next, record) ? record : opts.store.put(next);
 }
 
 /** Submit a PRD to Archie in the factory. The portal does not draft the map on this path. */
@@ -1139,11 +1154,20 @@ export function createPortal(deps: PortalDeps) {
   const publicBase = (deps.publicUrl ?? factorySignIn?.publicBase ?? process.env.PORTAL_PUBLIC_URL ?? '').trim().replace(/\/+$/, '');
   const githubAppSetup = appSetupFactory && usablePublicBase(publicBase, normalizeBasePath(deps.basePath)) ? new GitHubAppSetup({ readiness: appSetupFactory, publicBase }) : null;
   const publicOrigin = originOrNone(publicBase);
+  const basePath = normalizeBasePath(deps.basePath);
+  const flowClient = Buffer.from(rewriteDocument(FLOW_CLIENT, basePath), 'utf8');
+  const flowClientGzip = gzipSync(flowClient);
+  const flowClientTag = `"${createHash('sha256').update(flowClient).digest('base64url').slice(0, 22)}"`;
+  /** What the request log says about each request: the address as the access table names it, never the ids in it. */
+  const routes = new WeakMap<IncomingMessage, string>();
+  const requestIds = new WeakMap<IncomingMessage, string>();
   const headers = securityHeaders({
     scripts: portalScripts(), basePath: normalizeBasePath(deps.basePath), formTargets: [githubWebOrigin()], https: publicOrigin.startsWith('https:'),
   });
   // Guided setup sets the fleet budget (map demo d9; docs/guided-setup.md, "Guided setup sets the fleet budget").
   const fleetBudget = appSetupFactory ? new FleetBudget(appSetupFactory) : null;
+  const logError = (req: IncomingMessage, err: unknown) =>
+    deps.log?.(errorEntry(err, { id: requestIds.get(req) ?? '', method: req.method ?? '', route: routes.get(req) ?? '' }));
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     try {
       // A path the portal cannot parse, such as `//` or `///`, is an unknown path: 404, not a server error
@@ -1155,19 +1179,34 @@ export function createPortal(deps: PortalDeps) {
         return send(res, 404, { error: 'not_found' });
       }
       // Health check for the factory and the image's HEALTHCHECK: no sign-in, no data read.
-      if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname === '/healthz') return send(res, 200, { ok: true });
+      if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname === '/healthz') { routes.set(req, '/healthz'); return send(res, 200, { ok: true }); }
+      // Whether to send the portal work: not while it is stopping, and not when it cannot write its data folder.
+      if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname === '/readyz') {
+        routes.set(req, '/readyz');
+        const ready = await (deps.ready?.() ?? true);
+        return send(res, ready ? 200 : 503, { ready });
+      }
       const parts = url.pathname.split('/').filter(Boolean);
       const session = sessionFromRequest(sessions, req);
       // On a portal pointed at a factory, links to the old registration form at `/` lead to guided setup instead
       // (`/ui/setup` sends a person who is not a fleet admin on to product onboarding).
       const guidedLinks = (page: string) => (factoryUrl ? page.replaceAll('href="/">', 'href="/ui/setup">') : page);
       const html = (r: ServerResponse, status: number, page: string, headers: Record<string, string | string[]> = {}) =>
-        sendHtml(r, status, guidedLinks(session && !page.includes('<h1>Sign in</h1>') ? withSignOut(page, session.principal) : page), headers);
+        sendPage(r, status, guidedLinks(session && !page.includes('<h1>Sign in</h1>') ? withSignOut(page, session.principal) : page), headers);
+      // A large page is sent compressed, with the base path already in it.
+      const sendPage = (r: ServerResponse, status: number, page: string, headers: Record<string, string | string[]>) => {
+        if (page.length < MIN_GZIP_CHARS || !acceptsGzip(req) || headers.location) return sendHtml(r, status, page, headers);
+        const cookies = headers['set-cookie'];
+        if (cookies) return sendHtml(r, status, page, headers);
+        r.writeHead(status, { 'content-type': 'text/html; charset=utf-8', ...headers, 'content-encoding': 'gzip', vary: 'accept-encoding' });
+        r.end(gzipSync(rewriteDocument(page, basePath)));
+      };
       // Every address is closed unless the access table opens it, and the table is checked before any handler runs
       // (access-policy.ts; docs/portal-sign-in.md, "Who may use each address").
       const matched = matchRoute(req.method ?? '', parts);
       if (!matched || (matched.rule.factoryOnly && !factoryUrl)) return send(res, 404, { error: 'not_found' });
       const { rule, params } = matched;
+      routes.set(req, rule.path);
       if (req.method !== 'GET' && req.method !== 'HEAD' && !sameOriginWrite(req, publicOrigin)) {
         return send(res, 403, { error: 'cross_site_request', errors: ['a change must come from the portal\'s own pages'] });
       }
@@ -1200,7 +1239,13 @@ export function createPortal(deps: PortalDeps) {
       }
       // The fleet's opinionated defaults fill every empty defaulted setting; saved values stay as they are.
       const settings = withFleetDefaults(await adminStore.get());
-      const admin = Boolean(session) && await isAdmin(req);
+      const ruleProduct = rule.access === 'product' || rule.access === 'member' || rule.access === 'team' ? await deps.registry.get(params.product ?? '') : null;
+      // Asking whether someone is a fleet admin can mean asking the factory, so it is asked only where it matters: not for
+      // sign-out and static files, not where only the product's people count, and not for a product's own member.
+      const asksAdmin = rule.access === 'product'
+        ? !(ruleProduct && session && isProductMember(ruleProduct, session.principal))
+        : !['public', 'member', 'team', 'agent'].includes(rule.access);
+      const admin = Boolean(session) && asksAdmin && await isAdmin(req);
       /** Whether the caller may use a product: an agent, a fleet admin, or a member of it. */
       const mayUse = (p: Product | null): boolean => Boolean(agent) || admin || Boolean(p && session && isProductMember(p, session.principal));
       if (rule.access === 'admin' && !admin) {
@@ -1209,7 +1254,7 @@ export function createPortal(deps: PortalDeps) {
       if (rule.access === 'agent' && !agent) return send(res, 403, { error: 'forbidden', errors: ['only a fleet agent can do this'] });
       if (rule.access === 'product' || rule.access === 'member' || rule.access === 'team') {
         // The same answer for a product that does not exist and for one the person is not on, so it tells neither apart.
-        const p = await deps.registry.get(params.product ?? '');
+        const p = ruleProduct;
         const who = session?.principal ?? '';
         const allowed = !p ? Boolean(rule.unregistered) && (admin || Boolean(agent))
           : rule.access === 'team' ? actorOnTeam(who, p.team ?? [])
@@ -1217,6 +1262,8 @@ export function createPortal(deps: PortalDeps) {
           : mayUse(p) || (rule.costOwner === true && Boolean(p.costCenterOwner) && p.costCenterOwner === who);
         if (!allowed) return send(res, 404, { error: rule.refusal ?? 'product_not_found' });
       }
+      // The grooming command-line tool may be changing the approvals. Waiting for it here leaves other requests answered.
+      if (req.method !== 'GET' && /^\/api\/products\/:product\/(items|grooming)/.test(rule.path)) await approvals.whenUnlocked(3_000);
   const stateDir = deps.fleetStateDir ?? fleetStateDir();
   // Readiness list with Thanos and Tessa from the real checks (#108, #111).
   // Readiness of the fleet agents and Chuck Finley from the factory, on a portal pointed at a factory
@@ -1424,8 +1471,12 @@ export function createPortal(deps: PortalDeps) {
         return redirect(res, '/auth/login', { 'set-cookie': clearSessionCookie() });
       }
       if (req.method === 'GET' && url.pathname === '/ui/flow-client.js') {
-        res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' });
-        return res.end(FLOW_CLIENT);
+        const known = { etag: flowClientTag, 'cache-control': 'no-cache', vary: 'accept-encoding' };
+        if (req.headers['if-none-match'] === flowClientTag) { res.writeHead(304, known); return res.end(); }
+        const type = { 'content-type': 'text/javascript; charset=utf-8', ...known };
+        if (!acceptsGzip(req)) { res.writeHead(200, type); return res.end(FLOW_CLIENT); }
+        res.writeHead(200, { ...type, 'content-encoding': 'gzip' });
+        return res.end(flowClientGzip);
       }
       if (req.method === 'GET' && url.pathname === '/ui/flow-mascot.webp') {
         res.writeHead(200, { 'content-type': 'image/webp', 'cache-control': 'no-cache' });
@@ -2878,7 +2929,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (err instanceof RequestBodyTooDeepError) return send(res, 400, { error: 'body_too_deep', errors: [err.message] });
       if (err instanceof RequestBodyTooLargeError) return send(res, 413, { error: 'body_too_large', errors: [err.message] });
       const dataFolder = dataFolderError(err);
-      if (dataFolder) return send(res, 500, dataFolder);
+      if (dataFolder) { logError(req, err); return send(res, 500, dataFolder); }
       const code = (err as { code?: string }).code;
       if (code === 'lookup_unavailable') return send(res, 503, errorBody(err));
       if (code === 'item_version_conflict') return send(res, 409, errorBody(err));
@@ -2889,12 +2940,24 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         : code && /billing_not_approved|billing_withdrawn|product_not_active|billing_forbidden|epic_unapproved|map_locked/.test(code) ? 409
         : code && /invalid|rejected|required|module_off|forbidden|unpriced|unavailable|missing/.test(code) ? 400
         : 500;
+      if (status === 500) logError(req, err);
       send(res, status, errorBody(err));
     }
   };
-  const served = withBasePath(handle, normalizeBasePath(deps.basePath));
+  const served = withBasePath(handle, basePath);
   return createServer((req, res) => {
     for (const [name, value] of Object.entries(headers)) res.setHeader(name, value);
+    const id = randomUUID();
+    requestIds.set(req, id);
+    res.setHeader('x-request-id', id);
+    if (deps.log) {
+      const started = performance.now();
+      res.once('close', () => {
+        const route = routes.get(req) ?? '';
+        if (route === '/healthz' || route === '/readyz') return;
+        deps.log?.({ event: 'request', id, method: req.method ?? '', route, status: res.writableFinished ? res.statusCode : 0, ms: Math.round(performance.now() - started) });
+      });
+    }
     return served(req, res);
   });
 }
@@ -2929,7 +2992,20 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   // Typed names prove nothing, so with the development sign-in on only this machine can reach the portal.
   const devTypedLogin = devTypedLoginFromEnv();
   const host = devTypedLogin ? '127.0.0.1' : undefined;
-  createPortal({
+  removeLeftoverTemporaryFiles(dataDir);
+  let stopping = false;
+  const server = createPortal({
+    log: writeLog,
+    ready: async () => {
+      if (stopping) return false;
+      try {
+        await mkdir(dataDir, { recursive: true });
+        await access(dataDir, constants.W_OK);
+        return true;
+      } catch {
+        return false;
+      }
+    },
     basePath: process.env.PORTAL_BASE_PATH,
     registry: (() => {
       try {
@@ -2955,7 +3031,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     // (docs/guided-setup.md, "Grooming records and recorded approvals survive a portal restart").
     ...(() => {
       try {
-        const approvals = new FileApprovalStore(dataDir, { lockWaitMs: 800 });
+        const approvals = new FileApprovalStore(dataDir, { lockWaitMs: 200 });
         return { approvals, grooming: new GroomingWorkspace({ approvals, dataDir }) };
       } catch (err) {
         // An approvals.json the portal cannot read: stop with a plain message, and leave the file unchanged,
@@ -3030,7 +3106,20 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
         : null;
       return parse ? parse(process.env.PORTAL_ROLE_AGENTS ? JSON.parse(process.env.PORTAL_ROLE_AGENTS) : null) ?? undefined : undefined;
     })(),
-  }).listen({ port, ...(host ? { host } : {}) }, () => {
+  });
+  // As process 1 in a container, node does nothing on SIGTERM unless told to. Requests in progress are finished, new
+  // connections are refused, and whatever is still open after ten seconds is closed.
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    writeLog({ event: 'stopping' });
+    server.close(() => process.exit(0));
+    server.closeIdleConnections();
+    setTimeout(() => process.exit(0), 10_000).unref();
+  };
+  process.on('SIGTERM', stop);
+  process.on('SIGINT', stop);
+  server.listen({ port, ...(host ? { host } : {}) }, () => {
     console.log(`portal stub on http://localhost:${port}`);
     // The running portal keeps Intent Map at the latest BeerCanLabs/intent-map main on its own: a check now and
     // every PORTAL_INTENT_MAP_CHECK_MINUTES (default 5), with no command run by anyone.

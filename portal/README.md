@@ -128,8 +128,8 @@ What a restart still loses: sign-in sessions are kept in memory, so everyone is 
 hold the signed-in person's factory authorization, which is never written to disk. Fleet settings saved in guided setup
 are kept in `fleet-settings.json` and survive a restart.
 
-How files are written: every file in the data folder is replaced in one step, through a temporary file next to it, so a
-portal that is killed in the middle of a write leaves the old content or the new content, never a part of it
+How files are written: every file in the data folder is replaced in one step, through a temporary file next to it that is
+on the disk first, so a portal that is killed in the middle of a write leaves the old content or the new content, never a part of it
 (`src/data-folder-write.ts`; test: `test/kill-during-write.test.ts`). Each product's draft revisions are in
 `drafts/<product id>/drafts.json` (`src/product-drafts.ts`). A `drafts.json` from an earlier portal is still read, for products that have no file of their
 own yet, and is never written again; an earlier portal started on the folder after that does not see newer drafts.
@@ -165,8 +165,23 @@ December 27, 2026, before and after the two slowest costs were fixed:
 - **Drafts.** Each submitted PRD wrote every product's drafts again (15.7 MB with 500 products), and no other request was
   answered meanwhile. A product's drafts now have their own file.
 
+Waiting for each write to be on the disk, added after these numbers, costs up to 4 ms more for a change (a submitted PRD
+with 500 products: 28.1 / 29.4).
+
 What still grows with the number of products: changes to `products.json`, `archie-sessions.json` and `small-work.json`
 write the whole file, and the lists read every product. At 500 products each stays under 30 ms.
+
+## Running it
+
+- **Health and readiness.** `/healthz` says the portal is up. `/readyz` answers 503 while the portal is stopping or cannot
+  write its data folder. Neither needs a sign-in.
+- **Stopping.** On SIGTERM the portal refuses new connections, finishes the requests in progress and exits, after ten
+  seconds at the latest.
+- **Logs.** One line of JSON on standard error for each request (address pattern, status, milliseconds) and each server
+  error (name, code and places in the code). A line never holds a request's content, a query, an id, a person or an error's
+  message. The `X-Request-Id` header of an answer is the `id` in the log.
+- **The approvals lock.** `approvals.json.lock` names the process id, host and start of the process that holds it. One left
+  by a stopped process is removed at once on the same host, and after 30 seconds when it is from another host.
 
 ## Request limits
 
@@ -178,7 +193,8 @@ The portal answers every request on one thread, so it bounds the work one reques
 | Small-work title and body | 200 and 8,000 characters, checked before the text is scanned for secret shapes |
 | One YAML document (story, epic, epic map or PRD header) | 128 KB, 5,000 keys and list items, 40 levels, 300 ms of parsing; a source that could nest over 200 levels is refused before it is parsed |
 | One Ready check (`POST /api/products/:id/ready`) | 100 stories, 500 ms of parsing in all |
-| Waiting for the grooming command-line tool to finish writing approvals | 0.8 s |
+| Waiting for the grooming command-line tool to finish writing approvals | 3 s, while other requests are answered |
+| Asking the factory whether someone is a fleet admin | 2.5 s, then not an admin; asked only where it matters |
 
 A request over a limit gets a 4xx answer that names the limit, or, in a Ready check, a story that is not ready for that
 reason. Code: `src/limited-yaml.ts`, `src/secrets/detect.ts` and `src/server.ts`; test: `test/hostile-input.test.ts`.

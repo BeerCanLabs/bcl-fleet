@@ -3,6 +3,7 @@
 import { mkdirSync, readFileSync } from 'node:fs';
 import { writeDataFileSync } from '../data-folder-write.ts';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { assertNoSecrets } from '../secrets/detect.ts';
 import type { FlowRunRecord } from '../registry/product.ts';
 
@@ -81,6 +82,7 @@ export class MapLockStore {
     this.load(productId);
     const found = this.locks.get(key(productId, mapId));
     if (!found) return null;
+    if (isDeepStrictEqual(found.flow, flow)) return structuredClone(found); // nothing new to write
     const next = { ...found, flow: structuredClone(flow) };
     this.locks.set(key(productId, mapId), next);
     this.save(productId);

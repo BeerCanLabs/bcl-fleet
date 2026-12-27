@@ -91,7 +91,7 @@ function bodyFor(rule: RouteRule): unknown {
 const walked = ROUTES.filter((r) => !r.factoryOnly).flatMap((rule) =>
   (rule.methods === '*' ? ['GET', 'POST', 'PUT'] : rule.methods.split(' ').filter((m) => m !== 'HEAD')).map((method) => ({ rule, method })));
 
-const PUBLIC = ['GET /auth/callback', 'GET /auth/factory/start', 'GET /auth/login', 'GET /healthz', 'GET /ui/flow-client.js', 'GET /ui/flow-mascot.webp', 'POST /auth/login', 'POST /auth/logout'];
+const PUBLIC = ['GET /auth/callback', 'GET /auth/factory/start', 'GET /auth/login', 'GET /healthz', 'GET /readyz', 'GET /ui/flow-client.js', 'GET /ui/flow-mascot.webp', 'POST /auth/login', 'POST /auth/logout'];
 
 test('the public list is sign-in, the health check and static files, and nothing else', () => {
   assert.deepEqual(walked.filter((w) => w.rule.access === 'public').map((w) => `${w.method} ${w.rule.path}`).sort(), PUBLIC);

@@ -1,6 +1,8 @@
 // In-memory grooming items and the approvals recorded against them.
 
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { writeDataFileSync } from '../data-folder-write.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
@@ -36,6 +38,12 @@ export class ApprovalError extends Error {
   }
 }
 
+/** A lock from another host is taken as left behind after this long. Locks are held for milliseconds. */
+const STALE_LOCK_MS = 30_000;
+const HOST = hostname().replace(/\s+/g, '') || 'unknown-host';
+/** Tells this process from an earlier one with the same id. */
+const PROCESS_MARK = randomUUID();
+
 /** An item's recorded fingerprints, when it has them. */
 function hashesOf(item: GroomingItem): ContentHashes | undefined {
   if (typeof item.contentHash !== 'string' || !item.contentHash) return undefined;
@@ -50,6 +58,9 @@ export class InMemoryApprovalStore {
   private approvals = new Map<string, RecordedApproval[]>();
 
   private key(productId: string, itemId: string) { return `${productId}\0${itemId}`; }
+
+  /** Waits until another process is not changing the approvals. In memory there is no other process. */
+  async whenUnlocked(_waitMs: number): Promise<void> {}
 
   /** Forgets every product's items and approvals in memory. */
   protected clearAll(): void {
@@ -364,6 +375,63 @@ export class FileApprovalStore extends InMemoryApprovalStore {
 
 
   /**
+   * Whether the lock file was left by a process that has stopped. A lock is held for milliseconds. It names its process
+   * id, its host and a mark made when that process started:
+   * - this host and this process id with another mark: a process before this one had the id (in a container the portal
+   *   is always process 1), so it has stopped;
+   * - this host and another process id: ask the system whether that process runs;
+   * - another host, such as a second container on the same folder: its processes cannot be seen from here, so only age
+   *   tells. A lock with no host, from an earlier version, is judged by its process id, and by age when the id is ours.
+   */
+  private lockIsStale(text: string, ageMs: number): boolean {
+    const [pidText, host, mark] = text.trim().split(/\s+/);
+    const old = ageMs > STALE_LOCK_MS;
+    const pid = Number(pidText);
+    if (!pidText || !Number.isInteger(pid) || pid <= 0) return ageMs > 5_000; // being written, or never finished
+    if (host && host !== HOST) return old;
+    if (pid === process.pid) return host ? mark !== PROCESS_MARK || this.lockDepth === 0 : old;
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code === 'ESRCH';
+    }
+  }
+
+  /** Takes a stale lock away. False when someone else took or replaced it meanwhile; theirs is left in place. */
+  private removeStaleLock(lock: string, text: string): boolean {
+    const aside = `${lock}.${randomUUID()}`;
+    try { renameSync(lock, aside); } catch { return false; }
+    try {
+      if (readFileSync(aside, 'utf8') === text) return true;
+      try { linkSync(aside, lock); } catch { /* a newer lock is there already */ }
+      return false;
+    } finally {
+      try { unlinkSync(aside); } catch { /* already gone */ }
+    }
+  }
+
+  /** True when no live process holds the lock right now. A stale lock is removed. */
+  private lockIsFree(lock: string): boolean {
+    try {
+      const text = readFileSync(lock, 'utf8');
+      return this.lockIsStale(text, Date.now() - statSync(lock).mtimeMs) && this.removeStaleLock(lock, text);
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code === 'ENOENT';
+    }
+  }
+
+  /** Waits for the lock without holding up other requests. withLock then waits only for a new holder. */
+  override async whenUnlocked(waitMs: number): Promise<void> {
+    const lock = this.file + '.lock';
+    const start = Date.now();
+    while (!this.lockIsFree(lock)) {
+      if (Date.now() - start > waitMs) throw new ApprovalsLockTimeout();
+      await new Promise((resolve) => { setTimeout(resolve, 20); });
+    }
+  }
+
+  /**
    * Runs fn while holding approvals.json.lock in the data folder, so the portal and the grooming command-line tool do
    * not read and write approvals.json at the same time. A lock left by a process that has stopped is removed.
    */
@@ -372,6 +440,7 @@ export class FileApprovalStore extends InMemoryApprovalStore {
     const lock = this.file + '.lock';
     mkdirSync(this.dir, { recursive: true });
     const start = Date.now();
+    const own = `${process.pid} ${HOST} ${PROCESS_MARK}\n`;
     for (;;) {
       let fd: number;
       try {
@@ -382,25 +451,14 @@ export class FileApprovalStore extends InMemoryApprovalStore {
         // follows fails closed as before, without the file path.
         if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') return fn();
         if (code !== 'EEXIST') throw err;
-        try {
-          const pid = Number(readFileSync(lock, 'utf8').trim());
-          if (Number.isInteger(pid) && pid > 0 && pid !== process.pid) {
-            try { process.kill(pid, 0); } catch (e) {
-              if ((e as NodeJS.ErrnoException).code === 'ESRCH') { unlinkSync(lock); continue; }
-            }
-          } else if (!pid && Date.now() - statSync(lock).mtimeMs > 5000) {
-            unlinkSync(lock); continue;
-          }
-        } catch {
-          continue;
-        }
+        if (this.lockIsFree(lock)) continue;
         // Waited too long for another live process: answer plainly, without the lock file path.
         if (Date.now() - start > this.lockWaitMs) throw new ApprovalsLockTimeout();
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
         continue;
       }
       try {
-        writeSync(fd, String(process.pid));
+        writeSync(fd, own);
         this.lockDepth++;
         try {
           return fn();
@@ -409,7 +467,8 @@ export class FileApprovalStore extends InMemoryApprovalStore {
         }
       } finally {
         closeSync(fd);
-        try { unlinkSync(lock); } catch { /* already gone */ }
+        // Only this process's lock: one held past the age limit may have been taken over from another host.
+        try { if (readFileSync(lock, 'utf8') === own) unlinkSync(lock); } catch { /* already gone */ }
       }
     }
   }
@@ -417,7 +476,7 @@ export class FileApprovalStore extends InMemoryApprovalStore {
   private write(): void {
     mkdirSync(this.dir, { recursive: true });
     const text = JSON.stringify({ products: this.exportAll() }, null, 2) + '\n';
-    writeDataFileSync(this.file, text);
+    writeDataFileSync(this.file, text, this.file + '.tmp'); // the lock is held, so nobody else uses this name
     this.lastText = text;
   }
 

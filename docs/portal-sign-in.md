@@ -141,7 +141,7 @@ decides there who may use it.
 
 | Who | What |
 |---|---|
-| Anyone | `/healthz`, `/auth/*` and the two static files the pages load. Nothing else. |
+| Anyone | `/healthz`, `/readyz`, `/auth/*` and the two static files the pages load. Nothing else. |
 | Any signed-in person | The portal's start pages, guided setup, new-product plans and registering a product. |
 | A member of the product, or a fleet admin | The product's record, team list, config, checks, install links, review rounds, activation, estimates, costs and Ready checks, its start state, and its repos and small work. The person who owns the cost center may also see and approve its billing. |
 | The product's current team only | Its maps, comments, approvals, grooming and drafts. A fleet admin who is not on the team may not decide for it. |

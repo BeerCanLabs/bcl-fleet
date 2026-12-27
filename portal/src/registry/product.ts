@@ -1,7 +1,8 @@
-import { mkdir, writeFile, rename, rm } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { writeDataFile } from '../data-folder-write.ts';
 export interface TeamMember {
   id: string;
   role: string;
@@ -407,14 +408,7 @@ export class FileProductRegistry extends InMemoryProductRegistry {
       const products = [...this.products.values()];
       assertNoSecrets(products);
       await mkdir(dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.${process.pid}.${randomUUID()}.tmp`;
-      try {
-        await writeFile(tmp, JSON.stringify({ version: 1, products }, null, 2));
-        await rename(tmp, this.file);
-      } catch (err) {
-        await rm(tmp, { force: true }).catch(() => {});
-        throw err;
-      }
+      await writeDataFile(this.file, JSON.stringify({ version: 1, products }, null, 2));
     };
     return write();
   }
@@ -440,6 +434,9 @@ export class FileProductRegistry extends InMemoryProductRegistry {
   }
 
   override async recordFlowRun(productId: string, flowRun: FlowRunRecord): Promise<Product> {
+    // Looking at a product asks how its run is going; an answer that says nothing new is not written again.
+    const current = this.products.get(productId);
+    if (current?.flowRun && isDeepStrictEqual(current.flowRun, flowRun)) return structuredClone(current);
     return this.change(() => super.recordFlowRun(productId, flowRun));
   }
 }
