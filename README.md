@@ -9,6 +9,21 @@ factory along.
 **GA intent:** what "GA" means for the fleet, the GA acceptance test, and where the fleet stands today are in
 [`docs/ga.md`](docs/ga.md).
 
+## What the fleet is for
+
+The aim of the fleet is to make sure that what gets built matches the intent. The fleet doesn't hold work back
+from reaching a runtime environment.
+
+- **Merge.** The fleet merges on its own gate: green CI and a clean review on the current head.
+- **Deploy.** When a product deploys, the fleet deploys only to the product's first runtime environment. It does
+  not deploy on to production.
+- **No human gate from the fleet.** The fleet never pauses a merge or a deploy to wait for human approval. A
+  deploy to the first runtime environment can be undone, and a company that wants a person to approve the next
+  step puts that gate in its own CD pipeline.
+- **The company's responsibility.** Whether to have that gate, and how work moves beyond the first runtime
+  environment, is the adopting company's decision, not the fleet's. Companies make it through their branch
+  protection and their runtime CD pipelines, and they must be intentional about both.
+
 ## Product vs instance
 
 | Thing | What it is | Where it lives |
