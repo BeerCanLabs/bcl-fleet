@@ -15,6 +15,12 @@ export interface PostResult {
 
 export const COMMENT_MARKER = '<!-- thanos-deploy-record -->';
 
+/**
+ * What the posted record needs and nothing more: the commit status, the comment (pull request comments are issue
+ * comments), and finding the pull request of a commit. The app may hold more; the token does not.
+ */
+export const TOKEN_PERMISSIONS = { statuses: 'write', issues: 'write', pull_requests: 'read' } as const;
+
 export function apiBase(env: NodeJS.ProcessEnv = process.env): string {
   return (env.THANOS_GITHUB_API_URL || 'https://api.github.com').replace(/\/$/, '');
 }
@@ -49,7 +55,7 @@ export async function thanosGitHubToken(repo: string, env: NodeJS.ProcessEnv = p
     if (r.status !== 200 || !r.body?.id) return { detail: "Thanos's GitHub App is not installed on " + repo + ' (HTTP ' + r.status + ')' };
     installation = String(r.body.id);
   }
-  const t = await gh(base, jwt, 'POST', '/app/installations/' + installation + '/access_tokens', { repositories: [repo.split('/')[1]] });
+  const t = await gh(base, jwt, 'POST', '/app/installations/' + installation + '/access_tokens', { repositories: [repo.split('/')[1]], permissions: TOKEN_PERMISSIONS });
   if ((t.status !== 201 && t.status !== 200) || !t.body?.token) return { detail: "could not get an installation token for Thanos's GitHub App (HTTP " + t.status + ')' };
   return { token: String(t.body.token), detail: "installation token for Thanos's GitHub App" };
 }
@@ -128,4 +134,17 @@ export async function pullsForCommit(repo: string, sha: string, env: NodeJS.Proc
     .filter((x) => typeof x.head?.sha !== 'string' || x.head.sha.toLowerCase() === sha.toLowerCase())
     .map((x) => Number(x.number));
   return { prs, detail: prs.length + ' open pull request(s) have commit ' + sha.slice(0, 12) + ' as their head' };
+}
+
+/** Why a commit of a pull request is no longer worth deploying, or undefined when it is the head or GitHub does not say. */
+export async function pullMovedOn(repo: string, pr: number, sha: string, env: NodeJS.ProcessEnv = process.env): Promise<string | undefined> {
+  try {
+    const auth = await thanosGitHubToken(repo, env);
+    if (!auth.token) return undefined;
+    const r = await gh(apiBase(env), auth.token, 'GET', '/repos/' + repo + '/pulls/' + pr);
+    if (r.status !== 200) return undefined;
+    if (r.body?.state === 'closed') return 'pull request #' + pr + ' is closed';
+    const head = r.body?.head?.sha;
+    return typeof head === 'string' && head.toLowerCase() !== sha ? 'pull request #' + pr + ' has moved on to ' + head.slice(0, 12) : undefined;
+  } catch { return undefined; }
 }

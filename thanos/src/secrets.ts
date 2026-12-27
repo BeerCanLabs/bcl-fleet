@@ -1,22 +1,62 @@
 // Secret-shape detection for Thanos records and output (process/secrets-rule.md). Never echo the matched value.
 
-const PATTERNS: Array<{ name: string; re: RegExp }> = [
-  { name: 'private-key', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
-  { name: 'github-token', re: /\b(gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})\b/ },
-  { name: 'aws-access-key-id', re: /\b(AKIA|ASIA)[A-Z0-9]{16}\b/ },
-  { name: 'aws-secret-access-key', re: /\b(aws_secret_access_key|AWS_SECRET_ACCESS_KEY)\s*[=:]\s*\S{20,}/ },
-  { name: 'slack-token', re: /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/ },
-  { name: 'google-api-key', re: /\bAIza[0-9A-Za-z_-]{35}\b/ },
-  { name: 'google-oauth-token', re: /\bya29\.[0-9A-Za-z_-]{20,}\b/ },
-  { name: 'openai-style-key', re: /\bsk-[A-Za-z0-9_-]{20,}\b/ },
-  { name: 'jwt', re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/ },
-  { name: 'credential-url', re: /\b[a-z][a-z0-9+.-]{0,63}:\/\/[^\s:/@]+:[^\s@/]+@/i },
+type Span = [start: number, end: number];
+interface Pattern { name: string; test(text: string): boolean; redact(text: string): string }
+
+function shape(name: string, re: RegExp): Pattern {
+  const all = new RegExp(re.source, re.flags + 'g');
+  return { name, test: (t) => re.test(t), redact: (t) => t.replace(all, `[redacted ${name}]`) };
+}
+
+/**
+ * JSON web tokens: eyJ and at least 10 characters, a dot, at least 10 characters, a dot, at least 10 characters.
+ * Works on whole runs of token characters, so each character is read a fixed number of times whatever the input.
+ */
+function jwtSpans(text: string): Span[] {
+  const spans: Span[] = [];
+  const runs = [...text.matchAll(/[A-Za-z0-9_-]+/g)].map((m): Span => [m.index, m.index + m[0].length]);
+  for (let i = 0; i + 2 < runs.length; i++) {
+    const [a, b, c] = [runs[i]!, runs[i + 1]!, runs[i + 2]!];
+    if (b[0] !== a[1] + 1 || c[0] !== b[1] + 1 || text[a[1]] !== '.' || text[b[1]] !== '.' || b[1] - b[0] < 10) continue;
+    const start = /(?<![A-Za-z0-9_])eyJ/.exec(text.slice(a[0], a[1]))?.index;
+    if (start === undefined || a[1] - (a[0] + start) < 13) continue;
+    let end = c[1];
+    while (end > c[0] && text[end - 1] === '-') end--;
+    if (end - c[0] < 10) continue;
+    spans.push([a[0] + start, end]);
+    i += 2;
+  }
+  return spans;
+}
+
+const JWT: Pattern = {
+  name: 'jwt',
+  test: (t) => jwtSpans(t).length > 0,
+  redact: (t) => {
+    let out = '';
+    let pos = 0;
+    for (const [a, b] of jwtSpans(t)) { out += t.slice(pos, a) + '[redacted jwt]'; pos = b; }
+    return out + t.slice(pos);
+  },
+};
+
+const PATTERNS: Pattern[] = [
+  shape('private-key', /-----BEGIN [A-Z ]*PRIVATE KEY-----/),
+  shape('github-token', /\b(gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})\b/),
+  shape('aws-access-key-id', /\b(AKIA|ASIA)[A-Z0-9]{16}\b/),
+  shape('aws-secret-access-key', /\b(aws_secret_access_key|AWS_SECRET_ACCESS_KEY)\s*[=:]\s*\S{20,}/),
+  shape('slack-token', /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/),
+  shape('google-api-key', /\bAIza[0-9A-Za-z_-]{35}\b/),
+  shape('google-oauth-token', /\bya29\.[0-9A-Za-z_-]{20,}\b/),
+  shape('openai-style-key', /\bsk-[A-Za-z0-9_-]{20,}\b/),
+  JWT,
+  shape('credential-url', /\b[a-z][a-z0-9+.-]{0,63}:\/\/[^\s:/@]+:[^\s@/]+@/i),
 ];
 
 export function findSecretKinds(value: unknown): string[] {
   const kinds = new Set<string>();
   const walk = (v: unknown) => {
-    if (typeof v === 'string') { for (const p of PATTERNS) if (p.re.test(v)) kinds.add(p.name); return; }
+    if (typeof v === 'string') { for (const p of PATTERNS) if (p.test(v)) kinds.add(p.name); return; }
     if (Array.isArray(v)) { v.forEach(walk); return; }
     if (v && typeof v === 'object') Object.values(v).forEach(walk);
   };
@@ -214,6 +254,6 @@ export function scrub(text: string): string {
   let out = text;
   for (const v of [...delivered].sort((a, b) => b.length - a.length)) out = out.split(v).join('[redacted]');
   out = scrubPartial(out);
-  for (const p of PATTERNS) out = out.replace(new RegExp(p.re.source, p.re.flags.includes('g') ? p.re.flags : p.re.flags + 'g'), '[redacted ' + p.name + ']');
+  for (const p of PATTERNS) out = p.redact(out);
   return out;
 }

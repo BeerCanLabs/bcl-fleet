@@ -40,7 +40,9 @@ export async function thanosReadiness(stateDir: string, product?: string, checke
   const where = `${env.cloud} ${env.account} / ${env.region} / environment ${env.environment}, credential reference ${env.credentialRef}`;
   const c = await checker(env);
   const infra = await readInfra(stateDir, env.product, env.environment);
-  const infraText = infra ? ` Infrastructure created ${infra.appliedAt} (${infra.resources.length} resources).` : ' Infrastructure not created yet.';
+  const infraText = infra?.status === 'failed' || infra?.status === 'destroy-failed' ? ` The last ${infra.status === 'failed' ? 'apply' : 'destroy'} failed: ${endSentence(infra.reason ?? 'no reason recorded')}`
+    : infra?.status === 'applying' || infra?.status === 'destroying' ? ` Infrastructure is being ${infra.status === 'applying' ? 'created or updated' : 'destroyed'}, or that was interrupted.`
+    : infra ? ` Infrastructure created ${infra.appliedAt} (${infra.resources.length} resources).` : ' Infrastructure not created yet.';
   if (c.status === 'reachable') return item('thanos', label, 'ready', `Ready: ${where}. ${endSentence(c.detail)}${infraText}`);
   if (c.status === 'not-checked') return item('thanos', label, 'not-checked', `Not checked: ${where}. ${endSentence(c.detail)}${infraText}`);
   return item('thanos', label, 'not-reachable', `Not reachable: ${where}. ${endSentence(c.detail)} Thanos cannot create infrastructure there.`);

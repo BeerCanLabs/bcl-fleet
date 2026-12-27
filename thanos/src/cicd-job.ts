@@ -1,15 +1,17 @@
 // The CI/CD job and its permissions for a product environment (docs/thanos-environments.md section 4a).
-// thanos cicd --create creates or updates the CodeBuild project (AWS) or the Cloud Build service account and
+// thanos cicd --create creates or updates the CodeBuild build and deploy projects (AWS) or the Cloud Build service account and
 // trigger (GCP), with permissions limited to that product environment. Records hold names only.
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { resourcePrefix, type EnvironmentRecord } from './record.ts';
+import { namesOf, readInfra, shortName, withNames, type EnvironmentRecord } from './record.ts';
 import { resolveCredentialAsync, credentialChildEnv } from './credentials.ts';
-import { run, type Exec } from './exec.ts';
+import { run, type Exec, type ExecResult } from './exec.ts';
 import { RealCloudRefused, checkCredential } from './provision.ts';
 import { assertNoSecrets } from './secrets.ts';
-import { awsBuildspec, gcpCloudBuild, type GitHubAppRef } from './cicd.ts';
+import { awsBuildspec, awsImageBuildspec, gcpCloudBuild, IMAGES, UNTRUSTED_PREFIX, type GitHubAppRef } from './cicd.ts';
+import { packTool, type PackedTool } from './tool.ts';
 
 export type { GitHubAppRef };
 
@@ -27,10 +29,15 @@ export interface CicdJobRecord {
   notes?: string[];
   /** Thanos's GitHub App given to the job by reference (names only). */
   githubApp?: GitHubAppRef;
+  /** AWS: the job that builds repository code, and its role, which has no deploy permissions. */
+  buildJob?: string;
+  buildIdentity?: string;
+  /** Checksum of the deploy tool the job runs. */
+  toolSha256?: string;
 }
 
 export interface CicdResult {
-  status: 'created' | 'updated' | 'exists' | 'missing' | 'refused' | 'failed';
+  status: 'created' | 'updated' | 'exists' | 'missing' | 'outdated' | 'refused' | 'failed';
   job?: CicdJobRecord;
   detail: string;
   steps?: string[];
@@ -49,19 +56,37 @@ async function writeCicdJob(stateDir: string, rec: CicdJobRecord): Promise<void>
 }
 
 export function cicdNames(env: EnvironmentRecord) {
-  const p = resourcePrefix(env.product, env.environment);
+  const { prefix: p, runtimeAccount } = namesOf(env);
   return {
     prefix: p,
     codebuildProject: p + '-deploy',
     codebuildRole: p + '-codebuild',
-    gcpBuildAccountId: (p + '-build').slice(0, 30).replace(/-+$/, ''),
+    buildProject: p + '-build',
+    buildRole: p + '-build',
+    startRole: p + '-start-deploy',
+    gcpBuildAccountId: shortName(p + '-build', 30),
+    gcpRuntimeAccountId: runtimeAccount,
     gcpTrigger: p + '-deploy',
     stateBucket: p + '-fleet-state',
   };
 }
 
-/** Least-privilege policy for the CodeBuild service role: only this product environment's resources. */
-export function codebuildPolicy(env: EnvironmentRecord, github?: GitHubAppRef): Record<string, unknown> {
+/** Policy of the AWS build job, which runs repository code: write its own logs and its own output, read no file. */
+export function buildRolePolicy(env: EnvironmentRecord): Record<string, unknown> {
+  const n = cicdNames(env);
+  return {
+    Version: '2012-10-17',
+    Statement: [
+      { Sid: 'Logs', Effect: 'Allow', Action: ['logs:CreateLogGroup', 'logs:CreateLogStream', 'logs:PutLogEvents'], Resource: `arn:aws:logs:${env.region}:${env.account}:log-group:/aws/codebuild/${n.buildProject}*` },
+      { Sid: 'BuildOutput', Effect: 'Allow', Action: ['s3:PutObject'], Resource: `arn:aws:s3:::${n.stateBucket}/${UNTRUSTED_PREFIX}/*` },
+      // CodeBuild looks these up before it stores output; they do not list or read anything in the bucket.
+      { Sid: 'BuildOutputBucket', Effect: 'Allow', Action: ['s3:GetBucketAcl', 's3:GetBucketLocation'], Resource: `arn:aws:s3:::${n.stateBucket}` },
+    ],
+  };
+}
+
+/** Least-privilege policy for the CodeBuild deploy role: only this product environment's resources. */
+export function codebuildPolicy(env: EnvironmentRecord, github?: GitHubAppRef, taskRole?: string): Record<string, unknown> {
   const n = cicdNames(env);
   const acct = env.account;
   const region = env.region;
@@ -69,6 +94,7 @@ export function codebuildPolicy(env: EnvironmentRecord, github?: GitHubAppRef): 
     Version: '2012-10-17',
     Statement: [
       { Sid: 'Logs', Effect: 'Allow', Action: ['logs:CreateLogGroup', 'logs:CreateLogStream', 'logs:PutLogEvents'], Resource: 'arn:aws:logs:' + region + ':' + acct + ':log-group:/aws/codebuild/' + n.codebuildProject + '*' },
+      { Sid: 'ReadBuildRecord', Effect: 'Allow', Action: ['codebuild:BatchGetBuilds'], Resource: 'arn:aws:codebuild:' + region + ':' + acct + ':project/' + n.buildProject },
       { Sid: 'EcrLogin', Effect: 'Allow', Action: ['ecr:GetAuthorizationToken'], Resource: '*' },
       { Sid: 'EcrPush', Effect: 'Allow', Action: ['ecr:BatchCheckLayerAvailability', 'ecr:GetDownloadUrlForLayer', 'ecr:BatchGetImage', 'ecr:PutImage', 'ecr:InitiateLayerUpload', 'ecr:UploadLayerPart', 'ecr:CompleteLayerUpload', 'ecr:DescribeRepositories'], Resource: 'arn:aws:ecr:' + region + ':' + acct + ':repository/' + n.prefix },
       { Sid: 'StateBucket', Effect: 'Allow', Action: ['s3:ListBucket', 's3:GetBucketLocation'], Resource: 'arn:aws:s3:::' + n.stateBucket },
@@ -81,12 +107,12 @@ export function codebuildPolicy(env: EnvironmentRecord, github?: GitHubAppRef): 
       { Sid: 'TaskDefinitions', Effect: 'Allow', Action: ['ecs:DescribeTaskDefinition', 'ecs:RegisterTaskDefinition'], Resource: '*' },
       // Only the secret that holds Thanos's GitHub App private key (Secrets Manager adds a random suffix to the ARN).
       ...(github ? [{ Sid: 'ReadGitHubAppKey', Effect: 'Allow', Action: ['secretsmanager:GetSecretValue'], Resource: github.keySecret.startsWith('arn:') ? github.keySecret : 'arn:aws:secretsmanager:' + region + ':' + acct + ':secret:' + github.keySecret + '-*' }] : []),
-      { Sid: 'PassTaskRole', Effect: 'Allow', Action: ['iam:PassRole'], Resource: 'arn:aws:iam::' + acct + ':role/' + n.prefix + '*', Condition: { StringEquals: { 'iam:PassedToService': 'ecs-tasks.amazonaws.com' } } },
+      { Sid: 'PassTaskRole', Effect: 'Allow', Action: ['iam:PassRole'], Resource: 'arn:aws:iam::' + acct + ':role/' + (taskRole ?? n.prefix + '*'), Condition: { StringEquals: { 'iam:PassedToService': 'ecs-tasks.amazonaws.com' } } },
     ],
   };
 }
 
-export const CODEBUILD_PERMISSIONS = ['logs for its own builds', 'push the product image to its ECR repository', 'read and write its state bucket', 'update its ECS service and register its task definition', 'pass the task execution role to ECS', 'list and describe the tasks of its ECS service and read their network interfaces to find the test environment URL'];
+export const CODEBUILD_PERMISSIONS = ['logs for its own builds', 'read the records of its build job', 'push the product image to its ECR repository', 'read and write its state bucket', 'update its ECS service and register its task definition', 'pass the task execution role to ECS', 'list and describe the tasks of its ECS service and read their network interfaces to find the test environment URL'];
 export const GCP_BUILD_ROLES = [
   { role: 'roles/artifactregistry.writer', scope: 'product image repository' },
   { role: 'roles/storage.objectAdmin', scope: 'state bucket' },
@@ -95,18 +121,169 @@ export const GCP_BUILD_ROLES = [
 ];
 
 function firstLine(s: string): string { return s.trim().split('\n')[0] ?? ''; }
-const escapeRe = (s: string) => s.replace(/[.*+?^$()|[\]\\]/g, '\\$&');
+const escapeRe = (s: string) => s.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&');
 
 export const NO_GITHUB_NOTE = "the CI/CD job has no GitHub App credentials, so its deploys cannot post the record on the pull request; give them with --github-app-id <id> --github-key-secret <secret>";
 
+interface AwsProject { name: string; webhook?: unknown; source?: { type?: string } }
+
+/** AWS: a build job without the deploy role, a deploy job without a source, and a rule that starts the second after the first. */
+async function createAwsJobs(stateDir: string, env: EnvironmentRecord, opts: { repo?: string; branch: string; github?: GitHubAppRef }, before: CicdJobRecord | undefined, exec: Exec): Promise<CicdResult> {
+  const { repo, branch, github } = opts;
+  const n = cicdNames(env);
+  const steps: string[] = [];
+  const c = await resolveCredentialAsync('aws', env.credentialRef);
+  const e = credentialChildEnv(c);
+  const aws = (args: string[]) => exec('aws', [...args, '--region', env.region, ...c.args], { env: e, timeoutMs: 120_000 });
+  const arn = (service: string, rest: string) => `arn:aws:${service}:${env.region}:${env.account}:${rest}`;
+  const roleArn = (role: string) => `arn:aws:iam::${env.account}:role/${role}`;
+  const failed = (detail: string): CicdResult => ({ status: 'failed', detail, steps });
+
+  const project = async (name: string): Promise<AwsProject | undefined> => {
+    const r = await aws(['codebuild', 'batch-get-projects', '--names', name, '--output', 'json']);
+    try { return (JSON.parse(r.stdout) as { projects?: AwsProject[] }).projects?.[0]; } catch { return undefined; }
+  };
+  /** Create or update a role that only `source` in this account can use. Returns an error text, or undefined. */
+  const role = async (name: string, service: string, source: string, description: string, policyName: string, policy: unknown): Promise<string | undefined> => {
+    const trust = JSON.stringify({ Version: '2012-10-17', Statement: [{ Effect: 'Allow', Principal: { Service: service }, Action: 'sts:AssumeRole', Condition: { StringEquals: { 'aws:SourceAccount': env.account }, ArnEquals: { 'aws:SourceArn': source } } }] });
+    const exists = (await aws(['iam', 'get-role', '--role-name', name])).code === 0;
+    const r = exists
+      ? await aws(['iam', 'update-assume-role-policy', '--role-name', name, '--policy-document', trust])
+      : await aws(['iam', 'create-role', '--role-name', name, '--assume-role-policy-document', trust, '--description', description]);
+    if (r.code !== 0) return 'could not ' + (exists ? 'update' : 'create') + ' the role ' + name + ': ' + firstLine(r.stderr);
+    const p = await aws(['iam', 'put-role-policy', '--role-name', name, '--policy-name', policyName, '--policy-document', JSON.stringify(policy)]);
+    if (p.code !== 0) return 'could not set the permissions of ' + name + ': ' + firstLine(p.stderr);
+    steps.push((exists ? 'updated' : 'created') + ' role ' + name);
+    return undefined;
+  };
+  const putProject = async (def: Record<string, unknown> & { name: string }, exists: boolean): Promise<string | undefined> => {
+    // A new role can take a few seconds to be usable by CodeBuild.
+    let r = { code: 1, stderr: '' };
+    for (let i = 0; i < 6; i++) {
+      r = await aws(['codebuild', exists ? 'update-project' : 'create-project', '--cli-input-json', JSON.stringify(def)]);
+      if (r.code === 0 || !/role|assume/i.test(r.stderr)) break;
+      await new Promise((res) => setTimeout(res, 5000));
+    }
+    if (r.code !== 0) return 'could not ' + (exists ? 'update' : 'create') + ' the CodeBuild project ' + def.name + ': ' + firstLine(r.stderr);
+    steps.push((exists ? 'updated' : 'created') + ' CodeBuild project ' + def.name);
+    return undefined;
+  };
+
+  // The deploy job is started by the rule below, never by a webhook.
+  const oldDeploy = await project(n.codebuildProject);
+  if (oldDeploy?.webhook) {
+    const d = await aws(['codebuild', 'delete-webhook', '--project-name', n.codebuildProject]);
+    if (d.code !== 0) return failed('could not remove the webhook of the deploy job ' + n.codebuildProject + ': ' + firstLine(d.stderr));
+    steps.push('removed the webhook of the deploy job ' + n.codebuildProject);
+  }
+
+  const tool = packTool();
+  const stored = await storeTool(tool, (file) => aws(['s3', 'cp', file, `s3://${n.stateBucket}/tools/${tool.file}`]));
+  if (stored) return failed(stored);
+  steps.push('stored the deploy tool ' + tool.sha256.slice(0, 12) + ' in the state bucket');
+
+  let err: string | undefined;
+  if (repo) {
+    err = await role(n.buildRole, 'codebuild.amazonaws.com', arn('codebuild', 'project/' + n.buildProject), `BCL Fleet image build for ${env.product} ${env.environment}: no deploy permissions`, 'build-' + n.prefix, buildRolePolicy(env))
+      ?? await putProject({
+        name: n.buildProject,
+        description: `BCL Fleet image build of ${env.product}: runs repository code, holds no deploy role and no secret`,
+        source: { type: 'GITHUB', location: `https://github.com/${repo}.git`, buildspec: awsImageBuildspec(env) },
+        artifacts: { type: 'S3', location: n.stateBucket, path: UNTRUSTED_PREFIX, namespaceType: 'BUILD_ID', name: 'image.zip', packaging: 'ZIP', encryptionDisabled: true },
+        // Building an image needs privileged mode; this project has nothing to protect but its own output.
+        environment: { type: 'LINUX_CONTAINER', image: IMAGES.codebuild, computeType: 'BUILD_GENERAL1_SMALL', privilegedMode: true, environmentVariables: [] },
+        serviceRole: roleArn(n.buildRole),
+        timeoutInMinutes: 30,
+      }, Boolean(await project(n.buildProject)));
+    if (err) return failed(err);
+  }
+
+  const taskRole = (await readInfra(stateDir, env.product, env.environment))?.resources.find((r) => r.name === 'TaskExecutionRole')?.id;
+  err = await role(n.codebuildRole, 'codebuild.amazonaws.com', arn('codebuild', 'project/' + n.codebuildProject), `BCL Fleet CI/CD deploy role for ${env.product} ${env.environment}`, 'deploy-' + n.prefix, codebuildPolicy(env, github, taskRole))
+    ?? await putProject({
+      name: n.codebuildProject,
+      description: 'BCL Fleet deploy of ' + env.product + ' to ' + env.environment,
+      source: { type: 'NO_SOURCE', buildspec: awsBuildspec(env, { toolSha256: tool.sha256, repo, branch, buildProject: n.buildProject }) },
+      ...(oldDeploy ? { sourceVersion: '' } : {}),
+      artifacts: { type: 'NO_ARTIFACTS' },
+      environment: {
+        type: 'LINUX_CONTAINER', image: IMAGES.codebuild, computeType: 'BUILD_GENERAL1_SMALL', privilegedMode: false,
+        environmentVariables: github ? [
+          { name: 'THANOS_GITHUB_APP_ID', value: github.appId, type: 'PLAINTEXT' },
+          ...(github.installationId ? [{ name: 'THANOS_GITHUB_APP_INSTALLATION_ID', value: github.installationId, type: 'PLAINTEXT' }] : []),
+          { name: 'THANOS_GITHUB_APP_PRIVATE_KEY', value: github.keySecret, type: 'SECRETS_MANAGER' },
+        ] : [],
+      },
+      serviceRole: roleArn(n.codebuildRole),
+      // Long enough to wait for the test environment (section 5a) and then deploy.
+      timeoutInMinutes: 240,
+    }, Boolean(oldDeploy));
+  if (err) return failed(err);
+
+  const notes: string[] = [];
+  let webhookFailed = false;
+  if (repo) {
+    const rule = arn('events', 'rule/' + n.codebuildProject);
+    const deployArn = arn('codebuild', 'project/' + n.codebuildProject);
+    err = await role(n.startRole, 'events.amazonaws.com', rule, `BCL Fleet: start the deploy job of ${env.product} ${env.environment}`, 'start-' + n.prefix, { Version: '2012-10-17', Statement: [{ Effect: 'Allow', Action: ['codebuild:StartBuild'], Resource: deployArn }] });
+    if (err) return failed(err);
+    const pr = await aws(['events', 'put-rule', '--name', n.codebuildProject, '--description', `Start ${n.codebuildProject} after ${n.buildProject} succeeds`, '--event-pattern', JSON.stringify({ source: ['aws.codebuild'], 'detail-type': ['CodeBuild Build State Change'], detail: { 'build-status': ['SUCCEEDED'], 'project-name': [n.buildProject] } })]);
+    const target = [{ Id: 'deploy', Arn: deployArn, RoleArn: roleArn(n.startRole), InputTransformer: { InputPathsMap: { build: '$.detail.build-id' }, InputTemplate: '{"environmentVariablesOverride":[{"name":"BCL_BUILD_ID","value":<build>,"type":"PLAINTEXT"}]}' } }];
+    const pt = pr.code === 0 ? await aws(['events', 'put-targets', '--rule', n.codebuildProject, '--targets', JSON.stringify(target), '--output', 'json']) : pr;
+    let refused = 0;
+    try { refused = (JSON.parse(pt.stdout) as { FailedEntryCount?: number }).FailedEntryCount ?? 0; } catch { /* no body */ }
+    if (pt.code !== 0 || refused) return failed('could not create the rule that starts ' + n.codebuildProject + ': ' + (firstLine(pt.stderr) || 'the target was refused'));
+    steps.push('rule ' + n.codebuildProject + ' starts the deploy job after a successful build');
+
+    // Last, so no build starts before both jobs are in place.
+    const hook = ['--project-name', n.buildProject,
+      '--filter-groups', JSON.stringify([
+        [{ type: 'EVENT', pattern: 'PUSH' }, { type: 'HEAD_REF', pattern: '^refs/heads/' + escapeRe(branch) + '$' }],
+        [{ type: 'EVENT', pattern: 'PULL_REQUEST_CREATED,PULL_REQUEST_UPDATED,PULL_REQUEST_REOPENED' }],
+      ]),
+      '--pull-request-build-policy', JSON.stringify({ requiresCommentApproval: 'FORK_PULL_REQUESTS', approverRoles: ['GITHUB_WRITE', 'GITHUB_MAINTAIN', 'GITHUB_ADMIN'] })];
+    let wh = await aws(['codebuild', 'create-webhook', ...hook]);
+    if (wh.code !== 0 && /already exists/i.test(wh.stderr)) wh = await aws(['codebuild', 'update-webhook', ...hook]);
+    if (wh.code !== 0) { webhookFailed = true; notes.push('webhook not created: ' + firstLine(wh.stderr) + ' (the AWS account must be connected to GitHub)'); }
+    else steps.push('webhook on ' + repo + ' for pull requests (forks need a comment by a maintainer) and pushes to ' + branch);
+  } else notes.push('no --repo given: only the deploy job exists, and nothing builds images for it');
+
+  if (!github) notes.push(NO_GITHUB_NOTE);
+  const rec: CicdJobRecord = {
+    product: env.product, environment: env.environment, cloud: 'aws', job: n.codebuildProject, kind: 'codebuild-project', serviceIdentity: roleArn(n.codebuildRole), repo, branch,
+    ...(repo ? { buildJob: n.buildProject, buildIdentity: roleArn(n.buildRole) } : {}), toolSha256: tool.sha256,
+    permissions: [...CODEBUILD_PERMISSIONS, ...(github ? ['read the secret ' + github.keySecret + " holding Thanos's GitHub App private key"] : [])],
+    ...(github ? { githubApp: github } : {}), createdAt: new Date().toISOString(), ...(notes.length ? { notes } : {}),
+  };
+  await writeCicdJob(stateDir, rec);
+  const did = oldDeploy || before ? 'updated' : 'created';
+  return { status: webhookFailed ? 'failed' : did, job: rec, detail: 'CodeBuild projects ' + (repo ? n.buildProject + ' (builds, no deploy role) and ' : '') + n.codebuildProject + ' ' + did + ' with role ' + n.codebuildRole + (webhookFailed ? ', but the webhook on ' + repo + ' was not created' : ''), steps };
+}
+
+/** Write the packed tool to a private temporary file, upload it, remove the file. Returns an error text, or undefined. */
+async function storeTool(tool: PackedTool, upload: (file: string) => Promise<ExecResult>): Promise<string | undefined> {
+  const dir = await mkdtemp(join(tmpdir(), 'thanos-tool-'));
+  try {
+    const file = join(dir, tool.file);
+    await writeFile(file, tool.bytes);
+    const r = await upload(file);
+    return r.code === 0 ? undefined : 'could not store the deploy tool in the state bucket (run thanos apply first): ' + firstLine(r.stderr);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}
+
 export async function createCicdJob(stateDir: string, env: EnvironmentRecord, opts: { repo?: string; branch?: string; allowRealCloud?: boolean; githubApp?: GitHubAppRef } = {}, exec: Exec = run): Promise<CicdResult> {
+  env = await withNames(stateDir, env);
   const n = cicdNames(env);
   const before = await readCicdJob(stateDir, env.product);
   // A later --create without the GitHub flags keeps what an earlier one gave the job.
   const github = opts.githubApp ?? before?.githubApp;
-  const ghNote = github ? [] : [NO_GITHUB_NOTE];
+  const repo = opts.repo ?? before?.repo;
+  const branch = opts.branch ?? before?.branch ?? 'main';
+  // Both are written into the job's commands.
+  if (repo && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) throw new Error('--repo must be owner/repo');
+  if (!/^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$/.test(branch)) throw new Error('--branch may hold letters, digits, dots, slashes, hyphens and underscores');
   if (env.cloud === 'local') {
-    const rec: CicdJobRecord = { product: env.product, environment: env.environment, cloud: 'local', job: n.prefix + '-deploy', kind: 'local-job', serviceIdentity: 'this machine', repo: opts.repo, branch: opts.branch, permissions: ['runs the deploy steps on this machine'], ...(github ? { githubApp: github } : {}), createdAt: new Date().toISOString() };
+    const rec: CicdJobRecord = { product: env.product, environment: env.environment, cloud: 'local', job: n.prefix + '-deploy', kind: 'local-job', serviceIdentity: 'this machine', repo, branch, permissions: ['runs the deploy steps on this machine'], ...(github ? { githubApp: github } : {}), createdAt: new Date().toISOString() };
     await writeCicdJob(stateDir, rec);
     return { status: before ? 'updated' : 'created', job: rec, detail: 'local CI job ' + rec.job + ' recorded' };
   }
@@ -114,67 +291,10 @@ export async function createCicdJob(stateDir: string, env: EnvironmentRecord, op
   const cred = await checkCredential(env, exec);
   if (cred.status !== 'reachable') return { status: 'failed', detail: 'cannot create the CI/CD job: ' + cred.detail };
   const steps: string[] = [];
-  const notes: string[] = [];
-
-  if (env.cloud === 'aws') {
-    const c = await resolveCredentialAsync('aws', env.credentialRef);
-    const e = credentialChildEnv(c);
-    const aws = (args: string[]) => exec('aws', [...args, '--region', env.region, ...c.args], { env: e, timeoutMs: 120_000 });
-    const trust = JSON.stringify({ Version: '2012-10-17', Statement: [{ Effect: 'Allow', Principal: { Service: 'codebuild.amazonaws.com' }, Action: 'sts:AssumeRole' }] });
-    const roleArn = 'arn:aws:iam::' + env.account + ':role/' + n.codebuildRole;
-    const got = await aws(['iam', 'get-role', '--role-name', n.codebuildRole]);
-    if (got.code !== 0) {
-      const mk = await aws(['iam', 'create-role', '--role-name', n.codebuildRole, '--assume-role-policy-document', trust, '--description', 'BCL Fleet CI/CD deploy role for ' + env.product + ' ' + env.environment]);
-      if (mk.code !== 0) return { status: 'failed', detail: 'could not create the CodeBuild role ' + n.codebuildRole + ': ' + firstLine(mk.stderr), steps };
-      steps.push('created role ' + n.codebuildRole);
-    } else steps.push('role ' + n.codebuildRole + ' exists');
-    const pol = await aws(['iam', 'put-role-policy', '--role-name', n.codebuildRole, '--policy-name', 'deploy-' + n.prefix, '--policy-document', JSON.stringify(codebuildPolicy(env, github))]);
-    if (pol.code !== 0) return { status: 'failed', detail: 'could not set the permissions of ' + n.codebuildRole + ': ' + firstLine(pol.stderr), steps };
-    steps.push('permissions set on ' + n.codebuildRole + ': ' + CODEBUILD_PERMISSIONS.join('; '));
-
-    const source = opts.repo
-      ? { type: 'GITHUB', location: 'https://github.com/' + opts.repo + '.git', buildspec: awsBuildspec(env) }
-      : { type: 'NO_SOURCE', buildspec: awsBuildspec(env) };
-    const project = {
-      name: n.codebuildProject,
-      description: 'BCL Fleet deploy of ' + env.product + ' to ' + env.environment,
-      source,
-      artifacts: { type: 'NO_ARTIFACTS' },
-      environment: {
-        type: 'LINUX_CONTAINER', image: 'aws/codebuild/standard:7.0', computeType: 'BUILD_GENERAL1_SMALL', privilegedMode: true,
-        ...(github ? { environmentVariables: [
-          { name: 'THANOS_GITHUB_APP_ID', value: github.appId, type: 'PLAINTEXT' },
-          ...(github.installationId ? [{ name: 'THANOS_GITHUB_APP_INSTALLATION_ID', value: github.installationId, type: 'PLAINTEXT' }] : []),
-          { name: 'THANOS_GITHUB_APP_PRIVATE_KEY', value: github.keySecret, type: 'SECRETS_MANAGER' },
-        ] } : {}),
-      },
-      serviceRole: roleArn,
-      ...(opts.repo && opts.branch ? { sourceVersion: opts.branch } : {}),
-    };
-    const exists = await aws(['codebuild', 'batch-get-projects', '--names', n.codebuildProject, '--output', 'json']);
-    let present = false;
-    try { present = ((JSON.parse(exists.stdout) as { projects: unknown[] }).projects ?? []).length > 0; } catch { /* treat as absent */ }
-    // A new role can take a few seconds to be usable by CodeBuild.
-    let r = { code: 1, stdout: '', stderr: '' };
-    for (let i = 0; i < 6; i++) {
-      r = await aws(['codebuild', present ? 'update-project' : 'create-project', '--cli-input-json', JSON.stringify(project)]);
-      if (r.code === 0 || !/role|assume/i.test(r.stderr)) break;
-      await new Promise((res) => setTimeout(res, 5000));
-    }
-    if (r.code !== 0) return { status: 'failed', detail: 'could not ' + (present ? 'update' : 'create') + ' the CodeBuild project ' + n.codebuildProject + ': ' + firstLine(r.stderr), steps };
-    steps.push((present ? 'updated' : 'created') + ' CodeBuild project ' + n.codebuildProject);
-    if (opts.repo) {
-      const wh = await aws(['codebuild', 'create-webhook', '--project-name', n.codebuildProject, '--filter-groups', JSON.stringify([[{ type: 'EVENT', pattern: 'PUSH' }], [{ type: 'EVENT', pattern: 'PULL_REQUEST_CREATED,PULL_REQUEST_UPDATED,PULL_REQUEST_REOPENED' }]])]);
-      if (wh.code !== 0 && !/already exists/i.test(wh.stderr)) notes.push('webhook not created: ' + firstLine(wh.stderr) + ' (the AWS account must be connected to GitHub)');
-      else steps.push('webhook on ' + opts.repo + ' for pushes and pull requests');
-    }
-    const rec: CicdJobRecord = { product: env.product, environment: env.environment, cloud: 'aws', job: n.codebuildProject, kind: 'codebuild-project', serviceIdentity: roleArn, repo: opts.repo, branch: opts.branch, permissions: [...CODEBUILD_PERMISSIONS, ...(github ? ["read the secret " + github.keySecret + " holding Thanos's GitHub App private key"] : [])], ...(github ? { githubApp: github } : {}), createdAt: new Date().toISOString(), ...([...notes, ...ghNote].length ? { notes: [...notes, ...ghNote] } : {}) };
-    await writeCicdJob(stateDir, rec);
-    const webhookFailed = notes.some((x) => /webhook not created/.test(x));
-    return { status: webhookFailed ? 'failed' : present ? 'updated' : 'created', job: rec, detail: 'CodeBuild project ' + n.codebuildProject + (present ? ' updated' : ' created') + ' with role ' + n.codebuildRole + (webhookFailed ? ', but its webhook on ' + opts.repo + ' was not created' : ''), steps };
-  }
+  if (env.cloud === 'aws') return createAwsJobs(stateDir, env, { repo, branch, github }, before, exec);
 
   // GCP
+  const notes: string[] = [];
   const c = await resolveCredentialAsync('gcp', env.credentialRef);
   const e = credentialChildEnv(c);
   const g = (args: string[]) => exec('gcloud', [...args, '--project', env.account, ...c.args], { env: e, timeoutMs: 180_000 });
@@ -194,37 +314,43 @@ export async function createCicdJob(stateDir: string, env: EnvironmentRecord, op
   await bind('Artifact Registry writer on ' + n.prefix, ['artifacts', 'repositories', 'add-iam-policy-binding', n.prefix, '--location', env.region, '--member', member, '--role', 'roles/artifactregistry.writer', '--format=none']);
   await bind('storage object admin on ' + n.stateBucket, ['storage', 'buckets', 'add-iam-policy-binding', 'gs://' + n.stateBucket, '--member', member, '--role', 'roles/storage.objectAdmin', '--format=none']);
   await bind('Cloud Run developer on ' + n.prefix, ['run', 'services', 'add-iam-policy-binding', n.prefix, '--region', env.region, '--member', member, '--role', 'roles/run.developer', '--format=none']);
-  const appSa = n.prefix.slice(0, 30).replace(/-+$/, '') + '@' + env.account + '.iam.gserviceaccount.com';
+  const appSa = n.gcpRuntimeAccountId + '@' + env.account + '.iam.gserviceaccount.com';
   await bind('service account user on ' + appSa, ['iam', 'service-accounts', 'add-iam-policy-binding', appSa, '--member', member, '--role', 'roles/iam.serviceAccountUser', '--format=none']);
   await bind('log writer on the project', ['projects', 'add-iam-policy-binding', env.account, '--member', member, '--role', 'roles/logging.logWriter', '--condition=None', '--format=none']);
 
+  const tool = packTool();
+  const stored = await storeTool(tool, (file) => g(['storage', 'cp', file, `gs://${n.stateBucket}/tools/${tool.file}`]));
+  if (stored) return { status: 'failed', detail: stored, steps };
+  steps.push('stored the deploy tool ' + tool.sha256.slice(0, 12) + ' in the state bucket');
   const specDir = join(stateDir, 'cicd', env.product);
   await mkdir(specDir, { recursive: true });
   const spec = join(specDir, 'cloudbuild.yaml');
-  await writeFile(spec, gcpCloudBuild(env, 'bcl-fleet', opts.repo, github));
+  await writeFile(spec, gcpCloudBuild(env, tool.sha256, repo, github));
   if (github) await bind("read the secret " + github.keySecret + " holding Thanos's GitHub App private key", ['secrets', 'add-iam-policy-binding', github.keySecret, '--member', member, '--role', 'roles/secretmanager.secretAccessor', '--format=none']);
   let present = false;
-  if (opts.repo) {
-    const [owner, name] = opts.repo.split('/');
-    const branch = opts.branch ?? 'main';
+  if (repo) {
+    const [owner, name] = repo.split('/');
     const t = await g(['builds', 'triggers', 'describe', n.gcpTrigger, '--region', 'global']);
     present = t.code === 0;
     // --inline-config takes a local file; --build-config is a path inside the repository.
-    const common = ['--region', 'global', '--inline-config', spec, '--service-account', 'projects/' + env.account + '/serviceAccounts/' + sa];
+    const common = ['--region', 'global', '--branch-pattern', '^' + escapeRe(branch) + '$', '--inline-config', spec, '--service-account', 'projects/' + env.account + '/serviceAccounts/' + sa];
     const r = present
       ? await g(['builds', 'triggers', 'update', 'github', n.gcpTrigger, ...common])
-      : await g(['builds', 'triggers', 'create', 'github', '--name', n.gcpTrigger, '--repo-owner', owner ?? '', '--repo-name', name ?? '', '--branch-pattern', '^' + escapeRe(branch) + '$', ...common]);
+      : await g(['builds', 'triggers', 'create', 'github', '--name', n.gcpTrigger, '--repo-owner', owner ?? '', '--repo-name', name ?? '', ...common]);
     if (r.code !== 0) notes.push('Cloud Build trigger ' + n.gcpTrigger + ' not ' + (present ? 'updated' : 'created') + ': ' + firstLine(r.stderr) + ' (the GitHub repository must be connected to Cloud Build)');
-    else steps.push((present ? 'updated' : 'created') + ' Cloud Build trigger ' + n.gcpTrigger + ' on ' + opts.repo + ' branch ' + branch);
+    else steps.push((present ? 'updated' : 'created') + ' Cloud Build trigger ' + n.gcpTrigger + ' on ' + repo + ' branch ' + branch);
   } else {
     notes.push('no --repo given: the service account and its permissions are set, and no trigger is created; builds can be started with gcloud builds submit --config cloudbuild.yaml --service-account ' + sa);
   }
-  const rec: CicdJobRecord = { product: env.product, environment: env.environment, cloud: 'gcp', job: opts.repo ? n.gcpTrigger : sa, kind: 'cloud-build-trigger', serviceIdentity: sa, repo: opts.repo, branch: opts.branch, permissions: [...GCP_BUILD_ROLES.map((x) => x.role + ' on the ' + x.scope), 'service account user on the Cloud Run runtime service account', ...(github ? ["secret accessor on " + github.keySecret + " holding Thanos's GitHub App private key"] : [])], ...(github ? { githubApp: github } : {}), createdAt: new Date().toISOString(), ...([...notes, ...ghNote].length ? { notes: [...notes, ...ghNote] } : {}) };
+  if (before?.cloud === 'gcp' && before.serviceIdentity.includes('@') && before.serviceIdentity !== sa) notes.push('the job no longer runs as ' + before.serviceIdentity + '; remove the roles it was given for builds' + (before.serviceIdentity === appSa ? ' (the app still runs as it)' : ' and then the account'));
+  if (!github) notes.push(NO_GITHUB_NOTE);
+  const rec: CicdJobRecord = { product: env.product, environment: env.environment, cloud: 'gcp', job: repo ? n.gcpTrigger : sa, kind: 'cloud-build-trigger', serviceIdentity: sa, toolSha256: tool.sha256, repo, branch, permissions: [...GCP_BUILD_ROLES.map((x) => x.role + ' on the ' + x.scope), 'service account user on the Cloud Run runtime service account', ...(github ? ["secret accessor on " + github.keySecret + " holding Thanos's GitHub App private key"] : [])], ...(github ? { githubApp: github } : {}), createdAt: new Date().toISOString(), ...(notes.length ? { notes } : {}) };
   await writeCicdJob(stateDir, rec);
   return { status: notes.some((x) => /not granted|trigger .* not (created|updated)/.test(x)) ? 'failed' : present ? 'updated' : 'created', job: rec, detail: 'Cloud Build service account ' + sa + ' set up for ' + env.product + '/' + env.environment, steps };
 }
 
 export async function cicdStatus(stateDir: string, env: EnvironmentRecord, exec: Exec = run): Promise<CicdResult> {
+  env = await withNames(stateDir, env);
   const n = cicdNames(env);
   const rec = await readCicdJob(stateDir, env.product);
   const ghStatus = env.cloud !== 'local' && rec && !rec.githubApp ? '; ' + NO_GITHUB_NOTE : '';
@@ -235,10 +361,11 @@ export async function cicdStatus(stateDir: string, env: EnvironmentRecord, exec:
     const c = await resolveCredentialAsync('aws', env.credentialRef);
     const e = credentialChildEnv(c);
     const p = await exec('aws', ['codebuild', 'batch-get-projects', '--names', n.codebuildProject, '--region', env.region, '--output', 'json', ...c.args], { env: e });
-    let present = false;
-    try { present = ((JSON.parse(p.stdout) as { projects: unknown[] }).projects ?? []).length > 0; } catch { /* absent */ }
+    let found: AwsProject | undefined;
+    try { found = (JSON.parse(p.stdout) as { projects?: AwsProject[] }).projects?.[0]; } catch { /* absent */ }
     const role = await exec('aws', ['iam', 'get-role', '--role-name', n.codebuildRole, ...c.args], { env: e });
-    if (!present) return { status: 'missing', detail: 'CodeBuild project ' + n.codebuildProject + ' does not exist', job: rec };
+    if (!found) return { status: 'missing', detail: 'CodeBuild project ' + n.codebuildProject + ' does not exist', job: rec };
+    if (found.webhook || (found.source?.type && found.source.type !== 'NO_SOURCE')) return { status: 'outdated', detail: 'CodeBuild project ' + n.codebuildProject + ' was made by an earlier version; run thanos cicd --create to update it to separate build and deploy jobs', job: rec };
     return { status: 'exists', detail: 'CodeBuild project ' + n.codebuildProject + ' exists; role ' + n.codebuildRole + (role.code === 0 ? ' exists' : ' is missing') + ghStatus, job: rec };
   }
   const c = await resolveCredentialAsync('gcp', env.credentialRef);
