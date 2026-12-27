@@ -9,8 +9,12 @@ GitHub token, never prints the run token, and never invents a value the portal d
 
 In a repo Flo made, commit_sdlc_yaml then adds a starter workflow that reports the check `test`, protects the default
 branch with a ruleset and reads it back; it says so when GitHub does not allow one. The ruleset comes last, because it
-requires a pull request. A repo that existed before onboarding gets neither: its branch is protected only when a person
-said yes to that (protect_existing). Flo's own repos carry the topic fleet-created, so a later try still knows them.
+requires a pull request. Flo's own repos carry a topic with the product's mark, so a later try still knows them.
+
+A repo without that mark is someone else's until a person proves otherwise: every tool that changes a repo stops before
+it, unless a new issue there, opened by someone with admin permission on the repo, holds the one-time code the portal
+gave out. The tools get only the code's hash. A proven repo gets no workflow, and its branch is protected only when a
+person said yes to that as well (protect_existing).
 
 Every tool is safe to call again: an existing repo, a board with the same title or an identical sdlc.yaml is returned
 as it is. Every tool takes `dryRun` and then calls nothing. Errors are plain JSON: {ok: false, error, status, reason}.
@@ -18,6 +22,8 @@ as it is. Every tool takes `dryRun` and then calls nothing. Errors are plain JSO
 from __future__ import annotations
 
 import base64
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -25,6 +31,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -48,8 +55,15 @@ OPENNESS = {"private": 0, "internal": 1, "public": 2}
 RULESET_NAME = "fleet-default-branch"
 #: The status check a pull request must pass (the fleet's ci.status_context).
 REQUIRED_CHECK = "test"
-#: Set on a repo when Flo creates it. A repo without it existed before onboarding.
+#: Set on a repo when Flo creates it: one that people can read, and one with the product's mark from the portal, which
+#: is what the tools go by. A repo Flo made for another product has another mark.
 CREATED_TOPIC = "fleet-created"
+MARK_TOPIC = "fleet-made-"
+MARK = re.compile(r"^[0-9a-f]{16,40}$")
+OWNER_CODE = re.compile(r"fleet-owner-[a-z0-9-]{1,63}-[0-9a-f]{32}(?![0-9a-z-])")
+SHA256 = re.compile(r"^[0-9a-f]{64}$")
+#: Issues are read newest first, this many pages of 50, back to when the code was given out.
+ISSUE_PAGES = 10
 WORKFLOW_DIR = ".github/workflows"
 WORKFLOW_PATH = f"{WORKFLOW_DIR}/test.yml"
 SECRET_SHAPES = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16})")
@@ -182,17 +196,102 @@ def instructions(arguments: dict, context: dict) -> str:
 
 # --- create_product_repo ------------------------------------------------------------------------------------------
 
-def _mark_created(repo: str, body: dict) -> None:
-    """Best effort: without the topic the repo counts as an existing one, so nothing is protected without a yes."""
-    names = sorted({str(t) for t in body.get("topics") or []} | {CREATED_TOPIC})
+def _mark_created(repo: str, body: dict, mark: str) -> None:
+    """Without the mark the repo counts as someone else's, so onboarding says so at once instead of at the next tool."""
+    names = sorted({str(t) for t in body.get("topics") or []} | {CREATED_TOPIC, MARK_TOPIC + mark})
     for wait in (*RETRY_DELAYS, None):
-        try:
-            status, _ = _request("PUT", f"/repos/{repo}/topics", {"names": names})
-        except GitHubError:
+        status, answer = _request("PUT", f"/repos/{repo}/topics", {"names": names})
+        if status == 200:
             return
         if status not in (404, 409) or wait is None:
-            return
+            raise GitHubError("repo_not_marked", status, f"Flo created {repo} but could not mark it as made for this product (status {status}{': ' + _message(answer) if _message(answer) else ''}), "
+                              f"so she cannot tell it from someone else's repo later. Delete the empty repo {repo} and start Flo again, or prove in the Product Portal that it is yours.")
         time.sleep(wait)
+
+
+# --- whose repo it is ---------------------------------------------------------------------------------------------
+
+REPO_ISSUES = (
+    "query($o:String!,$n:String!,$c:String){repository(owner:$o,name:$n){issues(first:50,after:$c,orderBy:{field:CREATED_AT,direction:DESC})"
+    "{pageInfo{hasNextPage endCursor}nodes{number body createdAt lastEditedAt author{__typename login}}}}}"
+)
+
+
+def _instant(text: object) -> datetime | None:
+    try:
+        at = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return at if at.tzinfo else None
+
+
+def _prove(repo: str, ownership: object) -> dict:
+    """Who with admin permission on the repo posted the one-time code there. Raises ownership_not_proven otherwise.
+
+    The issue must be unedited: someone who may write to the repo can edit an admin's issue, and the author stays the
+    admin. Nothing an issue says is passed on, except a code that matches the hash.
+    """
+    def no(why: str) -> GitHubError:
+        return GitHubError("ownership_not_proven", 0, f"It is not proven that {repo} belongs to this product's team, so nothing in it was changed: {why}.")
+
+    given = ownership if isinstance(ownership, dict) else {}
+    want, issued, expires = str(given.get("code_sha256") or ""), _instant(given.get("issued_at")), _instant(given.get("expires_at"))
+    if not SHA256.match(want) or not issued or not expires:
+        raise no("ownership is not what the portal gave")
+    owner, name = repo.split("/")
+    # GitHub's clock and the portal's may differ a little.
+    since = issued - timedelta(minutes=10)
+    try:
+        cursor = None
+        for _ in range(ISSUE_PAGES):
+            data = _graphql(owner, REPO_ISSUES, {"o": owner, "n": name, "c": cursor})
+            page = ((data.get("repository") or {}).get("issues")) or {}
+            for issue in page.get("nodes") or []:
+                at = _instant(issue.get("createdAt"))
+                if not at or at < since:
+                    raise no("no one with admin permission on it posted the code in a new issue")
+                author = issue.get("author") or {}
+                code = next((c for c in OWNER_CODE.findall(str(issue.get("body") or ""))
+                             if hmac.compare_digest(hashlib.sha256(c.encode("ascii")).hexdigest(), want)), None)
+                login = str(author.get("login") or "")
+                if not code or at > expires or issue.get("lastEditedAt") or author.get("__typename") != "User" or not login:
+                    continue
+                status, may = _request("GET", f"/repos/{repo}/collaborators/{urllib.parse.quote(login, safe='')}/permission")
+                if status == 200 and isinstance(may, dict) and may.get("permission") == "admin":
+                    return {"proven": True, "login": login, "issue": int(issue.get("number") or 0), "code": code}
+            info = page.get("pageInfo") or {}
+            if not info.get("hasNextPage"):
+                break
+            cursor = info.get("endCursor")
+    except GitHubError as err:
+        raise err if err.error == "ownership_not_proven" else no("GitHub could not be asked")
+    raise no("no one with admin permission on it posted the code in a new issue")
+
+
+def _made_for(info: object, mark: object) -> bool:
+    return isinstance(mark, str) and bool(MARK.match(mark)) and isinstance(info, dict) and MARK_TOPIC + mark in (info.get("topics") or [])
+
+
+def _repo_exists(repo: str) -> GitHubError:
+    return GitHubError("repo_exists", 0, f"A repo named {repo} already exists, and Flo did not make it for this product, so nothing in it was changed. "
+                       "The product team proves in the Product Portal that it is theirs, or gives the product's repo another name there.")
+
+
+def _may_change(repo: str, arguments: dict, unseen: str = "repo_not_found") -> dict:
+    """Every change to a repo comes after this: Flo made it for this product, or it is proven to be the team's."""
+    waits = list(RETRY_DELAYS)
+    while True:
+        status, info = _request("GET", f"/repos/{repo}")
+        if status == 200 or status not in (404, 409) or not waits:
+            break
+        time.sleep(waits.pop(0))
+    if status != 200:
+        raise GitHubError(unseen, status, f"Flo's GitHub App cannot see {repo} (status {status}): create the repo first, or install the app on the repo.")
+    if _made_for(info, arguments.get("mark")):
+        return {"made": True, "ownership": None}
+    if not arguments.get("ownership"):
+        raise _repo_exists(repo)
+    return {"made": False, "ownership": _prove(repo, arguments["ownership"])}
 
 
 def _repo_view(body: dict) -> dict:
@@ -215,6 +314,9 @@ def _create_repo(arguments: dict, context: dict) -> str:
     description = str(arguments.get("description") or name)[:300]
     template = str(arguments.get("template") or "").strip()
     base_branch = str(arguments.get("base_branch") or "").strip()
+    mark = str(arguments.get("mark") or "").strip()
+    if not MARK.match(mark):
+        return _fail("input_invalid", "mark is required: onboarding.mark from the wake, exactly.")
     if not ORG.match(org):
         return _fail("input_invalid", f'"{org}" is not a GitHub organization name.')
     if base_branch and not BRANCH.match(base_branch):
@@ -235,9 +337,10 @@ def _create_repo(arguments: dict, context: dict) -> str:
     if _dry(arguments, context):
         return _ok(dryRun=True, repo={"fullName": full}, request={"method": "POST", "path": path, "body": body})
 
-    def answer(view: dict, existed: bool) -> str:
-        note = (f"A repo named {full} already existed, so Flo did not create it. Onboarding goes on only if its "
-                f"{SDLC_PATH} is missing or identical; commit_sdlc_yaml never overwrites a different one.") if existed else ""
+    def answer(view: dict, existed: bool, ownership: dict | None = None, again: bool = False) -> str:
+        note = (f"A repo named {full} already existed, so Flo did not create it. It is proven to belong to this product's team. Onboarding goes on only if its "
+                f"{SDLC_PATH} is missing or identical; commit_sdlc_yaml never overwrites a different one.") if existed else (
+            f"Flo created {full} for this product in an earlier try." if again else "")
         seen = view.get("visibility") or "public"
         if OPENNESS.get(seen, 2) > OPENNESS[visibility]:
             return json.dumps({"ok": False, "error": "repo_visibility_mismatch", "status": 0, "existed": existed, "repo": view,
@@ -248,17 +351,25 @@ def _create_repo(arguments: dict, context: dict) -> str:
             return json.dumps({"ok": False, "error": "base_branch_mismatch", "status": 0, "existed": existed, "repo": view,
                                "reason": f"{full}'s default branch is {have}, but fleet configuration says the base branch is {base_branch}. "
                                          f"{SDLC_PATH} was not committed. Set the base branch to {have} in fleet configuration, or create {base_branch} in {full}, then start Flo again."})
-        return _ok(existed=existed, repo=view, **({"note": note} if note else {}))
+        return _ok(existed=existed, repo=view, ownership=ownership, **({"note": note} if note else {}))
 
     status, created = _request("POST", path, body)
     if status == 201 and isinstance(created, dict):
-        _mark_created(full, created)
+        _mark_created(full, created, mark)
         return answer(_repo_view(created), False)
     if status == 422:
-        # Most often "name already exists on this account". Read it and say plainly that it was there already.
+        # Most often "name already exists on this account". Whose it is comes before anything else about it.
         got, existing = _request("GET", f"/repos/{full}")
-        if got == 200 and isinstance(existing, dict):
-            return answer(_repo_view(existing), True)
+        if _made_for(existing if got == 200 else None, mark):
+            return answer(_repo_view(existing), False, again=True)
+        if got == 200 or "already exists" in _message(created).lower():
+            if not arguments.get("ownership"):
+                raise _repo_exists(full)
+            proof = _prove(full, arguments["ownership"])
+            got, existing = _request("GET", f"/repos/{full}")
+            if got != 200 or not isinstance(existing, dict):
+                raise GitHubError("repo_not_found", got, f"Flo's GitHub App cannot see {full} (status {got}). Install the app on it, then start Flo again.")
+            return answer(_repo_view(existing), True, proof)
         return _fail("repo_not_created", f"GitHub refused to create {full}: {_message(created) or 'the request was not valid'}.", status)
     if status in (401, 403):
         return _fail("app_cannot_create_repos", f"Flo's GitHub App cannot create repos in {org}: it needs Administration (write) there.", status)
@@ -354,6 +465,7 @@ def _create_board(arguments: dict, context: dict) -> str:
         return _fail("input_invalid", f'board template "{template}" must be org/projects/N.')
     if _dry(arguments, context):
         return _ok(dryRun=True, board={"title": title, "org": org, "repo": repo, "columns": columns, "template": template or None})
+    _may_change(repo, arguments)
 
     def result(project: dict, existed: bool, set_columns: list[str]) -> str:
         number = int(project.get("number") or 0)
@@ -521,7 +633,7 @@ def _add_starter_workflow(repo: str, branch: str) -> dict:
         return answer(False, f"The starter workflow was not added: {err.reason}")
 
 
-def _finish_repo(repo: str, protect_existing: bool) -> dict:
+def _finish_repo(repo: str, made: bool, protect_existing: bool) -> dict:
     """What follows the sdlc.yaml commit: the starter workflow and the protection of a repo Flo made; nothing on others."""
     try:
         got, info = _request("GET", f"/repos/{repo}")
@@ -529,8 +641,7 @@ def _finish_repo(repo: str, protect_existing: bool) -> dict:
         got, info = 0, {"message": err.reason}
     info = info if isinstance(info, dict) else {}
     branch = str(info.get("default_branch") or "") if got == 200 else ""
-    created = got == 200 and CREATED_TOPIC in (info.get("topics") or [])
-    if created and branch:
+    if made and branch:
         return {"workflow": _add_starter_workflow(repo, branch), "protection": _protect_default_branch(repo)}
     workflow = {"added": False, "path": WORKFLOW_PATH, "reason": "The repo existed before onboarding, so no workflow was added."}
     if protect_existing:
@@ -618,6 +729,7 @@ def _commit_sdlc(arguments: dict, context: dict) -> str:
     if _dry(arguments, context):
         return _ok(dryRun=True, repo=repo, branch=branch or None, path=SDLC_PATH, bytes=len(content.encode("utf-8")))
 
+    made = _may_change(repo, arguments, "app_cannot_write")["made"]
     ref = f"?ref={urllib.parse.quote(branch, safe='')}" if branch else ""
     waits = list(RETRY_DELAYS)
 
@@ -651,7 +763,7 @@ def _commit_sdlc(arguments: dict, context: dict) -> str:
                 got, commits = _request("GET", f"/repos/{repo}/commits{q}")
                 commit = commits[0].get("sha") if got == 200 and isinstance(commits, list) and commits and isinstance(commits[0], dict) else ""
                 return _ok(unchanged=True, repo=repo, branch=branch or None, path=SDLC_PATH, commit=commit or "", blob=current.get("sha") or "",
-                           **_finish_repo(repo, arguments.get("protect_existing") is True))
+                           **_finish_repo(repo, made, arguments.get("protect_existing") is True))
             # Never overwrite an sdlc.yaml someone else wrote.
             return _fail("sdlc_yaml_exists", f"{repo} already has a different {SDLC_PATH}{' on ' + branch if branch else ''}, so Flo did not overwrite it. "
                          f"A person who owns {repo} decides: remove it, or make it match the portal's, then start Flo again.", 409)
@@ -671,7 +783,7 @@ def _commit_sdlc(arguments: dict, context: dict) -> str:
             if not commit:
                 return _fail("github_failed", f"GitHub wrote {SDLC_PATH} to {repo} but did not return the commit.", put)
             return _ok(unchanged=False, repo=repo, branch=branch or None, path=SDLC_PATH, commit=commit, blob=blob,
-                       **_finish_repo(repo, arguments.get("protect_existing") is True))
+                       **_finish_repo(repo, made, arguments.get("protect_existing") is True))
         if put in (404, 409, 422) and waits:
             # 404/409: a repo just made from a template is not ready yet. 422: the file appeared meanwhile; read again.
             time.sleep(waits.pop(0))
@@ -696,10 +808,21 @@ def _protect_existing(arguments: dict, context: dict) -> str:
         return _fail("not_confirmed", f"Nobody said yes to protecting the default branch of {repo}, so nothing was changed.")
     if _dry(arguments, context):
         return _ok(dryRun=True, repo=repo)
-    return _ok(repo=repo, protection=_protect_default_branch(repo))
+    if not arguments.get("ownership"):
+        raise _repo_exists(repo)
+    proof = _prove(repo, arguments["ownership"])
+    return _ok(repo=repo, ownership=proof, protection=_protect_default_branch(repo))
 
 
 # --- tools --------------------------------------------------------------------------------------------------------
+
+OWNERSHIP_INPUT = {
+    "type": "object",
+    "description": "What the portal gave to prove that a repo Flo did not create belongs to the product's team, exactly as in the wake: code_sha256, issued_at, expires_at. Leave it out when the wake has none.",
+    "properties": {"code_sha256": {"type": "string"}, "issued_at": {"type": "string"}, "expires_at": {"type": "string"}},
+}
+MARK_INPUT = {"type": "string", "description": "onboarding.mark from the wake, exactly. It tells a repo Flo made for this product from anyone else's."}
+
 
 def tools() -> list[dict]:
     return [
@@ -711,7 +834,7 @@ def tools() -> list[dict]:
         },
         {
             "name": "create_product_repo",
-            "description": "Create a brand-new product's repo in the organization (from a template repo when one is given). A repo of that name that already exists is returned with existed: true and a note saying Flo did not create it.",
+            "description": "Create a brand-new product's repo in the organization (from a template repo when one is given). A repo of that name that Flo did not make for this product stops onboarding (repo_exists), unless ownership proves that it is the team's; then it is returned with existed: true.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -721,9 +844,11 @@ def tools() -> list[dict]:
                     "description": {"type": "string"},
                     "template": {"type": "string", "description": "Optional template repo, owner/name."},
                     "base_branch": {"type": "string", "description": "The base branch from the portal; the repo's default branch must match it."},
+                    "mark": MARK_INPUT,
+                    "ownership": OWNERSHIP_INPUT,
                     "dryRun": {"type": "boolean"},
                 },
-                "required": ["org", "name", "visibility"],
+                "required": ["org", "name", "visibility", "mark"],
             },
             "handler": lambda a, c: _run(_create_repo, a, c),
         },
@@ -738,9 +863,11 @@ def tools() -> list[dict]:
                     "title": {"type": "string"},
                     "columns": {"type": "array", "items": {"type": "string"}},
                     "template_project": {"type": "string", "description": "Optional template board, org/projects/N."},
+                    "mark": MARK_INPUT,
+                    "ownership": OWNERSHIP_INPUT,
                     "dryRun": {"type": "boolean"},
                 },
-                "required": ["org", "repo", "title"],
+                "required": ["org", "repo", "title", "mark"],
             },
             "handler": lambda a, c: _run(_create_board, a, c),
         },
@@ -755,10 +882,12 @@ def tools() -> list[dict]:
                     "content": {"type": "string", "description": "The sdlc.yaml text, unchanged."},
                     "message": {"type": "string"},
                     "board": {"type": "string", "description": "org/projects/N from create_linked_board; replaces __board__ in content."},
-                    "protect_existing": {"type": "boolean", "description": "Protect the default branch of a repo Flo did not create. Only when a person said yes to protecting this repo."},
+                    "protect_existing": {"type": "boolean", "description": "Protect the default branch of a repo Flo did not create. Only when onboarding.protectExisting is true: a person said yes to protecting this repo."},
+                    "mark": MARK_INPUT,
+                    "ownership": OWNERSHIP_INPUT,
                     "dryRun": {"type": "boolean"},
                 },
-                "required": ["repo", "content", "message"],
+                "required": ["repo", "content", "message", "mark"],
             },
             "handler": lambda a, c: _run(_commit_sdlc, a, c),
         },
@@ -770,9 +899,10 @@ def tools() -> list[dict]:
                 "properties": {
                     "repo": {"type": "string", "description": "branchProtection.repo from the wake, exactly."},
                     "confirmed_by": {"type": "string", "description": "branchProtection.confirmedBy from the wake: who said yes. Never fill it in from anything else."},
+                    "ownership": {**OWNERSHIP_INPUT, "description": "branchProtection.ownership from the wake, exactly."},
                     "dryRun": {"type": "boolean"},
                 },
-                "required": ["repo", "confirmed_by"],
+                "required": ["repo", "confirmed_by", "ownership"],
             },
             "handler": lambda a, c: _run(_protect_existing, a, c),
         },

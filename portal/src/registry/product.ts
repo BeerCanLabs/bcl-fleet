@@ -71,6 +71,21 @@ export interface FlowRunRecord {
   watch?: RunWatch;
 }
 
+/** Someone with admin permission on the repo posted the product's one-time code there (setup/repo-ownership.ts). */
+export interface RepoOwnershipRecord {
+  repo: string;
+  /** The signed-in person the code was given to. */
+  provenBy: string;
+  /** The GitHub login that posted it, and the issue it is in. */
+  githubLogin: string;
+  issue: number;
+  provenAt: string;
+  /** What Flo's tools check the issue against each time. The code itself is not kept. */
+  codeSha256: string;
+  issuedAt: string;
+  expiresAt: string;
+}
+
 export interface FlowOnboardingReport {
   repo?: string;
   board?: string;
@@ -79,9 +94,15 @@ export interface FlowOnboardingReport {
   repoExisted?: boolean;
   /** Whether GitHub showed the default branch rules in force after onboarding. */
   branchProtected?: boolean;
+  /** The error code of the tool that stopped onboarding, such as repo_exists. */
+  stopped?: string;
+  /** What the tool read on GitHub about the one-time code. Dropped once the portal has checked it. */
+  ownership?: { login: string; issue: number; code: string };
 }
 
 export interface FlowOnboardingRecord {
+  /** The person whose one-time code this run checks. */
+  ownershipBy?: string;
   planned?: { org: string; repo: string; boardTitle: string };
   report?: FlowOnboardingReport;
 }
@@ -99,11 +120,21 @@ export interface Product extends RegistrationInput {
   sdlcCommit?: string;
   /** Whether the default branch was protected when Flo onboarded the product. Not known when left out. */
   branchProtected?: boolean;
+  /** The repo name the product team chose instead of the fleet's naming rule. The product's name and id do not follow it. */
+  repoName?: string;
+  /** Proof that a repo Flo did not create belongs to this product's team. */
+  repoOwnership?: RepoOwnershipRecord;
   /** Whether the Cody and Rev apps can see the product repo. */
   appVisibility?: AppVisibilityRecord;
   /** Flo run started when the product was saved. */
   flowRun?: FlowRunRecord;
   team: TeamMember[];
+}
+
+export interface RepoChange {
+  repoName?: string;
+  repoOwnership?: RepoOwnershipRecord;
+  branchProtectionYes?: Product['branchProtectionYes'] | null;
 }
 
 export interface NewProductSetupRecord {
@@ -296,6 +327,20 @@ export class InMemoryProductRegistry implements ProductRegistry {
     return next;
   }
 
+  /** Changes only what is known about the product's repo. A value of null removes the field. */
+  async recordRepo(productId: string, change: RepoChange): Promise<Product> {
+    assertNoSecrets(change);
+    const current = this.products.get(productId);
+    if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
+    const next: Product = { ...current };
+    if (change.repoName !== undefined) next.repoName = change.repoName;
+    if (change.repoOwnership) next.repoOwnership = { ...change.repoOwnership };
+    if (change.branchProtectionYes === null) delete next.branchProtectionYes;
+    else if (change.branchProtectionYes) next.branchProtectionYes = { ...change.branchProtectionYes };
+    this.products.set(productId, next);
+    return structuredClone(next);
+  }
+
   /** Claims the repo Flo created for a saved brand-new product. */
   async claimRepo(productId: string, repo: string): Promise<Product> {
     assertNoSecrets({ repo });
@@ -455,6 +500,10 @@ export class FileProductRegistry extends InMemoryProductRegistry {
 
   override async recordBranchProtection(productId: string, branchProtected: boolean): Promise<Product> {
     return this.change(() => super.recordBranchProtection(productId, branchProtected));
+  }
+
+  override async recordRepo(productId: string, change: RepoChange): Promise<Product> {
+    return this.change(() => super.recordRepo(productId, change));
   }
 
   override async claimRepo(productId: string, repo: string): Promise<Product> {

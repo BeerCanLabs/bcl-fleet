@@ -188,7 +188,9 @@ test('a fleet admin saves fleet configuration, including the DRAFT answer, from 
     assert.equal(body.settings.company_name, 'Acme');
     assert.deepEqual(body.settings.draft, { answer: 'already-adopted', drafting_table: 'acme/drafting-table' });
     const state = Object.fromEntries(body.readiness.map((r) => [r.id, r.state]));
-    assert.equal(state['fleet-config'], 'done');
+    // Who may create product repos is still to be answered, so the configuration is not done.
+    assert.equal(state['fleet-config'], 'missing');
+    assert.match((body.readiness.find((r) => r.id === 'fleet-config') as unknown as { detail: string }).detail, /^Missing: Who may create product repos \(until it is answered, only fleet admins may\)\.$/);
     assert.equal(state.draft, 'done');
     const draftItem = body.readiness.find((r) => r.id === 'draft') as unknown as { label: string; detail: string };
     assert.equal(draftItem.label, 'DRAFT drafting table');

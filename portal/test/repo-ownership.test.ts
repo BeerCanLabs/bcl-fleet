@@ -1,0 +1,543 @@
+// Who may create product repos, and what happens when a new product's repo already exists (docs/guided-setup.md, "Who
+// may create product repos" and "When a new product's repo already exists"). The real portal, with a fake factory. Flo
+// is played by her real onboard-product tools, given exactly what the wake holds, against a GitHub kept in this file.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { AccessLayerError } from '../../access/errors.ts';
+import { createPortal, unconfiguredInspector } from '../src/server.ts';
+import { InMemoryAdminSettingsStore, FileAdminSettingsStore } from '../src/admin/store.ts';
+import { AGENT_HEADER, AgentCredentials } from '../src/agent-credential.ts';
+import { InMemoryConfigStore } from '../src/config/store.ts';
+import { FileProductRegistry, InMemoryProductRegistry, type Product } from '../src/registry/product.ts';
+import { MemorySessionStore } from '../src/session.ts';
+import { FactoryFlowRunner } from '../src/setup/factory-flow.ts';
+import { LocalFlowRunner } from '../src/setup/flow-run.ts';
+import { CODE_LIFETIME_MS, RepoOwnership, repoQuestion } from '../src/setup/repo-ownership.ts';
+
+const SKILL = fileURLToPath(new URL('../../skills/onboard-product', import.meta.url));
+const ANY = 'any-product-team', ADMINS = 'fleet-admins';
+const FLEET = {
+  company_name: 'Acme', cloud: { target: 'aws', region: 'us-east-1', environment: '' },
+  new_product: { github_org: 'acme', backlog_tool: 'github' }, draft: { answer: 'already-adopted', drafting_table: 'acme/table' },
+};
+
+/** Flo's part: runs her tools in order with the wake's values, as the skill says, and answers with their results. */
+const FLO = `
+import json, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import onboard_product as skill
+skill.RETRY_DELAYS = ()
+given = json.loads(sys.stdin.read())
+hub, wake = given["hub"], given["wake"]
+def request(method, path, body=None, org=None):
+    hub["calls"].append([method, path])
+    if hub.get("down"):
+        raise skill.GitHubError("github_unreachable", 0, "down")
+    if path == "/graphql":
+        q, v = body["query"], body["variables"]
+        if "issues(first" in q:
+            return 200, {"data": {"repository": {"issues": {"nodes": hub["issues"].get(v["o"] + "/" + v["n"], []), "pageInfo": {}}}}}
+        if q.startswith("query($o:String!,$n:String!){repository"):
+            return 200, {"data": {"repository": {"id": "R", "projectsV2": {"nodes": []}}}}
+        if "organization(login:$l){id}" in q:
+            return 200, {"data": {"organization": {"id": "O"}}}
+        if "createProjectV2" in q:
+            if hub.get("noBoards"):
+                return 403, {}
+            hub["boards"].append(v["t"])
+            return 200, {"data": {"createProjectV2": {"projectV2": {"id": "P", "number": 7, "url": "https://github.com/orgs/acme/projects/7", "title": v["t"]}}}}
+        if "field(name" in q:
+            return 200, {"data": {"node": {"field": {"id": "F", "options": []}}}}
+        return 200, {"data": {"updateProjectV2Field": {"projectV2Field": {"id": "F"}}}}
+    if method == "POST" and path == "/orgs/acme/repos":
+        full = "acme/" + body["name"]
+        if full in hub["repos"]:
+            return 422, {"message": "Repository creation failed.", "errors": [{"message": "name already exists on this account"}]}
+        hub["repos"][full] = {"full_name": full, "default_branch": "main", "visibility": "private", "topics": []}
+        return 201, hub["repos"][full]
+    parts = path.split("?")[0].split("/")
+    full, rest = "/".join(parts[2:4]), "/".join(parts[4:])
+    repo = hub["repos"].get(full)
+    if not repo:
+        return 404, {}
+    if not rest:
+        return 200, repo
+    if rest == "topics":
+        repo["topics"] = body["names"]
+        return 200, body
+    if rest.startswith("collaborators/"):
+        return 200, {"permission": hub["admins"].get(full) == parts[5] and "admin" or "write"}
+    if rest == "rulesets":
+        repo["rules"] = body["rules"]
+        return 201, {}
+    if rest.startswith("rules/"):
+        return 200, repo.get("rules", [])
+    if rest.startswith("branches/"):
+        return 200, {}
+    if rest.startswith("contents/") and method == "PUT":
+        hub["files"][full + "/" + rest[9:]] = skill.base64.b64decode(body["content"]).decode()
+        return 201, {"commit": {"sha": "0123456789abcdef0123456789abcdef01234567"}, "content": {"sha": "b"}}
+    return 404, {}
+skill._request = request
+call = {t["name"]: (lambda h: lambda **a: json.loads(h(a, {})))(t["handler"]) for t in skill.tools()}
+def onboard():
+    o = wake.get("onboarding")
+    if not o:
+        b = wake.get("branchProtection")
+        if not b:
+            return {"repo": "none/none"}
+        r = call["protect_default_branch"](repo=b["repo"], confirmed_by=b["confirmedBy"], ownership=b.get("ownership"))
+        return {"repo": b["repo"], "branchProtected": r["protection"]["protected"], "ownership": r["ownership"]} if r["ok"] else {"repo": b["repo"], "stopped": r["error"]}
+    own = {k: o[k] for k in ("mark", "ownership") if k in o}
+    r = call["create_product_repo"](org=o["org"], name=o["repoName"], visibility=o["visibility"], description=o["description"], base_branch=o["baseBranch"], **own)
+    if not r["ok"]:
+        return {"repo": o["repo"], "stopped": r["error"]}
+    repo = r["repo"]["fullName"]
+    b = call["create_linked_board"](org=o["org"], repo=repo, title=o["boardTitle"], columns=o["boardColumns"], **own)
+    if not b["ok"]:
+        return {"repo": repo, "stopped": b["error"], "ownership": r["ownership"]}
+    c = call["commit_sdlc_yaml"](repo=repo, branch=o["baseBranch"], content=o["sdlcYaml"], message=o["commitMessage"], board=b["board"]["board"], protect_existing=o.get("protectExisting", False), **own)
+    return {"repo": repo, "repoExisted": r["existed"], "board": b["board"]["board"], "boardUrl": b["board"]["url"], "sdlcCommit": c["commit"], "branchProtected": c["protection"]["protected"], "ownership": r["ownership"]}
+print(json.dumps({"hub": hub, "onboarding": onboard()}))
+`;
+
+type Who = 'pat' | 'lee' | 'boss' | 'outsider' | 'agent';
+interface Hub {
+  repos: Record<string, Record<string, unknown>>; issues: Record<string, unknown[]>; admins: Record<string, string>;
+  files: Record<string, string>; boards: string[]; calls: string[][]; down?: boolean; noBoards?: boolean;
+}
+
+async function world(who?: string) {
+  let now = Date.now();
+  const hub: Hub = { repos: {}, issues: {}, admins: {}, files: {}, boards: [], calls: [] };
+  const wakes: Array<Record<string, any>> = [];
+  const runs = new Map<string, Record<string, unknown>>();
+  /** What Flo answers; a test may play a Flo who makes something up. */
+  const flo = { answer: undefined as ((wake: Record<string, any>) => unknown) | undefined, working: false };
+  const factory = (async (url: string | URL, init?: RequestInit) => {
+    const path = new URL(String(url)).pathname;
+    const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    if (path.endsWith('/wake')) {
+      const wake = (JSON.parse(String(init!.body)) as { input: Record<string, any> }).input;
+      wakes.push(wake);
+      const runId = `run-${wakes.length}`;
+      if (flo.working) { runs.set(runId, { runId, state: 'WORKING' }); return reply(202, { runId, state: 'STARTING' }); }
+      let onboarding = flo.answer?.(wake);
+      if (!onboarding) {
+        const out = JSON.parse(execFileSync('python3', ['-c', FLO, SKILL], { input: JSON.stringify({ hub, wake }), encoding: 'utf8' })) as { hub: Hub; onboarding: unknown };
+        Object.assign(hub, out.hub);
+        onboarding = out.onboarding;
+      }
+      runs.set(runId, { runId, state: 'DONE', result: 'Done.\n```json\n' + JSON.stringify({ onboarding }) + '\n```' });
+      return reply(202, { runId, state: 'STARTING' });
+    }
+    const run = runs.get(path.split('/').pop()!);
+    return run ? reply(200, run) : reply(404, {});
+  }) as typeof fetch;
+
+  const registry = new InMemoryProductRegistry();
+  const sessions = new MemorySessionStore();
+  const settings = new InMemoryAdminSettingsStore();
+  await settings.put({ ...FLEET, ...(who ? { repo_creation: { who } } : {}) }, 'user:boss');
+  const ownership = new RepoOwnership({ now: () => now });
+  const flowRunner = new FactoryFlowRunner({ factoryUrl: 'http://factory.test', flowAgentId: 'acme-flow', registry, sessions, fetch: factory, findInstalled: false, ownership });
+  const people = Object.fromEntries((['pat', 'lee', 'boss', 'outsider'] as const).map((p) =>
+    [p, sessions.create(`user:${p}`, { accessToken: `tok-${p}`, clientId: 'c', tokenEndpoint: 'http://factory.test/token', resource: 'http://factory.test/api' }).id]));
+  const TOKEN = 'cody-test-credential-0123456789abcdef';
+  const server = createPortal({
+    registry, configs: new InMemoryConfigStore(), adminSettings: settings, sessions, apps: [], inspector: unconfiguredInspector, actor: () => 'tester',
+    flowRunner, repoOwnership: ownership, isAdmin: (req) => (req.headers.cookie ?? '').includes(people.boss!), agentCredentials: new AgentCredentials(`cody=${TOKEN}`),
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const { SESSION_COOKIE } = await import('../src/session.ts');
+  const call = async (as: Who, method: string, path: string, body?: unknown) => {
+    const res = await fetch(base + path, {
+      method, headers: { ...(as === 'agent' ? { [AGENT_HEADER]: TOKEN } : { cookie: `${SESSION_COOKIE}=${people[as]}` }), 'content-type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const text = await res.text();
+    let json: any = null;
+    try { json = JSON.parse(text); } catch { /* a page */ }
+    return { status: res.status, body: json, text };
+  };
+  const save = (as: Who, more: object = {}) => call(as, 'POST', '/portal-api/products', { name: 'Widget Shop', kind: 'new', repos: [], techLead: 'user:lee', pm: 'user:pat', ...more });
+  const say = (as: Who, body: object, id = 'widget-shop') => call(as, 'POST', `/portal-api/products/${id}/repo`, body);
+  const look = async (id = 'widget-shop') => (await call('pat', 'GET', `/portal-api/products/${id}`)).body as { product: Product; flowRun: any; repoQuestion: any };
+  /** The repo is there before the fleet comes to it. */
+  const theirs = (full = 'acme/widget-shop', admin = 'octo-admin') => { hub.repos[full] = { full_name: full, default_branch: 'main', visibility: 'private', topics: ['web'] }; hub.admins[full] = admin; };
+  const post = (code: string, login = 'octo-admin', full = 'acme/widget-shop') => {
+    (hub.issues[full] ??= []).unshift({ number: 5, body: `Ours. ${code}`, createdAt: new Date(now + 1000).toISOString(), lastEditedAt: null, author: { __typename: 'User', login } });
+  };
+  /** Changes made on GitHub to a repo, from the calls Flo's tools made. */
+  const changes = () => hub.calls.filter(([m, p]) => m !== 'GET' && p !== '/graphql' && p !== '/orgs/acme/repos');
+  return { hub, wakes, flo, runs, registry, settings, ownership, call, save, say, look, theirs, post, changes, later: (ms: number) => { now += ms; }, close: () => server.close() };
+}
+type World = Awaited<ReturnType<typeof world>>;
+const cases = (name: string, who: string | undefined, body: (w: World) => Promise<void>) =>
+  test(name, async () => { const w = await world(who); try { await body(w); } finally { w.close(); } });
+
+/** A new product whose planned repo is already someone's: Flo stopped. */
+async function blocked(w: World) {
+  w.theirs();
+  assert.equal((await w.save('pat')).status, 201);
+  const seen = await w.look();
+  assert.deepEqual(seen.repoQuestion, { kind: 'exists', repo: 'acme/widget-shop' });
+  return seen;
+}
+const codeFor = async (w: World, as: Who = 'pat', id?: string): Promise<string> => (await w.say(as, { action: 'code' }, id)).body.proof.code;
+
+// ---- who may create product repos
+
+for (const [who, member, said] of [
+  [ANY, 201, null],
+  [ADMINS, 403, /^Your company lets only fleet admins create product repos .*Ask a fleet admin/],
+  [undefined, 403, /^Your company has not said yet who may create product repos.*A fleet admin answers that question in fleet setup/],
+] as const) {
+  cases(`the company's answer is ${who ?? 'not given'}: a product team ${member === 201 ? 'may' : 'may not'} have a repo created or protected, a fleet admin may, an agent may not`, who, async (w) => {
+    const existing = { name: 'Old Shop', kind: 'existing', repos: ['acme/old-shop'] };
+    const one = await w.save('pat');
+    const two = await w.save('pat', { ...existing, protectBranch: true });
+    for (const r of [one, two]) {
+      assert.equal(r.status, member, r.text);
+      if (said) { assert.equal(r.body.error, 'repo_creation_not_allowed'); assert.match(r.body.errors[0], said); }
+    }
+    if (said) {
+      assert.deepEqual([await w.registry.list(), w.wakes.length], [[], 0], 'nothing is saved and Flo is not woken');
+      // An existing repo that nobody asks to protect is onboarded as before.
+      assert.equal((await w.save('pat', existing)).status, 201);
+      const ctx = (await w.call('pat', 'GET', '/portal-api/guided-setup')).body;
+      assert.equal(ctx.repoCreation.allowed, false);
+      assert.match(ctx.repoCreation.message, said);
+    }
+    const admin = await w.save('boss', { name: 'Admin Shop', techLead: 'user:boss', pm: 'user:boss' });
+    assert.equal(admin.status, 201, admin.text);
+    assert.equal((await w.registry.get('admin-shop'))!.flowRun?.state, 'running');
+    for (const [method, path] of [['POST', '/portal-api/products'], ['POST', '/portal-api/products/admin-shop/repo']] as const) {
+      assert.equal((await w.call('agent', method, path, { name: 'Agent Shop', kind: 'new', action: 'retry' })).status, 403);
+    }
+  });
+}
+
+cases('the answer is asked again when Flo is started again, so a changed answer holds at once', ANY, async (w) => {
+  await blocked(w);
+  await w.settings.put({ repo_creation: { who: ADMINS } }, 'user:boss');
+  const before = w.wakes.length;
+  for (const body of [{ action: 'code' }, { action: 'check' }, { action: 'rename', repoName: 'other' }, { action: 'retry' }]) {
+    const r = await w.say('pat', body);
+    assert.deepEqual([r.status, r.body.error], [403, 'repo_creation_not_allowed'], JSON.stringify(body));
+  }
+  assert.equal(w.wakes.length, before);
+  assert.equal((await w.registry.get('widget-shop'))!.repoName, undefined);
+});
+
+test('the portal records who answered and when; the request cannot say it, and an unchanged answer keeps its record', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'answers-'));
+  for (const store of [new InMemoryAdminSettingsStore(), new FileAdminSettingsStore(dir)]) {
+    assert.deepEqual((await store.get()).repo_creation, { who: '', answered_by: '', answered_at: '' });
+    const first = (await store.put({ ...FLEET, repo_creation: { who: ANY, answered_by: 'user:someone', answered_at: '2001-01-01' } }, 'user:boss')).repo_creation;
+    assert.deepEqual([first.who, first.answered_by], [ANY, 'user:boss']);
+    assert.ok(Date.parse(first.answered_at) > Date.parse('2026-01-01'));
+    assert.deepEqual((await store.put({ ...FLEET, repo_creation: { who: ANY } }, 'user:other')).repo_creation, first);
+    assert.deepEqual((await store.put(FLEET, 'user:other')).repo_creation, first, 'left out: kept');
+    assert.equal((await store.put({ ...FLEET, repo_creation: { who: ADMINS } }, 'user:other')).repo_creation.answered_by, 'user:other');
+    await assert.rejects(store.put({ repo_creation: { who: 'everyone' } }, 'user:boss'), /must be any-product-team or fleet-admins/);
+    await assert.rejects(store.put({ repo_creation: ANY }, 'user:boss'), /must be an object/);
+  }
+});
+
+cases('only a fleet admin changes the answer', ANY, async (w) => {
+  assert.equal((await w.call('pat', 'PUT', '/portal-api/fleet-settings', { ...FLEET, repo_creation: { who: ADMINS } })).status, 403);
+  const r = await w.call('boss', 'PUT', '/portal-api/fleet-settings', { ...FLEET, repo_creation: { who: ADMINS } });
+  assert.deepEqual([r.status, r.body.settings.repo_creation.who, r.body.settings.repo_creation.answered_by], [200, ADMINS, 'user:boss']);
+});
+
+// ---- a new product's repo already exists
+
+cases('Flo stops before changing anything in a repo that is already there, and nothing about it is told', ANY, async (w) => {
+  const seen = await blocked(w);
+  assert.deepEqual([w.changes(), w.hub.boards, seen.product.repos], [[], [], []]);
+  assert.equal(seen.flowRun.state, 'failed');
+  assert.match(seen.flowRun.failure, /^A repo named acme\/widget-shop already exists, and Flo did not make it for Widget Shop, so nothing in it was changed\./);
+  assert.doesNotMatch(JSON.stringify(seen), /octo-admin|"web"|visibility/);
+  const page = (await w.call('pat', 'GET', '/ui/products/widget-shop')).text;
+  assert.match(page, /already exists, so Flo stopped.*href="\/ui\/setup\/product\?repo=widget-shop"/);
+  assert.equal((await w.say('outsider', { action: 'code' })).status, 404);
+});
+
+cases('the code an admin of the repo posts there proves it once; protection still takes its own yes', ANY, async (w) => {
+  for (const protect of [false, true]) {
+    const id = protect ? 'second-shop' : 'widget-shop', repo = `acme/${id}`;
+    w.theirs(repo);
+    await w.save('pat', { name: protect ? 'Second Shop' : 'Widget Shop' });
+    await w.look(id);
+    const code = await codeFor(w, 'pat', id);
+    assert.match(code, new RegExp(`^fleet-owner-${id}-[0-9a-f]{32}$`));
+    w.post(code, 'octo-admin', repo);
+    assert.equal((await w.say('pat', { action: 'check', protectBranch: protect }, id)).status, 200);
+    const wake = w.wakes.at(-1)!;
+    assert.doesNotMatch(JSON.stringify(wake), new RegExp(code), 'Flo is given the hash, never the code');
+    assert.equal(wake.onboarding.protectExisting, protect);
+    const { product, flowRun, repoQuestion } = await w.look(id);
+    assert.equal(flowRun.state, 'succeeded', flowRun.failure);
+    assert.equal(repoQuestion, null);
+    assert.deepEqual([product.repos, product.board], [[repo], 'acme/projects/7']);
+    assert.deepEqual([product.repoOwnership!.repo, product.repoOwnership!.provenBy, product.repoOwnership!.githubLogin, product.repoOwnership!.issue], [repo, 'user:pat', 'octo-admin', 5]);
+    assert.ok(Date.parse(product.repoOwnership!.provenAt));
+    assert.equal(product.branchProtected, protect);
+    assert.equal(Boolean(w.hub.repos[repo]!.rules), protect);
+    assert.deepEqual(w.hub.repos[repo]!.topics, ['web'], 'the repo is not marked as one Flo made');
+    assert.ok(!Object.keys(w.hub.files).some((f) => f.startsWith(repo) && f.includes('workflows')));
+    assert.doesNotMatch(JSON.stringify(product), new RegExp(code), 'the used code is not kept');
+    // Once only.
+    assert.equal(w.ownership.accept(id, repo, 'user:pat', { login: 'octo-admin', issue: 5, code }), null);
+  }
+});
+
+cases('a wrong code, a copy by someone without admin permission, and GitHub being down all leave the repo unproven', ANY, async (w) => {
+  await blocked(w);
+  const code = await codeFor(w);
+  const attempts: Array<[string, () => void]> = [
+    ['nothing posted', () => {}],
+    ['another code', () => w.post(code.slice(0, -4) + '0000')],
+    ['posted by someone who may only write', () => w.post(code, 'a-writer')],
+    ['GitHub is down', () => { w.post(code); w.hub.down = true; }],
+  ];
+  for (const [name, prepare] of attempts) {
+    prepare();
+    assert.equal((await w.say('pat', { action: 'check', protectBranch: true })).status, 200, name);
+    const { product, flowRun, repoQuestion } = await w.look();
+    // With GitHub down Flo cannot even try to create the repo, so she stops there; nothing is proven either way.
+    if (!w.hub.down) assert.deepEqual(repoQuestion, { kind: 'not-proven', repo: 'acme/widget-shop' }, name);
+    assert.equal(flowRun.state, 'failed', name);
+    assert.deepEqual([product.repos, product.repoOwnership, w.changes()], [[], undefined, []], name);
+    assert.doesNotMatch(JSON.stringify(flowRun), /octo-admin|a-writer/, name);
+  }
+  // The code still counts when GitHub is back.
+  w.hub.down = false;
+  await w.say('pat', { action: 'retry' });
+  await w.look();
+  assert.equal((await w.say('pat', { action: 'check' })).status, 200);
+  assert.equal((await w.look()).flowRun.state, 'succeeded');
+});
+
+cases('a code counts only for its own product, repo and person, and only in time', ANY, async (w) => {
+  await blocked(w);
+  w.theirs('acme/second-shop');
+  await w.save('pat', { name: 'Second Shop' });
+  await w.look('second-shop');
+  const wakes = w.wakes.length;
+  // For another product and repo.
+  await codeFor(w, 'pat', 'second-shop');
+  const none = await w.say('pat', { action: 'check' });
+  assert.deepEqual([none.status, none.body.error], [409, 'code_needed']);
+  const other = w.ownership.issue('second-shop', 'acme/widget-shop', 'user:pat').code;
+  const mine = await codeFor(w);
+  assert.equal(w.ownership.accept('widget-shop', 'acme/widget-shop', 'user:pat', { login: 'x', issue: 1, code: other }), null);
+  assert.equal(w.ownership.accept('widget-shop', 'acme/other', 'user:pat', { login: 'x', issue: 1, code: mine }), null);
+  // For another person on the same team.
+  assert.equal((await w.say('lee', { action: 'check' })).body.error, 'code_needed');
+  assert.equal(w.ownership.accept('widget-shop', 'acme/widget-shop', 'user:lee', { login: 'x', issue: 1, code: mine }), null);
+  // Expired.
+  w.later(CODE_LIFETIME_MS + 1);
+  assert.equal((await w.say('pat', { action: 'check' })).body.error, 'code_needed');
+  assert.equal(w.wakes.length, wakes, 'Flo is not woken for any of these');
+  // A new code replaces the earlier one.
+  const again = await codeFor(w);
+  await codeFor(w);
+  w.post(again);
+  await w.say('pat', { action: 'check' });
+  assert.equal((await w.look()).repoQuestion.kind, 'not-proven');
+});
+
+cases('a Flo who only says that it is proven, or that she used the repo, is not believed', ANY, async (w) => {
+  await blocked(w);
+  await codeFor(w);
+  const done = { repo: 'acme/widget-shop', repoExisted: true, board: 'acme/projects/7', sdlcCommit: '0123456789abcdef', branchProtected: true };
+  for (const ownership of [undefined, { proven: true, login: 'octo-admin', issue: 5, code: 'fleet-owner-widget-shop-' + '0'.repeat(32) }, { proven: true }]) {
+    w.flo.answer = () => ({ ...done, ownership });
+    await w.say('pat', { action: 'check' });
+    const { product, repoQuestion } = await w.look();
+    assert.deepEqual([product.repos, product.board, product.repoOwnership, repoQuestion.kind], [[], undefined, undefined, 'not-proven']);
+  }
+});
+
+cases('another repo name changes the repo everywhere and the product nowhere', ANY, async (w) => {
+  const before = (await blocked(w)).product;
+  for (const bad of ['', 'two words', 'acme/x', '..', 'shop.git', 'x'.repeat(101), 7]) {
+    assert.deepEqual((await w.say('pat', { action: 'rename', repoName: bad })).body.error, 'repo_name_invalid', String(bad));
+  }
+  // The new name is taken too: Flo stops again, and nothing changes there either.
+  w.theirs('acme/widget-app');
+  await w.say('pat', { action: 'rename', repoName: 'widget-app' });
+  assert.deepEqual((await w.look()).repoQuestion, { kind: 'exists', repo: 'acme/widget-app' });
+  assert.deepEqual(w.changes(), []);
+  assert.equal((await w.say('pat', { action: 'rename', repoName: 'Widget.App_2' })).status, 200);
+  const wake = w.wakes.at(-1)!;
+  assert.deepEqual([wake.onboarding.repoName, wake.onboarding.repo, wake.onboarding.boardTitle, wake.onboarding.ownership], ['Widget.App_2', 'acme/Widget.App_2', 'Widget Shop', undefined]);
+  assert.match(wake.onboarding.sdlcYaml, /repo: "?acme\/Widget\.App_2/);
+  assert.match(wake.onboarding.sdlcYaml, /scope_id: "?widget-shop/);
+  const { product, flowRun } = await w.look();
+  assert.equal(flowRun.state, 'succeeded', flowRun.failure);
+  assert.deepEqual([product.repos, product.repoName], [['acme/Widget.App_2'], 'Widget.App_2']);
+  assert.deepEqual([product.productId, product.name, product.team], [before.productId, before.name, before.team]);
+  assert.match(w.hub.files['acme/Widget.App_2/sdlc.yaml']!, /acme\/Widget\.App_2/);
+  assert.equal((await w.say('pat', { action: 'rename', repoName: 'third' })).status, 409, 'a product that has its repo keeps it');
+});
+
+cases('a repo Flo made for this product in an attempt that did not finish is still hers on the next', ANY, async (w) => {
+  w.hub.noBoards = true;
+  await w.save('pat');
+  let seen = await w.look();
+  assert.deepEqual([seen.flowRun.state, seen.repoQuestion], ['failed', null]);
+  assert.ok(w.hub.repos['acme/widget-shop'], 'the repo was made');
+  w.hub.noBoards = false;
+  assert.equal((await w.say('pat', { action: 'retry' })).status, 200);
+  seen = await w.look();
+  assert.equal(seen.flowRun.state, 'succeeded', seen.flowRun.failure);
+  assert.deepEqual([seen.product.repos, seen.product.branchProtected, seen.product.repoOwnership], [['acme/widget-shop'], true, undefined]);
+  // The mark is not given away: with it someone could pass a repo off as one Flo made.
+  const mark = w.ownership.mark('widget-shop');
+  assert.ok((w.hub.repos['acme/widget-shop']!.topics as string[]).includes(`fleet-made-${mark}`));
+  assert.doesNotMatch(JSON.stringify(seen), new RegExp(mark));
+  assert.notEqual(w.ownership.mark('second-shop'), mark);
+});
+
+cases('a repo another product has stays refused, whatever is proven', ANY, async (w) => {
+  await w.registry.register({ name: 'First Shop', kind: 'existing', repos: ['Acme/Widget-Shop'], techLead: 'user:zoe', pm: 'user:zoe' });
+  w.theirs();
+  await w.save('pat');
+  assert.equal(w.wakes.length, 0, 'Flo is not woken');
+  const seen = await w.look();
+  assert.deepEqual(seen.repoQuestion, { kind: 'claimed', repo: 'acme/widget-shop' });
+  assert.doesNotMatch(JSON.stringify(seen), /first-shop|First Shop|zoe/);
+  w.post(w.ownership.issue('widget-shop', 'acme/widget-shop', 'user:pat').code);
+  for (const body of [{ action: 'code' }, { action: 'check' }, { action: 'rename', repoName: 'widget-shop' }]) {
+    assert.equal((await w.say('pat', body)).body.error, 'repo_claimed', JSON.stringify(body));
+  }
+  assert.equal(w.wakes.length, 0);
+  // Another product claims the repo while the team is still proving it.
+  await w.say('pat', { action: 'rename', repoName: 'free-shop' });
+  assert.equal((await w.look()).flowRun.state, 'succeeded');
+});
+
+cases('while Flo is working nothing is decided again', ANY, async (w) => {
+  w.flo.working = true;
+  await w.save('pat');
+  for (const body of [{ action: 'rename', repoName: 'x' }, { action: 'retry' }]) assert.equal((await w.say('pat', body)).body.error, 'flow_running');
+  assert.equal((await w.say('pat', { action: 'code' })).body.error, 'nothing_to_decide');
+  assert.equal((await w.say('pat', { action: 'something' })).status, 409);
+  assert.equal(w.wakes.length, 1);
+});
+
+// ---- protecting an existing product's repo
+
+cases('a yes to protecting an existing repo waits until the repo is proven, for a fleet admin too', ANY, async (w) => {
+  w.theirs('acme/old-shop');
+  const saved = await w.save('boss', { name: 'Old Shop', kind: 'existing', repos: ['acme/old-shop'], pm: 'user:boss', techLead: 'user:pat', protectBranch: true });
+  assert.deepEqual([saved.status, saved.body.repoQuestion], [201, { kind: 'protect', repo: 'acme/old-shop' }]);
+  assert.equal(w.wakes[0]!.branchProtection, undefined);
+  assert.doesNotMatch(w.wakes[0]!.message, /protect/);
+  await w.look('old-shop');
+  const code = await codeFor(w, 'pat', 'old-shop');
+  await w.say('pat', { action: 'check' }, 'old-shop');
+  let seen = await w.look('old-shop');
+  assert.deepEqual([seen.repoQuestion.kind, seen.product.branchProtected, w.hub.repos['acme/old-shop']!.rules], ['not-proven', undefined, undefined]);
+  w.post(code, 'octo-admin', 'acme/old-shop');
+  await w.say('pat', { action: 'check' }, 'old-shop');
+  seen = await w.look('old-shop');
+  assert.equal(seen.flowRun.state, 'succeeded', seen.flowRun.failure);
+  assert.deepEqual([seen.repoQuestion, seen.product.branchProtected, seen.product.repoOwnership!.provenBy], [null, true, 'user:pat']);
+  assert.ok(w.hub.repos['acme/old-shop']!.rules);
+});
+
+cases('someone who said yes can still leave the repo as it is', ANY, async (w) => {
+  await w.save('pat', { name: 'Old Shop', kind: 'existing', repos: ['acme/old-shop'], protectBranch: true });
+  const r = await w.say('pat', { action: 'leave' }, 'old-shop');
+  assert.deepEqual([r.status, r.body.repoQuestion, r.body.product.branchProtectionYes], [200, null, undefined]);
+  assert.equal((await w.say('pat', { action: 'leave' }, 'old-shop')).status, 409);
+});
+
+cases('two people who look at the finished run at once both see it proven', ANY, async (w) => {
+  await blocked(w);
+  w.post(await codeFor(w));
+  await w.say('pat', { action: 'check' });
+  const seen = await Promise.all([w.look(), w.look(), w.look()]);
+  assert.deepEqual(seen.map((s) => s.flowRun.state), ['succeeded', 'succeeded', 'succeeded']);
+  assert.equal((await w.registry.get('widget-shop'))!.flowRun?.state, 'succeeded');
+});
+
+cases('a proof that no longer holds on GitHub can be given again', ANY, async (w) => {
+  await blocked(w);
+  w.post(await codeFor(w));
+  w.hub.noBoards = true;
+  await w.say('pat', { action: 'check' });
+  assert.equal((await w.look()).product.repoOwnership?.githubLogin, 'octo-admin', 'proven, though onboarding stopped later');
+  w.hub.noBoards = false;
+  // The issue is gone, so the earlier proof is not enough.
+  w.hub.issues = {};
+  await w.say('pat', { action: 'retry' });
+  assert.equal((await w.look()).repoQuestion.kind, 'not-proven');
+  w.hub.admins['acme/widget-shop'] = 'new-admin';
+  w.post(await codeFor(w), 'new-admin');
+  await w.say('pat', { action: 'check' });
+  const { product, flowRun } = await w.look();
+  assert.deepEqual([flowRun.state, product.repoOwnership?.githubLogin], ['succeeded', 'new-admin'], flowRun.failure);
+});
+
+// ---- the local stand-in, with no factory
+
+test('with no factory the stand-in stops at an existing repo as well, and can prove nothing', async () => {
+  const registry = new InMemoryProductRegistry();
+  const taken = new Set(['acme/widget-shop']);
+  const runner = new LocalFlowRunner({
+    registry,
+    repoCreator: { async createOrgRepo(_who, { org, name }) {
+      if (taken.has(`${org}/${name}`)) throw new AccessLayerError('repo_exists', 'exists', 409);
+      return { fullName: `${org}/${name}`, htmlUrl: '', defaultBranch: 'main', private: true, nodeId: 'R' };
+    } },
+    boardCreator: { createLinkedBoard: async () => ({ board: 'acme/projects/7', url: 'https://github.com/orgs/acme/projects/7' }) } as never,
+    firstCommit: { writeFirstCommit: async () => ({ sha: 'abc1234' }) } as never,
+    visibility: { canSeeRepo: async () => ({ canSee: true }) } as never,
+  });
+  const defaults = { github_org: 'acme', repo_name_rule: '{scope_id}', board_title_rule: '{name}' };
+  const authorization = { principal: 'user:pat', sessionId: 's' };
+  const start = async (more: object = {}) => runner.start({ product: (await registry.get('widget-shop'))!, authorization, defaults, ...more });
+  await registry.register({ name: 'Widget Shop', kind: 'new', repos: [], techLead: 'user:pat', pm: 'user:pat' });
+  await start();
+  assert.deepEqual(repoQuestion((await registry.get('widget-shop'))!), { kind: 'exists', repo: 'acme/widget-shop' });
+  await start({ proveOwnership: true });
+  assert.equal(repoQuestion((await registry.get('widget-shop'))!)?.kind, 'not-proven');
+  await registry.recordRepo('widget-shop', { repoName: 'widget-app' });
+  assert.equal((await start()).state, 'succeeded');
+  assert.deepEqual((await registry.get('widget-shop'))!.repos, ['acme/widget-app']);
+});
+
+// ---- kept on disk
+
+test('codes, marks and what was decided about a repo survive a restart, and the code itself is never written', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ownership-'));
+  const first = new RepoOwnership({ dataDir: dir });
+  const { code } = first.issue('widget-shop', 'acme/widget-shop', 'user:pat');
+  const mark = first.mark('widget-shop');
+  assert.doesNotMatch(readFileSync(join(dir, 'repo-ownership.json'), 'utf8'), new RegExp(code));
+  const again = new RepoOwnership({ dataDir: dir });
+  assert.equal(again.mark('widget-shop'), mark);
+  const record = again.accept('widget-shop', 'Acme/Widget-Shop', 'user:pat', { login: 'octo-admin', issue: 5, code })!;
+  assert.equal(record.repo, 'acme/widget-shop');
+  again.spend(record);
+  assert.equal(new RepoOwnership({ dataDir: dir }).open('widget-shop', 'acme/widget-shop', 'user:pat'), undefined, 'used');
+
+  const registry = new FileProductRegistry(dir);
+  await registry.register({ name: 'Widget Shop', kind: 'new', repos: [], techLead: 'user:pat', pm: 'user:pat' });
+  await registry.recordRepo('widget-shop', { repoName: 'widget-app', repoOwnership: record });
+  const kept = (await new FileProductRegistry(dir).get('widget-shop'))!;
+  assert.deepEqual([kept.repoName, kept.repoOwnership], ['widget-app', record]);
+});

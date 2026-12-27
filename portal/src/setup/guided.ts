@@ -131,6 +131,8 @@ export function configuredAppsText(apps: IdentityApp[]): string {
 
 export function fleetReadiness(settings: FleetAdminSettings, apps: IdentityApp[]): ReadinessItem[] {
   const missing = missingNewProductSettings(settings);
+  // Not needed by a fleet admin to create a product, but the company has to say it before any product team can.
+  if (!settings.repo_creation?.who) missing.push({ key: 'repo_creation.who', label: 'Who may create product repos (until it is answered, only fleet admins may)' });
   const configured = new Set(apps.map((a) => String(a.identity)));
   const withApp = FLEET_AGENTS.filter((a) => configured.has(a));
   const withoutApp = FLEET_AGENTS.filter((a) => !configured.has(a));

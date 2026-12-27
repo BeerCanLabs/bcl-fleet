@@ -5,7 +5,8 @@ import { randomUUID } from 'node:crypto';
 import type { BoardCreator, FirstCommitWriter, RepoCreator, RepoVisibilityChecker } from '../../../access/interface.ts';
 import type { FlowRunRecord, InMemoryProductRegistry, Product } from '../registry/product.ts';
 import type { NewProductDefaults } from './new-product.ts';
-import { onboardSavedNewProduct } from './new-product.ts';
+import { onboardSavedNewProduct, planNewProduct } from './new-product.ts';
+import { AccessLayerError } from '../../../access/errors.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
 
 export interface FlowRunAuthorization {
@@ -23,6 +24,8 @@ export interface StartFlowRunInput {
   product: Product;
   authorization: FlowRunAuthorization;
   defaults: NewProductDefaults;
+  /** Check the one-time code the signed-in person holds for the product's repo (setup/repo-ownership.ts). */
+  proveOwnership?: true;
 }
 
 export interface MapHandoffInput {
@@ -57,6 +60,11 @@ export class FlowRunError extends Error {
 function requireAuthorization(auth: FlowRunAuthorization): void {
   if (!auth.principal || !auth.sessionId)
     throw new FlowRunError('Starting a Flo run needs the signed-in person\'s factory authorization.');
+}
+
+/** Said when the planned repo is there and Flo did not make it for this product. It says nothing else about the repo. */
+export function repoExistsText(repo: string, name: string): string {
+  return `A repo named ${repo} already exists, and Flo did not make it for ${name}, so nothing in it was changed. If it is yours, prove it. Otherwise use another repo name.`;
 }
 
 /** Test double and local harness: records the start and, for a brand-new product, lets Flo create the repo and board. */
@@ -103,6 +111,21 @@ export class LocalFlowRunner implements FlowRunner {
       return failed;
     }
 
+    // The stand-in cannot read GitHub, so nothing is proven and nothing is changed.
+    const plan = input.product.kind === 'new'
+      ? planNewProduct(input.defaults, { name: input.product.name, scope_id: input.product.productId, repo_name: input.product.repoName }) : null;
+    const planned = plan?.configured ? { planned: { org: plan.org!, repo: plan.repo!, boardTitle: plan.boardTitle! } } : {};
+    const stop = async (stopped: string, failure: string): Promise<FlowRunRecord> => {
+      const failed: FlowRunRecord = {
+        runId, state: 'failed', progress: 'Flo could not finish onboarding.', failure, startedBy, purpose: 'onboarding', onboarding: { ...planned, report: { stopped } },
+      };
+      await this.registry.recordFlowRun(input.product.productId, failed);
+      return failed;
+    };
+    if (input.proveOwnership) {
+      return stop('ownership_not_proven', 'This portal is not pointed at a factory, so Flo cannot ask GitHub who owns the repo. It is not proven, and nothing was changed.');
+    }
+
     try {
       if (input.product.kind === 'new') {
         const out = await onboardSavedNewProduct({
@@ -136,6 +159,8 @@ export class LocalFlowRunner implements FlowRunner {
       await this.registry.recordFlowRun(input.product.productId, done);
       return done;
     } catch (err) {
+      if (err instanceof AccessLayerError && err.code === 'repo_exists' && plan?.repo) return stop('repo_exists', repoExistsText(plan.repo, input.product.name));
+      if (err instanceof AccessLayerError && err.code === 'repo_claimed') return stop('repo_claimed', err.message);
       const message = err instanceof Error ? err.message : 'Flo run failed';
       const failed: FlowRunRecord = {
         runId, state: 'failed', progress: 'Flo could not finish onboarding.', failure: message, startedBy,

@@ -26,6 +26,12 @@ const GOOD = 'Done. Repo, board and sdlc.yaml are in place.\n\n```json\n' +
   JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', board: 'example-org/projects/7', boardUrl: 'https://github.com/orgs/example-org/projects/7', sdlcCommit: SHA } }) +
   '\n```\n';
 
+/** The repo was proven to be the team's before (test/repo-ownership.test.ts covers how). */
+const proof = (repo: string) => ({
+  repo, provenBy: 'user:pat.po', githubLogin: 'octo-admin', issue: 7, provenAt: '2026-12-27T01:00:00.000Z',
+  codeSha256: 'a'.repeat(64), issuedAt: '2026-12-27T00:00:00.000Z', expiresAt: '2026-12-28T00:00:00.000Z',
+});
+
 interface Fake { wakes: Array<Record<string, any>>; run: Record<string, unknown> }
 
 async function setup(wakeState = 'STARTING') {
@@ -88,7 +94,7 @@ test('the wake input carries the onboarding Flo needs, computed from fleet confi
   assert.equal(doc.product.backlog.board, SDLC_BOARD_PLACEHOLDER);
   assert.equal(doc.product.scope_id, 'brand-new-notes');
   assert.match(input.message, /onboard-product skill/);
-  assert.match(input.message, /create_product_repo \(.*base_branch: baseBranch\).*then create_linked_board.*then commit_sdlc_yaml/);
+  assert.match(input.message, /create_product_repo \(.*base_branch: baseBranch, mark, ownership\).*then create_linked_board.*then commit_sdlc_yaml/);
   assert.match(input.message, /"onboarding": \{"repo"/);
   assert.equal(input.fleetConfiguration.github_org, 'example-org');
 });
@@ -170,6 +176,7 @@ test('a repo other than the planned one is refused plainly, naming both, and is 
 
 test('the planned repo matches without case, and the plan is kept on the run record', async () => {
   const s = await setup();
+  await s.registry.recordRepo(s.product.productId, { repoOwnership: proof('example-org/brand-new-notes') });
   const { flow, product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'Example-Org/Brand-New-Notes', repoExisted: true, board: 'Example-Org/projects/7', sdlcCommit: SHA } }) });
   assert.equal(flow.state, 'succeeded', flow.failure);
   assert.deepEqual(flow.onboarding?.planned, { org: 'example-org', repo: 'example-org/brand-new-notes', boardTitle: 'Brand New Notes board' });
@@ -286,9 +293,11 @@ test('an existing product: only a yes sends Flo the protection request, and what
   ] as const) {
     const s = await setup();
     const product = await s.registry.register({ name: 'Widget Shop', kind: 'existing', repos: ['example-org/widget-shop'], techLead: 'user:pat.po', pm: 'user:pat.po', branchProtectionYes: yes });
+    await s.registry.recordRepo(product.productId, { repoOwnership: proof(yes.repo) });
+    Object.assign(product, await s.registry.get(product.productId));
     await s.runner.start({ product, authorization: s.auth, defaults: DEFAULTS });
     const input = s.fake.wakes[0]!.input;
-    assert.deepEqual(input.branchProtection, yes);
+    assert.deepEqual(input.branchProtection, { ...yes, ownership: { code_sha256: 'a'.repeat(64), issued_at: '2026-12-27T00:00:00.000Z', expires_at: '2026-12-28T00:00:00.000Z' } });
     assert.match(input.message, /user:pat\.po also said yes in the portal to protecting the default branch of example-org\/widget-shop\. Call protect_default_branch/);
     assert.equal(input.onboarding, undefined);
     s.fake.run = { runId: 'run-1', state: 'DONE', result: JSON.stringify({ onboarding: report }) };

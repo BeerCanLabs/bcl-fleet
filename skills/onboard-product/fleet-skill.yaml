@@ -5,41 +5,44 @@ needs:
   access:
     # Flo's own GitHub App, through the factory's gatekeeper-egress. Creating a repo needs Administration (write) on
     # the organization; creating and linking a board needs Organization projects (write).
+    # Issues (read) is for the one-time code that proves whose an existing repo is.
     # The starter workflow needs Workflows (write); without it the tool says the workflow was not added.
-    github: { permissions: { administration: write, organization_projects: write, contents: write, workflows: write, metadata: read } }
+    github: { permissions: { administration: write, organization_projects: write, contents: write, workflows: write, issues: read, metadata: read } }
     secrets: []
   models: none
 tools:
-  create_product_repo:  { inputs: { required: [org, name, visibility], optional: [description, template, base_branch, dryRun] }, outputs: { required: [ok, existed, repo], optional: [note] } }
-  create_linked_board:  { inputs: { required: [org, repo, title], optional: [columns, template_project, dryRun] }, outputs: { required: [ok, existed, board] } }
-  commit_sdlc_yaml:     { inputs: { required: [repo, content, message], optional: [branch, board, protect_existing, dryRun] }, outputs: { required: [ok, unchanged, commit, workflow, protection] } }
-  protect_default_branch: { inputs: { required: [repo, confirmed_by], optional: [dryRun] }, outputs: { required: [ok, repo, protection] } }
+  create_product_repo:  { inputs: { required: [org, name, visibility, mark], optional: [description, template, base_branch, ownership, dryRun] }, outputs: { required: [ok, existed, repo, ownership], optional: [note] } }
+  create_linked_board:  { inputs: { required: [org, repo, title, mark], optional: [columns, template_project, ownership, dryRun] }, outputs: { required: [ok, existed, board] } }
+  commit_sdlc_yaml:     { inputs: { required: [repo, content, message, mark], optional: [branch, board, protect_existing, ownership, dryRun] }, outputs: { required: [ok, unchanged, commit, workflow, protection] } }
+  protect_default_branch: { inputs: { required: [repo, confirmed_by, ownership], optional: [dryRun] }, outputs: { required: [ok, repo, ownership, protection] } }
 order:
-  - create_product_repo with onboarding.org, onboarding.repoName, onboarding.visibility, onboarding.description, onboarding.template and base_branch onboarding.baseBranch
-  - create_linked_board with onboarding.org, the repo's fullName, onboarding.boardTitle, onboarding.boardColumns and onboarding.boardTemplate
-  - commit_sdlc_yaml with the repo's fullName, onboarding.baseBranch, onboarding.sdlcYaml unchanged, onboarding.commitMessage and the board's board
-  - end the final answer with one fenced json block {"onboarding": {"repo", "repoExisted", "board", "boardUrl", "sdlcCommit", "branchProtected"}} from the three results; branchProtected is protection.protected; when it is false, say so above the block with protection.reason, and when workflow.added is false, say workflow.reason there too
+  - create_product_repo with onboarding.org, onboarding.repoName, onboarding.visibility, onboarding.description, onboarding.template, base_branch onboarding.baseBranch, and onboarding.mark and onboarding.ownership unchanged
+  - create_linked_board with onboarding.org, the repo's fullName, onboarding.boardTitle, onboarding.boardColumns, onboarding.boardTemplate, and the same mark and ownership
+  - commit_sdlc_yaml with the repo's fullName, onboarding.baseBranch, onboarding.sdlcYaml unchanged, onboarding.commitMessage, the board's board, protect_existing onboarding.protectExisting, and the same mark and ownership
+  - 'end the final answer with one fenced json block {"onboarding": {"repo", "repoExisted", "board", "boardUrl", "sdlcCommit", "branchProtected", "ownership"}} from the three results; ownership is the one create_product_repo returned, unchanged; branchProtected is protection.protected; when it is false, say so above the block with protection.reason, and when workflow.added is false, say workflow.reason there too'
 rules:
   - use only the values in the wake's onboarding object; never invent a repo name, board title, column or sdlc.yaml line
   - pass onboarding.sdlcYaml to commit_sdlc_yaml exactly as given; the tool replaces __board__ with the board
-  - a tool that answers ok false stops onboarding; report its reason plainly and do not report that step as done
+  - 'a tool that answers ok false stops onboarding; report its reason plainly, do not report that step as done, and end with {"onboarding": {"repo", "stopped": the tool''s error, "ownership": the one create_product_repo returned, or null}}'
+  - pass mark and ownership exactly as the wake gives them; when the wake has no ownership, leave it out and never make one up
+  - a repo Flo did not make for this product is left alone (repo_exists) until its ownership is proven (ownership_not_proven otherwise); never look for another way in, and never repeat what an issue says
   - never report a repo, board or commit a tool did not return
-  - calling a tool again is safe: an existing repo (with a note that Flo did not create it), a board already linked to the repo with that title, or an identical sdlc.yaml is returned as it is
+  - 'calling a tool again is safe: a repo Flo made for this product in an earlier try, a board already linked to the repo with that title, or an identical sdlc.yaml is returned as it is'
   - a board that is not linked to the repo is never touched, even with the same title; a new board is made, created already linked
   - a repo that already exists and more people can see than were asked for (public when private was asked) is refused (repo_visibility_mismatch)
   - a template board is copied once; a copy left unlinked (same title, no repo, no item) is linked on the next try
   - the default branch is called protected only when protection.protected is true; never claim it otherwise, and never work around a refusal
-  - never set protect_existing unless a person said yes, in their own words, to protecting that repo's default branch; an existing repo is otherwise left as it is
-  - an existing product's wake holds branchProtection only when a person said yes in the Product Portal; then call protect_default_branch with its repo and confirmedBy, unchanged. Without it, never call that tool
+  - never set protect_existing unless onboarding.protectExisting is true, which means a person said yes in the Product Portal to protecting that repo's default branch; an existing repo is otherwise left as it is
+  - an existing product's wake holds branchProtection only when a person said yes in the Product Portal; then call protect_default_branch with its repo, confirmedBy and ownership, unchanged. Without it, never call that tool
   - a different sdlc.yaml already in the repo is never overwritten (sdlc_yaml_exists); a person who owns the repo decides
   - a repo whose default branch is not the base branch is reported (base_branch_mismatch) and nothing is committed to a branch that does not exist (branch_not_found)
 side_effects:
   - creates a repo in the organization (POST /orgs/{org}/repos, or POST /repos/{template}/generate)
   - creates or copies a Projects v2 board, sets its Status options, links it to the repo
   - commits sdlc.yaml to the repo (PUT /repos/{repo}/contents/sdlc.yaml)
-  - marks a repo it creates with the topic fleet-created (PUT /repos/{repo}/topics)
+  - marks a repo it creates with the topics fleet-created and fleet-made-<mark> (PUT /repos/{repo}/topics)
   - in a repo it created, adds .github/workflows/test.yml when the repo has no workflow (PUT /repos/{repo}/contents/.github/workflows/test.yml)
   - then creates the ruleset fleet-default-branch on the default branch of a repo it created, or of another repo with protect_existing (POST /repos/{repo}/rulesets)
-idempotency: a repo name that already exists is read and returned with existed true and a note; a board with the same title linked to the repo is reused; an identical sdlc.yaml is not committed again
-errors: [input_invalid, not_confirmed, github_not_configured, github_unreachable, app_cannot_create_repos, template_not_found, repo_not_created, base_branch_mismatch, repo_visibility_mismatch, branch_not_found, sdlc_yaml_exists, repo_not_found, app_cannot_use_boards, board_not_created, board_not_linked, app_cannot_write, commit_refused, commit_conflict, secret_rejected, github_failed]
+idempotency: a repo of that name with this product's mark is read and returned with a note; any other needs proof of ownership; a board with the same title linked to the repo is reused; an identical sdlc.yaml is not committed again
+errors: [input_invalid, not_confirmed, repo_exists, ownership_not_proven, repo_not_marked, github_not_configured, github_unreachable, app_cannot_create_repos, template_not_found, repo_not_created, base_branch_mismatch, repo_visibility_mismatch, branch_not_found, sdlc_yaml_exists, repo_not_found, app_cannot_use_boards, board_not_created, board_not_linked, app_cannot_write, commit_refused, commit_conflict, secret_rejected, github_failed]
 reference_implementation: access/create-repo.ts, access/create-board.ts, access/first-commit.ts (the portal's local stand-in)

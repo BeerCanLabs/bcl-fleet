@@ -11,6 +11,7 @@ import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
+import { InMemoryAdminSettingsStore } from '../src/admin/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { ROUTES, matchRoute, type RouteRule } from '../src/access-policy.ts';
 import { AGENT_HEADER, AgentCredentials, agentCredentialsFromEnv } from '../src/agent-credential.ts';
@@ -31,8 +32,11 @@ let requestId = '';
 
 before(async () => {
   registry = new InMemoryProductRegistry();
+  const adminSettings = new InMemoryAdminSettingsStore();
+  await adminSettings.put({ repo_creation: { who: 'any-product-team' } }, 'fleet.admin');
   server = createPortal({
     registry,
+    adminSettings,
     configs: new InMemoryConfigStore(),
     apps: [],
     inspector: unconfiguredInspector,

@@ -7,18 +7,18 @@ board columns, board template, base branch and the exact `sdlc.yaml` text. Flo d
 
 Flo calls the tools in this order:
 
-1. `create_product_repo` `{org, name, visibility, description, template?, base_branch?}`: `POST /orgs/{org}/repos`
+1. `create_product_repo` `{org, name, visibility, description, template?, base_branch?, mark, ownership?}`: `POST /orgs/{org}/repos`
    (with `auto_init: true`, so the default branch exists), or `POST /repos/{template}/generate` when a template repo
-   is set. A repo of that name that already exists is read and returned with `existed: true` and a note saying Flo
-   did not create it. A repo more people can see than were asked for, such as a public one when private was asked,
+   is set. A repo of that name that Flo did not make for this product stops onboarding (`repo_exists`) unless `ownership`
+   proves that it is the team's (`existed: true`). A repo more people can see than were asked for, such as a public one when private was asked,
    is refused (`repo_visibility_mismatch`). When the repo's default branch is not `base_branch`, it answers `base_branch_mismatch` plainly.
-2. `create_linked_board` `{org, repo, title, columns[], template_project?}`: reuses a board with that title only when
+2. `create_linked_board` `{org, repo, title, columns[], template_project?, mark, ownership?}`: reuses a board with that title only when
    it is already linked to the repo (`existed: true`). Otherwise it creates one already linked to the repo (or copies
    the template board and links it). Before copying, it looks for a copy an earlier try left unlinked: an open board of
    the organization with that title, no linked repo and no item. Otherwise a board elsewhere in the org with the same
    title is never touched. It sets the
    Status options to the columns; options that stay keep their ids.
-3. `commit_sdlc_yaml` `{repo, branch, content, message, board}`: writes `sdlc.yaml` with
+3. `commit_sdlc_yaml` `{repo, branch, content, message, board, mark, ownership?, protect_existing?}`: writes `sdlc.yaml` with
    `PUT /repos/{repo}/contents/sdlc.yaml`. The portal writes `__board__` where the board goes, because the board does
    not exist yet when the portal builds the file; the tool puts the board (`org/projects/N`) there. An identical file
    is left alone and the commit that wrote it is returned. A different `sdlc.yaml` already in the repo is never
@@ -34,16 +34,31 @@ Flo calls the tools in this order:
    branch, ruleset, reason}`. When the GitHub plan or the app's permission does not allow a ruleset, `protected` is
    false and `reason` says so. Pull requests cannot merge until a workflow reports a check named `test`.
 
-**A repo that already existed** gets no workflow and no protection. `protection.protected` then only says whether the
-rules above are already in force. Flo passes `protect_existing: true` only when a person said yes to protecting that
-repo. Flo sets the topic `fleet-created` on a repo when it creates it, so a second try after a failure still knows the
-repo is new. A repo without that topic counts as an existing one.
+## Whose repo it is
+
+Every tool that changes a repo first finds out whose it is, and changes nothing otherwise.
+
+- **Made by Flo for this product.** She sets the topics `fleet-created` and `fleet-made-<mark>` on a repo when she creates
+  it. `mark` is the product's own random value from the portal, so a second try after a failure still knows the repo, and
+  another product's repo is not taken for this one's.
+- **Proven to be the team's.** The wake holds `ownership: {code_sha256, issued_at, expires_at}` when a person asked the
+  portal to check a one-time code. The tool reads the repo's issues, newest first, for one that holds the code with that
+  hash, opened between those times and never edited, and asks GitHub whether its author, a person, has admin permission on
+  the repo. It answers `ownership: {proven, login, issue, code}`. The portal compares the code, which Flo was never given,
+  with its own. Nothing else an issue says is passed on.
+- **Anyone else's.** `repo_exists`, or `ownership_not_proven` when the check found no such issue or GitHub could not be
+  asked. The answer says nothing else about the repo.
+
+A proven repo gets no workflow. `protection.protected` then only says whether the rules above are already in force, unless
+the portal set `protectExisting`: a person also said yes to protecting it, and Flo passes `protect_existing: true`.
 
 Flo then ends its final answer with one fenced json block:
 
 ```json
-{"onboarding": {"repo": "acme/acme-widgets", "repoExisted": false, "board": "acme/projects/7", "boardUrl": "https://github.com/orgs/acme/projects/7", "sdlcCommit": "<sha>", "branchProtected": true}}
+{"onboarding": {"repo": "acme/acme-widgets", "repoExisted": false, "board": "acme/projects/7", "boardUrl": "https://github.com/orgs/acme/projects/7", "sdlcCommit": "<sha>", "branchProtected": true, "ownership": null}}
 ```
+
+When a tool stopped onboarding, the block is `{"onboarding": {"repo", "stopped", "ownership"}}` with the tool's error code.
 
 The portal records onboarding as done only when that block names the repo, the board and the commit. Otherwise the
 product's Flo run is failed with a plain reason, such as "Flo's run r1 in the factory finished, but no repo was
@@ -51,8 +66,9 @@ created for Acme Widgets.", and the fleet admin can start Flo again. Every tool 
 picks up where the last run stopped.
 
 **An existing product.** When someone enables an existing product in the portal, the chat asks whether to protect the repo's
-default branch. Only after a yes does the wake hold `branchProtection: {repo, confirmedBy, confirmedAt}`, and Flo calls
-`protect_default_branch` `{repo, confirmed_by}`, which adds the ruleset above and changes nothing else.
+default branch. Only after a yes, and with the repo's ownership to check as above, does the wake hold
+`branchProtection: {repo, confirmedBy, confirmedAt, ownership}`, and Flo calls `protect_default_branch` `{repo, confirmed_by,
+ownership}`, which adds the ruleset above and changes nothing else.
 
 ## How the tools reach GitHub
 
@@ -65,10 +81,11 @@ or prints a GitHub token. Calls time out after 20 seconds.
 
 Flo's GitHub App needs, on the organization:
 
-- **Administration (write)**, to create repos, set their topic and the default branch ruleset. Without it: "Flo's GitHub App cannot create repos in {org}: it needs
+- **Administration (write)**, to create repos, set their topics and the default branch ruleset. Without it: "Flo's GitHub App cannot create repos in {org}: it needs
   Administration (write) there."
 - **Organization projects (write)**, to create and link the board.
 - **Contents (write)**, to commit `sdlc.yaml`.
+- **Issues (read)** and Metadata (read), to check who posted a one-time code.
 - **Workflows (write)**, to add the starter workflow. New apps ask for it. An app that already exists
   needs it added by the person who manages the app and accepted by the organization's owner, both on GitHub. Without it
   everything else is done, and the answer says the workflow was not added and how to fix that.

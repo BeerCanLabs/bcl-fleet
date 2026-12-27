@@ -92,8 +92,8 @@ function page(mode: 'fleet' | 'product' = 'fleet') {
 // ---------------------------------------------------------------- the portal and the chat
 
 type OrgItem = { id: string; label: string; state: string; detail: string };
-async function startChat(opts: { products?: boolean; saved?: Record<string, unknown>; stored?: (settings: unknown) => unknown; orgAccess?: (org: string) => OrgItem; githubApps?: () => unknown; fleetBudget?: (method: string, body: unknown) => { status: number; body: unknown }; mode?: 'fleet' | 'product'; admin?: boolean; search?: string; storedRaw?: Record<string, string>; flowRunner?: FlowRunner; flowRun?: () => Omit<FlowRunRecord, 'startedBy'> } = {}) {
-  const registry = new InMemoryProductRegistry();
+async function startChat(opts: { products?: boolean; saved?: Record<string, unknown>; stored?: (settings: unknown) => unknown; orgAccess?: (org: string) => OrgItem; githubApps?: () => unknown; fleetBudget?: (method: string, body: unknown) => { status: number; body: unknown }; mode?: 'fleet' | 'product'; admin?: boolean; search?: string; storedRaw?: Record<string, string>; flowRunner?: FlowRunner; flowRun?: () => Omit<FlowRunRecord, 'startedBy'>; registry?: InMemoryProductRegistry } = {}) {
+  const registry = opts.registry ?? new InMemoryProductRegistry();
   const settings = new InMemoryAdminSettingsStore();
   if (opts.saved) await settings.put(opts.saved as never, 'user:admin');
   if (opts.products) await registry.register({ name: 'Widget Shop', repos: ['acme/widget-shop'], techLead: 'user:admin', pm: 'user:admin', owner: 'user:admin' }, 1);
@@ -201,6 +201,12 @@ test('the fleet chat asks only what the fleet can\'t decide, shows its defaults 
     // The org is checked through the factory; with no factory, access is not claimed.
     assert.ok(c.calls.includes('GET /portal-api/github-org-access?org=acme'), c.calls.join('\n'));
     assert.ok(c.messages().some((m) => /I can't confirm that the fleet can reach acme yet: this portal is not pointed at a factory/.test(m)), c.messages().join('\n'));
+    // The company's own rule: both answers are offered alike, and none is suggested.
+    assert.match(c.lastSaid(), /^Who at your company may create product repos\?/);
+    assert.deepEqual(c.chipLabels(), ['Any product team', 'Fleet admins only']);
+    assert.ok(c.chipEls().every((x) => x.className === 'chip'), 'neither answer is marked');
+    assert.doesNotMatch(c.lastSaid(), /recommend|suggest/i);
+    await c.click('Any product team');
     assert.match(c.lastSaid(), /Where does a new product's backlog live\?/);
     await c.click('GitHub Projects');
     // DRAFT is required: the chat never asks whether the company uses it, only for the drafting table.
@@ -252,6 +258,8 @@ test('the fleet chat asks only what the fleet can\'t decide, shows its defaults 
     assert.equal(saved.company_name, 'Acme');
     assert.equal(saved.new_product.github_org, 'acme');
     assert.equal(saved.new_product.repo_name_rule, 'app-{scope_id}');
+    assert.deepEqual([saved.repo_creation.who, saved.repo_creation.answered_by], ['any-product-team', 'user:admin']);
+    assert.ok(Date.parse(saved.repo_creation.answered_at));
     // A setting equal to its fleet default is saved empty, so a later change to the defaults reaches this fleet;
     // the server fills it on read.
     assert.equal(saved.cloud.environment, '');
@@ -288,6 +296,7 @@ test('a drafting table DRAFT is already installed in is named instead of the pro
     await c.click('Google Cloud (GCP)');
     await c.click('us-central1');
     await c.fill('widget-co');
+    await c.click('Fleet admins only');
     await c.click('Jira');
     assert.match(c.lastSaid(), /I suggest widget-co\/widget-co-drafting-table\. If DRAFT is already installed in another repo, name that one instead\./);
     assert.equal(c.chipLabels()[0], 'Use "widget-co/widget-co-drafting-table"');
@@ -381,6 +390,7 @@ const savedFleet = {
   cloud: { target: 'aws', region: 'us-east-1', environment: '' },
   new_product: { github_org: 'acme', backlog_tool: 'github' },
   draft: { answer: 'want-to-adopt', drafting_table: 'acme/acme-drafting-table' },
+  repo_creation: { who: 'fleet-admins' },
 };
 const recapOf = (c: Awaited<ReturnType<typeof startChat>>) => c.recap().textContent;
 const change = async (c: Awaited<ReturnType<typeof startChat>>, key: string) => {
@@ -472,6 +482,7 @@ const complete = {
     board_columns: ['Backlog', 'Ready', 'In progress', 'In review', 'Done'], board_template_project: '', jira_project_key_rule: '',
   },
   draft: { answer: 'already-adopted', drafting_table: 'acme/drafting-table' },
+  repo_creation: { who: 'any-product-team' },
 };
 
 test('fleet setup, once ready, offers product onboarding as its own screen and asks no product questions', async () => {
@@ -748,7 +759,7 @@ for (const [answer, protect] of [['Yes, protect it', true], ['No, leave it as it
   test(`an existing repo: the chat says what protection changes, and "${answer}" is what is saved`, async () => {
     const c = await atRepo();
     try {
-      assert.match(c.lastSaid(), /^Should Flo protect the default branch of acme\/pantry\?.*pull request with one approval.*A check named test must pass.*no pull request can merge.*No force push.*If you say no, Flo changes no rules/s);
+      assert.match(c.lastSaid(), /^Should Flo protect the default branch of acme\/pantry\?.*pull request with one approval.*A check named test must pass.*no pull request can merge.*No force push.*If you say no, Flo changes no rules.*prove that the repo is yours/s);
       assert.deepEqual(c.chipLabels(), ['Yes, protect it', 'No, leave it as it is']);
       await c.click(answer);
       assert.match(await pickPeopleAndSave(c), new RegExp(`Protect the default branch${protect ? 'Yes' : 'No'} Change`));
@@ -808,4 +819,117 @@ test('the chat asks who may reach an AWS environment, refuses what Thanos refuse
     assert.deepEqual((await readEnvironment(process.env.BCL_FLEET_STATE_DIR!, 'widget-shop'))?.allowedFrom, ['10.0.0.0/8', '203.0.113.7/32', '198.51.100.0/24']);
     assert.ok(!again.messages().some((m) => /One thing is left/.test(m)));
   } finally { again.close(); delete process.env.BCL_FLEET_STATE_DIR; }
+});
+
+// Who may create product repos (docs/guided-setup.md, "Who may create product repos").
+test('with only who may create product repos unanswered, fleet setup asks just that and the recap says who answered', async () => {
+  const { repo_creation: _r, ...unanswered } = complete;
+  const c = await startChat({ saved: unanswered });
+  try {
+    assert.match(c.lastSaid(), /^Who at your company may create product repos\?/);
+    await c.click('Fleet admins only');
+    assert.match(recapOf(c), /Who may create product reposFleet admins only Change/);
+    c.recap().querySelector('button.save')!.click();
+    await c.settle();
+    assert.equal((await c.settings.get()).repo_creation.who, 'fleet-admins');
+    await c.click('Change fleet configuration');
+    for (const label of [/^Keep "Acme"/, /^Keep "AWS"/, /^Keep "us-east-1"/, /^Keep "acme"/, /^Keep "Fleet admins only"/, /^Keep "GitHub/, /^Keep "acme/]) await c.click(label);
+    assert.match(recapOf(c), /Fleet admins only \(answered by user:admin on \d{4}-\d\d-\d\d\)/);
+  } finally { c.close(); }
+});
+
+test('a product team the company does not let create repos is told so, and is not asked about protection', async () => {
+  const saved = { ...complete, repo_creation: { who: 'fleet-admins' } };
+  const session = (kind: string) => ({ 'portal-product-setup:user:admin': JSON.stringify({ ...JSON.parse(oldProductSession), a: { ...JSON.parse(oldProductSession).a, kind } }) });
+  const fresh = await startChat({ mode: 'product', admin: false, saved, storedRaw: session('new') });
+  try {
+    assert.match(fresh.lastSaid(), /^Your company lets only fleet admins create product repos.*Ask a fleet admin/s);
+    assert.deepEqual(fresh.chipLabels(), ['Use an existing repo instead']);
+  } finally { fresh.close(); }
+  const flowRun = () => ({ runId: 'run-1', state: 'succeeded' as const, progress: 'x' });
+  const old = await startChat({ mode: 'product', admin: false, saved, flowRun, storedRaw: session('existing') });
+  try {
+    await old.fill('acme/pantry');
+    assert.ok(old.messages().some((m) => /^Flo leaves the branch rules of acme\/pantry as they are\. Your company lets only fleet admins/.test(m)), old.messages().join('\n'));
+    assert.doesNotMatch(old.p.log.textContent, /Should Flo protect/);
+    assert.match(await pickPeopleAndSave(old), /Protect the default branchNo Change/);
+    assert.equal(savedProduct(old).protectBranch, false);
+  } finally { old.close(); }
+});
+
+// A new product's repo already exists (docs/guided-setup.md). test/repo-ownership.test.ts covers what the server does.
+/** Flo as the portal records her: she stops at a repo named "pantry" until it is proven, and makes any other. */
+function stoppingFlow() {
+  const starts: Array<{ prove: boolean; repoName: string; protect: boolean }> = [];
+  let registry: InMemoryProductRegistry;
+  const runner: FlowRunner = {
+    async start(input) {
+      const p = input.product, repoName = p.repoName ?? p.productId, prove = input.proveOwnership === true;
+      starts.push({ prove, repoName, protect: Boolean(p.branchProtectionYes) });
+      const stop = repoName === 'pantry' && !prove;
+      const run: FlowRunRecord = {
+        runId: `run-${starts.length}`, state: stop ? 'failed' : 'succeeded', progress: stop ? 'Stopped.' : `Flo onboarded ${p.name} on acme/${repoName}.`, startedBy: input.authorization.principal,
+        ...(stop ? { failure: 'A repo named acme/pantry already exists.' } : {}), purpose: 'onboarding',
+        onboarding: { planned: { org: 'acme', repo: `acme/${repoName}`, boardTitle: p.name }, ...(stop ? { report: { stopped: 'repo_exists' } } : {}) },
+      };
+      await registry.recordFlowRun(p.productId, run);
+      return run;
+    },
+  };
+  return { starts, runner, use: (r: InMemoryProductRegistry) => { registry = r; } };
+}
+async function atExistingRepo() {
+  const flow = stoppingFlow();
+  const kept = JSON.parse(oldProductSession) as { a: Record<string, unknown>; step: string };
+  Object.assign(kept.a, { kind: 'new', plannedRepo: 'acme/pantry', techLead: 'user:admin', pm: 'user:admin' });
+  kept.step = 'recap';
+  const c = await startChat({ mode: 'product', admin: false, saved: complete, flowRunner: flow.runner, storedRaw: { 'portal-product-setup:user:admin': JSON.stringify(kept) } });
+  flow.use(c.registry);
+  c.recap().querySelector('button.save')!.click();
+  await c.settle();
+  assert.match(c.lastSaid(), /^A repo named acme\/pantry already exists\. Flo changed nothing in it\..*prove it.*another name\. The product's own name and ID stay/s);
+  assert.deepEqual(c.chipLabels(), ["It's ours", 'Use another name']);
+  return { c, starts: flow.starts };
+}
+
+test('"It\'s ours": the chat gives a code, says who posts it where, and asks about protection before the check', async () => {
+  const { c, starts } = await atExistingRepo();
+  try {
+    await c.click("It's ours");
+    assert.match(c.lastSaid(), /fleet-owner-pantry-[0-9a-f]{32}.*admin permission on acme\/pantry opens a new issue there.*works once, only for this product, this repo and you/s);
+    await c.click("It's posted, check it");
+    assert.match(c.lastSaid(), /Should Flo protect the default branch of acme\/pantry\?/);
+    assert.equal(starts.length, 1, 'nothing is checked before the answer');
+    await c.click('No, leave it as it is');
+    assert.deepEqual(starts[1], { prove: true, repoName: 'pantry', protect: false });
+    assert.ok(c.messages().includes('Flo onboarded Pantry on acme/pantry.'), c.messages().join('\n'));
+  } finally { c.close(); }
+});
+
+test('"Use another name": the chat takes a repo name only, and the product keeps its own', async () => {
+  const { c, starts } = await atExistingRepo();
+  try {
+    await c.click('Use another name');
+    assert.match(await c.fill('acme/pantry-app'), /^Just the repo name/);
+    assert.equal(await c.fill('pantry-app'), '');
+    assert.deepEqual(starts[1], { prove: false, repoName: 'pantry-app', protect: false });
+    const p = (await c.registry.get('pantry'))!;
+    assert.deepEqual([p.productId, p.name], ['pantry', 'Pantry']);
+    assert.ok(c.messages().includes('Flo onboarded Pantry on acme/pantry-app.'), c.messages().join('\n'));
+  } finally { c.close(); }
+});
+
+test('the product page\'s link asks the same question again, and tells someone outside the team nothing', async () => {
+  const flow = stoppingFlow();
+  for (const owner of ['user:admin', 'user:someone']) {
+    const registry = new InMemoryProductRegistry();
+    flow.use(registry);
+    const product = await registry.register({ name: 'Pantry', kind: 'new', repos: [], techLead: owner, pm: owner });
+    await flow.runner.start({ product, authorization: { principal: owner, sessionId: 's' }, defaults: {} });
+    const c = await startChat({ mode: 'product', admin: false, saved: complete, search: '?repo=pantry', registry });
+    try {
+      if (owner === 'user:admin') assert.deepEqual(c.chipLabels(), ["It's ours", 'Use another name']);
+      else assert.equal(c.lastSaid(), "I can't open that product. Only the people on its team can.");
+    } finally { c.close(); }
+  }
 });
