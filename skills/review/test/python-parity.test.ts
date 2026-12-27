@@ -134,7 +134,7 @@ test('300 random rounds: the Python tally gives the merge, the outcome and the r
   const maybe = <T>(key: string, values: readonly T[]) => (chance(0.4) ? { [key]: pick(values) } : {});
   const finding = (): Finding => ({
     id: pick(['1', '2', 'a', 'juror-1:1', 'b']), severity: pick(severities), file: pick(['a.ts', 'b.ts']), line: pick([1, 2, 5, 9, 40]), finding: pick(texts),
-    ...maybe('suggested_fix', ['fix it', 'or not']), ...maybe('rule', ['auth.health', 'Auth.Health', 'tally']), ...maybe('change', ['require-auth', 'allow', 'Allow unauthenticated', 'deny', 'not-allow']), ...maybe('safe_placeholder', ['TBD']),
+    ...maybe('suggested_fix', ['fix it', 'or not']), ...maybe('rule', ['auth.health', 'Auth.Health', 'tally']), ...maybe('change', ['require-auth', 'allow', 'Allow unauthenticated', 'deny', 'not-allow']), ...maybe('safe_placeholder', ['TBD', 'closed for now']),
   });
   const calls: Array<{ tool: string; arguments: object }> = [];
   const want: Array<Record<string, unknown>> = [];
