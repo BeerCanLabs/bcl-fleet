@@ -52,6 +52,9 @@ class TallyToolTest(unittest.TestCase):
         got = votes(reviews=asks("allow-unauthenticated"), **again)
         self.assertEqual((got["outcome"], got["send_backs"], got["kept"]), ("approve", 1, []))
         self.assertEqual((got["open_questions"][0]["open_question"], got["open_questions"][0]["safe_placeholder"]), ("contradiction", "require-auth"))
+        named = [{**first["kept"][0], "safe_placeholder": "closed for now"}]
+        got_named = votes(reviews=asks("allow-unauthenticated"), **{**again, "previous_kept": named})
+        self.assertEqual(got_named["open_questions"][0]["safe_placeholder"], "closed for now", "the last round's placeholder is used")
         third = votes(**{**again, "round": 3, "previous_kept": got["kept"]}, reviews=asks("require-auth"), prior_open_questions=got["open_questions"])
         self.assertEqual((third["outcome"], third["open_questions"][0]["open_question"]), ("approve", "already-open"))
         self.assertEqual(votes(reviews=asks("require-auth"), **again)["outcome"], "send_back")
