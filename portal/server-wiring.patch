@@ -1,5 +1,5 @@
 diff --git a/portal/src/server.ts b/portal/src/server.ts
-index 97752da..607c347 100644
+index 97752da..4e93556 100644
 --- a/portal/src/server.ts
 +++ b/portal/src/server.ts
 @@ -31,6 +31,10 @@ import { DraftError, DraftStore, publicDraft, type DraftRevision } from './intak
@@ -56,7 +56,24 @@ index 97752da..607c347 100644
    const id = run.runId;
    let next: ArchieRunRecord = run;
    if (read.state === 'DONE') {
-@@ -641,10 +655,6 @@ async function refreshArchieRunOnce(opts: {
+@@ -594,6 +608,8 @@ async function refreshArchieRunOnce(opts: {
+         return saved;
+       }
+       const session = opts.intake.get(run.sessionId);
++      // The same PRD submitted twice at once shares one run: its maps are stored once.
++      const stored = opts.drafts.history(run.productId).some((d) => d.archieRunId === id);
+       const draft = opts.drafts.publishFromArchie({
+         productId: run.productId,
+         sessionId: run.sessionId,
+@@ -605,6 +621,7 @@ async function refreshArchieRunOnce(opts: {
+       });
+       const locked: string[] = [];
+       const store = (mapId: string, data: unknown) => {
++        if (stored) return;
+         if (opts.locks.isLocked(run.productId, mapId)) { locked.push(mapId); return; }
+         opts.revisions.record({
+           productId: run.productId,
+@@ -641,10 +658,6 @@ async function refreshArchieRunOnce(opts: {
    } else if (ARCHIE_END_FAILED.has(read.state)) {
      const err = read.error ? ' ' + read.error.replace(/[.]?$/, '.') : '';
      next = { ...run, state: 'failed', progress: 'Archie\'s run ' + id + ' in the factory ended ' + read.state + '.' + err, failure: 'Archie\'s run ' + id + ' in the factory ended ' + read.state + '.' + err };
@@ -67,7 +84,7 @@ index 97752da..607c347 100644
    }
    const saved = next === run ? run : opts.runs.put(next);
    opts.intake.setArchieReply(run.sessionId, archieReplyText(saved, run.productId));
-@@ -657,7 +667,7 @@ const archieRevisionRefreshInFlight = new Map<string, Promise<ArchieRevisionReco
+@@ -657,7 +670,7 @@ const archieRevisionRefreshInFlight = new Map<string, Promise<ArchieRevisionReco
  async function refreshArchieRevision(opts: {
    record: ArchieRevisionRecord;
    runner: FactoryArchieRunner | null;
@@ -76,7 +93,7 @@ index 97752da..607c347 100644
    store: ArchieRevisionStore;
    revisions: MapRevisionStore;
    locks: MapLockStore;
-@@ -678,16 +688,18 @@ async function refreshArchieRevision(opts: {
+@@ -678,16 +691,18 @@ async function refreshArchieRevision(opts: {
  async function refreshArchieRevisionOnce(opts: {
    record: ArchieRevisionRecord;
    runner: FactoryArchieRunner | null;
@@ -99,7 +116,7 @@ index 97752da..607c347 100644
    const again = ' The comments are not marked sent; send them again when the map is ready.';
    if (!read.ok && (read.status === 404 || read.status === 403)) {
      const why = read.status === 404
-@@ -700,7 +712,7 @@ async function refreshArchieRevisionOnce(opts: {
+@@ -700,7 +715,7 @@ async function refreshArchieRevisionOnce(opts: {
        failure: why + again,
      });
    }
@@ -108,7 +125,7 @@ index 97752da..607c347 100644
    let next: ArchieRevisionRecord = record;
    if (read.state === 'DONE') {
      const notApplied = (why: string): ArchieRevisionRecord => ({
-@@ -758,10 +770,6 @@ async function refreshArchieRevisionOnce(opts: {
+@@ -758,10 +773,6 @@ async function refreshArchieRevisionOnce(opts: {
        progress: `Archie's run ${id} in the factory ended ${read.state}.` + err,
        failure: `Archie's run ${id} in the factory ended ${read.state}.` + err + again,
      };
@@ -119,7 +136,7 @@ index 97752da..607c347 100644
    }
    return next === record ? record : opts.store.put(next);
  }
-@@ -801,6 +809,7 @@ async function submitPrdToFactoryArchie(opts: {
+@@ -801,6 +812,7 @@ async function submitPrdToFactoryArchie(opts: {
      progress: started.progress,
      ...(started.failure ? { failure: started.failure } : {}),
      ...(started.intentMap ? { intentMap: started.intentMap } : {}),
@@ -127,7 +144,7 @@ index 97752da..607c347 100644
      submittedAt: now,
      updatedAt: now,
    });
-@@ -1003,6 +1012,8 @@ export function createPortal(deps: PortalDeps) {
+@@ -1003,6 +1015,8 @@ export function createPortal(deps: PortalDeps) {
      if (factoryAdminCheck) return factoryAdminCheck.isAdmin(s);
      return false;
    };
@@ -136,7 +153,7 @@ index 97752da..607c347 100644
    // With a factory configured, Flo is started in the factory. The local stand-in is only for development and tests.
    const flowRunner: FlowRunner = deps.flowRunner ?? (factoryUrl
      ? new FactoryFlowRunner({
-@@ -1011,6 +1022,8 @@ export function createPortal(deps: PortalDeps) {
+@@ -1011,6 +1025,8 @@ export function createPortal(deps: PortalDeps) {
        findInstalled: !agentIdIsExplicit(process.env, 'flow'),
        registry: deps.registry,
        sessions,
@@ -145,7 +162,7 @@ index 97752da..607c347 100644
        mapData: (productId, mapId, revision) => {
          const found = resolveProductMap({ productId, mapId, drafts });
          if (!found) return undefined;
-@@ -1040,6 +1053,7 @@ export function createPortal(deps: PortalDeps) {
+@@ -1040,6 +1056,7 @@ export function createPortal(deps: PortalDeps) {
    const archieRunner: FactoryArchieRunner | null = deps.archieRunner ?? (factoryUrl
      ? new FactoryArchieRunner({
        archieAgentId: archieAgentIdFromEnv(process.env, factoryUrl), findInstalled: !agentIdIsExplicit(process.env, 'archie'), factoryUrl, sessions, ...factoryFetchOpt,
@@ -153,7 +170,7 @@ index 97752da..607c347 100644
        ...(deps.intentMapUpdater ? { intentMapUpdater: deps.intentMapUpdater } : {}),
      })
      : null);
-@@ -1048,12 +1062,12 @@ export function createPortal(deps: PortalDeps) {
+@@ -1048,12 +1065,12 @@ export function createPortal(deps: PortalDeps) {
    const refreshMapArchieRevisions = async (productId: string, mapId: string, session: { principal: string; id: string }) => {
      if (!archieRunner) return;
      for (const record of archieRevisions.listForMap(productId, mapId)) {
@@ -168,7 +185,7 @@ index 97752da..607c347 100644
      }
    };
    // Guided setup creates each fleet agent's GitHub App from the factory's manifest (map demo d8; docs/guided-setup.md,
-@@ -1137,7 +1151,7 @@ export function createPortal(deps: PortalDeps) {
+@@ -1137,7 +1154,7 @@ export function createPortal(deps: PortalDeps) {
        const withFreshFlowRun = async (saved: Product, signedIn: PortalSession): Promise<Product> => {
          // #203: a brand-new product's run shown as succeeded is checked against what onboarding promised.
          const unconfirmed = needsOnboardingCheck(saved);
@@ -177,7 +194,7 @@ index 97752da..607c347 100644
            const fresh = await flowRunner.refreshRun(saved.flowRun, { principal: signedIn.principal, sessionId: signedIn.id }, saved);
            if (fresh !== saved.flowRun) {
              // An onboarding run may have recorded the repo, board and commit while it was checked: keep those.
-@@ -1557,7 +1571,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
+@@ -1557,7 +1574,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
              if (idTaken(found)) return takenAnswer();
              if (found) {
                const fresh = await withFreshFlowRun(found, session);
@@ -186,7 +203,7 @@ index 97752da..607c347 100644
                // Flo's run failed: start it again with the same defaults and record the new run.
                const flowRun = await flowRunner.start({
                  product: fresh,
-@@ -1741,7 +1755,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
+@@ -1741,7 +1758,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
              : null;
            if (!lock) return html(res, 200, shownPage);
            let shownLock = lock;
@@ -195,7 +212,7 @@ index 97752da..607c347 100644
              const fresh = await flowRunner.refreshRun(lock.flow, { principal: session.principal, sessionId: session.id });
              shownLock = locks.setFlow(product.productId, mapId, fresh) ?? lock;
            }
-@@ -2335,7 +2349,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
+@@ -2335,7 +2352,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
              productId: id,
              mapId,
              revision: lock.revision,
@@ -204,7 +221,7 @@ index 97752da..607c347 100644
              flow: lock.flow,
              runner: isFactoryFlowRunner(flowRunner) ? 'factory' : 'local-stand-in',
              href: back,
-@@ -2347,7 +2361,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
+@@ -2347,7 +2364,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
          const lock = locks.get(id, mapId);
          if (!lock)
            return send(res, 409, { error: 'map_not_approved', errors: ['approve the map before you tell Flo to go'] });
@@ -213,15 +230,16 @@ index 97752da..607c347 100644
          let flow = lock.flow;
          if (!already) {
            flow = flowRunner.takeOverApprovedMap
-@@ -2443,6 +2457,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
+@@ -2443,6 +2460,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
                state: started.state,
                progress: started.progress,
                ...(started.failure ? { failure: started.failure } : {}),
 +              ...(started.watch ? { watch: started.watch } : {}),
++              ...(started.intentMap ? { intentMap: started.intentMap } : {}),
                sentAt: now,
                updatedAt: now,
              });
-@@ -2719,7 +2734,25 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
+@@ -2719,7 +2738,25 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
        send(res, status, errorBody(err));
      }
    };
@@ -248,7 +266,7 @@ index 97752da..607c347 100644
  }
  
  /** Inspector used when no adapter is configured: everything reports not installed. */
-@@ -2771,6 +2804,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+@@ -2771,6 +2808,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
      archieRuns: new ArchieRunStore({ dataDir }),
      intentMapUpdater,
      archieRevisions: new ArchieRevisionStore({ dataDir }),
