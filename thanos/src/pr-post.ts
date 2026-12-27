@@ -15,6 +15,12 @@ export interface PostResult {
 
 export const COMMENT_MARKER = '<!-- thanos-deploy-record -->';
 
+/**
+ * What the posted record needs and nothing more: the commit status, the comment (pull request comments are issue
+ * comments), and finding the pull request of a commit. The app may hold more; the token does not.
+ */
+export const TOKEN_PERMISSIONS = { statuses: 'write', issues: 'write', pull_requests: 'read' } as const;
+
 export function apiBase(env: NodeJS.ProcessEnv = process.env): string {
   return (env.THANOS_GITHUB_API_URL || 'https://api.github.com').replace(/\/$/, '');
 }
@@ -49,7 +55,7 @@ export async function thanosGitHubToken(repo: string, env: NodeJS.ProcessEnv = p
     if (r.status !== 200 || !r.body?.id) return { detail: "Thanos's GitHub App is not installed on " + repo + ' (HTTP ' + r.status + ')' };
     installation = String(r.body.id);
   }
-  const t = await gh(base, jwt, 'POST', '/app/installations/' + installation + '/access_tokens', { repositories: [repo.split('/')[1]] });
+  const t = await gh(base, jwt, 'POST', '/app/installations/' + installation + '/access_tokens', { repositories: [repo.split('/')[1]], permissions: TOKEN_PERMISSIONS });
   if ((t.status !== 201 && t.status !== 200) || !t.body?.token) return { detail: "could not get an installation token for Thanos's GitHub App (HTTP " + t.status + ')' };
   return { token: String(t.body.token), detail: "installation token for Thanos's GitHub App" };
 }

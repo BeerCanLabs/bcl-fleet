@@ -123,7 +123,7 @@ given, whether or not the infrastructure has been created yet. `plan` never crea
 
 Thanos deploys through the cloud's CI/CD tool, not from a laptop:
 
-- AWS: AWS CodeBuild. `thanos cicd` generates the build spec (`thanos/cicd/aws-buildspec.yml` template).
+- AWS: AWS CodeBuild, in two jobs (section 4a). `thanos cicd` generates `buildspec-build.yml` and `buildspec-deploy.yml`.
 - GCP: Cloud Build. `thanos cicd` generates `cloudbuild.yaml`.
 - local: the same deploy steps run on the machine.
 
@@ -141,14 +141,16 @@ A deploy for a pull request or a merged head:
 The product must be built for this hosting: a `Dockerfile` at the repository root that listens on port 8080 and
 connects to PostgreSQL with `DB_HOST`, `DB_PORT` (optional, default 5432), `DB_NAME`, `DB_USER` and
 `DB_PASSWORD`. On GCP `DB_HOST` is a Unix socket directory (`/cloudsql/...`), which PostgreSQL clients accept as
-the host. The CI/CD job runs from the product repository and needs the `bcl-fleet` source at `bcl-fleet/` in its
-workspace, plus Node 22 and the cloud's CLI; the generated specs use a CodeBuild standard image and, on GCP, the
-Cloud SDK image with Node 22 installed.
+the host. The product repository does not need the `bcl-fleet` source: the deploy job runs its own pinned copy of
+the deploy tool (section 4a). The generated jobs name their builder images by digest, and check every program they
+download against its published checksum before unpacking it.
 
 `thanos deploy` on the local fake runs these steps on the machine. On AWS or GCP it performs steps 3 to 5 for an
 image that has already been pushed (`--image`); building and pushing the image is the CI/CD job's part.
 
-In the local fake the same steps run with a build directory and a Node process, and the health check is real.
+In the local fake the same steps run with a build directory and a Node process, and the health check is real. The
+product's process, and the installation of its dependencies, get a short allow-list of environment variables plus the
+`DB_*`, `PORT`, `HOST` and `BUILD_SHA` settings; they never inherit the environment Thanos runs in.
 
 ### 4a. The CI/CD job and its permissions (GA gap 6)
 
@@ -160,22 +162,29 @@ be able to create them for a product environment.
 - `node thanos/cli.ts cicd --product <id> --create [--repo <owner/repo>] [--branch <name>] [--allow-real-cloud]`
   creates or updates the CI/CD job for the product environment and records it in
   `cicd/<product>/job.json` in the state directory (names only, never a secret):
-  - **AWS:** a CodeBuild project `<prefix>-deploy` whose service role `<prefix>-codebuild` trusts
-    `codebuild.amazonaws.com` and may, only for this product environment: push to and pull from the product's
-    ECR repository, read and write the product's state bucket, update the product's ECS service and register
-    its task definition, pass the task execution role to ECS, and write its own CloudWatch logs. The deploy
-    step finds the test environment URL from the running task, so the role may also list and describe the
-    tasks of the product's ECS service. Two reads cannot be limited to one resource in AWS IAM and are allowed
-    on all resources: registering and describing task definitions, and describing network interfaces (read
-    only). The project does not run in a VPC, so the role gets no permission to manage network interfaces.
-    When `--repo` is given, the project takes its source from that GitHub repository and builds on pull
-    request and push events. If that webhook cannot be created, `--create` reports `failed` and says why.
+  - **AWS:** two CodeBuild projects, described under "The trust boundary" below, and an EventBridge rule
+    `<prefix>-deploy` that starts the second when the first succeeds.
+    - `<prefix>-build` takes its source from `--repo` and builds pull requests and pushes to `--branch` (default
+      `main`). Its role `<prefix>-build` may write its own logs and its own output, and nothing else.
+    - `<prefix>-deploy` has no source and no webhook. Its role `<prefix>-codebuild` may, only for this product
+      environment: read the records of the build project, push to and pull from the product's ECR repository, read
+      and write the product's state bucket, update the product's ECS service and register its task definition, pass
+      the task execution role to ECS, and write its own CloudWatch logs. The deploy step finds the test environment
+      URL from the running task, so the role may also list and describe the tasks of the product's ECS service. Two
+      reads cannot be limited to one resource in AWS IAM and are allowed on all resources: registering and
+      describing task definitions, and describing network interfaces (read only). The project does not run in a
+      VPC, so the role gets no permission to manage network interfaces.
+    - Every role Thanos generates can be used only by the one project or rule it is for, in this account
+      (`aws:SourceArn` and `aws:SourceAccount` in its trust policy).
+    - If the webhook or the rule cannot be created, `--create` reports `failed` and says why.
+    - Without `--repo` (and none recorded earlier) only the deploy project is created, and nothing builds for it.
   - **GCP:** the Cloud Build service account `<prefix>-build` in the project, granted only for this product
     environment: Artifact Registry writer on the product repository, Storage object admin on the state
     bucket, Cloud Run developer on the product service, service account user on the Cloud Run runtime service
     account, and permission to write logs, which Cloud Logging grants only for the whole project. A Cloud
-    Build trigger `<prefix>-deploy` runs the generated `cloudbuild.yaml` on pushes to the branch when `--repo`
-    names a connected GitHub repository. The generated file is kept in the state directory, not in the product
+    Build trigger `<prefix>-deploy` runs the generated `cloudbuild.yaml` on pushes to the configured branch only
+    (`--branch`, default `main`) when `--repo` names a connected GitHub repository. Running `--create` again also
+    sets the trigger's branch. The generated file is kept in the state directory, not in the product
     repository, so the trigger carries it as its own build configuration. If the trigger cannot be created or
     updated, or a permission cannot be granted, `--create` reports `failed` and says why.
   - **local:** a recorded local CI job that runs the same steps on the machine.
@@ -183,7 +192,64 @@ be able to create them for a product environment.
   nothing.
 - `node thanos/cli.ts cicd --product <id> --status` reports whether the job and its permissions exist. On GCP,
   when the recorded job names a repository, the trigger must exist too; a missing trigger is reported as
-  `missing`, and the command exits 1. On AWS it checks that the project and its role exist.
+  `missing`, and the command exits 1. On AWS it checks that the project and its role exist, and reports a project
+  made by an earlier version of this command as `outdated` (exit 1).
+- `--create` keeps the repository, branch and GitHub App recorded by an earlier `--create` when they are not given.
+
+#### The trust boundary
+
+Tessa tests a pull request before it is merged (#111), so code nobody has approved has to be built and run. The rule
+is: **unmerged code never runs where a credential is.** On AWS:
+
+| | Build job `<prefix>-build` | Deploy job `<prefix>-deploy` |
+|---|---|---|
+| Runs | The pull request's `Dockerfile` and everything it calls | Only the pinned deploy tool |
+| Started by | GitHub: a pull request, or a push to the configured branch | The EventBridge rule, after a build succeeds |
+| Pull requests from forks | Start only after a comment by someone with write access | |
+| Role | Its own logs, and `untrusted-builds/` in the state bucket | The product environment's deploy permissions |
+| GitHub App key | None | By reference, when configured |
+| Repository checkout | Yes | None |
+| Docker, privileged mode | Yes | No |
+
+How an image crosses:
+
+1. The build job saves the image as a file, and CodeBuild stores it under `untrusted-builds/<build id>/`. The build
+   job's definition, including its commands, is held by CodeBuild, not read from the repository.
+2. The rule starts the deploy job with one value, the build id. The deploy job believes nothing the build wrote.
+   `thanos deploy-build` asks CodeBuild for its own record of that build and refuses it unless it is a successful build
+   of `<prefix>-build`, from the configured repository, for a pull request or the configured branch.
+3. The commit and the pull request number come from that record. So does the SHA-256 checksum of the output. A file
+   that does not match is refused, so one build cannot pass its image off as another's.
+4. `crane` copies the image file to ECR as data. It is never started in the deploy job, and there is no Docker there.
+   The ECS task runs the image **by digest**, so a tag changed later has no effect.
+5. The deploy tool is a copy of Thanos's own `thanos/` source from where `cicd --create` ran. It is stored in the state
+   bucket, and its checksum is part of the deploy job's definition. Updating Thanos does not change a job until
+   `cicd --create` is run again.
+
+What is on the other side, on purpose: the deployed test environment runs the pull request's code, with that
+environment's database password and data. Its container has no AWS role of its own. Use a test environment only for
+test data.
+
+**Google Cloud** has one job. It runs only for pushes to the configured branch, so everything it builds is merged, and
+its build may share a machine with the deploy role. It follows the same rules for the deploy tool (pinned copy,
+checksum, outside the checkout), for images and for downloads. State and the tool are on a volume, `/bcl`, not in
+`/workspace`, which is the Docker build context. Pull request versions are **not** deployed on Google Cloud. Doing so
+needs the same split: a second trigger with its own service account that may only write its output, with comment
+control on, and a deploy build that starts from Cloud Build's own record of the first. Do not add a pull request trigger
+to the existing job.
+
+To renew a pinned image or program, change its digest or checksum in `thanos/src/cicd.ts` (the registry's
+`Docker-Content-Digest` for a tag; the publisher's checksum file for a download), then run `cicd --create` for each
+product.
+
+#### Updating a pipeline made by an earlier version
+
+Run `cicd --product <id> --create --allow-real-cloud` for each product,
+with a credential that may also manage EventBridge rules. It turns the
+existing project into the deploy job, and creates the build job, the rule and the new webhook. The repository,
+branch and GitHub App are kept from the record; if the state directory has no `cicd/<product>/job.json`, give `--repo`,
+`--branch` and the GitHub flags again. Run `thanos apply` once to add the rule that deletes build output after 7 days, and to limit the task execution role.
+On GCP the same command updates the trigger in place.
 
 ### 4b. The deploy record on the pull request (GA gap 6)
 
@@ -209,8 +275,9 @@ App (section 5), so the team and Rev see which commit is deployed where:
   not posted because `--repo <owner/repo>` was not given. The exit code is the deploy's own.
 - A deploy run by the CI/CD job posts the record too, when the pull request is known:
   - A deploy run by the CI/CD job reads the repository and the pull request from what the CI system knows
-    about the build. On AWS, CodeBuild sets `CODEBUILD_SOURCE_REPO_URL`, and
-    `CODEBUILD_WEBHOOK_TRIGGER` is `pr/<n>` for a pull request build. On GCP, the spec passes the
+    about the build. On AWS the repository is part of the deploy job's definition, and the pull request comes from
+    CodeBuild's record of the build (section 4a). A job that has a source of its own can still use
+    `CODEBUILD_SOURCE_REPO_URL` and `CODEBUILD_WEBHOOK_TRIGGER` (`pr/<n>`). On GCP, the spec passes the
     trigger's repository as `BCL_CI_REPO`, and `BCL_CI_PR_NUMBER` when the trigger is a pull request
     trigger.
   - When the CI/CD job knows the repository but not the pull request (for example a push to the branch), Thanos
@@ -227,7 +294,9 @@ App (section 5), so the team and Rev see which commit is deployed where:
   `--github-installation-id <id>` when the installation is known). `<secret>` is the name of a secret in the
   cloud's secret store (AWS Secrets Manager, GCP Secret Manager) that holds the app's private key. Only the
   name is recorded or written into the build spec; the key is read by the build at run time.
-  - **AWS:** the CodeBuild project gets `THANOS_GITHUB_APP_ID` (and the installation id) as plain variables and
+  - The token Thanos requests is for the one repository and asks only for commit statuses (write), issues (write, for the
+    comment) and pull requests (read), whatever else the app may do.
+  - **AWS:** the CodeBuild deploy project, never the build project, gets `THANOS_GITHUB_APP_ID` (and the installation id) as plain variables and
     `THANOS_GITHUB_APP_PRIVATE_KEY` from the secret (`SECRETS_MANAGER`), and the CodeBuild role may read only
     that secret.
   - **GCP:** the deploy step of the generated `cloudbuild.yaml` gets the same variables, the key through

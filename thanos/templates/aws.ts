@@ -47,7 +47,7 @@ export function awsTemplate(env: EnvironmentRecord): Record<string, unknown> {
       TaskExecutionRole: {
         Type: 'AWS::IAM::Role',
         Properties: {
-          AssumeRolePolicyDocument: { Version: '2012-10-17', Statement: [{ Effect: 'Allow', Principal: { Service: 'ecs-tasks.amazonaws.com' }, Action: 'sts:AssumeRole' }] },
+          AssumeRolePolicyDocument: { Version: '2012-10-17', Statement: [{ Effect: 'Allow', Principal: { Service: 'ecs-tasks.amazonaws.com' }, Action: 'sts:AssumeRole', Condition: { StringEquals: { 'aws:SourceAccount': env.account }, ArnLike: { 'aws:SourceArn': `arn:aws:ecs:${env.region}:${env.account}:*` } } }] },
           ManagedPolicyArns: ['arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy'],
           Policies: [{ PolicyName: 'read-db-secret', PolicyDocument: { Version: '2012-10-17', Statement: [{ Effect: 'Allow', Action: ['secretsmanager:GetSecretValue'], Resource: { Ref: 'DbSecret' } }] } }],
           Tags: tags,
@@ -89,6 +89,8 @@ export function awsTemplate(env: EnvironmentRecord): Record<string, unknown> {
         Properties: {
           BucketName: `${p}-fleet-state`,
           PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true },
+          // Output of builds of repository code; the deploy job reads it once, right after the build.
+          LifecycleConfiguration: { Rules: [{ Id: 'untrusted-builds', Status: 'Enabled', Prefix: 'untrusted-builds/', ExpirationInDays: 7 }] },
           BucketEncryption: { ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: 'AES256' } }] },
           Tags: tags,
         },

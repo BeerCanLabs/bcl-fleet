@@ -17,6 +17,18 @@ export const LOCAL_RESOURCES = [
   { kind: 'local:hosting', name: 'node-process', purpose: 'hosting: Node process' },
 ];
 
+/**
+ * Product code runs with these variables only, plus the ones the environment gives it. An allow-list, so a
+ * credential Thanos holds under any name is never passed on.
+ */
+const APP_VARIABLES = ['PATH', 'LANG', 'LC_ALL', 'TZ', 'TMPDIR'];
+/** Installing a build's dependencies also runs product code (package scripts); npm needs its cache and the network settings too. */
+const INSTALL_VARIABLES = [...APP_VARIABLES, 'HOME', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'npm_config_cafile', 'npm_config_https_proxy', 'npm_config_noproxy', 'npm_config_registry', 'npm_config_cache'];
+
+function only(names: string[], env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return Object.fromEntries(names.filter((n) => env[n] !== undefined).map((n) => [n, env[n]]));
+}
+
 async function exists(p: string): Promise<boolean> {
   try { await access(p); return true; } catch { return false; }
 }
@@ -176,7 +188,7 @@ export async function localDeploy(stateDir: string, env: EnvironmentRecord, buil
   await cp(buildDir, stored, { recursive: true });
   // Dependencies: a build that names packages but has none installed gets them installed, as a Docker build does.
   if (await exists(join(stored, 'package.json')) && !(await exists(join(stored, 'node_modules')))) {
-    const npm = await run('npm', [(await exists(join(stored, 'package-lock.json'))) ? 'ci' : 'install', '--omit=dev', '--no-audit', '--no-fund'], { cwd: stored, timeoutMs: 300_000 });
+    const npm = await run('npm', [(await exists(join(stored, 'package-lock.json'))) ? 'ci' : 'install', '--omit=dev', '--no-audit', '--no-fund'], { cwd: stored, env: only(INSTALL_VARIABLES), timeoutMs: 300_000 });
     if (npm.code !== 0) throw new Error('could not install the build dependencies: ' + (npm.stderr || npm.stdout).trim().split('\n').slice(-2).join(' '));
   }
   await localStopHosting(stateDir, env);
@@ -186,7 +198,7 @@ export async function localDeploy(stateDir: string, env: EnvironmentRecord, buil
   await cp(stored, runDir, { recursive: true });
   const child = spawn(process.execPath, ['server.ts'], {
     cwd: runDir, detached: true, stdio: 'ignore',
-    env: { ...process.env, PORT: String(infra.port), BUILD_SHA: sha, DB_HOST: '127.0.0.1', DB_PORT: String(pg.port), DB_NAME: 'app', DB_USER: 'app', DB_PASSWORD: pg.password, HOST: '127.0.0.1' },
+    env: { ...only(APP_VARIABLES), PORT: String(infra.port), BUILD_SHA: sha, DB_HOST: '127.0.0.1', DB_PORT: String(pg.port), DB_NAME: 'app', DB_USER: 'app', DB_PASSWORD: pg.password, HOST: '127.0.0.1' },
   });
   child.unref();
   await writeFile(join(dir, 'server.pid'), String(child.pid));
