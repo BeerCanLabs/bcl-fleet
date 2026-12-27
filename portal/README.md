@@ -128,6 +128,46 @@ What a restart still loses: sign-in sessions are kept in memory, so everyone is 
 hold the signed-in person's factory authorization, which is never written to disk. Fleet settings saved in guided setup
 are kept in `fleet-settings.json` and survive a restart.
 
+How files are written: every file in the data folder is replaced in one step, through a temporary file next to it, so a
+portal that is killed in the middle of a write leaves the old content or the new content, never a part of it
+(`src/data-folder-write.ts`; test: `test/kill-during-write.test.ts`). Each product's draft revisions are in
+`drafts/<product id>/drafts.json` (`src/product-drafts.ts`). A `drafts.json` from an earlier portal is still read, for products that have no file of their
+own yet, and is never written again; an earlier portal started on the folder after that does not see newer drafts.
+
+## Speed with many products
+
+`node scripts/bench.ts` seeds 1, 50 and 500 products in use into a temporary data folder, starts the portal on it and
+times the main addresses. Milliseconds, p50 / p95 of 60 requests one after another (1 and 500 products: the average of
+two runs), with 1, 50 and 500 products, on the same machine on
+December 27, 2026, before and after the two slowest costs were fixed:
+
+| Address | 1 before | 1 after | 50 before | 50 after | 500 before | 500 after |
+|---|---|---|---|---|---|---|
+| `GET /healthz` | 0.7 / 1.2 | 0.6 / 1.5 | 0.6 / 1.1 | 0.6 / 1.5 | 0.6 / 1.0 | 0.6 / 0.9 |
+| `GET /ui/products` | 1.0 / 1.6 | 1.0 / 1.5 | 1.3 / 2.5 | 1.3 / 1.9 | 3.2 / 3.9 | 3.1 / 3.8 |
+| `GET /api/products` | 0.9 / 1.3 | 0.9 / 1.5 | 1.2 / 1.7 | 1.3 / 2.1 | 3.6 / 4.3 | 3.5 / 3.9 |
+| `GET /portal-api/guided-setup` | 1.4 / 1.8 | 1.2 / 1.6 | 1.5 / 2.0 | 1.5 / 2.3 | 3.7 / 4.6 | 3.4 / 4.1 |
+| `GET /api/repos/:owner/:repo` | 0.8 / 1.2 | 0.9 / 1.3 | 1.1 / 1.8 | 0.9 / 1.6 | 0.8 / 1.3 | 0.8 / 1.3 |
+| `GET /ui/products/:id` | 1.0 / 1.3 | 0.9 / 1.2 | 0.9 / 1.4 | 0.9 / 1.7 | 0.7 / 1.0 | 0.6 / 0.8 |
+| `GET /ui/products/:id/maps/epic-1` | 1.7 / 2.7 | 1.7 / 2.2 | 1.7 / 2.2 | 1.8 / 2.4 | 1.8 / 2.2 | 1.8 / 2.4 |
+| `GET /api/.../maps/epic-1/comments` | 1.4 / 1.9 | 1.3 / 1.9 | 1.4 / 2.0 | 1.4 / 2.0 | 1.4 / 1.9 | 1.3 / 1.8 |
+| `GET /api/.../items/epic-1/approvals` | 1.0 / 1.4 | 1.0 / 1.5 | 5.4 / 8.7 | 3.8 / 7.2 | 45.3 / 48.8 | 7.6 / 9.4 |
+| `GET /api/small-work` | 0.8 / 1.3 | 0.8 / 1.7 | 1.5 / 1.9 | 1.5 / 2.9 | 5.8 / 8.1 | 5.8 / 7.7 |
+| `POST /api/small-work` | 1.5 / 2.4 | 1.6 / 1.9 | 1.8 / 2.4 | 1.8 / 2.5 | 4.6 / 5.9 | 4.5 / 5.7 |
+| `POST /api/.../items/epic-1/approvals` | 1.8 / 2.4 | 1.9 / 2.2 | 2.8 / 3.5 | 2.2 / 2.7 | 39.5 / 42.5 | 6.3 / 7.9 |
+| `PUT /api/.../team` | 1.8 / 2.4 | 1.9 / 2.5 | 2.7 / 3.4 | 2.7 / 3.5 | 9.5 / 10.8 | 9.1 / 10.5 |
+| `POST /api/.../maps/epic-1/comments` | 1.9 / 2.5 | 2.1 / 3.0 | 1.6 / 2.4 | 1.8 / 2.1 | 1.7 / 2.1 | 1.7 / 2.1 |
+| `POST /portal-api/products/:id/prd` | 10.4 / 13.4 | 11.1 / 13.6 | 16.4 / 18.3 | 11.2 / 12.5 | 74.2 / 86.2 | 24.5 / 26.4 |
+
+- **Recorded approvals.** Reading a product's grooming for the first time wrote the whole `approvals.json` again even when
+  nothing had changed, and each write went over every item once per product. A read now writes nothing, and a write goes
+  over the items once.
+- **Drafts.** Each submitted PRD wrote every product's drafts again (15.7 MB with 500 products), and no other request was
+  answered meanwhile. A product's drafts now have their own file.
+
+What still grows with the number of products: changes to `products.json`, `archie-sessions.json` and `small-work.json`
+write the whole file, and the lists read every product. At 500 products each stays under 30 ms.
+
 ## Request limits
 
 The portal answers every request on one thread, so it bounds the work one request can cause:

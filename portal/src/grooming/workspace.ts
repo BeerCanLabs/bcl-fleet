@@ -1,7 +1,8 @@
 // Per-product grooming workspace. A second product team cannot read another product's records.
 
-import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
+import { mkdirSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { writeDataFileSync } from '../data-folder-write.ts';
 import { ApprovalError, FileApprovalStore, InMemoryApprovalStore, type GroomingItem, type RecordedApproval } from '../approval/store.ts';
 import type { ApprovalInput, TeamMember } from '../approval/count.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
@@ -248,10 +249,8 @@ export class GroomingWorkspace {
       grooming: record,
       approvals: this.approvals.exportProduct(record.productId),
     };
-    const tmp = file + '.tmp';
     const text = `${JSON.stringify(snap, null, 2)}\n`;
-    writeFileSync(tmp, text);
-    renameSync(tmp, file);
+    writeDataFileSync(file, text);
     this.records.set(record.productId, record);
     this.seen.set(record.productId, text);
   }

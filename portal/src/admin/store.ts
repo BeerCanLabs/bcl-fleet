@@ -1,8 +1,9 @@
 // Fleet admin settings store: in-memory and JSON-file implementations.
 // One record for the fleet. Writes refuse secrets and invalid names/rules.
 
-import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { ChangeQueue, writeDataFile } from '../data-folder-write.ts';
 import { checkedSettings, EMPTY_SETTINGS, fillSettings, type FleetAdminSettings } from './schema.ts';
 
 /** A write that leaves out the DRAFT answer keeps the saved one, so older settings clients do not erase it. */
@@ -40,6 +41,7 @@ export class InMemoryAdminSettingsStore implements AdminSettingsStore {
 export class FileAdminSettingsStore implements AdminSettingsStore {
   private readonly dir: string;
   private readonly file: string;
+  private readonly changes = new ChangeQueue();
   constructor(dir: string) {
     this.dir = dir;
     this.file = join(dir, 'fleet-settings.json');
@@ -56,12 +58,14 @@ export class FileAdminSettingsStore implements AdminSettingsStore {
   }
 
   async put(settings: unknown, updatedBy: string): Promise<AdminSettingsRecord> {
+    return this.changes.run(() => this.putNow(settings, updatedBy));
+  }
+
+  private async putNow(settings: unknown, updatedBy: string): Promise<AdminSettingsRecord> {
     const clean = checkedSettings(keepDraft(settings, await this.get()));
     await mkdir(this.dir, { recursive: true });
     const next = record(clean, { by: updatedBy, at: new Date().toISOString() });
-    const tmp = `${this.file}.tmp`;
-    await writeFile(tmp, JSON.stringify(next, null, 2));
-    await rename(tmp, this.file);
+    await writeDataFile(this.file, JSON.stringify(next, null, 2));
     return next;
   }
 }

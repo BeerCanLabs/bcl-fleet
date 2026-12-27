@@ -3,8 +3,9 @@
 // (for example user:dale.sackrider), which approvals and product access compare exactly.
 // Only the factory actor is kept: no token, no email.
 
-import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { ChangeQueue, writeDataFile } from '../data-folder-write.ts';
 
 export interface KnownPeopleStore {
   add(principal: string): Promise<void>;
@@ -21,6 +22,7 @@ export class InMemoryKnownPeopleStore implements KnownPeopleStore {
 export class FileKnownPeopleStore extends InMemoryKnownPeopleStore {
   private readonly dir: string;
   private readonly file: string;
+  private readonly changes = new ChangeQueue();
   private loaded: Promise<void> | null = null;
   constructor(dir: string) {
     super();
@@ -44,8 +46,6 @@ export class FileKnownPeopleStore extends InMemoryKnownPeopleStore {
     if (!principal || this.people.has(principal)) return;
     this.people.add(principal);
     await mkdir(this.dir, { recursive: true });
-    const tmp = `${this.file}.tmp`;
-    await writeFile(tmp, JSON.stringify([...this.people].sort(), null, 2));
-    await rename(tmp, this.file);
+    await this.changes.run(() => writeDataFile(this.file, JSON.stringify([...this.people].sort(), null, 2)));
   }
 }

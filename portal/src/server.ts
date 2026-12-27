@@ -28,6 +28,7 @@ import { isProductMember } from './intake/access.ts';
 import { ArchieIntakeStore, IntakeError, type ArchieSession } from './intake/store.ts';
 import { parsePrd } from './grooming/prd.ts';
 import { DraftError, DraftStore, publicDraft, type DraftRevision } from './intake/drafts.ts';
+import { ProductDraftStore } from './product-drafts.ts';
 import { ArchieRunStore, publicArchieRun } from './intake/archie-runs.ts';
 import { ARCHIE_END_FAILED, FactoryArchieRunner, archieAgentIdFromEnv, type ArchieRunRecord } from './intake/factory-archie.ts';
 import { IntentMapUpdater } from './intake/intent-map-updater.ts';
@@ -1214,7 +1215,7 @@ export function createPortal(deps: PortalDeps) {
           : rule.access === 'team' ? actorOnTeam(who, p.team ?? [])
           : rule.access === 'member' ? isProductMember(p, who)
           : mayUse(p) || (rule.costOwner === true && Boolean(p.costCenterOwner) && p.costCenterOwner === who);
-        if (!allowed) return send(res, 404, { error: p ? rule.refusal ?? 'product_not_found' : 'product_not_found' });
+        if (!allowed) return send(res, 404, { error: rule.refusal ?? 'product_not_found' });
       }
   const stateDir = deps.fleetStateDir ?? fleetStateDir();
   // Readiness list with Thanos and Tessa from the real checks (#108, #111).
@@ -2946,7 +2947,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     revisions: new MapRevisionStore({ dataDir }),
     locks: new MapLockStore({ dataDir }),
     intake: new ArchieIntakeStore({ dataDir }),
-    drafts: new DraftStore({ dataDir }),
+    drafts: new ProductDraftStore(dataDir),
     archieRuns: new ArchieRunStore({ dataDir }),
     intentMapUpdater,
     archieRevisions: new ArchieRevisionStore({ dataDir }),

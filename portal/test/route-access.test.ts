@@ -132,7 +132,7 @@ test('an outsider gets 404 from a product\'s addresses, sees none of its data, a
 
 test('an outsider gets the same answer for a product that exists and one that does not', async () => {
   for (const { rule, method } of walked) {
-    if (!['product', 'member'].includes(rule.access) && !rule.path.startsWith('/api/runs/')) continue;
+    if (!['product', 'member', 'team'].includes(rule.access) && !rule.path.startsWith('/api/runs/')) continue;
     const swap = (v: string) => v.replaceAll(PRODUCT, 'no-such-product');
     const body = method === 'GET' ? undefined : bodyFor(rule);
     const real = await call('outsider', method, addressOf(rule), body);

@@ -1,7 +1,8 @@
 // In-memory grooming items and the approvals recorded against them.
 
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
+import { writeDataFileSync } from '../data-folder-write.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
 import type { ContentHashes } from './content.ts';
 import { type ApprovalDecision, type ApprovalInput, classifyApproval, type TeamMember } from './count.ts';
@@ -186,6 +187,29 @@ export class InMemoryApprovalStore {
       if (!this.approvals.has(k) && this.items.has(k)) { this.approvals.set(k, structuredClone(list)); added = true; }
     }
     return added;
+  }
+
+  /** Whether addMissing would add something. */
+  protected hasMissing(productId: string, snapshot: { items: GroomingItem[]; approvals: Record<string, RecordedApproval[]> }): boolean {
+    const added = new Set((snapshot.items ?? []).map((item) => item.id));
+    return [...added].some((id) => !this.items.has(this.key(productId, id)))
+      || Object.keys(snapshot.approvals ?? {}).some((id) => !this.approvals.has(this.key(productId, id)) && (added.has(id) || this.items.has(this.key(productId, id))));
+  }
+
+  /** Every product's snapshot, by product id, read in one pass. */
+  protected exportAll(): Record<string, { items: GroomingItem[]; approvals: Record<string, RecordedApproval[]> }> {
+    const all = new Map<string, { items: GroomingItem[]; approvals: Record<string, RecordedApproval[]> }>();
+    const of = (productId: string) => {
+      let found = all.get(productId);
+      if (!found) { found = { items: [], approvals: {} }; all.set(productId, found); }
+      return found;
+    };
+    for (const item of this.items.values()) of(item.productId).items.push(item);
+    for (const [k, list] of this.approvals) {
+      const at = k.indexOf('\0');
+      of(k.slice(0, at)).approvals[k.slice(at + 1)] = list;
+    }
+    return Object.fromEntries([...all].sort(([a], [b]) => (a < b ? -1 : 1)));
   }
 
   /** Snapshot for a file-backed grooming store. Keys stay product-scoped. */
@@ -391,13 +415,9 @@ export class FileApprovalStore extends InMemoryApprovalStore {
   }
 
   private write(): void {
-    const products: Record<string, ProductApprovals> = {};
-    for (const id of this.allProducts().sort()) products[id] = this.exportProduct(id);
     mkdirSync(this.dir, { recursive: true });
-    const tmp = this.file + '.tmp';
-    const text = JSON.stringify({ products }, null, 2) + '\n';
-    writeFileSync(tmp, text);
-    renameSync(tmp, this.file);
+    const text = JSON.stringify({ products: this.exportAll() }, null, 2) + '\n';
+    writeDataFileSync(this.file, text);
     this.lastText = text;
   }
 
@@ -480,6 +500,9 @@ export class FileApprovalStore extends InMemoryApprovalStore {
 
   /** Adds items and approvals from a grooming record that are not kept yet; returns true when something was added. */
   adoptMissing(productId: string, snapshot: ProductApprovals): boolean {
+    // Nothing to add is the usual case, and reading a grooming record then writes nothing.
+    this.refreshFromDisk();
+    if (!super.hasMissing(productId, snapshot)) return false;
     let added = false;
     this.persistChange(productId, () => { added = super.addMissing(productId, snapshot); });
     return added;
