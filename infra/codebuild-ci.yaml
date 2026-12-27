@@ -104,10 +104,16 @@ Resources:
           version: 0.2
           env:
             shell: bash
+            variables:
+              # Everything cached between builds lives under one folder that the unprivileged test user can read.
+              npm_config_cache: /var/cache/bcl-ci/npm
+              PLAYWRIGHT_BROWSERS_PATH: /var/cache/bcl-ci/ms-playwright
+              CI_TOOLS_DIR: /var/cache/bcl-ci/tools
           phases:
             install:
               runtime-versions:
                 nodejs: 22
+                python: 3.12
             pre_build:
               commands:
                 - git config --global --add safe.directory "$CODEBUILD_SRC_DIR"
@@ -117,21 +123,23 @@ Resources:
                   test -f "$CODEBUILD_SRC_DIR/scripts/ci/secret-scan.sh" || { echo "This branch predates the current CI. Merge main into it."; exit 1; }
                 # Before the dependency install, so the working tree scan sees only the repository.
                 - bash "$CODEBUILD_SRC_DIR/scripts/ci/secret-scan.sh"
+                # The cache outlives a build. npm checks cached packages against the lockfiles and the scan checks its
+                # download against its checksum; browser files have no such check, so a build of main fetches its own.
+                - if [ "${CODEBUILD_WEBHOOK_EVENT:-}" = "PUSH" ]; then rm -rf "$PLAYWRIGHT_BROWSERS_PATH"; fi
                 - npm ci --prefix "$CODEBUILD_SRC_DIR/portal" --no-audit --no-fund
                 - npm ci --prefix "$CODEBUILD_SRC_DIR/installer" --no-audit --no-fund
                 - npm ci --prefix "$CODEBUILD_SRC_DIR/qa" --no-audit --no-fund
                 - npx --prefix "$CODEBUILD_SRC_DIR/qa" playwright install chromium
+                # The Thanos and Tessa environment tests run a real local PostgreSQL.
+                - |
+                  compgen -G '/usr/lib/postgresql/*/bin/initdb' >/dev/null || command -v initdb >/dev/null || { apt-get update -qq && apt-get install -y -qq postgresql >/dev/null; }
             build:
               commands:
                 - bash "$CODEBUILD_SRC_DIR/scripts/ci/audit.sh"
-                - npm test --prefix "$CODEBUILD_SRC_DIR/portal"
-                - npm run typecheck --prefix "$CODEBUILD_SRC_DIR/portal"
-                - npm test --prefix "$CODEBUILD_SRC_DIR/installer"
-                - npm run typecheck --prefix "$CODEBUILD_SRC_DIR/installer"
-                - npm test --prefix "$CODEBUILD_SRC_DIR/qa"
-                - npm run typecheck --prefix "$CODEBUILD_SRC_DIR/qa"
-                - node --test "$CODEBUILD_SRC_DIR/fleet/test/"*.test.ts
-                - node --test "$CODEBUILD_SRC_DIR/thanos/test/"*.test.ts
+                - node "$CODEBUILD_SRC_DIR/scripts/ci/test.mjs"
+          cache:
+            paths:
+              - /var/cache/bcl-ci/**/*
         GitCloneDepth: 0
         ReportBuildStatus: true
         BuildStatusConfig:
@@ -161,6 +169,10 @@ Resources:
               Pattern: PUSH
             - Type: HEAD_REF
               Pattern: "^refs/heads/main$"
+      # Best effort: kept on the build host, so it is reused only when a later build lands on the same host.
+      Cache:
+        Type: LOCAL
+        Modes: [LOCAL_CUSTOM_CACHE]
       Artifacts:
         Type: NO_ARTIFACTS
       Environment:

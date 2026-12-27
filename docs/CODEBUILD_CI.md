@@ -9,10 +9,30 @@ Each build, on Node 22:
 1. scans the history and working tree for secrets (`scripts/ci/secret-scan.sh`, gitleaks pinned by version and checksum);
 2. installs `portal/`, `installer/` and `qa/` dependencies with `npm ci`, and Playwright Chromium;
 3. audits every committed lockfile (`scripts/ci/audit.sh`, fails on high or critical);
-4. runs the tests and type checks in `portal/`, `installer/` and `qa/`, and the tests in `fleet/` and `thanos/`.
+4. runs every test suite and type check with `scripts/ci/test.mjs`.
 
 The buildspec is inline in the template, and it calls scripts from the branch under test. A branch cut before those
 scripts existed fails with a message saying to merge `main` into it. Costs nothing while idle.
+
+## Run the same checks locally
+
+```bash
+npm run deps                      # npm ci in portal/, installer/ and qa/
+bash scripts/ci/secret-scan.sh    # needs the full git history
+bash scripts/ci/audit.sh
+npm test                          # every suite and type check, in parallel
+node scripts/ci/test.mjs qa       # one suite: portal, skills-node, fleet, installer, qa, thanos, ci, python, typecheck
+```
+
+`npm test` needs Node 22.18+, Python 3, Playwright Chromium (`node qa/src/setup.ts`) and the PostgreSQL server programs.
+It runs 1.5 jobs per CPU; set `CI_JOBS` to change that. Each job is one test file, one Python skill or one type check, so
+the limit covers all suites together. A test file that no suite picks up fails the run, so a new folder of tests is added
+to the script rather than silently skipped. Started as root, as CodeBuild does, the script runs the tests in a copy of the
+repository as an unprivileged user, because PostgreSQL refuses to run as root and some portal tests skip themselves as
+root.
+
+The npm cache, the Playwright browser and the scanner download are kept in a CodeBuild local cache. It is best effort: a
+build on a new host starts empty.
 
 ## Who can start a build
 

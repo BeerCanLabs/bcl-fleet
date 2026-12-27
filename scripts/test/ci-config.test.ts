@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -39,6 +39,26 @@ test('the build scans, audits, installs from lockfiles, and repeats no command',
   assert.ok(commands.some((c) => c.includes('scripts/ci/audit.sh')));
   assert.deepEqual(commands.filter((c) => /npm (install|i)\b/.test(c)), []);
   assert.equal(new Set(commands).size, commands.length, 'a command appears twice');
+});
+
+test('the build runs every suite through the one script, with a dependency and browser cache', () => {
+  assert.ok(commands.some((c) => c.includes('scripts/ci/test.mjs')));
+  assert.deepEqual(commands.filter((c) => /npm (run )?test\b|node --test/.test(c)), []);
+  assert.equal(project.Cache.Type, 'LOCAL');
+  assert.ok(buildspec.cache.paths.length > 0);
+});
+
+test('a test file that no suite runs fails the run', () => {
+  const dir = join(root, 'addons', `orphan-check-${process.pid}`);
+  mkdirSync(dir);
+  try {
+    writeFileSync(join(dir, 'x.test.ts'), '');
+    const r = spawnSync(process.execPath, [join(root, 'scripts/ci/test.mjs'), '--list'], { encoding: 'utf8' });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /x\.test\.ts/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('every base image of the portal is pinned by digest', () => {
