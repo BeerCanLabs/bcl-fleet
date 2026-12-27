@@ -23,7 +23,7 @@ class TallySkillTest(unittest.TestCase):
 
     def test_the_tools_and_the_smoke_action(self):
         names = [t["name"] for t in tally.tools()]
-        self.assertEqual(names, ["tally_instructions", "tally_merge_reviews", "tally_votes"])
+        self.assertEqual(names, ["tally_instructions", "tally_merge_reviews", "tally_votes", "tally_epic_votes"])
         self.assertIn("tally_instructions", (HERE / "skill.yaml").read_text(encoding="utf-8"))
 
     def test_instructions_carry_the_fleet_spec(self):

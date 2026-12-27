@@ -160,11 +160,13 @@ product team is asked to approve it. The round is the story round, on the epic t
 4. A kept blocker or bug sends the epic back to Archie with the surviving findings. Nits are notes.
 5. A clean round passes the epic to the team for approval. Rev's record carries the outcome and the sha256 of the
    reviewed text. The record counts only from Rev's identity. An edit to the epic makes the review stale.
-   Rev also records the outcome and that sha256 in the Product Portal with `review_record_epic`
-   (`PUT /api/products/:id/epic-reviews/:number`). The portal's Ready check reads the review only from there, so an
-   unrecorded review leaves every story of the epic not Ready. Rev needs `FLEET_PORTAL_URL` and its own credential in
-   `FLEET_PORTAL_AGENT_TOKEN`, the value the portal lists as `rev`. When either is missing the tool says so and
-   records nothing.
+   On a factory Rev counts the round with `tally_epic_votes`, posts its report unchanged on the epic, and calls
+   `review_record_epic`. That tool reads the outcome and the sha256 from the record in Rev's latest report on GitHub,
+   never from the caller, and records them in the Product Portal (`PUT /api/products/:id/epic-reviews/:number`). The
+   portal's Ready check reads the review only from there, so an unrecorded review leaves every story of the epic not
+   Ready. Rev needs its GitHub login configured (section 4), `FLEET_PORTAL_URL`, and its own credential in
+   `FLEET_PORTAL_AGENT_TOKEN`, the value the portal lists as `rev`. When one is missing the tool says so and records
+   nothing. How the portal is reached is kept in one file, `skills/review/portal_access.py`.
 6. After `max_retry_loops` send-backs the epic is held for a person.
 7. A story is not Ready until its epic carries a clean review record for the epic's current text.
 

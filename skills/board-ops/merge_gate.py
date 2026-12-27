@@ -4,11 +4,10 @@ Python twin of runMergeGate in portal/src/review/merge-gate.ts. Both run the cas
 """
 from __future__ import annotations
 
-import os
 import re
 
 import pin_check
-from fleet_github import assert_same_head, checks_not_green, read_all, read_pull, read_settings, rec, same_login, text
+from fleet_github import assert_same_head, checks_not_green, read_all, read_pull, read_settings, rec, reviewer_login, same_login, text
 from fleet_markers import parse_pin_check, parse_verdict
 
 _VERDICT_LIKE = re.compile(r"<!--[ \t\n\r\f\v]*fleet-verdict", re.IGNORECASE)
@@ -25,8 +24,7 @@ def run(repo, pr) -> dict:
     if pull["draft"]:
         return hold("pull_request_is_draft")
     settings = read_settings(pull["repo"], pull["default_branch"])
-    # The instance's own setting wins over the repo's. The caller cannot name the reviewer.
-    reviewer = (os.environ.get("FLEET_REVIEWER_LOGIN") or "").strip() or settings["reviewer_login"]
+    reviewer = reviewer_login(settings)
     if not reviewer:
         return hold("reviewer_identity_not_configured")
     if same_login(reviewer, pull["author"]):

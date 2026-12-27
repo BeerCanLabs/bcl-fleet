@@ -61,6 +61,22 @@ class TallyToolTest(unittest.TestCase):
         del again["previous_kept"]
         self.assertEqual(votes(reviews=asks("require-auth"), **again)["error"], "input_invalid", "round 2 needs the last round's kept list")
 
+    def test_an_epic_round_writes_an_epic_record(self):
+        text = "## Scope\r\nall of it\r\n"
+        on = lambda section, **more: {"severity": "bug", "section": section, "finding": "not testable", **more}
+        def epic(**arguments):
+            return call("tally_epic_votes", **{"epic": 40, "epic_text": text, "round": 1, **arguments})
+        got = epic(reviews=reviews([on("Scope")], [], []), ballots=ballots(["m1"]))
+        self.assertEqual((got["outcome"], got["send_backs"], got["kept"][0]["section"]), ("send_back", 1, "Scope"))
+        record = fleet_markers.parse_epic_verdict(got["report"])
+        self.assertEqual((record["epic"], record["outcome"], record["text_sha256"]), (40, "send_back", got["text_sha256"]))
+        self.assertIsNone(fleet_markers.parse_verdict(got["report"]), "an epic record never passes for a pull request's")
+        self.assertEqual(epic(reviews=reviews([], [], []))["outcome"], "pass_to_approval")
+        self.assertEqual(epic(reviews=reviews([on("Scope")], [], []), ballots=ballots(["m1"]), prior_send_backs=3)["outcome"], "needs_human")
+        self.assertEqual(fleet_markers.parse_epic_verdict(epic(reviews=reviews([], []))["report"])["outcome"], "review_error")
+        for bad in ({"reviews": reviews([on("Budget")], [], [])}, {"reviews": reviews([finding()], [], [])}, {"reviews": reviews([], [], []), "epic_text": " "}, {"reviews": reviews([], [], []), "epic": 0}, {"reviews": reviews([], [], []), "epic_text": "\ud800"}):
+            self.assertEqual(epic(**bad)["error"], "input_invalid", bad)
+
     def test_no_findings_need_no_vote(self):
         got = votes(reviews=reviews([], [], []))
         self.assertEqual((got["outcome"], got["kind"]), ("approve", "no_findings"))

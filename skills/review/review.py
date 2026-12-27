@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pin_check
 import portal_record
+from fleet_epic import changed_sections, sections
 from fleet_findings import FindingError, parse_findings, scope_later_round
 from fleet_github import answer, is_dry
 from fleet_markers import format_marker, is_int
@@ -38,13 +39,20 @@ def check_findings(arguments: dict, context: dict) -> str:
     try:
         if not isinstance(juror, str) or not is_int(round_no) or round_no < 1:
             raise FindingError("juror and round are required")
-        if not isinstance(files, list):
-            raise FindingError("changed_files is required: the paths the pull request changes")
+        names = None
+        if arguments.get("epic_text") is not None:
+            text, before = arguments["epic_text"], arguments.get("previous_text")
+            if not isinstance(text, str) or (round_no > 1 and not isinstance(before, str)):
+                raise FindingError("an epic review needs epic_text, and from round 2 on previous_text: the text of the last round")
+            names, files = sections(text), None
+            changed = [{"file": name, "line": 1} for name in (changed_sections(before, text) if round_no > 1 else names)]
+        elif not isinstance(files, list):
+            raise FindingError("changed_files is required: the paths the pull request changes (or epic_text for an epic)")
         if round_no > 1 and not isinstance(changed, list):
             raise FindingError("changed_lines is required from round 2 on: the lines changed since the last reviewed head")
         if not all(isinstance(x, dict) for x in [*(changed or []), *kept]):
             raise FindingError("changed_lines and previous_kept must be lists of objects")
-        found, late = scope_later_round(parse_findings(arguments.get("reply"), juror, files), int(round_no), changed or [], kept)
+        found, late = scope_later_round(parse_findings(arguments.get("reply"), juror, files, names), int(round_no), changed or [], kept)
     except FindingError as err:
         return json.dumps({"ok": False, "error": "finding_out_of_scope" if str(err).startswith("finding_out_of_scope") else "model_reply_invalid", "reason": str(err)[:500]})
     return json.dumps({"ok": True, "juror": juror, "findings": found, "late_blockers": late}, ensure_ascii=False)
@@ -63,8 +71,8 @@ def pin_check_tool(arguments: dict, context: dict) -> str:
 
 
 def record_epic(arguments: dict, context: dict) -> str:
-    values = [arguments.get(k) for k in ("product_id", "epic", "epic_text", "outcome")]
-    return answer(portal_record.record, *values, dry=is_dry(arguments, context), plan={"product_id": values[0], "epic": values[1], "outcome": values[3]})
+    values = [arguments.get(k) for k in ("product_id", "repo", "epic")]
+    return answer(portal_record.record, *values, dry=is_dry(arguments, context), plan=dict(zip(("product_id", "repo", "epic"), values)))
 
 
 def tools() -> list[dict]:
@@ -77,7 +85,7 @@ def tools() -> list[dict]:
         },
         {
             "name": "review_check_findings",
-            "description": "Checks one juror's reply: every finding has one class of the rubric (blocker, bug, nit, owner-decision), a changed file and a line, and from round 2 on is in scope. Returns the findings and the late blockers to pass to tally_merge_reviews, or ok false when the juror has to be asked again.",
+            "description": "Checks one juror's reply: every finding has one class of the rubric (blocker, bug, nit, owner-decision), a changed file and a line (or, for an epic, a section it has), and from round 2 on is in scope. Returns the findings and the late blockers to pass to tally_merge_reviews, or ok false when the juror has to be asked again.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -87,8 +95,10 @@ def tools() -> list[dict]:
                     "changed_files": {"type": "array", "items": {"type": "string"}},
                     "changed_lines": {"type": "array", "items": {"type": "object", "properties": {"file": {"type": "string"}, "line": {"type": "integer"}}, "required": ["file", "line"]}},
                     "previous_kept": {"type": "array", "items": {"type": "object"}, "description": "The findings the last round kept."},
+                    "epic_text": {"type": "string", "description": "For an epic review, in place of changed_files and changed_lines: the epic text."},
+                    "previous_text": {"type": "string", "description": "For an epic review from round 2 on: the epic text of the last round."},
                 },
-                "required": ["juror", "round", "reply", "changed_files"],
+                "required": ["juror", "round", "reply"],
             },
             "handler": check_findings,
         },
@@ -108,17 +118,16 @@ def tools() -> list[dict]:
         },
         {
             "name": "review_record_epic",
-            "description": "Records Rev's finished review of an epic in the Product Portal. Call it after every epic round, also after a send-back: until the portal holds a pass_to_approval for the epic's current text, no story of the epic can be Ready. ok false means nothing was recorded; report the reason.",
+            "description": "Records Rev's finished review of an epic in the Product Portal. Post the report of tally_epic_votes on the epic first: the outcome and the reviewed text's hash are read from the record in Rev's latest report there, never from the caller. Call it after every epic round, also after a send-back: until the portal holds a pass_to_approval for the epic's current text, no story of the epic can be Ready. ok false means nothing was recorded; report the reason.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "product_id": {"type": "string", "description": "The product's id in the portal."},
+                    "repo": {"type": "string", "description": "owner/name of the repo that holds the epic."},
                     "epic": {"type": "integer", "minimum": 1, "description": "The epic's issue number."},
-                    "epic_text": {"type": "string", "description": "The exact epic text the jurors reviewed. Only its sha256 is sent."},
-                    "outcome": {"type": "string", "enum": list(portal_record.OUTCOMES), "description": "The round's outcome. From a tally: approve is pass_to_approval, close_rethink is needs_human, the others keep their name."},
                     "dryRun": {"type": "boolean"},
                 },
-                "required": ["product_id", "epic", "epic_text", "outcome"],
+                "required": ["product_id", "repo", "epic"],
             },
             "handler": record_epic,
         },

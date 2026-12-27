@@ -197,11 +197,17 @@ def _line(f: dict) -> str:
     return f"{one_line(_place(f))} — {one_line(redact(f['finding'], _place(f)))}"
 
 
-def report(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dict], reason: str | None = None) -> str:
-    """The round report, ending in its verdict record. `head` holds pr, head_sha, round, config_version, outcome, kind, send_backs."""
+PULL_SCOPE = "Scope: previous kept findings and only the lines changed since the last reviewed head."
+EPIC_SCOPE = "Scope: previous kept findings and only the sections changed since the last reviewed text."
+EPIC_OUTCOMES = {"approve": "pass_to_approval", "close_rethink": "needs_human", "send_back": "send_back", "review_error": "review_error"}
+_HANDOFF = {"pass_to_approval": "\n\nPassed to the team for approval.", "send_back": "\n\nSent back to Archie with the surviving findings.",
+            "needs_human": "\n\nHeld for a person after the send-back limit."}
+
+
+def _body(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dict], reason: str | None, scope: str) -> str:
     lines = [f"## Round {head['round']} report", "", f"Head: `{head['head_sha']}`", f"Outcome: **{head['outcome']}** ({head['kind']})", f"Send-backs: {head['send_backs']}"]
     if head["round"] > 1:
-        lines.append("Scope: previous kept findings and only the lines changed since the last reviewed head.")
+        lines.append(scope)
     if reason:
         lines.append(f"Reason: {one_line(reason)}")
     lines += ["", "### Pass 1 reviews", ""]
@@ -221,16 +227,41 @@ def report(head: dict, reviews: list[dict], merged: list[dict], ballots: list[di
     late = [f"- {r['juror']}: {_line(f)}" for r in reviews for f in r.get("late_blockers") or []]
     if late:
         lines += ["", "### Late blockers", "", "Found on lines this round did not change. Recorded for a person; not voted on and not counted as a send-back.", "", *late]
-    marker = format_marker("fleet-verdict", {
-        "v": 1, "pr": head["pr"], "head_sha": head["head_sha"], "round": head["round"], "config_version": head["config_version"],
-        "outcome": head["outcome"], "kind": head["kind"],
+    return "\n".join(lines)
+
+
+def _counts(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dict], epic: bool) -> dict:
+    """The part of the record that pull request and epic rounds share."""
+    where = lambda m: {"section": m.get("section") or m["file"]} if epic else {}
+    return {
         "open_questions": sum(1 for m in merged if "open_question" in m),
         "jurors": [{"id": r["juror"], "pass": 1, "status": r["status"]} for r in reviews],
         "voters": [{"id": b["voter"], "pass": 2, "status": b["status"]} for b in ballots],
-        "kept": [{"id": m["id"], "severity": m["severity"], "raised_by": m["raised_by"], "kept_by": m["kept_by"]}
+        "kept": [{"id": m["id"], "severity": m["severity"], **where(m), "raised_by": m["raised_by"], "kept_by": m["kept_by"]}
                  for m in merged if "open_question" not in m and m.get("kept_by") and m["severity"] in ("blocker", "bug")],
         "notes": sum(1 for m in merged if m["severity"] == "nit"),
-        "late_blockers": len(late),
+        "late_blockers": sum(len(r.get("late_blockers") or []) for r in reviews),
         "send_backs": head["send_backs"],
-    })
-    return with_marker("\n".join(lines), marker)
+    }
+
+
+def report(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dict], reason: str | None = None) -> str:
+    """A pull request round's report, ending in its fleet-verdict record.
+
+    `head` holds pr, head_sha, round, config_version, outcome, kind and send_backs.
+    """
+    marker = format_marker("fleet-verdict", {"v": 1, **{k: head[k] for k in ("pr", "head_sha", "round", "config_version", "outcome", "kind")},
+                                             **_counts(head, reviews, merged, ballots, False)})
+    return with_marker(_body(head, reviews, merged, ballots, reason, PULL_SCOPE), marker)
+
+
+def epic_report(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dict], reason: str | None = None) -> str:
+    """An epic round's report, ending in its fleet-epic-verdict record. Twin of runEpicRound in skills/review/src/epic-round.ts.
+
+    `head` holds epic and text_sha256 in place of pr and head_sha; its outcome is the tally's.
+    """
+    outcome = EPIC_OUTCOMES[head["outcome"]]
+    marker = format_marker("fleet-epic-verdict", {"v": 1, **{k: head[k] for k in ("epic", "text_sha256", "round", "config_version")}, "outcome": outcome, "kind": head["kind"],
+                                                  **_counts(head, reviews, merged, ballots, True)})
+    body = _body({**head, "head_sha": head["text_sha256"][:40]}, reviews, merged, ballots, reason, EPIC_SCOPE)
+    return with_marker(body + _HANDOFF.get(outcome, ""), marker)

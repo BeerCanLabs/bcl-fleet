@@ -238,6 +238,11 @@ def read_settings(repo: str, default_branch: str) -> dict:
     }
 
 
+def reviewer_login(settings: dict) -> str:
+    """Rev's GitHub login. The instance's own setting wins over the repo's; no caller can name it."""
+    return (os.environ.get("FLEET_REVIEWER_LOGIN") or "").strip() or settings["reviewer_login"]
+
+
 # --- checks -------------------------------------------------------------------------------------------------------
 
 def checks_not_green(repo: str, branch: str, sha: str, named: list[str]) -> list[str]:

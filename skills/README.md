@@ -16,7 +16,7 @@ See [SKILL_SPEC.md](SKILL_SPEC.md) for the format. The skills the fleet agents a
 | [ux-verdict/](ux-verdict/) | UX verdict on a pull request that changes a screen (checklist, evidence, approve or changes requested) | contract draft |
 
 | [review/](review/) | Two-pass round on a story PR or an epic: juror reviews, Rev merge, new juror votes, round report | reference implementation; tools `review_check_findings`, `review_pin_check`, `review_record_epic` |
-| [tally/](tally/) | Merge findings without adding or dropping one; tally keep/drop votes | implementation; tools `tally_merge_reviews`, `tally_votes` |
+| [tally/](tally/) | Merge findings without adding or dropping one; tally keep/drop votes | implementation; tools `tally_merge_reviews`, `tally_votes`, `tally_epic_votes` |
 | [open-questions/](open-questions/) | Owner questions, safe placeholders, PR listing, and the owner digest | contract draft |
 | [board-ops/](board-ops/) | Phase issue lifecycle, card moves, field updates on the product board | gate tools `board_ops_merge_gate`, `board_ops_qa_gate`; the board moves are a contract draft |
 | [onboard-product/](onboard-product/) | Flo, on a factory: create a brand-new product's repo, its linked board, and commit the portal's `sdlc.yaml` | implementation |

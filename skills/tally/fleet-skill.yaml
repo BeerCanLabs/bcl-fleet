@@ -9,6 +9,7 @@ tools:
   # What an agent calls. Both merge the same reviews with the same code, so the list voted on is the list counted.
   tally_merge_reviews: { inputs: { required: [reviews], optional: [groups, changed_files] }, outputs: { required: [ok, voter_list, sources] } }
   tally_votes:         { inputs: { required: [pr, head_sha, round, reviews], optional: [groups, changed_files, ballots, previous_kept, prior_open_questions, prior_send_backs, config_version, config] }, outputs: { required: [ok, outcome, kind, send_backs, kept, open_questions, late_blockers, report] } }
+  tally_epic_votes:    { inputs: { required: [epic, epic_text, round, reviews], optional: [groups, ballots, prior_send_backs, config_version, config] }, outputs: { required: [ok, outcome, kind, send_backs, kept, open_questions, late_blockers, text_sha256, report] } }
 actions:
   merge:
     inputs:
@@ -51,6 +52,7 @@ rules:
   severity_of_merged: the highest source severity; every distinct finding text is kept
   keep: blocker or bug kept when keep votes meet review.keep_threshold for that severity
   record: post report unchanged; its last line is the verdict record the merge gate reads
+  epic_record: post the report of tally_epic_votes unchanged on the epic; review_record_epic reads the outcome from it
   limit: after review.max_retry_loops send-backs the next kept blocker or bug answers close_rethink (process/workflow.md step 12)
   required_checks: this skill does not read them; Rev approves only when they are green, and the merge gate reads them again
   nits: notes only; never block

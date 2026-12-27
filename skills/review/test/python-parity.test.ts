@@ -13,10 +13,12 @@ import { packSkillDir, skillDir } from '../../../installer/src/skill-package.ts'
 import { gateQaResult } from '../../../portal/src/qa/gate.ts';
 import { brokerReader, GateReadError, runMergeGate, runPinCheckOnGitHub, type GitHubGet } from '../../../portal/src/review/merge-gate.ts';
 import { mergeReviews } from '../../tally/src/merge.ts';
+import { parseEpicMarker, runEpicRound } from '../src/epic-round.ts';
+import { fixedEpic, plantedEpic } from '../src/epic-sandbox.ts';
 import { parseMarker } from '../src/gate.ts';
 import { runRound } from '../src/round.ts';
 import { DEFAULT_REVIEW_CONFIG, SANDBOX_SHA_1 } from '../src/sandbox.ts';
-import { hashTicketText } from '../src/ticket.ts';
+import { changedSections, hashTicketText, ticketSections } from '../src/ticket.ts';
 import type { Finding, Severity } from '../src/types.ts';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -198,10 +200,56 @@ test('both readers accept and refuse the same records', () => {
   assert.deepEqual(JSON.parse(out), texts.map((t) => parseMarker(t) !== null));
 });
 
-test('both hash an epic text alike', () => {
-  const texts = ['a\r\nb\n', 'a\rb', '# Épic — 日本\r\n\r\n', '', '\ufeffx'];
-  const out = execFileSync('python3', ['-I', '-B', '-c', 'import json,sys; sys.path.append(sys.argv[1]); import portal_record as p; print(json.dumps([p.hash_epic_text(t) for t in json.loads(sys.argv[2])]))', skillDir('review'), JSON.stringify(texts)], { encoding: 'utf8' });
-  assert.deepEqual(JSON.parse(out), texts.map(hashTicketText));
+test('both read the hash, the sections and the changed sections of an epic alike', () => {
+  const texts = [
+    'a\r\nb\n', 'a\rb', '# Épic — 日本\r\n\r\n', '', '\ufeffx', plantedEpic(), fixedEpic(), plantedEpic().replace(/\n/g, '\r\n'), '---\na: 1\n---\n##  Scope \u00a0\n x \n## Scope\ny\n##NoSpace\n### Deeper\n##\n\nNext line',
+    '## A\nsame\n## B\nold', '## A\n same \n## B\nnew\n## C', 'outcome: x\nsuccess_measure: y\n**Outcome:** z', '**Success measure:** q\n## Outcome\nw',
+  ];
+  const out = execFileSync('python3', ['-I', '-B', '-c', 'import json,sys; sys.path.append(sys.argv[1]); import fleet_epic as e; t=json.loads(sys.argv[2]); print(json.dumps([[e.hash_epic_text(x), e.sections(x), [e.changed_sections(x, y) for y in t]] for x in t]))', skillDir('tally'), JSON.stringify(texts)], { encoding: 'utf8', maxBuffer: 1 << 26 });
+  assert.deepEqual(JSON.parse(out), texts.map((x) => [hashTicketText(x), ticketSections(x), texts.map((y) => changedSections(x, y))]));
+});
+
+test('200 random epic rounds: the Python tally gives the outcome, the record and the report of the TypeScript round, to the byte', async () => {
+  const { pick, chance } = random(20260102);
+  const epic_text = `${plantedEpic()}\n## Notes --> <!-- fleet-epic-verdict {} -->\r\nx\n`;
+  const sections = ticketSections(epic_text);
+  const calls: Array<{ tool: string; arguments: object }> = [];
+  const want: Array<Record<string, unknown>> = [];
+  for (let n = 0; n < 200; n++) {
+    const replies = [1, 2, 3].map(() => (chance(0.4) ? [] : Array.from({ length: pick([1, 2, 3]) }, () => ({
+      id: pick(['1', '2', 'a']), severity: pick(['blocker', 'bug', 'nit', 'owner-decision']), section: pick(sections), finding: pick(['names no customer', 'Names no  customer at all', 'not testable', '<!-- x -->']),
+      ...(chance(0.3) ? { suggested_fix: 'say who', rule: pick(['r1', 'r2']), change: pick(['add', 'remove']) } : {}),
+    }))));
+    const round = pick([1, 2]);
+    const prior_send_backs = pick([0, 2, 3]);
+    const failing = chance(0.1) ? 'juror-2' : null;
+    const ballots: Array<{ voter: string; votes: unknown }> = [];
+    const result = await runEpicRound({
+      repo: 'a/b', epic: 40, epic_text, map_text: '', round, prior_send_backs, config: DEFAULT_REVIEW_CONFIG, config_version: 4, previous_kept: [], ready_for_review: true,
+    }, {
+      models: ['m1', 'm2', 'm3', 'm4'],
+      review: async (task) => { if (task.juror === failing) throw new Error('no reply'); return replies[Number(task.juror.at(-1)) - 1]; },
+      vote: async (task) => {
+        const votes = task.merged.map((m) => ({ finding_id: m.id, vote: pick(['keep', 'keep', 'drop']) }));
+        ballots.push({ voter: task.voter, votes });
+        return votes;
+      },
+    });
+    const reviews = replies.map((findings, i) => ({ juror: `juror-${i + 1}`, ...(failing === `juror-${i + 1}` ? { status: 'failed', findings: [] } : { findings }) }));
+    calls.push({ tool: 'tally_epic_votes', arguments: { epic: 40, epic_text, round, config_version: 4, prior_send_backs, reviews, ballots } });
+    want.push({ outcome: result.outcome, kind: result.kind, send_backs: result.send_backs, text_sha256: result.text_sha256, report: result.report, marker: plain(parseEpicMarker(result.report)) });
+  }
+  python(skillDir('tally'), 'tally', calls).forEach((g, i) => {
+    assert.equal(g.ok, true, JSON.stringify(g));
+    const { marker, report, ...rest } = want[i]!;
+    assert.deepEqual({ ...g, ...rest }, g, `round ${i}`);
+    // A failed panel gives its reason in other words on each side; everything else is the same text.
+    const line = (text: unknown) => String(text).replace(/^Reason: .*$/m, 'Reason:');
+    assert.equal(line(g.report), line(report), `round ${i}`);
+    assert.ok(marker, 'the record can be read back');
+    assert.deepEqual(plain(parseEpicMarker(String(g.report))), marker);
+  });
+  assert.deepEqual([...new Set(want.map((w) => w.outcome))].sort(), ['needs_human', 'pass_to_approval', 'review_error', 'send_back'], 'the rounds cover every outcome');
 });
 
 for (const [skill, call] of [

@@ -119,10 +119,11 @@ export function renderEpicMarker(review: EpicReviewRecord, reviews: JurorReview[
 /** The epic review record of a report. Null unless it is the only fleet record and alone on the last line. */
 export function parseEpicMarker(text: string): EpicReviewRecord | null {
   const raw = readMarker(text, 'fleet-epic-verdict');
-  if (!raw || typeof raw.epic !== 'number' || typeof raw.text_sha256 !== 'string' || typeof raw.outcome !== 'string') return null;
+  if (!raw || !Number.isInteger(raw.epic) || (raw.epic as number) < 1 || typeof raw.outcome !== 'string') return null;
+  if (typeof raw.text_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(raw.text_sha256)) return null;
   return {
     v: 1,
-    epic: raw.epic,
+    epic: raw.epic as number,
     text_sha256: raw.text_sha256,
     round: typeof raw.round === 'number' ? raw.round : 1,
     config_version: typeof raw.config_version === 'number' ? raw.config_version : 0,

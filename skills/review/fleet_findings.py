@@ -25,8 +25,12 @@ def _text(value) -> bool:
     return isinstance(value, str) and value.strip() != ""
 
 
-def parse_findings(reply, juror: str, changed_files: list[str] | None = None) -> list[dict]:
-    """Findings of one juror. Raises FindingError when any of them is not usable."""
+def parse_findings(reply, juror: str, changed_files: list[str] | None = None, sections: list[str] | None = None, either: bool = False) -> list[dict]:
+    """Findings of one juror. Raises FindingError when any of them is not usable.
+
+    A pull request finding names a file and a line. With `sections`, the names an epic has, it names one of those
+    instead. `either` takes both kinds, for a merge that does not say what was reviewed.
+    """
     items = _items(reply, "findings")
     if items is None:
         raise FindingError("reply is not a findings list")
@@ -36,7 +40,11 @@ def parse_findings(reply, juror: str, changed_files: list[str] | None = None) ->
             raise FindingError(f"finding {i} is not an object")
         if not isinstance(raw.get("severity"), str) or raw["severity"] not in SEVERITY_RANK:
             raise FindingError(f"finding {i} has no single severity")
-        section = raw["section"].strip() if _text(raw.get("section")) else None
+        section = raw["section"].strip() if (sections is not None or either) and _text(raw.get("section")) else None
+        if sections is not None and section is None:
+            raise FindingError(f"finding {i} missing section")
+        if sections is not None and section not in sections:
+            raise FindingError(f"finding {i} names a section the ticket does not have")
         if section is None:
             if not isinstance(raw.get("file"), str) or not raw["file"]:
                 raise FindingError(f"finding {i} missing file")

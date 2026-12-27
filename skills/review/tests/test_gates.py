@@ -47,6 +47,20 @@ class GateToolTest(unittest.TestCase):
         self.assertEqual(([f["line"] for f in got["findings"]], [f["line"] for f in got["late_blockers"]]), ([3], [90]))
         self.assertEqual(check([{**late, "severity": "bug"}], 2, changed_lines=[])["error"], "finding_out_of_scope")
         self.assertTrue(check([{**late, "severity": "bug"}], 2, changed_lines=[], previous_kept=[{"file": "a.ts", "line": 88}])["ok"])
+        self.assertEqual(check([{**question, "file": "b.ts", "section": "Outcome"}])["error"], "model_reply_invalid", "a section does not stand in for a changed file")
+
+    def test_check_findings_on_an_epic(self):
+        before, now = "## Scope\nold\n## Risks\nnone\n", "## Scope\nnew\n## Risks\nnone\n"
+        def check(section, severity="bug", round_no=1, **more):
+            reply = [{"severity": severity, "section": section, "finding": "not testable"}]
+            return json.loads(call(review, "review_check_findings", {"juror": "juror-1", "round": round_no, "reply": reply, "epic_text": now, **more}))
+        self.assertEqual(check("Scope")["findings"][0]["section"], "Scope")
+        self.assertEqual(check("Budget")["error"], "model_reply_invalid")
+        self.assertEqual(check("Scope", round_no=2)["error"], "model_reply_invalid", "round 2 needs the last text")
+        self.assertTrue(check("Scope", round_no=2, previous_text=before)["ok"])
+        self.assertEqual(check("Risks", round_no=2, previous_text=before)["error"], "finding_out_of_scope")
+        self.assertTrue(check("Risks", round_no=2, previous_text=before, previous_kept=[{"file": "Risks", "section": "Risks"}])["ok"])
+        self.assertEqual(len(check("Risks", "blocker", 2, previous_text=before)["late_blockers"]), 1)
 
 
 if __name__ == "__main__":

@@ -78,6 +78,14 @@ def parse_verdict(text: str) -> dict | None:
     return raw if is_sha(raw.get("head_sha")) and isinstance(raw.get("outcome"), str) else None
 
 
+def parse_epic_verdict(text: str) -> dict | None:
+    """The fleet-epic-verdict record of an epic round report, or None."""
+    raw = read_marker(text, "fleet-epic-verdict")
+    if raw is None or not is_int(raw.get("epic")) or raw["epic"] < 1 or not isinstance(raw.get("outcome"), str):
+        return None
+    return raw if isinstance(raw.get("text_sha256"), str) and re.fullmatch(r"[0-9a-f]{64}", raw["text_sha256"]) else None
+
+
 def parse_pin_check(text: str) -> dict | None:
     """The fleet-pin-check record of a comment, or None."""
     raw = read_marker(text, "fleet-pin-check")
