@@ -6,8 +6,8 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { writeDataFileSync } from '../data-folder-write.ts';
 import { join } from 'node:path';
-import { isUnfinished, type RunWatch } from '../fleet/run-watch.ts';
-import type { ArchieRunState } from './factory-archie.ts';
+import { isUnfinished, sameRun, type RunWatch } from '../fleet/run-watch.ts';
+import type { ArchieRunRecord, ArchieRunState } from './factory-archie.ts';
 import type { ArchieEpicMap, ArchieIntentMap } from './archie-result.ts';
 
 export interface ArchieRevisionRecord {
@@ -26,6 +26,8 @@ export interface ArchieRevisionRecord {
   publishedRevision?: number;
   sentAt: string;
   updatedAt: string;
+  /** The intent map skill sent to Archie. */
+  intentMap?: ArchieRunRecord['intentMap'];
   /** What the portal knows about the run's age and latest read (fleet/run-watch.ts). */
   watch?: RunWatch;
 }
@@ -62,6 +64,8 @@ export class ArchieRevisionStore {
   }
 
   put(record: ArchieRevisionRecord): ArchieRevisionRecord {
+    const stored = this.records.find((r) => r.id === record.id);
+    if (stored && sameRun(record, stored)) return structuredClone(stored);
     const next = { ...record, updatedAt: new Date().toISOString() };
     const i = this.records.findIndex((r) => r.id === next.id);
     if (i >= 0) this.records[i] = next;
@@ -104,6 +108,7 @@ export function publicArchieRevision(r: ArchieRevisionRecord) {
     progress: r.progress,
     ...(r.failure ? { failure: r.failure } : {}),
     ...(r.publishedRevision ? { publishedRevision: r.publishedRevision } : {}),
+    ...(r.intentMap ? { intentMap: r.intentMap } : {}),
     sentAt: r.sentAt,
     updatedAt: r.updatedAt,
   };

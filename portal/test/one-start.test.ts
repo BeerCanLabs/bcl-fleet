@@ -4,13 +4,17 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { InMemoryProductRegistry, type Product } from '../src/registry/product.ts';
 import { MemorySessionStore } from '../src/session.ts';
 import { FactoryFlowRunner } from '../src/setup/factory-flow.ts';
 import { FactoryArchieRunner } from '../src/intake/factory-archie.ts';
+import { ArchieIntakeStore } from '../src/intake/store.ts';
+import { ArchieRunStore } from '../src/intake/archie-runs.ts';
+import { ArchieRevisionStore } from '../src/intake/archie-revisions.ts';
+import { DraftStore } from '../src/intake/drafts.ts';
 import { StartAttempts } from '../src/setup/start-attempts.ts';
 import { VENDORED_DIR } from '../../fleet/intent-map-source.ts';
 
@@ -204,4 +208,49 @@ test('calls refused together (401) share one refresh, and a sign-out during it i
     await reading;
     assert.equal(t.sessions.get(t.session.id), null);
   } finally { t.f.server.close(); }
+});
+
+test('the same PRD submitted twice at once starts one Archie run, and its map is published once', async () => {
+  const t = await setup({});
+  try {
+    const [a, b] = await Promise.all([t.prd(), t.prd()]);
+    assert.equal(a.runId, b.runId);
+    assert.equal(t.f.wakes.length, 1);
+    const drafts = new DraftStore();
+    const publish = () => drafts.publishFromArchie({ productId: 'p', sessionId: 's', actor: 'u', prdTitle: 'x', runId: a.runId, initiative: null, epics: [{ epicNumber: 1, json: { epic: { title: 'One' } } }] });
+    assert.equal(publish().revision, publish().revision);
+    assert.equal(drafts.history('p').length, 1);
+  } finally { t.f.server.close(); }
+});
+
+test('a wake the caller may not make (403) is a plain failure, and nothing retries it', async () => {
+  const t = await setup({ answers: 403 });
+  try {
+    const r = await t.go();
+    assert.equal(r.state, 'failed');
+    assert.match(r.failure!, /The factory refused: you are not allowed to start Flo \(acme-flow\)/);
+    assert.equal(t.f.wakes.length, 1);
+  } finally { t.f.server.close(); }
+});
+
+test('reading an unchanged run writes nothing, and updatedAt stays the time of the last change', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'quiet-'));
+  const intake = new ArchieIntakeStore({ dataDir });
+  const session = intake.open({ productId: 'p', productName: 'P', actor: 'u', prd: 'A list.', runner: 'factory', archieReply: 'Working.' });
+  const runs = new ArchieRunStore({ dataDir });
+  const record = { sessionId: 's', productId: 'p', submittedBy: 'u', runner: 'factory' as const, archieAgentId: 'a', runId: 'r', state: 'running' as const, progress: 'x', submittedAt: '', updatedAt: '', watch: { since: '2026-12-27T10:00:00Z', readAt: '2026-12-27T10:00:00Z' } };
+  const first = runs.put(record);
+  const revisions = new ArchieRevisionStore({ dataDir });
+  const sent = { ...record, id: 'v', mapId: 'epic-1', fromRevision: 1, sentBy: 'u', commentIds: [], sentAt: '' };
+  revisions.put(sent);
+  const files = ['archie-sessions.json', 'archie-runs.json', 'archie-revisions.json'].map((f) => join(dataDir, f));
+  for (const f of files) rmSync(f);
+  intake.setArchieReply(session.id, 'Working.');
+  assert.equal(runs.put({ ...record, updatedAt: 'later', watch: { ...record.watch, readAt: '2026-12-27T10:01:00Z' } }).updatedAt, first.updatedAt);
+  revisions.put(sent);
+  assert.deepEqual(files.filter((f) => existsSync(f)), []);
+  intake.setArchieReply(session.id, 'Done.');
+  runs.put({ ...record, state: 'succeeded' });
+  revisions.put({ ...sent, state: 'succeeded' });
+  assert.deepEqual(files.filter((f) => existsSync(f)), files);
 });

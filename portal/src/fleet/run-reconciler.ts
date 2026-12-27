@@ -13,7 +13,7 @@ import type { MapLockStore } from '../maps/lock.ts';
 import type { FlowRunRecord, InMemoryProductRegistry } from '../registry/product.ts';
 import type { FactoryFlowRunner } from '../setup/factory-flow.ts';
 import { SERVICE_READER } from '../setup/flow-run.ts';
-import { isUnfinished, judgeRun, runLimits, type RunAlert, type WatchedRun } from './run-watch.ts';
+import { isUnfinished, judgeRun, runLimits, sameRun, type RunAlert, type WatchedRun } from './run-watch.ts';
 
 export interface RaisedAlert extends RunAlert {
   productId: string;
@@ -136,7 +136,7 @@ export class RunReconciler {
     const read = this.o.canRead() ? await t.read() : t.run;
     const now = this.clock.now();
     const judged = watched(read, now) ? judgeRun(read, t.agent, now, this.limits) : { run: read };
-    if (sameRecord(judged.run, t.run)) return;
+    if (sameRun(judged.run, t.run)) return;
     // Someone else changed the record meanwhile, for example a page view stored the result: leave theirs.
     if (!isDeepStrictEqual(await t.current(), t.run)) return;
     await t.save(judged.run);
@@ -145,14 +145,6 @@ export class RunReconciler {
     this.log(`ALERT ${alert.kind}: ${alert.productId}, ${alert.about}: ${alert.message}`);
     await this.o.onAlert?.(alert);
   }
-}
-
-/** Nothing to store: only the time of the read moved on, by less than five minutes. */
-function sameRecord(next: WatchedRun, stored: WatchedRun): boolean {
-  if (!next.watch || !stored.watch) return isDeepStrictEqual(next, stored);
-  if (Date.parse(next.watch.readAt ?? '') - Date.parse(stored.watch.readAt ?? '') >= 5 * 60_000) return false;
-  const without = (run: WatchedRun) => ({ ...run, watch: { ...run.watch, readAt: Boolean(run.watch!.readAt) } });
-  return isDeepStrictEqual(without(next), without(stored));
 }
 
 /** Every Flo and Archie run the portal has stored. */

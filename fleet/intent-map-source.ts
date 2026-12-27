@@ -5,13 +5,9 @@
 // resolveIntentMap() asks for the latest commit on main. When that is newer than every copy the fleet already
 // has, it downloads that commit's archive, checks the archive is that commit, and keeps it under the fleet's
 // local state folder. When the latest cannot be read, the newest copy already held is used.
-//
-// BCL_INTENT_MAP_PIN fixes one reviewed copy instead: a commit and the digest of its files. Nothing newer is looked for,
-// and a copy that is not exactly that one is refused (docs/archie-intent-map.md, section 10).
 
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,61 +37,6 @@ export interface IntentMapResolution {
   problem?: string;
   vendoredCommit: string;
   checked: boolean;
-  /** Set when BCL_INTENT_MAP_PIN chose this copy; its digest was verified. */
-  pinned?: { digest: string };
-}
-
-/** The pinned copy could not be had exactly as pinned. Callers must stop, not fall back to another copy. */
-export class IntentMapPinError extends Error {}
-
-export interface IntentMapPin { commit: string; digest: string }
-
-/** BCL_INTENT_MAP_PIN: `<40-character commit>@sha256:<64-character digest>`. A value that is not that is refused. */
-export function intentMapPin(env: NodeJS.ProcessEnv): IntentMapPin | undefined {
-  const raw = env.BCL_INTENT_MAP_PIN?.trim();
-  if (!raw) return undefined;
-  const m = /^([0-9a-f]{40})@sha256:([0-9a-f]{64})$/.exec(raw);
-  if (!m) throw new IntentMapPinError('BCL_INTENT_MAP_PIN must be <full commit>@sha256:<digest>. Print it with: node fleet/intent-map-pin.ts <full commit>');
-  return { commit: m[1]!, digest: m[2]! };
-}
-
-/**
- * SHA-256, hex, over every file of a copy: its path and the SHA-256 of its bytes, in path order. SOURCE.md is the
- * fleet's own note, not part of the skill, so it is left out. A link is refused, because it can point outside the copy.
- */
-export function skillDigest(dir: string): string {
-  const lines: string[] = [];
-  const walk = (at: string, rel: string) => {
-    for (const name of readdirSync(at)) {
-      const path = rel ? `${rel}/${name}` : name;
-      if (path === 'SOURCE.md' || name === '.git' || name === '__pycache__' || name === '.DS_Store') continue;
-      const st = lstatSync(join(at, name));
-      if (st.isDirectory()) walk(join(at, name), path);
-      else if (st.isFile()) lines.push(`${JSON.stringify(path)} ${createHash('sha256').update(readFileSync(join(at, name))).digest('hex')}`);
-      else throw new IntentMapPinError(`${path} is not a plain file`);
-    }
-  };
-  walk(dir, '');
-  return createHash('sha256').update(lines.sort().join('\n')).digest('hex');
-}
-
-/** The pinned copy: one already held, or downloaded now. Its digest is checked every time. */
-async function pinnedCopy(pin: IntentMapPin, vendored: IntentMapCopy, env: NodeJS.ProcessEnv, fetchImpl: typeof fetch): Promise<IntentMapCopy> {
-  if (sameCommit(vendored.commit, pin.commit) && skillDigest(vendored.dir) === pin.digest) return { ...vendored, commit: pin.commit };
-  const dir = join(cacheRoot(env), 'pinned', pin.commit);
-  if (!existsSync(join(dir, 'SKILL.md')) || skillDigest(dir) !== pin.digest) {
-    try {
-      await downloadCommit(pin.commit, dir, env, fetchImpl);
-    } catch (e) {
-      throw new IntentMapPinError(`the pinned intent map ${short(pin.commit)} could not be read: ${e instanceof Error ? e.message : String(e)}`);
-    }
-  }
-  const got = skillDigest(dir);
-  if (got !== pin.digest) {
-    rmSync(dir, { recursive: true, force: true });
-    throw new IntentMapPinError(`the files of intent map ${short(pin.commit)} do not match the pinned digest (pinned ${pin.digest.slice(0, 12)}, got ${got.slice(0, 12)})`);
-  }
-  return { commit: pin.commit, version: skillVersion(dir), dir, origin: 'downloaded' };
 }
 
 export function configHome(env: NodeJS.ProcessEnv = process.env): string {
@@ -278,22 +219,14 @@ export interface ResolveOptions {
 
 /**
  * The intent map copy to use now: the latest main of BeerCanLabs/intent-map when it can be read and downloaded,
- * otherwise the newest copy already held (a copy downloaded by an earlier run, or the vendored copy). With
- * BCL_INTENT_MAP_PIN set, exactly the pinned copy, or an IntentMapPinError.
+ * otherwise the newest copy already held (a copy downloaded by an earlier run, or the vendored copy).
  */
 export async function resolveIntentMap(opts: ResolveOptions = {}): Promise<IntentMapResolution> {
   const env = opts.env ?? process.env;
   const now = opts.now ?? Date.now;
   const key = JSON.stringify([configHome(env), env.BCL_INTENT_MAP_SOURCE, env.BCL_INTENT_MAP_UPDATE, env.BCL_INTENT_MAP_GIT_URL]);
-  const pin = intentMapPin(env);
-  if (!pin && memo && memo.key === key && now() - memo.at < (opts.maxAgeMs ?? 5 * 60_000)) return memo.value;
+  if (memo && memo.key === key && now() - memo.at < (opts.maxAgeMs ?? 5 * 60_000)) return memo.value;
   const vendored = vendoredCopy();
-  if (pin) {
-    return {
-      copy: await pinnedCopy(pin, vendored, env, opts.fetch ?? fetch),
-      upToDate: false, vendoredCommit: vendored.commit, checked: false, pinned: { digest: pin.digest },
-    };
-  }
   const held = downloadedCopies(env);
   const newestHeld = (): IntentMapCopy => {
     // A downloaded copy was the latest main when it was downloaded. If the repo's vendored copy has been synced
@@ -347,7 +280,6 @@ export function describeIntentMap(r: IntentMapResolution): string {
   const c = r.copy;
   const head = `Intent Map skill (Archie): intent-map ${c.version} from the intent-map repository at ${short(c.commit)}`;
   const vend = sameCommit(c.commit, r.vendoredCommit) ? '' : `; the repo vendors ${short(r.vendoredCommit)}`;
-  if (r.pinned) return `${head} (pinned by BCL_INTENT_MAP_PIN; its digest matches${vend})`;
   if (r.problem) {
     return `${head} (${c.origin === 'vendored' ? 'vendored copy' : 'downloaded by an earlier run'}${vend}; the latest on main could not be checked: ${r.problem})`;
   }
@@ -359,6 +291,6 @@ export function intentMapJson(r: IntentMapResolution): Record<string, unknown> {
   return {
     id: 'intent-map', version: r.copy.version, source: INTENT_MAP_REPO, commit: r.copy.commit, copy: r.copy.origin,
     dir: r.copy.dir, vendoredCommit: r.vendoredCommit, latestOnMain: r.latest ?? null, upToDate: r.upToDate,
-    ...(r.problem ? { problem: r.problem } : {}), ...(r.pinned ? { pinnedDigest: r.pinned.digest } : {}),
+    ...(r.problem ? { problem: r.problem } : {}),
   };
 }

@@ -421,31 +421,22 @@ owner's decision, and needs those examples and `process/epic-map.md` to change f
 delete the patch, and when the patch does not apply it stops and changes nothing. Until upstream has them, a newer
 commit the portal downloads for Archie (section 7) does not have them.
 
-## 10. Reviewed instructions, a smaller wake, and untrusted text (intent, December 27, 2026)
+## 10. Always the latest intent map, in a smaller wake (intent, December 27, 2026)
 
-**Which intent map Archie runs is the owner's choice.** By default the portal keeps sending the latest `main` of
-`BeerCanLabs/intent-map` (section 7). This change does not alter that.
+**Archie always runs the latest intent map from `BeerCanLabs/intent-map` `main`.** This is the owner's decision. There is no
+setting that holds Archie on another commit; `BCL_INTENT_MAP_UPDATE=off` still turns the lookup off (section 7).
 
-| | Latest `main` (default) | Pinned |
-|---|---|---|
-| Setting | none | `BCL_INTENT_MAP_PIN=<full commit>@sha256:<digest>` |
-| A fix upstream reaches Archie | within minutes, on its own | when someone reviews it and changes the setting |
-| Who has reviewed what Archie runs | whoever can merge to `BeerCanLabs/intent-map` `main`; nobody in the fleet | the person who set the pin |
-| `main` holds a bad or unwanted change | Archie runs it on the next PRD | Archie does not run it |
-| GitHub cannot be reached | the newest copy held is used | the pinned copy held is used; if there is none, Archie is not started |
-
-Archie runs these files with its own access in the factory, so the default trusts everyone who can change that `main`.
-
-**Pinning.** Review a commit, then print its setting with `node fleet/intent-map-pin.ts <full commit>` and set it for the
-portal and for the install. The digest covers the name and bytes of every file. Both are checked each time: the commit
-when it is downloaded, and the digest on every use, also of a copy already held. When either does not match, or the
-setting is not in that form, the portal does not start Archie, says why, and uses no other copy. The install stops the
-same way. `BCL_INTENT_MAP_PIN` wins over `BCL_INTENT_MAP_UPDATE`. The fleet's local changes (section 9) are not in an
-upstream commit, so they are not in a pinned copy until upstream has them.
+- The portal looks up `main` for each PRD and each comment send, so a new commit is used by the very next run.
+- Each run's record keeps the exact commit, and the product page and the map's comments panel show it, so a map can be
+  traced to the version that made it. `copy: "vendored"` means the files came from `skills/intent-map`, which also has
+  the fleet's local changes (section 9).
+- When the latest cannot be read, the newest copy held is used as before. The run then has `upToDate: false`, and the page
+  says it may be an older copy.
 
 **A smaller wake.** A 5 KB PRD made a wake of 122,510 bytes, and 115,898 of them were the skill. When Archie is confirmed to
-have the same skill, the portal sends only its id, commit and version, and the wake is 6,627 bytes. Otherwise it
-sends the files as before (124,825 bytes, with the local changes and the text below). It is confirmed when both hold:
+have the latest skill, the portal sends only its id, commit and version, and the wake is 6,693 bytes. Otherwise it
+sends the files as before (124,858 bytes, with the local changes and the text below). It is confirmed only when the portal knows the latest
+commit, and both of these hold:
 
 - the factory's answer to `GET /api/v1/agents/<archie>/skills` lists `intent-map` under `adopted` at the version the
   portal would send;
@@ -453,7 +444,7 @@ sends the files as before (124,825 bytes, with the local changes and the text be
   Archie on older instructions. The commit is `commit` on that adopted skill, when the factory gives it, or
   `PORTAL_ARCHIE_SKILL_COMMIT`, which the deployment sets to the commit it installed.
 
-The message then tells Archie to use the installed skill, and to stop and say so if it is not there. With the default, a
+The message then tells Archie to use the installed skill, and to stop and say so if it is not there. A
 newer commit on `main` no longer matches, so the files are sent again until that commit is installed.
 
 **Needs factory support.** `commit` on each adopted skill; this repo does not know whether the factory gives it. The

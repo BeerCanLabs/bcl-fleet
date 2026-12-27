@@ -168,7 +168,7 @@ does not start a second paid run. The same holds for Save, for a submitted PRD, 
 - **A session's refresh token is used once at a time.** `portal/src/setup/factory-client.ts` refreshes for a session once,
   and every caller that waits gets the new token.
 
-**Needs factory support.** This repo does not know whether the factory does either of these; the portal works without them:
+**Needs factory support.** The portal does not assume the factory does either of these, and works without them:
 
 - a wake with an `Idempotency-Key` it has seen returns that key's run instead of starting another;
 - `GET /api/v1/runs?agentId=<agent>` lists that agent's runs with `runId`, `state`, and `idempotencyKey` or the wake

@@ -1,6 +1,8 @@
 // What the portal remembers about a factory run between reads, and when a run counts as stuck or lost
 // (docs/flow-handoff.md, section 7). Pure functions: the clock is passed in.
 
+import { isDeepStrictEqual } from 'node:util';
+
 /** Kept on a run's record as `watch`. Times are ISO strings. */
 export interface RunWatch {
   /** When the run entered the state it is in, as far as the portal knows. */
@@ -105,4 +107,11 @@ export function judgeRun<T extends WatchedRun>(run: T, who: string, now: number,
   }
   if (watch.alerted === alert.key) return { run: next };
   return { run: { ...next, watch: { ...watch, alerted: alert.key } }, alert };
+}
+
+/** Nothing worth storing changed: only `updatedAt`, or the time of the read by less than five minutes. */
+export function sameRun(next: { watch?: RunWatch }, stored: { watch?: RunWatch }): boolean {
+  if (Date.parse(next.watch?.readAt ?? '') - Date.parse(stored.watch?.readAt ?? '') >= 5 * 60_000) return false;
+  const plain = (run: { watch?: RunWatch }) => ({ ...run, updatedAt: '', ...(run.watch ? { watch: { ...run.watch, readAt: Boolean(run.watch.readAt) } } : {}) });
+  return isDeepStrictEqual(plain(next), plain(stored));
 }

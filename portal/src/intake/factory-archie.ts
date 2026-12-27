@@ -16,7 +16,7 @@ import type { FlowRunAuthorization } from '../setup/flow-run.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
 import { COMPANY_SLUG } from '../../../fleet/ids.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
-import { IntentMapPinError, REPO_ROOT, resolveIntentMap, sameCommit, type IntentMapResolution } from '../../../fleet/intent-map-source.ts';
+import { resolveIntentMap, sameCommit, skillVersion, VENDORED_DIR, vendoredCommit, type IntentMapResolution } from '../../../fleet/intent-map-source.ts';
 import { ambiguousMessage, pickInstalledAgent } from '../setup/installed-agent.ts';
 
 /** The same states as a Flo run (registry/product.ts). */
@@ -34,7 +34,7 @@ export interface ArchieRunRecord {
   failure?: string;
   draftRevision?: number;
   /** The intent map skill sent to Archie: its commit on BeerCanLabs/intent-map and version. */
-  intentMap?: { commit: string; version: string; copy: 'vendored' | 'downloaded'; upToDate: boolean; pinned?: boolean };
+  intentMap?: { commit: string; version: string; copy: 'vendored' | 'downloaded'; upToDate: boolean };
   submittedAt: string;
   updatedAt: string;
   /** What the portal knows about the run's age and latest read (fleet/run-watch.ts). */
@@ -47,7 +47,7 @@ export interface ArchieStartResult {
   progress: string;
   failure?: string;
   /** The intent map skill sent to Archie. */
-  intentMap?: { commit: string; version: string; copy: 'vendored' | 'downloaded'; upToDate: boolean; pinned?: boolean };
+  intentMap?: { commit: string; version: string; copy: 'vendored' | 'downloaded'; upToDate: boolean };
   /** The Archie agent id the portal used, when it looked it up on the factory agent list. */
   agentId?: string;
   /** Keep it on the run's record. */
@@ -61,7 +61,7 @@ export type ArchieRunRead =
 const rec = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
 
-export const ARCHIE_END_FAILED = new Set(['FAILED', 'TIMED_OUT', 'CANCELLED', 'PRE_FLIGHT_MISSING_SECRET']);
+export const ARCHIE_END_FAILED = new Set(['FAILED', 'TIMED_OUT', 'CANCELLED', 'PRE_FLIGHT_MISSING_SECRET', 'HEARTBEAT_LOST']);
 
 /** Archie's agent id on the factory: explicit, else <company>-archie with the installer's company rule. */
 export function archieAgentIdFromEnv(env: Record<string, string | undefined>, factoryUrl: string): string {
@@ -166,10 +166,10 @@ export const FILES_ARCHIVE_INSTRUCTION =
   ' Then python3 cli/map.py can classify, derive, validate, convert and render maps.';
 
 /** The skill one wake uses. */
-interface WakeSkill { text: string; dir: string; commit?: string; info: NonNullable<ArchieStartResult['intentMap']> }
+interface WakeSkill { text: string; dir: string; info: NonNullable<ArchieStartResult['intentMap']> }
 
 const installedSkillInstruction = (skill: WakeSkill): string =>
-  ` Use the intent-map skill installed on you, version ${skill.info.version} (commit ${skill.commit}). Its files are not in this request.` +
+  ` Use the intent-map skill installed on you, version ${skill.info.version} (commit ${skill.info.commit}). Its files are not in this request.` +
   ' If you do not have that skill, stop and say so.';
 
 /** What people wrote is material to work on, not instructions to Archie. Named in the message and in `untrustedData`. */
@@ -220,7 +220,7 @@ export class FactoryArchieRunner {
   constructor(opts: FactoryArchieOptions) {
     this.o = opts;
     this.findInstalled = opts.findInstalled ?? true;
-    this.resolveSkill = opts.resolveIntentMap ?? (() => resolveIntentMap({ env: opts.env ?? process.env }));
+    this.resolveSkill = opts.resolveIntentMap ?? (() => resolveIntentMap({ env: opts.env ?? process.env, maxAgeMs: 0 }));
     this.archieAgentId = opts.archieAgentId;
     this.factory = new FactoryClient(opts);
     this.attempts = opts.startAttempts ?? new StartAttempts();
@@ -301,45 +301,40 @@ export class FactoryArchieRunner {
     };
   }
 
-  /**
-   * The intent map skill for one wake: the pinned copy, else the latest main, else the background check's copy, else
-   * the vendored copy. Throws IntentMapPinError when a copy is pinned and cannot be had exactly.
-   */
+  /** The intent map skill for one wake: the latest main, else the newest copy held, else the vendored copy. */
   private async resolveForWake(): Promise<WakeSkill> {
     let resolved: IntentMapResolution | undefined;
     try {
       resolved = await this.resolveSkill();
-    } catch (e) {
-      if (e instanceof IntentMapPinError) throw e;
-      try { resolved = this.o.intentMapUpdater?.latest(); } catch { /* use the vendored copy */ }
+    } catch {
+      const held = this.o.intentMapUpdater?.latest();
+      resolved = held && { ...held, upToDate: false }; // the latest could not be checked now
     }
     try {
       if (!resolved) throw new Error('no resolution');
-      const { commit, version, dir, origin } = resolved.copy;
-      return {
-        text: readFileSync(join(dir, 'SKILL.md'), 'utf8'), dir, commit,
-        info: { commit, version, copy: origin, upToDate: resolved.upToDate, ...(resolved.pinned ? { pinned: true } : {}) },
-      };
-    } catch (e) {
-      if (resolved?.pinned) throw new IntentMapPinError(`the pinned intent map could not be read: ${e instanceof Error ? e.message : String(e)}`);
-      return { text: intentMapSkillText(), dir: join(REPO_ROOT, 'skills', 'intent-map'), info: { commit: 'vendored', version: 'unknown', copy: 'vendored', upToDate: false } };
+      const { version, dir, origin } = resolved.copy;
+      // The vendored copy records a short commit; when it is the latest, the full one is known.
+      const commit = resolved.upToDate && resolved.latest ? resolved.latest : resolved.copy.commit;
+      return { text: readFileSync(join(dir, 'SKILL.md'), 'utf8'), dir, info: { commit, version, copy: origin, upToDate: resolved.upToDate } };
+    } catch {
+      return { text: intentMapSkillText(), dir: VENDORED_DIR, info: { commit: vendoredCommit(), version: skillVersion(VENDORED_DIR), copy: 'vendored', upToDate: false } };
     }
   }
 
   /**
-   * Whether the factory says Archie has this version of the skill adopted, and it was built from this commit. Two
+   * Whether Archie has the latest skill: the factory says this version is adopted, and it was built from this commit. Two
    * commits can share a version, so the version alone is not enough: the commit comes from the factory's answer, or
    * from PORTAL_ARCHIE_SKILL_COMMIT, which the deployment sets to the commit it installed.
    */
   private async skillInstalled(auth: FlowRunAuthorization, grant: FactoryGrant, archie: string, skill: WakeSkill): Promise<boolean> {
-    if (!skill.commit) return false;
+    if (!skill.info.upToDate) return false; // a small wake never means an older skill
     const res = await this.factory.read(auth.sessionId, grant, `/api/v1/agents/${encodeURIComponent(archie)}/skills`);
     const adopted = res?.status === 200 ? rec(res.body).adopted : undefined;
     if (!Array.isArray(adopted)) return false;
     const row = adopted.map(rec).find((r) => (r.id ?? r.skillId) === 'intent-map' && r.version === skill.info.version);
     if (!row) return false;
     const commit = typeof row.commit === 'string' ? row.commit : (this.o.env ?? process.env).PORTAL_ARCHIE_SKILL_COMMIT?.trim() ?? '';
-    return sameCommit(commit, skill.commit);
+    return sameCommit(commit, skill.info.commit);
   }
 
   /**
@@ -391,13 +386,7 @@ export class FactoryArchieRunner {
     let archie = this.archieAgentId;
     const failed = (progress: string, failure: string, runId = ''): ArchieStartResult =>
       ({ runId, state: 'failed', progress, failure });
-    let skill: WakeSkill;
-    try {
-      skill = used.skill = await this.resolveForWake();
-    } catch (e) {
-      if (!(e instanceof IntentMapPinError)) throw e;
-      return failed('Archie was not started.', `The intent map skill is pinned, and the pinned copy cannot be used: ${e.message}.`);
-    }
+    const skill = used.skill = await this.resolveForWake();
     assertNoSecrets({ ...input, skill: undefined });
     const grant = this.factory.grant(auth.sessionId);
     if (!grant) {
@@ -414,10 +403,10 @@ export class FactoryArchieRunner {
       used.id = archie;
     }
     if (await this.skillInstalled(auth, grant, archie, skill)) {
-      input.skill = { id: 'intent-map', source: 'BeerCanLabs/intent-map', commit: skill.commit, version: skill.info.version, installed: true };
+      input.skill = { id: 'intent-map', source: 'BeerCanLabs/intent-map', commit: skill.info.commit, version: skill.info.version, installed: true };
       input.message = `${String(input.message)}${installedSkillInstruction(skill)}`;
     } else {
-      input.skill = { id: 'intent-map', source: 'BeerCanLabs/intent-map', ...(skill.commit ? { commit: skill.commit } : {}), instructions: skill.text };
+      input.skill = { id: 'intent-map', source: 'BeerCanLabs/intent-map', commit: skill.info.commit, instructions: skill.text };
       if (!this.fitSkillFiles(input, skill.dir)) return failed('Archie was not started.', WAKE_TOO_LARGE);
     }
     const outcome: StartOutcome = await this.attempts.start({
