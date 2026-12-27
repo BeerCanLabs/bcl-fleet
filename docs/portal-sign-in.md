@@ -100,6 +100,49 @@ test stub:
 
 When the stub is off, `POST /auth/login` creates no session and answers `404`.
 
+## Who may use each address
+
+Every address of the portal is closed unless the access table in `portal/src/access-policy.ts` opens it. The table is
+checked before any handler runs. An address that is not in it is answered 404, so a new route does nothing until someone
+decides there who may use it.
+
+| Who | What |
+|---|---|
+| Anyone | `/healthz`, `/auth/*` and the two static files the pages load. Nothing else. |
+| Any signed-in person | The portal's start pages, guided setup, new-product plans and registering a product. |
+| A member of the product, or a fleet admin | The product's record, team list, config, checks, install links, review rounds, activation, estimates, costs and Ready checks, its start state, and its repos and small work. The person who owns the cost center may also see and approve its billing. |
+| The product's current team only | Its maps, comments, approvals, grooming and drafts. A fleet admin who is not on the team may not decide for it. |
+| The product owner | Changing the team or the config ([process/approval.md](../process/approval.md)). |
+| A fleet admin | The fleet configuration, budget, GitHub Apps, environments, the fleet's test product and team repairs. |
+
+Someone not signed in gets 401, or the sign-in page for a page. A signed-in person outside a product gets the same 404 as
+for a product that does not exist. Lists hold only what the person may see. A small-work request for a repo no product
+claims can be read by the person who submitted it, and sized or started only by a fleet admin or an agent.
+`portal/test/route-access.test.ts` asks for every address in the table as someone not signed in, an outsider, a member, a
+fleet admin and an agent.
+
+### Agents
+
+The fleet's agents have no portal session. An agent that calls the portal sends a service credential, which the deploying
+team makes and gives to both sides. **With none configured, no agent is let in.**
+
+| Setting | Meaning |
+|---|---|
+| `PORTAL_AGENT_TOKENS` | `name=token` entries separated by commas or new lines, for example `rev=<token>,flow=<token>`. Names are lowercase. A token is at least 32 characters with no spaces, for example from `openssl rand -hex 32`. Give each agent its own. |
+| `PORTAL_AGENT_TOKENS_FILE` | A file with the same entries, for a deployment that mounts secrets as files. |
+
+- The agent sends the token as `Authorization: Bearer <token>`, or in the `X-Portal-Agent-Token` header. **Through the
+  factory's front door use `X-Portal-Agent-Token`**: the front door removes `Authorization` from requests to an add-on.
+- It opens only these addresses: `GET /api/repos/{owner}/{name}`, `/api/small-work` and what is under it,
+  `GET /api/start-state/:id`, `POST /api/runs/start` and `/finish`, `POST /api/qa/gate`, and, for a product,
+  `review-rounds`, `ready` and reading `epic-reviews`. Any other address answers 403.
+- `PUT /api/products/:id/epic-reviews/:number` records Rev's review of an epic, with
+  `{ "outcome": "pass_to_approval", "text_sha256": "<sha256 of the epic text>" }`. Only the agent named `rev` may use it.
+- To replace a token, list the agent twice with the old and the new token, move the agent to the new one, then remove the
+  old entry. Settings are read when the portal starts.
+- A malformed entry stops the portal at start, with a message that names the entry's place and never its value. Tokens are
+  kept in memory as SHA-256 digests, compared in constant time, and never logged.
+
 ## Team member ids
 
 Approvals and product access compare the signed-in principal with the ids on the product team.
@@ -130,12 +173,12 @@ whichever way the product is registered or its team changed.
   to the portal once, when `pm`, `techLead` or a team member id is not a known factory identity.
   Nothing is registered or changed.
 - `POST /api/products` requires a signed-in person, as the other product routes do, and answers
-  `401` when nobody is signed in. Today it registers a product for anyone, signed in or not.
+  `401` when nobody is signed in.
 - The old registration form at `/` says that the tech lead and product manager are factory
   identities, and shows the signed-in person's factory identity.
 - Since the change described in [guided-setup.md](guided-setup.md), "The old registration form at `/` gives way to guided setup", on a portal pointed at a factory `/` no longer serves the old registration form: it sends a signed-in person to guided setup at `/ui/setup`.
 - When no factory is configured (local development and tests, where the typed-name sign-in stub may
-  be on), the products API and the team route behave as before.
+  be on), the products API and the team route accept typed names. Registering still needs a signed-in person.
 
 On `main` since [PR #137](https://github.com/BeerCanLabs/bcl-fleet/pull/137) (merged December 20, 2026, 11:01 PM MST), the portal does this.
 The known factory identities are the signed-in person and the factory actors in the known-people list

@@ -236,8 +236,8 @@ test('API: only the product owner or the recorded owner may change the team or t
   });
   await new Promise<void>((r) => server.listen(0, r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const teamOf = async () => ((await (await fetch(base + '/api/products/widget-shop/team')).json()) as { team: Array<{ id: string; role: string }> }).team;
-  const ruleOf = async () => ((await (await fetch(base + '/api/products/widget-shop/config')).json()) as { resolved: { approval_rule: { roles: string[] } } }).resolved.approval_rule.roles;
+  const teamOf = async () => ((await (await fetch(base + '/api/products/widget-shop/team', { headers: await signIn(base, 'pat.po') })).json()) as { team: Array<{ id: string; role: string }> }).team;
+  const ruleOf = async () => ((await (await fetch(base + '/api/products/widget-shop/config', { headers: await signIn(base, 'pat.po') })).json()) as { resolved: { approval_rule: { roles: string[] } } }).resolved.approval_rule.roles;
   try {
     const po = await signIn(base, 'pat.po');
     const reg = await fetch(base + '/api/products', {
@@ -288,7 +288,7 @@ test('API: only the product owner or the recorded owner may change the team or t
   } finally { server.close(); }
 });
 
-test('API: unsigned registration cannot set the team; a signed-in person sets only their own team', async () => {
+test('API: registration needs a signed-in person, who sets only their own team; without a team it is seeded', async () => {
   const server = createPortal({
     registry: new InMemoryProductRegistry(),
     configs: new InMemoryConfigStore(),
@@ -303,8 +303,16 @@ test('API: unsigned registration cannot set the team; a signed-in person sets on
       method: 'POST',
       body: JSON.stringify({ name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'tl.lee', pm: 'pat.po', team: [{ id: 'mallory', role: 'product_owner' }] }),
     });
-    assert.equal(anon.status, 201);
-    const team = ((await (await fetch(base + '/api/products/widget-shop/team')).json()) as { team: Array<{ id: string }> }).team;
+    assert.equal(anon.status, 401);
+    const po = await signIn(base, 'pat.po');
+    assert.deepEqual(await (await fetch(base + '/api/products', { headers: po })).json(), []);
+    const seeded = await fetch(base + '/api/products', {
+      method: 'POST',
+      headers: po,
+      body: JSON.stringify({ name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'tl.lee', pm: 'pat.po' }),
+    });
+    assert.equal(seeded.status, 201);
+    const team = ((await (await fetch(base + '/api/products/widget-shop/team', { headers: await signIn(base, 'pat.po') })).json()) as { team: Array<{ id: string }> }).team;
     assert.deepEqual(team.map((m) => m.id), ['pat.po', 'tl.lee']);
 
     const mallory = await signIn(base, 'mallory');
@@ -333,8 +341,8 @@ test('API: a designer or tech lead cannot change the team or approval rule; the 
   });
   await new Promise<void>((r) => server.listen(0, r));
   const base = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
-  const ruleOf = async (id: string) => ((await (await fetch(base + '/api/products/' + id + '/config')).json()) as { resolved: { approval_rule: { roles: string[] } } }).resolved.approval_rule.roles;
-  const teamOf = async (id: string) => ((await (await fetch(base + '/api/products/' + id + '/team')).json()) as { team: Array<{ id: string; role: string }> }).team;
+  const ruleOf = async (id: string) => ((await (await fetch(base + '/api/products/' + id + '/config', { headers: await signIn(base, 'pat.po') })).json()) as { resolved: { approval_rule: { roles: string[] } } }).resolved.approval_rule.roles;
+  const teamOf = async (id: string) => ((await (await fetch(base + '/api/products/' + id + '/team', { headers: await signIn(base, 'pat.po') })).json()) as { team: Array<{ id: string; role: string }> }).team;
   try {
     const po = await signIn(base, 'pat.po');
     const reg = await fetch(base + '/api/products', {
@@ -397,7 +405,7 @@ test('API: the recorded owner may set up the team only while no product owner is
   });
   await new Promise<void>((r) => server.listen(0, r));
   const base = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
-  const teamOf = async (id: string) => ((await (await fetch(base + '/api/products/' + id + '/team')).json()) as { team: Array<{ id: string; role: string }> }).team;
+  const teamOf = async (id: string) => ((await (await fetch(base + '/api/products/' + id + '/team', { headers: await signIn(base, 'pat.po') })).json()) as { team: Array<{ id: string; role: string }> }).team;
   const putTeam = (id: string, who: { cookie: string }, members: Array<{ id: string; role: string }>) =>
     fetch(base + '/api/products/' + id + '/team', { method: 'PUT', headers: who, body: JSON.stringify({ team: members }) });
   const putRule = (id: string, who: { cookie: string }, roles: string[]) =>

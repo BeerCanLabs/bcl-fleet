@@ -39,7 +39,7 @@ import type { ApprovalInput } from './approval/count.ts';
 import { type IdentityApp, identitiesFor, installLinks } from './github/identities.ts';
 import { type InstallationInspector, validateRepos } from './github/validate.ts';
 import type { ProductRegistry } from '../../access/interface.ts';
-import { FileSmallWorkStore, InMemorySmallWorkStore } from './triage/store.ts';
+import { FileSmallWorkStore, InMemorySmallWorkStore, type SmallWorkRequest } from './triage/store.ts';
 import { FileProductStartState, InMemoryProductStartState } from './triage/product-state.ts';
 import { DEFAULT_FALLBACK_PRODUCT_ID, recordSizeCheck, startSmallWork, submitSmallWork } from './triage/triage.ts';
 import type { SizeAssessment } from './triage/size.ts';
@@ -118,10 +118,10 @@ import { FactoryFlowRunner, flowAgentIdFromEnv, isFactoryFlowRunner, needsOnboar
 import { agentIdIsExplicit } from './setup/installed-agent.ts';
 import type { RepoVisibility } from '../../access/interface.ts';
 import { type FleetAdminSettings } from './admin/schema.ts';
-import { parseEpicMap } from './epicmap/validate.ts';
-import { YamlBudget, assertWithinLimits } from './limited-yaml.ts';
-import { parseFrontMatter, type EpicContext } from './dor/validate.ts';
-import { checkStories, type StoryToCheck } from './quality/loop.ts';
+import { checkReady } from './quality/ready.ts';
+import { EpicReviewStore } from './quality/epic-reviews.ts';
+import { matchRoute } from './access-policy.ts';
+import { AgentCredentialError, AgentCredentials, agentCredentialsFromEnv } from './agent-credential.ts';
 import { MapCommentStore, assertCanComment, type CommentTarget } from './maps/comments.ts';
 import { targetExists } from './maps/catalog.ts';
 import { mapsIndexPage, portalMapForComments, renderPortalMap } from './maps/page.ts';
@@ -215,6 +215,10 @@ export interface PortalDeps {
   comments?: MapCommentStore;
   revisions?: MapRevisionStore;
   locks?: MapLockStore;
+  /** Service credentials the fleet's agents call the portal with. Default: none, so no agent is let in. */
+  agentCredentials?: AgentCredentials;
+  /** Rev's recorded epic reviews, read by the Ready check. Default: in memory. */
+  epicReviews?: EpicReviewStore;
   /** Factory sign-in (#104). Default: none. The process entrypoint sets it from PORTAL_FACTORY_URL and PORTAL_PUBLIC_URL. */
   factorySignIn?: FactorySignIn | null;
   /**
@@ -263,8 +267,8 @@ const HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9._@:-]{0,99}$/;
 const SCOPE_RE = /^[a-z0-9][a-z0-9-]*$/;
 const GITHUB_ORG_RE = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 
-/** The most stories one Ready check takes. */
-const MAX_READY_STORIES = 100;
+/** The agent name whose credential may record epic reviews. */
+const REV_AGENT = 'rev';
 
 /** The largest request body the portal reads. */
 const MAX_BODY_BYTES = 512_000;
@@ -449,6 +453,15 @@ function safeReturnTo(value: string | null): string {
   } catch {
     return '/ui/setup';
   }
+}
+/** Where a person who must sign in first comes back to, and whether they get the sign-in page rather than JSON. */
+function signInReturn(url: URL, req: IncomingMessage): { to: string; page: boolean } {
+  if (url.pathname === '/') return { to: '/ui/setup', page: true };
+  if (url.pathname === GITHUB_APP_START_PATH || url.pathname === GITHUB_APP_CALLBACK_PATH) return { to: '/ui/setup?apps=1', page: true };
+  // The map page's own form posts the go to the API; the person returns to the map.
+  const go = /^\/api\/products\/([^/]+)\/maps\/([^/]+)\/go$/.exec(url.pathname);
+  if (go && isForm(req)) return { to: `/ui/products/${go[1]}/maps/${go[2]}`, page: true };
+  return { to: url.pathname + url.search, page: false };
 }
 const SIGNOUT_FORM = '<form method="post" action="/auth/logout" style="display:inline;margin-left:.6rem"><button type="submit" style="background:none;border:1px solid rgba(56,189,248,.35);color:inherit;border-radius:8px;padding:2px 10px;font:inherit;cursor:pointer">Sign out</button></form>';
 
@@ -956,6 +969,8 @@ export function createPortal(deps: PortalDeps) {
     loginPage(returnTo, { factory: Boolean(factorySignIn), typed: devTypedLogin, error });
   const grooming = deps.grooming ?? new GroomingWorkspace({ approvals: deps.approvals });
   const approvals = deps.approvals ?? grooming.approvals;
+  const agentCredentials = deps.agentCredentials ?? new AgentCredentials();
+  const epicReviews = deps.epicReviews ?? new EpicReviewStore();
   const intake = deps.intake ?? new ArchieIntakeStore();
   const drafts = deps.drafts ?? new DraftStore();
   const archieRuns = deps.archieRuns ?? new ArchieRunStore();
@@ -1113,9 +1128,41 @@ export function createPortal(deps: PortalDeps) {
       const guidedLinks = (page: string) => (factoryUrl ? page.replaceAll('href="/">', 'href="/ui/setup">') : page);
       const html = (r: ServerResponse, status: number, page: string, headers: Record<string, string | string[]> = {}) =>
         sendHtml(r, status, guidedLinks(session && !page.includes('<h1>Sign in</h1>') ? withSignOut(page, session.principal) : page), headers);
+      // Every address is closed unless the access table opens it, and the table is checked before any handler runs
+      // (access-policy.ts; docs/portal-sign-in.md, "Who may use each address").
+      const matched = matchRoute(req.method ?? '', parts);
+      if (!matched || (matched.rule.factoryOnly && !factoryUrl)) return send(res, 404, { error: 'not_found' });
+      const { rule, params } = matched;
+      // A signed-in person is judged as themselves; an agent credential counts only without a session.
+      const agent = session ? null : agentCredentials.agentFor(req);
+      if (rule.access !== 'public' && !session) {
+        if (agent) {
+          if (!rule.agents && rule.access !== 'agent') return send(res, 403, { error: 'agent_not_allowed', errors: ['an agent may not use this address'] });
+        } else {
+          const back = signInReturn(url, req);
+          if (rule.access === 'page' || back.page) return html(res, 401, signInPage(back.to), { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
+          return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        }
+      }
       // The fleet's opinionated defaults fill every empty defaulted setting; saved values stay as they are.
       const settings = withFleetDefaults(await adminStore.get());
       const admin = Boolean(session) && await isAdmin(req);
+      /** Whether the caller may use a product: an agent, a fleet admin, or a member of it. */
+      const mayUse = (p: Product | null): boolean => Boolean(agent) || admin || Boolean(p && session && isProductMember(p, session.principal));
+      if (rule.access === 'admin' && !admin) {
+        return send(res, 403, { error: 'forbidden', errors: [`only a fleet admin can ${rule.adminOnly ?? 'do this'}`] });
+      }
+      if (rule.access === 'agent' && !agent) return send(res, 403, { error: 'forbidden', errors: ['only a fleet agent can do this'] });
+      if (rule.access === 'product' || rule.access === 'member' || rule.access === 'team') {
+        // The same answer for a product that does not exist and for one the person is not on, so it tells neither apart.
+        const p = await deps.registry.get(params.product ?? '');
+        const who = session?.principal ?? '';
+        const allowed = !p ? Boolean(rule.unregistered) && (admin || Boolean(agent))
+          : rule.access === 'team' ? actorOnTeam(who, p.team ?? [])
+          : rule.access === 'member' ? isProductMember(p, who)
+          : mayUse(p) || (rule.costOwner === true && Boolean(p.costCenterOwner) && p.costCenterOwner === who);
+        if (!allowed) return send(res, 404, { error: p ? rule.refusal ?? 'product_not_found' : 'product_not_found' });
+      }
   const stateDir = deps.fleetStateDir ?? fleetStateDir();
   // Readiness list with Thanos and Tessa from the real checks (#108, #111).
   // Readiness of the fleet agents and Chuck Finley from the factory, on a portal pointed at a factory
@@ -1192,21 +1239,36 @@ export function createPortal(deps: PortalDeps) {
         return send(res, 200, { modules: f.moduleNames, costEnabled: f.costEnabled, agents: fleetAgents(f) });
       }
       if (parts[0] === 'api' && parts[1] === 'small-work') {
+        const maySee = async (r: SmallWorkRequest): Promise<boolean> =>
+          mayUse(await deps.registry.get(r.productId)) || Boolean(session && r.submittedBy === session.principal);
         if (req.method === 'POST' && parts.length === 2) {
           const recorded = await submitSmallWork(
-            { registry: productLookup, store: smallWork, fallbackProductId },
+            {
+              registry: productLookup, store: smallWork, fallbackProductId,
+              ...(session ? { submittedBy: session.principal } : {}),
+              // A repo no product claims goes to the fallback product, whoever asks.
+              mayUse: async (productId, source) => source === 'fallback' || mayUse(await deps.registry.get(productId)),
+            },
             (await body(req)) as never,
           );
           return send(res, 201, recorded);
         }
         if (req.method === 'GET' && parts.length === 2) {
           const backlogOnly = url.searchParams.get('backlog') === '1' || url.searchParams.get('backlog') === 'true';
-          return send(res, 200, backlogOnly ? await smallWork.listBacklog() : await smallWork.list());
+          const all = backlogOnly ? await smallWork.listBacklog() : await smallWork.list();
+          if (agent || admin) return send(res, 200, all);
+          const mine = new Set((await deps.registry.list()).filter(mayUse).map((p) => p.productId));
+          return send(res, 200, all.filter((r) => mine.has(r.productId) || r.submittedBy === session?.principal));
         }
         if (req.method === 'GET' && parts.length === 3) {
           const recorded = await smallWork.get(parts[2] ?? '');
-          if (!recorded) return send(res, 404, { error: 'request_not_found' });
+          if (!recorded || !(await maySee(recorded))) return send(res, 404, { error: 'request_not_found' });
           return send(res, 200, recorded);
+        }
+        // Sizing and starting work belong to the product's people and the fleet's agents, not to whoever asked for it.
+        if (req.method === 'POST' && parts.length === 4 && !agent && !admin) {
+          const recorded = await smallWork.get(parts[2] ?? '');
+          if (!recorded || !mayUse(await deps.registry.get(recorded.productId))) return send(res, 404, { error: 'request_not_found' });
         }
         if (req.method === 'POST' && parts.length === 4 && parts[3] === 'size-check') {
           const recorded = await recordSizeCheck(smallWork, parts[2] ?? '', (await body(req)) as SizeAssessment);
@@ -1239,6 +1301,7 @@ export function createPortal(deps: PortalDeps) {
         const owner = await deps.registry.productForRepo(repo);
         if (!owner) return send(res, 404, { error: 'repo_not_registered' });
         const product = await deps.registry.get(owner.productId);
+        if (!mayUse(product)) return send(res, 404, { error: 'repo_not_registered' });
         const latest = await deps.configs.latest(owner.productId);
         return send(res, 200, {
           repo,
@@ -1987,13 +2050,14 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       }
 
       if (req.method === 'GET' && url.pathname === '/settings') {
-        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-        return res.end(guidedLinks(SETTINGS));
+        return html(res, 200, SETTINGS);
       }
       if (req.method === 'POST' && url.pathname === '/api/qa/gate') {
         const payload = (await body(req)) as { result?: unknown; current_head_sha?: string; productId?: string };
         let config: ReturnType<typeof resolveConfig> | undefined;
         if (payload.productId) {
+          const named = await deps.registry.get(payload.productId);
+          if (!named || !mayUse(named)) return send(res, 404, { error: 'product_not_found' });
           const latest = await deps.configs.latest(payload.productId);
           config = resolveConfig(latest?.overrides ?? {});
         }
@@ -2009,6 +2073,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
 
       if (parts[1] === 'runs' && req.method === 'POST' && parts[2] === 'start' && parts.length === 3) {
         const payload = (await body(req)) as { runId?: string; productId?: string };
+        if (payload.productId && !mayUse(await deps.registry.get(payload.productId))) return send(res, 404, { error: 'product_not_found' });
         if (!st.ns) {
           if (!payload.productId) return send(res, 400, { error: 'run_invalid', errors: ['productId is required'] });
           const product = await deps.registry.get(payload.productId);
@@ -2025,6 +2090,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       }
       if (parts[1] === 'runs' && req.method === 'POST' && parts[2] === 'finish' && parts.length === 3) {
         const payload = (await body(req)) as { runId?: string; productId?: string; costUsd?: number };
+        if (payload.productId && !mayUse(await deps.registry.get(payload.productId))) return send(res, 404, { error: 'product_not_found' });
         if (!st.ns) {
           if (!payload.productId) return send(res, 400, { error: 'run_invalid', errors: ['productId is required'] });
           const product = await deps.registry.get(payload.productId);
@@ -2053,12 +2119,19 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (parts[1] === 'cost-centers' && req.method === 'GET' && parts[3] === 'charges' && parts.length === 4) {
         if (!st.ns || !st.charges) return send(res, 404, { error: 'not_found' });
         const costCenter = decodePathSegment(parts[2] ?? '');
-        return send(res, 200, { costCenter, charges: await st.charges.listByCostCenter(costCenter) });
+        const charges = await st.charges.listByCostCenter(costCenter);
+        if (admin) return send(res, 200, { costCenter, charges });
+        // Everyone else sees the charges of the products they are on, or whose cost center they own.
+        const seen = new Set((await deps.registry.list())
+          .filter((p) => p.costCenter === costCenter && (mayUse(p) || (p.costCenterOwner !== undefined && p.costCenterOwner === session?.principal)))
+          .map((p) => p.productId));
+        if (!seen.size) return send(res, 404, { error: 'cost_center_not_found' });
+        return send(res, 200, { costCenter, charges: charges.filter((c) => seen.has((c as { productId: string }).productId)) });
       }
       if (parts[1] !== 'products') return send(res, 404, { error: 'not_found' });
 
       if (req.method === 'GET' && parts.length === 2)
-        return send(res, 200, await teamProducts());
+        return send(res, 200, (await teamProducts()).filter(mayUse));
       if (req.method === 'POST' && parts.length === 2) {
         // File-backed stores only accept slug product ids, so a missing or unreadable
         // __defaults__ record falls back to the shipped defaults.
@@ -2067,20 +2140,17 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         catch { defaultOverrides = {}; }
         const config = resolveConfig(defaultOverrides);
         const raw = (await body(req)) as Record<string, unknown>;
-        // On a portal pointed at a factory, only a signed-in person may register a product.
-        if (factoryUrl && !session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
-        // Only a signed-in person may set the team, and only for their own team.
-        // Someone not signed in cannot set team; the team is seeded from the PM and tech lead.
-        if (!session) delete raw.team;
-        else if (Array.isArray(raw.team) && !(raw.team as TeamMember[]).some((m) => m && m.id === session.principal)) {
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        // The team may be set only for the signed-in person's own team; without one it is seeded from the PM and tech lead.
+        if (Array.isArray(raw.team) && !(raw.team as TeamMember[]).some((m) => m && m.id === session.principal)) {
           return send(res, 403, { error: 'forbidden', errors: ['the signed-in person must be on the team they register'] });
         }
         const errors = unknownRegistrationKeys(raw, COST_PRODUCT_FIELDS).map((k) => `unknown field ${k}`);
         const extra = applyModuleFields(await fleetFor(), raw, errors);
         if (errors.length) throw new RegistrationError(errors);
         const registration = coreRegistration(raw);
-        if (session) registration.owner = session.principal;
-        const teamErrors = await teamIdentityErrors(registration, session?.principal);
+        registration.owner = session.principal;
+        const teamErrors = await teamIdentityErrors(registration, session.principal);
         if (teamErrors.length) return send(res, 400, { error: 'team_not_factory_identity', errors: teamErrors });
         const product = await deps.registry.register(registration, config.repos.max_per_product, extra);
         if (st.ns) {
@@ -2696,47 +2766,26 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (req.method === 'GET' && parts[3] === 'checks')
         return send(res, 200, await validateRepos(inspectorFor(req), identitiesFor(config.agents.optional, uxDesignerEnabled(config)), product.repos));
       if (req.method === 'POST' && parts[3] === 'ready' && parts.length === 4) {
-        const input = (await body(req)) as {
-          stories?: Array<{
-            markdown?: string;
-            header?: Record<string, unknown>;
-            epic?: string | Record<string, unknown>;
-            map?: string | Record<string, unknown>;
-            mapLabel?: string;
-            mapApprovedVersion?: number | null;
-            epicReview?: { outcome: string; text_sha256: string; author: string };
-          }>;
-        };
-        if (input.stories !== undefined && !Array.isArray(input.stories))
-          return send(res, 400, { error: 'ready_invalid', errors: ['stories must be a list'] });
-        if ((input.stories ?? []).length > MAX_READY_STORIES)
-          return send(res, 400, { error: 'ready_invalid', errors: [`at most ${MAX_READY_STORIES} stories in one check`] });
-        // Every document in the request shares one parsing budget, so the whole check stays short.
-        const budget = new YamlBudget();
-        const stories: StoryToCheck[] = (input.stories ?? []).map((s) => {
-          const ctx: EpicContext = {};
-          try {
-            assertWithinLimits(s);
-            if (typeof s.epic === 'string') { ctx.epic = parseFrontMatter(s.epic, budget); ctx.epic_markdown = s.epic; }
-            else if (s.epic) ctx.epic = s.epic as Record<string, unknown>;
-            if (s.epicReview) ctx.review = s.epicReview;
-            if (typeof s.map === 'string') ctx.map = parseEpicMap(s.map, budget);
-            else if (s.map) ctx.map = s.map as never;
-          } catch (err) {
-            return { header: s?.header, unreadable: (err as Error).message };
-          }
-          ctx.approval = {
-            label: s.mapLabel === 'epic-map:approved' || s.mapLabel === 'epic-map:proposed' ? s.mapLabel : null,
-            approved_version: s.mapApprovedVersion ?? null,
-          };
-          return { markdown: s.markdown, header: s.header, ctx };
-        });
-        const results = checkStories(stories, { productId: id, config, team: product.team ?? [] }, budget);
+        const input = (await body(req)) as { stories?: unknown };
+        const results = checkReady(input.stories, { productId: id, config, team: product.team ?? [] }, { approvals, reviews: epicReviews });
         return send(res, 200, {
           productId: id,
           ready: results.every((r) => r.ready),
+          verified: results.every((r) => r.unverified.length === 0),
           stories: results,
         });
+      }
+      // Rev's review of an epic, recorded by Rev itself; the Ready check reads it from here.
+      if (parts[3] === 'epic-reviews' && parts.length === 5) {
+        const epicNumber = /^[1-9]\d{0,8}$/.test(parts[4] ?? '') ? Number(parts[4]) : NaN;
+        if (req.method === 'GET') {
+          const review = Number.isNaN(epicNumber) ? null : epicReviews.get(id, epicNumber);
+          return review ? send(res, 200, { productId: id, epic: epicNumber, ...review }) : send(res, 404, { error: 'epic_review_not_found' });
+        }
+        if (req.method === 'PUT') {
+          if (agent !== REV_AGENT) return send(res, 403, { error: 'agent_not_allowed', errors: ['only Rev records an epic review'] });
+          return send(res, 200, { productId: id, epic: epicNumber, ...epicReviews.put(id, epicNumber, (await body(req)) as Record<string, unknown>) });
+        }
       }
       return send(res, 404, { error: 'not_found' });
     } catch (err) {
@@ -2749,7 +2798,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (dataFolder) return send(res, 500, dataFolder);
       const code = (err as { code?: string }).code;
       if (code === 'lookup_unavailable') return send(res, 503, errorBody(err));
-      if (code === 'request_not_found') return send(res, 404, errorBody(err));
+      if (code === 'request_not_found' || code === 'repo_not_registered') return send(res, 404, errorBody(err));
       const status =
         code === 'product_not_found' || code === 'cost_not_found' || code === 'item_not_found' || code === 'grooming_not_found' || code === 'approval_refused' ? 403
         : code === 'grooming_forbidden' || code === 'draft_not_found' || code === 'map_not_found' || code === 'comment_forbidden' || code === 'comment_not_found' ? 404
@@ -2839,6 +2888,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
           smallWork: new FileSmallWorkStore(dataDir),
           productStartState: new FileProductStartState(dataDir),
           reviewRounds: new FileReviewRoundStore(dataDir),
+          epicReviews: new EpicReviewStore(dataDir),
         };
       } catch (err) {
         // A kept file the portal cannot read: stop with a plain message, and leave the file unchanged.
@@ -2857,6 +2907,15 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     visibility: unconfiguredRepoVisibility,
     // No override: Flo's run for a brand-new product uses the fleet configuration saved in the chat (#103).
     sessions: new MemorySessionStore(),
+    agentCredentials: (() => {
+      try {
+        return agentCredentialsFromEnv();
+      } catch (err) {
+        if (!(err instanceof AgentCredentialError)) throw err;
+        console.error(`The portal did not start: ${err.message}.`);
+        process.exit(1);
+      }
+    })(),
     factorySignIn: factorySignInFromEnv(),
     devTypedLogin: devTypedLoginFromEnv(),
     settings: new MemoryFleetSettingsStore(),

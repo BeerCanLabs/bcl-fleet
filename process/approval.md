@@ -30,8 +30,8 @@ signed in gets 401. A signed-in person who may not make the change gets 403.
 
 Registration may set the team only for a signed-in person, and only for their own team: the signed-in person
 must be on the team they give. A signed-in `POST /api/products` records the caller as the product's owner, and so does
-the signed-in registration route `/portal-api/products`, which does not take a team from the body. `POST /api/products` from someone
-not signed in ignores a `team` in the body and seeds the team from the PM and the tech lead.
+the signed-in registration route `/portal-api/products`, which does not take a team from the body. When no team is
+given, the team is seeded from the PM and the tech lead. `POST /api/products` from someone not signed in gets 401.
 
 ## When an approval counts
 

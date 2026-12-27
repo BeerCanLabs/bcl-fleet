@@ -1,0 +1,186 @@
+// Who may use each address of the portal (docs/portal-sign-in.md, "Who may use each address"). Every request is matched
+// against this table before any handler runs. An address that is not in the table is answered 404, so a new route does
+// nothing until someone decides here who may use it.
+
+import { GITHUB_APP_CALLBACK_PATH, GITHUB_APP_START_PATH } from './setup/github-app-create.ts';
+
+export type Access =
+  /** Anyone, signed in or not. Kept to sign-in, the health check and static files. */
+  | 'public'
+  /** A page for a signed-in person. Someone not signed in gets the sign-in page. */
+  | 'page'
+  /** Any signed-in person. */
+  | 'session'
+  /** A signed-in person; the handler then decides from the product, repo or request named, and `handler` says how. */
+  | 'handler'
+  /** A fleet admin. */
+  | 'admin'
+  /** A member of the product in the address, or a fleet admin. */
+  | 'product'
+  /** A member of the product in the address. A fleet admin who is not a member may not. */
+  | 'member'
+  /** Someone on the product's current team list. */
+  | 'team'
+  /** Only an agent with a service credential. */
+  | 'agent';
+
+export interface RouteRule {
+  /** One method, or several separated by a space, or * for every method. */
+  methods: string;
+  /** `:name` matches one segment; a last `**` matches the rest, or nothing. `:product` is the product the rule is about. */
+  path: string;
+  access: Access;
+  /** An agent with a service credential may use this address too. */
+  agents?: true;
+  /** What the handler checks, for access 'handler'. */
+  handler?: string;
+  /** The error code someone outside the product gets, always with 404. Default: product_not_found. */
+  refusal?: string;
+  /** The person who owns the product's cost center may use this address too. */
+  costOwner?: true;
+  /** A fleet admin or an agent may name a product id that is not registered, such as the fallback product. */
+  unregistered?: true;
+  /** Only on a portal pointed at a factory; otherwise 404. */
+  factoryOnly?: true;
+  /** What only a fleet admin may do here, for the refusal message. */
+  adminOnly?: string;
+  /** The factory is asked again who the person is before this decision is taken. */
+  confirm?: true;
+}
+
+const repair = 'list or repair products with typed team names';
+
+export const ROUTES: readonly RouteRule[] = [
+  // Public.
+  { methods: 'GET HEAD', path: '/healthz', access: 'public' },
+  { methods: 'GET POST', path: '/auth/login', access: 'public' },
+  { methods: 'GET', path: '/auth/factory/start', access: 'public' },
+  { methods: 'GET', path: '/auth/callback', access: 'public' },
+  { methods: 'POST', path: '/auth/logout', access: 'public' },
+  { methods: 'GET', path: '/ui/flow-client.js', access: 'public' },
+  { methods: 'GET', path: '/ui/flow-mascot.webp', access: 'public' },
+
+  // Pages. The page handlers check the product team or the fleet admin and answer with a page.
+  { methods: 'GET', path: '/', access: 'page' },
+  { methods: 'GET', path: '/settings', access: 'page' },
+  { methods: 'GET', path: '/ui/setup', access: 'page' },
+  { methods: 'GET', path: '/ui/setup/product', access: 'page' },
+  { methods: 'GET', path: '/ui/register', access: 'page' },
+  { methods: '*', path: GITHUB_APP_START_PATH, access: 'page', confirm: true },
+  { methods: '*', path: GITHUB_APP_CALLBACK_PATH, access: 'page' },
+  { methods: 'GET POST', path: '/ui/admin/settings', access: 'page' },
+  { methods: 'GET', path: '/ui/products', access: 'page' },
+  { methods: 'GET POST', path: '/ui/products/:id/**', access: 'page' },
+
+  // Fleet.
+  { methods: 'GET', path: '/api/fleet', access: 'session' },
+  { methods: 'GET', path: '/api/setup-context', access: 'session' },
+  { methods: 'GET', path: '/api/new-product/plan', access: 'session' },
+  { methods: 'GET', path: '/api/setup/new-product/plan', access: 'session' },
+  { methods: 'POST', path: '/api/setup/new-product/confirm', access: 'session' },
+  { methods: 'GET', path: '/api/admin/settings', access: 'admin', adminOnly: 'read or change the settings' },
+  { methods: 'PUT', path: '/api/admin/settings', access: 'admin', adminOnly: 'read or change the settings', confirm: true },
+  { methods: 'GET', path: '/api/admin/team-repairs', access: 'admin', adminOnly: repair, factoryOnly: true },
+  { methods: 'PUT', path: '/api/admin/products/:id/team-repair', access: 'admin', adminOnly: repair, factoryOnly: true, confirm: true },
+
+  // Small work, start state, repo lookup, runs and the QA gate: the addresses agents use.
+  { methods: 'GET', path: '/api/small-work', access: 'handler', agents: true, handler: 'lists only requests the person may see' },
+  { methods: 'POST', path: '/api/small-work', access: 'handler', agents: true, handler: 'the product that claims the repo' },
+  { methods: 'GET', path: '/api/small-work/:request', access: 'handler', agents: true, handler: 'the request\'s product' },
+  { methods: 'POST', path: '/api/small-work/:request/size-check', access: 'handler', agents: true, handler: 'the request\'s product' },
+  { methods: 'POST', path: '/api/small-work/:request/start', access: 'handler', agents: true, handler: 'the request\'s product' },
+  { methods: 'GET', path: '/api/start-state/:product', access: 'product', agents: true, unregistered: true },
+  { methods: 'PUT', path: '/api/start-state/:product', access: 'product', unregistered: true },
+  { methods: 'GET', path: '/api/repos/:owner/:repo', access: 'handler', agents: true, handler: 'the product that claims the repo' },
+  { methods: 'POST', path: '/api/runs/start', access: 'handler', agents: true, handler: 'the product in the body' },
+  { methods: 'POST', path: '/api/runs/finish', access: 'handler', agents: true, handler: 'the product in the body' },
+  { methods: 'POST', path: '/api/qa/gate', access: 'handler', agents: true, handler: 'the product in the body, when one is named' },
+  { methods: 'GET', path: '/api/cost-centers/:center/charges', access: 'handler', handler: 'only charges of products the person may see' },
+
+  // Products.
+  { methods: 'GET', path: '/api/products', access: 'handler', handler: 'lists only products the person may see' },
+  { methods: 'POST', path: '/api/products', access: 'session' },
+  { methods: 'GET', path: '/api/products/:product', access: 'product' },
+  { methods: 'POST', path: '/api/products/:product/activate', access: 'product' },
+  { methods: 'GET', path: '/api/products/:product/billing', access: 'product', costOwner: true },
+  { methods: 'POST', path: '/api/products/:product/billing/approve', access: 'product', costOwner: true, confirm: true },
+  { methods: 'POST', path: '/api/products/:product/billing/withdraw', access: 'product', costOwner: true, confirm: true },
+  { methods: 'GET POST', path: '/api/products/:product/estimates', access: 'product' },
+  { methods: 'GET', path: '/api/products/:product/costs', access: 'product', costOwner: true },
+  { methods: 'POST', path: '/api/products/:product/costs/:run/approve', access: 'product', confirm: true },
+  { methods: 'POST', path: '/api/products/:product/maps/:map/approve', access: 'team', refusal: 'comment_forbidden', confirm: true },
+  { methods: 'POST', path: '/api/products/:product/maps/:map/go', access: 'team', refusal: 'comment_forbidden', confirm: true },
+  { methods: '*', path: '/api/products/:product/maps/**', access: 'team', refusal: 'comment_forbidden' },
+  { methods: 'GET', path: '/api/products/:product/team', access: 'product' },
+  { methods: 'PUT', path: '/api/products/:product/team', access: 'handler', handler: 'the product owner (process/approval.md)', confirm: true },
+  { methods: 'GET', path: '/api/products/:product/config', access: 'product' },
+  { methods: 'PUT', path: '/api/products/:product/config', access: 'handler', handler: 'the product owner (process/approval.md)', confirm: true },
+  { methods: 'POST', path: '/api/products/:product/items', access: 'team' },
+  { methods: 'GET PUT', path: '/api/products/:product/items/:item', access: 'team' },
+  { methods: 'GET', path: '/api/products/:product/items/:item/approvals', access: 'team' },
+  { methods: 'POST', path: '/api/products/:product/items/:item/approvals', access: 'team', confirm: true },
+  { methods: 'GET', path: '/api/products/:product/grooming', access: 'team', refusal: 'grooming_not_found' },
+  { methods: 'POST', path: '/api/products/:product/grooming/propose', access: 'team' },
+  { methods: 'POST', path: '/api/products/:product/grooming/epics/:epic/approve', access: 'team', confirm: true },
+  { methods: 'POST', path: '/api/products/:product/grooming/epics/:epic/breakdown', access: 'team' },
+  { methods: 'GET POST', path: '/api/products/:product/review-rounds', access: 'product', agents: true },
+  { methods: 'GET', path: '/api/products/:product/install-links', access: 'product' },
+  { methods: 'GET', path: '/api/products/:product/checks', access: 'product' },
+  { methods: 'POST', path: '/api/products/:product/ready', access: 'product', agents: true },
+  { methods: 'GET', path: '/api/products/:product/epic-reviews/:epic', access: 'product', agents: true },
+  { methods: 'PUT', path: '/api/products/:product/epic-reviews/:epic', access: 'agent' },
+
+  // Guided setup and intake, used by the portal's own pages.
+  { methods: 'GET', path: '/portal-api/setup-context', access: 'session' },
+  { methods: 'GET', path: '/portal-api/guided-setup', access: 'session' },
+  { methods: 'GET', path: '/portal-api/scope-available', access: 'session' },
+  { methods: 'GET', path: '/portal-api/new-product/plan', access: 'session' },
+  { methods: 'POST', path: '/portal-api/repo-check', access: 'session' },
+  { methods: 'GET', path: '/portal-api/fleet-settings', access: 'admin', adminOnly: 'read or change the fleet configuration' },
+  { methods: '*', path: '/portal-api/fleet-settings', access: 'admin', adminOnly: 'read or change the fleet configuration', confirm: true },
+  { methods: 'GET', path: '/portal-api/github-org-access', access: 'admin', adminOnly: 'check the fleet\'s GitHub organization' },
+  { methods: 'GET', path: '/portal-api/github-apps', access: 'admin', adminOnly: 'create the fleet agents\' GitHub Apps' },
+  { methods: 'GET', path: '/portal-api/fleet-budget', access: 'admin', adminOnly: 'see or set the fleet budget' },
+  { methods: '*', path: '/portal-api/fleet-budget', access: 'admin', adminOnly: 'see or set the fleet budget', confirm: true },
+  { methods: 'GET', path: '/portal-api/thanos-environments/:id', access: 'admin', adminOnly: 'see or set up Thanos\'s environment for a product' },
+  { methods: '*', path: '/portal-api/thanos-environments/:id', access: 'admin', adminOnly: 'see or set up Thanos\'s environment for a product', confirm: true },
+  { methods: 'GET', path: '/portal-api/fleet-test-product', access: 'admin', adminOnly: 'see or create the fleet\'s test product' },
+  { methods: '*', path: '/portal-api/fleet-test-product', access: 'admin', adminOnly: 'see or create the fleet\'s test product', confirm: true },
+  { methods: 'GET', path: '/portal-api/products', access: 'handler', handler: 'lists only products the person is a member of' },
+  { methods: 'POST', path: '/portal-api/products', access: 'session' },
+  { methods: 'GET', path: '/portal-api/products/:product', access: 'member' },
+  { methods: 'POST', path: '/portal-api/products/:product/prd', access: 'member' },
+  { methods: 'GET', path: '/portal-api/products/:product/archie/:session', access: 'member' },
+  { methods: 'GET', path: '/portal-api/products/:product/drafts', access: 'member' },
+  { methods: 'GET', path: '/portal-api/products/:product/drafts/:revision', access: 'member' },
+];
+
+export interface MatchedRoute {
+  rule: RouteRule;
+  params: Record<string, string>;
+}
+
+const compiled = ROUTES.map((rule) => ({
+  rule,
+  methods: rule.methods === '*' ? null : new Set(rule.methods.split(' ')),
+  segments: rule.path.split('/').filter(Boolean),
+}));
+
+/** The rule for a request, from its method and path segments, or null when no rule names it. The first match counts. */
+export function matchRoute(method: string, parts: readonly string[]): MatchedRoute | null {
+  for (const { rule, methods, segments } of compiled) {
+    if (methods && !methods.has(method)) continue;
+    const open = segments.at(-1) === '**';
+    const fixed = open ? segments.length - 1 : segments.length;
+    if (open ? parts.length < fixed : parts.length !== fixed) continue;
+    const params: Record<string, string> = {};
+    let ok = true;
+    for (let i = 0; i < fixed && ok; i++) {
+      const want = segments[i]!;
+      if (want.startsWith(':')) params[want.slice(1)] = parts[i]!;
+      else ok = want === parts[i];
+    }
+    if (ok) return { rule, params };
+  }
+  return null;
+}

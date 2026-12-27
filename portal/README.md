@@ -53,7 +53,7 @@ from the repo root) at `/fleet` on the factory's address, with its data in `ADDO
 | Review loop: owner questions, contradicting rounds, blocked-story wake | `src/review/loop.ts` | Done; matches `process/review-loop.md` |
 | Config store (versioned) + resolver with last-resolved fallback | `src/config/store.ts` | In-memory and JSON-file stores done; a database store is the deployment's job |
 | Review round reads juror count, juror model tier and retry loop count, and records the settings version | `src/config/review-round.ts` | Done |
-| Quality settings UI (per product) | `src/ui/quality-settings.html` | Done; served at `/settings` |
+| Quality settings UI (per product) | `src/ui/quality-settings.html` | Done; served at `/settings` to a signed-in person |
 | Secret-shape rejection on every write | `src/secrets/detect.ts` | Done (pattern list; extend per adopter) |
 | Product registration model + registry (`ProductRegistry` from `access/interface.ts`) | `src/registry/product.ts` | In-memory and JSON-file registries. The running portal uses the JSON-file registry (`products.json` under `PORTAL_DATA_DIR`), so registered products survive a restart. Cost center and biller appear only when the cost module is listed |
 | Ad hoc small-work triage: record the product that owns the request's repo, Archie's size check, then Flo's start check | `src/triage/` | In-memory; fallback product when the repo is unclaimed; a request too big for one story is sent to grooming; the start check runs before work starts and a refusal is recorded on the request |
@@ -63,7 +63,8 @@ from the repo root) at `/fleet` on the factory's address, with its data in `ADDO
 | Work-online checker (board column vs real state, resume from GitHub, stop if nowhere to push) | `src/workonline/` | Done |
 | Archie proposes epics and an epic map from a PRD | `src/grooming/propose.ts` | Done; proposals stay `proposed` and are shown through the role views |
 | Install links per agent identity (Flo, Archie, Cody, Rev, Tessa and Thanos, and the UX Designer only if `fleet.uxDesigner` is set) | `src/github/identities.ts` | Done; `state` nonce issuing/verification is stubbed (random UUID, not stored) |
-| Quality loop Ready check (each story against the product's own DoR; signatures use the approval count) | `src/quality/` | Done |
+| Quality loop Ready check (each story against the product's own DoR; signatures use the approval count) | `src/quality/` | Done; `POST /api/products/:id/ready` reads the map approval, Rev's review and the signatures from the portal's own records |
+| Who may use each address, and agent service credentials | `src/access-policy.ts`, `src/agent-credential.ts` | Done; every address is closed unless the table opens it ([../docs/portal-sign-in.md](../docs/portal-sign-in.md), "Who may use each address") |
 | Only approved epics move on; per-product grooming isolation | `src/grooming/gate.ts`, `src/grooming/workspace.ts` | Done; uses the approval count; other teams cannot see a product's grooming |
 | Green check per identity per repo | `src/github/validate.ts` | Done against the `InstallationInspector` interface |
 | Standalone adapter (app JWT client + `TokenBroker` probe) | `src/github/adapters/standalone.ts` | Wiring done; `AppClient` (JWT signing) is a stub interface for the adopter |

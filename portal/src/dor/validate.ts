@@ -32,6 +32,11 @@ export interface EpicContext {
   rev_identity?: string;
   /** Product team. Without it, signatures do not count (fail closed). */
   team?: TeamMember[];
+  /**
+   * Whether the signer gave this approval in the portal. When set, a signature without one does not count. A caller
+   * that has no portal records leaves it out.
+   */
+  signed?: (signature: { signer: string; role: string; version: number }) => boolean;
   /** When set, the story or epic must name this product. */
   productId?: string;
 }
@@ -101,7 +106,9 @@ export function checkStory(header: Record<string, unknown>, config: ProductConfi
       { roles: readyRoles },
       version,
     );
-    if (decision.counts) sigs.push(s);
+    if (decision.counts && ctx.signed && !ctx.signed(s)) {
+      warnings.push(`signature by ${s.signer} as ${s.role} does not count: the portal has no approval by ${s.signer} as ${s.role} for version ${s.version}`);
+    } else if (decision.counts) sigs.push(s);
     else warnings.push(`signature by ${s.signer || '(none)'} as ${s.role || '(none)'} does not count: ${decision.reason}`);
   }
   const lensesNeeded = kind === 'epic' ? ['product'] : [...LENSES];

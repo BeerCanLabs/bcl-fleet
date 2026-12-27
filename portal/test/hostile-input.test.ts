@@ -150,7 +150,10 @@ const manyKeys = Array.from({ length: 40_000 }, (_, i) => `k${i}: 1`).join('\n')
 const yamlShapes: Record<string, string> = {
   'many keys': manyKeys,
   'nested maps': rep('{', N), 'nested lists': rep('[', N), 'nested keys': rep('? ', N), 'quotes': rep('"', N), 'quoted words': rep("'a' ", N),
-  'anchors': rep('&a ', N), 'tags': rep('!a ', N), 'nested maps within the size limit': rep('{', 130_000), 'quotes within the size limit': rep('"', 130_000), 'anchors within the size limit': rep('&a ', 130_000),
+  'anchors': rep('&a ', N), 'tags': rep('!a ', N), 'nested maps within the size limit': rep('{', 130_000),
+  'a few thousand nested maps': rep('{', 5_000), 'a few thousand nested lists': rep('[', 5_000), 'nested dashes': rep('- ', 5_000),
+  'nested indentation': Array.from({ length: 400 }, (_, i) => ' '.repeat(i) + 'a:').join('\n'),
+  'quotes within the size limit': rep('"', 130_000), 'anchors within the size limit': rep('&a ', 130_000),
 };
 const nestedJson = `{"title":${'['.repeat(240_000)}${']'.repeat(240_000)},"repo":"o/r"}`;
 

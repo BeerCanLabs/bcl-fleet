@@ -8,6 +8,9 @@ import { MemorySessionStore } from '../src/session.ts';
 import { InMemoryAdminSettingsStore } from '../src/admin/store.ts';
 import { fillSettings } from '../src/admin/schema.ts';
 import { LocalFlowRunner } from '../src/setup/flow-run.ts';
+import { signedInAs } from './helpers/signed-in.ts';
+
+const fetch = signedInAs('pat-owner');
 
 const complete = fillSettings({
   company_name: 'Acme',

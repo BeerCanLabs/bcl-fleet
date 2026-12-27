@@ -221,11 +221,11 @@ test('on a portal pointed at a factory, the old registration form at / gives way
   } finally { r.close(); }
 });
 
-test('with no factory configured, the products API still accepts typed names and anonymous registration, as before', async () => {
+test('with no factory configured, the products API still accepts typed names, from a signed-in person', async () => {
   const r = await rig(false);
   try {
     const anon = await post(r.base, '/api/products', product('Local Anon', 'pat.po', 'tl.lee'));
-    assert.equal(anon.status, 201);
+    assert.equal(anon.status, 401);
     const pat = await r.signInTyped('pat.po');
     assert.ok(pat);
     const typed = await post(r.base, '/api/products', product('Local Shop', 'pat.po', 'tl.lee'), pat);
@@ -235,7 +235,7 @@ test('with no factory configured, the products API still accepts typed names and
       body: JSON.stringify({ team: [{ id: 'pat.po', role: 'product_owner' }, { id: 'someone.else', role: 'tech_lead' }] }),
     });
     assert.equal(put.status, 200);
-    const page = await (await fetch(r.base + '/')).text();
+    const page = await (await fetch(r.base + '/', { headers: { cookie: pat } })).text();
     assert.match(page, /GitHub login or directory id/);
     assert.doesNotMatch(page, /identity-note/);
   } finally { r.close(); }

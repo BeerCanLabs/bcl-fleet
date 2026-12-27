@@ -185,7 +185,8 @@ test('a path outside the base path gets 404, and the base path itself opens the 
     assert.equal((await fetch(base + '/ui/setup', { redirect: 'manual' })).status, 404);
     assert.equal((await fetch(base + '/api/products')).status, 404);
     assert.equal((await fetch(base + '/fleetx/ui/setup')).status, 404);
-    const root = await fetch(base + '/fleet', { redirect: 'manual' });
+    const { cookie } = await signInTyped(base);
+    const root = await fetch(base + '/fleet', { headers: { cookie }, redirect: 'manual' });
     assert.equal(root.status, 200);
     const page = await root.text();
     const links = pageLinks(page);

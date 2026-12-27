@@ -24,6 +24,8 @@ export interface SmallWorkRequest {
   sizeCheck?: SizeCheck;
   startCheck?: StartCheck;
   startedAt?: string;
+  /** The signed-in person who submitted it. Absent when an agent did, and on requests from before it was recorded. */
+  submittedBy?: string;
 }
 
 export class InMemorySmallWorkStore {
