@@ -1,5 +1,5 @@
 id: tally
-version: 0.2.0
+version: 0.3.0
 summary: Merge juror findings without adding or dropping one, then tally pass 2 keep/drop votes into the verdict record.
 needs:
   access: {}

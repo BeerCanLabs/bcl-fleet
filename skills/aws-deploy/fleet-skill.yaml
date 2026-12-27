@@ -1,5 +1,5 @@
 id: aws-deploy
-version: 0.0.1
+version: 0.0.2
 summary: Deploy a merged head SHA to an AWS target the adopter declares, then report health.
 needs:
   access:

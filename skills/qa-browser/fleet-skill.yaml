@@ -1,5 +1,5 @@
 id: qa-browser
-version: 0.1.0
+version: 0.1.1
 summary: Run a story's UI acceptance criteria in a real browser against a preview and report pass or fail per criterion with screenshots and error logs.
 needs:
   access:

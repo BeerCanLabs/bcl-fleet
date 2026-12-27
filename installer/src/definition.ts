@@ -164,7 +164,6 @@ export function buildDefinition(opts: { version?: string; commit: string }): Fle
       'fleet.definition.channel': 'stable',
       'fleet.env.warn_pct': 80,
       'fleet.models.economy_max_output_usd_per_mtok': 2,
-      'fleet.models.premium_min_output_usd_per_mtok': 25,
       'fleet.verify.wake_timeout_seconds': 300,
       'fleet.verify.smoke_timeout_seconds': 1800,
       'fleet.verify.close_smoke_pr': true,

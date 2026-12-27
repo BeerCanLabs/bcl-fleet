@@ -498,6 +498,9 @@ a skill changes:
 3. Run `node installer/src/definition-cli.ts`. It adds the new versions to the lock and writes the new artifact.
 4. Run the installer tests.
 
+A version that has not reached `main` yet is not published, so its content may still change: delete its line from the lock,
+then run the command again. Never do that for a version that is on `main`.
+
 `installer/src/tessa-definition.ts` and `installer/artifacts/tessa-definition.json` list Tessa's skill versions too
 and are edited by hand. The command
 refuses when content changed under a version already recorded.

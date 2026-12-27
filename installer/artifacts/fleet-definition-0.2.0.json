@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.2.0",
-  "bclFleetCommit": "4a5942f64080a7dfbd00b04b175d3e6d6b772d85",
+  "bclFleetCommit": "86f5f4f849e482c49c3ac17b6e834fe1d13381c9",
   "roles": [
     {
       "role": "flow",
@@ -13,7 +13,7 @@
       "skills": [
         {
           "id": "board-ops",
-          "version": "0.1.0"
+          "version": "0.2.0"
         },
         {
           "id": "epic-map",
@@ -76,7 +76,7 @@
       "skills": [
         {
           "id": "board-ops",
-          "version": "0.1.0"
+          "version": "0.2.0"
         }
       ],
       "routes": [
@@ -123,11 +123,11 @@
       "skills": [
         {
           "id": "review",
-          "version": "0.2.0"
+          "version": "0.3.0"
         },
         {
           "id": "tally",
-          "version": "0.2.0"
+          "version": "0.3.0"
         }
       ],
       "routes": [
@@ -226,11 +226,11 @@
       "skills": [
         {
           "id": "qa",
-          "version": "0.1.0"
+          "version": "0.2.0"
         },
         {
           "id": "qa-browser",
-          "version": "0.1.0"
+          "version": "0.1.1"
         },
         {
           "id": "qa-load",
@@ -281,7 +281,7 @@
       "skills": [
         {
           "id": "aws-deploy",
-          "version": "0.0.1"
+          "version": "0.0.2"
         }
       ],
       "routes": [
@@ -379,7 +379,6 @@
     "fleet.definition.channel": "stable",
     "fleet.env.warn_pct": 80,
     "fleet.models.economy_max_output_usd_per_mtok": 2,
-    "fleet.models.premium_min_output_usd_per_mtok": 25,
     "fleet.verify.wake_timeout_seconds": 300,
     "fleet.verify.smoke_timeout_seconds": 1800,
     "fleet.verify.close_smoke_pr": true,

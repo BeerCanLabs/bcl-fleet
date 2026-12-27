@@ -1,5 +1,5 @@
 id: cloud-deploy
-version: 0.1.0
+version: 0.1.1
 summary: Provision, deploy, record and destroy a product's infrastructure with the cloud-neutral thanos/ commands, in the product's recorded environment on AWS or GCP.
 needs:
   access:
