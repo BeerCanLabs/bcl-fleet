@@ -24,7 +24,7 @@ const JOB_TIMEOUT_MS = 10 * 60 * 1000;
 
 // Longest first, so a long file does not start last and keep one CPU busy alone. Order only; every file still runs.
 const SLOW = [
-  'grooming-portal-sees-cli-approvals-live.test.ts', 'tessa.test.ts', 'install.test.ts', 'saved-signin.test.ts',
+  'grooming-portal-sees-cli-approvals-live.test.ts', 'tessa.test.ts', 'containment.test.ts', 'install.test.ts', 'saved-signin.test.ts',
   'thanos.test.ts', 'environment.test.ts', 'installer-saved-signin.test.ts', 'review124.test.ts', 'server.test.ts',
 ];
 
@@ -68,14 +68,19 @@ function allJobs() {
     const files = walk(join(root, 'skills', skill, 'tests'), PY_TEST);
     if (!files.length) continue;
     files.forEach((f) => claimed.add(f));
-    jobs.push({ suite: 'python', kind: 'python', name: `skills/${skill}/tests`, cwd: join(root, 'skills', skill), cmd: 'python3', args: ['-m', 'unittest', 'discover', '-s', 'tests', '-t', '.'] });
+    jobs.push({ suite: 'python', kind: 'python', name: `skills/${skill}/tests`, cwd: join(root, 'skills', skill), cmd: 'python3', args: ['-m', 'unittest', 'discover', '-v', '-s', 'tests', '-t', '.'] });
   }
   for (const pkg of TYPECHECKS) {
     jobs.push({ suite: 'typecheck', kind: 'typecheck', name: `typecheck ${pkg}`, cwd: join(root, pkg), cmd: 'npm', args: ['run', '--silent', 'typecheck'] });
   }
+  // thanos/ has its own type check, run with the portal's compiler, on branches that have its tsconfig.
+  const skippedChecks = [];
+  if (existsSync(join(root, 'thanos/tsconfig.json'))) {
+    jobs.push({ suite: 'typecheck', kind: 'typecheck', name: 'typecheck thanos', cwd: root, cmd: join(root, 'portal/node_modules/.bin/tsc'), args: ['-p', join(root, 'thanos/tsconfig.json')] });
+  } else skippedChecks.push('typecheck thanos (there is no thanos/tsconfig.json)');
   // A test file that no suite picks up would never run: fail instead.
   const orphans = [...walk(root, NODE_TEST), ...walk(root, PY_TEST)].filter((f) => !claimed.has(f));
-  return { jobs, orphans: orphans.map((f) => relative(root, f)) };
+  return { jobs, skippedChecks, orphans: orphans.map((f) => relative(root, f)) };
 }
 
 function select(jobs, argv) {
@@ -92,7 +97,11 @@ function select(jobs, argv) {
 function rerunUnprivileged(argv) {
   if (process.getuid?.() !== 0 || process.env.CI_TEST_AS_ROOT === '1' || process.platform !== 'linux') return undefined;
   const user = process.env.CI_TEST_USER || 'bcl-ci';
-  const stay = (why) => { console.warn(`cannot run as ${user} (${why}); running as root, where the PostgreSQL tests fail`); return undefined; };
+  // On a developer's machine, go on as root and let the tests that need another user fail. A CI build stops here.
+  const stay = (why) => {
+    console.warn(`cannot run as ${user} (${why})`);
+    return process.env.CODEBUILD_BUILD_ID ? 1 : undefined;
+  };
   const run = (cmd, args) => spawnSync(cmd, args, { stdio: 'ignore' }).status === 0;
   if (!run('id', [user]) && !run('useradd', ['--create-home', user])) return stay('the user cannot be created');
   if (!run('runuser', ['-u', user, '--', process.execPath, '--version'])) return stay(`it cannot run ${process.execPath}`);
@@ -150,25 +159,27 @@ function counts(job, out) {
   if (job.kind === 'node') {
     const n = (key) => Number(out.match(new RegExp(`^# ${key} (\\d+)$`, 'm'))?.[1] ?? 0);
     const slow = [];
+    const skips = [...out.matchAll(/^\s*ok \d+ - (.*?) # (?:SKIP|TODO)\b ?(.*)$/gm)].map((m) => `${job.name}: ${m[1]}${m[2] ? ` (${m[2]})` : ''}`);
     let name;
     for (const line of out.split('\n')) {
       name = line.match(/^\s*(?:not )?ok \d+ - (.*)$/)?.[1] ?? name;
       const ms = line.match(/^\s*duration_ms: ([\d.]+)/)?.[1];
       if (ms && name) { slow.push({ ms: Number(ms), name: `${job.name}: ${name}` }); name = undefined; }
     }
-    return { tests: n('tests'), skipped: n('skipped') + n('todo'), failed: n('fail') + n('cancelled'), slow };
+    return { tests: n('tests'), skipped: n('skipped') + n('todo'), failed: n('fail') + n('cancelled'), slow, skips };
   }
   if (job.kind === 'python') {
     const tests = Number(out.match(/^Ran (\d+) tests?/m)?.[1] ?? 0);
     const skipped = Number(out.match(/skipped=(\d+)/)?.[1] ?? 0);
     const failed = Number(out.match(/failures=(\d+)/)?.[1] ?? 0) + Number(out.match(/errors=(\d+)/)?.[1] ?? 0);
-    return { tests, skipped, failed, slow: [] };
+    const skips = [...out.matchAll(/^(\S+) \((\S+)\).*\.\.\. skipped (.*)$/gm)].map((m) => `${job.name}: ${m[1]} (${m[3]})`);
+    return { tests, skipped, failed, slow: [], skips };
   }
-  return { tests: 0, skipped: 0, failed: 0, slow: [] };
+  return { tests: 0, skipped: 0, failed: 0, slow: [], skips: [] };
 }
 
 async function main(argv) {
-  const { jobs: every, orphans } = allJobs();
+  const { jobs: every, skippedChecks, orphans } = allJobs();
   if (orphans.length) {
     console.error(`test files that no suite runs (add them to scripts/ci/test.mjs):\n  ${orphans.join('\n  ')}`);
     return 1;
@@ -212,6 +223,8 @@ async function main(argv) {
   console.log(`${'total'.padEnd(13)}${String(total.tests).padStart(7)}${String(total.passed).padStart(8)}${String(total.failed).padStart(8)}${String(total.skipped).padStart(9)}`);
   const slowest = results.flatMap((r) => r.slow).sort((a, b) => b.ms - a.ms).slice(0, 10);
   if (slowest.length) console.log(`\nslowest tests:\n${slowest.map((s) => `  ${(s.ms / 1000).toFixed(1).padStart(6)}s  ${s.name}`).join('\n')}`);
+  const skips = [...results.flatMap((r) => r.skips), ...skippedChecks];
+  if (skips.length) console.log(`\nnot run:\n${skips.map((s) => `  ${s}`).join('\n')}`);
   const bad = results.filter((r) => !r.ok);
   console.log(`\n${bad.length ? `FAILED: ${bad.map((r) => r.job.name).join(', ')}` : 'all jobs passed'} in ${((Date.now() - started) / 1000).toFixed(1)}s`);
   return bad.length ? 1 : 0;

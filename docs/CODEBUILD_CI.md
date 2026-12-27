@@ -34,6 +34,12 @@ root.
 The npm cache, the Playwright browser and the scanner download are kept in a CodeBuild local cache. It is best effort: a
 build on a new host starts empty.
 
+The run ends with a "not run" list: every skipped test by name, and any type check whose configuration is missing. A
+test file or skill that reports no test at all fails the build.
+
+`thanos/` is type checked with the portal's compiler when `thanos/tsconfig.json` exists. It arrives with the Thanos
+deployment changes; once it is on `main`, make that check unconditional in `scripts/ci/test.mjs`.
+
 ## Who can start a build
 
 | Pull request | Builds |
@@ -83,7 +89,23 @@ aws cloudformation deploy --region us-east-1 \
 
 ## Updating the live project (owner)
 
-The template is not applied by CI. After a change to `infra/codebuild-ci.yaml` is merged to `main`:
+The template is not applied by CI. First see whether the live project still matches the last template that was applied,
+since a difference would explain results the template cannot:
+
+```bash
+aws cloudformation detect-stack-drift --region us-east-1 --stack-name bcl-fleet-ci
+aws cloudformation describe-stack-resource-drifts --region us-east-1 --stack-name bcl-fleet-ci
+aws codebuild batch-get-projects --region us-east-1 --names bcl-fleet-ci \
+  --query 'projects[0].source.buildspec' --output text        # compare with BuildSpec in infra/codebuild-ci.yaml
+
+# The log of the last build: which commands ran, as which user, and what was skipped.
+BUILD_ID="$(aws codebuild list-builds-for-project --region us-east-1 --project-name bcl-fleet-ci \
+  --sort-order DESCENDING --query 'ids[0]' --output text)"
+aws logs get-log-events --region us-east-1 --log-group-name /aws/codebuild/bcl-fleet-ci \
+  --log-stream-name "${BUILD_ID#*:}" --start-from-head --query 'events[].message' --output text
+```
+
+Then, after a change to `infra/codebuild-ci.yaml` is merged to `main`:
 
 1. Check out `main`. Create the change set without running it, then read it. Expect changes to `ServiceRole` and `Project`
    only, with no replacement:

@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkTarget, bareHost } from './allowlist.ts';
 import { launchGuardedBrowser } from './guard.ts';
+import { refreshDeployment, releaseTurn, THANOS_CLI, type TurnRelease } from './thanos.ts';
 import { guardedGet, resolveHost, type NetworkPolicy } from './network.ts';
 import { runBrowserChecks } from './runner.ts';
 import { criterionText, parseStory } from './story.ts';
@@ -48,6 +49,10 @@ export interface EnvironmentRunInput {
   /** Allow a private address for the environment. A local-cloud environment on loopback is allowed without it. */
   allow_private_network?: boolean;
   production?: boolean;
+  /** Hands the result on (writes, prints, posts). The turn in the environment is released after it, or if it fails. */
+  post?: (output: EnvironmentRunOutput) => Promise<void> | void;
+  /** The Thanos command line; a test gives a stand-in. */
+  thanos_cli?: string;
 }
 
 export interface IntegrationCheck {
@@ -61,6 +66,8 @@ export interface EnvironmentRunOutput {
   browser?: QaBrowserResult;
   integration?: IntegrationCheck;
   comment: string;
+  /** Set after the run: what Thanos answered when asked to release the turn. */
+  turn?: TurnRelease;
 }
 
 function readJson<T>(file: string): T | undefined {
@@ -173,12 +180,34 @@ function failAll(input: EnvironmentRunInput, reason: string): QaResult {
 
 export async function runTessaOnEnvironment(input: EnvironmentRunInput): Promise<EnvironmentRunOutput> {
   mkdirSync(input.artifact_dir, { recursive: true });
+  const cli = input.thanos_cli ?? THANOS_CLI;
+  // Thanos is asked only about a product he has a record of.
+  const known = environmentProblem(input.stateDir, input.product, input.head_sha, input.environment).env !== undefined;
+  let output: EnvironmentRunOutput | undefined;
+  try {
+    const stale = known ? await refreshDeployment(cli, input.stateDir, input.product) : undefined;
+    output = await testEnvironment(input, stale);
+    await input.post?.(output);
+  } finally {
+    // Also when the checks failed or threw: otherwise the environment stays held until the turn expires.
+    if (known) {
+      const turn = await releaseTurn(cli, input.stateDir, input.product, input.pr, input.head_sha);
+      if (output) output.turn = turn;
+      if (!turn.released) console.error(`test environment turn: ${turn.detail}`);
+    }
+  }
+  return output;
+}
+
+/** `stale` says why the deployment record could not be refreshed; the record on this machine is then used. */
+async function testEnvironment(input: EnvironmentRunInput, stale: string | undefined): Promise<EnvironmentRunOutput> {
   const problem = environmentProblem(input.stateDir, input.product, input.head_sha, input.environment);
   const envName = input.environment ?? problem.env?.environment;
   if (problem.reason) {
-    const result = failAll(input, problem.reason);
+    const reason = stale ? `${problem.reason} (the record could not be refreshed: ${stale})` : problem.reason;
+    const result = failAll(input, reason);
     assertNoSecrets(result);
-    return { result, environment: { product: input.product, environment: envName, url: problem.dep?.url ?? undefined, sha: problem.dep?.sha, status: 'not-tested', reason: problem.reason }, comment: renderEnvironmentComment(result, input.product, envName, problem.dep?.url ?? undefined, problem.reason) };
+    return { result, environment: { product: input.product, environment: envName, url: problem.dep?.url ?? undefined, sha: problem.dep?.sha, status: 'not-tested', reason }, comment: renderEnvironmentComment(result, input.product, envName, problem.dep?.url ?? undefined, reason) };
   }
   const dep = problem.dep!;
   const url = dep.url!;

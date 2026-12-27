@@ -7,8 +7,17 @@ import { fileURLToPath } from 'node:url';
 import { startPreview } from '../src/preview.ts';
 import { flowQaStory } from '../src/flow.ts';
 import { runDemo } from '../src/demo.ts';
+import { LOAD_DEFAULTS } from '../../portal/src/qa-load/defaults.ts';
 
 const sha = 'ffffffffffffffffffffffffffffffffffffffff';
+// The same three load checks and thresholds as the defaults, over one second each. The first test below keeps the
+// real profile (2, 5 and 8 seconds); these keep the other two from waiting it out again.
+const shortLoad = {
+  ...LOAD_DEFAULTS,
+  smoke: { ...LOAD_DEFAULTS.smoke, duration_seconds: 1 },
+  load: { ...LOAD_DEFAULTS.load, duration_seconds: 1 },
+  performance: { ...LOAD_DEFAULTS.performance, duration_seconds: 1 },
+};
 const passStory = readFileSync(new URL('../fixtures/story-gating.md', import.meta.url), 'utf8');
 const failStory = readFileSync(new URL('../fixtures/story-gating-fail.md', import.meta.url), 'utf8');
 const previewDir = fileURLToPath(new URL('../fixtures/preview', import.meta.url));
@@ -36,6 +45,7 @@ test('Tessa runs browser and load checks and Flo moves a passing story to review
     assert.equal(outcome.decision.action, 'move-to-review');
     assert.equal(outcome.tessa.result.criteria.find((c) => c.id === 'AC1')?.evidence.some((e) => e.kind === 'browser' || e.kind === 'screenshot'), true);
     assert.equal(outcome.tessa.result.criteria.find((c) => c.id === 'AC3')?.evidence.some((e) => e.kind === 'smoke' || e.kind === 'load'), true);
+    assert.deepEqual(outcome.tessa.load.runs.map((r) => r.mode), ['smoke', 'load', 'performance']);
   } finally {
     await preview.close();
   }
@@ -50,6 +60,7 @@ test('Flo sends a failing UI story back to Cody with the failing criterion liste
       head_sha: sha,
       story: 21,
       storyMarkdown: failStory,
+      load_defaults: shortLoad,
       target_url: preview.url,
       target_kind: 'preview',
       allowed_hosts: ['127.0.0.1'],
@@ -71,7 +82,7 @@ test('Flo sends a failing UI story back to Cody with the failing criterion liste
 
 test('demo installs Tessa on a factory double and gates a story', async () => {
   const out = mkdtempSync(join(tmpdir(), 'tessa-demo-'));
-  const { report } = await runDemo(out);
+  const { report } = await runDemo(out, { load_defaults: shortLoad });
   assert.equal(report.pass.decision.action, 'move-to-review');
   assert.equal(report.fail.decision.action, 'send-back-to-cody');
   assert.equal(report.installed.models.tier, null);

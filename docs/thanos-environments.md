@@ -280,7 +280,10 @@ posted on the pull request as a commit status and a comment by Thanos's GitHub A
 `node qa/src/environment-cli.ts --product <product> --story <story.md> --repo <org/repo> --pr <n> --head-sha <sha>`
 (`qa/src/environment.ts`):
 
-1. Reads the deployment record Thanos wrote for the product's test environment.
+1. Asks Thanos to refresh the deployment record (`thanos deployment --product <id> --refresh`), then reads it. If the
+   refresh fails, the record on this machine is used, and a refusal below says the refresh failed. After the result is
+   written, and also when the checks fail or throw, she releases the pull request's turn in the environment
+   (`thanos turn release`). A Thanos without these commands is used as before.
 2. Refuses to pass, and says why, when:
    - no environment record exists for the product ("no test environment is recorded for product X");
    - no deployment is recorded, or the last deploy failed;

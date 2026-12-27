@@ -24,6 +24,8 @@ export interface TessaRunInput {
   allowed_hosts: string[];
   allow_private_network?: boolean;
   production?: boolean;
+  /** Load profiles for the three load checks; unset uses the product's defaults (portal/src/qa-load/defaults.ts). */
+  load_defaults?: unknown;
   artifact_dir: string;
   check_timeout_seconds?: number;
   run_timeout_seconds?: number;
@@ -43,6 +45,7 @@ interface LoadModule {
     head_sha?: string;
     repo?: string;
     pr?: number;
+    defaults?: unknown;
   }) => Promise<LoadSuiteSummary>;
 }
 
@@ -92,6 +95,7 @@ export async function runTessa(input: TessaRunInput): Promise<TessaRunOutput> {
       head_sha: input.head_sha,
       repo: input.repo,
       pr: input.pr,
+      defaults: input.load_defaults,
     });
 
   const result = assembleQaResult({

@@ -102,3 +102,8 @@ test('the secret scan passes a clean repository and fails on a value in the hist
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('the portal image is built from an allow list', () => {
+  const rules = read('portal/Dockerfile.dockerignore').split('\n').filter((l) => l && !l.startsWith('#'));
+  assert.equal(rules[0], '*');
+});

@@ -46,6 +46,7 @@ node src/environment-cli.ts --product notes --story fixtures/story-notes.md --re
   --pr 1 --head-sha <40 hex> --state-dir <dir> --out /tmp/tessa-env
 ```
 
-If no test environment is recorded, the last deploy failed, or the environment runs a different commit than the
+Around the checks she refreshes the deployment record and releases the pull request's turn in the environment
+(`src/thanos.ts`). If no test environment is recorded, the last deploy failed, or the environment runs a different commit than the
 pull request head, every criterion fails with the reason. `--post` is not used by this command; it writes
 `qa-result.json` and `comment.md`.

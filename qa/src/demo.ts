@@ -18,7 +18,7 @@ const failStory = readFileSync(new URL('../fixtures/story-gating-fail.md', impor
 const previewDir = fileURLToPath(new URL('../fixtures/preview', import.meta.url));
 const failDir = fileURLToPath(new URL('../fixtures/preview-fail', import.meta.url));
 
-export async function runDemo(outDir: string) {
+export async function runDemo(outDir: string, opts: { load_defaults?: unknown } = {}) {
   mkdirSync(outDir, { recursive: true });
   const preview = await startPreview(previewDir);
   const broken = await startPreview(failDir);
@@ -37,6 +37,7 @@ export async function runDemo(outDir: string) {
         target_kind: 'preview',
         allowed_hosts: ['127.0.0.1'],
         allow_private_network: true,
+        load_defaults: opts.load_defaults,
         artifact_dir: body.artifact_dir ?? join(outDir, 'wake'),
         check_timeout_seconds: 8,
         run_timeout_seconds: 40,

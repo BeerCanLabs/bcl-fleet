@@ -40,8 +40,10 @@ const result = await runTessaOnEnvironment({
   api_path: flags.get('--api-path') || undefined,
   allow_private_network,
   production: productionFlag(flags.get('--production')),
+  post: (output) => {
+    writeFileSync(join(out, 'qa-result.json'), JSON.stringify(output.result, null, 2));
+    writeFileSync(join(out, 'comment.md'), output.comment);
+    console.log(JSON.stringify({ environment: output.environment, result: output.result }, null, 2));
+  },
 });
-writeFileSync(join(out, 'qa-result.json'), JSON.stringify(result.result, null, 2));
-writeFileSync(join(out, 'comment.md'), result.comment);
-console.log(JSON.stringify({ environment: result.environment, result: result.result }, null, 2));
 process.exit(result.result.overall === 'pass' ? 0 : 1);
