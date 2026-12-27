@@ -8,7 +8,7 @@ import { resetModuleCache } from '../../harness/modules.ts';
 import { presentProduct, startFleet } from '../../harness/fleet.ts';
 import { signedInAs } from './helpers/signed-in.ts';
 
-const fetch = signedInAs('pat.po');
+const fetch = signedInAs('pm');
 
 const product = { name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'tl', pm: 'pm' };
 

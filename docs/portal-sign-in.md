@@ -44,19 +44,21 @@ The portal is an OAuth 2.1 public client of the factory, using the authorization
 1. A person who is not signed in opens a portal page and is sent to `/auth/login`.
 2. `/auth/login` shows one button, **Sign in with the Agent Factory**. There is no name field.
 3. The button goes to `GET /auth/factory/start`. The portal makes a random `state` and a PKCE
-   verifier, keeps them on the server with the page to return to, binds them to the browser with a
-   short-lived `HttpOnly` cookie, and redirects the browser to the factory's authorization endpoint
+   verifier, puts them with the page to return to in a short-lived `HttpOnly` cookie that only the portal
+   can read or change (AES-256-GCM, with a key made when the portal starts), and redirects the browser to the factory's authorization endpoint
    with `response_type=code`, the portal's client id, `redirect_uri=<portal>/auth/callback`,
    `state`, the S256 challenge and `resource=<issuer>/api`.
 4. The factory signs the person in with its own login page if needed, and asks them to approve
    access. It redirects back to `GET /auth/callback?code=...&state=...`.
-5. The callback accepts the answer only when `state` matches a pending sign-in started by this
-   browser, and only once. A callback from another browser is refused and leaves the pending
+5. The callback accepts the answer only when `state` matches the sign-in in this browser's cookie, and
+   only once. The portal keeps no list of waiting sign-ins, so starting many cannot push out someone else's. A callback from another browser is refused and leaves the pending
    sign-in alone, so it cannot cancel the real person's sign-in. The portal exchanges the code and the verifier at the factory's token
    endpoint, then calls `GET /api/v1/whoami` on the factory API with the access token.
 6. Only a `200` from whoami with a non-empty `actor` creates a portal session. The session's
-   principal is that `actor` (for example `user:dale.sackrider`). The portal does not keep the
-   factory access token after this check.
+   principal is that `actor` (for example `user:dale.sackrider`). The portal keeps
+   the person's factory access token and refresh token with their session, in memory on the server, to read
+   and start things in the factory as that person ([flow-handoff.md](flow-handoff.md)). They are never sent
+   to the browser, written to disk or logged, and they are dropped when the session ends.
    After sign-in the portal returns only to a page on the portal itself. A return path that a
    browser would read as another site, such as one starting with `/\\` or containing a backslash,
    tab or newline, goes to `/ui/setup` instead.
@@ -76,9 +78,39 @@ redirect URI `<portal>/auth/callback`.
 | `PORTAL_FACTORY_CLIENT_ID` | Optional. A client id registered with the factory for this portal. |
 | `PORTAL_FACTORY_SCOPE` | Optional. The scope the portal asks for. Unset, the factory gives its default, which is below admin. |
 | `PORTAL_DEV_TYPED_LOGIN` | Development only. See below. |
+| `PORTAL_SESSION_IDLE_MINUTES` | Optional. A session nobody used for this long ends. Default 60. |
+| `PORTAL_SESSION_MAX_HOURS` | Optional. A session ends this long after sign-in, however much it is used. Default 12. |
+| `PORTAL_SESSION_LIMIT` | Optional. The most sessions kept at once. Default 5000. The least recently used ends first. One person keeps at most 10. |
 
 When `PORTAL_FACTORY_URL` or `PORTAL_PUBLIC_URL` is missing, the portal creates no sessions at all
 and the sign-in page says sign-in is not configured.
+
+### When access ends
+
+- **Sessions run out**: after an hour without use and twelve hours after sign-in, unless the settings above say otherwise.
+  A restart ends them all.
+- **Decisions ask the factory again.** Before an approval, a go, a team or config change, or a fleet admin's change, the
+  portal asks the factory's `whoami` who the person is. If the factory no longer accepts their sign-in, or knows them as
+  someone else, the session ends and nothing is changed (401 `session_ended`). If the factory cannot be asked, nothing is
+  changed either (503 `identity_not_confirmed`), and the person can try again. Whether someone is a fleet admin is taken
+  from the same fresh answer. Reading pages does not ask.
+- **Signing out revokes the tokens** at the factory when its discovery names a `revocation_endpoint` on the factory's own
+  address. The same happens when a session runs out. When the factory offers none, the tokens run out on their own.
+- **Leaving a team ends access to the product at once.** Who is a member is the product's current team. The product
+  manager and tech lead named at registration, and the recorded owner, count only when they are on the team, except that
+  the recorded owner keeps access while the team has no product owner.
+
+### What the browser is told
+
+Every answer carries a content security policy that runs only the portal's own scripts (by file, or by the SHA-256 of the
+script in the page), lets forms lead only to the portal and GitHub, and lets only the factory's own address frame the
+portal. It also carries `X-Content-Type-Options`, `Referrer-Policy` and `Cache-Control: no-store`, and
+`Strict-Transport-Security` when the portal's public address is HTTPS. Style attributes are allowed, because the maps
+place their boxes with them. A page that gets a new inline script must be listed in `portalScripts` in
+`portal/src/server.ts`; `portal/test/access-ends.test.ts` fails when a page has one the policy would stop.
+
+A write whose `Origin` (or `Sec-Fetch-Site`) says it came from another site is refused with 403 `cross_site_request`. A
+request with neither header is not from a page and goes on to the usual checks.
 
 ### What stays the same
 
@@ -96,6 +128,7 @@ test stub:
 - The portal process turns it on only when `PORTAL_DEV_TYPED_LOGIN=1` **and** `PORTAL_FACTORY_URL`
   is not set. A deployed portal is configured with its factory, so the stub cannot be reached there
   even if the flag is set by mistake.
+- With it on, the portal listens on `127.0.0.1` only, so no other machine can reach it.
 - The automated tests turn it on inside the test process only.
 
 When the stub is off, `POST /auth/login` creates no session and answers `404`.
@@ -283,8 +316,8 @@ person's factory session and must sign people in itself, as described above.
   calls and go to `FACTORY_URL`. The token is still asked for `resource=<issuer>/api`, where the issuer is the
   public factory address. The portal sends codes, verifiers and tokens only to the factory: discovery that names a
   token endpoint, registration endpoint or resource on any other origin is refused, and registration, the code
-  exchange and every token refresh never follow a redirect (a token answer other than `200` fails). At most 1000
-  sign-ins wait for their callback at once; expired ones are dropped on each new start, then the oldest.
+  exchange and every token refresh never follow a redirect (a token answer other than `200` fails). A sign-in waits for
+  its callback for ten minutes, in the browser's own cookie.
 - **Cookies.** The Portal's session cookie has `Path=/fleet` and its sign-in cookie `Path=/fleet/auth`, so the
   browser sends them only to the Portal, never to the rest of the factory.
 - **Data.** Products, team and config, approvals, grooming records, maps and comments, drafts, setup answers,

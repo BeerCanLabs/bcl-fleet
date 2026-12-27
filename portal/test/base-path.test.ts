@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
-import { FactorySignIn, MAX_PENDING, factorySignInFromEnv, internalFactoryFetch } from '../src/factory-signin.ts';
+import { FactorySignIn, factorySignInFromEnv, internalFactoryFetch } from '../src/factory-signin.ts';
 import { MemorySessionStore } from '../src/session.ts';
 import { FactoryAdminCheck } from '../src/admin/fleet-admin.ts';
 import {
@@ -478,18 +478,25 @@ test('a token endpoint, registration endpoint or resource off the factory origin
   assert.equal((await roundTrip(s))?.actor, 'user:pat.owner');
 });
 
-test('waiting sign-ins are capped and expired ones are swept on every start', async () => {
+test('starting many sign-ins cannot push out someone else\'s, and a waiting sign-in runs out', async () => {
   let now = 1_000_000;
   const f = metaFactory(ORIGIN, goodMeta, `${ORIGIN}/api`, () => new Response(JSON.stringify({ access_token: 't' }), { status: 200 }));
   const s = new FactorySignIn({ factoryUrl: ORIGIN, publicUrl: ORIGIN + '/fleet', fetch: f.fetchImpl, now: () => now });
-  const first = await s.start('/ui/setup');
-  for (let i = 1; i < MAX_PENDING + 50; i++) await s.start('/ui/setup');
-  assert.equal(s.pendingCount, MAX_PENDING);
-  const firstState = new URL(first.location).searchParams.get('state')!;
-  assert.equal(await s.finish(new URLSearchParams({ code: 'c', state: firstState }), first.browser), null, 'the oldest was dropped');
+  const stateOf = (started: { location: string }) => new URL(started.location).searchParams.get('state')!;
+  const first = await s.start('/ui/products');
+  const slow = await s.start('/ui/setup');
+  for (let i = 0; i < 3_000; i++) await s.start('/ui/setup');
+  const params = () => new URLSearchParams({ code: 'c', state: stateOf(first) });
+  assert.equal(await s.finish(params(), slow.browser), null, 'another browser\'s cookie');
+  assert.equal(await s.finish(params(), first.browser.slice(0, -4) + 'AAAA'), null, 'a changed cookie');
+  assert.equal((await s.finish(params(), first.browser))?.returnTo, '/ui/products');
+  assert.equal(await s.finish(params(), first.browser), null, 'one use only');
+  assert.doesNotMatch(Buffer.from(first.browser, 'base64url').toString('latin1'), /ui\/products|verifier/, 'the browser cannot read it');
   now += 11 * 60 * 1000;
-  await s.start('/ui/setup');
-  assert.equal(s.pendingCount, 1, 'expired sign-ins are swept when a new one starts');
+  assert.equal(await s.finish(new URLSearchParams({ code: 'c', state: stateOf(slow) }), slow.browser), null, 'it ran out');
+  const long = await s.start('/ui/products?x=' + 'y'.repeat(9_000));
+  assert.ok(long.browser.length < 3_000);
+  assert.equal((await s.finish(new URLSearchParams({ code: 'c', state: stateOf(long) }), long.browser))?.returnTo, '/ui/setup');
 });
 
 test('a token refresh never follows a redirect and needs a 200', async () => {

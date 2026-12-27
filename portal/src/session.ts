@@ -30,21 +30,107 @@ export interface PortalSession {
 
 export interface SessionStore {
   create(principal: string, factoryGrant?: FactoryGrant): PortalSession;
+  /** The session, or null when there is none or it has ended. Reading it does not keep it alive. */
   get(id: string): PortalSession | null;
   delete(id: string): void;
+  /** Records that the person used the session, which starts its idle time again. */
+  touch?(id: string): void;
+}
+
+export interface SessionLimits {
+  /** A session nobody used for this long ends. */
+  idleMs: number;
+  /** A session ends this long after sign-in, however much it is used. */
+  absoluteMs: number;
+  /** The most sessions kept at once. */
+  max: number;
+  /** The most sessions one person keeps at once. */
+  maxPerPerson: number;
+}
+
+const MINUTE = 60_000;
+export const SESSION_LIMITS: SessionLimits = { idleMs: 60 * MINUTE, absoluteMs: 12 * 60 * MINUTE, max: 5_000, maxPerPerson: 10 };
+
+export class SessionSettingsError extends Error {}
+
+/** PORTAL_SESSION_IDLE_MINUTES, PORTAL_SESSION_MAX_HOURS and PORTAL_SESSION_LIMIT, over the defaults. */
+export function sessionLimitsFromEnv(env: NodeJS.ProcessEnv = process.env): SessionLimits {
+  const read = (name: string, unit: number, fallback: number, whole = false): number => {
+    const raw = env[name]?.trim();
+    if (!raw) return fallback;
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n <= 0 || (whole && !Number.isInteger(n))) throw new SessionSettingsError(`${name} must be a number above zero`);
+    return n * unit;
+  };
+  const limits: SessionLimits = {
+    ...SESSION_LIMITS,
+    idleMs: read('PORTAL_SESSION_IDLE_MINUTES', MINUTE, SESSION_LIMITS.idleMs),
+    absoluteMs: read('PORTAL_SESSION_MAX_HOURS', 60 * MINUTE, SESSION_LIMITS.absoluteMs),
+    max: read('PORTAL_SESSION_LIMIT', 1, SESSION_LIMITS.max, true),
+  };
+  return limits;
 }
 
 export class MemorySessionStore implements SessionStore {
-  private sessions = new Map<string, PortalSession>();
+  private sessions = new Map<string, { session: PortalSession; startedAt: number; usedAt: number }>();
+  private readonly limits: SessionLimits;
+  private readonly now: () => number;
+  private sweptAt = 0;
+  /** Called with each session the store ended itself: it ran out, or made room for a newer one. */
+  onEnd?: (session: PortalSession) => void;
+
+  constructor(opts: Partial<SessionLimits> & { now?: () => number } = {}) {
+    const { now, ...limits } = opts;
+    this.limits = { ...SESSION_LIMITS, ...limits };
+    this.now = now ?? Date.now;
+  }
+
+  get size(): number { return this.sessions.size; }
+
+  private ended(entry: { startedAt: number; usedAt: number }): boolean {
+    const now = this.now();
+    return now - entry.usedAt >= this.limits.idleMs || now - entry.startedAt >= this.limits.absoluteMs;
+  }
+
+  private end(id: string): void {
+    const entry = this.sessions.get(id);
+    if (!entry) return;
+    this.sessions.delete(id);
+    this.onEnd?.(entry.session);
+  }
+
+  private sweep(): void {
+    this.sweptAt = this.now();
+    for (const [id, entry] of this.sessions) if (this.ended(entry)) this.end(id);
+  }
 
   create(principal: string, factoryGrant?: FactoryGrant): PortalSession {
-    const session: PortalSession = { id: randomUUID(), principal, createdAt: new Date().toISOString(), ...(factoryGrant ? { factoryGrant } : {}) };
-    this.sessions.set(session.id, session);
+    this.sweep();
+    const byUse = [...this.sessions.entries()].sort((a, b) => a[1].usedAt - b[1].usedAt);
+    const own = byUse.filter(([, e]) => e.session.principal === principal);
+    for (const [id] of own.slice(0, Math.max(0, own.length - this.limits.maxPerPerson + 1))) this.end(id);
+    for (const [id] of byUse) {
+      if (this.sessions.size < this.limits.max) break;
+      this.end(id);
+    }
+    const at = this.now();
+    const session: PortalSession = { id: randomUUID(), principal, createdAt: new Date(at).toISOString(), ...(factoryGrant ? { factoryGrant } : {}) };
+    this.sessions.set(session.id, { session, startedAt: at, usedAt: at });
     return session;
   }
 
   get(id: string): PortalSession | null {
-    return this.sessions.get(id) ?? null;
+    // Sessions nobody comes back to are dropped too, so their factory authorization does not stay in memory.
+    if (this.now() - this.sweptAt >= MINUTE) this.sweep();
+    const entry = this.sessions.get(id);
+    if (!entry) return null;
+    if (this.ended(entry)) { this.end(id); return null; }
+    return entry.session;
+  }
+
+  touch(id: string): void {
+    const entry = this.sessions.get(id);
+    if (entry && !this.ended(entry)) entry.usedAt = this.now();
   }
 
   delete(id: string): void {

@@ -84,6 +84,27 @@ export class FactoryAdminCheck {
     return admin;
   }
 
+  /**
+   * Asks the factory again who the person is, before a decision or an admin change is taken in their name.
+   * - `same`: the factory still knows them as this person. Whether they are a fleet admin is taken from this answer.
+   * - `ended`: the factory no longer accepts their sign-in, or knows them as someone else.
+   * - `unknown`: the factory could not be asked.
+   */
+  async confirm(session: PortalSession): Promise<'same' | 'ended' | 'unknown'> {
+    this.cache.delete(session.id);
+    const grant = session.factoryGrant;
+    if (!grant) return 'ended';
+    const answer = await this.whoami(session, grant);
+    if (!answer) return 'unknown';
+    if (answer.status === 401 || answer.status === 403) return 'ended';
+    if (answer.status !== 200) return 'unknown';
+    const body = rec(answer.body);
+    const actor = [body.actor, body.principal].find((v): v is string => typeof v === 'string' && v.trim() !== '')?.trim();
+    if (actor !== session.principal) return 'ended';
+    this.cache.set(session.id, { admin: whoamiIsFactoryAdmin(answer.body), until: this.now() + this.cacheMs });
+    return 'same';
+  }
+
   forget(sessionId: string): void {
     this.cache.delete(sessionId);
   }

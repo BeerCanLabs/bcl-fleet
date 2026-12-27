@@ -29,6 +29,8 @@ async function fakeFactory(opts: FactoryOpts = {}) {
   const refresh = new Map<string, string>();
   const calls: Call[] = [];
   const runs = new Map<string, Record<string, unknown>>();
+  /** While true, starting an agent gets no answer; the rest of the factory works. */
+  const agents = { down: false };
   let n = 0;
   const server = createServer(async (req, res) => {
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -80,6 +82,7 @@ async function fakeFactory(opts: FactoryOpts = {}) {
       return json(200, { actor: 'user:pat.po', roles: [] });
     }
     const wake = url.pathname.match(/^\/api\/v1\/agents\/([^/]+)\/wake$/);
+    if (wake && agents.down) return void req.socket.destroy();
     if (wake && req.method === 'POST') {
       calls.push({ method: 'POST', path: url.pathname, auth: bearer, body: raw ? JSON.parse(raw) : null });
       if (!tokens.has(bearer)) return json(401, { error: 'unauthorized' });
@@ -100,7 +103,7 @@ async function fakeFactory(opts: FactoryOpts = {}) {
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { server, url, calls, runs, unreachable: Boolean(opts.unreachable) };
+  return { server, url, calls, runs, agents, unreachable: Boolean(opts.unreachable) };
 }
 
 const cookieOf = (res: Response, name: string) =>
@@ -291,7 +294,7 @@ test('factory unreachable: the go fails plainly and nothing falls back to the lo
   try {
     const cookie = await factorySignIn(base);
     await registerAndApprove(base, cookie);
-    await new Promise<void>((r) => ff.server.close(() => r()));
+    ff.agents.down = true;
     const res = await go(base, cookie);
     assert.equal(res.status, 502);
     const body = await res.json() as { runner: string; flow: { state: string; runId: string; failure: string } };
@@ -302,6 +305,22 @@ test('factory unreachable: the go fails plainly and nothing falls back to the lo
     const page = await (await fetch(base + `/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
     assert.match(page, /could not be reached/);
     assert.doesNotMatch(page, /Local stand-in/);
+  } finally { await closeAll(app, ff.server); }
+});
+
+test('factory gone altogether: who is asking cannot be confirmed, so the go is refused and nothing is recorded', async () => {
+  const ff = await fakeFactory();
+  const { app, base } = await startPortal(ff.url);
+  try {
+    const cookie = await factorySignIn(base);
+    await registerAndApprove(base, cookie);
+    ff.server.closeAllConnections();
+    await new Promise<void>((r) => ff.server.close(() => r()));
+    const res = await go(base, cookie);
+    assert.equal(res.status, 503);
+    assert.equal((await res.json() as { error: string }).error, 'identity_not_confirmed');
+    const page = await (await fetch(base + `/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
+    assert.match(page, /Tell Flo to go/);
   } finally { await closeAll(app); }
 });
 

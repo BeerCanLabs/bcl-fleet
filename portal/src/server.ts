@@ -68,8 +68,10 @@ import { AccessLayerError } from '../../access/errors.ts';
 import { confirmNewProduct, planNewProduct, type ConfirmNewProductInput, type NewProductDefaults } from './setup/new-product.ts';
 import { FactoryAdminCheck } from './admin/fleet-admin.ts';
 import {
-  MemorySessionStore, type PortalSession, type SessionStore, clearSessionCookie, cookieValue, sessionCookie, sessionFromRequest,
+  MemorySessionStore, type PortalSession, SessionSettingsError, type SessionStore, clearSessionCookie, cookieValue, sessionCookie, sessionFromRequest,
+  sessionLimitsFromEnv,
 } from './session.ts';
+import { inlineScripts, sameOriginWrite, securityHeaders } from './security-headers.ts';
 import {
   FactorySignIn, LOGIN_COOKIE, devTypedLoginFromEnv, factorySignInFromEnv, internalFactoryFetch,
 } from './factory-signin.ts';
@@ -124,7 +126,7 @@ import { EpicReviewStore } from './quality/epic-reviews.ts';
 import { matchRoute } from './access-policy.ts';
 import { AgentCredentialError, AgentCredentials, agentCredentialsFromEnv } from './agent-credential.ts';
 import { MapCommentStore, assertCanComment, type CommentTarget } from './maps/comments.ts';
-import { targetExists } from './maps/catalog.ts';
+import { listCatalogMaps, targetExists } from './maps/catalog.ts';
 import { mapsIndexPage, portalMapForComments, renderPortalMap } from './maps/page.ts';
 import { MapRevisionStore } from './maps/revisions.ts';
 import { reviseEpicMapFromComments } from './maps/revise.ts';
@@ -441,6 +443,10 @@ function usablePublicBase(publicBase: string, basePath: string): boolean {
   return !basePath || path === basePath || path.endsWith(basePath);
 }
 
+function originOrNone(raw: string): string {
+  try { return new URL(raw).origin; } catch { return ''; }
+}
+
 function safeReturnTo(value: string | null): string {
   // Same-portal paths only. Browsers treat "\" like "/" and drop tabs and newlines, so "/\\evil.example"
   // or "/<tab>/evil.example" would otherwise leave the portal (open redirect).
@@ -488,6 +494,16 @@ function loginPage(
   }
   const error = opts.error ? `<p class="error" role="alert">${escapeHtml(opts.error)}</p>` : '';
   return LOGIN.replace('<!--ERROR-->', error).replace('<!--SIGNIN-->', parts.join('\n    '));
+}
+
+/** The scripts in the portal's own pages. The browser runs only these (security-headers.ts). */
+let ownScripts: string[] | undefined;
+function portalScripts(): string[] {
+  if (ownScripts) return ownScripts;
+  // Every map page carries the same script, so any map shows it. It is read once.
+  const map = listCatalogMaps()[0];
+  ownScripts = [FORM, SETTINGS, SETUP, LOGIN, manifestPostPage({ action: '', manifest: {}, name: '' }), ...(map ? [renderMapHtml(map.data)] : [])].flatMap(inlineScripts);
+  return ownScripts;
 }
 
 /** Adds a Sign out button after the signed-in person in a page header. */
@@ -1031,7 +1047,21 @@ export function createPortal(deps: PortalDeps) {
   };
   // Fleet admin check (docs/guided-setup.md, "Fleet admin check"). A check passed in is kept. Otherwise, on a portal
   // pointed at a factory, a fleet admin is a factory admin (or named in PORTAL_FLEET_ADMINS). With no factory, not an admin.
-  const factoryAdminCheck = !deps.isAdmin && factoryUrl ? new FactoryAdminCheck({ factoryUrl, sessions, fetch: factoryFetch }) : null;
+  const identityCheck = factoryUrl ? new FactoryAdminCheck({ factoryUrl, sessions, fetch: factoryFetch }) : null;
+  const factoryAdminCheck = deps.isAdmin ? null : identityCheck;
+  /**
+   * Asks the factory again who a person is before a decision is taken in their name. With no factory there is nobody to
+   * ask, and a development sign-in has no factory authorization to ask with.
+   */
+  const confirmPerson = async (s: PortalSession): Promise<'same' | 'ended' | 'unknown'> =>
+    !identityCheck || (devTypedLogin && !s.factoryGrant) ? 'same' : identityCheck.confirm(s);
+  /** Ends a person's factory authorization with their session. Never waited for longer than two seconds. */
+  const revokeGrant = async (s: PortalSession): Promise<void> => {
+    identityCheck?.forget(s.id);
+    if (!s.factoryGrant || !factorySignIn) return;
+    await Promise.race([factorySignIn.revoke(s.factoryGrant), new Promise((resolve) => { setTimeout(resolve, 2_000).unref(); })]);
+  };
+  if (sessions instanceof MemorySessionStore) sessions.onEnd = (s) => { void revokeGrant(s); };
   // GitHub App checks (docs/guided-setup.md, "The repo check reads each fleet agent's GitHub App from the factory").
   // On a portal pointed at a factory whose inspector is the unconfigured one, read each fleet agent's GitHub App from
   // the factory with the signed-in person's own factory authorization. An inspector passed in is kept.
@@ -1107,7 +1137,10 @@ export function createPortal(deps: PortalDeps) {
   const appSetupFactory = factoryUrl ? new FactoryReadiness({ factoryUrl, sessions, ...factoryFetchOpt }) : null;
   const publicBase = (deps.publicUrl ?? factorySignIn?.publicBase ?? process.env.PORTAL_PUBLIC_URL ?? '').trim().replace(/\/+$/, '');
   const githubAppSetup = appSetupFactory && usablePublicBase(publicBase, normalizeBasePath(deps.basePath)) ? new GitHubAppSetup({ readiness: appSetupFactory, publicBase }) : null;
-  const publicOrigin = githubAppSetup ? new URL(publicBase).origin : '';
+  const publicOrigin = originOrNone(publicBase);
+  const headers = securityHeaders({
+    scripts: portalScripts(), basePath: normalizeBasePath(deps.basePath), formTargets: [githubWebOrigin()], https: publicOrigin.startsWith('https:'),
+  });
   // Guided setup sets the fleet budget (map demo d9; docs/guided-setup.md, "Guided setup sets the fleet budget").
   const fleetBudget = appSetupFactory ? new FleetBudget(appSetupFactory) : null;
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
@@ -1134,6 +1167,9 @@ export function createPortal(deps: PortalDeps) {
       const matched = matchRoute(req.method ?? '', parts);
       if (!matched || (matched.rule.factoryOnly && !factoryUrl)) return send(res, 404, { error: 'not_found' });
       const { rule, params } = matched;
+      if (req.method !== 'GET' && req.method !== 'HEAD' && !sameOriginWrite(req, publicOrigin)) {
+        return send(res, 403, { error: 'cross_site_request', errors: ['a change must come from the portal\'s own pages'] });
+      }
       // A signed-in person is judged as themselves; an agent credential counts only without a session.
       const agent = session ? null : agentCredentials.agentFor(req);
       if (rule.access !== 'public' && !session) {
@@ -1143,6 +1179,22 @@ export function createPortal(deps: PortalDeps) {
           const back = signInReturn(url, req);
           if (rule.access === 'page' || back.page) return html(res, 401, signInPage(back.to), { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
           return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        }
+      }
+      if (session && rule.access !== 'public') {
+        sessions.touch?.(session.id);
+        // Decisions and admin changes are taken only for someone the factory still knows as this person.
+        const person = rule.confirm && req.method !== 'GET' ? await confirmPerson(session) : 'same';
+        if (person === 'ended') {
+          sessions.delete(session.id);
+          void revokeGrant(session);
+          const cookie = clearSessionCookie();
+          const back = signInReturn(url, req);
+          if (rule.access === 'page' || back.page) return sendHtml(res, 401, signInPage(back.to, 'Your sign-in has ended. Sign in again.'), { 'set-cookie': cookie });
+          return send(res, 401, { error: 'session_ended', message: 'your sign-in has ended; sign in again' }, { 'set-cookie': cookie });
+        }
+        if (person === 'unknown') {
+          return send(res, 503, { error: 'identity_not_confirmed', errors: ['the Agent Factory could not be asked who you are, so nothing was changed. Try again in a moment.'] });
         }
       }
       // The fleet's opinionated defaults fill every empty defaulted setting; saved values stay as they are.
@@ -1361,14 +1413,17 @@ export function createPortal(deps: PortalDeps) {
         if (!HANDLE_RE.test(principal)) return send(res, 400, { error: 'validation_failed', message: 'principal is required' });
         const created = sessions.create(principal);
         await knownPeople.add(principal);
-        return redirect(res, returnTo, { 'set-cookie': sessionCookie(created.id) });
+        return redirect(res, returnTo, { 'set-cookie': sessionCookie(created.id, publicOrigin.startsWith('https:')) });
       }
       if (req.method === 'POST' && url.pathname === '/auth/logout') {
-        if (session) sessions.delete(session.id);
+        if (session) {
+          sessions.delete(session.id);
+          await revokeGrant(session);
+        }
         return redirect(res, '/auth/login', { 'set-cookie': clearSessionCookie() });
       }
       if (req.method === 'GET' && url.pathname === '/ui/flow-client.js') {
-        res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' });
+        res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' });
         return res.end(FLOW_CLIENT);
       }
       if (req.method === 'GET' && url.pathname === '/ui/flow-mascot.webp') {
@@ -2836,7 +2891,11 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       send(res, status, errorBody(err));
     }
   };
-  return createServer(withBasePath(handle, normalizeBasePath(deps.basePath)));
+  const served = withBasePath(handle, normalizeBasePath(deps.basePath));
+  return createServer((req, res) => {
+    for (const [name, value] of Object.entries(headers)) res.setHeader(name, value);
+    return served(req, res);
+  });
 }
 
 /** Inspector used when no adapter is configured: everything reports not installed. */
@@ -2866,6 +2925,9 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const fleet = await startFleet(await readFleetConfig());
   const dataDir = process.env.PORTAL_DATA_DIR ?? '.portal-data';
   const intentMapUpdater = new IntentMapUpdater();
+  // Typed names prove nothing, so with the development sign-in on only this machine can reach the portal.
+  const devTypedLogin = devTypedLoginFromEnv();
+  const host = devTypedLogin ? '127.0.0.1' : undefined;
   createPortal({
     basePath: process.env.PORTAL_BASE_PATH,
     registry: (() => {
@@ -2934,7 +2996,15 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     firstCommit: unconfiguredFirstCommitWriter,
     visibility: unconfiguredRepoVisibility,
     // No override: Flo's run for a brand-new product uses the fleet configuration saved in the chat (#103).
-    sessions: new MemorySessionStore(),
+    sessions: (() => {
+      try {
+        return new MemorySessionStore(sessionLimitsFromEnv());
+      } catch (err) {
+        if (!(err instanceof SessionSettingsError)) throw err;
+        console.error(`The portal did not start: ${err.message}.`);
+        process.exit(1);
+      }
+    })(),
     agentCredentials: (() => {
       try {
         return agentCredentialsFromEnv();
@@ -2945,7 +3015,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       }
     })(),
     factorySignIn: factorySignInFromEnv(),
-    devTypedLogin: devTypedLoginFromEnv(),
+    devTypedLogin,
     settings: new MemoryFleetSettingsStore(),
     adminSettings: new FileAdminSettingsStore(dataDir),
     knownPeople: new FileKnownPeopleStore(dataDir),
@@ -2959,7 +3029,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
         : null;
       return parse ? parse(process.env.PORTAL_ROLE_AGENTS ? JSON.parse(process.env.PORTAL_ROLE_AGENTS) : null) ?? undefined : undefined;
     })(),
-  }).listen(port, () => {
+  }).listen({ port, ...(host ? { host } : {}) }, () => {
     console.log(`portal stub on http://localhost:${port}`);
     // The running portal keeps Intent Map at the latest BeerCanLabs/intent-map main on its own: a check now and
     // every PORTAL_INTENT_MAP_CHECK_MINUTES (default 5), with no command run by anyone.
