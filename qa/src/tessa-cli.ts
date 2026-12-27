@@ -1,7 +1,7 @@
 // Usage:
 //   node src/tessa-cli.ts --story <story.md> --story-number <n> --target-url <url>
 //     --allowed-hosts <h1,h2> --repo <org/repo> --pr <n> --head-sha <40 hex>
-//     [--load-url <url>] [--out <dir>]
+//     [--load-url <url>] [--out <dir>] [--allow-private-network] [--production true|false]
 //   node src/tessa-cli.ts --product <id> --story <story.md> --story-number <n>
 //     --repo <org/repo> --pr <n> --head-sha <40 hex> [--environment <name>] [--state-dir <dir>] [--out <dir>]
 // With --product, Tessa tests the test environment Thanos deployed for that product (docs/thanos-environments.md
@@ -12,16 +12,20 @@
 import { mkdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { flowQaStory } from './flow.ts';
+import { productionFlag } from './flags.ts';
 import { runTessaOnEnvironment } from './environment.ts';
 import { defaultStateDir } from './setup.ts';
 import type { TargetKind } from './types.ts';
 
 const argv = process.argv.slice(2);
 const flags = new Map<string, string>();
+let allow_private_network = false;
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i]!;
-  if (a.startsWith('--')) flags.set(a, argv[++i] ?? '');
+  if (a === '--allow-private-network') allow_private_network = true;
+  else if (a.startsWith('--')) flags.set(a, argv[++i] ?? '');
 }
+const production = productionFlag(flags.get('--production'));
 
 function need(name: string): string {
   const v = flags.get(name);
@@ -65,6 +69,8 @@ if (product) {
     pr,
     head_sha,
     artifact_dir: out,
+    allow_private_network,
+    production,
   });
   const gate = await import(new URL('../../portal/src/qa/gate.ts', import.meta.url).href) as {
     gateQaResult: (input: { result: unknown; current_head_sha?: string }) => { action: string };
@@ -83,6 +89,8 @@ const outcome = await flowQaStory({
   load_url: load_url || undefined,
   target_kind,
   allowed_hosts,
+  allow_private_network,
+  production,
   artifact_dir: out,
 });
 

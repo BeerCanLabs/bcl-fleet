@@ -7,6 +7,8 @@ import { pathToFileURL } from 'node:url';
 import { assembleQaResult, renderCombinedComment, storyNumber, type LoadSuiteSummary, type QaResult } from './assemble.ts';
 import { parseStory } from './story.ts';
 import { runBrowserChecks } from './runner.ts';
+import { checkTarget } from './allowlist.ts';
+import { resolveHost } from './network.ts';
 import { DEFAULT_CHECK_TIMEOUT_SECONDS, DEFAULT_RUN_TIMEOUT_SECONDS, type QaBrowserResult, type TargetKind } from './types.ts';
 import { assertNoSecrets } from './secrets.ts';
 
@@ -20,6 +22,8 @@ export interface TessaRunInput {
   load_url?: string;
   target_kind: TargetKind;
   allowed_hosts: string[];
+  allow_private_network?: boolean;
+  production?: boolean;
   artifact_dir: string;
   check_timeout_seconds?: number;
   run_timeout_seconds?: number;
@@ -51,6 +55,14 @@ async function loadPortal<T>(rel: string): Promise<T> {
   return import(href) as Promise<T>;
 }
 
+/** The browser rule applied to the load target, before the load runner sends anything. */
+async function loadRefusal(url: string, input: TessaRunInput): Promise<string | undefined> {
+  const allow = checkTarget(url, input.target_kind, input.allowed_hosts, { production: input.production });
+  if (!allow.ok) return allow.reason;
+  const resolved = await resolveHost(allow.url!.hostname, input);
+  return resolved.ok || resolved.reason.endsWith('does not resolve') ? undefined : resolved.reason;
+}
+
 export async function runTessa(input: TessaRunInput): Promise<TessaRunOutput> {
   mkdirSync(input.artifact_dir, { recursive: true });
   const story = parseStory(input.storyMarkdown);
@@ -62,6 +74,8 @@ export async function runTessa(input: TessaRunInput): Promise<TessaRunOutput> {
     target_url: input.target_url,
     target_kind: input.target_kind,
     allowed_hosts: input.allowed_hosts,
+    allow_private_network: input.allow_private_network,
+    production: input.production,
     artifact_dir: join(input.artifact_dir, 'browser'),
     check_timeout_seconds: input.check_timeout_seconds ?? DEFAULT_CHECK_TIMEOUT_SECONDS,
     run_timeout_seconds: input.run_timeout_seconds ?? DEFAULT_RUN_TIMEOUT_SECONDS,
@@ -69,13 +83,16 @@ export async function runTessa(input: TessaRunInput): Promise<TessaRunOutput> {
 
   const loadMod = await loadPortal<LoadModule>('../../portal/src/qa-load/index.ts');
   const loadUrl = input.load_url ?? new URL('/health', input.target_url).toString();
-  const load = await loadMod.runSuite({
-    target_url: loadUrl,
-    allowed_hosts: input.allowed_hosts,
-    head_sha: input.head_sha,
-    repo: input.repo,
-    pr: input.pr,
-  });
+  const refused = await loadRefusal(loadUrl, input);
+  const load: LoadSuiteSummary = refused
+    ? { target_url: loadUrl, verdict: 'blocked', runs: [{ mode: 'smoke', request_count: 0, error_rate: 0, latency_ms: { p50: 0, p95: 0, p99: 0 }, thresholds: { p95_ms: 0, error_rate: 0 }, verdict: 'blocked', blocked_reason: refused }] }
+    : await loadMod.runSuite({
+      target_url: loadUrl,
+      allowed_hosts: input.allowed_hosts,
+      head_sha: input.head_sha,
+      repo: input.repo,
+      pr: input.pr,
+    });
 
   const result = assembleQaResult({
     story: input.story || storyNumber(story.ref, 1),

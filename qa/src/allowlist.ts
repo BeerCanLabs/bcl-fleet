@@ -1,3 +1,5 @@
+import { isIP } from 'node:net';
+import { addressRefusal } from './network.ts';
 import type { TargetKind } from './types.ts';
 
 export interface AllowDecision {
@@ -6,7 +8,16 @@ export interface AllowDecision {
   url?: URL;
 }
 
-const PROD_LABEL = /(^|\.)(prod|production)(\.|$)/i;
+const PROD_LABEL = /(^|[.-])(prod|production|prd)\d*([.-]|$)/i;
+
+export function looksLikeProduction(hostname: string): boolean {
+  return PROD_LABEL.test(bareHost(hostname).replace(/non-prod(uction)?/g, 'test'));
+}
+
+/** Lower case, without IPv6 brackets or a trailing dot, so one host has one spelling. */
+export function bareHost(hostname: string): string {
+  return hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+}
 
 export function parseTargetUrl(target: string): URL | { error: string } {
   try {
@@ -19,15 +30,24 @@ export function parseTargetUrl(target: string): URL | { error: string } {
 }
 
 export function hostAllowed(hostname: string, allowed_hosts: string[]): boolean {
-  const host = hostname.toLowerCase();
+  const host = bareHost(hostname);
   return allowed_hosts.some((allowed) => {
-    const a = allowed.toLowerCase().replace(/^\*\./, '');
+    const a = bareHost(allowed.replace(/^\*\./, ''));
     if (allowed.startsWith('*.')) return host === a || host.endsWith(`.${a}`);
     return host === a;
   });
 }
 
-export function checkTarget(target_url: string, target_kind: TargetKind | string | undefined, allowed_hosts: string[]): AllowDecision {
+/**
+ * `production` is the run's own statement about the target, separate from `target_kind`: true refuses it; false says a
+ * host whose name looks like production is not production. Unset, such a name is refused.
+ */
+export function checkTarget(
+  target_url: string,
+  target_kind: TargetKind | string | undefined,
+  allowed_hosts: string[],
+  opts: { production?: boolean } = {},
+): AllowDecision {
   if (!target_url) return { ok: false, reason: 'no preview or non-production URL was given' };
   if (target_kind !== 'preview' && target_kind !== 'non-prod') {
     return { ok: false, reason: 'target_kind must be preview or non-prod' };
@@ -38,9 +58,14 @@ export function checkTarget(target_url: string, target_kind: TargetKind | string
   if (!hostAllowed(parsed.hostname, allowed_hosts)) {
     return { ok: false, reason: `host ${parsed.hostname} is not on the allow-list` };
   }
-  if (PROD_LABEL.test(parsed.hostname) && target_kind !== 'non-prod') {
-    return { ok: false, reason: `host ${parsed.hostname} looks like production` };
+  if (opts.production === true) return { ok: false, reason: 'the target is declared production' };
+  if (looksLikeProduction(parsed.hostname) && opts.production !== false) {
+    return { ok: false, reason: `host ${parsed.hostname} looks like production; state production: false if it is not` };
   }
+  // A literal address that no run may use. Names, and private ranges, are checked when resolved (network.ts).
+  const host = bareHost(parsed.hostname);
+  const refused = isIP(host) ? addressRefusal(host, true) : undefined;
+  if (refused) return { ok: false, reason: `host ${parsed.hostname} is refused: ${refused}` };
   return { ok: true, url: parsed };
 }
 

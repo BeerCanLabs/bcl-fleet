@@ -289,7 +289,9 @@ posted on the pull request as a commit status and a comment by Thanos's GitHub A
    - the running build's health check reports a commit (`sha`) different from the pull request head, even when
      the record names the head ("the running build reports commit <sha>").
 3. Otherwise runs her Playwright browser checks for the story's UI acceptance criteria against that URL, with
-   the environment's host on the allow-list and `target_kind` `non-prod`.
+   the environment's host on the allow-list and `target_kind` `non-prod`. The browser and the checks reach no other host.
+   A private or loopback address is accepted only for the local cloud, or with `--allow-private-network`
+   ([`process/qa-browser.md`](../process/qa-browser.md), "Safety").
 4. Runs an **integration check** against the database-backed app: the app's health endpoint must report the
    database reachable, and a record written through the app (the UI in the browser, or its API) must be read
    back afterwards, which only works if the build is really connected to its database.

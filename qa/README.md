@@ -13,17 +13,23 @@ npm run typecheck
 node src/preview.ts fixtures/preview 4173
 node src/cli.ts --story fixtures/story-pass.md --target-url http://127.0.0.1:4173 \
   --allowed-hosts 127.0.0.1 --repo BeerCanLabs/bcl-fleet --pr 51 \
-  --head-sha 0000000000000000000000000000000000000000 --out /tmp/qa-browser
+  --head-sha 0000000000000000000000000000000000000000 --out /tmp/qa-browser --allow-private-network
 node src/demo.ts /tmp/tessa-demo   # install Tessa on a factory double and gate a story
 ```
 
 `--post` updates the marked pull-request comment when `GITHUB_TOKEN` or `GH_TOKEN` is in the environment.
 The token is never written or logged.
 
+The browser reaches only `--allowed-hosts`; see [`process/qa-browser.md`](../process/qa-browser.md), "Safety".
+`--allow-private-network` is for a preview on this machine or a private network. `--production false` states that a
+host whose name looks like production is not; `--production true` refuses the run.
+
 | Area | File |
 |---|---|
 | Story criteria and derived browser steps | `src/story.ts` |
 | Preview allow-list and production refusal | `src/allowlist.ts` |
+| Refused address ranges, and requests made outside the browser | `src/network.ts` |
+| The filtering proxy and the browser launched behind it | `src/guard.ts` |
 | Playwright runner, screenshots, console and network logs | `src/runner.ts` |
 | Pull-request evidence comment | `src/comment.ts`, `src/github.ts` |
 | Fixture preview and stories | `fixtures/` |

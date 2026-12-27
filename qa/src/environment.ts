@@ -4,7 +4,9 @@
 
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { chromium } from 'playwright';
+import { checkTarget, bareHost } from './allowlist.ts';
+import { launchGuardedBrowser } from './guard.ts';
+import { guardedGet, resolveHost, type NetworkPolicy } from './network.ts';
 import { runBrowserChecks } from './runner.ts';
 import { criterionText, parseStory } from './story.ts';
 import { assembleQaResult, type QaCriterion, type QaResult } from './assemble.ts';
@@ -43,6 +45,9 @@ export interface EnvironmentRunInput {
   /** Integration check paths. Defaults suit a database-backed website with a JSON list API. */
   health_path?: string;
   api_path?: string;
+  /** Allow a private address for the environment. A local-cloud environment on loopback is allowed without it. */
+  allow_private_network?: boolean;
+  production?: boolean;
 }
 
 export interface IntegrationCheck {
@@ -79,11 +84,22 @@ export function environmentProblem(stateDir: string, product: string, headSha: s
   return { env, dep };
 }
 
-async function getJson(url: string): Promise<{ status: number; body: unknown }> {
-  const r = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+async function getJson(url: string, policy: NetworkPolicy): Promise<{ status: number; body: unknown }> {
+  const r = await guardedGet(url, policy);
   let body: unknown;
-  try { body = await r.json(); } catch { body = undefined; }
+  try { body = JSON.parse(r.body); } catch { body = undefined; }
   return { status: r.status, body };
+}
+
+/** The same rule as a browser run (process/qa-browser.md, "Safety"): why none of these URLs may be requested. */
+async function refusal(urls: string[], policy: NetworkPolicy, production: boolean | undefined): Promise<string | undefined> {
+  for (const u of urls) {
+    const allow = checkTarget(u, 'non-prod', policy.allowed_hosts, { production });
+    if (!allow.ok) return allow.reason;
+    const resolved = await resolveHost(allow.url!.hostname, policy);
+    if (!resolved.ok && !resolved.reason.endsWith('does not resolve')) return resolved.reason;
+  }
+  return undefined;
 }
 
 function countRecords(body: unknown): number | undefined {
@@ -98,20 +114,28 @@ function countRecords(body: unknown): number | undefined {
  * Integration check against the database-backed app: health reports the database reachable, and a record
  * written through the UI in a browser is read back through the API afterwards.
  */
-export async function integrationCheck(url: string, opts: { health_path?: string; api_path?: string } = {}): Promise<IntegrationCheck> {
+export async function integrationCheck(
+  url: string,
+  opts: { health_path?: string; api_path?: string; allowed_hosts?: string[]; allow_private_network?: boolean; production?: boolean } = {},
+): Promise<IntegrationCheck> {
   const evidence: string[] = [];
   let ok = true;
-  const health = await getJson(new URL(opts.health_path ?? '/health', url).toString()).catch((e) => ({ status: 0, body: { error: (e as Error).message } }));
+  const policy: NetworkPolicy = { allowed_hosts: opts.allowed_hosts ?? [], allow_private_network: opts.allow_private_network };
+  const healthUrl = new URL(opts.health_path ?? '/health', url).toString();
+  const api = new URL(opts.api_path ?? '/api/notes', url).toString();
+  // Checked before anything is requested, because this check writes a record to the target.
+  const refused = await refusal([url, healthUrl, api], policy, opts.production);
+  if (refused) return { result: 'fail', evidence: [`refused, nothing was requested or written: ${refused}`] };
+  const health = await getJson(healthUrl, policy).catch((e) => ({ status: 0, body: { error: (e as Error).message } }));
   const hb = (health.body ?? {}) as Record<string, unknown>;
   if (health.status === 200 && hb.database === 'reachable') evidence.push('health reports the database reachable');
   else { ok = false; evidence.push(`health did not report the database reachable (HTTP ${health.status}${hb.database ? ', database ' + String(hb.database) : ''})`); }
 
-  const api = new URL(opts.api_path ?? '/api/notes', url).toString();
-  const before = countRecords((await getJson(api).catch(() => ({ status: 0, body: undefined }))).body);
+  const before = countRecords((await getJson(api, policy).catch(() => ({ status: 0, body: undefined }))).body);
   const marker = `tessa-integration-${Date.now()}`;
-  const browser = await chromium.launch({ headless: true }).catch(() => chromium.launch({ headless: true, executablePath: '/usr/bin/google-chrome' }));
+  const guarded = await launchGuardedBrowser(policy);
   try {
-    const page = await browser.newPage();
+    const page = await guarded.browser.newPage();
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 15_000 });
     const input = page.locator('form input[name="text"], form input[type="text"], form textarea').first();
     await input.fill(marker, { timeout: 10_000 });
@@ -128,9 +152,10 @@ export async function integrationCheck(url: string, opts: { health_path?: string
     ok = false;
     evidence.push(`could not add a record through the UI: ${(e as Error).message.split('\n')[0]}`);
   } finally {
-    await browser.close();
+    await guarded.close();
   }
-  const afterBody = (await getJson(api).catch(() => ({ status: 0, body: undefined }))).body;
+  for (const line of guarded.refused.slice(0, 5)) evidence.push(line);
+  const afterBody = (await getJson(api, policy).catch(() => ({ status: 0, body: undefined }))).body;
   const after = countRecords(afterBody);
   const inApi = JSON.stringify(afterBody ?? '').includes(marker);
   if (inApi && (before === undefined || after === undefined || after > before)) evidence.push(`the record is read back from the API (${before ?? '?'} before, ${after ?? '?'} after)`);
@@ -157,30 +182,41 @@ export async function runTessaOnEnvironment(input: EnvironmentRunInput): Promise
   }
   const dep = problem.dep!;
   const url = dep.url!;
+  const host = URL.canParse(url) ? bareHost(new URL(url).hostname) : '';
+  // The local cloud fake deploys to loopback on this machine; anything else needs the explicit setting.
+  const loopback = host === 'localhost' || host === '::1' || /^127\.\d+\.\d+\.\d+$/.test(host);
+  const policy: NetworkPolicy = { allowed_hosts: [host], allow_private_network: input.allow_private_network === true || (problem.env!.cloud === 'local' && loopback) };
+  const production = input.production ?? (/^prod(uction)?$/.test(envName!) ? true : undefined);
+  const healthUrl = URL.canParse(url) ? new URL(input.health_path ?? '/health', url).toString() : url;
+  const refused = await refusal([url, healthUrl], policy, production);
+  if (refused) {
+    const reason = `the test environment address is refused: ${refused}`;
+    const result = failAll(input, reason);
+    return { result, environment: { product: input.product, environment: envName, url, sha: dep.sha, status: 'not-tested', reason }, comment: renderEnvironmentComment(result, input.product, envName, url, reason) };
+  }
   // The record can be stale: check the commit the running build reports, when it reports one.
-  const health = await getJson(new URL(input.health_path ?? '/health', url).toString()).catch(() => ({ status: 0, body: undefined }));
+  const health = await getJson(healthUrl, policy).catch(() => ({ status: 0, body: undefined }));
   const runningSha = (health.body as Record<string, unknown> | undefined)?.sha;
   if (typeof runningSha === 'string' && /^[0-9a-f]{40}$/.test(runningSha) && runningSha !== input.head_sha) {
     const reason = `the running build reports commit ${runningSha}, not the pull request head ${input.head_sha} (the deployment record says ${dep.sha})`;
     const result = failAll(input, reason);
     return { result, environment: { product: input.product, environment: envName, url, sha: dep.sha, status: 'not-tested', reason }, comment: renderEnvironmentComment(result, input.product, envName, url, reason) };
   }
-  const reachable = await fetch(url, { signal: AbortSignal.timeout(10_000) }).then((r) => r.status < 500).catch(() => false);
+  const reachable = await guardedGet(url, policy).then((r) => r.status < 500).catch(() => false);
   if (!reachable) {
     const reason = `the test environment ${url} does not answer`;
     const result = failAll(input, reason);
     return { result, environment: { product: input.product, environment: envName, url, sha: dep.sha, status: 'not-tested', reason }, comment: renderEnvironmentComment(result, input.product, envName, url, reason) };
   }
-  const host = new URL(url).hostname;
   const browser = await runBrowserChecks({
     repo: input.repo, pr: input.pr, head_sha: input.head_sha, storyMarkdown: input.storyMarkdown,
-    target_url: url, target_kind: 'non-prod', allowed_hosts: [host], artifact_dir: join(input.artifact_dir, 'browser'),
+    target_url: url, target_kind: 'non-prod', ...policy, production, artifact_dir: join(input.artifact_dir, 'browser'),
     check_timeout_seconds: DEFAULT_CHECK_TIMEOUT_SECONDS, run_timeout_seconds: DEFAULT_RUN_TIMEOUT_SECONDS,
   });
   const story = parseStory(input.storyMarkdown);
   const base = assembleQaResult({ story: input.story, repo: input.repo, pr: input.pr, head_sha: input.head_sha, criteria: story.acceptance_criteria, browser,
     load: { target_url: url, verdict: 'blocked', runs: [] } });
-  const integration = await integrationCheck(url, { health_path: input.health_path, api_path: input.api_path });
+  const integration = await integrationCheck(url, { health_path: input.health_path, api_path: input.api_path, ...policy, production });
   const integrationCriterion: QaCriterion = {
     id: 'INT-DB',
     criterion: 'Integration: the deployed build is connected to its database, and data written through the UI is stored and read back',

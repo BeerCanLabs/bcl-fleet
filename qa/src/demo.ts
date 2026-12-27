@@ -36,6 +36,7 @@ export async function runDemo(outDir: string) {
         target_url: body.target_url ?? preview.url,
         target_kind: 'preview',
         allowed_hosts: ['127.0.0.1'],
+        allow_private_network: true,
         artifact_dir: body.artifact_dir ?? join(outDir, 'wake'),
         check_timeout_seconds: 8,
         run_timeout_seconds: 40,
