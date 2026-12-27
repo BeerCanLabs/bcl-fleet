@@ -9,7 +9,9 @@ import { draftsWithOwnMaps } from './fixtures/own-maps.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { FactorySignIn } from '../src/factory-signin.ts';
-import { flowAgentIdFromEnv } from '../src/setup/factory-flow.ts';
+import { FactoryFlowRunner, flowAgentIdFromEnv } from '../src/setup/factory-flow.ts';
+import type { FlowRunner } from '../src/setup/flow-run.ts';
+import { MemorySessionStore } from '../src/session.ts';
 
 type Call = { method: string; path: string; auth: string; body: unknown };
 
@@ -29,7 +31,7 @@ async function fakeFactory(opts: FactoryOpts = {}) {
   const refresh = new Map<string, string>();
   const calls: Call[] = [];
   const runs = new Map<string, Record<string, unknown>>();
-  /** While true, starting an agent gets no answer; the rest of the factory works. */
+  /** While true, a start is accepted by the network but gets no answer; the rest of the factory works. */
   const agents = { down: false };
   let n = 0;
   const server = createServer(async (req, res) => {
@@ -109,14 +111,17 @@ async function fakeFactory(opts: FactoryOpts = {}) {
 const cookieOf = (res: Response, name: string) =>
   (res.headers.getSetCookie() ?? []).map((c) => (c.split(';')[0] ?? '')).find((c) => c.startsWith(name + '=')) ?? '';
 
-async function startPortal(factoryUrl: string | null, registry = new InMemoryProductRegistry(), admin = false) {
+async function startPortal(factoryUrl: string | null, registry = new InMemoryProductRegistry(), admin = false, flowRunner?: (sessions: MemorySessionStore) => FlowRunner) {
   const port = await new Promise<number>((resolve) => {
     const p = createServer();
     p.listen(0, '127.0.0.1', () => { const n = (p.address() as AddressInfo).port; p.close(() => resolve(n)); });
   });
   const base = `http://127.0.0.1:${port}`;
+  const sessions = new MemorySessionStore();
   const app = createPortal({
     registry,
+    sessions,
+    ...(flowRunner ? { flowRunner: flowRunner(sessions) } : {}),
     configs: new InMemoryConfigStore(),
     apps: [],
     inspector: unconfiguredInspector,
@@ -290,11 +295,19 @@ for (const [status, pattern] of [
 
 test('factory unreachable: the go fails plainly and nothing falls back to the local stand-in', async () => {
   const ff = await fakeFactory();
-  const { app, base } = await startPortal(ff.url);
+  const registry = new InMemoryProductRegistry();
+  // Who is asking can still be confirmed, but the connection for the start itself is refused.
+  let refused = false;
+  const { app, base } = await startPortal(ff.url, registry, false, (sessions) => new FactoryFlowRunner({
+    flowAgentId: 'acme-flow', factoryUrl: ff.url, registry, sessions, findInstalled: false,
+    fetch: ((input, init) => refused && String(input).endsWith('/wake')
+      ? Promise.reject(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }))
+      : fetch(input, init)) as typeof fetch,
+  }));
   try {
     const cookie = await factorySignIn(base);
     await registerAndApprove(base, cookie);
-    ff.agents.down = true;
+    refused = true;
     const res = await go(base, cookie);
     assert.equal(res.status, 502);
     const body = await res.json() as { runner: string; flow: { state: string; runId: string; failure: string } };
@@ -305,6 +318,26 @@ test('factory unreachable: the go fails plainly and nothing falls back to the lo
     const page = await (await fetch(base + `/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
     assert.match(page, /could not be reached/);
     assert.doesNotMatch(page, /Local stand-in/);
+  } finally { await closeAll(app, ff.server); }
+});
+
+test('a go whose answer is lost is recorded as unknown, not as failed, and a second go does not start another run', async () => {
+  const ff = await fakeFactory();
+  const { app, base } = await startPortal(ff.url);
+  try {
+    const cookie = await factorySignIn(base);
+    await registerAndApprove(base, cookie);
+    ff.agents.down = true;
+    const first = await (await go(base, cookie)).json() as { flow: { state: string; runId: string; progress: string } };
+    assert.equal(first.flow.state, 'unknown');
+    assert.equal(first.flow.runId, '');
+    assert.match(first.flow.progress, /cannot tell whether Flo started/);
+    ff.agents.down = false;
+    const wakes = () => ff.calls.filter((c) => c.path.endsWith('/wake')).length;
+    const before = wakes();
+    const second = await (await go(base, cookie)).json() as { flow: { state: string } };
+    assert.equal(second.flow.state, 'unknown');
+    assert.equal(wakes(), before);
   } finally { await closeAll(app, ff.server); }
 });
 

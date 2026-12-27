@@ -116,7 +116,8 @@ test('two settings saved at once are both kept, and no temporary file is left', 
 
 test('drafts kept in one file by an earlier portal are read, and that file is left as it is', () => {
   const dir = mkdtempSync(join(tmpdir(), 'portal-kill-'));
-  const add = (s: DraftStore, productId: string) => s.publishFromArchie({ productId, sessionId: 's', actor: 'a', prdTitle: 'T', runId: 'r', initiative: null, epics: [] });
+  let run = 0; // each publish is another run: one run's map is published once
+  const add = (s: DraftStore, productId: string) => s.publishFromArchie({ productId, sessionId: 's', actor: 'a', prdTitle: 'T', runId: 'r' + run++, initiative: null, epics: [] });
   try {
     const old = new DraftStore();
     add(old, 'one'); add(old, 'one'); add(old, 'two');

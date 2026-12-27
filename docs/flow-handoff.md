@@ -179,12 +179,11 @@ does not start a second paid run. The same holds for Save, for a submitted PRD, 
 **Intent.** The portal's record of a Flo or Archie run stays true when nobody has a page open, and a run that needs
 someone raises an alert once.
 
-**On this branch.** `portal/src/fleet/run-reconciler.ts` checks every unfinished run: each product's Flo run, each
+`portal/src/fleet/run-reconciler.ts` checks every unfinished run: each product's Flo run, each
 locked map's Flo run, each Archie run from a PRD, and each Archie run from comments. It checks when the portal starts and
-then every 90 seconds, counted from the end of the last check. It only reads from the factory. It is not started
-until `portal/src/server.ts` calls it: `portal/server-wiring.patch` holds that change with its test
-(`git apply portal/server-wiring.patch`, then delete the patch). It also keeps open starts (section 6) across a portal
-restart, and lets the owner go again after a `lost` run.
+then every 90 seconds, counted from the end of the last check. It only reads from the factory. The portal
+starts it when it begins to listen and stops it when it closes. Open starts (section 6) are kept across a portal
+restart, and the owner may go again after a `lost` run.
 
 | Setting | Meaning |
 |---|---|
