@@ -119,6 +119,7 @@ import { agentIdIsExplicit } from './setup/installed-agent.ts';
 import type { RepoVisibility } from '../../access/interface.ts';
 import { type FleetAdminSettings } from './admin/schema.ts';
 import { parseEpicMap } from './epicmap/validate.ts';
+import { YamlBudget, assertWithinLimits } from './limited-yaml.ts';
 import { parseFrontMatter, type EpicContext } from './dor/validate.ts';
 import { checkStories, type StoryToCheck } from './quality/loop.ts';
 import { MapCommentStore, assertCanComment, type CommentTarget } from './maps/comments.ts';
@@ -262,6 +263,9 @@ const HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9._@:-]{0,99}$/;
 const SCOPE_RE = /^[a-z0-9][a-z0-9-]*$/;
 const GITHUB_ORG_RE = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 
+/** The most stories one Ready check takes. */
+const MAX_READY_STORIES = 100;
+
 /** The largest request body the portal reads. */
 const MAX_BODY_BYTES = 512_000;
 
@@ -298,7 +302,31 @@ class RequestBodyNotObjectError extends Error {
   constructor() { super('the request body must be a JSON object'); }
 }
 
+/** The deepest nesting the portal reads. Every body it knows is far flatter; a deeper one could exhaust the stack. */
+const MAX_BODY_DEPTH = 64;
+
+/** A JSON body nested deeper than the portal reads: refused with 400, not a server error. */
+class RequestBodyTooDeepError extends Error {
+  readonly code = 'request_body_too_deep';
+  constructor() { super(`the request body nests more than ${MAX_BODY_DEPTH} levels`); }
+}
+
+function assertBodyDepth(text: string): void {
+  let depth = 0;
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (inString) {
+      if (c === 0x5c) i++; // a backslash and the character it escapes
+      else if (c === 0x22) inString = false;
+    } else if (c === 0x22) inString = true;
+    else if (c === 0x7b || c === 0x5b) { if (++depth > MAX_BODY_DEPTH) throw new RequestBodyTooDeepError(); }
+    else if (c === 0x7d || c === 0x5d) depth--;
+  }
+}
+
 function parseJsonBody(text: string): unknown {
+  assertBodyDepth(text);
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -1474,7 +1502,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             let bodyJson: unknown;
             try { bodyJson = await jsonBody(req); } catch (err) {
               // JSON null, a JSON array and a body over the limit get their own 400 or 413 answer.
-              if (err instanceof RequestBodyNotObjectError || err instanceof RequestBodyTooLargeError) throw err;
+              if (err instanceof RequestBodyNotObjectError || err instanceof RequestBodyTooLargeError || err instanceof RequestBodyTooDeepError) throw err;
               return send(res, 400, { error: 'environment_invalid', errors: ['the request body must be JSON'] });
             }
             const out = await saveProductEnvironment(stateDir, productId, bodyJson);
@@ -2679,20 +2707,31 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             epicReview?: { outcome: string; text_sha256: string; author: string };
           }>;
         };
+        if (input.stories !== undefined && !Array.isArray(input.stories))
+          return send(res, 400, { error: 'ready_invalid', errors: ['stories must be a list'] });
+        if ((input.stories ?? []).length > MAX_READY_STORIES)
+          return send(res, 400, { error: 'ready_invalid', errors: [`at most ${MAX_READY_STORIES} stories in one check`] });
+        // Every document in the request shares one parsing budget, so the whole check stays short.
+        const budget = new YamlBudget();
         const stories: StoryToCheck[] = (input.stories ?? []).map((s) => {
           const ctx: EpicContext = {};
-          if (typeof s.epic === 'string') { ctx.epic = parseFrontMatter(s.epic); ctx.epic_markdown = s.epic; }
-          else if (s.epic) ctx.epic = s.epic as Record<string, unknown>;
-          if (s.epicReview) ctx.review = s.epicReview;
-          if (typeof s.map === 'string') ctx.map = parseEpicMap(s.map);
-          else if (s.map) ctx.map = s.map as never;
+          try {
+            assertWithinLimits(s);
+            if (typeof s.epic === 'string') { ctx.epic = parseFrontMatter(s.epic, budget); ctx.epic_markdown = s.epic; }
+            else if (s.epic) ctx.epic = s.epic as Record<string, unknown>;
+            if (s.epicReview) ctx.review = s.epicReview;
+            if (typeof s.map === 'string') ctx.map = parseEpicMap(s.map, budget);
+            else if (s.map) ctx.map = s.map as never;
+          } catch (err) {
+            return { header: s?.header, unreadable: (err as Error).message };
+          }
           ctx.approval = {
             label: s.mapLabel === 'epic-map:approved' || s.mapLabel === 'epic-map:proposed' ? s.mapLabel : null,
             approved_version: s.mapApprovedVersion ?? null,
           };
           return { markdown: s.markdown, header: s.header, ctx };
         });
-        const results = checkStories(stories, { productId: id, config, team: product.team ?? [] });
+        const results = checkStories(stories, { productId: id, config, team: product.team ?? [] }, budget);
         return send(res, 200, {
           productId: id,
           ready: results.every((r) => r.ready),
@@ -2704,6 +2743,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (err instanceof AccessLayerError) return send(res, err.status, errorBody(err));
       if (err instanceof RequestBodyError) return send(res, 400, { error: 'invalid_json', errors: [err.message] });
       if (err instanceof RequestBodyNotObjectError) return send(res, 400, { error: 'body_not_object', errors: [err.message] });
+      if (err instanceof RequestBodyTooDeepError) return send(res, 400, { error: 'body_too_deep', errors: [err.message] });
       if (err instanceof RequestBodyTooLargeError) return send(res, 413, { error: 'body_too_large', errors: [err.message] });
       const dataFolder = dataFolderError(err);
       if (dataFolder) return send(res, 500, dataFolder);
@@ -2775,7 +2815,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     // (docs/guided-setup.md, "Grooming records and recorded approvals survive a portal restart").
     ...(() => {
       try {
-        const approvals = new FileApprovalStore(dataDir);
+        const approvals = new FileApprovalStore(dataDir, { lockWaitMs: 800 });
         return { approvals, grooming: new GroomingWorkspace({ approvals, dataDir }) };
       } catch (err) {
         // An approvals.json the portal cannot read: stop with a plain message, and leave the file unchanged,

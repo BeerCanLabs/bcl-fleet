@@ -62,9 +62,10 @@ export async function resolveProductForRepo(
 }
 
 export async function submitSmallWork(deps: TriageDeps, input: SmallWorkInput): Promise<SmallWorkRequest> {
-  assertNoSecrets(input);
+  // Lengths first, so only text of an allowed length is scanned for secrets.
   const errors = validateSmallWorkInput(input);
   if (errors.length) throw new SmallWorkError('request_invalid', errors);
+  assertNoSecrets(input);
 
   const repo = (input.repo as string).trim();
   const title = (input.title as string).trim();

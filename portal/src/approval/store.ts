@@ -200,8 +200,15 @@ export class FileApprovalStore extends InMemoryApprovalStore {
   private lastText: string | null = null;
   private lockDepth = 0;
 
-  constructor(dir: string) {
+  private readonly lockWaitMs: number;
+
+  /**
+   * `lockWaitMs` is how long a change waits for another process that holds the lock. The wait holds up the thread, so
+   * the running portal, which answers everyone on that thread, waits less than a second; the command-line tool can wait.
+   */
+  constructor(dir: string, opts: { lockWaitMs?: number } = {}) {
     super();
+    this.lockWaitMs = opts.lockWaitMs ?? 15_000;
     this.dir = dir;
     this.file = join(dir, 'approvals.json');
     this.loadFile();
@@ -311,7 +318,7 @@ export class FileApprovalStore extends InMemoryApprovalStore {
           continue;
         }
         // Waited too long for another live process: answer plainly, without the lock file path.
-        if (Date.now() - start > 15000) throw new ApprovalsLockTimeout();
+        if (Date.now() - start > this.lockWaitMs) throw new ApprovalsLockTimeout();
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
         continue;
       }

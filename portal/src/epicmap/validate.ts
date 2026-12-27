@@ -3,7 +3,7 @@
 
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { parse } from 'yaml';
+import { parseLimitedYaml, type YamlBudget } from '../limited-yaml.ts';
 import { type Schema, validateSchema } from '../dor/jsonschema.ts';
 
 const TEMPLATES = new URL('../../../process/templates/', import.meta.url);
@@ -24,8 +24,8 @@ export interface EpicMap {
 }
 export interface MapResult { ok: boolean; errors: string[]; warnings: string[] }
 
-export function parseEpicMap(yamlText: string): EpicMap {
-  const data = parse(yamlText) as unknown;
+export function parseEpicMap(yamlText: string, budget?: YamlBudget): EpicMap {
+  const data = parseLimitedYaml(yamlText, budget);
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('epic map file is not a YAML mapping');
   return data as EpicMap;
 }

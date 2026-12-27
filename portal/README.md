@@ -126,3 +126,18 @@ record (`grooming/<product>.json`), the grooming items and approvals recorded on
 What a restart still loses: sign-in sessions are kept in memory, so everyone is signed out and signs in again. Sessions
 hold the signed-in person's factory authorization, which is never written to disk. Fleet settings saved in guided setup
 are kept in `fleet-settings.json` and survive a restart.
+
+## Request limits
+
+The portal answers every request on one thread, so it bounds the work one request can cause:
+
+| Limit | Value |
+|---|---|
+| Request body | 512 KB, nested at most 64 levels |
+| Small-work title and body | 200 and 8,000 characters, checked before the text is scanned for secret shapes |
+| One YAML document (story, epic, epic map or PRD header) | 128 KB, 5,000 keys and list items, 40 levels, 300 ms of parsing |
+| One Ready check (`POST /api/products/:id/ready`) | 100 stories, 500 ms of parsing in all |
+| Waiting for the grooming command-line tool to finish writing approvals | 0.8 s |
+
+A request over a limit gets a 4xx answer that names the limit, or, in a Ready check, a story that is not ready for that
+reason. Code: `src/limited-yaml.ts`, `src/secrets/detect.ts` and `src/server.ts`; test: `test/hostile-input.test.ts`.

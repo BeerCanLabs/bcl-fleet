@@ -1770,6 +1770,9 @@ where before it answered exit 1 `approvals_file_unwritable`. After the process h
 lock it left was removed and the next portal write answered 201. The same results were seen in development sign-in
 and in factory sign-in mode, with a local factory fake.
 
+Since December 27, 2026 the running portal waits less than a second (0.8 s) for the lock instead of 15 seconds, because
+the wait holds up every other request. The grooming command-line tool still waits up to 15 seconds.
+
 ## A portal error when the data folder cannot be written or read leaves out the file path
 
 Earlier fixes made portal errors leave out file paths on disk: an `approvals.json` that cannot be read is answered

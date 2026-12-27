@@ -1,7 +1,8 @@
 // UX grooming (process/ux-grooming.md). Deterministic: classify a new-screen story, wake when
 // fleet.uxDesigner is set, and write Given/When/Then UX criteria plus a mockup request onto the story.
 
-import { parse, stringify } from 'yaml';
+import { stringify } from 'yaml';
+import { parseLimitedYaml } from '../limited-yaml.ts';
 import { type ProductConfig, DEFAULTS, uxDesignerEnabled } from '../config/schema.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
 
@@ -143,7 +144,7 @@ function upsertBody(body: string, criteria: UxCriterion[], mockup: MockupRequest
 function parseHeader(markdown: string): Record<string, unknown> {
   const m = FRONT.exec(markdown);
   if (!m) throw new Error('no YAML front matter header');
-  const data = parse(m[1] ?? '') as unknown;
+  const data = parseLimitedYaml(m[1] ?? '');
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('front matter is not a mapping');
   return data as Record<string, unknown>;
 }

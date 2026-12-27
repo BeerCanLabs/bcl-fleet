@@ -3,7 +3,7 @@
 
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { parse } from 'yaml';
+import { parseLimitedYaml, type YamlBudget } from '../limited-yaml.ts';
 import { type ProductConfig, DEFAULTS, LENSES } from '../config/schema.ts';
 import { type Schema, validateSchema } from './jsonschema.ts';
 import { type EpicMap, checkEpicMap } from '../epicmap/validate.ts';
@@ -38,17 +38,17 @@ export interface EpicContext {
 
 export interface DorResult { ready: boolean; errors: string[]; warnings: string[] }
 
-export function parseFrontMatter(markdown: string): Record<string, unknown> {
+export function parseFrontMatter(markdown: string, budget?: YamlBudget): Record<string, unknown> {
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(markdown);
   if (!m) throw new Error('no YAML front matter header');
-  const data = parse(m[1] ?? '') as unknown;
+  const data = parseLimitedYaml(m[1] ?? '', budget);
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('front matter is not a mapping');
   return data as Record<string, unknown>;
 }
 
 const VAGUE = /\b(works?|properly|correctly|fast|quickly|user[- ]friendly|intuitive|robust|seamless(ly)?|etc\.?|as expected|appropriate(ly)?)\b/i;
 const MEASURE = /\d|"[^"]+"|'[^']+'|\b(shows?|lists?|returns?|redirect(s|ed)?|displays?|rejects?|logs?|status|error|disabled|enabled|visible|hidden|created|deleted|sent)\b/i;
-const PLACEHOLDER = /<[^>]+>/;
+const PLACEHOLDER = /<[^<>]+>/;
 
 interface Signature { role: string; signer: string; lenses: string[]; version: number }
 
