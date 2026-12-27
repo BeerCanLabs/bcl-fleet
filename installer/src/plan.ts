@@ -4,6 +4,7 @@ import { THANOS_CLOUD_CREDENTIALS } from './definition.ts';
 
 import { envBudget } from './factory.ts';
 import { approvedModels } from './setup-checks.ts';
+import { AGENT_TOKENS_MISSING } from './portal.ts';
 import { REVIEWER_LOGIN_ENV, reviewerLoginMissing } from './reviewer-login.ts';
 import { assertNoSecrets } from './secrets.ts';
 import { referenceNames } from './cloud.ts';
@@ -127,6 +128,12 @@ export function planFleet(opts: {
         || !sameSet(livePolicy.wakeAgents, wakeAgents)
         || !sameSet(livePolicy.subagents, subagents)
         || JSON.stringify(livePolicy.env ?? {}) !== JSON.stringify({ ...(livePolicy.env as object ?? {}), ...env });
+      // The policy write replaces the wake list. An entry the installer never wrote was added on the factory.
+      const added = (Array.isArray(livePolicy.wakeAgents) ? livePolicy.wakeAgents.map(String) : [])
+        .filter((x) => !wakeAgents.includes(x) && !opts.lastApplied?.agents[id]?.wakeAgents?.includes(x));
+      if (added.length) {
+        checks.push({ id: 'wake-list', status: 'warn', detail: `applying this removes ${added.join(', ')} from ${id}'s wakeAgents: the definition does not list ${added.length > 1 ? 'them' : 'it'} and this installer did not add ${added.length > 1 ? 'them' : 'it'}. To keep ${added.length > 1 ? 'them' : 'it'}, add ${added.length > 1 ? 'them' : 'it'} again on the factory afterwards.` });
+      }
       if (changed) {
         items.push({ op: 'update', kind: 'policy', id, summary: `update owned policy fields on ${id}` });
         writes.push({ kind: 'policy', id, role: role.role, policy: { ...livePolicy, ...desiredPolicy, env: { ...(livePolicy.env as Record<string, string> ?? {}), ...env } } });
@@ -199,6 +206,8 @@ export function planFleet(opts: {
       }
     }
   }
+
+  checks.push({ id: 'portal-agent-tokens', status: 'warn', detail: AGENT_TOKENS_MISSING });
 
   const helperId = `${answers.company}-juror`;
   if (!live.helpers.includes(helperId) && !live.helpers.includes('juror')) {

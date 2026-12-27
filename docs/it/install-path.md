@@ -450,6 +450,27 @@ registered, passes the factory's skill check and is approved. No install has run
 - A first install that stops part way is recorded as unfinished. `factory fleet upgrade`, or `install` again,
   finishes it without creating anything twice, and `status` says the install did not finish.
 
+### Agent tokens for the Portal
+
+The Portal admits an agent only with a token it knows (`PORTAL_AGENT_TOKENS`, [portal-sign-in.md](../portal-sign-in.md)).
+The install does not set it: an add-on definition holds `image`, `port`, `healthPath`, `settings` and `egress`, a
+setting is plain text, and the factory refuses one whose name or value is a secret. The plan has a
+`warn portal-agent-tokens` check, and install, upgrade, status and verification say it is not set. No token goes in a
+setting, `fleet.json`, the plan or a log. For the install to set it, the factory would need:
+
+- A secret reference in the add-on definition, for example `secrets: [{ "env": "PORTAL_AGENT_TOKENS", "name": "<name>" }]`,
+  delivered to the add-on as that environment variable (or as a file, with `PORTAL_AGENT_TOKENS_FILE`).
+- A Keymaster store for an add-on's secrets (today it holds them per agent): write-only values, names and presence
+  readable, kept across a `PUT` of the definition.
+- For the other side, a way to declare a `PORTAL_AGENT_TOKEN` secret on each agent the install creates, delivered into
+  its runs, so the agent can send it as `X-Portal-Agent-Token`.
+
+### Wake lists added by hand
+
+The install writes each agent's `wakeAgents` from the definition. When an upgrade would remove an entry the installer
+did not write, the plan has a `warn wake-list` check naming it, and `node fleet/cli.ts` and `--json` runs print the
+warning before they write. Add the entry again on the factory after the upgrade.
+
 ### The reviewer's GitHub login
 
 Flo's merge gate accepts an approval only from the reviewer it is told about: `FLEET_REVIEWER_LOGIN` on Flo's agent,

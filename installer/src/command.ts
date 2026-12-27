@@ -418,6 +418,11 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
     if (o.json && !ctx.oneCommand) out(io, `${JSON.stringify(report, null, 2)}\n`);
     return plan.summary.blocked ? EXIT.check : EXIT.ok;
   }
+  // Said before anything is written. The printed plan already has it; the one command and --json print no plan first.
+  for (const c of plan.checks.filter((x) => x.id === 'wake-list')) {
+    if (ctx.oneCommand) ctx.oneCommand.say(`warning: ${c.detail}`);
+    else if (o.json) err(io, `warning: ${c.detail}\n`);
+  }
   if (!(await confirmApply(o, io, ctx, plan.writes.length))) {
     err(io, 'Nothing was written.\n');
     if (o.json) out(io, `${JSON.stringify(report, null, 2)}\n`);

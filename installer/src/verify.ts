@@ -3,6 +3,7 @@
 
 import type { FactoryTransport } from './factory.ts';
 import { agentId } from './plan.ts';
+import { AGENT_TOKENS_MISSING } from './portal.ts';
 import { REVIEWER_LOGIN_ENV, reviewerLoginMissing } from './reviewer-login.ts';
 import type { Answers, FleetDefinition } from './types.ts';
 
@@ -111,7 +112,7 @@ export async function verifyFleet(opts: {
     checks.push({ id: 'smoke', status: 'fail', detail: 'smoke check skipped because a required agent did not wake' });
   }
 
-  const warnings: string[] = [];
+  const warnings: string[] = [AGENT_TOKENS_MISSING];
   if (ids.flow) {
     const policy = await opts.transport.request('GET', `/api/v1/agents/${encodeURIComponent(ids.flow)}/policy?include=revision`).catch(() => undefined);
     const env = (policy?.body as { env?: Record<string, string> } | undefined)?.env;
