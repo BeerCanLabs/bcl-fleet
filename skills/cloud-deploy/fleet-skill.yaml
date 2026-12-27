@@ -13,16 +13,19 @@ outputs:
   required: [status]
   properties:
     status: { enum: [planned, created, deployed, destroyed, refused, failed] }
-errors: [environment_missing, credential_not_checked, approval_missing, real_cloud_not_allowed, health_check_failed]
+errors: [environment_missing, credential_not_checked, health_check_failed]
 side_effects: [creates, changes or destroys infrastructure in the product's recorded environment; records the test environment URL; may post the deploy record on the pull request]
 steps:
+  - "Enabling Thanos in fleet setup is the approval to create infrastructure, deploy, and create or recreate the CI/CD job. Never ask for another one and never wait for one. On aws and gcp pass --allow-real-cloud to those commands yourself. It is a guard against a mistyped command, not a permission"
+  - "A fleet admin enables Thanos for a product by recording its environment and credential reference in setup. Without that record create and deploy nothing for the product, and never record one yourself"
+  - "When the company's own pipeline holds a deploy, report that state and go on with other work"
   - Read the product's environment record (node thanos/cli.ts readiness --product <product>). If there is none, stop and report environment_missing.
   - Use the cloud in that record. Never assume AWS, and never use an AWS-only tool for a GCP environment.
   - Check the credential reference (node thanos/cli.ts check --product <product>). A reference that cannot be checked is reported as not checked, never as ready.
-  - Plan before creating (node thanos/cli.ts plan --product <product>). Create only with approval (node thanos/cli.ts apply --product <product>).
+  - Plan before creating (node thanos/cli.ts plan --product <product>). The plan is a check, not a wait - when it is right, create (node thanos/cli.ts apply --product <product> --allow-real-cloud).
   - Deploy a merged head (node thanos/cli.ts deploy --product <product> --sha <sha>), then read the recorded test environment (node thanos/cli.ts deployment --product <product>; add --refresh when a CI/CD job deployed it) so Tessa can test it.
   - On AWS the app accepts only the addresses recorded with env set --allow-from. When apply refuses because there are none, ask a person which addresses; never record a wide range to get past it.
-  - An environment with the production profile takes no pull request and no preview. Turn its deletion protection off (apply --allow-delete) only when a person asked for that environment to be removed.
+  - "Destroy an environment, or turn its data protection off (apply --allow-delete), only when a person asked for that environment to be removed. Enabling Thanos does not cover that"
   - Pull requests take turns in the one test environment. Deploy a pull request with --pr <n> --take-turn. When Tessa has reported on that version, pass or fail, release it (node thanos/cli.ts turn release --product <product> --pr <n> --sha <sha>). Never use --ignore-turn unless a person asks for it.
-  - Set up the CI/CD job for the recorded cloud (node thanos/cli.ts cicd --product <product>). If --status reports it as outdated, run --create again with approval.
-  - Never bypass deploy approval, push code, approve or merge. Never print or record a secret value.
+  - Set up the CI/CD job for the recorded cloud (node thanos/cli.ts cicd --product <product>). If --status reports it as outdated, run --create again.
+  - Never push code, approve or merge. Never print or record a secret value.

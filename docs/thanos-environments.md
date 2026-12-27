@@ -59,7 +59,7 @@ environment record (`thanos/src/record.ts`) names:
 | `credentialRef` | Credential reference from section 1. |
 | `stack` | What to create. `database-website` for the GA test product. |
 | `allowedFrom` | AWS: the IPv4 addresses or ranges that may reach the app. Required before `apply` on AWS (section 3). |
-| `profile` | `test` (the default) or `production` (section 3). |
+| `protectData` | Whether the database is protected from loss. Off unless the company chooses it (section 3). |
 
 Defaults come from the fleet admin cloud settings (cloud target, region, environment), which hold names only.
 A product can override any of them.
@@ -145,25 +145,27 @@ An environment made before this rule keeps its open rule until the next `apply`,
 certificate in front, accepting app traffic only from it, and a domain name: about $16 to $25 a month for each
 environment. This is not built. Cloud Run has HTTPS, and is open to the internet.
 
-### The production profile
+### Data protection
 
-A test environment is cheap and quick to remove. `env set --profile production` makes one that is hard to lose:
+An environment is cheap and quick to remove. `env set --protect-data` makes its data hard to lose. The company chooses it;
+the fleet does not suggest it and does not treat such an environment as another kind: pull requests, previews and deploys
+work the same.
 
-| | Test (the default, unchanged) | Production |
+| | Without (the default) | With `--protect-data` |
 |---|---|---|
 | Deletion protection of the database | Off | On, on both clouds |
 | Final snapshot when it is deleted | None | AWS: yes. Google Cloud: none, so export the database first |
 | Backups | AWS 1 day, Google Cloud off | 14 days on AWS; 14 backups with point-in-time recovery on Google Cloud |
-| Pull requests and previews | Allowed | Refused |
 
-- **To remove one**, turn the protection off first, on purpose:
+- **To remove one**, turn the protection off first, only when a person asked for the environment to be removed:
   `apply --product <id> --allow-delete --allow-real-cloud`, then `destroy`. Any later `apply` without `--allow-delete`
   turns it on again.
-- A production environment that exists cannot be set back to `test`.
-- **A product's production environment needs a state directory of its own** (decision, December 27, 2026: accepted for now).
-  A state directory holds one environment for a product. Give the production one another environment name and pass its
-  directory to every command: `--state-dir <production directory>`. Without that, `env set` refuses once the test
-  environment exists. Back up both directories. The portal shows only the environment in its own state directory.
+- `--no-protect-data` is refused once the environment exists.
+- A pull request deployed there runs on the protected database, as in any environment. A preview has a database of its own,
+  which is not protected, because a preview is removed again.
+- **A state directory holds one environment for a product** (accepted for now, December 27, 2026). A company that wants a
+  second one gives it another name and passes its own directory to every command: `--state-dir <directory>`. Back up both.
+  The portal shows only the environment in its own state directory.
 - Added cost, estimated from list prices: snapshots and backups past the size of the database, about $0.10 per GB a month
   on AWS; about $0.08 per GB a month and logs on Google Cloud.
 
@@ -198,6 +200,11 @@ Commands (`node thanos/cli.ts ...`):
 Real apply to AWS or GCP needs the credential to work and costs money (RDS, Cloud SQL and Fargate are billed
 while they exist), so `apply`, `deploy` and `destroy` on `aws` or `gcp` refuse unless `--allow-real-cloud` is
 given, whether or not the infrastructure has been created yet. `plan` never creates anything.
+
+The flag guards against a mistyped command. It is not an approval and no person has to supply it: Thanos and the CI/CD job
+pass it themselves. Enabling Thanos in fleet setup is the approval to create infrastructure, deploy, and create or recreate
+the CI/CD job ([workflow.md](../process/workflow.md#thanos-is-approved-by-being-enabled)). Destroying is not covered: Thanos
+does it only when a person asked.
 
 ## 4. How deploys happen through CI/CD
 

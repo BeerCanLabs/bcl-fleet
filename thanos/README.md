@@ -8,7 +8,7 @@ CI/CD, and records the test environment URL that Tessa tests. Design: [`docs/tha
 node thanos/cli.ts env set --product notes --cloud local --environment test      # or --cloud aws|gcp --account ... --region ... --credential-ref ...
 node thanos/cli.ts check --product notes          # is the credential reference reachable?
 node thanos/cli.ts plan --product notes           # dry run: what would be created; creates nothing
-node thanos/cli.ts apply --product notes          # create (aws/gcp also need --allow-real-cloud)
+node thanos/cli.ts apply --product notes          # create (aws/gcp also need --allow-real-cloud, which Thanos passes himself)
 node thanos/cli.ts deploy --product notes --sha <40 hex> --build-dir thanos/sample-product
 node thanos/cli.ts deployment --product notes     # the recorded test environment
 node thanos/cli.ts turn show --product notes      # which version has the test environment

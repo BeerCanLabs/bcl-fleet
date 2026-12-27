@@ -283,7 +283,7 @@ export async function apply(stateDir: string, env: EnvironmentRecord, opts: { al
   if (env.cloud !== 'local' && !opts.allowRealCloud) throw new RealCloudRefused(`refusing to create real ${env.cloud.toUpperCase()} resources without --allow-real-cloud (real databases and hosting cost money while they exist)`);
   const closed = inboundProblem(env);
   if (closed) throw new Error(`cannot apply: ${closed}`);
-  if (opts.allowDelete && env.profile !== 'production') throw new Error('--allow-delete is only for an environment with the production profile; others have no deletion protection');
+  if (opts.allowDelete && !env.protectData) throw new Error('--allow-delete is only for an environment with data protection; others can be destroyed as they are');
   const deletable = opts.allowDelete === true;
   const finish = async (named: EnvironmentRecord, done: Pick<InfraRecord, 'resources' | 'port'>) => writeInfra(stateDir, {
     product: env.product, environment: env.environment, cloud: env.cloud, stack: env.stack, ...done, appliedAt: new Date().toISOString(), status: 'ready', names: namesOf(named), ...(deletable ? { deletable } : {}),
@@ -330,8 +330,8 @@ export async function apply(stateDir: string, env: EnvironmentRecord, opts: { al
 /** Remove the environment and wait until it is gone. Only then is its record cleared. */
 export async function destroy(stateDir: string, env: EnvironmentRecord, opts: { allowRealCloud?: boolean } = {}, exec: Exec = run): Promise<void> {
   if (env.cloud !== 'local' && !opts.allowRealCloud) throw new RealCloudRefused(`refusing to destroy real ${env.cloud.toUpperCase()} resources without --allow-real-cloud`);
-  if (env.profile === 'production' && env.cloud !== 'local' && !(await readInfra(stateDir, env.product, env.environment))?.deletable) {
-    throw new Error(`${env.product}/${env.environment} is a production environment and is protected from deletion. Turn the protection off first with: thanos apply --product ${env.product} --allow-delete --allow-real-cloud. Then run destroy again.` +
+  if (env.protectData && env.cloud !== 'local' && !(await readInfra(stateDir, env.product, env.environment))?.deletable) {
+    throw new Error(`${env.product}/${env.environment} has data protection, so it is protected from deletion. Turn the protection off first with: thanos apply --product ${env.product} --allow-delete --allow-real-cloud. Then run destroy again.` +
       (env.cloud === 'aws' ? ' AWS keeps a final snapshot of the database.' : ' Google Cloud keeps no final snapshot here, so export the database first.'));
   }
   if (env.cloud === 'local') {

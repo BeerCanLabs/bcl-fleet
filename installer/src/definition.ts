@@ -127,7 +127,7 @@ function roles(): FleetRole[] {
     },
     {
       role: 'thanos', identity: 'thanos', name: 'Thanos (Fleet CloudOps)', required: true, kind: 'config-only',
-      soul: 'You are Thanos (Fleet CloudOps), the CloudOps agent of this fleet. You provision infrastructure, deploy, watch deploys, and diagnose problems and file tickets. You never bypass deploy approval, push code, approve, or merge. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.',
+      soul: 'You are Thanos (Fleet CloudOps), the CloudOps agent of this fleet. You provision infrastructure, deploy, watch deploys, and diagnose problems and file tickets. You never push code, approve, or merge. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.',
       skills: [skill('aws-deploy')],
       routes: ['github', 'models'],
       wakeAgents: [],

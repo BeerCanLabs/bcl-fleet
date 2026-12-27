@@ -21,7 +21,7 @@ export const fleetStateDir = (env: NodeJS.ProcessEnv = process.env): string => d
 export interface ProductEnvironmentView {
   product: string;
   recorded: boolean;
-  environment?: { cloud: string; account: string; region: string; environment: string; credentialRef: string; allowedFrom?: string[]; profile?: string };
+  environment?: { cloud: string; account: string; region: string; environment: string; credentialRef: string; allowedFrom?: string[]; protectData?: boolean };
   /** What still keeps Thanos from creating it. */
   needs?: string;
   infrastructureExists: boolean;
@@ -37,7 +37,7 @@ export async function productEnvironmentView(stateDir: string, product: string):
   return {
     product,
     recorded: true,
-    environment: { cloud: env.cloud, account: env.account, region: env.region, environment: env.environment, credentialRef: env.credentialRef, ...(env.allowedFrom ? { allowedFrom: env.allowedFrom } : {}), ...(env.profile ? { profile: env.profile } : {}) },
+    environment: { cloud: env.cloud, account: env.account, region: env.region, environment: env.environment, credentialRef: env.credentialRef, ...(env.allowedFrom ? { allowedFrom: env.allowedFrom } : {}), ...(env.protectData !== undefined ? { protectData: env.protectData } : {}) },
     ...(inboundProblem(env) ? { needs: inboundProblem(env)! } : {}),
     infrastructureExists: Boolean(infra),
     ...(dep ? { deployment: { status: dep.status, url: dep.url, sha: dep.sha, environment: dep.environment } } : {}),
@@ -66,7 +66,7 @@ export async function saveProductEnvironment(stateDir: string, product: string, 
   const pick = (k: string) => (typeof raw[k] === 'string' ? (raw[k] as string).trim() : '');
   const { record, errors } = validateEnvironment({
     product, cloud, account: pick('account'), region: pick('region'), environment: pick('environment'),
-    credentialRef: pick('credentialRef'), stack: 'database-website', allowedFrom: raw.allowedFrom, profile: pick('profile'),
+    credentialRef: pick('credentialRef'), stack: 'database-website', allowedFrom: raw.allowedFrom, protectData: raw.protectData,
   });
   if (!record) {
     // Validation messages name fields and accepted forms, never the refused value; still, drop anything secret-shaped.

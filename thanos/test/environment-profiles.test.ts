@@ -1,14 +1,14 @@
-// Who may reach a test environment on AWS, and the production profile (docs/thanos-environments.md section 3).
+// Who may reach a test environment on AWS, and data protection (docs/thanos-environments.md section 3).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deploy } from '../src/deploy.ts';
 import type { Exec } from '../src/exec.ts';
-import { previewUp } from '../src/previews.ts';
+import { previewEnv, previewUp } from '../src/previews.ts';
 import { apply, destroy, plan } from '../src/provision.ts';
 import { addressRange, readInfra, validateEnvironment, writeInfra, type EnvironmentRecord } from '../src/record.ts';
 import { awsTemplate } from '../templates/aws.ts';
@@ -60,25 +60,25 @@ test('AWS: only the allowed addresses are let in, and each is a range AWS keeps 
   assert.match(validateEnvironment({ ...gcp(), allowedFrom: '203.0.113.7' }).errors.join(), /only be set for an AWS environment/);
 });
 
-test('the production profile protects the database; a test environment is made as before', () => {
+test('data protection protects the database; without it an environment is made as before', () => {
   const from = { allowedFrom: '203.0.113.7' };
-  const [test_, prod] = [resources(env(from)).Database, resources(env({ ...from, profile: 'production' })).Database];
+  const [test_, prod] = [resources(env(from)).Database, resources(env({ ...from, protectData: true })).Database];
   assert.deepEqual([test_.DeletionPolicy, test_.UpdateReplacePolicy, test_.Properties.DeletionProtection, test_.Properties.BackupRetentionPeriod], ['Delete', undefined, false, 1]);
   assert.deepEqual([prod.DeletionPolicy, prod.UpdateReplacePolicy, prod.Properties.DeletionProtection, prod.Properties.BackupRetentionPeriod], ['Snapshot', 'Snapshot', true, 14]);
-  assert.deepEqual(awsTemplate(env({ ...from, profile: 'test' })), awsTemplate(env(from)));
+  assert.deepEqual(awsTemplate(env({ ...from, protectData: false })), awsTemplate(env(from)));
   // Everything but the database is the same in both.
   const rest = (e: EnvironmentRecord) => ({ ...resources(e), Database: null });
-  assert.deepEqual(rest(env({ ...from, profile: 'production' })), rest(env(from)));
-  const [g, gp] = [gcpTerraform(gcp()), gcpTerraform(gcp({ profile: 'production' }))];
+  assert.deepEqual(rest(env({ ...from, protectData: true })), rest(env(from)));
+  const [g, gp] = [gcpTerraform(gcp()), gcpTerraform(gcp({ protectData: true }))];
   assert.match(g, /backup_configuration \{ enabled = false \}/);
   assert.doesNotMatch(g, /deletion_protection_enabled|deletion_protection\s*= true/);
   assert.match(gp, /deletion_protection = true[\s\S]*deletion_protection_enabled = true[\s\S]*point_in_time_recovery_enabled = true[\s\S]*retained_backups = 14/);
 });
 
-test('a production environment is destroyed only after its protection was turned off, and a later apply turns it on again', async () => {
+test('an environment with data protection is destroyed only after its protection was turned off, and a later apply turns it on again', async () => {
   const dir = tmp();
   const c = cloud();
-  const e = env({ allowedFrom: '203.0.113.7', profile: 'production' });
+  const e = env({ allowedFrom: '203.0.113.7', protectData: true });
   await apply(dir, e, real, c.exec);
   await assert.rejects(destroy(dir, e, real, c.exec), /protected from deletion.*--allow-delete.*final snapshot/s);
   assert.equal(c.calls.some((x) => /delete-stack|s3 rm/.test(x)), false);
@@ -90,26 +90,49 @@ test('a production environment is destroyed only after its protection was turned
   await apply(dir, e, { ...real, allowDelete: true }, c.exec);
   await destroy(dir, e, real, c.exec);
   assert.equal(await readInfra(dir, 'notes', 'test'), undefined);
-  await assert.rejects(apply(dir, env({ allowedFrom: '203.0.113.7' }), { ...real, allowDelete: true }, c.exec), /only for an environment with the production profile/);
+  await assert.rejects(apply(dir, env({ allowedFrom: '203.0.113.7' }), { ...real, allowDelete: true }, c.exec), /only for an environment with data protection/);
 });
 
-test('a production environment gets no pull request and no preview', async () => {
-  const e = env({ allowedFrom: '203.0.113.7', profile: 'production' });
-  await assert.rejects(deploy({ stateDir: tmp(), env: e, sha: 'a'.repeat(40), pr: 7, image: 'x', ...real }, cloud().exec), /production environment; a pull request is tested in a test environment/);
-  await assert.rejects(previewUp({ stateDir: tmp(), env: e, pr: 7, sha: 'a'.repeat(40), ...real }, cloud().exec), /previews belong to a test environment/);
+test('data protection is a setting for data, not a kind of environment: pull requests and previews work as in any other', async () => {
+  const e = env({ allowedFrom: '203.0.113.7', protectData: true });
+  const dir = tmp();
+  const c = cloud();
+  // The deploy gets past every refusal to the infrastructure check.
+  assert.match((await deploy({ stateDir: dir, env: e, sha: 'a'.repeat(40), pr: 7, image: 'x', ...real }, c.exec)).reason!, /is not created/);
+  await assert.rejects(previewUp({ stateDir: dir, env: e, pr: 7, sha: 'a'.repeat(40), ...real }, c.exec), /previews are off/);
+  // A preview never takes the protection over: it is removed again.
+  assert.equal(previewEnv(e, 7).protectData, undefined);
+  // No environment name is treated differently.
+  for (const environment of ['prod', 'production']) assert.match((await deploy({ stateDir: dir, env: env({ allowedFrom: '203.0.113.7', environment }), sha: 'a'.repeat(40), pr: 7, image: 'x', ...real }, c.exec)).reason!, /is not created/);
 });
 
-test('env set keeps the addresses and the profile it is not given, and never turns existing production into test', async () => {
+test('env set keeps the addresses and the data protection it is not given, and never drops the protection of what exists', async () => {
   const dir = tmp();
   const cli = fileURLToPath(new URL('../cli.ts', import.meta.url));
   const args = ['env', 'set', '--state-dir', dir, '--product', 'notes', '--cloud', 'aws', '--account', '123456789012', '--region', 'us-east-1', '--environment', 'test', '--credential-ref', 'aws-default'];
   const set = (...more: string[]) => JSON.parse(execFileSync(process.execPath, [cli, ...args, ...more], { encoding: 'utf8' })) as { recorded: EnvironmentRecord; note?: string };
   assert.match(set().note!, /no addresses may reach/);
-  assert.equal(set('--allow-from', '203.0.113.7', '--profile', 'production').note, undefined);
+  assert.equal(set('--allow-from', '203.0.113.7', '--protect-data').note, undefined);
   const again = set().recorded;
-  assert.deepEqual([again.allowedFrom, again.profile], [['203.0.113.7/32'], 'production']);
+  assert.deepEqual([again.allowedFrom, again.protectData], [['203.0.113.7/32'], true]);
   await writeInfra(dir, { product: 'notes', environment: 'test', cloud: 'aws', stack: 'database-website', resources: [], appliedAt: 'x', status: 'ready' });
-  const refused = spawnSync(process.execPath, [cli, ...args, '--profile', 'test'], { encoding: 'utf8' });
+  const refused = spawnSync(process.execPath, [cli, ...args, '--no-protect-data'], { encoding: 'utf8' });
   assert.equal(refused.status, 1);
-  assert.match(refused.stderr, /keeps the production profile/);
+  assert.match(refused.stderr, /exists with data protection, so it keeps it/);
+});
+
+test('without a recorded environment Thanos creates and deploys nothing; with one, no command asks for an approval', () => {
+  const dir = tmp();
+  const cli = fileURLToPath(new URL('../cli.ts', import.meta.url));
+  const run = (...args: string[]) => spawnSync(process.execPath, [cli, ...args, '--state-dir', dir, '--product', 'notes'], { encoding: 'utf8', input: '' });
+  for (const args of [['plan'], ['apply', '--allow-real-cloud'], ['deploy', '--sha', 'a'.repeat(40), '--allow-real-cloud'], ['cicd', '--create', '--allow-real-cloud']]) {
+    const r = run(...args);
+    assert.notEqual(r.status, 0, args.join(' '));
+    assert.match(r.stderr, /no environment is recorded for product notes/, args.join(' '));
+  }
+  assert.deepEqual(readdirSync(dir), [], 'nothing was written');
+  assert.equal(run('env', 'set', '--cloud', 'local', '--environment', 'prod').status, 0);
+  const plan = run('plan');
+  assert.equal(plan.status, 0, plan.stderr);
+  assert.doesNotMatch(plan.stdout + plan.stderr, /approv|confirm/i);
 });

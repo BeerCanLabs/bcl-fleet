@@ -12,11 +12,14 @@ outputs:
   required: [status, deployed_sha]
   properties:
     status: { enum: [deployed, rolled-back, failed] }
-errors: [target_unknown, approval_missing, health_check_failed]
+errors: [target_unknown, health_check_failed]
 side_effects: [deploys to the declared target; records a deploy result]
 steps:
+  - "Enabling Thanos in fleet setup is the approval to create infrastructure, deploy, and create or recreate the CI/CD job. Never ask for another one and never wait for one. On aws and gcp pass --allow-real-cloud to those commands yourself. It is a guard against a mistyped command, not a permission"
+  - "A fleet admin enables Thanos for a product by recording its environment and credential reference in setup. Without that record create and deploy nothing for the product, and never record one yourself"
+  - "When the company's own pipeline holds a deploy, report that state and go on with other work"
   - For a product with an environment record, use the thanos/ commands (docs/thanos-environments.md), not hand-written AWS calls, so names, owners and records stay right.
   - On AWS the app accepts only the addresses recorded with env set --allow-from. When apply refuses because there are none, ask a person which addresses; never record a wide range to get past it.
-  - An environment with the production profile takes no pull request and no preview. Turn its deletion protection off (apply --allow-delete) only when a person asked for that environment to be removed.
+  - "Destroy an environment, or turn its data protection off (apply --allow-delete), only when a person asked for that environment to be removed. Enabling Thanos does not cover that"
   - Pull requests take turns in the one test environment. Deploy a pull request with node thanos/cli.ts deploy --pr <n> --take-turn. When Tessa has reported on that version, pass or fail, release it (node thanos/cli.ts turn release --product <product> --pr <n> --sha <sha>). Never use --ignore-turn unless a person asks for it.
-  - If node thanos/cli.ts cicd --product <product> --status reports the CI/CD job as outdated, run cicd --create again with approval.
+  - If node thanos/cli.ts cicd --product <product> --status reports the CI/CD job as outdated, run cicd --create again.

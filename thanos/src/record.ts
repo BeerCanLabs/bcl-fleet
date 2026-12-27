@@ -10,8 +10,6 @@ import { credentialRefFitsCloud, credentialRefValid } from './credentials.ts';
 export const CLOUDS = ['aws', 'gcp', 'local'] as const;
 export type Cloud = (typeof CLOUDS)[number];
 export const STACKS = ['database-website'] as const;
-export const PROFILES = ['test', 'production'] as const;
-export type Profile = (typeof PROFILES)[number];
 export type Stack = (typeof STACKS)[number];
 
 /** Names given to a product environment's cloud resources. Kept in the infrastructure record, so they never change once used. */
@@ -33,8 +31,8 @@ export interface EnvironmentRecord {
   stack: Stack;
   /** AWS: the only IPv4 ranges the app accepts connections from. Without any, Thanos refuses to create it. */
   allowedFrom?: string[];
-  /** production: the database is protected from deletion, leaves a final snapshot on AWS, and keeps backups longer. */
-  profile?: Profile;
+  /** The company's choice: the database is protected from deletion, leaves a final snapshot on AWS, and keeps backups longer. */
+  protectData?: boolean;
   updatedAt: string;
   /** Filled in from the infrastructure record when an environment is loaded (withNames); not part of the stored record. */
   names?: ResourceNames;
@@ -178,13 +176,13 @@ export function validateEnvironment(input: Record<string, unknown>): { record?: 
   const environment = s('environment');
   const credentialRef = s('credentialRef') || (s('cloud') === 'local' ? 'local' : '');
   const stack = s('stack') || 'database-website';
-  const profile = s('profile');
+  const protectData = input.protectData;
   const from = Array.isArray(input.allowedFrom) ? input.allowedFrom.map(String) : s('allowedFrom').split(',').map((x) => x.trim()).filter(Boolean);
   const ranges = from.map(addressRange);
   if (from.length && cloud !== 'aws') errors.push('allowed addresses can only be set for an AWS environment');
   else if (ranges.includes(undefined)) errors.push('allowed addresses must be IPv4 addresses or ranges no wider than /8, for example 203.0.113.7 or 203.0.113.0/24');
   if (from.length > 50) errors.push('at most 50 allowed addresses');
-  if (profile && !(PROFILES as readonly string[]).includes(profile)) errors.push('profile must be test or production');
+  if (protectData !== undefined && typeof protectData !== 'boolean') errors.push('protectData must be true or false');
   if (!SLUG.test(product)) errors.push('product must be a lowercase slug (the product id in the Product Portal registry)');
   if (!(CLOUDS as readonly string[]).includes(cloud)) errors.push('cloud must be aws, gcp or local');
   if (!SLUG.test(environment)) errors.push('environment must be a lowercase slug, for example test');
@@ -203,7 +201,7 @@ export function validateEnvironment(input: Record<string, unknown>): { record?: 
     record: {
       product, cloud: cloud as Cloud, account: cloud === 'local' ? 'local' : account,
       region: region || 'local', environment, credentialRef, stack: stack as Stack,
-      ...(from.length ? { allowedFrom: [...new Set(ranges as string[])] } : {}), ...(profile ? { profile: profile as Profile } : {}),
+      ...(from.length ? { allowedFrom: [...new Set(ranges as string[])] } : {}), ...(typeof protectData === 'boolean' ? { protectData } : {}),
       updatedAt: new Date().toISOString(),
     },
   };
@@ -212,19 +210,19 @@ export function validateEnvironment(input: Record<string, unknown>): { record?: 
 export const readEnvironment = (stateDir: string, product: string) => readChecked<EnvironmentRecord>(environmentPath(stateDir, product), product);
 export const writeEnvironment = (stateDir: string, r: EnvironmentRecord) => writeJson(environmentPath(stateDir, r.product), r);
 /**
- * A new record for a product keeps the addresses and the profile recorded earlier when it does not name them. A
- * production environment that exists does not become a test one, because that would remove its protection.
+ * A new record for a product keeps the addresses and the data protection recorded earlier when it does not name them.
+ * An environment that exists keeps its data protection: it is turned off with apply --allow-delete, on purpose.
  */
 export async function keepChoices(stateDir: string, record: EnvironmentRecord): Promise<EnvironmentRecord> {
   const before = await readEnvironment(stateDir, record.product);
   if (!before || before.cloud !== record.cloud || before.environment !== record.environment) return record;
-  if (before.profile === 'production' && record.profile === 'test' && await readInfra(stateDir, record.product, record.environment)) {
-    throw new Error(`${record.product}/${record.environment} is a production environment that exists, so it keeps the production profile`);
+  if (before.protectData && record.protectData === false && await readInfra(stateDir, record.product, record.environment)) {
+    throw new Error(`${record.product}/${record.environment} exists with data protection, so it keeps it. To remove the environment, turn the protection off with: thanos apply --product ${record.product} --allow-delete`);
   }
   return {
     ...record,
     ...(!record.allowedFrom && before.allowedFrom ? { allowedFrom: before.allowedFrom } : {}),
-    ...(!record.profile && before.profile ? { profile: before.profile } : {}),
+    ...(record.protectData === undefined && before.protectData !== undefined ? { protectData: before.protectData } : {}),
   };
 }
 

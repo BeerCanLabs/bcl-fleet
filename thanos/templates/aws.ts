@@ -5,12 +5,12 @@ import { namesOf, type EnvironmentRecord } from '../src/record.ts';
 
 export interface PlannedResource { kind: string; name: string; purpose: string }
 
-/** Days of automatic backups in a production environment. */
-export const PRODUCTION_BACKUP_DAYS = 14;
+/** Days of automatic backups with data protection. */
+export const PROTECTED_BACKUP_DAYS = 14;
 
-/** `deletable`: a production environment about to be removed. Only its deletion protection is off. */
+/** `deletable`: an environment with data protection that is about to be removed. Only its deletion protection is off. */
 export function awsTemplate(env: EnvironmentRecord, opts: { deletable?: boolean } = {}): Record<string, unknown> {
-  const production = env.profile === 'production';
+  const protect = env.protectData === true;
   const p = namesOf(env).prefix;
   const tags = [{ Key: 'bcl:product', Value: env.product }, { Key: 'bcl:environment', Value: env.environment }, { Key: 'bcl:managed-by', Value: 'thanos' }];
   return {
@@ -37,14 +37,14 @@ export function awsTemplate(env: EnvironmentRecord, opts: { deletable?: boolean 
       DbSubnetGroup: { Type: 'AWS::RDS::DBSubnetGroup', Properties: { DBSubnetGroupDescription: `${p} database subnets`, SubnetIds: [{ Ref: 'PublicSubnetA' }, { Ref: 'PublicSubnetB' }], Tags: tags } },
       Database: {
         Type: 'AWS::RDS::DBInstance',
-        DeletionPolicy: production ? 'Snapshot' : 'Delete',
-        ...(production ? { UpdateReplacePolicy: 'Snapshot' } : {}),
+        DeletionPolicy: protect ? 'Snapshot' : 'Delete',
+        ...(protect ? { UpdateReplacePolicy: 'Snapshot' } : {}),
         Properties: {
           DBInstanceIdentifier: `${p}-db`, Engine: 'postgres', DBInstanceClass: 'db.t4g.micro', AllocatedStorage: '20', StorageType: 'gp3', StorageEncrypted: true,
           MasterUsername: 'app',
           MasterUserPassword: { 'Fn::Join': ['', ['{{resolve:secretsmanager:', { Ref: 'DbSecret' }, ':SecretString:password}}']] },
           DBName: 'app', PubliclyAccessible: false, DBSubnetGroupName: { Ref: 'DbSubnetGroup' }, VPCSecurityGroups: [{ Ref: 'DbSecurityGroup' }],
-          BackupRetentionPeriod: production ? PRODUCTION_BACKUP_DAYS : 1, DeletionProtection: production && !opts.deletable, Tags: tags,
+          BackupRetentionPeriod: protect ? PROTECTED_BACKUP_DAYS : 1, DeletionProtection: protect && !opts.deletable, Tags: tags,
         },
       },
       DbSecret: { Type: 'AWS::SecretsManager::Secret', Properties: { Name: `${p}/db`, GenerateSecretString: { SecretStringTemplate: '{"username":"app"}', GenerateStringKey: 'password', PasswordLength: 30, ExcludePunctuation: true }, Tags: tags } },

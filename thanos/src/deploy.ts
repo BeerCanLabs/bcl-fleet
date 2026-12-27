@@ -35,8 +35,6 @@ export async function deploy(input: DeployInput, exec: Exec = run): Promise<Depl
   // Refuse real-cloud deploys before anything is recorded, whether or not the infrastructure exists yet.
   if (env.cloud !== 'local' && !input.allowRealCloud) throw new RealCloudRefused(`refusing to deploy to real ${env.cloud.toUpperCase()} resources without --allow-real-cloud`);
 
-  if (env.profile === 'production' && input.pr) throw new Error(`${env.product}/${env.environment} is a production environment; a pull request is tested in a test environment. Deploy the merged commit without --pr`);
-
   const infra = await readInfra(stateDir, env.product, env.environment);
   if (!infraUsable(infra)) return fail(`infrastructure for ${env.product}/${env.environment} is not created; Thanos must apply it before deploying`);
 
