@@ -506,7 +506,10 @@ export class FactoryArchieRunner {
     if (read.state === 'DONE' || ARCHIE_END_FAILED.has(read.state)) return { run: { ...current, state: 'running', watch }, finished: true, read };
     if (current.state === 'stuck' && current.watch?.factoryState === read.state) return { run: { ...current, watch }, finished: false, read };
     const queued = read.state === 'QUEUED';
-    const progress = queued ? `Archie is queued in the factory (run ${current.runId}).` : `Archie is running in the factory (run ${current.runId}, ${read.state}).`;
+    const mapId = (current as { mapId?: string }).mapId; // set on a revision of a map
+    const progress = queued
+      ? `Archie is queued in the factory (run ${current.runId})${mapId ? ` to revise ${mapId}` : ''}.`
+      : `Archie is ${mapId ? `revising ${mapId}` : 'running'} in the factory (run ${current.runId}, ${read.state}).`;
     return { run: { ...current, state: queued ? 'queued' : 'running', progress, watch }, finished: false, read };
   }
 }
