@@ -7,6 +7,9 @@ import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { COST_MODULE, finishRun, InMemoryChargeLedger } from '../../modules/cost/charges.ts';
 import { resetModuleCache } from '../../harness/modules.ts';
 import { startFleet } from '../../harness/fleet.ts';
+import { signedInAs } from './helpers/signed-in.ts';
+
+const fetch = signedInAs('pat.po');
 
 const core = {
   name: 'Widget Shop',

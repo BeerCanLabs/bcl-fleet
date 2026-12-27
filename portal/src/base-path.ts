@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http';
 
 /** The Portal's own top-level routes. A quoted path starting with one of these is a Portal path. */
-const ROUTES = '(?:ui|api|portal-api|auth|settings|healthz)';
+const ROUTES = '(?:ui|api|portal-api|auth|settings|healthz|readyz)';
 const END = '(?=[/?#"\'`])';
 
 /** '' for no base path, otherwise a path such as `/fleet` (no trailing slash). Throws on a malformed path. */
@@ -145,7 +145,9 @@ export function withBasePath(handler: Handler, base: string): Handler {
     res.writeHead = ((status: number, ...rest: unknown[]) => {
       const headersArg = rest.length && typeof rest[rest.length - 1] === 'object' ? rest[rest.length - 1] as OutgoingHttpHeaders : undefined;
       const message = typeof rest[0] === 'string' ? rest[0] : undefined;
-      kind = kindOf((headersArg ? headerValue(headersArg, 'content-type') : undefined) ?? res.getHeader('content-type'));
+      // A compressed answer already has the base path in it.
+      const encoded = headersArg && headerValue(headersArg, 'content-encoding') !== undefined;
+      kind = encoded ? null : kindOf((headersArg ? headerValue(headersArg, 'content-type') : undefined) ?? res.getHeader('content-type'));
       if (kind) res.removeHeader('content-length');
       const headers = headersArg && !Array.isArray(headersArg) ? rewriteHeaders(headersArg, base, kind) : headersArg;
       return message !== undefined ? origWriteHead(status, message, headers) : origWriteHead(status, headers);

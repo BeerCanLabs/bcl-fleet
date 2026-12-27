@@ -185,7 +185,7 @@ test('review of #152: with no factory configured, a malformed JSON body on the d
     assert.ok(form, 'development sign-in form still creates a session');
     const js = await raw(r.base, 'POST', '/auth/login', { 'content-type': 'application/json' }, JSON.stringify({ principal: 'user:dale.sackrider' }));
     assert.equal(js.status, 303, js.text);
-    const list = await raw(r.base, 'GET', '/api/products');
+    const list = await raw(r.base, 'GET', '/api/products', { cookie: form });
     assert.equal(list.status, 200, list.text);
   } finally { r.close(); }
 });

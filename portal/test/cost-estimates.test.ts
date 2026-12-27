@@ -28,6 +28,9 @@ import { InMemoryFactorySource, type RoleAgents } from '../../modules/cost/facto
 import { askFinleyEstimate, EstimateError, InMemoryEstimateStore } from '../../modules/cost/estimates.ts';
 import { resetModuleCache } from '../../harness/modules.ts';
 import { startFleet } from '../../harness/fleet.ts';
+import { signedInAs } from './helpers/signed-in.ts';
+
+const fetch = signedInAs('pat.po');
 
 const core = {
   name: 'Widget Shop',

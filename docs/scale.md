@@ -44,5 +44,6 @@ default, never one serial pass.
 ## Adding a repo
 
 Register the product in the portal. Agents resolve settings with `GET /api/repos/{owner}/{name}` (or the
-in-process `settingsForRepo` lookup) at event time. No fleet-wide environment blob is rebuilt, and the agents
+in-process `settingsForRepo` lookup) at event time. The address needs the agent's service credential
+([portal-sign-in.md](portal-sign-in.md), "Agents"). No fleet-wide environment blob is rebuilt, and the agents
 are not redeployed.

@@ -3,7 +3,9 @@
 import { parseFrontMatter } from '../dor/validate.ts';
 import { parseEpicMap } from '../epicmap/validate.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
-import type { ProposedEpic, ProposedMap, ProposedStory, Proposal } from './propose.ts';
+import { hashMarkdown } from '../approval/content.ts';
+import { storyItemId, storyNumber } from './gate.ts';
+import type { ProposedEpic, ProposedStory, Proposal, VersionOf } from './propose.ts';
 
 export interface BreakdownStory {
   ref: string;
@@ -41,6 +43,7 @@ function storyMarkdown(opts: {
   product: string;
   repo: string;
   scopeOut: string[];
+  version: number;
 }): string {
   const { story } = opts;
   const deps = story.depends_on.length
@@ -70,7 +73,7 @@ function storyMarkdown(opts: {
   return `---
 kind: story
 template: story-v1
-version: 1
+version: ${opts.version}
 ref: ${yamlQuote(story.ref)}
 epic: ${yamlQuote(`#${opts.epic.number}`)}
 slice: ${yamlQuote(story.slice)}
@@ -112,7 +115,7 @@ signatures: []
 
 Draft from the approved epic. Size is a draft estimate for the owner to confirm. Not Ready until signed.
 
-## Signatures (story version 1)
+## Signatures (story version ${opts.version})
 | Role | Lenses | Signer | Signed (version, time) |
 |---|---|---|---|
 | Product owner | product, design | | |
@@ -124,6 +127,8 @@ export function breakdownApprovedEpic(opts: {
   proposal: Proposal;
   epicNumber: number;
   repo?: string;
+  /** The version a story with this content has. Without it every story is version 1. */
+  versionOf?: VersionOf;
 }): Breakdown {
   const epic = opts.proposal.epics.find((e) => e.number === opts.epicNumber);
   const map = opts.proposal.maps.find((m) => m.epic_number === opts.epicNumber);
@@ -135,10 +140,17 @@ export function breakdownApprovedEpic(opts: {
   if (!repo) throw new BreakdownError('breakdown_invalid', 'the PRD must name a repo before stories can be written');
   const scope = header.scope && typeof header.scope === 'object' ? header.scope as { out?: unknown } : {};
   const scopeOut = Array.isArray(scope.out) ? scope.out.map((x) => String(x)) : [];
+  const storyAt = (story: ProposedStory): string => {
+    const at = (version: number) => storyMarkdown({ story, epic, product, repo, scopeOut, version });
+    const number = storyNumber(story.ref);
+    if (!opts.versionOf || !number) return at(1);
+    const version = opts.versionOf(storyItemId(number), { contentHash: hashMarkdown(at(1)) });
+    return at(version);
+  };
   const stories = epic.stories.map((story) => ({
     ref: story.ref,
     title: story.title,
-    markdown: storyMarkdown({ story, epic, product, repo, scopeOut }),
+    markdown: storyAt(story),
   }));
   const breakdown: Breakdown = {
     status: 'broken_down',

@@ -14,6 +14,8 @@ export interface ApprovalInput {
   /** Role the member claims. Omitted = the role they hold on the team. */
   role?: string;
   version: number;
+  /** Fingerprint of the content that was approved (content.ts). Missing on approvals from before it was recorded. */
+  contentHash?: string;
 }
 
 export type ApprovalClass = 'counts' | 'ignored' | 'stale' | 'invalid';
@@ -36,6 +38,8 @@ export function classifyApproval(
   team: TeamMember[],
   rule: ApprovalRule,
   currentVersion: number,
+  /** Fingerprint of the item's current content, when the portal knows it. */
+  currentHash?: string,
 ): ApprovalDecision {
   if (!Number.isInteger(currentVersion) || currentVersion < 1)
     return { class: 'invalid', counts: false, reason: 'item has no current version' };
@@ -63,6 +67,16 @@ export function classifyApproval(
     return { class: 'stale', counts: false, reason: `approval is for version ${approval.version}, item is version ${currentVersion}` };
   if (approval.version > currentVersion)
     return { class: 'invalid', counts: false, reason: `approval version ${approval.version} is ahead of item version ${currentVersion}` };
+
+  if (currentHash && approval.contentHash !== currentHash) {
+    return {
+      class: 'stale',
+      counts: false,
+      reason: approval.contentHash
+        ? 'the content changed after this approval; approve it again'
+        : 'this approval was recorded without the content it covers; approve it again',
+    };
+  }
 
   return { class: 'counts', counts: true, reason: `role ${member.role} approved current version ${currentVersion}` };
 }

@@ -1227,6 +1227,8 @@ The intended behavior:
    team members.
 4. A request with no sign-in still gets HTTP 401 `unauthorized` ("sign in required"). A product with no grooming still
    answers 404 `grooming_not_found` to a team member, and an unknown product still answers 404 `product_not_found`.
+   (Since December 27, 2026 an unknown product answers `grooming_not_found` too, so the answer does not tell someone
+   outside the team whether a product exists.)
 5. Reading does not change the grooming record or the saved approvals.
 6. This holds the same way on a portal with no factory configured and on a portal pointed at a factory, and after a
    portal restart.
@@ -1770,7 +1772,13 @@ where before it answered exit 1 `approvals_file_unwritable`. After the process h
 lock it left was removed and the next portal write answered 201. The same results were seen in development sign-in
 and in factory sign-in mode, with a local factory fake.
 
+Since December 27, 2026 the running portal waits up to 3 seconds for the lock instead of 15, and answers other requests
+meanwhile. The grooming command-line tool still waits up to 15 seconds.
+
 ## A portal error when the data folder cannot be written or read leaves out the file path
+
+Since December 27, 2026 every one of these files is replaced through a temporary file, so none is written directly any
+more, and each product's drafts are in `drafts/<product>/drafts.json`. The answers below are the same.
 
 Earlier fixes made portal errors leave out file paths on disk: an `approvals.json` that cannot be read is answered
 with 500 `approvals_file_unreadable` without the path, and a write that cannot get `approvals.json.lock` within the

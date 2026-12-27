@@ -21,6 +21,9 @@ import { InMemoryFactorySource, type RoleAgents } from '../../modules/cost/facto
 import { InMemoryChargeLedger } from '../../modules/cost/charges.ts';
 import { InMemoryBillingStore } from '../../modules/cost/billing.ts';
 import { InMemoryEstimateStore } from '../../modules/cost/estimates.ts';
+import { signedInAs } from './helpers/signed-in.ts';
+
+const fetch = signedInAs('pat.po');
 
 const product = {
   name: 'Widget Shop',

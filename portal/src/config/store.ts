@@ -1,8 +1,9 @@
 // Per-product config store: interface plus in-memory and file implementations, and the runtime resolver
 // agents use (portal overrides on top of code defaults; last resolved config if the portal is down).
 
-import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { ChangeQueue, writeDataFile } from '../data-folder-write.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
 import { type ConfigOverrides, type ProductConfig, resolveConfig, validateConfig } from './schema.ts';
 
@@ -54,6 +55,7 @@ export class InMemoryConfigStore implements ConfigStore {
 /** One JSON file per product holding its full version history. Suitable for local and single-node use. */
 export class FileConfigStore implements ConfigStore {
   private readonly dir: string;
+  private readonly changes = new ChangeQueue();
   constructor(dir: string) { this.dir = dir; }
   private file(productId: string) {
     // `__defaults__` holds fleet-wide registration defaults; product ids stay slugs.
@@ -67,13 +69,14 @@ export class FileConfigStore implements ConfigStore {
   async latest(productId: string) { return (await this.history(productId)).at(-1) ?? null; }
   async put(productId: string, overrides: ConfigOverrides, updatedBy: string) {
     checked(overrides);
+    return this.changes.run(() => this.putNow(productId, overrides, updatedBy));
+  }
+  private async putNow(productId: string, overrides: ConfigOverrides, updatedBy: string): Promise<ConfigVersion> {
     await mkdir(this.dir, { recursive: true });
     const list = await this.history(productId);
     const v: ConfigVersion = { productId, version: list.length + 1, overrides: structuredClone(overrides), updatedBy, updatedAt: new Date().toISOString() };
     list.push(v);
-    const tmp = `${this.file(productId)}.tmp`;
-    await writeFile(tmp, JSON.stringify(list, null, 2));
-    await rename(tmp, this.file(productId));
+    await writeDataFile(this.file(productId), JSON.stringify(list, null, 2));
     return v;
   }
 }

@@ -8,12 +8,24 @@ export function isAgentIdentity(actor: string): boolean {
   return AGENT_ID.test(actor.trim());
 }
 
+/**
+ * The recorded owner, while the product has no product owner on its team. That is when someone must still be able to set
+ * the team up (process/approval.md). Once there is a product owner, the owner is a member only when on the team.
+ */
+function fallbackOwner(product: Product): string | null {
+  if ((product.team ?? []).some((m) => m.role === 'product_owner')) return null;
+  return product.owner || null;
+}
+
+/**
+ * The people on the product's current team. The product manager and tech lead named at registration are on the team it
+ * was given then; someone taken off the team since is no longer a member.
+ */
 export function productMembers(product: Product): string[] {
   const ids = new Set<string>();
   for (const member of product.team ?? []) if (member.id) ids.add(member.id);
-  if (product.pm) ids.add(product.pm);
-  if (product.techLead) ids.add(product.techLead);
-  if (product.owner) ids.add(product.owner);
+  const owner = fallbackOwner(product);
+  if (owner) ids.add(owner);
   return [...ids];
 }
 
@@ -26,8 +38,6 @@ export function isProductMember(product: Product, actor: string): boolean {
 export function memberRole(product: Product, actor: string): string | null {
   const held = (product.team ?? []).find((m: TeamMember) => m.id === actor);
   if (held) return held.role;
-  if (product.pm === actor) return 'product_owner';
-  if (product.techLead === actor) return 'tech_lead';
-  if (product.owner === actor) return 'owner';
+  if (fallbackOwner(product) === actor) return 'owner';
   return null;
 }

@@ -114,15 +114,10 @@ for (const warm of [false, true]) {
         await call(portal.base, 'POST', P + '/items/epic-1/approvals', po, { role: 'product_owner', version: 1 }),
         await call(portal.base, 'PUT', P + '/items/epic-1', po, { version: 2 }),
       ];
-      if (!warm) {
-        results.push(await call(portal.base, 'POST', P + '/grooming/epics/1/breakdown', po, {}));
-        results.push(await call(portal.base, 'GET', P + '/grooming', po));
-      }
       for (const r of results) assertPlain(r, 'data_folder_unwritable', dir);
-      if (warm) {
-        assert.equal((await call(portal.base, 'POST', P + '/grooming/epics/1/breakdown', po, {})).status, 409);
-        assert.equal((await call(portal.base, 'GET', P + '/grooming', po)).status, 200);
-      }
+      // Reading writes nothing, so it works whether or not the portal had read the record before.
+      assert.equal((await call(portal.base, 'POST', P + '/grooming/epics/1/breakdown', po, {})).status, 409);
+      assert.equal((await call(portal.base, 'GET', P + '/grooming', po)).status, 200);
       assert.equal((await call(portal.base, 'GET', P + '/items/epic-1/approvals', po)).status, 200);
       readOnly(dir, false);
       assert.equal(snapshot(dir), before, 'files unchanged');
@@ -209,7 +204,7 @@ test('other errors are unchanged: a grooming record that is not valid JSON, a ma
   }
 });
 
-// Files written directly with writeFileSync (archie-sessions.json, drafts.json, map-comments/<product>.json) fail on open, as a read does.
+// Files written with writeDataFileSync (archie-sessions.json, drafts/<product>/drafts.json, map-comments/<product>.json).
 for (const nodeArgs of [[], ['--stack-trace-limit=0']]) {
   const how = nodeArgs.length ? ', also with no stack trace' : '';
   test(`a read-only data folder while running: submitting a PRD and commenting on a map answer 500 data_folder_unwritable without the file path${how}`, notRoot, async () => {

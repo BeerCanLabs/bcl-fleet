@@ -102,6 +102,20 @@ story's current version. Agents never sign. The roles that may sign Ready are th
 The reference quality loop is `portal/src/quality/loop.ts`. The portal applies it at
 `POST /api/products/:id/ready`.
 
+There the request brings only the documents. The portal looks up the decisions in its own records:
+
+- **The map's approval**: the approvals recorded on the grooming item `map-<epic number>`.
+- **Rev's review of the epic**: the review Rev recorded with `PUT /api/products/:id/epic-reviews/<epic number>`.
+- **Signatures**: a signature counts only when its signer recorded an approval in the portal, in the same role and for
+  the same version, on the item `story-<number>` (or `epic-<number>` for an epic).
+
+Approvals are matched to the text that was approved ([approval.md](approval.md#versions-and-content)), so a story or map
+that says something else has none. Record the item with its text (`content`) before people approve it; breaking an
+approved epic into stories does this for each story.
+
+A map label, approved version, review or signature in the request that the portal has no record of is listed under
+`unverified`, and the story is not ready. `ready_if_claims_hold` says whether it would be ready if they were all true.
+
 ## Epics
 
 An epic may start review when it has an outcome, out-of-scope list, success measure and the product lens signed,

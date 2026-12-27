@@ -241,7 +241,7 @@ test('a data folder made only by the command-line tool gets no approvals.json an
 test('a portal write that cannot get approvals.json.lock within the wait answers 500 approvals_lock_timeout without the file path', async () => {
   const { dir, portal } = await setup(true);
   const lock = join(dir, 'approvals.json.lock');
-  const holder = spawn('sh', ['-c', `echo $$ > '${lock}'; sleep 60`]);
+  const holder = spawn('sh', ['-c', `echo $$ > '${lock}'; exec sleep 60`]);
   try {
     await new Promise((r) => setTimeout(r, 300));
     const before = readFileSync(join(dir, 'approvals.json'), 'utf8');

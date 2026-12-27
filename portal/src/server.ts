@@ -9,8 +9,11 @@
 // Core never imports the cost module; listed modules arrive through the fleet loader.
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { readFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { constants, readFileSync } from 'node:fs';
+import { access, mkdir } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { gzipSync } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import { type ConfigStore, ConfigResolver, FileConfigStore, InMemoryLastResolvedLog, type LastResolvedLog } from './config/store.ts';
 import { resolveConfig, uxDesignerEnabled, type ConfigOverrides } from './config/schema.ts';
@@ -18,28 +21,31 @@ import { gateQaResult } from './qa/gate.ts';
 import { type ReviewRoundRecord, startReviewRound } from './config/review-round.ts';
 import { FileReviewRoundStore, InMemoryReviewRoundStore } from './config/review-rounds-store.ts';
 import { KeptFileError } from './kept-file.ts';
-import { isDataFolderWrite } from './data-folder-write.ts';
+import { isDataFolderWrite, removeLeftoverTemporaryFiles } from './data-folder-write.ts';
+import { errorEntry, writeLog, type LogEntry } from './request-log.ts';
 import { FileProductRegistry, InMemoryProductRegistry, RegistryFileError, slugify, type FlowRunRecord, type Product, type RegistrationInput } from './registry/product.ts';
 import { type TeamMember } from './registry/product.ts';
 import { GroomingWorkspace } from './grooming/workspace.ts';
-import { actorOnTeam } from './grooming/gate.ts';
+import { actorOnTeam, epicItemId, mapItemId } from './grooming/gate.ts';
 import { formatBreakdown } from './grooming/breakdown.ts';
 import { isProductMember } from './intake/access.ts';
 import { ArchieIntakeStore, IntakeError, type ArchieSession } from './intake/store.ts';
 import { parsePrd } from './grooming/prd.ts';
 import { DraftError, DraftStore, publicDraft, type DraftRevision } from './intake/drafts.ts';
+import { ProductDraftStore } from './product-drafts.ts';
 import { ArchieRunStore, publicArchieRun } from './intake/archie-runs.ts';
 import { ARCHIE_END_FAILED, FactoryArchieRunner, archieAgentIdFromEnv, type ArchieRunRecord } from './intake/factory-archie.ts';
 import { IntentMapUpdater } from './intake/intent-map-updater.ts';
 import { IntentMapResultError, intentMapFromResult } from './intake/archie-result.ts';
 import { archieSessionPage, draftPage, intakeForbiddenPage, productPage, productsPage } from './ui/intake.ts';
 import { renderMapHtml, type PageLinks } from '../../packages/map-design-system/src/render.ts';
-import { ApprovalsFileError, FileApprovalStore, InMemoryApprovalStore } from './approval/store.ts';
+import { ApprovalError, ApprovalsFileError, FileApprovalStore, InMemoryApprovalStore } from './approval/store.ts';
+import { hashContent, hashDocument } from './approval/content.ts';
 import type { ApprovalInput } from './approval/count.ts';
 import { type IdentityApp, identitiesFor, installLinks } from './github/identities.ts';
 import { type InstallationInspector, validateRepos } from './github/validate.ts';
 import type { ProductRegistry } from '../../access/interface.ts';
-import { FileSmallWorkStore, InMemorySmallWorkStore } from './triage/store.ts';
+import { FileSmallWorkStore, InMemorySmallWorkStore, type SmallWorkRequest } from './triage/store.ts';
 import { FileProductStartState, InMemoryProductStartState } from './triage/product-state.ts';
 import { DEFAULT_FALLBACK_PRODUCT_ID, recordSizeCheck, startSmallWork, submitSmallWork } from './triage/triage.ts';
 import type { SizeAssessment } from './triage/size.ts';
@@ -67,13 +73,15 @@ import { AccessLayerError } from '../../access/errors.ts';
 import { confirmNewProduct, planNewProduct, type ConfirmNewProductInput, type NewProductDefaults } from './setup/new-product.ts';
 import { FactoryAdminCheck } from './admin/fleet-admin.ts';
 import {
-  MemorySessionStore, type PortalSession, type SessionStore, clearSessionCookie, cookieValue, sessionCookie, sessionFromRequest,
+  MemorySessionStore, type PortalSession, SessionSettingsError, type SessionStore, clearSessionCookie, cookieValue, sessionCookie, sessionFromRequest,
+  sessionLimitsFromEnv,
 } from './session.ts';
+import { inlineScripts, sameOriginWrite, securityHeaders } from './security-headers.ts';
 import {
   FactorySignIn, LOGIN_COOKIE, devTypedLoginFromEnv, factorySignInFromEnv, internalFactoryFetch,
 } from './factory-signin.ts';
 import { checkRepo, isRepoName } from './setup/repo-check.ts';
-import { applyAddonEnv, normalizeBasePath, withBasePath } from './base-path.ts';
+import { applyAddonEnv, normalizeBasePath, rewriteDocument, withBasePath } from './base-path.ts';
 import { FactoryGitHubApps } from './github/factory-installations.ts';
 import { assertNoSecrets } from './secrets/detect.ts';
 import { type AdminSettingsStore, FileAdminSettingsStore, InMemoryAdminSettingsStore } from './admin/store.ts';
@@ -118,11 +126,12 @@ import { FactoryFlowRunner, flowAgentIdFromEnv, isFactoryFlowRunner, needsOnboar
 import { agentIdIsExplicit } from './setup/installed-agent.ts';
 import type { RepoVisibility } from '../../access/interface.ts';
 import { type FleetAdminSettings } from './admin/schema.ts';
-import { parseEpicMap } from './epicmap/validate.ts';
-import { parseFrontMatter, type EpicContext } from './dor/validate.ts';
-import { checkStories, type StoryToCheck } from './quality/loop.ts';
+import { checkReady } from './quality/ready.ts';
+import { EpicReviewStore } from './quality/epic-reviews.ts';
+import { matchRoute } from './access-policy.ts';
+import { AgentCredentialError, AgentCredentials, agentCredentialsFromEnv } from './agent-credential.ts';
 import { MapCommentStore, assertCanComment, type CommentTarget } from './maps/comments.ts';
-import { targetExists } from './maps/catalog.ts';
+import { listCatalogMaps, targetExists } from './maps/catalog.ts';
 import { mapsIndexPage, portalMapForComments, renderPortalMap } from './maps/page.ts';
 import { MapRevisionStore } from './maps/revisions.ts';
 import { reviseEpicMapFromComments } from './maps/revise.ts';
@@ -214,6 +223,14 @@ export interface PortalDeps {
   comments?: MapCommentStore;
   revisions?: MapRevisionStore;
   locks?: MapLockStore;
+  /** Service credentials the fleet's agents call the portal with. Default: none, so no agent is let in. */
+  agentCredentials?: AgentCredentials;
+  /** Rev's recorded epic reviews, read by the Ready check. Default: in memory. */
+  epicReviews?: EpicReviewStore;
+  /** Where request and error entries go. Default: nowhere. The process entrypoint writes them to standard error. */
+  log?: (entry: LogEntry) => void;
+  /** Whether the portal can take work, for /readyz. Default: always. */
+  ready?: () => boolean | Promise<boolean>;
   /** Factory sign-in (#104). Default: none. The process entrypoint sets it from PORTAL_FACTORY_URL and PORTAL_PUBLIC_URL. */
   factorySignIn?: FactorySignIn | null;
   /**
@@ -262,6 +279,9 @@ const HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9._@:-]{0,99}$/;
 const SCOPE_RE = /^[a-z0-9][a-z0-9-]*$/;
 const GITHUB_ORG_RE = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 
+/** The agent name whose credential may record epic reviews. */
+const REV_AGENT = 'rev';
+
 /** The largest request body the portal reads. */
 const MAX_BODY_BYTES = 512_000;
 
@@ -298,7 +318,31 @@ class RequestBodyNotObjectError extends Error {
   constructor() { super('the request body must be a JSON object'); }
 }
 
+/** The deepest nesting the portal reads. Every body it knows is far flatter; a deeper one could exhaust the stack. */
+const MAX_BODY_DEPTH = 64;
+
+/** A JSON body nested deeper than the portal reads: refused with 400, not a server error. */
+class RequestBodyTooDeepError extends Error {
+  readonly code = 'request_body_too_deep';
+  constructor() { super(`the request body nests more than ${MAX_BODY_DEPTH} levels`); }
+}
+
+function assertBodyDepth(text: string): void {
+  let depth = 0;
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (inString) {
+      if (c === 0x5c) i++; // a backslash and the character it escapes
+      else if (c === 0x22) inString = false;
+    } else if (c === 0x22) inString = true;
+    else if (c === 0x7b || c === 0x5b) { if (++depth > MAX_BODY_DEPTH) throw new RequestBodyTooDeepError(); }
+    else if (c === 0x7d || c === 0x5d) depth--;
+  }
+}
+
 function parseJsonBody(text: string): unknown {
+  assertBodyDepth(text);
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -408,6 +452,10 @@ function usablePublicBase(publicBase: string, basePath: string): boolean {
   return !basePath || path === basePath || path.endsWith(basePath);
 }
 
+function originOrNone(raw: string): string {
+  try { return new URL(raw).origin; } catch { return ''; }
+}
+
 function safeReturnTo(value: string | null): string {
   // Same-portal paths only. Browsers treat "\" like "/" and drop tabs and newlines, so "/\\evil.example"
   // or "/<tab>/evil.example" would otherwise leave the portal (open redirect).
@@ -421,6 +469,20 @@ function safeReturnTo(value: string | null): string {
   } catch {
     return '/ui/setup';
   }
+}
+const MIN_GZIP_CHARS = 4_000;
+function acceptsGzip(req: IncomingMessage): boolean {
+  return /\bgzip\b(?!\s*;\s*q=0(?:\.0*)?(?:,|$))/.test(String(req.headers['accept-encoding'] ?? ''));
+}
+
+/** Where a person who must sign in first comes back to, and whether they get the sign-in page rather than JSON. */
+function signInReturn(url: URL, req: IncomingMessage): { to: string; page: boolean } {
+  if (url.pathname === '/') return { to: '/ui/setup', page: true };
+  if (url.pathname === GITHUB_APP_START_PATH || url.pathname === GITHUB_APP_CALLBACK_PATH) return { to: '/ui/setup?apps=1', page: true };
+  // The map page's own form posts the go to the API; the person returns to the map.
+  const go = /^\/api\/products\/([^/]+)\/maps\/([^/]+)\/go$/.exec(url.pathname);
+  if (go && isForm(req)) return { to: `/ui/products/${go[1]}/maps/${go[2]}`, page: true };
+  return { to: url.pathname + url.search, page: false };
 }
 const SIGNOUT_FORM = '<form method="post" action="/auth/logout" style="display:inline;margin-left:.6rem"><button type="submit" style="background:none;border:1px solid rgba(56,189,248,.35);color:inherit;border-radius:8px;padding:2px 10px;font:inherit;cursor:pointer">Sign out</button></form>';
 
@@ -446,6 +508,16 @@ function loginPage(
   }
   const error = opts.error ? `<p class="error" role="alert">${escapeHtml(opts.error)}</p>` : '';
   return LOGIN.replace('<!--ERROR-->', error).replace('<!--SIGNIN-->', parts.join('\n    '));
+}
+
+/** The scripts in the portal's own pages. The browser runs only these (security-headers.ts). */
+let ownScripts: string[] | undefined;
+function portalScripts(): string[] {
+  if (ownScripts) return ownScripts;
+  // Every map page carries the same script, so any map shows it. It is read once.
+  const map = listCatalogMaps()[0];
+  ownScripts = [FORM, SETTINGS, SETUP, LOGIN, manifestPostPage({ action: '', manifest: {}, name: '' }), ...(map ? [renderMapHtml(map.data)] : [])].flatMap(inlineScripts);
+  return ownScripts;
 }
 
 /** Adds a Sign out button after the signed-in person in a page header. */
@@ -646,7 +718,9 @@ async function refreshArchieRunOnce(opts: {
   } else if (read.state) {
     next = { ...run, state: 'running', progress: 'Archie is running in the factory (run ' + id + ', ' + read.state + ').' };
   }
-  const saved = next === run ? run : opts.runs.put(next);
+  // A page view asks how the run is going; an answer that says nothing new writes nothing.
+  if (isDeepStrictEqual(next, run)) return run;
+  const saved = opts.runs.put(next);
   opts.intake.setArchieReply(run.sessionId, archieReplyText(saved, run.productId));
   return saved;
 }
@@ -763,7 +837,7 @@ async function refreshArchieRevisionOnce(opts: {
   } else if (read.state) {
     next = { ...record, state: 'running', progress: `Archie is revising ${record.mapId} in the factory (run ${id}, ${read.state}).` };
   }
-  return next === record ? record : opts.store.put(next);
+  return isDeepStrictEqual(next, record) ? record : opts.store.put(next);
 }
 
 /** Submit a PRD to Archie in the factory. The portal does not draft the map on this path. */
@@ -928,6 +1002,8 @@ export function createPortal(deps: PortalDeps) {
     loginPage(returnTo, { factory: Boolean(factorySignIn), typed: devTypedLogin, error });
   const grooming = deps.grooming ?? new GroomingWorkspace({ approvals: deps.approvals });
   const approvals = deps.approvals ?? grooming.approvals;
+  const agentCredentials = deps.agentCredentials ?? new AgentCredentials();
+  const epicReviews = deps.epicReviews ?? new EpicReviewStore();
   const intake = deps.intake ?? new ArchieIntakeStore();
   const drafts = deps.drafts ?? new DraftStore();
   const archieRuns = deps.archieRuns ?? new ArchieRunStore();
@@ -987,7 +1063,21 @@ export function createPortal(deps: PortalDeps) {
   };
   // Fleet admin check (docs/guided-setup.md, "Fleet admin check"). A check passed in is kept. Otherwise, on a portal
   // pointed at a factory, a fleet admin is a factory admin (or named in PORTAL_FLEET_ADMINS). With no factory, not an admin.
-  const factoryAdminCheck = !deps.isAdmin && factoryUrl ? new FactoryAdminCheck({ factoryUrl, sessions, fetch: factoryFetch }) : null;
+  const identityCheck = factoryUrl ? new FactoryAdminCheck({ factoryUrl, sessions, fetch: factoryFetch }) : null;
+  const factoryAdminCheck = deps.isAdmin ? null : identityCheck;
+  /**
+   * Asks the factory again who a person is before a decision is taken in their name. With no factory there is nobody to
+   * ask, and a development sign-in has no factory authorization to ask with.
+   */
+  const confirmPerson = async (s: PortalSession): Promise<'same' | 'ended' | 'unknown'> =>
+    !identityCheck || (devTypedLogin && !s.factoryGrant) ? 'same' : identityCheck.confirm(s);
+  /** Ends a person's factory authorization with their session. Never waited for longer than two seconds. */
+  const revokeGrant = async (s: PortalSession): Promise<void> => {
+    identityCheck?.forget(s.id);
+    if (!s.factoryGrant || !factorySignIn) return;
+    await Promise.race([factorySignIn.revoke(s.factoryGrant), new Promise((resolve) => { setTimeout(resolve, 2_000).unref(); })]);
+  };
+  if (sessions instanceof MemorySessionStore) sessions.onEnd = (s) => { void revokeGrant(s); };
   // GitHub App checks (docs/guided-setup.md, "The repo check reads each fleet agent's GitHub App from the factory").
   // On a portal pointed at a factory whose inspector is the unconfigured one, read each fleet agent's GitHub App from
   // the factory with the signed-in person's own factory authorization. An inspector passed in is kept.
@@ -1063,9 +1153,21 @@ export function createPortal(deps: PortalDeps) {
   const appSetupFactory = factoryUrl ? new FactoryReadiness({ factoryUrl, sessions, ...factoryFetchOpt }) : null;
   const publicBase = (deps.publicUrl ?? factorySignIn?.publicBase ?? process.env.PORTAL_PUBLIC_URL ?? '').trim().replace(/\/+$/, '');
   const githubAppSetup = appSetupFactory && usablePublicBase(publicBase, normalizeBasePath(deps.basePath)) ? new GitHubAppSetup({ readiness: appSetupFactory, publicBase }) : null;
-  const publicOrigin = githubAppSetup ? new URL(publicBase).origin : '';
+  const publicOrigin = originOrNone(publicBase);
+  const basePath = normalizeBasePath(deps.basePath);
+  const flowClient = Buffer.from(rewriteDocument(FLOW_CLIENT, basePath), 'utf8');
+  const flowClientGzip = gzipSync(flowClient);
+  const flowClientTag = `"${createHash('sha256').update(flowClient).digest('base64url').slice(0, 22)}"`;
+  /** What the request log says about each request: the address as the access table names it, never the ids in it. */
+  const routes = new WeakMap<IncomingMessage, string>();
+  const requestIds = new WeakMap<IncomingMessage, string>();
+  const headers = securityHeaders({
+    scripts: portalScripts(), basePath: normalizeBasePath(deps.basePath), formTargets: [githubWebOrigin()], https: publicOrigin.startsWith('https:'),
+  });
   // Guided setup sets the fleet budget (map demo d9; docs/guided-setup.md, "Guided setup sets the fleet budget").
   const fleetBudget = appSetupFactory ? new FleetBudget(appSetupFactory) : null;
+  const logError = (req: IncomingMessage, err: unknown) =>
+    deps.log?.(errorEntry(err, { id: requestIds.get(req) ?? '', method: req.method ?? '', route: routes.get(req) ?? '' }));
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     try {
       // A path the portal cannot parse, such as `//` or `///`, is an unknown path: 404, not a server error
@@ -1077,17 +1179,91 @@ export function createPortal(deps: PortalDeps) {
         return send(res, 404, { error: 'not_found' });
       }
       // Health check for the factory and the image's HEALTHCHECK: no sign-in, no data read.
-      if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname === '/healthz') return send(res, 200, { ok: true });
+      if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname === '/healthz') { routes.set(req, '/healthz'); return send(res, 200, { ok: true }); }
+      // Whether to send the portal work: not while it is stopping, and not when it cannot write its data folder.
+      if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname === '/readyz') {
+        routes.set(req, '/readyz');
+        const ready = await (deps.ready?.() ?? true);
+        return send(res, ready ? 200 : 503, { ready });
+      }
       const parts = url.pathname.split('/').filter(Boolean);
       const session = sessionFromRequest(sessions, req);
       // On a portal pointed at a factory, links to the old registration form at `/` lead to guided setup instead
       // (`/ui/setup` sends a person who is not a fleet admin on to product onboarding).
       const guidedLinks = (page: string) => (factoryUrl ? page.replaceAll('href="/">', 'href="/ui/setup">') : page);
       const html = (r: ServerResponse, status: number, page: string, headers: Record<string, string | string[]> = {}) =>
-        sendHtml(r, status, guidedLinks(session && !page.includes('<h1>Sign in</h1>') ? withSignOut(page, session.principal) : page), headers);
+        sendPage(r, status, guidedLinks(session && !page.includes('<h1>Sign in</h1>') ? withSignOut(page, session.principal) : page), headers);
+      // A large page is sent compressed, with the base path already in it.
+      const sendPage = (r: ServerResponse, status: number, page: string, headers: Record<string, string | string[]>) => {
+        if (page.length < MIN_GZIP_CHARS || !acceptsGzip(req) || headers.location) return sendHtml(r, status, page, headers);
+        const cookies = headers['set-cookie'];
+        if (cookies) return sendHtml(r, status, page, headers);
+        r.writeHead(status, { 'content-type': 'text/html; charset=utf-8', ...headers, 'content-encoding': 'gzip', vary: 'accept-encoding' });
+        r.end(gzipSync(rewriteDocument(page, basePath)));
+      };
+      // Every address is closed unless the access table opens it, and the table is checked before any handler runs
+      // (access-policy.ts; docs/portal-sign-in.md, "Who may use each address").
+      const matched = matchRoute(req.method ?? '', parts);
+      if (!matched || (matched.rule.factoryOnly && !factoryUrl)) return send(res, 404, { error: 'not_found' });
+      const { rule, params } = matched;
+      routes.set(req, rule.path);
+      if (req.method !== 'GET' && req.method !== 'HEAD' && !sameOriginWrite(req, publicOrigin)) {
+        return send(res, 403, { error: 'cross_site_request', errors: ['a change must come from the portal\'s own pages'] });
+      }
+      // A signed-in person is judged as themselves; an agent credential counts only without a session.
+      const agent = session ? null : agentCredentials.agentFor(req);
+      if (rule.access !== 'public' && !session) {
+        if (agent) {
+          if (!rule.agents && rule.access !== 'agent') return send(res, 403, { error: 'agent_not_allowed', errors: ['an agent may not use this address'] });
+        } else {
+          const back = signInReturn(url, req);
+          if (rule.access === 'page' || back.page) return html(res, 401, signInPage(back.to), { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
+          return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        }
+      }
+      if (session && rule.access !== 'public') {
+        sessions.touch?.(session.id);
+        // Decisions and admin changes are taken only for someone the factory still knows as this person.
+        const person = rule.confirm && req.method !== 'GET' ? await confirmPerson(session) : 'same';
+        if (person === 'ended') {
+          sessions.delete(session.id);
+          void revokeGrant(session);
+          const cookie = clearSessionCookie();
+          const back = signInReturn(url, req);
+          if (rule.access === 'page' || back.page) return sendHtml(res, 401, signInPage(back.to, 'Your sign-in has ended. Sign in again.'), { 'set-cookie': cookie });
+          return send(res, 401, { error: 'session_ended', message: 'your sign-in has ended; sign in again' }, { 'set-cookie': cookie });
+        }
+        if (person === 'unknown') {
+          return send(res, 503, { error: 'identity_not_confirmed', errors: ['the Agent Factory could not be asked who you are, so nothing was changed. Try again in a moment.'] });
+        }
+      }
       // The fleet's opinionated defaults fill every empty defaulted setting; saved values stay as they are.
       const settings = withFleetDefaults(await adminStore.get());
-      const admin = Boolean(session) && await isAdmin(req);
+      const ruleProduct = rule.access === 'product' || rule.access === 'member' || rule.access === 'team' ? await deps.registry.get(params.product ?? '') : null;
+      // Asking whether someone is a fleet admin can mean asking the factory, so it is asked only where it matters: not for
+      // sign-out and static files, not where only the product's people count, and not for a product's own member.
+      const asksAdmin = rule.access === 'product'
+        ? !(ruleProduct && session && isProductMember(ruleProduct, session.principal))
+        : !['public', 'member', 'team', 'agent'].includes(rule.access);
+      const admin = Boolean(session) && asksAdmin && await isAdmin(req);
+      /** Whether the caller may use a product: an agent, a fleet admin, or a member of it. */
+      const mayUse = (p: Product | null): boolean => Boolean(agent) || admin || Boolean(p && session && isProductMember(p, session.principal));
+      if (rule.access === 'admin' && !admin) {
+        return send(res, 403, { error: 'forbidden', errors: [`only a fleet admin can ${rule.adminOnly ?? 'do this'}`] });
+      }
+      if (rule.access === 'agent' && !agent) return send(res, 403, { error: 'forbidden', errors: ['only a fleet agent can do this'] });
+      if (rule.access === 'product' || rule.access === 'member' || rule.access === 'team') {
+        // The same answer for a product that does not exist and for one the person is not on, so it tells neither apart.
+        const p = ruleProduct;
+        const who = session?.principal ?? '';
+        const allowed = !p ? Boolean(rule.unregistered) && (admin || Boolean(agent))
+          : rule.access === 'team' ? actorOnTeam(who, p.team ?? [])
+          : rule.access === 'member' ? isProductMember(p, who)
+          : mayUse(p) || (rule.costOwner === true && Boolean(p.costCenterOwner) && p.costCenterOwner === who);
+        if (!allowed) return send(res, 404, { error: rule.refusal ?? 'product_not_found' });
+      }
+      // The grooming command-line tool may be changing the approvals. Waiting for it here leaves other requests answered.
+      if (req.method !== 'GET' && /^\/api\/products\/:product\/(items|grooming)/.test(rule.path)) await approvals.whenUnlocked(3_000);
   const stateDir = deps.fleetStateDir ?? fleetStateDir();
   // Readiness list with Thanos and Tessa from the real checks (#108, #111).
   // Readiness of the fleet agents and Chuck Finley from the factory, on a portal pointed at a factory
@@ -1164,21 +1340,36 @@ export function createPortal(deps: PortalDeps) {
         return send(res, 200, { modules: f.moduleNames, costEnabled: f.costEnabled, agents: fleetAgents(f) });
       }
       if (parts[0] === 'api' && parts[1] === 'small-work') {
+        const maySee = async (r: SmallWorkRequest): Promise<boolean> =>
+          mayUse(await deps.registry.get(r.productId)) || Boolean(session && r.submittedBy === session.principal);
         if (req.method === 'POST' && parts.length === 2) {
           const recorded = await submitSmallWork(
-            { registry: productLookup, store: smallWork, fallbackProductId },
+            {
+              registry: productLookup, store: smallWork, fallbackProductId,
+              ...(session ? { submittedBy: session.principal } : {}),
+              // A repo no product claims goes to the fallback product, whoever asks.
+              mayUse: async (productId, source) => source === 'fallback' || mayUse(await deps.registry.get(productId)),
+            },
             (await body(req)) as never,
           );
           return send(res, 201, recorded);
         }
         if (req.method === 'GET' && parts.length === 2) {
           const backlogOnly = url.searchParams.get('backlog') === '1' || url.searchParams.get('backlog') === 'true';
-          return send(res, 200, backlogOnly ? await smallWork.listBacklog() : await smallWork.list());
+          const all = backlogOnly ? await smallWork.listBacklog() : await smallWork.list();
+          if (agent || admin) return send(res, 200, all);
+          const mine = new Set((await deps.registry.list()).filter(mayUse).map((p) => p.productId));
+          return send(res, 200, all.filter((r) => mine.has(r.productId) || r.submittedBy === session?.principal));
         }
         if (req.method === 'GET' && parts.length === 3) {
           const recorded = await smallWork.get(parts[2] ?? '');
-          if (!recorded) return send(res, 404, { error: 'request_not_found' });
+          if (!recorded || !(await maySee(recorded))) return send(res, 404, { error: 'request_not_found' });
           return send(res, 200, recorded);
+        }
+        // Sizing and starting work belong to the product's people and the fleet's agents, not to whoever asked for it.
+        if (req.method === 'POST' && parts.length === 4 && !agent && !admin) {
+          const recorded = await smallWork.get(parts[2] ?? '');
+          if (!recorded || !mayUse(await deps.registry.get(recorded.productId))) return send(res, 404, { error: 'request_not_found' });
         }
         if (req.method === 'POST' && parts.length === 4 && parts[3] === 'size-check') {
           const recorded = await recordSizeCheck(smallWork, parts[2] ?? '', (await body(req)) as SizeAssessment);
@@ -1211,6 +1402,7 @@ export function createPortal(deps: PortalDeps) {
         const owner = await deps.registry.productForRepo(repo);
         if (!owner) return send(res, 404, { error: 'repo_not_registered' });
         const product = await deps.registry.get(owner.productId);
+        if (!mayUse(product)) return send(res, 404, { error: 'repo_not_registered' });
         const latest = await deps.configs.latest(owner.productId);
         return send(res, 200, {
           repo,
@@ -1269,15 +1461,22 @@ export function createPortal(deps: PortalDeps) {
         if (!HANDLE_RE.test(principal)) return send(res, 400, { error: 'validation_failed', message: 'principal is required' });
         const created = sessions.create(principal);
         await knownPeople.add(principal);
-        return redirect(res, returnTo, { 'set-cookie': sessionCookie(created.id) });
+        return redirect(res, returnTo, { 'set-cookie': sessionCookie(created.id, publicOrigin.startsWith('https:')) });
       }
       if (req.method === 'POST' && url.pathname === '/auth/logout') {
-        if (session) sessions.delete(session.id);
+        if (session) {
+          sessions.delete(session.id);
+          await revokeGrant(session);
+        }
         return redirect(res, '/auth/login', { 'set-cookie': clearSessionCookie() });
       }
       if (req.method === 'GET' && url.pathname === '/ui/flow-client.js') {
-        res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' });
-        return res.end(FLOW_CLIENT);
+        const known = { etag: flowClientTag, 'cache-control': 'no-cache', vary: 'accept-encoding' };
+        if (req.headers['if-none-match'] === flowClientTag) { res.writeHead(304, known); return res.end(); }
+        const type = { 'content-type': 'text/javascript; charset=utf-8', ...known };
+        if (!acceptsGzip(req)) { res.writeHead(200, type); return res.end(FLOW_CLIENT); }
+        res.writeHead(200, { ...type, 'content-encoding': 'gzip' });
+        return res.end(flowClientGzip);
       }
       if (req.method === 'GET' && url.pathname === '/ui/flow-mascot.webp') {
         res.writeHead(200, { 'content-type': 'image/webp', 'cache-control': 'no-cache' });
@@ -1474,7 +1673,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             let bodyJson: unknown;
             try { bodyJson = await jsonBody(req); } catch (err) {
               // JSON null, a JSON array and a body over the limit get their own 400 or 413 answer.
-              if (err instanceof RequestBodyNotObjectError || err instanceof RequestBodyTooLargeError) throw err;
+              if (err instanceof RequestBodyNotObjectError || err instanceof RequestBodyTooLargeError || err instanceof RequestBodyTooDeepError) throw err;
               return send(res, 400, { error: 'environment_invalid', errors: ['the request body must be JSON'] });
             }
             const out = await saveProductEnvironment(stateDir, productId, bodyJson);
@@ -1959,13 +2158,14 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       }
 
       if (req.method === 'GET' && url.pathname === '/settings') {
-        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-        return res.end(guidedLinks(SETTINGS));
+        return html(res, 200, SETTINGS);
       }
       if (req.method === 'POST' && url.pathname === '/api/qa/gate') {
         const payload = (await body(req)) as { result?: unknown; current_head_sha?: string; productId?: string };
         let config: ReturnType<typeof resolveConfig> | undefined;
         if (payload.productId) {
+          const named = await deps.registry.get(payload.productId);
+          if (!named || !mayUse(named)) return send(res, 404, { error: 'product_not_found' });
           const latest = await deps.configs.latest(payload.productId);
           config = resolveConfig(latest?.overrides ?? {});
         }
@@ -1981,6 +2181,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
 
       if (parts[1] === 'runs' && req.method === 'POST' && parts[2] === 'start' && parts.length === 3) {
         const payload = (await body(req)) as { runId?: string; productId?: string };
+        if (payload.productId && !mayUse(await deps.registry.get(payload.productId))) return send(res, 404, { error: 'product_not_found' });
         if (!st.ns) {
           if (!payload.productId) return send(res, 400, { error: 'run_invalid', errors: ['productId is required'] });
           const product = await deps.registry.get(payload.productId);
@@ -1997,6 +2198,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       }
       if (parts[1] === 'runs' && req.method === 'POST' && parts[2] === 'finish' && parts.length === 3) {
         const payload = (await body(req)) as { runId?: string; productId?: string; costUsd?: number };
+        if (payload.productId && !mayUse(await deps.registry.get(payload.productId))) return send(res, 404, { error: 'product_not_found' });
         if (!st.ns) {
           if (!payload.productId) return send(res, 400, { error: 'run_invalid', errors: ['productId is required'] });
           const product = await deps.registry.get(payload.productId);
@@ -2025,12 +2227,19 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (parts[1] === 'cost-centers' && req.method === 'GET' && parts[3] === 'charges' && parts.length === 4) {
         if (!st.ns || !st.charges) return send(res, 404, { error: 'not_found' });
         const costCenter = decodePathSegment(parts[2] ?? '');
-        return send(res, 200, { costCenter, charges: await st.charges.listByCostCenter(costCenter) });
+        const charges = await st.charges.listByCostCenter(costCenter);
+        if (admin) return send(res, 200, { costCenter, charges });
+        // Everyone else sees the charges of the products they are on, or whose cost center they own.
+        const seen = new Set((await deps.registry.list())
+          .filter((p) => p.costCenter === costCenter && (mayUse(p) || (p.costCenterOwner !== undefined && p.costCenterOwner === session?.principal)))
+          .map((p) => p.productId));
+        if (!seen.size) return send(res, 404, { error: 'cost_center_not_found' });
+        return send(res, 200, { costCenter, charges: charges.filter((c) => seen.has((c as { productId: string }).productId)) });
       }
       if (parts[1] !== 'products') return send(res, 404, { error: 'not_found' });
 
       if (req.method === 'GET' && parts.length === 2)
-        return send(res, 200, await teamProducts());
+        return send(res, 200, (await teamProducts()).filter(mayUse));
       if (req.method === 'POST' && parts.length === 2) {
         // File-backed stores only accept slug product ids, so a missing or unreadable
         // __defaults__ record falls back to the shipped defaults.
@@ -2039,20 +2248,17 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         catch { defaultOverrides = {}; }
         const config = resolveConfig(defaultOverrides);
         const raw = (await body(req)) as Record<string, unknown>;
-        // On a portal pointed at a factory, only a signed-in person may register a product.
-        if (factoryUrl && !session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
-        // Only a signed-in person may set the team, and only for their own team.
-        // Someone not signed in cannot set team; the team is seeded from the PM and tech lead.
-        if (!session) delete raw.team;
-        else if (Array.isArray(raw.team) && !(raw.team as TeamMember[]).some((m) => m && m.id === session.principal)) {
+        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        // The team may be set only for the signed-in person's own team; without one it is seeded from the PM and tech lead.
+        if (Array.isArray(raw.team) && !(raw.team as TeamMember[]).some((m) => m && m.id === session.principal)) {
           return send(res, 403, { error: 'forbidden', errors: ['the signed-in person must be on the team they register'] });
         }
         const errors = unknownRegistrationKeys(raw, COST_PRODUCT_FIELDS).map((k) => `unknown field ${k}`);
         const extra = applyModuleFields(await fleetFor(), raw, errors);
         if (errors.length) throw new RegistrationError(errors);
         const registration = coreRegistration(raw);
-        if (session) registration.owner = session.principal;
-        const teamErrors = await teamIdentityErrors(registration, session?.principal);
+        registration.owner = session.principal;
+        const teamErrors = await teamIdentityErrors(registration, session.principal);
         if (teamErrors.length) return send(res, 400, { error: 'team_not_factory_identity', errors: teamErrors });
         const product = await deps.registry.register(registration, config.repos.max_per_product, extra);
         if (st.ns) {
@@ -2280,6 +2486,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           productId: id,
           mapId,
           revision,
+          contentHash: hashContent(current.data),
           approvedBy: actor,
           role: authority.role ?? '',
           lockedAt: new Date().toISOString(),
@@ -2348,6 +2555,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (!lock)
           return send(res, 409, { error: 'map_not_approved', errors: ['approve the map before you tell Flo to go'] });
         const already = Boolean(lock.flow.runId) && lock.flow.state !== 'failed';
+        if (!already && lock.contentHash && hashContent(revisions.get(id, mapId, lock.revision, catalog.data).data) !== lock.contentHash)
+          return send(res, 409, { error: 'map_changed', errors: ['the stored map is not the one that was approved, so Flo was not started. Tell a fleet admin.'] });
         let flow = lock.flow;
         if (!already) {
           flow = flowRunner.takeOverApprovedMap
@@ -2513,10 +2722,22 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           return send(res, 404, { error: 'product_not_found' });
         const team = product.team ?? [];
         const roles = config.approval_rule.roles;
+        // An epic or a map from the product's grooming record is compared with what that record holds.
+        try { grooming.peek(id); } catch { /* a grooming record that cannot be read has its own answer on its own addresses */ }
+        // With `content` (a story or an epic in markdown, or an epic map in YAML), approvals stay with that content.
+        const putItem = (item: string, input: { version?: number; content?: unknown }) => {
+          let content: { contentHash: string } | undefined;
+          if (input.content !== undefined) {
+            if (typeof input.content !== 'string') throw new ApprovalError('item_invalid', ['content must be the text of a story, an epic or an epic map']);
+            assertNoSecrets({ content: input.content });
+            try { content = { contentHash: hashDocument(input.content) }; } catch (err) { throw new ApprovalError('item_invalid', [`content: ${(err as Error).message}`]); }
+          }
+          const version = input.version !== undefined ? Number(input.version) : content ? approvals.versionFor(id, item, content) : 1;
+          return approvals.putItem(id, item, version, content);
+        };
         if (req.method === 'POST' && parts.length === 4) {
-          const input = (await body(req)) as { id?: string; version?: number };
-          const item = approvals.putItem(id, String(input.id ?? ''), Number(input.version ?? 1));
-          return send(res, 201, item);
+          const input = (await body(req)) as { id?: string; version?: number; content?: unknown };
+          return send(res, 201, putItem(String(input.id ?? ''), input));
         }
         const itemId = parts[4] ?? '';
         if (!itemId) return send(res, 404, { error: 'not_found' });
@@ -2526,9 +2747,9 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           return send(res, 200, item);
         }
         if (req.method === 'PUT' && parts.length === 5) {
-          const input = (await body(req)) as { version?: number };
-          const item = approvals.putItem(id, itemId, Number(input.version));
-          return send(res, 200, item);
+          const input = (await body(req)) as { version?: number; content?: unknown };
+          if (input.version === undefined && input.content === undefined) throw new ApprovalError('item_invalid', ['version or content is required']);
+          return send(res, 200, putItem(itemId, input));
         }
         if (parts[5] === 'approvals' && parts.length === 6) {
           if (req.method === 'POST') {
@@ -2538,6 +2759,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
               memberId: session.principal,
               role: input.role,
               version: Number(input.version),
+              ...(typeof input.contentHash === 'string' ? { contentHash: input.contentHash } : {}),
             }, team, roles);
             return send(res, 201, rec);
           }
@@ -2599,7 +2821,12 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
               productId: id,
               status: record.proposal.status,
               packet: record.proposal.packet,
-              epics: record.proposal.epics.map((e) => ({ number: e.number, title: e.title })),
+              epics: record.proposal.epics.map((e) => ({
+                number: e.number,
+                title: e.title,
+                version: approvals.getItem(id, epicItemId(e.number))?.version ?? null,
+                map_version: approvals.getItem(id, mapItemId(e.number))?.version ?? null,
+              })),
               breakdowns: record.breakdowns,
             });
           } catch (err) {
@@ -2611,7 +2838,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         }
         if (req.method === 'POST' && parts[4] === 'epics' && parts[6] === 'approve' && parts.length === 7) {
           const epicNumber = Number(parts[5]);
-          const input = (await body(req)) as { actor?: string; role?: string };
+          const input = (await body(req)) as { actor?: string; role?: string; epic_version?: number; map_version?: number };
           // The approver is the signed-in person; an actor named in the body is ignored.
           // Which approvals count is decided from the product's current team and approval rule
           // (docs/guided-setup.md, "Grooming epic approvals and breakdowns use the product's current team and approval rule").
@@ -2620,6 +2847,10 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             epicNumber,
             actor,
             role: input.role,
+            shown: {
+              ...(input.epic_version !== undefined ? { epic: Number(input.epic_version) } : {}),
+              ...(input.map_version !== undefined ? { map: Number(input.map_version) } : {}),
+            },
             current: { team: product.team ?? [], approval_rule: config.approval_rule },
           });
           return send(res, 201, result);
@@ -2668,58 +2899,67 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (req.method === 'GET' && parts[3] === 'checks')
         return send(res, 200, await validateRepos(inspectorFor(req), identitiesFor(config.agents.optional, uxDesignerEnabled(config)), product.repos));
       if (req.method === 'POST' && parts[3] === 'ready' && parts.length === 4) {
-        const input = (await body(req)) as {
-          stories?: Array<{
-            markdown?: string;
-            header?: Record<string, unknown>;
-            epic?: string | Record<string, unknown>;
-            map?: string | Record<string, unknown>;
-            mapLabel?: string;
-            mapApprovedVersion?: number | null;
-            epicReview?: { outcome: string; text_sha256: string; author: string };
-          }>;
-        };
-        const stories: StoryToCheck[] = (input.stories ?? []).map((s) => {
-          const ctx: EpicContext = {};
-          if (typeof s.epic === 'string') { ctx.epic = parseFrontMatter(s.epic); ctx.epic_markdown = s.epic; }
-          else if (s.epic) ctx.epic = s.epic as Record<string, unknown>;
-          if (s.epicReview) ctx.review = s.epicReview;
-          if (typeof s.map === 'string') ctx.map = parseEpicMap(s.map);
-          else if (s.map) ctx.map = s.map as never;
-          ctx.approval = {
-            label: s.mapLabel === 'epic-map:approved' || s.mapLabel === 'epic-map:proposed' ? s.mapLabel : null,
-            approved_version: s.mapApprovedVersion ?? null,
-          };
-          return { markdown: s.markdown, header: s.header, ctx };
-        });
-        const results = checkStories(stories, { productId: id, config, team: product.team ?? [] });
+        const input = (await body(req)) as { stories?: unknown };
+        try { grooming.peek(id); } catch { /* as for items */ }
+        const results = checkReady(input.stories, { productId: id, config, team: product.team ?? [] }, { approvals, reviews: epicReviews });
         return send(res, 200, {
           productId: id,
           ready: results.every((r) => r.ready),
+          verified: results.every((r) => r.unverified.length === 0),
           stories: results,
         });
+      }
+      // Rev's review of an epic, recorded by Rev itself; the Ready check reads it from here.
+      if (parts[3] === 'epic-reviews' && parts.length === 5) {
+        const epicNumber = /^[1-9]\d{0,8}$/.test(parts[4] ?? '') ? Number(parts[4]) : NaN;
+        if (req.method === 'GET') {
+          const review = Number.isNaN(epicNumber) ? null : epicReviews.get(id, epicNumber);
+          return review ? send(res, 200, { productId: id, epic: epicNumber, ...review }) : send(res, 404, { error: 'epic_review_not_found' });
+        }
+        if (req.method === 'PUT') {
+          if (agent !== REV_AGENT) return send(res, 403, { error: 'agent_not_allowed', errors: ['only Rev records an epic review'] });
+          return send(res, 200, { productId: id, epic: epicNumber, ...epicReviews.put(id, epicNumber, (await body(req)) as Record<string, unknown>) });
+        }
       }
       return send(res, 404, { error: 'not_found' });
     } catch (err) {
       if (err instanceof AccessLayerError) return send(res, err.status, errorBody(err));
       if (err instanceof RequestBodyError) return send(res, 400, { error: 'invalid_json', errors: [err.message] });
       if (err instanceof RequestBodyNotObjectError) return send(res, 400, { error: 'body_not_object', errors: [err.message] });
+      if (err instanceof RequestBodyTooDeepError) return send(res, 400, { error: 'body_too_deep', errors: [err.message] });
       if (err instanceof RequestBodyTooLargeError) return send(res, 413, { error: 'body_too_large', errors: [err.message] });
       const dataFolder = dataFolderError(err);
-      if (dataFolder) return send(res, 500, dataFolder);
+      if (dataFolder) { logError(req, err); return send(res, 500, dataFolder); }
       const code = (err as { code?: string }).code;
       if (code === 'lookup_unavailable') return send(res, 503, errorBody(err));
-      if (code === 'request_not_found') return send(res, 404, errorBody(err));
+      if (code === 'item_version_conflict') return send(res, 409, errorBody(err));
+      if (code === 'request_not_found' || code === 'repo_not_registered') return send(res, 404, errorBody(err));
       const status =
         code === 'product_not_found' || code === 'cost_not_found' || code === 'item_not_found' || code === 'grooming_not_found' || code === 'approval_refused' ? 403
         : code === 'grooming_forbidden' || code === 'draft_not_found' || code === 'map_not_found' || code === 'comment_forbidden' || code === 'comment_not_found' ? 404
         : code && /billing_not_approved|billing_withdrawn|product_not_active|billing_forbidden|epic_unapproved|map_locked/.test(code) ? 409
         : code && /invalid|rejected|required|module_off|forbidden|unpriced|unavailable|missing/.test(code) ? 400
         : 500;
+      if (status === 500) logError(req, err);
       send(res, status, errorBody(err));
     }
   };
-  return createServer(withBasePath(handle, normalizeBasePath(deps.basePath)));
+  const served = withBasePath(handle, basePath);
+  return createServer((req, res) => {
+    for (const [name, value] of Object.entries(headers)) res.setHeader(name, value);
+    const id = randomUUID();
+    requestIds.set(req, id);
+    res.setHeader('x-request-id', id);
+    if (deps.log) {
+      const started = performance.now();
+      res.once('close', () => {
+        const route = routes.get(req) ?? '';
+        if (route === '/healthz' || route === '/readyz') return;
+        deps.log?.({ event: 'request', id, method: req.method ?? '', route, status: res.writableFinished ? res.statusCode : 0, ms: Math.round(performance.now() - started) });
+      });
+    }
+    return served(req, res);
+  });
 }
 
 /** Inspector used when no adapter is configured: everything reports not installed. */
@@ -2749,7 +2989,23 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const fleet = await startFleet(await readFleetConfig());
   const dataDir = process.env.PORTAL_DATA_DIR ?? '.portal-data';
   const intentMapUpdater = new IntentMapUpdater();
-  createPortal({
+  // Typed names prove nothing, so with the development sign-in on only this machine can reach the portal.
+  const devTypedLogin = devTypedLoginFromEnv();
+  const host = devTypedLogin ? '127.0.0.1' : undefined;
+  removeLeftoverTemporaryFiles(dataDir);
+  let stopping = false;
+  const server = createPortal({
+    log: writeLog,
+    ready: async () => {
+      if (stopping) return false;
+      try {
+        await mkdir(dataDir, { recursive: true });
+        await access(dataDir, constants.W_OK);
+        return true;
+      } catch {
+        return false;
+      }
+    },
     basePath: process.env.PORTAL_BASE_PATH,
     registry: (() => {
       try {
@@ -2767,7 +3023,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     revisions: new MapRevisionStore({ dataDir }),
     locks: new MapLockStore({ dataDir }),
     intake: new ArchieIntakeStore({ dataDir }),
-    drafts: new DraftStore({ dataDir }),
+    drafts: new ProductDraftStore(dataDir),
     archieRuns: new ArchieRunStore({ dataDir }),
     intentMapUpdater,
     archieRevisions: new ArchieRevisionStore({ dataDir }),
@@ -2775,7 +3031,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     // (docs/guided-setup.md, "Grooming records and recorded approvals survive a portal restart").
     ...(() => {
       try {
-        const approvals = new FileApprovalStore(dataDir);
+        const approvals = new FileApprovalStore(dataDir, { lockWaitMs: 200 });
         return { approvals, grooming: new GroomingWorkspace({ approvals, dataDir }) };
       } catch (err) {
         // An approvals.json the portal cannot read: stop with a plain message, and leave the file unchanged,
@@ -2799,6 +3055,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
           smallWork: new FileSmallWorkStore(dataDir),
           productStartState: new FileProductStartState(dataDir),
           reviewRounds: new FileReviewRoundStore(dataDir),
+          epicReviews: new EpicReviewStore(dataDir),
         };
       } catch (err) {
         // A kept file the portal cannot read: stop with a plain message, and leave the file unchanged.
@@ -2816,9 +3073,26 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     firstCommit: unconfiguredFirstCommitWriter,
     visibility: unconfiguredRepoVisibility,
     // No override: Flo's run for a brand-new product uses the fleet configuration saved in the chat (#103).
-    sessions: new MemorySessionStore(),
+    sessions: (() => {
+      try {
+        return new MemorySessionStore(sessionLimitsFromEnv());
+      } catch (err) {
+        if (!(err instanceof SessionSettingsError)) throw err;
+        console.error(`The portal did not start: ${err.message}.`);
+        process.exit(1);
+      }
+    })(),
+    agentCredentials: (() => {
+      try {
+        return agentCredentialsFromEnv();
+      } catch (err) {
+        if (!(err instanceof AgentCredentialError)) throw err;
+        console.error(`The portal did not start: ${err.message}.`);
+        process.exit(1);
+      }
+    })(),
     factorySignIn: factorySignInFromEnv(),
-    devTypedLogin: devTypedLoginFromEnv(),
+    devTypedLogin,
     settings: new MemoryFleetSettingsStore(),
     adminSettings: new FileAdminSettingsStore(dataDir),
     knownPeople: new FileKnownPeopleStore(dataDir),
@@ -2832,7 +3106,20 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
         : null;
       return parse ? parse(process.env.PORTAL_ROLE_AGENTS ? JSON.parse(process.env.PORTAL_ROLE_AGENTS) : null) ?? undefined : undefined;
     })(),
-  }).listen(port, () => {
+  });
+  // As process 1 in a container, node does nothing on SIGTERM unless told to. Requests in progress are finished, new
+  // connections are refused, and whatever is still open after ten seconds is closed.
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    writeLog({ event: 'stopping' });
+    server.close(() => process.exit(0));
+    server.closeIdleConnections();
+    setTimeout(() => process.exit(0), 10_000).unref();
+  };
+  process.on('SIGTERM', stop);
+  process.on('SIGINT', stop);
+  server.listen({ port, ...(host ? { host } : {}) }, () => {
     console.log(`portal stub on http://localhost:${port}`);
     // The running portal keeps Intent Map at the latest BeerCanLabs/intent-map main on its own: a check now and
     // every PORTAL_INTENT_MAP_CHECK_MINUTES (default 5), with no command run by anyone.

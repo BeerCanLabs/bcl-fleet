@@ -10,6 +10,9 @@ import { DEFAULT_FALLBACK_PRODUCT_ID, recordSizeCheck, resolveProductForRepo, st
 import { checkSize, fitsOneStory, sizeOf } from '../src/triage/size.ts';
 import { InMemoryProductStartState } from '../src/triage/product-state.ts';
 import type { StartCheckModule } from '../src/triage/start.ts';
+import { signedInAs } from './helpers/signed-in.ts';
+
+const fetch = signedInAs('pat.po');
 
 const product = { name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'tl.lee', pm: 'pat.po' };
 

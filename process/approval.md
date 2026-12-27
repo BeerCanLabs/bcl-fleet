@@ -30,8 +30,8 @@ signed in gets 401. A signed-in person who may not make the change gets 403.
 
 Registration may set the team only for a signed-in person, and only for their own team: the signed-in person
 must be on the team they give. A signed-in `POST /api/products` records the caller as the product's owner, and so does
-the signed-in registration route `/portal-api/products`, which does not take a team from the body. `POST /api/products` from someone
-not signed in ignores a `team` in the body and seeds the team from the PM and the tech lead.
+the signed-in registration route `/portal-api/products`, which does not take a team from the body. When no team is
+given, the team is seeded from the PM and the tech lead. `POST /api/products` from someone not signed in gets 401.
 
 ## When an approval counts
 
@@ -46,6 +46,21 @@ It **counts** only when all of these hold. The first that fails decides the clas
    require is `ignored`.
 4. **Current version.** The recorded version equals the item's current version. A lower stamp is `stale` and
    does not count. A higher stamp is `invalid`.
+5. **Same content.** When the item's content is recorded, the approval names that content. An approval of other
+   content, or one that does not say what content it covers, is `stale`.
+
+## Versions and content
+
+- An approval stores a fingerprint (SHA-256) of the content it covers. The version number, the signatures and the order
+  of keys are left out of it; everything else counts.
+- Content that changes gets a new version, whatever version was asked for. The same content keeps its version and its
+  approvals. Going back to earlier content is a change too, and needs a new approval.
+- A version never goes down. A request to lower it is refused (409 `item_version_conflict`).
+- An approval may name the versions or the fingerprint the person was shown. When the item has moved on since, nothing is
+  recorded (409 `item_version_conflict`).
+- An approval recorded before fingerprints existed stays in the file, but it does not count for an item whose content is
+  known, because nothing shows what it covered. The person approves once more. An item that only ever had a version number
+  counts approvals by version, as before.
 
 A member without the required role does not count. A required approver approving an older version does not
 count. The right role approving the current version counts.
@@ -66,7 +81,7 @@ current version cannot be broken into stories.
 which approvals count:
 
 - `GET` / `PUT /api/products/:id/team`
-- `POST /api/products/:id/items` and `PUT .../items/:itemId` (current version)
+- `POST /api/products/:id/items` and `PUT .../items/:itemId` (current version, and the item's text as `content`)
 - `POST` / `GET /api/products/:id/items/:itemId/approvals`
 
 Any harness may reimplement the checker; this rule is the contract.
