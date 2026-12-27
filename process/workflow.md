@@ -155,8 +155,8 @@ being realized in a runtime environment. (Dale Sackrider, December 27, 2026.)
 - **Deploy.** When the product deploys, Thanos deploys only to the product's first runtime environment
   (`deploy.environment`, step 14). The fleet does not deploy on to production.
 - **No human gate from the fleet.** The fleet never pauses a merge or a deploy to wait for a human approval.
-  Deploying to a lower runtime environment is not treated as irreversible: a company that wants a person to
-  approve before a build moves on puts a human-in-the-loop gate in its own CD pipeline.
+  Deploying to a lower runtime environment is not irreversible, so long as a human-in-the-loop gate can sit in
+  the company's CD pipeline. Whether to have that gate is a company decision, not a fleet one.
 - **The company's responsibility.** Promotion beyond the first runtime environment, and any human gate in CD,
   is the adopting company's decision. The company makes it through its branch protection and its runtime CD
   pipeline, and companies must be intentional about both. If the company's own pipeline holds a deploy for an
