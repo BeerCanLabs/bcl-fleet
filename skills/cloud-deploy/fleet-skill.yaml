@@ -22,4 +22,4 @@ steps:
   - Plan before creating (node thanos/cli.ts plan --product <product>). Create only with approval (node thanos/cli.ts apply --product <product>).
   - Deploy a merged head (node thanos/cli.ts deploy --product <product> --sha <sha>), then read the recorded test environment (node thanos/cli.ts deployment --product <product>) so Tessa can test it.
   - Set up the CI/CD job for the recorded cloud (node thanos/cli.ts cicd --product <product>).
-  - Never bypass deploy approval, push code, approve or merge. Never print or record a secret value.
+  - Never bypass a deploy approval that the adopting company's own CD pipeline requires. Never add a fleet approval of your own, and never pause a merge or deploy to wait for a human approval (see the principle in process/workflow.md, "the fleet checks intent, it does not gate runtime environments"). Never push code, approve or merge. Never print or record a secret value.
