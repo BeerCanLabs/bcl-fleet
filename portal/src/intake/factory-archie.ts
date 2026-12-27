@@ -9,7 +9,9 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { IntentMapUpdater } from './intent-map-updater.ts';
 import type { Product } from '../registry/product.ts';
-import type { FactoryGrant, SessionStore } from '../session.ts';
+import type { SessionStore } from '../session.ts';
+import { FactoryClient } from '../setup/factory-client.ts';
+import { findStartedRun, runLookupPath, StartAttempts, unknownStart, type StartOutcome } from '../setup/start-attempts.ts';
 import type { FlowRunAuthorization } from '../setup/flow-run.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
 import { COMPANY_SLUG } from '../../../fleet/ids.ts';
@@ -17,7 +19,8 @@ import { assertNoSecrets } from '../secrets/detect.ts';
 import { resolveIntentMap, type IntentMapResolution } from '../../../fleet/intent-map-source.ts';
 import { ambiguousMessage, pickInstalledAgent } from '../setup/installed-agent.ts';
 
-export type ArchieRunState = 'queued' | 'running' | 'succeeded' | 'failed';
+/** 'unknown': the factory did not confirm a start, so a run may exist (docs/flow-handoff.md, section 6). */
+export type ArchieRunState = 'queued' | 'running' | 'succeeded' | 'failed' | 'unknown';
 
 export interface ArchieRunRecord {
   sessionId: string;
@@ -170,6 +173,8 @@ export interface FactoryArchieOptions {
   timeoutMs?: number;
   /** Look up the installed Archie on the factory agent list when no id or company was set. Default true. */
   findInstalled?: boolean;
+  /** Starts with no certain outcome. Give it the portal data folder so they survive a restart. */
+  startAttempts?: StartAttempts;
   env?: NodeJS.ProcessEnv;
   /** Resolves the intent map skill sent to Archie; defaults to the latest BeerCanLabs/intent-map main. */
   resolveIntentMap?: () => Promise<IntentMapResolution>;
@@ -180,9 +185,9 @@ export interface FactoryArchieOptions {
 export class FactoryArchieRunner {
   readonly kind = 'factory';
   readonly archieAgentId: string;
-  private readonly apiOrigin: string;
   private readonly o: FactoryArchieOptions;
-  private readonly fetchImpl: typeof fetch;
+  private readonly factory: FactoryClient;
+  private readonly attempts: StartAttempts;
   private readonly now: () => number;
   private readonly findInstalled: boolean;
   /** The intent map SKILL.md resolved for the current wake, its commit and its folder. */
@@ -198,66 +203,9 @@ export class FactoryArchieRunner {
     this.findInstalled = opts.findInstalled ?? true;
     this.resolveSkill = opts.resolveIntentMap ?? (() => resolveIntentMap({ env: opts.env ?? process.env }));
     this.archieAgentId = opts.archieAgentId;
-    this.apiOrigin = new URL(opts.factoryUrl).origin;
-    this.fetchImpl = opts.fetch ?? globalThis.fetch;
+    this.factory = new FactoryClient(opts);
+    this.attempts = opts.startAttempts ?? new StartAttempts();
     this.now = opts.now ?? Date.now;
-  }
-
-  private async refresh(sessionId: string, grant: FactoryGrant): Promise<FactoryGrant | null> {
-    if (!grant.refreshToken) return null;
-    try {
-      const res = await this.fetchImpl(grant.tokenEndpoint, {
-        method: 'POST',
-        redirect: 'manual', // never follow a redirect with a refresh token
-        headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
-        body: new URLSearchParams({
-          grant_type: 'refresh_token',
-          refresh_token: grant.refreshToken,
-          client_id: grant.clientId,
-          resource: grant.resource,
-        }).toString(),
-        signal: AbortSignal.timeout(this.o.timeoutMs ?? 10_000),
-      });
-      const b = rec(await res.json().catch(() => null));
-      if (res.status !== 200 || typeof b.access_token !== 'string') return null;
-      const next: FactoryGrant = {
-        ...grant,
-        accessToken: b.access_token,
-        ...(typeof b.refresh_token === 'string' ? { refreshToken: b.refresh_token } : {}),
-        ...(typeof b.expires_in === 'number' ? { expiresAt: this.now() + b.expires_in * 1000 } : {}),
-      };
-      const s = this.o.sessions.get(sessionId);
-      if (s) s.factoryGrant = next;
-      return next;
-    } catch {
-      return null;
-    }
-  }
-
-  private async call(sessionId: string, grant: FactoryGrant, method: string, path: string, body?: unknown):
-    Promise<{ status: number; body: unknown } | null> {
-    let g = grant;
-    if (g.expiresAt && g.expiresAt <= this.now() + 5_000) g = (await this.refresh(sessionId, g)) ?? g;
-    const send = async (token: string) => this.fetchImpl(this.apiOrigin + path, {
-      method,
-      headers: { authorization: 'Bearer ' + token, accept: 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-      redirect: 'manual',
-      signal: AbortSignal.timeout(this.o.timeoutMs ?? 15_000),
-    });
-    try {
-      let res = await send(g.accessToken);
-      if (res.status === 401 && g.refreshToken) {
-        const next = await this.refresh(sessionId, g);
-        if (next) res = await send(next.accessToken);
-      }
-      const text = await res.text();
-      let parsed: unknown = null;
-      try { parsed = text ? JSON.parse(text) : null; } catch { /* not json */ }
-      return { status: res.status, body: parsed };
-    } catch {
-      return null;
-    }
   }
 
   /** The wake input handed to Archie for a submitted PRD. */
@@ -283,7 +231,9 @@ export class FactoryArchieRunner {
   }
 
   async start(opts: { product: Product; prd: string; authorization: FlowRunAuthorization }): Promise<ArchieStartResult> {
-    return this.wake(opts.authorization, this.input(opts.product, opts.prd, opts.authorization.principal), 'submit the PRD again');
+    const prd = createHash('sha256').update(opts.prd).digest('hex').slice(0, 16);
+    return this.wake(opts.authorization, this.input(opts.product, opts.prd, opts.authorization.principal), 'submit the PRD again',
+      `prd:${opts.product.productId}:${prd}`);
   }
 
   /**
@@ -291,7 +241,10 @@ export class FactoryArchieRunner {
    * section 6), the same way a submitted PRD starts Archie.
    */
   async startRevision(opts: RevisionRequest): Promise<ArchieStartResult> {
-    return this.wake(opts.authorization, this.revisionInput(opts), 'send the comments again');
+    const input = this.revisionInput(opts);
+    const comments = createHash('sha256').update(JSON.stringify(input.comments)).digest('hex').slice(0, 16);
+    return this.wake(opts.authorization, input, 'send the comments again',
+      `comments:${opts.product.productId}:${opts.mapId}:r${opts.revision}:${comments}`);
   }
 
   /** The wake input handed to Archie when the team sends comments on an epic map. */
@@ -384,14 +337,17 @@ export class FactoryArchieRunner {
     return size() <= FACTORY_WAKE_BODY_LIMIT;
   }
 
-  private async wake(authorization: FlowRunAuthorization, input: Record<string, unknown>, again: string): Promise<ArchieStartResult> {
-    const used = { id: '' };
-    const result = await this.wakeInner(authorization, input, again, used);
-    const withId = used.id && !result.agentId ? { ...result, agentId: used.id } : result;
-    return this.skillInfo && !withId.intentMap ? { ...withId, intentMap: this.skillInfo } : withId;
+  /** Wake Archie for one start. `scope` names what is started, so the same start is never sent twice at once. */
+  private wake(authorization: FlowRunAuthorization, input: Record<string, unknown>, again: string, scope: string): Promise<ArchieStartResult> {
+    return this.attempts.once(scope, async () => {
+      const used = { id: '' };
+      const result = await this.wakeInner(authorization, input, again, used, scope);
+      const withId = used.id && !result.agentId ? { ...result, agentId: used.id } : result;
+      return this.skillInfo && !withId.intentMap ? { ...withId, intentMap: this.skillInfo } : withId;
+    });
   }
 
-  private async wakeInner(auth: FlowRunAuthorization, input: Record<string, unknown>, again: string, used: { id: string }): Promise<ArchieStartResult> {
+  private async wakeInner(auth: FlowRunAuthorization, input: Record<string, unknown>, again: string, used: { id: string }, scope: string): Promise<ArchieStartResult> {
     let archie = this.archieAgentId;
     const failed = (progress: string, failure: string, runId = ''): ArchieStartResult =>
       ({ runId, state: 'failed', progress, failure });
@@ -404,27 +360,36 @@ export class FactoryArchieRunner {
     const fits = this.fitSkillFiles(input);
     assertNoSecrets({ ...input, skill: undefined });
     if (!fits) return failed('Archie was not started.', WAKE_TOO_LARGE);
-    let grant = auth.sessionId ? this.o.sessions.get(auth.sessionId)?.factoryGrant : undefined;
+    const grant = this.factory.grant(auth.sessionId);
     if (!grant) {
       return failed('Archie was not started.',
         `The portal has no factory authorization for you. Sign in with the Agent Factory, then ${again}.`);
     }
     if (this.findInstalled && auth.sessionId) {
-      const list = await this.call(auth.sessionId, grant, 'GET', '/api/v1/registry/agents');
+      const list = await this.factory.read(auth.sessionId, grant, '/api/v1/registry/agents');
       const pick = pickInstalledAgent('archie', archie, list);
       if (pick.kind === 'ambiguous') {
         return failed('Archie was not started.', ambiguousMessage('archie', archie, pick.candidates));
       }
       archie = pick.id;
       used.id = archie;
-      // The list read may have refreshed an expired token; use the grant as it is now.
-      grant = this.o.sessions.get(auth.sessionId)?.factoryGrant ?? grant;
     }
-    const res = await this.call(auth.sessionId, grant, 'POST', `/api/v1/agents/${encodeURIComponent(archie)}/wake`, { input });
-    if (!res) {
+    const outcome: StartOutcome = await this.attempts.start({
+      scope, agentId: archie, now: this.now(),
+      find: async (attempt) => findStartedRun(await this.factory.read(auth.sessionId, grant, runLookupPath(attempt.agentId)), attempt.key),
+      send: (key) => this.factory.send(auth.sessionId, grant, 'POST', `/api/v1/agents/${encodeURIComponent(archie)}/wake`,
+        { input: { ...input, startKey: key } }, { 'idempotency-key': key }),
+    });
+    if (outcome.kind === 'unknown') return { runId: '', state: 'unknown', progress: unknownStart('Archie', again, outcome.again) };
+    if (outcome.kind === 'found') {
+      const runId = String(outcome.run.runId);
+      return { runId, state: 'running', progress: `Archie started in the factory (run ${runId}). The portal found the run an earlier start made.` };
+    }
+    if (outcome.kind === 'not-sent') {
       return failed('Archie was not started.',
         `The factory could not be reached, so Archie was not started. ${again[0]!.toUpperCase() + again.slice(1)} when it is back.`);
     }
+    const res = outcome.answer;
     const b = rec(res.body);
     if (res.status === 200 || res.status === 202) {
       const runId = typeof b.runId === 'string' ? b.runId : '';
@@ -454,9 +419,9 @@ export class FactoryArchieRunner {
 
   /** Read a run with the reader's factory authorization. ok false when it cannot be read. */
   async readRun(runId: string, auth: FlowRunAuthorization): Promise<ArchieRunRead> {
-    const grant = auth.sessionId ? this.o.sessions.get(auth.sessionId)?.factoryGrant : undefined;
+    const grant = this.factory.grant(auth.sessionId);
     if (!grant || !runId) return { ok: false };
-    const res = await this.call(auth.sessionId, grant, 'GET', `/api/v1/runs/${encodeURIComponent(runId)}`);
+    const res = await this.factory.read(auth.sessionId, grant, `/api/v1/runs/${encodeURIComponent(runId)}`);
     if (!res) return { ok: false };
     if (res.status !== 200) return { ok: false, status: res.status };
     const b = rec(res.body);

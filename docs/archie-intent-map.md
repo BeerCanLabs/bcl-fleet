@@ -82,6 +82,7 @@ An explicit `PORTAL_ARCHIE_AGENT_ID` or `PORTAL_FLEET_COMPANY` is always used as
 - `submittedBy`: the member's factory actor
 - `product`: `{ "id", "name", "kind", "purpose", "repos", "board" }`
 - `prd`: the PRD text as submitted
+- `startKey`: the key of this start ([flow-handoff.md](flow-handoff.md), section 6)
 - `skill`: `{ "id": "intent-map", "source": "BeerCanLabs/intent-map", "instructions": <the intent map skill's SKILL.md> }`.
   The instructions travel with the request so Archie has the skill for this run even when the skill is not
   adopted on Archie in the factory.
@@ -160,9 +161,10 @@ recorded as `failed` with the reason, and no map is published.
 | `409` | `failed` | Archie (`<archie>`) is paused or isolated on the factory. |
 | `402` | `failed` | The factory refused: Archie's budget is exceeded. |
 | `412` | `failed` | Archie cannot start: a required secret is not bound on the factory. |
+| `408`, `502` or `504`, or no answer after the start was sent | `unknown` | The factory did not confirm the start in time, so the portal cannot tell whether Archie started ([flow-handoff.md](flow-handoff.md), section 6). |
 | other error status | `failed` | The factory could not start Archie (HTTP `<status>`). |
 | no factory authorization on this session | `failed` | The portal has no factory authorization for you. Sign in with the Agent Factory, then submit the PRD again. |
-| factory unreachable or timed out | `failed` | The factory could not be reached, so Archie was not started. Submit the PRD again when it is back. |
+| the factory could not be connected to | `failed` | The factory could not be reached, so Archie was not started. Submit the PRD again when it is back. |
 
 A failed start still opens the session with Archie. The session does not say the PRD was handed to Archie; it shows the failure and a way back to the product
 page to submit the PRD again. The API answers `202` when Archie was started, and `502` when the start

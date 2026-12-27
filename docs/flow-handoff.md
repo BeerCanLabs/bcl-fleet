@@ -125,9 +125,10 @@ An explicit `PORTAL_FLOW_AGENT_ID` or `PORTAL_FLEET_COMPANY` is always used as s
 | `409` | `failed` | Flo (`<flow>`) is paused or isolated on the factory. |
 | `402` | `failed` | The factory refused: Flo's budget is exceeded. |
 | `412` | `failed` | Flo cannot start: a required secret is not bound on the factory. |
+| `408`, `502` or `504`, or no answer after the start was sent | `unknown` | The factory did not confirm the start in time, so the portal cannot tell whether Flo started (section 6). |
 | other error status | `failed` | The factory could not start Flo (HTTP `<status>`). |
 | no factory authorization on this session | `failed` | The portal has no factory authorization for you. Sign in with the Agent Factory, then tell Flo to go. |
-| factory unreachable or timed out | `failed` | The factory could not be reached, so Flo was not started. Tell Flo to go again when it is back. |
+| the factory could not be connected to | `failed` | The factory could not be reached, so Flo was not started. Tell Flo to go again when it is back. |
 
 A failure never undoes the approval: the map stays locked and the owner can tell Flo to go again.
 
@@ -144,3 +145,29 @@ portal README.
 
 Without a configured factory, the local stand-in (`LocalFlowRunner`) handles Save and go for development and
 tests. Its records say "local stand-in" so nobody mistakes them for a factory run.
+
+### 6. One go starts one run (intent, December 27, 2026)
+
+**Intent.** When the factory's answer to a start is lost, the portal says it does not know, and telling Flo to go again
+does not start a second paid run. The same holds for Save, for a submitted PRD, and for comments sent to Archie.
+
+- **One key for one start.** The portal makes a random key for each start, writes it to `start-attempts.json` in the
+  portal data folder before it asks the factory, and sends it as the `Idempotency-Key` header and as `startKey` in the
+  wake input. A retry carries the same key. A certain answer (a run id, or a refusal) removes it.
+- **`unknown`.** No answer after the start was sent, or a `408`, `502` or `504`, is recorded as `unknown`, not as not
+  started. A factory the portal could not connect to never got the start, so that is still `failed`.
+- **Before starting again** the portal looks for a run that carries the key (`GET /api/v1/runs?agentId=<agent>`). When it
+  finds one, that run is recorded and nothing is woken.
+- **When it cannot tell**, it starts nothing for 15 minutes after the earlier start and says so. After that the person
+  has been told to check the factory first, and going again starts Flo. This wait is what protects a factory that ignores
+  the key and lists no runs. If the first run is still going after 15 minutes and the person goes again without
+  checking, a second run does start.
+- The same start asked for twice at the same moment is sent once, and both callers get its run.
+- **A session's refresh token is used once at a time.** `portal/src/setup/factory-client.ts` refreshes for a session once,
+  and every caller that waits gets the new token.
+
+**Needs factory support.** This repo does not know whether the factory does either of these; the portal works without them:
+
+- a wake with an `Idempotency-Key` it has seen returns that key's run instead of starting another;
+- `GET /api/v1/runs?agentId=<agent>` lists that agent's runs with `runId`, `state`, and `idempotencyKey` or the wake
+  `input`.

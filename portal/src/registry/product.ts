@@ -42,7 +42,8 @@ export interface AppVisibilityRecord {
   rev: boolean;
 }
 
-export type FlowRunState = 'queued' | 'running' | 'succeeded' | 'failed';
+/** 'unknown': the factory did not confirm a start, so a run may exist (docs/flow-handoff.md, section 6). */
+export type FlowRunState = 'queued' | 'running' | 'succeeded' | 'failed' | 'unknown';
 
 export interface FlowRunRecord {
   runId: string;

@@ -508,10 +508,14 @@ test('a token refresh never follows a redirect and needs a 200', async () => {
   assert.equal(refresh?.redirect, 'manual');
   assert.equal(sessions.get(session.id)?.factoryGrant?.accessToken, 'old', 'a redirected refresh changes nothing');
   // Every refresh in the portal says so.
-  for (const file of ['../src/setup/factory-flow.ts', '../src/setup/factory-readiness.ts', '../src/admin/fleet-admin.ts', '../src/intake/factory-archie.ts', '../src/github/factory-installations.ts']) {
+  for (const file of ['../src/setup/factory-client.ts', '../src/setup/factory-readiness.ts', '../src/admin/fleet-admin.ts', '../src/github/factory-installations.ts']) {
     const src = readFileSync(fileURLToPath(new URL(file, import.meta.url)), 'utf8');
     const at = src.indexOf('grant.tokenEndpoint, {');
     assert.ok(at > 0 && /redirect: 'manual'/.test(src.slice(at, at + 300)), `${file} refreshes without following redirects`);
+  }
+  // The runners refresh only through factory-client.ts.
+  for (const file of ['../src/setup/factory-flow.ts', '../src/intake/factory-archie.ts']) {
+    assert.doesNotMatch(readFileSync(fileURLToPath(new URL(file, import.meta.url)), 'utf8'), /tokenEndpoint|refresh_token/, file);
   }
 });
 
