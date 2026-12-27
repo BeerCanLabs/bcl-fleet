@@ -34,11 +34,10 @@ root.
 The npm cache, the Playwright browser and the scanner download are kept in a CodeBuild local cache. It is best effort: a
 build on a new host starts empty.
 
-The run ends with a "not run" list: every skipped test by name, and any type check whose configuration is missing. A
+The run ends with a "not run" list: every skipped test by name. A
 test file or skill that reports no test at all fails the build.
 
-`thanos/` is type checked with the portal's compiler when `thanos/tsconfig.json` exists. It arrives with the Thanos
-deployment changes; once it is on `main`, make that check unconditional in `scripts/ci/test.mjs`.
+`thanos/` has no package of its own, so its type check runs with the portal's compiler.
 
 ## Who can start a build
 
