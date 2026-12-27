@@ -536,7 +536,7 @@ permissions, never remove these. Secret references are names only (`github-app-<
 
 | Agent | Minimum permissions | Why |
 |---|---|---|
-| Flo | metadata read, contents write, pull requests write, issues write, checks read, statuses read | Moves work, updates issues and the board, merges when the gate passes |
+| Flo | metadata read, contents write, pull requests write, issues write, checks read, statuses read, administration write, organization projects write | Moves work, updates issues and the board, merges when the gate passes; creates a brand-new product's repo and its default branch ruleset (administration) and its board (organization projects) |
 | Archie | metadata read, contents read, issues write | Reads the repo, writes epic and story issues |
 | Cody | metadata read, contents write, pull requests write, issues read | Pushes code and opens pull requests |
 | Rev | metadata read, contents read, pull requests write, checks read, statuses read | Reviews and approves; never writes code |

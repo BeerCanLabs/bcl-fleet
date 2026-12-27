@@ -16,7 +16,10 @@ can_see_repo(identity, repo) -> { canSee }
 - `identity`: the fleet role identity (`flow`, `archie`, `cody`, `rev`, `tessa`, `thanos`, and `uxDesigner` only if `fleet.uxDesigner` is set), mapped by the instance to a GitHub App.
 - `repos`: repo names for **this** call; must be claimed by a registered product (portal), otherwise `repo_not_registered`.
   A token request names the repos the current event needs. It does not list the fleet.
-- `permissions`: the minimum the call needs (for example `{contents: write, pull_requests: write}`).
+- `permissions`: the minimum the call needs (for example `{contents: write, pull_requests: write}`). The standalone
+  broker refuses (`permission_exceeds_grant`) more than the role's ceiling (`ROLE_CEILINGS` in
+  [standalone-broker.ts](standalone-broker.ts)); an instance that gives an app other permissions sets
+  `maxPermissions` on that app. An identity with no ceiling gets no token until one is set.
 - Returns a short-lived **installation access token** scoped to exactly those repos and permissions (GitHub:
   `POST /app/installations/{id}/access_tokens` with `repositories` and `permissions`; about 1 hour).
 - Creating a brand-new product repo uses `token_for_org`: the repo does not exist yet, so the token is
