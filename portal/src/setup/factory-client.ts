@@ -14,6 +14,8 @@ export interface FactoryClientOptions {
   fetch?: typeof fetch;
   now?: () => number;
   timeoutMs?: number;
+  /** The portal's own token for reading runs when nobody is signed in (docs/flow-handoff.md, section 7). */
+  serviceToken?: () => string | undefined;
 }
 
 const refreshing = new WeakMap<SessionStore, Map<string, Promise<FactoryGrant | null>>>();
@@ -92,6 +94,13 @@ export class FactoryClient {
 
   grant(sessionId: string): FactoryGrant | undefined {
     return sessionId ? this.o.sessions.get(sessionId)?.factoryGrant : undefined;
+  }
+
+  /** The grant a read uses: the person's, or the service token's for the reconciler. */
+  readerGrant(auth: { sessionId: string; service?: true }): FactoryGrant | undefined {
+    if (!auth.service) return this.grant(auth.sessionId);
+    const token = this.o.serviceToken?.();
+    return token ? { accessToken: token, clientId: '', tokenEndpoint: '', resource: '' } : undefined;
   }
 
   /** Call the factory as the session's person, refreshing an expired or refused token once. */

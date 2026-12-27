@@ -8,7 +8,8 @@ import { gzipSync } from 'node:zlib';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { IntentMapUpdater } from './intent-map-updater.ts';
-import type { Product } from '../registry/product.ts';
+import type { FlowRunState, Product } from '../registry/product.ts';
+import { sawMissing, sawState, type RunWatch, type WatchedRun } from '../fleet/run-watch.ts';
 import type { SessionStore } from '../session.ts';
 import { FactoryClient } from '../setup/factory-client.ts';
 import { findStartedRun, runLookupPath, StartAttempts, unknownStart, type StartOutcome } from '../setup/start-attempts.ts';
@@ -19,8 +20,8 @@ import { assertNoSecrets } from '../secrets/detect.ts';
 import { resolveIntentMap, type IntentMapResolution } from '../../../fleet/intent-map-source.ts';
 import { ambiguousMessage, pickInstalledAgent } from '../setup/installed-agent.ts';
 
-/** 'unknown': the factory did not confirm a start, so a run may exist (docs/flow-handoff.md, section 6). */
-export type ArchieRunState = 'queued' | 'running' | 'succeeded' | 'failed' | 'unknown';
+/** The same states as a Flo run (registry/product.ts). */
+export type ArchieRunState = FlowRunState;
 
 export interface ArchieRunRecord {
   sessionId: string;
@@ -37,6 +38,8 @@ export interface ArchieRunRecord {
   intentMap?: { commit: string; version: string; copy: 'vendored' | 'downloaded'; upToDate: boolean };
   submittedAt: string;
   updatedAt: string;
+  /** What the portal knows about the run's age and latest read (fleet/run-watch.ts). */
+  watch?: RunWatch;
 }
 
 export interface ArchieStartResult {
@@ -48,6 +51,8 @@ export interface ArchieStartResult {
   intentMap?: { commit: string; version: string; copy: 'vendored' | 'downloaded'; upToDate: boolean };
   /** The Archie agent id the portal used, when it looked it up on the factory agent list. */
   agentId?: string;
+  /** Keep it on the run's record. */
+  watch?: RunWatch;
 }
 
 export type ArchieRunRead =
@@ -175,6 +180,8 @@ export interface FactoryArchieOptions {
   findInstalled?: boolean;
   /** Starts with no certain outcome. Give it the portal data folder so they survive a restart. */
   startAttempts?: StartAttempts;
+  /** The service token run checks read with, when one is configured (docs/flow-handoff.md, section 7). */
+  serviceToken?: () => string | undefined;
   env?: NodeJS.ProcessEnv;
   /** Resolves the intent map skill sent to Archie; defaults to the latest BeerCanLabs/intent-map main. */
   resolveIntentMap?: () => Promise<IntentMapResolution>;
@@ -380,10 +387,15 @@ export class FactoryArchieRunner {
       send: (key) => this.factory.send(auth.sessionId, grant, 'POST', `/api/v1/agents/${encodeURIComponent(archie)}/wake`,
         { input: { ...input, startKey: key } }, { 'idempotency-key': key }),
     });
-    if (outcome.kind === 'unknown') return { runId: '', state: 'unknown', progress: unknownStart('Archie', again, outcome.again) };
+    if (outcome.kind === 'unknown') {
+      return {
+        runId: '', state: 'unknown', progress: unknownStart('Archie', again, outcome.again),
+        watch: { since: new Date(this.attempts.get(scope)?.at ?? this.now()).toISOString(), scope },
+      };
+    }
     if (outcome.kind === 'found') {
       const runId = String(outcome.run.runId);
-      return { runId, state: 'running', progress: `Archie started in the factory (run ${runId}). The portal found the run an earlier start made.` };
+      return { runId, state: 'running', watch: sawState({ runId, state: '', progress: '' }, String(outcome.run.state ?? 'STARTING'), this.now()), progress: `Archie started in the factory (run ${runId}). The portal found the run an earlier start made.` };
     }
     if (outcome.kind === 'not-sent') {
       return failed('Archie was not started.',
@@ -399,9 +411,10 @@ export class FactoryArchieRunner {
         const err = typeof b.error === 'string' && b.error ? ` ${b.error}` : '';
         return failed(`Archie's run ${runId} in the factory ended ${state}.`, `Archie's run ${runId} in the factory ended ${state}.${err}`, runId);
       }
+      const watch = sawState({ runId, state, progress: '' }, state || 'STARTING', this.now());
       return state === 'QUEUED'
-        ? { runId, state: 'queued', progress: `Archie is queued in the factory (run ${runId}).` }
-        : { runId, state: 'running', progress: `Archie started in the factory (run ${runId}).` };
+        ? { runId, state: 'queued', watch, progress: `Archie is queued in the factory (run ${runId}).` }
+        : { runId, state: 'running', watch, progress: `Archie started in the factory (run ${runId}).` };
     }
     if (res.status === 412 && typeof b.runId === 'string') {
       return failed('Archie could not start.', 'Archie cannot start: a required secret is not bound on the factory.', b.runId);
@@ -419,7 +432,7 @@ export class FactoryArchieRunner {
 
   /** Read a run with the reader's factory authorization. ok false when it cannot be read. */
   async readRun(runId: string, auth: FlowRunAuthorization): Promise<ArchieRunRead> {
-    const grant = this.factory.grant(auth.sessionId);
+    const grant = this.factory.readerGrant(auth);
     if (!grant || !runId) return { ok: false };
     const res = await this.factory.read(auth.sessionId, grant, `/api/v1/runs/${encodeURIComponent(runId)}`);
     if (!res) return { ok: false };
@@ -431,5 +444,30 @@ export class FactoryArchieRunner {
       ...(b.result !== undefined ? { result: b.result } : {}),
       ...(typeof b.error === 'string' ? { error: b.error } : {}),
     };
+  }
+
+  /**
+   * Read an unfinished run and return its record as it is now. `finished` means the run ended: the caller stores its
+   * result from `read`. The record is unchanged when the run could not be read.
+   */
+  async watchRun<T extends WatchedRun>(run: T, auth: FlowRunAuthorization): Promise<{ run: T; finished: boolean; read?: ArchieRunRead }> {
+    let current = run;
+    if (run.state === 'unknown') {
+      const grant = this.factory.readerGrant(auth);
+      const found = grant && await this.attempts.resolve(run.watch?.scope, async (attempt) =>
+        findStartedRun(await this.factory.read(auth.sessionId, grant, runLookupPath(attempt.agentId)), attempt.key));
+      if (!found) return { run, finished: false };
+      const runId = String(found.runId);
+      current = { ...run, runId, state: 'running', progress: `Archie started in the factory (run ${runId}).` };
+    }
+    const read = await this.readRun(current.runId, auth);
+    if (!read.ok) return { run: read.status === 404 ? sawMissing(current, 'Archie', this.now()) : current, finished: false, read };
+    if (!read.state) return { run: current, finished: false, read };
+    const watch = sawState(current, read.state, this.now());
+    if (read.state === 'DONE' || ARCHIE_END_FAILED.has(read.state)) return { run: { ...current, state: 'running', watch }, finished: true, read };
+    if (current.state === 'stuck' && current.watch?.factoryState === read.state) return { run: { ...current, watch }, finished: false, read };
+    const queued = read.state === 'QUEUED';
+    const progress = queued ? `Archie is queued in the factory (run ${current.runId}).` : `Archie is running in the factory (run ${current.runId}, ${read.state}).`;
+    return { run: { ...current, state: queued ? 'queued' : 'running', progress, watch }, finished: false, read };
   }
 }

@@ -1,3 +1,4 @@
+import type { RunWatch } from '../fleet/run-watch.ts';
 import { mkdir, writeFile, rename, rm } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -42,8 +43,11 @@ export interface AppVisibilityRecord {
   rev: boolean;
 }
 
-/** 'unknown': the factory did not confirm a start, so a run may exist (docs/flow-handoff.md, section 6). */
-export type FlowRunState = 'queued' | 'running' | 'succeeded' | 'failed' | 'unknown';
+/**
+ * 'unknown': the factory did not confirm a start, so a run may exist (docs/flow-handoff.md, section 6). 'stuck': too
+ * long in one state. 'lost': the factory no longer knows the run (section 7).
+ */
+export type FlowRunState = 'queued' | 'running' | 'succeeded' | 'failed' | 'unknown' | 'stuck' | 'lost';
 
 export interface FlowRunRecord {
   runId: string;
@@ -60,6 +64,8 @@ export interface FlowRunRecord {
   purpose?: 'onboarding' | 'map-handoff';
   /** An onboarding run's plan (set at start) and Flo's report (read from the full result when the run finished). */
   onboarding?: FlowOnboardingRecord;
+  /** What the portal knows about the run's age and latest read (fleet/run-watch.ts). */
+  watch?: RunWatch;
 }
 
 export interface FlowOnboardingReport {

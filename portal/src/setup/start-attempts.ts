@@ -56,6 +56,14 @@ export class StartAttempts {
     if (this.open.delete(scope)) this.save();
   }
 
+  /** Look again for the run an open attempt started. When it is found the attempt is closed. */
+  async resolve(scope: string | undefined, find: (attempt: StartAttempt) => Promise<Record<string, unknown> | null>): Promise<Record<string, unknown> | null> {
+    const attempt = scope ? this.open.get(scope) : undefined;
+    const run = attempt ? await find(attempt) : null;
+    if (run && scope) this.close(scope);
+    return run;
+  }
+
   /** Runs `job` once for callers that ask for the same start at the same time; they all get its result. */
   once<T>(scope: string, job: () => Promise<T>): Promise<T> {
     const going = this.going.get(scope) as Promise<T> | undefined;

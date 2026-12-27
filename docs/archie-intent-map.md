@@ -166,6 +166,9 @@ recorded as `failed` with the reason, and no map is published.
 | no factory authorization on this session | `failed` | The portal has no factory authorization for you. Sign in with the Agent Factory, then submit the PRD again. |
 | the factory could not be connected to | `failed` | The factory could not be reached, so Archie was not started. Submit the PRD again when it is back. |
 
+An unfinished run is also checked while nobody has a page open, and can become `stuck` or `lost`
+([flow-handoff.md](flow-handoff.md), section 7).
+
 A failed start still opens the session with Archie. The session does not say the PRD was handed to Archie; it shows the failure and a way back to the product
 page to submit the PRD again. The API answers `202` when Archie was started, and `502` when the start
 failed, with the session and the recorded run. A failed run never publishes a map, and never falls back to

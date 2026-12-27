@@ -1,6 +1,7 @@
 // The owner's "Tell Flo to go" panel on a locked epic map (docs/flow-handoff.md, #105).
 // Added by the portal after the map page is rendered, so the shared map renderer stays unchanged.
 
+import { mayStartAgain } from '../fleet/run-watch.ts';
 import { escapeHtml } from '../ui/html.ts';
 import type { MapLock } from './lock.ts';
 
@@ -13,7 +14,7 @@ export function goPanel(opts: {
 }): string {
   const flow = opts.lock.flow;
   const action = `/api/products/${encodeURIComponent(opts.productId)}/maps/${encodeURIComponent(opts.mapId)}/go`;
-  const started = Boolean(flow.runId) && flow.state !== 'failed';
+  const started = !mayStartAgain(flow);
   const waiting = !flow.runId && flow.state !== 'failed' && flow.state !== 'unknown';
   const lines: string[] = [];
   if (waiting) {
@@ -24,7 +25,7 @@ export function goPanel(opts: {
     if (flow.failure) lines.push(`<p class="flow-go-failure" style="color:#b91c1c">${escapeHtml(flow.failure)}</p>`);
   }
   if (!started && opts.canGo) {
-    const label = flow.state === 'failed' || flow.state === 'unknown' ? 'Tell Flo to go again' : 'Tell Flo to go';
+    const label = flow.runId || flow.state === 'failed' || flow.state === 'unknown' ? 'Tell Flo to go again' : 'Tell Flo to go';
     lines.push(`<form method="post" action="${action}"><button type="submit" id="flow-go">${label}</button></form>`);
   } else if (!started) {
     lines.push(`<p class="hint">A team member whose role holds decision authority tells Flo to go.</p>`);

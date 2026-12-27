@@ -69,6 +69,12 @@ export class MapLockStore {
     return found ? structuredClone(found) : null;
   }
 
+  /** Every locked map of a product. */
+  list(productId: string): MapLock[] {
+    this.load(productId);
+    return [...this.locks.values()].filter((lock) => lock.productId === productId).map((lock) => structuredClone(lock));
+  }
+
   isLocked(productId: string, mapId: string): boolean {
     return this.get(productId, mapId) !== null;
   }

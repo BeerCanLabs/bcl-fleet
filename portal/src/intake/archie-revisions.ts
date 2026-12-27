@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { writeDataFileSync } from '../data-folder-write.ts';
 import { join } from 'node:path';
+import { isUnfinished, type RunWatch } from '../fleet/run-watch.ts';
 import type { ArchieRunState } from './factory-archie.ts';
 import type { ArchieEpicMap, ArchieIntentMap } from './archie-result.ts';
 
@@ -25,6 +26,8 @@ export interface ArchieRevisionRecord {
   publishedRevision?: number;
   sentAt: string;
   updatedAt: string;
+  /** What the portal knows about the run's age and latest read (fleet/run-watch.ts). */
+  watch?: RunWatch;
 }
 
 export class ArchieRevisionStore {
@@ -107,7 +110,7 @@ export function publicArchieRevision(r: ArchieRevisionRecord) {
 }
 
 export const revisionPending = (r: ArchieRevisionRecord | null): boolean =>
-  Boolean(r && (r.state === 'queued' || r.state === 'running'));
+  Boolean(r && isUnfinished(r.state));
 
 /** The epic number a stored epic map id names: epic-18 or epic-40-engagement-loop gives 18 or 40. */
 export function epicNumberOfMapId(mapId: string): number | null {
