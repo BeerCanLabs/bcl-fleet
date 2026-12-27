@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findSecrets } from '../src/secrets/detect.ts';
 import { submitSmallWork } from '../src/triage/triage.ts';
+import { parseLimitedYaml } from '../src/limited-yaml.ts';
 import { InMemorySmallWorkStore } from '../src/triage/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 
@@ -177,10 +178,18 @@ const cases: Array<[string, string, unknown, string?]> = [
 for (const [name, path, body, method] of cases) {
   test(`the health check answers in under a second during: ${name}`, { timeout: 30_000 }, async () => {
     const { worst, status } = await slowestHealthDuring(path, body, method);
+    assert.equal(child.exitCode ?? child.signalCode, null, 'the portal stopped');
     assert.ok(worst < LIMIT_MS, `the health check took ${Math.round(worst)} ms`);
     assert.ok(status >= 200 && status < 500, `answered ${status}`);
   });
 }
+
+test('nesting is refused before the parser runs, so the stack is never close to its end', () => {
+  for (const text of [rep('{', 100_000), rep('[', 100_000), rep('- ', 5_000), rep('? ', 5_000), 'a: ' + rep('? ', 5_000), ' '.repeat(400) + 'a: 1']) {
+    assert.throws(() => parseLimitedYaml(text), (err: Error & { cause?: unknown }) => err.message === 'the document nests too deeply' && err.cause === undefined);
+  }
+  assert.deepEqual(parseLimitedYaml('a:\n  - b: [1, {c: 2}]\n'), { a: [{ b: [1, { c: 2 }] }] });
+});
 
 test('several hostile requests at once still leave the health check answering', { timeout: 60_000 }, async () => {
   const all = await Promise.all([

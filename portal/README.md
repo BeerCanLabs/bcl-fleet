@@ -135,7 +135,7 @@ The portal answers every request on one thread, so it bounds the work one reques
 |---|---|
 | Request body | 512 KB, nested at most 64 levels |
 | Small-work title and body | 200 and 8,000 characters, checked before the text is scanned for secret shapes |
-| One YAML document (story, epic, epic map or PRD header) | 128 KB, 5,000 keys and list items, 40 levels, 300 ms of parsing |
+| One YAML document (story, epic, epic map or PRD header) | 128 KB, 5,000 keys and list items, 40 levels, 300 ms of parsing; a source that could nest over 200 levels is refused before it is parsed |
 | One Ready check (`POST /api/products/:id/ready`) | 100 stories, 500 ms of parsing in all |
 | Waiting for the grooming command-line tool to finish writing approvals | 0.8 s |
 

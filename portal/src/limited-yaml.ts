@@ -35,6 +35,32 @@ export class YamlBudget {
   get remaining(): number { return this.left; }
 }
 
+/** Open brackets, or columns of indentation and indicators on one line, before a document counts as nested too deeply. */
+const MAX_SOURCE_NESTING = 200;
+
+/**
+ * Refuses a document whose source could nest deeply, before the parser sees it. The parser calls itself for each level,
+ * and running it close to the end of the stack can stop the whole process, which no error handler can catch. Block
+ * nesting takes at least a column or an indicator (`-`, `?` or `:`) per level, so counting those bounds it. Text in
+ * quotes and comments is counted too; no real document comes near the limit.
+ */
+function assertShallowSource(text: string): void {
+  const tooDeep = () => new YamlLimitError('the document nests too deeply');
+  let open = 0;
+  let onLine = 0;
+  let leading = true;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (c === '\n' || c === '\r') { onLine = 0; leading = true; continue; }
+    if (c === '[' || c === '{') { if (++open > MAX_SOURCE_NESTING) throw tooDeep(); }
+    else if ((c === ']' || c === '}') && open > 0) open--;
+    const blank = c === ' ' || c === '\t';
+    const indicator = c === '-' || c === '?' || c === ':';
+    if (leading && !blank && !indicator) leading = false;
+    if (leading || (indicator && /^\s?$/.test(text[i + 1] ?? ''))) { if (++onLine > MAX_SOURCE_NESTING) throw tooDeep(); }
+  }
+}
+
 const call = new Script('run()');
 
 /** Runs synchronous work with a time limit. Returns null when the time ran out. */
@@ -64,6 +90,7 @@ export function assertWithinLimits(value: unknown, limits: Pick<YamlLimits, 'max
 /** Parses one YAML document within the limits. Throws YamlLimitError when it is over one. */
 export function parseLimitedYaml(text: string, budget?: YamlBudget, limits: YamlLimits = YAML_LIMITS): unknown {
   if (text.length > limits.maxChars) throw new YamlLimitError(`the document is longer than ${limits.maxChars} characters`);
+  assertShallowSource(text);
   const ms = Math.min(limits.maxMs, budget?.remaining ?? limits.maxMs);
   if (ms <= 0) throw new YamlLimitError('the documents in this request take too long to read');
   // The parser compares each new key with every earlier key of the same mapping.
@@ -80,7 +107,7 @@ export function parseLimitedYaml(text: string, budget?: YamlBudget, limits: Yaml
       },
     }) as unknown);
   } catch (err) {
-    if (err instanceof RangeError) throw new YamlLimitError('the document nests too deeply');
+    if (err instanceof RangeError) throw Object.assign(new YamlLimitError('the document nests too deeply'), { cause: err });
     throw err;
   } finally {
     budget?.take(performance.now() - started);
