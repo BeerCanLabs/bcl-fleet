@@ -132,7 +132,7 @@ async function readChecked<T extends { product?: unknown; environment?: unknown 
   return r;
 }
 
-async function writeJson(file: string, value: unknown): Promise<void> {
+export async function writeJson(file: string, value: unknown): Promise<void> {
   assertNoSecrets(value);
   await mkdir(dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;

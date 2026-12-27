@@ -71,7 +71,7 @@ export function cicdNames(env: EnvironmentRecord) {
   };
 }
 
-/** Policy of the AWS build job, which runs repository code: write its own logs and its own output, read nothing. */
+/** Policy of the AWS build job, which runs repository code: write its own logs and its own output, read no file. */
 export function buildRolePolicy(env: EnvironmentRecord): Record<string, unknown> {
   const n = cicdNames(env);
   return {
@@ -79,6 +79,8 @@ export function buildRolePolicy(env: EnvironmentRecord): Record<string, unknown>
     Statement: [
       { Sid: 'Logs', Effect: 'Allow', Action: ['logs:CreateLogGroup', 'logs:CreateLogStream', 'logs:PutLogEvents'], Resource: `arn:aws:logs:${env.region}:${env.account}:log-group:/aws/codebuild/${n.buildProject}*` },
       { Sid: 'BuildOutput', Effect: 'Allow', Action: ['s3:PutObject'], Resource: `arn:aws:s3:::${n.stateBucket}/${UNTRUSTED_PREFIX}/*` },
+      // CodeBuild looks these up before it stores output; they do not list or read anything in the bucket.
+      { Sid: 'BuildOutputBucket', Effect: 'Allow', Action: ['s3:GetBucketAcl', 's3:GetBucketLocation'], Resource: `arn:aws:s3:::${n.stateBucket}` },
     ],
   };
 }

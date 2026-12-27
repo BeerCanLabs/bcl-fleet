@@ -14,3 +14,7 @@ outputs:
     status: { enum: [deployed, rolled-back, failed] }
 errors: [target_unknown, approval_missing, health_check_failed]
 side_effects: [deploys to the declared target; records a deploy result]
+steps:
+  - For a product with an environment record, use the thanos/ commands (docs/thanos-environments.md), not hand-written AWS calls, so names, owners and records stay right.
+  - Pull requests take turns in the one test environment. Deploy a pull request with node thanos/cli.ts deploy --pr <n> --take-turn. When Tessa has reported on that version, pass or fail, release it (node thanos/cli.ts turn release --product <product> --pr <n> --sha <sha>). Never use --ignore-turn unless a person asks for it.
+  - If node thanos/cli.ts cicd --product <product> --status reports the CI/CD job as outdated, run cicd --create again with approval.

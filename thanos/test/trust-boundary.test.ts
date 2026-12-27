@@ -66,7 +66,7 @@ test('AWS: the job that builds repository code has no deploy role, no secret and
   // The build role: its own logs, and writing its own output under one prefix. Nothing else.
   const buildRole = build.serviceRole.split('/').pop()!;
   const policy = JSON.parse(f.opt(f.find('iam', 'put-role-policy').find((c) => f.opt(c, '--role-name') === buildRole)!, '--policy-document')) as { Statement: Array<{ Action: string[]; Resource: string | string[] }> };
-  assert.deepEqual([...new Set(policy.Statement.flatMap((s) => s.Action))].sort(), ['logs:CreateLogGroup', 'logs:CreateLogStream', 'logs:PutLogEvents', 's3:PutObject']);
+  assert.deepEqual([...new Set(policy.Statement.flatMap((s) => s.Action))].sort(), ['logs:CreateLogGroup', 'logs:CreateLogStream', 'logs:PutLogEvents', 's3:GetBucketAcl', 's3:GetBucketLocation', 's3:PutObject']);
   assert.equal(policy.Statement.find((s) => s.Action.includes('s3:PutObject'))!.Resource, 'arn:aws:s3:::bcl-notes-test-fleet-state/untrusted-builds/*');
 });
 

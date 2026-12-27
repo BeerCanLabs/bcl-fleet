@@ -12,6 +12,9 @@
 //     without it, deploy refuses to replace a version under test unless --ignore-turn is given
 //   node thanos/cli.ts turn show --product <id>
 //   node thanos/cli.ts turn release --product <id> --pr <n> --sha <40 hex>      (QA has finished with this version)
+//   node thanos/cli.ts preview config --product <id> [--enable | --disable] [--max <n>] [--max-age-hours <n>]      (off by default)
+//   node thanos/cli.ts preview up --product <id> --pr <n> --sha <40 hex> [--build-dir <dir> | --image <image>] [--repo <owner/repo>] [--allow-real-cloud]
+//   node thanos/cli.ts preview list|down|sweep --product <id> [--pr <n>] [--repo <owner/repo>] [--allow-real-cloud]
 //   node thanos/cli.ts deployment --product <id> [--refresh]      (--refresh first reads the record a CI/CD job wrote)
 //   node thanos/cli.ts cicd --product <id> [--out <dir>] [--create [--repo <owner/repo>] [--branch <name>] [--allow-real-cloud] | --status] [on create: --github-app-id <id> --github-key-secret <secret> [--github-installation-id <id>]]
 //   in a CI/CD job deploy also takes --job-identity (use the job's own cloud identity) and --publish (write the record to the state bucket)
@@ -31,6 +34,7 @@ import { ciContext } from './ci-context.ts';
 import { pushVerifiedImage, readBuild } from './handoff.ts';
 import { fetchDeployment, publishDeployment } from './publish.ts';
 import { assertNoOtherTurn, deployInTurn, turnStore } from './deploy-in-turn.ts';
+import { assertNoPreviews, listPreviews, previewDown, previewSettings, previewSweep, previewUp, pullClosed, setPreviewSettings } from './previews.ts';
 import { DEFAULT_TEST_MINUTES, DEFAULT_WAIT_MINUTES, isActive, releaseTurn, type Turn } from './turns.ts';
 import { defaultStateDir, readDeployment, readEnvironment, readInfra, validateEnvironment, writeEnvironment, type DeploymentRecord, type EnvironmentRecord } from './record.ts';
 
@@ -152,6 +156,7 @@ async function main(): Promise<number> {
   }
   if (cmd === 'destroy') {
     const env = await loadEnvironment(stateDir, need('product'));
+    if (env.cloud === 'local' || flags.get('allow-real-cloud') === true) await assertNoPreviews(stateDir, env);
     await destroy(stateDir, env, { allowRealCloud: flags.get('allow-real-cloud') === true });
     const job = env.cloud === 'local' ? undefined : await readCicdJob(stateDir, env.product);
     out({ destroyed: `${env.product}/${env.environment}`, cloud: env.cloud, ...(job ? { note: `the CI/CD job ${job.job} and its roles are not part of the infrastructure and still exist` } : {}) });
@@ -188,6 +193,31 @@ async function main(): Promise<number> {
     const r = await deploy(input);
     if (publish) await publishDeployment(stateDir, env);
     return report(r);
+  }
+  if (cmd === 'preview') {
+    const env = await loadEnvironment(stateDir, need('product'));
+    const allowRealCloud = flags.get('allow-real-cloud') === true;
+    const repo = flag('repo');
+    if (sub === 'config') {
+      const [on, off] = [flags.get('enable') === true, flags.get('disable') === true];
+      if (on && off) { console.error('give --enable or --disable, not both'); return 2; }
+      const change = { ...(on || off ? { enabled: on } : {}), ...(flag('max') ? { max: Number(flag('max')) } : {}), ...(flag('max-age-hours') ? { maxAgeHours: Number(flag('max-age-hours')) } : {}) };
+      out(Object.keys(change).length ? await setPreviewSettings(stateDir, env.product, change) : await previewSettings(stateDir, env.product));
+      return 0;
+    }
+    if (sub === 'list') { out(await listPreviews(stateDir, env)); return 0; }
+    if (sub === 'up') {
+      const [pr, sha] = [Number(need('pr')), need('sha')];
+      return report(await previewUp({ stateDir, env, pr, sha, buildDir: flag('build-dir') ? resolve(flag('build-dir')!) : undefined, image: flag('image'), allowRealCloud, superseded: repo ? () => pullMovedOn(repo, pr, sha) : undefined }));
+    }
+    if (sub === 'down') { const pr = Number(need('pr')); await previewDown({ stateDir, env, pr, allowRealCloud }); out({ removed: pr }); return 0; }
+    if (sub === 'sweep') {
+      const r = await previewSweep({ stateDir, env, allowRealCloud, isClosed: repo ? pullClosed(repo) : undefined });
+      out(r);
+      return r.failed.length ? 1 : 0;
+    }
+    console.error('usage: node thanos/cli.ts preview config|up|list|down|sweep ...');
+    return 2;
   }
   if (cmd === 'turn') {
     const env = await loadEnvironment(stateDir, need('product'));
@@ -250,7 +280,7 @@ async function main(): Promise<number> {
     out(items);
     return items.every((i) => i.state === 'ready') ? 0 : 1;
   }
-  console.error('usage: node thanos/cli.ts env set|env show|check|plan|apply|destroy|deploy|deploy-build|turn|deployment|cicd|readiness ...');
+  console.error('usage: node thanos/cli.ts env set|env show|check|plan|apply|destroy|deploy|deploy-build|turn|preview|deployment|cicd|readiness ...');
   return 2;
 }
 

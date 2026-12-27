@@ -115,6 +115,21 @@ and `terraform.tfstate.backup`; delete them when the move is confirmed. If state
 and says so. On a machine that has neither, he refuses, because Terraform would otherwise report success and leave
 everything running.
 
+### Defaults to decide before real data
+
+The stack is made for test environments: cheap, and quick to remove. These defaults are not right for an environment
+with real users or data. They are the owner's choice, and are not changed by Thanos. Costs are estimates from list
+prices in us-east-1 and us-central1; check them before deciding.
+
+| Default | Where | Options | Added cost |
+|---|---|---|---|
+| The app answers plain HTTP on port 8080, open to the internet | AWS (Cloud Run has HTTPS) | a. Allow only named addresses in the app's security group. b. Put a load balancer with a free ACM certificate in front, and accept app traffic only from it; needs a domain name. | a. None. b. About $16 to $25 a month per environment |
+| The database can be deleted with the stack; no final snapshot | AWS, GCP | Turn on deletion protection, and on AWS keep a final snapshot. `destroy` then needs a separate step first, on purpose. | Protection: none. Snapshot: about $0.10 per GB a month |
+| Backups: 1 day on AWS, off on GCP | AWS, GCP | Keep 7 to 35 days, with point-in-time recovery on GCP | AWS: none up to the size of the database, then about $0.10 per GB a month. GCP: about $0.08 per GB a month, and logs |
+
+A simple way to apply them is a second kind of environment (for example `--profile production`) next to today's, so test
+environments and previews stay cheap.
+
 Infrastructure is described as code:
 
 - AWS: a CloudFormation template generated for the product and environment (`thanos/templates/aws.ts`).
@@ -193,7 +208,8 @@ be able to create them for a product environment.
   - **AWS:** two CodeBuild projects, described under "The trust boundary" below, and an EventBridge rule
     `<prefix>-deploy` that starts the second when the first succeeds.
     - `<prefix>-build` takes its source from `--repo` and builds pull requests and pushes to `--branch` (default
-      `main`). Its role `<prefix>-build` may write its own logs and its own output, and nothing else.
+      `main`). Its role `<prefix>-build` may write its own logs and its own output, and look up where the output bucket
+      is. It can read no file.
     - `<prefix>-deploy` has no source and no webhook. Its role `<prefix>-codebuild` may, only for this product
       environment: read the records of the build project, push to and pull from the product's ECR repository, read
       and write the product's state bucket, update the product's ECS service and register its task definition, pass
@@ -400,6 +416,61 @@ keeps the environment while she tests it, and other versions wait.
 
 On AWS a waiting deploy job is billed as build time, about $0.30 an hour for the small build machine.
 
+### 5b. A preview for each pull request (design; off by default)
+
+Turns (5a) make pull requests safe, one at a time. Previews let several be tested at once: each pull request gets an
+environment of its own.
+
+**What a preview is.** Another environment of the same product, named `pr-<number>`, made with the same stack, the same
+names, the same ownership checks and the same records as any environment. So `apply`, `deploy` and `destroy` need no
+second version, and Tessa can already test one: `environment-cli.ts --environment pr-<number>`.
+
+**Setting.** `node thanos/cli.ts preview config --product <id> --enable [--max <n>] [--max-age-hours <n>]`, kept in
+`environments/<product>/previews.json`. Without that file, or with `--disable`, no preview is created. Existing ones can
+still be listed and removed.
+
+**Naming.** Resources are `bcl-<product>-pr-<number>`, cut with a hash like every name (section 2), and carry the owner
+`<product>/pr-<number>`. A product whose own environment is called `pr-<number>` cannot use previews.
+
+**The database.** Each preview has its own database server, created empty with its own password; the app creates its
+tables, as on any first deploy. No data is copied from another environment. The alternative, one shared server with a
+database per preview, is cheaper and about ten minutes faster to start, but one pull request's code could then slow down
+or fill the server of all others, and creating databases needs an administrator password in the deploy path. Choose it
+later if start time matters more.
+
+**Cost limits.** On AWS a preview is one `db.t4g.micro` database, one small Fargate task and one public address:
+roughly **$0.04 an hour, $0.90 a day** (an estimate from us-east-1 list prices; check it against current prices).
+
+| Limit | Default | Range |
+|---|---|---|
+| Previews at once (`--max`) | 2, so about $1.80 a day at most | 1 to 10 |
+| Age (`--max-age-hours`), from creation; a new commit does not extend it | 24 | 1 to 168 |
+
+The count is kept in one record in the state bucket of the product's main environment (`previews/<environment>.json`),
+changed with the conditional writes of section 5a. A place is reserved **before** anything is created and freed only
+**after** everything is deleted, so a preview that failed halfway still counts, because it can still cost money. Each
+preview has its own VPC, and AWS allows 5 per region unless the quota is raised, counting the VPCs of other products.
+
+**Cleanup.** `preview down --pr <n>` removes one. `preview sweep` removes those past their age and, when Thanos's GitHub
+App can say so, those whose pull request is closed; it exits 1 if any could not be removed. `preview up` sweeps old ones
+itself when all places are taken. `destroy` refuses to remove the main environment while previews exist, because the
+list of them would go with it.
+
+**Who creates it.** Thanos, with his own credential, not the CI/CD deploy job: creating a stack needs permission to
+create roles, networks and databases, which the deploy job must not have. The image comes from the deploy job, which
+stores every checked pull request build in the product's image store (section 4a) before it waits for its turn.
+`preview up` finds it there by commit and runs it by digest.
+
+**What works now, and what remains.** `preview config`, `up`, `down`, `list` and `sweep` work on the local fake and on
+AWS (AWS with stand-in tools only, not yet in a real account). Remaining:
+
+1. Nothing starts `preview up` or `preview sweep` by itself. The harness has to run `up` when a build finishes and
+   `sweep` on a schedule, at least hourly. **Until a scheduled sweep exists, a preview past its age keeps running.**
+2. With previews on, the deploy job still also deploys pull requests to the main test environment, in turns.
+3. Google Cloud is refused: pull requests are not built there yet (section 4a), and environments in one project share
+   the default VPC's private services connection, which has to hold the ranges of all of them.
+4. Tessa's run does not choose `pr-<number>` by itself; the caller passes `--environment`.
+
 ## 6. How Tessa picks up that URL
 
 `node qa/src/environment-cli.ts --product <product> --story <story.md> --repo <org/repo> --pr <n> --head-sha <sha>`
@@ -498,6 +569,15 @@ Built to sections 4a, 4b and 4c, and run on the build machine:
   failed deploy posted `failure` and updated the same comment; with no GitHub credentials the deploy was recorded
   and the result said the pull request was not posted and why. Not yet posted on a real pull request with
   Thanos's GitHub App.
+
+## Deployment safety build (December 27, 2026)
+
+Sections 2, 3, 4a, 5a and 5b were built and checked with stand-in tools only; nothing was created in a real account.
+`thanos/test/trust-boundary.test.ts` and `handoff.test.ts` cover 4a, `own-resources.test.ts` 2 and 3, `turns.test.ts` 5a
+and `previews.test.ts` 5b. Outside the test suite, the real AWS CLI was run against a local stand-in server for
+`cicd --create` and for the turn record, `crane` against a local registry, and Terraform for moving state between
+backends. Not checked: the webhook and rule in a real AWS account, CodeBuild's record of a real pull request build, and
+the Terraform for GCP with its providers.
 
 ## What is verified
 
