@@ -16,6 +16,7 @@ import { thanosGitHubToken } from '../src/pr-post.ts';
 import { findSecretKinds, scrub } from '../src/secrets.ts';
 import { awsTemplate } from '../templates/aws.ts';
 import type { Exec, ExecResult } from '../src/exec.ts';
+import { cpuTime } from './cpu-time.ts';
 
 const SHA = 'e'.repeat(40);
 const tmp = () => mkdtempSync(join(tmpdir(), 'thanos-trust-'));
@@ -201,7 +202,10 @@ test('JWT detection takes linear time and still finds and redacts tokens', () =>
     assert.ok(!scrub(t).includes('b'.repeat(20)), t);
   }
   for (const t of ['eyJ' + 'a'.repeat(9) + '.' + 'b'.repeat(20) + '.' + 'c'.repeat(20), 'xeyJ' + 'a'.repeat(20) + '.' + 'b'.repeat(20) + '.' + 'c'.repeat(20), 'eyJ' + 'a'.repeat(20) + '.' + 'b'.repeat(20)]) assert.ok(!findSecretKinds(t).includes('jwt'), t);
-  const time = (n: number) => { const s = '-eyJaaaaaaaaaaaa'.repeat(n); const t0 = performance.now(); findSecretKinds(s); scrub(s); return performance.now() - t0; };
-  time(100);
-  assert.ok(time(40_000) < 1500, 'a long run of token starts is scanned once');
+  const time = (n: number, runs: number) => { const t = '-eyJaaaaaaaaaaaa'.repeat(n); return cpuTime(() => { findSecretKinds(t); scrub(t); }, runs); };
+  // First, so slow code fails here and not minutes later.
+  const first = time(20_000, 1);
+  assert.ok(first < 1000, 'took ' + first.toFixed(1) + ' ms of CPU time');
+  const growth = time(40_000, 5) / time(5_000, 5);
+  assert.ok(growth < 20, '8 times the text took ' + growth.toFixed(1) + ' times as long');
 });

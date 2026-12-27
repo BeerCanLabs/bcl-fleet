@@ -23,6 +23,7 @@ node thanos/cli.ts deploy --product notes --sha <40 hex> --build-dir thanos/samp
 node thanos/cli.ts readiness --product notes      # honest Thanos and Tessa readiness
 node thanos/cli.ts destroy --product notes        # waits until everything is gone, then clears the records
 node --test thanos/test/*.test.ts
+portal/node_modules/.bin/tsc -p thanos/tsconfig.json   # type check; needs npm install --prefix portal first
 ```
 
 State lives in `--state-dir` (or `BCL_FLEET_STATE_DIR`, default `.bcl-fleet-state/`). Records hold credential
