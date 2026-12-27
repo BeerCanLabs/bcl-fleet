@@ -5,7 +5,7 @@ import { THANOS_CLOUD_CREDENTIALS } from './definition.ts';
 import { envBudget } from './factory.ts';
 import { approvedModels } from './setup-checks.ts';
 import { AGENT_TOKENS_MISSING } from './portal.ts';
-import { REVIEWER_LOGIN_ENV, reviewerLoginMissing } from './reviewer-login.ts';
+import { REVIEWER_LOGIN_ENV, REVIEWER_LOGIN_ROLES, reviewerLoginMissing } from './reviewer-login.ts';
 import { assertNoSecrets } from './secrets.ts';
 import { referenceNames } from './cloud.ts';
 import type {
@@ -81,14 +81,14 @@ export function planFleet(opts: {
     if (role.env.includes('SDLC_FLEET_CONFIG')) env.SDLC_FLEET_CONFIG = configText;
     if (role.env.includes('SDLC_JUROR_ID')) env.SDLC_JUROR_ID = `${answers.company}-juror`;
 
-    if (role.role === 'flow') {
-      // A login given now wins; else what is on Flo stays; else the one given to an earlier run is put back.
-      const onFlo = (liveAgent?.policy.env as Record<string, string> | undefined)?.[REVIEWER_LOGIN_ENV]?.trim();
-      const login = opts.reviewerLogin ?? (onFlo ? undefined : answers.reviewerLogin);
+    if (Object.hasOwn(REVIEWER_LOGIN_ROLES, role.role)) {
+      // A login given now wins; else what is on the agent stays; else the one given to an earlier run is put back.
+      const onAgent = (liveAgent?.policy.env as Record<string, string> | undefined)?.[REVIEWER_LOGIN_ENV]?.trim();
+      const login = opts.reviewerLogin ?? (onAgent ? undefined : answers.reviewerLogin);
       if (login) env[REVIEWER_LOGIN_ENV] = login;
-      checks.push(login || onFlo
-        ? { id: 'reviewer-login', status: 'ok', detail: `${id} counts ${login ?? onFlo} as the reviewer` }
-        : { id: 'reviewer-login', status: 'warn', detail: reviewerLoginMissing(id) });
+      checks.push(login || onAgent
+        ? { id: 'reviewer-login', status: 'ok', detail: `${id} counts ${login ?? onAgent} as the reviewer` }
+        : { id: 'reviewer-login', status: 'warn', detail: reviewerLoginMissing(role.role, id) });
     }
 
     const budget = envBudget(Object.entries(env).map(([name, value]) => ({ name, value })));

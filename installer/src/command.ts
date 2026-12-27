@@ -15,7 +15,7 @@ import { companyOf } from '../../fleet/company.ts';
 import { factoryCliKeychainKey, factoryCliSavedKey, savedSessionStored, savedSignInCandidates } from '../../fleet/auth.ts';
 import { agentId, planFleet, renderPlan, selectedRoles } from './plan.ts';
 import { collectAnswers, parseAnswers, type PromptIo } from './prompts.ts';
-import { renderReviewerLogin, REVIEWER_LOGIN_ENV, reviewerLoginIssue } from './reviewer-login.ts';
+import { renderReviewerLogin, REVIEWER_LOGIN_ENV, REVIEWER_LOGIN_ROLES, reviewerLoginIssue } from './reviewer-login.ts';
 import { redact } from './secrets.ts';
 import { loadRecord, loadSavedDefinition, saveDefinition, saveRecord, saveSnapshot } from './store.ts';
 import { renderStatus, statusFleet } from './status.ts';
@@ -253,7 +253,7 @@ async function setupReport(transport: FactoryTransport, company: string, definit
   agents: Array<{ id: string; name: string; model?: string }>;
   /** Skill ids Thanos has on the factory now. */
   thanosSkills: string[];
-  reviewerLogin: string | null;
+  reviewerLogins: Record<string, string | null>;
 }> {
   const ids = definition.roles.map((r) => agentId(company, r.role));
   const { live } = await readLive(transport, ids);
@@ -268,10 +268,16 @@ async function setupReport(transport: FactoryTransport, company: string, definit
   const earlier = await findEarlierAgents(transport, company);
   const lines = ['Fleet agents:'];
   for (const a of agents) lines.push(`  ${a.model ? 'ok     ' : 'no model'}  ${a.name}  ${a.id}  model ${a.model ?? '(none)'}`);
-  const floId = agentId(company, 'flow');
-  const login = (live.agents[floId]?.policy.env as Record<string, string> | undefined)?.[REVIEWER_LOGIN_ENV]?.trim();
-  const text = `${lines.join('\n')}\n${renderEarlier(earlier)}${renderFinley(finley)}${renderReviewerLogin(floId, login)}`;
-  return { finley, text, agents, thanosSkills, reviewerLogin: login ?? null };
+  const reviewerLogins: Record<string, string | null> = {};
+  let loginLines = '';
+  for (const role of Object.keys(REVIEWER_LOGIN_ROLES)) {
+    const id = agentId(company, role);
+    const login = (live.agents[id]?.policy.env as Record<string, string> | undefined)?.[REVIEWER_LOGIN_ENV]?.trim();
+    reviewerLogins[role] = login || null;
+    loginLines += renderReviewerLogin(role, id, login);
+  }
+  const text = `${lines.join('\n')}\n${renderEarlier(earlier)}${renderFinley(finley)}${loginLines}`;
+  return { finley, text, agents, thanosSkills, reviewerLogins };
 }
 
 /** Open steps for skill registrations and adoptions the factory refused (for example a version not yet approved). */
@@ -476,7 +482,7 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   report.thanosCloudCredentials = thanosCreds;
   const setup = await setupReport(transport, answers.company, definition);
   const refused = refusedSkillLines(applied.steps);
-  report.setup = { finley: setup.finley, agents: setup.agents, reviewerLogin: setup.reviewerLogin };
+  report.setup = { finley: setup.finley, agents: setup.agents, reviewerLogins: setup.reviewerLogins };
   report.cloud = cloud;
   // A missing model is an open step for guided setup (plan.ts), not a failed install.
   code = setupExit(code, setup.finley);
@@ -571,7 +577,7 @@ async function statusCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: Comm
     if (verify.status !== 'passed') code = EXIT.verify;
   }
   const setup = await setupReport(transport, record.company, definition);
-  payload.setup = { finley: setup.finley, agents: setup.agents, reviewerLogin: setup.reviewerLogin };
+  payload.setup = { finley: setup.finley, agents: setup.agents, reviewerLogins: setup.reviewerLogins };
   if (!o.json) out(io, `\n${setup.text}`);
   if ((setup.finley.status !== 'available' || setup.agents.some((a) => !a.model)) && code === EXIT.ok) code = EXIT.check;
   payload.agentsRunning = running;

@@ -72,3 +72,53 @@ test('the one command takes the login from fleet.json', async () => {
     assert.match(lines.join('\n'), /Reviewer login: acme-rev\[bot\]/);
   });
 });
+
+// Rev records an epic review only from a report by the reviewer login, so Rev needs it too.
+const revLogin = (f: FakeFactory) => (f.agents.get('acme-rev')!.policy.env as Record<string, string>).FLEET_REVIEWER_LOGIN;
+
+test('the given login is set on Rev as well as Flo, from the flag, the answers file and fleet.json', async () => {
+  await withFactory({}, async (factory) => {
+    const ctx = context();
+    await fleet(factory, ctx, 'install', '--yes', '--reviewer-login', 'acme-rev[bot]');
+    assert.deepEqual([floLogin(factory), revLogin(factory)], ['acme-rev[bot]', 'acme-rev[bot]']);
+  });
+  await withFactory({}, async (factory) => {
+    const file = join(tempHome(), 'answers.json');
+    writeFileSync(file, JSON.stringify({ ...sampleAnswers, reviewerLogin: 'acme-rev[bot]' }));
+    await fleet(factory, context(), 'install', '--yes', '--answers', file);
+    assert.equal(revLogin(factory), 'acme-rev[bot]');
+  });
+  await withFactory({}, async (factory) => {
+    await installFleet({
+      factoryUrl: factory.url, token: 'test-token', env: { BCL_FLEET_HOME: tempHome() },
+      fleet: { reviewerLogin: 'acme-rev[bot]' }, io: { say: () => {}, err: () => {} },
+    });
+    assert.equal(revLogin(factory), 'acme-rev[bot]');
+  });
+});
+
+for (const [who, missing] of [['flow', 'acme-flow'], ['rev', 'acme-rev']] as const) {
+  test(`plan, install, status and verify report it missing on ${who} alone`, async () => {
+    await withFactory({}, async (factory) => {
+      const ctx = context();
+      await fleet(factory, ctx, 'install', '--yes', '--reviewer-login', 'acme-rev[bot]');
+      // Removed on the factory from one of the two.
+      const { FLEET_REVIEWER_LOGIN: _gone, ...rest } = factory.agents.get(missing)!.policy.env as Record<string, string>;
+      factory.agents.get(missing)!.policy.env = rest;
+      const other = missing === 'acme-flow' ? 'acme-rev' : 'acme-flow';
+      const says = new RegExp(`FLEET_REVIEWER_LOGIN is not set on ${missing}`);
+      const not = new RegExp(`FLEET_REVIEWER_LOGIN is not set on ${other}`);
+      for (const args of [['status'], ['status', '--verify', '--yes']]) {
+        const r = await fleet(factory, ctx, ...args);
+        assert.match(r.out, says, args.join(' '));
+        assert.doesNotMatch(r.out, not);
+      }
+      const fresh = context();
+      const planned = await fleet(factory, fresh, 'install', '--plan-only');
+      assert.match(planned.out, says);
+      assert.doesNotMatch(planned.out, not);
+      const installed = await fleet(factory, fresh, 'install', '--yes');
+      assert.match(installed.out, new RegExp(`Reviewer login: FLEET_REVIEWER_LOGIN is not set on ${missing}`));
+    });
+  });
+}

@@ -4,7 +4,7 @@
 import type { FactoryTransport } from './factory.ts';
 import { agentId } from './plan.ts';
 import { AGENT_TOKENS_MISSING } from './portal.ts';
-import { REVIEWER_LOGIN_ENV, reviewerLoginMissing } from './reviewer-login.ts';
+import { REVIEWER_LOGIN_ENV, REVIEWER_LOGIN_ROLES, reviewerLoginMissing } from './reviewer-login.ts';
 import type { Answers, FleetDefinition } from './types.ts';
 
 export interface VerifyCheck {
@@ -113,10 +113,12 @@ export async function verifyFleet(opts: {
   }
 
   const warnings: string[] = [AGENT_TOKENS_MISSING];
-  if (ids.flow) {
-    const policy = await opts.transport.request('GET', `/api/v1/agents/${encodeURIComponent(ids.flow)}/policy?include=revision`).catch(() => undefined);
+  for (const role of Object.keys(REVIEWER_LOGIN_ROLES)) {
+    const id = ids[role];
+    if (!id) continue;
+    const policy = await opts.transport.request('GET', `/api/v1/agents/${encodeURIComponent(id)}/policy?include=revision`).catch(() => undefined);
     const env = (policy?.body as { env?: Record<string, string> } | undefined)?.env;
-    if (policy?.status === 200 && !env?.[REVIEWER_LOGIN_ENV]?.trim()) warnings.push(reviewerLoginMissing(ids.flow));
+    if (policy?.status === 200 && !env?.[REVIEWER_LOGIN_ENV]?.trim()) warnings.push(reviewerLoginMissing(role, id));
   }
   return { status: checks.every((c) => c.status === 'pass') ? 'passed' : 'failed', checks, warnings };
 }

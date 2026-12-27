@@ -473,16 +473,19 @@ warning before they write. Add the entry again on the factory after the upgrade.
 
 ### The reviewer's GitHub login
 
-Flo's merge gate accepts an approval only from the reviewer it is told about: `FLEET_REVIEWER_LOGIN` on Flo's agent,
-or `review.reviewer_login` in a repo's `sdlc.yaml`. With neither it holds every merge. The login is usually that of
-Rev's GitHub App, such as `acme-rev[bot]`, which is known once the app exists.
+Two agents need to know who the reviewer is: Flo's merge gate accepts an approval only from that login, and Rev
+records an epic review only from a report by it. Each reads `FLEET_REVIEWER_LOGIN` on its own agent, or
+`review.reviewer_login` in a repo's `sdlc.yaml`. With neither, Flo holds every merge and Rev records nothing. The
+login is usually that of Rev's GitHub App, such as `acme-rev[bot]`, which is known once the app exists.
 
 - Give it with `--reviewer-login` on `factory fleet install` or `upgrade`, as `reviewerLogin` in an `--answers` file,
   or as `reviewerLogin` in the optional `fleet.json` for `node fleet/cli.ts`. The installer asks no question for it
   and never works it out.
-- A login given to a run replaces the one on Flo. Otherwise the one on Flo is left as it is.
-- While Flo has none, the plan has a `warn reviewer-login` check, and the install, upgrade, status and verification
-  reports say so. The installer cannot read a repo's `sdlc.yaml`, and this does not change the exit code.
+- A login given to a run is set on both agents and replaces what is there. Otherwise what an agent has is left as it
+  is.
+- While either has none, the plan has a `warn reviewer-login` check for that agent, and the install, upgrade, status
+  and verification reports say so. The installer cannot read a repo's `sdlc.yaml`, and this does not change the exit
+  code.
 
 ### Regenerating the content lock after a version bump
 
