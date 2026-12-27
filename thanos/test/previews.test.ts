@@ -18,7 +18,7 @@ const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
 const HOUR = 3_600_000;
 const local = (product = 'notes') => validateEnvironment({ product, cloud: 'local', environment: 'test' }).record!;
-const aws = validateEnvironment({ product: 'notes', cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'test', credentialRef: 'aws-default' }).record!;
+const aws = validateEnvironment({ product: 'notes', cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'test', credentialRef: 'aws-default', allowedFrom: '203.0.113.0/24' }).record!;
 const real = { allowRealCloud: true };
 const ok = (stdout = '{}'): ExecResult => ({ code: 0, stdout, stderr: '', missing: false });
 const no = (stderr: string): ExecResult => ({ code: 255, stdout: '', stderr, missing: false });

@@ -1,9 +1,9 @@
 // Thanos command line (docs/thanos-environments.md).
-//   node thanos/cli.ts env set --product <id> --cloud aws|gcp|local [--account <id>] [--region <r>] --environment <name> --credential-ref <ref> [--state-dir <dir>]
+//   node thanos/cli.ts env set --product <id> --cloud aws|gcp|local [--account <id>] [--region <r>] --environment <name> --credential-ref <ref> [--allow-from <address or range>,...] [--profile test|production] [--state-dir <dir>]
 //   node thanos/cli.ts env show --product <id>
 //   node thanos/cli.ts check --product <id>
 //   node thanos/cli.ts plan --product <id>
-//   node thanos/cli.ts apply --product <id> [--allow-real-cloud]
+//   node thanos/cli.ts apply --product <id> [--allow-delete] [--allow-real-cloud]      (--allow-delete: production only, turns deletion protection off before destroy)
 //   node thanos/cli.ts destroy --product <id> [--allow-real-cloud]
 //   node thanos/cli.ts deploy --product <id> --sha <40 hex> [--build-dir <dir> | --image <image>] [--pr <n>] [--allow-real-cloud]
 //   node thanos/cli.ts deploy-build --product <id> --build-id <id> --build-project <name> [--repo <owner/repo>] [--branch <name>] --allow-real-cloud
@@ -36,7 +36,7 @@ import { fetchDeployment, publishDeployment } from './publish.ts';
 import { assertNoOtherTurn, deployInTurn, turnStore } from './deploy-in-turn.ts';
 import { assertNoPreviews, listPreviews, previewDown, previewSettings, previewSweep, previewUp, pullClosed, setPreviewSettings } from './previews.ts';
 import { DEFAULT_TEST_MINUTES, DEFAULT_WAIT_MINUTES, isActive, releaseTurn, type Turn } from './turns.ts';
-import { defaultStateDir, readDeployment, readEnvironment, readInfra, validateEnvironment, writeEnvironment, type DeploymentRecord, type EnvironmentRecord } from './record.ts';
+import { defaultStateDir, inboundProblem, readDeployment, readEnvironment, readInfra, keepChoices, validateEnvironment, writeEnvironment, type DeploymentRecord, type EnvironmentRecord } from './record.ts';
 
 const argv = process.argv.slice(2);
 const flags = new Map<string, string | true>();
@@ -118,6 +118,7 @@ async function main(): Promise<number> {
       product: need('product'), cloud, account: flag('account') ?? (cloud === 'local' ? 'local' : ''),
       region: flag('region') ?? (cloud === 'local' ? 'local' : ''), environment: need('environment'),
       credentialRef: flag('credential-ref') ?? (cloud === 'local' ? 'local' : ''), stack: flag('stack') ?? 'database-website',
+      allowedFrom: flag('allow-from') ?? '', profile: flag('profile') ?? '',
     });
     if (!record) { console.error(errors.join('\n')); return 2; }
     // Do not strand infrastructure: moving a product to another cloud, account or environment needs the old one destroyed first.
@@ -129,8 +130,10 @@ async function main(): Promise<number> {
         return 1;
       }
     }
-    await writeEnvironment(stateDir, record);
-    out({ recorded: record, stateDir });
+    const kept = await keepChoices(stateDir, record);
+    await writeEnvironment(stateDir, kept);
+    const note = inboundProblem(kept);
+    out({ recorded: kept, stateDir, ...(note ? { note } : {}) });
     return 0;
   }
   if (cmd === 'env' && sub === 'show') {
@@ -151,7 +154,7 @@ async function main(): Promise<number> {
     return p.failed ? 1 : 0;
   }
   if (cmd === 'apply') {
-    out(await apply(stateDir, await loadEnvironment(stateDir, need('product')), { allowRealCloud: flags.get('allow-real-cloud') === true }));
+    out(await apply(stateDir, await loadEnvironment(stateDir, need('product')), { allowRealCloud: flags.get('allow-real-cloud') === true, allowDelete: flags.get('allow-delete') === true }));
     return 0;
   }
   if (cmd === 'destroy') {

@@ -7,7 +7,7 @@ import { resolveCredentialAsync, credentialChildEnv, type ResolvedCredential } f
 import { run, runUnscrubbedStdout, type Exec, type ExecResult } from './exec.ts';
 import { localApply, localAssertOwner, localDestroy, localPlan, LOCAL_RESOURCES } from './local.ts';
 import { assertOwner, readBucket, readRunService, readStack, type Cli, type Owner } from './ownership.ts';
-import { clearRecords, earlierNames, namesOf, readEnvironment, readInfra, withNames, writeInfra, type EnvironmentRecord, type InfraRecord, type InfraStatus, type ResourceNames } from './record.ts';
+import { clearRecords, earlierNames, inboundProblem, namesOf, readEnvironment, readInfra, withNames, writeInfra, type EnvironmentRecord, type InfraRecord, type InfraStatus, type ResourceNames } from './record.ts';
 import { scrub } from './secrets.ts';
 import { awsPlannedResources, awsTemplate } from '../templates/aws.ts';
 import { gcpBackend, gcpPlannedResources, gcpTerraform } from '../templates/gcp.ts';
@@ -93,17 +93,17 @@ function firstLine(s: string): string {
   return (err >= 0 ? lines.slice(err, err + 2).join(' ') : lines.slice(-1)[0] ?? '').slice(0, 300);
 }
 
-export async function writeTemplates(stateDir: string, env: EnvironmentRecord): Promise<string | undefined> {
+export async function writeTemplates(stateDir: string, env: EnvironmentRecord, opts: { deletable?: boolean } = {}): Promise<string | undefined> {
   const dir = workDir(stateDir, env);
   await mkdir(dir, { recursive: true });
   if (env.cloud === 'aws') {
     const f = join(dir, 'template.json');
-    await writeFile(f, JSON.stringify(awsTemplate(env), null, 2));
+    await writeFile(f, JSON.stringify(awsTemplate(env, opts), null, 2));
     return f;
   }
   if (env.cloud === 'gcp') {
     const f = join(dir, 'main.tf');
-    await writeFile(f, gcpTerraform(env));
+    await writeFile(f, gcpTerraform(env, opts));
     return f;
   }
   return undefined;
@@ -130,14 +130,14 @@ async function localState(stateDir: string, env: EnvironmentRecord): Promise<str
 }
 
 /** Create the state bucket when needed, move state kept on this machine into it once, and initialise Terraform. */
-async function terraformReady(stateDir: string, env: EnvironmentRecord, c: ResolvedCredential, gcloud: Cli, exec: Exec): Promise<(args: string[], timeoutMs: number) => Promise<ExecResult>> {
+async function terraformReady(stateDir: string, env: EnvironmentRecord, c: ResolvedCredential, gcloud: Cli, exec: Exec, opts: { deletable?: boolean } = {}): Promise<(args: string[], timeoutMs: number) => Promise<ExecResult>> {
   const bucket = stateBucket(env);
   const must = async (args: string[]) => { const r = await gcloud(args); if (r.code !== 0) throw new Error(`the Terraform state bucket ${bucket} could not be set up: ${firstLine(r.stderr)}`); };
   const existing = await readBucket(gcloud, bucket);
   if (!existing) await must(['storage', 'buckets', 'create', 'gs://' + bucket, '--location', env.region, '--uniform-bucket-level-access', '--public-access-prevention']);
   if (!existing?.owner) await must(['storage', 'buckets', 'update', 'gs://' + bucket, '--versioning', `--update-labels=bcl_product=${env.product},bcl_environment=${env.environment},bcl_managed_by=thanos`]);
   const dir = workDir(stateDir, env);
-  await writeTemplates(stateDir, env);
+  await writeTemplates(stateDir, env, opts);
   await writeFile(join(dir, 'backend.tf'), gcpBackend(bucket));
   const local = await localState(stateDir, env);
   if (local && (await gcloud(['storage', 'ls', `gs://${bucket}/terraform/default.tfstate`])).code === 0) throw new Error(`Terraform state for ${env.product}/${env.environment} is both on this machine and in ${bucket}; check which one is right and move ${local} away`);
@@ -156,6 +156,12 @@ function terraformError(what: string, r: ExecResult): Error {
 }
 
 export async function plan(stateDir: string, env: EnvironmentRecord, exec: Exec = run): Promise<PlanResult> {
+  const p = await planned(stateDir, env, exec);
+  const closed = inboundProblem(env);
+  return closed ? { ...p, failed: true, notes: [...p.notes, `apply would refuse: ${closed}`] } : p;
+}
+
+async function planned(stateDir: string, env: EnvironmentRecord, exec: Exec): Promise<PlanResult> {
   env = await withNames(stateDir, env);
   const credential = await checkCredential(env, exec);
   const base = { product: env.product, environment: env.environment, cloud: env.cloud, mode: 'dry-run' as const, credential };
@@ -273,10 +279,14 @@ async function clearFailedCreate(aws: Cli, name: string): Promise<void> {
   if (w.code !== 0) throw new Error(`the stack ${name} left by a failed create could not be deleted: ${firstLine(w.stderr)}`);
 }
 
-export async function apply(stateDir: string, env: EnvironmentRecord, opts: { allowRealCloud?: boolean } = {}, exec: Exec = run): Promise<InfraRecord> {
+export async function apply(stateDir: string, env: EnvironmentRecord, opts: { allowRealCloud?: boolean; allowDelete?: boolean } = {}, exec: Exec = run): Promise<InfraRecord> {
   if (env.cloud !== 'local' && !opts.allowRealCloud) throw new RealCloudRefused(`refusing to create real ${env.cloud.toUpperCase()} resources without --allow-real-cloud (real databases and hosting cost money while they exist)`);
+  const closed = inboundProblem(env);
+  if (closed) throw new Error(`cannot apply: ${closed}`);
+  if (opts.allowDelete && env.profile !== 'production') throw new Error('--allow-delete is only for an environment with the production profile; others have no deletion protection');
+  const deletable = opts.allowDelete === true;
   const finish = async (named: EnvironmentRecord, done: Pick<InfraRecord, 'resources' | 'port'>) => writeInfra(stateDir, {
-    product: env.product, environment: env.environment, cloud: env.cloud, stack: env.stack, ...done, appliedAt: new Date().toISOString(), status: 'ready', names: namesOf(named),
+    product: env.product, environment: env.environment, cloud: env.cloud, stack: env.stack, ...done, appliedAt: new Date().toISOString(), status: 'ready', names: namesOf(named), ...(deletable ? { deletable } : {}),
   });
   if (env.cloud === 'local') {
     const named = await withNames(stateDir, env);
@@ -293,7 +303,7 @@ export async function apply(stateDir: string, env: EnvironmentRecord, opts: { al
       const stack = await readStack(aws, name);
       if (stack) assertOwner('stack ' + name, stack.owner, env);
       if (stack && AWS_BUSY.test(stack.status) && stack.status !== 'REVIEW_IN_PROGRESS') throw new Error(`stack ${name} is still changing (${stack.status}); run apply again when it has finished`);
-      const templateFile = await writeTemplates(stateDir, named);
+      const templateFile = await writeTemplates(stateDir, named, { deletable });
       await recorded(stateDir, named, 'applying', 'failed', async () => {
         if (stack && ['ROLLBACK_COMPLETE', 'ROLLBACK_FAILED'].includes(stack.status)) await clearFailedCreate(aws, name);
         const r = await aws(['cloudformation', 'deploy', '--stack-name', name, '--template-file', templateFile!, '--capabilities', 'CAPABILITY_IAM', '--no-fail-on-empty-changeset', '--tags', `bcl:owner=${env.product}/${env.environment}`], { timeoutMs: 3_600_000 });
@@ -307,7 +317,7 @@ export async function apply(stateDir: string, env: EnvironmentRecord, opts: { al
       const gcloud = gcloudCli(env, c, exec);
       const named = await gcpOwned(stateDir, env, gcloud);
       await recorded(stateDir, named, 'applying', 'failed', async () => {
-        const tf = await terraformReady(stateDir, named, c, gcloud, exec);
+        const tf = await terraformReady(stateDir, named, c, gcloud, exec, { deletable });
         const a = await tf(['apply', '-input=false', '-auto-approve', '-no-color', LOCK], 2_400_000);
         if (a.code !== 0) throw terraformError('apply', a);
         await finish(named, { resources: gcpPlannedResources(named).map((x) => ({ kind: x.kind, name: x.name })) });
@@ -320,6 +330,10 @@ export async function apply(stateDir: string, env: EnvironmentRecord, opts: { al
 /** Remove the environment and wait until it is gone. Only then is its record cleared. */
 export async function destroy(stateDir: string, env: EnvironmentRecord, opts: { allowRealCloud?: boolean } = {}, exec: Exec = run): Promise<void> {
   if (env.cloud !== 'local' && !opts.allowRealCloud) throw new RealCloudRefused(`refusing to destroy real ${env.cloud.toUpperCase()} resources without --allow-real-cloud`);
+  if (env.profile === 'production' && env.cloud !== 'local' && !(await readInfra(stateDir, env.product, env.environment))?.deletable) {
+    throw new Error(`${env.product}/${env.environment} is a production environment and is protected from deletion. Turn the protection off first with: thanos apply --product ${env.product} --allow-delete --allow-real-cloud. Then run destroy again.` +
+      (env.cloud === 'aws' ? ' AWS keeps a final snapshot of the database.' : ' Google Cloud keeps no final snapshot here, so export the database first.'));
+  }
   if (env.cloud === 'local') {
     await localAssertOwner(stateDir, env);
     await localDestroy(stateDir, env);
@@ -351,7 +365,7 @@ export async function destroy(stateDir: string, env: EnvironmentRecord, opts: { 
     const gcloud = gcloudCli(env, c, exec);
     const named = await gcpOwned(stateDir, env, gcloud);
     await recorded(stateDir, named, 'destroying', 'destroy-failed', async () => {
-      const tf = await terraformReady(stateDir, named, c, gcloud, exec);
+      const tf = await terraformReady(stateDir, named, c, gcloud, exec, { deletable: true });
       const d = await tf(['destroy', '-input=false', '-auto-approve', '-no-color', LOCK], 2_400_000);
       if (d.code !== 0) throw terraformError('destroy', d);
       // The state is empty now. Its older versions describe resources that no longer exist.

@@ -1630,6 +1630,7 @@
     if (r.status === 200) {
       var s = (r.body && r.body.saved && r.body.saved.environment) || {};
       say('Saved. Thanos will use ' + CLOUD_NAMES[s.cloud] + ' ' + s.account + ' / ' + s.region + ' / environment ' + s.environment + ' for ' + ev.name + ', with credential reference ' + s.credentialRef + '. The readiness list now checks whether that credential reaches the cloud.');
+      if (r.body.saved.needs) say('One thing is left before Thanos can create it: ' + r.body.saved.needs, { cls: 'warn' });
       endEnv();
       return;
     }

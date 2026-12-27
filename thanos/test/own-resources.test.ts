@@ -18,7 +18,7 @@ const ok = (stdout = ''): ExecResult => ({ code: 0, stdout, stderr: '', missing:
 const no = (stderr: string): ExecResult => ({ code: 255, stdout: '', stderr, missing: false });
 const real = { allowRealCloud: true };
 function awsEnv(product: string, environment = 'test'): EnvironmentRecord {
-  return validateEnvironment({ product, cloud: 'aws', account: '123456789012', region: 'us-east-1', environment, credentialRef: 'aws-default' }).record!;
+  return validateEnvironment({ product, cloud: 'aws', account: '123456789012', region: 'us-east-1', environment, credentialRef: 'aws-default', allowedFrom: '203.0.113.0/24' }).record!;
 }
 function gcpEnv(product: string, environment = 'test'): EnvironmentRecord {
   return validateEnvironment({ product, cloud: 'gcp', account: 'my-project-1', region: 'us-central1', environment, credentialRef: 'gcp-default' }).record!;

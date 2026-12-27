@@ -35,6 +35,8 @@ export async function deploy(input: DeployInput, exec: Exec = run): Promise<Depl
   // Refuse real-cloud deploys before anything is recorded, whether or not the infrastructure exists yet.
   if (env.cloud !== 'local' && !input.allowRealCloud) throw new RealCloudRefused(`refusing to deploy to real ${env.cloud.toUpperCase()} resources without --allow-real-cloud`);
 
+  if (env.profile === 'production' && input.pr) throw new Error(`${env.product}/${env.environment} is a production environment; a pull request is tested in a test environment. Deploy the merged commit without --pr`);
+
   const infra = await readInfra(stateDir, env.product, env.environment);
   if (!infraUsable(infra)) return fail(`infrastructure for ${env.product}/${env.environment} is not created; Thanos must apply it before deploying`);
 
@@ -104,7 +106,7 @@ export async function deploy(input: DeployInput, exec: Exec = run): Promise<Depl
   const dbReachable = h.body?.database === 'reachable';
   const runningSha = typeof h.body?.sha === 'string' ? h.body.sha : undefined;
   const r = !h.ok
-    ? record('failed', url, { reason: `the deployed build did not pass its health check (${h.reason ?? 'HTTP ' + h.status})`, database: { engine: 'postgres', reachable: dbReachable } })
+    ? record('failed', url, { reason: `the deployed build did not pass its health check (${h.reason ?? 'HTTP ' + h.status})${env.cloud === 'aws' && h.status === undefined ? '. Nothing answered from here: check that the allowed addresses include the machine that deploys (docs/thanos-environments.md section 3)' : ''}`, database: { engine: 'postgres', reachable: dbReachable } })
     : !dbReachable
       ? record('failed', url, { reason: 'the deployed build answers, but its health check does not report the database reachable', database: { engine: 'postgres', reachable: false } })
       : runningSha !== undefined && runningSha !== sha

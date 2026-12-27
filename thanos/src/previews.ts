@@ -50,6 +50,7 @@ function previewEnv(env: EnvironmentRecord, pr: number): EnvironmentRecord {
   if (!Number.isInteger(pr) || pr < 1 || pr > 999_999_999) throw new Error('--pr must be a pull request number');
   if (NAME.test(env.environment)) throw new Error(`the environment ${env.environment} of ${env.product} is named like a preview, so ${env.product} cannot use previews`);
   if (env.cloud === 'gcp') throw new Error('previews are not available on Google Cloud yet (docs/thanos-environments.md section 5b)');
+  if (env.profile === 'production') throw new Error(`${env.product}/${env.environment} is a production environment; previews belong to a test environment`);
   const { names: _main, ...rest } = env;
   return { ...rest, environment: 'pr-' + pr };
 }

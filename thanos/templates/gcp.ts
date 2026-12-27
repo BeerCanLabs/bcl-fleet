@@ -4,7 +4,7 @@
 
 import { namesOf, type EnvironmentRecord } from '../src/record.ts';
 import { createHash } from 'node:crypto';
-import type { PlannedResource } from './aws.ts';
+import { PRODUCTION_BACKUP_DAYS, type PlannedResource } from './aws.ts';
 
 /** A /28 for this product environment's Serverless VPC Access connector, derived from its name (10.43.x.y). */
 export function connectorRange(env: EnvironmentRecord): string {
@@ -15,7 +15,9 @@ export function connectorRange(env: EnvironmentRecord): string {
 
 const APIS = ['compute', 'servicenetworking', 'vpcaccess', 'sqladmin', 'secretmanager', 'artifactregistry', 'run', 'storage'];
 
-export function gcpTerraform(env: EnvironmentRecord): string {
+export function gcpTerraform(env: EnvironmentRecord, opts: { deletable?: boolean } = {}): string {
+  const production = env.profile === 'production';
+  const guarded = production && !opts.deletable;
   const { prefix: p, runtimeAccount, connector } = namesOf(env);
   const dbName = `${p}-db`.slice(0, 98);
   const apis = APIS.map((a) => `resource "google_project_service" "${a}" {
@@ -81,15 +83,20 @@ resource "google_sql_database_instance" "db" {
   name                = "${dbName}"
   database_version    = "POSTGRES_16"
   region              = "${env.region}"
-  deletion_protection = false
+  deletion_protection = ${guarded}
   depends_on          = [google_service_networking_connection.private_services, google_project_service.sqladmin]
   settings {
-    tier = "db-f1-micro"
+    tier = "db-f1-micro"${production ? `
+    deletion_protection_enabled = ${guarded}` : ''}
     ip_configuration {
       ipv4_enabled    = false
       private_network = data.google_compute_network.default.id
     }
-    backup_configuration { enabled = false }
+    ${production ? `backup_configuration {
+      enabled                        = true
+      point_in_time_recovery_enabled = true
+      backup_retention_settings { retained_backups = ${PRODUCTION_BACKUP_DAYS} }
+    }` : 'backup_configuration { enabled = false }'}
     user_labels = { bcl_product = "${env.product}", bcl_environment = "${env.environment}", bcl_managed_by = "thanos" }
   }
 }

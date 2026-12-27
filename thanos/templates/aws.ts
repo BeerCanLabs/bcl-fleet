@@ -5,7 +5,12 @@ import { namesOf, type EnvironmentRecord } from '../src/record.ts';
 
 export interface PlannedResource { kind: string; name: string; purpose: string }
 
-export function awsTemplate(env: EnvironmentRecord): Record<string, unknown> {
+/** Days of automatic backups in a production environment. */
+export const PRODUCTION_BACKUP_DAYS = 14;
+
+/** `deletable`: a production environment about to be removed. Only its deletion protection is off. */
+export function awsTemplate(env: EnvironmentRecord, opts: { deletable?: boolean } = {}): Record<string, unknown> {
+  const production = env.profile === 'production';
   const p = namesOf(env).prefix;
   const tags = [{ Key: 'bcl:product', Value: env.product }, { Key: 'bcl:environment', Value: env.environment }, { Key: 'bcl:managed-by', Value: 'thanos' }];
   return {
@@ -26,18 +31,20 @@ export function awsTemplate(env: EnvironmentRecord): Record<string, unknown> {
       PublicRoute: { Type: 'AWS::EC2::Route', DependsOn: 'VpcGatewayAttachment', Properties: { RouteTableId: { Ref: 'PublicRouteTable' }, DestinationCidrBlock: '0.0.0.0/0', GatewayId: { Ref: 'InternetGateway' } } },
       SubnetARoute: { Type: 'AWS::EC2::SubnetRouteTableAssociation', Properties: { SubnetId: { Ref: 'PublicSubnetA' }, RouteTableId: { Ref: 'PublicRouteTable' } } },
       SubnetBRoute: { Type: 'AWS::EC2::SubnetRouteTableAssociation', Properties: { SubnetId: { Ref: 'PublicSubnetB' }, RouteTableId: { Ref: 'PublicRouteTable' } } },
-      AppSecurityGroup: { Type: 'AWS::EC2::SecurityGroup', Properties: { GroupDescription: `${p} app: HTTP from the internet`, VpcId: { Ref: 'Vpc' }, SecurityGroupIngress: [{ IpProtocol: 'tcp', FromPort: { Ref: 'ContainerPort' }, ToPort: { Ref: 'ContainerPort' }, CidrIp: '0.0.0.0/0' }], Tags: tags } },
+      // The description stays as it was: AWS replaces a security group whose description changes.
+      AppSecurityGroup: { Type: 'AWS::EC2::SecurityGroup', Properties: { GroupDescription: `${p} app: HTTP from the internet`, VpcId: { Ref: 'Vpc' }, SecurityGroupIngress: (env.allowedFrom ?? []).map((CidrIp) => ({ IpProtocol: 'tcp', FromPort: { Ref: 'ContainerPort' }, ToPort: { Ref: 'ContainerPort' }, CidrIp })), Tags: tags } },
       DbSecurityGroup: { Type: 'AWS::EC2::SecurityGroup', Properties: { GroupDescription: `${p} database: PostgreSQL only from the app`, VpcId: { Ref: 'Vpc' }, SecurityGroupIngress: [{ IpProtocol: 'tcp', FromPort: 5432, ToPort: 5432, SourceSecurityGroupId: { Ref: 'AppSecurityGroup' } }], Tags: tags } },
       DbSubnetGroup: { Type: 'AWS::RDS::DBSubnetGroup', Properties: { DBSubnetGroupDescription: `${p} database subnets`, SubnetIds: [{ Ref: 'PublicSubnetA' }, { Ref: 'PublicSubnetB' }], Tags: tags } },
       Database: {
         Type: 'AWS::RDS::DBInstance',
-        DeletionPolicy: 'Delete',
+        DeletionPolicy: production ? 'Snapshot' : 'Delete',
+        ...(production ? { UpdateReplacePolicy: 'Snapshot' } : {}),
         Properties: {
           DBInstanceIdentifier: `${p}-db`, Engine: 'postgres', DBInstanceClass: 'db.t4g.micro', AllocatedStorage: '20', StorageType: 'gp3', StorageEncrypted: true,
           MasterUsername: 'app',
           MasterUserPassword: { 'Fn::Join': ['', ['{{resolve:secretsmanager:', { Ref: 'DbSecret' }, ':SecretString:password}}']] },
           DBName: 'app', PubliclyAccessible: false, DBSubnetGroupName: { Ref: 'DbSubnetGroup' }, VPCSecurityGroups: [{ Ref: 'DbSecurityGroup' }],
-          BackupRetentionPeriod: 1, DeletionProtection: false, Tags: tags,
+          BackupRetentionPeriod: production ? PRODUCTION_BACKUP_DAYS : 1, DeletionProtection: production && !opts.deletable, Tags: tags,
         },
       },
       DbSecret: { Type: 'AWS::SecretsManager::Secret', Properties: { Name: `${p}/db`, GenerateSecretString: { SecretStringTemplate: '{"username":"app"}', GenerateStringKey: 'password', PasswordLength: 30, ExcludePunctuation: true }, Tags: tags } },

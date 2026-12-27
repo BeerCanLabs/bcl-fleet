@@ -10,6 +10,8 @@ import { credentialRefFitsCloud, credentialRefValid } from './credentials.ts';
 export const CLOUDS = ['aws', 'gcp', 'local'] as const;
 export type Cloud = (typeof CLOUDS)[number];
 export const STACKS = ['database-website'] as const;
+export const PROFILES = ['test', 'production'] as const;
+export type Profile = (typeof PROFILES)[number];
 export type Stack = (typeof STACKS)[number];
 
 /** Names given to a product environment's cloud resources. Kept in the infrastructure record, so they never change once used. */
@@ -29,6 +31,10 @@ export interface EnvironmentRecord {
   environment: string;
   credentialRef: string;
   stack: Stack;
+  /** AWS: the only IPv4 ranges the app accepts connections from. Without any, Thanos refuses to create it. */
+  allowedFrom?: string[];
+  /** production: the database is protected from deletion, leaves a final snapshot on AWS, and keeps backups longer. */
+  profile?: Profile;
   updatedAt: string;
   /** Filled in from the infrastructure record when an environment is loaded (withNames); not part of the stored record. */
   names?: ResourceNames;
@@ -49,6 +55,8 @@ export interface InfraRecord {
   /** Why the last apply or destroy failed. */
   reason?: string;
   names?: ResourceNames;
+  /** Production only: the last apply turned deletion protection off, so destroy may run. */
+  deletable?: true;
   /** Local fake only: the port the hosting listens on. */
   port?: number;
 }
@@ -140,6 +148,26 @@ export async function writeJson(file: string, value: unknown): Promise<void> {
   await rename(tmp, file);
 }
 
+/** An address or range such as 203.0.113.7 or 203.0.113.0/24, written as AWS stores it. Undefined when it is not one, or is wider than /8. */
+export function addressRange(text: string): string | undefined {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/(\d{1,2}))?$/.exec(text.trim());
+  if (!m) return undefined;
+  const parts = m.slice(1, 5).map(Number);
+  const bits = m[5] === undefined ? 32 : Number(m[5]);
+  if (parts.some((n) => n > 255) || bits < 8 || bits > 32) return undefined;
+  const ip = parts.reduce((n, p) => n * 256 + p, 0);
+  const size = 2 ** (32 - bits);
+  const base = Math.floor(ip / size) * size;
+  return [24, 16, 8, 0].map((s) => Math.floor(base / 2 ** s) % 256).join('.') + '/' + bits;
+}
+
+/** Why Thanos may not create the environment yet, or undefined. An AWS app never opens to every address. */
+export function inboundProblem(env: EnvironmentRecord): string | undefined {
+  if (env.cloud !== 'aws' || env.allowedFrom?.length) return undefined;
+  return `no addresses may reach ${env.product}/${env.environment} yet, and Thanos does not open it to everyone. ` +
+    `Record them with: node thanos/cli.ts env set --product ${env.product} ... --allow-from <address or range>[,<more>] (docs/thanos-environments.md section 3)`;
+}
+
 export function validateEnvironment(input: Record<string, unknown>): { record?: EnvironmentRecord; errors: string[] } {
   const errors: string[] = [];
   const s = (k: string) => (typeof input[k] === 'string' ? (input[k] as string).trim() : '');
@@ -150,6 +178,13 @@ export function validateEnvironment(input: Record<string, unknown>): { record?: 
   const environment = s('environment');
   const credentialRef = s('credentialRef') || (s('cloud') === 'local' ? 'local' : '');
   const stack = s('stack') || 'database-website';
+  const profile = s('profile');
+  const from = Array.isArray(input.allowedFrom) ? input.allowedFrom.map(String) : s('allowedFrom').split(',').map((x) => x.trim()).filter(Boolean);
+  const ranges = from.map(addressRange);
+  if (from.length && cloud !== 'aws') errors.push('allowed addresses can only be set for an AWS environment');
+  else if (ranges.includes(undefined)) errors.push('allowed addresses must be IPv4 addresses or ranges no wider than /8, for example 203.0.113.7 or 203.0.113.0/24');
+  if (from.length > 50) errors.push('at most 50 allowed addresses');
+  if (profile && !(PROFILES as readonly string[]).includes(profile)) errors.push('profile must be test or production');
   if (!SLUG.test(product)) errors.push('product must be a lowercase slug (the product id in the Product Portal registry)');
   if (!(CLOUDS as readonly string[]).includes(cloud)) errors.push('cloud must be aws, gcp or local');
   if (!SLUG.test(environment)) errors.push('environment must be a lowercase slug, for example test');
@@ -168,6 +203,7 @@ export function validateEnvironment(input: Record<string, unknown>): { record?: 
     record: {
       product, cloud: cloud as Cloud, account: cloud === 'local' ? 'local' : account,
       region: region || 'local', environment, credentialRef, stack: stack as Stack,
+      ...(from.length ? { allowedFrom: [...new Set(ranges as string[])] } : {}), ...(profile ? { profile: profile as Profile } : {}),
       updatedAt: new Date().toISOString(),
     },
   };
@@ -175,6 +211,23 @@ export function validateEnvironment(input: Record<string, unknown>): { record?: 
 
 export const readEnvironment = (stateDir: string, product: string) => readChecked<EnvironmentRecord>(environmentPath(stateDir, product), product);
 export const writeEnvironment = (stateDir: string, r: EnvironmentRecord) => writeJson(environmentPath(stateDir, r.product), r);
+/**
+ * A new record for a product keeps the addresses and the profile recorded earlier when it does not name them. A
+ * production environment that exists does not become a test one, because that would remove its protection.
+ */
+export async function keepChoices(stateDir: string, record: EnvironmentRecord): Promise<EnvironmentRecord> {
+  const before = await readEnvironment(stateDir, record.product);
+  if (!before || before.cloud !== record.cloud || before.environment !== record.environment) return record;
+  if (before.profile === 'production' && record.profile === 'test' && await readInfra(stateDir, record.product, record.environment)) {
+    throw new Error(`${record.product}/${record.environment} is a production environment that exists, so it keeps the production profile`);
+  }
+  return {
+    ...record,
+    ...(!record.allowedFrom && before.allowedFrom ? { allowedFrom: before.allowedFrom } : {}),
+    ...(!record.profile && before.profile ? { profile: before.profile } : {}),
+  };
+}
+
 export const readInfra = (stateDir: string, product: string, environment: string) => readChecked<InfraRecord>(infraPath(stateDir, product, environment), product, environment);
 export const writeInfra = (stateDir: string, r: InfraRecord) => writeJson(infraPath(stateDir, r.product, r.environment), r);
 /** Forget an environment that no longer exists: what was created and what was deployed there. */

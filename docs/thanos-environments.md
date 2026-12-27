@@ -58,6 +58,8 @@ environment record (`thanos/src/record.ts`) names:
 | `environment` | Environment name, for example `test`. Together with the product it names every resource. |
 | `credentialRef` | Credential reference from section 1. |
 | `stack` | What to create. `database-website` for the GA test product. |
+| `allowedFrom` | AWS: the IPv4 addresses or ranges that may reach the app. Required before `apply` on AWS (section 3). |
+| `profile` | `test` (the default) or `production` (section 3). |
 
 Defaults come from the fleet admin cloud settings (cloud target, region, environment), which hold names only.
 A product can override any of them.
@@ -94,7 +96,7 @@ For a **database-backed website** (`database-website`), per product and environm
 
 | Part | AWS | GCP | local fake |
 |---|---|---|---|
-| Networking | A VPC with two public subnets in different zones, an internet gateway, a route table, and security groups: the app accepts HTTP from the internet; the database accepts PostgreSQL only from the app. | Uses the project's default VPC with private services access for the database's private address, and a Serverless VPC Access connector so Cloud Run can reach it. Each product environment gets its own `/28` connector range, derived from its name, so two products in one project do not collide. The private services connection belongs to the default VPC and is shared by every product in the project; destroying one product environment must not remove it. | A loopback port. |
+| Networking | A VPC with two public subnets in different zones, an internet gateway, a route table, and security groups: the app accepts HTTP only from the recorded addresses; the database accepts PostgreSQL only from the app. | Uses the project's default VPC with private services access for the database's private address, and a Serverless VPC Access connector so Cloud Run can reach it. Each product environment gets its own `/28` connector range, derived from its name, so two products in one project do not collide. The private services connection belongs to the default VPC and is shared by every product in the project; destroying one product environment must not remove it. | A loopback port. |
 | Database | Amazon RDS for PostgreSQL, not public, encrypted storage, password generated and kept in AWS Secrets Manager (never in outputs). | Cloud SQL for PostgreSQL with a private IP, password generated and kept in Secret Manager. | A PostgreSQL cluster for this product environment, on the machine (section 4c). |
 | Hosting (compute) | Amazon ECS on Fargate: a cluster, a task definition running the product image, and a service whose tasks get a public IP (no load balancer, to keep a test environment cheap). The task gets `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD` (the password from Secrets Manager). Until the first deploy the service runs a placeholder web server. | Cloud Run service running the product image, connected to Cloud SQL through the Cloud SQL socket at `/cloudsql/<connection name>`. It gets `DB_HOST` (that socket directory), `DB_NAME`, `DB_USER` and `DB_PASSWORD` (from Secret Manager), and runs as its own service account, which is granted permission to read the password secret and to connect to Cloud SQL. Until the first deploy it runs a placeholder image. | A Node process running the product build. |
 | Image store | Amazon ECR repository for the product image. The repository is emptied when the stack is deleted, so `destroy` can finish. | Artifact Registry repository for the product image. | The build directory. |
@@ -115,20 +117,53 @@ and `terraform.tfstate.backup`; delete them when the move is confirmed. If state
 and says so. On a machine that has neither, he refuses, because Terraform would otherwise report success and leave
 everything running.
 
-### Defaults to decide before real data
+### Who can reach an environment on AWS
 
-The stack is made for test environments: cheap, and quick to remove. These defaults are not right for an environment
-with real users or data. They are the owner's choice, and are not changed by Thanos. Costs are estimates from list
-prices in us-east-1 and us-central1; check them before deciding.
+The app accepts connections only from the addresses recorded for it. With none recorded, `apply` refuses, `plan` fails
+and readiness says so; Thanos never opens it to everyone. A range wider than `/8` is refused.
 
-| Default | Where | Options | Added cost |
-|---|---|---|---|
-| The app answers plain HTTP on port 8080, open to the internet | AWS (Cloud Run has HTTPS) | a. Allow only named addresses in the app's security group. b. Put a load balancer with a free ACM certificate in front, and accept app traffic only from it; needs a domain name. | a. None. b. About $16 to $25 a month per environment |
-| The database can be deleted with the stack; no final snapshot | AWS, GCP | Turn on deletion protection, and on AWS keep a final snapshot. `destroy` then needs a separate step first, on purpose. | Protection: none. Snapshot: about $0.10 per GB a month |
-| Backups: 1 day on AWS, off on GCP | AWS, GCP | Keep 7 to 35 days, with point-in-time recovery on GCP | AWS: none up to the size of the database, then about $0.10 per GB a month. GCP: about $0.08 per GB a month, and logs |
+```sh
+node thanos/cli.ts env set --product <id> ... --allow-from 203.0.113.7,198.51.100.0/24
+node thanos/cli.ts apply --product <id> --allow-real-cloud
+```
 
-A simple way to apply them is a second kind of environment (for example `--profile production`) next to today's, so test
-environments and previews stay cheap.
+`env set` without `--allow-from` keeps the addresses recorded earlier. The portal's
+`PUT /portal-api/thanos-environments/<product>` takes them as `allowedFrom`; the chat does not ask for them yet and says
+what is left. Previews use the addresses of the product's environment.
+
+Record every address that has to get in:
+
+- **the people** who look at the environment;
+- **Tessa**, which is the outgoing address of the factory she runs on;
+- **the deploy job**, because a deploy is recorded only after it reached the health check. AWS publishes CodeBuild's
+  addresses in `https://ip-ranges.amazonaws.com/ip-ranges.json` under the service `CODEBUILD` for each region. They are
+  shared by every CodeBuild user in the region, and they can change.
+
+An environment made before this rule keeps its open rule until the next `apply`, which needs the addresses.
+
+**HTTPS.** The app on AWS still answers plain HTTP on port 8080. Before real users it needs a load balancer with a
+certificate in front, accepting app traffic only from it, and a domain name: about $16 to $25 a month for each
+environment. This is not built. Cloud Run has HTTPS, and is open to the internet.
+
+### The production profile
+
+A test environment is cheap and quick to remove. `env set --profile production` makes one that is hard to lose:
+
+| | Test (the default, unchanged) | Production |
+|---|---|---|
+| Deletion protection of the database | Off | On, on both clouds |
+| Final snapshot when it is deleted | None | AWS: yes. Google Cloud: none, so export the database first |
+| Backups | AWS 1 day, Google Cloud off | 14 days on AWS; 14 backups with point-in-time recovery on Google Cloud |
+| Pull requests and previews | Allowed | Refused |
+
+- **To remove one**, turn the protection off first, on purpose:
+  `apply --product <id> --allow-delete --allow-real-cloud`, then `destroy`. Any later `apply` without `--allow-delete`
+  turns it on again.
+- A production environment that exists cannot be set back to `test`.
+- A state directory holds one environment for a product. Keep a product's production environment in a state directory of
+  its own (`--state-dir`), with another environment name, next to its test environment.
+- Added cost, estimated from list prices: snapshots and backups past the size of the database, about $0.10 per GB a month
+  on AWS; about $0.08 per GB a month and logs on Google Cloud.
 
 Infrastructure is described as code:
 

@@ -6,7 +6,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
-  defaultStateDir, isSlug, readDeployment, readEnvironment, readInfra, validateEnvironment, writeEnvironment,
+  defaultStateDir, isSlug, readDeployment, readEnvironment, readInfra, inboundProblem, keepChoices, validateEnvironment, writeEnvironment,
   type EnvironmentRecord,
 } from '../../../thanos/src/record.ts';
 import { credentialRefFitsCloud, credentialRefValid } from '../../../thanos/src/credentials.ts';
@@ -21,7 +21,9 @@ export const fleetStateDir = (env: NodeJS.ProcessEnv = process.env): string => d
 export interface ProductEnvironmentView {
   product: string;
   recorded: boolean;
-  environment?: { cloud: string; account: string; region: string; environment: string; credentialRef: string };
+  environment?: { cloud: string; account: string; region: string; environment: string; credentialRef: string; allowedFrom?: string[]; profile?: string };
+  /** What still keeps Thanos from creating it. */
+  needs?: string;
   infrastructureExists: boolean;
   deployment?: { status: string; url: string | null; sha: string; environment: string };
 }
@@ -35,7 +37,8 @@ export async function productEnvironmentView(stateDir: string, product: string):
   return {
     product,
     recorded: true,
-    environment: { cloud: env.cloud, account: env.account, region: env.region, environment: env.environment, credentialRef: env.credentialRef },
+    environment: { cloud: env.cloud, account: env.account, region: env.region, environment: env.environment, credentialRef: env.credentialRef, ...(env.allowedFrom ? { allowedFrom: env.allowedFrom } : {}), ...(env.profile ? { profile: env.profile } : {}) },
+    ...(inboundProblem(env) ? { needs: inboundProblem(env)! } : {}),
     infrastructureExists: Boolean(infra),
     ...(dep ? { deployment: { status: dep.status, url: dep.url, sha: dep.sha, environment: dep.environment } } : {}),
   };
@@ -63,7 +66,7 @@ export async function saveProductEnvironment(stateDir: string, product: string, 
   const pick = (k: string) => (typeof raw[k] === 'string' ? (raw[k] as string).trim() : '');
   const { record, errors } = validateEnvironment({
     product, cloud, account: pick('account'), region: pick('region'), environment: pick('environment'),
-    credentialRef: pick('credentialRef'), stack: 'database-website',
+    credentialRef: pick('credentialRef'), stack: 'database-website', allowedFrom: raw.allowedFrom, profile: pick('profile'),
   });
   if (!record) {
     // Validation messages name fields and accepted forms, never the refused value; still, drop anything secret-shaped.
@@ -83,7 +86,9 @@ export async function saveProductEnvironment(stateDir: string, product: string, 
       return { status: 409, body: { error: 'infrastructure_exists', errors: [`Thanos has already created infrastructure for ${previous.product} on ${previous.cloud} ${previous.account} / environment ${previous.environment}. Destroy it before moving ${previous.product} to another cloud, account or environment.`] } };
     }
   }
-  await writeEnvironment(stateDir, record);
+  let kept: EnvironmentRecord;
+  try { kept = await keepChoices(stateDir, record); } catch (e) { return { status: 409, body: { error: 'infrastructure_exists', errors: [(e as Error).message] } }; }
+  await writeEnvironment(stateDir, kept);
   return { status: 200, body: { saved: await productEnvironmentView(stateDir, product) } };
 }
 

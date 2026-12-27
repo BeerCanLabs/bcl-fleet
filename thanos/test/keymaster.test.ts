@@ -61,7 +61,7 @@ function thanos(dir: string, bin: string, args: string[], extra: Record<string, 
 }
 
 function recordEnv(dir: string, bin: string, product: string, cloud: 'aws' | 'gcp', ref: string) {
-  const r = thanos(dir, bin, ['env', 'set', '--product', product, '--cloud', cloud, '--account', cloud === 'aws' ? '123456789012' : 'my-project-1', '--region', cloud === 'aws' ? 'us-east-1' : 'us-central1', '--environment', 'test', '--credential-ref', ref]);
+  const r = thanos(dir, bin, ['env', 'set', '--product', product, '--cloud', cloud, '--account', cloud === 'aws' ? '123456789012' : 'my-project-1', '--region', cloud === 'aws' ? 'us-east-1' : 'us-central1', '--environment', 'test', '--credential-ref', ref, ...(cloud === 'aws' ? ['--allow-from', '203.0.113.7'] : [])]);
   assert.equal(r.code, 0, r.err);
 }
 
