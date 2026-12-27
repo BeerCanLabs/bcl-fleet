@@ -2,9 +2,10 @@ AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
   bcl-fleet PR and main CI on AWS CodeBuild (docs/CODEBUILD_CI.md). One project, a least-privilege
   service role, and its log group. A GitHub webhook starts a build on pull requests against main and
-  on pushes to main. The build runs npm install, npm test, and npm run typecheck in portal/ and reports
-  a GitHub commit status named test. The role has no AWS rights beyond its own logs and the GitHub
-  connection. Costs nothing while idle.
+  on pushes to main. A pull request from a fork by someone without write access to the repository builds
+  only after a collaborator approves it in a comment. The build scans for secrets, audits dependencies,
+  runs the tests and type checks, and reports a GitHub commit status named test. The role has no AWS
+  rights beyond its own logs and the GitHub connection. Costs nothing while idle.
 
 Parameters:
   ConnectionArn:
@@ -67,15 +68,18 @@ Resources:
                 Resource:
                   - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/${ProjectName}
                   - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/${ProjectName}:*
+              # The two actions the CodeBuild user guide lists for a service role that clones and reports
+              # status through a GitHub connection ("GitHub App connections"). The action prefix
+              # (codeconnections or codestar-connections) is the one in the connection's own ARN.
               - Sid: GitHubConnection
                 Effect: Allow
                 Action:
-                  - codeconnections:GetConnection
-                  - codeconnections:GetConnectionToken
-                  - codeconnections:UseConnection
-                  - codestar-connections:GetConnection
-                  - codestar-connections:GetConnectionToken
-                  - codestar-connections:UseConnection
+                  - !Sub
+                    - ${Prefix}:GetConnectionToken
+                    - Prefix: !Select [2, !Split [":", !Ref ConnectionArn]]
+                  - !Sub
+                    - ${Prefix}:GetConnection
+                    - Prefix: !Select [2, !Split [":", !Ref ConnectionArn]]
                 Resource: !Ref ConnectionArn
       Tags:
         - { Key: App, Value: bcl-fleet }
@@ -86,7 +90,7 @@ Resources:
     Properties:
       Name: !Ref ProjectName
       Description: >-
-        PR and main CI for BeerCanLabs/bcl-fleet (portal and installer: npm install, npm test, npm run typecheck).
+        PR and main CI for BeerCanLabs/bcl-fleet: secret scan, dependency audit, tests and type checks.
         Webhook on pull requests against main and pushes to main; reports a GitHub commit status named test.
       ServiceRole: !GetAtt ServiceRole.Arn
       ConcurrentBuildLimit: 3
@@ -109,13 +113,17 @@ Resources:
                 - git config --global --add safe.directory "$CODEBUILD_SRC_DIR"
                 - node --version
                 # Each command inherits cwd from the previous one, so always use an absolute path.
-                - npm install --prefix "$CODEBUILD_SRC_DIR/portal"
-                - npm install --prefix "$CODEBUILD_SRC_DIR/installer"
-                - npm install --prefix "$CODEBUILD_SRC_DIR/qa"
-                - npm install --prefix "$CODEBUILD_SRC_DIR/installer"
+                - |
+                  test -f "$CODEBUILD_SRC_DIR/scripts/ci/secret-scan.sh" || { echo "This branch predates the current CI. Merge main into it."; exit 1; }
+                # Before the dependency install, so the working tree scan sees only the repository.
+                - bash "$CODEBUILD_SRC_DIR/scripts/ci/secret-scan.sh"
+                - npm ci --prefix "$CODEBUILD_SRC_DIR/portal" --no-audit --no-fund
+                - npm ci --prefix "$CODEBUILD_SRC_DIR/installer" --no-audit --no-fund
+                - npm ci --prefix "$CODEBUILD_SRC_DIR/qa" --no-audit --no-fund
                 - npx --prefix "$CODEBUILD_SRC_DIR/qa" playwright install chromium
             build:
               commands:
+                - bash "$CODEBUILD_SRC_DIR/scripts/ci/audit.sh"
                 - npm test --prefix "$CODEBUILD_SRC_DIR/portal"
                 - npm run typecheck --prefix "$CODEBUILD_SRC_DIR/portal"
                 - npm test --prefix "$CODEBUILD_SRC_DIR/installer"
@@ -136,7 +144,14 @@ Resources:
         Webhook: true
         BuildType: BUILD
         PullRequestBuildPolicy:
-          RequiresCommentApproval: DISABLED
+          # A pull request from a fork waits for a "/codebuild_run(<head SHA>)" comment unless its author has one
+          # of these roles. Branches in this repository can only be pushed by collaborators with write access,
+          # and they build without a comment (that includes the fleet's own agents).
+          RequiresCommentApproval: FORK_PULL_REQUESTS
+          ApproverRoles:
+            - GITHUB_WRITE
+            - GITHUB_MAINTAIN
+            - GITHUB_ADMIN
         FilterGroups:
           - - Type: EVENT
               Pattern: PULL_REQUEST_CREATED,PULL_REQUEST_UPDATED,PULL_REQUEST_REOPENED

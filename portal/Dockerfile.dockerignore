@@ -9,6 +9,8 @@
 docs
 installer
 infra
+scripts/ci
+scripts/test
 **/.portal-data
 **/.bcl-fleet-state
 **/dist

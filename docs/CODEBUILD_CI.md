@@ -4,8 +4,41 @@ Standing CI for this repo. The project is `bcl-fleet-ci` in AWS account `5663328
 `us-east-1`. A GitHub webhook starts a build on pull requests against `main` and on pushes to
 `main`. Each build reports a commit status named **`test`**.
 
-The build runs `npm install`, `npm test`, and `npm run typecheck` in `portal/`, in `installer/`, in `qa/`, and the fleet name and install tests in `fleet/`, and the Thanos provisioning tests in `thanos/` on Node 22.
-The `qa/` package also installs Playwright Chromium for the browser-check tests. Costs nothing while idle.
+Each build, on Node 22:
+
+1. scans the history and working tree for secrets (`scripts/ci/secret-scan.sh`, gitleaks pinned by version and checksum);
+2. installs `portal/`, `installer/` and `qa/` dependencies with `npm ci`, and Playwright Chromium;
+3. audits every committed lockfile (`scripts/ci/audit.sh`, fails on high or critical);
+4. runs the tests and type checks in `portal/`, `installer/` and `qa/`, and the tests in `fleet/` and `thanos/`.
+
+The buildspec is inline in the template, and it calls scripts from the branch under test. A branch cut before those
+scripts existed fails with a message saying to merge `main` into it. Costs nothing while idle.
+
+## Who can start a build
+
+| Pull request | Builds |
+|---|---|
+| From a branch in this repository (needs write access to push) | at once |
+| From a fork, author has write, maintain or admin | at once |
+| From a fork, anyone else | after approval |
+
+A build waiting for approval shows a failed `test` status reading "Pull request approval required for starting a build".
+A collaborator with write access or higher reads the change, then comments `/codebuild_run(<head SHA>)`. A new push needs a
+new approval. **Approving runs the pull request's code** with the CI role, including its token for the GitHub connection,
+so read the whole diff first, `package.json` scripts and tests included.
+
+The role has two log actions on its own log group, and `GetConnectionToken` and `GetConnection` on the one connection.
+Those two are what the CodeBuild user guide lists for a service role using a GitHub connection, so the build needs them
+and they cannot be taken from the code it runs. The approval rule is what limits who reaches them.
+
+## Not scanned
+
+- **Container images.** CI does not build the portal image (the project has no privileged mode), so no image is scanned.
+  Turn on scan-on-push in the registry that receives the image. The base image is pinned by digest, so base updates are
+  deliberate: change the digest in `portal/Dockerfile`.
+- **CloudFormation.** `scripts/test/ci-config.test.ts` checks the safety properties of this template. There is no general
+  template linter in CI; run `cfn-lint infra/codebuild-ci.yaml` when you change the template.
+- **Static analysis of the code.** Not added. GitHub code scanning is free for public repositories and is a setting.
 
 This follows the same CloudFormation pattern as `BeerCanLabs/submind-aws` and
 `BeerCanLabs/agentic-sdlc`. GitHub Actions is what those repos also use, but this repo's write
@@ -27,6 +60,50 @@ aws cloudformation deploy --region us-east-1 \
     ConnectionArn=arn:aws:codeconnections:us-east-1:566332862296:connection/1f9d7c45-eb71-44d5-a4fa-d7479a4fb1fd \
   --capabilities CAPABILITY_NAMED_IAM
 ```
+
+## Updating the live project (owner)
+
+The template is not applied by CI. After a change to `infra/codebuild-ci.yaml` is merged to `main`:
+
+1. Check out `main`. Create the change set without running it, then read it. Expect changes to `ServiceRole` and `Project`
+   only, with no replacement:
+
+   ```bash
+   aws cloudformation deploy --region us-east-1 --stack-name bcl-fleet-ci \
+     --template-file infra/codebuild-ci.yaml \
+     --parameter-overrides ConnectionArn=arn:aws:codeconnections:us-east-1:566332862296:connection/1f9d7c45-eb71-44d5-a4fa-d7479a4fb1fd \
+     --capabilities CAPABILITY_NAMED_IAM --no-execute-changeset
+   ```
+
+2. Run the `aws cloudformation execute-change-set` command it prints (or execute the change set in the console).
+3. Confirm the approval rule. This prints `FORK_PULL_REQUESTS` and the three roles:
+
+   ```bash
+   aws codebuild batch-get-projects --region us-east-1 --names bcl-fleet-ci \
+     --query 'projects[0].webhook.pullRequestBuildPolicy'
+   ```
+
+4. Start a build of `main` (below). Confirm it succeeds and that the commit shows the `test` status; that proves the
+   reduced role can still clone and report. If it fails with an access-denied error on the connection, apply the previous
+   version of the template (`git show <previous commit>:infra/codebuild-ci.yaml > /tmp/previous.yaml`) and report the
+   error text.
+5. Open a pull request from a fork with an account that has no write access, and confirm that it waits for approval.
+
+Open pull requests cut before the current CI scripts need `main` merged into them.
+
+## Repository settings (owner)
+
+These are GitHub settings, not files. All are free for a public repository.
+
+1. **Settings > Advanced Security** (named "Code security" on some accounts): enable **Secret Protection** (secret
+   scanning), then **Push protection**.
+2. On the same page, enable **Dependency graph**, **Dependabot alerts** and **Dependabot security updates**.
+3. **Settings > Rules > Rulesets > New branch ruleset**: name `main`, enforcement **Active**, bypass list empty, target
+   **Include default branch**. Enable **Restrict deletions**, **Block force pushes**, **Require a pull request before
+   merging** (1 approval; dismiss stale approvals; require approval of the most recent push) and **Require status checks
+   to pass** with the check `test` (require branches to be up to date). The check appears in the picker once it has run.
+
+## Start a build by hand
 
 To start a build by hand on a branch or SHA:
 
