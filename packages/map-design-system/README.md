@@ -10,7 +10,7 @@ This package is epic #42. Phase 1 renders both map types. Phase 2 adds the `sdlc
 ./sdlc-map upgrade packages/map-design-system/examples/onboarding-maps --out /tmp/maps-html
 ```
 
-`validate` accepts a folder or one map file. `build` writes one HTML page per map. An initiative page links each epic to that epic's map, with breadcrumbs and keyboard navigation. `upgrade` rebuilds the pages with the current design system and leaves the JSON files unchanged.
+`validate` accepts a folder or one map file. It applies the same rules as the intent map skill's own validator and prints `WARN` for a slice that waits for another slice ([docs/archie-intent-map.md](../../docs/archie-intent-map.md), section 9). The sample maps both must agree on are in [conformance/cases.json](conformance/cases.json). `build` writes one HTML page per map. An initiative page links each epic to that epic's map, with breadcrumbs and keyboard navigation. `upgrade` rebuilds the pages with the current design system and leaves the JSON files unchanged.
 
 A small file renderer is still available:
 

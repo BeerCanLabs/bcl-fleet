@@ -94,7 +94,8 @@ An explicit `PORTAL_FLOW_AGENT_ID` or `PORTAL_FLEET_COMPANY` is always used as s
 - **Identity.** The signed-in person's own factory authorization, as #29 requires. Sign-in keeps the factory
   access token and refresh token from the code exchange on the server, tied to the portal session. They are
   never sent to the browser, never written to disk, never logged and never stored on a product, lock or run
-  record. No new secret goes into the portal. Access tokens last 10 minutes, so the portal refreshes an
+  record. Starting Flo puts no new secret into the portal (the optional read-only token for run checks is in section 7).
+  Access tokens last 10 minutes, so the portal refreshes an
   expired one with the refresh token. Signing out forgets them.
 - **Context for a go** (`input`):
   - `event`: `{ "type": "phase-start", "repo": <product repo>, "product": <product id> }`
@@ -125,16 +126,18 @@ An explicit `PORTAL_FLOW_AGENT_ID` or `PORTAL_FLEET_COMPANY` is always used as s
 | `409` | `failed` | Flo (`<flow>`) is paused or isolated on the factory. |
 | `402` | `failed` | The factory refused: Flo's budget is exceeded. |
 | `412` | `failed` | Flo cannot start: a required secret is not bound on the factory. |
+| `408`, `502` or `504`, or no answer after the start was sent | `unknown` | The factory did not confirm the start in time, so the portal cannot tell whether Flo started (section 6). |
 | other error status | `failed` | The factory could not start Flo (HTTP `<status>`). |
 | no factory authorization on this session | `failed` | The portal has no factory authorization for you. Sign in with the Agent Factory, then tell Flo to go. |
-| factory unreachable or timed out | `failed` | The factory could not be reached, so Flo was not started. Tell Flo to go again when it is back. |
+| the factory could not be connected to | `failed` | The factory could not be reached, so Flo was not started. Tell Flo to go again when it is back. |
 
 A failure never undoes the approval: the map stays locked and the owner can tell Flo to go again.
 
 When the product or the locked map is read, the portal refreshes a recorded factory run from
 `GET /api/v1/runs/:id` with the reader's factory authorization: end state `DONE` becomes `succeeded`, the
 other end states become `failed` with the run's error, `QUEUED` stays `queued`, and the other states are
-`running`. If the refresh fails, the last recorded state is shown.
+`running`. If the refresh fails, the last recorded state is shown. A run the factory does not know becomes `lost`
+(section 7).
 
 ### 5. Local stand-in
 
@@ -144,3 +147,77 @@ portal README.
 
 Without a configured factory, the local stand-in (`LocalFlowRunner`) handles Save and go for development and
 tests. Its records say "local stand-in" so nobody mistakes them for a factory run.
+
+### 6. One go starts one run (intent, December 27, 2026)
+
+**Intent.** When the factory's answer to a start is lost, the portal says it does not know, and telling Flo to go again
+does not start a second paid run. The same holds for Save, for a submitted PRD, and for comments sent to Archie.
+
+- **One key for one start.** The portal makes a random key for each start, writes it to `start-attempts.json` in the
+  portal data folder before it asks the factory, and sends it as the `Idempotency-Key` header and as `startKey` in the
+  wake input. A retry carries the same key. A certain answer (a run id, or a refusal) removes it.
+- **`unknown`.** No answer after the start was sent, or a `408`, `502` or `504`, is recorded as `unknown`, not as not
+  started. A factory the portal could not connect to never got the start, so that is still `failed`.
+- **Before starting again** the portal looks for a run that carries the key (`GET /api/v1/runs?agentId=<agent>`). When it
+  finds one, that run is recorded and nothing is woken.
+- **When it cannot tell**, it starts nothing for 15 minutes after the earlier start and says so. After that the person
+  has been told to check the factory first, and going again starts Flo. This wait is what protects a factory that ignores
+  the key and lists no runs. If the first run is still going after 15 minutes and the person goes again without
+  checking, a second run does start.
+- The same start asked for twice at the same moment is sent once, and both callers get its run.
+- **A session's refresh token is used once at a time.** `portal/src/setup/factory-client.ts` refreshes for a session once,
+  and every caller that waits gets the new token.
+
+**Needs factory support.** The portal does not assume the factory does either of these, and works without them:
+
+- a wake with an `Idempotency-Key` it has seen returns that key's run instead of starting another;
+- `GET /api/v1/runs?agentId=<agent>` lists that agent's runs with `runId`, `state`, and `idempotencyKey` or the wake
+  `input`.
+
+### 7. Stuck work raises an alert (intent, December 27, 2026)
+
+**Intent.** The portal's record of a Flo or Archie run stays true when nobody has a page open, and a run that needs
+someone raises an alert once.
+
+**On this branch.** `portal/src/fleet/run-reconciler.ts` checks every unfinished run: each product's Flo run, each
+locked map's Flo run, each Archie run from a PRD, and each Archie run from comments. It checks when the portal starts and
+then every 90 seconds, counted from the end of the last check. It only reads from the factory. It is not started
+until `portal/src/server.ts` calls it: `portal/server-wiring.patch` holds that change with its test
+(`git apply portal/server-wiring.patch`, then delete the patch). It also keeps open starts (section 6) across a portal
+restart, and lets the owner go again after a `lost` run.
+
+| Setting | Meaning |
+|---|---|
+| `PORTAL_RUN_CHECK_SECONDS` | Seconds between checks. Default 90. `0` turns the checks off. |
+| `PORTAL_RUN_LIMIT_MINUTES` | Changes to the limits below, for example `WORKING=720,BLOCKED_FOR_HUMAN=60`. |
+| `PORTAL_FACTORY_SERVICE_TOKEN_FILE` | File holding a factory token the portal reads runs with. Read again each time, so it can be replaced while the portal runs. |
+| `PORTAL_FACTORY_SERVICE_TOKEN` | The same token as a value, when there is no file. |
+
+**The service token is off unless configured.** Give it only `runs.read` in the factory. The portal uses it only to read
+runs: it has no session, so it cannot start one. It is never written to a record, a log or a page. Without it
+the checks read nothing and judge each run by its stored times, so the alert still comes, but a run that finished may be
+reported as stuck until someone opens its page.
+
+**States.**
+
+- `stuck`: the run stayed in one factory state for longer than its limit. It is still read, and it is `running` again
+  when it moves on.
+- `lost`: the factory answered `404` for the run, and still did at least a minute later. It is read for another day, and
+  comes back if the factory finds it. The owner may tell Flo to go again.
+- An `unknown` start (section 6) is looked for by its key. After its limit it raises an alert and stays `unknown`.
+
+| Factory state | Limit |
+|---|---|
+| `QUEUED`, `BLOCKED_FOR_HUMAN`, `BLOCKED_BUDGET_EXCEEDED`, `BLOCKED_UNHEALTHY` | 30 minutes |
+| `STARTING`, an `unknown` start | 15 minutes |
+| `WORKING` | 6 hours |
+| any other state | 1 hour |
+
+The age is counted from when the portal first saw that state. A run recorded before this change is counted from the
+first check, or for Archie from when it was submitted.
+
+**The alert** is one log line, `ALERT stuck: <product>, <what>: <message>`, and a call to `onAlert`. The same problem
+raises one alert, also after a restart. Sending alerts anywhere else, for example to chat, is not built.
+
+**Needs factory support.** A token of its own for the portal that holds only `runs.read`. This repo does not know how the
+factory issues one.

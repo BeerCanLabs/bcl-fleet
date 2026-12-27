@@ -12,7 +12,12 @@ export interface FlowRunAuthorization {
   /** Signed-in person. A factory deployment forwards that person's session; no new secret is added. */
   principal: string;
   sessionId: string;
+  /** Read as the portal's own service identity instead of a person. Only SERVICE_READER sets it, and only reads accept it. */
+  service?: true;
 }
+
+/** The run reconciler's identity (docs/flow-handoff.md, section 7). It has no session, so it can never start a run. */
+export const SERVICE_READER: FlowRunAuthorization = Object.freeze({ principal: '', sessionId: '', service: true });
 
 export interface StartFlowRunInput {
   product: Product;

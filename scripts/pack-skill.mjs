@@ -15,6 +15,7 @@ const DESIGN_SYSTEM_FILES = [
   'packages/map-design-system/package.json',
   'packages/map-design-system/src',
   'packages/map-design-system/themes',
+  'skills/intent-map/schemas',
 ];
 
 function skip(src) {

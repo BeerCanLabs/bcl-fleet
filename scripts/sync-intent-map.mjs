@@ -16,8 +16,10 @@
 // brings it back in line. --check also verifies those files agree with the vendored skill, and exits 3 when one does
 // not, even when the vendored copy is the latest (docs/archie-intent-map.md, section 8).
 //
-// It never changes a file of the skill: every file except SOURCE.md is the file at that commit, byte for byte,
-// with the same executable bit.
+// Every file except SOURCE.md is the file at that commit, byte for byte, with the same executable bit, except for the
+// changes in factory/intent-map/local-changes.patch, when that file exists. A sync applies them to the new files. When
+// the new commit already has them it says so, and the patch file can be deleted. When they do not apply, the sync stops
+// and changes nothing.
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -31,6 +33,7 @@ const DEST = join(ROOT, 'skills', 'intent-map');
 const REPO = 'BeerCanLabs/intent-map';
 const DEF_TS = join(ROOT, 'installer', 'src', 'definition.ts');
 const MANIFEST = join(ROOT, 'factory', 'intent-map', 'skill.yaml');
+const LOCAL_CHANGES = join(ROOT, 'factory', 'intent-map', 'local-changes.patch');
 const PUBLISHED = join(ROOT, 'installer', 'artifacts', 'fleet-definition-0.1.0.json');
 const PUBLISHED_NAME = 'installer/artifacts/fleet-definition-0.1.0.json';
 
@@ -41,15 +44,29 @@ function git(args, opts = {}) {
   return r.stdout;
 }
 
+/** Applies the fleet's local changes to a fresh copy of the skill. Returns whether the copy then differs from upstream. */
+function applyLocalChanges(tree) {
+  if (!existsSync(LOCAL_CHANGES)) return false;
+  const apply = (...args) => spawnSync('git', ['apply', ...args, LOCAL_CHANGES], { cwd: tree, encoding: 'utf8', env: { ...process.env, GIT_CEILING_DIRECTORIES: dirname(tree) } });
+  if (apply().status === 0) return true;
+  if (apply('--check', '--reverse').status === 0) {
+    console.log('this commit already has the changes in factory/intent-map/local-changes.patch: delete that file.');
+    return false;
+  }
+  throw new Error('factory/intent-map/local-changes.patch does not apply to this commit; update the patch, then sync again. Nothing was changed');
+}
+
 export function recordedCommit() {
   const m = /BeerCanLabs\/intent-map at ([0-9a-f]{7,40})/.exec(readFileSync(join(DEST, 'SOURCE.md'), 'utf8'));
   return m ? m[1] : undefined;
 }
 
-function sourceNote(commit, date) {
-  return `Vendored from BeerCanLabs/intent-map at ${commit} (${date}), the whole repository, unchanged.
+function sourceNote(commit, date, changed) {
+  return `Vendored from BeerCanLabs/intent-map at ${commit} (${date}), the whole repository, unchanged${changed ? ' except for the local changes below' : ''}.
 `
-    + `Every file here except this SOURCE.md is the file at that commit, byte for byte, with the same executable bit.
+    + `Every file here except this SOURCE.md is the file at that commit, byte for byte, with the same executable bit${changed ? `,
+except for the changes in factory/intent-map/local-changes.patch, which belong upstream (docs/archie-intent-map.md, section 9).
+A sync applies that patch again; delete the patch once upstream has the changes` : ''}.
 `
     + `Synced by scripts/sync-intent-map.mjs, which updates this copy to the latest main of BeerCanLabs/intent-map.
 `
@@ -176,10 +193,11 @@ async function main() {
     const x = spawnSync('tar', ['-xf', '-', '-C', tree], { input: tar.stdout });
     if (x.status !== 0) throw new Error('unpack failed');
     if (existsSync(join(tree, 'SOURCE.md'))) throw new Error(`${REPO} now has its own SOURCE.md; the fleet note would overwrite it`);
+    const changed = applyLocalChanges(tree);
     for (const n of readdirSync(DEST)) rmSync(join(DEST, n), { recursive: true, force: true });
     for (const n of readdirSync(tree)) spawnSync('cp', ['-a', join(tree, n), join(DEST, n)]);
     const date = git(['-C', clone, 'show', '-s', '--format=%cs', want]).trim();
-    writeFileSync(join(DEST, 'SOURCE.md'), sourceNote(want.slice(0, 7), date));
+    writeFileSync(join(DEST, 'SOURCE.md'), sourceNote(want.slice(0, 7), date, changed));
     const version = skillVersion(DEST);
     if (!version) throw new Error('skills/intent-map/adapters/github-issues/skill.yaml has no version');
     // Record the commit and version where the fleet names them, including the published fleet definition.

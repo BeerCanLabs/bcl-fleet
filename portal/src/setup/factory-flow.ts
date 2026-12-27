@@ -3,7 +3,10 @@
 // authorization. It never creates repos or boards, never stores a token on a record, and never does Flo's work.
 
 import type { FlowOnboardingReport, FlowRunRecord, InMemoryProductRegistry, Product } from '../registry/product.ts';
-import type { FactoryGrant, SessionStore } from '../session.ts';
+import type { SessionStore } from '../session.ts';
+import { FactoryClient } from './factory-client.ts';
+import { sameRun, sawMissing, sawState } from '../fleet/run-watch.ts';
+import { findStartedRun, runLookupPath, StartAttempts, unknownStart } from './start-attempts.ts';
 import type { FlowRunner, FlowRunAuthorization, MapHandoffInput, StartFlowRunInput } from './flow-run.ts';
 import { FlowRunError } from './flow-run.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
@@ -27,6 +30,10 @@ export interface FactoryFlowOptions {
   timeoutMs?: number;
   /** Look up the installed Flo on the factory agent list when no id or company was set. Default true. */
   findInstalled?: boolean;
+  /** Starts with no certain outcome. Give it the portal data folder so they survive a restart. */
+  startAttempts?: StartAttempts;
+  /** The service token run checks read with, when one is configured (docs/flow-handoff.md, section 7). */
+  serviceToken?: () => string | undefined;
 }
 
 /** Flo's agent id on the factory: explicit, else <company>-flow with the installer's company rule. */
@@ -171,13 +178,16 @@ function listOf(parts: string[]): string {
   return parts.length <= 1 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 }
 
-const END_FAILED = new Set(['FAILED', 'TIMED_OUT', 'CANCELLED', 'PRE_FLIGHT_MISSING_SECRET']);
+const END_FAILED = new Set(['FAILED', 'TIMED_OUT', 'CANCELLED', 'PRE_FLIGHT_MISSING_SECRET', 'HEARTBEAT_LOST']);
 
 /** Map a factory run record onto the portal's Flo run record. */
-export function applyRunState(current: FlowRunRecord, run: Record<string, unknown>, flow: string): FlowRunRecord {
+export function applyRunState(current: FlowRunRecord, run: Record<string, unknown>, flow: string, now = Date.now()): FlowRunRecord {
   const state = String(run.state ?? '');
+  if (!state) return current;
   const id = current.runId;
-  const base = { ...current };
+  const base = { ...current, watch: sawState(current, state, now) };
+  // Still in the state it is stuck in.
+  if (current.state === 'stuck' && current.watch?.factoryState === state) return { ...current, watch: base.watch };
   delete base.failure;
   delete base.result;
   if (state === 'DONE') {
@@ -193,16 +203,15 @@ export function applyRunState(current: FlowRunRecord, run: Record<string, unknow
   }
   if (state === 'QUEUED') return { ...base, state: 'queued', progress: `Flo is queued in the factory (run ${id}).` };
   if (state.startsWith('BLOCKED')) return { ...base, state: 'running', progress: `Flo's run ${id} in the factory is ${state}.` };
-  if (state) return { ...base, state: 'running', progress: `Flo is running in the factory (run ${id}, ${state}) on ${flow}.` };
-  return current;
+  return { ...base, state: 'running', progress: `Flo is running in the factory (run ${id}, ${state}) on ${flow}.` };
 }
 
 export class FactoryFlowRunner implements FlowRunner {
   readonly kind = 'factory';
   readonly flowAgentId: string;
-  private readonly apiOrigin: string;
   private readonly o: FactoryFlowOptions;
-  private readonly fetchImpl: typeof fetch;
+  private readonly factory: FactoryClient;
+  private readonly attempts: StartAttempts;
   private readonly now: () => number;
   private readonly findInstalled: boolean;
 
@@ -210,114 +219,69 @@ export class FactoryFlowRunner implements FlowRunner {
     this.findInstalled = opts.findInstalled ?? true;
     this.o = opts;
     this.flowAgentId = opts.flowAgentId;
-    this.apiOrigin = new URL(opts.factoryUrl).origin;
-    this.fetchImpl = opts.fetch ?? globalThis.fetch;
+    this.factory = new FactoryClient(opts);
+    this.attempts = opts.startAttempts ?? new StartAttempts();
     this.now = opts.now ?? Date.now;
-  }
-
-  private grantFor(auth: FlowRunAuthorization): { session: ReturnType<SessionStore['get']>; grant?: FactoryGrant } {
-    const session = this.o.sessions.get(auth.sessionId);
-    return { session, grant: session?.factoryGrant };
-  }
-
-  private async refresh(sessionId: string, grant: FactoryGrant): Promise<FactoryGrant | null> {
-    if (!grant.refreshToken) return null;
-    try {
-      const res = await this.fetchImpl(grant.tokenEndpoint, {
-        method: 'POST',
-        redirect: 'manual', // never follow a redirect with a refresh token
-        headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
-        body: new URLSearchParams({
-          grant_type: 'refresh_token',
-          refresh_token: grant.refreshToken,
-          client_id: grant.clientId,
-          resource: grant.resource,
-        }).toString(),
-        signal: AbortSignal.timeout(this.o.timeoutMs ?? 10_000),
-      });
-      const b = rec(await res.json().catch(() => null));
-      if (res.status !== 200 || typeof b.access_token !== 'string') return null;
-      const next: FactoryGrant = {
-        ...grant,
-        accessToken: b.access_token,
-        ...(typeof b.refresh_token === 'string' ? { refreshToken: b.refresh_token } : {}),
-        ...(typeof b.expires_in === 'number' ? { expiresAt: this.now() + b.expires_in * 1000 } : {}),
-      };
-      const s = this.o.sessions.get(sessionId);
-      if (s) s.factoryGrant = next;
-      return next;
-    } catch {
-      return null;
-    }
-  }
-
-  /** Call the factory API as the person. Returns null when the factory cannot be reached. */
-  private async call(sessionId: string, grant: FactoryGrant, method: string, path: string, body?: unknown):
-    Promise<{ status: number; body: unknown } | null> {
-    let g = grant;
-    if (g.expiresAt && g.expiresAt <= this.now() + 5_000) g = (await this.refresh(sessionId, g)) ?? g;
-    const send = async (token: string) => this.fetchImpl(this.apiOrigin + path, {
-      method,
-      headers: { authorization: 'Bearer ' + token, accept: 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-      redirect: 'manual',
-      signal: AbortSignal.timeout(this.o.timeoutMs ?? 15_000),
-    });
-    try {
-      let res = await send(g.accessToken);
-      if (res.status === 401 && g.refreshToken) {
-        const next = await this.refresh(sessionId, g);
-        if (next) res = await send(next.accessToken);
-      }
-      const text = await res.text();
-      let parsed: unknown = null;
-      try { parsed = text ? JSON.parse(text) : null; } catch { /* not json */ }
-      return { status: res.status, body: parsed };
-    } catch {
-      return null;
-    }
   }
 
   private failure(startedBy: string, progress: string, failure: string, runId = ''): FlowRunRecord {
     return { runId, state: 'failed', progress, failure, startedBy };
   }
 
-  private async wake(auth: FlowRunAuthorization, input: Record<string, unknown>, what: 'start' | 'go', extra: Partial<FlowRunRecord> = {}): Promise<FlowRunRecord> {
+  /** Wake Flo for one start. `scope` names what is started, so the same start is never sent twice at once. */
+  private wake(auth: FlowRunAuthorization, input: Record<string, unknown>, what: 'start' | 'go', scope: string, extra: Partial<FlowRunRecord> = {}): Promise<FlowRunRecord> {
+    return this.attempts.once(scope, () => this.wakeOnce(auth, input, what, scope, extra));
+  }
+
+  private async wakeOnce(auth: FlowRunAuthorization, input: Record<string, unknown>, what: 'start' | 'go', scope: string, extra: Partial<FlowRunRecord>): Promise<FlowRunRecord> {
     const by = auth.principal;
     let flow = this.flowAgentId;
     const again = what === 'go' ? 'tell Flo to go' : 'save the product again';
     if (!auth.principal || !auth.sessionId)
       throw new FlowRunError('Starting a Flo run needs the signed-in person\'s factory authorization.');
     assertNoSecrets(input);
-    let { grant } = this.grantFor(auth);
+    const grant = this.factory.grant(auth.sessionId);
     if (!grant) {
       return this.failure(by, 'Flo was not started.',
         `The portal has no factory authorization for you. Sign in with the Agent Factory, then ${again}.`);
     }
     if (this.findInstalled) {
-      const list = await this.call(auth.sessionId, grant, 'GET', '/api/v1/registry/agents');
+      const list = await this.factory.read(auth.sessionId, grant, '/api/v1/registry/agents');
       const pick = pickInstalledAgent('flow', flow, list);
       if (pick.kind === 'ambiguous') {
         return this.failure(by, 'Flo was not started.', ambiguousMessage('flow', flow, pick.candidates));
       }
       flow = pick.id;
-      // The list read may have refreshed an expired token; use the grant as it is now.
-      grant = this.grantFor(auth).grant ?? grant;
     }
-    const res = await this.call(auth.sessionId, grant, 'POST', `/api/v1/agents/${encodeURIComponent(flow)}/wake`, { input });
-    if (!res) {
+    const outcome = await this.attempts.start({
+      scope, agentId: flow, now: this.now(),
+      find: async (attempt) => findStartedRun(await this.factory.read(auth.sessionId, grant, runLookupPath(attempt.agentId)), attempt.key),
+      send: (key) => this.factory.send(auth.sessionId, grant, 'POST', `/api/v1/agents/${encodeURIComponent(flow)}/wake`,
+        { input: { ...input, startKey: key } }, { 'idempotency-key': key }),
+    });
+    if (outcome.kind === 'unknown') {
+      return { runId: '', state: 'unknown', progress: unknownStart('Flo', again, outcome.again), startedBy: by, ...extra,
+        watch: { since: new Date(this.attempts.get(scope)?.at ?? this.now()).toISOString(), scope } };
+    }
+    if (outcome.kind === 'found') {
+      const found: FlowRunRecord = { runId: String(outcome.run.runId), state: 'running', progress: '', startedBy: by, ...extra };
+      return applyRunState(found, { state: 'STARTING', ...outcome.run }, flow, this.now());
+    }
+    if (outcome.kind === 'not-sent') {
       return this.failure(by, 'Flo was not started.',
         `The factory could not be reached, so Flo was not started. ${what === 'go' ? 'Tell Flo to go again' : 'Save again'} when it is back.`);
     }
+    const res = outcome.answer;
     const b = rec(res.body);
     if (res.status === 200 || res.status === 202) {
       const runId = typeof b.runId === 'string' ? b.runId : '';
       if (!runId) return this.failure(by, 'Flo was not started.', 'The factory accepted the start but returned no run id.');
       const state = String(b.state ?? '');
+      const watch = sawState({ runId, state, progress: '' }, state || 'STARTING', this.now());
       const started: FlowRunRecord = state === 'QUEUED'
-        ? { runId, state: 'queued', progress: `Flo is queued in the factory (run ${runId}).`, startedBy: by, ...extra }
-        : { runId, state: 'running', progress: `Flo started in the factory (run ${runId}).`, startedBy: by, ...extra };
-      return END_FAILED.has(state) || state === 'DONE' ? applyRunState(started, b, flow) : started;
+        ? { runId, state: 'queued', progress: `Flo is queued in the factory (run ${runId}).`, startedBy: by, ...extra, watch }
+        : { runId, state: 'running', progress: `Flo started in the factory (run ${runId}).`, startedBy: by, ...extra, watch };
+      return END_FAILED.has(state) || state === 'DONE' ? applyRunState(started, b, flow, this.now()) : started;
     }
     if (res.status === 412 && typeof b.runId === 'string') {
       return this.failure(by, 'Flo could not start.', 'Flo cannot start: a required secret is not bound on the factory.', b.runId);
@@ -361,7 +325,7 @@ export class FactoryFlowRunner implements FlowRunner {
     const marks: Partial<FlowRunRecord> = onboarding
       ? { purpose: 'onboarding', onboarding: { planned: { org: onboarding.org, repo: onboarding.repo, boardTitle: onboarding.boardTitle } } }
       : {};
-    let run = await this.wake(input.authorization, payload, 'start', marks);
+    let run = await this.wake(input.authorization, payload, 'start', `save:${p.productId}`, marks);
     if (onboarding) {
       run = { ...marks, ...run };
       if (run.state === 'succeeded') run = await this.finishOnboarding(p, run);
@@ -441,7 +405,7 @@ export class FactoryFlowRunner implements FlowRunner {
       message: `${input.authorization.principal} approved epic map ${input.mapId} revision ${input.revision} for ${p.name} and told Flo to go. ` +
         'Build and deploy the product from the approved map, using Cody, Rev, Thanos and Tessa.',
     };
-    return this.wake(input.authorization, payload, 'go', { purpose: 'map-handoff' });
+    return this.wake(input.authorization, payload, 'go', `go:${p.productId}:${input.mapId}:r${input.revision}`, { purpose: 'map-handoff' });
   }
 
   /** Refresh a recorded factory run. Returns the record unchanged when it cannot be read. */
@@ -451,13 +415,26 @@ export class FactoryFlowRunner implements FlowRunner {
     if (product && product.flowRun?.runId === record.runId && needsOnboardingCheck({ ...product, flowRun: record })) {
       return this.finishOnboarding(product, { ...record, purpose: 'onboarding' });
     }
-    if (!record.runId || record.state === 'succeeded' || record.state === 'failed') return record;
-    const { grant } = this.grantFor(auth);
+    if (record.state === 'succeeded' || record.state === 'failed') return record;
+    const grant = this.factory.readerGrant(auth);
     if (!grant) return record;
-    const res = await this.call(auth.sessionId, grant, 'GET', `/api/v1/runs/${encodeURIComponent(record.runId)}`);
-    if (!res || res.status !== 200) return record;
-    const run = rec(res.body);
-    const next = applyRunState(record, run, this.flowAgentId);
+    const flow = this.flowAgentId;
+    let run: Record<string, unknown>;
+    if (record.state === 'unknown') {
+      const found = await this.attempts.resolve(record.watch?.scope, async (attempt) =>
+        findStartedRun(await this.factory.read(auth.sessionId, grant, runLookupPath(attempt.agentId)), attempt.key));
+      if (!found) return record;
+      run = { state: 'STARTING', ...found };
+      record = { ...record, runId: String(found.runId) };
+    } else {
+      if (!record.runId) return record;
+      const res = await this.factory.read(auth.sessionId, grant, `/api/v1/runs/${encodeURIComponent(record.runId)}`);
+      if (res?.status === 404) return sawMissing(record, 'Flo', this.now());
+      if (!res || res.status !== 200) return record;
+      run = rec(res.body);
+    }
+    const next = applyRunState(record, run, flow, this.now());
+    if (sameRun(next, record)) return record; // nothing to store
     if (record.purpose === 'onboarding' && product?.kind === 'new' && next.state === 'succeeded') return this.finishOnboarding(product, next);
     return next;
   }

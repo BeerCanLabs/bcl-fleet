@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from html import escape
 from core.classify import demo_execution
 from render.svg import render_svg
@@ -160,9 +161,11 @@ _INTERACTIVE_JS = r"""
       : "";
     var mapRef = "";
     if (typeof epic.epic_map === "string" && epic.epic_map) {
-      mapRef = '<p><a href="' + esc(epic.epic_map) + '">Epic Map: ' + esc(epic.epic_map) + ' →</a></p>';
-    } else if (epic.epic_map && epic.epic_map.url) {
-      mapRef = '<p><a href="' + esc(epic.epic_map.url) + '" target="_blank" rel="noopener">Open Epic Map →</a></p>';
+      mapRef = epic.epic_map_href
+        ? '<p><a href="' + esc(epic.epic_map_href) + '">Epic Map: ' + esc(epic.epic_map) + ' →</a></p>'
+        : '<p>Epic Map: ' + esc(epic.epic_map) + '</p>';
+    } else if (epic.epic_map_href) {
+      mapRef = '<p><a href="' + esc(epic.epic_map_href) + '" target="_blank" rel="noopener">Open Epic Map →</a></p>';
     }
 
     var edgeItems = [];
@@ -285,8 +288,23 @@ _INTERACTIVE_JS = r"""
 """
 
 
+_HTTPS = re.compile(r"https://[^/\\]", re.IGNORECASE)
+_SCHEME = re.compile(r"[^/?#]*:")
+
+
+def _link_address(ref: object) -> str | None:
+    """The address to link an epic map to: a relative or https one, else None (shown as text)."""
+    if isinstance(ref, dict):
+        ref = ref.get("url")
+    if not isinstance(ref, str) or not ref or ref != ref.strip() or "\\" in ref or any(ord(c) < 32 for c in ref):
+        return None
+    if _HTTPS.match(ref):
+        return ref
+    return None if ref.startswith("//") or _SCHEME.match(ref) else ref
+
+
 def _enrich_doc(doc: dict) -> dict:
-    """Ensure every epic-map demo carries computed execution & execution_reasons."""
+    """Ensure every epic-map demo carries computed execution & execution_reasons, and each epic its map link."""
     out = json.loads(json.dumps(doc))
     if out.get("kind", "epic-map") == "epic-map":
         for d in out.get("demos") or []:
@@ -294,6 +312,11 @@ def _enrich_doc(doc: dict) -> dict:
                 ex, reasons = demo_execution(d.get("actions"))
                 d["execution"] = ex
                 d["execution_reasons"] = reasons
+    for ep in out.get("epics") or []:
+        ep.pop("epic_map_href", None)
+        href = _link_address(ep.get("epic_map"))
+        if href:
+            ep["epic_map_href"] = href
     return out
 
 
@@ -338,7 +361,7 @@ def render_html(
             '</ul>'
         )
 
-    embedded_json = json.dumps(enriched, sort_keys=True, ensure_ascii=False).replace("</", "<\\/")
+    embedded_json = json.dumps(enriched, sort_keys=True, ensure_ascii=False).replace("<", "\\u003c")
 
     banner_html = ""
     if kind == "initiative-map":

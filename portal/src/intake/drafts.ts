@@ -156,6 +156,9 @@ export class DraftStore {
     epics: Array<{ epicNumber: number; json: Record<string, unknown> }>;
   }): DraftRevision {
     const history = this.historyByProduct.get(opts.productId) ?? [];
+    // Two submits of one PRD at once share one run: its map is published once.
+    const published = history.find((d) => d.archieRunId === opts.runId);
+    if (published) return structuredClone(published);
     const str = (v: unknown, fallback: string) => (typeof v === 'string' && v.trim() ? v.trim() : fallback);
     const revision: DraftRevision = {
       productId: opts.productId,

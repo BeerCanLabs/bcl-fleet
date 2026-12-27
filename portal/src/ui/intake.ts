@@ -1,5 +1,6 @@
 // Signed-in product pages for pasting a PRD and opening a session with Archie.
 
+import { intentMapLine } from '../intake/archie-runs.ts';
 import { escapeHtml, wordmarkHtml } from './html.ts';
 import type { Product } from '../registry/product.ts';
 import type { ArchieSession } from '../intake/store.ts';
@@ -115,6 +116,7 @@ export function archieRunCard(productId: string, run: ArchieRunRecord | null | u
         <p class="archie-runner">${run.runner === 'factory' ? `Archie in the factory${run.archieAgentId ? ` (${escapeHtml(run.archieAgentId)})` : ''}` : 'Local stand-in (no factory configured)'}</p>
         <p>Status: ${escapeHtml(state)}. ${escapeHtml(run.progress)}</p>
         ${run.failure && !run.progress.includes(run.failure) ? `<div class="alert" role="alert">${escapeHtml(run.failure)}</div>` : ''}
+        ${run.intentMap ? `<p class="archie-intent-map">${escapeHtml(intentMapLine(run.intentMap))}</p>` : ''}
         <p>${link}</p>
       </div>`;
 }

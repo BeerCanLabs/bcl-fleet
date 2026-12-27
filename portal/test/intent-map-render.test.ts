@@ -1,0 +1,131 @@
+// The vendored intent map renderer: links, embedded data, length limits and text wrapping
+// (docs/archie-intent-map.md, section 9).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { cpSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const { bases } = JSON.parse(readFileSync(root + 'packages/map-design-system/conformance/cases.json', 'utf8')) as { bases: Record<string, any> };
+
+function py<T>(code: string, input: unknown): T {
+  const out = execFileSync('python3', ['-B', '-c', 'import json, sys, time; sys.path.insert(0, sys.argv[1]); data = json.load(sys.stdin)\n' + code, root + 'skills/intent-map'],
+    { input: JSON.stringify(input), encoding: 'utf8', maxBuffer: 50_000_000, timeout: 60_000 });
+  return JSON.parse(out) as T;
+}
+
+const render = (map: unknown) => py<string>('from render.html import render_html\nprint(json.dumps(render_html(data)))', map);
+const embedded = (html: string) => /<script type="application\/json" id="map-data">([\s\S]*?)<\/script>/.exec(html)![1]!;
+
+test('an epic map link is made only for a relative or https address', () => {
+  const link = (epicMap: unknown) => {
+    const map = structuredClone(bases['initiative']);
+    map.epics[0].epic_map = epicMap;
+    return JSON.parse(embedded(render(map))).epics.find((e: any) => e.id === 'export').epic_map_href;
+  };
+  for (const ok of ['epic-7.json', './maps/epic-7.html', '../epic-7.html#demo', '/maps/epic-7', 'https://example.com/maps/7', 'HTTPS://example.com/7', 'maps/a:b.json']) {
+    assert.equal(link(ok), ok);
+  }
+  for (const no of ['javascript:void(0)', ' JavaScript:void(0)', 'java\tscript:void(0)', 'http://example.com/7', 'data:text/html,x', 'file:///x', '//example.com/7', '/\\example.com/7', '\\\\example.com', '\u0001https://example.com', 'https:example.com']) {
+    assert.equal(link(no), undefined, JSON.stringify(no));
+  }
+  assert.equal(link({ url: 'https://example.com/7' }), 'https://example.com/7');
+  assert.equal(link({ url: 'javascript:void(0)' }), undefined);
+  assert.doesNotMatch(render(bases['initiative']), /href="' \+ esc\(epic\.epic_map(\.url)?\)/, 'the page links only the checked address');
+});
+
+test('the data in the page holds no < character, and reads back unchanged', () => {
+  const map = structuredClone(bases['epic-v3']);
+  map.demos[0].observable = 'Shows a <b>row</b>, a <!-- note --> and a <script> name.';
+  const data = embedded(render(map));
+  assert.doesNotMatch(data, /</);
+  assert.equal(JSON.parse(data).demos[0].observable, map.demos[0].observable);
+});
+
+test('wrapping 40 KB of text is quick, and each line is what it was before', () => {
+  const long = 40_000;
+  const texts = ['x'.repeat(long), 'word '.repeat(long / 5), 'W'.repeat(long / 2) + ' ' + 'i'.repeat(long / 2), 'aW '.repeat(long / 3)];
+  const r = py<{ seconds: number; same: boolean }>(`
+import random
+from render.layout import wrap_text, approx_text_w
+def before(text, max_w, font_size, bold, max_lines, split_long):
+    words = (text or "").strip().split()
+    if split_long:
+        out = []
+        for w in words:
+            while len(w) > 1 and approx_text_w(w, font_size, bold) > max_w:
+                k = len(w) - 1
+                while k > 1 and approx_text_w(w[:k], font_size, bold) > max_w:
+                    k -= 1
+                out.append(w[:k])
+                w = w[k:]
+            out.append(w)
+        words = out
+    if not words:
+        return [""]
+    lines, cur = [], words[0]
+    for word in words[1:]:
+        if approx_text_w(cur + " " + word, font_size, bold) <= max_w:
+            cur = cur + " " + word
+        else:
+            lines.append(cur)
+            cur = word
+            if len(lines) == max_lines - 1:
+                break
+    rest = " ".join(words[sum(len(l.split()) for l in lines):])
+    if rest:
+        if approx_text_w(rest, font_size, bold) > max_w and len(lines) == max_lines - 1:
+            while len(rest) > 4 and approx_text_w(rest + "…", font_size, bold) > max_w:
+                rest = rest[:-1].rstrip()
+            rest = rest + "…"
+        lines.append(rest)
+    return lines[:max_lines]
+random.seed(7)
+same = True
+for _ in range(3000):
+    text = "".join(random.choice("abWMil. ,Zé  ") for _ in range(random.randrange(0, 160)))
+    args = (random.choice([5.0, 40.0, 90.5, 152.0, 300.0]), random.choice([11.0, 12.5, 14.5]), random.random() < .5, random.choice([1, 2, 3, 4, 50]), random.random() < .5)
+    same = same and wrap_text(text, *args) == before(text, *args)
+start = time.perf_counter()
+for text in data:
+    for split in (False, True):
+        for lines in (4, 100000):
+            wrap_text(text, 152.0, 13.0, True, lines, split)
+print(json.dumps({"seconds": time.perf_counter() - start, "same": same}))`, texts);
+  assert.ok(r.same, 'the same lines as the earlier wrapping');
+  assert.ok(r.seconds < 5, `took ${r.seconds.toFixed(2)} s`);
+});
+
+test('a map with text over a schema limit is refused before it is drawn', () => {
+  const map = structuredClone(bases['epic-v3']);
+  map.epic.outcome = 'x'.repeat(40_000);
+  const r = py<{ ok: boolean; errors: string[] }>('from core.validate import check_map\nr = check_map(data)\nprint(json.dumps({"ok": r["ok"], "errors": r["errors"]}))', map);
+  assert.equal(r.ok, false);
+  assert.match(r.errors.join('; '), /epic\.outcome must be at most 500 characters, got 40000/);
+});
+
+test('the recorded patch is exactly what the vendored skill changes, and a sync keeps it', () => {
+  const work = mkdtempSync(join(tmpdir(), 'intent-map-patch-'));
+  const env = { ...process.env, GIT_CEILING_DIRECTORIES: work };
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, env, encoding: 'utf8', stdio: 'pipe' });
+  const upstream = join(work, 'upstream');
+  cpSync(root + 'skills/intent-map', upstream, { recursive: true, filter: (f) => !/SOURCE\.md$|__pycache__/.test(f) });
+  execFileSync('git', ['apply', '--reverse', root + 'factory/intent-map/local-changes.patch'], { cwd: upstream, env, stdio: 'pipe' });
+  assert.doesNotMatch(readFileSync(join(upstream, 'core/validate.py'), 'utf8'), /schema_errors/);
+  git(upstream, 'init', '-q', '-b', 'main');
+  cpSync(join(upstream, 'README.md'), join(upstream, 'NEW.md'));
+  git(upstream, 'add', '-A');
+  git(upstream, 'commit', '-q', '-m', 'newer');
+
+  const fleet = join(work, 'fleet');
+  for (const p of ['scripts', 'skills', 'factory', 'installer/src', 'installer/artifacts', 'fleet']) cpSync(root + p, join(fleet, p), { recursive: true });
+  for (const p of ['package.json', 'installer/package.json']) cpSync(root + p, join(fleet, p));
+  execFileSync('node', ['scripts/sync-intent-map.mjs', '--source', upstream], { cwd: fleet, env, stdio: 'pipe' });
+  for (const f of ['core/validate.py', 'core/schema_check.py', 'render/html.py', 'render/layout.py']) {
+    assert.equal(readFileSync(join(fleet, 'skills/intent-map', f), 'utf8'), readFileSync(root + 'skills/intent-map/' + f, 'utf8'), f);
+  }
+  assert.match(readFileSync(join(fleet, 'skills/intent-map/SOURCE.md'), 'utf8'), /local-changes\.patch/);
+});
