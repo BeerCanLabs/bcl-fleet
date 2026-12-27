@@ -24,12 +24,20 @@ Flo calls the tools in this order:
    is left alone and the commit that wrote it is returned. A different `sdlc.yaml` already in the repo is never
    overwritten (`sdlc_yaml_exists`). A branch that does not exist is not committed to (`branch_not_found`). A repo
    GitHub is still generating from a template is waited for briefly (about 7 seconds).
-4. After the commit, `commit_sdlc_yaml` protects the default branch with the ruleset `fleet-default-branch`: a pull
-   request with one approval, approvals dismissed on new commits, the status check `test`, no force push, no deletion
-   and no bypass. It comes after the commit so that it does not block it. The tool reads back the rules in force and
-   answers `protection: {protected, branch, ruleset, reason}`. When the GitHub plan or the app's permission does not
-   allow a ruleset, `protected` is false and `reason` says so. Pull requests cannot merge until the repo's CI reports
-   a check named `test`.
+4. After the commit, in a repo Flo created, `commit_sdlc_yaml` adds the starter workflow `.github/workflows/test.yml`,
+   which reports a check named `test`, so pull requests can merge from the start. It runs `npm test` when there is a
+   `package.json` and otherwise passes with a warning; the product team replaces that step. A repo whose template
+   already has workflows keeps those and gets none. The tool answers `workflow: {added, path, reason}`.
+5. It then protects the default branch with the ruleset `fleet-default-branch`: a pull request with one approval,
+   approvals dismissed on new commits, the status check `test`, no force push, no deletion and no bypass. It comes last
+   so that it does not block the commits. The tool reads back the rules in force and answers `protection: {protected,
+   branch, ruleset, reason}`. When the GitHub plan or the app's permission does not allow a ruleset, `protected` is
+   false and `reason` says so. Pull requests cannot merge until a workflow reports a check named `test`.
+
+**A repo that already existed** gets no workflow and no protection. `protection.protected` then only says whether the
+rules above are already in force. Flo passes `protect_existing: true` only when a person said yes to protecting that
+repo. Flo sets the topic `fleet-created` on a repo when it creates it, so a second try after a failure still knows the
+repo is new. A repo without that topic counts as an existing one.
 
 Flo then ends its final answer with one fenced json block:
 
@@ -53,10 +61,12 @@ or prints a GitHub token. Calls time out after 20 seconds.
 
 Flo's GitHub App needs, on the organization:
 
-- **Administration (write)**, to create repos and the default branch ruleset. Without it: "Flo's GitHub App cannot create repos in {org}: it needs
+- **Administration (write)**, to create repos, set their topic and the default branch ruleset. Without it: "Flo's GitHub App cannot create repos in {org}: it needs
   Administration (write) there."
 - **Organization projects (write)**, to create and link the board.
 - **Contents (write)**, to commit `sdlc.yaml`.
+- **Workflows (write)**, to add the starter workflow. It is optional in the fleet definition. Without it everything else is
+  done and the answer says the workflow was not added; a template repo that has its own workflow does not need it.
 
 ## Errors
 

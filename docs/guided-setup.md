@@ -343,13 +343,16 @@ never calls GitHub for it.
    committed to a branch that does not exist. A repo that more people can see than the configuration asks for, such as
    a public one when private is asked, is refused.
 
-   After the commit, the skill protects the default branch with a ruleset (pull request with one approval, approvals
+   In a repo Flo created, the skill then adds a starter workflow that reports a check named `test`, so pull requests
+   can merge from the start, and protects the default branch with a ruleset (pull request with one approval, approvals
    dismissed on new commits, status check `test`, no force push or deletion) and reads it back. When the GitHub plan
-   or permission does not allow a ruleset, Flo's answer says the branch is not protected and why. The portal does not
-   yet show this.
+   or permission does not allow a ruleset or the workflow, Flo's answer says so and why. A repo that already existed
+   gets neither, unless a person says yes to protecting its branch. The portal records `branchProtected` on the
+   product, and the product page and the run's progress say whether the default branch is protected.
 3. **Flo's GitHub App permissions.** Flo's minimum permissions include Administration (write) and Organization
    projects (write) on the organization, so readiness ("GitHub Apps with the permissions correct for that agent") and
-   the GitHub App guided setup creates both ask for them. Without Administration (write), the skill answers "Flo's
+   the GitHub App guided setup creates both ask for them. The starter workflow needs Workflows (write), which is
+   optional: neither asks for it. Without Administration (write), the skill answers "Flo's
    GitHub App cannot create repos in <org>: it needs Administration (write) there."
 4. **Success only when it happened (#203).** When the factory reports Flo's run DONE, the portal reads Flo's
    answer, read from the whole result (the shown result is cut at 2000 characters) and kept on the run record. The

@@ -7,8 +7,10 @@ $FACTORY_RUN_TOKEN`. The egress puts Flo's own GitHub App installation token on 
 path names (`/orgs/{org}/...`, `/repos/{org}/...`), or the `X-GitHub-Org` header for GraphQL. The skill never sees a
 GitHub token, never prints the run token, and never invents a value the portal did not give it.
 
-After the first commit, commit_sdlc_yaml protects the default branch with a ruleset and reads it back; it says so
-when GitHub does not allow one. The ruleset comes after the commit, because it requires a pull request.
+In a repo Flo made, commit_sdlc_yaml then adds a starter workflow that reports the check `test`, protects the default
+branch with a ruleset and reads it back; it says so when GitHub does not allow one. The ruleset comes last, because it
+requires a pull request. A repo that existed before onboarding gets neither: its branch is protected only when a person
+said yes to that (protect_existing). Flo's own repos carry the topic fleet-created, so a later try still knows them.
 
 Every tool is safe to call again: an existing repo, a board with the same title or an identical sdlc.yaml is returned
 as it is. Every tool takes `dryRun` and then calls nothing. Errors are plain JSON: {ok: false, error, status, reason}.
@@ -46,6 +48,10 @@ OPENNESS = {"private": 0, "internal": 1, "public": 2}
 RULESET_NAME = "fleet-default-branch"
 #: The status check a pull request must pass (the fleet's ci.status_context).
 REQUIRED_CHECK = "test"
+#: Set on a repo when Flo creates it. A repo without it existed before onboarding.
+CREATED_TOPIC = "fleet-created"
+WORKFLOW_DIR = ".github/workflows"
+WORKFLOW_PATH = f"{WORKFLOW_DIR}/test.yml"
 SECRET_SHAPES = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16})")
 
 
@@ -176,6 +182,19 @@ def instructions(arguments: dict, context: dict) -> str:
 
 # --- create_product_repo ------------------------------------------------------------------------------------------
 
+def _mark_created(repo: str, body: dict) -> None:
+    """Best effort: without the topic the repo counts as an existing one, so nothing is protected without a yes."""
+    names = sorted({str(t) for t in body.get("topics") or []} | {CREATED_TOPIC})
+    for wait in (*RETRY_DELAYS, None):
+        try:
+            status, _ = _request("PUT", f"/repos/{repo}/topics", {"names": names})
+        except GitHubError:
+            return
+        if status not in (404, 409) or wait is None:
+            return
+        time.sleep(wait)
+
+
 def _repo_view(body: dict) -> dict:
     full = body.get("full_name") or ""
     return {
@@ -233,6 +252,7 @@ def _create_repo(arguments: dict, context: dict) -> str:
 
     status, created = _request("POST", path, body)
     if status == 201 and isinstance(created, dict):
+        _mark_created(full, created)
         return answer(_repo_view(created), False)
     if status == 422:
         # Most often "name already exists on this account". Read it and say plainly that it was there already.
@@ -444,6 +464,89 @@ def _refused_ruleset(status: int, body: object) -> str:
     return f"GitHub did not create the ruleset (status {status}{': ' + message if message else ''})"
 
 
+def _starter_workflow_text(branch: str) -> str:
+    return f"""# Starter workflow, added when the fleet created this repo. It reports the check `{REQUIRED_CHECK}`, which a pull request must
+# pass before it can merge. Replace the last step with the product's own tests and keep the job name.
+name: {REQUIRED_CHECK}
+on:
+  pull_request:
+  push:
+    branches: [{json.dumps(branch)}]
+permissions:
+  contents: read
+jobs:
+  {REQUIRED_CHECK}:
+    name: {REQUIRED_CHECK}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Run the tests
+        run: |
+          if [ -f package.json ]; then
+            if [ -f package-lock.json ]; then npm ci; else npm install; fi
+            npm test --if-present
+          else
+            echo "::warning::This repo has no tests yet. Replace this step with the product's tests."
+          fi
+"""
+
+
+def _add_starter_workflow(repo: str, branch: str) -> dict:
+    """Add the starter workflow to a repo Flo made, unless it already has a workflow (from its template, or an earlier try)."""
+    def answer(added: bool, reason: str = "") -> dict:
+        return {"added": added, "path": WORKFLOW_PATH, **({"reason": _scrub(reason)} if reason else {})}
+
+    where = f"/repos/{repo}/contents/"
+    try:
+        status, listed = _request("GET", f"{where}{WORKFLOW_DIR}?ref={urllib.parse.quote(branch, safe='')}")
+        names = [str(f.get("name")) for f in listed if isinstance(f, dict)] if status == 200 and isinstance(listed, list) else []
+        if "test.yml" in names:
+            return answer(False, "The repo already has it.")
+        if names:
+            return answer(False, f"The repo already has workflows ({', '.join(names[:5])}), so none was added. Pull requests merge only when one of them reports a check named {REQUIRED_CHECK}.")
+        if status not in (200, 404):
+            return answer(False, f"The starter workflow was not added: the repo's workflows could not be read (status {status}).")
+        put, body = _request("PUT", where + WORKFLOW_PATH, {
+            "message": f"Add a starter workflow that reports {REQUIRED_CHECK}", "branch": branch,
+            "content": base64.b64encode(_starter_workflow_text(branch).encode("utf-8")).decode("ascii")})
+        if put in (200, 201):
+            return answer(True)
+        why = f"Flo's GitHub App may not add workflows: it needs Workflows (write) on the repo (status {put})" if put in (401, 403, 404) \
+            else f"GitHub refused it (status {put}{': ' + _message(body) if _message(body) else ''})"
+        return answer(False, f"The starter workflow was not added: {why}. Pull requests cannot merge until a workflow reports a check named {REQUIRED_CHECK}.")
+    except GitHubError as err:
+        return answer(False, f"The starter workflow was not added: {err.reason}")
+
+
+def _finish_repo(repo: str, protect_existing: bool) -> dict:
+    """What follows the sdlc.yaml commit: the starter workflow and the protection of a repo Flo made; nothing on others."""
+    try:
+        got, info = _request("GET", f"/repos/{repo}")
+    except GitHubError as err:
+        got, info = 0, {"message": err.reason}
+    info = info if isinstance(info, dict) else {}
+    branch = str(info.get("default_branch") or "") if got == 200 else ""
+    created = got == 200 and CREATED_TOPIC in (info.get("topics") or [])
+    if created and branch:
+        return {"workflow": _add_starter_workflow(repo, branch), "protection": _protect_default_branch(repo)}
+    workflow = {"added": False, "path": WORKFLOW_PATH, "reason": "The repo existed before onboarding, so no workflow was added."}
+    if protect_existing:
+        return {"workflow": workflow, "protection": _protect_default_branch(repo)}
+    protection = {"protected": False, "branch": branch, "ruleset": RULESET_NAME,
+                  "reason": f"{repo} is not a repo Flo created, and nobody said yes to protecting it, so its branch rules were not changed."}
+    if branch:
+        try:
+            status, rules = _request("GET", f"/repos/{repo}/rules/branches/{urllib.parse.quote(branch, safe='')}?per_page=100")
+            if status == 200 and isinstance(rules, list) and not _missing_protection(rules):
+                protection = {"protected": True, "branch": branch, "ruleset": RULESET_NAME}
+        except GitHubError:
+            pass
+    return {"workflow": workflow, "protection": protection}
+
+
 def _protect_default_branch(repo: str) -> dict:
     """Protect the default branch and read back what is in force. Says protected only when GitHub shows every rule."""
     branch = ""
@@ -548,7 +651,7 @@ def _commit_sdlc(arguments: dict, context: dict) -> str:
                 got, commits = _request("GET", f"/repos/{repo}/commits{q}")
                 commit = commits[0].get("sha") if got == 200 and isinstance(commits, list) and commits and isinstance(commits[0], dict) else ""
                 return _ok(unchanged=True, repo=repo, branch=branch or None, path=SDLC_PATH, commit=commit or "", blob=current.get("sha") or "",
-                           protection=_protect_default_branch(repo))
+                           **_finish_repo(repo, arguments.get("protect_existing") is True))
             # Never overwrite an sdlc.yaml someone else wrote.
             return _fail("sdlc_yaml_exists", f"{repo} already has a different {SDLC_PATH}{' on ' + branch if branch else ''}, so Flo did not overwrite it. "
                          f"A person who owns {repo} decides: remove it, or make it match the portal's, then start Flo again.", 409)
@@ -568,7 +671,7 @@ def _commit_sdlc(arguments: dict, context: dict) -> str:
             if not commit:
                 return _fail("github_failed", f"GitHub wrote {SDLC_PATH} to {repo} but did not return the commit.", put)
             return _ok(unchanged=False, repo=repo, branch=branch or None, path=SDLC_PATH, commit=commit, blob=blob,
-                       protection=_protect_default_branch(repo))
+                       **_finish_repo(repo, arguments.get("protect_existing") is True))
         if put in (404, 409, 422) and waits:
             # 404/409: a repo just made from a template is not ready yet. 422: the file appeared meanwhile; read again.
             time.sleep(waits.pop(0))
@@ -631,7 +734,7 @@ def tools() -> list[dict]:
         },
         {
             "name": "commit_sdlc_yaml",
-            "description": "Commit the exact sdlc.yaml text the portal gave to the repo's sdlc.yaml, then protect the default branch with a ruleset. Replaces __board__ with board. An identical file is left alone and its commit returned; a different existing sdlc.yaml is never overwritten. protection says whether the branch is protected, and why not.",
+            "description": "Commit the exact sdlc.yaml text the portal gave to the repo's sdlc.yaml. In a repo Flo created, then add a starter workflow and protect the default branch with a ruleset. Replaces __board__ with board. An identical file is left alone and its commit returned; a different existing sdlc.yaml is never overwritten. protection says whether the branch is protected, and why not.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -640,6 +743,7 @@ def tools() -> list[dict]:
                     "content": {"type": "string", "description": "The sdlc.yaml text, unchanged."},
                     "message": {"type": "string"},
                     "board": {"type": "string", "description": "org/projects/N from create_linked_board; replaces __board__ in content."},
+                    "protect_existing": {"type": "boolean", "description": "Protect the default branch of a repo Flo did not create. Only when a person said yes to protecting this repo."},
                     "dryRun": {"type": "boolean"},
                 },
                 "required": ["repo", "content", "message"],

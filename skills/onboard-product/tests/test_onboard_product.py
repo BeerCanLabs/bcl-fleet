@@ -38,6 +38,8 @@ class FakeGitHub:
         self.rulesets = {}  # full name -> list of ruleset bodies
         self.refuse_ruleset = None  # (status, message) to answer POST /repos/{repo}/rulesets with
         self.ignore_rulesets = False  # accept a ruleset and never apply it
+        self.workflows = {}  # full name -> {file name: text}
+        self.refuse_workflow = None  # status to answer a workflow PUT with
         self.fail_links = 0  # how many linkProjectV2ToRepository calls fail
         fake = self
 
@@ -148,6 +150,24 @@ class FakeGitHub:
                 self.files[(repo, branch)] = (content, blob)
                 self.commits[(repo, "sdlc.yaml")] = commit
                 return (200 if have else 201), {"content": {"sha": blob}, "commit": {"sha": commit}}
+        m = re.match(r"^/repos/([^/]+/[^/]+)/topics$", path)
+        if method == "PUT" and m:
+            if self.not_ready.get(m.group(1)):
+                self.not_ready[m.group(1)] -= 1
+                return 404, {"message": "Not Found"}
+            self.repos[m.group(1)]["topics"] = body["names"]
+            return 200, body
+        m = re.match(r"^/repos/([^/]+/[^/]+)/contents/\.github/workflows(?:/([^/]+))?$", path)
+        if m:
+            have = self.workflows.setdefault(m.group(1), {})
+            if method == "GET":
+                return (200, [{"name": n} for n in have]) if have else (404, {"message": "Not Found"})
+            if self.refuse_workflow:
+                return self.refuse_workflow, {"message": "Resource not accessible by integration"}
+            if self.rulesets.get(m.group(1)):
+                return 409, {"message": "Repository rule violations found"}
+            have[m.group(2)] = base64.b64decode(body["content"]).decode()
+            return 201, {"content": {"sha": self.sha()}, "commit": {"sha": self.sha()}}
         m = re.match(r"^/repos/([^/]+/[^/]+)/commits$", path)
         if method == "GET" and m:
             sha = self.commits.get((m.group(1), (query.get("path") or [""])[0]))
@@ -511,11 +531,15 @@ class OnboardProductSkillTest(unittest.TestCase):
 
     # --- default branch ruleset ---
 
-    def commit(self, content="a: 1\n"):
-        return call("commit_sdlc_yaml", repo="acme/acme-widgets", branch="main", content=content, message="m")
+    def commit(self, content="a: 1\n", **more):
+        return call("commit_sdlc_yaml", repo="acme/acme-widgets", branch="main", content=content, message="m", **more)
+
+    def create(self):
+        out = call("create_product_repo", org="acme", name="acme-widgets", visibility="private")
+        self.assertTrue(out["ok"], out)
 
     def test_the_default_branch_is_protected_after_the_first_commit(self):
-        self.gh.add_repo("acme/acme-widgets")
+        self.create()
         out = self.commit()
         self.assertTrue(out["ok"], out)
         self.assertTrue(out["protection"]["protected"], out)
@@ -535,7 +559,7 @@ class OnboardProductSkillTest(unittest.TestCase):
         self.assertEqual(len(self.gh.rulesets["acme/acme-widgets"]), 1)
 
     def test_a_plan_or_permission_without_rulesets_is_said_plainly(self):
-        self.gh.add_repo("acme/acme-widgets")
+        self.create()
         for refusal, expected in (((403, "Upgrade to GitHub Pro or make this repository public to enable this feature."), "plan"),
                                   ((403, "Resource not accessible by integration"), "Administration (write)")):
             self.gh.refuse_ruleset = refusal
@@ -546,11 +570,72 @@ class OnboardProductSkillTest(unittest.TestCase):
             self.assertIn("not protected", out["protection"]["reason"])
 
     def test_a_ruleset_that_does_not_take_effect_is_not_called_protection(self):
-        self.gh.add_repo("acme/acme-widgets")
+        self.create()
         self.gh.ignore_rulesets = True
         out = self.commit()
         self.assertFalse(out["protection"]["protected"], out)
         self.assertIn("not protected", out["protection"]["reason"])
+
+    # --- the starter workflow, and repos Flo did not create ---
+
+    def test_a_new_repo_gets_a_starter_workflow_that_reports_test_before_it_is_protected(self):
+        self.create()
+        out = self.commit()
+        self.assertTrue(out["workflow"]["added"], out)
+        self.assertTrue(out["protection"]["protected"], out)
+        text = self.gh.workflows["acme/acme-widgets"]["test.yml"]
+        self.assertRegex(text, r"(?m)^  test:\n    name: test$")
+        self.assertIn("pull_request:", text)
+        self.assertIn('branches: ["main"]', text)
+        self.assertRegex(text, r"(?m)^permissions:\n  contents: read$")
+        for used in re.findall(r"uses: (\S+)", text):
+            self.assertRegex(used, r"@[0-9a-f]{40}$")
+        again = self.commit()
+        self.assertFalse(again["workflow"]["added"], again)
+        self.assertIn("already has it", again["workflow"]["reason"])
+
+    def test_a_template_with_its_own_workflows_keeps_them(self):
+        self.create()
+        self.gh.workflows["acme/acme-widgets"] = {"ci.yml": "x"}
+        out = self.commit()
+        self.assertFalse(out["workflow"]["added"])
+        self.assertIn("ci.yml", out["workflow"]["reason"])
+        self.assertEqual(set(self.gh.workflows["acme/acme-widgets"]), {"ci.yml"})
+
+    def test_without_the_workflows_permission_the_rest_is_done_and_the_reason_is_plain(self):
+        self.create()
+        self.gh.refuse_workflow = 403
+        out = self.commit()
+        self.assertTrue(out["ok"] and out["protection"]["protected"], out)
+        self.assertFalse(out["workflow"]["added"])
+        self.assertIn("Workflows (write)", out["workflow"]["reason"])
+        self.assertIn("cannot merge", out["workflow"]["reason"])
+
+    def test_an_existing_repo_is_not_protected_and_gets_no_workflow_without_a_yes(self):
+        self.gh.add_repo("acme/acme-widgets")
+        self.assertTrue(call("create_product_repo", org="acme", name="acme-widgets", visibility="private")["existed"])
+        for out in (self.commit(), self.commit(protect_existing=False), self.commit(protect_existing="yes")):
+            self.assertTrue(out["ok"], out)
+            self.assertFalse(out["protection"]["protected"], out)
+            self.assertIn("nobody said yes", out["protection"]["reason"])
+            self.assertFalse(out["workflow"]["added"], out)
+        self.assertEqual((self.gh.rulesets, self.gh.workflows), ({}, {}))
+        self.assertFalse(any("/rulesets" in c["path"] or "/topics" in c["path"] or "/workflows" in c["path"] for c in self.gh.calls))
+        # A person said yes: the branch is protected, and still no workflow is added.
+        yes = self.commit(protect_existing=True)
+        self.assertTrue(yes["protection"]["protected"], yes)
+        self.assertFalse(yes["workflow"]["added"])
+        # Read back later without the yes: it is protected, and nothing is changed.
+        self.assertTrue(self.commit()["protection"]["protected"])
+        self.assertEqual(len(self.gh.rulesets["acme/acme-widgets"]), 1)
+
+    def test_a_repo_flo_created_in_an_earlier_try_is_still_new(self):
+        self.gh.add_repo("acme/template-service", size=10)
+        self.gh.generate_delay = 2
+        call("create_product_repo", org="acme", name="acme-widgets", visibility="private", template="acme/template-service")
+        self.assertTrue(call("create_product_repo", org="acme", name="acme-widgets", visibility="private")["existed"])
+        out = self.commit()
+        self.assertTrue(out["protection"]["protected"] and out["workflow"]["added"], out)
 
 
 if __name__ == "__main__":
