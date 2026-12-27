@@ -69,12 +69,13 @@ export class FleetBudget {
   async view(session: PortalSession): Promise<{ problem: string } | BudgetView> {
     const found = await this.readiness.fleetAgents(session);
     if ('problem' in found) return found;
-    const agents: BudgetAgent[] = [];
-    for (const a of found.agents) {
-      const pol = await this.readiness.request(session, 'GET', `/api/v1/agents/${encodeURIComponent(a.id)}/policy`);
-      agents.push({ ...a, perMonthUsd: pol && pol.status === 200 ? monthOf(pol.body) : null });
-    }
-    const factoryMonthUsd = await this.factoryMonth(session);
+    const [agents, factoryMonthUsd] = await Promise.all([
+      Promise.all(found.agents.map(async (a): Promise<BudgetAgent> => {
+        const pol = await this.readiness.request(session, 'GET', `/api/v1/agents/${encodeURIComponent(a.id)}/policy`);
+        return { ...a, perMonthUsd: pol && pol.status === 200 ? monthOf(pol.body) : null };
+      })),
+      this.factoryMonth(session),
+    ]);
     const set = agents.map((a) => a.perMonthUsd);
     const fleetMonthUsd = set.every((v) => typeof v === 'number') ? Math.round(set.reduce((n, v) => n + (v as number), 0) * 100) / 100 : null;
     return {
@@ -93,6 +94,7 @@ export class FleetBudget {
     }
     const shares = splitBudget(monthlyUsd, view.agents.map((a) => a.role));
     const results: BudgetAgentResult[] = [];
+    // One at a time: the factory keeps the budgets in one versioned record, and a refusal should name one agent.
     for (const a of view.agents) {
       const perMonthUsd = shares[a.role]!;
       const put = await this.readiness.request(session, 'PUT', `/api/v1/budget/agents/${encodeURIComponent(a.id)}`, { budgetUsd: { perMonth: perMonthUsd } });

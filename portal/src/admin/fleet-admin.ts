@@ -4,6 +4,7 @@
 // Tokens are never logged and never written to disk.
 
 import type { FactoryGrant, PortalSession, SessionStore } from '../session.ts';
+import { refreshFactoryGrant } from '../setup/factory-client.ts';
 
 const rec = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
@@ -142,35 +143,9 @@ export class FactoryAdminCheck {
     for (const [k, v] of this.cache) if (v.until <= t) this.cache.delete(k);
   }
 
-  private async refresh(session: PortalSession, grant: FactoryGrant): Promise<FactoryGrant | null> {
-    if (!grant.refreshToken) return null;
-    try {
-      const res = await this.fetchImpl(grant.tokenEndpoint, {
-        method: 'POST',
-        redirect: 'manual', // never follow a redirect with a refresh token
-        headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
-        body: new URLSearchParams({
-          grant_type: 'refresh_token',
-          refresh_token: grant.refreshToken,
-          client_id: grant.clientId,
-          resource: grant.resource,
-        }).toString(),
-        signal: AbortSignal.timeout(this.timeoutMs),
-      });
-      const b = rec(await res.json().catch(() => null));
-      if (res.status !== 200 || typeof b.access_token !== 'string') return null;
-      const next: FactoryGrant = {
-        ...grant,
-        accessToken: b.access_token,
-        ...(typeof b.refresh_token === 'string' ? { refreshToken: b.refresh_token } : {}),
-        ...(typeof b.expires_in === 'number' ? { expiresAt: this.now() + b.expires_in * 1000 } : {}),
-      };
-      const s = this.sessions.get(session.id);
-      if (s) s.factoryGrant = next;
-      return next;
-    } catch {
-      return null;
-    }
+  /** Shared with every other factory call of the session, so one refresh token is never sent twice. */
+  private refresh(session: PortalSession, grant: FactoryGrant): Promise<FactoryGrant | null> {
+    return refreshFactoryGrant({ sessions: this.sessions, fetch: this.fetchImpl, timeoutMs: this.timeoutMs, now: this.now }, session.id, grant);
   }
 
   private async whoami(session: PortalSession, grant: FactoryGrant): Promise<{ status: number; body: unknown } | null> {

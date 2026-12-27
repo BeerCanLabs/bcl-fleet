@@ -166,7 +166,8 @@ does not start a second paid run. The same holds for Save, for a submitted PRD, 
   checking, a second run does start.
 - The same start asked for twice at the same moment is sent once, and both callers get its run.
 - **A session's refresh token is used once at a time.** `portal/src/setup/factory-client.ts` refreshes for a session once,
-  and every caller that waits gets the new token.
+  and every caller that waits gets the new token. The fleet admin check, the GitHub App checks, fleet readiness and the
+  fleet budget use the same refresh.
 
 **Needs factory support.** The portal does not assume the factory does either of these, and works without them:
 
