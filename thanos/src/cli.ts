@@ -140,7 +140,8 @@ async function main(): Promise<number> {
   if (cmd === 'destroy') {
     const env = await loadEnvironment(stateDir, need('product'));
     await destroy(stateDir, env, { allowRealCloud: flags.get('allow-real-cloud') === true });
-    out({ destroyed: `${env.product}/${env.environment}`, cloud: env.cloud });
+    const job = env.cloud === 'local' ? undefined : await readCicdJob(stateDir, env.product);
+    out({ destroyed: `${env.product}/${env.environment}`, cloud: env.cloud, ...(job ? { note: `the CI/CD job ${job.job} and its roles are not part of the infrastructure and still exist` } : {}) });
     return 0;
   }
   if (cmd === 'deploy' || cmd === 'deploy-build') {

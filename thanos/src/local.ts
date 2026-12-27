@@ -7,7 +7,8 @@ import { randomBytes } from 'node:crypto';
 import { cp, mkdir, readFile, rm, writeFile, access, readdir, chmod } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
-import { localDir, readInfra, resourcePrefix, writeInfra, type EnvironmentRecord, type InfraRecord } from './record.ts';
+import { infraUsable, localDir, namesOf, readInfra, type EnvironmentRecord, type InfraRecord } from './record.ts';
+import { assertOwner, type Owner } from './ownership.ts';
 import { run } from './exec.ts';
 
 export const LOCAL_RESOURCES = [
@@ -88,7 +89,15 @@ async function stopPg(dir: string): Promise<void> {
 
 export async function localPlan(stateDir: string, env: EnvironmentRecord) {
   const infra = await readInfra(stateDir, env.product, env.environment);
-  return LOCAL_RESOURCES.map((r) => ({ ...r, action: infra ? 'no change' : 'create' }));
+  return LOCAL_RESOURCES.map((r) => ({ ...r, action: infraUsable(infra) ? 'no change' : 'create' }));
+}
+
+/** The directory is named product-environment, so two pairs can meet (shop + eu-test, shop-eu + test). It says whose it is. */
+export async function localAssertOwner(stateDir: string, env: EnvironmentRecord): Promise<void> {
+  const dir = localDir(stateDir, env.product, env.environment);
+  let owner: Owner | undefined;
+  try { owner = JSON.parse(await readFile(join(dir, 'owner.json'), 'utf8')) as Owner; } catch { /* not there, or made before this file existed */ }
+  if (owner) assertOwner('the local environment ' + dir, owner, env);
 }
 
 export async function localApply(stateDir: string, env: EnvironmentRecord): Promise<InfraRecord> {
@@ -96,6 +105,7 @@ export async function localApply(stateDir: string, env: EnvironmentRecord): Prom
   if (!bin) throw new Error(PG_MISSING);
   const dir = localDir(stateDir, env.product, env.environment);
   await mkdir(join(dir, 'builds'), { recursive: true });
+  await writeFile(join(dir, 'owner.json'), JSON.stringify({ product: env.product, environment: env.environment }) + '\n');
   const existing = await readInfra(stateDir, env.product, env.environment);
 
   // Database: a PostgreSQL cluster for this product environment.
@@ -121,13 +131,12 @@ export async function localApply(stateDir: string, env: EnvironmentRecord): Prom
   }
 
   const port = existing?.port ?? await freePort();
-  const p = resourcePrefix(env.product, env.environment);
+  const p = namesOf(env).prefix;
   const record: InfraRecord = {
     product: env.product, environment: env.environment, cloud: 'local', stack: env.stack, port,
     resources: LOCAL_RESOURCES.map((r) => ({ kind: r.kind, name: p + '-' + r.name, id: r.name === 'loopback-port' ? '127.0.0.1:' + port : r.name === 'postgresql' ? '127.0.0.1:' + pg!.port : join(dir, r.name === 'builds' ? 'builds' : 'server.pid') })),
     appliedAt: new Date().toISOString(),
   };
-  await writeInfra(stateDir, record);
   return record;
 }
 
@@ -155,7 +164,6 @@ export async function localDestroy(stateDir: string, env: EnvironmentRecord): Pr
   await localStopHosting(stateDir, env);
   await stopPg(dir);
   await rm(dir, { recursive: true, force: true });
-  await rm(join(stateDir, 'environments', env.product, 'infra', env.environment + '.json'), { force: true });
 }
 
 export interface HealthResult { ok: boolean; status?: number; body?: Record<string, unknown>; reason?: string }

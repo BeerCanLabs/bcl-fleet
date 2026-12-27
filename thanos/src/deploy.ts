@@ -1,7 +1,7 @@
 // CI/CD deploy path (docs/thanos-environments.md sections 4 and 5): deploy an exact commit to the product's
 // test environment, wait for health, and record the test environment URL for Tessa.
 
-import { readInfra, resourcePrefix, writeDeployment, type DeploymentRecord, type EnvironmentRecord } from './record.ts';
+import { infraUsable, namesOf, readInfra, withNames, writeDeployment, type DeploymentRecord, type EnvironmentRecord } from './record.ts';
 import { checkHealth, localDeploy } from './local.ts';
 import { resolveCredentialAsync, credentialChildEnv } from './credentials.ts';
 import { run, type Exec } from './exec.ts';
@@ -23,7 +23,8 @@ function via(env: EnvironmentRecord): DeploymentRecord['via'] {
 }
 
 export async function deploy(input: DeployInput, exec: Exec = run): Promise<DeploymentRecord> {
-  const { stateDir, env, sha } = input;
+  const { stateDir, sha } = input;
+  const env = await withNames(stateDir, input.env);
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('sha must be the 40-character lowercase hex commit SHA being deployed');
   const record = (status: DeploymentRecord['status'], url: string | null, extra: Partial<DeploymentRecord> = {}): DeploymentRecord => ({
     product: env.product, environment: env.environment, cloud: env.cloud, url, sha, ...(input.pr ? { pr: input.pr } : {}),
@@ -35,7 +36,7 @@ export async function deploy(input: DeployInput, exec: Exec = run): Promise<Depl
   if (env.cloud !== 'local' && !input.allowRealCloud) throw new RealCloudRefused(`refusing to deploy to real ${env.cloud.toUpperCase()} resources without --allow-real-cloud`);
 
   const infra = await readInfra(stateDir, env.product, env.environment);
-  if (!infra) return fail(`infrastructure for ${env.product}/${env.environment} is not created; Thanos must apply it before deploying`);
+  if (!infraUsable(infra)) return fail(`infrastructure for ${env.product}/${env.environment} is not created; Thanos must apply it before deploying`);
 
   if (env.cloud === 'local') {
     if (!input.buildDir) return fail('local deploy needs --build-dir');
@@ -52,7 +53,7 @@ export async function deploy(input: DeployInput, exec: Exec = run): Promise<Depl
   }
 
   if (!input.image) return fail('cloud deploy needs --image');
-  const name = resourcePrefix(env.product, env.environment);
+  const name = namesOf(env).prefix;
   let url: string | null = null;
   if (env.cloud === 'aws') {
     const c = await resolveCredentialAsync('aws', env.credentialRef);

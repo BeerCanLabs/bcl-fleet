@@ -5,7 +5,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readInfra, resourcePrefix, type EnvironmentRecord } from './record.ts';
+import { namesOf, readInfra, shortName, withNames, type EnvironmentRecord } from './record.ts';
 import { resolveCredentialAsync, credentialChildEnv } from './credentials.ts';
 import { run, type Exec, type ExecResult } from './exec.ts';
 import { RealCloudRefused, checkCredential } from './provision.ts';
@@ -56,7 +56,7 @@ async function writeCicdJob(stateDir: string, rec: CicdJobRecord): Promise<void>
 }
 
 export function cicdNames(env: EnvironmentRecord) {
-  const p = resourcePrefix(env.product, env.environment);
+  const { prefix: p, runtimeAccount } = namesOf(env);
   return {
     prefix: p,
     codebuildProject: p + '-deploy',
@@ -64,7 +64,8 @@ export function cicdNames(env: EnvironmentRecord) {
     buildProject: p + '-build',
     buildRole: p + '-build',
     startRole: p + '-start-deploy',
-    gcpBuildAccountId: (p + '-build').slice(0, 30).replace(/-+$/, ''),
+    gcpBuildAccountId: shortName(p + '-build', 30),
+    gcpRuntimeAccountId: runtimeAccount,
     gcpTrigger: p + '-deploy',
     stateBucket: p + '-fleet-state',
   };
@@ -267,6 +268,7 @@ async function storeTool(tool: PackedTool, upload: (file: string) => Promise<Exe
 }
 
 export async function createCicdJob(stateDir: string, env: EnvironmentRecord, opts: { repo?: string; branch?: string; allowRealCloud?: boolean; githubApp?: GitHubAppRef } = {}, exec: Exec = run): Promise<CicdResult> {
+  env = await withNames(stateDir, env);
   const n = cicdNames(env);
   const before = await readCicdJob(stateDir, env.product);
   // A later --create without the GitHub flags keeps what an earlier one gave the job.
@@ -308,7 +310,7 @@ export async function createCicdJob(stateDir: string, env: EnvironmentRecord, op
   await bind('Artifact Registry writer on ' + n.prefix, ['artifacts', 'repositories', 'add-iam-policy-binding', n.prefix, '--location', env.region, '--member', member, '--role', 'roles/artifactregistry.writer', '--format=none']);
   await bind('storage object admin on ' + n.stateBucket, ['storage', 'buckets', 'add-iam-policy-binding', 'gs://' + n.stateBucket, '--member', member, '--role', 'roles/storage.objectAdmin', '--format=none']);
   await bind('Cloud Run developer on ' + n.prefix, ['run', 'services', 'add-iam-policy-binding', n.prefix, '--region', env.region, '--member', member, '--role', 'roles/run.developer', '--format=none']);
-  const appSa = n.prefix.slice(0, 30).replace(/-+$/, '') + '@' + env.account + '.iam.gserviceaccount.com';
+  const appSa = n.gcpRuntimeAccountId + '@' + env.account + '.iam.gserviceaccount.com';
   await bind('service account user on ' + appSa, ['iam', 'service-accounts', 'add-iam-policy-binding', appSa, '--member', member, '--role', 'roles/iam.serviceAccountUser', '--format=none']);
   await bind('log writer on the project', ['projects', 'add-iam-policy-binding', env.account, '--member', member, '--role', 'roles/logging.logWriter', '--condition=None', '--format=none']);
 
@@ -336,6 +338,7 @@ export async function createCicdJob(stateDir: string, env: EnvironmentRecord, op
   } else {
     notes.push('no --repo given: the service account and its permissions are set, and no trigger is created; builds can be started with gcloud builds submit --config cloudbuild.yaml --service-account ' + sa);
   }
+  if (before?.cloud === 'gcp' && before.serviceIdentity.includes('@') && before.serviceIdentity !== sa) notes.push('the job no longer runs as ' + before.serviceIdentity + '; remove the roles it was given for builds' + (before.serviceIdentity === appSa ? ' (the app still runs as it)' : ' and then the account'));
   if (!github) notes.push(NO_GITHUB_NOTE);
   const rec: CicdJobRecord = { product: env.product, environment: env.environment, cloud: 'gcp', job: repo ? n.gcpTrigger : sa, kind: 'cloud-build-trigger', serviceIdentity: sa, toolSha256: tool.sha256, repo, branch, permissions: [...GCP_BUILD_ROLES.map((x) => x.role + ' on the ' + x.scope), 'service account user on the Cloud Run runtime service account', ...(github ? ["secret accessor on " + github.keySecret + " holding Thanos's GitHub App private key"] : [])], ...(github ? { githubApp: github } : {}), createdAt: new Date().toISOString(), ...(notes.length ? { notes } : {}) };
   await writeCicdJob(stateDir, rec);
@@ -343,6 +346,7 @@ export async function createCicdJob(stateDir: string, env: EnvironmentRecord, op
 }
 
 export async function cicdStatus(stateDir: string, env: EnvironmentRecord, exec: Exec = run): Promise<CicdResult> {
+  env = await withNames(stateDir, env);
   const n = cicdNames(env);
   const rec = await readCicdJob(stateDir, env.product);
   const ghStatus = env.cloud !== 'local' && rec && !rec.githubApp ? '; ' + NO_GITHUB_NOTE : '';

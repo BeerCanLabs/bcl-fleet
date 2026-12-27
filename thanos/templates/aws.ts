@@ -1,12 +1,12 @@
 // CloudFormation template for a database-backed website in one product environment on AWS
 // (docs/thanos-environments.md section 3): networking, RDS PostgreSQL, ECR, ECS Fargate hosting.
 
-import { resourcePrefix, type EnvironmentRecord } from '../src/record.ts';
+import { namesOf, type EnvironmentRecord } from '../src/record.ts';
 
 export interface PlannedResource { kind: string; name: string; purpose: string }
 
 export function awsTemplate(env: EnvironmentRecord): Record<string, unknown> {
-  const p = resourcePrefix(env.product, env.environment);
+  const p = namesOf(env).prefix;
   const tags = [{ Key: 'bcl:product', Value: env.product }, { Key: 'bcl:environment', Value: env.environment }, { Key: 'bcl:managed-by', Value: 'thanos' }];
   return {
     AWSTemplateFormatVersion: '2010-09-09',
