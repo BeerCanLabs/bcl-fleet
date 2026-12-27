@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { readFile } from 'node:fs/promises';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
-import { InMemoryProductRegistry } from '../src/registry/product.ts';
+import { type FlowRunRecord, InMemoryProductRegistry } from '../src/registry/product.ts';
 import { InMemoryAdminSettingsStore } from '../src/admin/store.ts';
 import type { FlowRunner } from '../src/setup/flow-run.ts';
 
@@ -88,7 +88,7 @@ function page(mode: 'fleet' | 'product' = 'fleet') {
 // ---------------------------------------------------------------- the portal and the chat
 
 type OrgItem = { id: string; label: string; state: string; detail: string };
-async function startChat(opts: { products?: boolean; saved?: Record<string, unknown>; stored?: (settings: unknown) => unknown; orgAccess?: (org: string) => OrgItem; githubApps?: () => unknown; fleetBudget?: (method: string, body: unknown) => { status: number; body: unknown }; mode?: 'fleet' | 'product'; admin?: boolean; search?: string; storedRaw?: Record<string, string>; flowRunner?: FlowRunner } = {}) {
+async function startChat(opts: { products?: boolean; saved?: Record<string, unknown>; stored?: (settings: unknown) => unknown; orgAccess?: (org: string) => OrgItem; githubApps?: () => unknown; fleetBudget?: (method: string, body: unknown) => { status: number; body: unknown }; mode?: 'fleet' | 'product'; admin?: boolean; search?: string; storedRaw?: Record<string, string>; flowRunner?: FlowRunner; flowRun?: () => Omit<FlowRunRecord, 'startedBy'> } = {}) {
   const registry = new InMemoryProductRegistry();
   const settings = new InMemoryAdminSettingsStore();
   if (opts.saved) await settings.put(opts.saved as never, 'user:admin');
@@ -97,6 +97,11 @@ async function startChat(opts: { products?: boolean; saved?: Record<string, unkn
     registry, configs: new InMemoryConfigStore(), adminSettings: settings, apps: [], inspector: unconfiguredInspector,
     actor: () => 'tester', isAdmin: () => opts.admin ?? true,
     ...(opts.flowRunner ? { flowRunner: opts.flowRunner } : {}),
+    ...(opts.flowRun ? { flowRunner: { start: async (input) => {
+      const run = { ...opts.flowRun!(), startedBy: input.authorization.principal };
+      await registry.recordFlowRun(input.product.productId, run); // as every runner does
+      return run;
+    } } } : {}),
   });
   await new Promise<void>((r) => server.listen(0, r));
   const base = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
@@ -683,4 +688,32 @@ test('when Flo\'s run for the test product failed, the chat offers to start Flo 
     assert.equal(posts(), 2);
     assert.ok(c.chipLabels().includes('Start Flo again'), 'it failed again, so the retry is offered again');
   } finally { c.close(); }
+});
+
+for (const state of ['unknown', 'lost'] as const) {
+  test(`when Flo's run for the test product is ${state}, the chat says so and offers to start Flo again`, async () => {
+    const progress = `The portal cannot tell how it went (${state}).`;
+    let starts = 0;
+    const flowRun = () => { starts += 1; return { runId: state === 'lost' ? `run-${starts}` : '', state, progress }; };
+    const c = await startChat({ saved: complete, search: '?testproduct=1', flowRun });
+    try {
+      await c.click("Create the fleet's test product");
+      assert.ok(c.messages().includes(progress), c.messages().join('\n'));
+      await c.click('Start Flo again');
+      assert.equal(starts, 2);
+      assert.ok(c.chipLabels().includes('Start Flo again'));
+    } finally { c.close(); }
+  });
+}
+
+test('the chat says whether the test product\'s default branch is protected', async () => {
+  for (const branchProtected of [true, false]) {
+    const flowRun = () => ({ runId: 'run-1', state: 'succeeded' as const, progress: 'x', result: 'Done.', purpose: 'onboarding' as const, onboarding: { report: { branchProtected } } });
+    const c = await startChat({ saved: complete, search: '?testproduct=1', flowRun });
+    try {
+      await c.click("Create the fleet's test product");
+      assert.ok(c.messages().some((m) => m.startsWith(branchProtected ? 'The default branch is protected.' : 'The default branch is not protected.')), c.messages().join('\n'));
+      assert.equal(c.chipLabels().includes('Start Flo again'), false);
+    } finally { c.close(); }
+  }
 });

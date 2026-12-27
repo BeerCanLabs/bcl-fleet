@@ -109,7 +109,7 @@ export function onboardingInput(p: Product, defaults: NewProductDefaults):
   };
 }
 
-const ONBOARDING_ANSWER = '{"onboarding": {"repo": "<owner/name>", "repoExisted": <true|false>, "board": "<org/projects/N>", "boardUrl": "<board url>", "sdlcCommit": "<commit sha>"}}';
+const ONBOARDING_ANSWER = '{"onboarding": {"repo": "<owner/name>", "repoExisted": <true|false>, "board": "<org/projects/N>", "boardUrl": "<board url>", "sdlcCommit": "<commit sha>", "branchProtected": <true|false>}}';
 
 function onboardingMessage(by: string, name: string): string {
   return `${by} saved the brand-new product ${name} in the Product Portal. Onboard it for the fleet with the onboard-product skill, ` +
@@ -117,7 +117,14 @@ function onboardingMessage(by: string, name: string): string {
     'then create_linked_board (org, repo: the fullName it returned, title: boardTitle, columns: boardColumns, template_project: boardTemplate), ' +
     'then commit_sdlc_yaml (repo, branch: baseBranch, content: sdlcYaml exactly as given, message: commitMessage, board: the board it returned). ' +
     'If a tool answers ok: false, stop and say its reason plainly. ' +
+    'branchProtected is protection.protected from commit_sdlc_yaml; when it is false, or workflow.added is false, say the reason the tool gave. ' +
     `End your final answer with one fenced json block, ${ONBOARDING_ANSWER}, holding only values the tools returned.`;
+}
+
+/** What the portal says about a product's default branch, from Flo's onboarding answer. */
+export function branchProtectionText(isProtected: boolean | undefined): string {
+  if (isProtected === undefined) return 'Flo did not say whether the default branch is protected.';
+  return isProtected ? 'The default branch is protected.' : "The default branch is not protected; Flo's answer says why.";
 }
 
 export type OnboardingReport = FlowOnboardingReport;
@@ -133,6 +140,7 @@ export function onboardingReport(result: unknown): OnboardingReport {
     if (!(r.repo || r.board || r.sdlcCommit)) return null;
     for (const k of Object.keys(r) as Array<keyof OnboardingReport>) if (r[k] === undefined) delete r[k];
     if (typeof src.repoExisted === 'boolean') r.repoExisted = src.repoExisted;
+    if (typeof src.branchProtected === 'boolean') r.branchProtected = src.branchProtected;
     return r;
   };
   if (result && typeof result === 'object') return pick(result) ?? {};
@@ -368,11 +376,11 @@ export class FactoryFlowRunner implements FlowRunner {
     if (repo && board && sdlcCommit) {
       const n = BOARD_RE.exec(board)![2];
       const boardUrl = got.boardUrl && /^https:\/\/[^\s]+$/.test(got.boardUrl) ? got.boardUrl : `https://github.com/orgs/${board.split('/')[0]}/projects/${n}`;
-      await this.o.registry.recordNewProductSetup(p.productId, { board, boardUrl, sdlcCommit });
+      await this.o.registry.recordNewProductSetup(p.productId, { board, boardUrl, sdlcCommit, ...(got.branchProtected !== undefined ? { branchProtected: got.branchProtected } : {}) });
       return {
         ...run,
         state: 'succeeded',
-        progress: `Flo's run ${id} in the factory onboarded ${p.name}: repo ${repo}${got.repoExisted ? ' (it already existed; Flo did not create it)' : ''}, board ${board}, sdlc.yaml commit ${sdlcCommit.slice(0, 12)}.`,
+        progress: `Flo's run ${id} in the factory onboarded ${p.name}: repo ${repo}${got.repoExisted ? ' (it already existed; Flo did not create it)' : ''}, board ${board}, sdlc.yaml commit ${sdlcCommit.slice(0, 12)}. ${branchProtectionText(got.branchProtected)}`,
       };
     }
     const missing = [

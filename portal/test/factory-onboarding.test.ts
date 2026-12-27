@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { parse } from 'yaml';
 import { FactoryFlowRunner, SDLC_BOARD_PLACEHOLDER, needsOnboardingCheck, onboardingInput, onboardingReport } from '../src/setup/factory-flow.ts';
 import { InMemoryProductRegistry, type FlowRunRecord, type Product } from '../src/registry/product.ts';
+import { productPage } from '../src/ui/intake.ts';
 import { MemorySessionStore } from '../src/session.ts';
 import type { NewProductDefaults } from '../src/setup/new-product.ts';
 
@@ -116,7 +117,7 @@ test('DONE with the repo, board and commit: they are recorded and the run succee
   const s = await setup();
   const { flow, product } = await finish(s, { state: 'DONE', result: GOOD });
   assert.equal(flow.state, 'succeeded');
-  assert.equal(flow.progress, "Flo's run run-1 in the factory onboarded Brand New Notes: repo example-org/brand-new-notes, board example-org/projects/7, sdlc.yaml commit 0123456789ab.");
+  assert.equal(flow.progress, "Flo's run run-1 in the factory onboarded Brand New Notes: repo example-org/brand-new-notes, board example-org/projects/7, sdlc.yaml commit 0123456789ab. Flo did not say whether the default branch is protected.");
   assert.deepEqual(product.repos, ['example-org/brand-new-notes']);
   assert.equal(product.board, 'example-org/projects/7');
   assert.equal(product.boardUrl, 'https://github.com/orgs/example-org/projects/7');
@@ -125,6 +126,22 @@ test('DONE with the repo, board and commit: they are recorded and the run succee
   // Checked again later, an onboarded product's run is left as it is.
   const again = await s.runner.refreshRun(product.flowRun!, s.auth, product);
   assert.equal(again, product.flowRun);
+});
+
+test('whether the default branch is protected is recorded on the product and said plainly', async () => {
+  for (const [branchProtected, said] of [[true, /The default branch is protected\.$/], [false, /The default branch is not protected; Flo's answer says why\.$/]] as const) {
+    const s = await setup();
+    const { flow, product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', board: 'example-org/projects/7', sdlcCommit: SHA, branchProtected } }) });
+    assert.equal(flow.state, 'succeeded', flow.failure);
+    assert.match(flow.progress, said);
+    assert.equal(product.branchProtected, branchProtected);
+    const page = productPage({ company: 'Acme', principal: 'user:pat.po', isAdmin: false, product });
+    assert.match(page, branchProtected ? /The default branch was protected/ : /The default branch is not protected/);
+  }
+  const s = await setup();
+  const { product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', board: 'example-org/projects/7', sdlcCommit: SHA, branchProtected: 'yes' } }) });
+  assert.equal(product.branchProtected, undefined);
+  assert.doesNotMatch(productPage({ company: 'Acme', principal: 'user:pat.po', isAdmin: false, product }), /default branch/);
 });
 
 test('a board in another org than the plan is refused plainly, and nothing is recorded', async () => {

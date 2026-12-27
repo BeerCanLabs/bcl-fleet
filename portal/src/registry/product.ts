@@ -75,6 +75,8 @@ export interface FlowOnboardingReport {
   boardUrl?: string;
   sdlcCommit?: string;
   repoExisted?: boolean;
+  /** Whether GitHub showed the default branch rules in force after onboarding. */
+  branchProtected?: boolean;
 }
 
 export interface FlowOnboardingRecord {
@@ -93,6 +95,8 @@ export interface Product extends RegistrationInput {
   boardUrl?: string;
   /** SHA of the first commit that wrote sdlc.yaml. */
   sdlcCommit?: string;
+  /** Whether the default branch was protected when Flo onboarded the product. Not known when left out. */
+  branchProtected?: boolean;
   /** Whether the Cody and Rev apps can see the product repo. */
   appVisibility?: AppVisibilityRecord;
   /** Flo run started when the product was saved. */
@@ -104,6 +108,7 @@ export interface NewProductSetupRecord {
   board: string;
   boardUrl: string;
   sdlcCommit: string;
+  branchProtected?: boolean;
   /** Left out when it was not checked (a factory onboarding run cannot check what Cody and Rev can see). */
   appVisibility?: AppVisibilityRecord;
 }

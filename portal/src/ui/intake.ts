@@ -150,6 +150,7 @@ export function productPage(opts: {
       <h1>${escapeHtml(opts.product.name)}</h1>
       <p class="sub">Paste a PRD to open a session with Archie. Planning starts here, with Archie.</p>
       <p class="maps-link"><a href="/ui/products/${escapeHtml(opts.product.productId)}/maps">Open this product's maps list</a></p>
+      ${opts.product.branchProtected === undefined ? '' : `<p class="branch-protection">${opts.product.branchProtected ? 'The default branch was protected when Flo set the repo up.' : 'The default branch is not protected: Flo could not protect it when setting the repo up, or the repo already existed. A person who owns the repo protects it.'}</p>`}
       ${opts.error ? `<div class="alert" role="alert">${escapeHtml(opts.error)}</div>` : ''}
       ${draft}
       ${archieRunCard(opts.product.productId, opts.archieRun)}

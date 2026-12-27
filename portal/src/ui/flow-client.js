@@ -967,10 +967,16 @@
   var TEST_PRODUCT_ID = 'fleet-test-product', TEST_PRODUCT_NAME = 'Fleet test product';
   var TEST_PRODUCT_ENV_PAGE = THANOS_PAGE + '&product=' + TEST_PRODUCT_ID;
   function backToReadiness() { return { label: 'Back to fleet readiness', go: async function () { await refreshContext(); showReadiness(); } }; }
+  // The portal starts nothing twice: after an unconfirmed start it looks for that run first (docs/flow-handoff.md, section 6).
+  function mayStartFlowAgain(run) { return Boolean(run) && ['failed', 'unknown', 'lost'].indexOf(run.state) >= 0; }
   function sayFlowRun(run) {
     if (!run || !run.state) return;
-    if (run.state === 'succeeded') say(run.result || 'Flo finished setting up the fleet\'s test product.');
-    else if (run.state === 'failed') say(run.failure || 'Flo could not finish setting up the fleet\'s test product.', { cls: 'warn' });
+    if (run.state === 'succeeded') {
+      say(run.result || 'Flo finished setting up the fleet\'s test product.');
+      var report = (run.onboarding && run.onboarding.report) || {};
+      if (report.branchProtected === true) say('The default branch is protected.');
+      else if (report.branchProtected === false) say('The default branch is not protected. A person who owns the repo protects it.', { cls: 'warn' });
+    } else if (mayStartFlowAgain(run)) say(run.failure || run.progress || 'Flo could not finish setting up the fleet\'s test product.', { cls: 'warn' });
     else say(run.progress || 'Flo is still setting up the fleet\'s test product.');
   }
   function testProductEnvChip(r) {
@@ -997,7 +1003,7 @@
         say('No environment is recorded yet for Thanos to create the test product\'s infrastructure. Answer its cloud account and credential reference.' + (b.prefill ? ' Cloud, region and environment come from the saved new-product guidelines.' : ''));
       }
       var list = [];
-      if (b.flowRun && b.flowRun.state === 'failed') list.push(startFlowAgainChip());
+      if (mayStartFlowAgain(b.flowRun)) list.push(startFlowAgainChip());
       var envChip = testProductEnvChip(b);
       if (envChip) list.push(envChip);
       list.push({ label: 'Check again', go: function () { return showFleetTestProduct(); } });
@@ -1028,7 +1034,7 @@
     ]);
     markAsk();
   }
-  // A failed Flo run is started again by the same POST, with the same defaults.
+  // A failed, unconfirmed or lost Flo run is started again by the same POST, with the same defaults.
   function startFlowAgainChip() {
     return { label: 'Start Flo again', cls: 'primary', go: function () { return createFleetTestProduct(); } };
   }
@@ -1042,7 +1048,7 @@
       var run = (r.body && r.body.flowRun) || {};
       say(r.status === 201 ? 'Created the fleet\'s test product ' + (p.productId || TEST_PRODUCT_ID) + '. Flo is creating its repo, board and sdlc.yaml.' : 'The fleet\'s test product already exists, so I didn\'t make a second one.');
       sayFlowRun(run);
-      if (run.state === 'failed') {
+      if (mayStartFlowAgain(run)) {
         await refreshContext();
         chips([startFlowAgainChip(), backToReadiness()]);
         return markAsk();
