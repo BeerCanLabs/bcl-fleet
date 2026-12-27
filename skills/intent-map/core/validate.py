@@ -7,6 +7,7 @@ import re
 from .classify import HARNESS_RULE, classify_action, demo_execution
 from .convert import v1_to_v3, v2_to_v3
 from .derive import longest_chain_depths
+from .schema_check import schema_errors
 
 _SLUG = re.compile(r"\A[a-z][a-z0-9-]{0,48}\Z")
 _STORY = re.compile(r"\A(#[0-9]+|[A-Z][A-Z0-9]*-[0-9]+|[A-Z][A-Z0-9]*[0-9]+(?:\.[0-9]+)*)\Z")
@@ -473,6 +474,7 @@ def _check_v3(data: dict, *, cover_stories: bool, require_value_statement: bool)
                 "Consider consolidating related sequential demos into 2-5 cohesive parallel slices."
             )
 
+    errors.extend(schema_errors(data, "epic-map-v3"))
     return {"ok": not errors, "errors": errors, "warnings": warnings, "view": view}
 
 
@@ -706,6 +708,7 @@ def check_initiative_map(data: dict) -> dict:
                 "Consider splitting each independent track/program into its own Initiative Map."
             )
 
+    errors.extend(schema_errors(data, "initiative-map-v1"))
     return {"ok": not errors, "errors": errors, "warnings": warnings, "view": json.loads(json.dumps(data))}
 
 

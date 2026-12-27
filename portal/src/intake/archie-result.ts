@@ -2,7 +2,7 @@
 // Archie returns one fenced json block holding { "intentMap": { "initiative": ..., "epics": [...] } }.
 // The portal also accepts that block as an object, or a bare epic map or initiative map.
 
-import { validateMap } from '../../../packages/map-design-system/src/validate.ts';
+import { checkMap } from '../../../packages/map-design-system/src/validate.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
 
 type Obj = Record<string, unknown>;
@@ -17,6 +17,8 @@ export interface ArchieEpicMap {
 export interface ArchieIntentMap {
   initiative: Obj | null;
   epics: ArchieEpicMap[];
+  /** What the map checks advise about these maps, for example a slice that waits for another slice. */
+  warnings?: string[];
 }
 
 export class IntentMapResultError extends Error {
@@ -103,11 +105,12 @@ export function intentMapFromResult(result: unknown): ArchieIntentMap {
   }
 
   const errors: string[] = [];
+  const warnings: string[] = [];
   if (!epicMaps.length) errors.push('the intent map has no epic map');
   const epics: ArchieEpicMap[] = [];
   const used = new Set<number>();
   epicMaps.forEach((map, i) => {
-    const check = validateMap(map);
+    const check = checkMap(map);
     if (!check.ok || check.kind !== 'epic-map') {
       errors.push(`epic map ${i + 1} is not valid: ${check.errors.join('; ') || 'not an epic map'}`);
       return;
@@ -115,11 +118,12 @@ export function intentMapFromResult(result: unknown): ArchieIntentMap {
     let n = epicNumberOf(map, i);
     while (used.has(n)) n += 1;
     used.add(n);
+    warnings.push(...check.warnings.map((w) => `epic map epic-${n}: ${w}`));
     epics.push({ mapId: `epic-${n}`, epicNumber: n, json: map });
   });
 
   if (initiative) {
-    const check = validateMap(initiative);
+    const check = checkMap(initiative);
     if (!check.ok || check.kind !== 'initiative-map') {
       errors.push(`the initiative map is not valid: ${check.errors.join('; ') || 'not an initiative map'}`);
     } else if (epics.length) {
@@ -145,7 +149,7 @@ export function intentMapFromResult(result: unknown): ArchieIntentMap {
   }
   if (errors.length) throw new IntentMapResultError(errors.join('; '));
 
-  const out: ArchieIntentMap = { initiative, epics };
+  const out: ArchieIntentMap = { initiative, epics, ...(warnings.length ? { warnings } : {}) };
   try {
     assertNoSecrets(out);
   } catch {

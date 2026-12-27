@@ -113,10 +113,9 @@ When the session with Archie, the product page or the drafts are read, the porta
 Archie run from `GET /api/v1/runs/:id` with the reader's factory authorization. When the run is `DONE`,
 the portal reads the intent map from the result and checks it:
 
-- every epic map passes the map design system check (`epic-map-v3`: epic, lanes for slices and merge
-  points, phases, demos, edges);
-- an initiative map passes the check (`initiative-map-v1`: initiative, tracks, phases, epics, edges), and
-  every epic on it points at an epic map that was returned;
+- every epic map and the initiative map, when there is one, pass the same rules as the intent map skill's own
+  validator (section 9);
+- every returned epic map is linked from the initiative map;
 - the map holds nothing that looks like a secret.
 
 A valid map is stored as a draft revision for the product, published by Archie, with the factory run id.
@@ -378,3 +377,39 @@ leaves the published definition as it was. On this branch all 6 passed.
 On this branch at `f5d6c5d`, run one suite after another after `npm ci`, as uid 1000, on December 21, 2026 from
 7:56 PM to 8:00 PM MST: the installer suite passed 150 of 150, portal 748 of 748, fleet 73 of 73, Thanos 31 of 31 and
 QA 30 of 30, and the installer, portal and QA typechecks passed.
+
+## 9. One set of map rules (intent, December 27, 2026)
+
+**Intent.** A map the intent map skill's validator refuses is refused by the portal too, for the same reasons, and
+every shipped example and every stored map keeps working.
+
+- `checkMap` (`packages/map-design-system/src/validate.ts`) applies every rule of
+  `skills/intent-map/core/validate.py`: field names, types and lengths from the skill's own schema files, unique ids,
+  no dependency cycle, phases and demo numbers that follow the dependencies, merge spans, and each action's
+  DETERMINISTIC or INTERACTIVE class. The portal uses it for the maps Archie returns, and `sdlc-map validate`,
+  `build` and `upgrade` use it for map files.
+- `validateMap` in the same file checks only what drawing a map needs. The portal uses it to open maps that are
+  already stored, so a map stored under earlier rules still opens. The local stand-in's drafts use it too.
+- The YAML check (`portal/src/epicmap/validate.ts`) keeps its own messages ([process/epic-map.md](../process/epic-map.md)),
+  uses the same dependency walk, and then applies `checkMap`.
+- `packages/map-design-system/conformance/cases.json` holds the valid and invalid sample maps.
+  `portal/test/map-conformance.test.ts` runs them through all of these and the Python validator. Add a sample there
+  when a rule changes.
+
+**One rule differs, on purpose.** The skill refuses a slice that waits for another slice. `process/epic-map.md` allows
+dependent slices, and six of the shipped example maps (nine files) have them. So the portal and `sdlc-map` report that as a warning and
+accept the map; `checkMap(map, { sliceIndependence: 'error' })` refuses it. Making it an error everywhere is the
+owner's decision, and needs those examples and `process/epic-map.md` to change first.
+
+**Changes to the vendored skill.** `factory/intent-map/local-changes.patch` holds what the fleet changes in
+`skills/intent-map`. They belong upstream in `BeerCanLabs/intent-map`:
+
+- `core/schema_check.py`, called by `core/validate.py`: a map is checked against the skill's schema files, so every
+  length limit is enforced.
+- `render/html.py`: an epic map is linked only when its address is relative or `https`, and shown as text otherwise;
+  the map data in the page holds no `<`.
+- `render/layout.py`: text wrapping takes time in proportion to the text, and gives the same lines as before.
+
+`scripts/sync-intent-map.mjs` applies the patch again on every sync. When upstream already has the changes it says to
+delete the patch, and when the patch does not apply it stops and changes nothing. Until upstream has them, a newer
+commit the portal downloads for Archie (section 7) does not have them.

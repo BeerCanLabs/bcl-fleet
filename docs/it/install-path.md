@@ -332,12 +332,12 @@ Map as a core skill for planning with Archie, and that it should update automati
 
 - The install gives Archie `intent-map`, the intent map skill from `BeerCanLabs/intent-map`, in place of the
   fleet's `epic-map`. Flo keeps `epic-map` for the epic map gate.
-- The fleet ships the whole intent map skill, unchanged, as a core skill, and keeps it at the latest `main` of
+- The fleet ships the whole intent map skill, unchanged except for the patch named in `skills/intent-map/SOURCE.md`, as a core skill, and keeps it at the latest `main` of
   `BeerCanLabs/intent-map` on its own.
 - Archie has the skill even when the factory's skill catalog does not hold `intent-map`.
 
 **Where the skill comes from.** `skills/intent-map` holds the whole `BeerCanLabs/intent-map` repository,
-unchanged, vendored at the latest `main` when it was synced (`1525ddb`, December 20, 2026).
+unchanged except for that patch, vendored at the latest `main` when it was synced (`1525ddb`, December 20, 2026).
 `skills/intent-map/SOURCE.md` records the commit. `node scripts/sync-intent-map.mjs` replaces that copy with the
 latest `main`. The skill's own version, `3.0.0`, is recorded in its `adapters/github-issues/skill.yaml`.
 The factory skill package for `intent-map` is built from this copy by `node scripts/pack-intent-map.mjs`.
