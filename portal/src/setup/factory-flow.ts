@@ -127,6 +127,12 @@ export function branchProtectionText(isProtected: boolean | undefined): string {
   return isProtected ? 'The default branch is protected.' : "The default branch is not protected; Flo's answer says why.";
 }
 
+function protectionMessage(yes: { repo: string; confirmedBy: string }): string {
+  return ` ${yes.confirmedBy} also said yes in the portal to protecting the default branch of ${yes.repo}. Call protect_default_branch of the onboard-product skill ` +
+    'with repo and confirmed_by exactly as in branchProtection, and change no other repo. If the tool answers that the branch is not protected, say the reason it gave. ' +
+    'End your final answer with one fenced json block, {"onboarding": {"repo": "<owner/name>", "branchProtected": <true|false>}}, with protection.protected as branchProtected.';
+}
+
 export type OnboardingReport = FlowOnboardingReport;
 
 /** Flo's onboarding answer: the last json object in its result that names onboarding (or repo/board/sdlcCommit). */
@@ -318,6 +324,7 @@ export class FactoryFlowRunner implements FlowRunner {
       await this.o.registry.recordFlowRun(p.productId, run);
       return run;
     }
+    const yes = p.kind === 'existing' ? p.branchProtectionYes : undefined;
     const payload = {
       event: { type: 'product-saved', product: p.productId },
       source: 'product-portal',
@@ -326,14 +333,16 @@ export class FactoryFlowRunner implements FlowRunner {
       // docs/guided-setup.md: a brand-new product is onboarded with the fleet configuration saved in the chat, and
       // the exact repo, board and sdlc.yaml Flo creates with the onboard-product skill (#202).
       ...(onboarding ? { fleetConfiguration: { ...input.defaults }, onboarding } : {}),
+      ...(yes ? { branchProtection: { ...yes } } : {}),
       message: onboarding
         ? onboardingMessage(by, p.name)
-        : `${by} saved the product ${p.name} in the Product Portal. Onboard it for the fleet.`,
+        : `${by} saved the product ${p.name} in the Product Portal. Onboard it for the fleet.` + (yes ? protectionMessage(yes) : ''),
     };
     const marks: Partial<FlowRunRecord> = onboarding
       ? { purpose: 'onboarding', onboarding: { planned: { org: onboarding.org, repo: onboarding.repo, boardTitle: onboarding.boardTitle } } }
-      : {};
+      : yes ? { purpose: 'onboarding' } : {};
     let run = await this.wake(input.authorization, payload, 'start', `save:${p.productId}`, marks);
+    if (yes && run.state === 'succeeded') run = await this.finishProtection(p, { ...marks, ...run });
     if (onboarding) {
       run = { ...marks, ...run };
       if (run.state === 'succeeded') run = await this.finishOnboarding(p, run);
@@ -393,6 +402,15 @@ export class FactoryFlowRunner implements FlowRunner {
       ' Start Flo again to finish onboarding; each step is safe to repeat.');
   }
 
+  /** An existing product whose owner said yes to branch protection: record and show what Flo reported about it. */
+  private async finishProtection(p: Product, run: FlowRunRecord): Promise<FlowRunRecord> {
+    const got = run.onboarding?.report ?? onboardingReport(run.result);
+    // An answer about another repo says nothing about this one.
+    const said = got.repo?.toLowerCase() === p.branchProtectionYes!.repo.toLowerCase() ? got.branchProtected : undefined;
+    if (said !== undefined) await this.o.registry.recordBranchProtection(p.productId, said);
+    return { ...run, progress: `${run.progress} ${branchProtectionText(said)}` };
+  }
+
   async takeOverApprovedMap(input: MapHandoffInput): Promise<FlowRunRecord> {
     const p = input.product;
     const data = this.o.mapData?.(p.productId, input.mapId, input.revision);
@@ -444,6 +462,7 @@ export class FactoryFlowRunner implements FlowRunner {
     const next = applyRunState(record, run, flow, this.now());
     if (sameRun(next, record)) return record; // nothing to store
     if (record.purpose === 'onboarding' && product?.kind === 'new' && next.state === 'succeeded') return this.finishOnboarding(product, next);
+    if (record.purpose === 'onboarding' && product?.branchProtectionYes && next.state === 'succeeded') return this.finishProtection(product, next);
     return next;
   }
 }

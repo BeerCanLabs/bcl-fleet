@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.2.0",
-  "bclFleetCommit": "86f5f4f849e482c49c3ac17b6e834fe1d13381c9",
+  "bclFleetCommit": "3d49eebf130e849626d65574424ee5b0fb11423b",
   "roles": [
     {
       "role": "flow",
@@ -49,11 +49,10 @@
           "pull_requests": "write",
           "issues": "write",
           "administration": "write",
-          "organization_projects": "write"
-        },
-        "optional": {
+          "organization_projects": "write",
           "workflows": "write"
-        }
+        },
+        "optional": {}
       },
       "secretRefs": [
         {

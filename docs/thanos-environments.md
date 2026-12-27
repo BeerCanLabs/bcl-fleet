@@ -128,8 +128,8 @@ node thanos/cli.ts apply --product <id> --allow-real-cloud
 ```
 
 `env set` without `--allow-from` keeps the addresses recorded earlier. The portal's
-`PUT /portal-api/thanos-environments/<product>` takes them as `allowedFrom`; the chat does not ask for them yet and says
-what is left. Previews use the addresses of the product's environment.
+`PUT /portal-api/thanos-environments/<product>` takes them as `allowedFrom`, and the chat
+asks a fleet admin for them when an AWS environment has none. It never suggests one. Previews use the addresses of the product's environment.
 
 Record every address that has to get in:
 
@@ -160,8 +160,10 @@ A test environment is cheap and quick to remove. `env set --profile production` 
   `apply --product <id> --allow-delete --allow-real-cloud`, then `destroy`. Any later `apply` without `--allow-delete`
   turns it on again.
 - A production environment that exists cannot be set back to `test`.
-- A state directory holds one environment for a product. Keep a product's production environment in a state directory of
-  its own (`--state-dir`), with another environment name, next to its test environment.
+- **A product's production environment needs a state directory of its own** (decision, December 27, 2026: accepted for now).
+  A state directory holds one environment for a product. Give the production one another environment name and pass its
+  directory to every command: `--state-dir <production directory>`. Without that, `env set` refuses once the test
+  environment exists. Back up both directories. The portal shows only the environment in its own state directory.
 - Added cost, estimated from list prices: snapshots and backups past the size of the database, about $0.10 per GB a month
   on AWS; about $0.08 per GB a month and logs on Google Cloud.
 

@@ -1733,6 +1733,9 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             purpose: typeof input.purpose === 'string' ? input.purpose : undefined,
             kind,
             owner: session.principal,
+            // Only the signed-in person's own true counts. Anything else means no protection.
+            ...(input.protectBranch === true && kind === 'existing' && Array.isArray(input.repos) && input.repos.length === 1
+              ? { branchProtectionYes: { repo: String(input.repos[0]), confirmedBy: session.principal, confirmedAt: new Date().toISOString() } } : {}),
             costCenter: typeof input.costCenter === 'string' ? input.costCenter : undefined,
           }, config.repos.max_per_product);
           return send(res, done.status, done.body);

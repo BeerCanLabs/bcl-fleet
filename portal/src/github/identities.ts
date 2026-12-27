@@ -6,7 +6,8 @@ import type { FleetIdentity, GitHubPermissions } from '../../../access/interface
 /** Process minimum per identity (process/roles.md). An instance may add permissions, never remove these. */
 export const REQUIRED_PERMISSIONS: Record<'flow' | 'cody' | 'rev' | 'archie' | 'uxDesigner' | 'tessa' | 'thanos', GitHubPermissions> = {
   // Administration (write) and Organization projects (write): Flo creates a brand-new product's repo and board (#202).
-  flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read', administration: 'write', organization_projects: 'write' },
+  // Workflows (write): she adds the starter workflow to a repo she creates, so its pull requests can merge.
+  flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read', administration: 'write', organization_projects: 'write', workflows: 'write' },
   cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read' },
   rev: { metadata: 'read', contents: 'read', pull_requests: 'write', checks: 'read', statuses: 'read' },
   archie: { metadata: 'read', contents: 'read', issues: 'write' },
@@ -59,6 +60,12 @@ export function installLinks(apps: IdentityApp[], identities: FleetIdentity[], n
     return { identity, appSlug: app.appSlug, url: installLink(app, nonce(identity)) };
   });
 }
+
+/**
+ * How a permission reaches a GitHub App that already exists. The factory cannot add it: GitHub asks two people.
+ * New apps are created with every permission in REQUIRED_PERMISSIONS.
+ */
+export const HOW_TO_ADD_PERMISSIONS = "An app that already exists does not get a new permission by itself: the person who manages the app adds it on GitHub under Permissions & events, and an owner of each organization that has the app then accepts the request there";
 
 const RANK = { read: 1, write: 2 } as const;
 

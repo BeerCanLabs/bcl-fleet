@@ -591,12 +591,23 @@ permissions, never remove these. Secret references are names only (`github-app-<
 
 | Agent | Minimum permissions | Why |
 |---|---|---|
-| Flo | metadata read, contents write, pull requests write, issues write, checks read, statuses read, administration write, organization projects write | Moves work, updates issues and the board, merges when the gate passes; creates a brand-new product's repo and its default branch ruleset (administration) and its board (organization projects) |
+| Flo | metadata read, contents write, pull requests write, issues write, checks read, statuses read, administration write, organization projects write, workflows write | Moves work, updates issues and the board, merges when the gate passes; creates a brand-new product's repo and its default branch ruleset (administration) and its board (organization projects), and adds the starter workflow to that repo (workflows) |
 | Archie | metadata read, contents read, issues write | Reads the repo, writes epic and story issues |
 | Cody | metadata read, contents write, pull requests write, issues read | Pushes code and opens pull requests |
 | Rev | metadata read, contents read, pull requests write, checks read, statuses read | Reviews and approves; never writes code |
 | Tessa | metadata read, contents read, pull requests write, issues read, checks read, statuses read | Posts QA results; never merges or deploys |
 | Thanos | metadata read, contents read, pull requests read, issues write, checks read, statuses read, statuses write, actions read | Reads the merged code he deploys and the pull request it came from; reads check runs, commit statuses and workflow runs to watch deploys; writes a commit status to record a deploy result; opens and updates issues when he diagnoses a problem and files a ticket |
+
+**Flo's app and Workflows (write).** Apps created from now on ask for it. An app that already exists does not get it by
+itself, and neither the factory nor the installer can add it:
+
+1. The person who manages Flo's app opens its settings on GitHub, then **Permissions & events**, sets **Workflows** to
+   **Read and write**, and saves.
+2. An owner of each organization that has the app accepts the request GitHub sends (**Settings, GitHub Apps, Review
+   request**).
+
+Until then the installer, readiness and the repo check report `workflows:write` as missing for Flo, and a repo she creates
+gets no starter workflow.
 
 Thanos's app cannot push code, approve, merge or change workflows: it has no contents write, no pull requests
 write, no workflows write and no administration. His cloud credentials are separate from his GitHub App and are

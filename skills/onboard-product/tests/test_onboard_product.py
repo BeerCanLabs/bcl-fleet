@@ -284,7 +284,7 @@ class OnboardProductSkillTest(unittest.TestCase):
 
     def test_tools_and_instructions(self):
         names = [t["name"] for t in onboard_product.tools()]
-        self.assertEqual(names, ["onboard_product_instructions", "create_product_repo", "create_linked_board", "commit_sdlc_yaml"])
+        self.assertEqual(names, ["onboard_product_instructions", "create_product_repo", "create_linked_board", "commit_sdlc_yaml", "protect_default_branch"])
         text = tool("onboard_product_instructions")({}, {})
         self.assertIn((HERE / "fleet-skill.yaml").read_text(encoding="utf-8"), text)
         self.assertIn("README.md", text)
@@ -610,6 +610,7 @@ class OnboardProductSkillTest(unittest.TestCase):
         self.assertFalse(out["workflow"]["added"])
         self.assertIn("Workflows (write)", out["workflow"]["reason"])
         self.assertIn("cannot merge", out["workflow"]["reason"])
+        self.assertIn("an owner of the organization accepts it", out["workflow"]["reason"])
 
     def test_an_existing_repo_is_not_protected_and_gets_no_workflow_without_a_yes(self):
         self.gh.add_repo("acme/acme-widgets")
@@ -628,6 +629,15 @@ class OnboardProductSkillTest(unittest.TestCase):
         # Read back later without the yes: it is protected, and nothing is changed.
         self.assertTrue(self.commit()["protection"]["protected"])
         self.assertEqual(len(self.gh.rulesets["acme/acme-widgets"]), 1)
+
+    def test_protecting_an_existing_repo_needs_the_person_who_said_yes(self):
+        self.gh.add_repo("acme/acme-widgets")
+        for who in ({}, {"confirmed_by": " "}, {"confirmed_by": True}):
+            self.assertEqual(call("protect_default_branch", repo="acme/acme-widgets", **who)["error"], "not_confirmed")
+        self.assertEqual(self.gh.calls, [])
+        out = call("protect_default_branch", repo="acme/acme-widgets", confirmed_by="user:pat.po")
+        self.assertTrue(out["protection"]["protected"], out)
+        self.assertEqual([(c["method"], c["path"]) for c in self.gh.calls if c["method"] != "GET"], [("POST", "/repos/acme/acme-widgets/rulesets")])
 
     def test_a_repo_flo_created_in_an_earlier_try_is_still_new(self):
         self.gh.add_repo("acme/template-service", size=10)

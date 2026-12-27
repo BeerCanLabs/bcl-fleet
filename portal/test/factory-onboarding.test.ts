@@ -276,3 +276,31 @@ test('the owner go on a brand-new product starts a map-handoff run, which DONE l
   const after = await s.runner.refreshRun(go, s.auth, s.product);
   assert.equal(after.state, 'succeeded');
 });
+
+test('an existing product: only a yes sends Flo the protection request, and what she reports about that repo is recorded', async () => {
+  const yes = { repo: 'example-org/widget-shop', confirmedBy: 'user:pat.po', confirmedAt: '2026-12-27T00:00:00Z' };
+  for (const [report, recorded, said] of [
+    [{ repo: 'Example-Org/widget-shop', branchProtected: true }, true, /The default branch is protected\.$/],
+    [{ repo: 'example-org/widget-shop', branchProtected: false }, false, /not protected; Flo's answer says why\.$/],
+    [{ repo: 'example-org/another', branchProtected: true }, undefined, /Flo did not say whether/],
+  ] as const) {
+    const s = await setup();
+    const product = await s.registry.register({ name: 'Widget Shop', kind: 'existing', repos: ['example-org/widget-shop'], techLead: 'user:pat.po', pm: 'user:pat.po', branchProtectionYes: yes });
+    await s.runner.start({ product, authorization: s.auth, defaults: DEFAULTS });
+    const input = s.fake.wakes[0]!.input;
+    assert.deepEqual(input.branchProtection, yes);
+    assert.match(input.message, /user:pat\.po also said yes in the portal to protecting the default branch of example-org\/widget-shop\. Call protect_default_branch/);
+    assert.equal(input.onboarding, undefined);
+    s.fake.run = { runId: 'run-1', state: 'DONE', result: JSON.stringify({ onboarding: report }) };
+    const saved = (await s.registry.get(product.productId))!;
+    const flow = await s.runner.refreshRun(saved.flowRun!, s.auth, saved);
+    assert.equal(flow.state, 'succeeded');
+    assert.match(flow.progress, said);
+    assert.equal((await s.registry.get(product.productId))!.branchProtected, recorded);
+  }
+  const s = await setup();
+  const plain = await s.registry.register({ name: 'Widget Shop', kind: 'existing', repos: ['example-org/widget-shop'], techLead: 'user:pat.po', pm: 'user:pat.po' });
+  await s.runner.start({ product: plain, authorization: s.auth, defaults: DEFAULTS });
+  assert.equal(s.fake.wakes[0]!.input.branchProtection, undefined);
+  assert.doesNotMatch(s.fake.wakes[0]!.input.message, /protect/);
+});

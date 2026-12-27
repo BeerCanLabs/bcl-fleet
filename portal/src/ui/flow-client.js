@@ -32,7 +32,7 @@
   var step = null, sub = null, busy = false, changing = false;
 
   function freshProduct() {
-    return { repos: [], kind: '', name: '', purposeFor: null, purposeKind: null, scope_id: '', techLead: '', pm: '', plannedRepo: '' };
+    return { repos: [], kind: '', name: '', purposeFor: null, purposeKind: null, scope_id: '', techLead: '', pm: '', plannedRepo: '', protectBranch: '' };
   }
 
   function el(tag, cls, text) {
@@ -1247,6 +1247,8 @@
   handlers.code = {
     ask: function () {
       if (a.kind === 'new' && sub !== 'repos') return askNew();
+      if (sub === 'protect' && a.repos.length) return askProtect();
+      a.protectBranch = '';
       say('Where does the code live? Pick the GitHub repo.');
       var repos = (ctx.choices && ctx.choices.repos) || [];
       chips(repos.map(function (r) { return { label: r, value: r, go: function () { a.repos = [r]; return checkRepos(); } }; }));
@@ -1297,8 +1299,7 @@
     var b = r.body || {};
     say(b.summary || ('Checked ' + a.repos[0] + '.'));
     if (b.verdict === 'ok') {
-      tick('code', true);
-      return next('code');
+      return askProtect();
     }
     (b.apps || []).forEach(function (app) {
       if (app.state === 'validated' || !app.installUrl) return;
@@ -1308,8 +1309,18 @@
     chips([
       { label: 'Check again', go: checkRepos },
       { label: 'Change the repo', go: function () { ask('code'); } },
-      { label: 'Continue (Flo checks again at onboarding)', go: function () { tick('code', true); next('code'); } },
+      { label: 'Continue (Flo checks again at onboarding)', go: function () { return askProtect(); } },
     ]);
+  }
+  // An existing repo is changed only after a clear yes (docs/guided-setup.md, "Branch protection on an existing repo").
+  function askProtect() {
+    sub = 'protect';
+    clearAnswers();
+    saveAnswers();
+    say('Should Flo protect the default branch of ' + a.repos[0] + '? If you say yes, these rules apply to everyone, admins included:\n- Changes go in only through a pull request with one approval, and new commits need a new approval.\n- A check named test must pass. If nothing in the repo reports a check with that name, no pull request can merge.\n- No force push, and the branch cannot be deleted.\nIf you say no, Flo changes no rules on this repo.');
+    markAsk();
+    var done = function (v) { return function () { a.protectBranch = v; sub = null; tick('code', true); next('code'); }; };
+    chips([{ label: 'Yes, protect it', value: 'yes', go: done('yes') }, { label: 'No, leave it as it is', value: 'no', go: done('no') }]);
   }
 
   function offeredPeople() {
@@ -1377,9 +1388,10 @@
       ['name', 'Name and ID', a.name + ' (' + a.scope_id + ')'],
       ['purpose', 'Who it\'s for', composePurpose() || '(skipped)'],
       ['code', 'Code', a.repos.join(', ') || a.plannedRepo || 'Flo will create the repo'],
+    ].concat(a.kind === 'existing' ? [['protect', 'Protect the default branch', a.protectBranch === 'yes' ? 'Yes' : a.protectBranch === 'no' ? 'No' : 'No (not answered)']] : [], [
       ['people', 'Tech lead', a.techLead],
       ['people', 'Product manager', a.pm],
-    ].forEach(function (row) {
+    ]).forEach(function (row) {
       dl.appendChild(el('dt', '', row[1]));
       var dd = el('dd', '', row[2] + ' ');
       var ch = el('button', 'chip', 'Change');
@@ -1391,6 +1403,7 @@
         if (busy) return;
         changing = true;
         if (row[0] === 'people' && row[1] === 'Product manager') ask('people', 'pm');
+        else if (row[0] === 'protect') ask('code', 'protect');
         else ask(row[0]);
       });
       dd.appendChild(ch);
@@ -1416,6 +1429,7 @@
       purpose: composePurpose(),
       kind: a.kind,
       repos: a.repos,
+      protectBranch: a.kind === 'existing' && a.protectBranch === 'yes',
       techLead: a.techLead,
       pm: a.pm,
     });
@@ -1465,7 +1479,7 @@
       { label: 'A service account key file named by an environment variable prefix', form: 'env', field: 'Environment variable prefix', prefix: 'env:', check: function (v) { return /^[A-Za-z0-9_./:@-]+$/.test(v) ? '' : 'Just the prefix, like THANOS.'; } },
     ],
   };
-  var ENV_LABELS = { source: 'Cloud, region and environment', cloud: 'Cloud', region: 'Region', environment: 'Environment name', account: 'Account or project', credential: 'Credential reference' };
+  var ENV_LABELS = { source: 'Cloud, region and environment', cloud: 'Cloud', region: 'Region', environment: 'Environment name', account: 'Account or project', credential: 'Credential reference', access: 'Who may reach it' };
 
   function fleetDefault() {
     var c = (ctx.settings && ctx.settings.cloud) || {};
@@ -1490,7 +1504,8 @@
   }
   function envNext(after) {
     if (ev.changing) { ev.changing = false; return envAsk('recap'); }
-    var order = ev.source === 'default' ? ['start', 'account', 'credential', 'recap'] : ['start', 'cloud', 'region', 'environment', 'account', 'credential', 'recap'];
+    var order = ev.source === 'default' ? ['start', 'account', 'credential', 'access', 'recap'] : ['start', 'cloud', 'region', 'environment', 'account', 'credential', 'access', 'recap'];
+    if (ev.cloud !== 'aws') order = order.filter(function (q) { return q !== 'access'; });
     var i = order.indexOf(after);
     envAsk(order[i + 1] || 'recap');
   }
@@ -1574,8 +1589,29 @@
     chips([{ label: 'Back to the credential choices', go: function () { sub = null; envAsk('credential'); } }]);
     nameField({ label: c.field, max: 120, check: c.check, go: function (v) { ev.credentialRef = c.prefix + v; ev.credentialCloud = ev.cloud; sub = null; envNext('credential'); } });
   }
+  // The same rule as addressRange in thanos/src/record.ts, which decides when it is saved.
+  function isAddressRange(v) {
+    var m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/(\d{1,2}))?$/.exec(v);
+    if (!m) return false;
+    var bits = m[5] === undefined ? 32 : Number(m[5]);
+    return m.slice(1, 5).every(function (n) { return Number(n) <= 255; }) && bits >= 8 && bits <= 32;
+  }
+  function addressList(v) { return v.split(',').map(function (x) { return x.trim(); }).filter(Boolean); }
+  ENV.access = function () {
+    say('Which addresses may reach ' + ev.name + ' on AWS? Thanos lets in only these and does not create it without any. Include the people who look at it, the factory Tessa tests from, and the job that deploys it.');
+    var list = keepButton((ev.allowedFrom || []).join(', '), '', function () { envNext('access'); });
+    list.push({ label: "I'll give them later", go: function () { envNext('access'); } });
+    chips(list);
+    nameField({ label: 'Allowed addresses, separated by commas', max: 1000,
+      check: function (v) {
+        var all = addressList(v);
+        if (all.length > 50) return 'At most 50 addresses.';
+        return all.length && all.every(isAddressRange) ? '' : 'Each one is an IPv4 address or a range no wider than /8, like 203.0.113.7 or 203.0.113.0/24.';
+      },
+      go: function (v) { ev.allowedFrom = addressList(v); envNext('access'); } });
+  };
   function envQuestions() {
-    return ev.source === 'default' ? ['source', 'account', 'credential'] : ['source', 'cloud', 'region', 'environment', 'account', 'credential'];
+    return (ev.source === 'default' ? ['source', 'account', 'credential'] : ['source', 'cloud', 'region', 'environment', 'account', 'credential']).concat(ev.cloud === 'aws' ? ['access'] : []);
   }
   function envValue(k) {
     switch (k) {
@@ -1585,6 +1621,7 @@
       case 'environment': return ev.environment || '(not set)';
       case 'account': return ev.account || '(not set)';
       case 'credential': return ev.credentialRef || '(not set)';
+      case 'access': return (ev.allowedFrom || []).join(', ') || '(not set: Thanos will not create it)';
     }
     return '';
   }
@@ -1625,7 +1662,7 @@
     var btn = e && e.currentTarget;
     if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
     var r = await api('PUT', '/portal-api/thanos-environments/' + encodeURIComponent(ev.product),
-      { cloud: ev.cloud, account: ev.account, region: ev.region, environment: ev.environment, credentialRef: ev.credentialRef });
+      { cloud: ev.cloud, account: ev.account, region: ev.region, environment: ev.environment, credentialRef: ev.credentialRef, allowedFrom: ev.cloud === 'aws' ? ev.allowedFrom || [] : [] });
     busy = false;
     if (r.status === 200) {
       var s = (r.body && r.body.saved && r.body.saved.environment) || {};
@@ -1647,14 +1684,15 @@
     ev = { product: productId, name: name || productId, q: 'start', source: '', cloud: '', region: '', environment: '', account: '', credentialRef: '', changing: false };
     if (cur && cur.recorded && cur.environment) {
       var c = cur.environment;
-      ev.cloud = c.cloud; ev.region = c.region; ev.environment = c.environment; ev.account = c.account; ev.credentialRef = c.credentialRef; ev.credentialCloud = c.cloud; ev.source = 'choose';
+      ev.cloud = c.cloud; ev.region = c.region; ev.environment = c.environment; ev.account = c.account; ev.credentialRef = c.credentialRef; ev.credentialCloud = c.cloud; ev.allowedFrom = c.allowedFrom || []; ev.source = 'choose';
       say('An environment is already recorded for ' + ev.name + ': ' + CLOUD_NAMES[c.cloud] + ' ' + c.account + ' / ' + c.region + ' / environment ' + c.environment + ', credential reference ' + c.credentialRef + '.');
+      if (cur.needs) return envAsk('access');
     } else if (prefillFromGuidelines && fleetDefault()) {
       // The fleet's test product: cloud, region and environment come from the saved guidelines; the account and
       // credential reference are not in them, so those are the questions left.
       var d = fleetDefault();
       ev.source = 'default'; ev.cloud = d.target; ev.region = d.region; ev.environment = d.environment;
-      say('Cloud, region and environment for ' + ev.name + ' come from the saved new-product guidelines: ' + CLOUD_NAMES[d.target] + ' / ' + d.region + ' / ' + d.environment + '. Two questions are left: the cloud account and the credential reference.');
+      say('Cloud, region and environment for ' + ev.name + ' come from the saved new-product guidelines: ' + CLOUD_NAMES[d.target] + ' / ' + d.region + ' / ' + d.environment + '. ' + (d.target === 'aws' ? 'Three questions are left: the cloud account, the credential reference and who may reach it.' : 'Two questions are left: the cloud account and the credential reference.'));
       return envAsk('account');
     }
     envAsk('start');

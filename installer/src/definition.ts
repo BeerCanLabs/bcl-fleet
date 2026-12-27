@@ -72,8 +72,9 @@ function roles(): FleetRole[] {
       subagents: [],
       env: ['SDLC_FLEET_CONFIG'],
       modelTier: 'economy',
-      // Administration (write) creates a brand-new product's repo; Organization projects (write) creates its board (#202).
-      github: { required: { ...READ, contents: 'write', pull_requests: 'write', issues: 'write', administration: 'write', organization_projects: 'write' }, optional: { workflows: 'write' } },
+      // Administration (write) creates a brand-new product's repo; Organization projects (write) creates its board (#202);
+      // Workflows (write) adds the starter workflow to it.
+      github: { required: { ...READ, contents: 'write', pull_requests: 'write', issues: 'write', administration: 'write', organization_projects: 'write', workflows: 'write' }, optional: {} },
       secretRefs: githubAppSecrets('flow'),
     },
     {

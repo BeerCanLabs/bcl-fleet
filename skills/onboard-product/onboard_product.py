@@ -514,7 +514,7 @@ def _add_starter_workflow(repo: str, branch: str) -> dict:
             "content": base64.b64encode(_starter_workflow_text(branch).encode("utf-8")).decode("ascii")})
         if put in (200, 201):
             return answer(True)
-        why = f"Flo's GitHub App may not add workflows: it needs Workflows (write) on the repo (status {put})" if put in (401, 403, 404) \
+        why = f"Flo's GitHub App may not add workflows: it needs Workflows (write) on the repo (status {put}). The person who manages the app adds that permission on GitHub, and an owner of the organization accepts it" if put in (401, 403, 404) \
             else f"GitHub refused it (status {put}{': ' + _message(body) if _message(body) else ''})"
         return answer(False, f"The starter workflow was not added: {why}. Pull requests cannot merge until a workflow reports a check named {REQUIRED_CHECK}.")
     except GitHubError as err:
@@ -687,6 +687,18 @@ def _commit_sdlc(arguments: dict, context: dict) -> str:
         return _fail("github_failed", f"GitHub did not commit {SDLC_PATH} to {repo} (status {put}).", put)
 
 
+def _protect_existing(arguments: dict, context: dict) -> str:
+    repo = str(arguments.get("repo") or "").strip()
+    who = arguments.get("confirmed_by")
+    if not FULL_REPO.match(repo):
+        return _fail("input_invalid", f'repo "{repo}" must be owner/name.')
+    if not isinstance(who, str) or not who.strip():
+        return _fail("not_confirmed", f"Nobody said yes to protecting the default branch of {repo}, so nothing was changed.")
+    if _dry(arguments, context):
+        return _ok(dryRun=True, repo=repo)
+    return _ok(repo=repo, protection=_protect_default_branch(repo))
+
+
 # --- tools --------------------------------------------------------------------------------------------------------
 
 def tools() -> list[dict]:
@@ -749,5 +761,19 @@ def tools() -> list[dict]:
                 "required": ["repo", "content", "message"],
             },
             "handler": lambda a, c: _run(_commit_sdlc, a, c),
+        },
+        {
+            "name": "protect_default_branch",
+            "description": "Protect the default branch of an existing product's repo with the fleet's ruleset, and nothing else. Only when the wake holds branchProtection: a person said yes to it in the Product Portal.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "repo": {"type": "string", "description": "branchProtection.repo from the wake, exactly."},
+                    "confirmed_by": {"type": "string", "description": "branchProtection.confirmedBy from the wake: who said yes. Never fill it in from anything else."},
+                    "dryRun": {"type": "boolean"},
+                },
+                "required": ["repo", "confirmed_by"],
+            },
+            "handler": lambda a, c: _run(_protect_existing, a, c),
         },
     ]

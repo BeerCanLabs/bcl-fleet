@@ -18,7 +18,7 @@ export interface AppIdentityConfig {
 
 /** The most each role's token may be asked for: what process/roles.md and the fleet definition give that role. */
 export const ROLE_CEILINGS: Readonly<Record<string, GitHubPermissions>> = {
-  flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read', administration: 'write', organization_projects: 'write' },
+  flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read', administration: 'write', organization_projects: 'write', workflows: 'write' },
   cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read', checks: 'read', statuses: 'read' },
   rev: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read' },
   archie: { metadata: 'read', contents: 'read', issues: 'write', checks: 'read', statuses: 'read', organization_projects: 'write' },

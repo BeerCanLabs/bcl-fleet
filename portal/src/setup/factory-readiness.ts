@@ -10,7 +10,7 @@ import { refreshFactoryGrant } from './factory-client.ts';
 import { agentListOf } from './installed-agent.ts';
 import { orgAccessLabel, orgAccessNotChecked, type ReadinessItem } from './guided.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
-import { REQUIRED_PERMISSIONS, missingPermissions } from '../github/identities.ts';
+import { HOW_TO_ADD_PERMISSIONS, REQUIRED_PERMISSIONS, missingPermissions } from '../github/identities.ts';
 import type { GitHubPermissions } from '../../../access/interface.ts';
 import { githubInstallUrl, githubWebOrigin } from './github-urls.ts';
 
@@ -134,7 +134,7 @@ function appRow(r: AppRead, org: string, github: string): FleetAppRow {
   const granted = installed.map((o) => permsOf(o.permissions));
   const known = granted.filter((x): x is Record<string, string> => x !== undefined);
   const missing = missingAcross(r.role, known);
-  if (missing.length) return { ...base, state: 'missing-permissions', detail: `Its GitHub App is installed on ${org} but lacks ${missing.join(', ')}.`, ...withLink };
+  if (missing.length) return { ...base, state: 'missing-permissions', detail: `Its GitHub App is installed on ${org} but lacks ${missing.join(', ')}. ${HOW_TO_ADD_PERMISSIONS}.`, ...withLink };
   if (known.length !== granted.length) return unknown(`Its GitHub App is installed on ${org}, but the factory did not report its permissions.`);
   return { ...base, state: 'installed', detail: `Installed on ${org} with its minimum permissions.`, ...withLink };
 }
@@ -428,7 +428,7 @@ export class FactoryReadiness {
     return {
       id: 'github-apps', label: GITHUB_APPS_LABEL,
       state: onlyUnknown ? 'not-checked' : 'not-ready',
-      detail: `${onlyUnknown ? 'Not checked' : 'Not ready'}: ${text}.${meets.length ? ` The other ${meets.length} of six have their minimum permissions.` : ''}`,
+      detail: `${onlyUnknown ? 'Not checked' : 'Not ready'}: ${text}.${bad.some((r) => r.result === 'missing') ? ` ${HOW_TO_ADD_PERMISSIONS}.` : ''}${meets.length ? ` The other ${meets.length} of six have their minimum permissions.` : ''}`,
       gap: GITHUB_APPS_GAP,
     };
   }

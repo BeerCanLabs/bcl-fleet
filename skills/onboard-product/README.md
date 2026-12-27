@@ -50,6 +50,10 @@ product's Flo run is failed with a plain reason, such as "Flo's run r1 in the fa
 created for Acme Widgets.", and the fleet admin can start Flo again. Every tool is safe to repeat, so starting again
 picks up where the last run stopped.
 
+**An existing product.** When someone enables an existing product in the portal, the chat asks whether to protect the repo's
+default branch. Only after a yes does the wake hold `branchProtection: {repo, confirmedBy, confirmedAt}`, and Flo calls
+`protect_default_branch` `{repo, confirmed_by}`, which adds the ruleset above and changes nothing else.
+
 ## How the tools reach GitHub
 
 Each call goes to `$GITHUB_BASE_URL` (the factory's gatekeeper-egress) with `Authorization: Bearer
@@ -65,8 +69,9 @@ Flo's GitHub App needs, on the organization:
   Administration (write) there."
 - **Organization projects (write)**, to create and link the board.
 - **Contents (write)**, to commit `sdlc.yaml`.
-- **Workflows (write)**, to add the starter workflow. It is optional in the fleet definition. Without it everything else is
-  done and the answer says the workflow was not added; a template repo that has its own workflow does not need it.
+- **Workflows (write)**, to add the starter workflow. New apps ask for it. An app that already exists
+  needs it added by the person who manages the app and accepted by the organization's owner, both on GitHub. Without it
+  everything else is done, and the answer says the workflow was not added and how to fix that.
 
 ## Errors
 

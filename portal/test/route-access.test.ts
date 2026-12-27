@@ -187,6 +187,25 @@ test('only Rev records an epic review, and a member can read it', async () => {
   assert.equal((JSON.parse((await call('member', 'GET', path)).text) as { author: string }).author, 'rev');
 });
 
+test('a yes to branch protection counts only from a signed-in person, as true, for one existing repo', async () => {
+  const save = (who: Who, n: number, more: object) => call(who, 'POST', '/portal-api/products', { name: `Protect ${n}`, productId: `protect-${n}`, kind: 'existing', repos: [`example-org/protect-${n}`], techLead: 'pat.po', pm: 'pat.po', ...more });
+  assert.equal((await save('agent', 1, { protectBranch: true })).status, 403);
+  assert.equal((await save('rev', 1, { protectBranch: true })).status, 403);
+  assert.equal((await save('anonymous', 1, { protectBranch: true })).status, 401);
+  assert.equal(await registry.get('protect-1'), null);
+  const yes = async (n: number) => (await registry.get(`protect-${n}`))?.branchProtectionYes;
+  let n = 1;
+  for (const v of ['true', 'yes', 1, null, false, undefined]) {
+    n += 1;
+    assert.equal((await save('member', n, { protectBranch: v })).status, 201);
+    assert.equal(await yes(n), undefined, String(v));
+  }
+  // Nobody can speak for someone else: the person is the one signed in.
+  assert.equal((await save('member', 20, { protectBranch: true, branchProtectionYes: { repo: 'example-org/other', confirmedBy: 'someone' } })).status, 201);
+  const given = await yes(20);
+  assert.deepEqual([given?.repo, given?.confirmedBy], ['example-org/protect-20', 'pat.po']);
+});
+
 test('a fleet admin may use a product they are not on, but not decide for its team', async () => {
   assert.equal((await call('admin', 'GET', `/api/products/${PRODUCT}`)).status, 200);
   assert.equal((await call('admin', 'GET', '/api/start-state/fallback')).status, 200);

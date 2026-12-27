@@ -5,7 +5,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
+import { mkdtempSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { addressRange, readEnvironment } from '../../thanos/src/record.ts';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { type FlowRunRecord, InMemoryProductRegistry } from '../src/registry/product.ts';
@@ -112,8 +116,14 @@ async function startChat(opts: { products?: boolean; saved?: Record<string, unkn
   const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
   let pending = 0;
   const calls: string[] = [];
+  const bodies: Array<{ path: string; body: Record<string, unknown> }> = [];
   const pageFetch = async (path: string, init: RequestInit = {}) => {
     pending += 1;
+    if (init.body) bodies.push({ path, body: JSON.parse(String(init.body)) as Record<string, unknown> });
+    if (path === '/portal-api/repo-check') {
+      pending -= 1; // no real GitHub
+      return new Response(JSON.stringify({ verdict: 'ok', summary: 'All apps can work in it.', apps: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
     calls.push(`${init.method ?? 'GET'} ${path}`);
     const org = /^\/portal-api\/github-org-access\?org=(.*)$/.exec(path);
     if (org && opts.orgAccess) {
@@ -174,7 +184,7 @@ async function startChat(opts: { products?: boolean; saved?: Record<string, unkn
   };
   const recap = () => p.log.querySelectorAll('div.recap').filter((c) => c.querySelector('button.save') || c.querySelector('ul.status')).pop()!;
   await settle();
-  return { server, base, cookie, store, settings, p, calls, location, chipLabels, chipEls, messages, lastSaid, click, fill, recap, settle, close: () => server.close() };
+  return { server, base, cookie, store, settings, registry, bodies, p, calls, location, chipLabels, chipEls, messages, lastSaid, click, fill, recap, settle, close: () => server.close() };
 }
 
 test('the fleet chat asks only what the fleet can\'t decide, shows its defaults in plain words, and leads to the next setup step', async () => {
@@ -661,7 +671,7 @@ test('the fleet\'s test product step shows the plan, confirms, creates it, and l
 test('Thanos\'s questions for the fleet\'s test product start with cloud, region and environment from the guidelines', async () => {
   const c = await startChat({ mode: 'product', saved: complete, search: '?thanos=1&product=fleet-test-product' });
   try {
-    assert.ok(c.messages().some((m) => /come from the saved new-product guidelines: AWS \/ us-east-1 \/ dev\. Two questions are left: the cloud account and the credential reference\./.test(m)), c.messages().join('\n'));
+    assert.ok(c.messages().some((m) => /come from the saved new-product guidelines: AWS \/ us-east-1 \/ dev\. Three questions are left: the cloud account, the credential reference and who may reach it\./.test(m)), c.messages().join('\n'));
     assert.equal(c.lastSaid(), "Which AWS account should Thanos create the fleet's test product's infrastructure in?");
   } finally { c.close(); }
 });
@@ -716,4 +726,86 @@ test('the chat says whether the test product\'s default branch is protected', as
       assert.equal(c.chipLabels().includes('Start Flo again'), false);
     } finally { c.close(); }
   }
+});
+
+/** Product onboarding for an existing product, kept at the repo question. */
+async function atRepo(admin = true) {
+  const flowRun = () => ({ runId: 'run-1', state: 'running' as const, progress: 'Flo is onboarding it.' });
+  const c = await startChat({ mode: 'product', admin, saved: complete, flowRun, storedRaw: { 'portal-product-setup:user:admin': oldProductSession } });
+  await c.fill('acme/pantry');
+  return c;
+}
+const savedProduct = (c: Awaited<ReturnType<typeof startChat>>) => c.bodies.find((b) => b.path === '/portal-api/products')!.body;
+async function pickPeopleAndSave(c: Awaited<ReturnType<typeof startChat>>) {
+  for (let i = 0; i < 2; i++) await c.click('user:admin (you)');
+  const card = c.recap();
+  card.querySelector('button.save')!.click();
+  await c.settle();
+  return card.textContent;
+}
+
+for (const [answer, protect] of [['Yes, protect it', true], ['No, leave it as it is', false]] as const) {
+  test(`an existing repo: the chat says what protection changes, and "${answer}" is what is saved`, async () => {
+    const c = await atRepo();
+    try {
+      assert.match(c.lastSaid(), /^Should Flo protect the default branch of acme\/pantry\?.*pull request with one approval.*A check named test must pass.*no pull request can merge.*No force push.*If you say no, Flo changes no rules/s);
+      assert.deepEqual(c.chipLabels(), ['Yes, protect it', 'No, leave it as it is']);
+      await c.click(answer);
+      assert.match(await pickPeopleAndSave(c), new RegExp(`Protect the default branch${protect ? 'Yes' : 'No'} Change`));
+      assert.equal(savedProduct(c).protectBranch, protect);
+      const product = (await c.registry.get('pantry'))!;
+      assert.equal(product.branchProtectionYes?.confirmedBy, protect ? 'user:admin' : undefined);
+      assert.equal(product.branchProtectionYes?.repo, protect ? 'acme/pantry' : undefined);
+    } finally { c.close(); }
+  });
+}
+
+test('a session kept at the recap without an answer about protection saves no protection', async () => {
+  const kept = JSON.parse(oldProductSession) as { a: Record<string, unknown>; step: string };
+  Object.assign(kept.a, { repos: ['acme/pantry'], techLead: 'user:admin', pm: 'user:admin' });
+  kept.step = 'recap';
+  const c = await startChat({ mode: 'product', saved: complete, flowRun: () => ({ runId: 'run-1', state: 'running', progress: 'x' }), storedRaw: { 'portal-product-setup:user:admin': JSON.stringify(kept) } });
+  try {
+    const card = c.recap();
+    assert.match(card.textContent, /Protect the default branchNo \(not answered\)/);
+    card.querySelector('button.save')!.click();
+    await c.settle();
+    assert.equal(savedProduct(c).protectBranch, false);
+    assert.equal((await c.registry.get('pantry'))!.branchProtectionYes, undefined);
+  } finally { c.close(); }
+});
+
+test('the chat asks who may reach an AWS environment, refuses what Thanos refuses, and suggests no address', async () => {
+  process.env.BCL_FLEET_STATE_DIR = mkdtempSync(join(tmpdir(), 'chat-env-'));
+  const c = await startChat({ mode: 'product', saved: complete, products: true, search: '?thanos=1' });
+  try {
+    await c.click(/Widget Shop/);
+    await c.click(/^The fleet default/);
+    assert.equal(await c.fill('123456789012'), '');
+    await c.click('Default AWS credentials where Thanos runs');
+    assert.match(c.lastSaid(), /^Which addresses may reach Widget Shop on AWS\?/);
+    assert.deepEqual(c.chipLabels(), ["I'll give them later"]);
+    assert.doesNotMatch(c.p.log.textContent + c.p.answers.textContent, /0\.0\.0\.0/);
+    for (const v of ['0.0.0.0/0', '0.0.0.0/1', '10.0.0.0/7', '1.2.3.256', '::/0', '1.2.3.4/33', 'anywhere', '10.0.0.0/8', '203.0.113.7', '198.51.100.9/24']) {
+      if (addressRange(v)) continue;
+      assert.match(await c.fill(`203.0.113.7, ${v}`), /no wider than \/8/, v);
+    }
+    // Left for later: it is saved, and the chat says Thanos will not create it.
+    await c.click("I'll give them later");
+    assert.match(c.recap().textContent, /Who may reach it\(not set: Thanos will not create it\)/);
+    c.recap().querySelector('button.save')!.click();
+    await c.settle();
+    assert.ok(c.messages().some((m) => /One thing is left.*no addresses may reach/.test(m)), c.messages().join('\n'));
+  } finally { c.close(); }
+  // Next time that is the first thing asked, and the answer is recorded the way Thanos records it.
+  const again = await startChat({ mode: 'product', saved: complete, products: true, search: '?thanos=1' });
+  try {
+    await again.click(/Widget Shop/);
+    assert.match(again.lastSaid(), /^Which addresses may reach Widget Shop on AWS\?/);
+    for (const good of ['10.0.0.0/8, 203.0.113.7,198.51.100.9/24']) assert.equal(await again.fill(good), '');
+    again.recap().querySelector('button.save')!.click();
+    await again.settle();
+    assert.deepEqual((await readEnvironment(process.env.BCL_FLEET_STATE_DIR!, 'widget-shop'))?.allowedFrom, ['10.0.0.0/8', '203.0.113.7/32', '198.51.100.0/24']);
+    assert.ok(!again.messages().some((m) => /One thing is left/.test(m)));
+  } finally { again.close(); delete process.env.BCL_FLEET_STATE_DIR; }
 });

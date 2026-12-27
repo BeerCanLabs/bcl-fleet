@@ -1,6 +1,6 @@
 {
   "definition": {
-    "0.2.0": "sha256:eb91552db236c4ae2645e772b7c9ab6f968802ab8debadd455db2c86f7198189"
+    "0.2.0": "sha256:d2b9a12b8ad36fbe2fe38d81fe2f68ae7430a715801da6407515d2eedf891559"
   },
   "skills": {
     "aws-deploy@0.0.1": "sha256:919f8562f229f2851b25273dad22a2adb706086f236d68f9224f7ffa81f8edfe",
@@ -16,10 +16,10 @@
     "aws-deploy@0.0.2": "sha256:116592af3617e0cb5d9a72c77492089e91ac36baf4709567c4d3a72bfccf64a1",
     "board-ops@0.2.0": "sha256:a209dc81f747e7ddec1c354cdb23035a0dd057e0be136051eec2aaaaa30dccd6",
     "cloud-deploy@0.1.1": "sha256:158124f0bd8c4341b97dd4f68a3ae176ebe3902a4032b0c93a15a635ac6cd155",
-    "onboard-product@0.2.0": "sha256:28fbf78ce90f2f9c1c0d43bad5d49205a7bc5b7e38f5238d486c078e82526bdf",
     "qa@0.2.0": "sha256:170babb0634307af8831cd25983036ae1c228b642318349fc4a87694c758d80c",
     "qa-browser@0.1.1": "sha256:90a030084a3ef92b3fa6f5006e8e6d1eeb8ab8c3d19daabbf872fd8544f5445d",
     "review@0.3.0": "sha256:64ba074e235feb8868dd9f35a1ead93a2e8334ade3b08504b46b3c5f2f03ec3a",
-    "tally@0.3.0": "sha256:751b64ee373948ecf27982c406d166f2a42ecc281696ae8b74a41ee9e00dde9b"
+    "tally@0.3.0": "sha256:751b64ee373948ecf27982c406d166f2a42ecc281696ae8b74a41ee9e00dde9b",
+    "onboard-product@0.2.0": "sha256:68ea39e1843589fc7a3391cf2cbd6d9e184ab7fba0d1dcd4c0d88954bf50eab7"
   }
 }

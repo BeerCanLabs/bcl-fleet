@@ -351,8 +351,8 @@ never calls GitHub for it.
    product, and the product page and the run's progress say whether the default branch is protected.
 3. **Flo's GitHub App permissions.** Flo's minimum permissions include Administration (write) and Organization
    projects (write) on the organization, so readiness ("GitHub Apps with the permissions correct for that agent") and
-   the GitHub App guided setup creates both ask for them. The starter workflow needs Workflows (write), which is
-   optional: neither asks for it. Without Administration (write), the skill answers "Flo's
+   the GitHub App guided setup creates both ask for them. They ask for Workflows (write) too, for
+   the starter workflow; an app that already exists needs it added and accepted on GitHub ([it/install-path.md](it/install-path.md)). Without Administration (write), the skill answers "Flo's
    GitHub App cannot create repos in <org>: it needs Administration (write) there."
 4. **Success only when it happened (#203).** When the factory reports Flo's run DONE, the portal reads Flo's
    answer, read from the whole result (the shown result is cut at 2000 characters) and kept on the run record. The
@@ -376,6 +376,20 @@ never calls GitHub for it.
 
 Code: `onboardingInput`, `onboardingReport` and `finishOnboarding` in `portal/src/setup/factory-flow.ts`; the skill in
 `skills/onboard-product`. Tests: `portal/test/factory-onboarding.test.ts`, `skills/onboard-product/tests`.
+
+### Branch protection on an existing repo (decision, December 27, 2026)
+
+Flo never adds branch protection to a repo that already existed without an explicit yes.
+
+- When someone enables an existing product, the chat names the repo, says which rules would apply and what could stop
+  merging, and offers **Yes, protect it** and **No, leave it as it is**. No answer counts as no, and the recap shows it.
+- The answer is saved with the product by `POST /portal-api/products` (`protectBranch: true`), which only a signed-in
+  person can use, with the same rights as saving the product. An agent's credential is refused. The portal records who
+  said yes, for which repo and when, from the sign-in and not from the request.
+- Only then does Flo's wake hold `branchProtection`, and she calls `protect_default_branch` of the `onboard-product`
+  skill for that repo. The product page and the run's progress show what she reports.
+- When a brand-new product's planned repo turns out to exist already, Flo leaves its rules alone and says so. The chat
+  does not ask about that case.
 
 ### Guided setup creates each fleet agent's GitHub App (map demo d8, December 23, 2026)
 

@@ -35,6 +35,8 @@ export interface RegistrationInput {
    * saved new-product guidelines, so Thanos and Tessa are checked against it. Product teams' lists leave it out.
    */
   fleetTest?: true;
+  /** An existing product's repo whose default branch a signed-in person said yes to protecting. Left out: nobody did. */
+  branchProtectionYes?: { repo: string; confirmedBy: string; confirmedAt: string };
   /** Product team. Omitted: seed from pm (product_owner) and techLead (tech_lead). */
   team?: TeamMember[];
 }
@@ -224,6 +226,7 @@ export class InMemoryProductRegistry implements ProductRegistry {
     if (input.kind !== undefined) p.kind = input.kind;
     if (input.owner !== undefined) p.owner = input.owner;
     if (input.fleetTest === true) p.fleetTest = true;
+    if (input.branchProtectionYes) p.branchProtectionYes = { ...input.branchProtectionYes };
     // Callers that register directly (not through the portal route) may still pass costCenter on the input.
     const inputCost = (input as { costCenter?: unknown }).costCenter;
     if (typeof extra.costCenter === 'string') p.costCenter = extra.costCenter;
@@ -280,6 +283,15 @@ export class InMemoryProductRegistry implements ProductRegistry {
     const current = this.products.get(productId);
     if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
     const next: Product = { ...current, ...setup };
+    this.products.set(productId, next);
+    return next;
+  }
+
+  /** What Flo reported about the default branch of an existing product's repo. */
+  async recordBranchProtection(productId: string, branchProtected: boolean): Promise<Product> {
+    const current = this.products.get(productId);
+    if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
+    const next: Product = { ...current, branchProtected };
     this.products.set(productId, next);
     return next;
   }
@@ -439,6 +451,10 @@ export class FileProductRegistry extends InMemoryProductRegistry {
 
   override async recordNewProductSetup(productId: string, setup: NewProductSetupRecord): Promise<Product> {
     return this.change(() => super.recordNewProductSetup(productId, setup));
+  }
+
+  override async recordBranchProtection(productId: string, branchProtected: boolean): Promise<Product> {
+    return this.change(() => super.recordBranchProtection(productId, branchProtected));
   }
 
   override async claimRepo(productId: string, repo: string): Promise<Product> {
