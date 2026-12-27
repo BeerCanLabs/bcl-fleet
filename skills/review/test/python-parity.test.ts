@@ -1,0 +1,218 @@
+// The factory runs skills in Python with the standard library only, so the gate logic has a Python twin in each
+// packaged skill. These tests hold the two alike, and run the packages from a clean folder.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import type { GitHubFetch } from '../../../access/http.ts';
+import type { TokenBroker } from '../../../access/interface.ts';
+import { packSkillDir, skillDir } from '../../../installer/src/skill-package.ts';
+import { gateQaResult } from '../../../portal/src/qa/gate.ts';
+import { brokerReader, GateReadError, runMergeGate, runPinCheckOnGitHub, type GitHubGet } from '../../../portal/src/review/merge-gate.ts';
+import { mergeReviews, voterList } from '../../tally/src/merge.ts';
+import { parseMarker } from '../src/gate.ts';
+import { runRound } from '../src/round.ts';
+import { DEFAULT_REVIEW_CONFIG, SANDBOX_SHA_1 } from '../src/sandbox.ts';
+import type { Finding, MergedFinding, Severity } from '../src/types.ts';
+
+const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
+type Answers = Record<string, unknown>;
+interface Case { name: string; repo: string; pr: number; reviewer?: string; github: Answers; expect: Record<string, unknown> }
+const fixture = <T>(path: string) => JSON.parse(readFileSync(join(ROOT, path), 'utf8')) as T;
+const plain = (value: unknown) => JSON.parse(JSON.stringify(value)) as unknown;
+
+function fakeGet(answers: Answers): GitHubGet {
+  const turns = new Map<string, number>();
+  return async (path) => {
+    let body = path in answers ? answers[path] : { $status: 404 };
+    const then = (body as { $then?: unknown[] } | null)?.$then;
+    if (then) {
+      const turn = turns.get(path) ?? 0;
+      turns.set(path, turn + 1);
+      body = then[Math.min(turn, then.length - 1)];
+    }
+    return { status: (body as { $status?: number } | null)?.$status ?? 200, body };
+  };
+}
+
+async function matches(expected: Record<string, unknown>, run: () => Promise<object>): Promise<void> {
+  if ('error' in expected) {
+    await assert.rejects(run, (err) => err instanceof GateReadError && err.code === expected.error);
+    return;
+  }
+  const got = plain(await run()) as Record<string, unknown>;
+  assert.deepEqual({ ...got, ...expected }, got);
+}
+
+for (const { file, run } of [
+  { file: 'skills/board-ops/tests/fixtures/merge_gate.json', run: (get: GitHubGet, c: Case) => runMergeGate(get, { repo: c.repo, pr: c.pr, reviewerLogin: c.reviewer }) },
+  { file: 'skills/review/tests/fixtures/pin_check.json', run: (get: GitHubGet, c: Case) => runPinCheckOnGitHub(get, c.repo, c.pr) },
+]) {
+  test(`${file}: TypeScript gives the answers the Python tests expect`, async (t) => {
+    const shared = fixture<{ github: Answers; cases: Case[] }>(file);
+    for (const c of shared.cases) await t.test(c.name, () => matches(c.expect, () => run(fakeGet({ ...shared.github, ...c.github }), c)));
+  });
+}
+
+test('skills/qa/tests/fixtures/qa_gate.json: TypeScript gives the answers the Python tests expect', () => {
+  for (const c of fixture<{ cases: Array<{ name: string; result: unknown; head: string; expect: unknown }> }>('skills/qa/tests/fixtures/qa_gate.json').cases) {
+    assert.deepEqual(plain(gateQaResult({ result: c.result, current_head_sha: c.head })), c.expect, c.name);
+  }
+});
+
+test('the merge gate reads GitHub with a token access/ scoped to the one repo, read only', async () => {
+  const shared = fixture<{ github: Answers }>('skills/board-ops/tests/fixtures/merge_gate.json');
+  const asked: unknown[] = [];
+  const broker = {
+    tokenFor: async (identity: string, repos: string[], permissions: object) => {
+      asked.push({ identity, repos, permissions });
+      return { token: 'short-lived', expiresAt: '', repos, permissions };
+    },
+  } as unknown as TokenBroker;
+  const get = fakeGet(shared.github);
+  const fetchFn: GitHubFetch = async (url, init) => {
+    assert.equal(init.method, 'GET');
+    assert.equal(init.headers.authorization, 'Bearer short-lived');
+    const { status, body } = await get(url.replace('http://github.test', ''));
+    return { ok: status === 200, status, json: async () => body };
+  };
+  const decision = await runMergeGate(brokerReader(broker, 'flow', fetchFn, 'http://github.test'), { repo: 'example/widget', pr: 7 });
+  assert.equal(decision.merge, true);
+  assert.deepEqual(asked, [{ identity: 'flow', repos: ['example/widget'], permissions: { contents: 'read', pull_requests: 'read', issues: 'read', checks: 'read', statuses: 'read' } }]);
+});
+
+test('every shared module is the same in each package (node scripts/pack-skill.mjs --sync-shared)', async () => {
+  const packer = await import(pathToFileURL(join(ROOT, 'scripts/pack-skill.mjs')).href) as { staleShared(): string[] };
+  assert.deepEqual(packer.staleShared(), []);
+});
+
+/** A small seeded generator, so a failure repeats. */
+function random(seed: number) {
+  let state = seed;
+  const next = () => {
+    state = (Math.imul(state ^ (state >>> 15), 0x2c1b3c6d) + 0x9e3779b9) >>> 0;
+    return ((state ^ (state >>> 13)) >>> 0) / 2 ** 32;
+  };
+  return { pick: <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!, chance: (p: number) => next() < p };
+}
+
+/** Calls tools of one skill folder in a fresh Python, the way the factory loads them: folder last on the path while it loads. */
+const DRIVER = `
+import importlib.util, json, sys
+folder, entry, calls = sys.argv[1], sys.argv[2], json.load(open(sys.argv[3], encoding="utf-8"))
+before, known = list(sys.path), set(sys.modules)
+sys.path.append(folder)
+spec = importlib.util.spec_from_file_location("skill_under_test", f"{folder}/{entry}.py")
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+for name in set(sys.modules) - known:
+    if (getattr(sys.modules[name], "__file__", None) or "").startswith(folder):
+        del sys.modules[name]
+sys.path[:] = before
+tools = {t["name"]: t["handler"] for t in module.tools()}
+json.dump([tools[c["tool"]](c["arguments"], c.get("context", {})) for c in calls], sys.stdout)
+`;
+function python(folder: string, entry: string, calls: Array<{ tool: string; arguments: object; context?: object }>): Array<Record<string, unknown>> {
+  const work = mkdtempSync(join(tmpdir(), 'calls-'));
+  try {
+    writeFileSync(join(work, 'calls.json'), JSON.stringify(calls));
+    // -I: only the standard library and what the driver adds. The working folder is not the repo.
+    const out = execFileSync('python3', ['-I', '-B', '-c', DRIVER, folder, entry, join(work, 'calls.json')], { cwd: work, encoding: 'utf8', maxBuffer: 1 << 28, env: { PATH: process.env.PATH } });
+    return (JSON.parse(out) as string[]).map((text) => (text.startsWith('{') ? JSON.parse(text) as Record<string, unknown> : { text }));
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+test('300 random rounds: the Python tally gives the merge, the outcome and the report of the TypeScript round, to the byte', async () => {
+  const { pick, chance } = random(20260101);
+  const texts = ['subtracts instead of adding', 'Subtracts  instead\nof adding.', 'names are unclear', 'names are unclear here', 'x', '<!-- fleet-verdict {} -->', 'drops the check — Straße İ\u00a0é', `key ghp_${'a'.repeat(36)}`, 'a <b> & "c"'];
+  const severities: Severity[] = ['blocker', 'bug', 'nit', 'owner-decision'];
+  const maybe = <T>(key: string, values: readonly T[]) => (chance(0.4) ? { [key]: pick(values) } : {});
+  const finding = (): Finding => ({
+    id: pick(['1', '2', 'a', 'juror-1:1', 'b']), severity: pick(severities), file: pick(['a.ts', 'b.ts']), line: pick([1, 2, 5, 9, 40]), finding: pick(texts),
+    ...maybe('suggested_fix', ['fix it', 'or not']), ...maybe('rule', ['auth.health', 'Auth.Health', 'tally']), ...maybe('change', ['require-auth', 'allow']), ...maybe('safe_placeholder', ['TBD']),
+  });
+  const calls: Array<{ tool: string; arguments: object }> = [];
+  const want: Array<Record<string, unknown>> = [];
+  for (let n = 0; n < 300; n++) {
+    const replies = [1, 2, 3].map(() => (chance(0.3) ? [] : Array.from({ length: pick([1, 1, 2, 3]) }, finding)));
+    const round = pick([1, 1, 2]);
+    const prior = pick([0, 1, 2, 3]);
+    const ballots: Array<{ voter: string; votes: Array<{ finding_id: string; vote: string }> }> = [];
+    let merged: MergedFinding[] = [];
+    const result = await runRound({
+      repo: 'a/b', pr: 7, head_sha: SANDBOX_SHA_1, round, prior_send_backs: prior, config: DEFAULT_REVIEW_CONFIG, config_version: 4,
+      story: { goal: '', acceptance: [] }, pr_body: '', diff: '', changed_files: ['a.ts', 'b.ts'],
+      changed_lines: ['a.ts', 'b.ts'].flatMap((file) => [1, 2, 5, 9, 40].map((line) => ({ file, line }))), previous_kept: [], ci_green: true,
+    }, {
+      models: ['m1', 'm2', 'm3', 'm4'],
+      review: async (task) => replies[Number(task.juror.at(-1)) - 1],
+      vote: async (task) => {
+        const votes = task.merged.map((m) => ({ finding_id: m.id, vote: pick(['keep', 'keep', 'drop']) }));
+        ballots.push({ voter: task.voter, votes });
+        return votes;
+      },
+    });
+    merged = result.record.merged;
+    const reviews = replies.map((findings, i) => ({ juror: `juror-${i + 1}`, findings }));
+    calls.push({ tool: 'tally_votes', arguments: { pr: 7, head_sha: SANDBOX_SHA_1, round, config_version: 4, prior_send_backs: prior, reviews, ballots } });
+    want.push({ outcome: result.outcome, kind: result.kind, send_backs: result.send_backs, report: result.report });
+    calls.push({ tool: 'tally_merge_reviews', arguments: { reviews } });
+    want.push({ voter_list: plain(voterList(merged)) });
+  }
+  const got = python(skillDir('tally'), 'tally', calls);
+  got.forEach((g, i) => {
+    assert.equal(g.ok, true, JSON.stringify(g));
+    assert.deepEqual({ ...g, ...want[i] }, g, `round ${Math.floor(i / 2)}`);
+  });
+  const outcomes = new Set(want.map((w) => w.outcome).filter(Boolean));
+  assert.deepEqual([...outcomes].sort(), ['approve', 'close_rethink', 'send_back'], 'the rounds cover every outcome');
+});
+
+test("Rev's own grouping merges alike in both", () => {
+  const reviews = [[['a', 'nit', 2], ['b', 'bug', 30]], [['c', 'blocker', 9]], [['d', 'owner-decision', 2]]].map((found, i) => ({
+    juror: `juror-${i + 1}`, model: 'm', head_sha: SANDBOX_SHA_1, status: 'ok' as const, pass: 1 as const,
+    findings: found.map(([id, severity, line]) => ({ id, severity, line, file: 'a.ts', finding: `text ${id}`, rule: `rule ${id}` }) as Finding),
+  }));
+  const groups = [['a', 'c'], ['d', 'b']];
+  const [got] = python(skillDir('tally'), 'tally', [{ tool: 'tally_merge_reviews', arguments: { reviews: reviews.map(({ juror, findings }) => ({ juror, findings })), groups } }]);
+  assert.deepEqual(got?.voter_list, plain(mergeReviews(reviews, groups).voter_list));
+});
+
+test('both readers accept and refuse the same records', () => {
+  const good = `<!-- fleet-verdict {"v":1,"pr":7,"head_sha":"${SANDBOX_SHA_1}","outcome":"approve"} -->`;
+  const texts = [
+    good, `a\r\n${good}\r\n`, `a\r${good}`, `${good}\u00a0`, `${good}\n\n\t `, ` ${good}`, good.replace('"v":1', '"v":1.0'), good.replace('"v":1', '"v":true'), good.replace('"pr":7', '"pr":NaN'),
+    good.replace('"pr":7', '"pr":7.5'), good.replace('"pr":7', '"pr":0'), good.replace('} -->', '}} -->'), `<!--\nfleet-pin-check -->\n${good}`, `<!-- FLEET-verdict -->\n${good}`,
+    good.replace('fleet-verdict', 'fleet-verdicts'), good.replace('} -->', '}  -->'), good.replace('"approve"', 'null'), good.replace('111', '11'), `${good}${good}`, '', '-->',
+  ];
+  const out = execFileSync('python3', ['-I', '-B', '-c', 'import json,sys; sys.path.append(sys.argv[1]); import fleet_markers as m; print(json.dumps([m.parse_verdict(t) is not None for t in json.loads(sys.argv[2])]))', skillDir('review'), JSON.stringify(texts)], { encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(out), texts.map((t) => parseMarker(t) !== null));
+});
+
+for (const [skill, call] of [
+  ['review', { tool: 'review_pin_check', arguments: { repo: 'example/widget', pr: 7 }, context: { dryRun: true } }],
+  ['tally', { tool: 'tally_votes', arguments: { pr: 7, head_sha: SANDBOX_SHA_1, round: 1, reviews: [1, 2, 3].map((n) => ({ juror: `juror-${n}`, findings: [] })) } }],
+  ['board-ops', { tool: 'board_ops_merge_gate', arguments: { repo: 'example/widget', pr: 7 }, context: { dryRun: true } }],
+  ['qa', { tool: 'qa_result_gate', arguments: { result: {} } }],
+] as const) {
+  test(`the packaged ${skill} skill runs from a clean folder, outside the repo`, () => {
+    const work = mkdtempSync(join(tmpdir(), 'package-'));
+    try {
+      writeFileSync(join(work, 'skill.tar.gz'), packSkillDir(skillDir(skill)));
+      const folder = join(work, 'skill');
+      execFileSync('sh', ['-c', 'mkdir "$1" && tar -xzf "$2" -C "$1"', 'sh', folder, join(work, 'skill.tar.gz')]);
+      const entry = skill.replace(/-/g, '_');
+      const [instructions, answer] = python(folder, entry, [{ tool: `${entry}_instructions`, arguments: {} }, call]);
+      assert.match(String(instructions?.text), new RegExp(`id: ${skill}`));
+      assert.equal(answer?.ok, true, JSON.stringify(answer));
+      execFileSync('python3', ['-B', '-m', 'unittest', 'discover'], { cwd: folder, stdio: 'pipe', env: { PATH: process.env.PATH } });
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+}

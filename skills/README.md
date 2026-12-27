@@ -10,15 +10,15 @@ See [SKILL_SPEC.md](SKILL_SPEC.md) for the format. The skills the fleet agents a
 
 | Skill | Purpose | Status |
 |---|---|---|
-| [qa/](qa/) | Tessa's independent acceptance-criteria run; returns one `qa-result` | contract draft |
+| [qa/](qa/) | Tessa's independent acceptance-criteria run; returns one `qa-result` | gate tool `qa_result_gate`; the run is a contract draft |
 | [triage/](triage/) | Ad hoc small-work intake: record the product that owns the request's repo, Archie's size check, and Flo's start check before the work starts; a refusal is recorded on the request | contract draft |
-| [pin-check/](pin-check/) | Rev's mechanical check of a pin-only deploy pull request; no jurors | contract draft |
+| [pin-check/](pin-check/) | Rev's mechanical check of a pin-only deploy pull request; no jurors | contract; the tool is `review_pin_check` in `review` |
 | [ux-verdict/](ux-verdict/) | UX verdict on a pull request that changes a screen (checklist, evidence, approve or changes requested) | contract draft |
 
-| [review/](review/) | Two-pass round on a story PR or an epic: juror reviews, Rev merge, new juror votes, round report | reference implementation |
-| [tally/](tally/) | Merge findings without adding or dropping one; tally keep/drop votes | reference implementation |
+| [review/](review/) | Two-pass round on a story PR or an epic: juror reviews, Rev merge, new juror votes, round report | reference implementation; tools `review_check_findings`, `review_pin_check` |
+| [tally/](tally/) | Merge findings without adding or dropping one; tally keep/drop votes | implementation; tools `tally_merge_reviews`, `tally_votes` |
 | [open-questions/](open-questions/) | Owner questions, safe placeholders, PR listing, and the owner digest | contract draft |
-| [board-ops/](board-ops/) | Phase issue lifecycle, card moves, field updates on the product board | contract draft |
+| [board-ops/](board-ops/) | Phase issue lifecycle, card moves, field updates on the product board | gate tools `board_ops_merge_gate`, `board_ops_qa_gate`; the board moves are a contract draft |
 | [onboard-product/](onboard-product/) | Flo, on a factory: create a brand-new product's repo, its linked board, and commit the portal's `sdlc.yaml` | implementation |
 | [work-online/](work-online/) | Push as you go, handoff notes, resume from GitHub, stop if nowhere to push | contract draft |
 | [epic-map/](epic-map/) | Check and render an epic map; JSON maps use the shared `sdlc-map` CLI and map design system | JSON render via sdlc-map |

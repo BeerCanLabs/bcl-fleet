@@ -39,4 +39,16 @@ Flo sends every deploy-repo pull request to the pin check first. A pin-check app
 merge when required checks on the pull request head are green. A pin-check approval never merges a pull request
 outside the deploy repo.
 
-Reference implementation: `portal/src/review/pin.ts`. Tests: `portal/test/pin.test.ts`.
+Reference implementation: `portal/src/review/pin.ts`, with the GitHub reads in `portal/src/review/merge-gate.ts`. Rev
+calls it as `review_pin_check` (`skills/review/pin_check.py`). The settings come from `sdlc.yaml` on the deploy repo's
+default branch:
+
+```yaml
+deploy:
+  repo: acme/widget-deploy
+  pin_path: deploy/pin
+  source_repo: acme/widget
+  source_branch: main   # optional; the source repo's default branch when left out
+```
+
+Tests: `portal/test/pin.test.ts`, `skills/review/tests/test_gates.py` and `skills/review/test/python-parity.test.ts`.

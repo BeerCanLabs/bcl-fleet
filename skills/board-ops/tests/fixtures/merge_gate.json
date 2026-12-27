@@ -1,0 +1,2046 @@
+{
+ "about": "Shared by skills/board-ops/tests/test_gates.py and skills/review/test/python-parity.test.ts. Each case changes a few answers of the base GitHub.",
+ "github": {
+  "/repos/example/widget/pulls/7": {
+   "number": 7,
+   "state": "open",
+   "draft": false,
+   "user": {
+    "login": "example-cody[bot]"
+   },
+   "head": {
+    "sha": "1111111111111111111111111111111111111111"
+   },
+   "base": {
+    "ref": "main",
+    "repo": {
+     "default_branch": "main"
+    }
+   },
+   "changed_files": 1
+  },
+  "/repos/example/widget/contents/sdlc.yaml?ref=main": {
+   "content": "cmVxdWlyZWRfY2hlY2tzOgogIC0gdGVzdApyZXZpZXc6CiAgcmV2aWV3ZXJfbG9naW46IGV4YW1wbGUtcmV2W2JvdF0K"
+  },
+  "/repos/example/widget/pulls/7/reviews?per_page=100&page=1": [
+   {
+    "user": {
+     "login": "example-rev[bot]"
+    },
+    "state": "APPROVED",
+    "commit_id": "1111111111111111111111111111111111111111",
+    "submitted_at": "2026-01-02T00:00:00Z",
+    "body": "## Round 1 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":1,\"outcome\":\"approve\",\"kind\":\"tally\"} -->"
+   }
+  ],
+  "/repos/example/widget/issues/7/comments?per_page=100&page=1": [],
+  "/repos/example/widget/branches/main": {
+   "name": "main",
+   "protection": {
+    "required_status_checks": {
+     "contexts": [
+      "test"
+     ],
+     "checks": [
+      {
+       "context": "test",
+       "app_id": 15368
+      }
+     ]
+    }
+   }
+  },
+  "/repos/example/widget/rules/branches/main": [],
+  "/repos/example/widget/commits/1111111111111111111111111111111111111111/check-runs?per_page=100&page=1": {
+   "total_count": 1,
+   "check_runs": [
+    {
+     "name": "test",
+     "status": "completed",
+     "conclusion": "success",
+     "app": {
+      "id": 15368
+     }
+    }
+   ]
+  },
+  "/repos/example/widget/commits/1111111111111111111111111111111111111111/status?per_page=100&page=1": {
+   "state": "success",
+   "statuses": []
+  },
+  "/repos/example/widget-deploy/pulls/7": {
+   "number": 7,
+   "state": "open",
+   "draft": false,
+   "user": {
+    "login": "example-cody[bot]"
+   },
+   "head": {
+    "sha": "1111111111111111111111111111111111111111"
+   },
+   "base": {
+    "ref": "main",
+    "repo": {
+     "default_branch": "main"
+    }
+   },
+   "changed_files": 1
+  },
+  "/repos/example/widget-deploy/contents/sdlc.yaml?ref=main": {
+   "content": "ZGVwbG95OgogIHJlcG86IGV4YW1wbGUvd2lkZ2V0LWRlcGxveQogIHBpbl9wYXRoOiBkZXBsb3kvcGluICAgIyB0aGUgcGluIGZpbGUKICBzb3VyY2VfcmVwbzogZXhhbXBsZS93aWRnZXQKICBzb3VyY2VfYnJhbmNoOiAibWFpbiIKcmV2aWV3OgogIHJldmlld2VyX2xvZ2luOiAnZXhhbXBsZS1yZXZbYm90XScK"
+  },
+  "/repos/example/widget-deploy/pulls/7/reviews?per_page=100&page=1": [
+   {
+    "user": {
+     "login": "example-rev[bot]"
+    },
+    "state": "APPROVED",
+    "commit_id": "1111111111111111111111111111111111111111",
+    "submitted_at": "2026-01-02T00:00:00Z",
+    "body": "Pin check passed.\n\n<!-- fleet-pin-check {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"repo\":\"example/widget-deploy\",\"pin_path\":\"deploy/pin\",\"pinned_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"outcome\":\"approve\"} -->"
+   }
+  ],
+  "/repos/example/widget-deploy/issues/7/comments?per_page=100&page=1": [],
+  "/repos/example/widget-deploy/pulls/7/files?per_page=100&page=1": [
+   {
+    "filename": "deploy/pin"
+   }
+  ],
+  "/repos/example/widget-deploy/contents/deploy/pin?ref=1111111111111111111111111111111111111111": {
+   "content": "IyBkZXBsb3kgcGluCnNoYTogYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYQo="
+  },
+  "/repos/example/widget-deploy/branches/main": {
+   "name": "main"
+  },
+  "/repos/example/widget-deploy/rules/branches/main": [],
+  "/repos/example/widget-deploy/commits/1111111111111111111111111111111111111111/check-runs?per_page=100&page=1": {
+   "check_runs": [
+    {
+     "name": "plan",
+     "status": "completed",
+     "conclusion": "success",
+     "app": {
+      "id": 15368
+     }
+    }
+   ]
+  },
+  "/repos/example/widget-deploy/commits/1111111111111111111111111111111111111111/status?per_page=100&page=1": {
+   "statuses": []
+  },
+  "/repos/example/widget/compare/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...main": {
+   "status": "ahead"
+  },
+  "/repos/example/widget/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/check-runs?per_page=100&page=1": {
+   "check_runs": [
+    {
+     "name": "test",
+     "status": "completed",
+     "conclusion": "success",
+     "app": {
+      "id": 15368
+     }
+    }
+   ]
+  },
+  "/repos/example/widget/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/status?per_page=100&page=1": {
+   "statuses": []
+  }
+ },
+ "cases": [
+  {
+   "name": "an approval of this head with green required checks merges",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {},
+   "expect": {
+    "merge": true,
+    "reason": "jury_approval",
+    "head_sha": "1111111111111111111111111111111111111111",
+    "approved_by": "example-rev[bot]"
+   }
+  },
+  {
+   "name": "the approval is on the second page of reviews",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/pulls/7/reviews?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "COMMENTED",
+      "body": ""
+     }
+    ],
+    "/repos/example/widget/pulls/7/reviews?per_page=100&page=2": [
+     {
+      "user": {
+       "login": "example-rev[bot]"
+      },
+      "state": "APPROVED",
+      "commit_id": "1111111111111111111111111111111111111111",
+      "submitted_at": "2026-01-02T00:00:00Z",
+      "body": "## Round 1 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":1,\"outcome\":\"approve\",\"kind\":\"tally\"} -->"
+     }
+    ]
+   },
+   "expect": {
+    "merge": true,
+    "reason": "jury_approval",
+    "head_sha": "1111111111111111111111111111111111111111",
+    "approved_by": "example-rev[bot]"
+   }
+  },
+  {
+   "name": "no review at all",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/pulls/7/reviews?per_page=100&page=1": []
+   },
+   "expect": {
+    "merge": false,
+    "reason": "no_approval"
+   }
+  },
+  {
+   "name": "an approval by somebody else does not count",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/pulls/7/reviews?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-helper[bot]"
+      },
+      "state": "APPROVED",
+      "commit_id": "1111111111111111111111111111111111111111",
+      "submitted_at": "2026-01-02T00:00:00Z",
+      "body": "## Round 1 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":1,\"outcome\":\"approve\",\"kind\":\"tally\"} -->"
+     }
+    ]
+   },
+   "expect": {
+    "merge": false,
+    "reason": "no_approval"
+   }
+  },
+  {
+   "name": "the author's own record does not count",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/pulls/7/reviews?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "state": "APPROVED",
+      "commit_id": "1111111111111111111111111111111111111111",
+      "submitted_at": "2026-01-02T00:00:00Z",
+      "body": "## Round 1 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":1,\"outcome\":\"approve\",\"kind\":\"tally\"} -->"
+     }
+    ]
+   },
+   "expect": {
+    "merge": false,
+    "reason": "no_approval"
+   }
+  },
+  {
+   "name": "the reviewer wrote the pull request",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/pulls/7": {
+     "number": 7,
+     "state": "open",
+     "draft": false,
+     "user": {
+      "login": "example-rev[bot]"
+     },
+     "head": {
+      "sha": "1111111111111111111111111111111111111111"
+     },
+     "base": {
+      "ref": "main",
+      "repo": {
+       "default_branch": "main"
+      }
+     },
+     "changed_files": 1
+    }
+   },
+   "expect": {
+    "merge": false,
+    "reason": "author_cannot_approve"
+   }
+  },
+  {
+   "name": "the approval was dismissed",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/pulls/7/reviews?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]"
+      },
+      "state": "DISMISSED",
+      "commit_id": "1111111111111111111111111111111111111111",
+      "submitted_at": "2026-01-02T00:00:00Z",
+      "body": "## Round 1 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":1,\"outcome\":\"approve\",\"kind\":\"tally\"} -->"
+     }
+    ]
+   },
+   "expect": {
+    "merge": false,
+    "reason": "approval_withdrawn"
+   }
+  },
+  {
+   "name": "changes were requested after the approval",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/pulls/7/reviews?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]"
+      },
+      "state": "APPROVED",
+      "commit_id": "1111111111111111111111111111111111111111",
+      "submitted_at": "2026-01-02T00:00:00Z",
+      "body": "## Round 1 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":1,\"outcome\":\"approve\",\"kind\":\"tally\"} -->"
+     },
+     {
+      "user": {
+       "login": "example-rev[bot]"
+      },
+      "state": "CHANGES_REQUESTED",
+      "commit_id": "1111111111111111111111111111111111111111",
+      "submitted_at": "2026-01-02T00:00:00Z",
+      "body": ""
+     }
+    ]
+   },
+   "expect": {
+    "merge": false,
+    "reason": "approval_withdrawn"
+   }
+  },
+  {
+   "name": "the head moved after the approval",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/pulls/7/reviews?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]"
+      },
+      "state": "APPROVED",
+      "commit_id": "2222222222222222222222222222222222222222",
+      "submitted_at": "2026-01-02T00:00:00Z",
+      "body": "## Round 1 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"2222222222222222222222222222222222222222\",\"round\":1,\"outcome\":\"approve\",\"kind\":\"tally\"} -->"
+     }
+    ]
+   },
+   "expect": {
+    "merge": false,
+    "reason": "head_moved"
+   }
+  },
+  {
+   "name": "the head moves while the gate reads",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/pulls/7": {
+     "$then": [
+      {
+       "number": 7,
+       "state": "open",
+       "draft": false,
+       "user": {
+        "login": "example-cody[bot]"
+       },
+       "head": {
+        "sha": "1111111111111111111111111111111111111111"
+       },
+       "base": {
+        "ref": "main",
+        "repo": {
+         "default_branch": "main"
+        }
+       },
+       "changed_files": 1
+      },
+      {
+       "number": 7,
+       "state": "open",
+       "draft": false,
+       "user": {
+        "login": "example-cody[bot]"
+       },
+       "head": {
+        "sha": "2222222222222222222222222222222222222222"
+       },
+       "base": {
+        "ref": "main",
+        "repo": {
+         "default_branch": "main"
+        }
+       },
+       "changed_files": 1
+      }
+     ]
+    }
+   },
+   "expect": {
+    "error": "head_moved"
+   }
+  },
+  {
+   "name": "the approval has no record",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/pulls/7/reviews?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]"
+      },
+      "state": "APPROVED",
+      "commit_id": "1111111111111111111111111111111111111111",
+      "submitted_at": "2026-01-02T00:00:00Z",
+      "body": "looks good"
+     }
+    ]
+   },
+   "expect": {
+    "merge": false,
+    "reason": "approval_has_no_verdict_record"
+   }
+  },
+  {
+   "name": "the approval has two records",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/pulls/7/reviews?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]"
+      },
+      "state": "APPROVED",
+      "commit_id": "1111111111111111111111111111111111111111",
+      "submitted_at": "2026-01-02T00:00:00Z",
+      "body": "## Round 1 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":1,\"outcome\":\"approve\",\"kind\":\"tally\"} -->\n## Round 1 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":1,\"outcome\":\"approve\",\"kind\":\"tally\"} -->"
+     }
+    ]
+   },
+   "expect": {
+    "merge": false,
+    "reason": "approval_has_no_verdict_record"
+   }
+  },
+  {
+   "name": "the record is not on the last line",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/pulls/7/reviews?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]"
+      },
+      "state": "APPROVED",
+      "commit_id": "1111111111111111111111111111111111111111",
+      "submitted_at": "2026-01-02T00:00:00Z",
+      "body": "## Round 1 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":1,\"outcome\":\"approve\",\"kind\":\"tally\"} -->\n\nthanks"
+     }
+    ]
+   },
+   "expect": {
+    "merge": false,
+    "reason": "approval_has_no_verdict_record"
+   }
+  },
+  {
+   "name": "the record names another pull request",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/pulls/7/reviews?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]"
+      },
+      "state": "APPROVED",
+      "commit_id": "1111111111111111111111111111111111111111",
+      "submitted_at": "2026-01-02T00:00:00Z",
+      "body": "## Round 1 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":8,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":1,\"outcome\":\"approve\",\"kind\":\"tally\"} -->"
+     }
+    ]
+   },
+   "expect": {
+    "merge": false,
+    "reason": "record_for_another_pull_request"
+   }
+  },
+  {
+   "name": "the record names another head",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/pulls/7/reviews?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]"
+      },
+      "state": "APPROVED",
+      "commit_id": "1111111111111111111111111111111111111111",
+      "submitted_at": "2026-01-02T00:00:00Z",
+      "body": "## Round 1 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"2222222222222222222222222222222222222222\",\"round\":1,\"outcome\":\"approve\",\"kind\":\"tally\"} -->"
+     }
+    ]
+   },
+   "expect": {
+    "merge": false,
+    "reason": "record_for_another_head"
+   }
+  },
+  {
+   "name": "the record is a send-back",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/pulls/7/reviews?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]"
+      },
+      "state": "APPROVED",
+      "commit_id": "1111111111111111111111111111111111111111",
+      "submitted_at": "2026-01-02T00:00:00Z",
+      "body": "## Round 1 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":1,\"outcome\":\"send_back\",\"kind\":\"tally\"} -->"
+     }
+    ]
+   },
+   "expect": {
+    "merge": false,
+    "reason": "verdict_is_not_approve"
+   }
+  },
+  {
+   "name": "the record says approve after a failed round",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/pulls/7/reviews?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]"
+      },
+      "state": "APPROVED",
+      "commit_id": "1111111111111111111111111111111111111111",
+      "submitted_at": "2026-01-02T00:00:00Z",
+      "body": "## Round 1 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":1,\"outcome\":\"approve\",\"kind\":\"error\"} -->"
+     }
+    ]
+   },
+   "expect": {
+    "merge": false,
+    "reason": "verdict_is_not_approve"
+   }
+  },
+  {
+   "name": "a later send-back for the same head replaces the approval",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/issues/7/comments?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]"
+      },
+      "body": "## Round 1 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":1,\"outcome\":\"send_back\",\"kind\":\"tally\"} -->",
+      "updated_at": "2026-01-03T00:00:00Z"
+     }
+    ]
+   },
+   "expect": {
+    "merge": false,
+    "reason": "replaced_by_later_verdict"
+   }
+  },
+  {
+   "name": "a later record that cannot be read holds",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/issues/7/comments?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]"
+      },
+      "body": "## Round 1 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":1,\"outcome\":\"approve\",\"kind\":\"tally\"} -->\n## Round 1 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":1,\"outcome\":\"send_back\",\"kind\":\"tally\"} -->",
+      "updated_at": "2026-01-03T00:00:00Z"
+     }
+    ]
+   },
+   "expect": {
+    "merge": false,
+    "reason": "later_verdict_unreadable"
+   }
+  },
+  {
+   "name": "an earlier send-back does not hold",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/issues/7/comments?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]"
+      },
+      "body": "## Round 1 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":1,\"outcome\":\"send_back\",\"kind\":\"tally\"} -->",
+      "updated_at": "2026-01-01T00:00:00Z"
+     }
+    ]
+   },
+   "expect": {
+    "merge": true,
+    "reason": "jury_approval",
+    "head_sha": "1111111111111111111111111111111111111111",
+    "approved_by": "example-rev[bot]"
+   }
+  },
+  {
+   "name": "a later send-back for an older head does not hold",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/issues/7/comments?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]"
+      },
+      "body": "## Round 1 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"2222222222222222222222222222222222222222\",\"round\":1,\"outcome\":\"send_back\",\"kind\":\"tally\"} -->",
+      "updated_at": "2026-01-03T00:00:00Z"
+     }
+    ]
+   },
+   "expect": {
+    "merge": true,
+    "reason": "jury_approval",
+    "head_sha": "1111111111111111111111111111111111111111",
+    "approved_by": "example-rev[bot]"
+   }
+  },
+  {
+   "name": "somebody else's comment does not replace the verdict",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/issues/7/comments?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-cody[bot]"
+      },
+      "body": "## Round 1 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":1,\"outcome\":\"send_back\",\"kind\":\"tally\"} -->",
+      "updated_at": "2026-01-03T00:00:00Z"
+     }
+    ]
+   },
+   "expect": {
+    "merge": true,
+    "reason": "jury_approval",
+    "head_sha": "1111111111111111111111111111111111111111",
+    "approved_by": "example-rev[bot]"
+   }
+  },
+  {
+   "name": "a required check failed",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/commits/1111111111111111111111111111111111111111/check-runs?per_page=100&page=1": {
+     "check_runs": [
+      {
+       "name": "test",
+       "status": "completed",
+       "conclusion": "failure",
+       "app": {
+        "id": 15368
+       }
+      }
+     ]
+    }
+   },
+   "expect": {
+    "merge": false,
+    "reason": "checks_not_green",
+    "not_green": [
+     "test"
+    ]
+   }
+  },
+  {
+   "name": "a required check is still running",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/commits/1111111111111111111111111111111111111111/check-runs?per_page=100&page=1": {
+     "check_runs": [
+      {
+       "name": "test",
+       "status": "in_progress",
+       "conclusion": null,
+       "app": {
+        "id": 15368
+       }
+      }
+     ]
+    }
+   },
+   "expect": {
+    "merge": false,
+    "reason": "checks_not_green",
+    "not_green": [
+     "test"
+    ]
+   }
+  },
+  {
+   "name": "a required check did not report",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/commits/1111111111111111111111111111111111111111/check-runs?per_page=100&page=1": {
+     "check_runs": [
+      {
+       "name": "lint",
+       "status": "completed",
+       "conclusion": "success",
+       "app": {
+        "id": 15368
+       }
+      }
+     ]
+    }
+   },
+   "expect": {
+    "merge": false,
+    "reason": "checks_not_green",
+    "not_green": [
+     "test"
+    ]
+   }
+  },
+  {
+   "name": "a required check was reported by another app",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/commits/1111111111111111111111111111111111111111/check-runs?per_page=100&page=1": {
+     "check_runs": [
+      {
+       "name": "test",
+       "status": "completed",
+       "conclusion": "success",
+       "app": {
+        "id": 99
+       }
+      }
+     ]
+    }
+   },
+   "expect": {
+    "merge": false,
+    "reason": "checks_not_green",
+    "not_green": [
+     "test"
+    ]
+   }
+  },
+  {
+   "name": "one of two runs of a required check failed",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/commits/1111111111111111111111111111111111111111/check-runs?per_page=100&page=1": {
+     "check_runs": [
+      {
+       "name": "test",
+       "status": "completed",
+       "conclusion": "success",
+       "app": {
+        "id": 15368
+       }
+      },
+      {
+       "name": "test",
+       "status": "completed",
+       "conclusion": "failure",
+       "app": {
+        "id": 15368
+       }
+      }
+     ]
+    }
+   },
+   "expect": {
+    "merge": false,
+    "reason": "checks_not_green",
+    "not_green": [
+     "test"
+    ]
+   }
+  },
+  {
+   "name": "a check that is not required may fail",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/commits/1111111111111111111111111111111111111111/check-runs?per_page=100&page=1": {
+     "check_runs": [
+      {
+       "name": "test",
+       "status": "completed",
+       "conclusion": "success",
+       "app": {
+        "id": 15368
+       }
+      },
+      {
+       "name": "lint",
+       "status": "completed",
+       "conclusion": "failure",
+       "app": {
+        "id": 15368
+       }
+      }
+     ]
+    }
+   },
+   "expect": {
+    "merge": true,
+    "reason": "jury_approval",
+    "head_sha": "1111111111111111111111111111111111111111",
+    "approved_by": "example-rev[bot]"
+   }
+  },
+  {
+   "name": "sdlc.yaml names a check that branch protection does not",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/contents/sdlc.yaml?ref=main": {
+     "content": "cmVxdWlyZWRfY2hlY2tzOgogIC0gdGVzdAogIC0gYnVpbGQKcmV2aWV3OgogIHJldmlld2VyX2xvZ2luOiBleGFtcGxlLXJldltib3RdCg=="
+    }
+   },
+   "expect": {
+    "merge": false,
+    "reason": "checks_not_green",
+    "not_green": [
+     "build"
+    ]
+   }
+  },
+  {
+   "name": "a ruleset requires a check",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/rules/branches/main": [
+     {
+      "type": "required_status_checks",
+      "parameters": {
+       "required_status_checks": [
+        {
+         "context": "scan",
+         "integration_id": null
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "expect": {
+    "merge": false,
+    "reason": "checks_not_green",
+    "not_green": [
+     "scan"
+    ]
+   }
+  },
+  {
+   "name": "a required commit status is green",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/branches/main": {
+     "protection": {
+      "required_status_checks": {
+       "contexts": [
+        "test"
+       ]
+      }
+     }
+    },
+    "/repos/example/widget/commits/1111111111111111111111111111111111111111/check-runs?per_page=100&page=1": {
+     "check_runs": []
+    },
+    "/repos/example/widget/commits/1111111111111111111111111111111111111111/status?per_page=100&page=1": {
+     "statuses": [
+      {
+       "context": "test",
+       "state": "success"
+      }
+     ]
+    }
+   },
+   "expect": {
+    "merge": true,
+    "reason": "jury_approval",
+    "head_sha": "1111111111111111111111111111111111111111",
+    "approved_by": "example-rev[bot]"
+   }
+  },
+  {
+   "name": "a required commit status is pending",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/branches/main": {
+     "protection": {
+      "required_status_checks": {
+       "contexts": [
+        "test"
+       ]
+      }
+     }
+    },
+    "/repos/example/widget/commits/1111111111111111111111111111111111111111/check-runs?per_page=100&page=1": {
+     "check_runs": []
+    },
+    "/repos/example/widget/commits/1111111111111111111111111111111111111111/status?per_page=100&page=1": {
+     "statuses": [
+      {
+       "context": "test",
+       "state": "pending"
+      }
+     ]
+    }
+   },
+   "expect": {
+    "merge": false,
+    "reason": "checks_not_green",
+    "not_green": [
+     "test"
+    ]
+   }
+  },
+  {
+   "name": "no check is named as required, so every check has to pass",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/contents/sdlc.yaml?ref=main": {
+     "content": "cmVxdWlyZWRfY2hlY2tzOiBbXQpyZXZpZXc6CiAgcmV2aWV3ZXJfbG9naW46IGV4YW1wbGUtcmV2W2JvdF0K"
+    },
+    "/repos/example/widget/branches/main": {},
+    "/repos/example/widget/commits/1111111111111111111111111111111111111111/check-runs?per_page=100&page=1": {
+     "check_runs": [
+      {
+       "name": "test",
+       "status": "completed",
+       "conclusion": "success",
+       "app": {
+        "id": 15368
+       }
+      },
+      {
+       "name": "lint",
+       "status": "completed",
+       "conclusion": "failure",
+       "app": {
+        "id": 15368
+       }
+      }
+     ]
+    }
+   },
+   "expect": {
+    "merge": false,
+    "reason": "checks_not_green",
+    "not_green": [
+     "lint"
+    ]
+   }
+  },
+  {
+   "name": "no check is named and none reported",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/contents/sdlc.yaml?ref=main": {
+     "content": "cmV2aWV3OgogIHJldmlld2VyX2xvZ2luOiBleGFtcGxlLXJldltib3RdCg=="
+    },
+    "/repos/example/widget/branches/main": {},
+    "/repos/example/widget/commits/1111111111111111111111111111111111111111/check-runs?per_page=100&page=1": {
+     "check_runs": []
+    }
+   },
+   "expect": {
+    "merge": false,
+    "reason": "checks_not_green",
+    "not_green": [
+     "(no checks reported)"
+    ]
+   }
+  },
+  {
+   "name": "rulesets that cannot be read make every check count",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/rules/branches/main": {
+     "$status": 403
+    },
+    "/repos/example/widget/commits/1111111111111111111111111111111111111111/check-runs?per_page=100&page=1": {
+     "check_runs": [
+      {
+       "name": "test",
+       "status": "completed",
+       "conclusion": "success",
+       "app": {
+        "id": 15368
+       }
+      },
+      {
+       "name": "lint",
+       "status": "completed",
+       "conclusion": "failure",
+       "app": {
+        "id": 15368
+       }
+      }
+     ]
+    }
+   },
+   "expect": {
+    "merge": false,
+    "reason": "checks_not_green",
+    "not_green": [
+     "lint"
+    ]
+   }
+  },
+  {
+   "name": "the repo names no reviewer",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/contents/sdlc.yaml?ref=main": {
+     "$status": 404
+    }
+   },
+   "expect": {
+    "merge": false,
+    "reason": "reviewer_identity_not_configured"
+   }
+  },
+  {
+   "name": "the instance names the reviewer",
+   "repo": "example/widget",
+   "pr": 7,
+   "reviewer": "example-rev[bot]",
+   "github": {
+    "/repos/example/widget/contents/sdlc.yaml?ref=main": {
+     "$status": 404
+    }
+   },
+   "expect": {
+    "merge": true,
+    "reason": "jury_approval",
+    "head_sha": "1111111111111111111111111111111111111111",
+    "approved_by": "example-rev[bot]"
+   }
+  },
+  {
+   "name": "the instance's reviewer wins over the repo's",
+   "repo": "example/widget",
+   "pr": 7,
+   "reviewer": "example-other[bot]",
+   "github": {},
+   "expect": {
+    "merge": false,
+    "reason": "no_approval"
+   }
+  },
+  {
+   "name": "the pull request is a draft",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/pulls/7": {
+     "number": 7,
+     "state": "open",
+     "draft": true,
+     "user": {
+      "login": "example-cody[bot]"
+     },
+     "head": {
+      "sha": "1111111111111111111111111111111111111111"
+     },
+     "base": {
+      "ref": "main",
+      "repo": {
+       "default_branch": "main"
+      }
+     },
+     "changed_files": 1
+    }
+   },
+   "expect": {
+    "merge": false,
+    "reason": "pull_request_is_draft"
+   }
+  },
+  {
+   "name": "the pull request is closed",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/pulls/7": {
+     "number": 7,
+     "state": "closed",
+     "draft": false,
+     "user": {
+      "login": "example-cody[bot]"
+     },
+     "head": {
+      "sha": "1111111111111111111111111111111111111111"
+     },
+     "base": {
+      "ref": "main",
+      "repo": {
+       "default_branch": "main"
+      }
+     },
+     "changed_files": 1
+    }
+   },
+   "expect": {
+    "merge": false,
+    "reason": "pull_request_not_open"
+   }
+  },
+  {
+   "name": "GitHub refuses the check runs",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/commits/1111111111111111111111111111111111111111/check-runs?per_page=100&page=1": {
+     "$status": 403
+    }
+   },
+   "expect": {
+    "error": "github_failed"
+   }
+  },
+  {
+   "name": "GitHub does not know the pull request",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/pulls/7": {
+     "$status": 404
+    }
+   },
+   "expect": {
+    "error": "github_failed"
+   }
+  },
+  {
+   "name": "a pin-check approval merges in the deploy repo",
+   "repo": "example/widget-deploy",
+   "pr": 7,
+   "github": {},
+   "expect": {
+    "merge": true,
+    "reason": "pin_check_approval",
+    "head_sha": "1111111111111111111111111111111111111111",
+    "approved_by": "example-rev[bot]"
+   }
+  },
+  {
+   "name": "a jury approval merges in the deploy repo",
+   "repo": "example/widget-deploy",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget-deploy/pulls/7/reviews?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]"
+      },
+      "state": "APPROVED",
+      "commit_id": "1111111111111111111111111111111111111111",
+      "submitted_at": "2026-01-02T00:00:00Z",
+      "body": "## Round 1 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":1,\"outcome\":\"approve\",\"kind\":\"tally\"} -->"
+     }
+    ]
+   },
+   "expect": {
+    "merge": true,
+    "reason": "jury_approval",
+    "head_sha": "1111111111111111111111111111111111111111",
+    "approved_by": "example-rev[bot]"
+   }
+  },
+  {
+   "name": "a pin-check approval does not merge anywhere else",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/pulls/7/reviews?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]"
+      },
+      "state": "APPROVED",
+      "commit_id": "1111111111111111111111111111111111111111",
+      "submitted_at": "2026-01-02T00:00:00Z",
+      "body": "Pin check passed.\n\n<!-- fleet-pin-check {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"repo\":\"example/widget-deploy\",\"pin_path\":\"deploy/pin\",\"pinned_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"outcome\":\"approve\"} -->"
+     }
+    ]
+   },
+   "expect": {
+    "merge": false,
+    "reason": "pin_approval_outside_deploy_repo"
+   }
+  },
+  {
+   "name": "a pin pull request that also changes another file",
+   "repo": "example/widget-deploy",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget-deploy/pulls/7": {
+     "number": 7,
+     "state": "open",
+     "draft": false,
+     "user": {
+      "login": "example-cody[bot]"
+     },
+     "head": {
+      "sha": "1111111111111111111111111111111111111111"
+     },
+     "base": {
+      "ref": "main",
+      "repo": {
+       "default_branch": "main"
+      }
+     },
+     "changed_files": 2
+    },
+    "/repos/example/widget-deploy/pulls/7/files?per_page=100&page=1": [
+     {
+      "filename": "deploy/pin"
+     },
+     {
+      "filename": "README.md"
+     }
+    ]
+   },
+   "expect": {
+    "merge": false,
+    "reason": "pin_check_not_pin_only"
+   }
+  },
+  {
+   "name": "GitHub lists fewer files than the pull request changes",
+   "repo": "example/widget-deploy",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget-deploy/pulls/7": {
+     "number": 7,
+     "state": "open",
+     "draft": false,
+     "user": {
+      "login": "example-cody[bot]"
+     },
+     "head": {
+      "sha": "1111111111111111111111111111111111111111"
+     },
+     "base": {
+      "ref": "main",
+      "repo": {
+       "default_branch": "main"
+      }
+     },
+     "changed_files": 2
+    }
+   },
+   "expect": {
+    "error": "incomplete_diff"
+   }
+  },
+  {
+   "name": "the record names another pinned commit",
+   "repo": "example/widget-deploy",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget-deploy/pulls/7/reviews?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]"
+      },
+      "state": "APPROVED",
+      "commit_id": "1111111111111111111111111111111111111111",
+      "submitted_at": "2026-01-02T00:00:00Z",
+      "body": "Pin check passed.\n\n<!-- fleet-pin-check {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"repo\":\"example/widget-deploy\",\"pin_path\":\"deploy/pin\",\"pinned_sha\":\"2222222222222222222222222222222222222222\",\"outcome\":\"approve\"} -->"
+     }
+    ]
+   },
+   "expect": {
+    "merge": false,
+    "reason": "pin_record_mismatch"
+   }
+  },
+  {
+   "name": "the pinned commit is not on the source repo's default branch",
+   "repo": "example/widget-deploy",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/compare/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...main": {
+     "status": "diverged"
+    }
+   },
+   "expect": {
+    "merge": false,
+    "reason": "pin_check_commit_not_on_default_branch"
+   }
+  },
+  {
+   "name": "the pinned commit's checks are red",
+   "repo": "example/widget-deploy",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/check-runs?per_page=100&page=1": {
+     "check_runs": [
+      {
+       "name": "test",
+       "status": "completed",
+       "conclusion": "failure",
+       "app": {
+        "id": 15368
+       }
+      }
+     ]
+    }
+   },
+   "expect": {
+    "merge": false,
+    "reason": "pin_check_pinned_checks_not_green"
+   }
+  }
+ ]
+}

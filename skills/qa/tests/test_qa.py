@@ -21,9 +21,9 @@ class QaSkillTest(unittest.TestCase):
         self.assertEqual(field(manifest, "version"), field(spec, "version"))
         self.assertEqual(field(manifest, "entry"), "qa")
 
-    def test_one_instructions_tool_named_for_the_skill(self):
+    def test_the_tools_and_the_smoke_action(self):
         names = [t["name"] for t in qa.tools()]
-        self.assertEqual(names, ["qa_instructions"])
+        self.assertEqual(names, ["qa_instructions", "qa_result_gate"])
         self.assertIn("qa_instructions", (HERE / "skill.yaml").read_text(encoding="utf-8"))
 
     def test_instructions_carry_the_fleet_spec(self):

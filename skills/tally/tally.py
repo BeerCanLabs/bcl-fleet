@@ -1,16 +1,48 @@
 """Factory entry for the fleet's tally skill.
 
-The factory loads a skill's tools from `tools()`. The one tool here gives the agent the skill's instructions: the
-fleet's description of the skill in fleet-skill.yaml (what it needs, its actions, rules and errors), and SKILL.md or
-README.md when the skill has one. Nothing here calls an outside service or holds a secret.
+The factory loads a skill's tools from `tools()`. `tally_merge_reviews` merges the juror reviews of a round and
+`tally_votes` counts the votes and writes the round report with its verdict record. Both are plain code: the same input
+gives the same answer, and nothing here calls an outside service or holds a secret. `tally_instructions` gives the agent
+the fleet's description of the skill (fleet-skill.yaml). Errors are JSON: {ok: false, error, reason}.
 """
 from __future__ import annotations
 
+import json
+import re
 from pathlib import Path
+
+from fleet_findings import FindingError, parse_ballot, parse_findings
+from fleet_markers import is_int, is_sha
+from round_tally import MergeInvalid, merge, report, tally, voter_list, with_unique_ids
 
 HERE = Path(__file__).resolve().parent
 SKILL_ID = "tally"
 DOC_FILES = ("fleet-skill.yaml", "SKILL.md", "README.md")
+#: The factory cuts a longer result, which would lose the verdict record at its end.
+MAX_RESULT = 20_000
+JUROR = re.compile(r"juror-[1-5]")
+VOTER = re.compile(r"voter-[1-5]")
+STATUSES = ("ok", "replaced", "timeout", "invalid", "failed")
+#: Code defaults of process/tunables.md; the agent passes the product's resolved values.
+DEFAULTS = {"juror_count": 3, "max_retry_loops": 3, "keep_threshold": {"blocker": 1, "bug": 2}}
+
+
+class InputError(ValueError):
+    pass
+
+
+def _fail(error: str, reason: str) -> str:
+    return json.dumps({"ok": False, "error": error, "reason": reason[:500]})
+
+
+def _answer(fn, arguments: dict) -> str:
+    try:
+        out = json.dumps({"ok": True, **fn(arguments or {})}, ensure_ascii=False)
+    except (InputError, FindingError) as err:
+        return _fail("input_invalid", str(err))
+    except MergeInvalid as err:
+        return _fail("merge_invalid", str(err))
+    return out if len(out) <= MAX_RESULT else _fail("result_too_large", f"The result has {len(out)} characters and the limit is {MAX_RESULT}. Split the pull request.")
 
 
 def instructions(arguments: dict, context: dict) -> str:
@@ -22,6 +54,134 @@ def instructions(arguments: dict, context: dict) -> str:
     return f"Instructions for the fleet skill {SKILL_ID}.\n\n" + "\n\n".join(parts)
 
 
+def _int(value, name: str, low: int, high: int | None = None) -> int:
+    if not is_int(value) or value < low or (high is not None and value > high):
+        raise InputError(f"{name} must be a whole number from {low}" + (f" to {high}" if high is not None else ""))
+    return int(value)
+
+
+def _panel(raw, key: str, pattern: re.Pattern, head_sha: str | None) -> list[dict]:
+    if not isinstance(raw, list):
+        raise InputError(f"{key}s must be a list")
+    seen: set[str] = set()
+    for item in raw:
+        name = item.get(key) if isinstance(item, dict) else None
+        if not isinstance(name, str) or not pattern.fullmatch(name):
+            raise InputError(f"every entry needs a {key} named {pattern.pattern}")
+        if name in seen:
+            raise InputError(f"{name} is listed twice")
+        seen.add(name)
+        if item.get("status", "ok") not in STATUSES:
+            raise InputError(f"{name} has an unknown status")
+        if head_sha is not None and item.get("head_sha", head_sha) != head_sha:
+            raise InputError(f"{name} worked on another head")
+    return raw
+
+
+def _reviews(arguments: dict, head_sha: str | None = None) -> list[dict]:
+    files = arguments.get("changed_files")
+    if files is not None and not (isinstance(files, list) and all(isinstance(f, str) for f in files)):
+        raise InputError("changed_files must be a list of paths")
+    out = []
+    for r in _panel(arguments.get("reviews"), "juror", JUROR, head_sha):
+        status = r.get("status", "ok")
+        usable = status in ("ok", "replaced")
+        late = parse_findings(r.get("late_blockers") or [], r["juror"], files)
+        if any(f["severity"] != "blocker" for f in late):
+            raise InputError(f"{r['juror']} lists a late blocker that is not a blocker")
+        out.append({"juror": r["juror"], "status": status, "findings": parse_findings(r, r["juror"], files) if usable else [], "late_blockers": late})
+    return with_unique_ids(out)
+
+
+def _config(raw) -> dict:
+    raw = {} if raw is None else raw
+    if not isinstance(raw, dict) or not isinstance(raw.get("keep_threshold") or {}, dict):
+        raise InputError("config must be an object")
+    keep = {**DEFAULTS["keep_threshold"], **(raw.get("keep_threshold") or {})}
+    return {
+        "juror_count": _int(raw.get("juror_count", DEFAULTS["juror_count"]), "juror_count", 1, 5),
+        "max_retry_loops": _int(raw.get("max_retry_loops", DEFAULTS["max_retry_loops"]), "max_retry_loops", 1, 10),
+        "keep_threshold": {k: _int(keep[k], f"keep_threshold.{k}", 1, 5) for k in ("blocker", "bug")},
+    }
+
+
+def _merge_reviews(arguments: dict) -> dict:
+    merged = merge(_reviews(arguments), arguments.get("groups"))
+    return {
+        "voter_list": voter_list(merged),
+        "sources": {m["id"]: {"source_ids": m["source_ids"], "raised_by": m["raised_by"]} for m in merged},
+    }
+
+
+def _votes(arguments: dict) -> dict:
+    if not is_sha(arguments.get("head_sha")):
+        raise InputError("head_sha must be the 40-character head commit")
+    config = _config(arguments.get("config"))
+    prior = _int(arguments.get("prior_send_backs", 0), "prior_send_backs", 0)
+    head = {
+        "pr": _int(arguments.get("pr"), "pr", 1), "head_sha": arguments["head_sha"], "round": _int(arguments.get("round"), "round", 1),
+        "config_version": _int(arguments.get("config_version", 0), "config_version", 0),
+    }
+    reviews = _reviews(arguments, head["head_sha"])
+    ballots_in = _panel(arguments.get("ballots") or [], "voter", VOTER, head["head_sha"])
+
+    def answer(outcome: str, kind: str, send_backs: int, merged=(), ballots=(), kept=(), questions=(), reason=None) -> dict:
+        brief = lambda items: [{k: m[k] for k in ("id", "severity", "file", "line", "section", "rule", "change", "safe_placeholder", "raised_by", "kept_by") if k in m} for m in items]
+        text = report({**head, "outcome": outcome, "kind": kind, "send_backs": send_backs}, reviews, list(merged), list(ballots), reason)
+        return {"outcome": outcome, "kind": kind, "send_backs": send_backs, "kept": brief(kept), "open_questions": brief(questions),
+                "late_blockers": sum(len(r["late_blockers"]) for r in reviews), "report": text, **({"reason": reason} if reason else {})}
+
+    count = config["juror_count"]
+    if sum(r["status"] in ("ok", "replaced") for r in reviews) != count or len(reviews) != count:
+        return answer("review_error", "error", prior, reason=f"the round needs {count} usable juror reviews")
+    if not any(r["findings"] for r in reviews):
+        return answer("approve", "no_findings", prior)
+    merged = merge(reviews, arguments.get("groups"))
+    ids = [m["id"] for m in merged]
+    ballots = []
+    for b in ballots_in:
+        status = b.get("status", "ok")
+        ballots.append({"voter": b["voter"], "status": status, "votes": parse_ballot(b, ids) if status in ("ok", "replaced") else []})
+    if sum(b["status"] in ("ok", "replaced") for b in ballots) != count or len(ballots) != count:
+        return answer("review_error", "error", prior, merged, ballots, reason=f"the round needs {count} usable ballots")
+    result = tally(merged, ballots, config, prior)
+    return answer(result["outcome"], "tally", result["send_backs"], merged, ballots, result["kept"], result["open_questions"])
+
+
+FINDING = {
+    "type": "object",
+    "properties": {
+        "id": {"type": "string"},
+        "severity": {"type": "string", "enum": ["blocker", "bug", "nit", "owner-decision"]},
+        "file": {"type": "string"},
+        "line": {"type": "integer", "minimum": 1},
+        "section": {"type": "string", "description": "Epic reviews name a section instead of a file and line."},
+        "finding": {"type": "string"},
+        "suggested_fix": {"type": "string"},
+        "rule": {"type": "string"},
+        "change": {"type": "string"},
+        "safe_placeholder": {"type": "string"},
+    },
+    "required": ["severity", "finding"],
+}
+REVIEWS = {
+    "type": "array",
+    "description": "One entry for each juror, exactly as the juror answered (review_check_findings returns findings and late_blockers).",
+    "items": {
+        "type": "object",
+        "properties": {
+            "juror": {"type": "string", "description": "juror-1 to juror-5"},
+            "status": {"type": "string", "enum": list(STATUSES)},
+            "head_sha": {"type": "string"},
+            "findings": {"type": "array", "items": FINDING},
+            "late_blockers": {"type": "array", "items": FINDING},
+        },
+        "required": ["juror", "findings"],
+    },
+}
+GROUPS = {"type": "array", "items": {"type": "array", "items": {"type": "string"}}, "description": "Optional: Rev's own grouping of source finding ids. Every id in exactly one group."}
+
+
 def tools() -> list[dict]:
     return [
         {
@@ -29,5 +189,45 @@ def tools() -> list[dict]:
             "description": "Returns the instructions of the fleet's tally skill: its needs, actions, rules and errors. Call this before using the skill.",
             "parameters": {"type": "object", "properties": {}},
             "handler": instructions,
+        },
+        {
+            "name": "tally_merge_reviews",
+            "description": "Merges the pass 1 juror reviews into one list without adding or dropping a finding. Give the returned voter_list to the pass 2 voters: it names no juror.",
+            "parameters": {"type": "object", "properties": {"reviews": REVIEWS, "groups": GROUPS, "changed_files": {"type": "array", "items": {"type": "string"}}}, "required": ["reviews"]},
+            "handler": lambda a, c: _answer(_merge_reviews, a),
+        },
+        {
+            "name": "tally_votes",
+            "description": "Merges the same reviews again, counts the pass 2 votes and returns the outcome (approve, send_back, close_rethink or review_error) and the round report. Post the report unchanged: its last line is the verdict record the merge gate reads.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "pr": {"type": "integer", "minimum": 1},
+                    "head_sha": {"type": "string"},
+                    "round": {"type": "integer", "minimum": 1},
+                    "config_version": {"type": "integer", "minimum": 0},
+                    "prior_send_backs": {"type": "integer", "minimum": 0},
+                    "reviews": REVIEWS,
+                    "groups": GROUPS,
+                    "changed_files": {"type": "array", "items": {"type": "string"}},
+                    "ballots": {
+                        "type": "array",
+                        "description": "One entry for each voter. Leave out when no juror found anything.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "voter": {"type": "string", "description": "voter-1 to voter-5"},
+                                "status": {"type": "string", "enum": list(STATUSES)},
+                                "head_sha": {"type": "string"},
+                                "votes": {"type": "array", "items": {"type": "object", "properties": {"finding_id": {"type": "string"}, "vote": {"type": "string", "enum": ["keep", "drop"]}}, "required": ["finding_id", "vote"]}},
+                            },
+                            "required": ["voter", "votes"],
+                        },
+                    },
+                    "config": {"type": "object", "description": "The product's resolved review settings: juror_count, max_retry_loops, keep_threshold {blocker, bug}."},
+                },
+                "required": ["pr", "head_sha", "round", "reviews"],
+            },
+            "handler": lambda a, c: _answer(_votes, a),
         },
     ]

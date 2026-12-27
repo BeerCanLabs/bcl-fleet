@@ -110,6 +110,21 @@ found nothing, or a full tally with no kept blocker or bug.
 
 The Markdown report names, for each finding, the jurors who raised it, each vote, and the jurors who kept it.
 
+### The merge gate
+
+Flo calls `board_ops_merge_gate` with a repo and a pull request number, and nothing else. The gate reads the rest from
+GitHub through `access/`: the author, the reviews, the head, the comments and the required checks. It answers `merge`
+with the head to merge, or a reason to hold. It holds when the latest review by the reviewer is not an approval of the
+current head, when that approval does not carry the one record described above, when the reviewer wrote the pull
+request, when Rev posted another verdict for the same head later, or when a required check is not green.
+
+- **Who counts as the reviewer** is the instance setting `FLEET_REVIEWER_LOGIN`, or `review.reviewer_login` in
+  `sdlc.yaml` on the default branch, for example `acme-rev[bot]`. With neither, the gate holds.
+- **Required checks** are those named by branch protection, by rulesets and by `required_checks` in that `sdlc.yaml`.
+  When none is named, or the rulesets cannot be read, every check on the head has to pass and there has to be one.
+
+Reference implementation: `portal/src/review/merge-gate.ts`; the packaged tool is `skills/board-ops/merge_gate.py`.
+
 ## 5. Failure modes
 
 | Failure | Behavior |
