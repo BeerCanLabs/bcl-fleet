@@ -50,13 +50,18 @@ Reference implementation of the round: `skills/review/` and `skills/tally/`.
    no review, no send-back count. The reference planner is `portal/src/config/review-plan.ts`. Diff size does not change the juror count; a 5-line PR and a 5,000-line PR under
     the byte limit take the same path.
 3. **Pass 1.** Each juror gets the same input: story header, the severity rubric, the review diff, and the PR body,
-   all fenced as untrusted data. It returns findings `{id, severity, file, line, finding, suggested_fix}`.
+   all fenced as untrusted data. The fence delimiter is random for each prompt, and the previous
+   findings of a later round are fenced too. It returns findings `{id, severity, file, line, finding, suggested_fix}`, plus
+    `rule`, `change` and `safe_placeholder` when the juror names them ([process/review-loop.md](../process/review-loop.md)).
     Severity is `blocker`, `bug`, `nit`, or `owner-decision`. Jurors
    run in parallel, read-only, with a token that cannot approve. Rev makes no findings of its own.
 4. **Empty pass 1.** If every usable review returned no findings, the round is clean and no vote runs.
 5. **Merge.** Rev groups findings that describe the same problem. Code checks that every original finding is in
-   exactly one merged finding and that no merged finding lacks a source. Severity is the majority; on a tie, the
-   higher. The voter list carries no juror names. A merge that adds or drops a finding is asked once more, then the
+   exactly one merged finding and that no merged finding lacks a source. Findings merge on
+   what they say, never on a shared line number alone. The merged finding keeps every distinct text and the highest
+   severity among its sources. (`process/quality-dial.md` step 3 says the
+   majority's severity; this differs from it on purpose and needs the rule owner's decision.) Finding ids that jurors reused are made
+   unique first. The voter list carries no juror names. A merge that adds or drops a finding is asked once more, then the
    round fails closed with `review-error`.
 6. **Pass 2.** `juror_count` **new** jurors receive the diff and the merged list and vote keep or drop on each
    merged finding id. They do not see pass 1 identities or other votes.
@@ -66,10 +71,12 @@ Reference implementation of the round: `skills/review/` and `skills/tally/`.
    - Kept blocker or bug: Rev posts the findings as a comment (never REQUEST_CHANGES), Flo sends the PR back to
      Cody, send-back count + 1. At `max_retry_loops` Cody closes the PR and writes a rethink note.
    - Nits: posted in the report as notes.
+   - Owner decisions: one that any voter keeps is an open question. It never sends back and never withholds approval.
    - Incomplete panel: `review-error`, no approval and no send-back.
 9. **Later rounds.** Round 2 and later give jurors the previous kept findings and only the lines changed since the
    previously reviewed head. A new finding on an unchanged line is refused unless it is a kept finding still not
-   fixed.
+   fixed. A **blocker** found there does not fail the round: it is recorded in the report and counted in the marker
+   (`late_blockers`), and it is neither voted on nor counted as a send-back.
 10. **Head check.** If the head moved during the round, the verdict is discarded and a new round starts.
 
 `juror_count: 0`: Rev reviews alone at `rev_model_tier`. Thresholds do not apply.
@@ -86,11 +93,17 @@ The round report is Markdown for people plus one machine-readable marker the mer
   "jurors":[{"id":"juror-1","pass":1,"status":"ok|timeout|invalid|replaced"}],
   "voters":[{"id":"voter-1","pass":2,"status":"ok"}],
   "kept":[{"id":"m1","severity":"bug","raised_by":["juror-1","juror-3"],"kept_by":["voter-1","voter-2"]}],
-  "notes":1,"send_backs":1} -->
+  "notes":1,"late_blockers":0,"send_backs":1} -->
 ```
 
-The marker holds no secret and no model output text. The merge gate requires `outcome: approve` with `head_sha`
-equal to the PR head, posted by the Rev identity. It accepts a clean round of either kind: three reviews that
+**One record, on the last line.** The comment holds exactly one fleet record, alone on its last line, and it names
+this pull request and this head. Everything above it is escaped, so a finding, file name or error that quotes a
+record stays plain text. A reader that finds no record, two records, a record that is not last, or one for another
+pull request or head refuses it. The epic record (`fleet-epic-verdict`) and the pin-check record
+(`fleet-pin-check`) follow the same contract.
+
+The marker holds no secret and no model output text. The merge gate requires `outcome: approve` with `pr` equal to
+the pull request and `head_sha` equal to the PR head, posted by the Rev identity. It accepts a clean round of either kind: three reviews that
 found nothing, or a full tally with no kept blocker or bug.
 
 The Markdown report names, for each finding, the jurors who raised it, each vote, and the jurors who kept it.

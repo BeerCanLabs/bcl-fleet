@@ -1,4 +1,5 @@
-export type Severity = 'blocker' | 'bug' | 'nit';
+/** The four classes of process/severity-rubric.md. Only a kept blocker or bug sends a pull request back. */
+export type Severity = 'blocker' | 'bug' | 'nit' | 'owner-decision';
 export type VoteChoice = 'keep' | 'drop';
 export type JurorStatus = 'ok' | 'timeout' | 'invalid' | 'failed' | 'replaced';
 export type RoundOutcome = 'approve' | 'send_back' | 'review_error' | 'needs_split' | 'close_rethink';
@@ -12,6 +13,12 @@ export interface Finding {
   line: number;
   finding: string;
   suggested_fix?: string;
+  /** Stable rule id. The same file and rule with the opposite change on the next round is a contradiction (process/review-loop.md). */
+  rule?: string;
+  /** Requested change token, for example require-auth. */
+  change?: string;
+  /** Fail-closed or TBD value Cody writes when the finding is an owner question. */
+  safe_placeholder?: string;
   /** Ticket reviews name a section; file is the section and line is 1 so the story-round merge still applies. */
   section?: string;
 }
@@ -21,6 +28,8 @@ export interface JurorReview {
   model: string;
   head_sha: string;
   findings: Finding[];
+  /** Blockers a later round found on unchanged lines: recorded for a person, not merged or voted on. */
+  late_blockers?: Finding[];
   status: JurorStatus;
   pass: 1;
 }
@@ -32,6 +41,9 @@ export interface MergedFinding {
   line: number;
   finding: string;
   suggested_fix?: string;
+  rule?: string;
+  change?: string;
+  safe_placeholder?: string;
   source_ids: string[];
   raised_by: string[];
   kept_by?: string[];
@@ -45,6 +57,9 @@ export interface VoterFinding {
   line: number;
   finding: string;
   suggested_fix?: string;
+  rule?: string;
+  change?: string;
+  safe_placeholder?: string;
   section?: string;
 }
 
@@ -174,6 +189,9 @@ export interface RoundResult {
   artifact: RoundArtifact;
   send_backs: number;
   kept: MergedFinding[];
+  /** Owner-decision findings a voter kept. They wait for the owner and never hold the pull request. */
+  open_questions: MergedFinding[];
+  late_blockers: Finding[];
   reason?: string;
 }
 
@@ -199,4 +217,4 @@ export interface HelperEnded {
   helper_run?: string;
 }
 
-export const SEVERITY_RANK: Record<Severity, number> = { nit: 1, bug: 2, blocker: 3 };
+export const SEVERITY_RANK: Record<Severity, number> = { nit: 1, 'owner-decision': 2, bug: 3, blocker: 4 };

@@ -29,6 +29,8 @@ On a pass Rev approves the exact head and records:
   "pin_path":"<path>","pinned_sha":"<40 hex>","outcome":"approve"} -->
 ```
 
+The record is the comment's only fleet record and stands alone on its last line (`docs/rev-flip.md` section 4).
+
 On any miss Rev answers `full-review` and changes nothing. Flo then starts the full jury round.
 
 ## Flo and merge

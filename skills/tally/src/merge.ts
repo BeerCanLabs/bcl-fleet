@@ -11,45 +11,58 @@ export interface SourceFinding extends Finding {
   juror: string;
 }
 
+/** Give every finding of a round its own id. Ids that jurors reused become `<juror>:<id>`, then `<juror>:<id>#2` and so on. */
+export function withUniqueIds(reviews: JurorReview[]): JurorReview[] {
+  const ids = reviews.flatMap((r) => r.findings.map((f) => f.id));
+  const reused = new Set(ids.filter((id, i) => ids.indexOf(id) !== i));
+  if (reused.size === 0) return reviews;
+  const taken = new Set(ids);
+  const rename = (juror: string, id: string): string => {
+    let next = `${juror}:${id}`;
+    for (let n = 2; taken.has(next); n++) next = `${juror}:${id}#${n}`;
+    taken.add(next);
+    return next;
+  };
+  return reviews.map((r) => ({ ...r, findings: r.findings.map((f) => (reused.has(f.id) ? { ...f, id: rename(r.juror, f.id) } : f)) }));
+}
+
 export function sourceFindings(reviews: JurorReview[]): SourceFinding[] {
-  return reviews.flatMap((r) => r.findings.map((f) => ({ ...f, juror: r.juror })));
+  return withUniqueIds(reviews).flatMap((r) => r.findings.map((f) => ({ ...f, juror: r.juror })));
 }
 
 function normalize(text: string): string {
-  return text.toLowerCase().replace(/\s+/g, ' ').trim();
+  return text.toLowerCase().replace(/[ \t\n\r\f\v\u00a0\u2028\u2029]+/g, ' ').trim();
 }
+
+/** One text restates the other when they are equal, or the shorter, of three words or more, is part of the longer. */
+function sameText(a: string, b: string): boolean {
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  return short === long || (short.split(' ').length >= 3 && long.includes(short));
+}
+
+const differ = (a?: string, b?: string) => a !== undefined && b !== undefined && normalize(a) !== normalize(b);
 
 function similar(a: SourceFinding, b: SourceFinding): boolean {
-  if (a.file !== b.file) return false;
-  if (Math.abs(a.line - b.line) > 5) return false;
-  const na = normalize(a.finding);
-  const nb = normalize(b.finding);
-  return na === nb || na.includes(nb) || nb.includes(na) || a.line === b.line;
+  if (a.file !== b.file || Math.abs(a.line - b.line) > 5) return false;
+  if (differ(a.rule, b.rule) || differ(a.change, b.change)) return false;
+  // An owner's question and a defect are different things, even in the same words.
+  if ((a.severity === 'owner-decision') !== (b.severity === 'owner-decision')) return false;
+  return sameText(normalize(a.finding), normalize(b.finding));
 }
 
-/** Deterministic first cluster: same file, line within +/-5, similar text. */
+/** Deterministic first cluster: same file, line within +/-5, and the same text. A shared line number alone is not enough. */
 export function clusterFindings(sources: SourceFinding[]): string[][] {
   const groups: SourceFinding[][] = [];
   for (const src of sources) {
-    const hit = groups.find((g) => g.some((other) => similar(src, other)));
+    const hit = groups.find((g) => g.every((other) => similar(src, other)));
     if (hit) hit.push(src);
     else groups.push([src]);
   }
   return groups.map((g) => g.map((s) => s.id));
 }
 
-export function majoritySeverity(severities: Severity[]): Severity {
-  const counts: Record<Severity, number> = { blocker: 0, bug: 0, nit: 0 };
-  for (const s of severities) counts[s] += 1;
-  let best: Severity = 'nit';
-  let bestCount = -1;
-  for (const s of ['blocker', 'bug', 'nit'] as Severity[]) {
-    if (counts[s] > bestCount || (counts[s] === bestCount && SEVERITY_RANK[s] > SEVERITY_RANK[best])) {
-      best = s;
-      bestCount = counts[s];
-    }
-  }
-  return best;
+export function highestSeverity(severities: Severity[]): Severity {
+  return severities.reduce((best, s) => (SEVERITY_RANK[s] > SEVERITY_RANK[best] ? s : best));
 }
 
 export function validateMerge(sources: SourceFinding[], groups: string[][]): void {
@@ -69,30 +82,56 @@ export function validateMerge(sources: SourceFinding[], groups: string[][]): voi
   }
 }
 
+/** Every distinct text, the most severe finding's first. Later ones say where they were raised. */
+function joinTexts(members: SourceFinding[], textOf: (f: SourceFinding) => string | undefined): string | undefined {
+  const seen = new Set<string>();
+  const parts: string[] = [];
+  for (const m of members) {
+    const text = textOf(m);
+    if (text === undefined || seen.has(normalize(text))) continue;
+    seen.add(normalize(text));
+    parts.push(parts.length === 0 ? text : `Also at ${m.section ? `section ${m.section}` : `${m.file}:${m.line}`}: ${text}`);
+  }
+  return parts.length ? parts.join('\n') : undefined;
+}
+
 export function buildMerged(sources: SourceFinding[], groups: string[][]): MergedFinding[] {
   validateMerge(sources, groups);
   const byId = new Map(sources.map((s) => [s.id, s]));
   return groups.map((ids, i) => {
     const members = ids.map((id) => byId.get(id)!);
-    const first = members[0]!;
-    const raised = [...new Set(members.map((m) => m.juror))];
+    const severity = highestSeverity(members.map((m) => m.severity));
+    // Stable sort: the most severe finding leads and gives the merged finding its place.
+    const ranked = [...members].sort((a, b) => SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity]);
+    const lead = ranked[0]!;
+    // rule, change and safe_placeholder come from one finding, so they stay a matching set.
+    const ruled = ranked.find((m) => m.rule !== undefined) ?? ranked.find((m) => m.change !== undefined || m.safe_placeholder !== undefined) ?? lead;
+    for (const m of members) {
+      if (ruled.rule !== undefined && m.rule !== undefined && !differ(m.rule, ruled.rule) && differ(m.change, ruled.change)) {
+        throw new MergeInvalidError(`findings ${ruled.id} and ${m.id} ask for different changes under one rule`);
+      }
+    }
     return {
       id: `m${i + 1}`,
-      severity: majoritySeverity(members.map((m) => m.severity)),
-      file: first.file,
-      line: Math.min(...members.map((m) => m.line)),
-      finding: first.finding,
-      suggested_fix: first.suggested_fix,
+      severity,
+      file: lead.file,
+      line: lead.line,
+      finding: joinTexts(ranked, (m) => m.finding)!,
+      suggested_fix: joinTexts(ranked, (m) => m.suggested_fix),
+      rule: ruled.rule,
+      change: ruled.change,
+      safe_placeholder: ruled.safe_placeholder,
       source_ids: ids,
-      raised_by: raised,
-      section: first.section,
+      raised_by: [...new Set(members.map((m) => m.juror))],
+      section: lead.section,
     };
   });
 }
 
+/** What a voter or a later juror may see of a merged finding: no juror names and no source ids. */
 export function voterList(merged: MergedFinding[]): VoterFinding[] {
-  return merged.map(({ id, severity, file, line, finding, suggested_fix, section }) => ({
-    id, severity, file, line, finding, suggested_fix, section,
+  return merged.map(({ id, severity, file, line, finding, suggested_fix, rule, change, safe_placeholder, section }) => ({
+    id, severity, file, line, finding, suggested_fix, rule, change, safe_placeholder, section,
   }));
 }
 

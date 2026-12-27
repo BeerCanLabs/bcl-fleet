@@ -58,6 +58,7 @@ test('sandbox send-back round and clean round name who raised and kept each find
   assert.equal(clean.kind, 'no_findings');
   const gate = acceptApproval({
     comment: clean.report,
+    pr: 1,
     head_sha: clean.artifact.head_sha,
     author: 'rev',
     rev_identity: 'rev',
@@ -108,7 +109,7 @@ test('merge refuses an added or dropped finding', () => {
   assert.equal(ok.voter_list[0] && 'raised_by' in ok.voter_list[0], false);
 });
 
-test('severity is the majority, and on a tie the higher', () => {
+test('a merged finding of a bug and a nit is a bug', () => {
   const reviews: JurorReview[] = [
     { juror: 'juror-1', model: 'a', head_sha: SANDBOX_SHA_1, status: 'ok', pass: 1, findings: [{ id: 'a', severity: 'bug', file: 'f.ts', line: 1, finding: 'same' }] },
     { juror: 'juror-2', model: 'b', head_sha: SANDBOX_SHA_1, status: 'ok', pass: 1, findings: [{ id: 'b', severity: 'nit', file: 'f.ts', line: 1, finding: 'same' }] },
@@ -179,8 +180,8 @@ test('merge gate accepts a clean tally and refuses a missing marker', async () =
   const result = await runRound(baseInput(), runtime);
   assert.equal(result.outcome, 'approve');
   assert.equal(result.kind, 'tally');
-  assert.equal(acceptApproval({ comment: result.report, head_sha: SANDBOX_SHA_1, author: 'rev', rev_identity: 'rev', ci_green: true }).ok, true);
-  assert.equal(acceptApproval({ comment: 'looks good', head_sha: SANDBOX_SHA_1, author: 'rev', rev_identity: 'rev', ci_green: true }).ok, false);
+  assert.equal(acceptApproval({ comment: result.report, pr: 1, head_sha: SANDBOX_SHA_1, author: 'rev', rev_identity: 'rev', ci_green: true }).ok, true);
+  assert.equal(acceptApproval({ comment: 'looks good', pr: 1, head_sha: SANDBOX_SHA_1, author: 'rev', rev_identity: 'rev', ci_green: true }).ok, false);
 });
 
 test('process docs describe pass 1, the merge, pass 2 and the tally', async () => {

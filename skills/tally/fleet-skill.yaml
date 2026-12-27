@@ -44,7 +44,7 @@ actions:
             required: [id, severity, raised_by, kept_by]
 rules:
   merge: every original finding is in exactly one merged finding; no merged finding lacks a source
-  severity_of_merged: majority of source severities; on a tie, the higher severity
+  severity_of_merged: the highest source severity; every distinct finding text is kept
   keep: blocker or bug kept when keep votes meet review.keep_threshold for that severity
   nits: notes only; never block
   owner_decision: kept owner-decision findings become open questions; they never send the pull request back and never block merge

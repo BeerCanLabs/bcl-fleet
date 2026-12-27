@@ -1,8 +1,9 @@
-import { mergeReviews, MergeInvalidError, voterList } from '../../tally/src/merge.ts';
+import { mergeReviews, MergeInvalidError, voterList, withUniqueIds } from '../../tally/src/merge.ts';
 import { tallyVotes } from '../../tally/src/tally.ts';
-import { parseFindings, refuseOutOfScope } from './parse.ts';
+import { parseFindings, parseBallot, scopeLaterRound } from './parse.ts';
 import { fillPanel } from './panel.ts';
-import { artifactOf, renderMarker, renderReport } from './report.ts';
+import { withMarker } from './marker.ts';
+import { artifactOf, lateBlockers, renderMarker, renderReport } from './report.ts';
 import { buildReviewTask, buildVoteTask } from './task.ts';
 import type {
   Ballot,
@@ -21,22 +22,6 @@ export interface JurorRuntime {
   review(task: ReviewTask, model: string): Promise<unknown>;
   vote(task: VoteTask, model: string): Promise<unknown>;
   mergeGroups?(reviews: JurorReview[]): Promise<string[][] | undefined>;
-}
-
-function parseBallot(reply: unknown, voter: string, mergedIds: string[]): Ballot['votes'] {
-  const list = Array.isArray(reply) ? reply : (reply && typeof reply === 'object' && Array.isArray((reply as { votes?: unknown }).votes) ? (reply as { votes: unknown[] }).votes : null);
-  if (!list) throw new Error('vote reply is not a list');
-  const votes = list.map((raw) => {
-    if (!raw || typeof raw !== 'object') throw new Error('vote is not an object');
-    const o = raw as Record<string, unknown>;
-    if (typeof o.finding_id !== 'string' || (o.vote !== 'keep' && o.vote !== 'drop')) throw new Error('vote missing finding_id or vote');
-    if (!mergedIds.includes(o.finding_id)) throw new Error(`vote names unknown finding ${o.finding_id}`);
-    return { voter, finding_id: o.finding_id, vote: o.vote as 'keep' | 'drop' };
-  });
-  for (const id of mergedIds) {
-    if (!votes.some((v) => v.finding_id === id)) throw new Error(`ballot missing vote for ${id}`);
-  }
-  return votes;
 }
 
 async function mergeWithRetry(reviews: JurorReview[], runtime: JurorRuntime): Promise<MergedFinding[]> {
@@ -74,11 +59,13 @@ function fail(input: RoundInput, record: RoundRecord, reason: string): RoundResu
     outcome: 'review_error',
     kind: 'error',
     record: { ...record, stage: 'done' },
-    report: `${report}\n\n${renderMarker(artifact, record.reviews, record.ballots)}`,
+    report: withMarker(report, renderMarker(artifact, record.reviews, record.ballots)),
     marker: renderMarker(artifact, record.reviews, record.ballots),
     artifact,
     send_backs: input.prior_send_backs,
     kept: [],
+    open_questions: [],
+    late_blockers: lateBlockers(record.reviews),
     reason,
   };
 }
@@ -113,15 +100,15 @@ export async function runRound(input: RoundInput, runtime: JurorRuntime): Promis
       const task = buildReviewTask({ ...input, juror: id });
       const reply = await runtime.review(task, model);
       const parsed = parseFindings(reply, id, input.changed_files);
-      const scoped = refuseOutOfScope(parsed, input.round, input.changed_lines, input.previous_kept);
-      const review: JurorReview = { juror: id, model, head_sha: input.head_sha, findings: scoped, status: 'ok', pass: 1 };
+      const scoped = scopeLaterRound(parsed, input.round, input.changed_lines, input.previous_kept);
+      const review: JurorReview = { juror: id, model, head_sha: input.head_sha, ...scoped, status: 'ok', pass: 1 };
       return review;
     },
   }, (review) => review.status === 'ok');
 
-  record.reviews = pass1.members.map((m) => m.value ?? {
+  record.reviews = withUniqueIds(pass1.members.map((m) => m.value ?? {
     juror: m.id, model: m.model, head_sha: input.head_sha, findings: [], status: m.status, pass: 1 as const,
-  });
+  }));
   record.pass1_runs = pass1.members.map((m) => `${input.repo}#${input.pr}:r${input.round}:${m.id}`);
 
   if (!pass1.complete || record.reviews.length !== count) {
@@ -144,11 +131,13 @@ export async function runRound(input: RoundInput, runtime: JurorRuntime): Promis
       outcome: artifact.outcome,
       kind: artifact.kind,
       record: { ...record, stage: 'done' },
-      report: `${report}\n\n${marker}`,
+      report: withMarker(report, marker),
       marker,
       artifact,
       send_backs: input.prior_send_backs,
       kept: [],
+      open_questions: [],
+      late_blockers: lateBlockers(record.reviews),
       reason: input.ci_green ? undefined : 'required checks are not green',
     };
   }
@@ -209,11 +198,13 @@ export async function runRound(input: RoundInput, runtime: JurorRuntime): Promis
     outcome,
     kind,
     record: { ...record, merged: mergedWithVotes, stage: 'done' },
-    report: `${report}\n\n${marker}`,
+    report: withMarker(report, marker),
     marker,
     artifact,
     send_backs: tallied.send_backs,
     kept: tallied.kept,
+    open_questions: tallied.open_questions,
+    late_blockers: lateBlockers(record.reviews),
     reason: outcome === 'review_error' ? 'required checks are not green' : undefined,
   };
 }

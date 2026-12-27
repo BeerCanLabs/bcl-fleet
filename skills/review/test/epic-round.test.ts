@@ -77,6 +77,7 @@ test('sandbox demo: readiness, send-back once, then pass to the team', async () 
   assert.match(demo.clean.last_result?.report ?? '', /Passed to the team for approval/);
   const gate = acceptEpicReview({
     comment: demo.clean.last_result!.report,
+    epic: 40,
     epic_text: fixedEpic(),
     author: 'rev',
     rev_identity: 'rev',
