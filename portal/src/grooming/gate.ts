@@ -24,6 +24,17 @@ export function mapItemId(epicNumber: number): string {
   return `map-${epicNumber}`;
 }
 
+/** The grooming item a story is approved as. */
+export function storyItemId(storyNumber: number): string {
+  return `story-${storyNumber}`;
+}
+
+/** The number in a reference such as `#12`, or null. */
+export function storyNumber(ref: unknown): number | null {
+  const m = /^#?([1-9]\d{0,8})$/.exec(String(ref ?? '').trim());
+  return m ? Number(m[1]) : null;
+}
+
 export function actorOnTeam(actor: string, team: TeamMember[]): boolean {
   const id = actor.trim();
   if (!id || AGENT_ID.test(id)) return false;

@@ -3,18 +3,24 @@
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { assertNoSecrets } from '../secrets/detect.ts';
+import type { ContentHashes } from './content.ts';
 import { type ApprovalDecision, type ApprovalInput, classifyApproval, type TeamMember } from './count.ts';
 
 export interface GroomingItem {
   productId: string;
   id: string;
   version: number;
+  /** Fingerprint of the content at this version. Missing when only a version number was given. */
+  contentHash?: string;
+  documentHash?: string;
 }
 
 export interface RecordedApproval {
   memberId: string;
   role: string;
   version: number;
+  /** Fingerprint of the content this approval covers, copied from the item when it was approved. */
+  contentHash?: string;
   recordedAt: string;
   decision: ApprovalDecision;
 }
@@ -29,6 +35,13 @@ export class ApprovalError extends Error {
   }
 }
 
+/** An item's recorded fingerprints, when it has them. */
+function hashesOf(item: GroomingItem): ContentHashes | undefined {
+  if (typeof item.contentHash !== 'string' || !item.contentHash) return undefined;
+  return { contentHash: item.contentHash, ...(typeof item.documentHash === 'string' ? { documentHash: item.documentHash } : {}) };
+}
+
+const MAX_VERSION = 100_000;
 const ITEM_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 
 export class InMemoryApprovalStore {
@@ -43,15 +56,50 @@ export class InMemoryApprovalStore {
     this.approvals.clear();
   }
 
-  putItem(productId: string, id: string, version: number): GroomingItem {
+  /**
+   * Records an item's version, and its content when the caller has it. A version never goes down, because an approval
+   * of the earlier version would count again. Content that changed gets a higher version than the one it replaces,
+   * whatever version was asked for, so an approval stays with exactly what was approved. Returns what was recorded.
+   */
+  putItem(productId: string, id: string, version: number, content?: ContentHashes): GroomingItem {
     assertNoSecrets({ productId, id, version });
     const errors: string[] = [];
     if (!ITEM_ID.test(id)) errors.push('item id must be 1-100 letters, digits, dot, colon, dash or underscore');
+    // A version never goes down again, so a slip such as 9999999999 would be there for good.
     if (!Number.isInteger(version) || version < 1) errors.push('item version must be a positive integer');
+    else if (version > MAX_VERSION) errors.push(`item version must be at most ${MAX_VERSION}`);
     if (errors.length) throw new ApprovalError('item_invalid', errors);
-    const item: GroomingItem = { productId, id, version };
+    const existing = this.items.get(this.key(productId, id));
+    if (existing && version < existing.version) {
+      throw new ApprovalError('item_version_conflict', [`item ${id} is at version ${existing.version}; a version cannot go down`]);
+    }
+    const changed = Boolean(existing && content && existing.contentHash !== content.contentHash);
+    const kept = content ?? existing;
+    const item: GroomingItem = {
+      productId,
+      id,
+      version: changed && version === existing!.version ? version + 1 : version,
+      ...(kept?.contentHash ? { contentHash: kept.contentHash } : {}),
+      ...(kept?.documentHash ? { documentHash: kept.documentHash } : {}),
+    };
     this.items.set(this.key(productId, id), item);
-    return item;
+    return { ...item };
+  }
+
+  /** The version an item with this content is, or will be once it is recorded. */
+  versionFor(productId: string, id: string, content: ContentHashes): number {
+    const existing = this.getItem(productId, id);
+    if (!existing) return 1;
+    return existing.contentHash === content.contentHash ? existing.version : existing.version + 1;
+  }
+
+  /**
+   * Records the content of an item from before content was recorded, at the version it has. Approvals given before then
+   * do not name their content, so they stop counting: nothing shows that they cover this content.
+   */
+  adoptContent(productId: string, id: string, content: ContentHashes): void {
+    const existing = this.items.get(this.key(productId, id));
+    if (existing && !existing.contentHash) this.items.set(this.key(productId, id), { ...existing, ...content });
   }
 
   getItem(productId: string, id: string): GroomingItem | null {
@@ -68,13 +116,17 @@ export class InMemoryApprovalStore {
     assertNoSecrets(input);
     const item = this.getItem(productId, itemId);
     if (!item) throw new ApprovalError('item_not_found', [`item ${itemId} was not found`]);
+    if (input.contentHash && input.contentHash !== item.contentHash) {
+      throw new ApprovalError('item_version_conflict', [`item ${itemId} changed since it was shown; read it again before you approve it`]);
+    }
     const member = team.find((m) => m.id === input.memberId);
     const role = input.role && input.role.length > 0 ? input.role : (member?.role ?? '');
-    const decision = classifyApproval({ ...input, role }, team, { roles: requiredRoles }, item.version);
+    const decision = classifyApproval({ ...input, role, contentHash: item.contentHash }, team, { roles: requiredRoles }, item.version, item.contentHash);
     const rec: RecordedApproval = {
       memberId: input.memberId,
       role,
       version: input.version,
+      ...(item.contentHash ? { contentHash: item.contentHash } : {}),
       recordedAt: new Date().toISOString(),
       decision,
     };
@@ -91,10 +143,11 @@ export class InMemoryApprovalStore {
     return (this.approvals.get(this.key(productId, itemId)) ?? []).map((rec) => ({
       ...rec,
       decision: classifyApproval(
-        { memberId: rec.memberId, role: rec.role, version: rec.version },
+        { memberId: rec.memberId, role: rec.role, version: rec.version, contentHash: rec.contentHash },
         team,
         { roles: requiredRoles },
         item.version,
+        item.contentHash,
       ),
     }));
   }
@@ -126,7 +179,7 @@ export class InMemoryApprovalStore {
   protected addMissing(productId: string, snapshot: { items: GroomingItem[]; approvals: Record<string, RecordedApproval[]> }): boolean {
     let added = false;
     for (const item of snapshot.items ?? []) {
-      if (!this.items.has(this.key(productId, item.id))) { this.putItem(productId, item.id, item.version); added = true; }
+      if (!this.items.has(this.key(productId, item.id))) { this.putItem(productId, item.id, item.version, hashesOf(item)); added = true; }
     }
     for (const [itemId, list] of Object.entries(snapshot.approvals ?? {})) {
       const k = this.key(productId, itemId);
@@ -152,7 +205,7 @@ export class InMemoryApprovalStore {
 
   private applySnapshot(productId: string, snapshot: { items: GroomingItem[]; approvals: Record<string, RecordedApproval[]> }): void {
     // A grooming record whose approvals copy has no items is read as a record with no items kept in it, as addMissing does.
-    for (const item of snapshot.items ?? []) this.items.set(this.key(productId, item.id), { productId, id: item.id, version: item.version });
+    for (const item of snapshot.items ?? []) this.items.set(this.key(productId, item.id), { productId, id: item.id, version: item.version, ...hashesOf(item) });
     for (const [itemId, list] of Object.entries(snapshot.approvals ?? {})) {
       this.approvals.set(this.key(productId, itemId), structuredClone(list));
     }
@@ -368,10 +421,15 @@ export class FileApprovalStore extends InMemoryApprovalStore {
     }
   }
 
-  override putItem(productId: string, id: string, version: number): GroomingItem {
+  override putItem(productId: string, id: string, version: number, content?: ContentHashes): GroomingItem {
     let item!: GroomingItem;
-    this.persistChange(productId, () => { item = super.putItem(productId, id, version); });
+    this.persistChange(productId, () => { item = super.putItem(productId, id, version, content); });
     return item;
+  }
+
+  override adoptContent(productId: string, id: string, content: ContentHashes): void {
+    const existing = this.getItem(productId, id);
+    if (existing && !existing.contentHash) this.persistChange(productId, () => { super.adoptContent(productId, id, content); });
   }
 
   override record(productId: string, itemId: string, input: ApprovalInput, team: TeamMember[], requiredRoles: string[]): RecordedApproval {

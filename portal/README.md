@@ -89,7 +89,7 @@ from the repo root) at `/fleet` on the factory's address, with its data in `ADDO
 | Brand-new product onboarding: create repo, linked board, `sdlc.yaml` first commit, Cody/Rev visibility | `src/setup/new-product.ts` | Flo's run does this after Save. The portal does not create repos or boards |
 | Save hands the product to Flo | `src/setup/flow-run.ts` | Save stores the product and starts a Flo run with the signed-in person's authorization. The product shows progress, result, or a plain failure |
 | Admin settings and new-product plan | `src/ui/html.ts`, `/ui/admin/settings` | Admin saves settings and sees them; a missing setting is named on brand-new product setup. Save uses those saved settings |
-| Approval counting (required role + current version) | `src/approval/` | Done; rule in `process/approval.md` |
+| Approval counting (required role + current version + the exact content approved) | `src/approval/` | Done; rule in `process/approval.md` |
 | Team comments on interactive maps | `src/maps/` | Done; any team member can comment on an epic, slice, demo, or dependency. Comments stay anchored to that target |
 | Archie publishes revised maps | `src/maps/revise.ts`, `src/maps/revisions.ts` | Done; sending comments to Archie publishes a new epic map revision with a change summary. Earlier revisions stay available. Maps stay proposed until an authorized approval |
 | Authorized approval hands off to Flo | `src/approval/authority.ts`, `src/maps/lock.ts` | Done; only a roster member whose role holds decision authority can approve. Approval locks the stored revision the team agreed on. Then a team member whose role holds decision authority tells Flo to go. Review stays in the portal |

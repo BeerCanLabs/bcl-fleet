@@ -5,6 +5,8 @@ import { stringify } from 'yaml';
 import { renderMarkdown, renderSvg } from '../epicmap/render.ts';
 import { checkEpicMap, type EpicMap, type Slice } from '../epicmap/validate.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
+import { hashContent, hashEpicMap, hashMarkdown, type ContentHashes } from '../approval/content.ts';
+import { epicItemId, mapItemId } from './gate.ts';
 import { parseGroomingItem } from './item.ts';
 import { parsePrd, type Prd, type PrdCapability, type PrdOutcome } from './prd.ts';
 import { GROOMING_ROLES, type GroomingRole } from './roles.ts';
@@ -107,7 +109,20 @@ function workingLine(slices: Slice[]): string {
   return text.length > 240 ? `${text.slice(0, 237)}...` : text;
 }
 
+/**
+ * The version an item with this content has. The portal answers from the versions it keeps, so new content gets a new
+ * version; without it every item is version 1.
+ */
+export type VersionOf = (itemId: string, content: ContentHashes) => number;
+
+/** An epic's approval covers its document and the details of its stories, which the breakdown is made from. */
+export function epicHashes(epic: Pick<ProposedEpic, 'markdown' | 'stories'>): ContentHashes {
+  const documentHash = hashMarkdown(epic.markdown);
+  return { contentHash: hashContent({ document: documentHash, stories: epic.stories }), documentHash };
+}
+
 function epicMarkdown(opts: {
+  version: number;
   number: number;
   product: string;
   title: string;
@@ -126,7 +141,7 @@ function epicMarkdown(opts: {
   return `---
 kind: epic
 template: epic-v1
-version: 1
+version: ${opts.version}
 number: ${opts.number}
 product: ${yamlQuote(opts.product)}
 title: ${yamlQuote(opts.title)}
@@ -161,7 +176,7 @@ ${storyLines}
 ## Out of scope
 ${outLines}
 
-## Signatures (epic version 1)
+## Signatures (epic version ${opts.version})
 | Role | Lenses | Signer | Signed |
 |---|---|---|---|
 | Product owner | product | | |
@@ -169,6 +184,7 @@ ${outLines}
 }
 
 function buildMap(opts: {
+  version: number;
   epicNumber: number;
   title: string;
   repo?: string;
@@ -196,7 +212,7 @@ function buildMap(opts: {
   const map: EpicMap = {
     kind: 'epic-map',
     template: 'epic-map-v1',
-    version: 1,
+    version: opts.version,
     epic: { number: opts.epicNumber, title: opts.title, ...(opts.repo ? { repo: opts.repo } : {}) },
     stories: opts.stories.map((s) => s.ref),
     phases: phaseNums.map((phase) => ({
@@ -228,7 +244,7 @@ function packetFor(proposal: Omit<Proposal, 'packet'>): string {
   return lines.join('\n');
 }
 
-function proposeOutcome(prd: Prd, outcome: PrdOutcome, nextNumber: { value: number }): { epic: ProposedEpic; map: ProposedMap } {
+function proposeOutcome(prd: Prd, outcome: PrdOutcome, nextNumber: { value: number }, versionOf: VersionOf): { epic: ProposedEpic; map: ProposedMap } {
   const epicNumber = nextNumber.value++;
   const used = new Set<string>();
   const sliceIds = new Map<string, string>();
@@ -254,7 +270,8 @@ function proposeOutcome(prd: Prd, outcome: PrdOutcome, nextNumber: { value: numb
     };
   });
   const scopeIn = prd.scope.in.length ? prd.scope.in : outcome.capabilities.map((c) => c.title);
-  const markdown = epicMarkdown({
+  const markdownAt = (version: number) => epicMarkdown({
+    version,
     number: epicNumber,
     product: prd.product,
     title: outcome.title,
@@ -265,7 +282,8 @@ function proposeOutcome(prd: Prd, outcome: PrdOutcome, nextNumber: { value: numb
     stories,
     why: outcome.why ?? `Proposed from PRD: ${prd.title}`,
   });
-  const map = buildMap({
+  const mapAt = (version: number) => buildMap({
+    version,
     epicNumber,
     title: outcome.title,
     repo: prd.repo,
@@ -273,6 +291,8 @@ function proposeOutcome(prd: Prd, outcome: PrdOutcome, nextNumber: { value: numb
     caps: outcome.capabilities,
     sliceIds,
   });
+  const markdown = markdownAt(versionOf(epicItemId(epicNumber), epicHashes({ markdown: markdownAt(1), stories })));
+  const map = mapAt(versionOf(mapItemId(epicNumber), { contentHash: hashEpicMap(mapAt(1)) }));
   const yaml = stringify(map);
   return {
     epic: { number: epicNumber, title: outcome.title, markdown, stories },
@@ -280,7 +300,7 @@ function proposeOutcome(prd: Prd, outcome: PrdOutcome, nextNumber: { value: numb
   };
 }
 
-export function proposeFromPrd(text: string, opts: { start_number?: number } = {}): Proposal {
+export function proposeFromPrd(text: string, opts: { start_number?: number; versionOf?: VersionOf } = {}): Proposal {
   let prd: Prd;
   try {
     prd = parsePrd(text);
@@ -291,7 +311,7 @@ export function proposeFromPrd(text: string, opts: { start_number?: number } = {
     throw new ProposeError('prd_invalid', message);
   }
   const nextNumber = { value: opts.start_number && opts.start_number >= 1 ? opts.start_number : 1 };
-  const built = prd.outcomes.map((outcome) => proposeOutcome(prd, outcome, nextNumber));
+  const built = prd.outcomes.map((outcome) => proposeOutcome(prd, outcome, nextNumber, opts.versionOf ?? (() => 1)));
   const draft = {
     status: 'proposed' as const,
     prd_title: prd.title,

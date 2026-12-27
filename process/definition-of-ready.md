@@ -109,6 +109,10 @@ There the request brings only the documents. The portal looks up the decisions i
 - **Signatures**: a signature counts only when its signer recorded an approval in the portal, in the same role and for
   the same version, on the item `story-<number>` (or `epic-<number>` for an epic).
 
+Approvals are matched to the text that was approved ([approval.md](approval.md#versions-and-content)), so a story or map
+that says something else has none. Record the item with its text (`content`) before people approve it; breaking an
+approved epic into stories does this for each story.
+
 A map label, approved version, review or signature in the request that the portal has no record of is listed under
 `unverified`, and the story is not ready. `ready_if_claims_hold` says whether it would be ready if they were all true.
 

@@ -3,9 +3,10 @@
 // a claim in the request that the portal has no record of is listed as unverified, and the story is not ready.
 
 import type { InMemoryApprovalStore } from '../approval/store.ts';
+import { hashEpicMap, hashMarkdown } from '../approval/content.ts';
 import { parseFrontMatter, type EpicContext } from '../dor/validate.ts';
 import { parseEpicMap } from '../epicmap/validate.ts';
-import { epicItemId, itemApproved, mapItemId } from '../grooming/gate.ts';
+import { epicItemId, itemApproved, mapItemId, storyItemId, storyNumber } from '../grooming/gate.ts';
 import { assertWithinLimits, YamlBudget } from '../limited-yaml.ts';
 import type { EpicReviewStore } from './epic-reviews.ts';
 import { checkStoryForProduct, type ProductReadyRules, type StoryReadyResult } from './loop.ts';
@@ -36,16 +37,6 @@ export class ReadyInputError extends Error {
   readonly errors: string[];
   constructor(errors: string[]) { super(`ready_invalid: ${errors.join('; ')}`); this.errors = errors; }
 }
-
-/** The grooming item a story or an epic is approved as. */
-export function storyItemId(storyNumber: number): string {
-  return `story-${storyNumber}`;
-}
-
-const numberOf = (ref: unknown): number | null => {
-  const m = /^#?([1-9]\d{0,8})$/.exec(String(ref ?? '').trim());
-  return m ? Number(m[1]) : null;
-};
 
 export interface ReadyRecords {
   approvals: InMemoryApprovalStore;
@@ -80,14 +71,18 @@ function checkOne(s: ReadyStoryInput, product: ProductReadyRules, records: Ready
   }
 
   const isEpic = header?.kind === 'epic';
-  const own = numberOf(isEpic ? header?.number : header?.ref);
-  const epicNumber = isEpic ? own : numberOf(header?.epic);
+  const own = storyNumber(isEpic ? header?.number : header?.ref);
+  const epicNumber = isEpic ? own : storyNumber(header?.epic);
   const roles = product.config.approval_rule.roles;
-  const recorded = (itemId: string) => (records.approvals.getItem(product.productId, itemId)
-    ? records.approvals.list(product.productId, itemId, product.team, roles) : null);
+  // Approvals count only for the content that was approved, so a document that says something else has none.
+  const recorded = (itemId: string, documentHash: string | null) => {
+    const item = records.approvals.getItem(product.productId, itemId);
+    if (!item || !documentHash || (item.documentHash ?? item.contentHash) !== documentHash) return null;
+    return records.approvals.list(product.productId, itemId, product.team, roles);
+  };
 
   // The map's approval: the same count the breakdown gate uses.
-  const mapApprovals = epicNumber ? recorded(mapItemId(epicNumber)) : null;
+  const mapApprovals = epicNumber && documents.map ? recorded(mapItemId(epicNumber), hashEpicMap(documents.map)) : null;
   const mapApproved = mapApprovals !== null && itemApproved(mapApprovals, roles);
   const approval: EpicContext['approval'] = {
     label: mapApproved ? 'epic-map:approved' : mapApprovals ? 'epic-map:proposed' : null,
@@ -96,23 +91,26 @@ function checkOne(s: ReadyStoryInput, product: ProductReadyRules, records: Ready
   const review = epicNumber ? records.reviews.get(product.productId, epicNumber) : null;
 
   // A signature stands for an approval the signer gave in the portal, signed in as themselves.
-  const signedItem = own ? recorded(isEpic ? epicItemId(own) : storyItemId(own)) ?? [] : [];
+  // A parsed header without its text cannot be matched with what was approved.
+  const text = header && typeof s.markdown === 'string' ? hashMarkdown(s.markdown, header) : null;
+  const signedItem = own ? recorded(isEpic ? epicItemId(own) : storyItemId(own), text) ?? [] : [];
   const signed: EpicContext['signed'] = (sig) => signedItem.some((a) =>
-    a.memberId === sig.signer && a.role === sig.role && a.version === sig.version);
+    a.memberId === sig.signer && a.role === sig.role && a.version === sig.version
+    && a.contentHash !== undefined && a.contentHash === records.approvals.getItem(product.productId, isEpic ? epicItemId(own!) : storyItemId(own!))?.contentHash);
 
   const checked = checkStoryForProduct({ header, ctx: { ...documents, approval, ...(review ? { review } : {}), signed } }, product);
 
   const unverified: string[] = [];
   if ((s.mapLabel === 'epic-map:approved' || typeof s.mapApprovedVersion === 'number')
     && (!mapApproved || (typeof s.mapApprovedVersion === 'number' && s.mapApprovedVersion !== approval.approved_version))) {
-    unverified.push('the epic map approval in the request is not recorded in the portal');
+    unverified.push('the epic map approval in the request is not recorded in the portal for this map');
   }
   if (s.epicReview && (!review || review.outcome !== s.epicReview.outcome || review.text_sha256 !== s.epicReview.text_sha256)) {
     unverified.push('the epic review in the request was not recorded in the portal by Rev');
   }
   for (const sig of Array.isArray(header?.signatures) ? header.signatures as Array<Record<string, unknown> | null> : []) {
     if (sig && !signed({ signer: String(sig.signer ?? ''), role: String(sig.role ?? ''), version: Number(sig.version) })) {
-      unverified.push(`the signature by ${String(sig.signer ?? '(none)').slice(0, 100)} as ${String(sig.role ?? '(none)').slice(0, 64)} has no matching approval in the portal`);
+      unverified.push(`the signature by ${String(sig.signer ?? '(none)').slice(0, 100)} as ${String(sig.role ?? '(none)').slice(0, 64)} has no matching approval of this text in the portal`);
     }
   }
   const claimed = checked.ready || !unverified.length ? checked : checkStoryForProduct({

@@ -2,15 +2,16 @@
 
 import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { FileApprovalStore, InMemoryApprovalStore, type RecordedApproval } from '../approval/store.ts';
+import { ApprovalError, FileApprovalStore, InMemoryApprovalStore, type GroomingItem, type RecordedApproval } from '../approval/store.ts';
 import type { ApprovalInput, TeamMember } from '../approval/count.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
 import { parseFrontMatter } from '../dor/validate.ts';
 import { parseEpicMap } from '../epicmap/validate.ts';
 import { breakdownApprovedEpic, type Breakdown } from './breakdown.ts';
-import { assertCanSeeGrooming, assertEpicMayMoveOn, checkEpicMayMoveOn, epicItemId, mapItemId, type MoveOnCheck } from './gate.ts';
+import { hashEpicMap, hashMarkdown, type ContentHashes } from '../approval/content.ts';
+import { assertCanSeeGrooming, assertEpicMayMoveOn, checkEpicMayMoveOn, epicItemId, mapItemId, storyItemId, storyNumber, type MoveOnCheck } from './gate.ts';
 import { parsePrd } from './prd.ts';
-import { proposeFromPrd, type Proposal } from './propose.ts';
+import { epicHashes, proposeFromPrd, type Proposal } from './propose.ts';
 
 /**
  * The product's current team and current approval rule. The portal passes them so grooming epic approvals and
@@ -44,7 +45,7 @@ export class GroomingError extends Error {
 
 interface Snapshot {
   grooming: ProductGrooming;
-  approvals: { items: Array<{ productId: string; id: string; version: number }>; approvals: Record<string, RecordedApproval[]> };
+  approvals: { items: GroomingItem[]; approvals: Record<string, RecordedApproval[]> };
 }
 
 /**
@@ -172,7 +173,39 @@ export class GroomingWorkspace {
     }
     this.records.set(productId, snap.grooming);
     this.seen.set(productId, text);
+    this.adoptContent(snap.grooming);
     return snap.grooming;
+  }
+
+  /** The content of each epic and epic map in a grooming record, by item id. */
+  private contentOf(record: ProductGrooming): Array<{ id: string; content: ContentHashes }> {
+    return [
+      ...record.proposal.epics.map((e) => ({ id: epicItemId(e.number), content: epicHashes(e) })),
+      ...record.proposal.maps.map((m) => ({ id: mapItemId(m.epic_number), content: { contentHash: hashEpicMap(parseEpicMap(m.yaml)) } })),
+    ];
+  }
+
+  /**
+   * Gives items kept from before content was recorded the content this record holds, so an approval that does not name
+   * its content does not count for it. A failure leaves the item as it was: whatever is done next with it reads or
+   * writes the same file, and fails with the plain answer for that.
+   */
+  private adoptContent(record: ProductGrooming): void {
+    for (const { id, content } of this.contentOf(record)) {
+      try { this.approvals.adoptContent(record.productId, id, content); } catch { /* see above */ }
+    }
+  }
+
+  /**
+   * Makes the items agree with the record before a decision is taken on them. When they differ, for example because
+   * the record was proposed again by the command-line tool, the item gets this record's content and a higher version,
+   * so an earlier approval does not count for it.
+   */
+  private assertItemsMatchRecord(record: ProductGrooming): void {
+    for (const { id, content } of this.contentOf(record)) {
+      const item = this.approvals.getItem(record.productId, id);
+      if (item && item.contentHash !== content.contentHash) this.approvals.putItem(record.productId, id, item.version, content);
+    }
   }
 
   /**
@@ -216,10 +249,11 @@ export class GroomingWorkspace {
       approvals: this.approvals.exportProduct(record.productId),
     };
     const tmp = file + '.tmp';
-    writeFileSync(tmp, `${JSON.stringify(snap, null, 2)}\n`);
+    const text = `${JSON.stringify(snap, null, 2)}\n`;
+    writeFileSync(tmp, text);
     renameSync(tmp, file);
     this.records.set(record.productId, record);
-    this.seen.set(record.productId, `${JSON.stringify(snap, null, 2)}\\n`);
+    this.seen.set(record.productId, text);
   }
 
   /**
@@ -256,19 +290,23 @@ export class GroomingWorkspace {
     this.assertRecordOnDiskUsable(opts.productId);
     if (!opts.team.length) throw new GroomingError('grooming_invalid', ['product team is required']);
     if (!opts.approval_rule.roles.length) throw new GroomingError('grooming_invalid', ['approval_rule.roles is required']);
-    const proposal = proposeFromPrd(opts.prd, { start_number: opts.start_number });
+    // An item whose content is the same keeps its version and its approvals; changed content gets the next version.
+    const proposal = proposeFromPrd(opts.prd, {
+      start_number: opts.start_number,
+      versionOf: (itemId, content) => this.approvals.versionFor(opts.productId, itemId, content),
+    });
     if (proposal.product !== opts.productId) {
       throw new GroomingError('grooming_invalid', [`PRD product ${proposal.product} does not match ${opts.productId}`]);
     }
     for (const epic of proposal.epics) {
       const header = parseFrontMatter(epic.markdown);
       const version = typeof header.version === 'number' ? header.version : 1;
-      this.approvals.putItem(opts.productId, epicItemId(epic.number), version);
+      this.approvals.putItem(opts.productId, epicItemId(epic.number), version, epicHashes(epic));
     }
     for (const map of proposal.maps) {
       const parsed = parseEpicMap(map.yaml);
       const version = typeof parsed.version === 'number' ? parsed.version : 1;
-      this.approvals.putItem(opts.productId, mapItemId(map.epic_number), version);
+      this.approvals.putItem(opts.productId, mapItemId(map.epic_number), version, { contentHash: hashEpicMap(parsed) });
     }
     const prd = parsePrd(opts.prd);
     const record: ProductGrooming = {
@@ -333,6 +371,8 @@ export class GroomingWorkspace {
     epicNumber: number;
     actor: string;
     role?: string;
+    /** The versions the person was shown. When the epic or its map has moved on, nothing is approved. */
+    shown?: { epic?: number; map?: number };
     current?: CurrentApprovalBasis;
   }): { epic: RecordedApproval; map: RecordedApproval; move_on: MoveOnCheck } {
     return this.locked(() => this.keepingApprovalsOnFailure(opts.productId, () => this.approveEpicNow(opts)));
@@ -343,15 +383,20 @@ export class GroomingWorkspace {
     epicNumber: number;
     actor: string;
     role?: string;
+    shown?: { epic?: number; map?: number };
     current?: CurrentApprovalBasis;
   }): { epic: RecordedApproval; map: RecordedApproval; move_on: MoveOnCheck } {
     const record = this.load(opts.productId);
     if (!record) throw new GroomingError('grooming_not_found', [`no grooming for ${opts.productId}`]);
+    this.assertItemsMatchRecord(record);
     const epicId = epicItemId(opts.epicNumber);
     const mapId = mapItemId(opts.epicNumber);
     const epicItem = this.approvals.getItem(opts.productId, epicId);
     const mapItem = this.approvals.getItem(opts.productId, mapId);
     if (!epicItem || !mapItem) throw new GroomingError('item_not_found', [`epic #${opts.epicNumber} was not found`]);
+    if ((opts.shown?.epic !== undefined && opts.shown.epic !== epicItem.version) || (opts.shown?.map !== undefined && opts.shown.map !== mapItem.version)) {
+      throw new ApprovalError('item_version_conflict', [`epic #${opts.epicNumber} is now at version ${epicItem.version} and its map at version ${mapItem.version}; read them again before you approve them`]);
+    }
     const epic = this.approveNow({
       productId: opts.productId,
       itemId: epicId,
@@ -385,6 +430,7 @@ export class GroomingWorkspace {
     return this.locked(() => {
       const record = this.load(productId);
       if (!record) throw new GroomingError('grooming_not_found', [`no grooming for ${productId}`]);
+      this.assertItemsMatchRecord(record);
       assertEpicMayMoveOn({
         productId,
         epicNumber,
@@ -396,10 +442,19 @@ export class GroomingWorkspace {
         proposal: record.proposal,
         epicNumber,
         repo: record.repo,
+        versionOf: (itemId, content) => this.approvals.versionFor(productId, itemId, content),
       });
       const next: ProductGrooming = { ...record, breakdowns: { ...record.breakdowns, [String(epicNumber)]: breakdown } };
-      this.save(next);
-      return breakdown;
+      // Each story becomes an item with its content, so the team can approve exactly this story.
+      return this.keepingApprovalsOnFailure(productId, () => {
+        for (const story of breakdown.stories) {
+          const number = storyNumber(story.ref);
+          const header = parseFrontMatter(story.markdown);
+          if (number) this.approvals.putItem(productId, storyItemId(number), Number(header.version), { contentHash: hashMarkdown(story.markdown, header) });
+        }
+        this.save(next);
+        return breakdown;
+      });
     });
   }
 

@@ -10,6 +10,8 @@ export interface MapLock {
   productId: string;
   mapId: string;
   revision: number;
+  /** Fingerprint of the map that was approved. Missing on locks from before it was recorded. */
+  contentHash?: string;
   approvedBy: string;
   role: string;
   lockedAt: string;

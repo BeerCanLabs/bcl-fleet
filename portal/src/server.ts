@@ -22,7 +22,7 @@ import { isDataFolderWrite } from './data-folder-write.ts';
 import { FileProductRegistry, InMemoryProductRegistry, RegistryFileError, slugify, type FlowRunRecord, type Product, type RegistrationInput } from './registry/product.ts';
 import { type TeamMember } from './registry/product.ts';
 import { GroomingWorkspace } from './grooming/workspace.ts';
-import { actorOnTeam } from './grooming/gate.ts';
+import { actorOnTeam, epicItemId, mapItemId } from './grooming/gate.ts';
 import { formatBreakdown } from './grooming/breakdown.ts';
 import { isProductMember } from './intake/access.ts';
 import { ArchieIntakeStore, IntakeError, type ArchieSession } from './intake/store.ts';
@@ -34,7 +34,8 @@ import { IntentMapUpdater } from './intake/intent-map-updater.ts';
 import { IntentMapResultError, intentMapFromResult } from './intake/archie-result.ts';
 import { archieSessionPage, draftPage, intakeForbiddenPage, productPage, productsPage } from './ui/intake.ts';
 import { renderMapHtml, type PageLinks } from '../../packages/map-design-system/src/render.ts';
-import { ApprovalsFileError, FileApprovalStore, InMemoryApprovalStore } from './approval/store.ts';
+import { ApprovalError, ApprovalsFileError, FileApprovalStore, InMemoryApprovalStore } from './approval/store.ts';
+import { hashContent, hashDocument } from './approval/content.ts';
 import type { ApprovalInput } from './approval/count.ts';
 import { type IdentityApp, identitiesFor, installLinks } from './github/identities.ts';
 import { type InstallationInspector, validateRepos } from './github/validate.ts';
@@ -2378,6 +2379,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           productId: id,
           mapId,
           revision,
+          contentHash: hashContent(current.data),
           approvedBy: actor,
           role: authority.role ?? '',
           lockedAt: new Date().toISOString(),
@@ -2446,6 +2448,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (!lock)
           return send(res, 409, { error: 'map_not_approved', errors: ['approve the map before you tell Flo to go'] });
         const already = Boolean(lock.flow.runId) && lock.flow.state !== 'failed';
+        if (!already && lock.contentHash && hashContent(revisions.get(id, mapId, lock.revision, catalog.data).data) !== lock.contentHash)
+          return send(res, 409, { error: 'map_changed', errors: ['the stored map is not the one that was approved, so Flo was not started. Tell a fleet admin.'] });
         let flow = lock.flow;
         if (!already) {
           flow = flowRunner.takeOverApprovedMap
@@ -2611,10 +2615,22 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           return send(res, 404, { error: 'product_not_found' });
         const team = product.team ?? [];
         const roles = config.approval_rule.roles;
+        // An epic or a map from the product's grooming record is compared with what that record holds.
+        try { grooming.peek(id); } catch { /* a grooming record that cannot be read has its own answer on its own addresses */ }
+        // With `content` (a story or an epic in markdown, or an epic map in YAML), approvals stay with that content.
+        const putItem = (item: string, input: { version?: number; content?: unknown }) => {
+          let content: { contentHash: string } | undefined;
+          if (input.content !== undefined) {
+            if (typeof input.content !== 'string') throw new ApprovalError('item_invalid', ['content must be the text of a story, an epic or an epic map']);
+            assertNoSecrets({ content: input.content });
+            try { content = { contentHash: hashDocument(input.content) }; } catch (err) { throw new ApprovalError('item_invalid', [`content: ${(err as Error).message}`]); }
+          }
+          const version = input.version !== undefined ? Number(input.version) : content ? approvals.versionFor(id, item, content) : 1;
+          return approvals.putItem(id, item, version, content);
+        };
         if (req.method === 'POST' && parts.length === 4) {
-          const input = (await body(req)) as { id?: string; version?: number };
-          const item = approvals.putItem(id, String(input.id ?? ''), Number(input.version ?? 1));
-          return send(res, 201, item);
+          const input = (await body(req)) as { id?: string; version?: number; content?: unknown };
+          return send(res, 201, putItem(String(input.id ?? ''), input));
         }
         const itemId = parts[4] ?? '';
         if (!itemId) return send(res, 404, { error: 'not_found' });
@@ -2624,9 +2640,9 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           return send(res, 200, item);
         }
         if (req.method === 'PUT' && parts.length === 5) {
-          const input = (await body(req)) as { version?: number };
-          const item = approvals.putItem(id, itemId, Number(input.version));
-          return send(res, 200, item);
+          const input = (await body(req)) as { version?: number; content?: unknown };
+          if (input.version === undefined && input.content === undefined) throw new ApprovalError('item_invalid', ['version or content is required']);
+          return send(res, 200, putItem(itemId, input));
         }
         if (parts[5] === 'approvals' && parts.length === 6) {
           if (req.method === 'POST') {
@@ -2636,6 +2652,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
               memberId: session.principal,
               role: input.role,
               version: Number(input.version),
+              ...(typeof input.contentHash === 'string' ? { contentHash: input.contentHash } : {}),
             }, team, roles);
             return send(res, 201, rec);
           }
@@ -2697,7 +2714,12 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
               productId: id,
               status: record.proposal.status,
               packet: record.proposal.packet,
-              epics: record.proposal.epics.map((e) => ({ number: e.number, title: e.title })),
+              epics: record.proposal.epics.map((e) => ({
+                number: e.number,
+                title: e.title,
+                version: approvals.getItem(id, epicItemId(e.number))?.version ?? null,
+                map_version: approvals.getItem(id, mapItemId(e.number))?.version ?? null,
+              })),
               breakdowns: record.breakdowns,
             });
           } catch (err) {
@@ -2709,7 +2731,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         }
         if (req.method === 'POST' && parts[4] === 'epics' && parts[6] === 'approve' && parts.length === 7) {
           const epicNumber = Number(parts[5]);
-          const input = (await body(req)) as { actor?: string; role?: string };
+          const input = (await body(req)) as { actor?: string; role?: string; epic_version?: number; map_version?: number };
           // The approver is the signed-in person; an actor named in the body is ignored.
           // Which approvals count is decided from the product's current team and approval rule
           // (docs/guided-setup.md, "Grooming epic approvals and breakdowns use the product's current team and approval rule").
@@ -2718,6 +2740,10 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             epicNumber,
             actor,
             role: input.role,
+            shown: {
+              ...(input.epic_version !== undefined ? { epic: Number(input.epic_version) } : {}),
+              ...(input.map_version !== undefined ? { map: Number(input.map_version) } : {}),
+            },
             current: { team: product.team ?? [], approval_rule: config.approval_rule },
           });
           return send(res, 201, result);
@@ -2767,6 +2793,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         return send(res, 200, await validateRepos(inspectorFor(req), identitiesFor(config.agents.optional, uxDesignerEnabled(config)), product.repos));
       if (req.method === 'POST' && parts[3] === 'ready' && parts.length === 4) {
         const input = (await body(req)) as { stories?: unknown };
+        try { grooming.peek(id); } catch { /* as for items */ }
         const results = checkReady(input.stories, { productId: id, config, team: product.team ?? [] }, { approvals, reviews: epicReviews });
         return send(res, 200, {
           productId: id,
@@ -2798,6 +2825,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (dataFolder) return send(res, 500, dataFolder);
       const code = (err as { code?: string }).code;
       if (code === 'lookup_unavailable') return send(res, 503, errorBody(err));
+      if (code === 'item_version_conflict') return send(res, 409, errorBody(err));
       if (code === 'request_not_found' || code === 'repo_not_registered') return send(res, 404, errorBody(err));
       const status =
         code === 'product_not_found' || code === 'cost_not_found' || code === 'item_not_found' || code === 'grooming_not_found' || code === 'approval_refused' ? 403

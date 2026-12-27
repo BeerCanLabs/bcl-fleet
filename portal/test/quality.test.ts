@@ -216,10 +216,10 @@ test('API: quality loop applies each product Ready rules', async () => {
     assert.match(claimed.stories[0]!.unverified.join('\n'), /map approval[\s\S]*epic review[\s\S]*signature by pat\.po as product_owner/);
 
     // The same decisions, taken in the portal by the people and by Rev.
-    const approve = async (productId: string, id: string, version: number, principal: string) => {
+    const approve = async (productId: string, id: string, version: number, principal: string, content: string) => {
       const headers = await signInForTeam(base, principal);
       const item = await fetch(base + `/api/products/${productId}/items/${id}`, { headers });
-      if (item.status === 404) assert.equal((await fetch(base + `/api/products/${productId}/items`, { method: 'POST', headers, body: JSON.stringify({ id, version }) })).status, 201);
+      if (item.status === 404) assert.equal((await fetch(base + `/api/products/${productId}/items`, { method: 'POST', headers, body: JSON.stringify({ id, version, content }) })).status, 201);
       assert.equal((await fetch(base + `/api/products/${productId}/items/${id}/approvals`, { method: 'POST', headers, body: JSON.stringify({ version }) })).status, 201);
     };
     for (const productId of ['widget-shop', 'solo-shop']) {
@@ -227,8 +227,8 @@ test('API: quality loop applies each product Ready rules', async () => {
         method: 'PUT', headers: { authorization: `Bearer ${revToken}` }, body: JSON.stringify({ outcome: 'pass_to_approval', text_sha256: hashTicketText(epicMd) }),
       });
       assert.equal(review.status, 200);
-      await approve(productId, 'map-40', 1, 'pat.po');
-      await approve(productId, 'story-42', 2, 'pat.po');
+      await approve(productId, 'map-40', 1, 'pat.po', mapYaml);
+      await approve(productId, 'story-42', 2, 'pat.po', productId === 'solo-shop' ? story : example);
     }
 
     const a = await check('widget-shop', payload(storySignedOnlyByPo()));
@@ -244,7 +244,18 @@ test('API: quality loop applies each product Ready rules', async () => {
     const early = await check('widget-shop', payload(example));
     assert.equal(early.ready, false);
     assert.match(early.stories[0]!.unverified.join('\n'), /signature by tl\.lee as tech_lead/);
-    await approve('widget-shop', 'story-42', 2, 'tl.lee');
+    await approve('widget-shop', 'story-42', 2, 'tl.lee', example);
+
+    // The same names and versions on a story or a map that says something else: nobody approved that.
+    const edited = await check('widget-shop', payload(example.replace('size_hours: 3', 'size_hours: 4')));
+    assert.equal(edited.ready, false);
+    assert.match(edited.stories[0]!.unverified.join('\n'), /signature by pat\.po[\s\S]*signature by tl\.lee/);
+    const otherMap = payload(example);
+    otherMap.stories[0]!.map = mapYaml.replace(/working: .*/, 'working: "Something nobody agreed to show at the end"');
+    assert.notEqual(otherMap.stories[0]!.map, mapYaml);
+    const changedMap = await check('widget-shop', otherMap);
+    assert.equal(changedMap.ready, false);
+    assert.match(changedMap.stories[0]!.unverified.join('\n'), /map approval/);
 
     const both = (await (await fetch(base + '/api/products/widget-shop/ready', {
       method: 'POST',
