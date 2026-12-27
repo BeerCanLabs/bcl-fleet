@@ -12,11 +12,11 @@ import type { TokenBroker } from '../../../access/interface.ts';
 import { packSkillDir, skillDir } from '../../../installer/src/skill-package.ts';
 import { gateQaResult } from '../../../portal/src/qa/gate.ts';
 import { brokerReader, GateReadError, runMergeGate, runPinCheckOnGitHub, type GitHubGet } from '../../../portal/src/review/merge-gate.ts';
-import { mergeReviews, voterList } from '../../tally/src/merge.ts';
+import { mergeReviews } from '../../tally/src/merge.ts';
 import { parseMarker } from '../src/gate.ts';
 import { runRound } from '../src/round.ts';
 import { DEFAULT_REVIEW_CONFIG, SANDBOX_SHA_1 } from '../src/sandbox.ts';
-import type { Finding, MergedFinding, Severity } from '../src/types.ts';
+import type { Finding, Severity } from '../src/types.ts';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 type Answers = Record<string, unknown>;
@@ -134,7 +134,7 @@ test('300 random rounds: the Python tally gives the merge, the outcome and the r
   const maybe = <T>(key: string, values: readonly T[]) => (chance(0.4) ? { [key]: pick(values) } : {});
   const finding = (): Finding => ({
     id: pick(['1', '2', 'a', 'juror-1:1', 'b']), severity: pick(severities), file: pick(['a.ts', 'b.ts']), line: pick([1, 2, 5, 9, 40]), finding: pick(texts),
-    ...maybe('suggested_fix', ['fix it', 'or not']), ...maybe('rule', ['auth.health', 'Auth.Health', 'tally']), ...maybe('change', ['require-auth', 'allow']), ...maybe('safe_placeholder', ['TBD']),
+    ...maybe('suggested_fix', ['fix it', 'or not']), ...maybe('rule', ['auth.health', 'Auth.Health', 'tally']), ...maybe('change', ['require-auth', 'allow', 'Allow unauthenticated', 'deny', 'not-allow']), ...maybe('safe_placeholder', ['TBD']),
   });
   const calls: Array<{ tool: string; arguments: object }> = [];
   const want: Array<Record<string, unknown>> = [];
@@ -142,12 +142,14 @@ test('300 random rounds: the Python tally gives the merge, the outcome and the r
     const replies = [1, 2, 3].map(() => (chance(0.3) ? [] : Array.from({ length: pick([1, 1, 2, 3]) }, finding)));
     const round = pick([1, 1, 2]);
     const prior = pick([0, 1, 2, 3]);
+    // At line 200, outside every round's range, so it decides contradictions and never the scope.
+    const previous_kept = round > 1 ? [1, 2].map((id) => ({ ...finding(), id: `m${id}`, line: 200, source_ids: ['s'], raised_by: ['juror-1'] })) : [];
+    const prior_open_questions = chance(0.3) ? [{ file: 'a.ts', rule: 'tally' }] : [];
     const ballots: Array<{ voter: string; votes: Array<{ finding_id: string; vote: string }> }> = [];
-    let merged: MergedFinding[] = [];
     const result = await runRound({
       repo: 'a/b', pr: 7, head_sha: SANDBOX_SHA_1, round, prior_send_backs: prior, config: DEFAULT_REVIEW_CONFIG, config_version: 4,
       story: { goal: '', acceptance: [] }, pr_body: '', diff: '', changed_files: ['a.ts', 'b.ts'],
-      changed_lines: ['a.ts', 'b.ts'].flatMap((file) => [1, 2, 5, 9, 40].map((line) => ({ file, line }))), previous_kept: [], ci_green: true,
+      changed_lines: ['a.ts', 'b.ts'].flatMap((file) => [1, 2, 5, 9, 40].map((line) => ({ file, line }))), previous_kept, prior_open_questions, ci_green: true,
     }, {
       models: ['m1', 'm2', 'm3', 'm4'],
       review: async (task) => replies[Number(task.juror.at(-1)) - 1],
@@ -157,12 +159,11 @@ test('300 random rounds: the Python tally gives the merge, the outcome and the r
         return votes;
       },
     });
-    merged = result.record.merged;
     const reviews = replies.map((findings, i) => ({ juror: `juror-${i + 1}`, findings }));
-    calls.push({ tool: 'tally_votes', arguments: { pr: 7, head_sha: SANDBOX_SHA_1, round, config_version: 4, prior_send_backs: prior, reviews, ballots } });
+    calls.push({ tool: 'tally_votes', arguments: { pr: 7, head_sha: SANDBOX_SHA_1, round, config_version: 4, prior_send_backs: prior, reviews, ballots, previous_kept, prior_open_questions } });
     want.push({ outcome: result.outcome, kind: result.kind, send_backs: result.send_backs, report: result.report });
     calls.push({ tool: 'tally_merge_reviews', arguments: { reviews } });
-    want.push({ voter_list: plain(voterList(merged)) });
+    want.push({ voter_list: plain(mergeReviews(result.record.reviews).voter_list) });
   }
   const got = python(skillDir('tally'), 'tally', calls);
   got.forEach((g, i) => {
@@ -170,6 +171,8 @@ test('300 random rounds: the Python tally gives the merge, the outcome and the r
     assert.deepEqual({ ...g, ...want[i] }, g, `round ${Math.floor(i / 2)}`);
   });
   const outcomes = new Set(want.map((w) => w.outcome).filter(Boolean));
+  const reports = want.map((w) => String(w.report)).join('\n');
+  for (const why of ['owner-decision', 'contradiction', 'already-open']) assert.ok(reports.includes(`owner (${why})`), `the rounds cover ${why}`);
   assert.deepEqual([...outcomes].sort(), ['approve', 'close_rethink', 'send_back'], 'the rounds cover every outcome');
 });
 

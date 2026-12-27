@@ -330,10 +330,6 @@ export async function runEpicRound(input: EpicRoundInput, runtime: EpicJurorRunt
   }
 
   const tallied = tallyVotes(merged, record.ballots, input.config, input.prior_send_backs);
-  const mergedWithVotes = merged.map((m) => ({
-    ...m,
-    kept_by: record.ballots.filter((b) => b.votes.some((v) => v.finding_id === m.id && v.vote === 'keep')).map((b) => b.voter),
-  }));
   let outcome: EpicRoundOutcome = tallied.outcome === 'approve' ? 'pass_to_approval' : tallied.outcome === 'close_rethink' ? 'needs_human' : tallied.outcome === 'send_back' ? 'send_back' : 'review_error';
   const kind: RoundKind = outcome === 'review_error' ? 'error' : 'tally';
   const review: EpicReviewRecord = {
@@ -342,9 +338,9 @@ export async function runEpicRound(input: EpicRoundInput, runtime: EpicJurorRunt
   };
   const artifact = artifactOf({
     pr: input.epic, head_sha: record.head_sha, round: input.round, config_version: input.config_version,
-    outcome: tallied.outcome, kind, reviews: record.reviews, merged: mergedWithVotes, votes: tallied.votes, send_backs: tallied.send_backs,
+    outcome: tallied.outcome, kind, reviews: record.reviews, merged: tallied.merged, votes: tallied.votes, send_backs: tallied.send_backs,
   });
-  const marker = renderEpicMarker(review, record.reviews, record.ballots, mergedWithVotes, tallied.send_backs);
+  const marker = renderEpicMarker(review, record.reviews, record.ballots, tallied.merged, tallied.send_backs);
   const report = renderReport({
     ...artifact, reviews: record.reviews, ballots: record.ballots,
     later_scope: input.round > 1 ? 'Scope: previous kept findings and only the sections changed since the last reviewed text.' : undefined,
@@ -359,7 +355,7 @@ export async function runEpicRound(input: EpicRoundInput, runtime: EpicJurorRunt
   return {
     outcome,
     kind,
-    record: { ...record, merged: mergedWithVotes, stage: 'done' },
+    record: { ...record, merged: tallied.merged, stage: 'done' },
     report: withMarker(`${report}${handoff}`, marker),
     marker,
     review,

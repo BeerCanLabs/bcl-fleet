@@ -180,23 +180,21 @@ export async function runRound(input: RoundInput, runtime: JurorRuntime): Promis
     return fail(input, record, pass2.reason ?? 'vote panel incomplete');
   }
 
-  const tallied = tallyVotes(merged, record.ballots, input.config, input.prior_send_backs);
-  const mergedWithVotes = merged.map((m) => ({
-    ...m,
-    kept_by: record.ballots.filter((b) => b.votes.some((v) => v.finding_id === m.id && v.vote === 'keep')).map((b) => b.voter),
-  }));
+  const tallied = tallyVotes(merged, record.ballots, input.config, input.prior_send_backs, {
+    previous_kept: input.previous_kept, prior_open_questions: input.prior_open_questions,
+  });
   const { outcome } = tallied;
   const kind = 'tally';
   const artifact = artifactOf({
     pr: input.pr, head_sha: input.head_sha, round: input.round, config_version: input.config_version,
-    outcome, kind, reviews: record.reviews, merged: mergedWithVotes, votes: tallied.votes, send_backs: tallied.send_backs,
+    outcome, kind, reviews: record.reviews, merged: tallied.merged, votes: tallied.votes, send_backs: tallied.send_backs,
   });
   const marker = renderMarker(artifact, record.reviews, record.ballots);
   const report = renderReport({ ...artifact, reviews: record.reviews, ballots: record.ballots });
   return {
     outcome,
     kind,
-    record: { ...record, merged: mergedWithVotes, stage: 'done' },
+    record: { ...record, merged: tallied.merged, stage: 'done' },
     report: withMarker(report, marker),
     marker,
     artifact,

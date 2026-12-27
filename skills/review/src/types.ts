@@ -47,6 +47,8 @@ export interface MergedFinding {
   source_ids: string[];
   raised_by: string[];
   kept_by?: string[];
+  /** Set by the tally when the finding waits for the owner instead of sending back (process/review-loop.md). */
+  open_question?: 'owner-decision' | 'contradiction' | 'already-open';
   section?: string;
 }
 
@@ -164,6 +166,8 @@ export interface RoundInput {
   changed_files: string[];
   changed_lines: ChangedLine[];
   previous_kept: MergedFinding[];
+  /** File and rule of the owner questions already open on this pull request. */
+  prior_open_questions?: Array<{ file: string; rule: string }>;
   ci_green: boolean;
 }
 
@@ -189,7 +193,7 @@ export interface RoundResult {
   artifact: RoundArtifact;
   send_backs: number;
   kept: MergedFinding[];
-  /** Owner-decision findings a voter kept. They wait for the owner and never hold the pull request. */
+  /** Owner decisions a voter kept, and kept findings that contradict the last round. They never hold the pull request. */
   open_questions: MergedFinding[];
   late_blockers: Finding[];
   reason?: string;

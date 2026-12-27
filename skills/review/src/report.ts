@@ -56,6 +56,7 @@ export function renderReport(input: {
       lines.push(`  - raised by: ${m.raised_by.join(', ')}`);
       lines.push(`  - votes: ${votes.join(', ') || 'none'}`);
       lines.push(`  - kept by: ${(m.kept_by ?? []).join(', ') || 'nobody'}`);
+      if (m.open_question) lines.push(`  - open question for the owner (${m.open_question}); placeholder: ${oneLine(redactFindingText(m.safe_placeholder ?? 'TBD', m.file, m.line, m.section))}`);
     }
   }
   const late = input.reviews.flatMap((r) => (r.late_blockers ?? []).map((f) => `- ${r.juror}: ${locationOf(f)} — ${textOf(f)}`));
@@ -66,7 +67,7 @@ export function renderReport(input: {
 }
 
 export function openQuestions(merged: MergedFinding[]): number {
-  return merged.filter((m) => m.severity === 'owner-decision' && (m.kept_by ?? []).length > 0).length;
+  return merged.filter((m) => m.open_question !== undefined).length;
 }
 
 export function renderMarker(artifact: RoundArtifact, reviews: JurorReview[], ballots: Ballot[]): string {
@@ -82,7 +83,7 @@ export function renderMarker(artifact: RoundArtifact, reviews: JurorReview[], ba
     jurors: reviews.map((r) => ({ id: r.juror, pass: 1, status: r.status })),
     voters: ballots.map((b) => ({ id: b.voter, pass: 2, status: b.status })),
     kept: artifact.merged
-      .filter((m) => (m.kept_by ?? []).length > 0 && (m.severity === 'blocker' || m.severity === 'bug'))
+      .filter((m) => m.open_question === undefined && (m.kept_by ?? []).length > 0 && (m.severity === 'blocker' || m.severity === 'bug'))
       .map((m) => ({ id: m.id, severity: m.severity, raised_by: m.raised_by, kept_by: m.kept_by ?? [] })),
     notes: artifact.merged.filter((m) => m.severity === 'nit').length,
     late_blockers: lateBlockers(reviews).length,

@@ -45,6 +45,19 @@ class TallyToolTest(unittest.TestCase):
         self.assertEqual(votes(reviews=reviews([quoted], [], []), ballots=ballots(["m1"], "drop"))["outcome"], "approve")
         self.assertEqual([votes(reviews=reviews([quoted], [], []), ballots=ballots(["m1"]), prior_send_backs=n)["outcome"] for n in (2, 3)], ["send_back", "close_rethink"])
 
+    def test_the_opposite_of_the_last_round_is_an_open_question(self):
+        asks = lambda change: reviews([finding(rule="auth", change=change)], [], [])
+        first = votes(reviews=asks("require-auth"), ballots=ballots(["m1"]))
+        again = {"round": 2, "prior_send_backs": 1, "ballots": ballots(["m1"]), "previous_kept": first["kept"]}
+        got = votes(reviews=asks("allow-unauthenticated"), **again)
+        self.assertEqual((got["outcome"], got["send_backs"], got["kept"]), ("approve", 1, []))
+        self.assertEqual((got["open_questions"][0]["open_question"], got["open_questions"][0]["safe_placeholder"]), ("contradiction", "require-auth"))
+        third = votes(**{**again, "round": 3, "previous_kept": got["kept"]}, reviews=asks("require-auth"), prior_open_questions=got["open_questions"])
+        self.assertEqual((third["outcome"], third["open_questions"][0]["open_question"]), ("approve", "already-open"))
+        self.assertEqual(votes(reviews=asks("require-auth"), **again)["outcome"], "send_back")
+        del again["previous_kept"]
+        self.assertEqual(votes(reviews=asks("require-auth"), **again)["error"], "input_invalid", "round 2 needs the last round's kept list")
+
     def test_no_findings_need_no_vote(self):
         got = votes(reviews=reviews([], [], []))
         self.assertEqual((got["outcome"], got["kind"]), ("approve", "no_findings"))

@@ -74,6 +74,9 @@ Reference implementation of the round: `skills/review/` and `skills/tally/`.
      closes the PR instead: Cody closes it and writes a rethink note (`process/workflow.md` step 12).
    - Nits: posted in the report as notes.
    - Owner decisions: one that any voter keeps is an open question. It never sends back and never withholds approval.
+   - Contradiction: a kept finding that asks for the opposite of the last round's change, for the same file and rule,
+     becomes an open question with its safe placeholder. It is not a send-back and is not counted as one, and neither
+     is a later finding on a question that is already open (`process/review-loop.md`). Pull requests only, not epics.
    - Incomplete panel: `review-error`, no approval and no send-back.
 9. **Later rounds.** Round 2 and later give jurors the previous kept findings and a list of the lines changed since the
    previously reviewed head, and ask them to review only those. A new finding on an unchanged line is refused unless it is a kept finding still not

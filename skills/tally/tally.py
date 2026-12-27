@@ -113,6 +113,20 @@ def _merge_reviews(arguments: dict) -> dict:
     }
 
 
+def _earlier(arguments: dict, round_no: int) -> tuple[list[dict], list[dict]]:
+    """What the last round kept and the questions still open. Left out in a later round, a contradiction would go unseen."""
+    kept, questions = arguments.get("previous_kept"), arguments.get("prior_open_questions") or []
+    if kept is None and round_no > 1:
+        raise InputError("previous_kept is required from round 2 on: the kept list of the last round, [] when there is none")
+    kept = kept or []
+    texts = ("rule", "change", "suggested_fix", "safe_placeholder")
+    if not isinstance(kept, list) or not all(isinstance(k, dict) and isinstance(k.get("file"), str) and all(isinstance(k.get(t), (str, type(None))) for t in texts) for k in kept):
+        raise InputError("previous_kept must be the kept list of the last round")
+    if not isinstance(questions, list) or not all(isinstance(q, dict) and isinstance(q.get("file"), str) and isinstance(q.get("rule"), str) for q in questions):
+        raise InputError("prior_open_questions must be a list of {file, rule}")
+    return (kept if round_no > 1 else []), questions
+
+
 def _votes(arguments: dict) -> dict:
     if not is_sha(arguments.get("head_sha")):
         raise InputError("head_sha must be the 40-character head commit")
@@ -122,11 +136,12 @@ def _votes(arguments: dict) -> dict:
         "pr": _int(arguments.get("pr"), "pr", 1), "head_sha": arguments["head_sha"], "round": _int(arguments.get("round"), "round", 1),
         "config_version": _int(arguments.get("config_version", 0), "config_version", 0),
     }
+    earlier = _earlier(arguments, head["round"])
     reviews = _reviews(arguments, head["head_sha"])
     ballots_in = _panel(arguments.get("ballots") or [], "voter", VOTER, head["head_sha"])
 
     def answer(outcome: str, kind: str, send_backs: int, merged=(), ballots=(), kept=(), questions=(), reason=None) -> dict:
-        brief = lambda items: [{k: m[k] for k in ("id", "severity", "file", "line", "section", "rule", "change", "safe_placeholder", "raised_by", "kept_by") if k in m} for m in items]
+        brief = lambda items: [{k: m[k] for k in ("id", "severity", "file", "line", "section", "rule", "change", "safe_placeholder", "open_question", "raised_by", "kept_by") if k in m} | ({"suggested_fix": m["suggested_fix"]} if "rule" in m and "change" not in m and "suggested_fix" in m else {}) for m in items]
         text = report({**head, "outcome": outcome, "kind": kind, "send_backs": send_backs}, reviews, list(merged), list(ballots), reason)
         return {"outcome": outcome, "kind": kind, "send_backs": send_backs, "kept": brief(kept), "open_questions": brief(questions),
                 "late_blockers": sum(len(r["late_blockers"]) for r in reviews), "report": text, **({"reason": reason} if reason else {})}
@@ -144,7 +159,7 @@ def _votes(arguments: dict) -> dict:
         ballots.append({"voter": b["voter"], "status": status, "votes": parse_ballot(b, ids) if status in ("ok", "replaced") else []})
     if sum(b["status"] in ("ok", "replaced") for b in ballots) != count or len(ballots) != count:
         return answer("review_error", "error", prior, merged, ballots, reason=f"the round needs {count} usable ballots")
-    result = tally(merged, ballots, config, prior)
+    result = tally(merged, ballots, config, prior, *earlier)
     return answer(result["outcome"], "tally", result["send_backs"], merged, ballots, result["kept"], result["open_questions"])
 
 
@@ -224,6 +239,8 @@ def tools() -> list[dict]:
                             "required": ["voter", "votes"],
                         },
                     },
+                    "previous_kept": {"type": "array", "items": {"type": "object"}, "description": "Required from round 2 on: the kept list the last round returned. A kept finding that asks for the opposite change becomes an open question and costs no send-back."},
+                    "prior_open_questions": {"type": "array", "items": {"type": "object", "properties": {"file": {"type": "string"}, "rule": {"type": "string"}}, "required": ["file", "rule"]}, "description": "The owner questions already open on this pull request. They never send back again."},
                     "config": {"type": "object", "description": "The product's resolved review settings: juror_count, max_retry_loops, keep_threshold {blocker, bug}."},
                 },
                 "required": ["pr", "head_sha", "round", "reviews"],

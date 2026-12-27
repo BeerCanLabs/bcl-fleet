@@ -5,6 +5,8 @@ inputs by skills/review/test/python-parity.test.ts.
 """
 from __future__ import annotations
 
+import re
+
 from fleet_findings import SEVERITY_RANK
 from fleet_markers import format_marker, one_line, redact, with_marker
 
@@ -130,14 +132,57 @@ def voter_list(merged: list[dict]) -> list[dict]:
     return [{k: v for k, v in m.items() if k not in ("source_ids", "raised_by", "kept_by")} for m in merged]
 
 
-def tally(merged: list[dict], ballots: list[dict], config: dict, prior_send_backs: int) -> dict:
-    """`merged` gets kept_by. Every ballot given counts; the caller has checked that the panel is full."""
+_OPPOSITES = {frozenset(pair) for pair in (
+    ("require-auth", "allow-unauthenticated"), ("enable", "disable"), ("add", "remove"), ("true", "false"),
+    ("on", "off"), ("open", "close"), ("allow", "deny"), ("require", "omit"))}
+
+
+def _token(value: str) -> str:
+    return re.sub(r"[\s_]+", "-", value.strip().lower())
+
+
+def _contradicts(a: dict, b: dict) -> bool:
+    """Same file and rule, opposite change. Twin of contradicts in portal/src/review/loop.ts."""
+    if a["file"] != b["file"] or not a.get("rule") or a["rule"] != b.get("rule"):
+        return False
+    x, y = (_token(f["change"] if f.get("change") is not None else f.get("suggested_fix") or "") for f in (a, b))
+    return bool(x and y) and (frozenset((x, y)) in _OPPOSITES or x == f"not-{y}" or y == f"not-{x}")
+
+
+def _placeholder(finding: dict, prior: dict | None = None) -> str:
+    named = finding["safe_placeholder"] if finding.get("safe_placeholder") is not None else (prior or {}).get("safe_placeholder")
+    if named and named.strip():
+        return named.strip()
+    change = _token(finding.get("change") or "")
+    if change in ("require-auth", "allow-unauthenticated"):
+        return "require-auth"
+    return "false" if change in ("true", "false") else "TBD"
+
+
+def tally(merged: list[dict], ballots: list[dict], config: dict, prior_send_backs: int, previous_kept=(), prior_open_questions=()) -> dict:
+    """`merged` gets kept_by, and open_question where a finding waits for the owner (process/review-loop.md).
+
+    Every ballot given counts; the caller has checked that the panel is full.
+    """
     kept = []
+
+    def ask(m: dict, why: str, prior: dict | None = None) -> None:
+        m["safe_placeholder"] = _placeholder(m, prior)
+        m["open_question"] = why
+
     for m in merged:
         m["kept_by"] = [b["voter"] for b in ballots if any(v["finding_id"] == m["id"] and v["vote"] == "keep" for v in b["votes"])]
         if m["severity"] in ("blocker", "bug") and len(m["kept_by"]) >= max(1, min(config["keep_threshold"][m["severity"]], len(ballots))):
-            kept.append(m)
-    questions = [m for m in merged if m["severity"] == "owner-decision" and m["kept_by"]]
+            prior = next((p for p in previous_kept if _contradicts(p, m)), None)
+            if any(q["file"] == m["file"] and q["rule"] == m.get("rule") for q in prior_open_questions):
+                ask(m, "already-open")
+            elif prior:
+                ask(m, "contradiction", prior)
+            else:
+                kept.append(m)
+        elif m["severity"] == "owner-decision" and m["kept_by"]:
+            ask(m, "owner-decision")
+    questions = [m for m in merged if "open_question" in m]
     if not kept:
         outcome, send_backs = "approve", prior_send_backs
     elif prior_send_backs >= config["max_retry_loops"]:
@@ -171,17 +216,19 @@ def report(head: dict, reviews: list[dict], merged: list[dict], ballots: list[di
             votes = [f"{b['voter']}={v['vote']}" for b in ballots for v in b["votes"] if v["finding_id"] == m["id"]]
             lines += [f"- {m['id']} {m['severity']} {_line(m)}", f"  - raised by: {', '.join(m['raised_by'])}",
                       f"  - votes: {', '.join(votes) or 'none'}", f"  - kept by: {', '.join(m.get('kept_by') or []) or 'nobody'}"]
+            if "open_question" in m:
+                lines.append(f"  - open question for the owner ({m['open_question']}); placeholder: {one_line(redact(m['safe_placeholder'], _place(m)))}")
     late = [f"- {r['juror']}: {_line(f)}" for r in reviews for f in r.get("late_blockers") or []]
     if late:
         lines += ["", "### Late blockers", "", "Found on lines this round did not change. Recorded for a person; not voted on and not counted as a send-back.", "", *late]
     marker = format_marker("fleet-verdict", {
         "v": 1, "pr": head["pr"], "head_sha": head["head_sha"], "round": head["round"], "config_version": head["config_version"],
         "outcome": head["outcome"], "kind": head["kind"],
-        "open_questions": sum(1 for m in merged if m["severity"] == "owner-decision" and m.get("kept_by")),
+        "open_questions": sum(1 for m in merged if "open_question" in m),
         "jurors": [{"id": r["juror"], "pass": 1, "status": r["status"]} for r in reviews],
         "voters": [{"id": b["voter"], "pass": 2, "status": b["status"]} for b in ballots],
         "kept": [{"id": m["id"], "severity": m["severity"], "raised_by": m["raised_by"], "kept_by": m["kept_by"]}
-                 for m in merged if m.get("kept_by") and m["severity"] in ("blocker", "bug")],
+                 for m in merged if "open_question" not in m and m.get("kept_by") and m["severity"] in ("blocker", "bug")],
         "notes": sum(1 for m in merged if m["severity"] == "nit"),
         "late_blockers": len(late),
         "send_backs": head["send_backs"],
