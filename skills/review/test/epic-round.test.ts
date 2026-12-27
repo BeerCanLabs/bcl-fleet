@@ -129,7 +129,13 @@ test('Flo asks once per text, hands send-back to Archie, and holds after the sen
   assert.equal(third.decision.action, 'send_back');
   const rewritten2 = planted.replace('customers are happier', 'customers are happier yet');
   const fourth = await handleEpicReview(third.state, { ...input, epic_text: rewritten2, ready_for_review: readinessForReview(rewritten2).ready }, epicSandboxRuntime());
-  assert.equal(fourth.decision.action, 'needs_human');
+  // Three send-backs are allowed (review.max_retry_loops, process/tunables.md); the next kept bug holds the epic.
+  assert.equal(fourth.decision.action, 'send_back');
+  assert.equal(fourth.state.send_backs, 3);
+  const rewritten3 = planted.replace('customers are happier', 'customers are happier now');
+  const fifth = await handleEpicReview(fourth.state, { ...input, epic_text: rewritten3, ready_for_review: readinessForReview(rewritten3).ready }, epicSandboxRuntime());
+  assert.equal(fifth.decision.action, 'needs_human');
+  assert.equal(fifth.state.held_for_human, true);
 });
 
 test('process docs describe the epic two-pass review before team approval', async () => {

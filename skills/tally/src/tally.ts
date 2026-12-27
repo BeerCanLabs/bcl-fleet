@@ -10,7 +10,7 @@ export function tallyVotes(
   config: ReviewConfig,
   priorSendBacks: number,
 ): { outcome: RoundOutcome; kept: MergedFinding[]; send_backs: number; votes: Vote[]; open_questions: MergedFinding[] } {
-  const usable = ballots.filter((b) => b.status === 'ok');
+  const usable = ballots.filter((b) => b.status === 'ok' || b.status === 'replaced');
   const votes = usable.flatMap((b) => b.votes);
   const kept: MergedFinding[] = [];
   const decided = merged.map((finding) => {
@@ -25,9 +25,10 @@ export function tallyVotes(
   if (kept.length === 0) {
     return { outcome: 'approve', kept: decided.filter((f) => (f.kept_by ?? []).length > 0 && f.severity === 'nit'), send_backs: priorSendBacks, votes, open_questions };
   }
-  const send_backs = priorSendBacks + 1;
-  if (send_backs >= config.max_retry_loops) {
-    return { outcome: 'close_rethink', kept, send_backs, votes, open_questions };
+  // max_retry_loops is the number of "send-backs to Cody before the PR is closed for a rethink" (process/tunables.md);
+  // process/workflow.md step 12 closes it after that many. portal/src/review/loop.ts counts the same way.
+  if (priorSendBacks >= config.max_retry_loops) {
+    return { outcome: 'close_rethink', kept, send_backs: priorSendBacks, votes, open_questions };
   }
-  return { outcome: 'send_back', kept, send_backs, votes, open_questions };
+  return { outcome: 'send_back', kept, send_backs: priorSendBacks + 1, votes, open_questions };
 }

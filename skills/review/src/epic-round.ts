@@ -29,8 +29,9 @@ export type EpicRoundOutcome = 'pass_to_approval' | 'send_back' | 'review_error'
 
 export interface EpicJurorRuntime {
   models: string[];
-  review(task: EpicReviewTask, model: string): Promise<unknown>;
-  vote(task: EpicVoteTask, model: string): Promise<unknown>;
+  /** `signal` aborts when review.juror_timeout_seconds runs out; stop the call then. */
+  review(task: EpicReviewTask, model: string, signal?: AbortSignal): Promise<unknown>;
+  vote(task: EpicVoteTask, model: string, signal?: AbortSignal): Promise<unknown>;
   mergeGroups?(reviews: JurorReview[]): Promise<string[][] | undefined>;
 }
 
@@ -218,7 +219,8 @@ export async function runEpicRound(input: EpicRoundInput, runtime: EpicJurorRunt
 
   const pass1 = await fillPanel(count, 'juror', {
     models: runtime.models,
-    run: async (id, model) => {
+    timeout_seconds: input.config.juror_timeout_seconds,
+    run: async (id, model, signal) => {
       const task = buildEpicReviewTask({
         repo: input.repo,
         epic: input.epic,
@@ -231,7 +233,7 @@ export async function runEpicRound(input: EpicRoundInput, runtime: EpicJurorRunt
         previous_kept: input.previous_kept,
         changed_sections: changed,
       });
-      const reply = await runtime.review(task, model);
+      const reply = await runtime.review(task, model, signal);
       const parsed = parseTicketFindings(reply, id, sections);
       const scoped = scopeLaterRound(
         parsed,
@@ -244,9 +246,9 @@ export async function runEpicRound(input: EpicRoundInput, runtime: EpicJurorRunt
     },
   }, (review) => review.status === 'ok');
 
-  record.reviews = withUniqueIds(pass1.members.map((m) => m.value ?? {
+  record.reviews = withUniqueIds(pass1.members.map((m) => (m.value ? { ...m.value, status: m.status } : {
     juror: m.id, model: m.model, head_sha: record.head_sha, findings: [], status: m.status, pass: 1 as const,
-  }));
+  })));
   record.pass1_runs = pass1.members.map((m) => `${input.repo}#${input.epic}:r${input.round}:${m.id}`);
 
   if (!pass1.complete || record.reviews.length !== count) {
@@ -302,20 +304,21 @@ export async function runEpicRound(input: EpicRoundInput, runtime: EpicJurorRunt
   const pass2Models = [...runtime.models].reverse();
   const pass2 = await fillPanel(count, 'voter', {
     models: pass2Models.length ? pass2Models : runtime.models,
-    run: async (id, model) => {
+    timeout_seconds: input.config.juror_timeout_seconds,
+    run: async (id, model, signal) => {
       const task = buildEpicVoteTask({
         repo: input.repo, epic: input.epic, text_sha256, round: input.round, voter: id, epic_text: input.epic_text, merged: voters,
       });
-      const reply = await runtime.vote(task, model);
+      const reply = await runtime.vote(task, model, signal);
       const votes = parseBallot(reply, id, mergedIds);
       const ballot: Ballot = { voter: id, model, head_sha: record.head_sha, votes, status: 'ok', pass: 2 };
       return ballot;
     },
   }, (ballot) => ballot.status === 'ok');
 
-  record.ballots = pass2.members.map((m) => m.value ?? {
+  record.ballots = pass2.members.map((m) => (m.value ? { ...m.value, status: m.status } : {
     voter: m.id, model: m.model, head_sha: record.head_sha, votes: [], status: m.status, pass: 2 as const,
-  });
+  }));
   record.pass2_runs = pass2.members.map((m) => `${input.repo}#${input.epic}:r${input.round}:${m.id}`);
 
   if (!pass2.complete || record.ballots.length !== count) {

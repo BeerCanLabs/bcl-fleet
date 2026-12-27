@@ -45,7 +45,8 @@ Reference implementation of the round: `skills/review/` and `skills/tally/`.
 
 ## 3. The round, step by step
 
-1. **Trigger.** PR opened or updated (event), CI started. Rev loads the resolved config and records its version.
+1. **Trigger.** PR opened or updated (event), CI started. Rev loads the resolved config and records its version. A round starts its
+   jurors only once the required checks on the head are green; until then it answers `review-error` and pays for none.
 2. **Size gate.** Formatted diff over `diff_split_limit_bytes` (UTF-8 bytes, headers included): post `needs-split`,
    no review, no send-back count. The reference planner is `portal/src/config/review-plan.ts`. Diff size does not change the juror count; a 5-line PR and a 5,000-line PR under
     the byte limit take the same path.
@@ -69,12 +70,13 @@ Reference implementation of the round: `skills/review/` and `skills/tally/`.
 8. **Verdict.**
    - No kept blocker or bug, CI green on the reviewed head: Rev **approves** pinned to the head SHA.
    - Kept blocker or bug: Rev posts the findings as a comment (never REQUEST_CHANGES), Flo sends the PR back to
-     Cody, send-back count + 1. At `max_retry_loops` Cody closes the PR and writes a rethink note.
+     Cody, send-back count + 1. After `max_retry_loops` send-backs (three by default) the next kept blocker or bug
+     closes the PR instead: Cody closes it and writes a rethink note (`process/workflow.md` step 12).
    - Nits: posted in the report as notes.
    - Owner decisions: one that any voter keeps is an open question. It never sends back and never withholds approval.
    - Incomplete panel: `review-error`, no approval and no send-back.
-9. **Later rounds.** Round 2 and later give jurors the previous kept findings and only the lines changed since the
-   previously reviewed head. A new finding on an unchanged line is refused unless it is a kept finding still not
+9. **Later rounds.** Round 2 and later give jurors the previous kept findings and a list of the lines changed since the
+   previously reviewed head, and ask them to review only those. A new finding on an unchanged line is refused unless it is a kept finding still not
    fixed. A **blocker** found there does not fail the round: it is recorded in the report and counted in the marker
    (`late_blockers`), and it is neither voted on nor counted as a send-back.
 10. **Head check.** If the head moved during the round, the verdict is discarded and a new round starts.
@@ -112,7 +114,7 @@ The Markdown report names, for each finding, the jurors who raised it, each vote
 
 | Failure | Behavior |
 |---|---|
-| Juror timeout (`juror_timeout_seconds`) | Retry once, then replace on the next approved model. Still missing: the panel is incomplete. |
+| Juror timeout (`juror_timeout_seconds`) | Each attempt gets this long, then is told to stop. Retry once, then replace on the next approved model. Still missing: the panel is incomplete. |
 | Juror reply invalid | Ask once more, then replace. Still unusable: the panel is incomplete. |
 | Fewer than `juror_count` usable reviews | Verdict `review-error`. No approval, no send-back. The panel never continues short. |
 | Merge adds or drops a finding | Re-ask once, then `review-error`. |

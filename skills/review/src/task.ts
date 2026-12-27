@@ -66,10 +66,26 @@ export function buildReviewTask(input: {
   };
 }
 
+/** One row for each file, for example `src/add.ts: 4-6, 9`. */
+export function changedLineRanges(changed: ReviewTask['changed_lines']): string {
+  const byFile = new Map<string, number[]>();
+  for (const { file, line } of changed) byFile.set(file, [...(byFile.get(file) ?? []), line]);
+  const rows = [...byFile].map(([file, lines]) => {
+    const ranges: Array<[number, number]> = [];
+    for (const line of [...new Set(lines)].sort((a, b) => a - b)) {
+      const last = ranges.at(-1);
+      if (last && line === last[1] + 1) last[1] = line;
+      else ranges.push([line, line]);
+    }
+    return `${file}: ${ranges.map(([from, to]) => (from === to ? `${from}` : `${from}-${to}`)).join(', ')}`;
+  });
+  return rows.join('\n') || 'none';
+}
+
 export function renderReviewTask(task: ReviewTask): string {
   const fence = newFence();
   const later = task.round > 1
-    ? `\nPrevious kept findings:\n${fence('PREVIOUS FINDINGS', JSON.stringify(voterList(task.previous_kept), null, 2))}\nReview only lines changed since the previously reviewed head, plus those kept findings.\n`
+    ? `\nPrevious kept findings:\n${fence('PREVIOUS FINDINGS', JSON.stringify(voterList(task.previous_kept), null, 2))}\nLines changed since the previously reviewed head:\n${fence('CHANGED LINES', changedLineRanges(task.changed_lines))}\nReview only those lines, plus the previous kept findings.\n`
     : '';
   return [
     `Pass 1 review for ${task.juror}. Do not look at other jurors.`,
@@ -134,7 +150,7 @@ export function buildEpicReviewTask(input: {
 export function renderEpicReviewTask(task: EpicReviewTask): string {
   const fence = newFence();
   const later = task.round > 1
-    ? `\nPrevious kept findings:\n${fence('PREVIOUS FINDINGS', JSON.stringify(voterList(task.previous_kept), null, 2))}\nReview only sections changed since the previously reviewed text, plus those kept findings.\n`
+    ? `\nPrevious kept findings:\n${fence('PREVIOUS FINDINGS', JSON.stringify(voterList(task.previous_kept), null, 2))}\nSections changed since the previously reviewed text:\n${fence('CHANGED SECTIONS', task.changed_sections.join('\n') || 'none')}\nReview only those sections, plus the previous kept findings.\n`
     : '';
   return [
     `Pass 1 epic review for ${task.juror}. Do not look at other jurors.`,
