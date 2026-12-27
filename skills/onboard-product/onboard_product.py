@@ -7,6 +7,9 @@ $FACTORY_RUN_TOKEN`. The egress puts Flo's own GitHub App installation token on 
 path names (`/orgs/{org}/...`, `/repos/{org}/...`), or the `X-GitHub-Org` header for GraphQL. The skill never sees a
 GitHub token, never prints the run token, and never invents a value the portal did not give it.
 
+After the first commit, commit_sdlc_yaml protects the default branch with a ruleset and reads it back; it says so
+when GitHub does not allow one. The ruleset comes after the commit, because it requires a pull request.
+
 Every tool is safe to call again: an existing repo, a board with the same title or an identical sdlc.yaml is returned
 as it is. Every tool takes `dryRun` and then calls nothing. Errors are plain JSON: {ok: false, error, status, reason}.
 """
@@ -38,6 +41,11 @@ FULL_REPO = re.compile(r"^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/([A-Za-z0-9_.-]{1,
 PROJECT_REF = re.compile(r"^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/projects/([1-9][0-9]*)$")
 BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$")
 VISIBILITIES = ("private", "public", "internal")
+#: Who can see a repo, from fewest to most. A repo may not be seen by more than were asked for.
+OPENNESS = {"private": 0, "internal": 1, "public": 2}
+RULESET_NAME = "fleet-default-branch"
+#: The status check a pull request must pass (the fleet's ci.status_context).
+REQUIRED_CHECK = "test"
 SECRET_SHAPES = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16})")
 
 
@@ -211,6 +219,11 @@ def _create_repo(arguments: dict, context: dict) -> str:
     def answer(view: dict, existed: bool) -> str:
         note = (f"A repo named {full} already existed, so Flo did not create it. Onboarding goes on only if its "
                 f"{SDLC_PATH} is missing or identical; commit_sdlc_yaml never overwrites a different one.") if existed else ""
+        seen = view.get("visibility") or "public"
+        if OPENNESS.get(seen, 2) > OPENNESS[visibility]:
+            return json.dumps({"ok": False, "error": "repo_visibility_mismatch", "status": 0, "existed": existed, "repo": view,
+                               "reason": f"{full}{' already exists and' if existed else ''} is {seen}, but a {visibility} repo was asked for. "
+                                         f"Nothing was committed. A person who owns {full} makes it {visibility}, or choose another repo name, then start Flo again."})
         have = view.get("defaultBranch") or ""
         if base_branch and have and have != base_branch:
             return json.dumps({"ok": False, "error": "base_branch_mismatch", "status": 0, "existed": existed, "repo": view,
@@ -250,6 +263,11 @@ COPY_PROJECT = (
     "{projectV2{id number url title}}}"
 )
 LINK_PROJECT = "mutation($p:ID!,$r:ID!){linkProjectV2ToRepository(input:{projectId:$p,repositoryId:$r}){repository{id}}}"
+# Boards of the organization with a title, to find a copy an earlier try made and did not link.
+ORG_PROJECTS = (
+    "query($l:String!,$q:String!){organization(login:$l){projectsV2(first:50,query:$q){nodes{id number title url closed "
+    "items{totalCount} repositories(first:1){totalCount}}}}}"
+)
 STATUS_FIELD = (
     'query($p:ID!){node(id:$p){... on ProjectV2{field(name:"Status"){... on ProjectV2SingleSelectField{id options{id name color description}}}}}}'
 )
@@ -284,6 +302,15 @@ def _set_status_columns(org: str, project_id: str, columns: list[str]) -> list[s
     if not got.get("id"):
         raise GitHubError("board_not_created", 0, "GitHub did not set the board's columns.")
     return columns
+
+
+def _unused_copy(org: str, title: str, template_id: str) -> dict | None:
+    """The newest open board in org with exactly this title that no repo is linked to and that holds no item."""
+    found = _graphql(org, ORG_PROJECTS, {"l": org, "q": title})
+    nodes = (((found.get("organization") or {}).get("projectsV2") or {}).get("nodes")) or []
+    unused = [p for p in nodes if isinstance(p, dict) and p.get("title") == title and p.get("id") != template_id and not p.get("closed")
+              and (p.get("repositories") or {}).get("totalCount") == 0 and (p.get("items") or {}).get("totalCount") == 0]
+    return max(unused, key=lambda p: int(p.get("number") or 0), default=None)
 
 
 def _create_board(arguments: dict, context: dict) -> str:
@@ -348,8 +375,11 @@ def _create_board(arguments: dict, context: dict) -> str:
         tmpl_id = ((tmpl.get("organization") or {}).get("projectV2") or {}).get("id")
         if not tmpl_id:
             return _fail("template_not_found", f"GitHub did not find the board template {template}.", 404)
-        copied = _graphql(org, COPY_PROJECT, {"o": owner_id, "p": tmpl_id, "t": title})
-        project = (copied.get("copyProjectV2") or {}).get("projectV2")
+        # A copy and its link are two calls: a try that stopped between them left a board to link, not to copy again.
+        project = _unused_copy(org, title, tmpl_id)
+        if not project:
+            copied = _graphql(org, COPY_PROJECT, {"o": owner_id, "p": tmpl_id, "t": title})
+            project = (copied.get("copyProjectV2") or {}).get("projectV2")
     else:
         created = _graphql(org, CREATE_PROJECT, {"o": owner_id, "t": title, "r": repo_id})
         project = (created.get("createProjectV2") or {}).get("projectV2")
@@ -362,6 +392,100 @@ def _create_board(arguments: dict, context: dict) -> str:
         if not ((linked.get("linkProjectV2ToRepository") or {}).get("repository") or {}).get("id"):
             return _fail("board_not_linked", f"GitHub copied the board {title} but did not link it to {repo}. Link it to {repo} on GitHub, then start Flo again.")
     return result(project, False, done)
+
+
+# --- default branch ruleset ---------------------------------------------------------------------------------------
+
+def _ruleset() -> dict:
+    return {
+        "name": RULESET_NAME,
+        "target": "branch",
+        "enforcement": "active",
+        "bypass_actors": [],
+        "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+        "rules": [
+            {"type": "deletion"},
+            {"type": "non_fast_forward"},
+            {"type": "pull_request", "parameters": {
+                "required_approving_review_count": 1, "dismiss_stale_reviews_on_push": True,
+                "require_code_owner_review": False, "require_last_push_approval": False, "required_review_thread_resolution": False}},
+            {"type": "required_status_checks", "parameters": {
+                "strict_required_status_checks_policy": False, "required_status_checks": [{"context": REQUIRED_CHECK}]}},
+        ],
+    }
+
+
+def _missing_protection(rules: list) -> list[str]:
+    """What the rules in force on a branch do not require, of what a product's default branch needs."""
+    of = lambda kind: [r.get("parameters") or {} for r in rules if isinstance(r, dict) and r.get("type") == kind]
+    pulls = of("pull_request")
+    missing = []
+    if not pulls:
+        missing.append("a pull request")
+    if not any(int(p.get("required_approving_review_count") or 0) >= 1 for p in pulls):
+        missing.append("one approval")
+    if not any(p.get("dismiss_stale_reviews_on_push") for p in pulls):
+        missing.append("dismissing approvals on new commits")
+    if not any(c.get("context") == REQUIRED_CHECK for p in of("required_status_checks") for c in p.get("required_status_checks") or []):
+        missing.append(f"the {REQUIRED_CHECK} status check")
+    if not of("non_fast_forward"):
+        missing.append("no force push")
+    if not of("deletion"):
+        missing.append("no deletion")
+    return missing
+
+
+def _refused_ruleset(status: int, body: object) -> str:
+    message = _message(body)
+    if status == 403 and "upgrade" in message.lower():
+        return f"the organization's GitHub plan does not allow rulesets on this repo (GitHub said: {message})"
+    if status in (401, 403, 404):
+        return f"Flo's GitHub App may not set rulesets there: it needs Administration (write) on the repo (status {status}{', GitHub said: ' + message if message else ''})"
+    return f"GitHub did not create the ruleset (status {status}{': ' + message if message else ''})"
+
+
+def _protect_default_branch(repo: str) -> dict:
+    """Protect the default branch and read back what is in force. Says protected only when GitHub shows every rule."""
+    branch = ""
+
+    def answer(reason: str = "") -> dict:
+        out = {"protected": not reason, "branch": branch, "ruleset": RULESET_NAME}
+        if reason:
+            out["reason"] = _scrub(f"The default branch of {repo} is not protected: {reason}.")
+        return out
+
+    try:
+        got, info = _request("GET", f"/repos/{repo}")
+        branch = str(info.get("default_branch") or "") if got == 200 and isinstance(info, dict) else ""
+        if not branch:
+            return answer(f"its default branch could not be read (status {got})")
+        rules_path = f"/repos/{repo}/rules/branches/{urllib.parse.quote(branch, safe='')}?per_page=100"
+
+        def in_force() -> tuple[int, object, list[str] | None]:
+            status, body = _request("GET", rules_path)
+            return status, body, _missing_protection(body) if status == 200 and isinstance(body, list) else None
+
+        _, _, missing = in_force()
+        if missing == []:
+            return answer()
+        status, body = _request("POST", f"/repos/{repo}/rulesets", _ruleset())
+        if status not in (200, 201, 422):
+            return answer(_refused_ruleset(status, body))
+        waits = list(RETRY_DELAYS)
+        while True:
+            seen, info, missing = in_force()
+            if missing == []:
+                return answer()
+            if status == 422 or not waits:
+                break
+            time.sleep(waits.pop(0))
+        if status == 422:
+            return answer(f"GitHub refused the ruleset ({_message(body) or 'the request was not valid'}); a person who owns the repo checks its rulesets")
+        if missing is None:
+            return answer(f"the rules in force could not be read back (status {seen}{', GitHub said: ' + _message(info) if _message(info) else ''})")
+        return answer(f"the ruleset was accepted but GitHub does not require {', '.join(missing)}")
+    except GitHubError as err:
+        return answer(err.reason)
 
 
 # --- commit_sdlc_yaml ---------------------------------------------------------------------------------------------
@@ -423,7 +547,8 @@ def _commit_sdlc(arguments: dict, context: dict) -> str:
                 q = f"?path={SDLC_PATH}&per_page=1" + (f"&sha={urllib.parse.quote(branch, safe='')}" if branch else "")
                 got, commits = _request("GET", f"/repos/{repo}/commits{q}")
                 commit = commits[0].get("sha") if got == 200 and isinstance(commits, list) and commits and isinstance(commits[0], dict) else ""
-                return _ok(unchanged=True, repo=repo, branch=branch or None, path=SDLC_PATH, commit=commit or "", blob=current.get("sha") or "")
+                return _ok(unchanged=True, repo=repo, branch=branch or None, path=SDLC_PATH, commit=commit or "", blob=current.get("sha") or "",
+                           protection=_protect_default_branch(repo))
             # Never overwrite an sdlc.yaml someone else wrote.
             return _fail("sdlc_yaml_exists", f"{repo} already has a different {SDLC_PATH}{' on ' + branch if branch else ''}, so Flo did not overwrite it. "
                          f"A person who owns {repo} decides: remove it, or make it match the portal's, then start Flo again.", 409)
@@ -442,7 +567,8 @@ def _commit_sdlc(arguments: dict, context: dict) -> str:
             blob = (written.get("content") or {}).get("sha") or ""
             if not commit:
                 return _fail("github_failed", f"GitHub wrote {SDLC_PATH} to {repo} but did not return the commit.", put)
-            return _ok(unchanged=False, repo=repo, branch=branch or None, path=SDLC_PATH, commit=commit, blob=blob)
+            return _ok(unchanged=False, repo=repo, branch=branch or None, path=SDLC_PATH, commit=commit, blob=blob,
+                       protection=_protect_default_branch(repo))
         if put in (404, 409, 422) and waits:
             # 404/409: a repo just made from a template is not ready yet. 422: the file appeared meanwhile; read again.
             time.sleep(waits.pop(0))
@@ -505,7 +631,7 @@ def tools() -> list[dict]:
         },
         {
             "name": "commit_sdlc_yaml",
-            "description": "Commit the exact sdlc.yaml text the portal gave to the repo's sdlc.yaml. Replaces __board__ with board. An identical file is left alone and its commit returned; a different existing sdlc.yaml is never overwritten.",
+            "description": "Commit the exact sdlc.yaml text the portal gave to the repo's sdlc.yaml, then protect the default branch with a ruleset. Replaces __board__ with board. An identical file is left alone and its commit returned; a different existing sdlc.yaml is never overwritten. protection says whether the branch is protected, and why not.",
             "parameters": {
                 "type": "object",
                 "properties": {

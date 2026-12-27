@@ -35,6 +35,10 @@ class FakeGitHub:
         self.next_number = 1
         self.generate_delay = 0
         self.seq = 0
+        self.rulesets = {}  # full name -> list of ruleset bodies
+        self.refuse_ruleset = None  # (status, message) to answer POST /repos/{repo}/rulesets with
+        self.ignore_rulesets = False  # accept a ruleset and never apply it
+        self.fail_links = 0  # how many linkProjectV2ToRepository calls fail
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -148,6 +152,19 @@ class FakeGitHub:
         if method == "GET" and m:
             sha = self.commits.get((m.group(1), (query.get("path") or [""])[0]))
             return 200, ([{"sha": sha}] if sha else [])
+        m = re.match(r"^/repos/([^/]+/[^/]+)/rulesets$", path)
+        if method == "POST" and m:
+            if self.refuse_ruleset:
+                return self.refuse_ruleset[0], {"message": self.refuse_ruleset[1]}
+            have = self.rulesets.setdefault(m.group(1), [])
+            if any(r["name"] == body["name"] for r in have):
+                return 422, {"message": "Validation Failed", "errors": [{"message": "Name must be unique"}]}
+            have.append(body)
+            return 201, {"id": len(have), **body}
+        m = re.match(r"^/repos/([^/]+/[^/]+)/rules/branches/([^/]+)$", path)
+        if method == "GET" and m:
+            active = [] if self.ignore_rulesets else self.rulesets.get(m.group(1), [])
+            return 200, [rule for r in active if r["enforcement"] == "active" for rule in r["rules"]]
         m = re.match(r"^/repos/([^/]+/[^/]+)$", path)
         if method == "GET" and m:
             repo = self.repos.get(m.group(1))
@@ -178,7 +195,15 @@ class FakeGitHub:
             src = self.projects[v["p"]]
             p = self.add_project(v["o"][2:], v["t"], [o["name"] for o in src["options"]])
             return 200, {"data": {"copyProjectV2": {"projectV2": self.view(p)}}}
+        if q.startswith("query($l:String!,$q:String!){organization"):
+            nodes = [{**self.view(p), "closed": False, "items": {"totalCount": p.get("items", 0)},
+                      "repositories": {"totalCount": len(p["linked"]), "nodes": [{"id": x} for x in sorted(p["linked"])]}}
+                     for p in self.projects.values() if p["org"] == v["l"] and v["q"].lower() in p["title"].lower()]
+            return 200, {"data": {"organization": {"projectsV2": {"nodes": nodes}}}}
         if "linkProjectV2ToRepository" in q:
+            if self.fail_links:
+                self.fail_links -= 1
+                return 502, {"message": "Server Error"}
             self.projects[v["p"]]["linked"].add(v["r"])
             return 200, {"data": {"linkProjectV2ToRepository": {"repository": {"id": v["r"]}}}}
         if q.startswith("query($p:ID!){node"):
@@ -446,6 +471,86 @@ class OnboardProductSkillTest(unittest.TestCase):
         self.assertEqual(c2["commit"], c1["commit"])
         self.assertEqual(len(self.gh.repos), 1)
         self.assertEqual(len(self.gh.projects), 1)
+
+    # --- visibility of a repo that already exists ---
+
+    def test_a_public_repo_is_refused_when_private_was_asked_for(self):
+        for visibility in ("private", "internal"):
+            self.gh.add_repo("acme/acme-widgets").update(private=False, visibility="public")
+            out = call("create_product_repo", org="acme", name="acme-widgets", visibility=visibility)
+            self.assertFalse(out["ok"], out)
+            self.assertEqual(out["error"], "repo_visibility_mismatch")
+            self.assertIn("is public", out["reason"])
+        self.assertTrue(call("create_product_repo", org="acme", name="acme-widgets", visibility="public")["ok"])
+
+    # --- a template board is copied once ---
+
+    def test_a_copy_that_could_not_be_linked_is_linked_on_the_next_try(self):
+        self.gh.add_repo("acme/acme-widgets")
+        tmpl = self.gh.add_project("acme", "Template", ["Backlog", "Shipped"])
+        args = dict(org="acme", repo="acme/acme-widgets", title="Acme Widgets", template_project=f"acme/projects/{tmpl['number']}")
+        self.gh.fail_links = 2
+        self.assertFalse(call("create_linked_board", **args)["ok"])
+        self.assertFalse(call("create_linked_board", **args)["ok"])
+        out = call("create_linked_board", **args)
+        self.assertTrue(out["ok"], out)
+        boards = [p for p in self.gh.projects.values() if p["title"] == "Acme Widgets"]
+        self.assertEqual(len(boards), 1)
+        self.assertEqual(boards[0]["linked"], {"R_acme-widgets"})
+
+    def test_a_template_copy_never_takes_over_a_board_in_use(self):
+        self.gh.add_repo("acme/acme-widgets")
+        tmpl = self.gh.add_project("acme", "Acme Widgets", ["Backlog"])
+        busy = self.gh.add_project("acme", "Acme Widgets", ["Todo"])
+        busy["items"] = 3
+        elsewhere = self.gh.add_project("acme", "Acme Widgets", ["Todo"])
+        elsewhere["linked"].add("R_other")
+        out = call("create_linked_board", org="acme", repo="acme/acme-widgets", title="Acme Widgets", template_project=f"acme/projects/{tmpl['number']}")
+        self.assertTrue(out["ok"], out)
+        self.assertNotIn(out["board"]["id"], (tmpl["id"], busy["id"], elsewhere["id"]))
+
+    # --- default branch ruleset ---
+
+    def commit(self, content="a: 1\n"):
+        return call("commit_sdlc_yaml", repo="acme/acme-widgets", branch="main", content=content, message="m")
+
+    def test_the_default_branch_is_protected_after_the_first_commit(self):
+        self.gh.add_repo("acme/acme-widgets")
+        out = self.commit()
+        self.assertTrue(out["ok"], out)
+        self.assertTrue(out["protection"]["protected"], out)
+        order = [(c["method"], c["path"]) for c in self.gh.calls]
+        self.assertLess(order.index(("PUT", "/repos/acme/acme-widgets/contents/sdlc.yaml")), order.index(("POST", "/repos/acme/acme-widgets/rulesets")))
+        ruleset = self.gh.rulesets["acme/acme-widgets"][0]
+        self.assertEqual((ruleset["target"], ruleset["enforcement"], ruleset["bypass_actors"]), ("branch", "active", []))
+        self.assertEqual(ruleset["conditions"]["ref_name"]["include"], ["~DEFAULT_BRANCH"])
+        rules = {r["type"]: r.get("parameters", {}) for r in ruleset["rules"]}
+        self.assertEqual(set(rules), {"deletion", "non_fast_forward", "pull_request", "required_status_checks"})
+        self.assertEqual(rules["pull_request"]["required_approving_review_count"], 1)
+        self.assertTrue(rules["pull_request"]["dismiss_stale_reviews_on_push"])
+        self.assertEqual([c["context"] for c in rules["required_status_checks"]["required_status_checks"]], ["test"])
+        # Running it again adds nothing.
+        again = self.commit()
+        self.assertTrue(again["protection"]["protected"], again)
+        self.assertEqual(len(self.gh.rulesets["acme/acme-widgets"]), 1)
+
+    def test_a_plan_or_permission_without_rulesets_is_said_plainly(self):
+        self.gh.add_repo("acme/acme-widgets")
+        for refusal, expected in (((403, "Upgrade to GitHub Pro or make this repository public to enable this feature."), "plan"),
+                                  ((403, "Resource not accessible by integration"), "Administration (write)")):
+            self.gh.refuse_ruleset = refusal
+            out = self.commit()
+            self.assertTrue(out["ok"], out)
+            self.assertFalse(out["protection"]["protected"], out)
+            self.assertIn(expected, out["protection"]["reason"])
+            self.assertIn("not protected", out["protection"]["reason"])
+
+    def test_a_ruleset_that_does_not_take_effect_is_not_called_protection(self):
+        self.gh.add_repo("acme/acme-widgets")
+        self.gh.ignore_rulesets = True
+        out = self.commit()
+        self.assertFalse(out["protection"]["protected"], out)
+        self.assertIn("not protected", out["protection"]["reason"])
 
 
 if __name__ == "__main__":

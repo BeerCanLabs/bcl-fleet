@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.2.0",
-  "bclFleetCommit": "3cc23a95b2a5af0f4d52cad1f1d123741caba62c",
+  "bclFleetCommit": "4a5942f64080a7dfbd00b04b175d3e6d6b772d85",
   "roles": [
     {
       "role": "flow",
@@ -21,7 +21,7 @@
         },
         {
           "id": "onboard-product",
-          "version": "0.1.1"
+          "version": "0.2.0"
         }
       ],
       "routes": [
