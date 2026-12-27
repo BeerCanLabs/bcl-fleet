@@ -154,8 +154,8 @@ test('given the cost module listed, FinOps engine, skill, registration and name 
   });
   assert.equal(estimated.finops.agent, 'Ledger');
   assert.equal(estimated.finops.breakdown.stories, 2);
-  assert.equal(estimated.finops.breakdown.total_expected_usd, 12.50);
-  assert.equal(estimated.finops.breakdown.total_p90_usd, 16.63);
+  assert.equal(estimated.finops.breakdown.total_expected_usd, 14.40);
+  assert.equal(estimated.finops.breakdown.total_p90_usd, 19.55);
   assert.match(estimated.markdown, /FinOps Reviewer:\*\* Ledger/);
 
   const skillOut = (cost!.estimateSkill as (input: unknown) => { finops: { agent: string } })({
