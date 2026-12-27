@@ -20,6 +20,9 @@ export function carriedQuestions(prior: PriorQuestion[], merged: MergedFinding[]
   return prior.filter((q) => !raised.some((m) => m.file === q.file && (q.rule ? m.rule === q.rule : m.finding === q.finding)));
 }
 
+/** A late blocker has its own part of the report, unless it became a question for the owner. */
+const listed = (m: MergedFinding) => !m.late || m.open_question !== undefined;
+
 /** The report for people. Post it through withMarker, which escapes comment openers and adds the record. */
 export function renderReport(input: {
   pr: number;
@@ -33,7 +36,7 @@ export function renderReport(input: {
   send_backs: number;
   reason?: string;
   later_scope?: string;
-  /** Pull request rounds only: late blockers of this and earlier rounds, and the questions earlier rounds left open. */
+  /** Pull request rounds only: late blockers of this head, and the questions earlier rounds left open. */
   late?: LateBlocker[];
   carried?: PriorQuestion[];
 }): string {
@@ -57,9 +60,9 @@ export function renderReport(input: {
   }
   if (input.kind === 'no_findings') {
     lines.push('', 'All juror reviews found nothing. No vote ran.');
-  } else if (input.merged.length) {
+  } else if (input.merged.some(listed)) {
     lines.push('', '### Merged findings', '');
-    for (const m of input.merged) {
+    for (const m of input.merged.filter(listed)) {
       const votes = input.ballots.flatMap((b) => b.votes.filter((v) => v.finding_id === m.id).map((v) => `${v.voter}=${v.vote}`));
       lines.push(`- ${m.id} ${m.severity} ${locationOf(m)} — ${textOf(m)}`);
       lines.push(`  - raised by: ${m.raised_by.join(', ')}`);
@@ -79,8 +82,8 @@ export function renderReport(input: {
   }
   if (input.late) {
     if (input.late.length) {
-      lines.push('', '### Late blockers', '', 'Found on lines the round did not change. Not voted on and not counted as a send-back. A person decides on each; the pull request is not approved while one is open.', '');
-      for (const f of input.late) lines.push(`- ${f.id} (${f.open ? 'open' : 'decided'}) ${f.raised_by}: ${locationOf(f)} — ${textOf(f)}`);
+      lines.push('', '### Late blockers', '', 'Found on lines the round did not change, so not voted on. An open one sends the pull request back to Cody like any kept blocker. A person who may write to the repo can comment `late blocker: accept` instead; nothing waits for that.', '');
+      for (const f of input.late) lines.push(`- ${f.id} (${f.open ? 'open' : 'accepted'}) ${f.raised_by}: ${locationOf(f)} — ${textOf(f)}`);
     }
     return lines.join('\n');
   }

@@ -61,17 +61,23 @@ class TallyToolTest(unittest.TestCase):
         del again["previous_kept"]
         self.assertEqual(votes(reviews=asks("require-auth"), **again)["error"], "input_invalid", "round 2 needs the last round's kept list")
 
-    def test_a_late_blocker_holds_until_a_person_decided_in_every_later_round(self):
+    def test_a_late_blocker_goes_back_to_cody_and_a_new_head_clears_it(self):
         late = [{"juror": "juror-1", "findings": [], "late_blockers": [finding("blocker", "drops the check", line=90)]}, *reviews([], [], [])[1:]]
-        got = votes(reviews=late, round=2, previous_kept=[], prior_late_blockers=[])
-        self.assertEqual((got["outcome"], got["send_backs"], [f["open"] for f in got["late_blockers"]]), ("needs_human", 0, [True]))
-        self.assertEqual(fleet_markers.parse_verdict(got["report"])["outcome"], "needs_human")
-        again = {"reviews": reviews([], [], []), "round": 3, "previous_kept": [], "prior_late_blockers": got["late_blockers"]}
-        self.assertEqual(votes(**again)["outcome"], "needs_human")
-        done = votes(**again, decided_late_blockers=[got["late_blockers"][0]["id"]])
-        self.assertEqual((done["outcome"], done["late_blockers"][0]["open"]), ("approve", False))
+        base = {"round": 2, "previous_kept": [], "prior_late_blockers": []}
+        got = votes(reviews=late, **base)
+        self.assertEqual((got["outcome"], got["send_backs"], [f["open"] for f in got["late_blockers"]], [k["line"] for k in got["kept"]]), ("send_back", 1, [True], [90]))
+        self.assertEqual(fleet_markers.parse_verdict(got["report"])["outcome"], "send_back")
+        again = {"reviews": reviews([], [], []), "round": 3, "prior_send_backs": 1, "previous_kept": got["kept"], "prior_late_blockers": got["late_blockers"]}
+        self.assertEqual(votes(**again)["outcome"], "send_back", "the same head is not fixed")
+        fixed = votes(**{**again, "head_sha": "2" * 40})
+        self.assertEqual((fixed["outcome"], fixed["send_backs"], fixed["late_blockers"]), ("approve", 1, []))
+        self.assertEqual([votes(reviews=late, **base, prior_send_backs=n)["outcome"] for n in (2, 3)], ["send_back", "close_rethink"])
+        done = votes(reviews=late, **base, accepted_late_blockers=[got["late_blockers"][0]["id"]])
+        self.assertEqual((done["outcome"], done["send_backs"], done["late_blockers"][0]["open"]), ("approve", 0, False))
         record = fleet_markers.parse_verdict(done["report"])
         self.assertEqual((record["late_blockers"], record["late_blocker_ids"]), (0, [got["late_blockers"][0]["id"]]))
+        without_head = [{k: v for k, v in f.items() if k != "head_sha"} for f in got["late_blockers"]]
+        self.assertEqual(votes(**{**again, "prior_late_blockers": without_head})["error"], "input_invalid")
         del again["prior_late_blockers"]
         self.assertEqual(votes(**again)["error"], "input_invalid", "round 2 on needs the last round's late blockers")
 

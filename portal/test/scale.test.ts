@@ -81,6 +81,9 @@ test('dispatch of one PR or story event never touches another fleet repo', async
   await dispatchEvent(f, { type: 'review-requested', repo: 'example-org/repo-8', pr: 7, issue: 10 });
   assert.deepEqual(f.log.reposTouched(), ['example-org/repo-8']);
   assert.equal(f.log.count, STORY_START_GITHUB_CALLS + DEFAULT_REVIEW_ROUND_GITHUB_CALLS);
+  // A comment on a pull request is one of these events: Flo runs the merge gate on that pull request.
+  assert.deepEqual(await dispatchEvent(f, { type: 'pr-comment', repo: 'example-org/repo-8', pr: 7 }), { handled: 'pr-comment' });
+  assert.deepEqual(f.log.reposTouched(), ['example-org/repo-8']);
 });
 
 test('recovery after un-pause is bounded per product and resumable across the fleet', async () => {

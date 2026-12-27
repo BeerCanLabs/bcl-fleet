@@ -25,7 +25,8 @@ export function tallyVotes(
     if (finding.severity === 'nit') return next;
     if (finding.severity === 'owner-decision') return keptBy.length ? ask('owner-decision') : next;
     const need = effectiveThreshold(config, finding.severity, usable.length);
-    if (keptBy.length < need) return next;
+    // A blocker found late has no vote: one is enough to send the pull request back (process/severity-rubric.md).
+    if (!finding.late && keptBy.length < need) return next;
     // process/review-loop.md: no send-back for a question that is open, or for the opposite of the last round's change.
     if (earlier.prior_open_questions?.some((q) => q.rule && q.file === finding.file && q.rule === finding.rule)) return ask('already-open');
     const prior = earlier.previous_kept?.find((p) => contradicts(p, finding) || contradicts(finding, p));

@@ -49,6 +49,8 @@ export interface MergeGateDecision {
   /** Merge exactly this head (GitHub's `sha` parameter). */
   head_sha: string;
   approved_by?: string;
+  /** With late_blocker_accepted: Rev passes these ids to tally_votes and counts the same round again. */
+  accepted_late_blockers?: string[];
   not_green?: string[];
 }
 
@@ -201,40 +203,60 @@ export async function runPinCheckOnGitHub(get: GitHubGet, repo: string, pr: numb
   return result;
 }
 
-/** A person's decision on the late blockers of a pull request: the first line of a comment (process/severity-rubric.md). */
-const LATE_DECISION = /^[ \t]*late blockers?:[ \t]*(accept|fix)(?![A-Za-z0-9_-])/i;
+/** A person accepts the late blockers of a pull request: the first line of a comment (process/severity-rubric.md). */
+const LATE_ACCEPT = /^[ \t]*late blockers?:[ \t]*accept(?![A-Za-z0-9_-])/i;
+
+interface LateState {
+  /** Ids Rev's records name for the current head, and those of them a person accepted. */
+  named: string[];
+  accepted: string[];
+}
 
 /**
- * Why a late blocker holds the pull request, or null. Every record Rev posted here counts, whatever its head: each late
- * blocker needs a person's comment written after the record that first named it and before the approval. "fix" also needs
- * a new head. The person may write to the repo, and is neither the author nor the reviewer.
+ * The late blockers of the current head, from every record Rev posted here for it. One found on an earlier head needs
+ * nothing more: this head was reviewed since. An acceptance is a person's comment written after the record that first
+ * named the blocker and, when `before` is given, before that time. The person may write to the repo, and is neither the
+ * author nor the reviewer.
  */
-async function lateBlockerHold(get: GitHubGet, pull: PullFacts, reviewer: string, posted: Array<{ at: string; text: string }>, comments: Rec[], approvedAt: string): Promise<string | null> {
-  const first = new Map<string, { at: string; head: string }>();
+async function lateBlockers(get: GitHubGet, pull: PullFacts, reviewer: string, posted: Posted[], comments: Rec[], before?: string): Promise<LateState> {
+  const first = new Map<string, string>();
+  const named = new Set<string>();
   for (const p of [...posted].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))) {
     const record = parseMarker(p.text) as unknown as Rec | null;
     if (!record || record.pr !== pull.number || !Array.isArray(record.late_blocker_ids)) continue;
-    for (const id of record.late_blocker_ids.map(String)) if (!first.has(id)) first.set(id, { at: p.at, head: str(record.head_sha) });
+    for (const id of record.late_blocker_ids.map(String)) {
+      if (!first.has(id)) first.set(id, p.at);
+      if (record.head_sha === pull.head) named.add(id);
+    }
   }
-  if (!first.size) return null;
+  if (!named.size) return { named: [], accepted: [] };
   const allowed = new Map<string, boolean>();
-  const decisions: Array<{ at: string; fix: boolean }> = [];
+  const times: string[] = [];
   for (const c of comments) {
-    const said = LATE_DECISION.exec(str(c.body));
     const who = str(rec(c.user).login);
-    if (!said || !who || rec(c.user).type !== 'User' || c.performed_via_github_app || sameLogin(who, pull.author) || sameLogin(who, reviewer)) continue;
+    if (!LATE_ACCEPT.test(str(c.body)) || !who || rec(c.user).type !== 'User' || c.performed_via_github_app || sameLogin(who, pull.author) || sameLogin(who, reviewer)) continue;
     if (!allowed.has(who)) {
       const access = rec(await read(get, `/repos/${pull.repo}/collaborators/${encodeURIComponent(who)}/permission`, [404]));
       allowed.set(who, ['admin', 'write'].includes(str(access.permission)));
     }
-    if (allowed.get(who)) decisions.push({ at: str(c.created_at), fix: said[1]!.toLowerCase() === 'fix' });
+    if (allowed.get(who)) times.push(str(c.created_at));
   }
-  for (const { at, head } of first.values()) {
-    const decision = decisions.filter((d) => d.at > at && d.at < approvedAt).sort((a, b) => (a.at < b.at ? -1 : 1)).at(-1);
-    if (!decision) return 'late_blocker_needs_a_person';
-    if (decision.fix && head === pull.head) return 'late_blocker_to_fix';
-  }
-  return null;
+  const ids = [...named].sort();
+  return { named: ids, accepted: ids.filter((id) => times.some((t) => t > first.get(id)! && (before === undefined || t < before))) };
+}
+
+interface Posted { at: string; text: string }
+
+/**
+ * Ids to count again: Rev's latest record for this head sent it back for late blockers alone, and a person has accepted
+ * every one since. Nothing else would start Rev, because the head does not change.
+ */
+async function acceptedSince(get: GitHubGet, pull: PullFacts, reviewer: string, posted: Posted[], comments: Rec[]): Promise<string[]> {
+  const latest = [...posted].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)).map((p) => parseMarker(p.text) as unknown as Rec | null)
+    .filter((r) => r && r.pr === pull.number && r.head_sha === pull.head).at(-1);
+  if (!latest || !['send_back', 'close_rethink'].includes(str(latest.outcome)) || !Array.isArray(latest.kept) || latest.kept.length) return [];
+  const { named, accepted } = await lateBlockers(get, pull, reviewer, posted, comments);
+  return named.length && accepted.length === named.length ? accepted : [];
 }
 
 const VERDICT_LIKE = /<!--[ \t\n\r\f\v]*fleet-verdict/i;
@@ -251,6 +273,14 @@ export async function runMergeGate(get: GitHubGet, input: { repo: string; pr: nu
   if (sameLogin(reviewer, pull.author)) return hold('author_cannot_approve');
 
   const reviews = (await readAll(get, `/repos/${pull.repo}/pulls/${pull.number}/reviews`)).filter((r) => sameLogin(str(rec(r.user).login), reviewer));
+  const everyComment = await readAll(get, `/repos/${pull.repo}/issues/${pull.number}/comments`);
+  const everyPost: Posted[] = [
+    ...reviews.map((r) => ({ at: str(r.submitted_at), text: str(r.body) })),
+    ...everyComment.filter((c) => sameLogin(str(rec(c.user).login), reviewer)).map((c) => ({ at: str(c.updated_at), text: str(c.body) })),
+  ];
+  const again = await acceptedSince(get, pull, reviewer, everyPost, everyComment);
+  if (again.length) return hold('late_blocker_accepted', { accepted_late_blockers: again });
+
   const latest = reviews.filter((r) => ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(str(r.state))).at(-1);
   if (!latest) return hold('no_approval');
   if (latest.state !== 'APPROVED') return hold('approval_withdrawn');
@@ -265,10 +295,9 @@ export async function runMergeGate(get: GitHubGet, input: { repo: string; pr: nu
   if (record.head_sha !== pull.head) return hold('record_for_another_head');
   if (verdict && (verdict.outcome !== 'approve' || (verdict.kind !== 'no_findings' && verdict.kind !== 'tally'))) return hold('verdict_is_not_approve');
 
-  if (verdict && typeof verdict.late_blockers === 'number' && verdict.late_blockers > 0) return hold('late_blocker_needs_a_person');
+  if (verdict && typeof verdict.late_blockers === 'number' && verdict.late_blockers > 0) return hold('late_blocker_to_fix');
 
   // A verdict Rev posted after the approval, for the same head, replaces it.
-  const everyComment = await readAll(get, `/repos/${pull.repo}/issues/${pull.number}/comments`);
   const posted = [
     ...reviews.filter((r) => r !== latest).map((r) => ({ at: str(r.submitted_at), text: str(r.body) })),
     ...everyComment.filter((c) => sameLogin(str(rec(c.user).login), reviewer)).map((c) => ({ at: str(c.updated_at), text: str(c.body) })),
@@ -281,15 +310,15 @@ export async function runMergeGate(get: GitHubGet, input: { repo: string; pr: nu
   }
 
   const approvedAt = str(latest.submitted_at);
-  const late = await lateBlockerHold(get, pull, reviewer, [...posted, { at: approvedAt, text }], everyComment, approvedAt);
-  if (late) return hold(late);
+  const late = await lateBlockers(get, pull, reviewer, everyPost, everyComment, approvedAt);
+  if (late.accepted.length < late.named.length) return hold('late_blocker_to_fix');
 
   const not_green = await checksNotGreen(get, pull.repo, pull.base, pull.head, settings.requiredChecks);
   if (not_green.length) return hold('checks_not_green', { not_green });
   if (pin) {
-    const again = await pinCheck(get, pull, settings);
-    if (again.outcome !== 'approve') return hold(again.reason === 'not_deploy_repo' || again.reason === 'pin_routing_off' ? 'pin_approval_outside_deploy_repo' : `pin_check_${again.reason}`);
-    const same = pin.pinned_sha === again.record.pinned_sha && pin.pin_path === again.record.pin_path && sameLogin(pin.repo, pull.repo);
+    const now = await pinCheck(get, pull, settings);
+    if (now.outcome !== 'approve') return hold(now.reason === 'not_deploy_repo' || now.reason === 'pin_routing_off' ? 'pin_approval_outside_deploy_repo' : `pin_check_${now.reason}`);
+    const same = pin.pinned_sha === now.record.pinned_sha && pin.pin_path === now.record.pin_path && sameLogin(pin.repo, pull.repo);
     if (!same) return hold('pin_record_mismatch');
   }
   await assertSameHead(get, pull);

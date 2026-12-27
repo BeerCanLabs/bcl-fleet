@@ -111,26 +111,60 @@ test('jurors that reuse a finding id do not fail the round', async () => {
 
 const kept: MergedFinding = { id: 'm1', severity: 'bug', file: 'src/add.ts', line: 2, finding: 'subtracts', source_ids: ['juror-1-1'], raised_by: ['juror-1'], kept_by: ['voter-1'] };
 
-test('a blocker found late on an unchanged line is recorded and holds the pull request until a person decides', async () => {
+/** Juror 2 finds a blocker at line 90, which this round did not change. */
+const lateRuntime = (extra: Partial<Finding> = {}) => {
   const runtime = sandboxRuntime();
-  runtime.review = async (task) => ({ findings: task.juror === 'juror-2' ? [finding({ severity: 'blocker', line: 90, finding: 'late: drops the permission check' })] : [] });
-  const result = await runRound(input({ round: 2, previous_kept: [kept] }), runtime);
-  assert.equal(result.outcome, 'needs_human');
-  assert.equal(parseMarker(result.report)?.outcome, 'needs_human');
-  assert.equal(result.late_blockers.length, 1);
-  assert.equal(result.late_blockers[0]?.line, 90);
-  assert.match(result.marker, /"late_blockers":1/);
-  assert.match(result.report, /Late blockers[\s\S]*src\/add\.ts:90[\s\S]*late: drops the permission check/);
+  runtime.review = async (task) => ({ findings: task.juror === 'juror-2' ? [finding({ severity: 'blocker', line: 90, finding: 'late: drops the permission check', ...extra })] : [] });
+  return runtime;
+};
+const cleanRuntime = () => { const runtime = sandboxRuntime(); runtime.review = async () => ({ findings: [] }); return runtime; };
+const NEXT_HEAD = '2'.repeat(40);
 
-  // The next round finds nothing itself. The earlier blocker still holds until a person decided on it.
-  runtime.review = async () => ({ findings: [] });
-  const next = { round: 3, previous_kept: [], prior_late_blockers: result.late_blockers };
-  assert.equal((await runRound(input(next), runtime)).outcome, 'needs_human');
-  const decided = await runRound(input({ ...next, decided_late_blockers: result.late_blockers.map((f) => f.id) }), runtime);
-  assert.equal(decided.outcome, 'approve');
-  assert.match(decided.report, /\(decided\) an earlier round: src\/add\.ts:90/);
-  assert.deepEqual((parseMarker(decided.report) as unknown as Record<string, unknown>).late_blocker_ids, [result.late_blockers[0]!.id], 'the gate can still check the decision');
-  assert.equal(acceptApproval({ comment: decided.report.replace('"late_blockers":0', '"late_blockers":1'), pr: 7, head_sha: SANDBOX_SHA_1, author: 'rev', rev_identity: 'rev', ci_green: true }).ok, false);
+test('a blocker found late goes back to Cody like a kept one, and the fixed head is approved with no person involved', async () => {
+  const result = await runRound(input({ round: 2, prior_send_backs: 1, previous_kept: [kept] }), lateRuntime());
+  assert.deepEqual([result.outcome, result.kind, result.send_backs], ['send_back', 'tally', 2]);
+  assert.equal(parseMarker(result.report)?.outcome, 'send_back');
+  assert.deepEqual(result.kept.map((k) => [k.severity, k.file, k.line]), [['blocker', 'src/add.ts', 90]], 'the next round checks the fix');
+  assert.deepEqual(result.late_blockers.map((f) => [f.line, f.open, f.head_sha]), [[90, true, SANDBOX_SHA_1]]);
+  assert.match(result.marker, /"late_blockers":1/);
+  assert.match(result.report, /Late blockers[\s\S]*sends the pull request back to Cody[\s\S]*\(open\) juror-2: src\/add\.ts:90[\s\S]*late: drops the permission check/);
+  assert.doesNotMatch(result.report, /found nothing|A person decides|Merged findings/);
+  const next = { round: 3, prior_send_backs: result.send_backs, previous_kept: result.kept, prior_late_blockers: result.late_blockers };
+  const fixed = await runRound(input({ ...next, head_sha: NEXT_HEAD }), cleanRuntime());
+  assert.deepEqual([fixed.outcome, fixed.send_backs, fixed.late_blockers], ['approve', 2, []]);
+  assert.equal(acceptApproval({ comment: fixed.report, pr: 1, head_sha: NEXT_HEAD, author: 'rev', rev_identity: 'rev', ci_green: true }).ok, true);
+  // Not fixed on the new head: jurors see it again, now in scope, and the vote keeps it.
+  const again = lateRuntime();
+  again.vote = async (task) => ({ votes: task.merged.map((m) => ({ finding_id: m.id, vote: 'keep' })) });
+  assert.equal((await runRound(input({ ...next, head_sha: NEXT_HEAD }), again)).outcome, 'send_back');
+});
+
+test('a round on the same head is not clean only because the jurors no longer mention the late blocker', async () => {
+  const first = await runRound(input({ round: 2 }), lateRuntime());
+  const same = await runRound(input({ round: 3, previous_kept: first.kept, prior_late_blockers: first.late_blockers }), cleanRuntime());
+  assert.equal(same.outcome, 'send_back');
+  assert.match(same.report, /\(open\) an earlier round: src\/add\.ts:90/);
+});
+
+test('an accepted late blocker costs no send-back and is still named for the gate', async () => {
+  const first = await runRound(input({ round: 2, prior_send_backs: 1 }), lateRuntime());
+  const accepted = await runRound(input({ round: 2, prior_send_backs: 1, accepted_late_blockers: first.late_blockers.map((f) => f.id) }), lateRuntime());
+  assert.deepEqual([accepted.outcome, accepted.send_backs], ['approve', 1]);
+  assert.match(accepted.report, /\(accepted\) juror-2: src\/add\.ts:90/);
+  assert.deepEqual((parseMarker(accepted.report) as unknown as Record<string, unknown>).late_blocker_ids, [first.late_blockers[0]!.id]);
+  assert.equal(acceptApproval({ comment: accepted.report.replace('"late_blockers":0', '"late_blockers":1'), pr: 1, head_sha: SANDBOX_SHA_1, author: 'rev', rev_identity: 'rev', ci_green: true }).ok, false);
+});
+
+test('at the round limit a late blocker closes the pull request for a rethink, as any kept blocker does', async () => {
+  const limit = input().config.max_retry_loops;
+  const result = await runRound(input({ round: limit + 1, prior_send_backs: limit }), lateRuntime());
+  assert.deepEqual([result.outcome, result.send_backs], ['close_rethink', limit]);
+});
+
+test('a late blocker on a question that is already open sends nothing back', async () => {
+  const result = await runRound(input({ round: 2, prior_open_questions: [{ file: 'src/add.ts', rule: 'auth.health' }] }), lateRuntime({ rule: 'auth.health' }));
+  assert.deepEqual([result.outcome, result.late_blockers, result.open_questions.map((q) => q.open_question)], ['approve', [], ['already-open']]);
+  assert.match(result.marker, /"open_questions":1.*"late_blocker_ids":\[\]/);
 });
 
 test('a question an earlier round left open stays on the report until the owner answers', async () => {

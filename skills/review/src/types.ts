@@ -2,9 +2,7 @@
 export type Severity = 'blocker' | 'bug' | 'nit' | 'owner-decision';
 export type VoteChoice = 'keep' | 'drop';
 export type JurorStatus = 'ok' | 'timeout' | 'invalid' | 'failed' | 'replaced';
-export type RoundOutcome = 'approve' | 'send_back' | 'review_error' | 'needs_split' | 'close_rethink'
-  /** Clean, but a late blocker waits for a person's decision (process/severity-rubric.md). */
-  | 'needs_human';
+export type RoundOutcome = 'approve' | 'send_back' | 'review_error' | 'needs_split' | 'close_rethink';
 export type RoundKind = 'no_findings' | 'tally' | 'error';
 export type RoundStage = 'reviewing' | 'merging' | 'voting' | 'done';
 
@@ -30,19 +28,22 @@ export interface JurorReview {
   model: string;
   head_sha: string;
   findings: Finding[];
-  /** Blockers a later round found on unchanged lines: recorded for a person, not merged or voted on. */
+  /** Blockers a later round found on unchanged lines: not merged or voted on. */
   late_blockers?: Finding[];
   status: JurorStatus;
   pass: 1;
 }
 
 /** A late blocker of an earlier round, as that round's result gave it. */
-export interface PriorLateBlocker { file: string; line: number; finding: string }
+export interface PriorLateBlocker extends Pick<Finding, 'file' | 'line' | 'finding' | 'suggested_fix' | 'rule' | 'change' | 'safe_placeholder'> {
+  /** The head it was found on. A round on another head reviews that head's code, so it no longer counts there. */
+  head_sha: string;
+}
 
 export interface LateBlocker extends PriorLateBlocker {
   id: string;
   raised_by: string;
-  /** False once a person decided on it. An open one holds the pull request. */
+  /** Sends the pull request back like a kept blocker. False when a person accepted it (process/severity-rubric.md). */
   open: boolean;
 }
 
@@ -65,6 +66,8 @@ export interface MergedFinding {
   /** Set by the tally when the finding waits for the owner instead of sending back (process/review-loop.md). */
   open_question?: 'owner-decision' | 'contradiction' | 'already-open';
   section?: string;
+  /** A late blocker: kept without a vote. */
+  late?: true;
 }
 
 export interface VoterFinding {
@@ -183,10 +186,10 @@ export interface RoundInput {
   previous_kept: MergedFinding[];
   /** The owner questions still open on this pull request. The report lists the ones this round did not raise again. */
   prior_open_questions?: PriorQuestion[];
-  /** Late blockers of earlier rounds that still need, or got, a person's decision. */
+  /** The late blockers the last round returned. */
   prior_late_blockers?: PriorLateBlocker[];
-  /** Ids of the late blockers a person decided on. The merge gate checks that decision on GitHub itself. */
-  decided_late_blockers?: string[];
+  /** Ids of the late blockers a person accepted, as the merge gate read them on GitHub. It reads them again before a merge. */
+  accepted_late_blockers?: string[];
   ci_green: boolean;
 }
 

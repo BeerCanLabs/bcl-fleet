@@ -33,7 +33,7 @@ export function acceptApproval(input: {
   if (marker.head_sha !== input.head_sha) return { ok: false, reason: 'approval is not on the current head' };
   if (marker.outcome !== 'approve') return { ok: false, reason: `outcome is ${marker.outcome}` };
   if (marker.kind !== 'no_findings' && marker.kind !== 'tally') return { ok: false, reason: 'clean round kind missing' };
-  if (marker.late_blockers) return { ok: false, reason: 'a late blocker waits for a person' };
+  if (marker.late_blockers) return { ok: false, reason: 'a late blocker is not fixed' };
   if (!input.ci_green) return { ok: false, reason: 'required checks are not green' };
   return { ok: true };
 }

@@ -9,7 +9,7 @@
     "head_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
     "round": { "type": "integer", "minimum": 1 },
     "config_version": { "type": "integer", "minimum": 0 },
-    "outcome": { "enum": ["approve", "send_back", "review_error", "needs_split", "close_rethink", "needs_human"] },
+    "outcome": { "enum": ["approve", "send_back", "review_error", "needs_split", "close_rethink"] },
     "kind": { "enum": ["no_findings", "tally", "error"] },
     "reviews": {
       "type": "array",

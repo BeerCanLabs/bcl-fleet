@@ -15,7 +15,7 @@ from pathlib import Path
 from fleet_epic import hash_epic_text, sections
 from fleet_findings import FindingError, parse_ballot, parse_findings
 from fleet_markers import is_int, is_sha
-from round_tally import EPIC_OUTCOMES, MergeInvalid, carried_questions, epic_report, late_list, merge, report, tally, voter_list, with_unique_ids
+from round_tally import EPIC_OUTCOMES, MergeInvalid, carried_questions, epic_report, late_as_kept, late_list, merge, report, tally, voter_list, with_unique_ids
 
 HERE = Path(__file__).resolve().parent
 SKILL_ID = "tally"
@@ -132,16 +132,17 @@ def _earlier(arguments: dict, round_no: int) -> tuple[list[dict], list[dict]]:
 
 
 def _late(arguments: dict, round_no: int) -> tuple[list[dict], list[str]]:
-    """The late blockers of earlier rounds. Left out in a later round, one that waits for a person would go unseen."""
-    prior, decided = arguments.get("prior_late_blockers"), arguments.get("decided_late_blockers") or []
+    """The late blockers of the last round. Left out, one found on this same head and not fixed would go unseen."""
+    prior, accepted = arguments.get("prior_late_blockers"), arguments.get("accepted_late_blockers") or []
     if prior is None and round_no > 1:
         raise InputError("prior_late_blockers is required from round 2 on: the late_blockers list of the last round, [] when there is none")
     prior = prior or []
-    if not isinstance(prior, list) or not all(isinstance(f, dict) and isinstance(f.get("file"), str) and is_int(f.get("line")) and isinstance(f.get("finding"), str) for f in prior):
-        raise InputError("prior_late_blockers must be the late_blockers of the last round")
-    if not isinstance(decided, list) or not all(isinstance(i, str) for i in decided):
-        raise InputError("decided_late_blockers must be a list of late blocker ids")
-    return prior, decided
+    if not isinstance(prior, list) or not all(isinstance(f, dict) and isinstance(f.get("file"), str) and is_int(f.get("line")) and isinstance(f.get("finding"), str) and is_sha(f.get("head_sha"))
+                                               and all(isinstance(f.get(t), (str, type(None))) for t in ("rule", "change", "suggested_fix", "safe_placeholder")) for f in prior):
+        raise InputError("prior_late_blockers must be the late_blockers of the last round, unchanged")
+    if not isinstance(accepted, list) or not all(isinstance(i, str) for i in accepted):
+        raise InputError("accepted_late_blockers must be a list of late blocker ids")
+    return prior, accepted
 
 
 def _votes(arguments: dict) -> dict:
@@ -173,7 +174,7 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
     head = {**head, "config_version": _int(arguments.get("config_version", 0), "config_version", 0)}
     ballots_in = _panel(arguments.get("ballots") or [], "voter", VOTER, head_sha)
 
-    every_late = late_list(reviews, *late) if late is not None else []
+    every_late = late_list(reviews, head_sha, *late) if late is not None else []
 
     def answer(outcome: str, kind: str, send_backs: int, merged=(), ballots=(), kept=(), questions=(), reason=None) -> dict:
         brief = lambda items: [{k: m[k] for k in ("id", "severity", "file", "line", "section", "rule", "change", "safe_placeholder", "open_question", "raised_by", "kept_by") if k in m} | ({"suggested_fix": m["suggested_fix"]} if "rule" in m and "change" not in m and "suggested_fix" in m else {}) for m in items]
@@ -183,20 +184,25 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
             text = write(done, reviews, list(merged), list(ballots), reason)
             return {"outcome": outcome, "kind": kind, "send_backs": send_backs, "kept": brief(kept), "open_questions": brief(questions),
                     "late_blockers": sum(len(r["late_blockers"]) for r in reviews), "report": text, **why}
-        # Checked here, so no path of a round can approve while a late blocker waits for a person.
-        if outcome == "approve" and any(f["open"] for f in every_late):
-            outcome = done["outcome"] = "needs_human"
         carried = carried_questions(earlier[1], list(merged))
-        text = write(done, reviews, list(merged), list(ballots), reason, every_late, carried)
+        # One that the tally made an owner question is on that list instead, and holds nothing (process/review-loop.md).
+        questioned = {m["id"] for m in merged if m.get("late") and "open_question" in m}
+        shown = [f for f in every_late if f["id"] not in questioned]
+        text = write(done, reviews, list(merged), list(ballots), reason, shown, carried)
         asked = [{**q, "finding": m["finding"]} for q, m in zip(brief(questions), questions)]
         return {"outcome": outcome, "kind": kind, "send_backs": send_backs, "kept": brief(kept), "open_questions": asked + carried,
-                "late_blockers": every_late, "report": text, **why}
+                "late_blockers": shown, "report": text, **why}
 
     count = config["juror_count"]
     if sum(r["status"] in ("ok", "replaced") for r in reviews) != count or len(reviews) != count:
         return answer("review_error", "error", prior, reason=f"the round needs {count} usable juror reviews")
+    sent_back = late_as_kept(every_late)
     if not any(r["findings"] for r in reviews):
-        return answer("approve", "no_findings", prior)
+        if not sent_back:
+            return answer("approve", "no_findings", prior)
+        # Nothing to vote on, but a late blocker still sends the pull request back.
+        result = tally(sent_back, [], config, prior, *earlier)
+        return answer(result["outcome"], "tally", result["send_backs"], sent_back, (), result["kept"], result["open_questions"])
     merged = merge(reviews, arguments.get("groups"))
     ids = [m["id"] for m in merged]
     ballots = []
@@ -205,6 +211,7 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
         ballots.append({"voter": b["voter"], "status": status, "votes": parse_ballot(b, ids) if status in ("ok", "replaced") else []})
     if sum(b["status"] in ("ok", "replaced") for b in ballots) != count or len(ballots) != count:
         return answer("review_error", "error", prior, merged, ballots, reason=f"the round needs {count} usable ballots")
+    merged = [*merged, *sent_back]
     result = tally(merged, ballots, config, prior, *earlier)
     return answer(result["outcome"], "tally", result["send_backs"], merged, ballots, result["kept"], result["open_questions"])
 
@@ -275,7 +282,7 @@ def tools() -> list[dict]:
         },
         {
             "name": "tally_votes",
-            "description": "Merges the same reviews again, counts the pass 2 votes and returns the outcome (approve, send_back, close_rethink, needs_human or review_error) and the round report. Post the report unchanged: its last line is the verdict record the merge gate reads.",
+            "description": "Merges the same reviews again, counts the pass 2 votes and returns the outcome (approve, send_back, close_rethink or review_error) and the round report. Post the report unchanged: its last line is the verdict record the merge gate reads.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -290,8 +297,8 @@ def tools() -> list[dict]:
                     "ballots": BALLOTS,
                     "previous_kept": {"type": "array", "items": {"type": "object"}, "description": "Required from round 2 on: the kept list the last round returned. A kept finding that asks for the opposite change becomes an open question and costs no send-back."},
                     "prior_open_questions": {"type": "array", "items": {"type": "object", "properties": {"file": {"type": "string"}, "rule": {"type": "string"}}, "required": ["file"]}, "description": "The open_questions the last round returned, without those the owner has answered. They never send back again, and the report lists them until they are answered."},
-                    "prior_late_blockers": {"type": "array", "items": {"type": "object"}, "description": "Required from round 2 on: the late_blockers the last round returned, decided ones included."},
-                    "decided_late_blockers": {"type": "array", "items": {"type": "string"}, "description": "Ids of the late blockers a person decided on in a comment on the pull request. The merge gate checks that comment itself."},
+                    "prior_late_blockers": {"type": "array", "items": {"type": "object"}, "description": "Required from round 2 on: the late_blockers the last round returned, unchanged."},
+                    "accepted_late_blockers": {"type": "array", "items": {"type": "string"}, "description": "Ids of the late blockers a person accepted: accepted_late_blockers from the merge gate, unchanged. The gate reads the comment on GitHub again before a merge."},
                     "config": CONFIG,
                 },
                 "required": ["pr", "head_sha", "round", "reviews"],

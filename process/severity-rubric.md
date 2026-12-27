@@ -20,18 +20,21 @@ findings still not fixed, or a **blocker**.
 
 ## A blocker found late
 
-A blocker that a later round finds on an unchanged line is not voted on and is not a send-back. It **holds the pull
-request until a person decides**: the round answers `needs_human` instead of approving, every later round lists it, and
-the merge gate does not merge while it is open.
+A blocker that a later round finds on an unchanged line is not voted on. It **sends the pull request back to Cody like
+any kept blocker**: it counts as a send-back, Cody fixes it, and Rev reviews the new head. No person is asked, and nothing
+waits for one ([workflow.md](workflow.md#principle-the-fleet-checks-intent-it-does-not-gate-runtime-environments)).
 
-A person decides with a comment on the pull request whose first line is one of these:
+The merge gate does not merge the head it was found on. A new head that Rev approves clears it. At the round limit it
+closes the pull request for a rethink, as any kept blocker does (`max_retry_loops`,
+[workflow.md](workflow.md) step 12). When it names a file and rule whose question is already open, or asks for the
+opposite of the last round's change, it becomes an open question instead ([review-loop.md](review-loop.md)).
 
-- `late blocker: accept`: it does not hold this pull request. Say why below that line.
-- `late blocker: fix`: Cody fixes it. It holds until the head has changed and Rev approves the new head.
-
-The comment covers every late blocker reported before it. One reported afterwards needs its own. It counts when it comes
-from a person who may write to the repo and is neither the author nor the reviewer, and when Rev's approval comes after
-it. A comment from an agent never counts. The merge gate reads all of this from GitHub.
+**A shortcut, never needed.** A person can accept the blocker as it is, with a comment on the pull request whose first line
+is `late blocker: accept`. Say why below that line. It covers every late blocker reported before it, and counts only from a
+person who may write to the repo and is neither the author nor the reviewer. A comment from an agent never counts. The
+merge gate reads all of this from GitHub. The fleet then goes on by itself: the comment wakes Flo (`pr-comment`), the gate
+answers `late_blocker_accepted`, Flo asks Rev again, and Rev counts the same round without it. If Cody has pushed a fix
+by then, Rev reviews that head as usual.
 
 An epic with a late blocker still goes to the team for approval, because a person decides there anyway. The report lists
 it.

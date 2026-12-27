@@ -2043,7 +2043,7 @@
    }
   },
   {
-   "name": "a late blocker from an earlier round that nobody decided on holds",
+   "name": "a late blocker is fixed on a new head that Rev approved, with no person involved",
    "repo": "example/widget",
    "pr": 7,
    "github": {
@@ -2053,7 +2053,54 @@
        "login": "example-rev[bot]",
        "type": "Bot"
       },
-      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"2222222222222222222222222222222222222222\",\"round\":2,\"outcome\":\"needs_human\",\"kind\":\"tally\",\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"2222222222222222222222222222222222222222\",\"round\":2,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z"
+     }
+    ]
+   },
+   "expect": {
+    "merge": true,
+    "reason": "jury_approval",
+    "head_sha": "1111111111111111111111111111111111111111",
+    "approved_by": "example-rev[bot]"
+   }
+  },
+  {
+   "name": "a late blocker sent the head back and nothing changed since",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/issues/7/comments?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]",
+       "type": "Bot"
+      },
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":2,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z"
+     }
+    ],
+    "/repos/example/widget/pulls/7/reviews?per_page=100&page=1": []
+   },
+   "expect": {
+    "merge": false,
+    "reason": "no_approval"
+   }
+  },
+  {
+   "name": "an approval of the head where a late blocker is not fixed holds",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/issues/7/comments?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]",
+       "type": "Bot"
+      },
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":2,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
       "created_at": "2026-01-01T00:00:00Z",
       "updated_at": "2026-01-01T00:00:00Z"
      }
@@ -2061,7 +2108,7 @@
    },
    "expect": {
     "merge": false,
-    "reason": "late_blocker_needs_a_person"
+    "reason": "late_blocker_to_fix"
    }
   },
   {
@@ -2075,7 +2122,7 @@
        "login": "example-rev[bot]",
        "type": "Bot"
       },
-      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"2222222222222222222222222222222222222222\",\"round\":2,\"outcome\":\"needs_human\",\"kind\":\"tally\",\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":2,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
       "created_at": "2026-01-01T00:00:00Z",
       "updated_at": "2026-01-01T00:00:00Z"
      },
@@ -2089,9 +2136,6 @@
       "updated_at": "2026-01-01T12:00:00Z"
      }
     ],
-    "/repos/example/widget/collaborators/sam/permission": {
-     "permission": "write"
-    },
     "/repos/example/widget/pulls/7/reviews?per_page=100&page=1": [
      {
       "user": {
@@ -2100,17 +2144,20 @@
       "state": "APPROVED",
       "commit_id": "1111111111111111111111111111111111111111",
       "submitted_at": "2026-01-02T00:00:00Z",
-      "body": "ok\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":3,\"outcome\":\"approve\",\"kind\":\"tally\",\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->"
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":2,\"outcome\":\"approve\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->"
      }
-    ]
+    ],
+    "/repos/example/widget/collaborators/sam/permission": {
+     "permission": "write"
+    }
    },
    "expect": {
     "merge": false,
-    "reason": "late_blocker_needs_a_person"
+    "reason": "late_blocker_to_fix"
    }
   },
   {
-   "name": "a person accepted the late blocker before the approval",
+   "name": "a late blocker found again on the new head is not fixed",
    "repo": "example/widget",
    "pr": 7,
    "github": {
@@ -2120,7 +2167,38 @@
        "login": "example-rev[bot]",
        "type": "Bot"
       },
-      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"2222222222222222222222222222222222222222\",\"round\":2,\"outcome\":\"needs_human\",\"kind\":\"tally\",\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"2222222222222222222222222222222222222222\",\"round\":2,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z"
+     },
+     {
+      "user": {
+       "login": "example-rev[bot]",
+       "type": "Bot"
+      },
+      "body": "## Round 3 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":3,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
+      "created_at": "2026-01-01T12:00:00Z",
+      "updated_at": "2026-01-01T12:00:00Z"
+     }
+    ]
+   },
+   "expect": {
+    "merge": false,
+    "reason": "late_blocker_to_fix"
+   }
+  },
+  {
+   "name": "a person accepted the late blocker, so Rev is asked to count again",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/issues/7/comments?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]",
+       "type": "Bot"
+      },
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":2,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
       "created_at": "2026-01-01T00:00:00Z",
       "updated_at": "2026-01-01T00:00:00Z"
      },
@@ -2134,30 +2212,21 @@
       "updated_at": "2026-01-01T12:00:00Z"
      }
     ],
+    "/repos/example/widget/pulls/7/reviews?per_page=100&page=1": [],
     "/repos/example/widget/collaborators/sam/permission": {
      "permission": "write"
-    },
-    "/repos/example/widget/pulls/7/reviews?per_page=100&page=1": [
-     {
-      "user": {
-       "login": "example-rev[bot]"
-      },
-      "state": "APPROVED",
-      "commit_id": "1111111111111111111111111111111111111111",
-      "submitted_at": "2026-01-02T00:00:00Z",
-      "body": "ok\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":3,\"outcome\":\"approve\",\"kind\":\"tally\",\"late_blockers\":0,\"late_blocker_ids\":[\"aa\"]} -->"
-     }
-    ]
+    }
    },
    "expect": {
-    "merge": true,
-    "reason": "jury_approval",
-    "head_sha": "1111111111111111111111111111111111111111",
-    "approved_by": "example-rev[bot]"
+    "merge": false,
+    "reason": "late_blocker_accepted",
+    "accepted_late_blockers": [
+     "aa"
+    ]
    }
   },
   {
-   "name": "a person asked for a fix and the head changed since",
+   "name": "a person accepted it at the round limit, while the pull request is open",
    "repo": "example/widget",
    "pr": 7,
    "github": {
@@ -2167,7 +2236,7 @@
        "login": "example-rev[bot]",
        "type": "Bot"
       },
-      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"2222222222222222222222222222222222222222\",\"round\":2,\"outcome\":\"needs_human\",\"kind\":\"tally\",\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":2,\"outcome\":\"close_rethink\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
       "created_at": "2026-01-01T00:00:00Z",
       "updated_at": "2026-01-01T00:00:00Z"
      },
@@ -2176,9 +2245,106 @@
        "login": "sam",
        "type": "User"
       },
-      "body": "late blocker: fix",
+      "body": "late blocker: accept",
       "created_at": "2026-01-01T12:00:00Z",
       "updated_at": "2026-01-01T12:00:00Z"
+     }
+    ],
+    "/repos/example/widget/pulls/7/reviews?per_page=100&page=1": [],
+    "/repos/example/widget/collaborators/sam/permission": {
+     "permission": "write"
+    }
+   },
+   "expect": {
+    "merge": false,
+    "reason": "late_blocker_accepted",
+    "accepted_late_blockers": [
+     "aa"
+    ]
+   }
+  },
+  {
+   "name": "a person accepted it after an approval of an older head",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/issues/7/comments?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]",
+       "type": "Bot"
+      },
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":2,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z"
+     },
+     {
+      "user": {
+       "login": "sam",
+       "type": "User"
+      },
+      "body": "late blocker: accept",
+      "created_at": "2026-01-01T12:00:00Z",
+      "updated_at": "2026-01-01T12:00:00Z"
+     }
+    ],
+    "/repos/example/widget/pulls/7/reviews?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]"
+      },
+      "state": "APPROVED",
+      "commit_id": "2222222222222222222222222222222222222222",
+      "submitted_at": "2026-01-02T00:00:00Z",
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"2222222222222222222222222222222222222222\",\"round\":2,\"outcome\":\"approve\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":0,\"late_blocker_ids\":[]} -->"
+     }
+    ],
+    "/repos/example/widget/collaborators/sam/permission": {
+     "permission": "write"
+    }
+   },
+   "expect": {
+    "merge": false,
+    "reason": "late_blocker_accepted",
+    "accepted_late_blockers": [
+     "aa"
+    ]
+   }
+  },
+  {
+   "name": "Rev approved after a person accepted the late blocker",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/issues/7/comments?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]",
+       "type": "Bot"
+      },
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":2,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z"
+     },
+     {
+      "user": {
+       "login": "sam",
+       "type": "User"
+      },
+      "body": "late blocker: accept",
+      "created_at": "2026-01-01T12:00:00Z",
+      "updated_at": "2026-01-01T12:00:00Z"
+     }
+    ],
+    "/repos/example/widget/pulls/7/reviews?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]"
+      },
+      "state": "APPROVED",
+      "commit_id": "1111111111111111111111111111111111111111",
+      "submitted_at": "2026-01-02T00:00:00Z",
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":2,\"outcome\":\"approve\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":0,\"late_blocker_ids\":[\"aa\"]} -->"
      }
     ],
     "/repos/example/widget/collaborators/sam/permission": {
@@ -2193,7 +2359,7 @@
    }
   },
   {
-   "name": "a person asked for a fix and the head is still the same",
+   "name": "an accepted late blocker does not hide a kept bug of the same round",
    "repo": "example/widget",
    "pr": 7,
    "github": {
@@ -2203,7 +2369,153 @@
        "login": "example-rev[bot]",
        "type": "Bot"
       },
-      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":2,\"outcome\":\"needs_human\",\"kind\":\"tally\",\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":2,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[{\"id\":\"m1\",\"severity\":\"bug\"}],\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z"
+     },
+     {
+      "user": {
+       "login": "sam",
+       "type": "User"
+      },
+      "body": "late blocker: accept",
+      "created_at": "2026-01-01T12:00:00Z",
+      "updated_at": "2026-01-01T12:00:00Z"
+     }
+    ],
+    "/repos/example/widget/pulls/7/reviews?per_page=100&page=1": [],
+    "/repos/example/widget/collaborators/sam/permission": {
+     "permission": "write"
+    }
+   },
+   "expect": {
+    "merge": false,
+    "reason": "no_approval"
+   }
+  },
+  {
+   "name": "an acceptance written before the late blocker was found does not cover it",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/issues/7/comments?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "sam",
+       "type": "User"
+      },
+      "body": "late blocker: accept",
+      "created_at": "2025-12-31T00:00:00Z",
+      "updated_at": "2025-12-31T00:00:00Z"
+     },
+     {
+      "user": {
+       "login": "example-rev[bot]",
+       "type": "Bot"
+      },
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":2,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z"
+     }
+    ],
+    "/repos/example/widget/collaborators/sam/permission": {
+     "permission": "write"
+    }
+   },
+   "expect": {
+    "merge": false,
+    "reason": "late_blocker_to_fix"
+   }
+  },
+  {
+   "name": "a second late blocker is not covered by an earlier acceptance",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/issues/7/comments?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]",
+       "type": "Bot"
+      },
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":2,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z"
+     },
+     {
+      "user": {
+       "login": "sam",
+       "type": "User"
+      },
+      "body": "late blocker: accept",
+      "created_at": "2026-01-01T06:00:00Z",
+      "updated_at": "2026-01-01T06:00:00Z"
+     },
+     {
+      "user": {
+       "login": "example-rev[bot]",
+       "type": "Bot"
+      },
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":2,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":2,\"late_blocker_ids\":[\"aa\",\"bb\"]} -->",
+      "created_at": "2026-01-01T12:00:00Z",
+      "updated_at": "2026-01-01T12:00:00Z"
+     }
+    ],
+    "/repos/example/widget/collaborators/sam/permission": {
+     "permission": "write"
+    }
+   },
+   "expect": {
+    "merge": false,
+    "reason": "late_blocker_to_fix"
+   }
+  },
+  {
+   "name": "an acceptance written after the approval does not make that approval count",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/issues/7/comments?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]",
+       "type": "Bot"
+      },
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":2,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z"
+     },
+     {
+      "user": {
+       "login": "sam",
+       "type": "User"
+      },
+      "body": "late blocker: accept",
+      "created_at": "2026-01-03T00:00:00Z",
+      "updated_at": "2026-01-03T00:00:00Z"
+     }
+    ],
+    "/repos/example/widget/collaborators/sam/permission": {
+     "permission": "write"
+    }
+   },
+   "expect": {
+    "merge": false,
+    "reason": "late_blocker_to_fix"
+   }
+  },
+  {
+   "name": "an old comment that asks for a fix does nothing",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/issues/7/comments?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]",
+       "type": "Bot"
+      },
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":2,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
       "created_at": "2026-01-01T00:00:00Z",
       "updated_at": "2026-01-01T00:00:00Z"
      },
@@ -2227,41 +2539,7 @@
    }
   },
   {
-   "name": "a decision made before the late blocker was found does not cover it",
-   "repo": "example/widget",
-   "pr": 7,
-   "github": {
-    "/repos/example/widget/issues/7/comments?per_page=100&page=1": [
-     {
-      "user": {
-       "login": "sam",
-       "type": "User"
-      },
-      "body": "late blocker: accept",
-      "created_at": "2025-12-31T00:00:00Z",
-      "updated_at": "2025-12-31T00:00:00Z"
-     },
-     {
-      "user": {
-       "login": "example-rev[bot]",
-       "type": "Bot"
-      },
-      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"2222222222222222222222222222222222222222\",\"round\":2,\"outcome\":\"needs_human\",\"kind\":\"tally\",\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
-      "created_at": "2026-01-01T00:00:00Z",
-      "updated_at": "2026-01-01T00:00:00Z"
-     }
-    ],
-    "/repos/example/widget/collaborators/sam/permission": {
-     "permission": "write"
-    }
-   },
-   "expect": {
-    "merge": false,
-    "reason": "late_blocker_needs_a_person"
-   }
-  },
-  {
-   "name": "a second late blocker needs its own decision",
+   "name": "an old comment that asks for a fix does not hold a fixed head",
    "repo": "example/widget",
    "pr": 7,
    "github": {
@@ -2271,84 +2549,7 @@
        "login": "example-rev[bot]",
        "type": "Bot"
       },
-      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"2222222222222222222222222222222222222222\",\"round\":2,\"outcome\":\"needs_human\",\"kind\":\"tally\",\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
-      "created_at": "2026-01-01T00:00:00Z",
-      "updated_at": "2026-01-01T00:00:00Z"
-     },
-     {
-      "user": {
-       "login": "sam",
-       "type": "User"
-      },
-      "body": "late blocker: accept",
-      "created_at": "2026-01-01T06:00:00Z",
-      "updated_at": "2026-01-01T06:00:00Z"
-     },
-     {
-      "user": {
-       "login": "example-rev[bot]",
-       "type": "Bot"
-      },
-      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"2222222222222222222222222222222222222222\",\"round\":2,\"outcome\":\"needs_human\",\"kind\":\"tally\",\"late_blockers\":1,\"late_blocker_ids\":[\"aa\",\"bb\"]} -->",
-      "created_at": "2026-01-01T12:00:00Z",
-      "updated_at": "2026-01-01T12:00:00Z"
-     }
-    ],
-    "/repos/example/widget/collaborators/sam/permission": {
-     "permission": "write"
-    }
-   },
-   "expect": {
-    "merge": false,
-    "reason": "late_blocker_needs_a_person"
-   }
-  },
-  {
-   "name": "a decision made after the approval does not count",
-   "repo": "example/widget",
-   "pr": 7,
-   "github": {
-    "/repos/example/widget/issues/7/comments?per_page=100&page=1": [
-     {
-      "user": {
-       "login": "example-rev[bot]",
-       "type": "Bot"
-      },
-      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"2222222222222222222222222222222222222222\",\"round\":2,\"outcome\":\"needs_human\",\"kind\":\"tally\",\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
-      "created_at": "2026-01-01T00:00:00Z",
-      "updated_at": "2026-01-01T00:00:00Z"
-     },
-     {
-      "user": {
-       "login": "sam",
-       "type": "User"
-      },
-      "body": "late blocker: accept",
-      "created_at": "2026-01-03T00:00:00Z",
-      "updated_at": "2026-01-03T00:00:00Z"
-     }
-    ],
-    "/repos/example/widget/collaborators/sam/permission": {
-     "permission": "write"
-    }
-   },
-   "expect": {
-    "merge": false,
-    "reason": "late_blocker_needs_a_person"
-   }
-  },
-  {
-   "name": "the last decision counts",
-   "repo": "example/widget",
-   "pr": 7,
-   "github": {
-    "/repos/example/widget/issues/7/comments?per_page=100&page=1": [
-     {
-      "user": {
-       "login": "example-rev[bot]",
-       "type": "Bot"
-      },
-      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":2,\"outcome\":\"needs_human\",\"kind\":\"tally\",\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"2222222222222222222222222222222222222222\",\"round\":2,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
       "created_at": "2026-01-01T00:00:00Z",
       "updated_at": "2026-01-01T00:00:00Z"
      },
@@ -2358,15 +2559,6 @@
        "type": "User"
       },
       "body": "late blocker: fix",
-      "created_at": "2026-01-01T06:00:00Z",
-      "updated_at": "2026-01-01T06:00:00Z"
-     },
-     {
-      "user": {
-       "login": "sam",
-       "type": "User"
-      },
-      "body": "late blocker: accept",
       "created_at": "2026-01-01T12:00:00Z",
       "updated_at": "2026-01-01T12:00:00Z"
      }
@@ -2383,7 +2575,7 @@
    }
   },
   {
-   "name": "an agent cannot decide on a late blocker",
+   "name": "an old comment that asks for a fix does not take an acceptance back",
    "repo": "example/widget",
    "pr": 7,
    "github": {
@@ -2393,7 +2585,131 @@
        "login": "example-rev[bot]",
        "type": "Bot"
       },
-      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"2222222222222222222222222222222222222222\",\"round\":2,\"outcome\":\"needs_human\",\"kind\":\"tally\",\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":2,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z"
+     },
+     {
+      "user": {
+       "login": "sam",
+       "type": "User"
+      },
+      "body": "late blocker: accept",
+      "created_at": "2026-01-01T06:00:00Z",
+      "updated_at": "2026-01-01T06:00:00Z"
+     },
+     {
+      "user": {
+       "login": "sam",
+       "type": "User"
+      },
+      "body": "late blocker: fix",
+      "created_at": "2026-01-01T12:00:00Z",
+      "updated_at": "2026-01-01T12:00:00Z"
+     }
+    ],
+    "/repos/example/widget/pulls/7/reviews?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]"
+      },
+      "state": "APPROVED",
+      "commit_id": "1111111111111111111111111111111111111111",
+      "submitted_at": "2026-01-02T00:00:00Z",
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":2,\"outcome\":\"approve\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":0,\"late_blocker_ids\":[\"aa\"]} -->"
+     }
+    ],
+    "/repos/example/widget/collaborators/sam/permission": {
+     "permission": "write"
+    }
+   },
+   "expect": {
+    "merge": true,
+    "reason": "jury_approval",
+    "head_sha": "1111111111111111111111111111111111111111",
+    "approved_by": "example-rev[bot]"
+   }
+  },
+  {
+   "name": "an agent, the author and the reviewer cannot accept a late blocker",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/issues/7/comments?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]",
+       "type": "Bot"
+      },
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":2,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z"
+     },
+     {
+      "user": {
+       "login": "example-flow[bot]",
+       "type": "Bot"
+      },
+      "body": "late blocker: accept",
+      "created_at": "2026-01-01T12:00:00Z",
+      "updated_at": "2026-01-01T12:00:00Z"
+     },
+     {
+      "user": {
+       "login": "sam",
+       "type": "User"
+      },
+      "body": "late blocker: accept",
+      "created_at": "2026-01-01T12:00:00Z",
+      "updated_at": "2026-01-01T12:00:00Z",
+      "performed_via_github_app": {
+       "slug": "x"
+      }
+     },
+     {
+      "user": {
+       "login": "example-rev[bot]",
+       "type": "User"
+      },
+      "body": "late blocker: accept",
+      "created_at": "2026-01-01T12:00:00Z",
+      "updated_at": "2026-01-01T12:00:00Z"
+     },
+     {
+      "user": {
+       "login": "example-cody[bot]",
+       "type": "User"
+      },
+      "body": "late blocker: accept",
+      "created_at": "2026-01-01T12:00:00Z",
+      "updated_at": "2026-01-01T12:00:00Z"
+     }
+    ],
+    "/repos/example/widget/pulls/7/reviews?per_page=100&page=1": [],
+    "/repos/example/widget/collaborators/sam/permission": {
+     "permission": "write"
+    },
+    "/repos/example/widget/collaborators/example-flow%5Bbot%5D/permission": {
+     "permission": "write"
+    }
+   },
+   "expect": {
+    "merge": false,
+    "reason": "no_approval"
+   }
+  },
+  {
+   "name": "an approval after only an agent, the author and the reviewer accepted holds",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/issues/7/comments?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]",
+       "type": "Bot"
+      },
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":2,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
       "created_at": "2026-01-01T00:00:00Z",
       "updated_at": "2026-01-01T00:00:00Z"
      },
@@ -2446,11 +2762,11 @@
    },
    "expect": {
     "merge": false,
-    "reason": "late_blocker_needs_a_person"
+    "reason": "late_blocker_to_fix"
    }
   },
   {
-   "name": "somebody who may not write to the repo cannot decide on a late blocker",
+   "name": "somebody who may not write to the repo cannot accept a late blocker",
    "repo": "example/widget",
    "pr": 7,
    "github": {
@@ -2460,7 +2776,7 @@
        "login": "example-rev[bot]",
        "type": "Bot"
       },
-      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"2222222222222222222222222222222222222222\",\"round\":2,\"outcome\":\"needs_human\",\"kind\":\"tally\",\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":2,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
       "created_at": "2026-01-01T00:00:00Z",
       "updated_at": "2026-01-01T00:00:00Z"
      },
@@ -2489,11 +2805,11 @@
    },
    "expect": {
     "merge": false,
-    "reason": "late_blocker_needs_a_person"
+    "reason": "late_blocker_to_fix"
    }
   },
   {
-   "name": "a comment that only mentions a late blocker is no decision",
+   "name": "a comment that only mentions accepting is no acceptance",
    "repo": "example/widget",
    "pr": 7,
    "github": {
@@ -2503,7 +2819,7 @@
        "login": "example-rev[bot]",
        "type": "Bot"
       },
-      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"2222222222222222222222222222222222222222\",\"round\":2,\"outcome\":\"needs_human\",\"kind\":\"tally\",\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":2,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
       "created_at": "2026-01-01T00:00:00Z",
       "updated_at": "2026-01-01T00:00:00Z"
      },
@@ -2532,7 +2848,7 @@
    },
    "expect": {
     "merge": false,
-    "reason": "late_blocker_needs_a_person"
+    "reason": "late_blocker_to_fix"
    }
   },
   {
@@ -2546,7 +2862,7 @@
        "login": "sam",
        "type": "User"
       },
-      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"2222222222222222222222222222222222222222\",\"round\":2,\"outcome\":\"needs_human\",\"kind\":\"tally\",\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":2,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
       "created_at": "2026-01-01T00:00:00Z",
       "updated_at": "2026-01-01T00:00:00Z"
      }

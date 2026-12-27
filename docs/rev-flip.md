@@ -76,15 +76,16 @@ Reference implementation of the round: `skills/review/` and `skills/tally/`.
    - Contradiction: a kept finding that asks for the opposite of the last round's change, for the same file and rule,
      becomes an open question with its safe placeholder. It is not a send-back and is not counted as one, and neither
      is a later finding on a question that is already open (`process/review-loop.md`). Pull requests only, not epics.
-   - Late blocker: when the round is clean but a late blocker has no decision by a person, the outcome is `needs_human`
-     instead of `approve`, and Rev posts the report as a comment (`process/severity-rubric.md`, "A blocker found late").
+   - Late blocker: counted as a kept blocker without a vote, so it sends the pull request back, or closes it at the round
+     limit (`process/severity-rubric.md`, "A blocker found late").
    - Incomplete panel: `review-error`, no approval and no send-back.
 9. **Later rounds.** Round 2 and later give jurors the previous kept findings and a list of the lines changed since the
    previously reviewed head, and ask them to review only those. A new finding on an unchanged line is refused unless it is a kept finding still not
-   fixed. A **blocker** found there does not fail the round: it is neither voted on nor counted as a send-back,
-   and it holds the pull request until a person decides. Each one has an id made from its place and text. A later round is
-   given the earlier ones (`prior_late_blockers`), lists them in its report and names them in its record, whether decided
-   or not. The questions still open for the owner are carried in the same way (`prior_open_questions`).
+   fixed. A **blocker** found there does not fail the round: it is not voted on, and it
+   sends the pull request back like a kept one. It is in the round's `kept` list, so the next round checks the fix. Each one
+   has an id made from its place and text. A round is given the last round's late blockers (`prior_late_blockers`) and names in
+   its report and record those of the head it reviews, accepted ones included: a second round on the same head is not clean
+   only because the jurors no longer mention one. The questions still open for the owner are carried in the same way (`prior_open_questions`).
 10. **Head check.** If the head moved during the round, the verdict is discarded and a new round starts.
 
 `juror_count: 0`: Rev reviews alone at `rev_model_tier`. Thresholds do not apply.
@@ -95,7 +96,7 @@ The round report is Markdown for people plus one machine-readable marker the mer
 
 ```html
 <!-- fleet-verdict {"v":1,"pr":12,"head_sha":"<40 hex>","round":2,"config_version":7,
-  "outcome":"approve|send_back|review_error|needs_split|close_rethink|needs_human",
+  "outcome":"approve|send_back|review_error|needs_split|close_rethink",
   "kind":"no_findings|tally",
   "open_questions":0,
   "jurors":[{"id":"juror-1","pass":1,"status":"ok|timeout|invalid|replaced"}],
@@ -123,9 +124,12 @@ GitHub through `access/`: the author, the reviews, the head, the comments and th
 with the head to merge, or a reason to hold. It holds when the latest review by the reviewer is not an approval of the
 current head, when that approval does not carry the one record described above, when the reviewer wrote the pull
 request, when Rev posted another verdict for the same head later, or when a required check is not green.
-It also holds when any record Rev posted on the pull request names a late blocker that a person has not decided on before
-the approval. It reads that decision, and whether the person may write to the repo, from GitHub, and takes no one's word
-for it.
+It also holds (`late_blocker_to_fix`) when a record Rev posted for the current head names a late blocker, unless a person
+accepted it before the approval. It reads that comment, and whether the person may write to the repo, from GitHub, and
+takes no one's word for it. A late blocker of an earlier head holds nothing: the approved head was reviewed since.
+When a person has accepted every late blocker of a head that was sent back for nothing else, it answers
+`late_blocker_accepted` with their ids. Flo hands the pull request to Rev again with those ids, and Rev counts the same round
+once more. Nobody has to ask for that, and no step waits for an acceptance.
 
 - **Who counts as the reviewer** is the instance setting `FLEET_REVIEWER_LOGIN`, or `review.reviewer_login` in
   `sdlc.yaml` on the default branch, for example `acme-rev[bot]`. With neither, the gate holds.

@@ -163,7 +163,8 @@ def _placeholder(finding: dict, prior: dict | None = None) -> str:
 def tally(merged: list[dict], ballots: list[dict], config: dict, prior_send_backs: int, previous_kept=(), prior_open_questions=()) -> dict:
     """`merged` gets kept_by, and open_question where a finding waits for the owner (process/review-loop.md).
 
-    Every ballot given counts; the caller has checked that the panel is full.
+    Every ballot given counts; the caller has checked that the panel is full. A blocker found late has no vote: it counts
+    as kept, so one is enough to send the pull request back (process/severity-rubric.md).
     """
     kept = []
 
@@ -173,7 +174,7 @@ def tally(merged: list[dict], ballots: list[dict], config: dict, prior_send_back
 
     for m in merged:
         m["kept_by"] = [b["voter"] for b in ballots if any(v["finding_id"] == m["id"] and v["vote"] == "keep" for v in b["votes"])]
-        if m["severity"] in ("blocker", "bug") and len(m["kept_by"]) >= max(1, min(config["keep_threshold"][m["severity"]], len(ballots))):
+        if m["severity"] in ("blocker", "bug") and (m.get("late") or len(m["kept_by"]) >= max(1, min(config["keep_threshold"][m["severity"]], len(ballots)))):
             prior = next((p for p in previous_kept if _contradicts(p, m)), None)
             if any(q.get("rule") and q["file"] == m["file"] and q["rule"] == m.get("rule") for q in prior_open_questions):
                 ask(m, "already-open")
@@ -195,18 +196,28 @@ def tally(merged: list[dict], ballots: list[dict], config: dict, prior_send_back
 
 
 def late_id(f: dict) -> str:
-    """The same blocker at the same place has the same id in every round, so one decision by a person covers it."""
+    """The same blocker at the same place has the same id in every round, so one acceptance by a person covers it."""
     said = f"{f['file']}\n{int(f['line'])}\n{one_line(f['finding'])}"
     return hashlib.sha256(said.encode("utf-16", "surrogatepass").decode("utf-16", "replace").encode("utf-8")).hexdigest()[:12]
 
 
-def late_list(reviews: list[dict], prior=(), decided=()) -> list[dict]:
-    """This round's late blockers and the earlier rounds', each once. `decided` names those a person has decided on."""
+def late_list(reviews: list[dict], head_sha: str, prior=(), accepted=()) -> list[dict]:
+    """The late blockers of this head, each once: this round's, and those an earlier round found on the same head.
+
+    One found on another head went back to Cody with the kept findings, so this round's jurors check the fix.
+    """
     out: dict[str, dict] = {}
-    for f, by in [(f, r["juror"]) for r in reviews for f in r.get("late_blockers") or []] + [(f, "an earlier round") for f in prior]:
+    for f, by in [(f, r["juror"]) for r in reviews for f in r.get("late_blockers") or []] + [(f, "an earlier round") for f in prior if f["head_sha"] == head_sha]:
         fid = late_id(f)
-        out.setdefault(fid, {"id": fid, "file": f["file"], "line": int(f["line"]), "finding": f["finding"], "raised_by": by, "open": fid not in decided})
+        said = {k: f[k] for k in ("suggested_fix", "rule", "change", "safe_placeholder") if f.get(k) is not None}
+        out.setdefault(fid, {"id": fid, "file": f["file"], "line": int(f["line"]), "finding": f["finding"], **said, "head_sha": head_sha, "raised_by": by, "open": fid not in accepted})
     return list(out.values())
+
+
+def late_as_kept(late: list[dict]) -> list[dict]:
+    """The open ones as findings the tally counts as kept: the same send-back, round limit and owner questions as any kept blocker."""
+    return [{**{k: v for k, v in f.items() if k not in ("head_sha", "open")}, "severity": "blocker", "source_ids": [], "raised_by": [f["raised_by"]], "late": True}
+            for f in late if f["open"]]
 
 
 def carried_questions(prior, merged: list[dict]) -> list[dict]:
@@ -238,9 +249,10 @@ def _body(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dic
         lines += [f"  - {f['severity']} {_line(f)}" for f in r["findings"]]
     if head["kind"] == "no_findings":
         lines += ["", "All juror reviews found nothing. No vote ran."]
-    elif merged:
+    elif listed := [m for m in merged if not m.get("late") or "open_question" in m]:
+        # A late blocker has its own part of the report, unless it became a question for the owner.
         lines += ["", "### Merged findings", ""]
-        for m in merged:
+        for m in listed:
             votes = [f"{b['voter']}={v['vote']}" for b in ballots for v in b["votes"] if v["finding_id"] == m["id"]]
             lines += [f"- {m['id']} {m['severity']} {_line(m)}", f"  - raised by: {', '.join(m['raised_by'])}",
                       f"  - votes: {', '.join(votes) or 'none'}", f"  - kept by: {', '.join(m.get('kept_by') or []) or 'nobody'}"]
@@ -256,8 +268,8 @@ def _body(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dic
             lines.append(f"- {one_line(place)}{' (' + one_line(q['rule']) + ')' if q.get('rule') else ''}{said}; placeholder: {one_line(redact(held, at))}")
     if late_all is not None:
         if late_all:
-            lines += ["", "### Late blockers", "", "Found on lines the round did not change. Not voted on and not counted as a send-back. A person decides on each; the pull request is not approved while one is open.", ""]
-            lines += [f"- {f['id']} ({'open' if f['open'] else 'decided'}) {f['raised_by']}: {_line(f)}" for f in late_all]
+            lines += ["", "### Late blockers", "", "Found on lines the round did not change, so not voted on. An open one sends the pull request back to Cody like any kept blocker. A person who may write to the repo can comment `late blocker: accept` instead; nothing waits for that.", ""]
+            lines += [f"- {f['id']} ({'open' if f['open'] else 'accepted'}) {f['raised_by']}: {_line(f)}" for f in late_all]
         return "\n".join(lines)
     late = [f"- {r['juror']}: {_line(f)}" for r in reviews for f in r.get("late_blockers") or []]
     if late:
