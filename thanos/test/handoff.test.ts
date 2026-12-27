@@ -100,6 +100,8 @@ test('the packed deploy tool is the same bytes every time and deploys a pull req
   writeFileSync(join(bin, 'aws'), `#!/bin/bash
 echo "$*" >> ${dir}/aws.log
 case "$*" in
+  "s3api get-object"*) if [ -f ${dir}/turn.json ]; then cp ${dir}/turn.json "$7"; echo '{"ETag":"\\"1\\""}'; else echo 'An error occurred (NoSuchKey)' >&2; exit 254; fi ;;
+  "s3api put-object"*) cp "$8" ${dir}/turn.json; echo '{}' ;;
   "codebuild batch-get-builds"*) cat ${dir}/build.json ;;
   "s3 cp s3://bcl-notes-test-fleet-state/untrusted-builds/"*) cp ${zip.file} "$4" ;;
   "s3 cp "*) cp "$3" ${dir}/published.json ;;
@@ -117,7 +119,7 @@ esac
   await writeEnvironment(state, { ...env, credentialRef: 'keymaster:thanos/aws-role' });
   await writeInfra(state, { product: 'notes', environment: 'test', cloud: 'aws', stack: 'database-website', resources: [{ kind: 'x', name: 'y' }], appliedAt: new Date().toISOString() });
   try {
-    const child = spawn(process.execPath, [join(dir, 'tool', 'thanos', 'cli.ts'), 'deploy-build', '--product', 'notes', '--build-id', BUILD_ID, '--build-project', want.project, '--repo', want.repo, '--branch', 'main', '--allow-real-cloud'],
+    const child = spawn(process.execPath, [join(dir, 'tool', 'thanos', 'cli.ts'), 'deploy-build', '--product', 'notes', '--build-id', BUILD_ID, '--build-project', want.project, '--repo', want.repo, '--branch', 'main', '--take-turn', '--allow-real-cloud'],
       { cwd: dir, env: { PATH: bin + ':' + process.env.PATH, BCL_FLEET_STATE_DIR: state, CODEBUILD_BUILD_ID: 'bcl-notes-test-deploy:1' } });
     let stdout = ''; let stderr = '';
     child.stdout.on('data', (d) => { stdout += d; }); child.stderr.on('data', (d) => { stderr += d; });
@@ -131,6 +133,9 @@ esac
     const published = JSON.parse(readFileSync(join(dir, 'published.json'), 'utf8')) as Record<string, unknown>;
     assert.deepEqual([published.product, published.environment, published.status, published.url, published.sha], ['notes', 'test', 'deployed', 'http://127.0.0.1:8080/', SHA]);
     assert.ok(log.includes('s3://bcl-notes-test-fleet-state/environments/notes/deployments/test.json'));
+    assert.ok(log.includes('s3api put-object --bucket bcl-notes-test-fleet-state --key turns/test.json'), 'it took its turn');
+    const turn = JSON.parse(readFileSync(join(dir, 'turn.json'), 'utf8')) as { phase: string; holder: unknown };
+    assert.deepEqual([turn.phase, turn.holder], ['testing', { pr: 7, sha: SHA }]);
     assert.ok(!existsSync(join(dir, 'tool', 'portal')));
   } finally { app.close(); }
 });

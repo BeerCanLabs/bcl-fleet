@@ -373,6 +373,33 @@ The record holds the URL, never a database password. A failed deploy is recorded
 the reason, so Tessa never tests a stale or broken environment as if it were the new build. The record is also
 posted on the pull request as a commit status and a comment by Thanos's GitHub App (section 4b).
 
+A CI/CD job writes the record to the state bucket, and only that one file. `node thanos/cli.ts deployment --product
+<id> --refresh` brings it to the state directory of the machine where Tessa runs.
+
+### 5a. Pull requests take turns
+
+A product has one test environment, and Tessa refuses a version that is not the pull request's head. So a version
+keeps the environment while she tests it, and other versions wait.
+
+- A **turn** is a small record in the product's state bucket, `turns/<environment>.json`: the pull request, the head
+  commit, and when the turn ends. Every write names the version of the record it replaces (S3 `If-Match` /
+  `If-None-Match`, Cloud Storage generation match), and the bucket refuses it if another machine wrote first. There is
+  no lock on any machine. A record that cannot be read is an error, never "free".
+- The CI/CD deploy jobs use `deploy ... --take-turn`. They wait up to 120 minutes (`--wait-minutes`), then report on
+  the pull request who has the environment. A waiting version whose pull request has moved on or closed gives up.
+  Who goes next is not ordered: it is the first to look after the environment is free.
+- While a version is being deployed nobody can take the environment, not even a newer commit of the same pull request.
+  Once it is up, its turn lasts 60 minutes (`--turn-minutes`), and a newer commit of the **same** pull request may
+  replace it, because Tessa would refuse the old one anyway.
+- A turn ends when QA releases it: `node thanos/cli.ts turn release --product <id> --pr <n> --sha <head>`. Only the
+  turn of exactly that pull request and commit is released. Otherwise it ends at its expiry. A failed deploy, and a
+  deploy of the configured branch, give the environment back at once.
+- The deployment record has `turn.expiresAt`, so QA can see how long it has.
+- `deploy` without `--take-turn` refuses to replace a version under test, unless `--ignore-turn` is given.
+- `node thanos/cli.ts turn show --product <id>` says who has the environment.
+
+On AWS a waiting deploy job is billed as build time, about $0.30 an hour for the small build machine.
+
 ## 6. How Tessa picks up that URL
 
 `node qa/src/environment-cli.ts --product <product> --story <story.md> --repo <org/repo> --pr <n> --head-sha <sha>`

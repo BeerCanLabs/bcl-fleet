@@ -135,3 +135,16 @@ export async function pullsForCommit(repo: string, sha: string, env: NodeJS.Proc
     .map((x) => Number(x.number));
   return { prs, detail: prs.length + ' open pull request(s) have commit ' + sha.slice(0, 12) + ' as their head' };
 }
+
+/** Why a commit of a pull request is no longer worth deploying, or undefined when it is the head or GitHub does not say. */
+export async function pullMovedOn(repo: string, pr: number, sha: string, env: NodeJS.ProcessEnv = process.env): Promise<string | undefined> {
+  try {
+    const auth = await thanosGitHubToken(repo, env);
+    if (!auth.token) return undefined;
+    const r = await gh(apiBase(env), auth.token, 'GET', '/repos/' + repo + '/pulls/' + pr);
+    if (r.status !== 200) return undefined;
+    if (r.body?.state === 'closed') return 'pull request #' + pr + ' is closed';
+    const head = r.body?.head?.sha;
+    return typeof head === 'string' && head.toLowerCase() !== sha ? 'pull request #' + pr + ' has moved on to ' + head.slice(0, 12) : undefined;
+  } catch { return undefined; }
+}

@@ -11,6 +11,8 @@ node thanos/cli.ts plan --product notes           # dry run: what would be creat
 node thanos/cli.ts apply --product notes          # create (aws/gcp also need --allow-real-cloud)
 node thanos/cli.ts deploy --product notes --sha <40 hex> --build-dir thanos/sample-product
 node thanos/cli.ts deployment --product notes     # the recorded test environment
+node thanos/cli.ts turn show --product notes      # which version has the test environment
+node thanos/cli.ts turn release --product notes --pr 7 --sha <40 hex>   # QA has finished with it
 node thanos/cli.ts cicd --product notes           # CodeBuild build and deploy specs (AWS) or cloudbuild.yaml (GCP)
 node thanos/cli.ts cicd --product notes --create [--repo <owner/repo>] [--allow-real-cloud]   # create the CI/CD job and its permissions
 node thanos/cli.ts cicd --product notes --status  # does the CI/CD job exist?

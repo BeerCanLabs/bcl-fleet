@@ -66,6 +66,8 @@ export interface DeploymentRecord {
   reason?: string;
   deployedAt: string;
   database?: { engine: string; reachable: boolean };
+  /** Until when this version keeps the test environment for QA (section 5a), when it was deployed in a turn. */
+  turn?: { expiresAt: string };
 }
 
 const SLUG = /^[a-z0-9][a-z0-9-]{0,40}$/;

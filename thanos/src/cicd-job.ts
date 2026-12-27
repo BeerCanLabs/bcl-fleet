@@ -213,6 +213,8 @@ async function createAwsJobs(stateDir: string, env: EnvironmentRecord, opts: { r
         ] : [],
       },
       serviceRole: roleArn(n.codebuildRole),
+      // Long enough to wait for the test environment (section 5a) and then deploy.
+      timeoutInMinutes: 240,
     }, Boolean(oldDeploy));
   if (err) return failed(err);
 
