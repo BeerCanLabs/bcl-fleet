@@ -143,7 +143,7 @@ test('300 random rounds: the Python tally gives the merge, the outcome and the r
     const round = pick([1, 1, 2]);
     const prior = pick([0, 1, 2, 3]);
     // At line 200, outside every round's range, so it decides contradictions and never the scope.
-    const previous_kept = round > 1 ? [1, 2].map((id) => ({ ...finding(), id: `m${id}`, line: 200, source_ids: ['s'], raised_by: ['juror-1'] })) : [];
+    const previous_kept = round > 1 ? [1, 2, 3, 4].map((id) => ({ ...finding(), rule: pick(['auth.health', 'tally']), ...maybe('change', ['require-auth', 'allow', 'deny']), id: `m${id}`, line: 200, source_ids: ['s'], raised_by: ['juror-1'] })) : [];
     const prior_open_questions = chance(0.3) ? [{ file: 'a.ts', rule: 'tally' }] : [];
     const ballots: Array<{ voter: string; votes: Array<{ finding_id: string; vote: string }> }> = [];
     const result = await runRound({
