@@ -201,6 +201,42 @@ export async function runPinCheckOnGitHub(get: GitHubGet, repo: string, pr: numb
   return result;
 }
 
+/** A person's decision on the late blockers of a pull request: the first line of a comment (process/severity-rubric.md). */
+const LATE_DECISION = /^[ \t]*late blockers?:[ \t]*(accept|fix)(?![A-Za-z0-9_-])/i;
+
+/**
+ * Why a late blocker holds the pull request, or null. Every record Rev posted here counts, whatever its head: each late
+ * blocker needs a person's comment written after the record that first named it and before the approval. "fix" also needs
+ * a new head. The person may write to the repo, and is neither the author nor the reviewer.
+ */
+async function lateBlockerHold(get: GitHubGet, pull: PullFacts, reviewer: string, posted: Array<{ at: string; text: string }>, comments: Rec[], approvedAt: string): Promise<string | null> {
+  const first = new Map<string, { at: string; head: string }>();
+  for (const p of [...posted].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))) {
+    const record = parseMarker(p.text) as unknown as Rec | null;
+    if (!record || record.pr !== pull.number || !Array.isArray(record.late_blocker_ids)) continue;
+    for (const id of record.late_blocker_ids.map(String)) if (!first.has(id)) first.set(id, { at: p.at, head: str(record.head_sha) });
+  }
+  if (!first.size) return null;
+  const allowed = new Map<string, boolean>();
+  const decisions: Array<{ at: string; fix: boolean }> = [];
+  for (const c of comments) {
+    const said = LATE_DECISION.exec(str(c.body));
+    const who = str(rec(c.user).login);
+    if (!said || !who || rec(c.user).type !== 'User' || c.performed_via_github_app || sameLogin(who, pull.author) || sameLogin(who, reviewer)) continue;
+    if (!allowed.has(who)) {
+      const access = rec(await read(get, `/repos/${pull.repo}/collaborators/${encodeURIComponent(who)}/permission`, [404]));
+      allowed.set(who, ['admin', 'write'].includes(str(access.permission)));
+    }
+    if (allowed.get(who)) decisions.push({ at: str(c.created_at), fix: said[1]!.toLowerCase() === 'fix' });
+  }
+  for (const { at, head } of first.values()) {
+    const decision = decisions.filter((d) => d.at > at && d.at < approvedAt).sort((a, b) => (a.at < b.at ? -1 : 1)).at(-1);
+    if (!decision) return 'late_blocker_needs_a_person';
+    if (decision.fix && head === pull.head) return 'late_blocker_to_fix';
+  }
+  return null;
+}
+
 const VERDICT_LIKE = /<!--[ \t\n\r\f\v]*fleet-verdict/i;
 
 /** May Flo merge this pull request now? `reviewerLogin` (instance setting) wins over sdlc.yaml's review.reviewer_login. */
@@ -229,17 +265,24 @@ export async function runMergeGate(get: GitHubGet, input: { repo: string; pr: nu
   if (record.head_sha !== pull.head) return hold('record_for_another_head');
   if (verdict && (verdict.outcome !== 'approve' || (verdict.kind !== 'no_findings' && verdict.kind !== 'tally'))) return hold('verdict_is_not_approve');
 
+  if (verdict && typeof verdict.late_blockers === 'number' && verdict.late_blockers > 0) return hold('late_blocker_needs_a_person');
+
   // A verdict Rev posted after the approval, for the same head, replaces it.
-  const comments = (await readAll(get, `/repos/${pull.repo}/issues/${pull.number}/comments`)).filter((c) => sameLogin(str(rec(c.user).login), reviewer));
-  const later = [
+  const everyComment = await readAll(get, `/repos/${pull.repo}/issues/${pull.number}/comments`);
+  const posted = [
     ...reviews.filter((r) => r !== latest).map((r) => ({ at: str(r.submitted_at), text: str(r.body) })),
-    ...comments.map((c) => ({ at: str(c.updated_at), text: str(c.body) })),
-  ].filter((c) => c.at >= str(latest.submitted_at) && VERDICT_LIKE.test(c.text));
+    ...everyComment.filter((c) => sameLogin(str(rec(c.user).login), reviewer)).map((c) => ({ at: str(c.updated_at), text: str(c.body) })),
+  ];
+  const later = posted.filter((c) => c.at >= str(latest.submitted_at) && VERDICT_LIKE.test(c.text));
   for (const c of later) {
     const other = parseMarker(c.text);
     if (!other) return hold('later_verdict_unreadable');
     if (other.pr === pull.number && other.head_sha === pull.head && other.outcome !== 'approve') return hold('replaced_by_later_verdict');
   }
+
+  const approvedAt = str(latest.submitted_at);
+  const late = await lateBlockerHold(get, pull, reviewer, [...posted, { at: approvedAt, text }], everyComment, approvedAt);
+  if (late) return hold(late);
 
   const not_green = await checksNotGreen(get, pull.repo, pull.base, pull.head, settings.requiredChecks);
   if (not_green.length) return hold('checks_not_green', { not_green });

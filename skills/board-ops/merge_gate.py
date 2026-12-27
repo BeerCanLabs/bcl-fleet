@@ -7,10 +7,50 @@ from __future__ import annotations
 import re
 
 import pin_check
-from fleet_github import assert_same_head, checks_not_green, read_all, read_pull, read_settings, rec, reviewer_login, same_login, text
-from fleet_markers import parse_pin_check, parse_verdict
+from fleet_github import assert_same_head, checks_not_green, read, read_all, read_pull, read_settings, rec, reviewer_login, same_login, segment, text
+from fleet_markers import is_int, parse_pin_check, parse_verdict
 
 _VERDICT_LIKE = re.compile(r"<!--[ \t\n\r\f\v]*fleet-verdict", re.IGNORECASE)
+
+#: A person's decision on the late blockers of a pull request: the first line of a comment (process/severity-rubric.md).
+_LATE_DECISION = re.compile(r"[ \t]*late blockers?:[ \t]*(accept|fix)(?![A-Za-z0-9_-])", re.IGNORECASE | re.ASCII)
+
+
+def _late_blocker_hold(pull: dict, reviewer: str, posted: list[tuple[str, str]], comments: list[dict], approved_at: str) -> str | None:
+    """Why a late blocker holds the pull request, or None.
+
+    Every record Rev posted here counts, whatever its head: each late blocker needs a person's comment written after the
+    record that first named it and before the approval. "fix" also needs a new head. The person may write to the repo,
+    and is neither the author nor the reviewer.
+    """
+    first: dict[str, tuple[str, str]] = {}
+    for at, said in sorted(posted, key=lambda p: p[0]):
+        record = parse_verdict(said)
+        if record is None or record["pr"] != pull["number"] or not isinstance(record.get("late_blocker_ids"), list):
+            continue
+        for fid in record["late_blocker_ids"]:
+            first.setdefault(str(fid), (at, record["head_sha"]))
+    if not first:
+        return None
+    allowed: dict[str, bool] = {}
+    decisions: list[tuple[str, bool]] = []
+    for c in comments:
+        said, user = _LATE_DECISION.match(text(c.get("body"))), rec(c.get("user"))
+        who = text(user.get("login"))
+        if not said or not who or user.get("type") != "User" or c.get("performed_via_github_app") or same_login(who, pull["author"]) or same_login(who, reviewer):
+            continue
+        if who not in allowed:
+            access = rec(read(f"/repos/{pull['repo']}/collaborators/{segment(who)}/permission", (404,)))
+            allowed[who] = access.get("permission") in ("admin", "write")
+        if allowed[who]:
+            decisions.append((text(c.get("created_at")), said.group(1).lower() == "fix"))
+    for at, head in first.values():
+        decision = next((d for d in sorted(decisions, key=lambda d: d[0], reverse=True) if at < d[0] < approved_at), None)
+        if decision is None:
+            return "late_blocker_needs_a_person"
+        if decision[1] and head == pull["head"]:
+            return "late_blocker_to_fix"
+    return None
 
 
 def run(repo, pr) -> dict:
@@ -52,11 +92,14 @@ def run(repo, pr) -> dict:
     if verdict and (verdict["outcome"] != "approve" or verdict.get("kind") not in ("no_findings", "tally")):
         return hold("verdict_is_not_approve")
 
+    if verdict and is_int(verdict.get("late_blockers")) and verdict["late_blockers"] > 0:
+        return hold("late_blocker_needs_a_person")
+
     # A verdict Rev posted after the approval, for the same head, replaces it.
-    comments = [c for c in read_all(f"/repos/{pull['repo']}/issues/{pull['number']}/comments") if by_reviewer(c)]
-    later = [(text(r.get("submitted_at")), text(r.get("body"))) for r in reviews if r is not latest]
-    later += [(text(c.get("updated_at")), text(c.get("body"))) for c in comments]
-    for at, said in later:
+    comments = read_all(f"/repos/{pull['repo']}/issues/{pull['number']}/comments")
+    posted = [(text(r.get("submitted_at")), text(r.get("body"))) for r in reviews if r is not latest]
+    posted += [(text(c.get("updated_at")), text(c.get("body"))) for c in comments if by_reviewer(c)]
+    for at, said in posted:
         if at < text(latest.get("submitted_at")) or not _VERDICT_LIKE.search(said):
             continue
         other = parse_verdict(said)
@@ -64,6 +107,11 @@ def run(repo, pr) -> dict:
             return hold("later_verdict_unreadable")
         if other["pr"] == pull["number"] and other["head_sha"] == pull["head"] and other["outcome"] != "approve":
             return hold("replaced_by_later_verdict")
+
+    approved_at = text(latest.get("submitted_at"))
+    late = _late_blocker_hold(pull, reviewer, [*posted, (approved_at, body)], comments, approved_at)
+    if late:
+        return hold(late)
 
     not_green = checks_not_green(pull["repo"], pull["base"], pull["head"], settings["required_checks"])
     if not_green:

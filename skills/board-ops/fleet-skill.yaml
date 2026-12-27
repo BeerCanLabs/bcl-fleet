@@ -16,6 +16,7 @@ actions:
 rules:
   - merge only when board_ops_merge_gate answers merge true, and only at the head_sha it returns; ok false means nothing was decided, so do not merge
   - the merge gate reads the author, the approval, the verdict record, the head and the required checks from GitHub; it takes no claim about them
+  - reason late_blocker_needs_a_person means a person has to answer on the pull request with "late blocker: accept" or "late blocker: fix" (process/severity-rubric.md); ask the owner, put it on the digest, and never write that comment yourself. late_blocker_to_fix means a person asked for a fix; the pull request goes back to Cody
   - the reviewer it accepts is FLEET_REVIEWER_LOGIN (instance setting) or review.reviewer_login in sdlc.yaml on the default branch; with neither it holds
   - gate every qa-result with board_ops_qa_gate before moving a story to review
   - one phase issue per phase; status moves in progress -> In Review -> Done (status option names are the adopter's board; never renamed)

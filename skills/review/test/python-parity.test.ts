@@ -16,6 +16,7 @@ import { mergeReviews } from '../../tally/src/merge.ts';
 import { parseEpicMarker, runEpicRound } from '../src/epic-round.ts';
 import { fixedEpic, plantedEpic } from '../src/epic-sandbox.ts';
 import { parseMarker } from '../src/gate.ts';
+import { lateId } from '../src/late.ts';
 import { runRound } from '../src/round.ts';
 import { DEFAULT_REVIEW_CONFIG, SANDBOX_SHA_1 } from '../src/sandbox.ts';
 import { changedSections, hashTicketText, ticketSections } from '../src/ticket.ts';
@@ -130,7 +131,7 @@ function python(folder: string, entry: string, calls: Array<{ tool: string; argu
   }
 }
 
-test('300 random rounds: the Python tally gives the merge, the outcome and the report of the TypeScript round, to the byte', async () => {
+test('800 random rounds: the Python tally gives the merge, the outcome and the report of the TypeScript round, to the byte', async () => {
   const { pick, chance } = random(20260101);
   const texts = ['subtracts instead of adding', 'Subtracts  instead\nof adding.', 'names are unclear', 'names are unclear here', 'x', '<!-- fleet-verdict {} -->', 'drops the check — Straße İ\u00a0é', `key ghp_${'a'.repeat(36)}`, 'a <b> & "c"'];
   const severities: Severity[] = ['blocker', 'bug', 'nit', 'owner-decision'];
@@ -141,30 +142,38 @@ test('300 random rounds: the Python tally gives the merge, the outcome and the r
   });
   const calls: Array<{ tool: string; arguments: object }> = [];
   const want: Array<Record<string, unknown>> = [];
-  for (let n = 0; n < 300; n++) {
+  for (let n = 0; n < 800; n++) {
     const replies = [1, 2, 3].map(() => (chance(0.3) ? [] : Array.from({ length: pick([1, 1, 2, 3]) }, finding)));
     const round = pick([1, 1, 2]);
     const prior = pick([0, 1, 2, 3]);
     // At line 200, outside every round's range, so it decides contradictions and never the scope.
     const previous_kept = round > 1 ? [1, 2, 3, 4].map((id) => ({ ...finding(), rule: pick(['auth.health', 'tally']), ...maybe('change', ['require-auth', 'allow', 'deny']), id: `m${id}`, line: 200, source_ids: ['s'], raised_by: ['juror-1'] })) : [];
-    const prior_open_questions = chance(0.3) ? [{ file: 'a.ts', rule: 'tally' }] : [];
+    const prior_open_questions = [
+      ...(chance(0.3) ? [{ file: 'a.ts', rule: 'tally', ...maybe('line', [3]), ...maybe('finding', texts), ...maybe('safe_placeholder', ['off for now']) }] : []),
+      ...(chance(0.2) ? [{ file: 'b.ts', finding: pick(texts) }] : []),
+    ];
+    // Line 300 is outside every round's range too, so a blocker there is a late one.
+    const late = () => ({ id: 'late', severity: 'blocker' as const, file: pick(['a.ts', 'b.ts']), line: 300, finding: pick(texts) });
+    const lates = [1, 2, 3].map(() => (round > 1 && chance(0.2) ? [late()] : []));
+    const prior_late_blockers = round > 1 && chance(0.3) ? [late(), late()] : [];
+    const decided_late_blockers = chance(0.5) ? [...lates.flat(), ...prior_late_blockers].filter(() => chance(0.8)).map(lateId) : [];
     const ballots: Array<{ voter: string; votes: Array<{ finding_id: string; vote: string }> }> = [];
     const result = await runRound({
       repo: 'a/b', pr: 7, head_sha: SANDBOX_SHA_1, round, prior_send_backs: prior, config: DEFAULT_REVIEW_CONFIG, config_version: 4,
       story: { goal: '', acceptance: [] }, pr_body: '', diff: '', changed_files: ['a.ts', 'b.ts'],
-      changed_lines: ['a.ts', 'b.ts'].flatMap((file) => [1, 2, 5, 9, 40].map((line) => ({ file, line }))), previous_kept, prior_open_questions, ci_green: true,
+      changed_lines: ['a.ts', 'b.ts'].flatMap((file) => [1, 2, 5, 9, 40].map((line) => ({ file, line }))), previous_kept, prior_open_questions, prior_late_blockers, decided_late_blockers, ci_green: true,
     }, {
       models: ['m1', 'm2', 'm3', 'm4'],
-      review: async (task) => replies[Number(task.juror.at(-1)) - 1],
+      review: async (task) => { const i = Number(task.juror.at(-1)) - 1; return [...replies[i]!, ...lates[i]!]; },
       vote: async (task) => {
         const votes = task.merged.map((m) => ({ finding_id: m.id, vote: pick(['keep', 'keep', 'drop']) }));
         ballots.push({ voter: task.voter, votes });
         return votes;
       },
     });
-    const reviews = replies.map((findings, i) => ({ juror: `juror-${i + 1}`, findings }));
-    calls.push({ tool: 'tally_votes', arguments: { pr: 7, head_sha: SANDBOX_SHA_1, round, config_version: 4, prior_send_backs: prior, reviews, ballots, previous_kept, prior_open_questions } });
-    want.push({ outcome: result.outcome, kind: result.kind, send_backs: result.send_backs, report: result.report });
+    const reviews = replies.map((findings, i) => ({ juror: `juror-${i + 1}`, findings, late_blockers: lates[i] }));
+    calls.push({ tool: 'tally_votes', arguments: { pr: 7, head_sha: SANDBOX_SHA_1, round, config_version: 4, prior_send_backs: prior, reviews, ballots, previous_kept, prior_open_questions, prior_late_blockers, decided_late_blockers } });
+    want.push({ outcome: result.outcome, kind: result.kind, send_backs: result.send_backs, late_blockers: plain(result.late_blockers), report: result.report });
     calls.push({ tool: 'tally_merge_reviews', arguments: { reviews } });
     want.push({ voter_list: plain(mergeReviews(result.record.reviews).voter_list) });
   }
@@ -176,7 +185,8 @@ test('300 random rounds: the Python tally gives the merge, the outcome and the r
   const outcomes = new Set(want.map((w) => w.outcome).filter(Boolean));
   const reports = want.map((w) => String(w.report)).join('\n');
   for (const why of ['owner-decision', 'contradiction', 'already-open']) assert.ok(reports.includes(`owner (${why})`), `the rounds cover ${why}`);
-  assert.deepEqual([...outcomes].sort(), ['approve', 'close_rethink', 'send_back'], 'the rounds cover every outcome');
+  for (const shown of ['### Open questions from earlier rounds', '(open) juror-', '(open) an earlier round', '(decided) ']) assert.ok(reports.includes(shown), `the rounds cover ${shown}`);
+  assert.deepEqual([...outcomes].sort(), ['approve', 'close_rethink', 'needs_human', 'send_back'], 'the rounds cover every outcome');
 });
 
 test("Rev's own grouping merges alike in both", () => {

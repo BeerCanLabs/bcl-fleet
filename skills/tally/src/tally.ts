@@ -1,5 +1,5 @@
 import { contradicts, safePlaceholder } from '../../../portal/src/review/loop.ts';
-import type { Ballot, MergedFinding, ReviewConfig, RoundOutcome, Vote } from '../../review/src/types.ts';
+import type { Ballot, MergedFinding, PriorQuestion, ReviewConfig, RoundOutcome, Vote } from '../../review/src/types.ts';
 
 export function effectiveThreshold(config: ReviewConfig, severity: 'blocker' | 'bug', votesReceived: number): number {
   return Math.max(1, Math.min(config.keep_threshold[severity], votesReceived));
@@ -11,7 +11,7 @@ export function tallyVotes(
   config: ReviewConfig,
   priorSendBacks: number,
   /** What the last round kept, and the questions already open. Epic rounds pass neither: the rule is for pull requests. */
-  earlier: { previous_kept?: MergedFinding[]; prior_open_questions?: Array<{ file: string; rule: string }> } = {},
+  earlier: { previous_kept?: MergedFinding[]; prior_open_questions?: PriorQuestion[] } = {},
 ): { outcome: RoundOutcome; kept: MergedFinding[]; send_backs: number; votes: Vote[]; open_questions: MergedFinding[]; merged: MergedFinding[] } {
   const usable = ballots.filter((b) => b.status === 'ok' || b.status === 'replaced');
   const votes = usable.flatMap((b) => b.votes);
@@ -27,7 +27,7 @@ export function tallyVotes(
     const need = effectiveThreshold(config, finding.severity, usable.length);
     if (keptBy.length < need) return next;
     // process/review-loop.md: no send-back for a question that is open, or for the opposite of the last round's change.
-    if (earlier.prior_open_questions?.some((q) => q.file === finding.file && q.rule === finding.rule)) return ask('already-open');
+    if (earlier.prior_open_questions?.some((q) => q.rule && q.file === finding.file && q.rule === finding.rule)) return ask('already-open');
     const prior = earlier.previous_kept?.find((p) => contradicts(p, finding) || contradicts(finding, p));
     if (prior) return ask('contradiction', prior);
     kept.push(next);

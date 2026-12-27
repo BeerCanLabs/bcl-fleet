@@ -76,11 +76,15 @@ Reference implementation of the round: `skills/review/` and `skills/tally/`.
    - Contradiction: a kept finding that asks for the opposite of the last round's change, for the same file and rule,
      becomes an open question with its safe placeholder. It is not a send-back and is not counted as one, and neither
      is a later finding on a question that is already open (`process/review-loop.md`). Pull requests only, not epics.
+   - Late blocker: when the round is clean but a late blocker has no decision by a person, the outcome is `needs_human`
+     instead of `approve`, and Rev posts the report as a comment (`process/severity-rubric.md`, "A blocker found late").
    - Incomplete panel: `review-error`, no approval and no send-back.
 9. **Later rounds.** Round 2 and later give jurors the previous kept findings and a list of the lines changed since the
    previously reviewed head, and ask them to review only those. A new finding on an unchanged line is refused unless it is a kept finding still not
-   fixed. A **blocker** found there does not fail the round: it is recorded in the report and counted in the marker
-   (`late_blockers`), and it is neither voted on nor counted as a send-back.
+   fixed. A **blocker** found there does not fail the round: it is neither voted on nor counted as a send-back,
+   and it holds the pull request until a person decides. Each one has an id made from its place and text. A later round is
+   given the earlier ones (`prior_late_blockers`), lists them in its report and names them in its record, whether decided
+   or not. The questions still open for the owner are carried in the same way (`prior_open_questions`).
 10. **Head check.** If the head moved during the round, the verdict is discarded and a new round starts.
 
 `juror_count: 0`: Rev reviews alone at `rev_model_tier`. Thresholds do not apply.
@@ -91,13 +95,13 @@ The round report is Markdown for people plus one machine-readable marker the mer
 
 ```html
 <!-- fleet-verdict {"v":1,"pr":12,"head_sha":"<40 hex>","round":2,"config_version":7,
-  "outcome":"approve|send_back|review_error|needs_split|close_rethink",
+  "outcome":"approve|send_back|review_error|needs_split|close_rethink|needs_human",
   "kind":"no_findings|tally",
   "open_questions":0,
   "jurors":[{"id":"juror-1","pass":1,"status":"ok|timeout|invalid|replaced"}],
   "voters":[{"id":"voter-1","pass":2,"status":"ok"}],
   "kept":[{"id":"m1","severity":"bug","raised_by":["juror-1","juror-3"],"kept_by":["voter-1","voter-2"]}],
-  "notes":1,"late_blockers":0,"send_backs":1} -->
+  "notes":1,"late_blockers":0,"late_blocker_ids":[],"send_backs":1} -->
 ```
 
 **One record, on the last line.** The comment holds exactly one fleet record, alone on its last line, and it names
@@ -119,6 +123,9 @@ GitHub through `access/`: the author, the reviews, the head, the comments and th
 with the head to merge, or a reason to hold. It holds when the latest review by the reviewer is not an approval of the
 current head, when that approval does not carry the one record described above, when the reviewer wrote the pull
 request, when Rev posted another verdict for the same head later, or when a required check is not green.
+It also holds when any record Rev posted on the pull request names a late blocker that a person has not decided on before
+the approval. It reads that decision, and whether the person may write to the repo, from GitHub, and takes no one's word
+for it.
 
 - **Who counts as the reviewer** is the instance setting `FLEET_REVIEWER_LOGIN`, or `review.reviewer_login` in
   `sdlc.yaml` on the default branch, for example `acme-rev[bot]`. With neither, the gate holds.

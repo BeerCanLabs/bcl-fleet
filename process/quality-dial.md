@@ -38,10 +38,11 @@ Rev's own review, because Rev does not review.
 5. **Tally.** A blocker or bug is kept when keep votes meet `review.keep_threshold` for that severity. Nits are
    notes only and never block. An `owner-decision` finding is not a bug:
     it never sends the pull request back and never blocks merge ([review-loop.md](review-loop.md)).
-6. Clean (no kept blocker or bug) plus green CI: Rev approves on the reviewed head SHA. Open owner questions do not withhold that approval. Otherwise the PR goes back
+6. Clean (no kept blocker or bug, no late blocker waiting for a person) plus green CI: Rev approves on the reviewed head SHA. Open owner questions do not withhold that approval. Otherwise the PR goes back
    to Cody.
 7. **Later rounds.** After a send-back, jurors check that the previous kept findings are fixed and review only the
-   lines changed since the previously reviewed head.
+   lines changed since the previously reviewed head. A blocker found on an unchanged line is not voted on; it holds the
+   pull request until a person decides ([severity-rubric.md](severity-rubric.md#a-blocker-found-late)).
 8. **Failed juror review.** A failed, timed-out or unusable review is asked once more, then replaced by another
    approved model. The panel never shrinks. If a full panel of usable reviews cannot be had, the round fails closed
    with `review-error` and no approval and no send-back.

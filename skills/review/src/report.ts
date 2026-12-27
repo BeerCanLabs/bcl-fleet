@@ -1,6 +1,6 @@
 import { formatMarker, oneLine } from './marker.ts';
 import { redactFindingText } from './secrets.ts';
-import type { Ballot, Finding, JurorReview, MergedFinding, RoundArtifact, RoundKind, RoundOutcome, Vote } from './types.ts';
+import type { Ballot, Finding, JurorReview, LateBlocker, MergedFinding, PriorQuestion, RoundArtifact, RoundKind, RoundOutcome, Vote } from './types.ts';
 
 function locationOf(finding: { file: string; line: number; section?: string }): string {
   return oneLine(finding.section ? `section ${finding.section}` : `${finding.file}:${finding.line}`);
@@ -12,6 +12,12 @@ function textOf(finding: { finding: string; file: string; line: number; section?
 
 export function lateBlockers(reviews: JurorReview[]): Finding[] {
   return reviews.flatMap((r) => r.late_blockers ?? []);
+}
+
+/** Earlier questions this round did not raise again, so the pull request still shows them. */
+export function carriedQuestions(prior: PriorQuestion[], merged: MergedFinding[]): PriorQuestion[] {
+  const raised = merged.filter((m) => m.open_question !== undefined);
+  return prior.filter((q) => !raised.some((m) => m.file === q.file && (q.rule ? m.rule === q.rule : m.finding === q.finding)));
 }
 
 /** The report for people. Post it through withMarker, which escapes comment openers and adds the record. */
@@ -27,6 +33,9 @@ export function renderReport(input: {
   send_backs: number;
   reason?: string;
   later_scope?: string;
+  /** Pull request rounds only: late blockers of this and earlier rounds, and the questions earlier rounds left open. */
+  late?: LateBlocker[];
+  carried?: PriorQuestion[];
 }): string {
   const lines = [
     `## Round ${input.round} report`,
@@ -59,6 +68,22 @@ export function renderReport(input: {
       if (m.open_question) lines.push(`  - open question for the owner (${m.open_question}); placeholder: ${oneLine(redactFindingText(m.safe_placeholder ?? 'TBD', m.file, m.line, m.section))}`);
     }
   }
+  if (input.carried?.length) {
+    lines.push('', '### Open questions from earlier rounds', '', 'The owner has not answered these yet. They never send back and never block merge.', '');
+    for (const q of input.carried) {
+      const at = { file: q.file, line: q.line ?? 1 };
+      const place = oneLine(q.line ? `${q.file}:${q.line}` : q.file);
+      const said = q.finding ? ` — ${textOf({ ...at, finding: q.finding })}` : '';
+      lines.push(`- ${place}${q.rule ? ` (${oneLine(q.rule)})` : ''}${said}; placeholder: ${textOf({ ...at, finding: q.safe_placeholder ?? 'TBD' })}`);
+    }
+  }
+  if (input.late) {
+    if (input.late.length) {
+      lines.push('', '### Late blockers', '', 'Found on lines the round did not change. Not voted on and not counted as a send-back. A person decides on each; the pull request is not approved while one is open.', '');
+      for (const f of input.late) lines.push(`- ${f.id} (${f.open ? 'open' : 'decided'}) ${f.raised_by}: ${locationOf(f)} — ${textOf(f)}`);
+    }
+    return lines.join('\n');
+  }
   const late = input.reviews.flatMap((r) => (r.late_blockers ?? []).map((f) => `- ${r.juror}: ${locationOf(f)} — ${textOf(f)}`));
   if (late.length) {
     lines.push('', '### Late blockers', '', 'Found on lines this round did not change. Recorded for a person; not voted on and not counted as a send-back.', '', ...late);
@@ -70,7 +95,7 @@ export function openQuestions(merged: MergedFinding[]): number {
   return merged.filter((m) => m.open_question !== undefined).length;
 }
 
-export function renderMarker(artifact: RoundArtifact, reviews: JurorReview[], ballots: Ballot[]): string {
+export function renderMarker(artifact: RoundArtifact, reviews: JurorReview[], ballots: Ballot[], late: LateBlocker[] = [], carried: PriorQuestion[] = []): string {
   const body = {
     v: 1,
     pr: artifact.pr,
@@ -79,14 +104,15 @@ export function renderMarker(artifact: RoundArtifact, reviews: JurorReview[], ba
     config_version: artifact.config_version,
     outcome: artifact.outcome,
     kind: artifact.kind,
-    open_questions: openQuestions(artifact.merged),
+    open_questions: openQuestions(artifact.merged) + carried.length,
     jurors: reviews.map((r) => ({ id: r.juror, pass: 1, status: r.status })),
     voters: ballots.map((b) => ({ id: b.voter, pass: 2, status: b.status })),
     kept: artifact.merged
       .filter((m) => m.open_question === undefined && (m.kept_by ?? []).length > 0 && (m.severity === 'blocker' || m.severity === 'bug'))
       .map((m) => ({ id: m.id, severity: m.severity, raised_by: m.raised_by, kept_by: m.kept_by ?? [] })),
     notes: artifact.merged.filter((m) => m.severity === 'nit').length,
-    late_blockers: lateBlockers(reviews).length,
+    late_blockers: late.filter((f) => f.open).length,
+    late_blocker_ids: late.map((f) => f.id),
     send_backs: artifact.send_backs,
   };
   return formatMarker('fleet-verdict', body);

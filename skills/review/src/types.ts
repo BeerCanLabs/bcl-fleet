@@ -2,7 +2,9 @@
 export type Severity = 'blocker' | 'bug' | 'nit' | 'owner-decision';
 export type VoteChoice = 'keep' | 'drop';
 export type JurorStatus = 'ok' | 'timeout' | 'invalid' | 'failed' | 'replaced';
-export type RoundOutcome = 'approve' | 'send_back' | 'review_error' | 'needs_split' | 'close_rethink';
+export type RoundOutcome = 'approve' | 'send_back' | 'review_error' | 'needs_split' | 'close_rethink'
+  /** Clean, but a late blocker waits for a person's decision (process/severity-rubric.md). */
+  | 'needs_human';
 export type RoundKind = 'no_findings' | 'tally' | 'error';
 export type RoundStage = 'reviewing' | 'merging' | 'voting' | 'done';
 
@@ -33,6 +35,19 @@ export interface JurorReview {
   status: JurorStatus;
   pass: 1;
 }
+
+/** A late blocker of an earlier round, as that round's result gave it. */
+export interface PriorLateBlocker { file: string; line: number; finding: string }
+
+export interface LateBlocker extends PriorLateBlocker {
+  id: string;
+  raised_by: string;
+  /** False once a person decided on it. An open one holds the pull request. */
+  open: boolean;
+}
+
+/** An owner question an earlier round left open. A later finding for the same file and rule never sends back again. */
+export interface PriorQuestion { file: string; rule?: string; line?: number; finding?: string; safe_placeholder?: string }
 
 export interface MergedFinding {
   id: string;
@@ -166,8 +181,12 @@ export interface RoundInput {
   changed_files: string[];
   changed_lines: ChangedLine[];
   previous_kept: MergedFinding[];
-  /** File and rule of the owner questions already open on this pull request. */
-  prior_open_questions?: Array<{ file: string; rule: string }>;
+  /** The owner questions still open on this pull request. The report lists the ones this round did not raise again. */
+  prior_open_questions?: PriorQuestion[];
+  /** Late blockers of earlier rounds that still need, or got, a person's decision. */
+  prior_late_blockers?: PriorLateBlocker[];
+  /** Ids of the late blockers a person decided on. The merge gate checks that decision on GitHub itself. */
+  decided_late_blockers?: string[];
   ci_green: boolean;
 }
 
@@ -195,7 +214,8 @@ export interface RoundResult {
   kept: MergedFinding[];
   /** Owner decisions a voter kept, and kept findings that contradict the last round. They never hold the pull request. */
   open_questions: MergedFinding[];
-  late_blockers: Finding[];
+  /** Pass these to the next round as prior_late_blockers. */
+  late_blockers: LateBlocker[];
   reason?: string;
 }
 

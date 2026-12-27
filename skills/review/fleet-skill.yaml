@@ -108,7 +108,8 @@ rules:
   - pass every juror's reply through review_check_findings; ask again when it answers ok false
   - post the report of tally_votes unchanged; its last line is the only fleet record in the comment (docs/rev-flip.md section 4)
   - review_pin_check reads the pull request, the pin and the checks from GitHub; approve head_sha with its comment, or start the full round
-  - a blocker found on an unchanged line in a later round is recorded (late_blockers); it is not voted on
+  - a blocker found on an unchanged line in a later round is not voted on; pass it to tally_votes (late_blockers). It holds the pull request until a person decides (process/severity-rubric.md)
+  - from round 2 on, carry the last round's kept findings, open questions and late blockers into the next one, as the tally skill's carry rule says; the round report lists what is still open
   - after every epic round, post the report of tally_epic_votes unchanged on the epic, then call review_record_epic; it takes the outcome and the text's hash from that record, not from the caller. Without it the portal never answers ready true for the epic's stories
   - never write the portal token into a file, comment, log or answer
 environment:

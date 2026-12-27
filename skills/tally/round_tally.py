@@ -5,6 +5,7 @@ inputs by skills/review/test/python-parity.test.ts.
 """
 from __future__ import annotations
 
+import hashlib
 import re
 
 from fleet_findings import SEVERITY_RANK
@@ -174,7 +175,7 @@ def tally(merged: list[dict], ballots: list[dict], config: dict, prior_send_back
         m["kept_by"] = [b["voter"] for b in ballots if any(v["finding_id"] == m["id"] and v["vote"] == "keep" for v in b["votes"])]
         if m["severity"] in ("blocker", "bug") and len(m["kept_by"]) >= max(1, min(config["keep_threshold"][m["severity"]], len(ballots))):
             prior = next((p for p in previous_kept if _contradicts(p, m)), None)
-            if any(q["file"] == m["file"] and q["rule"] == m.get("rule") for q in prior_open_questions):
+            if any(q.get("rule") and q["file"] == m["file"] and q["rule"] == m.get("rule") for q in prior_open_questions):
                 ask(m, "already-open")
             elif prior:
                 ask(m, "contradiction", prior)
@@ -193,6 +194,27 @@ def tally(merged: list[dict], ballots: list[dict], config: dict, prior_send_back
     return {"outcome": outcome, "kept": kept, "open_questions": questions, "send_backs": send_backs}
 
 
+def late_id(f: dict) -> str:
+    """The same blocker at the same place has the same id in every round, so one decision by a person covers it."""
+    said = f"{f['file']}\n{int(f['line'])}\n{one_line(f['finding'])}"
+    return hashlib.sha256(said.encode("utf-16", "surrogatepass").decode("utf-16", "replace").encode("utf-8")).hexdigest()[:12]
+
+
+def late_list(reviews: list[dict], prior=(), decided=()) -> list[dict]:
+    """This round's late blockers and the earlier rounds', each once. `decided` names those a person has decided on."""
+    out: dict[str, dict] = {}
+    for f, by in [(f, r["juror"]) for r in reviews for f in r.get("late_blockers") or []] + [(f, "an earlier round") for f in prior]:
+        fid = late_id(f)
+        out.setdefault(fid, {"id": fid, "file": f["file"], "line": int(f["line"]), "finding": f["finding"], "raised_by": by, "open": fid not in decided})
+    return list(out.values())
+
+
+def carried_questions(prior, merged: list[dict]) -> list[dict]:
+    """Earlier questions this round did not raise again, so the pull request still shows them."""
+    raised = [m for m in merged if "open_question" in m]
+    return [q for q in prior if not any(m["file"] == q["file"] and (m.get("rule") == q["rule"] if q.get("rule") else m["finding"] == q.get("finding")) for m in raised)]
+
+
 def _line(f: dict) -> str:
     return f"{one_line(_place(f))} — {one_line(redact(f['finding'], _place(f)))}"
 
@@ -204,7 +226,7 @@ _HANDOFF = {"pass_to_approval": "\n\nPassed to the team for approval.", "send_ba
             "needs_human": "\n\nHeld for a person after the send-back limit."}
 
 
-def _body(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dict], reason: str | None, scope: str) -> str:
+def _body(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dict], reason: str | None, scope: str, late_all=None, carried=()) -> str:
     lines = [f"## Round {head['round']} report", "", f"Head: `{head['head_sha']}`", f"Outcome: **{head['outcome']}** ({head['kind']})", f"Send-backs: {head['send_backs']}"]
     if head["round"] > 1:
         lines.append(scope)
@@ -224,35 +246,49 @@ def _body(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dic
                       f"  - votes: {', '.join(votes) or 'none'}", f"  - kept by: {', '.join(m.get('kept_by') or []) or 'nobody'}"]
             if "open_question" in m:
                 lines.append(f"  - open question for the owner ({m['open_question']}); placeholder: {one_line(redact(m['safe_placeholder'], _place(m)))}")
+    if carried:
+        lines += ["", "### Open questions from earlier rounds", "", "The owner has not answered these yet. They never send back and never block merge.", ""]
+        for q in carried:
+            at = f"{q['file']}:{int(q.get('line') or 1)}"
+            place = at if q.get("line") else q["file"]
+            said = f" — {one_line(redact(q['finding'], at))}" if q.get("finding") else ""
+            held = q["safe_placeholder"] if q.get("safe_placeholder") is not None else "TBD"
+            lines.append(f"- {one_line(place)}{' (' + one_line(q['rule']) + ')' if q.get('rule') else ''}{said}; placeholder: {one_line(redact(held, at))}")
+    if late_all is not None:
+        if late_all:
+            lines += ["", "### Late blockers", "", "Found on lines the round did not change. Not voted on and not counted as a send-back. A person decides on each; the pull request is not approved while one is open.", ""]
+            lines += [f"- {f['id']} ({'open' if f['open'] else 'decided'}) {f['raised_by']}: {_line(f)}" for f in late_all]
+        return "\n".join(lines)
     late = [f"- {r['juror']}: {_line(f)}" for r in reviews for f in r.get("late_blockers") or []]
     if late:
         lines += ["", "### Late blockers", "", "Found on lines this round did not change. Recorded for a person; not voted on and not counted as a send-back.", "", *late]
     return "\n".join(lines)
 
 
-def _counts(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dict], epic: bool) -> dict:
+def _counts(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dict], epic: bool, late_all=(), carried=()) -> dict:
     """The part of the record that pull request and epic rounds share."""
     where = lambda m: {"section": m.get("section") or m["file"]} if epic else {}
     return {
-        "open_questions": sum(1 for m in merged if "open_question" in m),
+        "open_questions": sum(1 for m in merged if "open_question" in m) + len(carried),
         "jurors": [{"id": r["juror"], "pass": 1, "status": r["status"]} for r in reviews],
         "voters": [{"id": b["voter"], "pass": 2, "status": b["status"]} for b in ballots],
         "kept": [{"id": m["id"], "severity": m["severity"], **where(m), "raised_by": m["raised_by"], "kept_by": m["kept_by"]}
                  for m in merged if "open_question" not in m and m.get("kept_by") and m["severity"] in ("blocker", "bug")],
         "notes": sum(1 for m in merged if m["severity"] == "nit"),
-        "late_blockers": sum(len(r.get("late_blockers") or []) for r in reviews),
+        **({"late_blockers": sum(len(r.get("late_blockers") or []) for r in reviews)} if epic else
+           {"late_blockers": sum(1 for f in late_all if f["open"]), "late_blocker_ids": [f["id"] for f in late_all]}),
         "send_backs": head["send_backs"],
     }
 
 
-def report(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dict], reason: str | None = None) -> str:
+def report(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dict], reason: str | None = None, late_all=(), carried=()) -> str:
     """A pull request round's report, ending in its fleet-verdict record.
 
     `head` holds pr, head_sha, round, config_version, outcome, kind and send_backs.
     """
     marker = format_marker("fleet-verdict", {"v": 1, **{k: head[k] for k in ("pr", "head_sha", "round", "config_version", "outcome", "kind")},
-                                             **_counts(head, reviews, merged, ballots, False)})
-    return with_marker(_body(head, reviews, merged, ballots, reason, PULL_SCOPE), marker)
+                                             **_counts(head, reviews, merged, ballots, False, late_all, carried)})
+    return with_marker(_body(head, reviews, merged, ballots, reason, PULL_SCOPE, list(late_all), carried), marker)
 
 
 def epic_report(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dict], reason: str | None = None) -> str:

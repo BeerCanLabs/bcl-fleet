@@ -16,4 +16,22 @@ in the review scope. On an epic it names one section that exists on the epic.
 
 On a later round, jurors check that the previous round's kept findings are fixed and review only the lines changed
 since the previously reviewed head. A new finding on an unchanged line is refused unless it is one of those kept
-findings still not fixed.
+findings still not fixed, or a **blocker**.
+
+## A blocker found late
+
+A blocker that a later round finds on an unchanged line is not voted on and is not a send-back. It **holds the pull
+request until a person decides**: the round answers `needs_human` instead of approving, every later round lists it, and
+the merge gate does not merge while it is open.
+
+A person decides with a comment on the pull request whose first line is one of these:
+
+- `late blocker: accept`: it does not hold this pull request. Say why below that line.
+- `late blocker: fix`: Cody fixes it. It holds until the head has changed and Rev approves the new head.
+
+The comment covers every late blocker reported before it. One reported afterwards needs its own. It counts when it comes
+from a person who may write to the repo and is neither the author nor the reviewer, and when Rev's approval comes after
+it. A comment from an agent never counts. The merge gate reads all of this from GitHub.
+
+An epic with a late blocker still goes to the team for approval, because a person decides there anyway. The report lists
+it.

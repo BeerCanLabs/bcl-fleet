@@ -3,7 +3,8 @@ import { tallyVotes } from '../../tally/src/tally.ts';
 import { parseFindings, parseBallot, scopeLaterRound } from './parse.ts';
 import { fillPanel } from './panel.ts';
 import { withMarker } from './marker.ts';
-import { artifactOf, lateBlockers, renderMarker, renderReport } from './report.ts';
+import { artifactOf, carriedQuestions, renderMarker, renderReport } from './report.ts';
+import { lateList } from './late.ts';
 import { buildReviewTask, buildVoteTask } from './task.ts';
 import type {
   Ballot,
@@ -12,6 +13,7 @@ import type {
   MergedFinding,
   ReviewTask,
   RoundInput,
+  RoundArtifact,
   RoundRecord,
   RoundResult,
   VoteTask,
@@ -44,6 +46,17 @@ async function mergeWithRetry(reviews: JurorReview[], runtime: JurorRuntime): Pr
   }
 }
 
+/** The report and its record, with what earlier rounds left open. */
+function write(input: RoundInput, record: RoundRecord, artifact: RoundArtifact, ballots: Ballot[], reason?: string) {
+  const late_blockers = lateList(record.reviews, input.prior_late_blockers, input.decided_late_blockers);
+  const carried = carriedQuestions(input.prior_open_questions ?? [], artifact.merged);
+  // Checked here, so no path of a round can approve while a late blocker waits for a person.
+  const shown = artifact.outcome === 'approve' && late_blockers.some((f) => f.open) ? { ...artifact, outcome: 'needs_human' as const } : artifact;
+  const marker = renderMarker(shown, record.reviews, ballots, late_blockers, carried);
+  const report = renderReport({ ...shown, reviews: record.reviews, ballots, reason, late: late_blockers, carried });
+  return { outcome: shown.outcome, artifact: shown, marker, report: withMarker(report, marker), late_blockers };
+}
+
 function fail(input: RoundInput, record: RoundRecord, reason: string): RoundResult {
   const artifact = artifactOf({
     pr: input.pr,
@@ -57,18 +70,13 @@ function fail(input: RoundInput, record: RoundRecord, reason: string): RoundResu
     votes: record.ballots.flatMap((b) => b.votes),
     send_backs: input.prior_send_backs,
   });
-  const report = renderReport({ ...artifact, reviews: record.reviews, ballots: record.ballots, reason });
   return {
-    outcome: 'review_error',
     kind: 'error',
     record: { ...record, stage: 'done' },
-    report: withMarker(report, renderMarker(artifact, record.reviews, record.ballots)),
-    marker: renderMarker(artifact, record.reviews, record.ballots),
-    artifact,
+    ...write(input, record, artifact, record.ballots, reason),
     send_backs: input.prior_send_backs,
     kept: [],
     open_questions: [],
-    late_blockers: lateBlockers(record.reviews),
     reason,
   };
 }
@@ -128,19 +136,13 @@ export async function runRound(input: RoundInput, runtime: JurorRuntime): Promis
       pr: input.pr, head_sha: input.head_sha, round: input.round, config_version: input.config_version,
       outcome: 'approve', kind: 'no_findings', reviews: record.reviews, merged: [], votes: [], send_backs: input.prior_send_backs,
     });
-    const marker = renderMarker(artifact, record.reviews, []);
-    const report = renderReport({ ...artifact, reviews: record.reviews, ballots: [] });
     return {
-      outcome: 'approve',
       kind: 'no_findings',
       record: { ...record, stage: 'done' },
-      report: withMarker(report, marker),
-      marker,
-      artifact,
+      ...write(input, record, artifact, []),
       send_backs: input.prior_send_backs,
       kept: [],
       open_questions: [],
-      late_blockers: lateBlockers(record.reviews),
     };
   }
 
@@ -189,19 +191,13 @@ export async function runRound(input: RoundInput, runtime: JurorRuntime): Promis
     pr: input.pr, head_sha: input.head_sha, round: input.round, config_version: input.config_version,
     outcome, kind, reviews: record.reviews, merged: tallied.merged, votes: tallied.votes, send_backs: tallied.send_backs,
   });
-  const marker = renderMarker(artifact, record.reviews, record.ballots);
-  const report = renderReport({ ...artifact, reviews: record.reviews, ballots: record.ballots });
   return {
-    outcome,
     kind,
     record: { ...record, merged: tallied.merged, stage: 'done' },
-    report: withMarker(report, marker),
-    marker,
-    artifact,
+    ...write(input, record, artifact, record.ballots),
     send_backs: tallied.send_backs,
     kept: tallied.kept,
     open_questions: tallied.open_questions,
-    late_blockers: lateBlockers(record.reviews),
   };
 }
 

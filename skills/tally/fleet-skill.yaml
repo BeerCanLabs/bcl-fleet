@@ -8,7 +8,7 @@ needs:
 tools:
   # What an agent calls. Both merge the same reviews with the same code, so the list voted on is the list counted.
   tally_merge_reviews: { inputs: { required: [reviews], optional: [groups, changed_files] }, outputs: { required: [ok, voter_list, sources] } }
-  tally_votes:         { inputs: { required: [pr, head_sha, round, reviews], optional: [groups, changed_files, ballots, previous_kept, prior_open_questions, prior_send_backs, config_version, config] }, outputs: { required: [ok, outcome, kind, send_backs, kept, open_questions, late_blockers, report] } }
+  tally_votes:         { inputs: { required: [pr, head_sha, round, reviews], optional: [groups, changed_files, ballots, previous_kept, prior_open_questions, prior_late_blockers, decided_late_blockers, prior_send_backs, config_version, config] }, outputs: { required: [ok, outcome, kind, send_backs, kept, open_questions, late_blockers, report] } }
   tally_epic_votes:    { inputs: { required: [epic, epic_text, round, reviews], optional: [groups, ballots, prior_send_backs, config_version, config] }, outputs: { required: [ok, outcome, kind, send_backs, kept, open_questions, late_blockers, text_sha256, report] } }
 actions:
   merge:
@@ -58,6 +58,9 @@ rules:
   nits: notes only; never block
   owner_decision: kept owner-decision findings become open questions; they never send the pull request back and never block merge
   contradiction: from round 2 on, pass previous_kept and the questions already open; same file and rule with the opposite change stops send-backs, applies the safe default, and records an owner question (process/review-loop.md)
+  carry: from round 2 on, pass what the last round returned - kept as previous_kept, open_questions as prior_open_questions, late_blockers as prior_late_blockers. Drop an open question only when the owner answered it. Never drop a late blocker
+  late_blocker: needs_human means the round is clean but a late blocker waits for a person. Post the report as a comment, do not approve, and tell Flo a person must answer on the pull request with "late blocker: accept" or "late blocker: fix" (process/severity-rubric.md)
+  late_blocker_decided: when a person answered, pass that late blocker's id in decided_late_blockers. After accept, call tally_votes again with the same round's reviews and ballots; after fix, wait for the new head, start a new round, and add the late blocker to previous_kept so the jurors check the fix. Never decide it yourself; the merge gate checks the comment on GitHub
 errors:
   - merge_invalid: a finding was added, dropped, or placed in two merged findings
   - not_enough_ballots: fewer usable votes than the panel requires
