@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { parseFleetArgs, USAGE, UsageError, type FleetArgs } from './args.ts';
 import { applyFleet } from './apply.ts';
 import { bearer, discoverAuth, signIn, type AuthDeps } from './auth.ts';
-import { buildDefinition, gitCommit, loadDefinitionFile, loadPublishedDefinition, withThanosCloudCredentials, INTENT_MAP_SKILL } from './definition.ts';
+import { buildDefinition, DEFINITION_VERSION, gitCommit, loadDefinitionFile, loadPublishedDefinition, withThanosCloudCredentials, INTENT_MAP_SKILL } from './definition.ts';
 import { prepareIntentMap } from './intent-map.ts';
 import { checkAdmitAgents, factoryRelease, httpTransport, listChatSurfaces, readLive, whoami, type FactoryTransport } from './factory.ts';
 import { fleetSkillPackage } from './skill-package.ts';
@@ -112,6 +112,14 @@ function withIntentMapVersion(definition: FleetDefinition, version: string | und
   };
 }
 
+/** Whether semver `a` is above `b` (release numbers only). */
+function newerThan(a: string, b: string): boolean {
+  const parts = (v: string) => v.split(/[.+-]/).slice(0, 3).map(Number);
+  const [x, y] = [parts(a), parts(b)];
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return (x[i] ?? 0) > (y[i] ?? 0);
+  return false;
+}
+
 async function resolveDefinition(o: FleetArgs, record: InstallRecord | null, factory: string, env?: NodeJS.ProcessEnv): Promise<FleetDefinition> {
   return withThanosCloudCredentials(definitionForArchie(await resolveDefinitionAsSaved(o, record, factory, env)));
 }
@@ -121,7 +129,8 @@ async function resolveDefinitionAsSaved(o: FleetArgs, record: InstallRecord | nu
   if (record) {
     const saved = loadSavedDefinition(factory, record.definitionVersion, env);
     // A definition saved by an earlier install may list fewer agents; the one install path always uses all six.
-    if (saved && SIX_ROLES.every((r) => saved.roles.some((x) => x.role === r))) return saved;
+    // A newer published definition replaces the saved one, so an upgrade brings the fleet forward.
+    if (saved && SIX_ROLES.every((r) => saved.roles.some((x) => x.role === r)) && !newerThan(DEFINITION_VERSION, saved.version)) return saved;
   }
   try { return loadPublishedDefinition(); } catch {
     return buildDefinition({ commit: gitCommit() });

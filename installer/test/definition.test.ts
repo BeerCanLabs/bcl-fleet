@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { buildDefinition, loadPublishedDefinition, publishedDefinitionPath, validateDefinition } from '../src/definition.ts';
+import { buildDefinition, DEFINITION_VERSION, loadPublishedDefinition, publishedDefinitionPath, validateDefinition } from '../src/definition.ts';
 import { findSecrets } from '../src/secrets.ts';
 
 test('built definition validates and names no model id or secret', () => {
@@ -15,11 +15,11 @@ test('built definition validates and names no model id or secret', () => {
   assert.equal(JSON.stringify(def).includes('gpt-'), false);
 });
 
-test('published artifact matches the builder for version 0.1.0', () => {
-  const published = loadPublishedDefinition('0.1.0');
-  const built = buildDefinition({ version: '0.1.0', commit: published.bclFleetCommit });
+test('published artifact matches the builder for the current version', () => {
+  const published = loadPublishedDefinition();
+  const built = buildDefinition({ version: DEFINITION_VERSION, commit: published.bclFleetCommit });
   assert.deepEqual(published, built);
   const schema = JSON.parse(readFileSync(new URL('../schemas/fleet-definition.schema.json', import.meta.url), 'utf8'));
   assert.equal(schema.title, 'BCL Fleet definition');
-  assert.ok(publishedDefinitionPath('0.1.0').endsWith('fleet-definition-0.1.0.json'));
+  assert.ok(publishedDefinitionPath().endsWith(`fleet-definition-${DEFINITION_VERSION}.json`));
 });

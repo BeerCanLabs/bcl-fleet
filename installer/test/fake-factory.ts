@@ -33,6 +33,8 @@ export interface FakeFactoryOptions {
   refuseSkillStatus?: number;
   refuseSkillError?: string;
   verifyOk?: boolean;
+  /** Agent ids the reach check answers as not reached. */
+  unreachable?: string[];
   /** Registry rows that are not fleet agents, e.g. house staff. */
   registryExtra?: Array<Record<string, unknown>>;
   defaultModel?: string;
@@ -70,6 +72,8 @@ export interface FakeFactoryOptions {
   addonStartingReads?: number;
   /** How many reads after a PUT (and the starting reads) answer `failed`, as while the app boots, before addonState. */
   addonFailedReads?: number;
+  /** How long every request takes, to measure a command against a slow factory. */
+  latencyMs?: number;
 }
 
 /** A Portal image pinned by digest, as the install needs (map d11). Not a real image. */
@@ -307,6 +311,7 @@ export class FakeFactory {
     const path = url.pathname;
     const method = req.method ?? 'GET';
     this.requests.push({ method, path });
+    if (this.opts.latencyMs) await new Promise((ok) => setTimeout(ok, this.opts.latencyMs));
     const rawBytes = method === 'GET' || method === 'HEAD' ? Buffer.alloc(0) : await this.read(req);
     const forced = this.opts.answer?.(method, path);
     if (forced) {
@@ -550,7 +555,7 @@ export class FakeFactory {
       let result: Record<string, unknown> = { ready: true, skills: this.agents.get(id)?.skills ?? [] };
       if (check === 'reach') {
         const targets = Array.isArray(input.targets) ? input.targets.map(String) : [];
-        result = { reached: targets.map((tid) => ({ id: tid, ok: this.opts.verifyOk !== false })) };
+        result = { reached: targets.map((tid) => ({ id: tid, ok: this.opts.verifyOk !== false && !this.opts.unreachable?.includes(tid) })) };
       }
       if (check === 'smoke-open') result = { pr: 7, number: 7, repo: input.repo };
       if (check === 'smoke-review') result = { reviewed: this.opts.verifyOk !== false, verdict: 'approve' };

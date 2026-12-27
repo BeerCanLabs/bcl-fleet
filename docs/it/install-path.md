@@ -215,6 +215,14 @@ On #145, run on December 21, 2026 at about 1:44 AM MST in the same way: with a s
 8. **Puts the Product Portal at `/fleet`** on the factory, as the factory add-on service `fleet`, and prints
    `<factory>/fleet` as the place the fleet admin signs in. See "The install puts the Portal at /fleet" below.
 
+**Who may wake whom.** Flo may wake Cody, Rev, Tessa and Thanos, the agents she builds and deploys with
+([../flow-handoff.md](../flow-handoff.md)), and Archie. When every agent wakes, verification asks Flo to confirm she
+reaches Rev, Cody, Tessa and Thanos, and fails when any of the four is not reached.
+
+**Definition versions.** A change to the fleet definition takes a new version (this list is version `0.2.0`; `0.1.0`
+did not let Flo wake Tessa or Thanos). `factory fleet upgrade` and `status` read the published definition when it is
+newer than the one the earlier install saved.
+
 ### The install puts the Portal at /fleet (intent, December 22, 2026)
 
 Dale's intent ([ga.md](ga.md), "What the install does, and what guided setup does";

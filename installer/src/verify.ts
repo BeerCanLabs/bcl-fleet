@@ -1,4 +1,5 @@
-// Verification: each agent wakes, Flo can reach Rev and Cody, a smoke-test pull request completes review.
+// Verification: each agent wakes, Flo can reach the agents she builds and deploys with, a smoke-test pull request
+// completes review.
 
 import type { FactoryTransport } from './factory.ts';
 import { agentId } from './plan.ts';
@@ -34,6 +35,9 @@ function resultOf(run: Record<string, unknown> | undefined): Record<string, unkn
   return r && typeof r === 'object' && !Array.isArray(r) ? r as Record<string, unknown> : {};
 }
 
+/** The agents Flo builds and deploys with (docs/flow-handoff.md), in the order the report names them. */
+const REACH_ROLES = ['rev', 'cody', 'tessa', 'thanos'];
+
 export async function verifyFleet(opts: {
   transport: FactoryTransport;
   definition: FleetDefinition;
@@ -51,17 +55,19 @@ export async function verifyFleet(opts: {
   }
 
   const woke = checks.filter((c) => c.id.startsWith('wake:')).every((c) => c.status === 'pass');
+  const targets = REACH_ROLES.filter((role) => ids[role]);
   if (woke && ids.flow && ids.rev && ids.cody) {
-    const reach = await wake(opts.transport, ids.flow, { event: 'fleet-verify', check: 'reach', targets: [ids.rev, ids.cody] }, timeout);
-    const reached = resultOf(reach.run).reached;
-    const list = Array.isArray(reached) ? reached as Array<{ id?: string; ok?: boolean }> : [];
-    const revOk = list.some((x) => x.id === ids.rev && x.ok) || resultOf(reach.run).rev === true;
-    const codyOk = list.some((x) => x.id === ids.cody && x.ok) || resultOf(reach.run).cody === true;
-    const ok = reach.ok && revOk && codyOk;
+    const reach = await wake(opts.transport, ids.flow, { event: 'fleet-verify', check: 'reach', targets: targets.map((role) => ids[role]) }, timeout);
+    const result = resultOf(reach.run);
+    const list = Array.isArray(result.reached) ? result.reached as Array<{ id?: string; ok?: boolean }> : [];
+    const reached = targets.map((role) => ({ role, ok: list.some((x) => x.id === ids[role] && x.ok) || result[role] === true }));
+    const ok = reach.ok && reached.every((x) => x.ok);
+    const [first, second, ...rest] = targets.map((role) => opts.definition.roles.find((r) => r.role === role)!.name.split(' (')[0]!);
+    const extra = rest.length ? `, and ${rest.join(' and ')}` : '';
     checks.push({
       id: 'reach',
       status: ok ? 'pass' : 'fail',
-      detail: ok ? 'Flo reached Rev and Cody' : `Flo reach failed (rev=${revOk}, cody=${codyOk})`,
+      detail: ok ? `Flo reached ${first} and ${second}${extra}` : `Flo reach failed (${reached.map((x) => `${x.role}=${x.ok}`).join(', ')})`,
       runId: reach.runId,
     });
   } else {

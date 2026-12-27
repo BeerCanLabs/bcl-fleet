@@ -4,7 +4,7 @@
 
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { buildDefinition, gitCommit, publishedDefinitionPath } from './definition.ts';
+import { buildDefinition, DEFINITION_VERSION, gitCommit, publishedDefinitionPath } from './definition.ts';
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(name);
@@ -12,7 +12,7 @@ function arg(name: string): string | undefined {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const version = arg('--version') ?? '0.1.0';
+  const version = arg('--version') ?? DEFINITION_VERSION;
   try {
     const def = buildDefinition({ version, commit: arg('--commit') ?? gitCommit() });
     const text = `${JSON.stringify(def, null, 2)}\n`;

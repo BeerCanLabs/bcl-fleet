@@ -10,7 +10,11 @@ import type { FleetDefinition, FleetRole } from './types.ts';
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const INSTALLER_ROOT = join(HERE, '..');
 export const REPO_ROOT = join(INSTALLER_ROOT, '..');
-export const DEFINITION_VERSION = '0.1.0';
+/**
+ * The published definition is versioned: a change to what it says (roles, skills, permissions, soul text, defaults)
+ * takes a new version and a new artifact; a published artifact is not rewritten (installer/README.md).
+ */
+export const DEFINITION_VERSION = '0.2.0';
 
 const READ = { checks: 'read', statuses: 'read', metadata: 'read' } as const;
 
@@ -64,7 +68,7 @@ function roles(): FleetRole[] {
       // onboard-product: Flo creates a brand-new product's repo, linked board and sdlc.yaml on a factory (#202).
       skills: [skill('board-ops'), skill('epic-map'), skill('onboard-product')],
       routes: ['github', 'models'],
-      wakeAgents: ['cody', 'rev', 'archie'],
+      wakeAgents: ['cody', 'rev', 'archie', 'tessa', 'thanos'],
       subagents: [],
       env: ['SDLC_FLEET_CONFIG'],
       modelTier: 'economy',
