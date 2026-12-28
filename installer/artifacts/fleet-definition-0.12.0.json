@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.12.0",
-  "bclFleetCommit": "19960b139635529eaf1f5c365cf32ce269120f0e",
+  "bclFleetCommit": "44d107808a84c461aed9d72b0a6a7654a6595bf5",
   "roles": [
     {
       "role": "flow",
@@ -21,7 +21,7 @@
         },
         {
           "id": "onboard-product",
-          "version": "0.3.0"
+          "version": "0.4.0"
         },
         {
           "id": "stories",
