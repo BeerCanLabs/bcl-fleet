@@ -137,11 +137,16 @@ function repoNotice(product: Product): string {
 
 /** Whether an agent could merge its own work, on every product that has a repo. Unknown is a warning too. */
 function protectionNotice(p: Product): string {
-  if (p.branchProtected) return `<p class="branch-protection">${p.repos.length > 1 ? 'The default branch of every repo' : 'The default branch'} was protected when Flo last looked.</p>`;
-  if (p.branchProtected === undefined && !p.repos.length) return '';
-  const what = p.branchProtected === undefined ? 'Nobody has confirmed that the default branch of every repo is protected, so an agent may be able to merge its own work.'
-    : `${p.repos.length > 1 ? 'The default branch of at least one repo' : 'The default branch'} is not protected, so an agent could merge its own work.`;
-  return `<div class="alert branch-protection" role="alert">Warning: ${what} Work carries on. To close this gap, a person who owns the repo turns on a ruleset on GitHub that requires a pull request, one approval and the test check. Flo looks again each time an approved map is started.</div>`;
+  const look = p.branchLook;
+  if (!look && p.branchProtected === undefined && !p.repos.length) return '';
+  // A repo the product was given since then was not looked at. Before any look, what the setup said counts.
+  const known = !look ? p.branchProtected ?? null : p.repos.every((r) => look.repos.includes(r)) ? look.protected : null;
+  const many = p.repos.length > 1;
+  const when = look ? `when Flo last looked, on ${escapeHtml(look.at.slice(0, 10))}` : 'when Flo set the repo up';
+  if (known) return `<p class="branch-protection">${many ? 'The default branch of every repo' : 'The default branch'} was protected ${when}.</p>`;
+  const what = known === null ? 'Nobody has confirmed that the default branch of every repo is protected, so an agent may be able to merge its own work.'
+    : `${many ? 'The default branch of at least one repo' : 'The default branch'} was not protected ${when}, so an agent ${look ? 'could' : 'may be able to'} merge its own work.`;
+  return `<div class="alert branch-protection" role="alert">Warning: ${what} Work carries on. To close this gap, a person who owns the repo turns on a ruleset on GitHub that requires a pull request, one approval that new commits dismiss, and the test check. Flo looks again each time an approved map is started.</div>`;
 }
 
 export function productPage(opts: {

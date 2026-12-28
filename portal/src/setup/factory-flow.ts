@@ -130,7 +130,7 @@ function onboardingMessage(by: string, name: string): string {
 /** What the portal says about a product's default branch, from Flo's onboarding answer. */
 export function branchProtectionText(isProtected: boolean | undefined): string {
   if (isProtected === undefined) return 'Warning: an agent may be able to merge its own work. Flo did not say whether the default branch is protected.';
-  return isProtected ? 'The default branch is protected.' : "Warning: an agent could merge its own work. The default branch is not protected; Flo's answer says why.";
+  return isProtected ? 'The default branch is protected.' : "Warning: an agent may be able to merge its own work. The default branch is not protected; Flo's answer says why.";
 }
 
 function protectionMessage(yes: { repo: string; confirmedBy: string }): string {
@@ -521,7 +521,7 @@ export class FactoryFlowRunner implements FlowRunner {
     // A repo the product was given since then was not looked at, so it is not known.
     const open = product.repos.filter((r) => of(r) === false);
     const unknown = product.repos.filter((r) => of(r) === null);
-    await this.o.registry.recordBranchProtection(product.productId, open.length ? false : unknown.length ? undefined : true);
+    await this.o.registry.recordBranchLook(product.productId, { protected: open.length ? false : unknown.length ? null : true, repos: [...product.repos], at: new Date(this.now()).toISOString() });
     const said = open.length ? `Warning: an agent could merge its own work. The default branch of ${listOf(open)} is not protected; Flo's answer says why.`
       : unknown.length ? `Warning: an agent may be able to merge its own work. Flo did not say whether the default branch of ${listOf(unknown)} is protected.`
         : `The default branch of ${listOf(product.repos)} is protected.`;
@@ -585,6 +585,10 @@ export class FactoryFlowRunner implements FlowRunner {
     if (sameRun(next, record)) return record; // nothing to store
     if (record.purpose === 'onboarding' && product?.kind === 'new' && next.state === 'succeeded') return this.finishOnboarding(product, next);
     if (record.onboarding?.branchCheck && next.state === 'succeeded') return this.finishBranchCheck(next);
+    // What she saw counts, however the rest of the run ended; without an answer the earlier one is no longer sure.
+    if (record.onboarding?.branchCheck && next.state === 'failed') {
+      return this.finishBranchCheck({ ...next, onboarding: { ...next.onboarding, report: onboardingReport(run.result) } });
+    }
     if (record.purpose === 'onboarding' && product?.branchProtectionYes && next.state === 'succeeded') return this.finishProtection(product, next);
     return next;
   }

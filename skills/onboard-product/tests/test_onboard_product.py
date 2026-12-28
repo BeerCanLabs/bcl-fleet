@@ -135,7 +135,7 @@ class FakeGitHub:
             if self.not_ready.get(m.group(1)):
                 self.not_ready[m.group(1)] -= 1
                 return 404, {"message": "Branch not found"}
-            return (200, {"name": m.group(2), "protected": bool(repo.get("older_protection"))}) if m.group(2) in repo["branches"] else (404, {"message": "Branch not found"})
+            return (200, {"name": m.group(2), "protected": bool(repo.get("older_protection") or self.rulesets.get(m.group(1))), "protection": {"enabled": bool(repo.get("older_protection"))}}) if m.group(2) in repo["branches"] else (404, {"message": "Branch not found"})
         m = re.match(r"^/repos/([^/]+/[^/]+)/contents/sdlc\.yaml$", path)
         if m:
             repo = m.group(1)
@@ -672,11 +672,13 @@ class OnboardProductSkillTest(unittest.TestCase):
             "no-approval": ([{**rules, "rules": [unapproved]}], False, "one approval"),
             "stale": ([{**rules, "rules": [stale]}], False, "dismissing approvals"),
             "older": ([], None, "older branch protection"),
+            "older-and-ruleset": (without("pull_request"), None, "older branch protection"),
         }
         for name, (have, _, _) in cases.items():
             self.gh.add_repo(f"acme/{name}")
             self.gh.rulesets[f"acme/{name}"] = have
-        self.gh.repos["acme/older"]["older_protection"] = True
+        for name in ("older", "older-and-ruleset"):
+            self.gh.repos[f"acme/{name}"]["older_protection"] = True
         out = call("check_default_branches", repos=[f"acme/{n}" for n in cases] + ["acme/nowhere"])
         self.assertTrue(out["ok"], out)
         *seen, nowhere = out["branches"]

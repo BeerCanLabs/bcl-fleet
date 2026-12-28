@@ -122,8 +122,13 @@ export interface Product extends RegistrationInput {
   boardUrl?: string;
   /** SHA of the first commit that wrote sdlc.yaml. */
   sdlcCommit?: string;
-  /** Whether the default branch was protected when Flo onboarded the product. Not known when left out. */
+  /** Whether the default branch was protected when Flo set the product up or was asked to protect it. Not known when left out. */
   branchProtected?: boolean;
+  /**
+   * What Flo saw when she last looked at the repos: whether an agent could merge its own work, null when that is not
+   * known. Kept apart from branchProtected, which settles a person's yes to protecting the repo; a look does not.
+   */
+  branchLook?: { protected: boolean | null; repos: string[]; at: string };
   /** The repo name the product team chose instead of the fleet's naming rule. The product's name and id do not follow it. */
   repoName?: string;
   /** Proof that a repo Flo did not create belongs to this product's team. */
@@ -318,15 +323,26 @@ export class InMemoryProductRegistry implements ProductRegistry {
     const current = this.products.get(productId);
     if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
     const next: Product = { ...current, ...setup };
+    delete next.branchLook;
     this.products.set(productId, next);
     return next;
   }
 
-  /** What Flo last reported about the default branches of a product's repos; undefined when it is not known. */
-  async recordBranchProtection(productId: string, branchProtected: boolean | undefined): Promise<Product> {
+  /** What Flo reported about the default branch of an existing product's repo. */
+  async recordBranchProtection(productId: string, branchProtected: boolean): Promise<Product> {
     const current = this.products.get(productId);
     if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
     const next: Product = { ...current, branchProtected };
+    delete next.branchLook;
+    this.products.set(productId, next);
+    return next;
+  }
+
+  /** What Flo saw when she looked at the product's repos and changed nothing. */
+  async recordBranchLook(productId: string, branchLook: NonNullable<Product['branchLook']>): Promise<Product> {
+    const current = this.products.get(productId);
+    if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
+    const next: Product = { ...current, branchLook: structuredClone(branchLook) };
     this.products.set(productId, next);
     return next;
   }
@@ -502,8 +518,12 @@ export class FileProductRegistry extends InMemoryProductRegistry {
     return this.change(() => super.recordNewProductSetup(productId, setup));
   }
 
-  override async recordBranchProtection(productId: string, branchProtected: boolean | undefined): Promise<Product> {
+  override async recordBranchProtection(productId: string, branchProtected: boolean): Promise<Product> {
     return this.change(() => super.recordBranchProtection(productId, branchProtected));
+  }
+
+  override async recordBranchLook(productId: string, branchLook: NonNullable<Product['branchLook']>): Promise<Product> {
+    return this.change(() => super.recordBranchLook(productId, branchLook));
   }
 
   override async recordRepo(productId: string, change: RepoChange): Promise<Product> {

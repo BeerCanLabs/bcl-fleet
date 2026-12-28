@@ -441,6 +441,20 @@ cases('while Flo is working nothing is decided again', ANY, async (w) => {
 
 // ---- protecting an existing product's repo
 
+cases('a look that finds approval rules does not drop a yes to the full protection', ANY, async (w) => {
+  w.theirs('acme/half-shop');
+  w.hub.repos['acme/half-shop']!.rules = [{ type: 'pull_request', parameters: { required_approving_review_count: 1, dismiss_stale_reviews_on_push: true } }];
+  await w.save('boss', { name: 'Half Shop', kind: 'existing', repos: ['acme/half-shop'], pm: 'user:boss', techLead: 'user:pat', protectBranch: true });
+  const seen = await w.look('half-shop');
+  assert.equal(seen.product.branchLook?.protected, true);
+  assert.deepEqual(seen.repoQuestion, { kind: 'protect', repo: 'acme/half-shop' });
+  w.post(await codeFor(w, 'pat', 'half-shop'), 'octo-admin', 'acme/half-shop');
+  await w.say('pat', { action: 'check' }, 'half-shop');
+  const done = await w.look('half-shop');
+  assert.deepEqual([done.repoQuestion, done.product.branchProtected], [null, true]);
+  assert.equal((w.hub.repos['acme/half-shop']!.rules as unknown[]).length, 4, 'the whole ruleset was added');
+});
+
 cases('saving an existing product: the real tool looks at its repo, an unprotected one is recorded and warned about, nothing is changed', ANY, async (w) => {
   const pull = { type: 'pull_request', parameters: { required_approving_review_count: 1, dismiss_stale_reviews_on_push: true } };
   for (const [name, rules, recorded, said] of [['open-shop', undefined, false, /Warning: an agent could merge its own work\. The default branch of acme\/open-shop is not protected/],
@@ -450,7 +464,7 @@ cases('saving an existing product: the real tool looks at its repo, an unprotect
     const saved = await w.save('pat', { name, kind: 'existing', repos: [`acme/${name}`], pm: 'user:pat', techLead: 'user:pat' });
     assert.equal(saved.status, 201);
     const seen = await w.look(name);
-    assert.equal(seen.product.branchProtected, recorded);
+    assert.equal(seen.product.branchLook?.protected, recorded);
     assert.match(seen.product.flowRun!.progress, said);
     assert.equal(seen.product.flowRun!.state, 'succeeded');
     assert.deepEqual(w.hub.repos[`acme/${name}`]!.rules, rules);
@@ -467,7 +481,7 @@ cases('a yes to protecting an existing repo waits until the repo is proven, for 
   const code = await codeFor(w, 'pat', 'old-shop');
   await w.say('pat', { action: 'check' }, 'old-shop');
   let seen = await w.look('old-shop');
-  assert.deepEqual([seen.repoQuestion.kind, seen.product.branchProtected, w.hub.repos['acme/old-shop']!.rules], ['not-proven', false, undefined]);
+  assert.deepEqual([seen.repoQuestion.kind, seen.product.branchProtected, w.hub.repos['acme/old-shop']!.rules], ['not-proven', undefined, undefined]);
   w.post(code, 'octo-admin', 'acme/old-shop');
   await w.say('pat', { action: 'check' }, 'old-shop');
   seen = await w.look('old-shop');

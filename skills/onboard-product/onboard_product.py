@@ -674,8 +674,10 @@ def _look_at_branch(repo: str, branch: str) -> dict:
     got, body = _request("GET", f"/repos/{repo}/branches/{ref}")
     if got != 200 or not isinstance(body, dict):
         return {"protected": None, "reason": f"GitHub did not say whether {repo} has an older branch protection rule (status {got})."}
-    if body.get("protected") is True and not rules:
-        # GitHub shows its approval rule only to an app that may administer the repo.
+    older = body.get("protection")
+    if older.get("enabled") is True if isinstance(older, dict) else body.get("protected") is True and not rules:
+        # protection.enabled is about the older kind only; protected may be true for a ruleset too. GitHub shows the
+        # approval rule of the older kind only to an app that may administer the repo.
         return {"protected": None, "reason": f"{repo} has an older branch protection rule, whose settings Flo cannot read. A ruleset can be read."}
     return {"protected": False, "reason": f"The default branch of {repo} does not require {', '.join(missing)}."}
 
