@@ -1663,7 +1663,7 @@
       { label: 'A service account key file named by an environment variable prefix', form: 'env', field: 'Environment variable prefix', prefix: 'env:', check: function (v) { return /^[A-Za-z0-9_./:@-]+$/.test(v) ? '' : 'Just the prefix, like THANOS.'; } },
     ],
   };
-  var ENV_LABELS = { source: 'Cloud, region and environment', cloud: 'Cloud', region: 'Region', environment: 'Environment name', account: 'Account or project', credential: 'Credential reference', access: 'Who may reach it', data: 'Data protection' };
+  var ENV_LABELS = { source: 'Cloud, region and environment', cloud: 'Cloud', region: 'Region', environment: 'Environment name', account: 'Account or project', credential: 'Credential reference', access: 'Who may reach it', data: 'Data protection', https: 'Domain name for HTTPS' };
 
   function fleetDefault() {
     var c = (ctx.settings && ctx.settings.cloud) || {};
@@ -1688,8 +1688,9 @@
   }
   function envNext(after) {
     if (ev.changing) { ev.changing = false; return envAsk('recap'); }
-    var order = ev.source === 'default' ? ['start', 'account', 'credential', 'access', 'data', 'recap'] : ['start', 'cloud', 'region', 'environment', 'account', 'credential', 'access', 'data', 'recap'];
+    var order = ev.source === 'default' ? ['start', 'account', 'credential', 'access', 'data', 'https', 'recap'] : ['start', 'cloud', 'region', 'environment', 'account', 'credential', 'access', 'data', 'https', 'recap'];
     if (ev.cloud !== 'aws') order = order.filter(function (q) { return q !== 'access'; });
+    if (!needsDomain()) order = order.filter(function (q) { return q !== 'https'; });
     var i = order.indexOf(after);
     envAsk(order[i + 1] || 'recap');
   }
@@ -1796,18 +1797,34 @@
   };
   var DATA_PROTECTION = { yes: 'Yes, protect the data', no: 'No, it can be removed with its data' };
   function dataAnswer() { return ev.protectData === true ? 'yes' : ev.protectData === false ? 'no' : ''; }
+  // On AWS protected data is served over HTTPS only, which needs a name. Google Cloud gives each app one.
+  function needsDomain() { return ev.cloud === 'aws' && ev.protectData === true; }
+  function domainText() { return ev.domain ? ev.domain + ', ' + ev.hostedZone : ''; }
+  function domainParts(v) { var p = addressList(v); return { domain: (p[0] || '').toLowerCase(), hostedZone: p[1] || '', count: p.length }; }
+  ENV.https = function () {
+    say('Which domain name should people open for ' + ev.name + '? With its data protected it answers HTTPS only, so Thanos needs a name and the Route 53 hosted zone it is in. He makes the certificate, the address and a load balancer, which costs about $16 to $25 a month.');
+    var list = keepButton(domainText(), '', function () { envNext('https'); });
+    list.push({ label: "I'll give them later", go: function () { envNext('https'); } });
+    chips(list);
+    nameField({ label: 'Domain name and hosted zone id, separated by a comma', max: 120,
+      check: function (v) {
+        var p = domainParts(v);
+        return p.count === 2 && /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/.test(p.domain) && p.domain.length <= 64 && /^Z[A-Z0-9]{5,31}$/.test(p.hostedZone) ? '' : 'Like notes.example.com, Z0123456789ABCDEFGHIJ.';
+      },
+      go: function (v) { var p = domainParts(v); ev.domain = p.domain; ev.hostedZone = p.hostedZone; envNext('https'); } });
+  };
   ENV.data = function () {
-    say('Should the database of ' + ev.name + ' be protected from loss? Protected means it cannot be deleted until a person asks for that and Thanos turns the protection off first, and its backups are kept for 14 days.');
+    say('Should the database of ' + ev.name + ' be protected from loss? Protected means it cannot be deleted until a person asks for that and Thanos turns the protection off first, and its backups are kept for 14 days.' + (ev.cloud === 'aws' ? ' It is then also served over HTTPS only, which needs a domain name in Route 53.' : ''));
     say('Protected or not, pull requests deployed to this environment run against this database, so their code can change or delete what is in it. Keep data you cannot lose somewhere else.', { cls: 'warn' });
     var cur = dataAnswer();
     var list = keepButton(cur, DATA_PROTECTION[cur], function () { envNext('data'); });
     Object.keys(DATA_PROTECTION).forEach(function (k) {
-      if (k !== cur) list.push({ label: DATA_PROTECTION[k], value: k, go: function () { ev.protectData = k === 'yes'; envNext('data'); } });
+      if (k !== cur) list.push({ label: DATA_PROTECTION[k], value: k, go: function () { ev.protectData = k === 'yes'; if (needsDomain() && !ev.domain) ev.changing = false; envNext('data'); } });
     });
     chips(list);
   };
   function envQuestions() {
-    return (ev.source === 'default' ? ['source', 'account', 'credential'] : ['source', 'cloud', 'region', 'environment', 'account', 'credential']).concat(ev.cloud === 'aws' ? ['access'] : [], ['data']);
+    return (ev.source === 'default' ? ['source', 'account', 'credential'] : ['source', 'cloud', 'region', 'environment', 'account', 'credential']).concat(ev.cloud === 'aws' ? ['access'] : [], ['data'], needsDomain() ? ['https'] : []);
   }
   function envValue(k) {
     switch (k) {
@@ -1818,6 +1835,7 @@
       case 'account': return ev.account || '(not set)';
       case 'credential': return ev.credentialRef || '(not set)';
       case 'data': return DATA_PROTECTION[dataAnswer()] || '(not answered: not protected)';
+      case 'https': return domainText() || '(not set: Thanos will not create it)';
       case 'access': return (ev.allowedFrom || []).join(', ') || '(not set: Thanos will not create it)';
     }
     return '';
@@ -1860,6 +1878,7 @@
     if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
     var body = { cloud: ev.cloud, account: ev.account, region: ev.region, environment: ev.environment, credentialRef: ev.credentialRef, allowedFrom: ev.cloud === 'aws' ? ev.allowedFrom || [] : [] };
     if (dataAnswer()) body.protectData = ev.protectData;
+    if (needsDomain() && ev.domain) { body.domain = ev.domain; body.hostedZone = ev.hostedZone; }
     var r = await api('PUT', '/portal-api/thanos-environments/' + encodeURIComponent(ev.product), body);
     busy = false;
     if (r.status === 200) {
@@ -1883,9 +1902,9 @@
     ev = { product: productId, name: name || productId, q: 'start', source: '', cloud: '', region: '', environment: '', account: '', credentialRef: '', changing: false };
     if (cur && cur.recorded && cur.environment) {
       var c = cur.environment;
-      ev.cloud = c.cloud; ev.region = c.region; ev.environment = c.environment; ev.account = c.account; ev.credentialRef = c.credentialRef; ev.credentialCloud = c.cloud; ev.allowedFrom = c.allowedFrom || []; ev.protectData = c.protectData; ev.source = 'choose';
+      ev.cloud = c.cloud; ev.region = c.region; ev.environment = c.environment; ev.account = c.account; ev.credentialRef = c.credentialRef; ev.credentialCloud = c.cloud; ev.allowedFrom = c.allowedFrom || []; ev.protectData = c.protectData; ev.domain = c.domain; ev.hostedZone = c.hostedZone; ev.source = 'choose';
       say('An environment is already recorded for ' + ev.name + ': ' + CLOUD_NAMES[c.cloud] + ' ' + c.account + ' / ' + c.region + ' / environment ' + c.environment + ', credential reference ' + c.credentialRef + '.');
-      if (cur.needs) return envAsk('access');
+      if (cur.needs) return envAsk((ev.allowedFrom || []).length ? 'https' : 'access');
     } else if (prefillFromGuidelines && fleetDefault()) {
       // The fleet's test product: cloud, region and environment come from the saved guidelines; the account and
       // credential reference are not in them, so those are the questions left.
