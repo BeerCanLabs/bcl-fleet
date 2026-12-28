@@ -31,6 +31,6 @@ export function hookSecretSteps(agentId: string): string[] {
     'Make a secret, for example with: openssl rand -hex 32',
     `In the Agent Factory, open the credentials page of ${agentId} and paste it at "Signing secret for this agent's webhook (${DEPLOY_HOOK_SECRET})"`,
     'Store the same value in the secret store of the cloud that a product deploys to, under a name you choose, without a line break at the end',
-    `Ask Thanos to create the product's CI/CD job again with --wake-url <the factory's address> --wake-agent ${agentId} --wake-secret <that name>`,
+    `Have the product's CI/CD job created again with --wake-url <the factory's address> --wake-agent ${agentId} --wake-secret <that name>`,
   ];
 }
