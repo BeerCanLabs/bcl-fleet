@@ -23,7 +23,7 @@
 //   node thanos/cli.ts readiness [--product <id>]
 // Prints names and references only, never secret values.
 
-import { rmSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { awsBuildspec, awsImageBuildspec, gcpCloudBuild } from './cicd.ts';
@@ -33,13 +33,14 @@ import { readiness } from './readiness.ts';
 import { cicdStatus, createCicdJob, readCicdJob } from './cicd-job.ts';
 import { postDeployRecord, pullMovedOn, pullsForCommit, type PostResult as PostOutcome } from './pr-post.ts';
 import { ciContext } from './ci-context.ts';
-import { pushVerifiedImage, readBuild } from './handoff.ts';
+import { BuildRefused, pushVerifiedImage, readBuild } from './handoff.ts';
 import { fetchDeployment, publishDeployment } from './publish.ts';
 import { assertNoOtherTurn, deployInTurn, turnStore } from './deploy-in-turn.ts';
 import { assertNoPreviews, listPreviews, previewDown, previewSettings, previewSweep, previewUp, pullClosed, setPreviewSettings } from './previews.ts';
 import { onFactory } from '../../access/factory-addon.ts';
 import { openPortalState } from './portal-state.ts';
-import { assertMayCreate, pushSwitch, switchProblem } from './switch.ts';
+import { assertMayCreate, pushSwitch, switchProblem, ThanosOff } from './switch.ts';
+import { wakeRefProblem, wakeThanos, type DeployFailure } from './wake.ts';
 import { DEFAULT_TEST_MINUTES, DEFAULT_WAIT_MINUTES, isActive, releaseTurn, type Turn } from './turns.ts';
 import { defaultStateDir, inboundProblem, readDeployment, readEnvironment, readInfra, keepChoices, validateEnvironment, writeEnvironment, type DeploymentRecord, type EnvironmentRecord } from './record.ts';
 
@@ -67,6 +68,17 @@ function need(n: string): string {
 /** Inside a CI/CD job the job's own cloud identity is used; the reference in the record is for where Thanos runs. */
 function asJob(env: EnvironmentRecord): EnvironmentRecord {
   return env.cloud === 'local' ? env : { ...env, credentialRef: env.cloud === 'aws' ? 'aws-default' : 'gcp-default' };
+}
+
+/** In a CI/CD job a failed deploy starts Thanos, once (docs section 4d). Anywhere else someone is already looking. */
+let askedForThanos = false;
+/** What a deploy command is deploying, as far as it is known yet. */
+let deploying: { env: EnvironmentRecord; sha?: string; pr?: number } | undefined;
+const viaOf = (env: EnvironmentRecord): DeploymentRecord['via'] => (env.cloud === 'aws' ? 'codebuild' : env.cloud === 'gcp' ? 'cloud-build' : 'local');
+async function startThanos(f: DeployFailure) {
+  if (askedForThanos || !ciContext().ci) return undefined;
+  askedForThanos = true;
+  return wakeThanos(f);
 }
 
 /** Post the deploy record on the pull request when it is known, and print the result (docs section 4b). */
@@ -103,9 +115,8 @@ async function report(r: DeploymentRecord): Promise<number> {
     else if (flag('pr')) posted = { posted: false, detail: 'not posted on pull request #' + flag('pr') + ': --repo <owner/repo> was not given' };
     else if (ci.ci) posted = { posted: false, detail: 'not posted on a pull request: the CI/CD job did not say which repository' + (pr ? ' pull request #' + pr + ' is in' : ' or pull request this build is for') };
   }
-  if (posted && pr && !r.pr) out({ ...r, pr, pullRequest: posted });
-  else if (posted) out({ ...r, pullRequest: posted });
-  else out(r);
+  const wake = r.status === 'failed' ? await startThanos({ ...r, ...(pr ? { pr } : {}), repo }) : undefined;
+  out({ ...r, ...(posted && pr ? { pr } : {}), ...(posted ? { pullRequest: posted } : {}), ...(wake ? { thanos: wake } : {}) });
   return r.status === 'deployed' ? 0 : 1;
 }
 
@@ -200,13 +211,22 @@ async function main(): Promise<number> {
     const recorded = await loadEnvironment(stateDir, need('product'));
     const env = cmd === 'deploy-build' || flags.get('job-identity') === true ? asJob(recorded) : recorded;
     const allowRealCloud = flags.get('allow-real-cloud') === true;
+    deploying = { env, sha: flag('sha'), ...(flag('pr') ? { pr: Number(flag('pr')) } : {}) };
     // Before a build is read, an image pushed or a turn taken.
     if (allowRealCloud) await assertMayCreate(stateDir, env);
     let input: DeployInput;
     if (cmd === 'deploy-build') {
       if (env.cloud !== 'aws') { console.error('deploy-build is for AWS environments'); return 2; }
       if (!allowRealCloud) { console.error('refusing to deploy to real AWS resources without --allow-real-cloud'); return 1; }
-      const build = await readBuild(env, need('build-id'), { project: need('build-project'), repo: flag('repo'), branch: flag('branch') ?? 'main' });
+      let build;
+      try { build = await readBuild(env, need('build-id'), { project: need('build-project'), repo: flag('repo'), branch: flag('branch') ?? 'main' }); } catch (e) {
+        // A pull request that does not build is its author's to fix, and GitHub shows it there. A merge that does not is a failed deploy.
+        if (e instanceof BuildRefused) deploying = { env, sha: e.sha, pr: e.pr };
+        if (!(e instanceof BuildRefused && e.failed && e.pr)) throw e;
+        out({ product: env.product, environment: env.environment, sha: e.sha, pr: e.pr, status: 'skipped', reason: e.message });
+        return 0;
+      }
+      deploying = { env, sha: build.sha, pr: build.pr };
       input = { stateDir, env, sha: build.sha, pr: build.pr, image: await pushVerifiedImage(env, build), allowRealCloud };
     } else {
       input = { stateDir, env, sha: need('sha'), pr: flag('pr') ? Number(flag('pr')) : undefined, buildDir: flag('build-dir') ? resolve(flag('build-dir')!) : undefined, image: flag('image'), allowRealCloud };
@@ -219,11 +239,12 @@ async function main(): Promise<number> {
         publish, waitMinutes: minutes('wait-minutes', DEFAULT_WAIT_MINUTES, 0), testMinutes: minutes('turn-minutes', DEFAULT_TEST_MINUTES, 1),
         pollMs: Number(process.env.BCL_TURN_POLL_SECONDS) * 1000 || undefined,
         superseded: repo && pr ? () => pullMovedOn(repo, pr, sha) : undefined,
+        finished: repo ? async (h) => h.pr !== undefined && Boolean(await pullMovedOn(repo, h.pr, h.sha)) : undefined,
       });
       if ('record' in t) return report(t.record);
       if (t.notDeployed === 'superseded') { out({ product: env.product, environment: env.environment, sha, pr, status: 'skipped', reason: t.reason }); return 0; }
       // Told on the pull request; not a deployment record, because the environment holds another version.
-      return report({ product: env.product, environment: env.environment, cloud: env.cloud, url: null, sha, ...(pr ? { pr } : {}), deployedBy: 'thanos', via: env.cloud === 'aws' ? 'codebuild' : env.cloud === 'gcp' ? 'cloud-build' : 'local', status: 'failed', reason: t.reason, deployedAt: new Date().toISOString() });
+      return report({ product: env.product, environment: env.environment, cloud: env.cloud, url: null, sha, ...(pr ? { pr } : {}), deployedBy: 'thanos', via: viaOf(env), status: 'failed', reason: t.reason, deployedAt: new Date().toISOString() });
     }
     if (flags.get('ignore-turn') !== true && (env.cloud === 'local' || allowRealCloud)) await assertNoOtherTurn(input);
     const r = await deploy(input);
@@ -282,8 +303,8 @@ async function main(): Promise<number> {
     await mkdir(dir, { recursive: true });
     const recordedJob = await readCicdJob(stateDir, env.product);
     const files = env.cloud === 'gcp'
-      ? { 'cloudbuild.yaml': gcpCloudBuild(env, undefined, flag('repo') ?? recordedJob?.repo, recordedJob?.githubApp) }
-      : { 'buildspec-build.yml': awsImageBuildspec(env), 'buildspec-deploy.yml': awsBuildspec(env, { repo: flag('repo') ?? recordedJob?.repo, branch: flag('branch') ?? recordedJob?.branch }) };
+      ? { 'cloudbuild.yaml': gcpCloudBuild(env, undefined, flag('repo') ?? recordedJob?.repo, recordedJob?.githubApp, recordedJob?.wake) }
+      : { 'buildspec-build.yml': awsImageBuildspec(env), 'buildspec-deploy.yml': awsBuildspec(env, { repo: flag('repo') ?? recordedJob?.repo, branch: flag('branch') ?? recordedJob?.branch, wake: Boolean(recordedJob?.wake) }) };
     for (const [f, body] of Object.entries(files)) await writeFile(join(dir, f), body);
     const written = Object.keys(files).map((f) => join(dir, f));
     if (flags.get('status') === true) {
@@ -303,9 +324,15 @@ async function main(): Promise<number> {
       const installationId = flag('github-installation-id');
       if (installationId && !/^[0-9]{1,20}$/.test(installationId)) { console.error('--github-installation-id must be numeric'); return 2; }
       const githubApp = appId && keySecret ? { appId, keySecret, ...(installationId ? { installationId } : {}) } : undefined;
-      const job = await createCicdJob(stateDir, env, { repo, branch: flag('branch'), allowRealCloud: flags.get('allow-real-cloud') === true, githubApp });
+      const wakeFlags = [flag('wake-url'), flag('wake-agent'), flag('wake-token-secret')] as const;
+      const [url, agent, tokenSecret] = wakeFlags;
+      if (wakeFlags.some(Boolean) && !(url && agent && tokenSecret)) { console.error('--wake-url, --wake-agent and --wake-token-secret go together'); return 2; }
+      const wake = url && agent && tokenSecret ? { url, agent, tokenSecret } : undefined;
+      const bad = wake && wakeRefProblem(wake);
+      if (bad) { console.error(bad); return 2; }
+      const job = await createCicdJob(stateDir, env, { repo, branch: flag('branch'), allowRealCloud: flags.get('allow-real-cloud') === true, githubApp, wake });
       // The written spec is the one the job uses, including the GitHub App reference when the job has one.
-      if (env.cloud === 'gcp') await writeFile(join(dir, 'cloudbuild.yaml'), gcpCloudBuild(env, undefined, repo ?? job.job?.repo, job.job?.githubApp));
+      if (env.cloud === 'gcp') await writeFile(join(dir, 'cloudbuild.yaml'), gcpCloudBuild(env, undefined, repo ?? job.job?.repo, job.job?.githubApp, job.job?.wake));
       out({ written, cicdJob: job });
       return job.status === 'failed' ? 1 : 0;
     }
@@ -321,4 +348,22 @@ async function main(): Promise<number> {
   return 2;
 }
 
-main().then((code) => process.exit(code), (e) => { console.error((e as Error).message); process.exit(1); });
+/** Tells the job's own steps that this command has said what it had to say. Without it they start Thanos (wake.ts). */
+function end(code: number): never {
+  if (process.env.BCL_JOB_ENDED_FILE) { try { writeFileSync(process.env.BCL_JOB_ENDED_FILE, ''); } catch { /* they start him */ } }
+  process.exit(code);
+}
+
+main().then(end, async (e) => {
+  const reason = (e as Error).message;
+  console.error(reason);
+  // Off is a decision, not a failure: Thanos could do nothing about it.
+  if (!ciContext().ci || askedForThanos || e instanceof ThanosOff) return end(1);
+  // Not even the product's records could be read. The job's own steps start him: they know the product without them.
+  if (!deploying) process.exit(1);
+  const { env, sha, pr } = deploying;
+  // Not a deployment record: what the environment runs now is not known here.
+  if (sha) await report({ product: env.product, environment: env.environment, cloud: env.cloud, url: null, sha, ...(pr ? { pr } : {}), deployedBy: 'thanos', via: viaOf(env), status: 'failed', reason, deployedAt: new Date().toISOString() });
+  else console.error((await startThanos({ product: env.product, environment: env.environment, cloud: env.cloud, reason, ...(pr ? { pr } : {}), repo: flag('repo') ?? ciContext().repo }))?.detail);
+  end(1);
+}).catch((e) => { console.error((e as Error).message); process.exit(1); });
