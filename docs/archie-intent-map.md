@@ -198,8 +198,8 @@ A map is made before its epic has an issue, so Archie leaves `epic.number` out u
 
 An approved map is never changed or dropped. It stays on the product's list, as it was approved, whatever later PRDs bring.
 When Archie draws the same epic again and the map says something else, the new map is kept beside the approved one, and the list
-and its page call it a proposed change to that map. The team comments on it and approves it like any other map; that does not
-take the approved one back. A map that says the same as the last approved one of its epic is not kept twice: its version, its approval and the number of the epic's
+and its page call it a proposed change to that map. The team comments on it and approves it like any other map. Then the new
+one counts, and stories of demos that are the same go on there ([map-progress.md](map-progress.md#when-a-changed-map-is-approved)). A map that says the same as the last approved one of its epic is not kept twice: its version, its approval and the number of the epic's
 issue do not count.
 Maps nobody approved make way for new ones and stay in the draft history. Which epic map each epic of an initiative map means
 is settled when Archie answers, by the names he used, and kept with the draft.

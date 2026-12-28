@@ -91,7 +91,7 @@ const SCRIPT = `
       box.appendChild(el('p', 'state', NAMES[d.state] + (d.waiting_on ? ' on ' + d.waiting_on : '')));
       if (d.reason) box.appendChild(el('p', '', d.reason));
       if (d.signed_off) {
-        box.appendChild(el('p', '', 'Signed off by ' + who(d.signed_off.by) + (d.signed_off.delegation ? ', for the team' : '') + ', ' + when(d.signed_off.at) + ': ' + d.signed_off.note));
+        box.appendChild(el('p', '', 'Signed off by ' + who(d.signed_off.by) + (d.signed_off.delegation ? ', for the team' : '') + (d.signed_off.signed_on ? ', on the earlier map ' + d.signed_off.signed_on : '') + ', ' + when(d.signed_off.at) + ': ' + d.signed_off.note));
         if (d.signed_off.link) { var a = el('a', '', 'What was seen'); a.href = d.signed_off.link; a.rel = 'noreferrer noopener'; box.appendChild(a); }
         if (view.on_team) form(box, 'back ' + d.demo, 'Take the sign-off back', 'Why?', 'Take it back', function (v, f) { send('/withdraw', { demo: d.demo, reason: v }, f); });
       }
@@ -121,6 +121,10 @@ const SCRIPT = `
     });
     if (view.on_team) {
       delegated(root, ''); delegate(root, '');
+      if (view.left_behind.length) {
+        root.appendChild(el('p', '', 'These stories are for a demo of an earlier map that is different now. Work that runs ends its round, and nothing else starts for them until they name a demo of this map:'));
+        var old = el('ul'); view.left_behind.forEach(function (s) { old.appendChild(el('li', '', s.story + ' (' + s.state.replace('_', ' ') + '): ' + s.reason + '.')); }); root.appendChild(old);
+      }
       if (view.not_on_a_map.length) root.appendChild(el('p', 'quiet', 'Not on a map: ' + view.not_on_a_map.map(function (s) { return s.story + ' (' + s.state + ')'; }).join(', ') + '.'));
     }
     restore();
@@ -172,7 +176,8 @@ export function progressLine(p: MapProgress): string {
   return `${p.done} of ${p.total} demos done${waiting ? `, ${waiting} waiting` : ''}${ready ? ` (${ready} ready for your team to try)` : ''}`;
 }
 
-export function progressPanel(productId: string, p: MapProgress): string {
+/** `shown`: the map whose page it is, which may be an earlier one of the epic. */
+export function progressPanel(productId: string, p: MapProgress, shown = p.map): string {
   return `<section id="map-progress" style="max-width:880px;margin:1rem auto;padding:12px 16px;border:1px solid #d6d3d1;border-radius:8px;font:15px/1.45 system-ui,sans-serif">` +
-    `${escapeHtml(progressLine(p))}. <a href="/ui/demos/${encodeURIComponent(productId)}/${encodeURIComponent(p.map)}">See each demo, and sign one off</a></section>`;
+    `${shown === p.map ? '' : `The team approved a changed map after this one, ${escapeHtml(p.map)}, and that one counts now: `}${escapeHtml(progressLine(p))}. <a href="/ui/demos/${encodeURIComponent(productId)}/${encodeURIComponent(p.map)}">See each demo, and sign one off</a></section>`;
 }

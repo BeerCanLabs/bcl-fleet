@@ -160,6 +160,7 @@ import { revisionPanel } from './maps/revision-panel.ts';
 import { MapLockStore, LockError } from './maps/lock.ts';
 import { mapApproval } from './maps/approval.ts';
 import { goPanel, withGoPanel } from './maps/go-panel.ts';
+import { currentMaps, currentRecords, fromMapOn } from './maps/changed-map.ts';
 import { mapProgress, mapTitle } from './maps/progress.ts';
 import { progressPage, progressPanel } from './maps/progress-page.ts';
 import { answerDemos, mayActForTeam, SIGNING_AGENTS } from './maps/progress-routes.ts';
@@ -1252,11 +1253,17 @@ export function createPortal(deps: PortalDeps) {
   const revisions = deps.revisions ?? new MapRevisionStore();
   const locks = deps.locks ?? new MapLockStore();
   const demoRecords = deps.mapProgress ?? new MapProgressStore();
-  /** The product's approved epic maps, each as it was approved. */
+  /** The product's approved epic maps, each as it was approved, in the order they were approved. */
   const approvedMaps = (productId: string) => locks.list(productId).flatMap((l) => {
     const data = revisions.stored(productId, l.mapId).find((r) => r.revision === l.revision)?.data;
     return data === undefined ? [] : [{ mapId: l.mapId, revision: l.revision, data }];
   });
+  /** What the demos of each approved map that counts now have come to. */
+  const progressNow = (productId: string) => {
+    const maps = approvedMaps(productId);
+    const { records } = currentRecords(demoRecords.get(productId), maps);
+    return currentMaps(maps).map((m) => mapProgress(m, stories.list(productId), records));
+  };
   /** Models and prices for an estimate, read as the person who asks. */
   const estimateSource = (sessionId: string) => {
     if (!factoryUrl) return undefined;
@@ -2310,10 +2317,10 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
 
       if (parts[1] === 'demos' && (parts[0] === 'ui' || parts[0] === 'api')) {
         const product = await deps.registry.get(parts[2] ?? '');
-        const map = product ? approvedMaps(product.productId).find((m) => m.mapId === parts[3]) ?? null : null;
+        const maps = product ? approvedMaps(product.productId) : [];
         const who = session ? { kind: 'person' as const, id: session.principal } : { kind: 'agent' as const, id: String(agent) };
         const answer = await answerDemos(demoRecords, stories, SIGNING_AGENTS, {
-          method: req.method ?? '', path: parts.slice(4), product: product ?? { productId: '', name: '' }, map, who, body: () => body(req),
+          method: req.method ?? '', path: parts.slice(4), product: product ?? { productId: '', name: '' }, map: parts[3] ?? '', maps, who, body: () => body(req),
           // An agent that signs off has no sign-in to wake Flo with; it tells her itself (skills/qa).
           ...(product && session && flowRunner.demoChanged ? { tellFlo: async (change) => {
             try {
@@ -2324,7 +2331,9 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         });
         if (parts[0] === 'api') return send(res, answer.status, answer.body);
         if (answer.status !== 200) return send(res, answer.status, answer.body);
-        return html(res, 200, progressPage({ productId: product!.productId, productName: product!.name, mapId: map!.mapId, title: mapTitle(map!.data), onTeam: mayActForTeam(who, product!.team) }));
+        const map = fromMapOn(maps, parts[3]!).at(-1)!;
+        if (map.mapId !== parts[3]) return redirect(res, `/ui/demos/${encodeURIComponent(product!.productId)}/${encodeURIComponent(map.mapId)}`);
+        return html(res, 200, progressPage({ productId: product!.productId, productName: product!.name, mapId: map.mapId, title: mapTitle(map.data), onTeam: mayActForTeam(who, product!.team) }));
       }
       if (req.method === 'GET' && parts[0] === 'ui' && parts[1] === 'products' && parts[3] === 'maps') {
         if (!session) {
@@ -2345,7 +2354,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             actor: session.principal,
             drafts,
             locks,
-            progress: new Map(approvedMaps(product.productId).map((m) => [m.mapId, mapProgress(m, stories.list(product.productId), demoRecords.get(product.productId))])),
+            progress: new Map(progressNow(product.productId).map((p) => [p.map, p])),
           }));
         }
         const mapId = parts[4] ?? '';
@@ -2375,8 +2384,9 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             ? locks.get(product.productId, mapId)
             : null;
           if (!lock) return html(res, 200, shownPage);
-          const approvedMap = approvedMaps(product.productId).find((m) => m.mapId === mapId);
-          if (approvedMap) shownPage = withGoPanel(shownPage, progressPanel(product.productId, mapProgress(approvedMap, stories.list(product.productId), demoRecords.get(product.productId))));
+          const now = fromMapOn(approvedMaps(product.productId), mapId).at(-1)?.mapId;
+          const progress = progressNow(product.productId).find((p) => p.map === now);
+          if (progress) shownPage = withGoPanel(shownPage, progressPanel(product.productId, progress, mapId));
           let shownLock = lock;
           if (flowRunner.refreshRun && (lock.flow.runId || lock.flow.state === 'unknown')) {
             const read = flowRunner.refreshRun(lock.flow, { principal: session.principal, sessionId: session.id }).then((fresh) => {

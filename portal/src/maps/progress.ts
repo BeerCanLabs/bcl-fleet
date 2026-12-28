@@ -36,6 +36,8 @@ export interface SignOff {
   note: string;
   link?: string;
   commit?: string;
+  /** The earlier map it was given on, when the demo is the same on this one. Worked out, never stored. */
+  signed_on?: string;
 }
 
 /** The team lets somebody else sign off: for one demo, or without `demo` for every demo of the map. */

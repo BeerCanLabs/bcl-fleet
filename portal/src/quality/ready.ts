@@ -6,9 +6,10 @@
 import type { InMemoryApprovalStore } from '../approval/store.ts';
 import { hashContent, hashEpicMap, hashMarkdown } from '../approval/content.ts';
 import { parseFrontMatter, type EpicContext } from '../dor/validate.ts';
-import { isIntentMap } from '../dor/intent-map.ts';
+import { isIntentMap, type IntentMap } from '../dor/intent-map.ts';
 import { parseEpicMap } from '../epicmap/validate.ts';
 import { epicItemId, itemApproved, mapItemId, storyItemId, storyNumber } from '../grooming/gate.ts';
+import { demoChange, fromMapOn, type Approved } from '../maps/changed-map.ts';
 import { assertWithinLimits, parseLimitedJson, YamlBudget } from '../limited-yaml.ts';
 import type { EpicReviewStore } from './epic-reviews.ts';
 import { checkStoryForProduct, type ProductReadyRules, type StoryReadyResult } from './loop.ts';
@@ -50,7 +51,7 @@ export interface LockedMap {
 export interface ReadyRecords {
   approvals: InMemoryApprovalStore;
   reviews: EpicReviewStore;
-  /** The ids of the product's maps approved on their page, and one of them. Asked only for a story of an intent map. */
+  /** The ids of the product's maps approved on their page, in the order they were approved, and one of them. Asked only for a story of an intent map. */
   lockedMaps?: { ids(): string[]; get(mapId: string): LockedMap | null };
 }
 
@@ -68,6 +69,7 @@ class ApprovedMaps {
   private readonly texts = new Map<string, unknown>();
   private readonly agreed = new WeakMap<object, string>();
   private readonly from: ReadyRecords['lockedMaps'];
+  private all?: Approved[];
   constructor(from: ReadyRecords['lockedMaps']) { this.from = from; }
 
   get(mapId: unknown): { data: Record<string, unknown>; agreed: string } | null {
@@ -92,11 +94,17 @@ class ApprovedMaps {
     return this.texts.get(text);
   }
 
-  /** The approval of this content: of the map a story names, or, for an epic, of any map of the product. */
+  /** The approved maps of an epic from the one a story names to the last, which is the one that counts. */
+  line(mapId: unknown): Approved[] {
+    this.all ??= (this.from?.ids() ?? []).flatMap((id) => { const m = this.get(id); return m ? [{ mapId: id, data: m.data }] : []; });
+    return typeof mapId === 'string' ? fromMapOn(this.all, mapId) : [];
+  }
+
+  /** The approval of this content: of the map a story names or a later one of its epic, or, for an epic, of any map of the product. */
   of(map: Record<string, unknown>, mapId: unknown, isEpic: boolean): { data: Record<string, unknown> } | null {
     let agreed = this.agreed.get(map);
     if (agreed === undefined) this.agreed.set(map, agreed = agreedContent(map));
-    const ids = isEpic ? this.from?.ids() ?? [] : [mapId];
+    const ids = isEpic ? this.from?.ids() ?? [] : this.line(mapId).map((m) => m.mapId);
     return ids.map((id) => this.get(id)).find((m) => m?.agreed === agreed) ?? null;
   }
 }
@@ -159,10 +167,18 @@ function checkOne(s: ReadyStoryInput, product: ProductReadyRules, records: Ready
   const groomed = mapApprovals !== null && itemApproved(mapApprovals, roles);
   // An intent map is approved on its page, which locks it.
   const lock = onPage ? approved.of(documents.map as unknown as Record<string, unknown>, header?.map, isEpic) : null;
+  // The last approved map of the epic counts for a story that names an earlier one, when its demo is the same on both. When
+  // it is not, the story is checked where it is, and the difference keeps it from being Ready.
+  const line = lock && !isEpic ? approved.line(header?.map) : [];
+  const [named, last] = [line[0], line.at(-1)];
+  const demo = typeof header?.demo === 'string' && (named?.data as IntentMap | undefined)?.demos?.some((d) => d.id === header!.demo) ? header.demo : null;
+  const changed = named && last && demo !== null ? demoChange(named, last, demo) : null;
+  const counts = named && last ? (demo !== null && changed === null ? last : named) : null;
+  if (counts) documents.map = counts.data as never;
   const mapApproved = groomed || lock !== null;
   const approval: EpicContext['approval'] = {
     label: mapApproved ? 'epic-map:approved' : mapApprovals ? 'epic-map:proposed' : null,
-    approved_version: groomed ? records.approvals.getItem(product.productId, mapItemId(epicNumber!))!.version : lock ? lock.data.version as number : null,
+    approved_version: groomed ? records.approvals.getItem(product.productId, mapItemId(epicNumber!))!.version : lock ? ((counts?.data ?? lock.data) as unknown as IntentMap).version : null,
   };
   const review = epicNumber ? records.reviews.get(product.productId, epicNumber) : null;
 
@@ -174,7 +190,8 @@ function checkOne(s: ReadyStoryInput, product: ProductReadyRules, records: Ready
     a.memberId === sig.signer && a.role === sig.role && a.version === sig.version
     && a.contentHash !== undefined && a.contentHash === records.approvals.getItem(product.productId, isEpic ? epicItemId(own!) : storyItemId(own!))?.contentHash);
 
-  const checked = checkStoryForProduct({ header, ctx: { ...documents, approval, ...(review ? { review } : {}), signed } }, product);
+  const found = checkStoryForProduct({ header, ctx: { ...documents, approval, ...(review ? { review } : {}), signed } }, product);
+  const checked = changed === null ? found : { ...found, ready: false, errors: [...found.errors, changed] };
 
   const unverified: string[] = [];
   if ((s.mapLabel === 'epic-map:approved' || typeof s.mapApprovedVersion === 'number')
@@ -200,5 +217,5 @@ function checkOne(s: ReadyStoryInput, product: ProductReadyRules, records: Ready
       },
     },
   }, product);
-  return { ...checked, unverified, ready_if_claims_hold: claimed.ready };
+  return { ...checked, unverified, ready_if_claims_hold: claimed.ready && changed === null };
 }
