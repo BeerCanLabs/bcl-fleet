@@ -35,6 +35,7 @@ A phase is one dependency layer of an approved epic map: the longest chain of de
 | `phase.budget_usd` | number \| unset | unset | Hard spend cap for the phase: at 100% no new story starts, and each story in progress stops after its current review round ([phases.md](phases.md#budget-caps-spend)). Counted from the run costs Flo records. |
 | `phase.budget_warn_pct` | int 1-100 | `80` | Flo warns the PO at this share of the budget. |
 | `stories.max_parallel` | int 1-20 | `2` | How many stories of the product may be in progress at once ([workflow.md](workflow.md), step 7). `1` works through them one at a time. |
+| `stories.check_after_minutes` | int 5-1440 | `60` | A story in progress is given to Flo to check this long after it started or was last checked, so a run of Cody that was lost does not hold its place. |
 
 ## Definition of Ready and Done
 

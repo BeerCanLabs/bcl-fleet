@@ -3,7 +3,7 @@
 
 import type { ProductConfig } from '../config/schema.ts';
 import { phaseBudget, phaseHold, roundHold, type PhaseBudget } from './budget.ts';
-import { storyName, type PlannedStory } from './plan.ts';
+import { findLoop, storyName, type PlannedStory } from './plan.ts';
 import { roundOf, type StoryBoard, type StoryRecord } from './board.ts';
 import { COST_AGENTS, type RunCost, type RunCostStore } from './run-costs.ts';
 
@@ -56,6 +56,8 @@ function readStories(raw: unknown, repos: string[]): { stories: PlannedStory[]; 
     if (item.done === true) finished.push(story);
     else stories.push({ story, dependsOn: [...new Set(dependsOn as string[])] });
   }
+  const loop = findLoop(stories);
+  if (loop) return `these stories wait for each other, so none could start: ${loop.map(storyName).join(', ')}`;
   return { stories, finished };
 }
 
@@ -78,7 +80,7 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
     const read = readStories(input.stories, repos);
     if (typeof read === 'string') return invalid(read);
     const phase = input.phase as number;
-    const next = await board.next(productId, { phase, ...read, limit, hold: () => phaseHold(budgetOf(phase)), holdStopped: holdRound });
+    const next = await board.next(productId, { phase, ...read, limit, checkAfterMinutes: config.stories.check_after_minutes, hold: () => phaseHold(budgetOf(phase)), holdStopped: holdRound });
     return { status: 200, body: { productId, phase, limit, ...next, budget: budgetOf(phase) } };
   }
 
@@ -98,14 +100,16 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
     return { status: 200, body: { productId, story, ...next, budget } };
   }
 
-  if (req.method === 'POST' && action === 'finish') {
+  if (req.method === 'POST' && (action === 'finish' || action === 'release')) {
     const input = await req.body();
     if (!isObject(input)) return invalid('the request body must be a JSON object');
     const story = storyKey(input.story, repos);
     if (!story) return invalid('story must be the number of a story issue in this product');
-    if (input.outcome !== 'done' && input.outcome !== 'released') return invalid('outcome must be done or released');
-    if (!(await board.finish(productId, story, input.outcome))) return { status: 404, body: { error: 'story_not_started', errors: [`${storyName(story)} was not started`] } };
-    return { status: 200, body: { productId, story, outcome: input.outcome } };
+    // A person on the product may only give a place back (`release`); Flo says when a story is done.
+    const outcome = action === 'release' ? 'released' : input.outcome;
+    if (outcome !== 'done' && outcome !== 'released') return invalid('outcome must be done or released');
+    if (!(await board.finish(productId, story, outcome))) return { status: 404, body: { error: 'story_not_started', errors: [`${storyName(story)} was not started`] } };
+    return { status: 200, body: { productId, story, outcome } };
   }
 
   return { status: 404, body: { error: 'not_found' } };

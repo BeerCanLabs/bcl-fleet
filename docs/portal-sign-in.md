@@ -190,7 +190,8 @@ team makes and gives to both sides. **With none configured, no agent is let in.*
 - It opens only these addresses: `GET /api/repos/{owner}/{name}`, `/api/small-work` and what is under it,
   `GET /api/start-state/:id`, `POST /api/runs/start` and `/finish`, `POST /api/qa/gate`, and, for a product,
   `review-rounds`, `ready`, and reading `stories` and `epic-reviews`. Only the agent named `flow` may start and finish
-  stories (`stories/next`, `stories/next-round`, `stories/finish`). Any other address answers 403.
+  stories (`stories/next`, `stories/next-round`, `stories/finish`). A person on the product may give back the place of a story that nobody
+  works on, with `POST /api/products/:id/stories/release` and `{ "story": 12 }`. Any other address answers 403.
 - `PUT /api/products/:id/epic-reviews/:number` records Rev's review of an epic, with
   `{ "outcome": "pass_to_approval", "text_sha256": "<sha256 of the epic text>" }`. Only the agent named `rev` may use it.
 - To replace a token, list the agent twice with the old and the new token, move the agent to the new one, then remove the

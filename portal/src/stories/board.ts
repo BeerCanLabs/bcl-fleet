@@ -24,6 +24,8 @@ export interface StoryRecord {
   reason?: string;
   startedAt: string;
   updatedAt: string;
+  /** When Flo was last asked to check on it. */
+  checkedAt?: string;
 }
 
 export const roundOf = (s: StoryRecord): number => s.round ?? 1;
@@ -34,6 +36,8 @@ function ended({ reason: _reason, ...story }: StoryRecord, state: 'done' | 'rele
 
 export interface NextStories extends StoryPlan {
   running: string[];
+  /** Those in `running` that Flo checks now. Only one caller is given a story, until the time has passed again. */
+  check: string[];
   /** Those in `start` that had stopped for a budget and go on with their pull request. */
   resumed: string[];
 }
@@ -72,7 +76,7 @@ export class StoryBoard {
    * stopped is offered again first, whether it is listed or not.
    */
   next(productId: string, input: {
-    phase: number; stories: PlannedStory[]; finished: string[]; limit: number;
+    phase: number; stories: PlannedStory[]; finished: string[]; limit: number; checkAfterMinutes: number;
     hold?: () => string | null; holdStopped?: (s: StoryRecord) => string | null;
   }): Promise<NextStories> {
     return this.change(productId, (stories, at) => {
@@ -87,11 +91,17 @@ export class StoryBoard {
       const isStopped = new Set(stopped.map((s) => s.story));
       const hold = input.hold?.() ?? null;
       const held = stopped.map((s) => ({ story: s.story, reason: hold ?? input.holdStopped?.(s) ?? null }));
+      // Starting over does not get a story past the cap that its last review round reached.
+      const overspent = input.stories.flatMap(({ story }) => {
+        const was = stories.get(story);
+        const reason = was?.state === 'released' ? input.holdStopped?.(was) : null;
+        return reason ? [{ story, reason }] : [];
+      });
       const plan = planStories({
         // A stopped story started before, so what it needed was done then.
         stories: [
           ...held.filter((s) => s.reason === null).map((s) => ({ story: s.story, dependsOn: [] })),
-          ...input.stories.filter((s) => !isStopped.has(s.story)),
+          ...input.stories.filter((s) => !isStopped.has(s.story) && !overspent.some((o) => o.story === s.story)),
         ],
         done: inState('done'), running, limit: input.limit, hold,
       });
@@ -99,9 +109,12 @@ export class StoryBoard {
         const was = stories.get(story);
         stories.set(story, { story, phase: input.phase, state: 'running', round: was ? roundOf(was) + 1 : 1, startedAt: at, updatedAt: at });
       }
+      const due = Date.parse(at) - input.checkAfterMinutes * 60_000;
+      const check = [...running].filter((story) => Date.parse(stories.get(story)!.checkedAt ?? stories.get(story)!.startedAt) <= due);
+      for (const story of check) stories.set(story, { ...stories.get(story)!, checkedAt: at });
       return {
-        ...plan, running: [...running], resumed: plan.start.filter((s) => isStopped.has(s)),
-        waiting: [...held.flatMap((s) => (s.reason === null ? [] : [{ story: s.story, reason: s.reason }])), ...plan.waiting],
+        ...plan, running: [...running], check, resumed: plan.start.filter((s) => isStopped.has(s)),
+        waiting: [...held.flatMap((s) => (s.reason === null ? [] : [{ story: s.story, reason: s.reason }])), ...overspent, ...plan.waiting],
       };
     });
   }
@@ -124,11 +137,13 @@ export class StoryBoard {
     });
   }
 
-  /** `done`: its place is free and stories that need it may start. `released`: its place is free and it may start again. */
+  /** `done`: its place is free and stories that need it may start. `released`: its place is free and it may start again, also when asked twice. */
   finish(productId: string, story: string, outcome: 'done' | 'released'): Promise<boolean> {
     return this.change(productId, (stories, at) => {
       const known = stories.get(story);
-      if (!known) return false;
+      if (!known) return outcome === 'released';
+      // A story that stopped for a budget has no place to give back, and stays stopped until the cap is raised.
+      if (known.state === 'stopped' && outcome === 'released') return true;
       if (known.state !== outcome) stories.set(story, ended(known, outcome, at));
       return true;
     });

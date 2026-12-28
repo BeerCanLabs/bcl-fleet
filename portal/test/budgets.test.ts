@@ -178,6 +178,26 @@ test('a story that starts again counts its rounds on, so an earlier round\'s cos
   } finally { p.close(); }
 });
 
+test('giving a place back does not get a story past a spent round budget', async () => {
+  const p = await portal({ review: { round_budget_usd: 2 } });
+  const waits = async (n: number) => {
+    const next = (await p.next([story(n)])).body;
+    assert.deepEqual(next.start, []);
+    assert.match(next.waiting.find((w: { story: string }) => w.story === String(n)).reason, /only the product owner can raise review\.round_budget_usd/);
+  };
+  try {
+    await p.next([story(11), story(12)]);
+    for (const n of [11, 12]) await p.cost(`run-${n}`, 2, { agent: 'rev', story: n });
+    assert.equal((await p.sentBack(11, head('a'))).body.go, false);
+    assert.equal((await p.finish(11, 'released')).status, 200);
+    await p.finish(12, 'released'); // released before its send-back was asked about
+    await waits(11);
+    await waits(12);
+    await p.configs.put('shop', { review: { round_budget_usd: 3 } }, 'pat.po');
+    assert.deepEqual((await p.next([story(12)])).body.start, ['11', '12']);
+  } finally { p.close(); }
+});
+
 test('a cost that makes no sense is refused and not counted', async () => {
   const p = await portal({ phase: { budget_usd: 10 } });
   try {
@@ -300,7 +320,7 @@ test('a cost, a round or a billing record that cannot be saved does not count', 
 test('a record from before rounds were counted is in round 1', async () => {
   const board = new StoryBoard();
   const costs = new RunCostStore();
-  await board.next('shop', { phase: 7, stories: [{ story: '11', dependsOn: [] }], finished: [], limit: 2 });
+  await board.next('shop', { phase: 7, stories: [{ story: '11', dependsOn: [] }], finished: [], limit: 2, checkAfterMinutes: 60 });
   assert.equal(board.list('shop')[0]!.round, 1);
   assert.deepEqual(await board.nextRound('shop', '11', head('a'), () => null), { go: true, round: 2 });
   assert.equal(await board.nextRound('shop', '99', head('a'), () => null), null);

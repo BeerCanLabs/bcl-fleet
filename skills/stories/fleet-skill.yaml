@@ -5,7 +5,7 @@ needs:
   access: none
   models: none
   portal: through the factory   # every call, reads included; see portal_calls
-  config: [stories.max_parallel, phase.budget_usd, phase.budget_warn_pct, review.round_budget_usd]
+  config: [stories.max_parallel, stories.check_after_minutes, phase.budget_usd, phase.budget_warn_pct, review.round_budget_usd]
 tools: stories_next (next), stories_next_round (nextRound), stories_finish (finish), stories_record_cost (recordCost), stories_list (list)
 actions:
   next:
@@ -17,7 +17,7 @@ actions:
         phase: { type: integer, minimum: 1, description: "the phase issue's number" }
         stories:
           type: array
-          description: every Ready story of the phase, most important first
+          description: every Ready story of the phase, most important first, and every story that one of them needs
           items:
             type: object
             required: [story]
@@ -27,12 +27,13 @@ actions:
               done: { type: boolean, description: "true when the story is already Done" }
     outputs:
       type: object
-      required: [productId, phase, limit, start, resumed, running, waiting, budget]
+      required: [productId, phase, limit, start, resumed, running, check, waiting, budget]
       properties:
         start: { type: array, description: "stories to start now; each has its place already" }
         resumed: { type: array, description: "those in start that had stopped for a budget; they go on with the pull request they have" }
         budget: { type: object, description: "the phase budget: spentUsd, capUsd, state (no-cap, ok, warn, spent) and, for warn and spent, message" }
         running: { type: array, description: "stories that were in progress before this call" }
+        check: { type: array, description: "stories in running that you check now; no other run of Flo is given them for stories.check_after_minutes" }
         waiting: { type: array, items: { type: object, required: [story, reason] } }
   nextRound:
     inputs:
@@ -73,21 +74,24 @@ actions:
     inputs: { type: object, required: [product_id], properties: { product_id: { type: string } } }
     outputs: { type: object, required: [productId, limit, stories] }
 rules:
-  - call stories_next when a phase starts, when a story becomes Ready, and after every stories_finish
+  - call stories_next when a phase starts, when a story becomes Ready, and after a story is done or released, except as the refusal rule below says
   - list only stories that are Ready and whose slice may start (the slices it depends on are demoed and accepted)
+  - also list each story that a listed story needs, with done true once it is Done, whatever phase it was in; a story neither listed as done nor finished here counts as not done
+  - leave a needed API contract story out of depends_on once its contract is stubbed (process/frontend.md)
   - wake Cody once for each story in start, in the same turn, and name one story in each wake; never wake Cody for a story that is waiting
   - a factory that runs one Cody at a time queues the second wake; leave it queued, and the stories run one after the other
-  - when the factory refuses a wake, call stories_finish with released for that story; it is offered again on the next call
-  - a story in running with no Cody run, no branch and no pull request lost its wake; wake Cody for it again
+  - when the factory refuses a wake, call stories_finish with released for that story; do not call stories_next again in this turn, because it would offer the same story. Report the refusal, and ask again on the next event
+  - a story only in running needs nothing from you; another run of Flo may be waking Cody for it now
+  - for each story in check, look for a live or queued Cody run, and for CI, QA, review or a person it waits for. When there is none, its run was lost; wake Cody once for it, on its branch when it has one
   - call stories_next_round before every send-back to Cody, whether Rev or Tessa sent the story back; wake Cody only when go is true
   - when go is false, wake nobody for the story and say the reason on its pull request; the story is offered again by stories_next once the product owner has raised the cap
   - when a budget has state warn or spent, post its message on the phase issue, once for each state and cap; never raise a cap or ask an agent to
   - record what each run cost with stories_record_cost when the run has ended, as the factory reports it; a run is counted once, so recording it again is safe. Never guess a cost; say on the phase issue when a run's cost is not known
-  - call stories_finish with done when the story is Done, and with released when it goes back to the backlog, is blocked for a person, or is reopened
+  - call stories_finish with done when the story is Done, and with released when its pull request was closed for a rethink, or it goes back to the backlog, is blocked for a person, or is reopened
   - when a tool answers ok false, start nothing and report its reason
 errors:
-  - stories_invalid: the list names something that is not a story of this product, lists a story twice, or a story depends on itself
-  - story_not_started: the story is not in progress
+  - stories_invalid: the list names something that is not a story of this product, lists a story twice, or stories wait for each other in a circle
+  - story_not_started: the story is not in progress, or done was reported for one that was never started here
   - run_invalid: the run id, the cost or the agent is missing or wrong; nothing was recorded
   - cost_center_required: the run's cost was recorded and counts, but the product has no cost center to charge it to
   - product_not_found: the portal has no such product
