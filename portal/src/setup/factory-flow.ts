@@ -577,7 +577,10 @@ export class FactoryFlowRunner implements FlowRunner {
     } else {
       if (!record.runId) return record;
       const res = await this.factory.read(auth.sessionId, grant, `/api/v1/runs/${encodeURIComponent(record.runId)}`);
-      if (res?.status === 404) return sawMissing(record, 'Flo', this.now());
+      if (res?.status === 404) {
+        const missing = sawMissing(record, 'Flo', this.now());
+        return sameRun(missing, record) ? record : missing;
+      }
       if (!res || res.status !== 200) return record;
       run = rec(res.body);
     }

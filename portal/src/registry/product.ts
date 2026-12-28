@@ -385,6 +385,14 @@ export class InMemoryProductRegistry implements ProductRegistry {
     return next;
   }
 
+  /** What a page view learnt about a run that is still going: kept in memory until the next change is written. */
+  async noteFlowRun(productId: string, flowRun: FlowRunRecord): Promise<Product> {
+    return structuredClone(await InMemoryProductRegistry.prototype.recordFlowRun.call(this, productId, flowRun));
+  }
+
+  /** Writes what was noted, when there is anything. */
+  async saveNoted(): Promise<void> {}
+
   async productForRepo(repo: string): Promise<{ productId: string } | null> {
     const productId = this.byRepo.get(repo.toLowerCase());
     return productId ? { productId } : null;
@@ -465,6 +473,8 @@ export class FileProductRegistry extends InMemoryProductRegistry {
 
   /** Changes run one at a time, each written before the next starts, so a failed write can undo only its own change. */
   private queue: Promise<unknown> = Promise.resolve();
+  /** Something was noted that the file does not have. */
+  private noted = false;
 
   private change<T>(mutate: () => Promise<T>): Promise<T> {
     const run = async () => {
@@ -497,7 +507,13 @@ export class FileProductRegistry extends InMemoryProductRegistry {
       const products = [...this.products.values()];
       assertNoSecrets(products);
       await mkdir(dirname(this.file), { recursive: true });
-      await writeDataFile(this.file, JSON.stringify({ version: 1, products }, null, 2));
+      this.noted = false; // what is noted from here on is not in this text
+      try {
+        await writeDataFile(this.file, JSON.stringify({ version: 1, products: [...this.products.values()] }, null, 2));
+      } catch (err) {
+        this.noted = true;
+        throw err;
+      }
     };
     return write();
   }
@@ -537,8 +553,18 @@ export class FileProductRegistry extends InMemoryProductRegistry {
   override async recordFlowRun(productId: string, flowRun: FlowRunRecord): Promise<Product> {
     // Looking at a product asks how its run is going; an answer that says nothing new is not written again.
     const current = this.products.get(productId);
-    if (current?.flowRun && isDeepStrictEqual(current.flowRun, flowRun)) return structuredClone(current);
+    if (!this.noted && current?.flowRun && isDeepStrictEqual(current.flowRun, flowRun)) return structuredClone(current);
     return this.change(() => super.recordFlowRun(productId, flowRun));
+  }
+
+  override async noteFlowRun(productId: string, flowRun: FlowRunRecord): Promise<Product> {
+    const product = await super.noteFlowRun(productId, flowRun);
+    this.noted = true;
+    return product;
+  }
+
+  override async saveNoted(): Promise<void> {
+    if (this.noted) await this.change(async () => {});
   }
 }
 

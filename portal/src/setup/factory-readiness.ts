@@ -7,6 +7,7 @@
 
 import type { FactoryGrant, PortalSession, SessionStore } from '../session.ts';
 import { refreshFactoryGrant } from './factory-client.ts';
+import type { Deadline, SharedReads } from './shared-reads.ts';
 import { agentListOf } from './installed-agent.ts';
 import { orgAccessLabel, orgAccessNotChecked, type ReadinessItem } from './guided.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
@@ -43,6 +44,10 @@ export interface FactoryReadinessOptions {
   fetch?: typeof fetch;
   timeoutMs?: number;
   now?: () => number;
+  /** Reads used again for a few seconds, across requests. A write drops the session's. */
+  reads?: SharedReads;
+  /** How long this request waits for its reads together. Writes are never cut short. */
+  deadline?: Deadline;
 }
 
 const notChecked = (id: 'agents' | 'finley' | 'github-apps', label: string, why: string, gap: string): ReadinessItem =>
@@ -148,6 +153,8 @@ export class FactoryReadiness {
   private readonly timeoutMs: number;
   private readonly now: () => number;
   private readonly hostCompany: string;
+  private readonly reads?: SharedReads;
+  private readonly deadline?: Deadline;
   private readonly orgCache = new Map<string, { at: number; item: ReadinessItem }>();
 
   constructor(opts: FactoryReadinessOptions) {
@@ -158,6 +165,8 @@ export class FactoryReadiness {
     this.timeoutMs = opts.timeoutMs ?? 15_000;
     this.now = opts.now ?? Date.now;
     this.hostCompany = companyFromHost(new URL(opts.factoryUrl).host);
+    this.reads = opts.reads;
+    this.deadline = opts.deadline;
   }
 
   /** The agents and Finley items for one signed-in fleet admin's portal session. */
@@ -575,6 +584,16 @@ export class FactoryReadiness {
   }
 
   private async call(session: PortalSession, grant: FactoryGrant, path: string, method: 'GET' | 'POST' | 'PUT' = 'GET', body?: unknown): Promise<Answer | null> {
+    if (method !== 'GET') {
+      try { return await this.ask(session, grant, path, method, body); } finally { this.reads?.forget(session.id + ' '); }
+    }
+    const read = () => this.ask(session, grant, path);
+    if (this.reads) return this.reads.get(`${session.id} ${path}`, read, (a) => a?.status === 200, this.deadline);
+    if (this.deadline?.passed) return null;
+    return this.deadline ? this.deadline.within(read(), null) : read();
+  }
+
+  private async ask(session: PortalSession, grant: FactoryGrant, path: string, method: 'GET' | 'POST' | 'PUT' = 'GET', body?: unknown): Promise<Answer | null> {
     let g = this.sessions.get(session.id)?.factoryGrant ?? grant;
     if (g.expiresAt && g.expiresAt <= this.now() + 5_000) g = (await this.refresh(session, g)) ?? g;
     const send = (token: string) => this.fetchImpl(this.apiOrigin + path, {

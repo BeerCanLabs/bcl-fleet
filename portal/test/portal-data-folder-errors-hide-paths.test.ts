@@ -7,23 +7,11 @@ import { mkdtempSync, readFileSync, writeFileSync, chmodSync, readdirSync, mkdir
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createServer } from 'node:net';
+import { freePort } from './helpers/free-port.ts';
 
 const serverTs = fileURLToPath(new URL('../src/server.ts', import.meta.url));
 const id = 'pantry-list';
 const P = '/api/products/' + id;
-
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const s = createServer();
-    s.listen(0, '127.0.0.1', () => {
-      const a = s.address();
-      const port = typeof a === 'object' && a ? a.port : 0;
-      s.close(() => resolve(port));
-    });
-    s.on('error', reject);
-  });
-}
 
 async function startPortal(dataDir: string): Promise<{ base: string; child: ChildProcess }> {
   const port = await freePort();

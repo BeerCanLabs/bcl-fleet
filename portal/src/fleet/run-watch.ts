@@ -109,6 +109,15 @@ export function judgeRun<T extends WatchedRun>(run: T, who: string, now: number,
   return { run: { ...next, watch: { ...watch, alerted: alert.key } }, alert };
 }
 
+/**
+ * Whether a page view stores what it learnt about a run: the run ended, or an unconfirmed start was found. Anything
+ * else a view learns (the run moved on, or the factory does not know it) is only noted in memory, and the run checks
+ * store it. So looking at a run again and again writes nothing (docs/flow-handoff.md, section 7).
+ */
+export function viewStores(before: WatchedRun, after: WatchedRun): boolean {
+  return after.runId !== before.runId || after.state === 'succeeded' || after.state === 'failed';
+}
+
 /** Nothing worth storing changed: only `updatedAt`, or the time of the read by less than five minutes. */
 export function sameRun(next: { watch?: RunWatch }, stored: { watch?: RunWatch }): boolean {
   if (Date.parse(next.watch?.readAt ?? '') - Date.parse(stored.watch?.readAt ?? '') >= 5 * 60_000) return false;

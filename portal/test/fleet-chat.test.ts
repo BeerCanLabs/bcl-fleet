@@ -141,7 +141,10 @@ async function startChat(opts: { products?: boolean; saved?: Record<string, unkn
       return new Response(JSON.stringify(opts.githubApps()), { status: 200, headers: { 'content-type': 'application/json' } });
     }
     try {
-      return await fetch(base + path, { ...init, redirect: 'manual', headers: { ...(init.headers as Record<string, string>), cookie } });
+      const res = await fetch(base + path, { ...init, redirect: 'manual', headers: { ...(init.headers as Record<string, string>), cookie } });
+      // The request is not over before its body is here: a compressed one arrives a little after its headers.
+      const body = await res.arrayBuffer();
+      return new Response(body.byteLength ? body : null, { status: res.status, headers: { 'content-type': res.headers.get('content-type') ?? '' } });
     } finally { pending -= 1; }
   };
   const store = new Map<string, string>(Object.entries(opts.storedRaw ?? {}));
