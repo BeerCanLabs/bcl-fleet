@@ -154,8 +154,8 @@ def tools() -> list[dict]:
         {
             "name": "flow_ops_save_map",
             "description": "Puts an epic's map on a branch of the product's repo and opens its pull request, or brings that pull request up to date. Leave map out: it takes the one Archie handed over on the epic. saved true means this map is on the default branch already. Hand the pull request to Rev like any other and merge it with flow_ops_merge.",
-            "parameters": {"type": "object", "properties": {"repo": repo, "epic": epic, "map": {"type": "object", "description": "Only for a map that came with your wake (map.data of an approved map from the Product Portal): that data, unchanged."}, "part": {"type": "integer", "minimum": 1}, "parts": {"type": "integer", "minimum": 1, "maximum": 20, "description": "When that map is too long for one call (about 8 demos): call this once for each part, in order. Every part has kind, template, version and epic, and a share of the lists."}, **dry}, "required": ["repo", "epic"]},
-            "handler": _tool(flow_plan.save_map, "repo", "epic", "map", "part", "parts"),
+            "parameters": {"type": "object", "properties": {"repo": repo, "epic": epic, "map": {"type": "object", "description": "Only for a map that came with your wake (map.data of an approved map from the Product Portal): that data, unchanged, with product_id and map_id."}, "product_id": {"type": "string", "description": "With such a map: product.id of your wake."}, "map_id": {"type": "string", "description": "With such a map: map.id of your wake, for example epic-3."}, "part": {"type": "integer", "minimum": 1}, "parts": {"type": "integer", "minimum": 1, "maximum": 20, "description": "When that map is too long for one call (about 8 demos): call this once for each part, in order. Every part has kind, template, version and epic, and a share of the lists."}, **dry}, "required": ["repo", "epic"]},
+            "handler": _tool(flow_plan.save_map, "repo", "epic", "map", "part", "parts", "product_id", "map_id"),
         },
         {
             "name": "flow_ops_show_map",

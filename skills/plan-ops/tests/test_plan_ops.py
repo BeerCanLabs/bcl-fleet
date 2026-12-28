@@ -69,7 +69,7 @@ class PlanOpsTest(unittest.TestCase):
 
     def test_for_a_map_in_the_portal_the_approval_there_counts(self):
         path, here = "docs/epic-maps/epic-40.json", a_map(epic={"id": "e", "title": "Guest checkout"})
-        agreed = plan_ops.agreed_hash(json.dumps(here))
+        agreed = epic_maps.agreed_hash(here)
         yes = {"productId": "shop", "map": "epic-3", "approved": True, "revision": 2, "epicNumber": None, "agreedHash": agreed}
         given, asked = {**STORY, "product_id": "shop", "map": "epic-3"}, []
 
@@ -90,6 +90,13 @@ class PlanOpsTest(unittest.TestCase):
         self.assertEqual(ask((200, yes), json.dumps({**here, "approval": {"required": True, "state": "approved"}}, indent=2)).get("number"), 41, "the approval written down changes nothing")
         for file in (json.dumps({**here, "version": 2}), json.dumps(a_map(epic={"id": "f", "title": "Another epic"})), "{", "[]", None):
             self.assertEqual(ask((200, yes), file).get("error"), "epic_unapproved", file)
+        with Hub(FLO) as hub, mock.patch.object(fleet_portal, "call", lambda method, where: (200, yes)):
+            hub.files[path] = json.dumps(here)
+            hub.user = ARCHIE
+            epic_maps.hand_over(REPO, EPIC, here)
+            self.assertIn("not save it from there", call(hub, "plan_ops_save_story", **STORY)["reason"], "nobody wrote its ids down")
+            epic_maps.hand_over(REPO, EPIC, here, portal={"product": "shop", "map": "epic-3"})
+            self.assertEqual(call(hub, "plan_ops_save_story", **STORY)["number"], 41, "the ids are on the epic")
         self.assertEqual(ask((200, {**yes, "agreedHash": ""}), "{").get("error"), "epic_unapproved", "no hash is no match")
         self.assertEqual(ask((200, yes), "{}", "docs/epic-maps/epic-40.yaml").get("error"), "epic_unapproved", "the portal does not stand in for the label of an old map")
 

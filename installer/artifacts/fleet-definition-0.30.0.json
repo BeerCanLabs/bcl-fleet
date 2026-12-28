@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.30.0",
-  "bclFleetCommit": "b638480dcd67e0431c0938892080d996382aaadd",
+  "bclFleetCommit": "6cacd55f0409de1427ffc6f0dbf2596c42cdf3a6",
   "roles": [
     {
       "role": "flow",
@@ -90,6 +90,11 @@
             {
               "method": "POST",
               "path": "/api/products/{product}/ready",
+              "hold": false
+            },
+            {
+              "method": "GET",
+              "path": "/api/products/{product}/map-approvals/{map}",
               "hold": false
             },
             {

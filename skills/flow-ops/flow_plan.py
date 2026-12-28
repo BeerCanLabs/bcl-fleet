@@ -26,17 +26,9 @@ PRODUCT_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 
 # --- the map ------------------------------------------------------------------------------------------------------
 
-def _as_data(said: str) -> dict | None:
-    """The data of a map file. None for YAML that is not also JSON: a skill has no reader for that."""
-    try:
-        return rec(json.loads(said)) or None
-    except ValueError:
-        return None
-
-
 def _version(said: str) -> int:
     """The version a map file names; 0 when it cannot be read."""
-    data = _as_data(said)
+    data = epic_maps.as_data(said)
     named = re.search(r"(?m)^version:[ \t]*['\"]?(\d{1,9})\b", said) if data is None else None
     return int(data["version"]) if data and str(data.get("version")).isdigit() else int(named.group(1)) if named else 0
 
@@ -51,27 +43,33 @@ def _done(write, good: tuple[int, ...], what: str) -> dict:
     return made
 
 
-def save_map(repo, epic, data=None, part=None, parts=None) -> dict:
+def save_map(repo, epic, data=None, part=None, parts=None, product=None, map_id=None) -> dict:
     """Puts the map on a branch with a pull request, which Rev reviews and the merge gate decides like any other."""
     repo, epic = checked(repo, epic)
+    ids = epic_maps.portal_ids(product, map_id)
+    if ids and data is None:
+        raise GateReadError("input_invalid", "product_id and map_id go with map: the approved map as it came with your wake")
     if data is not None:
-        made = epic_maps.hand_over(repo, epic, data, part or 1, parts or 1)
+        made = epic_maps.hand_over(repo, epic, data, part or 1, parts or 1, portal=ids)
         if (part or 1) != (parts or 1):
             return {"saved": False, **made}
-    shape, data = epic_maps.handed(repo, epic)
+    shape, data, ids = epic_maps.handed(repo, epic)
+    if ids:
+        epic_maps.approved_in_portal(ids, data, "the map on the epic")
     default = epic_maps.default_branch(repo)
     there = epic_maps.map_file(repo, epic, default)
     if there:
-        was = _as_data(there[1])
+        was = epic_maps.as_data(there[1])
         if was == data:
             return {"saved": True, "already": True, "version": shape["version"], "path": there[0]}
-        if there[0] != shape["file"]:
+        # The approved map takes the place of whatever is there. It is locked, so nobody can raise its version or give it another format.
+        if there[0] != shape["file"] and not ids:
             raise GateReadError("map_invalid", f"the map of this epic is in {there[0]}, so the new version keeps that format")
-        if _version(there[1]) >= shape["version"]:
+        if _version(there[1]) >= shape["version"] and not ids:
             raise GateReadError("map_version_not_raised", f"version {_version(there[1])} is on {default} already; a changed map needs a higher one")
     start = f"fleet/epic-map-{epic}-v"
     mine = [p for p in read_all(f"/repos/{repo}/pulls") if text(rec(p.get("head")).get("ref")).startswith(start) and rec(rec(p.get("head")).get("repo")).get("full_name", "").lower() == repo.lower() and trusted(repo, p)]
-    branch = text(rec(mine[0]["head"]).get("ref")) if mine else f"{start}{shape['version']}"
+    branch = text(rec(mine[0]["head"]).get("ref")) if mine else f"{start}{shape['version']}{'-' + ids['map'] if ids else ''}"
     if not mine and read(f"/repos/{repo}/git/ref/heads/{segment(branch)}", (404,)) is None:
         head = text(rec(rec(read(f"/repos/{repo}/git/ref/heads/{segment(default)}")).get("object")).get("sha"))
         _done(lambda: send("POST", f"/repos/{repo}/git/refs", {"ref": f"refs/heads/{branch}", "sha": head}), (201,), "the branch of the map")
@@ -79,7 +77,9 @@ def save_map(repo, epic, data=None, part=None, parts=None) -> dict:
     old = base64.b64decode(text(file.get("content"))).decode("utf-8", errors="replace") if file else None
     if old is not None and old != wanted and not (there and old == there[1]):
         maps, taken_over = epic_maps.known(repo, epic)
-        if _as_data(old) not in maps and digest(old) not in taken_over:
+        if epic_maps.as_data(old) not in maps and digest(old) not in taken_over:
+            if ids:
+                raise GateReadError("map_changed_by_someone", f"someone changed {shape['file']} on the branch {branch}, and the approved map cannot take a change. Ask them to undo it, or to have a new map drawn and approved in the Product Portal.")
             raise GateReadError("map_changed_by_someone", f"someone changed {shape['file']} on the branch {branch}. Archie reads it there (plan_ops_read_file with branch), takes the change over, and hands the map over again with a higher version and replaces_sha256.")
     if old != wanted:
         body = {"message": f"Epic map of #{epic}, version {shape['version']}", "content": base64.b64encode(wanted.encode("utf-8")).decode("ascii"), "branch": branch, **({"sha": file["sha"]} if file else {})}
@@ -108,7 +108,7 @@ def show_map(repo, epic, take_back=None) -> dict:
     if there is None:
         raise GateReadError("map_not_on_default_branch", f"{default} has no map for epic #{epic}; save it with flow_ops_save_map and merge its pull request first")
     path, said = there
-    sha, data = digest(said), _as_data(said)
+    sha, data = digest(said), epic_maps.as_data(said)
     shape = epic_maps.view(data, epic) if data else None
     in_portal = path.endswith(".json")
     out: dict = {"path": path, "posted": False, "approved_in": "portal" if in_portal else "label"}
