@@ -319,6 +319,55 @@ test('the shell signs like the tool, for secrets of any length and content, and 
   } finally { SECRET = saved; }
 });
 
+test('a build that was sent before starts nobody and says so, and so does an event the factory does not act on', async () => {
+  const env = { THANOS_WAKE_URL: factoryUrl, THANOS_WAKE_AGENT: 'acme-thanos', THANOS_WAKE_SECRET: SECRET, BCL_BUILD_ID: 'again-1' };
+  const f = { product: 'notes', environment: 'test', reason: 'r' };
+  wakes.length = 0;
+  assert.deepEqual(await wakeThanos(f, env), { started: true, detail: 'started acme-thanos with the failure' });
+  const again = await wakeThanos(f, env);
+  assert.equal(again.started, false);
+  assert.match(again.detail, /was not started again/);
+  assert.equal(wakes.length, 1);
+  answer = 200;
+  try {
+    const ignored = await wakeThanos(f, { ...env, BCL_BUILD_ID: 'again-2' });
+    assert.equal(ignored.started, false);
+    assert.match(ignored.detail, /did not act on it/);
+  } finally { answer = 202; }
+});
+
+test('a stored secret with a line break at its end is named as the cause, and is not printed', async () => {
+  given = SECRET + '\n'; // the factory dropped the line break when it read its own copy
+  try {
+    const r = await wakeThanos({ product: 'notes', environment: 'test', reason: 'r' }, { THANOS_WAKE_URL: factoryUrl, THANOS_WAKE_AGENT: 'acme-thanos', THANOS_WAKE_SECRET: given, BCL_BUILD_ID: 'line-1' });
+    assert.equal(r.started, false);
+    assert.match(r.detail, /HTTP 401; the stored hook secret ends with a line break/);
+    health = good;
+    const shell = await cloudBuild(await machine(gcp, { dies: true }));
+    assert.match(shell.out, /the stored hook secret ends with a line break/);
+    assert.ok(!(r.detail + shell.out).includes(SECRET));
+  } finally { given = undefined; }
+});
+
+test('the fallback names a program that its image lacks, sends nothing then, and hides the secret from a traced shell', () => {
+  const script = wakeCommand({ done: '/nowhere', stage: 'x', build: 'b-1', product: 'notes', environment: 'test' });
+  const dir = mkdtempSync(join(tmpdir(), 'thanos-few-'));
+  const link = (name: string) => writeFileSync(join(dir, name), `#!/bin/sh\nPATH=/usr/bin:/bin exec ${name} "$@"\n`, { mode: 0o755 });
+  for (const name of ['sha256sum', 'cut', 'tr', 'sed', 'date']) link(name);
+  writeFileSync(join(dir, 'curl'), `#!/bin/sh\n: > ${dir}/sent\n`, { mode: 0o755 });
+  const secret = 'never-in-a-trace-0123456789';
+  const go = () => spawnSync('/bin/sh', ['-eux', '-c', script], { env: { PATH: dir, THANOS_WAKE_URL: 'https://factory.example', THANOS_WAKE_AGENT: 'acme-thanos', THANOS_WAKE_SECRET: secret }, encoding: 'utf8' });
+  const without = go();
+  assert.equal(without.status, 0, without.stderr);
+  assert.match(without.stdout, /Thanos was not started: this image has no od/);
+  assert.ok(!existsSync(join(dir, 'sent')));
+  link('od');
+  const withAll = go();
+  assert.equal(withAll.status, 0, withAll.stderr);
+  assert.ok(existsSync(join(dir, 'sent')));
+  assert.ok(!(without.stderr + withAll.stderr).includes(secret));
+});
+
 test('the generated fallback works in a plain POSIX shell and names the secret in no argument', () => {
   const script = wakeCommand({ done: '/nowhere', stage: 'x', build: 'b-1', product: 'notes', environment: 'test' });
   const dir = mkdtempSync(join(tmpdir(), 'thanos-sh-'));

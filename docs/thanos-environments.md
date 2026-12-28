@@ -487,7 +487,11 @@ Thanos once**, with the product, environment, commit, pull request, reason and b
 
   The secret can start Thanos and do nothing else. It is kept twice: in the cloud's secret store for the job, and in the factory
   for the hook. Only its name is recorded. It is never sent, logged or given to a program as an argument, and the job that runs
-  repository code never has it.
+  repository code never has it. Store it without a line break at the end: the factory may drop one that the job keeps, and then
+  the signatures differ. On the factory its name is in capitals, for example `THANOS_WAKE_SECRET`; the job's copy may have
+  another name.
+- One failure of one build starts him once. A deploy job that is run again for the same image does not start him again, and its
+  log says so.
 - **Today a failed deploy starts nobody on a fleet that the install made.** On the factory Thanos needs a trigger `- type: webhook`
   with a `secretRef` that names the hook's secret, and the factory does not yet give one to an agent made from a configuration.
   Until it does, a failed deploy is recorded and posted on the pull request, and a person or Flo has to notice it.

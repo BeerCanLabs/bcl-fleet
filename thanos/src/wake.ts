@@ -16,6 +16,9 @@ export type DeployFailure = Pick<DeploymentRecord, 'product' | 'environment' | '
 const AGENT = /^[a-z0-9][a-z0-9-]{0,99}$/;
 const NOT_SET_UP = 'Thanos was not started: this job has no factory address and hook secret; give them with cicd --create --wake-url <factory> --wake-agent <agent id> --wake-secret <name of the secret>';
 
+const LINE_BREAK = 'the stored hook secret ends with a line break; store it without one, in both places';
+const OTHER_SECRET = 'the job and the hook do not have the same secret';
+
 /** The factory's address without a trailing slash, or undefined when nothing must be sent there. */
 export function factoryAddress(url: string): string | undefined {
   if (!/^[A-Za-z0-9:/._[\]-]{1,300}$/.test(url) || !URL.canParse(url)) return undefined;
@@ -60,9 +63,13 @@ export async function wakeThanos(f: DeployFailure, env: NodeJS.ProcessEnv = proc
       headers: { 'content-type': 'application/json', accept: 'application/json', 'x-factory-signature': 'sha256=' + createHmac('sha256', secret).update(body).digest('hex'), 'x-github-delivery': createHash('sha256').update(key).digest('hex') },
       body,
     });
-    return r.status === 200 || r.status === 202
-      ? { started: true, detail: `started ${agent} with the failure` }
-      : { started: false, detail: `${agent} was not started: the factory answered HTTP ${r.status}` };
+    if (r.status === 202) return { started: true, detail: `started ${agent} with the failure` };
+    // 200 is a delivery that starts no run: one it had before, or one it does not act on.
+    if (r.status === 200) {
+      const said = await r.json().catch(() => undefined) as { duplicate?: unknown } | undefined;
+      return { started: false, detail: said?.duplicate === true ? `${agent} was not started again: an earlier failure of this build was already sent to the factory` : `${agent} was not started: the factory took the event and did not act on it` };
+    }
+    return { started: false, detail: `${agent} was not started: the factory answered HTTP ${r.status}${r.status === 401 ? '; ' + (/[\r\n]$/.test(secret) ? LINE_BREAK : OTHER_SECRET) : ''}` };
   } catch { return { started: false, detail: `the factory gave no answer, so it is not known whether ${agent} was started` }; }
 }
 
@@ -70,14 +77,19 @@ export async function wakeThanos(f: DeployFailure, env: NodeJS.ProcessEnv = proc
  * HMAC-SHA256 with what every shell has. The secret stays in the shell itself: a program such as openssl would need it as an
  * argument, which other programs can read. Checked against node:crypto in routine-deploy.test.ts. No single quotes in it.
  */
-const SIGN = `sum() { sha256sum | cut -c1-64; }
+const SIGN = `set +x
+sum() { sha256sum | cut -c1-64; }
 hex() { od -An -v -tx1 | tr -d " \\n"; }
 raw() { for x in $(echo "$1" | sed "s/../& /g"); do printf "\\\\$(printf %03o "$((0x$x ^ $2))")"; done; }
 key=$(printf %s "$THANOS_WAKE_SECRET" | hex)
+case $key in *0a|*0d) echo "starting Thanos: ${LINE_BREAK}";; esac
 [ \${#key} -le 128 ] || key=$(printf %s "$THANOS_WAKE_SECRET" | sum)
 while [ \${#key} -lt 128 ]; do key=\${key}00; done
 inner=$({ raw "$key" 0x36; printf %s "$body"; } | sum)
 sign=$({ raw "$key" 0x5c; raw "$inner" 0; } | sum)`;
+
+/** The programs that the command below runs. */
+const NEEDS = 'curl sha256sum cut od tr sed date';
 
 /**
  * The same start for when the deploy tool did not run, or died before it could say so: only a shell and curl are needed. It
@@ -92,8 +104,12 @@ export function wakeCommand(o: { done: string; stage: string; build: string; ima
   const event = `{"type":"deploy-failed","id":"${key}","at":"${at}","product":"${o.product}"${o.repo ? `,"repo":"${o.repo}"` : ''}${o.sha ? `,"head_sha":"${o.sha}"` : ''},"payload":{"environment":"${o.environment}","reason":"the job stopped: ${o.stage}","build":"${o.build}"${o.image ? `,"image_build":"${o.image}"` : ''}}}`;
   const body = `{"source":"cicd-deploy","event":${event},"message":"The CI/CD deploy of ${o.product} to ${o.environment} stopped. Read the log of the build in the event, fix what is yours to fix, and file a ticket for the rest."}`;
   return `test -f ${o.done} || {
+missing=
+for t in ${NEEDS}; do command -v ${esc('$t')} > /dev/null || missing="${esc('$missing $t')}"; done
+if [ -n "${esc('$missing')}" ]; then echo "Thanos was not started: this image has no${esc('$missing')}"; else
 body="${body.replaceAll('"', '\\"')}"
 ${esc(SIGN)}
-curl -sS -m 20 -o /dev/null -w "starting Thanos: the factory answered HTTP %{http_code}\\n" -X POST "${esc('$THANOS_WAKE_URL')}/api/v1/hooks/${esc('$THANOS_WAKE_AGENT')}" -H "content-type: application/json" -H "x-factory-signature: sha256=${esc('$sign')}" -H "x-github-delivery: ${esc('$(')}printf %s "${key}" | sum)" --data-binary "${esc('$body')}" || true
+curl -sS -m 20 -o /dev/null -w "starting Thanos: the factory answered HTTP %{http_code} (202: started; 200: nobody started, this build was sent before; 401: not the same secret)\\n" -X POST "${esc('$THANOS_WAKE_URL')}/api/v1/hooks/${esc('$THANOS_WAKE_AGENT')}" -H "content-type: application/json" -H "x-factory-signature: sha256=${esc('$sign')}" -H "x-github-delivery: ${esc('$(')}printf %s "${key}" | sum)" --data-binary "${esc('$body')}" || true
+fi
 }`;
 }
