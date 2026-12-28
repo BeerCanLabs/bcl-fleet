@@ -220,10 +220,12 @@ class ReadyTest(unittest.TestCase):
     def test_the_portal_gets_the_texts_from_github(self):
         hub = Hub()
         hub.issue(51, '---\nkind: story\nepic: "#40"\n---\n')
-        hub.files["docs/epic-maps/epic-40.json"] = "{}"
+        hub.files["docs/epic-maps/epic-40.yaml"] = "{}"
         got, sent = self.ask(hub, (200, {"stories": [{"ref": "#51", "ready": False, "errors": ["no goal"]}]}))
         self.assertEqual((got["stories"][0]["ready"], got["stories"][0]["errors"]), (False, ["no goal"]))
         self.assertEqual(sent, [("POST", "/api/products/shop/ready", {"stories": [{"markdown": hub.issues[51]["body"], "epic": "epic text", "map": "{}"}]})])
+        hub.files["docs/epic-maps/epic-40.json"] = "{}"
+        self.assertNotIn("map", self.ask(hub, (200, {"stories": [{}]}))[1][0][2]["stories"][0], "the portal knows this one")
         hub.issue(52, '---\nkind: story\nepic: "#999"\n---\n')
         long = {"ready": False, "errors": ["e" * 900] * 60, "unverified": ["u"]}
         got, _ = self.ask(hub, (200, {"stories": [long, {"ready": True}]}), (52, 51))

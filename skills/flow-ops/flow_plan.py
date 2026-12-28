@@ -208,7 +208,8 @@ def check_ready(repo, product, stories) -> dict:
         if epic and epic not in epics:
             try:
                 file = epic_maps.map_file(repo, epic, default)
-                epics[epic] = {"epic": text(read_issue(repo, epic).get("body")), **({"map": file[1]} if file else {})}
+                # The portal has the map that was approved on its page itself; one in the old format it does not.
+                epics[epic] = {"epic": text(read_issue(repo, epic).get("body")), **({"map": file[1]} if file and file[0].endswith(".yaml") else {})}
             except GateReadError as err:
                 if err.error not in ("github_failed", "input_invalid"):
                     raise
