@@ -37,6 +37,9 @@ HUNK_CHARS = 6_000
 MAX_PARTS = 6
 #: The factory cuts a tool's result, and the arguments of the next call, at 20,000 characters; the tally needs room for more.
 MAX_ANSWERS_CHARS = 14_000
+MAX_NEXT_CALL_CHARS = 20_000
+#: Kept free in that call for the ballots, carried questions and late blockers; and what the answers need at the least.
+ROOM_FOR_BALLOTS, LEAST_ANSWERS_CHARS = 4_000, 2_000
 MAX_RESULT_CHARS = 19_000
 ENDED = ("DONE", "FAILED", "TIMED_OUT", "CANCELLED", "PRE_FLIGHT_MISSING_SECRET")
 
@@ -404,7 +407,7 @@ def _head_now(repo: str, pr: int) -> str | None:
         time.sleep(wait)
         try:
             return read_pull(repo, pr)["head"]
-        except GateReadError:
+        except (GateReadError, http.client.HTTPException):
             continue
     return None
 
@@ -474,6 +477,12 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
         failed = {"ballots": [{"voter": n, "status": "invalid", "head_sha": pull["head"], "votes": []} for n in names]} if voting else {}
         return {**none, **failed, "outcome": "needs_split", "reason": f"{why} The factory gives a helper {MAX_PROMPT_CHARS} characters, and no juror reviews a cut diff."}
 
+    # The tally gets the last round's kept list and the file names with the answers, so they share one call.
+    beside = len(json.dumps([given.get("previous_kept", []), about.get("changed_files", [])], ensure_ascii=False))
+    most = min(MAX_ANSWERS_CHARS, MAX_NEXT_CALL_CHARS - ROOM_FOR_BALLOTS - beside)
+    if most < LEAST_ANSWERS_CHARS:
+        return refuse("The file names and the last round's findings leave the tally no room for the jurors' answers.")
+
     shares: list[list[dict]] = []
     try:
         # A voter also gets findings with its part of the diff, so room is kept for them.
@@ -541,6 +550,6 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
     if now is None:
         return void("head_unknown", "GitHub could not say whether the head is still the one the jurors read.")
     result = {**about, "outcome": "answered" if all(m["value"] is not None for m in panel) else "panel_incomplete", key: entries}
-    if len(json.dumps(entries, ensure_ascii=False)) > MAX_ANSWERS_CHARS or len(json.dumps(result, ensure_ascii=False)) > MAX_RESULT_CHARS:
+    if len(json.dumps(entries, ensure_ascii=False)) > most or len(json.dumps(result, ensure_ascii=False)) > MAX_RESULT_CHARS:
         return void("answers_too_large", "The answers are more than the next step can take. Post the failed round and split the pull request.")
     return result

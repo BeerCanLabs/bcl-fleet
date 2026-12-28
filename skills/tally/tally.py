@@ -15,7 +15,7 @@ from pathlib import Path
 from fleet_epic import hash_epic_text, sections
 from fleet_findings import FindingError, parse_ballot, parse_findings
 from fleet_markers import is_int, is_sha
-from round_tally import EPIC_OUTCOMES, MergeInvalid, carried_questions, epic_report, late_as_kept, late_list, late_needs_vote, merge, needs_vote, report, tally, voter_list, with_unique_ids
+from round_tally import EPIC_OUTCOMES, SHORTENED, MergeInvalid, carried_questions, epic_report, late_as_kept, late_list, late_needs_vote, merge, needs_vote, report, tally, voter_list, with_unique_ids
 
 HERE = Path(__file__).resolve().parent
 SKILL_ID = "tally"
@@ -176,6 +176,10 @@ def _epic_votes(arguments: dict) -> dict:
     return {**out, "outcome": EPIC_OUTCOMES[out["outcome"]], "text_sha256": sha}
 
 
+def _cut(said: str, most: int) -> str:
+    return said if len(said) <= most or said.endswith(SHORTENED) and len(said) <= most + len(SHORTENED) else said[:most].rstrip() + SHORTENED
+
+
 def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: str | None = None, earlier=((), ()), late=None) -> dict:
     """Checks that both panels are full, counts, and writes the report with `write`."""
     config = _config(arguments.get("config"))
@@ -194,8 +198,14 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
                 return result
         nonlocal reviews, every_late
         reviews = [{**r, "status": "invalid", "findings": [], "late_blockers": []} for r in reviews]
-        every_late = []
-        return written("review_error", "error", prior + 1, reason="The round found more than one report can hold. Split the pull request.", short=True)
+        # The merge gate and the next round know a late blocker by its id, so every one stays, with less text.
+        whole = every_late
+        for most in (100, 0):
+            every_late = [{**{k: v for k, v in f.items() if k not in ("suggested_fix", "rule", "change", "safe_placeholder")}, "finding": _cut(f["finding"], most)} for f in whole]
+            result = written("review_error", "error", prior + 1, reason="The round found more than one report can hold. Split the pull request.", short=True)
+            if fits(result):
+                break
+        return result
 
     def written(outcome: str, kind: str, send_backs: int, merged=(), ballots=(), kept=(), questions=(), reason=None, short=False) -> dict:
         brief = lambda items: [{k: m[k] for k in ("id", "severity", "file", "line", "section", "rule", "change", "safe_placeholder", "open_question", "raised_by", "kept_by") if k in m} | ({"suggested_fix": m["suggested_fix"]} if "rule" in m and "change" not in m and "suggested_fix" in m else {}) for m in items]
@@ -214,7 +224,7 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
         shown = [{**f, "open": False, "dropped": True} if f["id"] in lost else f for f in every_late if f["id"] not in questioned]
         text = write(done, reviews, list(merged), list(ballots), reason, shown, carried)
         # The next round's jurors check these, so they need the words too.
-        cut = lambda said, most: said if not short or len(said) <= most else said[:most].rstrip() + " [...]"
+        cut = lambda said, most: _cut(said, most) if short else said
         kept_full = [{**k, **{t: cut(m[t], most) for t, most in (("finding", 250), ("suggested_fix", 100)) if t in m}} for k, m in zip(brief(kept), kept)]
         asked = [{**q, "finding": m["finding"]} for q, m in zip(brief(questions), questions)]
         return {"outcome": outcome, "kind": kind, "send_backs": send_backs, "kept": kept_full, "open_questions": asked + carried,
