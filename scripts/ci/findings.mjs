@@ -40,9 +40,10 @@ if (kind === 'code') {
       && /(^|[\s{,])["']?(AWSTemplateFormatVersion["']?\s*:|Type["']?\s*:\s*["']?AWS::)/m.test(readFileSync(join(where, f), 'utf8'));
   });
   unread.push(...templates.filter((f) => !read.has(f)));
-  // Terraform is read a folder at a time, and only files with something to check are named. The log names those that do not parse.
+  // Terraform is read a folder at a time, and only files with something to check are named. A folder with no resource,
+  // such as a module's variables, may be left out. The log names the files that do not parse.
   const terraform = filesIn(where).filter((f) => /\.tf(\.json)?$/.test(f));
-  unread.push(...new Set(terraform.map((f) => dirname(f)).filter((d) => ![...read].some((t) => t === d || dirname(t) === d))));
+  unread.push(...new Set(terraform.filter((f) => /^\s*(resource|data)\s+"/m.test(readFileSync(join(where, f), 'utf8'))).map((f) => dirname(f)).filter((d) => ![...read].some((t) => t === d || dirname(t) === d))));
   for (const [, file] of readFileSync(extraFile, 'utf8').matchAll(/ERROR.*?[Ee]rror parsing file.*?file_path="([^"]+)"/g)) unread.push(`${file}: it does not parse`);
   templates.push(...terraform);
   if (!templates.length) unread.push('there is no template here');

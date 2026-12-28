@@ -114,6 +114,9 @@ test('templates: ordinary Terraform passes, a fault in it fails, and a file that
   const s = scratch(t);
   s.put('tf/variables.tf', 'variable "region" {\n  type = string\n}\n');
   s.put('tf/outputs.tf', 'output "region" {\n  value = var.region\n}\n');
+  s.put('tf/part/variables.tf', 'variable "name" {\n  type = string\n}\n');
+  s.put('tf/part.tf', 'module "part" {\n  source = "./part"\n  name   = "n"\n}\n');
+  s.put('infra/a.yaml', 'Resources:\n  Trivy:\n    Type: AWS::ECS::Cluster\n');
   s.put('tf/main.tf', 'resource "aws_ecs_cluster" "c" {\n  name = "c"\n}\n');
   const clean = s.scan('templates');
   assert.equal(clean.status, 0, clean.out);
@@ -172,7 +175,14 @@ COPY \\
   --from=nginx:latest /a /b
 ONBUILD COPY --from=redis:7 /a /b
 RUN cat <<<FROM
-`), { pulls: [`old:1${pin}`, 'nginx:latest', 'redis:7'], ships: `old:1${pin}` });
+RUN echo "<<EOF" '<<EOF' $((1<<N))
+COPY --from=late:1 /a /b
+RUN cat <<EOF
+\tEOF
+FROM inside:1
+EOF
+`), { pulls: [`old:1${pin}`, 'nginx:latest', 'redis:7', 'late:1'], ships: `old:1${pin}` });
+  assert.throws(() => imagesOf(`FROM old:1${pin}\nRUN cat <<EOF\nFROM hidden:1\n`), /has no end/);
   assert.equal(isPinned(`node:22${pin}`), true);
   for (const no of ['node:22', 'node', '${BASE}', 'node@sha256:abc']) assert.equal(isPinned(no), false, no);
 });

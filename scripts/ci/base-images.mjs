@@ -28,7 +28,7 @@ function instructions(text) {
   let joined = '';
   for (const raw of text.split(/\r?\n/)) {
     if (ends.length) {
-      if (raw.replace(/^\t+/, '') === ends[0]) ends.shift();
+      if ((ends[0].tabs ? raw.replace(/^\t+/, '') : raw) === ends[0].word) ends.shift();
       continue;
     }
     if (/^\s*(#|$)/.test(raw)) continue;
@@ -36,9 +36,14 @@ function instructions(text) {
     const line = joined + raw;
     joined = '';
     out.push(line);
-    if (/^\s*(ONBUILD\s+)?(RUN|COPY|ADD)\s/i.test(line)) for (const [, , end] of line.matchAll(/(?<!<)<<-?(["']?)([A-Za-z_]\w*)\1/g)) ends.push(end);
+    if (!/^\s*(ONBUILD\s+)?(RUN|COPY|ADD)\s/i.test(line)) continue;
+    // A heredoc is a word of its own. "<<EOF" inside quotes or a sum is not one.
+    const plain = line.replace(/(?<!<<-?)(["'])(?:\\.|(?!\1).)*\1/g, '""');
+    for (const [, dash, , word] of plain.matchAll(/(?<=\s)\d?<<(-?)(["']?)([A-Za-z_]\w*)\2(?=\s|$)/g)) ends.push({ word, tabs: dash === '-' });
   }
   if (joined) out.push(joined);
+  // What follows would be hidden, so this is not guessed at.
+  if (ends.length) throw new Error(`the text that ends with ${ends[0].word} has no end`);
   return out;
 }
 
@@ -77,7 +82,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.exit(2);
   }
   for (const file of files) {
-    const { pulls, ships } = imagesOf(readFileSync(join(folder, file), 'utf8'));
+    let images;
+    try {
+      images = imagesOf(readFileSync(join(folder, file), 'utf8'));
+    } catch (e) {
+      console.error(`scan: not read: ${file}: ${e.message}`);
+      process.exit(2);
+    }
+    const { pulls, ships } = images;
     for (const image of pulls.filter((i) => !isPinned(i))) console.log(`unpinned\t${file}\t${image}`);
     if (isPinned(ships)) console.log(`ships\t${file}\t${ships}`);
   }

@@ -98,7 +98,8 @@ scan_templates() {
   mkdir "$work/generated"
   if [ -d "$target/thanos/templates" ]; then node "$here/render-templates.ts" "$target" "$work/generated" || exit 2; fi
   # A comment in a template can tell Trivy to ignore it, in several forms. No comment speaks to it here.
-  find "$work/tree" "$work/generated" -type f -exec perl -pi -e 's/(trivy|tfsec)\s*:/$1 /gi' {} +
+  find "$work/tree" "$work/generated" -type f -exec perl -pi -e \
+    '$ARGV =~ /\.tf$/ ? s/(trivy|tfsec)\s*:/$1 /gi : 1 while s{((?:#|//).*?(?:trivy|tfsec))\s*:}{$1 }i' {} +
   # --skip-check-update: the checks built into the pinned release, so the answer changes only when the pin does.
   for each in tree generated; do
     if [ "$each" = generated ] && [ -z "$(ls "$work/generated")" ]; then continue; fi
