@@ -80,7 +80,8 @@ for branch protection of the older kind (not a ruleset), whose approval rule Git
 warning: the portal shows it, and work carries on.
 
 **The files Tessa and Thanos start their jobs with.** The wake of an existing product holds `fleetWorkflows: {repo}`, at each go too.
-Flo calls `add_fleet_workflows` `{repo, ownership?}`. For a repo that is not registered yet the wake holds `ownership` too, and the tool checks it
+Flo calls `add_fleet_workflows` `{repo, registered?, ownership?}`. The wake says that the
+repo is `registered` for the product, where agents open pull requests anyway, or holds `ownership`, and the tool checks that
 as `check_repo_access` does before it offers anything. When the default branch holds both files exactly, `jobs.state` is `ready`. Otherwise she opens one
 pull request with them (`pull-request`, with its `url`), which a person merges. A pull request a person closed is not opened again (`closed`).
 The text of the files is in `fleet_workflows.py`; a new text makes a new pull request.

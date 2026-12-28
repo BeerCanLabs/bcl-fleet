@@ -743,32 +743,33 @@ class OnboardProductSkillTest(unittest.TestCase):
     def test_an_existing_repo_gets_one_pull_request_and_no_other_change(self):
         repo = "acme/acme-widgets"
         self.gh.add_repo(repo, default_branch="trunk")
-        first = call("add_fleet_workflows", repo=repo)["jobs"]
+        first = call("add_fleet_workflows", repo=repo, registered=True)["jobs"]
         self.assertEqual(first, {"repo": repo, "branch": "trunk", "state": "pull-request", "url": f"https://github.com/{repo}/pull/1"})
         self.assertEqual(self.gh.pulls[repo][0]["base"], "trunk")
         self.assertEqual(self.gh.job_files.get((repo, "trunk"), {}), {})
-        self.assertEqual(call("add_fleet_workflows", repo=repo)["jobs"], first)
+        self.assertEqual(call("add_fleet_workflows", repo=repo, registered=True)["jobs"], first)
         self.assertEqual(len(self.gh.pulls[repo]), 1)
         # A person closed it: it stays closed.
         self.gh.pulls[repo][0]["state"] = "closed"
-        self.assertEqual(call("add_fleet_workflows", repo=repo)["jobs"]["state"], "closed")
+        self.assertEqual(call("add_fleet_workflows", repo=repo, registered=True)["jobs"]["state"], "closed")
         self.assertEqual(len(self.gh.pulls[repo]), 1)
         # Merged.
         self.gh.job_files[(repo, "trunk")] = dict(self.gh.job_files[(repo, onboard_product.JOBS_BRANCH)])
-        self.assertEqual(call("add_fleet_workflows", repo=repo)["jobs"], {"repo": repo, "branch": "trunk", "state": "ready"})
+        self.assertEqual(call("add_fleet_workflows", repo=repo, registered=True)["jobs"], {"repo": repo, "branch": "trunk", "state": "ready"})
 
     def test_a_pull_request_that_was_not_opened_is_opened_on_the_next_try(self):
         repo = "acme/acme-widgets"
         self.gh.add_repo(repo)
         self.gh.refuse_pull = 403
-        out = call("add_fleet_workflows", repo=repo)
+        out = call("add_fleet_workflows", repo=repo, registered=True)
         self.assertEqual((out["ok"], out["jobs"]["state"]), (True, "failed"))
         self.gh.refuse_pull = None
-        self.assertEqual(call("add_fleet_workflows", repo=repo)["jobs"]["state"], "pull-request")
+        self.assertEqual(call("add_fleet_workflows", repo=repo, registered=True)["jobs"]["state"], "pull-request")
         self.gh.add_repo("acme/unproven")
         self.assertEqual(call("add_fleet_workflows", repo="acme/unproven", ownership=ownership())["error"], "ownership_not_proven")
         self.assertNotIn("acme/unproven", self.gh.pulls)
-        self.assertEqual(call("add_fleet_workflows", repo="acme/nowhere")["error"], "repo_not_found")
+        self.assertEqual(call("add_fleet_workflows", repo=repo)["error"], "ownership_not_proven")
+        self.assertEqual(call("add_fleet_workflows", repo="acme/nowhere", registered=True)["error"], "repo_not_found")
         self.assertEqual(call("add_fleet_workflows", repo="nope")["error"], "input_invalid")
         self.assertTrue(call("add_fleet_workflows", repo=repo, dryRun=True)["dryRun"])
 

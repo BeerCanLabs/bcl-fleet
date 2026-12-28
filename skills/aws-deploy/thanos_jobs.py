@@ -10,7 +10,7 @@ WORKFLOW = "fleet-thanos.yml"
 OUTPUT = "fleet-thanos"
 ACTIONS = ("check", "plan", "apply", "destroy", "deploy", "deployment", "turn-show", "turn-release", "cicd-create", "cicd-status", "switch-push")
 #: Tool argument -> the request's own name.
-FIELDS = {"sha": "sha", "pr": "pr", "image": "image", "allow_delete": "allowDelete", "take_turn": "takeTurn", "wake": "wake", "github_app": "githubApp"}
+FIELDS = {"sha": "sha", "pr": "pr", "image": "image", "allow_delete": "allowDelete", "take_turn": "takeTurn", "branch": "branch", "wake": "wake", "github_app": "githubApp"}
 #: What a job changes and the portal keeps: request and result name -> where it is in the portal's answer.
 KEPT = ("infrastructure", "deployment", "cicdJob")
 
@@ -34,7 +34,7 @@ def _start(arguments: dict) -> dict:
     request = {"action": action, "product": product, "records": records}
     # False means "not asked for"; the job takes only true.
     request.update({to: arguments[given] for given, to in FIELDS.items() if arguments.get(given) not in (None, False)})
-    if action == "cicd-create" and not kept["cicdJob"]:
+    if action == "cicd-create" and not kept["cicdJob"] and not arguments.get("branch"):
         request["branch"] = default_branch(repo)
     return {**start(repo, WORKFLOW, request), **({"earlier_job": earlier} if earlier else {})}
 
@@ -52,6 +52,9 @@ def _settle(product: str, now: dict) -> dict | None:
         # Nothing to keep: it ran nothing, was about another environment, or its output is gone.
         if err.error in ("no_result", "other_run", "unreadable_result", "workflow_changed", "workflow_missing"):
             return None
+        if err.error == "record_refused":
+            # It would be refused each time, and nothing could ever start again.
+            return {"run_id": last["id"], "recorded": [], "note": err.reason}
         raise
     written = [k for k in done.get("recorded", []) if not k.endswith("already")]
     return {"run_id": last["id"], "succeeded": done["succeeded"], "recorded": written} if written else None
@@ -125,6 +128,7 @@ def tools() -> list[dict]:
              "product_id": product, "action": {"type": "string", "enum": list(ACTIONS)}, "sha": {**_TEXT, "description": "The full commit, for deploy and turn-release."},
              "pr": {"type": "integer", "minimum": 1}, "image": {**_TEXT, "description": "For deploy: the stored image with its @sha256 digest."},
              "allow_delete": {**_YES, "description": "For apply: turns data protection off. Only when a person asked for the environment to be removed."}, "take_turn": {**_YES, "description": "For deploy: only when no other version is being tested. When one is, the answer says so; start it again later."},
+             "branch": {**_TEXT, "description": "For cicd-create: the branch whose merges are deployed. Default: the one recorded for the job, else the repository's default branch."},
              "wake": {"type": "object", "description": "For cicd-create: {url, agent, secret}, the secret by its name.", "properties": {"url": _TEXT, "agent": _TEXT, "secret": _TEXT}},
              "github_app": {"type": "object", "description": "For cicd-create: {appId, keySecret, installationId}, the key by the name of its secret.", "properties": {"appId": _TEXT, "keySecret": _TEXT, "installationId": _TEXT}},
              "dryRun": _YES}}},

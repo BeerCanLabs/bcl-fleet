@@ -46,7 +46,8 @@ Each product gets two small files, `fleet-tessa.yml` and `fleet-thanos.yml`, the
 
 - **A repository Flo makes** gets them with its first commits, before its default branch is protected.
 - **Any other** gets one pull request with them, from a branch of its own, which a person merges. Flo opens it when a product is added and at each go
-  on a map, so products from before an upgrade get it too. She does not open again what a person closed.
+  on a map, so products from before an upgrade get it too. A repo that is not registered
+  yet is proven to be the team's first; in a registered one agents open pull requests anyway, so no new proof is asked. She does not open again what a person closed.
 - When the text of the files changes, the next look opens a new pull request. The fleet's own workflow changes without one.
 
 ## The tag
@@ -106,7 +107,7 @@ fleet writes the entries as part of adding it. Otherwise setup shows an admin th
   fleet's letter for letter. A changed file could leave anything.
 - **Thanos's result** is written to the portal only where the portal still has the record the job started from. So an old result, or one of a run with
   made-up records, changes nothing. He starts no second job while one runs, and a start first writes what an unread job left.
-- **Tessa's result** counts only when the job was asked about the same pull request and commit, the story as it is on GitHub now, and the address where the version is
+- **Tessa's result** counts only when the job was asked for the same checks of the same pull request and commit, the story as it is on GitHub now, and the address where the version is
   deployed now. A version that a CI/CD job deployed is found by Thanos's own status on the commit. When nothing was tested, it is no result.
 - A deploy does not wait in the job for the test environment, because its cloud access ends after an hour. It answers that another version is being tested,
   and Thanos starts it again later.

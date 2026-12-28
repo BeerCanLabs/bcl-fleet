@@ -146,7 +146,7 @@ cases('telling Flo to go on a map allows the jobs of a product from before, with
   assert.deepEqual(w.puts, [], 'approving a map allows nothing');
   const go = await w.call('pat', 'POST', `${map}/go`);
   assert.equal(go.status, 200, JSON.stringify(go.body));
-  assert.deepEqual(w.wakes[0]!.fleetWorkflows, { repo: 'acme/old-shop' });
+  assert.deepEqual(w.wakes[0]!.fleetWorkflows, { repo: 'acme/old-shop', registered: true });
   assert.match(w.wakes[0]!.message, /Then call add_fleet_workflows/);
   assert.deepEqual(w.policies['acme-thanos']!.ciJobs, [entry('acme/old-shop', 'thanos')]);
   // Flo's answer names the real default branch, and the entries follow it.

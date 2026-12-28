@@ -58,7 +58,7 @@ export async function runRequest(text: string | undefined, o: { repo: string; ou
     r = readRequest(text);
   } catch (e) { save({ ok: false, refused: true, reason: (e as Error).message }); return 2; }
   // `asked` tells Tessa whether this was her question: anyone who may write to the repository can start this job with another.
-  const about = { checks: r.checks, product: r.product, headSha: r.headSha, pr: r.pr, asked: { story: r.story, storyNumber: r.storyNumber, deployment: r.deployment } };
+  const about = { checks: r.checks, product: r.product, headSha: r.headSha, pr: r.pr, asked: { checks: r.checks, healthPath: r.healthPath ?? null, apiPath: r.apiPath ?? null, story: r.story, storyNumber: r.storyNumber, deployment: r.deployment } };
   save({ ok: false, ...about, reason: 'the job stopped before the checks ended' });
   const common = { repo: o.repo, pr: r.pr, head_sha: r.headSha, story: r.storyNumber, storyMarkdown: r.story };
   const stateDir = mkdtempSync(join(tmpdir(), 'tessa-job-'));

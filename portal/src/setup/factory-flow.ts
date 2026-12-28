@@ -135,8 +135,8 @@ export function branchProtectionText(isProtected: boolean | undefined): string {
 }
 
 /** Asks Flo for the two workflow files Tessa and Thanos start (docs/agent-ci-jobs.md) in the product's first repo. */
-const jobsFor = (p: Product, repo: string, ownership?: OwnershipCheck) => ({ payload: { fleetWorkflows: { repo, ...(ownership ? { ownership } : {}) } }, mark: { jobsFor: p.productId } });
-const JOBS_MESSAGE = ' Then call add_fleet_workflows of the onboard-product skill with repo and ownership exactly as in fleetWorkflows; leave ownership out when it holds none. It opens one pull request with the two files Tessa and Thanos start their CI jobs with, ' +
+const jobsFor = (p: Product, repo: string, ownership?: OwnershipCheck) => ({ payload: { fleetWorkflows: { repo, ...(ownership ? { ownership } : { registered: true }) } }, mark: { jobsFor: p.productId } });
+const JOBS_MESSAGE = ' Then call add_fleet_workflows of the onboard-product skill with repo, registered and ownership exactly as in fleetWorkflows; leave out what it does not hold. It opens one pull request with the two files Tessa and Thanos start their CI jobs with, ' +
   'or finds the files or the pull request there. Say its url when a person has to merge it, or its reason, and carry on; it is not a reason to stop. ';
 const JOBS_ANSWER = '"jobs": <the jobs add_fleet_workflows returned, unchanged; leave this out if it did not answer>';
 

@@ -31,7 +31,7 @@ def _start(arguments: dict) -> dict:
         raise JobError("input_invalid", "checks is environment or load, and head_sha the pull request's full head commit")
     now = read_product(product)
     repo = now["repository"]
-    deployed = _deployment(product, now, pr, head)
+    deployed = _deployment(product, now, pr, head, True)
     if not deployed:
         raise JobError("not_deployed", f"Neither the portal nor a status of Thanos on {head} says where this version runs, so there is nothing to test yet.")
     # The story as it is on GitHub now, not as it was told.
@@ -47,7 +47,7 @@ def _story(repo: str, story: int) -> str:
     return text(rec(read(f"/repos/{repo}/issues/{int(story)}")).get("body"))
 
 
-def _deployment(product: str, now: dict, pr: int, head: str) -> dict | None:
+def _deployment(product: str, now: dict, pr: int, head: str, starting: bool) -> dict | None:
     """Where this commit runs: the portal's record, or Thanos's status on the commit, because a CI/CD job cannot reach the portal."""
     env = now["environment"]
     name = text(env.get("environment"))
@@ -58,6 +58,9 @@ def _deployment(product: str, now: dict, pr: int, head: str) -> dict | None:
     if known.get("sha") == head and known.get("status") == "deployed":
         return known
     said = _status(now["repository"], pr, head, name, text(now.get("deployApp")))
+    # Only a start asks how old it is: checks that began in time may end later.
+    if said and starting and time.time() - _time(said["at"]) > TURN_SECONDS:
+        return None
     # A later deploy of another version has taken its place.
     if not said or (known and _time(known.get("deployedAt")) >= _time(said["at"])):
         return None
@@ -71,7 +74,7 @@ def _status(repo: str, pr: int, head: str, name: str, app: str) -> dict | None:
     found = next((s for s in read(f"/repos/{repo}/commits/{head}/statuses?per_page=100") if rec(s).get("context") == f"thanos/deploy/{name}"), None)
     status, by = rec(found), rec(rec(found).get("creator"))
     url, at = text(status.get("target_url")), text(status.get("created_at"))
-    if status.get("state") != "success" or by.get("type") != "Bot" or not re.match(r"https?://", url) or time.time() - _time(at) > TURN_SECONDS:
+    if status.get("state") != "success" or by.get("type") != "Bot" or not re.match(r"https?://", url):
         return None
     apps = (rec(rec(c).get("performed_via_github_app")) for c in read_all(f"/repos/{repo}/issues/{int(pr)}/comments"))
     slug = next((text(a.get("slug")) for a in apps if str(a.get("id")) == app), "")
@@ -106,7 +109,9 @@ def _result(arguments: dict) -> dict:
     there = _where(rec(asked.get("deployment")))
     if (asked.get("storyNumber"), left.get("pr"), left.get("headSha")) != (story, pr, head) or asked.get("story") != _story(now["repository"], story):
         raise JobError("other_run", "This run tested another story, pull request or commit, or the story has changed since. Its result is not used; start the checks again.")
-    if there != _where(rec(_deployment(product, now, pr, head))):
+    if (asked.get("checks"), asked.get("healthPath"), asked.get("apiPath")) != (arguments.get("checks", "environment"), arguments.get("health_path") or None, arguments.get("api_path") or None):
+        raise JobError("other_run", f"This run made other checks than you asked about ({shown(asked.get('checks'))}), or used other paths. Give checks, health_path and api_path as in tessa_start.")
+    if there != _where(rec(_deployment(product, now, pr, head, False))):
         raise JobError("other_run", "This run did not test the address where the version is deployed now. Its result is not used; start the checks again.")
     tested = rec(left.get("tested"))
     if tested and tested.get("status") != "tested":
@@ -140,5 +145,5 @@ def tools() -> list[dict]:
         {"name": "tessa_result", "handler": handler(_asking_github(_result)),
          "description": "Reads what a job started with tessa_start left. result is the qa-result; post comment on the pull request exactly as it is, from its first line. checked false means the checks did not run, which is no pass. finished false means call it again.",
          "parameters": {"type": "object", "required": ["product_id", "run_id", "story", "pr", "head_sha"], "properties": {
-             "product_id": product, "run_id": {"type": "integer"}, "story": {"type": "integer", "minimum": 1}, "pr": {"type": "integer", "minimum": 1}, "head_sha": {"type": "string", "description": "These three as given to tessa_start."}, "wait_seconds": {"type": "integer", "minimum": 0, "maximum": 60}, "dryRun": yes}}},
+             "product_id": product, "run_id": {"type": "integer"}, "story": {"type": "integer", "minimum": 1}, "pr": {"type": "integer", "minimum": 1}, "head_sha": {"type": "string", "description": "These and the next three as given to tessa_start."}, "checks": {"type": "string", "enum": ["environment", "load"]}, "health_path": {"type": "string"}, "api_path": {"type": "string"}, "wait_seconds": {"type": "integer", "minimum": 0, "maximum": 60}, "dryRun": yes}}},
     ]

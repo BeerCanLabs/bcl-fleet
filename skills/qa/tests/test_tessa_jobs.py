@@ -43,7 +43,7 @@ class TessaJobsTest(unittest.TestCase):
 
     def left(self, **over):
         run = self.fake.add()
-        self.fake.left[run] = {"ok": True, "product": "notes", "pr": 7, "headSha": HEAD, "asked": {"story": STORY, "storyNumber": 3, "deployment": DEPLOYED},
+        self.fake.left[run] = {"ok": True, "product": "notes", "pr": 7, "headSha": HEAD, "asked": {"checks": "environment", "healthPath": None, "apiPath": None, "story": STORY, "storyNumber": 3, "deployment": DEPLOYED},
                                "tested": {"environment": "test", "status": "tested"}, "result": {"overall": "fail"}, "comment": "<!-- x -->", **over}
         return run
 
@@ -59,8 +59,8 @@ class TessaJobsTest(unittest.TestCase):
         self.assertEqual(len(self.fake.sent("POST", "/release")), 1)
 
     def test_a_run_somebody_started_with_another_question_is_not_used(self):
-        asked = {"story": STORY, "storyNumber": 3, "deployment": DEPLOYED}
-        for over in ({"asked": {**asked, "story": "an easy one"}}, {"asked": {**asked, "deployment": {**DEPLOYED, "url": "https://mine.example"}}}, {"asked": {**asked, "storyNumber": 4}},
+        asked = {"checks": "environment", "healthPath": None, "apiPath": None, "story": STORY, "storyNumber": 3, "deployment": DEPLOYED}
+        for over in ({"asked": {**asked, "story": "an easy one"}}, {"asked": {**asked, "deployment": {**DEPLOYED, "url": "https://mine.example"}}}, {"asked": {**asked, "storyNumber": 4}}, {"asked": {**asked, "checks": "load"}}, {"asked": {**asked, "healthPath": "/"}},
                      {"asked": None}, {"pr": 8}, {"headSha": "b" * 40}):
             self.assertEqual(self.read(self.left(**over))["error"], "other_run", over)
         self.assertEqual(self.fake.sent("POST", "/release"), [])
@@ -76,6 +76,10 @@ class TessaJobsTest(unittest.TestCase):
             self.assertEqual(self.ask(START, story=3, pr=7, head_sha=head)["ok"], ok, change)
         sent = json.loads(self.fake.sent("POST", "/dispatches")[0]["inputs"]["request"])["deployment"]
         self.assertEqual((sent["url"], sent["sha"], sent["via"]), ("https://n.example", head, "commit-status"))
+        # Checks that began in time may end after the hour.
+        self.fake.github[f"/repos/{REPO}/commits/{head}/statuses"] = [{**status, "created_at": "2026-01-01T00:00:00Z"}]
+        run = self.left(headSha=head, asked={"checks": "environment", "healthPath": None, "apiPath": None, "story": STORY, "storyNumber": 3, "deployment": sent})
+        self.assertTrue(self.ask(RESULT, run_id=run, story=3, pr=7, head_sha=head)["checked"])
         # The portal knows of a later deploy of another version.
         self.fake.github[f"/repos/{REPO}/commits/{head}/statuses"] = [status]
         self.fake.portal[("GET", f"{BASE}/deployments/test")] = (200, {"deployment": {**DEPLOYED, "deployedAt": "2099-01-01T00:00:00Z"}})

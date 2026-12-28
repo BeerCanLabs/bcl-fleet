@@ -94,7 +94,7 @@ def portal(method: str, status_answer: tuple[int, object]) -> dict:
     status, answer = status_answer
     if status >= 300 or not isinstance(answer, dict):
         errors = answer.get("errors") if isinstance(answer, dict) else None
-        raise JobError("portal_failed", f"The Product Portal answered {status} to {method}{': ' + str(errors[0])[:500] if isinstance(errors, list) and errors else ''}.")
+        raise JobError("record_refused" if status == 400 else "portal_failed", f"The Product Portal answered {status} to {method}{': ' + str(errors[0])[:500] if isinstance(errors, list) and errors else ''}.")
     return answer
 
 
@@ -142,10 +142,15 @@ def _check_file(repo: str, workflow: str, ref: str) -> None:
         raise JobError("workflow_changed", f"{workflow} in {repo} is not the fleet's file any more, so it is not used. Flo opens a pull request that puts it right; a person merges that.")
 
 
+def _app(actor: dict) -> bool:
+    # A workflow of the product acts as github-actions[bot].
+    return actor.get("type") == "Bot" and actor.get("login") != "github-actions[bot]"
+
+
 def mine(repo: str, workflow: str) -> list[dict]:
     """The latest runs an app started, newest first. A person's press of the button is not among them."""
     found = _object(_ci("GET", f"/repos/{repo}/actions/workflows/{urllib.parse.quote(workflow, safe='')}/runs?per_page=30")).get("workflow_runs")
-    return [r for r in found if isinstance(r, dict) and isinstance(r.get("id"), int) and (r.get("actor") or {}).get("type") == "Bot"] if isinstance(found, list) else []
+    return [r for r in found if isinstance(r, dict) and isinstance(r.get("id"), int) and _app(r.get("actor") or {})] if isinstance(found, list) else []
 
 
 def start(repo: str, workflow: str, request: dict) -> dict:

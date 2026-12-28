@@ -82,10 +82,11 @@ class ThanosJobsTest(unittest.TestCase):
     def test_a_start_first_writes_what_a_job_left_that_nobody_read(self):
         ready = {**INFRA, "status": "changed"}
         mine = self.finished({"records": {"infrastructure": ready}})
-        self.fake.portal[("PUT", f"{BASE}/infrastructure/test")] = (400, {"error": "x", "errors": ["busy"]})
+        self.fake.portal[("PUT", f"{BASE}/infrastructure/test")] = (503, {"error": "x", "errors": ["busy"]})
         self.assertEqual(self.ask(START, action="plan")["error"], "portal_failed", "not started from old records")
         self.fake.portal[("PUT", f"{BASE}/infrastructure/test")] = (200, {})
         self.fake.add(actor={"id": 7, "type": "User"}, status="in_progress")  # a person's own run is not in the way
+        self.fake.add(actor={"id": 8, "type": "Bot", "login": "github-actions[bot]"}, status="in_progress")  # nor one of the product's workflows
         self.assertEqual(self.ask(START, action="plan")["earlier_job"], {"run_id": mine, "succeeded": True, "recorded": ["infrastructure"]})
         self.assertEqual(self.fake.sent("PUT", "/infrastructure/")[-1], ready)
 
@@ -124,7 +125,11 @@ class ThanosJobsTest(unittest.TestCase):
     def test_a_portal_that_refuses_a_record_is_an_error(self):
         self.fake.portal[("PUT", f"{BASE}/infrastructure/test")] = (400, {"error": "record_invalid", "errors": ["not a record"]})
         out = self.ask(RESULT, run_id=self.finished({"records": {"infrastructure": {"x": 1}}}))
-        self.assertEqual((out["ok"], out["error"]), (False, "portal_failed"))
+        self.assertEqual((out["ok"], out["error"]), (False, "record_refused"))
+        # It must not keep every later job from starting.
+        out = self.ask(START, action="plan")
+        self.assertIn("not a record", out["earlier_job"]["note"])
+
 
     def test_a_dry_run_asks_nobody(self):
         self.assertTrue(json.loads(START({}, {"dryRun": True}))["dryRun"])
