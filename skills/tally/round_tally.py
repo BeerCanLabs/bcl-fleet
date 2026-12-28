@@ -129,6 +129,11 @@ def merge(reviews: list[dict], groups=None) -> list[dict]:
     return merged
 
 
+def needs_vote(merged: list[dict]) -> bool:
+    """A nit never blocks, so a list of nits alone is not voted on (process/quality-dial.md, step 4)."""
+    return any(m["severity"] != "nit" for m in merged)
+
+
 def voter_list(merged: list[dict]) -> list[dict]:
     return [{k: v for k, v in m.items() if k not in ("source_ids", "raised_by", "kept_by", "late")} for m in merged]
 
@@ -209,15 +214,23 @@ def late_id(f: dict) -> str:
     return hashlib.sha256(said.encode("utf-16", "surrogatepass").decode("utf-16", "replace").encode("utf-8")).hexdigest()[:12]
 
 
+SHORTENED = " [...]"
+
+
+def _prior_id(f: dict) -> str:
+    """The id of one from an earlier round. One the tally had to shorten keeps the id its full text gave it."""
+    told = f.get("id")
+    return told if f["finding"].endswith(SHORTENED) and isinstance(told, str) and re.fullmatch(r"[0-9a-f]{12}", told) else late_id(f)
+
+
 def late_list(reviews: list[dict], head_sha: str, prior=(), accepted=()) -> list[dict]:
     """The late blockers of this head, each once: this round's, and those an earlier round found on the same head.
 
     One found on another head went back to Cody with the kept findings, so this round's jurors check the fix.
     """
-    dropped = {late_id(f) for f in prior if f["head_sha"] == head_sha and f.get("dropped") is True} - set(accepted)
+    dropped = {_prior_id(f) for f in prior if f["head_sha"] == head_sha and f.get("dropped") is True} - set(accepted)
     out: dict[str, dict] = {}
-    for f, by in [(f, r["juror"]) for r in reviews for f in r.get("late_blockers") or []] + [(f, "an earlier round") for f in prior if f["head_sha"] == head_sha]:
-        fid = late_id(f)
+    for f, by, fid in [(f, r["juror"], late_id(f)) for r in reviews for f in r.get("late_blockers") or []] + [(f, "an earlier round", _prior_id(f)) for f in prior if f["head_sha"] == head_sha]:
         said = {k: f[k] for k in ("suggested_fix", "rule", "change", "safe_placeholder") if f.get(k) is not None}
         out.setdefault(fid, {"id": fid, "file": f["file"], "line": int(f["line"]), "finding": f["finding"], **said, "head_sha": head_sha, "raised_by": by, "open": fid not in accepted and fid not in dropped, **({"dropped": True} if fid in dropped else {})})
     return list(out.values())
@@ -259,12 +272,15 @@ def _body(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dic
     lines += ["", "### Pass 1 reviews", ""]
     for r in reviews:
         lines.append(f"- {r['juror']} ({r['status']}): {len(r['findings'])} finding(s)")
-        lines += [f"  - {f['severity']} {_line(f)}" for f in r["findings"]]
+        # Too long for one result: the words are in the merged list below, so here only the place.
+        lines += [f"  - {f['severity']} {one_line(_place(f)) if head.get('short') else _line(f)}" for f in r["findings"]]
     if head["kind"] == "no_findings":
         lines += ["", "All juror reviews found nothing. No vote ran."]
     elif listed := [m for m in merged if not m.get("late") or "open_question" in m]:
         # A late blocker has its own part of the report, unless it became a question for the owner.
         lines += ["", "### Merged findings", ""]
+        if head["kind"] == "tally" and not ballots and not needs_vote(merged):
+            lines += ["Only nits remained. No vote ran.", ""]
         for m in listed:
             votes = [f"{b['voter']}={v['vote']}" for b in ballots for v in b["votes"] if v["finding_id"] == m["id"]]
             lines += [f"- {m['id']} {m['severity']} {_line(m)}", f"  - raised by: {', '.join(m['raised_by'])}",
