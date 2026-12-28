@@ -15,7 +15,7 @@ from pathlib import Path
 from fleet_epic import hash_epic_text, sections
 from fleet_findings import FindingError, parse_ballot, parse_findings
 from fleet_markers import is_int, is_sha
-from round_tally import EPIC_OUTCOMES, MergeInvalid, carried_questions, epic_report, late_as_kept, late_list, late_needs_vote, merge, report, tally, voter_list, with_unique_ids
+from round_tally import EPIC_OUTCOMES, MergeInvalid, carried_questions, epic_report, late_as_kept, late_list, late_needs_vote, merge, needs_vote, report, tally, voter_list, with_unique_ids
 
 HERE = Path(__file__).resolve().parent
 SKILL_ID = "tally"
@@ -117,8 +117,9 @@ def _merge_reviews(arguments: dict) -> dict:
         prior, accepted = _late(arguments, 1)
         if is_sha(arguments.get("head_sha")):
             late = late_as_kept(late_list(reviews, arguments["head_sha"], prior, accepted))
+    ballot = [*merged, *late]
     return {
-        "voter_list": voter_list([*merged, *late]),
+        "voter_list": voter_list(ballot) if needs_vote(ballot) else [],
         "sources": {m["id"]: {"source_ids": m["source_ids"], "raised_by": m["raised_by"]} for m in merged},
     }
 
@@ -216,7 +217,11 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
             result = tally(sent_back, [], config, prior, *earlier)
             return answer(result["outcome"], "tally", result["send_backs"], sent_back, (), result["kept"], result["open_questions"])
     merged = merge(reviews, arguments.get("groups"))
-    ids = [m["id"] for m in [*merged, *(sent_back if late_needs_vote(config, prior) else [])]]
+    ballot = [*merged, *(sent_back if late_needs_vote(config, prior) else [])]
+    if not needs_vote(ballot):
+        result = tally([*merged, *sent_back], [], config, prior, *earlier)
+        return answer(result["outcome"], "tally", result["send_backs"], [*merged, *sent_back], (), result["kept"], result["open_questions"])
+    ids = [m["id"] for m in ballot]
     ballots = []
     for b in ballots_in:
         status = b.get("status", "ok")
@@ -263,7 +268,7 @@ GROUPS = {"type": "array", "items": {"type": "array", "items": {"type": "string"
 
 BALLOTS = {
     "type": "array",
-    "description": "One entry for each voter, with a vote for every id in voter_list. Leave out when voter_list was empty.",
+    "description": "One entry for each voter, with a vote for every id in voter_list. Leave out when voter_list was empty: nothing was found, or only nits, which are not voted on.",
     "items": {
         "type": "object",
         "properties": {
@@ -289,7 +294,7 @@ def tools() -> list[dict]:
         },
         {
             "name": "tally_merge_reviews",
-            "description": "Merges the pass 1 juror reviews into one list without adding or dropping a finding. Give the returned voter_list to the pass 2 voters: it names no juror. For a pull request also give head_sha, prior_send_backs, prior_late_blockers, accepted_late_blockers and config: on the last attempt the list also holds the late blockers, and it can then hold some when no juror found anything else.",
+            "description": "Merges the pass 1 juror reviews into one list without adding or dropping a finding. Give the returned voter_list to the pass 2 voters: it names no juror. An empty voter_list means no vote: nothing was found, or only nits. For a pull request also give head_sha, prior_send_backs, prior_late_blockers, accepted_late_blockers and config: on the last attempt the list also holds the late blockers, and it can then hold some when no juror found anything else.",
             "parameters": {"type": "object", "properties": {"reviews": REVIEWS, "groups": GROUPS, "changed_files": {"type": "array", "items": {"type": "string"}},
                                                                  "head_sha": {"type": "string"}, "prior_send_backs": PRIOR, "prior_late_blockers": {"type": "array", "items": {"type": "object"}},
                                                                  "accepted_late_blockers": {"type": "array", "items": {"type": "string"}}, "config": CONFIG}, "required": ["reviews"]},

@@ -64,7 +64,8 @@ Reference implementation of the round: `skills/review/` and `skills/tally/`.
    unique first. The voter list carries no juror names. A merge that adds or drops a finding is asked once more, then the
    round fails closed with `review-error`.
 6. **Pass 2.** `juror_count` **new** jurors receive the diff and the merged list and vote keep or drop on each
-   merged finding id. They do not see pass 1 identities or other votes.
+   merged finding id. They do not see pass 1 identities or other votes. When only nits remain, no vote runs; the outcome is
+   `approve` with kind `tally` and no voters.
 7. **Tally.** A blocker or bug is kept when keep votes meet the effective `keep_threshold`. Nits are notes.
 8. **Verdict.**
    - No kept blocker or bug, CI green on the reviewed head: Rev **approves** pinned to the head SHA.
@@ -154,6 +155,18 @@ Reference implementation: `portal/src/review/merge-gate.ts`; the packaged tool i
 | Helper wake pointer does not match the round record | No-op. The record written for that pull request stays the authority. |
 
 ## 6. Helper wakes
+
+On a factory, Rev calls `review_run_jurors` once for each pass on a pull request. It starts the jurors together as runs of the
+juror helper (`SDLC_JUROR_ID`), each on another of the models an admin approved for that helper, waits for them and returns
+their checked answers, so a pass takes about as long as its slowest juror. It reads the diff, the story, the checks, the
+last reviewed head and the lines changed since then from GitHub, and starts nobody when a check is red. The factory still
+wakes Rev when each helper ends (`helper-run-ended`); such a wake has nothing left to do.
+
+- The factory's runtime gives a helper at most 20,000 characters and cuts the rest without saying so. The tool never sends
+  more: it answers `needs_split`, also when the diff is under `diff_split_limit_bytes`. A larger limit needs a factory change.
+- The factory does not yet let an agent cancel its own helper. A juror over its time is no longer waited for and its answer
+  is ignored; its run ends by the factory's own limits.
+- Epic rounds still start their jurors one call at a time.
 
 A `helper-ended` event carries `repo`, `pr`, `head_sha` and the helper run id. Rev reads that one pull request's
 round record and confirms the pointer before acting. It does not list pull requests in every configured repo to

@@ -129,6 +129,11 @@ def merge(reviews: list[dict], groups=None) -> list[dict]:
     return merged
 
 
+def needs_vote(merged: list[dict]) -> bool:
+    """A nit never blocks, so a list of nits alone is not voted on (process/quality-dial.md, step 4)."""
+    return any(m["severity"] != "nit" for m in merged)
+
+
 def voter_list(merged: list[dict]) -> list[dict]:
     return [{k: v for k, v in m.items() if k not in ("source_ids", "raised_by", "kept_by", "late")} for m in merged]
 
@@ -265,6 +270,8 @@ def _body(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dic
     elif listed := [m for m in merged if not m.get("late") or "open_question" in m]:
         # A late blocker has its own part of the report, unless it became a question for the owner.
         lines += ["", "### Merged findings", ""]
+        if head["kind"] == "tally" and not ballots and not needs_vote(merged):
+            lines += ["Only nits remained. No vote ran.", ""]
         for m in listed:
             votes = [f"{b['voter']}={v['vote']}" for b in ballots for v in b["votes"] if v["finding_id"] == m["id"]]
             lines += [f"- {m['id']} {m['severity']} {_line(m)}", f"  - raised by: {', '.join(m['raised_by'])}",

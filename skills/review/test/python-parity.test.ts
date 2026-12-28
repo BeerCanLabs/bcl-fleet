@@ -20,6 +20,7 @@ import { lateId } from '../src/late.ts';
 import { runRound } from '../src/round.ts';
 import { DEFAULT_REVIEW_CONFIG, SANDBOX_SHA_1 } from '../src/sandbox.ts';
 import { changedSections, hashTicketText, ticketSections } from '../src/ticket.ts';
+import { RUBRIC } from '../src/task.ts';
 import type { Finding, Severity } from '../src/types.ts';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -287,3 +288,7 @@ for (const [skill, call] of [
     }
   });
 }
+
+test('the installed juror tool uses the rubric of the TypeScript round', () => {
+  assert.ok(readFileSync(join(skillDir('review'), 'jurors.py'), 'utf8').includes(`RUBRIC = """${RUBRIC}"""`));
+});

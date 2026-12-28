@@ -130,6 +130,20 @@ class TallyToolTest(unittest.TestCase):
         got = votes(reviews=reviews([], [], []))
         self.assertEqual((got["outcome"], got["kind"]), ("approve", "no_findings"))
 
+    def test_nits_alone_are_not_voted_on(self):
+        nits = reviews([finding("nit", "rename it")], [finding("nit", "add a comma")], [])
+        self.assertEqual(call("tally_merge_reviews", reviews=nits)["voter_list"], [])
+        got = votes(reviews=nits)
+        self.assertEqual((got["outcome"], got["kind"], got["send_backs"]), ("approve", "tally", 0))
+        record = fleet_markers.parse_verdict(got["report"])
+        self.assertEqual((record["voters"], record["notes"]), ([], 2))
+        self.assertIn("Only nits remained. No vote ran.", got["report"])
+        self.assertIn("rename it", got["report"], "the nits are still listed")
+        for other in ("bug", "blocker", "owner-decision"):
+            mixed = reviews([finding("nit", "rename it")], [finding(other, "adds the numbers wrongly")], [])
+            self.assertEqual(len(call("tally_merge_reviews", reviews=mixed)["voter_list"]), 2, other)
+            self.assertEqual(votes(reviews=mixed)["outcome"], "review_error", "it needs the vote")
+
     def test_a_short_panel_is_a_review_error(self):
         short = reviews([], [])
         failed = [*short, {"juror": "juror-3", "status": "timeout", "findings": []}]

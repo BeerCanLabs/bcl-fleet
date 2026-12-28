@@ -39,7 +39,8 @@ as `done`.
 
 A harness that supports helpers (subagents) lets Rev start `review.juror_count` juror runs on distinct models of
 `review.juror_model_tier` and wakes Rev with `helper-ended` for each. A harness without helpers runs the juror reviews
-as separate skill calls.
+as separate skill calls. The packaged tool `review_run_jurors` does this on a factory
+([docs/rev-flip.md](../docs/rev-flip.md#6-helper-wakes)).
 
 A `helper-ended` event carries `repo`, `pr`, `head_sha` and `helper_run`. Rev reads that one pull request's round
 record and confirms the pointer before acting. It does not list pull requests in every configured repo to find the
