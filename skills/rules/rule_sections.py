@@ -15,8 +15,8 @@ _HEADING = re.compile(r"(#{1,6})\s+(.*?)\s*$")
 _MARKER = re.compile(r"\s*(?:<!--|#)\s*(rule-owner|rule-for):\s*([A-Za-z, -]*?)\s*(?:-->)?\s*$")
 
 
-#: Anything in a comment that looks meant as a marker, however it is spelt.
-_LIKE_MARKER = re.compile(r"(?:<!--|^\s*#)[^>]*?\brule[^a-z0-9>]{0,3}(?:owner|for)", re.IGNORECASE)
+#: Anything that looks meant as a marker, however it is spelt and also when its comment spans lines.
+_LIKE_MARKER = re.compile(r"(?:<!--|^\s*#)[^>]*?\brule[^a-z0-9>]{0,3}(?:owner|for)|\brule[\s_-]?(?:owner|for)s?\s*[:=]", re.IGNORECASE)
 
 
 class RuleError(ValueError):
@@ -54,6 +54,16 @@ def _key(path: tuple) -> tuple:
     return tuple(unicodedata.normalize("NFKC", p).casefold() for p in path)
 
 
+def _fence_after(fence: str | None, line: str) -> str | None:
+    """The code block that is open after this line. As on GitHub, a closing line holds nothing but its marks."""
+    tick = re.match(r"\s*(```+|~~~+)(.*)$", line)
+    if not tick:
+        return fence
+    if fence is None:
+        return tick.group(1)
+    return None if tick.group(1).startswith(fence) and not tick.group(2).strip() else fence
+
+
 def left_open(text: str) -> str | None:
     """A comment or code block that is never closed: on GitHub it hides every rule after it."""
     for said in text.split("<!--")[1:]:
@@ -62,9 +72,7 @@ def left_open(text: str) -> str | None:
             return "a comment is not closed"
     fence = None
     for line in text.split("\n"):
-        tick = re.match(r"\s*(```+|~~~+)", line)
-        if tick and (fence is None or (tick.group(1).startswith(fence) and not line.strip().strip(fence[0]))):
-            fence = None if fence else tick.group(1)
+        fence = _fence_after(fence, line)
     return "a code block is not closed" if fence else None
 
 
@@ -77,10 +85,8 @@ def sections(text: str, file: str = "", markdown: bool = True) -> list[dict]:
     lines = text.replace("\r\n", "\n").split("\n")
     cuts, fence = [], None
     for i, line in enumerate(lines if markdown else []):
-        tick = re.match(r"\s*(```+|~~~+)", line)
-        if tick and (fence is None or tick.group(1).startswith(fence)):
-            fence = None if fence else tick.group(1)
-        elif fence is None and (m := _HEADING.match(line)):
+        was, fence = fence, _fence_after(fence, line)
+        if was is None and fence is None and (m := _HEADING.match(line)):
             cuts.append((i, len(m.group(1)), m.group(2)))
     top = lines[: cuts[0][0]] if cuts else lines
     base = {"owner": OWNER, "for": list(AGENTS), **_markers(top, file)}
@@ -141,8 +147,8 @@ def refused_changes(before: str | None, after: str | None, file: str = "", lates
     for path, s in new.items():
         if path in old or not (path or _says(s)):
             continue
-        above = next((old[path[:n]] for n in range(len(path) - 1, -1, -1) if path[:n] in old), None)
-        if s["owner"] != AGENT or (above and above["owner"] != AGENT) or (path in tip and tip[path]["owner"] != AGENT):
+        above = [next((known[path[:n]] for n in range(len(path) - 1, -1, -1) if path[:n] in known), None) for known in (old, tip)]
+        if s["owner"] != AGENT or any(a and a["owner"] != AGENT for a in above) or (path in tip and tip[path]["owner"] != AGENT):
             out.append(_no(file, s, "an agent cannot add a rule that is the owner's"))
     return out
 
