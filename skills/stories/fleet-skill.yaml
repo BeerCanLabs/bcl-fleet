@@ -17,7 +17,7 @@ actions:
         phase: { type: integer, minimum: 1, description: "the phase issue's number" }
         stories:
           type: array
-          description: every Ready story of the phase, most important first, and every story that one of them needs
+          description: every Ready story of the phase, most important first, and every Done story that one of them needs
           items:
             type: object
             required: [story]
@@ -46,15 +46,16 @@ actions:
     inputs: { type: object, required: [product_id], properties: { product_id: { type: string } } }
     outputs: { type: object, required: [productId, limit, stories] }
 rules:
-  - call stories_next when a phase starts, when a story becomes Ready, and after a story is done or released, except as the refusal rule below says
+  - call stories_next when a phase starts, when a story becomes Ready, when a run of Cody ends (coder-ended), and after a story is done or released, except as the refusal rule below says
   - list only stories that are Ready and whose slice may start (the slices it depends on are demoed and accepted)
-  - also list each story that a listed story needs, with done true once it is Done, whatever phase it was in; a story neither listed as done nor finished here counts as not done
+  - also list each Done story that a listed story needs, with done true, whatever phase it was in
+  - never list a story that is neither Ready nor Done, or one that waits for a person; the portal would start it. Name it only in depends_on, and the story that needs it waits
   - leave a needed API contract story out of depends_on once its contract is stubbed (process/frontend.md)
   - wake Cody once for each story in start, in the same turn, and name one story in each wake; never wake Cody for a story that is waiting
   - a factory that runs one Cody at a time queues the second wake; leave it queued, and the stories run one after the other
   - when the factory refuses a wake, call stories_finish with released for that story; do not call stories_next again in this turn, because it would offer the same story. Report the refusal, and ask again on the next event
   - a story only in running needs nothing from you; another run of Flo may be waking Cody for it now
-  - for each story in check, look for a live or queued Cody run, and for CI, QA, review or a person it waits for. When there is none, its run was lost; wake Cody once for it, on its branch when it has one
+  - for each story in check, look for a live or queued Cody run, and for CI, QA, review or a person it waits for. When there is none, its run was lost; wake Cody once for it, on its branch when it has one. When you cannot see whether a run of Cody is live, wake nobody and say on the story that a person should look; a person on the product can give its place back in the portal
   - call stories_finish with done when the story is Done, and with released when its pull request was closed for a rethink, or it goes back to the backlog, is blocked for a person, or is reopened
   - when a tool answers ok false, start nothing and report its reason
 errors:

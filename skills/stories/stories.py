@@ -72,7 +72,7 @@ def tools() -> list[dict]:
         _tool("stories_list", "Lists the stories the Product Portal has recorded as in progress or done, and the product's limit.", list_stories, {}, []),
         _tool("stories_next", "Asks which Ready stories may start now. Wake Cody once for each story in `start`; check on each in `check`; the others wait, each with its reason.", next_stories, {
             "phase": {"type": "integer", "description": "The phase issue's number."},
-            "stories": {"type": "array", "description": "Every Ready story of the phase, most important first, and every story that one of them needs.", "items": {
+            "stories": {"type": "array", "description": "Every Ready story of the phase, most important first, and every Done story that one of them needs. Never one that is neither Ready nor Done.", "items": {
                 "type": "object", "required": ["story"], "properties": {
                     "story": STORY, "depends_on": {"type": "array", "items": STORY, "description": "Stories that must be done first."},
                     "done": {"type": "boolean", "description": "true when the story is already Done."}}}}}, ["phase", "stories"]),
