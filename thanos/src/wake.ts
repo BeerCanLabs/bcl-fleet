@@ -1,20 +1,22 @@
 // A CI/CD deploy that fails starts Thanos (docs/thanos-environments.md section 4d). One that succeeds starts nobody.
-// The job asks the factory once, with a token given to it by reference that can do nothing but that.
+// The job calls Thanos's own hook on the factory once, signed with a secret given to it by reference that can start him and
+// do nothing else.
 
+import { createHash, createHmac } from 'node:crypto';
 import type { DeploymentRecord } from './record.ts';
 import { rememberSecretValue, scrub } from './secrets.ts';
 
-/** Which agent the CI/CD job starts, and where its token is kept: the name of a secret, never its value. */
-export interface WakeRef { url: string; agent: string; tokenSecret: string }
+/** Which agent the CI/CD job starts, and where the secret of its hook is kept: its name, never its value. */
+export interface WakeRef { url: string; agent: string; secret: string }
 
 export interface WakeResult { started: boolean; detail: string }
 
 export type DeployFailure = Pick<DeploymentRecord, 'product' | 'environment' | 'reason'> & Partial<Pick<DeploymentRecord, 'cloud' | 'sha' | 'pr' | 'url'>> & { repo?: string };
 
 const AGENT = /^[a-z0-9][a-z0-9-]{0,99}$/;
-const NOT_SET_UP = 'Thanos was not started: this job has no factory address and token; give them with cicd --create --wake-url <factory> --wake-agent <agent id> --wake-token-secret <secret>';
+const NOT_SET_UP = 'Thanos was not started: this job has no factory address and hook secret; give them with cicd --create --wake-url <factory> --wake-agent <agent id> --wake-secret <name of the secret>';
 
-/** The factory's address without a trailing slash, or undefined when a token must not be sent there. */
+/** The factory's address without a trailing slash, or undefined when nothing must be sent there. */
 export function factoryAddress(url: string): string | undefined {
   if (!/^[A-Za-z0-9:/._[\]-]{1,300}$/.test(url) || !URL.canParse(url)) return undefined;
   const u = new URL(url);
@@ -26,18 +28,18 @@ export function factoryAddress(url: string): string | undefined {
 export function wakeRefProblem(w: WakeRef): string | undefined {
   if (!factoryAddress(w.url)) return '--wake-url must be the factory\'s https address';
   if (!AGENT.test(w.agent)) return '--wake-agent must be the id of the installed Thanos, for example acme-thanos';
-  if (!/^(arn:aws:secretsmanager:[A-Za-z0-9:/_-]{1,200}|[A-Za-z0-9_/-]{1,255})$/.test(w.tokenSecret)) return '--wake-token-secret must be the name (or AWS ARN) of a secret, never the token itself';
+  if (!/^(arn:aws:secretsmanager:[A-Za-z0-9:/_-]{1,200}|[A-Za-z0-9_/-]{1,255})$/.test(w.secret)) return '--wake-secret must be the name (or AWS ARN) of a secret, never the secret itself';
   return undefined;
 }
 
 /**
  * Start Thanos once with what is known about the failure. Sent once and never again: when no answer came the run may
- * have started. The key is the same for one build, so a factory that knows start keys starts one run for it.
+ * have started. The delivery id is the same for one build, and the factory starts one run for each delivery id.
  */
 export async function wakeThanos(f: DeployFailure, env: NodeJS.ProcessEnv = process.env): Promise<WakeResult> {
-  const [url, agent, token] = [env.THANOS_WAKE_URL?.trim(), env.THANOS_WAKE_AGENT?.trim(), env.THANOS_WAKE_TOKEN?.trim()];
-  if (!url || !agent || !token) return { started: false, detail: NOT_SET_UP };
-  rememberSecretValue(token);
+  const [url, agent, secret] = [env.THANOS_WAKE_URL?.trim(), env.THANOS_WAKE_AGENT?.trim(), env.THANOS_WAKE_SECRET];
+  if (!url || !agent || !secret?.trim()) return { started: false, detail: NOT_SET_UP };
+  rememberSecretValue(secret);
   const base = factoryAddress(url);
   if (!base || !AGENT.test(agent)) return { started: false, detail: 'Thanos was not started: THANOS_WAKE_URL or THANOS_WAKE_AGENT is not usable' };
   const build = env.CODEBUILD_BUILD_ID || env.BCL_CI_BUILD_ID || undefined;
@@ -51,11 +53,12 @@ export async function wakeThanos(f: DeployFailure, env: NodeJS.ProcessEnv = proc
     payload: { environment: f.environment, reason, ...(f.cloud ? { cloud: f.cloud } : {}), ...(f.url ? { url: f.url } : {}), ...(build ? { build } : {}), ...(image ? { image_build: image } : {}) },
   };
   const message = `The CI/CD deploy of ${f.product} to ${f.environment} failed. The event says for which commit and why. Find the cause, fix what is yours to fix, and file a ticket for the rest.`;
+  const body = JSON.stringify({ source: 'cicd-deploy', event, message });
   try {
-    const r = await fetch(`${base}/api/v1/agents/${encodeURIComponent(agent)}/wake`, {
+    const r = await fetch(`${base}/api/v1/hooks/${encodeURIComponent(agent)}`, {
       method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(20_000),
-      headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json', accept: 'application/json', 'idempotency-key': key },
-      body: JSON.stringify({ input: { source: 'cicd-deploy', event, message, startKey: key } }),
+      headers: { 'content-type': 'application/json', accept: 'application/json', 'x-factory-signature': 'sha256=' + createHmac('sha256', secret).update(body).digest('hex'), 'x-github-delivery': createHash('sha256').update(key).digest('hex') },
+      body,
     });
     return r.status === 200 || r.status === 202
       ? { started: true, detail: `started ${agent} with the failure` }
@@ -64,8 +67,22 @@ export async function wakeThanos(f: DeployFailure, env: NodeJS.ProcessEnv = proc
 }
 
 /**
- * The same start for when the deploy tool did not run, or died before it could say so: only curl is needed. A shell command that does nothing
- * when `done` exists. `build` is how the CI system writes its build id; `sh` escapes a dollar sign for its spec format.
+ * HMAC-SHA256 with what every shell has. The secret stays in the shell itself: a program such as openssl would need it as an
+ * argument, which other programs can read. Checked against node:crypto in routine-deploy.test.ts. No single quotes in it.
+ */
+const SIGN = `sum() { sha256sum | cut -c1-64; }
+hex() { od -An -v -tx1 | tr -d " \\n"; }
+raw() { for x in $(echo "$1" | sed "s/../& /g"); do printf "\\\\$(printf %03o "$((0x$x ^ $2))")"; done; }
+key=$(printf %s "$THANOS_WAKE_SECRET" | hex)
+[ \${#key} -le 128 ] || key=$(printf %s "$THANOS_WAKE_SECRET" | sum)
+while [ \${#key} -lt 128 ]; do key=\${key}00; done
+inner=$({ raw "$key" 0x36; printf %s "$body"; } | sum)
+sign=$({ raw "$key" 0x5c; raw "$inner" 0; } | sum)`;
+
+/**
+ * The same start for when the deploy tool did not run, or died before it could say so: only a shell and curl are needed. It
+ * does nothing when `done` exists. `build` is how the CI system writes its build id; `sh` escapes a dollar sign for its spec
+ * format, for everything that the CI system itself must not fill in.
  */
 export function wakeCommand(o: { done: string; stage: string; build: string; image?: string; product: string; environment: string; repo?: string; sha?: string; sh?: (s: string) => string }): string {
   const esc = o.sh ?? ((s: string) => s);
@@ -73,6 +90,10 @@ export function wakeCommand(o: { done: string; stage: string; build: string; ima
   const key = 'deploy-failed:' + (o.image ? `\${${o.image.slice(1)}:-${o.build}}` : o.build);
   const at = esc('$(date -u +%Y-%m-%dT%H:%M:%SZ)');
   const event = `{"type":"deploy-failed","id":"${key}","at":"${at}","product":"${o.product}"${o.repo ? `,"repo":"${o.repo}"` : ''}${o.sha ? `,"head_sha":"${o.sha}"` : ''},"payload":{"environment":"${o.environment}","reason":"the job stopped: ${o.stage}","build":"${o.build}"${o.image ? `,"image_build":"${o.image}"` : ''}}}`;
-  const body = `{"input":{"source":"cicd-deploy","event":${event},"message":"The CI/CD deploy of ${o.product} to ${o.environment} stopped. Read the log of the build in the event, fix what is yours to fix, and file a ticket for the rest.","startKey":"${key}"}}`;
-  return `test -f ${o.done} || curl -sS -m 20 -o /dev/null -w "starting Thanos: the factory answered HTTP %{http_code}\\n" -X POST "${esc('$THANOS_WAKE_URL')}/api/v1/agents/${esc('$THANOS_WAKE_AGENT')}/wake" -H "authorization: Bearer ${esc('$THANOS_WAKE_TOKEN')}" -H "content-type: application/json" -H "idempotency-key: ${key}" -d "${body.replaceAll('"', '\\"')}" || true`;
+  const body = `{"source":"cicd-deploy","event":${event},"message":"The CI/CD deploy of ${o.product} to ${o.environment} stopped. Read the log of the build in the event, fix what is yours to fix, and file a ticket for the rest."}`;
+  return `test -f ${o.done} || {
+body="${body.replaceAll('"', '\\"')}"
+${esc(SIGN)}
+curl -sS -m 20 -o /dev/null -w "starting Thanos: the factory answered HTTP %{http_code}\\n" -X POST "${esc('$THANOS_WAKE_URL')}/api/v1/hooks/${esc('$THANOS_WAKE_AGENT')}" -H "content-type: application/json" -H "x-factory-signature: sha256=${esc('$sign')}" -H "x-github-delivery: ${esc('$(')}printf %s "${key}" | sum)" --data-binary "${esc('$body')}" || true
+}`;
 }
