@@ -5,6 +5,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ChangeQueue, writeDataFile } from '../data-folder-write.ts';
 import { checkedSettings, EMPTY_SETTINGS, fillSettings, type FleetAdminSettings } from './schema.ts';
+import { parseDataFile } from '../kept-file.ts';
 
 /** A write that leaves out the DRAFT answer, who may create repos or whether Thanos may deploy keeps the saved one, so older clients do not erase it. */
 function keepAnswers(input: unknown, current: FleetAdminSettings): unknown {
@@ -59,7 +60,7 @@ export class FileAdminSettingsStore implements AdminSettingsStore {
 
   async get(): Promise<AdminSettingsRecord> {
     try {
-      const raw = JSON.parse(await readFile(this.file, 'utf8')) as AdminSettingsRecord;
+      const raw = parseDataFile(await readFile(this.file, 'utf8'), this.file) as AdminSettingsRecord;
       return record(fillSettings(raw), raw.updated ?? null);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return record(EMPTY_SETTINGS, null);

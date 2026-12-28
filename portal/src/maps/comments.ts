@@ -7,6 +7,7 @@ import { writeDataFileSync } from '../data-folder-write.ts';
 import { join } from 'node:path';
 import { assertNoSecrets } from '../secrets/detect.ts';
 import type { TeamMember } from '../registry/product.ts';
+import { parseDataFile } from '../kept-file.ts';
 
 export type CommentTargetKind = 'epic' | 'slice' | 'demo' | 'dependency';
 
@@ -70,7 +71,7 @@ export class MapCommentStore {
     const path = this.file(productId);
     if (!path) return;
     try {
-      const snap = JSON.parse(readFileSync(path, 'utf8')) as { comments?: MapComment[] };
+      const snap = parseDataFile(readFileSync(path, 'utf8'), path) as { comments?: MapComment[] };
       for (const c of snap.comments ?? []) {
         const k = key(c.productId, c.mapId);
         const list = this.comments.get(k) ?? [];
