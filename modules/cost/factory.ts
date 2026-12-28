@@ -12,7 +12,7 @@ export interface FactoryCatalogPrice {
   inputPerMTok: number;
   outputPerMTok: number;
   /** Input read from the prompt cache, when the factory names a price for it. */
-  cachedInputPerMTok?: number;
+  cachedInputPerMTok?: number | null;
   subscription: boolean;
 }
 

@@ -30,9 +30,9 @@ function factory(cached = true): InMemoryFactorySource {
   return f;
 }
 
-const ask = (input: { stories: number; deployPoints?: number; jurorCount?: number; phase?: number }, opts: { cached?: boolean; roles?: RoleAgents } = {}) =>
+const ask = (input: { stories: number; deployPoints?: number; jurorCount?: number; phase?: number }, opts: { cached?: boolean; roles?: RoleAgents; source?: InMemoryFactorySource } = {}) =>
   askFinleyEstimate({ productId: 'shop', ...input }, {
-    registry: { get: async () => ({ productId: 'shop', pm: 'pat.po', techLead: 'tl.lee' }) }, factory: factory(opts.cached), roleAgents: opts.roles ?? roleAgents,
+    registry: { get: async () => ({ productId: 'shop', pm: 'pat.po', techLead: 'tl.lee' }) }, factory: opts.source ?? factory(opts.cached), roleAgents: opts.roles ?? roleAgents,
     store: new InMemoryEstimateStore(), modules: ['cost'],
   });
 
@@ -50,6 +50,9 @@ test('the estimate counts every agent, all twelve juror runs of a story, and pro
 
   // A factory that names no price for cached input: it costs as much as other input, and the estimate says so.
   const plain = await ask({ stories: 1, deployPoints: 1 }, { cached: false });
+  const nulls = factory(false);
+  nulls.setCatalogPrice({ name: 'model-standard', inputPerMTok: 2, outputPerMTok: 10, cachedInputPerMTok: null, subscription: false });
+  assert.equal((await ask({ stories: 1, deployPoints: 1 }, { source: nulls })).totalExpectedUsd, plain.totalExpectedUsd);
   assert.equal(plain.roles.find((r) => r.role === 'coder')!.cost_usd, 2.3);
   assert.ok(plain.sources.every((s) => /names no price for cached input/.test(s.priceSource)));
   assert.ok(plain.totalExpectedUsd > estimate.totalExpectedUsd);
@@ -103,7 +106,7 @@ test('the sample phase: its estimate is compared with its recorded cost for ever
     const estimated = (roles: string[]) => estimate.roles.filter((r) => roles.includes(r.role)).reduce((n, r) => n + r.cost_usd, 0);
     const cody = body.agents.find((a) => a.agent === 'cody')!;
     assert.equal(cody.estimatedUsd, 1.864);
-    assert.deepEqual([cody.recordedUsd, cody.runs, cody.gapUsd, cody.gapPct], [2.5, 2, 0.636, 34.1]);
+    assert.deepEqual([cody.recordedUsd, cody.runs, cody.estimatedRuns, cody.gapUsd, cody.gapPct], [2.5, 2, 5, 0.636, 34.1]);
     const juror = body.agents.find((a) => a.agent === 'juror')!;
     assert.ok(Math.abs(juror.estimatedUsd - estimated(['juror-1', 'juror-2', 'juror-3'])) < 1e-6, 'all jurors together');
     assert.equal(body.total.recordedUsd, 9.2);
@@ -112,7 +115,7 @@ test('the sample phase: its estimate is compared with its recorded cost for ever
     assert.match(body.summary, /^Phase #7: \$\d+\.\d\d estimated for agent runs, \$9\.20 recorded, \$\d+\.\d\d \(\d+(\.\d)?%\) (more|less)\. No cost is recorded for finley\.$/);
 
     assert.equal((await compare('x')).status, 400);
-    assert.equal((await compare(99)).body.estimatedForPhase, false, 'a phase with no estimate uses the latest one, and says so');
+    assert.equal((await compare(99)).body.estimatedForPhase, false);
     assert.equal((await call('GET', `/api/products/shop/estimates/compare?phase=${PHASE}`, undefined, { cookie: await sessionCookieFor(base, 'out.sider') })).status, 404);
     // The product's own juror count is what gets estimated.
     await configs.put('shop', { review: { juror_count: 1 } }, 'pat.po');
@@ -122,8 +125,19 @@ test('the sample phase: its estimate is compared with its recorded cost for ever
 
 test('a run that does not say whose it is stays in the total, under unknown', async () => {
   const compared = compareEstimate(await ask({ stories: 1 }), PHASE, [{ costUsd: 1, phase: PHASE }, { costUsd: 5, phase: 8 }]);
-  assert.deepEqual(compared.agents.find((a) => a.agent === 'unknown'), { agent: 'unknown', estimatedUsd: 0, recordedUsd: 1, runs: 1, gapUsd: 1, gapPct: null });
+  assert.deepEqual(compared.agents.find((a) => a.agent === 'unknown'), { agent: 'unknown', estimatedUsd: 0, recordedUsd: 1, runs: 1, estimatedRuns: 0, gapUsd: 1, gapPct: null });
   assert.equal(compared.total.recordedUsd, 1);
+});
+
+test('the comparison says when the estimate, the stories or the recorded runs do not match', async () => {
+  const estimate = await ask({ stories: 9, phase: 8 });
+  assert.match(compareEstimate(estimate, 99, []).summary, /^Phase #99: \$\d+\.\d\d estimated for agent runs, nothing recorded yet\.$/);
+  const other = compareEstimate(estimate, 99, [{ costUsd: 3, agent: 'cody', phase: 99, story: '1' }]).summary;
+  assert.match(other, /The estimate was not made for this phase: it is the product's latest one, for phase #8, so the gap says little\. It counts 9 stories; costs are recorded for 1\./);
+  // Archie's planning, recorded before any story started and with no phase.
+  const early = compareEstimate(estimate, 8, [{ costUsd: 3, agent: 'archie' }]);
+  assert.deepEqual(early.withoutPhase, { runs: 1, recordedUsd: 3 });
+  assert.match(early.summary, /1 run \(\$3\.00\) of the product was recorded for no phase and is left out\.$/);
 });
 
 test('each juror gets its own approved model of the right tier, with its price; what is missing is said', () => {

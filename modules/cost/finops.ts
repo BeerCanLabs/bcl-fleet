@@ -166,13 +166,13 @@ export function renderFinopsMarkdown(
   if (isPlainObject(b) && Array.isArray(b.models) && isPlainObject(b.tokens)) {
     lines.push(
       '',
-      '| Role | Model | Input Tokens | Output Tokens | Cost (USD) |',
-      '|---|---|---:|---:|---:|',
+      '| Role | Model | Input Tokens | From Cache | Output Tokens | Cost (USD) |',
+      '|---|---|---:|---:|---:|---:|',
     );
     for (const m of b.models as Array<Record<string, unknown>>) {
       const role = String(m.role);
       const label = ROLE_LABELS[role] ?? role;
-      lines.push(`| ${escMd(label)} | \`${escCode(m.model)}\` | ${fmtInt(Number(m.input_tokens))} | ${fmtInt(Number(m.output_tokens))} | $${Number(m.cost_usd).toFixed(4)} |`);
+      lines.push(`| ${escMd(label)} | \`${escCode(m.model)}\` | ${fmtInt(Number(m.input_tokens))} | ${fmtInt(Number(m.cached_input_tokens ?? 0))} | ${fmtInt(Number(m.output_tokens))} | $${Number(m.cost_usd).toFixed(4)} |`);
     }
     const stories = Number(b.stories);
     const epicNote = Number.isInteger(epicsCount) && (epicsCount as number) > 0

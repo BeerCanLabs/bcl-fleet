@@ -19,7 +19,7 @@ export interface ModelPrice {
   inputPerMTok: number;
   outputPerMTok: number;
   /** Input read from the prompt cache. Unset: the factory names no such price, and it is priced as plain input. */
-  cachedInputPerMTok?: number;
+  cachedInputPerMTok?: number | null;
 }
 
 export interface ExpectedTokens { runs: number; input: number; cachedInput: number; output: number }
@@ -42,7 +42,7 @@ export function expectedTokens(role: string, plan: { stories: number; passes: nu
 export const validPrice = (p: unknown): p is ModelPrice => {
   const ok = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= 0;
   const price = p as ModelPrice | null | undefined;
-  return Boolean(price) && ok(price!.inputPerMTok) && ok(price!.outputPerMTok) && (price!.cachedInputPerMTok === undefined || ok(price!.cachedInputPerMTok));
+  return Boolean(price) && ok(price!.inputPerMTok) && ok(price!.outputPerMTok) && (price!.cachedInputPerMTok == null || ok(price!.cachedInputPerMTok));
 };
 
 export function costOf(tokens: ExpectedTokens, price: ModelPrice): number {

@@ -167,7 +167,9 @@ test('all six agents SLEEPING with an approved model, and Finley house staff: bo
     assert.equal(r.items.agents!.state, 'ready', r.items.agents!.detail);
     assert.match(r.items.agents!.detail, /all six fleet agents/);
     assert.equal(r.items.finley!.state, 'ready', r.items.finley!.detail);
-    assert.equal(calls.filter((c) => c.path === '/api/v1/registry/agents').length, 1);
+    for (const path of ['/api/v1/registry/agents', '/api/v1/models', '/api/v1/agents/' + r.items.agents!.detail.match(/Rev (\S+?)[,)]/)![1] + '/models']) {
+      assert.equal(calls.filter((c) => c.path === path).length, 1, path);
+    }
   });
 });
 

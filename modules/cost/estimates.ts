@@ -194,7 +194,7 @@ function priceNote(price: FactoryCatalogPrice): Pick<EstimateSourceNote, 'inputP
   const { inputPerMTok, outputPerMTok, cachedInputPerMTok } = price;
   return {
     inputPerMTok, outputPerMTok,
-    ...(cachedInputPerMTok === undefined
+    ...(cachedInputPerMTok == null
       ? { priceSource: `factory model list for ${price.name}; it names no price for cached input, so cached input is priced as plain input` }
       : { cachedInputPerMTok, priceSource: `factory model list for ${price.name}` }),
   };
