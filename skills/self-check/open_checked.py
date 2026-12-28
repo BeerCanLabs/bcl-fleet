@@ -153,7 +153,7 @@ def _none_left(section: str, known) -> None:
 def criteria_of(body: str) -> dict[str, str]:
     """{id: verify} of every acceptance criterion of the story. Raises when one could have been missed."""
     body = body.replace("\r\n", "\n").replace("\r", "\n")
-    head, section = _header_criteria(body), re.sub(r"<!--.*?-->", "", _list_section(body), flags=re.DOTALL)
+    head, section = _header_criteria(body), _list_section(re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL))
     if head is None:
         listed = _listed_criteria(section)
         wrong = [n for n, way in listed.items() if way and way not in WAYS]
@@ -162,7 +162,8 @@ def criteria_of(body: str) -> dict[str, str]:
         _none_left(section, listed)
         return listed
     # The block is what counts. It may hold more than the list: UX grooming lists its criteria under a heading of its own.
-    listed = set(re.findall(r"\*\*([A-Za-z]+-?[0-9]+[a-z]?)\b", section))
+    begins = [(line, _ID_LINE.match(line)) for line in section.split("\n")]
+    listed = {m.group(1) for line, m in begins if m and line[:m.start(1)].endswith("**")}
     if listed - set(head):
         raise _unreadable(f"The list below names criteria that the block at the top does not have: {', '.join(sorted(listed - set(head)))}.")
     _none_left(section, head)
@@ -385,7 +386,8 @@ def _result(w: dict, names: list[str], failed: list[dict]) -> str:
 
 
 def _without_result(body: str) -> str:
-    body = re.sub(r"<!--\s*fleet-self-check\b.*?(?:-->|$)", "", body, flags=re.MULTILINE)
+    # A record that lost its end goes only when its line holds nothing else; what is left of any other is for a person.
+    body = re.sub(r"<!--\s*fleet-self-check\s*\{[^\n]*?\}\s*-->|^<!--\s*fleet-self-check\s*\{[^\n]*[}\],]$", "", body, flags=re.MULTILINE)
     return re.sub(rf"\n*{re.escape(START)}.*?{re.escape(END)}", "", body, flags=re.DOTALL).rstrip()
 
 
@@ -401,8 +403,8 @@ def _ours(repo: str, story: int, base: str, pull: dict) -> dict:
     if text(rec(pull.get("base")).get("ref")) != base or story not in stories_of(body, repo):
         raise GateReadError("other_pull_request", f"Pull request #{number} is open from this branch, but not into {base} for story #{story}.")
     left = _without_result(body)
-    if START in left or END in left:
-        raise GateReadError("result_marks_broken", f"In the text of pull request #{number} one of the lines {START} and {END} around the last result is gone. Put it back, so nobody's text is removed with it.")
+    if START in left or END in left or re.search(r"<!--\s*fleet-self-check\s*\{", left):
+        raise GateReadError("result_marks_broken", f"In the text of pull request #{number} the last result is damaged: one of the lines {START} and {END} is gone, or the end of the fleet-self-check record. Repair or remove it, so nobody's text is removed with it.")
     return pull
 
 
