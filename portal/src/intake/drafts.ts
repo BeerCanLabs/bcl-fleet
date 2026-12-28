@@ -8,6 +8,7 @@ import { parsePrd } from '../grooming/prd.ts';
 import { proposeFromPrd, ProposeError, type ProposedEpic } from '../grooming/propose.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
 import { designMapsFromProposal, MapDraftError, type DesignEpicMap, type DesignInitiativeMap } from './maps.ts';
+import { parseDataFile } from '../kept-file.ts';
 
 export interface DraftEpic {
   number: number;
@@ -54,7 +55,7 @@ export class DraftStore {
     const path = this.file();
     if (!path) return;
     try {
-      const snap = JSON.parse(readFileSync(path, 'utf8')) as { drafts?: DraftRevision[] };
+      const snap = parseDataFile(readFileSync(path, 'utf8'), path) as { drafts?: DraftRevision[] };
       for (const d of snap.drafts ?? []) {
         const list = this.historyByProduct.get(d.productId) ?? [];
         if (!list.some((x) => x.revision === d.revision)) list.push(d);

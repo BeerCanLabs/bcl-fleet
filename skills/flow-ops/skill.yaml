@@ -2,21 +2,26 @@
 # rules, errors) is fleet-skill.yaml, in the format of skills/SKILL_SPEC.md; flow_ops.py serves it to the agent.
 spec: 1
 id: flow-ops
-version: 0.1.0
+version: 0.2.0
 name: Flow Ops
-description: "Flo's writes on pull requests and stories: merge what the merge gate allows, record QA failures and stops, comment."
+description: "Flo's writes on pull requests and stories: merge what the merge gate allows, record QA failures and stops, comment, save and show an epic map, keep the phase issue and the board, ask for the Ready check."
 language: python
 entry: flow_ops
 requires:
-  routes: [github]
+  routes: [github, "addon:fleet"]
 actions:
+  - id: flow_ops_check_ready
+    route: addon:fleet
+    method: POST
+    path: /api/products/{product}/ready
+    hold: false
   # GitHub: written by scripts/skill-access.py from the code of the tools and skills/agent-calls.txt. Do not edit by hand.
-  - id: github-delete-issues-labels-blocked-one
+  - id: github-delete-issues-labels-one
     route: github
     method: DELETE
-    path: /repos/{owner}/{repo}/issues/{id}/labels/blocked
+    path: /repos/{owner}/{repo}/issues/{id}/labels/**
     hold: false
-  - id: flow_ops_instructions
+  - id: github-get-repo
     route: github
     method: GET
     path: /repos/{owner}/{repo}
@@ -30,6 +35,11 @@ actions:
     route: github
     method: GET
     path: /repos/{owner}/{repo}/collaborators/{id}/permission
+    hold: false
+  - id: github-get-commits
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/commits
     hold: false
   - id: github-get-commits-check-runs-one
     route: github
@@ -51,6 +61,16 @@ actions:
     method: GET
     path: /repos/{owner}/{repo}/contents/**
     hold: false
+  - id: github-get-git-ref-heads-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/git/ref/heads/{id}
+    hold: false
+  - id: github-get-issues
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/issues
+    hold: false
   - id: github-get-issues-one
     route: github
     method: GET
@@ -65,6 +85,11 @@ actions:
     route: github
     method: GET
     path: /repos/{owner}/{repo}/issues/{id}/timeline
+    hold: false
+  - id: github-get-pulls
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/pulls
     hold: false
   - id: github-get-pulls-one
     route: github
@@ -86,6 +111,31 @@ actions:
     method: GET
     path: /repos/{owner}/{repo}/rules/branches/**
     hold: false
+  - id: github-patch-issues-one
+    route: github
+    method: PATCH
+    path: /repos/{owner}/{repo}/issues/{id}
+    hold: false
+  - id: github-patch-pulls-one
+    route: github
+    method: PATCH
+    path: /repos/{owner}/{repo}/pulls/{id}
+    hold: false
+  - id: github-post-graphql
+    route: github
+    method: POST
+    path: /graphql
+    hold: false
+  - id: github-post-git-refs
+    route: github
+    method: POST
+    path: /repos/{owner}/{repo}/git/refs
+    hold: false
+  - id: github-post-issues
+    route: github
+    method: POST
+    path: /repos/{owner}/{repo}/issues
+    hold: false
   - id: github-post-issues-comments-one
     route: github
     method: POST
@@ -96,6 +146,16 @@ actions:
     method: POST
     path: /repos/{owner}/{repo}/issues/{id}/labels
     hold: false
+  - id: github-post-pulls
+    route: github
+    method: POST
+    path: /repos/{owner}/{repo}/pulls
+    hold: false
+  - id: github-put-contents-docs-epic-maps
+    route: github
+    method: PUT
+    path: /repos/{owner}/{repo}/contents/docs/epic-maps/**
+    hold: false
   - id: github-put-pulls-merge-one
     route: github
     method: PUT
@@ -103,6 +163,6 @@ actions:
     hold: false
   # End of what scripts/skill-access.py writes.
 smoke:
-  action: flow_ops_instructions
+  action: flow_ops_check_ready
   input: {}
   dryRun: true

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.27.0",
-  "bclFleetCommit": "e79637b8802a7016137191afbb1ef1c6c497de3b",
+  "bclFleetCommit": "2f24205e3446c9f54797a7a679802d8ca2eeffd6",
   "roles": [
     {
       "role": "flow",
@@ -13,7 +13,12 @@
       "skills": [
         {
           "id": "board-ops",
-          "version": "0.5.1"
+          "version": "0.7.0"
+        },
+        {
+          "id": "flow-ops",
+          "version": "0.2.0",
+          "addon": "fleet"
         },
         {
           "id": "epic-map",
@@ -21,21 +26,21 @@
         },
         {
           "id": "onboard-product",
-          "version": "0.5.1"
+          "version": "0.6.0"
         },
         {
           "id": "stories",
-          "version": "0.3.1",
+          "version": "0.3.3",
           "addon": "fleet"
         },
         {
           "id": "triage",
-          "version": "0.4.1",
+          "version": "0.4.2",
           "addon": "fleet"
         },
         {
           "id": "rules",
-          "version": "0.3.2"
+          "version": "0.3.3"
         }
       ],
       "routes": [
@@ -82,6 +87,11 @@
       "addons": {
         "fleet": {
           "actions": [
+            {
+              "method": "POST",
+              "path": "/api/products/{product}/ready",
+              "hold": false
+            },
             {
               "method": "GET",
               "path": "/api/products/{product}/stories",
@@ -146,22 +156,24 @@
       "skills": [
         {
           "id": "board-ops",
-          "version": "0.5.1"
+          "version": "0.7.0"
         },
         {
           "id": "rules",
-          "version": "0.3.2"
+          "version": "0.3.3"
         },
         {
           "id": "self-check",
-          "version": "0.2.1"
+          "version": "0.2.2"
         }
       ],
       "routes": [
         "github",
         "models"
       ],
-      "wakeAgents": [],
+      "wakeAgents": [
+        "flow"
+      ],
       "subagents": [],
       "env": [
         "SDLC_FLEET_CONFIG"
@@ -201,23 +213,25 @@
       "skills": [
         {
           "id": "review",
-          "version": "0.7.1",
+          "version": "0.8.1",
           "addon": "fleet"
         },
         {
           "id": "tally",
-          "version": "0.6.0"
+          "version": "0.6.1"
         },
         {
           "id": "rules",
-          "version": "0.3.2"
+          "version": "0.3.3"
         }
       ],
       "routes": [
         "github",
         "models"
       ],
-      "wakeAgents": [],
+      "wakeAgents": [
+        "flow"
+      ],
       "subagents": [
         "juror"
       ],
@@ -274,13 +288,17 @@
           "version": "3.0.0"
         },
         {
+          "id": "plan-ops",
+          "version": "0.1.0"
+        },
+        {
           "id": "triage",
-          "version": "0.4.1",
+          "version": "0.4.2",
           "addon": "fleet"
         },
         {
           "id": "rules",
-          "version": "0.3.2"
+          "version": "0.3.3"
         }
       ],
       "routes": [
@@ -358,7 +376,7 @@
         },
         {
           "id": "rules",
-          "version": "0.3.2"
+          "version": "0.3.3"
         }
       ],
       "routes": [
@@ -437,7 +455,7 @@
         },
         {
           "id": "rules",
-          "version": "0.3.2"
+          "version": "0.3.3"
         }
       ],
       "routes": [

@@ -1,4 +1,4 @@
-"""Factory entry for the fleet's flow-ops skill: the writes of Flo on a pull request or story.
+"""Factory entry for the fleet's flow-ops skill: the writes of Flo. Those on the plan (map, phase, board, Ready check) are in flow_plan.py.
 
 Only Flo adopts it. Each tool decides from what GitHub says at that moment, with the same code as the gates of board-ops,
 and then makes one fixed write: it merges only what the merge gate allows, and posts only records it made itself.
@@ -8,10 +8,12 @@ from __future__ import annotations
 from pathlib import Path
 
 import fleet_attempts
+import flow_plan
 import merge_rules
 import qa_gate
-from fleet_github import REPO, GateReadError, answer, is_dry, may_write, read, read_all, read_pull, rec, text
-from fleet_markers import is_int, read_marker
+from fleet_github import GateReadError, answer, is_dry, read, read_all, read_pull, rec, text
+from fleet_issues import checked, reopen, set_label, trusted
+from fleet_markers import read_marker
 from fleet_write import WriteLost, comment, plain_text, send
 
 HERE = Path(__file__).resolve().parent
@@ -59,11 +61,6 @@ def _merge(repo, pr, limit=None) -> dict:
     return {"merged": False, "head_sha": gate["head_sha"], **({"reason": "github_refused", "status": status} if methods else {"reason": "merge_method_not_allowed"})}
 
 
-def _trusted(repo: str, post: dict) -> bool:
-    user = rec(post.get("user"))
-    return user.get("type") == "Bot" or (text(user.get("login")) != "" and may_write(repo, text(user.get("login"))))
-
-
 def _posts(repo: str, attempts: dict) -> list[dict]:
     """The comments on the story and all its pull requests, oldest first."""
     numbers = [*attempts["pulls"], *([attempts["story"]] if attempts["story"] else [])]
@@ -73,7 +70,7 @@ def _posts(repo: str, attempts: dict) -> list[dict]:
 def _since_restart(repo: str, posts: list[dict]) -> list[dict]:
     """Those after the last one a person of the team wrote: that restarts a stopped story."""
     for i in reversed(range(len(posts))):
-        if rec(posts[i].get("user")).get("type") == "User" and not posts[i].get("performed_via_github_app") and "<!-- fleet-" not in text(posts[i].get("body")) and _trusted(repo, posts[i]):
+        if rec(posts[i].get("user")).get("type") == "User" and not posts[i].get("performed_via_github_app") and "<!-- fleet-" not in text(posts[i].get("body")) and trusted(repo, posts[i]):
             return posts[i + 1:]
     return posts
 
@@ -87,28 +84,9 @@ def _record_qa(result, limit=None) -> dict:
     pr = int(result["pr"])
     failure = fleet_attempts.failure_of(said, pr)
     for post in _since_restart(result["repo"], _posts(result["repo"], fleet_attempts.read_attempts(result["repo"], pr, limit, story=int(result["story"])))):
-        if fleet_attempts.failure_of(text(post.get("body")), pr) == failure and _trusted(result["repo"], post):
+        if fleet_attempts.failure_of(text(post.get("body")), pr) == failure and trusted(result["repo"], post):
             return {**decision, "posted": False, "already": True}
     return {**decision, "posted": True, **comment(result["repo"], pr, said)}
-
-
-def _label(repo: str, number: int, on: bool) -> bool:
-    """Puts `blocked` on the story or takes it off. True when it changed. One a person put there is theirs to take off."""
-    has = any(rec(i).get("name") == BLOCKED for i in rec(read(f"/repos/{repo}/issues/{number}")).get("labels") or [])
-    if has == on:
-        return False
-    if not on:
-        given = [e for e in read_all(f"/repos/{repo}/issues/{number}/timeline") if e.get("event") == "labeled" and rec(e.get("label")).get("name") == BLOCKED]
-        if not given or rec(given[-1].get("actor")).get("type") != "Bot":
-            return False
-    try:
-        status, _ = send("POST", f"/repos/{repo}/issues/{number}/labels", {"labels": [BLOCKED]}) if on else send("DELETE", f"/repos/{repo}/issues/{number}/labels/blocked", {})
-    except WriteLost as err:
-        raise GateReadError("label_not_changed", f"{err}. Call this again.") from None
-    # 404 for taking it off: it is off already.
-    if status not in ((200,) if on else (200, 204, 404)):
-        raise GateReadError("label_not_changed", f"GitHub answered {status} for the label {BLOCKED} on {repo}#{number}.")
-    return True
 
 
 def _sync_stop(repo, pr, limit=None) -> dict:
@@ -117,29 +95,29 @@ def _sync_stop(repo, pr, limit=None) -> dict:
     said = attempts.pop("comment", None)
     out: dict = {**attempts, "posted": False}
     posts = _posts(repo, attempts)
-    stop = lambda some: any(read_marker(text(p.get("body")), "fleet-story-stopped") is not None and _trusted(repo, p) for p in some)
+    stop = lambda some: any(read_marker(text(p.get("body")), "fleet-story-stopped") is not None and trusted(repo, p) for p in some)
     if said:
         if not stop(_since_restart(repo, posts)):
             out.update(posted=True, **comment(repo, attempts["pr"], said))
     if attempts["story"] and (said or stop(posts)):  # without a stop the label has another reason
-        out["label_changed"] = _label(repo, attempts["story"], bool(said))
+        out["label_changed"] = set_label(repo, attempts["story"], BLOCKED, bool(said), own=True)  # one a person put there is theirs to take off
     return out
 
 
 def _comment(repo, number, said) -> dict:
-    if not isinstance(repo, str) or not REPO.fullmatch(repo) or not is_int(number) or number < 1:
-        raise GateReadError("input_invalid", "repo must be owner/name and number an issue or pull request")
-    return comment(repo, int(number), plain_text(said))
+    repo, number = checked(repo, number)
+    return comment(repo, number, plain_text(said))
 
 
 def _tool(fn, *keys):
     def handler(arguments: dict, context: dict) -> str:
-        return answer(fn, *(arguments.get(k) for k in keys), dry=is_dry(arguments, context), plan={k: arguments.get(k) for k in keys if k in ("repo", "pr", "number")})
+        return answer(fn, *(arguments.get(k) for k in keys), dry=is_dry(arguments, context), plan={k: arguments.get(k) for k in keys if k in ("repo", "pr", "number", "epic")})
     return handler
 
 
 def tools() -> list[dict]:
     repo, pr = {"type": "string", "description": "owner/name"}, {"type": "integer", "minimum": 1}
+    epic = {"type": "integer", "minimum": 1, "description": "The epic issue."}
     limit = {"type": "integer", "minimum": 1, "maximum": 10, "description": "The product's review.max_retry_loops: how many failed attempts stop a story (default 5)."}
     dry = {"dryRun": {"type": "boolean"}}
     return [
@@ -172,5 +150,41 @@ def tools() -> list[dict]:
             "description": "Posts a comment in your own words on an issue or pull request: a handoff note, a decision brief, a budget message. It refuses fleet records and anything shaped like a secret.",
             "parameters": {"type": "object", "properties": {"repo": repo, "number": {"type": "integer", "minimum": 1, "description": "The issue or pull request."}, "text": {"type": "string"}, **dry}, "required": ["repo", "number", "text"]},
             "handler": _tool(_comment, "repo", "number", "text"),
+        },
+        {
+            "name": "flow_ops_save_map",
+            "description": "Puts an epic's map on a branch of the product's repo and opens its pull request, or brings that pull request up to date. Leave map out: it takes the one Archie handed over on the epic. saved true means this map is on the default branch already. Hand the pull request to Rev like any other and merge it with flow_ops_merge.",
+            "parameters": {"type": "object", "properties": {"repo": repo, "epic": epic, "map": {"type": "object", "description": "Only for a map that came with your wake (map.data of an approved map from the Product Portal): that data, unchanged."}, "part": {"type": "integer", "minimum": 1}, "parts": {"type": "integer", "minimum": 1, "maximum": 20, "description": "When that map is too long for one call (about 8 demos): call this once for each part, in order. Every part has kind, template, version and epic, and a share of the lists."}, **dry}, "required": ["repo", "epic"]},
+            "handler": _tool(flow_plan.save_map, "repo", "epic", "map", "part", "parts"),
+        },
+        {
+            "name": "flow_ops_show_map",
+            "description": "Shows the epic map that is on the default branch on the epic issue, once for each version, and keeps the label true: epic-map:proposed for a map nobody approved yet; an approval of an earlier version is taken off. Returns the slices with their phases, demo lines and dependencies. It never approves.",
+            "parameters": {"type": "object", "properties": {"repo": repo, "epic": epic, "take_back_approval": {"type": "boolean", "description": "true when someone who may not approve put epic-map:approved on the epic."}, **dry}, "required": ["repo", "epic"]},
+            "handler": _tool(flow_plan.show_map, "repo", "epic", "take_back_approval"),
+        },
+        {
+            "name": "flow_ops_save_phase",
+            "description": "Opens the one phase issue of a phase of an epic, or changes or closes it. {{number}} in the text becomes the issue's own number. To change a text give replaces_sha256: the text_sha256 this tool or board_ops_read_issue answered last.",
+            "parameters": {"type": "object", "properties": {"repo": repo, "epic": epic, "phase": {"type": "integer", "minimum": 1}, "title": {"type": "string"}, "text": {"type": "string", "description": "The whole text, after process/templates/phase.md."}, "replaces_sha256": {"type": "string"}, "close": {"type": "boolean", "description": "true after the retro."}, **dry}, "required": ["repo", "epic", "phase", "title", "text"]},
+            "handler": _tool(flow_plan.save_phase, "repo", "epic", "phase", "title", "text", "replaces_sha256", "close"),
+        },
+        {
+            "name": "flow_ops_set_card",
+            "description": "Puts an epic, story or phase issue on the product's board (backlog.project in sdlc.yaml) in the column of its real state, and adds it to the board when it is not there. It never changes the board's columns or views.",
+            "parameters": {"type": "object", "properties": {"repo": repo, "number": {"type": "integer", "minimum": 1}, "state": {"type": "string", "enum": list(flow_plan.COLUMNS)}, "column": {"type": "string", "description": "The adopter's own name for that state, when it is not the usual one."}, **dry}, "required": ["repo", "number", "state"]},
+            "handler": _tool(flow_plan.set_card, "repo", "number", "state", "column"),
+        },
+        {
+            "name": "flow_ops_check_ready",
+            "description": "Asks the Product Portal whether stories are Ready. It reads the stories, their epic and the epic's map from GitHub, so give only their numbers. Only ready true counts; errors say what is missing.",
+            "parameters": {"type": "object", "properties": {"repo": repo, "product_id": {"type": "string"}, "stories": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "integer", "minimum": 1}}, **dry}, "required": ["repo", "product_id", "stories"]},
+            "handler": _tool(flow_plan.check_ready, "repo", "product_id", "stories"),
+        },
+        {
+            "name": "flow_ops_reopen_story",
+            "description": "Opens a closed story again, after a failed deploy or when the owner reopens it at the demo.",
+            "parameters": {"type": "object", "properties": {"repo": repo, "number": {"type": "integer", "minimum": 1}, **dry}, "required": ["repo", "number"]},
+            "handler": _tool(reopen, "repo", "number"),
         },
     ]

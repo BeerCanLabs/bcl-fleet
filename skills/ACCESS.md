@@ -7,7 +7,7 @@ its `skill.yaml` are not exactly the calls its tools and commands make.
 `{}` stands for a value. Every GraphQL call is `POST /graphql`; its operations are listed by name.
 
 **Every call is also an action in the `skill.yaml` of a skill the agent adopts**, for a factory that refuses what is not declared.
-What an agent is told to do without a tool (stories, card moves, the report on an epic) is in the skill named for it under "What agents are
+What an agent is told to do without a tool (the report on an epic, a deploy record) is in the skill named for it under "What agents are
 told to do without a tool"; in the factory's shared runtime it needs a tool first. A factory looks at all actions of an agent's skills together, so a call left out here is refused there. `**` in an
 action stands for the rest of a path.
 
@@ -43,9 +43,12 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 
 ## flow-ops
 
-- GitHub reads: `GET /repos/{}`, `GET /repos/{}/branches/{}`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/commits/{}/check-runs`, `GET /repos/{}/commits/{}/status`, `GET /repos/{}/compare/{}...{}`, `GET /repos/{}/contents/sdlc.yaml`, `GET /repos/{}/contents/{}`, `GET /repos/{}/issues/{}`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`, `GET /repos/{}/pulls/{}`, `GET /repos/{}/pulls/{}/files`, `GET /repos/{}/pulls/{}/reviews`, `GET /repos/{}/rules/branches/{}`
-- GitHub writes: `DELETE /repos/{}/issues/{}/labels/blocked`, `POST /repos/{}/issues/{}/comments`, `POST /repos/{}/issues/{}/labels`, `PUT /repos/{}/pulls/{}/merge`
-- GitHub permissions the tools need: `checks: read`, `contents: write`, `issues: write`, `metadata: read`, `pull_requests: write`, `statuses: read`
+- GitHub reads: `GET /repos/{}`, `GET /repos/{}/branches/{}`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/commits`, `GET /repos/{}/commits/{}/check-runs`, `GET /repos/{}/commits/{}/status`, `GET /repos/{}/compare/{}...{}`, `GET /repos/{}/contents/sdlc.yaml`, `GET /repos/{}/contents/{}`, `GET /repos/{}/git/ref/heads/{}`, `GET /repos/{}/issues`, `GET /repos/{}/issues/{}`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`, `GET /repos/{}/pulls`, `GET /repos/{}/pulls/{}`, `GET /repos/{}/pulls/{}/files`, `GET /repos/{}/pulls/{}/reviews`, `GET /repos/{}/rules/branches/{}`
+- GitHub writes: `DELETE /repos/{}/issues/{}/labels/{}`, `PATCH /repos/{}/issues/{}`, `PATCH /repos/{}/pulls/{}`, `POST /repos/{}/git/refs`, `POST /repos/{}/issues`, `POST /repos/{}/issues/{}/comments`, `POST /repos/{}/issues/{}/labels`, `POST /repos/{}/pulls`, `PUT /repos/{}/contents/docs/epic-maps/epic-{}.json`, `PUT /repos/{}/contents/docs/epic-maps/epic-{}.yaml`, `PUT /repos/{}/pulls/{}/merge`
+- GraphQL queries: `organization.projectV2`, `repository.issue`
+- GraphQL mutations: `addProjectV2ItemById`, `updateProjectV2ItemFieldValue`
+- Product Portal, tools: `POST /api/products/{}/ready`
+- GitHub permissions the tools need: `checks: read`, `contents: write`, `issues: write`, `metadata: read`, `organization_projects: write`, `pull_requests: write`, `statuses: read`
 
 ## onboard-product
 
@@ -54,6 +57,12 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 - GraphQL queries: `node.ProjectV2`, `organization.id`, `organization.projectV2`, `organization.projectsV2`, `repository.issues`, `repository.projectsV2`
 - GraphQL mutations: `copyProjectV2`, `createProjectV2`, `linkProjectV2ToRepository`, `updateProjectV2Field`
 - GitHub permissions the tools need: `administration: write`, `contents: write`, `issues: read`, `metadata: read`, `organization_projects: write`, `pull_requests: write`, `workflows: write`
+
+## plan-ops
+
+- GitHub reads: `GET /repos/{}`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/contents/{}`, `GET /repos/{}/issues`, `GET /repos/{}/issues/{}`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`
+- GitHub writes: `DELETE /repos/{}/issues/{}/labels/{}`, `PATCH /repos/{}/issues/{}`, `POST /repos/{}/issues`, `POST /repos/{}/issues/{}/comments`, `POST /repos/{}/issues/{}/labels`
+- GitHub permissions the tools need: `contents: read`, `issues: write`, `metadata: read`
 
 ## qa
 
@@ -117,15 +126,6 @@ tools' calls with the least its GitHub App is created with. An app can hold more
 
 In the actions of `stories`, with what every agent reads in `rules`.
 
-- `POST /repos/{}/issues` (issues: write): opens the phase issue ([phases.md](../process/phases.md))
-- `PATCH /repos/{}/issues/{}` (issues: write): closes the phase issue and keeps its record ([phases.md](../process/phases.md))
-- `PATCH /repos/{}/issues/{}` (issues: write): opens a story again after a failed deploy ([workflow.md](../process/workflow.md))
-- `POST /repos/{}/issues/{}/labels` (issues: write): epic-map:proposed ([epic-map.md](../process/epic-map.md))
-- `DELETE /repos/{}/issues/{}/labels/{}` (issues: write): takes back an approval label from someone who may not give it ([epic-map.md](../process/epic-map.md))
-- `GraphQL addProjectV2ItemById` (organization_projects: write): puts epics and stories on the board ([work-online.md](../process/work-online.md))
-- `GraphQL updateProjectV2ItemFieldValue` (organization_projects: write): moves cards ([work-online.md](../process/work-online.md))
-- `git push` (contents: write): the map's data file, picture and table ([fleet-skill.yaml](../skills/epic-map/fleet-skill.yaml))
-- `POST /repos/{}/pulls` (pull_requests: write): the pull request with the map ([fleet-skill.yaml](../skills/epic-map/fleet-skill.yaml))
 - `GET /repos/{}/commits/{}/check-runs` (checks: read): whether the checks of a head are green ([workflow.md](../process/workflow.md))
 - `GET /repos/{}/commits/{}/status` (statuses: read): the same, for commit statuses ([workflow.md](../process/workflow.md))
 - `GraphQL board queries` (organization_projects: read): the items and columns of the board ([work-online.md](../process/work-online.md))
@@ -152,8 +152,6 @@ In the actions of `review`, with what every agent reads in `rules`.
 
 In the actions of `triage`, with what every agent reads in `rules`.
 
-- `POST /repos/{}/issues` (issues: write): epics and stories ([roles.md](../process/roles.md))
-- `PATCH /repos/{}/issues/{}` (issues: write): fixes an epic a review sent back ([roles.md](../process/roles.md))
 - **The minimum of its GitHub App lacks:** `pull_requests: read` (only when rules_check_change is given a pull request; Archie opens none)
 
 ### tessa

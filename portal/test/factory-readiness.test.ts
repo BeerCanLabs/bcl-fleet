@@ -429,8 +429,8 @@ test('what agents cannot do on a factory yet is said for each of them, and does 
   await run({}, (r) => {
     const work = r.items['agent-work']!;
     assert.equal(work.state, 'not-ready');
-    assert.match(work.detail, /Cody cannot build, test or push code, or open a pull request; Flo and Archie have no tool yet for epics, stories, phase issues or cards, Rev none for the report on an epic, and Tessa and Thanos none for comments, statuses or tickets/);
-    assert.match(work.detail, /a workspace for coding agents and a connector for CI jobs/);
+    assert.match(work.detail, /Cody cannot build, test or push code, or open a pull request; Rev has no tool yet for the report on an epic, and Tessa and Thanos none for comments, statuses or tickets/);
+    assert.match(work.detail, /Building waits for a factory feature, a workspace for coding agents/);
     assert.equal(r.items.agents!.state, 'ready', 'what works is not held back');
     assert.equal(r.items.chat, undefined, 'no chat was chosen that does not work');
   });
