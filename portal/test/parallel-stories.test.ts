@@ -108,6 +108,9 @@ test('no more stories start than the limit, which is a setting that starts at tw
   for (const bad of [0, 21, 1.5, '2', null]) {
     assert.deepEqual(validateConfig(resolveConfig({ stories: { max_parallel: bad as number } })), ['stories.max_parallel must be an integer 1-20'], String(bad));
   }
+  for (const bad of [4, 1_441, null]) {
+    assert.deepEqual(validateConfig(resolveConfig({ stories: { check_after_minutes: bad as number } })), ['stories.check_after_minutes must be an integer 5-1440'], String(bad));
+  }
 });
 
 test('on a factory that runs one Cody at a time, the stories run one after the other', async () => {
@@ -212,6 +215,14 @@ test('a needed story of an earlier phase counts once it is listed as done; relea
   } finally { p.close(); }
 });
 
+test('a needed story that is neither Ready nor done is named only in depends_on, and does not start', async () => {
+  const p = await portal();
+  try {
+    const next = (await p.ask('POST', '/next', { phase: PHASE, stories: [{ story: 13, depends_on: [11] }] })).body as unknown as Next;
+    assert.deepEqual([next.start, reasons(next)], [[], { 13: 'waits for #11, not known to be done' }]);
+  } finally { p.close(); }
+});
+
 test('only Flo starts stories; the product team may look and give a place back', async () => {
   const p = await portal();
   try {
@@ -222,6 +233,8 @@ test('only Flo starts stories; the product team may look and give a place back',
       for (const path of ['/next', '/finish']) assert.ok([401, 403, 404].includes((await p.ask('POST', path, { phase: PHASE, stories: [] }, headers)).status), path);
     }
     for (const headers of [{}, { cookie: outsider }, { authorization: `Bearer ${FLO}` }] as Array<Record<string, string>>) assert.ok([401, 403, 404].includes((await p.ask('POST', '/release', { story: 11 }, headers)).status));
+    await p.ask('POST', '/finish', { story: 12, outcome: 'done' });
+    assert.equal((await p.ask('POST', '/release', { story: 12 }, { cookie })).status, 409, 'a story that is done stays done');
     const seen = await p.ask('GET', '', undefined, { cookie });
     assert.equal(seen.status, 200);
     assert.deepEqual((seen.body.stories as Array<{ story: string }>).map((s) => s.story), ['11', '12']);
