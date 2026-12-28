@@ -34,6 +34,8 @@ class StoriesSkillTest(unittest.TestCase):
         for tool, arguments, want in (
             ("stories_list", {}, ("GET", "/api/products/shop/stories", None)),
             ("stories_next", {"phase": 7, "stories": listed, "other": 1}, ("POST", "/api/products/shop/stories/next", {"phase": 7, "stories": listed})),
+            ("stories_next_round", {"story": 11, "head_sha": "a" * 40, "other": 1}, ("POST", "/api/products/shop/stories/next-round", {"story": 11, "head_sha": "a" * 40})),
+            ("stories_record_cost", {"run": "run-1", "cost_usd": 1.5, "agent": "rev", "story": 11}, ("POST", "/api/runs/finish", {"productId": "shop", "runId": "run-1", "costUsd": 1.5, "agent": "rev", "story": 11})),
             ("stories_finish", {"story": 11, "outcome": "done"}, ("POST", "/api/products/shop/stories/finish", {"story": 11, "outcome": "done"})),
         ):
             out, calls = self.ask(tool, (200, {"start": ["11"]}), product_id="shop", **arguments)

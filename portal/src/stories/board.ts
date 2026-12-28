@@ -11,13 +11,38 @@ export interface StoryRecord {
   story: string;
   /** The phase issue's number. */
   phase: number;
-  state: 'running' | 'done';
+  /**
+   * `stopped`: a budget was spent; it goes on when the product owner raises the cap. `released`: it gave its place back
+   * and may start again.
+   */
+  state: 'running' | 'stopped' | 'released' | 'done';
+  /** The review round it is in. A story that starts again counts on. Absent before rounds were counted: 1. */
+  round?: number;
+  /** The pull request head the last send-back was about, so one send-back counts once. */
+  sentBackHead?: string;
+  /** Why it stopped. */
+  reason?: string;
   startedAt: string;
   updatedAt: string;
 }
 
+export const roundOf = (s: StoryRecord): number => s.round ?? 1;
+
+function ended({ reason: _reason, ...story }: StoryRecord, state: 'done' | 'released', at: string): StoryRecord {
+  return { ...story, state, updatedAt: at };
+}
+
 export interface NextStories extends StoryPlan {
   running: string[];
+  /** Those in `start` that had stopped for a budget and go on with their pull request. */
+  resumed: string[];
+}
+
+export interface NextRound {
+  /** True: send the story back to Cody for `round`. False: it stopped, for `reason`. */
+  go: boolean;
+  round: number;
+  reason?: string;
 }
 
 type Products = Map<string, Map<string, StoryRecord>>;
@@ -35,18 +60,67 @@ export class StoryBoard {
     return structuredClone([...(this.products.get(productId)?.values() ?? [])]);
   }
 
-  /** Gives each story that may start its place, and says why the others wait. `finished`: stories known to be done. */
-  next(productId: string, input: { phase: number; stories: PlannedStory[]; finished: string[]; limit: number }): Promise<NextStories> {
+  /** The phase of the story started last, or null when none was. */
+  currentPhase(productId: string): number | null {
+    const latest = [...(this.products.get(productId)?.values() ?? [])].reduce<StoryRecord | null>((a, b) => (!a || b.startedAt >= a.startedAt ? b : a), null);
+    return latest?.phase ?? null;
+  }
+
+  /**
+   * Gives each story that may start its place, and says why the others wait. `finished`: stories known to be done.
+   * `hold`: why no story may start now. `holdStopped`: why one stopped story may not go on. A story of this phase that
+   * stopped is offered again first, whether it is listed or not.
+   */
+  next(productId: string, input: {
+    phase: number; stories: PlannedStory[]; finished: string[]; limit: number;
+    hold?: () => string | null; holdStopped?: (s: StoryRecord) => string | null;
+  }): Promise<NextStories> {
     return this.change(productId, (stories, at) => {
       for (const story of input.finished) {
         const known = stories.get(story);
-        if (known?.state !== 'done') stories.set(story, { story, phase: known?.phase ?? input.phase, state: 'done', startedAt: known?.startedAt ?? at, updatedAt: at });
+        if (known?.state !== 'done') stories.set(story, ended(known ?? { story, phase: input.phase, state: 'done', startedAt: at, updatedAt: at }, 'done', at));
       }
       const inState = (state: StoryRecord['state']) => new Set([...stories.values()].filter((s) => s.state === state).map((s) => s.story));
       const running = inState('running');
-      const plan = planStories({ stories: input.stories, done: inState('done'), running, limit: input.limit });
-      for (const story of plan.start) stories.set(story, { story, phase: input.phase, state: 'running', startedAt: at, updatedAt: at });
-      return { ...plan, running: [...running] };
+      const listed = new Set(input.stories.map((s) => s.story));
+      const stopped = [...stories.values()].filter((s) => s.state === 'stopped' && (s.phase === input.phase || listed.has(s.story)));
+      const isStopped = new Set(stopped.map((s) => s.story));
+      const hold = input.hold?.() ?? null;
+      const held = stopped.map((s) => ({ story: s.story, reason: hold ?? input.holdStopped?.(s) ?? null }));
+      const plan = planStories({
+        // A stopped story started before, so what it needed was done then.
+        stories: [
+          ...held.filter((s) => s.reason === null).map((s) => ({ story: s.story, dependsOn: [] })),
+          ...input.stories.filter((s) => !isStopped.has(s.story)),
+        ],
+        done: inState('done'), running, limit: input.limit, hold,
+      });
+      for (const story of plan.start) {
+        const was = stories.get(story);
+        stories.set(story, { story, phase: input.phase, state: 'running', round: was ? roundOf(was) + 1 : 1, startedAt: at, updatedAt: at });
+      }
+      return {
+        ...plan, running: [...running], resumed: plan.start.filter((s) => isStopped.has(s)),
+        waiting: [...held.flatMap((s) => (s.reason === null ? [] : [{ story: s.story, reason: s.reason }])), ...plan.waiting],
+      };
+    });
+  }
+
+  /**
+   * A pull request of the story was sent back: its review round is over. It goes on to the next round, or stops when
+   * `hold` gives a reason. The same head asked again gets the same answer. Null: the story is not in progress.
+   */
+  nextRound(productId: string, story: string, head: string, hold: (s: StoryRecord) => string | null): Promise<NextRound | null> {
+    return this.change(productId, (stories, at) => {
+      const known = stories.get(story);
+      if (!known || (known.state !== 'running' && known.state !== 'stopped')) return null;
+      const round = roundOf(known);
+      if (known.state === 'stopped') return { go: false, round, reason: known.reason! };
+      if (known.sentBackHead === head) return { go: true, round };
+      const reason = hold(known);
+      if (reason) stories.set(story, { ...known, state: 'stopped', reason, sentBackHead: head, updatedAt: at });
+      else stories.set(story, { ...known, round: round + 1, sentBackHead: head, updatedAt: at });
+      return reason ? { go: false, round, reason } : { go: true, round: round + 1 };
     });
   }
 
@@ -55,8 +129,7 @@ export class StoryBoard {
     return this.change(productId, (stories, at) => {
       const known = stories.get(story);
       if (!known) return false;
-      if (outcome === 'released') stories.delete(story);
-      else if (known.state !== 'done') stories.set(story, { ...known, state: 'done', updatedAt: at });
+      if (known.state !== outcome) stories.set(story, ended(known, outcome, at));
       return true;
     });
   }
@@ -84,7 +157,7 @@ export class StoryBoard {
 const isRecord = (v: unknown): v is StoryRecord => {
   const r = v as StoryRecord | null;
   return Boolean(r) && typeof r === 'object' && typeof r!.story === 'string' && Number.isInteger(r!.phase)
-    && ['running', 'done'].includes(r!.state) && typeof r!.startedAt === 'string' && typeof r!.updatedAt === 'string';
+    && ['running', 'stopped', 'released', 'done'].includes(r!.state) && (r!.round === undefined || Number.isInteger(r!.round)) && typeof r!.startedAt === 'string' && typeof r!.updatedAt === 'string';
 };
 
 /** Stories kept in <dataDir>/stories.json. A file the portal cannot read stops the start and is left unchanged. */

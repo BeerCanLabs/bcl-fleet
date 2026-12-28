@@ -1,7 +1,7 @@
 """Factory entry for the fleet's stories skill.
 
 The factory loads a skill's tools from `tools()`. Each tool but `stories_instructions` makes one call to the Product
-Portal, which decides with fixed rules which stories may start (process/workflow.md, step 7). Nothing is decided here.
+Portal, which decides with fixed rules which stories may start and go on (process/workflow.md, step 7). Nothing is decided here.
 The calls go through the factory (fleet_portal.py); nothing here holds a secret.
 """
 from __future__ import annotations
@@ -13,6 +13,7 @@ from pathlib import Path
 import fleet_portal
 
 HERE = Path(__file__).resolve().parent
+STORIES = "/api/products/{product}/stories"
 PRODUCT_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 
 
@@ -20,16 +21,15 @@ def instructions(arguments: dict, context: dict) -> str:
     return "Instructions for the fleet skill stories.\n\n# fleet-skill.yaml\n\n" + (HERE / "fleet-skill.yaml").read_text(encoding="utf-8")
 
 
-def _ask(arguments: dict, context: dict, method: str, action: str, fields: tuple[str, ...] = ()) -> str:
+def _ask(arguments: dict, context: dict, method: str, path: str, body=None) -> str:
     """One call. A dry run asks nothing."""
     if (context or {}).get("dryRun") or arguments.get("dryRun"):
         return json.dumps({"ok": True, "dryRun": True})
     product = arguments.get("product_id")
     if not isinstance(product, str) or not PRODUCT_ID.fullmatch(product):
         return json.dumps({"ok": False, "error": "input_invalid", "reason": "product_id is the product's lowercase id in the portal"})
-    body = None if method == "GET" else {k: arguments[k] for k in fields if k in arguments}
     try:
-        status, answer = fleet_portal.call(method, f"/api/products/{product}/stories{action}", body)
+        status, answer = fleet_portal.call(method, path.format(product=product), body)
     except fleet_portal.PortalError as err:
         return json.dumps({"ok": False, "error": err.error, "reason": err.reason})
     answer = answer if isinstance(answer, dict) else {}
@@ -40,16 +40,29 @@ def _ask(arguments: dict, context: dict, method: str, action: str, fields: tuple
     return json.dumps({"ok": False, "error": code if isinstance(code, str) else "portal_failed", "reason": " ".join(said)[:500] or f"The Product Portal answered {status}."}, ensure_ascii=False)
 
 
+def _pick(arguments: dict, *fields: str) -> dict:
+    return {k: arguments[k] for k in fields if k in arguments}
+
+
 def list_stories(arguments: dict, context: dict) -> str:
-    return _ask(arguments, context, "GET", "")
+    return _ask(arguments, context, "GET", STORIES)
 
 
 def next_stories(arguments: dict, context: dict) -> str:
-    return _ask(arguments, context, "POST", "/next", ("phase", "stories"))
+    return _ask(arguments, context, "POST", f"{STORIES}/next", _pick(arguments, "phase", "stories"))
+
+
+def next_round(arguments: dict, context: dict) -> str:
+    return _ask(arguments, context, "POST", f"{STORIES}/next-round", _pick(arguments, "story", "head_sha"))
 
 
 def finish_story(arguments: dict, context: dict) -> str:
-    return _ask(arguments, context, "POST", "/finish", ("story", "outcome"))
+    return _ask(arguments, context, "POST", f"{STORIES}/finish", _pick(arguments, "story", "outcome"))
+
+
+def record_cost(arguments: dict, context: dict) -> str:
+    body = {"productId": arguments.get("product_id"), "runId": arguments.get("run"), "costUsd": arguments.get("cost_usd"), **_pick(arguments, "agent", "story", "phase")}
+    return _ask(arguments, context, "POST", "/api/runs/finish", body)
 
 
 def _tool(name: str, description: str, handler, properties: dict, required: list[str]) -> dict:
@@ -76,6 +89,12 @@ def tools() -> list[dict]:
                 "type": "object", "required": ["story"], "properties": {
                     "story": STORY, "depends_on": {"type": "array", "items": STORY, "description": "Stories that must be done first."},
                     "done": {"type": "boolean", "description": "true when the story is already Done."}}}}}, ["phase", "stories"]),
+        _tool("stories_next_round", "Before a story goes back to Cody: asks whether it may go on to another review round. `go` false means a budget is spent and the story stops, with the reason.", next_round, {
+            "story": STORY, "head_sha": {"type": "string", "description": "The pull request head that was sent back, 40 characters."}}, ["story", "head_sha"]),
         _tool("stories_finish", "Gives a story's place back: done when the story is Done, released when it stops without being done and may start again.", finish_story, {
             "story": STORY, "outcome": {"type": "string", "enum": ["done", "released"]}}, ["story", "outcome"]),
+        _tool("stories_record_cost", "Records what one finished run cost, as the factory reports it. A run counts once. The answer has the phase budget when one is set.", record_cost, {
+            "run": {"type": "string", "description": "The factory's run id."}, "cost_usd": {"type": "number", "description": "US dollars."},
+            "agent": {"type": "string", "enum": ["flow", "archie", "cody", "rev", "juror", "tessa", "thanos", "finley"]},
+            "story": STORY, "phase": {"type": "integer", "description": "The phase issue's number, for a run that was for no story."}}, ["run", "cost_usd", "agent"]),
     ]

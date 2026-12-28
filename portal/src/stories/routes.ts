@@ -2,8 +2,10 @@
 // decides who may call it; this file reads the request and answers.
 
 import type { ProductConfig } from '../config/schema.ts';
+import { phaseBudget, phaseHold, roundHold, type PhaseBudget } from './budget.ts';
 import { storyName, type PlannedStory } from './plan.ts';
-import type { StoryBoard } from './board.ts';
+import { roundOf, type StoryBoard, type StoryRecord } from './board.ts';
+import { COST_AGENTS, type RunCost, type RunCostStore } from './run-costs.ts';
 
 export interface StoryAnswer { status: number; body: unknown }
 
@@ -57,12 +59,17 @@ function readStories(raw: unknown, repos: string[]): { stories: PlannedStory[]; 
   return { stories, finished };
 }
 
-export async function answerStories(board: StoryBoard, req: StoryRequest): Promise<StoryAnswer> {
+export async function answerStories(board: StoryBoard, costs: RunCostStore, req: StoryRequest): Promise<StoryAnswer> {
   const { product: { productId, repos }, config } = req;
   const limit = config.stories.max_parallel;
   const action = req.path.join('/');
+  const budgetOf = (phase: number): PhaseBudget => phaseBudget(config, costs.listByProduct(productId), phase);
+  const holdRound = (s: StoryRecord): string | null => roundHold(config, costs.listByProduct(productId), s.story, roundOf(s));
 
-  if (req.method === 'GET' && action === '') return { status: 200, body: { productId, limit, stories: board.list(productId) } };
+  if (req.method === 'GET' && action === '') {
+    const phase = board.currentPhase(productId);
+    return { status: 200, body: { productId, limit, stories: board.list(productId), budget: phase === null ? null : budgetOf(phase) } };
+  }
 
   if (req.method === 'POST' && action === 'next') {
     const input = await req.body();
@@ -70,8 +77,25 @@ export async function answerStories(board: StoryBoard, req: StoryRequest): Promi
     if (!Number.isSafeInteger(input.phase) || (input.phase as number) < 1) return invalid('phase must be the number of the phase issue');
     const read = readStories(input.stories, repos);
     if (typeof read === 'string') return invalid(read);
-    const next = await board.next(productId, { phase: input.phase as number, ...read, limit });
-    return { status: 200, body: { productId, phase: input.phase, limit, ...next } };
+    const phase = input.phase as number;
+    const next = await board.next(productId, { phase, ...read, limit, hold: () => phaseHold(budgetOf(phase)), holdStopped: holdRound });
+    return { status: 200, body: { productId, phase, limit, ...next, budget: budgetOf(phase) } };
+  }
+
+  if (req.method === 'POST' && action === 'next-round') {
+    const input = await req.body();
+    if (!isObject(input)) return invalid('the request body must be a JSON object');
+    const story = storyKey(input.story, repos);
+    if (!story) return invalid('story must be the number of a story issue in this product');
+    if (typeof input.head_sha !== 'string' || !/^[0-9a-f]{40}$/.test(input.head_sha)) return invalid('head_sha must be the full commit id of the pull request head that was sent back');
+    let budget: PhaseBudget | undefined;
+    const next = await board.nextRound(productId, story, input.head_sha, (s) => {
+      budget = budgetOf(s.phase);
+      return phaseHold(budget) ?? holdRound(s);
+    });
+    if (!next) return { status: 404, body: { error: 'story_not_started', errors: [`${storyName(story)} is not in progress`] } };
+    budget ??= budgetOf(board.list(productId).find((s) => s.story === story)!.phase);
+    return { status: 200, body: { productId, story, ...next, budget } };
   }
 
   if (req.method === 'POST' && action === 'finish') {
@@ -85,4 +109,44 @@ export async function answerStories(board: StoryBoard, req: StoryRequest): Promi
   }
 
   return { status: 404, body: { error: 'not_found' } };
+}
+
+export interface FinishedRunInput { runId?: unknown; productId?: unknown; costUsd?: unknown; agent?: unknown; story?: unknown; phase?: unknown; round?: unknown }
+
+const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+
+/**
+ * Records what a finished run cost, with the cost module on or off. A run of a story counts toward the story's phase and
+ * current review round, and any other run toward the phase in progress, unless the request says otherwise.
+ */
+export async function recordRunCost(
+  board: StoryBoard,
+  costs: RunCostStore,
+  product: { productId: string; repos: string[] },
+  config: ProductConfig,
+  input: FinishedRunInput,
+  now: () => string = () => new Date().toISOString(),
+): Promise<{ row: RunCost; budget: PhaseBudget | null } | { status: number; body: { error: string; errors: string[] } }> {
+  const errors: string[] = [];
+  if (typeof input.runId !== 'string' || !RUN_ID.test(input.runId)) errors.push('runId is required');
+  if (typeof input.costUsd !== 'number' || !Number.isFinite(input.costUsd) || input.costUsd < 0) errors.push('costUsd must be a non-negative finite number');
+  if (input.agent !== undefined && !(COST_AGENTS as readonly unknown[]).includes(input.agent)) errors.push(`agent must be one of ${COST_AGENTS.join(', ')}`);
+  const story = input.story === undefined ? undefined : storyKey(input.story, product.repos);
+  if (story === null) errors.push('story must be the number of a story issue in this product');
+  for (const field of ['phase', 'round'] as const) {
+    if (input[field] !== undefined && (!Number.isSafeInteger(input[field]) || (input[field] as number) < 1)) errors.push(`${field} must be a whole number of at least 1`);
+  }
+  if (errors.length) return { status: 400, body: { error: 'run_invalid', errors } };
+
+  const { productId } = product;
+  const known = story ? board.list(productId).find((s) => s.story === story) : undefined;
+  const phase = (input.phase as number | undefined) ?? known?.phase ?? board.currentPhase(productId) ?? undefined;
+  const round = (input.round as number | undefined) ?? (known ? roundOf(known) : undefined);
+  const row = await costs.record<RunCost>({
+    runId: input.runId as string, productId, costUsd: input.costUsd as number, chargedAt: now(),
+    ...(input.agent !== undefined ? { agent: input.agent as RunCost['agent'] } : {}),
+    ...(phase !== undefined ? { phase } : {}), ...(story ? { story } : {}), ...(round !== undefined ? { round } : {}),
+  });
+  if (row.productId !== productId) return { status: 400, body: { error: 'run_invalid', errors: [`run ${row.runId} already belongs to another product`] } };
+  return { row, budget: row.phase === undefined ? null : phaseBudget(config, costs.listByProduct(productId), row.phase) };
 }

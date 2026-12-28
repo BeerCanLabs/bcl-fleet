@@ -2,9 +2,9 @@
 # rules, errors) is fleet-skill.yaml, in the format of skills/SKILL_SPEC.md; stories.py serves it to the agent.
 spec: 1
 id: stories
-version: 0.1.0
+version: 0.2.0
 name: Stories
-description: "Ask the Product Portal which Ready stories may start now, side by side up to the product's limit, and give a story's place back."
+description: "Ask the Product Portal which Ready stories may start now, within the product's limit and budgets, record what each run cost, and give a story's place back."
 language: python
 entry: stories
 requires:
@@ -20,10 +20,20 @@ actions:
     method: POST
     path: /api/products/{product}/stories/next
     hold: false
+  - id: stories_next_round
+    route: addon:fleet
+    method: POST
+    path: /api/products/{product}/stories/next-round
+    hold: false
   - id: stories_finish
     route: addon:fleet
     method: POST
     path: /api/products/{product}/stories/finish
+    hold: false
+  - id: stories_record_cost
+    route: addon:fleet
+    method: POST
+    path: /api/runs/finish
     hold: false
 smoke:
   action: stories_list
