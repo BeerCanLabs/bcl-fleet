@@ -13,15 +13,6 @@ all | GET /repos/{}/pulls/{} | pull_requests: read | a pull request with its fil
 all | GET /repos/{}/issues | issues: read | epics and stories | process/workflow.md
 all | GET /repos/{}/issues/{} | issues: read | an epic or story with its comments, labels and timeline | process/workflow.md
 all | GET /repos/{}/labels | issues: read | the labels of a repo | process/epic-map.md
-flow | POST /repos/{}/issues | issues: write | opens the phase issue | process/phases.md
-flow | PATCH /repos/{}/issues/{} | issues: write | closes the phase issue and keeps its record | process/phases.md
-flow | PATCH /repos/{}/issues/{} | issues: write | opens a story again after a failed deploy | process/workflow.md
-flow | POST /repos/{}/issues/{}/labels | issues: write | epic-map:proposed | process/epic-map.md
-flow | DELETE /repos/{}/issues/{}/labels/{} | issues: write | takes back an approval label from someone who may not give it | process/epic-map.md
-flow | GraphQL addProjectV2ItemById | organization_projects: write | puts epics and stories on the board | process/work-online.md
-flow | GraphQL updateProjectV2ItemFieldValue | organization_projects: write | moves cards | process/work-online.md
-flow | git push | contents: write | the map's data file, picture and table | skills/epic-map/fleet-skill.yaml
-flow | POST /repos/{}/pulls | pull_requests: write | the pull request with the map | skills/epic-map/fleet-skill.yaml
 flow | GET /repos/{}/commits/{}/check-runs | checks: read | whether the checks of a head are green | process/workflow.md
 flow | GET /repos/{}/commits/{}/status | statuses: read | the same, for commit statuses | process/workflow.md
 flow | GraphQL board queries | organization_projects: read | the items and columns of the board | process/work-online.md
@@ -32,8 +23,6 @@ cody | POST /repos/{}/issues/{}/comments | issues: write | the rethink note on t
 rev | POST /repos/{}/issues/{}/comments | issues: write | the round report on an epic | skills/review/fleet-skill.yaml
 rev | GET /repos/{}/commits/{}/check-runs | checks: read | CI is green before an approval | process/quality-dial.md
 rev | GET /repos/{}/commits/{}/status | statuses: read | the same, for commit statuses | process/quality-dial.md
-archie | POST /repos/{}/issues | issues: write | epics and stories | process/roles.md
-archie | PATCH /repos/{}/issues/{} | issues: write | fixes an epic a review sent back | process/roles.md
 tessa | POST /repos/{}/issues/{}/comments | pull_requests: write | pass or fail for each criterion, on the pull request | skills/qa/fleet-skill.yaml
 tessa | PATCH /repos/{}/issues/comments/{} | pull_requests: write | the same comment on a second run | skills/qa-browser/fleet-skill.yaml
 tessa | GET /repos/{}/commits/{}/statuses | statuses: read | where the preview of a pull request is | qa/src/github.ts

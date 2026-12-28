@@ -1,5 +1,5 @@
 id: review
-version: 0.8.1
+version: 0.8.2
 summary: Two-pass review round for a story pull request or an epic ticket. Pass 1 jurors review independently; Rev merges without adding or dropping a finding; pass 2 new jurors vote; Rev tallies. Design in docs/rev-flip.md.
 needs:
   access:
@@ -108,7 +108,8 @@ actions:
       required: [outcome, report, marker, text_sha256]
 rules:
   - run every round of a pull request with review_run_round and nothing else. It runs the jurors, counts, posts the report and approves. Never put a round together from the other tools, never write a verdict yourself, and never approve another way
-  - when posted is false no round was held and nothing was paid beyond started; end the turn. Flo or Cody goes on when what outcome names has changed. needs_split is said on the pull request. no_jurors means review.juror_count is 0: this tool holds no round without jurors, so such a product needs a person to set it to 1 or more
+  - when posted is false no round was held and nothing was paid beyond started; end the turn. Flo or Cody goes on when what outcome names has changed. needs_split is said on the pull request. no_jurors means review.juror_count is 0. This tool holds no round without jurors, so such a product needs a person to set it to 1 or more
+  - after review_run_round, wake Flo once with wake_agent and the message {"type":"review-outcome","id":"review-<pr>-<head_sha>-<round>","at":"<now>","repo":...,"pr":...,"head_sha":...,"payload":{"outcome":...}}, taken from its answer (harness/contract.md). Do that also for already_reviewed when the wake came from her, and for needs_split. For any other outcome with posted false say it to her only when she handed you the pull request. After an epic round wake her the same way with epic-review-outcome and the epic as issue. When the wake is refused, say so in your answer
   - a helper-ended wake for a round you already counted needs nothing; end the turn
   - for an epic, start no juror until the epic is ready for review. Then run both passes with review_run_epic_jurors, never one juror at a time, and give tally_epic_votes the text_sha256, sections, round and prior_send_backs it returned. epic_not_open means the epic is closed. epic_held means the epic reached the limit of failed attempts; post why once, and start nobody until someone on the team comments
   - start nothing on a draft, also when it was handed to you; Cody's self-check marks it ready for review (process/self-check.md). The same holds for self_check_not_current, a commit pushed after the check: tell Flo, who has Cody run it again

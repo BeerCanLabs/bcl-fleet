@@ -1,5 +1,5 @@
 id: stories
-version: 0.3.3
+version: 0.3.4
 summary: Flo asks the Product Portal which Ready stories may start now. Independent stories start side by side, up to stories.max_parallel; a story that needs another one waits until that one is done. A spent phase or round budget stops new work. Plain code decides; no model.
 needs:
   access: none

@@ -25,7 +25,7 @@ READS = ("read", "read_all", "read_file")
 #: The functions that send a request whose method and path they are given. Any other use of urllib is an error.
 SENDERS = {("fleet_github.py", "_request"), ("fleet_portal.py", "call"), ("onboard_product.py", "_request"), ("jurors.py", "_factory"), ("open_checked.py", "_write"), ("fleet_write.py", "send")}
 #: Functions that pass a method and path on to those. Their callers are read instead of them.
-PASS_ON = {("open_checked.py", "_send"), ("stories.py", "_ask"), ("triage.py", "_ask"), ("portal_record.py", "_portal"), ("onboard_product.py", "_graphql")}
+PASS_ON = {("open_checked.py", "_send"), ("stories.py", "_ask"), ("triage.py", "_ask"), ("portal_record.py", "_portal"), ("onboard_product.py", "_graphql"), ("flow_plan.py", "_graphql")}
 #: Senders that reach the factory's own API for the agent's run, which needs no declaration.
 FACTORY = ("_factory",)
 #: The commands an agent runs besides its tools, and which skill holds the grant for their portal calls.
@@ -58,10 +58,13 @@ LEVEL = {"read": 1, "write": 2}
 NEEDS = [
     (r"(POST) /orgs/\{\}/repos|POST /repos/\{\}/generate|POST /repos/\{\}/rulesets|PUT /repos/\{\}/topics", {"administration": "write"}),
     (r"PUT /repos/\{\}/contents/\.github/workflows/.*", {"contents": "write", "workflows": "write"}),
+    (r"PUT /repos/\{\}/contents/docs/epic-maps/epic-\{\}\.(json|yaml)", {"contents": "write"}),
     # A path only known when it runs can be a workflow file.
     (r"PUT /repos/\{\}/contents/.*\{\}.*", {"contents": "write", "workflows": "write"}),
     (r"PUT /repos/\{\}/contents/.*", {"contents": "write"}),
-    (r"GET /repos/\{\}/(contents/.*|compare/.*|commits|branches/\{\})", {"contents": "read"}),
+    (r"POST /repos/\{\}/git/refs", {"contents": "write"}),
+    (r"(POST|PATCH) /repos/\{\}/issues(/\{\})?", {"issues": "write"}),
+    (r"GET /repos/\{\}/(contents/.*|compare/.*|commits|branches/\{\}|git/ref/heads/\{\})", {"contents": "read"}),
     (r"GET /repos/\{\}/commits/\{\}/check-runs", {"checks": "read"}),
     (r"GET /repos/\{\}/commits/\{\}/status", {"statuses": "read"}),
     # On a pull request GitHub takes pull_requests: write for a comment; on an issue it wants issues: write, which the skill that
@@ -73,9 +76,11 @@ NEEDS = [
     (r"GET /repos/\{\}/pulls(/.*)?", {"pull_requests": "read"}),
     (r"(POST|PATCH) /repos/\{\}/pulls(/\{\})?", {"pull_requests": "write"}),
     # Also for the comments of a pull request, where GitHub takes pull_requests too: the path does not say which it is.
-    (r"GET /repos/\{\}/issues/.*", {"issues": "read"}),
+    (r"GET /repos/\{\}/issues(/.*)?", {"issues": "read"}),
     (r"GET /repos/\{\}(/rules/branches/\{\}|/collaborators/\{\}/permission)?", {"metadata": "read"}),
 ]
+#: Skills that comment on issues only and refuse a pull request there, so issues: write is enough for them.
+ISSUES_ONLY = ("plan-ops",)
 #: The same for the named GraphQL operations.
 GRAPHQL = {
     "repository.issues": {"issues": "read"}, "repository.projectsV2": {"organization_projects": "read"},
@@ -83,12 +88,14 @@ GRAPHQL = {
     "organization.projectsV2": {"organization_projects": "read"}, "node.ProjectV2": {"organization_projects": "read"},
     "createProjectV2": {"organization_projects": "write"}, "copyProjectV2": {"organization_projects": "write"},
     "linkProjectV2ToRepository": {"organization_projects": "write"}, "updateProjectV2Field": {"organization_projects": "write"},
+    "addProjectV2ItemById": {"organization_projects": "write"}, "updateProjectV2ItemFieldValue": {"organization_projects": "write"}, "repository.issue": {"issues": "read"},
     "markPullRequestReadyForReview": {"pull_requests": "write", "contents": "write"},
     "convertPullRequestToDraft": {"pull_requests": "write", "contents": "write"},
 }
 #: Fields with fields of their own that ask for nothing more than the operation they are in. Any other is an error.
 WITHIN = ("nodes", "projectV2", "projectsV2", "repository", "field", "options", "owner", "repositories", "author", "pullRequest", "projectV2Field",
-          "ProjectV2", "ProjectV2SingleSelectField", "pageInfo", "items")
+          "ProjectV2", "ProjectV2SingleSelectField", "pageInfo", "items",
+          "projectItems", "project", "fieldValueByName", "ProjectV2ItemFieldSingleSelectValue", "item", "projectV2Item", "issue")
 #: Ways to reach the network that are not ours.
 CLIENTS = ("requests", "httpx", "aiohttp", "urllib3", "socket", "websocket", "websockets", "ftplib", "smtplib", "github", "pycurl")
 OPENS = ("Request", "urlopen", "urlretrieve", "build_opener", "HTTPConnection", "HTTPSConnection", "create_connection")
@@ -218,7 +225,7 @@ class Skill:
                     raise self._wrong(file, part, "the GraphQL operation is not the second argument")
                 self._graphql(file, part, node, part.args[1])
             elif sender and at is not None and len(part.args) > at + 1:
-                if (file, name) != ("onboard_product.py", "_graphql"):  # its callers' operations are read instead
+                if name != "_graphql":  # its callers' operations are read instead
                     self._add(file, part, node, called, part.args[at].value, part.args[at + 1], part)
             elif sender and not passes and not (called == "_portal" and getattr(part.args[0], "attr", "") == "check"):
                 raise self._wrong(file, part, "the method and path of this request are not written out")
@@ -361,6 +368,8 @@ def needed(skill: Skill) -> dict[str, str]:
         rule = next((need for pattern, need in NEEDS if re.fullmatch(pattern, f"{method} {path}")), None)
         if rule is None:
             raise AccessError(f"{skill.folder.name}: {method} {path} has no permission in scripts/skill-access.py. Add it to NEEDS there; give a repo as one value (owner/name), and write out what follows it")
+        if skill.folder.name in ISSUES_ONLY and path.endswith("/issues/{}/comments") and method == "POST":
+            rule = {"issues": "write"}
         _join(found, rule)
     for _, name in skill.operations:
         _join(found, GRAPHQL[name])
@@ -452,6 +461,8 @@ def github_actions(skill: Skill, rows: list[list[str]]) -> list[tuple[str, str]]
         method, path = call.split(" ", 1)
         # A file path, a branch or a range of commits can hold slashes, written out or encoded.
         path = re.sub(r"/(contents|branches|compare|labels|git|actions/runs|actions/jobs)/(refs/)?\{\}(\.\.\.\{\})?$|/contents/$", lambda m: f"/{m[1] or 'contents'}/{m[2] or ''}**", path)
+        # A factory knows whole segments only, so a file name with a value in it is its folder.
+        path = re.sub(r"/(?=[^/]*\{\})(?!\{\}$)[^/]+$", "/**", path)
         path = re.sub(r"^/repos/\{\}", "/repos/{owner}/{repo}", path)
         path = re.sub(r"^/orgs/\{\}", "/orgs/{org}", path)
         # Everything about one issue or pull request, for the agents' own reads.
@@ -531,7 +542,7 @@ its `skill.yaml` are not exactly the calls its tools and commands make.
 `{}` stands for a value. Every GraphQL call is `POST /graphql`; its operations are listed by name.
 
 **Every call is also an action in the `skill.yaml` of a skill the agent adopts**, for a factory that refuses what is not declared.
-What an agent is told to do without a tool (stories, card moves, the report on an epic) is in the skill named for it under "What agents are
+What an agent is told to do without a tool (the report on an epic, a deploy record) is in the skill named for it under "What agents are
 told to do without a tool"; in the factory's shared runtime it needs a tool first. A factory looks at all actions of an agent's skills together, so a call left out here is refused there. `**` in an
 action stands for the rest of a path.
 
