@@ -1,6 +1,6 @@
 # BCL Fleet improvement tracker
 
-BCL Fleet only. Checked against the code on `main` (`c6395c96`) on 28 December 2026. "Done" means built, tested and on `main`. Nothing here is proven on a live site yet: the tests use stand-ins for the factory, GitHub and the clouds.
+BCL Fleet only. Checked against the code on `main` (`c8e3a1dc`) on 28 December 2026. "Done" means built, tested and on `main`. Nothing here is proven on a live site yet: the tests use stand-ins for the factory, GitHub and the clouds.
 
 **What belongs here:** anything fixed in `BeerCanLabs/bcl-fleet`: the agents' rules and skills, the portal, the installer, Thanos, QA and the fleet's CI.
 **What does not:** anything fixed in `BeerCanLabs/agent-factory`. That repository tracks its own work. If fleet work finds a factory problem, it goes there and is only mentioned here as a dependency.
@@ -8,10 +8,10 @@ BCL Fleet only. Checked against the code on `main` (`c6395c96`) on 28 December 2
 | Area | Found | Done | Partly | Not done | Kept by choice |
 |---|---|---|---|---|---|
 | Security | 32 | 29 | 1 | 0 | 2 |
-| Resilience | 19 | 18 | 1 | 0 | 0 |
+| Resilience | 19 | 19 | 0 | 0 | 0 |
 | Performance | 11 | 10 | 1 | 0 | 0 |
 | Cost | 9 | 8 | 1 | 0 | 0 |
-| **Total** | **71** | **65** | **4** | **0** | **2** |
+| **Total** | **71** | **66** | **3** | **0** | **2** |
 
 ## Security
 
@@ -71,7 +71,7 @@ BCL Fleet only. Checked against the code on `main` (`c6395c96`) on 28 December 2
 | R15 | CI runs every test as a normal user | Done | Live since the CodeBuild update |
 | R16 | Timing test no longer flaky | Done |  |
 | R17 | All of Thanos is type-checked | Done |  |
-| R18 | Network calls have time limits and retries | Partly done | The portal, the installer and QA try reads again. The clients inside the agents' skills and Thanos's posts on pull requests try once |
+| R18 | Network calls have time limits and retries | Done | Reads are tried again after a short failure; writes are sent once. Existing fleets must upgrade |
 | R19 | Small map drawing bugs | Done | One of the fixes is a local patch, see S27 |
 
 ## Performance
