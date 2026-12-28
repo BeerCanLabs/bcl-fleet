@@ -22,9 +22,10 @@ import { type ReviewRoundRecord, startReviewRound } from './config/review-round.
 import { FileReviewRoundStore, InMemoryReviewRoundStore } from './config/review-rounds-store.ts';
 import { KeptFileError } from './kept-file.ts';
 import { FileStoryBoard, StoryBoard } from './stories/board.ts';
-import { smallWorkHold } from './stories/budget.ts';
-import { answerStories, recordRunCost } from './stories/routes.ts';
-import { FileRunCostStore, RunCostStore } from './stories/run-costs.ts';
+import { phaseBudget, smallWorkHold } from './stories/budget.ts';
+import { answerStories, recordMeasured, recordRunCost, runPlace } from './stories/routes.ts';
+import { FileRunCostStore, RunCostStore, type CostAgent } from './stories/run-costs.ts';
+import { costAgentsFrom, FactoryCosts } from './stories/factory-costs.ts';
 import { isDataFolderWrite, removeLeftoverTemporaryFiles } from './data-folder-write.ts';
 import { errorEntry, writeLog, type LogEntry } from './request-log.ts';
 import { FileProductRegistry, InMemoryProductRegistry, RegistryFileError, slugify, type FlowRunRecord, type Product, type RegistrationInput } from './registry/product.ts';
@@ -220,6 +221,8 @@ export interface PortalDeps {
   stories?: StoryBoard;
   /** What each finished run cost; with the cost module on, also its charges. Defaults to an in-memory store. */
   runCosts?: RunCostStore;
+  /** The fleet's agents on the factory, whose costs are read there, and the folder that keeps the runs not settled yet. */
+  factoryCosts?: { agents: ReadonlyMap<string, CostAgent>; dir?: string; now?: () => number };
   billing?: BillingStoreLike;
   estimates?: EstimateStoreLike;
   factory?: unknown;
@@ -1109,6 +1112,18 @@ export function createPortal(deps: PortalDeps) {
   const stories = deps.stories ?? new StoryBoard();
   const runCosts = deps.runCosts ?? new RunCostStore();
 
+  /** Charges a recorded run to its product's cost center, and asks for the approval of that cost. */
+  async function chargeRun(run: { runId?: string; productId?: string; costUsd?: number }) {
+    const st = await costStateFor();
+    const result = await (costFn(st.ns!, 'finishRun') as (input: unknown, d: unknown) => Promise<{ charge: { productId: string } | null }>)(run, {
+      registry: deps.registry,
+      ledger: st.charges,
+      modules: st.fleet.moduleNames,
+    });
+    if (result.charge) await (costFn(st.ns!, 'noteChargeForApproval') as (charge: unknown, d: unknown) => Promise<unknown>)(result.charge, await billingDeps(result.charge.productId));
+    return result;
+  }
+
   async function billingDeps(productId?: string) {
     const st = await costStateFor();
     const latest = productId && st.estimates ? await st.estimates.latest(productId) : null;
@@ -1262,6 +1277,34 @@ export function createPortal(deps: PortalDeps) {
   const logError = (req: IncomingMessage, err: unknown) =>
     deps.log?.(errorEntry(err, { id: requestIds.get(req) ?? '', method: req.method ?? '', route: routes.get(req) ?? '' }));
   const setupLimitMs = deps.setupLimitMs ?? SETUP_LIMIT_MS;
+  const trackedRuns = portalRuns({
+    registry: deps.registry, locks, archieRuns, archieRevisions,
+    flow: isFactoryFlowRunner(flowRunner) ? flowRunner : null,
+    archie: archieRunner,
+    finishRun: (run) => refreshArchieRun({ run, runner: archieRunner, auth: SERVICE_READER, intake, drafts, runs: archieRuns, revisions, locks, productName: run.productId }),
+    finishRevision: (record) => refreshArchieRevision({ record, runner: archieRunner, auth: SERVICE_READER, store: archieRevisions, revisions, locks, comments }),
+  });
+  // What runs cost, from the factory's ledger (docs/flow-handoff.md, section 7).
+  const costReader = factoryUrl && serviceToken ? new FactoryClient({ factoryUrl, sessions, serviceToken, ...factoryFetchOpt }) : null;
+  const factoryCosts = costReader && deps.factoryCosts?.agents.size ? new FactoryCosts({
+    ...deps.factoryCosts,
+    canRead: () => Boolean(serviceToken!()),
+    read: async (path) => {
+      const grant = costReader.readerGrant({ sessionId: '', service: true });
+      return grant ? costReader.read('', grant, path) : null;
+    },
+    known: async (runId) => {
+      const row = await runCosts.getByRunId(runId);
+      if (row) return row;
+      const started = (await trackedRuns()).find((t) => t.run.runId === runId);
+      return started ? { productId: started.productId } : null;
+    },
+    record: async (run) => {
+      const row = await recordMeasured(stories, runCosts, run);
+      if (run.final && !row.costCenter && (await deps.registry.get(run.productId))?.costCenter && (await costStateFor()).ns) await chargeRun(row);
+    },
+    log: (line) => console.log(line),
+  }) : null;
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     // Counted from the start of the request, so asking whether the person is a fleet admin is inside it.
     const setupDeadline = new Deadline(setupLimitMs);
@@ -1364,6 +1407,8 @@ export function createPortal(deps: PortalDeps) {
           : mayUse(p) || (rule.costOwner === true && Boolean(p.costCenterOwner) && p.costCenterOwner === who);
         if (!allowed) return send(res, 404, { error: rule.refusal ?? 'product_not_found' });
       }
+      // The factory signs which run is calling, so what that run costs can be counted for the product it asks about.
+      if (caller?.kind === 'agent' && factoryCosts && params.product && await deps.registry.get(params.product)) await factoryCosts.seen(caller.run, { productId: params.product });
       // The grooming command-line tool may be changing the approvals. A change waits for it here, and other requests are
       // answered meanwhile.
       // Who is on the team and what the approval rule says are read again after the wait, just before the change.
@@ -2422,6 +2467,23 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (!mayUse(product)) return send(res, 404, { error: 'product_not_found' });
         if (!product) return send(res, 404, { error: 'product_not_found', errors: [`product ${payload.productId} not found`] });
         const config = resolveConfig((await deps.configs.latest(product.productId))?.overrides ?? {});
+        // The factory says what the run cost; the report only says what it was for. Finley's runs are not read there.
+        if (factoryCosts?.reading && (payload as { agent?: unknown }).agent !== 'finley') {
+          const { errors, ...place } = runPlace(product, payload);
+          if (errors.length) return send(res, 400, { error: 'run_invalid', errors });
+          const row = await runCosts.getByRunId(payload.runId!);
+          if (row && row.productId !== product.productId) return send(res, 400, { error: 'run_invalid', errors: [`run ${row.runId} already belongs to another product`] });
+          const known = await factoryCosts.seen(payload.runId!, { productId: product.productId, ...place });
+          if (row || known) {
+            if (row) await runCosts.record({ ...row, ...place });
+            const phase = place.phase ?? row?.phase ?? stories.currentPhase(product.productId);
+            const budget = phase === null ? null : phaseBudget(config, runCosts.listByProduct(product.productId), phase);
+            return send(res, 200, {
+              run: { runId: payload.runId, productId: product.productId, ...(row ? { costUsd: row.costUsd } : {}) }, charged: Boolean(row?.costCenter), charge: null,
+              note: 'the portal reads what this run cost from the factory', ...(budget && budget.state !== 'no-cap' ? { budget } : {}),
+            });
+          }
+        }
         // With the module off, a report that names no cost is only acknowledged, as before costs were recorded.
         if (!st.ns && payload.costUsd === undefined) return send(res, 200, { run: { runId: payload.runId, productId: payload.productId }, charged: false, charge: null });
         const recorded = await recordRunCost(stories, runCosts, product, config, payload);
@@ -2435,20 +2497,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             ...budget,
           });
         }
-        const result = await (costFn(st.ns, 'finishRun') as (input: unknown, d: unknown) => Promise<{
-          charge: { productId: string } | null;
-        }>)(payload, {
-          registry: deps.registry,
-          ledger: st.charges,
-          modules: st.fleet.moduleNames,
-        });
-        if (result.charge) {
-          await (costFn(st.ns, 'noteChargeForApproval') as (charge: unknown, d: unknown) => Promise<unknown>)(
-            result.charge,
-            await billingDeps(result.charge.productId),
-          );
-        }
-        return send(res, 200, { ...result, ...budget });
+        return send(res, 200, { ...await chargeRun(payload), ...budget });
       }
       if (parts[1] === 'cost-centers' && req.method === 'GET' && parts[3] === 'charges' && parts.length === 4) {
         if (!st.ns || !st.charges) return send(res, 404, { error: 'not_found' });
@@ -3118,7 +3167,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         return send(res, 200, { productId: id, version: v.version, ...(notices.length ? { notices } : {}) });
       }
       if (parts[3] === 'stories') {
-        const answer = await answerStories(stories, runCosts, { method: req.method ?? '', path: parts.slice(4), product, config, body: () => body(req) });
+        const answer = await answerStories(stories, runCosts, { method: req.method ?? '', path: parts.slice(4), product, config, body: () => body(req), ...(factoryCosts ? { ranFor: async (run: string, story: string) => { await factoryCosts.seen(run, { productId: id, story }); } } : {}) });
         return send(res, answer.status, answer.body);
       }
       if (req.method === 'POST' && parts[3] === 'review-rounds') {
@@ -3205,13 +3254,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
   });
   if (deps.runChecks && factoryUrl) {
     const checks = new RunReconciler({
-      runs: portalRuns({
-        registry: deps.registry, locks, archieRuns, archieRevisions,
-        flow: isFactoryFlowRunner(flowRunner) ? flowRunner : null,
-        archie: archieRunner,
-        finishRun: (run) => refreshArchieRun({ run, runner: archieRunner, auth: SERVICE_READER, intake, drafts, runs: archieRuns, revisions, locks, productName: run.productId }),
-        finishRevision: (record) => refreshArchieRevision({ record, runner: archieRunner, auth: SERVICE_READER, store: archieRevisions, revisions, locks, comments }),
-      }),
+      runs: trackedRuns,
+      ...(factoryCosts ? { costs: () => factoryCosts.check() } : {}),
       canRead: () => Boolean(deps.runChecks!.serviceToken()),
       saveNoted: async () => {
         // Each on its own, so that one that fails does not keep the others from being stored.
@@ -3327,6 +3371,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
           reviewRounds: new FileReviewRoundStore(dataDir),
           stories: new FileStoryBoard(dataDir),
           runCosts: new FileRunCostStore(dataDir),
+          factoryCosts: { agents: costAgentsFrom(process.env), dir: dataDir },
           epicReviews: new EpicReviewStore(dataDir),
           // The cost module's own records, only when it is listed.
           ...(() => {

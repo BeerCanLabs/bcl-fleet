@@ -34,6 +34,26 @@ The loader exposes the contributed FinOps agent through `contributedAgents()`. C
 
 Estimates use each agent's live factory model and the factory model list. There is no hard-coded default model or price table.
 
+### Where the recorded costs come from
+
+With a service token ([flow-handoff.md](../../docs/flow-handoff.md), section 7) and `PORTAL_FLEET_COMPANY`, the portal reads
+what each run of the six agents and of the jurors cost from the factory's ledger, at every run check (90 seconds), whether or
+not this module is on (`portal/src/stories/factory-costs.ts`):
+
+- The factory writes a ledger row with its price for each model call. A run's cost is the sum of its rows. It is read again
+  and set in the run's one row of `run-costs.json`, never added to it, so nothing is counted twice. It counts while the run
+  goes on, and is charged to the cost center once, two minutes after the run ended.
+- The factory does not know products. A run belongs to the product it asked the portal about (the factory signs which run is
+  calling), or else to the product of the run it helps or that woke it, or to the product the portal started it for. A run
+  with none of these counts toward no budget; the portal logs its cost an hour after it ended.
+- Only Flo knows which story a run was for. A run nobody told the portal about counts toward the phase, not toward a review
+  round's budget.
+- A charge made from a report of Flo's before the factory could be read stays as it was made.
+
+When the ledger cannot be read, the portal logs why, and budgets count what Flo reports, as without a service token. A run
+that is not settled yet is kept in `open-runs.json`. Finley works for the whole factory, so his runs are not read; Flo
+reports them. Infrastructure is not in the ledger. Tests: `portal/test/factory-costs.test.ts`.
+
 ### Where the models and prices come from
 
 A portal pointed at a factory reads them there for each estimate, with the factory authorization of the person who asks

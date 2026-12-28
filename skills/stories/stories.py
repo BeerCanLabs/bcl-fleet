@@ -60,8 +60,12 @@ def finish_story(arguments: dict, context: dict) -> str:
     return _ask(arguments, context, "POST", f"{STORIES}/finish", _pick(arguments, "story", "outcome"))
 
 
+def close_phase(arguments: dict, context: dict) -> str:
+    return _ask(arguments, context, "POST", f"{STORIES}/close-phase", _pick(arguments, "phase"))
+
+
 def record_cost(arguments: dict, context: dict) -> str:
-    body = {"productId": arguments.get("product_id"), "runId": arguments.get("run"), "costUsd": arguments.get("cost_usd"), **_pick(arguments, "agent", "story", "phase", "round")}
+    body = {"productId": arguments.get("product_id"), "runId": arguments.get("run"), **({"costUsd": arguments["cost_usd"]} if "cost_usd" in arguments else {}), **_pick(arguments, "agent", "story", "phase", "round")}
     return _ask(arguments, context, "POST", "/api/runs/finish", body)
 
 
@@ -95,9 +99,11 @@ def tools() -> list[dict]:
             "small_work": {"type": "boolean", "description": "true for small work, which stories_next never offers."}}, ["story", "head_sha"]),
         _tool("stories_finish", "Gives a story's place back: done when the story is Done, released when it stops without being done and may start again, lost when its run of Cody ended with nothing to show and nothing to wait for (`retry` says whether to wake Cody once more).", finish_story, {
             "story": STORY, "outcome": {"type": "string", "enum": ["done", "released", "lost"]}}, ["story", "outcome"]),
-        _tool("stories_record_cost", "Records what one finished run cost, as the factory reports it. A run counts once. The answer has the phase budget when one is set.", record_cost, {
-            "run": {"type": "string", "description": "The factory's run id."}, "cost_usd": {"type": "number", "description": "US dollars."},
+        _tool("stories_record_cost", "Says what one finished run was for, so its cost counts toward the right story and round. The portal reads the cost itself from the factory where it can. A run counts once. The answer has the phase budget when one is set.", record_cost, {
+            "run": {"type": "string", "description": "The factory's run id."}, "cost_usd": {"type": "number", "description": "US dollars, only when you know it."},
             "agent": {"type": "string", "enum": ["flow", "archie", "cody", "rev", "juror", "tessa", "thanos", "finley"]},
             "story": STORY, "phase": {"type": "integer", "description": "The phase issue's number. Always for a run that was for no story."},
-            "round": {"type": "integer", "description": "The review round the run was for, when the story has gone on since."}}, ["run", "cost_usd", "agent"]),
+            "round": {"type": "integer", "description": "The review round the run was for, when the story has gone on since."}}, ["run", "agent"]),
+        _tool("stories_close_phase", "Says that a phase is over, when you close its phase issue after the retro. Its budget then holds no more small work. Refused while one of its stories is in progress.", close_phase, {
+            "phase": {"type": "integer", "description": "The phase issue's number."}}, ["phase"]),
     ]

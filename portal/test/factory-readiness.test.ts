@@ -370,6 +370,10 @@ test('the setup data has each juror\'s model and price, and says when Rev may no
   });
   await jurors({ helpers: helpers('big', 'eco-a', 'eco-b', 'eco-c') }, is('not-ready', /Juror 1: big, .*it is not an economy model/));
 
+  // A person's own subscription under a granted name is nothing a helper may use, though an admin sees it in the list.
+  const own = catalog.map((m) => ((m as { name: string }).name === 'eco-c' ? { ...(m as object), credentialMode: 'subscription', scope: 'personal' } : m)) as typeof catalog;
+  await jurors({ catalog: own, helpers: three }, is('not-ready', /Juror 3: the juror helper has no other model for it/));
+
   // The models are fine, but Rev may not start the helper, or would not find it.
   await jurors({ helpers: three, revPolicy: { subagents: ['other-juror'], env: { SDLC_JUROR_ID: 'acme-juror' } } }, is('not-ready', /Rev \(acme-rev\) may not start acme-juror: its policy does not list it/));
   await jurors({ helpers: three, revPolicy: { currentModel: 'model-economy' } }, is('not-ready', /may not start acme-juror.*SDLC_JUROR_ID does not name acme-juror/));

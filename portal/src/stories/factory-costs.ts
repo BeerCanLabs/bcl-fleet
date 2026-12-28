@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { ChangeQueue, writeDataFile } from '../data-folder-write.ts';
 import { KeptFileError, readKeptJson } from '../kept-file.ts';
 import { rec, type FactoryAnswer } from '../setup/factory-client.ts';
+import { roleAgentsFrom } from '../setup/factory-prices.ts';
 import type { CostAgent } from './run-costs.ts';
 
 /** What is known about a run that is not settled yet. */
@@ -50,6 +51,12 @@ export interface FactoryCostsOptions {
   now?: () => number;
   /** Keeps the open runs in <dir>/open-runs.json. In memory without it. */
   dir?: string;
+}
+
+/** The installed fleet agents, from the company the install names. Finley works for the whole factory, so his runs are not read. */
+export function costAgentsFrom(env: Record<string, string | undefined>): Map<string, CostAgent> {
+  const r = roleAgentsFrom(env);
+  return new Map(r ? [[r.conductor!, 'flow'], [r.chiefArchitect!, 'archie'], [r.coder!, 'cody'], [r.reviewer!, 'rev'], [r.qa!, 'tessa'], [r.opsLeader!, 'thanos']] : []);
 }
 
 const ENDED = new Set(['DONE', 'FAILED', 'TIMED_OUT', 'CANCELLED', 'PRE_FLIGHT_MISSING_SECRET']);
@@ -96,14 +103,18 @@ export class FactoryCosts {
   /** Whether the last read worked, so what an agent reports about a cost is not needed. */
   get reading(): boolean { return this.works && this.o.canRead(); }
 
-  /** A run asked about a product, or an agent said what a run was for. What is known already stays; only gaps are filled. */
-  async seen(runId: string, place: RunPlace): Promise<void> {
-    if (!RUN.test(runId) || this.settled.has(runId)) return;
+  /**
+   * A run asked about a product, or an agent said what a run was for. What is known already stays; only gaps are filled.
+   * False: its cost is not read any more.
+   */
+  async seen(runId: string, place: RunPlace): Promise<boolean> {
+    if (!RUN.test(runId) || this.settled.has(runId)) return false;
     const was = this.open.get(runId);
     const next: OpenRun = { ...place, ...(was ?? { runId, at: new Date(this.now()).toISOString() }) };
-    if (was && Object.keys(next).length === Object.keys(was).length) return;
+    if (was && Object.keys(next).length === Object.keys(was).length) return true;
     this.open.set(runId, next);
     await this.save();
+    return true;
   }
 
   /** One read of what the fleet's runs cost since the last one. Says once when it cannot be read. */
