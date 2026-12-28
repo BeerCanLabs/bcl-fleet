@@ -94,6 +94,10 @@ class PlanOpsTest(unittest.TestCase):
                 got = call(hub, "plan_ops_save_epic", **given, product_id="shop", map="epic-3")
                 self.assertEqual((got["error"], "#42 " in got["reason"], max(hub.issues)), ("epic_known", True, 42), "nor when it does not give the map")
             broken.clear()
+            with hub:
+                epic_maps.note_portal(REPO, 42, {"product": "shop", "map": "epic-2"})
+            maps["epic-1"] = a_map(epic={"id": "gone", "title": "Another"})
+            self.assertEqual(call(hub, "plan_ops_save_epic", **given, product_id="shop", map="epic-2")["number"], 42, "the note says which map it is of, and not the key")
             self.assertEqual(call(hub, "plan_ops_save_epic", **given, product_id="shop", map="epic-3")["number"], 43)
             self.assertEqual(call(hub, "plan_ops_save_epic", **given, product_id="other", map="epic-1")["number"], 44, "the epic of another product is not this one")
 

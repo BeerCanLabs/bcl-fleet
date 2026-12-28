@@ -237,35 +237,21 @@ def late_list(reviews: list[dict], head_sha: str, prior=(), accepted=()) -> list
     return list(out.values())
 
 
-def late_brief(late: list[dict], room: int = 6_500, least: bool = False) -> list[dict]:
-    """Late blockers of a round that failed, for the next one to check: with their words while there is room, else one for each
-    section or file that says where to look. Nothing is dropped, and a long list never keeps a change from being reviewed."""
-    place = lambda f: f.get("section") or f["file"]  # noqa: E731
-    base = lambda f: {k: f[k] for k in ("id", "file", "line", "section", "head_sha", "raised_by") if k in f} | {"severity": "blocker", "open": True, "late": True}  # noqa: E731
-    for most in () if least else (400, 150, 60):
-        out = [{**base(f), "finding": f["finding"] if len(f["finding"]) <= most else f["finding"][:most].rstrip() + SHORTENED} for f in late]
-        if len(json.dumps(out, ensure_ascii=False)) <= room:
-            return out
-    groups: dict[str, list[dict]] = {}
+def written(value) -> int:
+    """How long this is in a record: `<` and `>` are escaped there."""
+    said = json.dumps(value, ensure_ascii=False)
+    return len(said) + 5 * (said.count("<") + said.count(">"))
+
+
+def late_hints(late: list[dict], room: int = 2_500) -> list[dict]:
+    """What a failed round found late, in the words that fit, for the next jurors. They review everything again, so nothing hangs on
+    this list: it only says what to look for."""
+    out: dict[str, dict] = {}
     for f in late:
-        groups.setdefault(place(f), []).append(f)
-    out = []
-    for some in groups.values():
-        lines = sorted({int(f["line"]) for f in some})
-        at = "" if some[0].get("section") else f" (lines {', '.join(map(str, lines[:12]))}{' and more' if len(lines) > 12 else ''})"
-        one = {**base(some[0]), "finding": f"A round that failed found a blocker here{at}. Read it as if it had changed."}
-        out.append({**one, "id": late_id(one)})
-    return out
-
-
-def split_late(kept: list[dict]) -> tuple[list[dict], list[dict]]:
-    """(what a full round kept, what a failed round found late)."""
-    return [k for k in kept if k.get("late") is not True], [k for k in kept if k.get("late") is True]
-
-
-def as_previous(late: list[dict]) -> list[dict]:
-    """Late blockers as findings the next jurors check."""
-    return [{k: v for k, v in f.items() if k not in ("open", "late", "head_sha", "raised_by")} for f in late]
+        said = {"id": f.get("id"), "severity": "blocker", **{k: f[k] for k in ("file", "line", "section") if k in f}, "finding": f["finding"][:300]}
+        if written([*out.values(), said]) <= room:
+            out.setdefault(f"{said.get('section') or said['file']}\n{said['finding']}", said)
+    return list(out.values())
 
 
 def late_as_kept(late: list[dict]) -> list[dict]:
