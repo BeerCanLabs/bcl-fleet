@@ -131,8 +131,10 @@ async function gcpOwned(stateDir: string, env: EnvironmentRecord, gcloud: Cli): 
 async function withPeering(env: EnvironmentRecord, gcloud: Cli): Promise<EnvironmentRecord> {
   if (env.mainConnector) return env;
   const r = await gcloud(['services', 'vpc-peerings', 'list', '--network', 'default', '--service', 'servicenetworking.googleapis.com', '--format=json']);
+  // In a new project the service is off until Terraform turns it on, and then there is none.
+  if (r.code !== 0 && !/SERVICE_DISABLED|has not been used|not enabled|not.?found/i.test(r.stderr)) throw new Error(`could not look for a private database connection in ${env.account}: ${firstLine(r.stderr)}`);
   let found: Array<{ reservedPeeringRanges?: string[] }> = [];
-  try { found = JSON.parse(r.stdout) as typeof found; } catch { /* it could not be read, or there is none */ }
+  try { found = JSON.parse(r.stdout) as typeof found; } catch { /* there is none */ }
   const ranges = r.code === 0 && Array.isArray(found) ? found.flatMap((x) => x.reservedPeeringRanges ?? []) : [];
   return ranges.length && !ranges.includes(namesOf(env).prefix + '-psa') ? { ...env, sharedPeering: true } : env;
 }
@@ -228,7 +230,8 @@ async function planned(stateDir: string, env: EnvironmentRecord, exec: Exec): Pr
   // gcp
   if (credential.status === 'reachable') {
     const c = await resolveCredentialAsync('gcp', env.credentialRef);
-    env = await withPeering(env, gcloudCli(env, c, exec));
+    // A plan creates nothing, so it goes on; apply stops there.
+    try { env = await withPeering(env, gcloudCli(env, c, exec)); } catch (e) { notes.push(`${(e as Error).message}. The plan below assumes that there is none.`); }
     if (env.sharedPeering) await writeTemplates(stateDir, env);
   }
   const planned = gcpPlannedResources(env).map((r) => ({ action: 'create', ...r }));
@@ -281,11 +284,11 @@ const LOCK = '-lock-timeout=300s';
  * How long a Terraform command may run. In a CI job the access ends after an hour, and a Terraform that loses it can neither save its
  * state nor release its lock. So it is asked to stop in time, and nothing is started that late.
  */
-function terraformTime(most: number): number {
+function terraformTime(most: number, least = 15 * 60_000): number {
   const until = Date.parse(process.env.BCL_ACCESS_UNTIL ?? '');
   if (Number.isNaN(until)) return most;
   const left = until - Date.now() - TERRAFORM_GRACE_MS - 60_000;
-  if (left < 15 * 60_000) throw new Error('nothing was started: too little is left of the hour of access this job has. Start it again');
+  if (left < least) throw new Error('nothing was started: too little is left of the hour of access this job has. Start it again');
   return Math.min(most, left);
 }
 
@@ -390,7 +393,7 @@ export async function apply(stateDir: string, env: EnvironmentRecord, opts: { al
       const time = terraformTime(2_400_000);
       await recorded(stateDir, named, 'applying', 'failed', async () => {
         const tf = await terraformReady(stateDir, named, c, gcloud, exec, { deletable });
-        const a = await tf(['apply', '-input=false', '-auto-approve', '-no-color', LOCK], time);
+        const a = await tf(['apply', '-input=false', '-auto-approve', '-no-color', LOCK], terraformTime(time, 0));
         if (a.code !== 0) throw terraformError('apply', a);
         await finish(named, { resources: gcpPlannedResources(named).map((x) => ({ kind: x.kind, name: x.name })) });
       });
@@ -444,7 +447,7 @@ export async function destroy(stateDir: string, env: EnvironmentRecord, opts: { 
     const time = terraformTime(2_400_000);
     await recorded(stateDir, named, 'destroying', 'destroy-failed', async () => {
       const tf = await terraformReady(stateDir, named, c, gcloud, exec, { deletable: true });
-      const d = await tf(['destroy', '-input=false', '-auto-approve', '-no-color', LOCK], time);
+      const d = await tf(['destroy', '-input=false', '-auto-approve', '-no-color', LOCK], terraformTime(time, 0));
       if (d.code !== 0) throw terraformError('destroy', d);
       // The state is empty now. Its older versions describe resources that no longer exist.
       const b = await gcloud(['storage', 'rm', '--recursive', 'gs://' + stateBucket(named)], { timeoutMs: 300_000 });

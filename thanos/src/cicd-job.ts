@@ -368,7 +368,9 @@ export async function createCicdJob(stateDir: string, env: EnvironmentRecord, op
   let present = false;
   let place: TriggerPlace | undefined;
   if (repo) {
-    place = await triggerPlace(env, repo, g, steps);
+    const recorded = before?.cloud === 'gcp' && before.repo === repo ? before.triggerRegion : undefined;
+    // Before the record is written: a lookup that failed must not make the record forget where the triggers are.
+    try { place = await triggerPlace(env, repo, recorded, g, steps); } catch (x) { return { status: 'failed', detail: (x as Error).message, job: before, steps }; }
     present = (await g(['builds', 'triggers', 'describe', n.gcpTrigger, '--region', place.region])).code === 0;
     // --inline-config takes a local file; --build-config is a path inside the repository.
     const common = ['--region', place.region, '--branch-pattern', '^' + escapeRe(branch) + '$', '--inline-config', spec, '--service-account', 'projects/' + env.account + '/serviceAccounts/' + sa];
@@ -403,25 +405,39 @@ interface GcpSetup { g: Gcloud; account: (id: string, use: string) => Promise<st
 
 /** The connection of the company's GitHub organization with Cloud Build: made once in a project and region by a person (docs/it/cloud-access-for-ci-jobs-gcp.md). */
 export const GCP_CONNECTION = 'bcl-fleet';
-interface TriggerPlace { region: string; /** The arguments that name the repository for a new trigger. */ source: string[] }
-const notConnected = (env: EnvironmentRecord, p: TriggerPlace) => p.region === 'global'
+interface TriggerPlace { region: string; /** The arguments that name the repository for a new trigger. */ source: string[]; /** Why the connection was not used although there is one. */ refused?: string }
+const notConnected = (env: EnvironmentRecord, p: TriggerPlace) => p.refused ? ` (${p.refused})` : p.region === 'global'
   ? ` (Cloud Build does not know the repository: the project ${env.account} has no usable connection ${GCP_CONNECTION} in ${env.region}, which a person makes once, and the repository was not connected by hand either)` : '';
 
 /**
  * Where the triggers of a repository go. With the project's connection Thanos links the repository himself, so nobody connects
- * each one by hand. A trigger that exists already for a repository connected by hand stays where it is.
+ * each one by hand. A trigger that exists already for a repository connected by hand stays where it is. Throws when Google does not
+ * say whether something is there.
  */
-async function triggerPlace(env: EnvironmentRecord, repo: string, g: Gcloud, steps: string[]): Promise<TriggerPlace> {
+async function triggerPlace(env: EnvironmentRecord, repo: string, recorded: string | undefined, g: Gcloud, steps: string[]): Promise<TriggerPlace> {
   const [owner = '', name = ''] = repo.split('/');
   const byHand: TriggerPlace = { region: 'global', source: ['--repo-owner', owner, '--repo-name', name] };
-  if ((await g(['builds', 'triggers', 'describe', cicdNames(env).gcpTrigger, '--region', 'global'])).code === 0) return byHand;
+  const there = async (what: string, args: string[]) => {
+    const r = await g(args);
+    if (r.code !== 0 && !/not.?found|may not exist/i.test(r.stderr)) throw new Error(`could not look for ${what}, so no trigger was changed: ${firstLine(r.stderr)}`);
+    return r.code === 0;
+  };
+  if (!recorded && await there('the trigger ' + cicdNames(env).gcpTrigger, ['builds', 'triggers', 'describe', cicdNames(env).gcpTrigger, '--region', 'global'])) return byHand;
   const at = ['--connection', GCP_CONNECTION, '--region', env.region];
-  if ((await g(['builds', 'connections', 'describe', GCP_CONNECTION, '--region', env.region])).code !== 0) return byHand;
+  if (!await there('the Cloud Build connection ' + GCP_CONNECTION, ['builds', 'connections', 'describe', GCP_CONNECTION, '--region', env.region])) {
+    if (recorded) throw new Error(`the Cloud Build connection ${GCP_CONNECTION} in ${env.region}, which the triggers of ${repo} use, is gone. A person makes it again`);
+    return byHand;
+  }
   // Two repositories never get one name: what is left out of the name is in the checksum.
   const id = `${`${owner}-${name}`.toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 50)}-${createHash('sha256').update(repo.toLowerCase()).digest('hex').slice(0, 8)}`;
-  if ((await g(['builds', 'repositories', 'describe', id, ...at])).code !== 0) {
+  if (!await there('the repository ' + repo, ['builds', 'repositories', 'describe', id, ...at])) {
     const c = await g(['builds', 'repositories', 'create', id, ...at, '--remote-uri', `https://github.com/${repo}.git`]);
-    if (c.code !== 0) { steps.push(`could not link ${repo} to the Cloud Build connection ${GCP_CONNECTION}: ${firstLine(c.stderr)}`); return byHand; }
+    if (c.code !== 0) {
+      const refused = `could not link ${repo} to the Cloud Build connection ${GCP_CONNECTION}: ${firstLine(c.stderr)}`;
+      if (recorded) throw new Error(refused);
+      steps.push(refused);
+      return { ...byHand, refused };
+    }
     steps.push(`linked ${repo} to the Cloud Build connection ${GCP_CONNECTION}`);
   }
   return { region: env.region, source: ['--repository', `projects/${env.account}/locations/${env.region}/connections/${GCP_CONNECTION}/repositories/${id}`] };

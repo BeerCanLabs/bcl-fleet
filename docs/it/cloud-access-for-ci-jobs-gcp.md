@@ -35,7 +35,8 @@ gcloud projects remove-iam-policy-binding "$PROJECT" --role roles/editor --forma
   --member "serviceAccount:$NUMBER-compute@developer.gserviceaccount.com"               # an error that there is none is fine
 ```
 
-The two network commands make the one private connection through which every product of the project reaches its database. The last one takes
+The two network commands make the one private connection through which every product of the project reaches its database. (In a project
+whose first product made that connection before this page existed, remove that product last: the others use it.) The last one takes
 Google's default account its wide rights, because Thanos can act as any account of the project.
 
 ## 3. Tell Google to accept GitHub's word
@@ -85,8 +86,9 @@ gcloud builds connections add-iam-policy-binding bcl-fleet --region "$REGION" --
   --member "serviceAccount:$SA" --role roles/cloudbuild.connectionAdmin
 ```
 
-Authorize with a GitHub account of the team, not of one person, that may administer the organization's repositories. Install the app for **all repositories**; with
-chosen ones, somebody adds each new product's repository to the app. Run `describe` again: it must say `COMPLETE`. From then on Thanos links each
+Authorize with a GitHub account of the team, not of one person, that may administer the organization's repositories. Install the app for **all repositories**, or only for the products'
+repositories. With all, Thanos's jobs can link and build any repository of the organization, and perhaps read its code. With chosen ones they reach
+no others, but somebody adds each new product's repository to the app. Run `describe` again: it must say `COMPLETE`. From then on Thanos links each
 product's repository himself. Do this once for each region the products use. The name `bcl-fleet` is fixed.
 
 ## 6. Check it
@@ -108,6 +110,7 @@ serves many repositories, each linked by a command. Not confirmed by them:
 - that these roles are enough. They were chosen from what Thanos's Terraform and commands create. A missing one shows as "permission denied" with its name in the job's output
 - that Google refuses a second private connection in a network, which is why there is one for all
 - the value of `actor_id` when an app starts a job, and the form of `job_workflow_ref` for a tag
+- whether the role on the connection also lets the jobs read the code of repositories the app reaches
 - that the role on the connection alone is enough to link a repository, and that builds of pull requests there still name the number of the pull request
   (`_PR_NUMBER`), without which no preview is made
 - that Cloud Build's own account needs the role in step 5, which it uses to keep the connection's token

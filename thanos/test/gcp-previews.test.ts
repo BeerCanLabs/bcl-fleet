@@ -12,7 +12,7 @@ import { gcpCloudBuild, gcpPullBuild } from '../src/cicd.ts';
 import type { Exec, ExecResult } from '../src/exec.ts';
 import { openPulls } from '../src/pr-post.ts';
 import { listPreviews, previewDown, previewEnv, previewSync, previewUp, setPreviewSettings } from '../src/previews.ts';
-import { apply, destroy } from '../src/provision.ts';
+import { apply, destroy, plan } from '../src/provision.ts';
 import { readDeployment, readInfra, validateEnvironment } from '../src/record.ts';
 import { sharedStore } from '../src/shared-store.ts';
 import { gcpTerraform } from '../templates/gcp.ts';
@@ -38,7 +38,7 @@ function google() {
   const accounts = new Set<string>();
   const builds: object[] = [];
   const calls: string[] = [];
-  const state = { failApply: '', failDestroy: '', failTriggerDelete: false, connected: false, peered: [] as string[] };
+  const state = { failApply: '', failDestroy: '', failTriggerDelete: false, connected: false, peered: [] as string[], unanswered: '', refuseLink: false };
   const linked = new Map<string, string>();
   const where = new Map<string, string>();
   let gen = 0;
@@ -78,6 +78,8 @@ function google() {
     }
     if (a.startsWith('run services describe')) { const s = running.get(args[3]!); return s ? ok(JSON.stringify({ metadata: { labels: s.labels } })) : no('Cannot find service'); }
     if (a.startsWith('run services update')) { const s = running.get(args[3]!)!; s.image = opt('--image'); s.sha = opt('--update-env-vars').slice('BUILD_SHA='.length); return ok(`https://${args[3]}.run.example`); }
+    if (state.unanswered && a.startsWith(state.unanswered)) return no('UNAVAILABLE: 503 try again');
+    if (a.startsWith('builds repositories create') && state.refuseLink) return no('ALREADY_EXISTS: linked under another name');
     if (a.startsWith('services vpc-peerings list')) return ok(JSON.stringify(state.peered.length ? [{ network: 'default', reservedPeeringRanges: state.peered }] : []));
     if (a.startsWith('builds connections describe')) return state.connected ? ok('{}') : no('NOT_FOUND');
     if (a.startsWith('builds repositories describe')) return linked.has(args[3]!) ? ok('{}') : no('NOT_FOUND');
@@ -251,6 +253,43 @@ test('a project has one private connection for databases: a product uses the one
     if (!own) assert.doesNotMatch(tf, /private_services/);
     await destroy(dir, env, real, g.exec);
   }
+});
+
+test('when Google does not answer, nothing about the triggers is changed or forgotten', async () => {
+  const dir = switchedOn(mkdtempSync(join(tmpdir(), 'thanos-gcp-503-')));
+  const g = google();
+  g.state.connected = true;
+  await apply(dir, env, real, g.exec);
+  await setPreviewSettings(dir, 'notes', { enabled: true });
+  await createCicdJob(dir, env, { repo: REPO, ...real }, g.exec);
+  await setPreviewSettings(dir, 'notes', { enabled: false });
+  for (const what of ['builds connections describe', 'builds repositories describe']) {
+    g.state.unanswered = what;
+    const r = await createCicdJob(dir, env, { ...real }, g.exec);
+    assert.equal(r.status, 'failed');
+    assert.match(r.detail, /could not look for .*503/);
+    const kept = (await readCicdJob(dir, 'notes'))!;
+    assert.deepEqual([kept.triggerRegion, kept.buildJob, g.triggers.size], ['us-central1', 'bcl-notes-test-pr', 2]);
+  }
+  g.state.unanswered = '';
+  assert.equal((await createCicdJob(dir, env, { ...real }, g.exec)).status, 'updated');
+  assert.equal(g.triggers.has('bcl-notes-test-pr'), false, 'removed in its region');
+  g.state.connected = false;
+  assert.match((await createCicdJob(dir, env, { ...real }, g.exec)).detail, /is gone/);
+  g.state.unanswered = 'services vpc-peerings list';
+  await assert.rejects(apply(dir, env, real, g.exec), /could not look for a private database connection/);
+  assert.match((await plan(dir, env, g.exec)).notes.join(' '), /private database connection .* assumes that there is none/);
+});
+
+test('a repository Google does not let Thanos link is named with the reason', async () => {
+  const dir = switchedOn(mkdtempSync(join(tmpdir(), 'thanos-gcp-refused-')));
+  const g = google();
+  g.state.connected = g.state.refuseLink = true;
+  await apply(dir, env, real, g.exec);
+  const exec: Exec = async (cmd, args, o) => args.slice(0, 3).join(' ') === 'builds triggers create' ? { code: 1, stdout: '', stderr: 'INVALID_ARGUMENT', missing: false } : g.exec(cmd, args, o);
+  const r = await createCicdJob(dir, env, { repo: REPO, ...real }, exec);
+  assert.equal(r.status, 'failed');
+  assert.match(r.job!.notes!.join(' '), /not created: INVALID_ARGUMENT \(could not link .*linked under another name\)/);
 });
 
 test('in a job Terraform is asked to stop before its access ends, and is not started when too little is left', async () => {
