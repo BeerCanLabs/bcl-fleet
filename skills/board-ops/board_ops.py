@@ -12,7 +12,8 @@ from pathlib import Path
 import fleet_attempts
 import merge_gate
 import qa_gate
-from fleet_github import answer, is_dry
+import rule_change
+from fleet_github import answer, is_dry, may_write, read_all, read_pull, rec, text
 
 HERE = Path(__file__).resolve().parent
 SKILL_ID = "board-ops"
@@ -33,10 +34,29 @@ def _merge_gate(repo, pr, limit=None) -> dict:
     limit = fleet_attempts.check_limit(limit)
     result = merge_gate.run(repo, pr)
     if result["merge"]:
-        attempts = fleet_attempts.read_attempts(repo, pr, limit)
+        # The story it closes, whoever wrote it: a stopped story is not closed by a stranger's pull request either.
+        closes = fleet_attempts.stories_of(read_pull(repo, pr)["body"], repo)
+        attempts = fleet_attempts.read_attempts(repo, pr, limit, story=closes[0] if closes else None)
         if attempts["stopped"]:
             return {"merge": False, "reason": "story_stopped", "head_sha": result["head_sha"], "why": attempts["why"]}
+        refused = _owners_rules(repo, pr)
+        if refused:
+            return {"merge": False, "reason": "owners_rule_changed", "head_sha": result["head_sha"], "refused": refused}
     return result
+
+
+def _owners_rules(repo: str, pr: int) -> list[dict]:
+    """The owner's rules an app's pull request changes (docs/RULE_OWNERS.md), unless a person approved this head."""
+    pull = read_pull(repo, pr)
+    if pull["user"].get("type") != "Bot":
+        return []
+    refused = rule_change.run(repo, pr)["refused"]
+    if refused:
+        for review in read_all(f"/repos/{repo}/pulls/{pull['number']}/reviews"):
+            user = rec(review.get("user"))
+            if review.get("state") == "APPROVED" and review.get("commit_id") == pull["head"] and user.get("type") == "User" and may_write(repo, text(user.get("login"))):
+                return []
+    return refused
 
 
 def merge_gate_tool(arguments: dict, context: dict) -> str:

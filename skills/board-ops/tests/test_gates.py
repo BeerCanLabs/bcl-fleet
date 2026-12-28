@@ -42,6 +42,32 @@ class GateToolTest(unittest.TestCase):
                 got = json.loads(call(board_ops, "board_ops_merge_gate", {"repo": case["repo"], "pr": 7}))
             self.assertEqual((got["merge"], got["reason"]), (failures < 5, reason), got)
 
+    def test_an_apps_change_to_the_owners_rule_waits_for_a_person(self):
+        import base64
+        shared = json.loads((HERE / "fixtures" / "merge_gate.json").read_text(encoding="utf-8"))
+        case = next(c for c in shared["cases"] if c["expect"].get("merge") and c["pr"] == 7)
+        github, repo = {**shared["github"], **case["github"]}, f"/repos/{case['repo']}"
+        env = {"FLEET_REVIEWER_LOGIN": case["reviewer"]} if "reviewer" in case else {}
+        pull, reviews = github[f"{repo}/pulls/7"], f"{repo}/pulls/7/reviews?per_page=100&page=1"
+        head, base = pull["head"]["sha"], pull["base"]["ref"]
+        said = lambda t: {"content": base64.b64encode(t.encode()).decode()}
+
+        def gate(owner: str, author: str = "Bot", approved_by: str | None = None) -> dict:
+            rule = f"<!-- rule-owner: {owner} -->\n# R\n\nsix\n"
+            person = [{"user": {"login": approved_by, "type": "User"}, "state": "APPROVED", "commit_id": head, "submitted_at": "2026-01-01T00:00:00Z", "body": ""}] if approved_by else []
+            answers = {**github, f"{repo}/pulls/7": {**pull, "changed_files": 1, "user": {**pull["user"], "type": author}}, reviews: [*person, *github[reviews]],
+                       f"{repo}/pulls/7/files?per_page=100&page=1": [{"filename": "process/r.md", "status": "modified"}], f"{repo}/compare/{base}...{head}": {"merge_base_commit": {"sha": "c" * 40}},
+                       f"{repo}/contents/process?ref={head}": [{"name": "r.md", "type": "file"}], f"{repo}/contents/process/r.md?ref={'c' * 40}": said(rule), f"{repo}/contents/process/r.md?ref={base}": said(rule),
+                       f"{repo}/contents/process/r.md?ref={head}": said(rule.replace("six", "ten")), f"{repo}/collaborators/dev/permission": {"permission": "write"}, f"{repo}/collaborators/stranger/permission": {"permission": "read"}}
+            with FakeGitHub(answers, env):
+                return json.loads(call(board_ops, "board_ops_merge_gate", {"repo": case["repo"], "pr": 7}))
+        self.assertTrue(gate("agent")["merge"])
+        got = gate("dale")
+        self.assertEqual((got["merge"], got["reason"], got["refused"][0]["section"]), (False, "owners_rule_changed", "R"), got)
+        self.assertFalse(gate("dale", approved_by="stranger")["merge"])
+        self.assertTrue(gate("dale", approved_by="dev")["merge"])
+        self.assertTrue(gate("dale", author="User")["merge"], "a person's own pull request")
+
     def test_the_caller_cannot_state_the_facts(self):
         shared = json.loads((HERE / "fixtures" / "merge_gate.json").read_text(encoding="utf-8"))
         case = next(c for c in shared["cases"] if c["name"] == "a required check failed")

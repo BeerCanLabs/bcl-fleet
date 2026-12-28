@@ -201,8 +201,10 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
         lost = {m["id"] for m in merged if m.get("late") and len(m["kept_by"]) < need} if outcome != "review_error" and late_needs_vote(config, prior) else set()
         shown = [{**f, "open": False, "dropped": True} if f["id"] in lost else f for f in every_late if f["id"] not in questioned]
         text = write(done, reviews, list(merged), list(ballots), reason, shown, carried)
+        # The next round's jurors check these, so they need the words too.
+        kept_full = [{**k, **{t: m[t] for t in ("finding", "suggested_fix") if t in m}} for k, m in zip(brief(kept), kept)]
         asked = [{**q, "finding": m["finding"]} for q, m in zip(brief(questions), questions)]
-        return {"outcome": outcome, "kind": kind, "send_backs": send_backs, "kept": brief(kept), "open_questions": asked + carried,
+        return {"outcome": outcome, "kind": kind, "send_backs": send_backs, "kept": kept_full, "open_questions": asked + carried,
                 "late_blockers": shown, "report": text, **why}
 
     count = config["juror_count"]

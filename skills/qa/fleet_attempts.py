@@ -15,7 +15,7 @@ from fleet_markers import format_marker, is_int, one_line, parse_qa_result, pars
 DEFAULT_LIMIT = 5
 KINDS = (("review", "review send-back"), ("qa", "QA failure"), ("juror", "juror error"))
 #: GitHub's own closing forms: #1, owner/name#1 and the issue's address.
-_CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+(?:https://[^\s/]+/([\w.-]+/[\w.-]+)/issues/|([\w.-]+/[\w.-]+)?#)([1-9][0-9]*)\b", re.IGNORECASE)
+_CLOSES = re.compile(r"\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+(?:https://[^\s/]+/([\w.-]+/[\w.-]+)/issues/|([\w.-]+/[\w.-]+)?#)([1-9][0-9]*)\b", re.IGNORECASE)
 
 
 def why(by: dict, limit: int) -> str:
@@ -25,17 +25,18 @@ def why(by: dict, limit: int) -> str:
 
 def count(events: list[dict], limit: int) -> dict:
     """`events` in time order: {kind: review|qa|juror, id?} for a failure, {kind: comment, team} for a comment,
-    {kind: stop} for the record that the story stopped.
+    {kind: stop} for the record that the story stopped, whatever its limit was then.
 
     The same id counts once. A stopped story starts again only with a comment from the team; before it stops, no
-    comment changes the count. A recorded stop holds also when the product has raised its limit since.
+    comment changes the count. When the product has raised its limit since a recorded stop, the story goes on with its count, and the
+    team's next comment still restarts it until another attempt has failed.
     """
     by = {k: 0 for k, _ in KINDS}
     seen: set[str] = set()
     recorded = False
     for e in events:
         if e["kind"] == "stop":
-            recorded = True
+            recorded = sum(by.values()) > 0  # One posted after the restart it came before says nothing new.
         elif e["kind"] == "comment":
             if e.get("team") and (recorded or sum(by.values()) >= limit):
                 by, seen, recorded = {k: 0 for k in by}, set(), False
@@ -43,30 +44,37 @@ def count(events: list[dict], limit: int) -> dict:
             if e.get("id") is not None:
                 seen.add(e["id"])
             by[e["kind"]] += 1
+            recorded = False
     failed = sum(by.values())
     return {"failed_attempts": failed, "limit": limit, "by": by, "stopped": failed >= limit, **({"why": why(by, limit)} if failed >= limit else {})}
 
 
-def story_of(body: str, repo: str) -> int | None:
-    """The story of this repo a pull request closes, from its `Closes #<story>` line."""
-    for found in _CLOSES.finditer(body):
-        if same_login(found.group(1) or found.group(2) or repo, repo):
-            return int(found.group(3))
-    return None
+_NOT_SAID = re.compile(r"<!--.*?(?:-->|\Z)|^[ \t]*(```|~~~).*?(?:^[ \t]*\1|\Z)|`[^`\n]*`", re.DOTALL | re.MULTILINE)
+
+
+def stories_of(body: str, repo: str) -> list[int]:
+    """The stories of this repo a pull request closes. One named with `Closes`, as process/workflow.md step 8 says, comes first."""
+    found = [(not m.group(1).lower().startswith("close"), int(m.group(4))) for m in _CLOSES.finditer(_NOT_SAID.sub(" ", body)) if same_login(m.group(2) or m.group(3) or repo, repo)]
+    return list(dict.fromkeys(n for _, n in sorted(found, key=lambda f: f[0])))
 
 
 def _pulls_of(repo: str, story: int, trusted) -> list[int]:
     """The story's pull requests, so a new pull request does not start a new count.
 
-    Those by an app or a person who may write to the repo that name the story and close no other one: taking the closing
-    line out later does not take the failures away. A stranger's pull request never joins the story.
+    Those by an app or a person who may write to the repo that close the story, or that close none and name it, or named
+    it once: taking the line out later does not take the failures away. A stranger's pull request never joins, and a
+    mention in someone else's comment does not make one join.
     """
     out = []
     for e in read_all(f"/repos/{repo}/issues/{story}/timeline"):
         issue = rec(rec(e.get("source")).get("issue"))
         if e.get("event") != "cross-referenced" or not isinstance(issue.get("pull_request"), dict) or not is_int(issue.get("number")):
             continue
-        if same_login(text(rec(issue.get("repository")).get("full_name")), repo) and story_of(text(issue.get("body")), repo) in (story, None) and trusted(rec(issue.get("user"))):
+        if not same_login(text(rec(issue.get("repository")).get("full_name")), repo) or not trusted(rec(issue.get("user"))):
+            continue
+        body, stories = text(issue.get("body")), stories_of(text(issue.get("body")), repo)
+        by_author = same_login(text(rec(e.get("actor")).get("login")), text(rec(issue.get("user")).get("login")))
+        if story in stories or (not stories and (by_author or re.search(rf"(?:#|/issues/){story}\b", body))):
             out.append(int(issue["number"]))
     return out
 
@@ -86,6 +94,11 @@ def failure_of(body: str, pr: int) -> dict | None:
     if result and result["pr"] == pr and result["overall"] == "fail":
         return {"kind": "qa", "id": qa_id(pr, result["head_sha"])}
     return None
+
+
+def _was_last(body: str) -> bool:
+    """Whether the record of a failure says that it stopped the story."""
+    return rec(parse_verdict(body)).get("outcome") == "close_rethink" or rec(parse_qa_result(body)).get("stopped") is True
 
 
 def qa_id(pr: int, head_sha: str) -> str:
@@ -119,10 +132,12 @@ def read_attempts(repo, pr, limit=None, pending: dict | None = None, story: int 
         return allowed.get(who, False)
 
     pull = read_pull(repo, pr)
-    named = story_of(pull["body"], repo) if trusted(pull["user"]) else None
-    if story is not None and named not in (None, story):
-        raise GateReadError("story_mismatch", f"The pull request closes story #{named}, not #{int(story)}.")
-    story = named if story is None else int(story)
+    named = stories_of(pull["body"], repo)
+    if story is not None and named and story not in named:
+        raise GateReadError("story_mismatch", f"The pull request closes story #{named[0]}, not #{int(story)}.")
+    # A stranger's pull request does not join a story by naming it; a caller that knows the story may still ask for it.
+    joins = named if trusted(pull["user"]) else []
+    story = int(story) if story is not None else joins[0] if joins else None
     pulls = sorted({pull["number"], *(_pulls_of(repo, story, trusted) if story else [])})
     posts: list[tuple[str, int, dict]] = []
     for number in pulls:
@@ -137,11 +152,11 @@ def read_attempts(repo, pr, limit=None, pending: dict | None = None, story: int 
     for at, number, post in sorted(posts, key=lambda p: p[0]):
         user, body = rec(post.get("user")), text(post.get("body"))
         failure = failure_of(body, number) if number else None
-        stop = read_marker(body, "fleet-story-stopped") is not None
+        stop = read_marker(body, "fleet-story-stopped") is not None or (failure is not None and _was_last(body))
         if failure or stop:
             if trusted(user):
                 agents.add(text(user.get("login")).lower())
-                events.append(failure or {"kind": "stop"})
+                events += ([failure] if failure else []) + ([{"kind": "stop"}] if stop else [])
         elif body.strip() and "submitted_at" not in post and user.get("type") == "User" and not post.get("performed_via_github_app") and "<!-- fleet-" not in body:
             comments.append((len(events), user))
     # An agent that uses a plain account is known by the records it posts, and its comments never restart a story.
@@ -150,7 +165,7 @@ def read_attempts(repo, pr, limit=None, pending: dict | None = None, story: int 
             events.insert(where, {"kind": "comment", "team": True})
     if pending:
         events.append(pending)
-    alone = {} if story else {"warning": "The pull request names no story it closes, so only its own failures are counted."}
+    alone = {} if story else {"warning": "No story counts with this pull request: it closes none, or its author may not write to the repo. Only its own failures are counted."}
     return {"story": story, "pr": pull["number"], "pulls": pulls, **count(events, limit), **alone}
 
 
@@ -171,9 +186,9 @@ def run(repo, pr, limit=None) -> dict:
     return {**attempts, **stop_comment(attempts)}
 
 
-def qa_comment(result: dict) -> str:
+def qa_comment(result: dict, stopped: bool = False) -> str:
     """The comment that records a failed qa-result, for the count."""
     failing = [c for c in result["criteria"] if c["result"] == "fail"]
     lines = [f"QA failed on `{result['head_sha']}`.", "", *(f"- {one_line(c['id'])}: {one_line(c['criterion'])}" for c in failing)]
-    record = {"v": 1, "pr": int(result["pr"]), "story": int(result["story"]), "head_sha": result["head_sha"], "overall": "fail", "failing": len(failing)}
+    record = {"v": 1, "pr": int(result["pr"]), "story": int(result["story"]), "head_sha": result["head_sha"], "overall": "fail", "failing": len(failing), **({"stopped": True} if stopped else {})}
     return with_marker("\n".join(lines), format_marker("fleet-qa-result", record))

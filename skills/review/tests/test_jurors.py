@@ -3,6 +3,7 @@ import json
 import re
 import time
 import unittest
+from pathlib import Path
 
 import jurors
 import review
@@ -115,10 +116,34 @@ class RoundTest(unittest.TestCase):
         self.assertIn("finding_out_of_scope", got["reviews"][0]["reason"])
         self.assertEqual(run(repo(posts), nothing)[0]["error"], "input_invalid", "round 2 needs what round 1 kept")
 
-    def test_when_github_cannot_compare_every_line_is_named(self):
-        gone = {f"/repos/{REPO}/compare/{BEFORE}...{HEAD}": {"$status": 404}}
-        got, _ = run(repo([(REV, verdict("send_back", 1))], **gone), nothing, previous_kept=[])
-        self.assertEqual(got["changed_lines"], {"src/a.py": "2-3, 5"})
+    def test_when_github_cannot_say_what_changed_every_line_is_named(self):
+        for answer in ({"$status": 404}, {"status": "diverged", "files": []}, {"status": "behind", "files": []}):
+            got, _ = run(repo([(REV, verdict("send_back", 1))], **{f"/repos/{REPO}/compare/{BEFORE}...{HEAD}": answer}), nothing, previous_kept=[])
+            self.assertEqual(got["changed_lines"], {"src/a.py": "2-3, 5"}, answer)
+
+    def test_what_the_tally_kept_tells_the_next_jurors_what_was_wrong(self):
+        kept = json.loads((Path(__file__).parent / "fixtures" / "kept_by_tally.json").read_text(encoding="utf-8"))
+        _, factory = run(repo([(REV, verdict("send_back", 1))]), nothing, previous_kept=kept)
+        for started in factory.started:
+            self.assertIn("adds the numbers wrongly", started["prompt"])
+        got, factory = run(repo([(REV, verdict("send_back", 1))]), nothing, previous_kept=[{k: v for k, v in kept[0].items() if k != "finding"}])
+        self.assertEqual((got["error"], factory.started), ("input_invalid", []))
+
+    def test_a_slow_start_is_one_run_and_not_started_again(self):
+        with FakeGitHub(repo(), {"FLEET_REVIEWER_LOGIN": REV["login"]}), FakeFactory(nothing) as factory:
+            factory.start_seconds = 0.6
+            got = json.loads(review.run_jurors({"repo": REPO, "pr": PR, "config": {"juror_timeout_seconds": 5}}, {}))
+        self.assertEqual((got["outcome"], got["started"], len(factory.started)), ("answered", 3, 3))
+
+    def test_paid_runs_are_counted_whatever_comes_of_them(self):
+        long = {"findings": [{**BUG, "finding": f"{n} " + "x" * 900} for n in range(8)]}
+        got, _ = run(repo(), lambda p, m, n: (0, long))
+        self.assertEqual((got["outcome"], got["started"], [(r["status"], r["findings"]) for r in got["reviews"]]), ("answers_too_large", 3, [("invalid", [])] * 3))
+        answers = repo()
+        now = answers[f"/repos/{REPO}/pulls/{PR}"]
+        answers[f"/repos/{REPO}/pulls/{PR}"] = {"$then": [now, now, {**now, "head": {"sha": BEFORE}}]}
+        got, _ = run(answers, nothing)
+        self.assertEqual((got["outcome"], got["started"], "reviews" in got), ("head_moved", 3, False))
 
     def test_a_vote_on_nits_alone_starts_nobody(self):
         got, factory = run(repo(), nothing, stage="vote", head_sha=HEAD, voter_list=[{"id": "m1", **BUG, "severity": "nit"}])
@@ -183,6 +208,22 @@ class RoundTest(unittest.TestCase):
         self.assertEqual((got["outcome"], got["parts"]), ("answered", 2), got)
         self.assertEqual([sorted(v["finding_id"] for v in b["votes"]) for b in got["ballots"]], [["m1", "m2"]] * 3)
 
+    def test_many_findings_are_voted_on_in_shares_that_fit(self):
+        answers, _ = self.long_change()
+        ballot = [{"id": f"m{n}", **BUG, "line": n + 1, "finding": f"{n} " + "y" * 600} for n in range(25)]
+        got, factory = run(answers, lambda p, m, n: (0, {"votes": [{"finding_id": i, "vote": "keep"} for i in re.findall(r'"id": "(m\d+)"', p)]}), stage="vote", head_sha=HEAD, voter_list=ballot)
+        self.assertEqual(got["outcome"], "answered", got)
+        self.assertEqual([sorted(v["finding_id"] for v in b["votes"]) for b in got["ballots"]], [sorted(m["id"] for m in ballot)] * 3)
+        self.assertLessEqual(max(len(r["prompt"]) for r in factory.started), jurors.MAX_PROMPT_CHARS)
+
+    def test_long_text_cannot_buy_runs_without_end(self):
+        answers, _ = self.long_change()
+        answers[f"/repos/{REPO}/pulls/{PR}"]["body"] += "\n" + "z" * 11_000
+        got, factory = run(answers, nothing)
+        self.assertEqual((got["outcome"], factory.started), ("needs_split", []))
+        got, factory = run(answers, nothing, stage="vote", head_sha=HEAD, voter_list=[{"id": f"m{n}", **BUG, "finding": "w" * 19_000} for n in range(2)])
+        self.assertEqual((got["outcome"], [b["status"] for b in got["ballots"]], factory.started), ("needs_split", ["invalid"] * 3, []), "a failed vote is counted")
+
     def test_a_change_that_does_not_fit_is_never_cut(self):
         big = "@@ -0,0 +1,1 @@\n+" + "x" * 25_000
         for answers, config in ((repo(patch=big), {}), (repo(), {"diff_split_limit_bytes": 20})):
@@ -213,6 +254,11 @@ class RoundTest(unittest.TestCase):
 
 
 class PatchTest(unittest.TestCase):
+    def test_a_finding_goes_to_the_part_that_shows_its_line(self):
+        parts = [[{"file": "a", "lines": (1, 143)}], [{"file": "a", "lines": (143, 285)}], [{"file": "b", "lines": (1, 1)}]]
+        at = lambda file, line: jurors.part_of({"file": file, "line": line}, parts)
+        self.assertEqual([at("a", 142), at("a", 143), at("a", 285), at("a", 900), at("b", 1), at("c", 1)], [0, 1, 1, 0, 2, 0])
+
     def test_a_long_hunk_is_cut_between_lines_and_keeps_its_line_numbers(self):
         rows = [("-old " if n % 7 == 0 else " same " if n % 5 == 0 else "+new ") + f"{n:05} " + "x" * 20 for n in range(1500)]
         patch = "\n".join([f"@@ -10,{sum(r[0] in '- ' for r in rows)} +20,{sum(r[0] in '+ ' for r in rows)} @@ def f():", *rows, "\\ No newline at end of file"])
@@ -224,7 +270,7 @@ class PatchTest(unittest.TestCase):
 
     def test_changed_lines(self):
         self.assertEqual(jurors.changed_lines(PATCH), [2, 3, 5])
-        self.assertEqual(jurors.changed_lines("@@ -1,3 +1,2 @@\n a\n-b\n c\n\\ No newline at end of file"), [2])
+        self.assertEqual(jurors.changed_lines("@@ -1,3 +1,2 @@\n a\n-b\n c\n\\ No newline at end of file"), [1, 2])
         self.assertEqual(jurors.changed_lines("@@ -1 +1 @@\n-a\n+b\n@@ -10,0 +11,2 @@\n+++c\n+d"), [1, 11, 12])
         self.assertEqual(jurors.ranges([9, 4, 5, 6, 5]), "4-6, 9")
 

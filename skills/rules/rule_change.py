@@ -1,25 +1,43 @@
 """Whether an agent may make a change to the rule files, read from GitHub (docs/RULE_OWNERS.md)."""
 from __future__ import annotations
 
-from fleet_github import REPO, GateReadError, read, read_file, read_pull, rec, segment, text
+from fleet_github import REPO, GateReadError, read, read_all, read_file, read_pull, rec, segment, text
 from fleet_markers import is_sha
 from rule_sections import refused_changes
 
-#: What the markers mean is the owner's own rule.
-ALWAYS_OWNER = "docs/RULE_OWNERS.md"
+#: What the markers mean, and the code that reads them and makes the sheets, are the owner's.
+ALWAYS_OWNER = ("docs/RULE_OWNERS.md", "scripts/rule-sheets.py", "scripts/test/rule-sheets.test.ts")
+GUARD = "skills/rules/"
+#: Made from process/ by scripts/rule-sheets.py. A test in CI fails when one is not what process/ says.
+MADE = "skills/rules/sheets/"
 #: GitHub lists at most this many files in a comparison.
 MAX_COMPARED_FILES = 300
 
 
 def is_rule_file(path: str) -> bool:
-    return path.startswith("process/") or path == ALWAYS_OWNER
+    return path.startswith("process/") or _always_owner(path)
 
 
-def _contents(repo: str, path: str, ref: str) -> str:
-    said = read_file(f"/repos/{repo}/contents/{'/'.join(segment(p) for p in path.split('/'))}?ref={ref}")
-    if said is None:
+def _always_owner(path: str) -> bool:
+    return path in ALWAYS_OWNER or (path.startswith(GUARD) and not path.startswith(MADE))
+
+
+def _path(path: str) -> str:
+    return "/".join(segment(p) for p in path.split("/"))
+
+
+def _contents(repo: str, path: str, ref: str, missing: bool = False) -> str | None:
+    said = read_file(f"/repos/{repo}/contents/{_path(path)}?ref={ref}")
+    if said is None and not missing:
         raise GateReadError("incomplete_diff", f"{path} could not be read at {ref[:12]}")
     return said
+
+
+def _is_plain_file(repo: str, path: str, ref: str) -> bool:
+    """GitHub answers a link with the text of the file it leads to, which anyone could change later."""
+    folder, _, name = path.rpartition("/")
+    listed = read(f"/repos/{repo}/contents/{_path(folder)}?ref={ref}")
+    return any(rec(f).get("name") == name and rec(f).get("type") == "file" for f in (listed if isinstance(listed, list) else []))
 
 
 def run(repo, pr=None, branch=None) -> dict:
@@ -35,19 +53,32 @@ def run(repo, pr=None, branch=None) -> dict:
         head = text(rec(rec(read(f"/repos/{repo}/branches/{segment(branch)}")).get("commit")).get("sha"))
     if not base or not is_sha(head):
         raise GateReadError("github_failed", f"GitHub's answer for {repo} is incomplete")
-    compared = rec(read(f"/repos/{repo}/compare/{segment(base)}...{head}"))
-    start, files = text(rec(compared.get("merge_base_commit")).get("sha")), compared.get("files")
-    if not is_sha(start) or not isinstance(files, list) or len(files) >= MAX_COMPARED_FILES:
-        raise GateReadError("incomplete_diff", "GitHub did not list every changed file")
+    if pr is not None:
+        files = read_all(f"/repos/{repo}/pulls/{int(pr)}/files")
+        if len(files) != pull["changed_files"]:
+            raise GateReadError("incomplete_diff", "GitHub did not list every changed file")
+    if pr is None or any(is_rule_file(text(f.get(k))) for f in files for k in ("filename", "previous_filename")):
+        compared = rec(read(f"/repos/{repo}/compare/{segment(base)}...{head}"))
+        start = text(rec(compared.get("merge_base_commit")).get("sha"))
+        if not is_sha(start):
+            raise GateReadError("github_failed", "GitHub did not say where the branch starts")
+        if pr is None:
+            files = compared.get("files")
+            if not isinstance(files, list) or len(files) >= MAX_COMPARED_FILES:
+                raise GateReadError("incomplete_diff", "GitHub did not list every changed file")
     checked, refused = [], []
     for f in map(rec, files):
-        path, before = text(f.get("filename")), text(f.get("previous_filename"))
-        for name, old, new in ((before, True, False), (path, f.get("status") not in ("added", "renamed", "copied"), f.get("status") != "removed")):
-            if not name or not is_rule_file(name) or (name == before and f.get("status") != "renamed"):
+        path, before, status = text(f.get("filename")), text(f.get("previous_filename")), f.get("status")
+        moved = [(before, True, False)] if status == "renamed" and before else []
+        for name, old, new in (*moved, (path, status not in ("added", "renamed", "copied"), status != "removed")):
+            if not is_rule_file(name):
                 continue
             checked.append(name)
-            if name == ALWAYS_OWNER:
-                refused.append({"file": name, "section": "(the whole file)", "why": "what the owner markers mean is the owner's"})
+            if _always_owner(name):
+                refused.append({"file": name, "section": "(the whole file)", "why": "what the owner markers mean, and the code that checks them, are the owner's"})
+            elif new and not _is_plain_file(repo, name, head):
+                refused.append({"file": name, "section": "(the whole file)", "why": "a rule file must be a plain file, not a link"})
             else:
-                refused += refused_changes(_contents(repo, name, start) if old else None, _contents(repo, name, head) if new else None, name)
+                refused += refused_changes(_contents(repo, name, start) if old else None, _contents(repo, name, head) if new else None, name,
+                                           _contents(repo, name, segment(base), missing=True))
     return {"allowed": not refused, "head_sha": head, "checked": checked, "refused": refused}

@@ -1,6 +1,7 @@
 """The tally tools as an agent calls them."""
 import json
 import unittest
+from pathlib import Path
 
 import fleet_markers
 import tally
@@ -129,6 +130,14 @@ class TallyToolTest(unittest.TestCase):
     def test_no_findings_need_no_vote(self):
         got = votes(reviews=reviews([], [], []))
         self.assertEqual((got["outcome"], got["kind"]), ("approve", "no_findings"))
+
+    def test_what_was_kept_goes_to_the_next_jurors_with_its_words(self):
+        """skills/review/tests/test_jurors.py gives this same file to the next round's jurors."""
+        got = votes(reviews=reviews([finding("bug", "adds the numbers wrongly", suggested_fix="use +")], [], []), ballots=ballots(["m1"]))
+        path = Path(__file__).resolve().parents[2] / "review" / "tests" / "fixtures" / "kept_by_tally.json"
+        self.assertEqual((got["kept"][0]["finding"], got["kept"][0]["suggested_fix"]), ("adds the numbers wrongly", "use +"))
+        if path.is_file():  # Not in the packaged skill.
+            self.assertEqual(got["kept"], json.loads(path.read_text(encoding="utf-8")))
 
     def test_nits_alone_are_not_voted_on(self):
         nits = reviews([finding("nit", "rename it")], [finding("nit", "add a comma")], [])

@@ -142,7 +142,7 @@ flowchart TD
     criteria listed. A UX verdict is not a Rev send-back.
 
 ### Merge to demo
-<!-- rule-for: flow, rev, thanos -->
+<!-- rule-for: flow, cody, rev, thanos -->
 
 13. **Merge.** On a clean verdict and green required checks on the same head SHA, Flo merges at that SHA. Open
     owner questions do not block the merge; they wait on the digest for a person. A

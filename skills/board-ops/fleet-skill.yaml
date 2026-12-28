@@ -1,12 +1,12 @@
 id: board-ops
-version: 0.3.0
+version: 0.4.0
 summary: Phase issue lifecycle and card moves on the product's board. Every item's column matches its real state. Never edits board views.
 needs:
   access:
     # The gates only read: contents, pull_requests, checks and statuses.
     github: { permissions: { issues: write, organization_projects: write, contents: read, pull_requests: read, checks: read, statuses: read } }
 tools:
-  board_ops_merge_gate: { inputs: { required: [repo, pr], optional: [max_retry_loops, dryRun] }, outputs: { required: [ok, merge, reason, head_sha], optional: [why, approved_by, not_green, accepted_late_blockers] } }
+  board_ops_merge_gate: { inputs: { required: [repo, pr], optional: [max_retry_loops, dryRun] }, outputs: { required: [ok, merge, reason, head_sha], optional: [why, refused, approved_by, not_green, accepted_late_blockers] } }
   board_ops_qa_gate:    { inputs: { required: [result], optional: [max_retry_loops, dryRun] }, outputs: { required: [ok, action], optional: [story, repo, pr, head_sha, failing_criteria, failed_attempts, limit, why, comment, reason, errors] } }
   board_ops_attempts:   { inputs: { required: [repo, pr], optional: [max_retry_loops, dryRun] }, outputs: { required: [ok, story, pr, pulls, failed_attempts, limit, by, stopped], optional: [why, comment, warning] } }
 actions:
@@ -16,13 +16,16 @@ actions:
   close-phase:   { inputs: { required: [phase_issue] }, outputs: { required: [carried_over] } }
 rules:
   - merge only when board_ops_merge_gate answers merge true, and only at the head_sha it returns; ok false means nothing was decided, so do not merge
+  - reason owners_rule_changed means the pull request changes a rule only a person may change (docs/RULE_OWNERS.md); send it back to Cody to take that part out, and put the wanted change to the owner as a decision brief
   - the merge gate reads the author, the approval, the verdict record, the head and the required checks from GitHub; it takes no claim about them
   - 'reason late_blocker_to_fix means a blocker found late is still in this head: the pull request goes back to Cody like any send-back (process/severity-rubric.md). Never ask a person to decide on it and never wait for one'
   - 'on a pr-comment whose first line is "late blocker: accept", call board_ops_merge_gate. Reason late_blocker_accepted means every late blocker of this head was accepted: hand the pull request to Rev again at once (review-requested) with accepted_late_blockers unchanged. Never write that comment yourself'
   - the reviewer it accepts is FLEET_REVIEWER_LOGIN (instance setting) or review.reviewer_login in sdlc.yaml on the default branch; with neither it holds
   - gate every qa-result with board_ops_qa_gate before moving a story to review; when it returns a comment, post it on the pull request unchanged, because the count of failed attempts reads its last line
   - call board_ops_attempts before you hand a story to Cody, Tessa or Rev again. When stopped is true, post its comment once, add the blocked label and start no agent on that story. Other stories go on (process/review-loop.md, "When a story stops")
-  - on a pr-comment for a stopped story, call board_ops_attempts again; go on only when stopped is false. It decides whose comment restarts a story, not you
+  - pass the product's resolved review.max_retry_loops as max_retry_loops to all three tools; without it they use 5
+  - after a round report of Rev with close_rethink or review_error, call board_ops_attempts and post its comment when stopped is true. After stop-story from board_ops_qa_gate its own comment is enough
+  - on a pr-comment for a stopped story, call board_ops_attempts again; go on only when stopped is false, and take the blocked label off then. It decides whose comment restarts a story, not you
   - one phase issue per phase; status moves in progress -> In Review -> Done (status option names are the adopter's board; never renamed)
   - every epic and story is a board item; its column is one of Not Ready, Ready, In Progress, In Review, Done, mapped to the adopter's names
   - during a run, every item's board column matches its real state (process/work-online.md)

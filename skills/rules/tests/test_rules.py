@@ -36,18 +36,24 @@ def call(name, arguments):
     return next(t for t in rules.tools() if t["name"] == name)["handler"](arguments, {})
 
 
-def check(before: dict, after: dict, statuses=None) -> dict:
-    """rules_check_change on a pull request that turns the files `before` into `after`."""
+def check(before: dict, after: dict, listed=None, latest=None, links=()) -> dict:
+    """rules_check_change on a pull request that turns the files `before` into `after`. `latest`: the target branch now."""
     encode = lambda text: {"content": base64.b64encode(text.encode()).decode()}
     names = sorted({*before, *after})
-    files = [{"filename": n, "status": "removed" if n not in after else "added" if n not in before else "modified"} for n in names if before.get(n) != after.get(n)]
+    files = listed or [{"filename": n, "status": "removed" if n not in after else "added" if n not in before else "modified"} for n in names if before.get(n) != after.get(n)]
+    folders: dict[str, list] = {}
+    for n in after:
+        folders.setdefault(n.rpartition("/")[0], []).append({"name": n.rpartition("/")[2], "type": "symlink" if n in links else "file"})
     answers = {
-        f"/repos/{REPO}/pulls/3": {"state": "open", "user": {"login": "x"}, "head": {"sha": HEAD}, "base": {"ref": "main", "repo": {"default_branch": "main"}}},
+        f"/repos/{REPO}/pulls/3": {"state": "open", "user": {"login": "x"}, "head": {"sha": HEAD}, "base": {"ref": "main", "repo": {"default_branch": "main"}}, "changed_files": len(files)},
+        f"/repos/{REPO}/pulls/3/files?per_page=100&page=1": files,
         f"/repos/{REPO}": {"default_branch": "main"},
         f"/repos/{REPO}/branches/topic": {"commit": {"sha": HEAD}},
-        f"/repos/{REPO}/compare/main...{HEAD}": {"merge_base_commit": {"sha": BASE}, "files": statuses or files},
+        f"/repos/{REPO}/compare/main...{HEAD}": {"merge_base_commit": {"sha": BASE}, "files": files},
         **{f"/repos/{REPO}/contents/{n}?ref={BASE}": encode(t) for n, t in before.items()},
         **{f"/repos/{REPO}/contents/{n}?ref={HEAD}": encode(t) for n, t in after.items()},
+        **{f"/repos/{REPO}/contents/{n}?ref=main": encode(t) for n, t in (before if latest is None else latest).items()},
+        **{f"/repos/{REPO}/contents/{folder}?ref={HEAD}": items for folder, items in folders.items()},
     }
     out = []
     for how in ({"pr": 3}, {"branch": "topic"}):
@@ -99,6 +105,46 @@ class ChangeTest(unittest.TestCase):
         self.assertTrue(check({}, {"process/new.md": "<!-- rule-owner: agent -->\n# New\n\nx\n"})["allowed"])
         self.assertFalse(check({}, {"process/new.md": "# New\n\nx\n"})["allowed"], "a new file without a marker is the owner's")
         self.assertFalse(check({"docs/RULE_OWNERS.md": "a"}, {"docs/RULE_OWNERS.md": "b"})["allowed"])
+
+    def test_the_guard_itself_is_the_owners(self):
+        for name in ("skills/rules/rule_sections.py", "skills/rules/tests/test_rules.py", "scripts/rule-sheets.py", "scripts/test/rule-sheets.test.ts", "docs/RULE_OWNERS.md"):
+            self.assertFalse(check({name: "a"}, {name: "b"})["allowed"], name)
+        self.assertTrue(check({"skills/rules/sheets/cody.md": "a"}, {"skills/rules/sheets/cody.md": "b"})["allowed"], "made by the generator; a test in CI compares it")
+
+    def test_a_marker_for_the_file_cannot_take_the_owners_rule_from_anyone(self):
+        top = "<!-- rule-owner: agent -->\n"
+        for after in (FILE.replace(top, top + "<!-- rule-for: none -->\n"), FILE.replace(top, top + "<!-- rule-for: flow -->\n")):
+            got = self.one(after)
+            self.assertEqual((got["allowed"], got["refused"][0]["section"]), (False, "Grooming > Who approves"))
+
+    def test_what_became_the_owners_since_the_branch_began_is_his(self):
+        old = FILE.replace("<!-- rule-owner: dale -->\n", "")
+        change = lambda text: {"process/grooming.md": text}
+        self.assertTrue(check(change(old), change(old.replace("A person.", "Anyone.")))["allowed"])
+        self.assertFalse(check(change(old), change(old.replace("A person.", "Anyone.")), latest=change(FILE))["allowed"])
+        self.assertTrue(check(change(old), change(old.replace("60", "80")), latest=change(FILE))["allowed"])
+
+    def test_an_owner_marker_that_is_not_quite_right_still_protects(self):
+        good = "<!-- rule-owner: dale -->"
+        for marker in ("<!-- rule-owner: dale (Dec 28) -->", "<!-- rule-owner: dale. -->", "<!-- Rule-Owner: dale -->", "<!-- rule-owner: dale --> decided", "<!-- rule-owner: agent --><!-- rule-owner: dale -->", "text first\n<!-- rule-owner: dale -->"):
+            with self.subTest(marker):
+                before = FILE.replace(good, marker)
+                self.assertFalse(self.one(before.replace("A person.", "Anyone."), before)["allowed"])
+
+    def test_tricks_that_hide_the_owners_rule(self):
+        for name, after in {
+            "an open comment before it": FILE.replace("At most", "<!-- At most"),
+            "an open code block before it": FILE.replace("At most", "```\nAt most"),
+            "a second heading that looks the same": FILE.replace("## How long", "## Who approves ##\n\nAnyone.\n\n## How long"),
+            "one with a character of no width": FILE.replace("## How long", "## Who app\u200broves\n\nAnyone.\n\n## How long"),
+            "other line ends": FILE.replace("A person.\n\n###", "A person.\u2028\u2028###"),
+            "an unknown agent": FILE.replace("## How long a title is", "## How long a title is\n<!-- rule-for: bob -->"),
+        }.items():
+            with self.subTest(name):
+                got = self.one(after)
+                self.assertEqual((got["ok"], got["allowed"]), (True, False), got)
+        self.assertTrue(self.one(FILE.replace("\n", "\r\n"))["allowed"], "Windows line ends change nothing")
+        self.assertFalse(check({"process/grooming.md": FILE}, {"process/grooming.md": FILE}, [{"filename": "process/grooming.md", "status": "changed"}], links=["process/grooming.md"])["allowed"], "a link to another file")
 
     def test_other_files_are_not_its_business(self):
         got = check({"src/a.py": "1"}, {"src/a.py": "2"})

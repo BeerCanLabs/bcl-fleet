@@ -117,7 +117,7 @@ before phase planning.
 
 ## Parallel-build naming consistency
 <!-- rule-owner: agent -->
-<!-- rule-for: flow, archie, cody -->
+<!-- rule-for: flow, archie, cody, rev -->
 
 When an epic map splits work into two or more slices that can run at the same time and later meet at a Merge row,
 every shared setting, variable, config key, schema field, API contract, or Terraform input/output that crosses

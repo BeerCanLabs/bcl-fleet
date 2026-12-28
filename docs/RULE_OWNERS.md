@@ -14,7 +14,7 @@ One comment line, as an HTML comment in Markdown:
 
 Before the first heading it covers the file. On the lines right after a heading it covers that section and the ones under it, and wins
 over the file's. After the title of a file it covers only the lines up to the next heading.
-**No marker means Dale's.** Git history cannot show who wrote a rule (the agents' commits and the sessions Dale directs look alike),
+**No marker means Dale's**, and so does one that is misspelt or not right after its heading (a test also fails then). Git history cannot show who wrote a rule (the agents' commits and the sessions Dale directs look alike),
 so the safe default protects the rule and a rule becomes agent-owned only by being marked.
 
 ## What an agent does
@@ -36,14 +36,16 @@ Education, budgets, and spending money.
 | definition-of-ready.md | agent | The epic gate; Signers are configurable per product |
 | epic-map.md | agent | Approval gate |
 | phases.md | agent | Budget caps spend |
-| quality-dial.md | agent | Rev quality gate; Merge gate |
+| quality-dial.md | agent | Rev quality gate; Epic review; Merge gate |
 | review-loop.md | agent | When a story stops |
 | pin-pull-requests.md | agent | none |
-| tunables.md | agent | Quality dial; Deploy; Access and repos |
+| tunables.md | agent | Quality dial; Phases; Deploy; Access and repos |
 | workflow.md | agent | Principle: the fleet checks intent (with "Thanos is approved by being enabled") |
+| cost.md | agent | Billing approval |
+| working-agreement.md | agent | Secrets |
 | roles.md | agent | The six agents and Finley |
 | qa-browser.md | agent | Safety |
-| approval.md, cost.md, definition-of-done.md, frontend.md, phase-breakdown.md, qa-contract.md, small-work.md, ux-designer-live.md, ux-designer-optional.md, ux-grooming.md, ux-verdict.md, working-agreement.md, dor.epic.yaml | agent | none |
+| approval.md, definition-of-done.md, frontend.md, phase-breakdown.md, qa-contract.md, small-work.md, ux-designer-live.md, ux-designer-optional.md, ux-grooming.md, ux-verdict.md, dor.epic.yaml | agent | none |
 | approval-comment.md | dale | the whole file |
 | grooming.md, README.md, templates/ | not marked, so Dale's | |
 
@@ -56,7 +58,10 @@ inside a file agents wrote. When it is unclear who wrote a rule, it is his.
 
 `rules_check_change` (skills/rules) reads a pull request or a branch from GitHub and says which of its changes to `process/` an agent may
 not make. It reads the owner from the text before the change, so a change cannot first make a rule the agent's own. Changing this file,
-adding a rule in Dale's name, and moving or deleting one of his rules are refused too. It judges ownership only: whether a change touches
+changing the code in `skills/rules/`, adding a rule in Dale's name, moving or deleting one of his rules, and changing who gets it are refused
+too. A rule that has become his on the target branch meanwhile counts as his. `board_ops_merge_gate` runs the check on every pull request an app
+opened and holds it (`owners_rule_changed`), unless a person who may write to the repo approved that head. **Where an agent's rule and one of
+Dale's disagree, Dale's wins**: no tool can see that two texts contradict each other. It judges ownership only: whether a change touches
 one of the stops above is still for the agent and the reviewer to see.
 
 ## Rule sheets
@@ -66,4 +71,4 @@ Each agent reads one sheet with the rules for its role in place of all of `proce
 - rule-for: cody, rev  (the names are flow, cody, rev, archie, tessa, thanos, ux-designer; `none` is for text that is not a rule, such as a demo)
 
 It works like the owner marker. **No marker means every agent**, so a new rule is never missing from a sheet. After a change in
-`process/`, run `python3 scripts/rule-sheets.py`; a test fails when a sheet is not current. Agents get their sheet with `rules_sheet`.
+`process/`, run `python3 scripts/rule-sheets.py`; a test fails when a sheet is not current. The templates and `dor.epic.yaml` are forms, not rules, and are on no sheet; the rules that use them link to them. Agents get their sheet with `rules_sheet`.
