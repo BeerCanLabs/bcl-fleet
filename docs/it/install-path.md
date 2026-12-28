@@ -490,19 +490,22 @@ agent declares it and a person approved it. The fleet's skills declare every Git
 
 ### What agents cannot do on a factory yet
 
-Every fleet agent runs in the factory's shared runtime, which gives it the tools of its skills and nothing else: no git, no
-shell and no general GitHub tool (read in agent-factory at `ab22cdb`, its GAP-549 and GAP-550; not tried on a running factory). So, whatever is set up:
+Every fleet agent runs in the factory's shared runtime. It has the tools of its skills and the runtime's own, such as memory
+and handoff: no git, no shell and no general GitHub tool (read in agent-factory at `ab22cdb`, its GAP-549 and GAP-550; not
+tried on a running factory). So, whatever is set up:
 
 | Agent | Cannot do yet | Waits for |
 |---|---|---|
-| Cody | build, test or push code | a workspace for coding agents |
+| Cody | build, test or push code, or open a pull request | a workspace for coding agents |
 | Tessa | run browser or load checks | the workspace or a connector for CI jobs |
-| Thanos | plan, create or deploy by a command; a deploy through a CI/CD job does not need the agent | a connector for CI jobs |
-| Flo, Archie, Rev | comment, set labels, move cards, approve or merge on GitHub | tools for it in the fleet's skills |
+| Thanos | run the deploy commands, creating the CI/CD job included, or read a build log. A person creates the job; it then deploys without the agent | a connector for CI jobs |
+| Every agent | write comments, issues, epics, stories, labels, cards, statuses, approvals, merges or tickets on GitHub | tools for it in the fleet's skills |
 
-Until then people do these steps. What an agent's tools do cover works, for example onboarding a new product's repo and
-board, the reviews of the jurors, and the checks before a merge. The actions for the missing steps are declared already, so
-those tools need no new approval of the kind above when they come. The setup page shows this as an item of its own
+Until then people do these steps. **People also review and merge, by the repo's own branch protection:** Flo's check before a
+merge counts only an approval that Rev gave with a record of the round, so it says no to a person's approval. Flo's onboarding of a new
+product's repo and board has its tools, and those do write to GitHub. The actions for the missing steps are declared
+already, so tools that make the same calls need no new approval of them; the new skill version is still to be adopted.
+The setup page shows this as an item of its own
 that is not Ready, and no other step waits for it. The text is in `access/factory-limits.ts`.
 
 **Chat.** The factory answers on Discord for every agent. On Slack and Microsoft Teams nothing in the fleet or the shared

@@ -206,7 +206,8 @@ export function planFleet(opts: {
       }
     }
 
-    for (const surfaceId of answers.chatSurfaces) {
+    // A chat that does not work yet needs no token.
+    for (const surfaceId of answers.chatSurfaces.filter(chatAvailable)) {
       const surface = definition.chatSurfaces.find((s) => s.id === surfaceId);
       for (const ref of surface?.secretRefs ?? []) {
         const have = new Set(live.secrets[id] ?? []);
@@ -240,7 +241,7 @@ export function planFleet(opts: {
   for (const role of definition.roles) for (const route of new Set([...role.routes, ...chat])) if (route !== 'models') wanted.set(route, [...(wanted.get(route) ?? []), ids[role.role]!]);
   const absent = live.systems ? [...wanted].filter(([route]) => !live.systems!.includes(route)) : [];
   for (const [route, agents] of absent) {
-    items.push({ op: 'needs', kind: 'system', id: route, summary: `add the system ${route} to the factory and approve it: ${agents.join(', ')} cannot reach it until then${SYSTEM_FOR[route] ? ` (${SYSTEM_FOR[route]})` : ''}`, approver: 'factory admin' });
+    items.push({ op: 'needs', kind: 'system', id: route, summary: `the factory does not list the system ${route}; add it and have it approved, unless ${agents.join(', ')} already reach it by a route of the factory's own set-up${SYSTEM_FOR[route] ? ` (${SYSTEM_FOR[route]})` : ''}`, approver: 'factory admin' });
   }
   if (!live.systems && wanted.size) checks.push({ id: 'systems', status: 'warn', detail: `could not confirm that the factory has the systems ${[...wanted.keys()].join(', ')}: it did not list its systems` });
 

@@ -39,7 +39,7 @@ test('upgrade and status name the actions that wait and who can approve them; st
     for (const id of f.agents.keys()) f.actionGrants.set(id, github(action('GET', '/repos/{owner}/{repo}', true)));
     const fine = await run('status');
     assert.equal(fine.code, before.code);
-    assert.match(fine.out, /ok +acme-cody\n/);
+    assert.match(fine.out, /ok +acme-cody, for the skills it has\n/);
 
     f.actionGrants.set('acme-cody', github(action('GET', '/repos/{owner}/{repo}', true), action('POST', '/repos/{owner}/{repo}/pulls', false)));
     f.actionGrants.set('acme-rev', github());
@@ -47,7 +47,7 @@ test('upgrade and status name the actions that wait and who can approve them; st
     assert.equal(waits.code, 3, waits.out);
     assert.match(waits.out, /waiting +acme-cody: 1 action on github waits for approval, and the factory refuses it until then \(POST \/repos\/\{owner\}\/\{repo\}\/pulls\)/);
     assert.match(waits.out, /waiting +acme-rev: the factory refuses everything it does on github, reading included/);
-    assert.match(waits.out, /Who can approve them: a factory admin who may set policy \(policy\.set\)/);
+    assert.match(waits.out, /Who can approve actions: a factory admin who may set policy \(policy\.set\)/);
     const plan = await run('upgrade', '--plan-only');
     assert.match(plan.out, /acme-cody: 1 action on github waits for approval/);
     assert.match(plan.out, /acme-rev: the factory refuses everything it does on github/);
@@ -67,7 +67,10 @@ test('a system that is only proposed is named as missing; when the list may not 
     const env = { BCL_FLEET_HOME: tempHome(), FACTORY_TOKEN: 'test-token', BCL_FACTORY_DEPLOYMENTS_DIR: join(tempHome(), 'no-deployments') };
     const plan = async () => { const io = captureIo(); await installFleet({ factoryUrl: f.url, token: 'test-token', env, io: { say: (x) => io.io.stdout.write(`${x}\n`), err: (x) => io.io.stderr.write(`${x}\n`) } }); return io.stdout + io.stderr; };
     f.proposedSystems = ['github'];
-    assert.match(await plan(), /add the system github to the factory and approve it: acme-flow/);
+    const first = await plan();
+    assert.match(first, /adopt self-check [\d.]+ on acme-cody/);
+    assert.match(first, /Who can approve actions: a factory admin who may set policy \(policy\.set\)/, 'the one-command install says it too');
+    assert.match(await plan(), /does not list the system github; add it and have it approved, unless acme-flow/);
     f.proposedSystems = [];
     f.systems = null;
     assert.match(await plan(), /could not confirm that the factory has the systems github/);
@@ -90,5 +93,6 @@ test('a new team is not offered Slack or Teams; a team that has one keeps it and
   const kept = planFleet({ definition, answers: { ...parseAnswers(sampleAnswers), chatSurfaces: ['slack'] }, catalog: [], live: { agents: {}, helpers: [], apps: {}, secrets: {}, systems: ['github', 'models'] }, factory: 'https://factory.example', actor: 'user:admin' });
   assert.match(renderPlan(kept), /Slack is not available yet: no fleet agent reads or answers there\. The choice is kept/);
   assert.match(JSON.stringify(kept.writes.find((w) => w.id === 'acme-cody')), /"slack"/);
+  assert.equal(kept.items.some((i) => i.kind === 'credential' && /slack/.test(i.summary)), false, 'nobody is asked for a token that nothing would use');
   assert.equal(kept.items.some((i) => i.kind === 'system'), false, 'nobody is sent to add a system that nothing would use');
 });

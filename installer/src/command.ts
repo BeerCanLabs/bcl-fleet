@@ -3,6 +3,7 @@
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { ACTIONS_NOTE } from '../../access/action-grants.ts';
 import { parseFleetArgs, USAGE, UsageError, type FleetArgs } from './args.ts';
 import { applyFleet } from './apply.ts';
 import { bearer, discoverAuth, signIn, type AuthDeps } from './auth.ts';
@@ -525,7 +526,7 @@ function oneCommandSummary(
   factory: string,
   actor: string,
   applyStatus: string,
-  humanSteps: Array<{ summary: string }>,
+  humanSteps: Array<{ kind?: string; summary: string }>,
   setupText: string,
   code: number,
   appPermissionsMissing = false,
@@ -534,6 +535,7 @@ function oneCommandSummary(
   if (humanSteps.length) {
     lines.push(`Open setup steps (${humanSteps.length}):`);
     for (const h of humanSteps) lines.push(`  - ${h.summary}`);
+    if (humanSteps.some((h) => h.kind === 'skill-adoption' || h.kind === 'action-approval')) lines.push(`${ACTIONS_NOTE}.`);
   }
   lines.push(code === EXIT.ok && appPermissionsMissing ? 'Setup is not complete: a GitHub App is missing minimum permissions (see "GitHub App permissions" above).'
     : code === EXIT.ok ? 'Setup checks passed.'

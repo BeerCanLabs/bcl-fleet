@@ -157,7 +157,7 @@ In the actions of `qa`, with what every agent reads in `rules`.
 
 - `POST /repos/{}/issues/{}/comments` (pull_requests: write): pass or fail for each criterion, on the pull request ([fleet-skill.yaml](../skills/qa/fleet-skill.yaml))
 - `PATCH /repos/{}/issues/comments/{}` (pull_requests: write): the same comment on a second run ([fleet-skill.yaml](../skills/qa-browser/fleet-skill.yaml))
-- `GET /repos/{}/statuses/{}` (statuses: read): where the preview of a pull request is ([github.ts](../qa/src/github.ts))
+- `GET /repos/{}/commits/{}/statuses` (statuses: read): where the preview of a pull request is ([github.ts](../qa/src/github.ts))
 
 ### thanos
 

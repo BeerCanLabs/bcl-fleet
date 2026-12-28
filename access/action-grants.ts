@@ -33,17 +33,20 @@ export function actionGaps(body: unknown): ActionGap[] | undefined {
 
 /** One gap in plain words, for a person who can close it. */
 export function actionGapText(gap: ActionGap): string {
-  if (gap.nothingDeclared) return `the factory refuses everything it does on ${gap.system}, reading included, because the skill versions it has declare nothing there; adopt the versions of this fleet release`;
+  if (gap.nothingDeclared) return `the factory refuses everything it does on ${gap.system}, reading included, because no skill it has declares anything there; approve the skill adoptions of this fleet release`;
   const some = gap.waiting.slice(0, 3).join(', ');
   const n = gap.waiting.length;
   return `${n} ${n === 1 ? 'action' : 'actions'} on ${gap.system} ${n === 1 ? 'waits' : 'wait'} for approval, and the factory refuses ${n === 1 ? 'it' : 'them'} until then (${some}${n > 3 ? ` and ${n - 3} more` : ''})`;
 }
 
 /** Said where a factory was upgraded before the fleet: what gets the agents going again. */
-export const FACTORY_CAME_FIRST = 'This factory refuses what no skill declares and nobody approved, and the skill versions on some agents are older than that rule. Approve the skill adoptions of this fleet release, as someone who may set policy. '
+export const FACTORY_CAME_FIRST = 'This factory refuses what no skill declares and nobody approved, and some agents have no skill yet that declares anything, or only versions older than that rule. Approve the skill adoptions of this fleet release, as someone who may set policy. '
   + 'Until then, FACTORY_ENFORCE_DECLARED_ACTIONS=false on the factory only records what it would refuse, so the agents keep working';
 
 /** Said where the factory has no such rule yet and skill adoptions are open. */
 export const FLEET_FIRST = 'Approve the skill adoptions of this fleet release before the factory is upgraded. A newer factory refuses what no skill declares, reading GitHub included; on its first start it approves what the skills declare by then';
 
 export const WHO_APPROVES_ACTIONS = "a factory admin who may set policy (policy.set), in the agent's rules in the factory";
+
+/** Said with open approvals: who can close them, and when a waiting action is not refused. */
+export const ACTIONS_NOTE = `Who can approve actions: ${WHO_APPROVES_ACTIONS}; when that person approves a skill adoption, its actions are approved with it. A factory with FACTORY_ENFORCE_DECLARED_ACTIONS=false only records and refuses nothing`;

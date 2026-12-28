@@ -77,9 +77,9 @@ test('a system an agent needs and the factory does not have is named, with who c
   });
   const missing = planWith(['models']);
   assert.deepEqual(missing.humanSteps.filter((s) => s.kind === 'system').map((s) => [s.id, s.approver]), [['github', 'factory admin'], ['discord', 'factory admin']]);
-  assert.match(renderPlan(missing), /add the system github to the factory and approve it: acme-flow, acme-cody, acme-rev[^\n]* cannot reach it until then/);
+  assert.match(renderPlan(missing), /the factory does not list the system github; add it and have it approved, unless acme-flow, acme-cody, acme-rev[^\n]* already reach it by a route/);
   assert.ok(missing.writes.some((w) => w.id === 'acme-cody' && JSON.stringify(w).includes('"github"')), 'the route is given all the same, so it works once the system is there');
-  assert.match(renderPlan(planWith(['github', 'models'])), /add the system discord to the factory/, 'the chat system the company chose');
+  assert.match(renderPlan(planWith(['github', 'models'])), /does not list the system discord;/, 'the chat system the company chose');
   const there = planWith(['github', 'models', 'discord']);
   assert.equal(there.items.some((i) => i.kind === 'system'), false);
   assert.equal(there.checks.some((c) => c.id === 'systems'), false);

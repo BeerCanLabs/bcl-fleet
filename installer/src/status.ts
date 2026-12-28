@@ -1,4 +1,4 @@
-import { actionGapText, FACTORY_CAME_FIRST, WHO_APPROVES_ACTIONS, type ActionGap } from '../../access/action-grants.ts';
+import { actionGapText, FACTORY_CAME_FIRST, ACTIONS_NOTE, type ActionGap } from '../../access/action-grants.ts';
 import { readLive, type FactoryTransport } from './factory.ts';
 import { agentId, selectedRoles } from './plan.ts';
 import type { Answers, FleetDefinition, InstallRecord, LiveState } from './types.ts';
@@ -73,11 +73,11 @@ export function renderActions(report: StatusReport): string {
   const lines = ['Approved actions (what the factory lets each agent do at connected systems):'];
   for (const { id, gaps } of report.actions) {
     if (typeof gaps === 'number') lines.push(`  unknown  ${id}: could not confirm (HTTP ${gaps})`);
-    else if (!gaps.length) lines.push(`  ok       ${id}`);
+    else if (!gaps.length) lines.push(`  ok       ${id}, for the skills it has`);
     else for (const g of gaps) lines.push(`  waiting  ${id}: ${actionGapText(g)}`);
   }
   if (report.actions.some((a) => Array.isArray(a.gaps) && a.gaps.some((g) => g.nothingDeclared))) lines.push(`${FACTORY_CAME_FIRST}.`);
-  if (anyActionsWaiting(report)) lines.push(`Who can approve them: ${WHO_APPROVES_ACTIONS}.`);
+  if (anyActionsWaiting(report)) lines.push(`${ACTIONS_NOTE}.`);
   return `${lines.join('\n')}\n`;
 }
 

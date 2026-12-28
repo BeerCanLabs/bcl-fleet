@@ -420,12 +420,12 @@ test('what agents cannot do on a factory yet is said for each of them, and does 
   await run({}, (r) => {
     const work = r.items['agent-work']!;
     assert.equal(work.state, 'not-ready');
-    assert.match(work.detail, /Cody cannot build, test or push code; Tessa cannot run browser or load checks; Thanos can deploy only through a CI\/CD job; Flo, Archie and Rev have no tool yet to comment, set labels, move cards, approve or merge/);
+    assert.match(work.detail, /Cody cannot build, test or push code, or open a pull request; Tessa cannot run browser or load checks; Thanos cannot run the deploy commands [^;]*; no agent has a tool yet to write comments, issues, labels, cards, statuses, approvals or merges/);
     assert.match(work.detail, /a workspace for coding agents and a connector for CI jobs/);
     assert.equal(r.items.agents!.state, 'ready', 'what works is not held back');
     assert.equal(r.items.chat, undefined, 'no chat was chosen that does not work');
   });
-  // Without a sign-in to the factory nothing else is known, and this still is.
+  // When the factory cannot list its agents, nothing else is known, and this still is.
   await run({ listStatus: 500 }, (r) => assert.equal(r.items['agent-work']!.state, 'not-ready'));
 });
 

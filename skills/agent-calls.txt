@@ -44,7 +44,7 @@ archie | POST /repos/{}/issues | issues: write | epics and stories | process/rol
 archie | PATCH /repos/{}/issues/{} | issues: write | fixes an epic a review sent back | process/roles.md
 tessa | POST /repos/{}/issues/{}/comments | pull_requests: write | pass or fail for each criterion, on the pull request | skills/qa/fleet-skill.yaml
 tessa | PATCH /repos/{}/issues/comments/{} | pull_requests: write | the same comment on a second run | skills/qa-browser/fleet-skill.yaml
-tessa | GET /repos/{}/statuses/{} | statuses: read | where the preview of a pull request is | qa/src/github.ts
+tessa | GET /repos/{}/commits/{}/statuses | statuses: read | where the preview of a pull request is | qa/src/github.ts
 thanos | POST /repos/{}/statuses/{} | statuses: write | the result of a deploy | thanos/src/pr-post.ts
 thanos | POST /repos/{}/issues/{}/comments | issues: write | the deploy record on the pull request | thanos/src/pr-post.ts
 thanos | PATCH /repos/{}/issues/comments/{} | issues: write | the same comment after the next deploy | thanos/src/pr-post.ts

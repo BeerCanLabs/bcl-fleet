@@ -37,6 +37,11 @@ actions:
     method: GET
     path: /repos/{owner}/{repo}/collaborators/{id}/permission
     hold: false
+  - id: github-get-commits-statuses-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/commits/{id}/statuses
+    hold: false
   - id: github-get-issues-comments-one
     route: github
     method: GET
@@ -56,11 +61,6 @@ actions:
     route: github
     method: GET
     path: /repos/{owner}/{repo}/pulls/{id}/reviews
-    hold: false
-  - id: github-get-statuses-one
-    route: github
-    method: GET
-    path: /repos/{owner}/{repo}/statuses/{id}
     hold: false
   - id: github-patch-issues-comments-one
     route: github
