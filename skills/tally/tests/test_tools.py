@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 import fleet_markers
+import round_tally
 import tally
 
 HEAD = "1" * 40
@@ -149,6 +150,21 @@ class TallyToolTest(unittest.TestCase):
                 self.assertLessEqual(len(json.dumps(got)), 20_000)
                 self.assertEqual(fleet_markers.parse_verdict(got["report"])["outcome"], outcome)
                 self.assertEqual(got["report"].count("11 word") < 2, shortened)
+
+    def test_a_report_that_is_too_long_forgets_no_late_blocker(self):
+        for many, size in ((12, 900), (30, 400)):
+            late = [finding("blocker", f"{n} " + "word " * (size // 5), line=90 + n) for n in range(many)]
+            found = [{"juror": "juror-1", "findings": [], "late_blockers": late}, *reviews([], [], [])[1:]]
+            base = {"round": 2, "previous_kept": [], "prior_late_blockers": []}
+            ids = [f["id"] for f in round_tally.late_list(found, HEAD)]
+            got = votes(reviews=found, **base)
+            record = fleet_markers.parse_verdict(got["report"])
+            self.assertEqual((got["outcome"], [f["id"] for f in got["late_blockers"]], record["late_blockers"], record["late_blocker_ids"]), ("review_error", ids, many, ids))
+            self.assertLessEqual(len(json.dumps(got)), 20_000)
+            again = votes(reviews=reviews([], [], []), **{**base, "round": 3, "prior_send_backs": 1, "prior_late_blockers": got["late_blockers"]})
+            self.assertEqual((again["outcome"] in ("send_back", "review_error"), [f["id"] for f in again["late_blockers"]]), (True, ids), "the same ones in the next round")
+            accepted = votes(reviews=reviews([], [], []), **{**base, "round": 3, "prior_send_backs": 1, "prior_late_blockers": got["late_blockers"], "accepted_late_blockers": ids})
+            self.assertEqual(accepted["outcome"], "approve")
 
     def test_nits_alone_are_not_voted_on(self):
         nits = reviews([finding("nit", "rename it")], [finding("nit", "add a comma")], [])

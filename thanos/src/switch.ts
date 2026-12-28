@@ -78,6 +78,7 @@ export async function pushSwitch(stateDir: string, env: EnvironmentRecord, exec:
     if (existsSync(infra)) files.push([infra, `${env.product}/infra/${env.environment}.json`]);
   }
   const c = await resolveCredentialAsync(env.cloud, env.credentialRef);
+  if (!c.ok && c.via === 'keymaster') return `the setting could not be copied to the state bucket, so the CI/CD job does not have it: ${c.reason}`;
   for (const [file, to] of files) {
     const r = env.cloud === 'aws'
       ? await exec('aws', ['s3', 'cp', file, root + to, '--region', env.region, ...c.args], { env: credentialChildEnv(c) })
