@@ -142,6 +142,12 @@ export class MapRevisionStore {
     return structuredClone(this.revisions.get(key(productId, mapId)) ?? []);
   }
 
+  /** What these revisions say, undefined for one that is not stored. The file is read once for all of them. */
+  dataOf(productId: string, wanted: Array<{ mapId: string; revision: number }>): unknown[] {
+    this.load(productId);
+    return wanted.map((w) => structuredClone(this.revisions.get(key(productId, w.mapId))?.find((r) => r.revision === w.revision)?.data));
+  }
+
   /** True when this product map already has a stored revision. */
   has(productId: string, mapId: string): boolean {
     this.load(productId);

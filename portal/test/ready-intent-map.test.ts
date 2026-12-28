@@ -60,6 +60,12 @@ async function portal(map: unknown = v3(), dataDir?: string) {
   })).status, 200);
   return {
     locks, call, base, flowToken, archieToken,
+    /** The team approves another map of the same epic, as epic-<n>. */
+    change: async (n: number, to: unknown) => {
+      const approved = drafts.current('widget-shop')!.maps.map((m) => ({ epicNumber: m.epicNumber, json: m.json as unknown as Record<string, unknown> }));
+      drafts.publishFromArchie({ productId: 'widget-shop', sessionId: 's', actor: 'archie', prdTitle: 'PRD', runId: `r${n}`, initiative: null, epics: [{ epicNumber: n, json: to }], approved } as never);
+      assert.equal((await call('POST', `/api/products/widget-shop/maps/epic-${n}/approve`, {})).status, 201);
+    },
     close: () => server.close(),
     approveMap: async () => assert.equal((await call('POST', '/api/products/widget-shop/maps/epic-104/approve', {})).status, 201),
     /** The product owner signs the story in the portal, then Flo asks whether it is Ready. */
@@ -200,6 +206,51 @@ test('the agents can ask whether a map is approved, and why not', async () => {
   };
   await change('map-locks', (k) => { k.locks[0].contentHash = '0'.repeat(64); }, /not the one the team approved/);
   await change('map-revisions', (k) => { k.revisions.push({ ...k.revisions[0], revision: 2 }); }, /approved revision 1, and there is a newer one, 2/);
+});
+
+test('a story of an earlier approved map counts for the changed one when its demo is the same, and is not Ready with the reason when it is not', async () => {
+  const p = await portal();
+  try {
+    await p.approveMap();
+    const next = v3();
+    next.version = 2;
+    next.demos[1]!.demo_line = 'A failed delivery is tried again and the log shows every try';
+    await p.change(105, next);
+    // With the map left out, with the file in the repo as it was, and once it is the new one.
+    const files = [{}, { map: v3() }, { map: next }, { map: JSON.stringify(next) }];
+    for (const more of files) {
+      const got = await p.ready(onMap, more);
+      assert.deepEqual([got.errors, got.unverified, got.ready], [[], [], true], JSON.stringify(more).slice(0, 80));
+    }
+    // The texts below are not the one that was signed, so only what is said about the map matters.
+    const said = async (markdown: string, more: object = {}) => { const r = await p.ready(markdown, more); assert.equal(r.ready, false); return r.errors.filter((e) => !e.startsWith('lens ')); };
+    for (const more of files) assert.deepEqual(await said(onMap.replace('demo: d1', 'demo: d2').replace('slice: slice-1', 'slice: slice-2'), more), ['demo d2 of epic-104 was changed on epic-105, which the team approved after it. Different: demo line']);
+    assert.deepEqual(await said(onMap.replace('epic-104', 'epic-105')), [], 'one that names the new map');
+    assert.match((await said(onMap.replace('epic-104', 'epic-105'), { map: v3() })).join(), /epic map is not approved/, 'not with the earlier map');
+    // A third one without the demo.
+    const third = v3() as IntentMap & { edges: Array<{ from: string }> };
+    third.demos = third.demos.filter((d) => d.id !== 'd1');
+    third.edges = third.edges.filter((e) => e.from !== 'd1');
+    third.version = 3;
+    await p.change(106, third);
+    assert.deepEqual(await said(onMap), ['demo d1 of epic-104 is not on epic-106, which the team approved after it']);
+  } finally { p.close(); }
+});
+
+test('when the last approved map of the epic is not what was approved, no story of the epic is Ready on it or on an earlier one', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ready-map-'));
+  const p = await portal(v3(), dir);
+  try {
+    await p.approveMap();
+    await p.change(105, { ...v3(), version: 2 });
+    assert.equal((await p.ready(onMap, {})).ready, true);
+  } finally { p.close(); }
+  const file = join(dir, 'map-locks', 'widget-shop.json');
+  const kept = JSON.parse(readFileSync(file, 'utf8')) as { locks: Array<{ contentHash?: string }> };
+  kept.locks[1]!.contentHash = '0'.repeat(64);
+  writeFileSync(file, JSON.stringify(kept));
+  const q = await portal(v3(), dir);
+  try { assert.match((await q.ready(onMap, {})).errors.join(), /epic map is not approved/); } finally { q.close(); }
 });
 
 // ---- Flo's own tool (skills/flow-ops, flow_ops_check_ready), with a stand-in GitHub that has the issues and the map file.
