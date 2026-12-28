@@ -12,6 +12,7 @@ import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { FactorySignIn } from '../src/factory-signin.ts';
 import { freePort } from './helpers/free-port.ts';
+import '../../fleet/test/no-lookup.ts';
 
 async function fakeFactory() {
   const codes = new Map<string, { challenge: string }>();

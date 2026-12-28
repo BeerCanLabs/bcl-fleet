@@ -127,6 +127,8 @@ async function startPortal(factoryUrl: string | undefined, inspector: Installati
     actor: () => 'unused',
     devTypedLogin: !factoryUrl,
     isAdmin: () => true,
+    // GitHub's own public API knows none of these repos.
+    fetch: ((url, init) => (String(url).startsWith('https://api.github.com/') ? Promise.resolve(Response.json({ message: 'Not Found' }, { status: 404 })) : fetch(url, init))) as typeof fetch,
     ...(factoryUrl ? { factorySignIn: new FactorySignIn({ factoryUrl, publicUrl: base }), factoryUrl } : {}),
   });
   await new Promise<void>((r) => app.listen(port, '127.0.0.1', r));

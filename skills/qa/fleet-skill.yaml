@@ -1,5 +1,5 @@
 id: qa
-version: 0.5.2
+version: 0.5.3
 summary: Tessa derives test cases from a Ready story's acceptance criteria, runs browser and load checks on a PR head, and returns one qa-result. Flo gates on that result.
 needs:
   access:
@@ -43,7 +43,7 @@ errors:
   - head_moved: the PR head changed during QA
   - result_invalid: the qa-result failed schema or consistency checks
   - demos_not_found, not_delegated: the team has not asked you to sign this demo off
-  - demo_changed: it was worked on and checked again since Flo woke you; end your turn, Flo wakes you again
+  - demo_changed: it was worked on and checked again since Flo woke you, or it is another demo on a map the team approved since; the reason says which. Nothing was signed; end your turn, Flo wakes you again when it is ready to try
   - demo_not_ready: its work or its own checks are not done yet
   - secret_rejected: a write contained a secret-shaped value
 side_effects: [signs an interactive demo off in the Product Portal when the team asked for it, posts pass or fail per criterion with evidence on the pull request]

@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { runFleet } from '../src/command.ts';
 import { installFleet } from '../../fleet/install.ts';
 import { captureIo, tempHome, withFactory } from './helpers.ts';
+import { cliEnv } from '../../fleet/test/no-lookup.ts';
 import type { FakeFactoryOptions } from './fake-factory.ts';
 import { requestBody } from '../src/factory.ts';
 
@@ -20,7 +21,7 @@ const fleetCli = fileURLToPath(new URL('../../fleet/cli.ts', import.meta.url));
 function runCli(args: string[], env: NodeJS.ProcessEnv, timeoutMs = 60_000): Promise<{ code: number | null; timedOut: boolean; out: string; err: string; ms: number }> {
   return new Promise((resolve) => {
     const started = Date.now();
-    const child = spawn(process.execPath, args, { env: { PATH: process.env.PATH, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, args, { env: cliEnv(env), stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     let err = '';
     let timedOut = false;

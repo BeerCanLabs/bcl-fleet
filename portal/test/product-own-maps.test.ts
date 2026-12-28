@@ -13,6 +13,7 @@ import { FactorySignIn } from '../src/factory-signin.ts';
 import { listProductMaps } from '../src/maps/resolve.ts';
 import { listCatalogMaps } from '../src/maps/catalog.ts';
 import { freePort } from './helpers/free-port.ts';
+import '../../fleet/test/no-lookup.ts';
 
 const SAMPLE_IDS = [
   'epic-17-small-work', 'epic-18-grooming', 'epic-25-portal-setup', 'epic-40-engagement-loop',
