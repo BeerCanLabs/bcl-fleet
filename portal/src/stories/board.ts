@@ -51,7 +51,12 @@ export interface NextRound {
   go: boolean;
   round: number;
   reason?: string;
+  /** This head was sent back before, and Cody was to be woken then: nobody wakes him again for it. */
+  again?: true;
 }
+
+/** Why a second send-back of the same head wakes nobody. */
+export const ALREADY_SENT_BACK = 'this commit was sent back already, and Cody was to be woken for it then; what was found since is on the pull request';
 
 type Products = Map<string, Map<string, StoryRecord>>;
 
@@ -59,6 +64,8 @@ export class StoryBoard {
   private products: Products = new Map();
   /** The phases that are over, for each product. */
   private closed = new Map<string, number[]>();
+  /** The head of each small-work pull request that was sent back last, by story, for each product. */
+  private small = new Map<string, Record<string, string>>();
   private readonly changes = new ChangeQueue();
   private readonly now: () => string;
 
@@ -88,7 +95,7 @@ export class StoryBoard {
   private async setClosed(productId: string, phases: number[]): Promise<void> {
     if (JSON.stringify(this.closed.get(productId) ?? []) === JSON.stringify(phases)) return;
     const closed = new Map(this.closed).set(productId, phases);
-    await this.save(this.products, closed);
+    await this.save(this.products, closed, this.small);
     this.closed = closed;
   }
 
@@ -144,20 +151,33 @@ export class StoryBoard {
 
   /**
    * A pull request of the story was sent back: its review round is over. It goes on to the next round, or stops when
-   * `hold` gives a reason. The same head asked again gets the same answer. Null: the story is not in progress.
+   * `hold` gives a reason. The same head asked again wakes nobody, because Rev and Tessa can both send it back and two runs of Cody
+   * would then work on one branch; `notWoken` says that no run of Cody came of it. Null: the story is not in progress.
    */
-  nextRound(productId: string, story: string, head: string, hold: (s: StoryRecord) => string | null): Promise<NextRound | null> {
+  nextRound(productId: string, story: string, head: string, hold: (s: StoryRecord) => string | null, notWoken = false): Promise<NextRound | null> {
     return this.change(productId, (stories, at) => {
       const known = stories.get(story);
       if (!known || (known.state !== 'running' && known.state !== 'stopped')) return null;
       const round = roundOf(known);
       const { retried: _retried, ...onward } = known;
       if (known.state === 'stopped') return { go: false, round, reason: known.reason! };
-      if (known.sentBackHead === head) return { go: true, round };
+      if (known.sentBackHead === head) return notWoken ? { go: true, round } : { go: false, round, again: true, reason: ALREADY_SENT_BACK };
       const reason = hold(known);
       if (reason) stories.set(story, { ...known, state: 'stopped', reason, sentBackHead: head, updatedAt: at });
       else stories.set(story, { ...onward, round: round + 1, sentBackHead: head, updatedAt: at });
       return reason ? { go: false, round, reason } : { go: true, round: round + 1 };
+    });
+  }
+
+  /** The same for small work, which has no place here: whether this head was not sent back before. */
+  firstSmallSendBack(productId: string, story: string, head: string): Promise<boolean> {
+    return this.changes.run(async () => {
+      const heads = this.small.get(productId) ?? {};
+      if (heads[story] === head) return false;
+      const small = new Map(this.small).set(productId, { ...heads, [story]: head });
+      await this.save(this.products, this.closed, small);
+      this.small = small;
+      return true;
     });
   }
 
@@ -208,7 +228,7 @@ export class StoryBoard {
         const started = [...stories.values()].filter((s) => s.state === 'running' && before.get(s.story)?.state !== 'running').map((s) => s.phase);
         const closed = new Map(this.closed);
         if (started.length) closed.set(productId, (closed.get(productId) ?? []).filter((p) => !started.includes(p)));
-        await this.save(products, closed);
+        await this.save(products, closed, this.small);
         this.closed = closed;
         this.products = products;
       }
@@ -216,8 +236,8 @@ export class StoryBoard {
     });
   }
 
-  protected load(products: Products, closed: Map<string, number[]>): void { this.products = products; this.closed = closed; }
-  protected async save(_products: Products, _closed: Map<string, number[]>): Promise<void> { /* in memory only */ }
+  protected load(products: Products, closed: Map<string, number[]>, small: Map<string, Record<string, string>>): void { this.products = products; this.closed = closed; this.small = small; }
+  protected async save(_products: Products, _closed: Map<string, number[]>, _small: Map<string, Record<string, string>>): Promise<void> { /* in memory only */ }
 }
 
 const isRecord = (v: unknown): v is StoryRecord => {
@@ -245,11 +265,14 @@ export class FileStoryBoard extends StoryBoard {
     }
     const closed = (kept as { closed_phases?: unknown }).closed_phases ?? {};
     if (typeof closed !== 'object' || Array.isArray(closed) || !Object.values(closed as object).every((l) => Array.isArray(l) && l.every((p) => Number.isSafeInteger(p)))) throw new KeptFileError(this.file + ' does not hold a list of closed phases');
-    this.load(loaded, new Map(Object.entries(closed as Record<string, number[]>)));
+    const small = (kept as { small_sent_back?: unknown }).small_sent_back ?? {};
+    const heads = (v: unknown) => typeof v === 'object' && v !== null && !Array.isArray(v) && Object.values(v).every((h) => typeof h === 'string');
+    if (typeof small !== 'object' || Array.isArray(small) || !Object.values(small as object).every(heads)) throw new KeptFileError(this.file + ' does not hold the small work that was sent back');
+    this.load(loaded, new Map(Object.entries(closed as Record<string, number[]>)), new Map(Object.entries(small as Record<string, Record<string, string>>)));
   }
 
-  protected override async save(products: Products, closed: Map<string, number[]>): Promise<void> {
+  protected override async save(products: Products, closed: Map<string, number[]>, small: Map<string, Record<string, string>>): Promise<void> {
     const out = Object.fromEntries([...products].map(([id, stories]) => [id, [...stories.values()]]));
-    await writeDataFile(this.file, JSON.stringify({ products: out, closed_phases: Object.fromEntries([...closed].filter(([, phases]) => phases.length)) }, null, 2) + '\n');
+    await writeDataFile(this.file, JSON.stringify({ products: out, closed_phases: Object.fromEntries([...closed].filter(([, phases]) => phases.length)), ...(small.size ? { small_sent_back: Object.fromEntries(small) } : {}) }, null, 2) + '\n');
   }
 }

@@ -116,6 +116,11 @@ def run(repo, pr) -> dict:
 
     # A verdict Rev posted after the approval, for the same head, replaces it.
     posted = [(text(r.get("submitted_at")), text(r.get("body"))) for r in reviews if r is not latest] + from_comments
+    # Two runs of Rev can hold the same round at once. What one of them kept is not settled by the other's approval.
+    for _, said in posted if verdict else ():
+        other = parse_verdict(said)
+        if other and other["pr"] == pull["number"] and other["head_sha"] == pull["head"] and other["outcome"] != "approve" and other.get("round") == verdict.get("round") and isinstance(other.get("kept"), list) and other["kept"]:
+            return hold("sent_back_in_the_same_round")
     for at, said in posted:
         if at < text(latest.get("submitted_at")) or not _VERDICT_LIKE.search(said):
             continue

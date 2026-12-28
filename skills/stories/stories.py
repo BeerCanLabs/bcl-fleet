@@ -53,7 +53,7 @@ def next_stories(arguments: dict, context: dict) -> str:
 
 
 def next_round(arguments: dict, context: dict) -> str:
-    return _ask(arguments, context, "POST", f"{STORIES}/next-round", _pick(arguments, "story", "head_sha", "small_work"))
+    return _ask(arguments, context, "POST", f"{STORIES}/next-round", _pick(arguments, "story", "head_sha", "small_work", "not_woken"))
 
 
 def finish_story(arguments: dict, context: dict) -> str:
@@ -94,9 +94,10 @@ def tools() -> list[dict]:
                     "story": STORY, "depends_on": {"type": "array", "items": STORY, "description": "Stories that must be done first."},
                     "done": {"type": "boolean", "description": "true when the story is already Done."}}}},
             "ended": {"type": "object", "description": "Only when a run of Cody ended: its story and run id.", "required": ["story", "run"], "properties": {"story": STORY, "run": {"type": "string"}}}}, ["phase", "stories"]),
-        _tool("stories_next_round", "Before a story goes back to Cody: asks whether it may go on to another review round. `go` false means a budget is spent and the story stops, with the reason.", next_round, {
+        _tool("stories_next_round", "Before a story goes back to Cody: asks whether it may go on to another review round. `go` false: wake nobody. Either a budget is spent and the story stops, or, with `again` true, this commit was sent back already and Cody was to be woken then.", next_round, {
             "story": STORY, "head_sha": {"type": "string", "description": "The pull request head that was sent back, 40 characters."},
-            "small_work": {"type": "boolean", "description": "true for small work, which stories_next never offers."}}, ["story", "head_sha"]),
+            "small_work": {"type": "boolean", "description": "true for small work, which stories_next never offers."},
+            "not_woken": {"type": "boolean", "description": "true only when it answered again true and you see that no run of Cody came of the first send-back: none is live, queued or ended for this commit."}}, ["story", "head_sha"]),
         _tool("stories_finish", "Gives a story's place back: done when the story is Done, released when it stops without being done and may start again, lost when its run of Cody ended with nothing to show and nothing to wait for (`retry` says whether to wake Cody once more).", finish_story, {
             "story": STORY, "outcome": {"type": "string", "enum": ["done", "released", "lost"]}}, ["story", "outcome"]),
         _tool("stories_record_cost", "Says what one finished run was for, so its cost counts toward the right story and round. The portal reads the cost itself from the factory where it can. A run counts once. The answer has the phase budget when one is set.", record_cost, {
