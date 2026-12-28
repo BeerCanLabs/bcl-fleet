@@ -502,6 +502,27 @@ agent declares it and a person approved it. The fleet's skills declare every Git
   factory came first, run the fleet upgrade and approve the adoptions; until then the factory setting
   `FACTORY_ENFORCE_DECLARED_ACTIONS=false` only records what it would refuse.
 
+### Stories at the same time
+
+A factory with teams (agent-factory TSK-726) runs the jobs of an agent side by side once the agent's policy names a team, and
+one after the other otherwise. Install and upgrade add one team for the fleet, `<company>-fleet`, and name it in the policies of
+Cody, Rev and Tessa. So two stories that do not depend on each other are built, reviewed and tested at the same time. How
+many stories are in progress is still the limit of the product ([workflow.md](../../process/workflow.md)).
+
+- **The team has no members, on purpose.** No job belongs to it. Who may start an agent, what it may do and what it remembers
+  stay as they were. The agents of the fleet keep no memory between jobs, so two jobs have none to overwrite.
+- **Flo and Thanos stay one at a time.** Flo hands out the stories, and two of her jobs at once could start one twice. Two
+  deploys must not overlap. Archie stays one at a time for now.
+- **It takes `groups.manage` and `policy.set`.** When the person has not got them, or the factory has no teams yet, the report says so and who does what
+  next. The install goes on, and its exit code does not change.
+- An agent that serves a team already is left as it is. When somebody deleted the fleet's team, it is not made again.
+- `factory fleet status` and fleet setup in the portal say whether it is set.
+- **Limit of the account:** a factory puts no limit on such jobs. It warns its admins at 80% of the cloud account's limit.
+
+**Later: one team for each product,** so that a product's jobs share a memory of their own. Two things are missing in the
+factory for it: a job that a GitHub event starts has no team, and neither has one that such a job starts with `wake_agent`. Without them
+one product's work would be split between two memories, and a person in several teams would be asked each time which one is meant.
+
 ### What agents cannot do on a factory yet
 
 Every fleet agent runs in the factory's shared runtime. It has the tools of its skills and the runtime's own, such as memory

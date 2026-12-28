@@ -12,6 +12,7 @@ import { agentListOf } from './installed-agent.ts';
 import { deployHookItem } from './deploy-hook-item.ts';
 import { jurorsItem, jurorsNotChecked, type JurorsItem } from './juror-models.ts';
 import { orgAccessLabel, orgAccessNotChecked, type ReadinessItem } from './guided.ts';
+import { readSideBySide, SIDE_BY_SIDE_ROLES } from '../../../access/side-by-side.ts';
 import { AGENT_WORK_DETAIL, AGENT_WORK_LABEL, chatNotYetText } from '../../../access/factory-limits.ts';
 import { actionGaps, actionGapText, actionGrantsPath, WHO_APPROVES_ACTIONS } from '../../../access/action-grants.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
@@ -174,7 +175,7 @@ export class FactoryReadiness {
   }
 
   /** The agents and Finley items for one signed-in fleet admin's portal session. */
-  async itemsFor(session: PortalSession | null, configuredApps = '', org = ''): Promise<{ agents: ReadinessItem; finley: ReadinessItem; githubApps: ReadinessItem; githubOrg: ReadinessItem; jurors: JurorsItem; work: ReadinessItem; chat?: ReadinessItem; deployHook?: ReadinessItem }> {
+  async itemsFor(session: PortalSession | null, configuredApps = '', org = ''): Promise<{ agents: ReadinessItem; finley: ReadinessItem; githubApps: ReadinessItem; githubOrg: ReadinessItem; jurors: JurorsItem; work: ReadinessItem; chat?: ReadinessItem; deployHook?: ReadinessItem; sideBySide?: ReadinessItem }> {
     // Says what no setup can change yet. No later step waits for it.
     const work: ReadinessItem = { id: 'agent-work', label: AGENT_WORK_LABEL, state: 'not-ready', detail: AGENT_WORK_DETAIL };
     const grant = session?.factoryGrant;
@@ -210,20 +211,31 @@ export class FactoryReadiness {
     const rev = this.pick('rev', rows);
     const revFound = !rev.ambiguous && rows.some((x) => String(x.id ?? x.agentId ?? '') === rev.id);
     const thanos = this.pick('thanos', rows);
-    const [apps, agents, jurors, deployHook] = await Promise.all([
+    const [apps, agents, jurors, deployHook, sideBySide] = await Promise.all([
       this.appReads(rows, call), this.agents(rows, list!, call),
       revFound ? jurorsItem(rev.id, call) : jurorsNotChecked('Rev was not found on the factory.'),
       !thanos.ambiguous && rows.some((x) => String(x.id ?? x.agentId ?? '') === thanos.id) ? deployHookItem(thanos.id, call) : undefined,
+      this.sideBySide(rows, call),
     ]);
     // The chats a team chose are routes of every fleet agent, so one agent's policy shows them.
     const policy = revFound ? await call(`/api/v1/agents/${encodeURIComponent(rev.id!)}/policy?include=revision`) : null;
     const routes = rec(policy?.body).routes;
     const notYet = chatNotYetText(Array.isArray(routes) ? routes.map(String) : []);
     return {
-      agents, finley: this.finley(rows), githubApps: this.githubApps(apps), jurors, work, ...(deployHook ? { deployHook } : {}),
+      agents, finley: this.finley(rows), githubApps: this.githubApps(apps), jurors, work, ...(deployHook ? { deployHook } : {}), ...(sideBySide ? { sideBySide } : {}),
       ...(notYet ? { chat: { id: 'chat', label: 'Chat with the fleet', state: 'not-ready' as const, detail: `Not ready: ${notYet}. Your team's choice is kept, and nothing has to be done.` } } : {}),
       githubOrg: org ? this.orgAccess(apps, org) : orgAccessNotChecked('', ''),
     };
+  }
+
+  /** Whether Cody, Rev and Tessa do several jobs at once. Left out on a factory that cannot do it, and while one of them is missing. */
+  private async sideBySide(rows: Array<Record<string, unknown>>, call: (path: string) => Promise<Answer | null>): Promise<ReadinessItem | undefined> {
+    const picks = SIDE_BY_SIDE_ROLES.map((role) => this.pick(role, rows));
+    if (picks.some((p) => p.ambiguous || !rows.some((x) => String(x.id ?? x.agentId ?? '') === p.id))) return undefined;
+    const got = await readSideBySide(call, picks.map((p) => p.id!));
+    if (got.state === 'factory-too-old') return undefined;
+    const [state, word] = got.state === 'ready' ? ['ready', 'Ready'] as const : got.state === 'not-set' ? ['not-ready', 'Not ready'] as const : ['not-checked', 'Not checked'] as const;
+    return { id: 'side-by-side', label: 'Stories run at the same time', state, detail: `${word}: ${got.detail}.`.replace(/\.\.$/, '.') };
   }
 
   /**
@@ -617,7 +629,7 @@ export class FactoryReadiness {
       try { return await this.ask(session, grant, path, method, body); } finally { this.reads?.forget(session.id + ' '); }
     }
     const read = () => this.ask(session, grant, path);
-    if (this.reads) return this.reads.get(`${session.id} ${path}`, read, (a) => a?.status === 200 || (a?.status === 404 && path.endsWith('/action-grants')), this.deadline);
+    if (this.reads) return this.reads.get(`${session.id} ${path}`, read, (a) => a?.status === 200 || (a?.status === 404 && (path.endsWith('/action-grants') || path === '/api/v1/teams')), this.deadline);
     if (this.deadline?.passed) return null;
     return this.deadline ? this.deadline.within(read(), null) : read();
   }

@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { InMemoryAdminSettingsStore } from '../src/admin/store.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
+import { EpicReviewStore } from '../src/quality/epic-reviews.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { saveProductEnvironment } from '../src/setup/thanos-env.ts';
@@ -42,7 +43,7 @@ async function factory() {
   await saveProductEnvironment(stateDir, 'notes', ENV);
   const server = createPortal({
     registry, configs, adminSettings: settings, apps: [], inspector: unconfiguredInspector, actor: () => 'tester', isAdmin: () => true, basePath: '/fleet',
-    fleetStateDir: stateDir, agentAssertions: gateway.assertions(), thanosExec: async () => { throw new Error('no cloud command was expected'); },
+    epicReviews: new EpicReviewStore(stateDir), fleetStateDir: stateDir, agentAssertions: gateway.assertions(), thanosExec: async () => { throw new Error('no cloud command was expected'); },
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   gateway.state.portal = `http://127.0.0.1:${(server.address() as AddressInfo).port}/fleet`;
@@ -349,6 +350,19 @@ test('Flo submits and starts small work and Archie sizes it, each with only its 
     assert.equal((await tool('triage', 'triage_get', { id: request.id }, archie)).request.status, 'started');
     f.gateway.state.refuse = { status: 503, error: 'paused' };
     assert.deepEqual(await tool('triage', 'triage_get', { id: request.id }, archie), { ok: false, error: 'paused', reason: 'The Product Portal is paused on the factory.' });
+  } finally { f.close(); }
+});
+
+test('several jobs of Rev at the same time each keep their own record', async () => {
+  const f = await factory();
+  try {
+    f.gateway.state.grants = grants;
+    const epics = Array.from({ length: 12 }, (_, i) => i + 40);
+    const hash = (epic: number) => String(epic).padStart(64, '0');
+    const kept = await Promise.all(epics.map((epic) => callPortal('PUT', `/api/products/notes/epic-reviews/${epic}`, { outcome: 'send_back', text_sha256: hash(epic) }, { env: f.gateway.run('acme-rev'), ...NO_WAIT })));
+    assert.deepEqual(kept.map((k) => [k.epic, k.text_sha256]), epics.map((epic) => [epic, hash(epic)]));
+    const onDisk = new EpicReviewStore(f.stateDir);
+    assert.deepEqual(epics.map((epic) => onDisk.get('notes', epic)?.text_sha256), epics.map(hash), 'also in the file');
   } finally { f.close(); }
 });
 
