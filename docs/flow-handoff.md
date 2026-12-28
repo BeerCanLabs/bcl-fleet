@@ -107,7 +107,9 @@ An explicit `PORTAL_FLOW_AGENT_ID` or `PORTAL_FLEET_COMPANY` is always used as s
     and deploy the product with Cody, Rev, Thanos and Tessa.
 - **Context for Save** (`input`): `event` `{ "type": "product-saved", "product": <product id> }`, `source`,
   `savedBy`, the same `product` block plus the team's tech lead and product manager, and a plain message
-  asking Flo to onboard the product. For a brand-new product, Flo creates the repo and board; the portal
+  asking Flo to onboard the product. For an existing product Flo is not woken by Save but once there is a code to check, and
+  the context then holds `repoAccess`: she onboards it after the repo is shown to be the team's
+  ([guided-setup.md](guided-setup.md), "A repo is registered only by someone who can write to it"). For a brand-new product, Flo creates the repo and board; the portal
   does not. For a brand-new product, the Save context also carries `fleetConfiguration`: the fleet
   configuration saved in guided setup (GitHub organization, repo naming rule, visibility, template, base
   branch, required checks, board naming rule, columns, board to copy and backlog tool), the same settings

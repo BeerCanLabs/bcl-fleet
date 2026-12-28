@@ -59,7 +59,8 @@ environment record (`thanos/src/record.ts`) names:
 | `credentialRef` | Credential reference from section 1. |
 | `stack` | What to create. `database-website` for the GA test product. |
 | `allowedFrom` | AWS: the IPv4 addresses or ranges that may reach the app. Required before `apply` on AWS (section 3). |
-| `protectData` | Whether the database is protected from loss. Off unless the company chooses it (section 3). |
+| `protectData` | Whether the database is protected from loss, and on AWS the app is served over HTTPS only. Off unless the company chooses it (section 3). |
+| `domain`, `hostedZone` | AWS with `protectData`: the name people open and the Route 53 hosted zone it is in (section 3). |
 
 Defaults come from the fleet admin cloud settings (cloud target, region, environment), which hold names only.
 A product can override any of them.
@@ -91,7 +92,8 @@ add-ons. The commands are the same; `--state-dir` is refused there.
   job, because nobody has a state directory to upload.
 - **Turns** (section 5a) are kept in the state bucket, which the CI/CD job uses too. Tessa tells the portal that she has
   finished; Thanos frees the environment in the bucket the next time he looks (`turn show`, `turn release` or any deploy).
-  Until then a waiting CI/CD job goes on waiting, unless the turn ends by itself or its pull request is closed or moves on.
+  A waiting CI/CD job needs neither: it goes on as soon as Tessa's result for that commit is on the pull request, or the pull
+  request is closed or moves on, or the turn ends by itself.
 - A deploy made by the CI/CD job is in the bucket. `deployment --refresh` brings it to the portal. Tessa does not need that:
   she also reads the job's commit status (section 6).
 
@@ -158,7 +160,7 @@ For a **database-backed website** (`database-website`), per product and environm
 |---|---|---|---|
 | Networking | A VPC with two public subnets in different zones, an internet gateway, a route table, and security groups: the app accepts HTTP only from the recorded addresses; the database accepts PostgreSQL only from the app. | Uses the project's default VPC with private services access for the database's private address, and a Serverless VPC Access connector so Cloud Run can reach it. Each product environment gets its own `/28` connector range, derived from its name, so two products in one project do not collide. The private services connection belongs to the default VPC and is shared by every product in the project; destroying one product environment must not remove it. | A loopback port. |
 | Database | Amazon RDS for PostgreSQL, not public, encrypted storage, password generated and kept in AWS Secrets Manager (never in outputs). | Cloud SQL for PostgreSQL with a private IP, password generated and kept in Secret Manager. | A PostgreSQL cluster for this product environment, on the machine (section 4c). |
-| Hosting (compute) | Amazon ECS on Fargate: a cluster, a task definition running the product image, and a service whose tasks get a public IP (no load balancer, to keep a test environment cheap). The task gets `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD` (the password from Secrets Manager). Until the first deploy the service runs a placeholder web server. | Cloud Run service running the product image, connected to Cloud SQL through the Cloud SQL socket at `/cloudsql/<connection name>`. It gets `DB_HOST` (that socket directory), `DB_NAME`, `DB_USER` and `DB_PASSWORD` (from Secret Manager), and runs as its own service account, which is granted permission to read the password secret and to connect to Cloud SQL. Until the first deploy it runs a placeholder image. | A Node process running the product build. |
+| Hosting (compute) | Amazon ECS on Fargate: a cluster, a task definition running the product image, and a service whose tasks get a public IP (no load balancer, to keep a test environment cheap; with data protection there is one, for HTTPS). The task gets `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD` (the password from Secrets Manager). Until the first deploy the service runs a placeholder web server. | Cloud Run service running the product image, connected to Cloud SQL through the Cloud SQL socket at `/cloudsql/<connection name>`. It gets `DB_HOST` (that socket directory), `DB_NAME`, `DB_USER` and `DB_PASSWORD` (from Secret Manager), and runs as its own service account, which is granted permission to read the password secret and to connect to Cloud SQL. Until the first deploy it runs a placeholder image. | A Node process running the product build. |
 | Image store | Amazon ECR repository for the product image. The repository is emptied when the stack is deleted, so `destroy` can finish. | Artifact Registry repository for the product image. | The build directory. |
 | Deploy records | An S3 bucket `bcl-<product>-<environment>-fleet-state` holding the fleet state directory the CI/CD deploy reads and writes. | A Cloud Storage bucket with the same name. | The state directory on the machine. |
 
@@ -201,9 +203,8 @@ Record every address that has to get in:
 
 An environment made before this rule keeps its open rule until the next `apply`, which needs the addresses.
 
-**HTTPS.** The app on AWS still answers plain HTTP on port 8080. Before real users it needs a load balancer with a
-certificate in front, accepting app traffic only from it, and a domain name: about $16 to $25 a month for each
-environment. This is not built. Cloud Run has HTTPS, and is open to the internet.
+**HTTPS.** Without data protection the app on AWS answers plain HTTP on port 8080. With it, HTTPS only (below). Cloud Run
+always has an https address, sends plain HTTP requests there, and is open to the internet.
 
 ### Data protection
 
@@ -216,6 +217,31 @@ work the same.
 | Deletion protection of the database | Off | On, on both clouds |
 | Final snapshot when it is deleted | None | AWS: yes. Google Cloud: none, so export the database first |
 | Backups | AWS 1 day, Google Cloud off | 14 days on AWS; 14 backups with point-in-time recovery on Google Cloud |
+| Traffic | AWS: plain HTTP on port 8080. Google Cloud: HTTPS | HTTPS only, on both clouds |
+
+**HTTPS on AWS needs a domain name** in a Route 53 public hosted zone of the same account:
+
+```sh
+node thanos/cli.ts env set --product <id> ... --protect-data --domain notes.example.com --hosted-zone Z0123456789ABCDEFGHIJ
+```
+
+- The stack then also has a certificate (made and renewed by AWS), the address for the name, and a load balancer whose only
+  listener is HTTPS on port 443. The allowed addresses reach the load balancer; only the load balancer reaches the app.
+  Between those two, inside the environment's own network, the traffic is plain HTTP.
+- Without a domain, `apply` refuses and `plan` and readiness say so. An environment made with data protection before this
+  goes on as it is, over HTTP, until its next `apply`, which needs the domain. That `apply` puts the placeholder page back, so
+  deploy again after it. Removing such an environment works without a domain.
+- After the `apply`, run `cicd --create` again where a state directory is uploaded by hand, or upload it again: the deploy job
+  finds the https address in the environment and infrastructure records.
+- `plan` and `apply` check that the hosted zone is public and holds the name. They cannot see whether the zone is in use: when
+  its parent domain does not point to it, the certificate waits, `apply` gives up after an hour, and CloudFormation ends the
+  attempt by itself later. The name must have no address yet.
+- Deletion protection of a new environment, and of a new load balancer, is turned on in a second step, so a failed first
+  attempt can be cleaned up: run `apply` again, or `destroy`.
+- A deploy uses the domain of the last `apply`. The certificate's proof record stays in the hosted zone after `destroy`.
+- On a factory, upgrade the portal together with Thanos: a portal from before this refuses an infrastructure record that names a
+  domain.
+- A preview is never protected, so on AWS it answers plain HTTP. On Google Cloud it answers HTTPS, as every address there does.
 
 - **To remove one**, turn the protection off first, only when a person asked for the environment to be removed:
   `apply --product <id> --allow-delete --allow-real-cloud`, then `destroy`. Any later `apply` without `--allow-delete`
@@ -227,7 +253,7 @@ work the same.
 - **A state directory holds one environment for a product** (accepted for now, December 27, 2026). A company that wants a
   second one gives it another name and passes its own directory to every command: `--state-dir <directory>`. Back up both.
   The portal shows only the environment in its own state directory.
-- Added cost, estimated from list prices: snapshots and backups past the size of the database, about $0.10 per GB a month
+- Added cost, estimated from list prices: the load balancer, about $16 to $25 a month on AWS; snapshots and backups past the size of the database, about $0.10 per GB a month
   on AWS; about $0.08 per GB a month and logs on Google Cloud.
 
 Infrastructure is described as code:
@@ -398,10 +424,17 @@ test data.
 **Google Cloud** has one job. It runs only for pushes to the configured branch, so everything it builds is merged, and
 its build may share a machine with the deploy role. It follows the same rules for the deploy tool (pinned copy,
 checksum, outside the checkout), for images and for downloads. State and the tool are on a volume, `/bcl`, not in
-`/workspace`, which is the Docker build context. Pull request versions are **not** deployed on Google Cloud. Doing so
-needs the same split: a second trigger with its own service account that may only write its output, with comment
-control on, and a deploy build that starts from Cloud Build's own record of the first. Do not add a pull request trigger
-to the existing job.
+`/workspace`, which is the Docker build context. It never runs for a pull request.
+
+Pull requests are built on Google Cloud only when previews are on (section 5b), by a job of their own that holds to the same
+rule. `cicd --create` makes it then, and removes its trigger when it runs after previews were turned off:
+
+- The trigger `<prefix>-pr` builds pull requests to the configured branch. One from an outside contributor waits for a comment
+  by someone with write access. Its commands are held by the trigger, not read from the repository.
+- It runs as the service account `<prefix>-pr`, which may write its own logs and push to the image store `<prefix>-pr`, and
+  nothing else. It has no secret and no deploy tool. Images there are deleted after 14 days.
+- Nothing it writes is believed. `preview up` asks Cloud Build for its record of a successful build by that trigger, of that
+  commit, for that pull request, and runs the image by the digest in the record.
 
 To renew a pinned image or program, change its digest or checksum in `thanos/src/cicd.ts` (the registry's
 `Docker-Content-Digest` for a tag; the publisher's checksum file for a download), then run `cicd --create` for each
@@ -491,16 +524,26 @@ root that listens on port 8080.
 The CI/CD job builds, deploys, records and posts by itself. **A deploy that works starts nobody. A deploy that fails starts
 Thanos once**, with the product, environment, commit, pull request, reason and build id.
 
-- The job asks the factory: `POST /api/v1/agents/<thanos>/wake` with the event `deploy-failed`
-  ([harness/contract.md](../harness/contract.md)). Give it the address and a token by reference, as with the GitHub App:
+- The job calls Thanos's own hook on the factory, `POST /api/v1/hooks/<thanos>`, with the event `deploy-failed`
+  ([harness/contract.md](../harness/contract.md)) as the body. The body is signed: `x-factory-signature` is
+  `sha256=<HMAC-SHA256 of the body with the hook's secret>`. Give the job the address and the secret by reference, as with the
+  GitHub App:
 
   ```sh
   node thanos/cli.ts cicd --product <id> --create --allow-real-cloud \
-    --wake-url https://<factory> --wake-agent <installed Thanos, for example acme-thanos> --wake-token-secret <name of the secret>
+    --wake-url https://<factory> --wake-agent <installed Thanos, for example acme-thanos> --wake-secret <name of the secret>
   ```
 
-  The token is in the cloud's secret store and needs one right in the factory: `agents.wake` on Thanos. Only its name is
-  recorded. The job that runs repository code never has it. This repo does not know how the factory issues such a token.
+  The secret can start Thanos and do nothing else. It is kept twice: in the cloud's secret store for the job, and in the factory
+  for the hook. Only its name is recorded. It is never sent, logged or given to a program as an argument, and the job that runs
+  repository code never has it. Store it without a line break at the end: the factory may drop one that the job keeps, and then
+  the signatures differ. On the factory its name is in capitals, for example `THANOS_WAKE_SECRET`; the job's copy may have
+  another name.
+- One failure of one build starts him once. On AWS a deploy job that is run again for the same image does not start him again,
+  and its log says so.
+- **Today a failed deploy starts nobody on a fleet that the install made.** On the factory Thanos needs a trigger `- type: webhook`
+  with a `secretRef` that names the hook's secret, and the factory does not yet give one to an agent made from a configuration.
+  Until it does, a failed deploy is recorded and posted on the pull request, and a person or Flo has to notice it.
 - Without these three, a failed deploy starts nobody. It is still recorded, and posted on the pull request, and
   `cicd --create` and the job's log say what is missing.
 - A deploy tool that dies counts too, and so does a failure before it runs: a download, the product records, the sign-in to the image store, and an
@@ -508,10 +551,10 @@ Thanos once**, with the product, environment, commit, pull request, reason and b
 - These start nobody either: a version whose pull request has moved on, and "Let Thanos create and deploy" being off.
 - A version that waited its whole time for the test environment (section 5a) counts as failed: it is not deployed, and the
   record says who has the environment.
-- The request is sent once and not repeated, because after a lost answer the run may have started. It carries one key for
-  each build (`idempotency-key`, and `startKey` in the input), for a factory that can recognise it. On AWS that is the image
-  build, so running a failed deploy job again for the same image may not start him a second time on such a factory.
-- A job that the cloud ends at its time limit (4 hours), that a person stops, or whose token secret was deleted (the cloud then
+- The request is sent once and not repeated, because after a lost answer the run may have started. It carries one delivery id
+  for each build (`x-github-delivery`), and the factory starts one run for each id. On AWS that is the image build, so running a
+  failed deploy job again for the same image does not start him a second time.
+- A job that the cloud ends at its time limit (4 hours), that a person stops, or whose secret was deleted (the cloud then
   does not run it at all) starts nobody.
 - A waiting job takes the test environment over when the pull request that has it is closed or has moved on, so nobody has to
   free it. On a factory, Tessa finds a job's deploy in its commit status (section 6).
@@ -556,7 +599,8 @@ keeps the environment while she tests it, and other versions wait.
   no lock on any machine. A record that cannot be read is an error, never "free".
 - The CI/CD deploy jobs use `deploy ... --take-turn`. They wait up to 120 minutes (`--wait-minutes`), then report on
   the pull request who has the environment. A waiting version whose pull request has moved on or closed gives up,
-  and a version under test whose pull request has done so is replaced.
+  and a version under test whose pull request has done so is replaced. So is one that Tessa has reported on: the job looks for
+  a comment of an app, newer than the turn, that begins with her marker for that commit. A result that says "Not tested" has none.
   Who goes next is not ordered: it is the first to look after the environment is free.
 - While a version is being deployed nobody can take the environment, not even a newer commit of the same pull request.
   Once it is up, its turn lasts 60 minutes (`--turn-minutes`), and a newer commit of the **same** pull request may
@@ -610,20 +654,49 @@ App can say so, those whose pull request is closed; it exits 1 if any could not 
 itself when all places are taken. `destroy` refuses to remove the main environment while previews exist, because the
 list of them would go with it.
 
-**Who creates it.** Thanos, with his own credential, not the CI/CD deploy job: creating a stack needs permission to
-create roles, networks and databases, which the deploy job must not have. The image comes from the deploy job, which
+**Who creates it.** `preview up` or `preview sync`, with Thanos's own credential, not the CI/CD deploy job: creating a stack needs permission to
+create roles, networks and databases, which the deploy job must not have. On AWS the image comes from the deploy job, which
 stores every checked pull request build in the product's image store (section 4a) before it waits for its turn.
 `preview up` finds it there by commit and runs it by digest.
 
-**What works now, and what remains.** `preview config`, `up`, `down`, `list` and `sweep` work on the local fake and on
-AWS (AWS with stand-in tools only, not yet in a real account). Remaining:
+**On Google Cloud** a preview is the same stack with these differences:
 
-1. Nothing starts `preview up` or `preview sweep` by itself. The harness has to run `up` when a build finishes and
-   `sweep` on a schedule, at least hourly. **Until a scheduled sweep exists, a preview past its age keeps running.**
-2. With previews on, the deploy job still also deploys pull requests to the main test environment, in turns.
-3. Google Cloud is refused: pull requests are not built there yet (section 4a), and environments in one project share
-   the default VPC's private services connection, which has to hold the ranges of all of them.
-4. Tessa's run does not choose `pr-<number>` by itself; the caller passes `--environment`.
+- It uses the VPC connector and the private services connection of the product's main environment instead of its own. Previews
+  exist only while the main environment does.
+- Its database has a random ending in its name, because Google keeps the name of a deleted database for a while and a pull
+  request can get a preview twice.
+- Its app runs code nobody has approved, in the project's network. Its account may connect to its own database only. Other
+  databases of the project are in reach of the network and are protected by their passwords.
+- After it is removed, the image of the pull request stays for up to 14 days. The image store and the account of the build job
+  stay when previews are turned off; they cost next to nothing and may be deleted by hand.
+- It costs about **$0.02 an hour, $0.40 a day** while nobody uses it: one `db-f1-micro` database with 10 GB; Cloud Run costs
+  nothing when idle. This is an estimate from us-central1 list prices; check it against current prices.
+
+**One command keeps them right.** It needs no decision, so no agent:
+
+```sh
+node thanos/cli.ts preview sync --product <id> --repo <owner/repo> --allow-real-cloud
+```
+
+It removes the previews of closed pull requests and those past their age, then gives each open pull request that has a finished
+build its own, oldest first, while there are places, and posts each on its pull request. Running it again changes nothing.
+
+- A version whose deploy failed is not tried again; a new commit is. A preview that reached its age comes back only with a new
+  commit. With previews off, `sync` only removes.
+- When GitHub does not give the whole list of open pull requests, it stops and removes nothing, and it asks about each pull
+  request before it removes its preview. `preview sweep` still removes by age. A repository other than the CI/CD job's is refused.
+- It exits 1 when a preview could not be made or removed, or its deploy failed.
+- It needs the record of the CI/CD job with its repository, and stops before it removes anything when that is missing. Without the
+  other earlier records it applies and deploys what exists once more. On a factory the portal has all of them.
+- Run one at a time for a product. Creating a preview takes about 10 to 15 minutes.
+
+**What works now, and what remains.** `preview config`, `up`, `down`, `list`, `sweep` and `sync` work on the local fake (not
+`sync`), on AWS and on Google Cloud (both with stand-in tools only, not yet in a real account). Remaining:
+
+1. **Nothing in this repo runs `preview sync` by itself.** Run it on a schedule where Thanos's credential is, at least hourly,
+   for example from cron or a scheduled factory run. Until then a preview of a closed pull request, or one past its age, stays.
+2. With previews on, the AWS deploy job still also deploys pull requests to the main test environment, in turns.
+3. Tessa's run does not choose `pr-<number>` by itself; the caller passes `--environment`.
 
 ## 6. How Tessa picks up that URL
 

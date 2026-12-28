@@ -306,7 +306,7 @@ class OnboardProductSkillTest(unittest.TestCase):
 
     def test_tools_and_instructions(self):
         names = [t["name"] for t in onboard_product.tools()]
-        self.assertEqual(names, ["onboard_product_instructions", "create_product_repo", "create_linked_board", "commit_sdlc_yaml", "check_default_branches", "protect_default_branch"])
+        self.assertEqual(names, ["onboard_product_instructions", "create_product_repo", "create_linked_board", "commit_sdlc_yaml", "check_default_branches", "protect_default_branch", "check_repo_access"])
         text = tool("onboard_product_instructions")({}, {})
         self.assertIn((HERE / "fleet-skill.yaml").read_text(encoding="utf-8"), text)
         self.assertIn("README.md", text)
@@ -802,6 +802,38 @@ class OnboardProductSkillTest(unittest.TestCase):
                     self.assertNotIn(CODE, json.dumps(out))
                     self.assertNotIn("octo-admin", json.dumps(out))
         self.assertEqual((self.changed(), self.gh.projects), ([], {}))
+
+    def test_access_to_an_existing_repo_is_shown_by_someone_who_may_write_and_nothing_is_changed(self):
+        self.gh.add_repo("acme/acme-widgets")
+        check = lambda **more: call("check_repo_access", repo="acme/acme-widgets", ownership=ownership(), **more)
+        self.assertEqual(check()["error"], "ownership_not_proven")
+        self.assertIn("no one with admin or write permission", check()["reason"])
+        for permission, ok in (("admin", True), ("write", True), ("triage", False), ("read", False), ("none", False), (None, False)):
+            with self.subTest(permission):
+                self.gh.issues.clear()
+                self.post(login="a-dev", permission=permission)
+                out = check()
+                self.assertEqual(out["ok"], ok, out)
+                if ok:
+                    self.assertEqual(out["ownership"], {"proven": True, "login": "a-dev", "issue": 7, "code": CODE, "permission": permission})
+                else:
+                    self.assertEqual(out["error"], "ownership_not_proven")
+                    self.assertNotIn("a-dev", json.dumps(out))
+        # Every other rule about the issue holds here too.
+        for bad in ({"edited": "2026-12-27T11:30:00Z"}, {"kind": "Bot"}, {"at": "2026-12-28T10:00:01Z"}, {"body": CODE[:-1] + "0"}, {"repo": "acme/other"}):
+            self.gh.issues.clear()
+            self.post(**{"permission": "write", **bad})
+            self.assertEqual(check()["error"], "ownership_not_proven", bad)
+        # Write is enough to look, never to change.
+        self.gh.issues.clear()
+        self.post(permission="write")
+        self.assertTrue(check()["ok"])
+        self.assertEqual(call("protect_default_branch", repo="acme/acme-widgets", confirmed_by="user:pat.po", ownership=ownership())["error"], "ownership_not_proven")
+        self.assertEqual((self.changed(), self.gh.projects, self.gh.rulesets), ([], {}, {}))
+        self.gh.calls.clear()
+        self.assertTrue(check(dryRun=True)["dryRun"])
+        self.assertEqual(call("check_repo_access", repo="widgets", ownership=ownership())["error"], "input_invalid")
+        self.assertEqual(self.gh.calls, [])
 
     def test_github_down_or_a_made_up_proof_is_not_proven(self):
         self.gh.add_repo("acme/acme-widgets")

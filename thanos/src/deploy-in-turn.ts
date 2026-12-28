@@ -15,7 +15,7 @@ export interface TurnOptions {
   waitMinutes: number;
   pollMs?: number;
   superseded?: () => Promise<string | undefined>;
-  finished?: (holder: TurnHolder) => Promise<boolean>;
+  finished?: (holder: TurnHolder, takenAt: string) => Promise<boolean>;
   /** Write the record to the state bucket. */
   publish?: boolean;
 }

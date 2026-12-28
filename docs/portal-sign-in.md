@@ -80,6 +80,7 @@ redirect URI `<portal>/auth/callback`.
 | `PORTAL_DEV_TYPED_LOGIN` | Development only. See below. |
 | `PORTAL_SESSION_IDLE_MINUTES` | Optional. A session nobody used for this long ends. Default 60. |
 | `PORTAL_SESSION_MAX_HOURS` | Optional. A session ends this long after sign-in, however much it is used. Default 12. |
+| `PORTAL_FAIR_USE_FACTOR` | Optional. Multiplies the fair-use limits below. Default 1. `0` turns them off. |
 | `PORTAL_SESSION_LIMIT` | Optional. The most sessions kept at once. Default 5000. The least recently used ends first. One person keeps at most 10. |
 
 When `PORTAL_FACTORY_URL` or `PORTAL_PUBLIC_URL` is missing, the portal creates no sessions at all
@@ -99,6 +100,26 @@ and the sign-in page says sign-in is not configured.
 - **Leaving a team ends access to the product at once.** Who is a member is the product's current team. The product
   manager and tech lead named at registration, and the recorded owner, count only when they are on the team, except that
   the recorded owner keeps access while the team has no product owner.
+
+### Fair use
+
+One signed-in person, or a script running as them, cannot crowd out everyone else. Each person has an allowance that fills
+up again steadily; a full one can be used at once. All of a person's sign-ins share it.
+
+| | A person | An agent, all its runs together |
+|---|---|---|
+| Requests | 600 a minute | 6,000 a minute |
+| Requests that change something | 300 a minute | 3,000 a minute |
+| Data sent | 20 MB a day | 200 MB an hour |
+
+A request above that is answered 429 `too_many_requests` and is not carried out. The answer, and its `Retry-After` header,
+say in how many seconds to try again; a page says the same in words. A refused request is not counted. Signing in, the health
+check and static files are not limited. The limits are in memory, for each running portal, so a restart starts them afresh.
+They are far above what the portal's own pages and the fleet's agents use. Small-work requests that nobody has sized yet are
+limited too, to 200 for each person, so that one person cannot flood triage. Requests that have been sized have no limit
+([process/small-work.md](../process/small-work.md)).
+
+Code: `portal/src/fair-use.ts`. Tests: `portal/test/fair-use.test.ts`.
 
 ### What the browser is told
 

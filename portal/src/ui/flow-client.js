@@ -1510,12 +1510,13 @@
       var run = (r.body && r.body.flowRun) || product.flowRun || {};
       if (btn) { btn.disabled = true; btn.textContent = 'Saved'; }
       progress('saved');
-      say('Saved! ' + a.name + ' is registered. Flo is starting.', product.productId ? { links: [{ label: 'Open this product', url: '/ui/products/' + encodeURIComponent(product.productId) }] } : undefined);
+      var prove = r.body && r.body.repoQuestion && r.body.repoQuestion.kind === 'prove';
+      say('Saved! ' + a.name + ' is registered.' + (prove ? ' One thing is left: its repo.' : ' Flo is starting.'), product.productId ? { links: [{ label: 'Open this product', url: '/ui/products/' + encodeURIComponent(product.productId) }] } : undefined);
       var question = r.body && r.body.repoQuestion;
       if (run.progress && run.state !== 'succeeded' && run.state !== 'failed') say(run.progress);
       if (run.state === 'succeeded') { say(run.result || 'Flo finished onboarding.'); sayProtection(run); }
       else if (run.state === 'failed') say(run.failure || 'Flo could not finish onboarding.', { cls: 'warn' });
-      else if (product.productId) {
+      else if (product.productId && !prove) {
         var poll = await api('GET', '/portal-api/products/' + encodeURIComponent(product.productId));
         var later = (poll.body && (poll.body.flowRun || (poll.body.product && poll.body.product.flowRun))) || {};
         if (later.progress && later.state !== 'succeeded' && later.state !== 'failed') say(later.progress);
@@ -1546,6 +1547,30 @@
   function renameChip(p, q) { return { label: 'Use another name', go: function () { return askRepoName(p, q); } }; }
   function askRepo(p, q) {
     clearAnswers();
+    if (q.kind === 'claimed' && p.kind === 'existing') {
+      say('The repo ' + q.repo + ' already belongs to another product in this fleet, so it can\'t be used here.');
+      return askOtherRepo(p, q);
+    }
+    if (q.kind === 'prove') {
+      say((q.tried ? 'I could not see that ' + q.repo + ' is your team\'s, so it is not registered yet.' : 'Before I register ' + q.repo + ' for this product, show that it is your team\'s.')
+        + ' I give you a one-time code, and someone who may write to the repo posts it there. Nothing in the repo is changed.');
+      chips([
+        { label: 'Get a code', cls: 'primary', go: function () { return getRepoCode(p, q); } },
+        { label: 'Use another repo', go: function () { return askOtherRepo(p, q); } },
+      ].concat(p.hasRepo ? [{ label: 'Go on without it', go: async function () {
+        var r = await repoApi(p, { action: 'drop-repo' });
+        if (r.status !== 200) { say(repoAnswerProblem(r), { cls: 'warn' }); return askRepo(p, q); }
+        say('Okay. ' + q.repo + ' is left out.');
+        return r.body.repoQuestion ? askRepo(p, r.body.repoQuestion) : repoDone(p);
+      } }] : [], p.protectYes ? [{ label: 'Leave its branch rules as they are', go: async function () {
+        var r = await repoApi(p, { action: 'leave' });
+        if (r.status !== 200) { say(repoAnswerProblem(r), { cls: 'warn' }); return askRepo(p, q); }
+        p.protectYes = false;
+        say('Okay. Flo will not protect the default branch of ' + q.repo + '.');
+        return r.body.repoQuestion ? askRepo(p, r.body.repoQuestion) : repoDone(p);
+      } }] : []));
+      return markAsk();
+    }
     if (q.kind === 'claimed') {
       say('The repo ' + q.repo + ' already belongs to another product in this fleet, so it can\'t be used here. Give this product\'s repo another name. The product\'s own name and ID stay as they are.');
       return askRepoName(p, q);
@@ -1564,6 +1589,19 @@
     }
     say((q.kind === 'not-proven' ? 'It is not proven that ' + q.repo + ' is yours.' : 'A repo named ' + q.repo + ' already exists.') + ' Flo changed nothing in it. What would you like to do?\n- If it is yours, prove it, and Flo goes on with it.\n- Or give this product\'s repo another name. The product\'s own name and ID stay as they are.');
     chips([{ label: 'It\'s ours', go: function () { return getRepoCode(p, q); } }, renameChip(p, q)]);
+    markAsk();
+  }
+  function askOtherRepo(p, q) {
+    chips(q.kind === 'prove' ? [{ label: 'Get a code for ' + q.repo, go: function () { return getRepoCode(p, q); } }] : []);
+    nameField({ label: 'Repository (owner/name)', check: function (v) { return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(v) ? '' : 'Write it as owner/name, like acme/widget-shop.'; },
+      go: async function (v) {
+        busy = true;
+        clearAnswers();
+        var r = await repoApi(p, { action: 'other-repo', repo: v });
+        busy = false;
+        if (r.status !== 200) { say(repoAnswerProblem(r), { cls: 'warn' }); markAsk(); return askOtherRepo(p, q); }
+        return r.body.repoQuestion ? askRepo(p, r.body.repoQuestion) : repoDone(p);
+      } });
     markAsk();
   }
   function askRepoName(p, q) {
@@ -1585,13 +1623,14 @@
     busy = false;
     var proof = r.status === 200 && r.body ? r.body.proof : null;
     if (!proof) { say(repoAnswerProblem(r), { cls: 'warn' }); return askRepo(p, q); }
-    say('Here is your code for ' + proof.repo + ':\n' + proof.code + '\nSomeone with admin permission on ' + proof.repo + ' opens a new issue there with this code in its description. By posting it they say that ' + (p.name || p.id) + ' may use the repo.\n- The code works once, only for this product, this repo and you, until ' + String(proof.expiresAt).replace('T', ' ').slice(0, 16) + ' UTC.\n- The issue must be new and not edited after it is opened.\n- Flo\'s GitHub App must be installed on the repo, and the repo\'s issues must be turned on.');
+    say('Here is your code for ' + proof.repo + ':\n' + proof.code + '\nSomeone ' + (q.kind === 'prove' ? 'who may write to ' : 'with admin permission on ') + proof.repo + ' opens a new issue there with this code in its description. By posting it they say that ' + (p.name || p.id) + ' may use the repo.\n- The code works once, only for this product, this repo and you, until ' + String(proof.expiresAt).replace('T', ' ').slice(0, 16) + ' UTC.\n- The issue must be new and not edited after it is opened.\n- Flo\'s GitHub App must be installed on the repo, and the repo\'s issues must be turned on.');
     return repoCodeChips(p, q);
   }
   function repoCodeChips(p, q) {
     var list = [{ label: 'It\'s posted, check it', cls: 'primary', go: function () { return p.kind === 'existing' ? checkRepoCode(p, q, true) : askProtectProven(p, q); } },
       { label: 'Get a new code', go: function () { return getRepoCode(p, q); } }];
     if (p.kind !== 'existing') list.push(renameChip(p, q));
+    if (q.kind === 'prove') list.push({ label: 'Use another repo', go: function () { return askOtherRepo(p, q); } });
     chips(list);
     markAsk();
   }
@@ -1615,11 +1654,13 @@
   function showRepoRun(p, b) {
     b = b || {};
     var run = b.flowRun || {};
-    if (b.product) { p.kind = b.product.kind; p.name = b.product.name; }
+    if (b.product) { p.kind = b.product.kind; p.name = b.product.name; p.hasRepo = (b.product.repos || []).length > 0; p.protectYes = Boolean(b.product.branchProtectionYes); }
     if (['queued', 'running', 'stuck'].indexOf(run.state) >= 0) {
       say(run.progress || 'Flo is working on it.');
       var list = [{ label: 'See how it went', cls: 'primary', go: function () { return openRepo(p); } }];
       if (b.repoQuestion && b.repoQuestion.kind === 'protect') list.push({ label: 'Prove that the repo is yours', go: function () { return askRepo(p, b.repoQuestion); } });
+      // A stuck check is not waited for: the server takes a new one, or another repo.
+      if (run.state === 'stuck' && b.repoQuestion && b.repoQuestion.kind === 'prove') list.push({ label: 'Try again or use another repo', go: function () { return askRepo(p, b.repoQuestion); } });
       chips(list);
       return markAsk();
     }
@@ -1668,7 +1709,7 @@
       { label: 'A service account key file named by an environment variable prefix', form: 'env', field: 'Environment variable prefix', prefix: 'env:', check: function (v) { return /^[A-Za-z0-9_./:@-]+$/.test(v) ? '' : 'Just the prefix, like THANOS.'; } },
     ],
   };
-  var ENV_LABELS = { source: 'Cloud, region and environment', cloud: 'Cloud', region: 'Region', environment: 'Environment name', account: 'Account or project', credential: 'Credential reference', access: 'Who may reach it', data: 'Data protection' };
+  var ENV_LABELS = { source: 'Cloud, region and environment', cloud: 'Cloud', region: 'Region', environment: 'Environment name', account: 'Account or project', credential: 'Credential reference', access: 'Who may reach it', data: 'Data protection', https: 'Domain name for HTTPS' };
 
   function fleetDefault() {
     var c = (ctx.settings && ctx.settings.cloud) || {};
@@ -1693,8 +1734,9 @@
   }
   function envNext(after) {
     if (ev.changing) { ev.changing = false; return envAsk('recap'); }
-    var order = ev.source === 'default' ? ['start', 'account', 'credential', 'access', 'data', 'recap'] : ['start', 'cloud', 'region', 'environment', 'account', 'credential', 'access', 'data', 'recap'];
+    var order = ev.source === 'default' ? ['start', 'account', 'credential', 'access', 'data', 'https', 'recap'] : ['start', 'cloud', 'region', 'environment', 'account', 'credential', 'access', 'data', 'https', 'recap'];
     if (ev.cloud !== 'aws') order = order.filter(function (q) { return q !== 'access'; });
+    if (!needsDomain()) order = order.filter(function (q) { return q !== 'https'; });
     var i = order.indexOf(after);
     envAsk(order[i + 1] || 'recap');
   }
@@ -1801,18 +1843,34 @@
   };
   var DATA_PROTECTION = { yes: 'Yes, protect the data', no: 'No, it can be removed with its data' };
   function dataAnswer() { return ev.protectData === true ? 'yes' : ev.protectData === false ? 'no' : ''; }
+  // On AWS protected data is served over HTTPS only, which needs a name. Google Cloud gives each app one.
+  function needsDomain() { return ev.cloud === 'aws' && ev.protectData === true; }
+  function domainText() { return ev.domain ? ev.domain + ', ' + ev.hostedZone : ''; }
+  function domainParts(v) { var p = addressList(v); return { domain: (p[0] || '').toLowerCase(), hostedZone: p[1] || '', count: p.length }; }
+  ENV.https = function () {
+    say('Which domain name should people open for ' + ev.name + '? With its data protected it answers HTTPS only, so Thanos needs a name and the Route 53 hosted zone it is in. He makes the certificate, the address and a load balancer, which costs about $16 to $25 a month.');
+    var list = keepButton(domainText(), '', function () { envNext('https'); });
+    list.push({ label: "I'll give them later", go: function () { envNext('https'); } });
+    chips(list);
+    nameField({ label: 'Domain name and hosted zone id, separated by a comma', max: 120,
+      check: function (v) {
+        var p = domainParts(v);
+        return p.count === 2 && /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/.test(p.domain) && p.domain.length <= 64 && /^Z[A-Z0-9]{5,31}$/.test(p.hostedZone) ? '' : 'Like notes.example.com, Z0123456789ABCDEFGHIJ.';
+      },
+      go: function (v) { var p = domainParts(v); ev.domain = p.domain; ev.hostedZone = p.hostedZone; envNext('https'); } });
+  };
   ENV.data = function () {
-    say('Should the database of ' + ev.name + ' be protected from loss? Protected means it cannot be deleted until a person asks for that and Thanos turns the protection off first, and its backups are kept for 14 days.');
+    say('Should the database of ' + ev.name + ' be protected from loss? Protected means it cannot be deleted until a person asks for that and Thanos turns the protection off first, and its backups are kept for 14 days.' + (ev.cloud === 'aws' ? ' It is then also served over HTTPS only, which needs a domain name in Route 53.' : ''));
     say('Protected or not, pull requests deployed to this environment run against this database, so their code can change or delete what is in it. Keep data you cannot lose somewhere else.', { cls: 'warn' });
     var cur = dataAnswer();
     var list = keepButton(cur, DATA_PROTECTION[cur], function () { envNext('data'); });
     Object.keys(DATA_PROTECTION).forEach(function (k) {
-      if (k !== cur) list.push({ label: DATA_PROTECTION[k], value: k, go: function () { ev.protectData = k === 'yes'; envNext('data'); } });
+      if (k !== cur) list.push({ label: DATA_PROTECTION[k], value: k, go: function () { ev.protectData = k === 'yes'; if (needsDomain() && !ev.domain) ev.changing = false; envNext('data'); } });
     });
     chips(list);
   };
   function envQuestions() {
-    return (ev.source === 'default' ? ['source', 'account', 'credential'] : ['source', 'cloud', 'region', 'environment', 'account', 'credential']).concat(ev.cloud === 'aws' ? ['access'] : [], ['data']);
+    return (ev.source === 'default' ? ['source', 'account', 'credential'] : ['source', 'cloud', 'region', 'environment', 'account', 'credential']).concat(ev.cloud === 'aws' ? ['access'] : [], ['data'], needsDomain() ? ['https'] : []);
   }
   function envValue(k) {
     switch (k) {
@@ -1823,6 +1881,7 @@
       case 'account': return ev.account || '(not set)';
       case 'credential': return ev.credentialRef || '(not set)';
       case 'data': return DATA_PROTECTION[dataAnswer()] || '(not answered: not protected)';
+      case 'https': return domainText() || '(not set: Thanos will not create it)';
       case 'access': return (ev.allowedFrom || []).join(', ') || '(not set: Thanos will not create it)';
     }
     return '';
@@ -1865,6 +1924,7 @@
     if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
     var body = { cloud: ev.cloud, account: ev.account, region: ev.region, environment: ev.environment, credentialRef: ev.credentialRef, allowedFrom: ev.cloud === 'aws' ? ev.allowedFrom || [] : [] };
     if (dataAnswer()) body.protectData = ev.protectData;
+    if (needsDomain() && ev.domain) { body.domain = ev.domain; body.hostedZone = ev.hostedZone; }
     var r = await api('PUT', '/portal-api/thanos-environments/' + encodeURIComponent(ev.product), body);
     busy = false;
     if (r.status === 200) {
@@ -1888,9 +1948,9 @@
     ev = { product: productId, name: name || productId, q: 'start', source: '', cloud: '', region: '', environment: '', account: '', credentialRef: '', changing: false };
     if (cur && cur.recorded && cur.environment) {
       var c = cur.environment;
-      ev.cloud = c.cloud; ev.region = c.region; ev.environment = c.environment; ev.account = c.account; ev.credentialRef = c.credentialRef; ev.credentialCloud = c.cloud; ev.allowedFrom = c.allowedFrom || []; ev.protectData = c.protectData; ev.source = 'choose';
+      ev.cloud = c.cloud; ev.region = c.region; ev.environment = c.environment; ev.account = c.account; ev.credentialRef = c.credentialRef; ev.credentialCloud = c.cloud; ev.allowedFrom = c.allowedFrom || []; ev.protectData = c.protectData; ev.domain = c.domain; ev.hostedZone = c.hostedZone; ev.source = 'choose';
       say('An environment is already recorded for ' + ev.name + ': ' + CLOUD_NAMES[c.cloud] + ' ' + c.account + ' / ' + c.region + ' / environment ' + c.environment + ', credential reference ' + c.credentialRef + '.');
-      if (cur.needs) return envAsk('access');
+      if (cur.needs) return envAsk((ev.allowedFrom || []).length ? 'https' : 'access');
     } else if (prefillFromGuidelines && fleetDefault()) {
       // The fleet's test product: cloud, region and environment come from the saved guidelines; the account and
       // credential reference are not in them, so those are the questions left.

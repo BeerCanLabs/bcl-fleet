@@ -88,6 +88,7 @@ import { inlineScripts, sameOriginWrite, securityHeaders } from './security-head
 import {
   FactorySignIn, LOGIN_COOKIE, devTypedLoginFromEnv, factorySignInFromEnv, internalFactoryFetch,
 } from './factory-signin.ts';
+import { FairUse, FairUseSettingsError, TooManyRequestsError, fairUseFromEnv, type User } from './fair-use.ts';
 import { checkRepo, isRepoName } from './setup/repo-check.ts';
 import { applyAddonEnv, normalizeBasePath, rewriteDocument, rewriteJson, withBasePath } from './base-path.ts';
 import { FactoryGitHubApps } from './github/factory-installations.ts';
@@ -113,7 +114,7 @@ import { type KnownPeopleStore, FileKnownPeopleStore, InMemoryKnownPeopleStore }
 import { knownFactoryIdentities, unknownTeamIds, unknownTeamIdsMessage } from './setup/team-identities.ts';
 import { beforeRepair, repairedLeads, unknownStoredIds } from './setup/team-repair.ts';
 import { newProductPlan } from './admin/plan.ts';
-import { forbiddenPage, withPortalChrome } from './ui/html.ts';
+import { forbiddenPage, tooManyRequestsPage, withPortalChrome } from './ui/html.ts';
 import type { StartCheckModule } from './triage/start.ts';
 
 type CostFn = (...args: never[]) => unknown;
@@ -124,6 +125,7 @@ interface ChargeLedgerLike {
 
 interface EstimateStoreLike {
   latest(productId: string): Promise<{ estimateId: string; totalExpectedUsd: number } | null>;
+  latestFor(productId: string, phase: number): Promise<unknown>;
 }
 
 interface BillingStoreLike {
@@ -257,6 +259,8 @@ export interface PortalDeps {
   epicReviews?: EpicReviewStore;
   /** Where request and error entries go. Default: nowhere. The process entrypoint writes them to standard error. */
   log?: (entry: LogEntry) => void;
+  /** How much one person or agent may ask (fair-use.ts). Default: the usual limits. Null: no limits. */
+  fairUse?: FairUse | null;
   /** How long a setup page waits for everything it asks, in milliseconds. */
   setupLimitMs?: number;
   /** How long any other page waits for the factory to say how a run is going, in milliseconds. */
@@ -1251,6 +1255,22 @@ export function createPortal(deps: PortalDeps) {
   const fleetBudget = appSetupFactory ? new FleetBudget(appSetupFactory) : null;
   const logError = (req: IncomingMessage, err: unknown) =>
     deps.log?.(errorEntry(err, { id: requestIds.get(req) ?? '', method: req.method ?? '', route: routes.get(req) ?? '' }));
+  const fairUse = deps.fairUse === undefined ? new FairUse() : deps.fairUse;
+  /** Counts a request against its sender's fair use, or throws TooManyRequestsError. */
+  const countUse = (req: IncomingMessage, res: ServerResponse, who: User): void => {
+    if (!fairUse) return;
+    if (req.method === 'GET' || req.method === 'HEAD') return fairUse.take(who, { requests: 1 });
+    // A body over the portal's limit is thrown away, so no more than the limit counts. One that is sent in pieces does not
+    // say its size: the most it can be is counted first, and what it was not is given back at the end.
+    const pieces = req.headers['transfer-encoding'] !== undefined;
+    const bytes = pieces ? MAX_BODY_BYTES : Math.min(Number(req.headers['content-length'] ?? 0) || 0, MAX_BODY_BYTES);
+    fairUse.take(who, { requests: 1, changes: 1, bytes });
+    if (!pieces) return;
+    let read = req.readableLength; // what came with the headers is here already
+    const push = req.push.bind(req);
+    req.push = (chunk: Buffer | null, encoding?: BufferEncoding) => { read += chunk?.length ?? 0; return push(chunk, encoding); };
+    res.once('close', () => fairUse.giveBack(who, 'bytes', Math.max(0, MAX_BODY_BYTES - read)));
+  };
   const setupLimitMs = deps.setupLimitMs ?? SETUP_LIMIT_MS;
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     // Counted from the start of the request, so asking whether the person is a fleet admin is inside it.
@@ -1311,6 +1331,16 @@ export function createPortal(deps: PortalDeps) {
           const back = signInReturn(url, req);
           if (rule.access === 'page' || back.page) return html(res, 401, signInPage(back.to), { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
           return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        }
+      }
+      if (rule.access !== 'public' && (session || agent)) {
+        try {
+          countUse(req, res, session ? { kind: 'person', id: session.principal } : { kind: 'agent', id: String(agent) });
+        } catch (err) {
+          if (!(err instanceof TooManyRequestsError)) throw err;
+          const wait = { 'retry-after': String(err.retryAfter), 'cache-control': 'no-store' };
+          if (rule.access === 'page') return html(res, 429, tooManyRequestsPage('', err.message), wait);
+          return send(res, 429, { error: err.code, errors: [err.message], retryAfterSeconds: err.retryAfter }, wait);
         }
       }
       if (session && rule.access !== 'public') {
@@ -1394,11 +1424,19 @@ export function createPortal(deps: PortalDeps) {
       thanosReadiness(testProduct?.productId ?? null, cloudPrefill(st.cloud), deadline),
       readinessUntil(deadline)?.itemsFor(session, configuredAppsText(deps.apps), st.new_product.github_org) ?? null,
     ]);
-    return items.map((i) => (i.id === 'thanos' ? real?.thanos ?? late(i) : i.id === 'tessa' ? real?.tessa ?? late(i)
+    return [...items, ...(fleet ? [fleet.jurors] : [])].map((i) => (i.id === 'thanos' ? real?.thanos ?? late(i) : i.id === 'tessa' ? real?.tessa ?? late(i)
       : fleet && i.id === 'agents' ? fleet.agents : fleet && i.id === 'finley' ? fleet.finley
       : fleet && i.id === 'github-apps' ? fleet.githubApps : fleet && i.id === 'github-org' ? fleet.githubOrg : i));
   };
       const defaults = async () => (await deps.newProductDefaults?.()) ?? defaultsFromAdmin(settings);
+      /**
+       * On a factory an existing repo is registered only once it is shown to be the team's
+       * (docs/guided-setup.md, "A repo is registered only by someone who can write to it"). Until then the product has no
+       * repo. A portal with no factory has nobody to ask, and its typed names prove nothing either.
+       */
+      const askForRepos = (registration: RegistrationInput): RegistrationInput =>
+        (isFactoryFlowRunner(flowRunner) && registration.kind !== 'new' && registration.repos.length
+          ? { ...registration, kind: 'existing', repos: [], reposToProve: registration.repos } : registration);
       // One path for every brand-new or existing product the portal saves, the fleet's test product included: the
       // saved guidelines check for a brand-new product, the team identity check, registration, then Flo's run.
       const saveProductAndStartFlow = async (
@@ -1406,6 +1444,9 @@ export function createPortal(deps: PortalDeps) {
         registration: RegistrationInput,
         maxRepos: number,
       ): Promise<{ status: number; body: Record<string, unknown> }> => {
+        if (registration.kind === 'new' && registration.repos.length && isFactoryFlowRunner(flowRunner)) {
+          return { status: 400, body: { error: 'registration_invalid', errors: ['a brand-new product has no repo yet: Flo creates it. For a repo that is already there, register an existing product.'] } };
+        }
         if (registration.kind === 'new' || registration.branchProtectionYes) {
           const refusal = repoCreationRefusal(settings, admin);
           if (refusal) return { status: 403, body: { error: 'repo_creation_not_allowed', errors: [refusal] } };
@@ -1416,7 +1457,9 @@ export function createPortal(deps: PortalDeps) {
         }
         const teamErrors = await teamIdentityErrors({ pm: registration.pm, techLead: registration.techLead }, signedIn.principal);
         if (teamErrors.length) return { status: 400, body: { error: 'team_not_factory_identity', errors: teamErrors } };
-        const product = await deps.registry.register(registration, maxRepos);
+        const product = await deps.registry.register(askForRepos(registration), maxRepos);
+        // Flo has nothing to onboard before the repo is the team's. She is woken when there is a code to check.
+        if (product.reposToProve?.length) return { status: 201, body: { product, flowRun: null, repoQuestion: repoQuestion(product) } };
         const flowRun = await flowRunner.start({
           product,
           authorization: { principal: signedIn.principal, sessionId: signedIn.id },
@@ -1938,15 +1981,20 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (req.method === 'POST' && parts[1] === 'products' && parts[2] && parts[3] === 'repo' && parts.length === 4) {
           const found = await deps.registry.get(parts[2]);
           if (!found) return send(res, 404, { error: 'product_not_found' });
-          const input = (await jsonBody(req)) as { action?: unknown; repoName?: unknown; protectBranch?: unknown };
+          const input = (await jsonBody(req)) as { action?: unknown; repoName?: unknown; protectBranch?: unknown; repo?: unknown };
           const no = (status: number, error: string, message: string) => send(res, status, { error, errors: [message] });
           const answer = (product: Product, more: Record<string, unknown> = {}) =>
             send(res, 200, { product, flowRun: product.flowRun ?? null, repoQuestion: repoQuestion(product), ...more });
           const refusal = repoCreationRefusal(settings, await isAdmin(req));
-          if (refusal && input.action !== 'leave') return no(403, 'repo_creation_not_allowed', refusal);
+          const mayAlways = ['leave', 'other-repo', 'drop-repo'].includes(String(input.action));
+          if (refusal && !mayAlways && !found.reposToProve?.length) return no(403, 'repo_creation_not_allowed', refusal);
           const saved = await withFreshFlowRun(found, session);
-          const working = Boolean(saved.flowRun && isUnfinished(saved.flowRun.state));
           const question = repoQuestion(saved);
+          const asksForRepo = Boolean(saved.reposToProve?.length);
+          // Showing that an existing repo is the team's neither creates a repo nor changes one, unless it is to be protected.
+          if (refusal && !mayAlways && (!asksForRepo || saved.branchProtectionYes)) return no(403, 'repo_creation_not_allowed', refusal);
+          // A check that got stuck does not keep the team from trying again; what it answers later is not used.
+          const working = Boolean(saved.flowRun && isUnfinished(saved.flowRun.state) && !(asksForRepo && saved.flowRun.state === 'stuck'));
           const start = async (product: Product, prove: boolean) => {
             const flowRun = await flowRunner.start({
               product, authorization: { principal: session.principal, sessionId: session.id }, defaults: await defaults(),
@@ -1988,12 +2036,34 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             // Whether the name is free on GitHub is known when Flo creates the repo; if it is not, she stops again.
             return start(await deps.registry.recordRepo(saved.productId, { repoName, branchProtectionYes: null }), false);
           }
+          if (input.action === 'other-repo' || input.action === 'drop-repo') {
+            const drop = input.action === 'drop-repo';
+            if (!asksForRepo || (drop && !saved.repos.length && saved.reposToProve!.length < 2)) return no(409, 'nothing_to_decide', 'There is nothing to decide about this repo now.');
+            const repo = typeof input.repo === 'string' ? input.repo.trim() : '';
+            if (!drop && !isRepoName(repo)) return no(400, 'validation_failed', 'repo must be owner/name');
+            const mine = saved.repos.some((r) => r.toLowerCase() === repo.toLowerCase());
+            if (!drop && !mine && await claimedByOther(repo)) return no(409, 'repo_claimed', repoClaimedText(repo));
+            const rest = saved.reposToProve!.slice(1).filter((r) => r.toLowerCase() !== repo.toLowerCase());
+            // What the last check said was about the other repo. A result that comes later finds no run to belong to.
+            if (isFactoryFlowRunner(flowRunner)) flowRunner.forgetStart(saved.productId);
+            if (saved.flowRun) {
+              await deps.registry.recordFlowRun(saved.productId, { runId: '', state: 'failed', progress: 'The product\'s repo was changed.', startedBy: session.principal });
+            }
+            await deps.registry.recordRepo(saved.productId, {
+              // A repo the product has already is not asked for again.
+              reposToProve: drop || mine ? rest : [repo, ...rest],
+              // A yes to protecting the other repo says nothing about this one.
+              ...(saved.branchProtectionYes ? { branchProtectionYes: null } : {}),
+            });
+            return answer((await deps.registry.get(saved.productId))!);
+          }
           if (input.action === 'retry') {
+            if (question?.kind === 'prove') return no(409, 'code_needed', 'First show that the repo is your team\'s. Get a code for it.');
             const unprotected = saved.kind === 'existing' && saved.branchProtectionYes && !saved.branchProtected && provenCheck(saved, saved.branchProtectionYes.repo);
             if (!unprotected && !['failed', 'unknown', 'lost'].includes(saved.flowRun?.state ?? '')) return no(409, 'nothing_to_decide', 'Flo has nothing to start again for this product.');
             return start(saved, false);
           }
-          return no(400, 'validation_failed', 'action must be code, check, rename, retry or leave');
+          return no(400, 'validation_failed', 'action must be code, check, rename, other-repo, drop-repo, retry or leave');
         }
         if (req.method === 'POST' && parts[1] === 'products' && parts[2] && parts[3] === 'prd' && parts.length === 4) {
           const saved = await deps.registry.get(parts[2]);
@@ -2476,7 +2546,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         registration.owner = session.principal;
         const teamErrors = await teamIdentityErrors(registration, session.principal);
         if (teamErrors.length) return send(res, 400, { error: 'team_not_factory_identity', errors: teamErrors });
-        const product = await deps.registry.register(registration, config.repos.max_per_product, extra);
+        const product = await deps.registry.register(askForRepos(registration), config.repos.max_per_product, extra);
         if (st.ns) {
           await (costFn(st.ns, 'requestBilling') as (input: unknown, d: unknown) => Promise<unknown>)(
             { productId: product.productId, requestedBy: product.pm },
@@ -2484,7 +2554,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           );
         }
         const links = installLinks(deps.apps, identitiesFor(config.agents.optional, uxDesignerEnabled(config)), () => randomUUID());
-        return send(res, 201, { product: presentProduct(await fleetFor(), product as unknown as Record<string, unknown>), installLinks: links });
+        const asks = repoQuestion(product);
+        return send(res, 201, { product: presentProduct(await fleetFor(), product as unknown as Record<string, unknown>), installLinks: links, ...(asks ? { repoQuestion: asks } : {}) });
       }
       const id = parts[2] ?? '';
       const product = await deps.registry.get(id);
@@ -2548,14 +2619,22 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (st.ns && st.estimates && req.method === 'GET' && parts[3] === 'estimates' && parts.length === 4) {
         return send(res, 200, { productId: id, estimate: await st.estimates.latest(id) });
       }
+      if (st.ns && st.estimates && req.method === 'GET' && parts[3] === 'estimates' && parts[4] === 'compare' && parts.length === 5) {
+        const phase = Number(url.searchParams.get('phase'));
+        if (!Number.isSafeInteger(phase) || phase < 1) return send(res, 400, { error: 'estimate_invalid', errors: ['phase must be the number of the phase issue'] });
+        const estimate = await st.estimates.latestFor(id, phase);
+        if (!estimate) return send(res, 404, { error: 'estimate_not_found', errors: ['no estimate was made for this product'] });
+        return send(res, 200, { productId: id, ...(costFn(st.ns, 'compareEstimate') as (e: unknown, p: number, c: unknown) => object)(estimate, phase, runCosts.listByProduct(id)) });
+      }
       if (st.ns && st.estimates && req.method === 'POST' && parts[3] === 'estimates' && parts.length === 4) {
-        const payload = (await body(req)) as { stories?: number; deployPoints?: number; jurorCount?: number };
+        const payload = (await body(req)) as { stories?: number; deployPoints?: number; jurorCount?: number; phase?: number };
         const estimate = await (costFn(st.ns, 'askFinleyEstimate') as (input: unknown, d: unknown) => Promise<unknown>)(
           {
             productId: id,
             stories: payload.stories ?? 1,
             deployPoints: payload.deployPoints,
-            jurorCount: payload.jurorCount,
+            jurorCount: payload.jurorCount ?? config.review.juror_count,
+            phase: payload.phase,
           },
           {
             registry: deps.registry,
@@ -2743,6 +2822,13 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (!catalog || catalog.map.kind !== 'epic-map') return send(res, 404, { error: 'not_found' });
         if (!team.some((member) => member.id === actor))
           return send(res, 404, { error: 'comment_forbidden' });
+        if (product.flowRun?.onboarding?.checksRepo && product.reposToProve?.includes(product.flowRun.onboarding.checksRepo)
+          && isUnfinished(product.flowRun.state) && product.flowRun.state !== 'stuck') {
+          return send(res, 409, { error: 'flow_running', errors: [`Flo is still checking ${product.flowRun.onboarding.checksRepo} for this product. Tell her to go when she is done.`] });
+        }
+        if (product.reposToProve?.length && !product.repos.length) {
+          return send(res, 409, { error: 'repo_not_registered', errors: [`${product.reposToProve[0]} is not registered for this product yet. First show that it is your team's: open the product and carry on with Flo.`] });
+        }
         const config = resolveConfig((await deps.configs.latest(id))?.overrides ?? {});
         const authority = holdsDecisionAuthority(team, actor, config.approval_rule.roles);
         if (!authority.allowed)
@@ -3156,7 +3242,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (dataFolder) { logError(req, err); return send(res, 500, dataFolder); }
       const code = (err as { code?: string }).code;
       if (code === 'lookup_unavailable') return send(res, 503, errorBody(err));
-      if (code === 'item_version_conflict') return send(res, 409, errorBody(err));
+      if (code === 'item_version_conflict' || code === 'small_work_full') return send(res, 409, errorBody(err));
       if (code === 'request_not_found' || code === 'repo_not_registered') return send(res, 404, errorBody(err));
       const status =
         code === 'product_not_found' || code === 'cost_not_found' || code === 'item_not_found' || code === 'grooming_not_found' || code === 'approval_refused' ? 403
@@ -3245,6 +3331,15 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   let stopping = false;
   const server = createPortal({
     log: writeLog,
+    fairUse: (() => {
+      try {
+        return fairUseFromEnv();
+      } catch (err) {
+        if (!(err instanceof FairUseSettingsError)) throw err;
+        console.error(`The portal did not start: ${err.message}.`);
+        process.exit(1);
+      }
+    })(),
     ready: async () => {
       if (stopping) return false;
       try {

@@ -136,6 +136,23 @@ export async function pullsForCommit(repo: string, sha: string, env: NodeJS.Proc
   return { prs, detail: prs.length + ' open pull request(s) have commit ' + sha.slice(0, 12) + ' as their head' };
 }
 
+/** Every open pull request with its head commit. Throws when GitHub does not give the whole list. */
+export async function openPulls(repo: string, env: NodeJS.ProcessEnv = process.env): Promise<Array<{ pr: number; sha: string }>> {
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) throw new Error('repository must be owner/repo');
+  const auth = await thanosGitHubToken(repo, env);
+  if (!auth.token) throw new Error('the open pull requests could not be listed: ' + auth.detail);
+  const out: Array<{ pr: number; sha: string }> = [];
+  for (let page = 1; ; page++) {
+    const r = await gh(apiBase(env), auth.token, 'GET', `/repos/${repo}/pulls?state=open&sort=created&direction=asc&per_page=100&page=${page}`);
+    if (r.status !== 200 || !Array.isArray(r.body)) throw new Error(`the open pull requests could not be listed (HTTP ${r.status})`);
+    for (const p of r.body as Array<{ number?: number; head?: { sha?: string } }>) {
+      if (!Number.isInteger(p.number) || !/^[0-9a-f]{40}$/.test(p.head?.sha ?? '')) throw new Error('the open pull requests could not be listed: one has no number or head commit');
+      out.push({ pr: p.number!, sha: p.head!.sha! });
+    }
+    if (r.body.length < 100) return out;
+  }
+}
+
 /** Why a commit of a pull request is no longer worth deploying, or undefined when it is the head or GitHub does not say. */
 export async function pullMovedOn(repo: string, pr: number, sha: string, env: NodeJS.ProcessEnv = process.env): Promise<string | undefined> {
   try {
@@ -147,4 +164,27 @@ export async function pullMovedOn(repo: string, pr: number, sha: string, env: No
     const head = r.body?.head?.sha;
     return typeof head === 'string' && head.toLowerCase() !== sha ? 'pull request #' + pr + ' has moved on to ' + head.slice(0, 12) : undefined;
   } catch { return undefined; }
+}
+
+/** The first line of Tessa's result comment for a commit (qa/src/assemble.ts, COMBINED_COMMENT_MARKER). */
+const testedMarker = (sha: string) => `<!-- tessa-qa-result: ${sha} -->`;
+
+/**
+ * Whether Tessa has posted her result for this commit on the pull request since then. Only an app's comment counts, not a
+ * person's. It frees the test environment early and decides nothing else. False when GitHub does not say.
+ */
+export async function testedSince(repo: string, pr: number, sha: string, since: string, env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
+  try {
+    const from = new Date(since);
+    const auth = await thanosGitHubToken(repo, env);
+    if (!auth.token) return false;
+    for (let page = 1; page <= 10; page++) {
+      const r = await gh(apiBase(env), auth.token, 'GET', `/repos/${repo}/issues/${pr}/comments?since=${from.toISOString().slice(0, 19)}Z&per_page=100&page=${page}`);
+      if (r.status !== 200 || !Array.isArray(r.body)) return false;
+      const found = (r.body as Array<{ body?: string; user?: { type?: string }; updated_at?: string }>)
+        .some((c) => c.user?.type === 'Bot' && c.body?.trimStart().startsWith(testedMarker(sha)) && Date.parse(c.updated_at ?? '') > from.getTime());
+      if (found || r.body.length < 100) return found;
+    }
+    return false;
+  } catch { return false; }
 }

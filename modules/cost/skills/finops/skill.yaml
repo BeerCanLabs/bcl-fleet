@@ -31,7 +31,7 @@ actions:
           type: object
           required: [roleModels, modelRates]
           properties:
-            roleModels: { type: object, description: "Each role's model from live configuration. No default table." }
+            roleModels: { type: object, description: "Each role's model from live configuration: chiefArchitect, finops, conductor, coder, reviewer, juror-1 to juror-3, qa, and opsLeader when the plan has a deploy point. No default table." }
             modelRates: { type: object, description: "Prices from the factory model list. No default table." }
     outputs:
       type: object

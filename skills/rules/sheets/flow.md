@@ -231,9 +231,10 @@ flowchart TD
    evidence for each acceptance criterion and keeps the handoff note current: what is done, what is next, and
    where the branch is. If there is no remote or no permission to push, Cody stops and asks. On a front-end story
    Cody follows [frontend.md](frontend.md): component structure, accessibility, a preview link
-   (`Preview: https://…`), and a visual or browser check.
+   (`Preview: https://…`), and a visual or browser check. When the work is done, Cody's self-check marks the draft ready for
+   review, or keeps it a draft and says why ([self-check.md](self-check.md)).
 9. **CI.** The repo's required checks run on every push. Flo moves the card to In Review when the PR is open
-   for review. A send-back keeps the card In Review.
+   and ready for review. Nobody reviews a draft. A send-back keeps the card In Review.
 
 ## workflow.md: Steps in prose > QA and review [agent]
 
@@ -498,13 +499,29 @@ default model table and no hard-coded price table.
 2. Each role's model is that agent's live factory configuration. The estimate names that source, and names the
    ledger sighting when the factory ledger has one.
 3. Prices come from the factory model list, the same catalog the ledger bills from. The estimate names that source.
-4. Jurors are priced as the models Rev actually picks jurors from. A live estimate counts each review round twice:
-   reviewers, then as many new voters ([../docs/rev-flip.md](../docs/rev-flip.md)).
+4. Jurors are priced as the models Rev actually picks jurors from. Every pass of a story is reviewed by each juror, and
+   every pass but the clean last one is voted on by as many new jurors ([../docs/rev-flip.md](../docs/rev-flip.md)):
+   with three jurors, 12 juror runs a story. A diff too long for one prompt is read in parts, a run for each; the
+   estimate counts one part. The product's own juror count is used.
+   The estimate counts one Tessa run for every pass. An estimate is refused when no agent is named for her (`qa` in `PORTAL_ROLE_AGENTS`).
+   Input that is read again from the prompt cache is priced at the model list's price for cached input. When the list
+   has none, it is priced as other input, and the estimate says so.
 5. A subscription model priced at $0 counts as $0.
 6. If a model has no price in the factory model list, the estimate fails and names the model. It does not guess
    or fall back to a default price.
 7. Changing an agent's configured model changes the estimate.
 8. The latest estimate feeds the cost approval the team signs off.
+
+## cost.md: Module on > Estimate and recorded cost [agent]
+
+An estimate asked for with a phase issue's number can be compared with what that phase's runs cost:
+`GET /api/products/:id/estimates/compare?phase=<number>`. The answer has, for each agent and in total, the estimate, the
+recorded cost, the number of runs and the gap. It names agents that have no recorded run, because the recorded total may
+then be too low. Runs that did not say whose they were are under `unknown`. Infrastructure is estimated but is in no run's
+cost, so it is shown apart.
+
+The token counts are in `portal/src/fleet/expected-use.ts`. Tessa's, and the share of input read from the cache, are
+assumptions. Correct them from this comparison once real phases are recorded.
 
 ## definition-of-done.md: Definition of Done [agent]
 
@@ -1357,6 +1374,12 @@ repo and at 300 fleet repos. The reference budget and the test that checks it li
 Per-team run queues and isolation are a separate concern. A harness may still list registered products when an
 operator asks for a fleet inventory; that path is not on a pull-request, story, or product event.
 
+## self-check.md: Nobody reviews a draft [owner]
+
+Tessa, Rev and the jurors start only on a pull request that is ready. When it holds a self-check, that check must have passed for
+the current commit: after a later push, also one with GitHub's "Update branch", they wait, and Flo has Cody run it again. A pull request without a self-check, such as a person's own, does not wait for one. A failed self-check is not one of the
+story's failed attempts ([review-loop.md](review-loop.md#when-a-story-stops)).
+
 ## severity-rubric.md: Severity rubric [owner]
 
 Jurors review a story pull request, or an epic ticket, against this rubric and return findings. Rev merges those
@@ -1519,6 +1542,14 @@ A phase is one dependency layer of an approved epic map: the longest chain of de
 | `dor.template` | string | `story-v1` | Which story template the product uses. |
 | `dor.signers` | list of `{role, lenses[], min}` | PO: product, design; tech lead: architecture, security, testability | Who signs which lens. Every lens must be covered. |
 | `dor.allow_same_person_multiple_roles` | bool | `false` | One person may sign as two roles. |
+
+## tunables.md: Tests of a repo [agent]
+
+Read from `sdlc.yaml` on the repo's default branch, not from the portal, because it belongs to the code.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `test_command` | one command on one line | unset | The repo's full test command, for example `npm test`. Cody's self-check runs it ([self-check.md](self-check.md)). Unset: Cody names the command, and the pull request says so. |
 
 ## tunables.md: Fleet roles [agent]
 

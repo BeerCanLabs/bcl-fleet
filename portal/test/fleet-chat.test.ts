@@ -833,6 +833,11 @@ test('the chat asks who may reach an AWS environment, refuses what Thanos refuse
     assert.deepEqual(c.chipLabels(), ['Yes, protect the data', 'No, it can be removed with its data']);
     assert.ok(c.chipEls().every((x) => x.className === 'chip'));
     await c.click('Yes, protect the data');
+    // Protected on AWS means HTTPS only, which needs a name.
+    assert.match(c.lastSaid(), /^Which domain name should people open for Widget Shop\?.*HTTPS only/);
+    for (const v of ['notes.example.com', 'https://notes.example.com, Z0123456789ABC', 'notes.example.com, zone', 'localhost, Z0123456789ABC']) assert.match(await c.fill(v), /^Like notes\.example\.com/, v);
+    await c.click("I'll give them later");
+    assert.match(c.recap().textContent, /Domain name for HTTPS\(not set: Thanos will not create it\)/);
     assert.match(c.recap().textContent, /Data protectionYes, protect the data/);
     assert.match(c.recap().textContent, /Who may reach it\(not set: Thanos will not create it\)/);
     c.recap().querySelector('button.save')!.click();
@@ -846,10 +851,13 @@ test('the chat asks who may reach an AWS environment, refuses what Thanos refuse
     assert.match(again.lastSaid(), /^Which addresses may reach Widget Shop on AWS\?/);
     for (const good of ['10.0.0.0/8, 203.0.113.7,198.51.100.9/24']) assert.equal(await again.fill(good), '');
     await again.click('Keep "Yes, protect the data"');
+    assert.equal(await again.fill('Shop.example.com, Z0123456789ABC'), '');
+    assert.match(again.recap().textContent, /Domain name for HTTPSshop\.example\.com, Z0123456789ABC/);
     again.recap().querySelector('button.save')!.click();
     await again.settle();
     assert.deepEqual((await readEnvironment(process.env.BCL_FLEET_STATE_DIR!, 'widget-shop'))?.allowedFrom, ['10.0.0.0/8', '203.0.113.7/32', '198.51.100.0/24']);
     assert.equal((await readEnvironment(process.env.BCL_FLEET_STATE_DIR!, 'widget-shop'))?.protectData, true);
+    assert.equal((await readEnvironment(process.env.BCL_FLEET_STATE_DIR!, 'widget-shop'))?.domain, 'shop.example.com');
     assert.ok(!again.messages().some((m) => /One thing is left/.test(m)));
   } finally { again.close(); delete process.env.BCL_FLEET_STATE_DIR; }
 });
@@ -992,6 +1000,25 @@ test('"Use another name": the chat takes a repo name only, and the product keeps
     assert.deepEqual([p.productId, p.name], ['pantry', 'Pantry']);
     assert.ok(c.messages().includes('Flo onboarded Pantry on acme/pantry-app.'), c.messages().join('\n'));
   } finally { c.close(); }
+});
+
+test('a stuck check of a repo is no dead end: the chat goes on to a new code or another repo; a running one is waited for', async () => {
+  for (const state of ['stuck', 'running'] as const) {
+    const registry = new InMemoryProductRegistry();
+    await registry.register({ name: 'Pantry', kind: 'existing', repos: [], reposToProve: ['acme/pantry'], techLead: 'user:admin', pm: 'user:admin' });
+    await registry.recordFlowRun('pantry', { runId: 'run-1', state, progress: 'Flo is checking.', startedBy: 'user:admin', purpose: 'onboarding' });
+    const c = await startChat({ mode: 'product', admin: false, saved: complete, search: '?repo=pantry', registry });
+    try {
+      if (state === 'running') { assert.deepEqual(c.chipLabels(), ['See how it went']); continue; }
+      assert.deepEqual(c.chipLabels(), ['See how it went', 'Try again or use another repo']);
+      await c.click('Try again or use another repo');
+      assert.deepEqual(c.chipLabels(), ['Get a code', 'Use another repo']);
+      await c.click('Use another repo');
+      await c.fill('acme/larder');
+      assert.deepEqual((await registry.get('pantry'))!.reposToProve, ['acme/larder']);
+      assert.match(c.lastSaid(), /acme\/larder/);
+    } finally { c.close(); }
+  }
 });
 
 test('the product page\'s link asks the same question again, and tells someone outside the team nothing', async () => {

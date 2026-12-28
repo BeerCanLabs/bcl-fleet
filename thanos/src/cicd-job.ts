@@ -10,9 +10,10 @@ import { resolveCredentialAsync, credentialChildEnv } from './credentials.ts';
 import { run, type Exec, type ExecResult } from './exec.ts';
 import { RealCloudRefused, checkCredential } from './provision.ts';
 import { assertNoSecrets } from './secrets.ts';
-import { awsBuildspec, awsImageBuildspec, gcpCloudBuild, IMAGES, UNTRUSTED_PREFIX, type GitHubAppRef } from './cicd.ts';
+import { awsBuildspec, awsImageBuildspec, gcpCloudBuild, gcpPullBuild, IMAGES, UNTRUSTED_PREFIX, type GitHubAppRef } from './cicd.ts';
 import { packTool, type PackedTool } from './tool.ts';
 import { sinkOf } from './results.ts';
+import { previewSettings } from './previews.ts';
 import { assertMayCreate, pushSwitch } from './switch.ts';
 import { factoryAddress, wakeRefProblem, type WakeRef } from './wake.ts';
 
@@ -32,9 +33,9 @@ export interface CicdJobRecord {
   notes?: string[];
   /** Thanos's GitHub App given to the job by reference (names only). */
   githubApp?: GitHubAppRef;
-  /** The agent a failed deploy starts, and the name of the secret with the token for it. */
+  /** The agent a failed deploy starts, and the name of the secret of its hook. */
   wake?: WakeRef;
-  /** AWS: the job that builds repository code, and its role, which has no deploy permissions. */
+  /** The job that builds code nobody has approved, and its identity, which has no deploy permissions. Google Cloud: only with previews. */
   buildJob?: string;
   buildIdentity?: string;
   /** Checksum of the deploy tool the job runs. */
@@ -73,6 +74,9 @@ export function cicdNames(env: EnvironmentRecord) {
     gcpBuildAccountId: shortName(p + '-build', 30),
     gcpRuntimeAccountId: runtimeAccount,
     gcpTrigger: p + '-deploy',
+    gcpPullTrigger: p + '-pr',
+    gcpPullAccountId: shortName(p + '-pr', 30),
+    gcpPullImages: p + '-pr',
     stateBucket: p + '-fleet-state',
   };
 }
@@ -113,9 +117,9 @@ export function codebuildPolicy(env: EnvironmentRecord, github?: GitHubAppRef, t
       // Read-only; DescribeNetworkInterfaces does not support resource-level permissions.
       { Sid: 'ReadTaskAddress', Effect: 'Allow', Action: ['ec2:DescribeNetworkInterfaces'], Resource: '*' },
       { Sid: 'TaskDefinitions', Effect: 'Allow', Action: ['ecs:DescribeTaskDefinition', 'ecs:RegisterTaskDefinition'], Resource: '*' },
-      // Only the secrets that hold Thanos's GitHub App private key and the token that starts him.
+      // Only the secrets that hold Thanos's GitHub App private key and the secret of the hook that starts him.
       ...(github ? [readSecret('ReadGitHubAppKey', github.keySecret)] : []),
-      ...(wake ? [readSecret('ReadWakeToken', wake.tokenSecret)] : []),
+      ...(wake ? [readSecret('ReadWakeSecret', wake.secret)] : []),
       { Sid: 'PassTaskRole', Effect: 'Allow', Action: ['iam:PassRole'], Resource: 'arn:aws:iam::' + acct + ':role/' + (taskRole ?? n.prefix + '*'), Condition: { StringEquals: { 'iam:PassedToService': 'ecs-tasks.amazonaws.com' } } },
     ],
   };
@@ -134,8 +138,8 @@ const escapeRe = (s: string) => s.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&');
 
 export const NO_GITHUB_NOTE = "the CI/CD job has no GitHub App credentials, so its deploys cannot post the record on the pull request; give them with --github-app-id <id> --github-key-secret <secret>";
 
-export const NO_WAKE_NOTE = 'a failed deploy starts nobody; to have it start Thanos, give --wake-url <factory> --wake-agent <agent id> --wake-token-secret <secret>';
-const canWake = (w: WakeRef) => `read the secret ${w.tokenSecret} holding the token that starts ${w.agent} when a deploy fails`;
+export const NO_WAKE_NOTE = 'a failed deploy starts nobody; to have it start Thanos, give --wake-url <factory> --wake-agent <agent id> --wake-secret <secret>';
+const canWake = (w: WakeRef) => `read the secret ${w.secret} of the hook that starts ${w.agent} when a deploy fails`;
 
 interface AwsProject { name: string; webhook?: unknown; source?: { type?: string } }
 
@@ -229,7 +233,7 @@ async function createAwsJobs(stateDir: string, env: EnvironmentRecord, opts: { r
         ] : []), ...(wake ? [
           { name: 'THANOS_WAKE_URL', value: factoryAddress(wake.url), type: 'PLAINTEXT' },
           { name: 'THANOS_WAKE_AGENT', value: wake.agent, type: 'PLAINTEXT' },
-          { name: 'THANOS_WAKE_TOKEN', value: wake.tokenSecret, type: 'SECRETS_MANAGER' },
+          { name: 'THANOS_WAKE_SECRET', value: wake.secret, type: 'SECRETS_MANAGER' },
         ] : [])],
       },
       serviceRole: roleArn(n.codebuildRole),
@@ -297,7 +301,7 @@ export async function createCicdJob(stateDir: string, env: EnvironmentRecord, op
   const before = await readCicdJob(stateDir, env.product);
   // A later --create without the GitHub flags keeps what an earlier one gave the job.
   const github = opts.githubApp ?? before?.githubApp;
-  const wake = opts.wake ?? before?.wake;
+  const wake = opts.wake ?? (before?.wake?.secret ? before.wake : undefined);
   const badWake = wake && wakeRefProblem(wake);
   if (badWake) throw new Error(badWake);
   const repo = opts.repo ?? before?.repo;
@@ -323,12 +327,16 @@ export async function createCicdJob(stateDir: string, env: EnvironmentRecord, op
   const e = credentialChildEnv(c);
   const g = (args: string[]) => exec('gcloud', [...args, '--project', env.account, ...c.args], { env: e, timeoutMs: 180_000 });
   const sa = n.gcpBuildAccountId + '@' + env.account + '.iam.gserviceaccount.com';
-  const gotSa = await g(['iam', 'service-accounts', 'describe', sa]);
-  if (gotSa.code !== 0) {
-    const mk = await g(['iam', 'service-accounts', 'create', n.gcpBuildAccountId, '--display-name', 'BCL Fleet CI/CD deploy for ' + env.product + ' ' + env.environment]);
-    if (mk.code !== 0) return { status: 'failed', detail: 'could not create the Cloud Build service account ' + sa + ': ' + firstLine(mk.stderr), steps };
-    steps.push('created service account ' + sa);
-  } else steps.push('service account ' + sa + ' exists');
+  const account = async (id: string, use: string): Promise<string | undefined> => {
+    const email = id + '@' + env.account + '.iam.gserviceaccount.com';
+    if ((await g(['iam', 'service-accounts', 'describe', email])).code === 0) { steps.push('service account ' + email + ' exists'); return undefined; }
+    const mk = await g(['iam', 'service-accounts', 'create', id, '--display-name', `BCL Fleet ${use} for ${env.product} ${env.environment}`]);
+    if (mk.code !== 0) return 'could not create the Cloud Build service account ' + email + ': ' + firstLine(mk.stderr);
+    steps.push('created service account ' + email);
+    return undefined;
+  };
+  const noAccount = await account(n.gcpBuildAccountId, 'CI/CD deploy');
+  if (noAccount) return { status: 'failed', detail: noAccount, steps };
   const member = 'serviceAccount:' + sa;
   const bind = async (label: string, args: string[]) => {
     const r = await g(args);
@@ -353,7 +361,7 @@ export async function createCicdJob(stateDir: string, env: EnvironmentRecord, op
   const spec = join(specDir, 'cloudbuild.yaml');
   await writeFile(spec, gcpCloudBuild(env, tool.sha256, repo, github, wake));
   if (github) await bind("read the secret " + github.keySecret + " holding Thanos's GitHub App private key", ['secrets', 'add-iam-policy-binding', github.keySecret, '--member', member, '--role', 'roles/secretmanager.secretAccessor', '--format=none']);
-  if (wake) await bind(canWake(wake), ['secrets', 'add-iam-policy-binding', wake.tokenSecret, '--member', member, '--role', 'roles/secretmanager.secretAccessor', '--format=none']);
+  if (wake) await bind(canWake(wake), ['secrets', 'add-iam-policy-binding', wake.secret, '--member', member, '--role', 'roles/secretmanager.secretAccessor', '--format=none']);
   let present = false;
   if (repo) {
     const [owner, name] = repo.split('/');
@@ -369,12 +377,61 @@ export async function createCicdJob(stateDir: string, env: EnvironmentRecord, op
   } else {
     notes.push('no --repo given: the service account and its permissions are set, and no trigger is created; builds can be started with gcloud builds submit --config cloudbuild.yaml --service-account ' + sa);
   }
+  const pulls = repo && (await previewSettings(stateDir, env.product)).enabled ? await gcpPullJob(env, { repo, branch, specDir }, { g, account, bind, steps, notes }) : undefined;
+  let stillThere: Pick<CicdJobRecord, 'buildJob' | 'buildIdentity'> | undefined;
+  if (!pulls && before?.buildJob && before.cloud === 'gcp') {
+    // Previews were turned off: pull requests are not built any more.
+    const d = await g(['builds', 'triggers', 'delete', before.buildJob, '--region', 'global', '--quiet']);
+    if (d.code !== 0 && !/not.?found/i.test(d.stderr)) {
+      stillThere = { buildJob: before.buildJob, buildIdentity: before.buildIdentity };
+      notes.push('Cloud Build trigger ' + before.buildJob + ' not updated: it could not be removed: ' + firstLine(d.stderr));
+    } else steps.push('removed Cloud Build trigger ' + before.buildJob + ': previews are off');
+  }
   if (before?.cloud === 'gcp' && before.serviceIdentity.includes('@') && before.serviceIdentity !== sa) notes.push('the job no longer runs as ' + before.serviceIdentity + '; remove the roles it was given for builds' + (before.serviceIdentity === appSa ? ' (the app still runs as it)' : ' and then the account'));
   if (!github) notes.push(NO_GITHUB_NOTE);
   if (!wake) notes.push(NO_WAKE_NOTE);
-  const rec: CicdJobRecord = { product: env.product, environment: env.environment, cloud: 'gcp', job: repo ? n.gcpTrigger : sa, kind: 'cloud-build-trigger', serviceIdentity: sa, toolSha256: tool.sha256, repo, branch, permissions: [...GCP_BUILD_ROLES.map((x) => x.role + ' on the ' + x.scope), 'service account user on the Cloud Run runtime service account', ...(github ? ["secret accessor on " + github.keySecret + " holding Thanos's GitHub App private key"] : []), ...(wake ? [canWake(wake)] : [])], ...(github ? { githubApp: github } : {}), ...(wake ? { wake } : {}), createdAt: new Date().toISOString(), ...(notes.length ? { notes } : {}) };
+  const rec: CicdJobRecord = { product: env.product, environment: env.environment, cloud: 'gcp', job: repo ? n.gcpTrigger : sa, kind: 'cloud-build-trigger', serviceIdentity: sa, ...(pulls ?? stillThere ?? {}), toolSha256: tool.sha256, repo, branch, permissions: [...GCP_BUILD_ROLES.map((x) => x.role + ' on the ' + x.scope), 'service account user on the Cloud Run runtime service account', ...(github ? ["secret accessor on " + github.keySecret + " holding Thanos's GitHub App private key"] : []), ...(wake ? [canWake(wake)] : [])], ...(github ? { githubApp: github } : {}), ...(wake ? { wake } : {}), createdAt: new Date().toISOString(), ...(notes.length ? { notes } : {}) };
   await writeCicdJob(stateDir, rec);
   return { status: notes.some((x) => /not granted|trigger .* not (created|updated)/.test(x)) ? 'failed' : present ? 'updated' : 'created', job: rec, detail: 'Cloud Build service account ' + sa + ' set up for ' + env.product + '/' + env.environment, steps };
+}
+
+type Gcloud = (args: string[]) => Promise<ExecResult>;
+interface GcpSetup { g: Gcloud; account: (id: string, use: string) => Promise<string | undefined>; bind: (label: string, args: string[]) => Promise<void>; steps: string[]; notes: string[] }
+
+/** The trigger that builds pull requests for previews, its image store and its account, which may do nothing else. */
+async function gcpPullJob(env: EnvironmentRecord, o: { repo: string; branch: string; specDir: string }, s: GcpSetup): Promise<Pick<CicdJobRecord, 'buildJob' | 'buildIdentity'>> {
+  const { g, bind, steps, notes } = s;
+  const n = cicdNames(env);
+  const sa = n.gcpPullAccountId + '@' + env.account + '.iam.gserviceaccount.com';
+  const made = { buildJob: n.gcpPullTrigger, buildIdentity: sa };
+  const failed = (why: string) => { notes.push('Cloud Build trigger ' + n.gcpPullTrigger + ' not created: ' + why); return made; };
+  const noAccount = await s.account(n.gcpPullAccountId, 'pull request builds');
+  if (noAccount) return failed(noAccount);
+  const store = ['--location', env.region];
+  if ((await g(['artifacts', 'repositories', 'describe', n.gcpPullImages, ...store])).code !== 0) {
+    const c = await g(['artifacts', 'repositories', 'create', n.gcpPullImages, '--repository-format', 'docker', ...store, '--labels', `bcl_product=${env.product},bcl_environment=${env.environment},bcl_managed_by=thanos`]);
+    if (c.code !== 0) return failed('its image store could not be created: ' + firstLine(c.stderr));
+    steps.push('created the image store ' + n.gcpPullImages + ' for pull request builds');
+  }
+  // Longer than a preview can live.
+  const policy = join(o.specDir, 'pull-images-cleanup.json');
+  await writeFile(policy, JSON.stringify([{ name: 'old-pull-requests', action: { type: 'Delete' }, condition: { tagState: 'any', olderThan: '14d' } }]));
+  const p = await g(['artifacts', 'repositories', 'set-cleanup-policies', n.gcpPullImages, ...store, '--policy', policy, '--no-dry-run']);
+  if (p.code !== 0) notes.push('old images of pull requests are not removed by themselves: ' + firstLine(p.stderr));
+  const member = 'serviceAccount:' + sa;
+  await bind('Artifact Registry writer on ' + n.gcpPullImages, ['artifacts', 'repositories', 'add-iam-policy-binding', n.gcpPullImages, ...store, '--member', member, '--role', 'roles/artifactregistry.writer', '--format=none']);
+  await bind('log writer on the project for pull request builds', ['projects', 'add-iam-policy-binding', env.account, '--member', member, '--role', 'roles/logging.logWriter', '--condition=None', '--format=none']);
+  const spec = join(o.specDir, 'cloudbuild-pr.yaml');
+  await writeFile(spec, gcpPullBuild(env));
+  const common = ['--region', 'global', '--pull-request-pattern', '^' + escapeRe(o.branch) + '$', '--comment-control', 'COMMENTS_ENABLED_FOR_EXTERNAL_CONTRIBUTORS_ONLY', '--inline-config', spec, '--service-account', 'projects/' + env.account + '/serviceAccounts/' + sa];
+  const [owner, name] = o.repo.split('/');
+  const exists = (await g(['builds', 'triggers', 'describe', n.gcpPullTrigger, '--region', 'global'])).code === 0;
+  const r = exists
+    ? await g(['builds', 'triggers', 'update', 'github', n.gcpPullTrigger, ...common])
+    : await g(['builds', 'triggers', 'create', 'github', '--name', n.gcpPullTrigger, '--repo-owner', owner!, '--repo-name', name!, ...common]);
+  if (r.code !== 0) return failed(firstLine(r.stderr) + ' (the GitHub repository must be connected to Cloud Build)');
+  steps.push((exists ? 'updated' : 'created') + ' Cloud Build trigger ' + n.gcpPullTrigger + ' for pull requests to ' + o.branch + ' (from outside contributors only after a comment by a maintainer)');
+  return made;
 }
 
 export async function cicdStatus(stateDir: string, env: EnvironmentRecord, exec: Exec = run): Promise<CicdResult> {
@@ -403,5 +460,8 @@ export async function cicdStatus(stateDir: string, env: EnvironmentRecord, exec:
   if (s.code !== 0) return { status: 'missing', detail: 'Cloud Build service account ' + sa + ' does not exist', job: rec };
   const t = rec?.repo ? await exec('gcloud', ['builds', 'triggers', 'describe', n.gcpTrigger, '--region', 'global', '--project', env.account, ...c.args], { env: e }) : undefined;
   if (t && t.code !== 0) return { status: 'missing', detail: 'Cloud Build service account ' + sa + ' exists, but trigger ' + n.gcpTrigger + ' for ' + rec!.repo + ' is missing' + ghStatus, job: rec };
+  const previews = (await previewSettings(stateDir, env.product)).enabled;
+  if (!previews && rec?.buildJob) return { status: 'outdated', detail: 'previews are off, but pull requests are still built; run thanos cicd --create', job: rec };
+  if (rec?.repo && previews && !rec.buildJob) return { status: 'outdated', detail: 'previews are on, but nothing builds pull requests yet; run thanos cicd --create', job: rec };
   return { status: 'exists', detail: 'Cloud Build service account ' + sa + ' exists' + (t ? '; trigger ' + n.gcpTrigger + ' exists' : '') + ghStatus, job: rec };
 }

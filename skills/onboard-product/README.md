@@ -77,6 +77,13 @@ approval after new commits; a missing status check is named but does not count. 
 for branch protection of the older kind (not a ruleset), whose approval rule GitHub does not show to Flo. An unprotected repo is a
 warning: the portal shows it, and work carries on.
 
+**Whose existing repo it is.** The portal registers an existing product's repo only after someone who may write to it posted
+the product's one-time code there. The wake then holds `repoAccess: {repo, ownership}`, and Flo calls `check_repo_access`
+`{repo, ownership}` before anything else. It makes the same check as above, reads only, and takes write permission as well
+as admin, because nothing in the repo changes. Its answer adds `permission` to `ownership`. A proof by someone who may only
+write does not count for the tools that change a repo: those check for admin themselves.
+The same wake holds `branchCheck` when no one said yes to protection, so Flo looks at that repo's branch right after the check.
+
 ## How the tools reach GitHub
 
 Each call goes to `$GITHUB_BASE_URL` (the factory's gatekeeper-egress) with `Authorization: Bearer

@@ -9,6 +9,7 @@ import type { FactoryGrant, PortalSession, SessionStore } from '../session.ts';
 import { refreshFactoryGrant } from './factory-client.ts';
 import type { Deadline, SharedReads } from './shared-reads.ts';
 import { agentListOf } from './installed-agent.ts';
+import { jurorsItem, jurorsNotChecked, type JurorsItem } from './juror-models.ts';
 import { orgAccessLabel, orgAccessNotChecked, type ReadinessItem } from './guided.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
 import { HOW_TO_ADD_PERMISSIONS, holdsSetupPermission, REMOVE_SETUP_PERMISSION, REQUIRED_PERMISSIONS, missingPermissions } from '../github/identities.ts';
@@ -170,7 +171,7 @@ export class FactoryReadiness {
   }
 
   /** The agents and Finley items for one signed-in fleet admin's portal session. */
-  async itemsFor(session: PortalSession | null, configuredApps = '', org = ''): Promise<{ agents: ReadinessItem; finley: ReadinessItem; githubApps: ReadinessItem; githubOrg: ReadinessItem }> {
+  async itemsFor(session: PortalSession | null, configuredApps = '', org = ''): Promise<{ agents: ReadinessItem; finley: ReadinessItem; githubApps: ReadinessItem; githubOrg: ReadinessItem; jurors: JurorsItem }> {
     const grant = session?.factoryGrant;
     if (!session || !grant) {
       const why = 'the portal has no factory authorization for you; sign in with the Agent Factory to check the factory.';
@@ -179,9 +180,12 @@ export class FactoryReadiness {
         finley: notChecked('finley', FINLEY_LABEL, why, FINLEY_GAP),
         githubApps: this.appsNotChecked(configuredApps, why),
         githubOrg: orgAccessNotChecked(org, why),
+        jurors: jurorsNotChecked(why),
       };
     }
-    const call = (path: string) => this.call(session, grant, path);
+    // Each address is read once, also when two items need it.
+    const reads = new Map<string, Promise<Answer | null>>();
+    const call = (path: string) => reads.get(path) ?? reads.set(path, this.call(session, grant, path)).get(path)!;
     const list = await call('/api/v1/registry/agents');
     const listProblem = !list
       ? 'could not read the factory agent list (the factory did not answer)'
@@ -194,13 +198,18 @@ export class FactoryReadiness {
         finley: notChecked('finley', FINLEY_LABEL, `${listProblem}.`, FINLEY_GAP),
         githubApps: this.appsNotChecked(configuredApps, `${listProblem}.`),
         githubOrg: orgAccessNotChecked(org, `${listProblem}.`),
+        jurors: jurorsNotChecked(`${listProblem}.`),
       };
     }
     const rows = (agentListOf(list!.body) ?? []).map(rec);
-    const [reads, agents] = await Promise.all([this.appReads(rows, call), this.agents(rows, list!, call)]);
+    const rev = this.pick('rev', rows);
+    const [apps, agents, jurors] = await Promise.all([
+      this.appReads(rows, call), this.agents(rows, list!, call),
+      !rev.ambiguous && rows.some((x) => String(x.id ?? x.agentId ?? '') === rev.id) ? jurorsItem(rev.id.replace(/rev$/, 'juror'), call) : jurorsNotChecked('Rev was not found on the factory.'),
+    ]);
     return {
-      agents, finley: this.finley(rows), githubApps: this.githubApps(reads),
-      githubOrg: org ? this.orgAccess(reads, org) : orgAccessNotChecked('', ''),
+      agents, finley: this.finley(rows), githubApps: this.githubApps(apps), jurors,
+      githubOrg: org ? this.orgAccess(apps, org) : orgAccessNotChecked('', ''),
     };
   }
 

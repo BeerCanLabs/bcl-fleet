@@ -1,5 +1,5 @@
 id: onboard-product
-version: 0.3.0
+version: 0.4.0
 summary: Flo onboards a brand-new product on a factory. It creates the repo, creates a board linked to it, commits the sdlc.yaml the portal built, adds a starter workflow and protects the default branch. Each step is safe to repeat.
 needs:
   access:
@@ -18,6 +18,7 @@ tools:
   commit_sdlc_yaml:     { inputs: { required: [repo, content, message, mark], optional: [branch, board, protect_existing, ownership, dryRun] }, outputs: { required: [ok, unchanged, commit, workflow, protection] } }
   check_default_branches: { inputs: { required: [repos], optional: [dryRun] }, outputs: { required: [ok, branches] } }
   protect_default_branch: { inputs: { required: [repo, confirmed_by, ownership], optional: [dryRun] }, outputs: { required: [ok, repo, ownership, protection] } }
+  check_repo_access:      { inputs: { required: [repo, ownership], optional: [dryRun] }, outputs: { required: [ok, repo, ownership] } }
 order:
   - create_product_repo with onboarding.org, onboarding.repoName, onboarding.visibility, onboarding.description, onboarding.template, base_branch onboarding.baseBranch, and onboarding.mark and onboarding.ownership unchanged
   - create_linked_board with onboarding.org, the repo's fullName, onboarding.boardTitle, onboarding.boardColumns, onboarding.boardTemplate, and the same mark and ownership
@@ -38,6 +39,7 @@ rules:
   - never set protect_existing unless onboarding.protectExisting is true, which means a person said yes in the Product Portal to protecting that repo's default branch; an existing repo is otherwise left as it is
   - an existing product's wake holds branchProtection only when a person said yes in the Product Portal; then call protect_default_branch with its repo, confirmedBy and ownership, unchanged. Without it, never call that tool
   - 'a wake that holds branchCheck asks whether an agent could merge its own work; call check_default_branches with its repos, put the branches it returned in the final json block as {"onboarding": {"branches"}}, say the reason of each one that is not protected, and carry on: an unprotected repo is a warning, never a reason to stop. When the tool answers ok false, say so and leave branches out'
+  - "an existing product's wake holds repoAccess when it is not known yet whether the repo is the team's; then call check_repo_access first, with its repo and ownership unchanged. When it answers ok false, do nothing else with that repo and end with {\"onboarding\": {\"repo\", \"stopped\": the tool's error, \"ownership\": null}}; when it answers ok, go on as the wake says and end with {\"onboarding\": {\"repo\", \"ownership\": the one it returned, unchanged}}"
   - a different sdlc.yaml already in the repo is never overwritten (sdlc_yaml_exists); a person who owns the repo decides
   - a repo whose default branch is not the base branch is reported (base_branch_mismatch) and nothing is committed to a branch that does not exist (branch_not_found)
 side_effects:
