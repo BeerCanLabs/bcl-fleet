@@ -39,7 +39,7 @@ Estimates use each agent's live factory model and the factory model list. There 
 A portal pointed at a factory reads them there for each estimate, with the factory authorization of the person who asks
 (`portal/src/setup/factory-prices.ts`): the model list with its prices, each agent's current model, and the models granted to
 the juror helper. When one of these cannot be read, or a model has no price, the estimate is refused and says which; no
-figure is guessed. The factory's ledger only confirms which model an agent last ran on, so an estimate does not need it.
+figure is guessed. The factory's ledger is not asked, and the estimate says so.
 
 The agents' ids are `<PORTAL_FLEET_COMPANY>-<agent>`, as the install gives them, or `PORTAL_<AGENT>_AGENT_ID` where that is
 set, and `finley`. `PORTAL_ROLE_AGENTS` (JSON) replaces them all. Tests: `portal/test/live-estimate.test.ts`.

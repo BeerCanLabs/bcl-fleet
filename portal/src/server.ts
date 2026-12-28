@@ -1208,12 +1208,12 @@ export function createPortal(deps: PortalDeps) {
   const comments = deps.comments ?? new MapCommentStore();
   const revisions = deps.revisions ?? new MapRevisionStore();
   const locks = deps.locks ?? new MapLockStore();
-  /** Models and prices for an estimate, read as the person who asks. Without their factory authorization every read is refused, which the answer then says. */
+  /** Models and prices for an estimate, read as the person who asks. */
   const estimateSource = (sessionId: string) => {
     if (!factoryUrl) return undefined;
     const client = new FactoryClient({ factoryUrl, sessions, ...factoryFetchOpt });
     const grant = client.grant(sessionId);
-    return factoryPrices(async (path) => (grant ? client.read(sessionId, grant, path) : { status: 401, body: null }));
+    return factoryPrices(grant ? (path) => client.read(sessionId, grant, path) : null);
   };
   // With a factory configured, a submitted PRD starts Archie in the factory (docs/archie-intent-map.md).
   // The local stand-in drafts the map itself only when no factory is configured.
