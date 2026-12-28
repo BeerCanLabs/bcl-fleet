@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.2.0",
-  "bclFleetCommit": "bc19b3c579b2154578dcf28914e8c19f50f81970",
+  "bclFleetCommit": "dad6a64be2a3960d4f0bece69a7f8ea0c93c73e3",
   "roles": [
     {
       "role": "flow",
@@ -22,6 +22,11 @@
         {
           "id": "onboard-product",
           "version": "0.2.0"
+        },
+        {
+          "id": "triage",
+          "version": "0.4.0",
+          "addon": "fleet"
         }
       ],
       "routes": [
@@ -63,7 +68,33 @@
           "name": "github-app-flow-private-key",
           "purpose": "GitHub App private key for this identity; stored in the factory Keymaster"
         }
-      ]
+      ],
+      "addons": {
+        "fleet": {
+          "actions": [
+            {
+              "method": "GET",
+              "path": "/api/small-work",
+              "hold": false
+            },
+            {
+              "method": "GET",
+              "path": "/api/small-work/{request}",
+              "hold": false
+            },
+            {
+              "method": "POST",
+              "path": "/api/small-work",
+              "hold": false
+            },
+            {
+              "method": "POST",
+              "path": "/api/small-work/{request}/start",
+              "hold": false
+            }
+          ]
+        }
+      }
     },
     {
       "role": "cody",
@@ -122,7 +153,8 @@
       "skills": [
         {
           "id": "review",
-          "version": "0.3.0"
+          "version": "0.3.0",
+          "addon": "fleet"
         },
         {
           "id": "tally",
@@ -164,7 +196,18 @@
           "name": "github-app-rev-private-key",
           "purpose": "GitHub App private key for this identity; stored in the factory Keymaster"
         }
-      ]
+      ],
+      "addons": {
+        "fleet": {
+          "actions": [
+            {
+              "method": "PUT",
+              "path": "/api/products/{product}/epic-reviews/{epic}",
+              "hold": false
+            }
+          ]
+        }
+      }
     },
     {
       "role": "archie",
@@ -177,6 +220,11 @@
         {
           "id": "intent-map",
           "version": "3.0.0"
+        },
+        {
+          "id": "triage",
+          "version": "0.4.0",
+          "addon": "fleet"
         }
       ],
       "routes": [
@@ -213,7 +261,23 @@
           "name": "github-app-archie-private-key",
           "purpose": "GitHub App private key for this identity; stored in the factory Keymaster"
         }
-      ]
+      ],
+      "addons": {
+        "fleet": {
+          "actions": [
+            {
+              "method": "GET",
+              "path": "/api/small-work/{request}",
+              "hold": false
+            },
+            {
+              "method": "POST",
+              "path": "/api/small-work/{request}/size-check",
+              "hold": false
+            }
+          ]
+        }
+      }
     },
     {
       "role": "tessa",

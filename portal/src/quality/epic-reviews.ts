@@ -1,4 +1,4 @@
-// Rev's reviews of epics, as Rev recorded them in the portal with its own service credential. A Ready check reads the
+// Rev's reviews of epics, as Rev recorded them in the portal. A Ready check reads the
 // review from here, not from the request, so nobody can hand in a review in Rev's name.
 
 import { join } from 'node:path';

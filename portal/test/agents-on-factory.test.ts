@@ -298,3 +298,55 @@ test('Tessa tests what the portal says is deployed, releases her turn there, and
     assert.ok(!(r.out + r.err).includes(f.tessa.FACTORY_RUN_TOKEN));
   } finally { f.close(); }
 });
+
+/** Runs one tool of a skill as the factory would, in an agent's run. */
+function tool(skill: string, name: string, args: object, env: Record<string, string>): Promise<Record<string, any>> {
+  return new Promise((done, fail) => {
+    const module = skill.replaceAll('-', '_');
+    const code = `import json, sys, ${module}\nargs = json.loads(sys.argv[2])\nprint(next(t for t in ${module}.tools() if t["name"] == sys.argv[1])["handler"](args, {}))`;
+    const child = spawn('python3', ['-B', '-c', code, name, JSON.stringify(args)], { cwd: join(root, 'skills', skill), env: { PATH: process.env.PATH!, ...env } });
+    let out = ''; let err = '';
+    child.stdout.on('data', (d) => { out += d; }); child.stderr.on('data', (d) => { err += d; });
+    child.on('close', () => { try { done(JSON.parse(out) as Record<string, any>); } catch { fail(new Error(err || out)); } });
+  });
+}
+
+test('Flo submits and starts small work and Archie sizes it, each with only its own part', async () => {
+  const f = await factory();
+  const flo = f.gateway.run('acme-flow');
+  const archie = f.gateway.run('acme-archie');
+  try {
+    const { request } = await tool('triage', 'triage_submit', { repo: 'acme/notes', title: 'Fix the button' }, flo);
+    assert.deepEqual([request.productId, request.status], ['notes', 'triaged']);
+    const size = { id: request.id, scope: 'single-change', effort: 'hours', risk: 'low', rationale: 'one label' };
+    // The factory does not grant it, and without that the portal refuses it as well.
+    assert.equal((await tool('triage', 'triage_size_check', size, flo)).error, 'addon_action_not_granted');
+    f.gateway.state.grants = undefined;
+    assert.equal((await tool('triage', 'triage_size_check', size, flo)).error, 'agent_not_allowed');
+    assert.equal((await tool('triage', 'triage_start', { id: request.id }, archie)).error, 'agent_not_allowed');
+    f.gateway.state.grants = grants;
+    assert.equal((await tool('triage', 'triage_size_check', size, archie)).request.status, 'sized');
+    assert.equal((await tool('triage', 'triage_start', { id: request.id }, flo)).request.status, 'started');
+    assert.equal((await tool('triage', 'triage_list', {}, flo)).requests.length, 1);
+    assert.equal((await tool('triage', 'triage_get', { id: request.id }, archie)).request.status, 'started');
+    f.gateway.state.refuse = { status: 503, error: 'paused' };
+    assert.deepEqual(await tool('triage', 'triage_get', { id: request.id }, archie), { ok: false, error: 'paused', reason: 'The Product Portal is paused on the factory.' });
+  } finally { f.close(); }
+});
+
+test('only Rev records an epic review, and the portal keeps it as Rev\'s', async () => {
+  const f = await factory();
+  const review = { outcome: 'pass_to_approval', text_sha256: 'c'.repeat(64) };
+  const path = '/api/products/notes/epic-reviews/40';
+  try {
+    for (const agent of ['flow', 'archie', 'tessa', 'thanos']) {
+      f.gateway.state.grants = grants;
+      await assert.rejects(callPortal('PUT', path, review, { env: f.gateway.run(`acme-${agent}`), ...NO_WAIT }), /not granted this Portal action/, agent);
+      f.gateway.state.grants = undefined;
+      await assert.rejects(callPortal('PUT', path, review, { env: f.gateway.run(`acme-${agent}`), ...NO_WAIT }), /does not let this agent do that/, agent);
+    }
+    f.gateway.state.grants = grants;
+    const kept = await callPortal('PUT', path, { ...review, author: 'someone' }, { env: f.gateway.run('acme-rev'), ...NO_WAIT });
+    assert.deepEqual([kept.outcome, kept.text_sha256, kept.author], [review.outcome, review.text_sha256, 'rev']);
+  } finally { f.close(); }
+});

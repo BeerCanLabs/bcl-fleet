@@ -2,14 +2,14 @@
 
 The portal's Ready check reads the review only from its own records, so a clean review that is not recorded here never
 makes a story Ready. The outcome is not an argument: it is read from the round's own record, in the report Rev posted
-on the epic. How the portal is reached is in portal_access.py.
+on the epic. The portal is reached through the factory (fleet_portal.py).
 """
 from __future__ import annotations
 
 import re
 import urllib.parse
 
-import portal_access
+import fleet_portal
 from fleet_epic import hash_epic_text
 from fleet_github import REPO, GateReadError, read, read_all, read_settings, rec, reviewer_login, same_login, text
 from fleet_markers import is_int, parse_epic_verdict
@@ -41,6 +41,13 @@ def _posted_record(repo: str, epic: int) -> tuple[dict, bool]:
     return found, current
 
 
+def _portal(work, *args):
+    try:
+        return work(*args)
+    except fleet_portal.PortalError as err:
+        raise GateReadError(err.error, f"The epic review was not recorded. {err.reason}") from None
+
+
 def record(product_id, repo, epic) -> dict:
     if not isinstance(product_id, str) or not product_id.strip() or product_id in (".", ".."):
         raise GateReadError("input_invalid", "product_id is required: the product's id in the portal")
@@ -48,15 +55,12 @@ def record(product_id, repo, epic) -> dict:
         raise GateReadError("input_invalid", "repo must be owner/name")
     if not is_int(epic) or not 1 <= epic <= 999_999_999:
         raise GateReadError("input_invalid", "epic must be the epic's issue number")
-    portal_access.check()
+    _portal(fleet_portal.check)
     found, current = _posted_record(repo, int(epic))
     outcome, sha = found["outcome"], found["text_sha256"]
 
-    status, body = portal_access.put(f"/api/products/{urllib.parse.quote(product_id, safe='')}/epic-reviews/{int(epic)}", {"outcome": outcome, "text_sha256": sha})
-    if status == 401:
-        raise GateReadError("portal_refused_credential", f"The epic review was not recorded: the portal does not know the token in {portal_access.TOKEN_VARIABLE}. It must match the rev entry in the portal's PORTAL_AGENT_TOKENS.")
-    if status == 403:
-        raise GateReadError("portal_agent_not_rev", "The epic review was not recorded: the portal lets only the agent named rev record one. The portal must list this token as rev.")
+    status, body = _portal(fleet_portal.call, "PUT", f"/api/products/{urllib.parse.quote(product_id, safe='')}/epic-reviews/{int(epic)}", {"outcome": outcome, "text_sha256": sha})
+    body = rec(body)
     if status == 404:
         raise GateReadError("portal_product_not_found", "The epic review was not recorded: the portal has no such product, or it is too old to keep epic reviews.")
     if status != 200:

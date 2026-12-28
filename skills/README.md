@@ -11,7 +11,7 @@ See [SKILL_SPEC.md](SKILL_SPEC.md) for the format. The skills the fleet agents a
 | Skill | Purpose | Status |
 |---|---|---|
 | [qa/](qa/) | Tessa's independent acceptance-criteria run; returns one `qa-result` | gate tool `qa_result_gate`; the run is a contract draft |
-| [triage/](triage/) | Ad hoc small-work intake: record the product that owns the request's repo, Archie's size check, and Flo's start check before the work starts; a refusal is recorded on the request | contract draft |
+| [triage/](triage/) | Ad hoc small-work intake: record the product that owns the request's repo, Archie's size check, and Flo's start check before the work starts; a refusal is recorded on the request. Flo and Archie call the Product Portal with it, through the factory | skill package |
 | [pin-check/](pin-check/) | Rev's mechanical check of a pin-only deploy pull request; no jurors | contract; the tool is `review_pin_check` in `review` |
 | [ux-verdict/](ux-verdict/) | UX verdict on a pull request that changes a screen (checklist, evidence, approve or changes requested) | contract draft |
 

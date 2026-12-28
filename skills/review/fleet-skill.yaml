@@ -111,10 +111,7 @@ rules:
   - a blocker found on an unchanged line in a later round is not voted on; pass it to tally_votes (late_blockers). It sends the pull request back to Cody like a kept blocker (process/severity-rubric.md)
   - from round 2 on, carry the last round's kept findings, open questions and late blockers into the next one, as the tally skill's carry rule says; the round report lists what is still open
   - after every epic round, post the report of tally_epic_votes unchanged on the epic, then call review_record_epic; it takes the outcome and the text's hash from that record, not from the caller. Without it the portal never answers ready true for the epic's stories
-  - never write the portal token into a file, comment, log or answer
-environment:
-  FLEET_PORTAL_URL: the Product Portal's address, with its base path
-  FLEET_PORTAL_AGENT_TOKEN: Rev's portal credential, a secret the instance injects. The portal lists the same value as rev in PORTAL_AGENT_TOKENS. It is sent in X-Portal-Agent-Token, because the factory's front door removes Authorization
+  - review_record_epic reaches the Product Portal through the factory (docs/portal-sign-in.md, "Agents on a factory"). It needs a factory that supports agent calls to add-ons; when it answers ok false, nothing was recorded
 settings: deploy.repo, deploy.pin_path, deploy.source_repo and optionally deploy.source_branch, from sdlc.yaml on the deploy repo's default branch
 errors:
   - incomplete_diff: the diff could not be loaded in full

@@ -37,7 +37,10 @@ test('every declared Portal action is one the Portal lets exactly that agent use
       assert.equal(a.hold, false);
     }
   }
-  assert.ok(actionsOf('thanos')!.length && actionsOf('tessa')!.length);
+  for (const role of ['flow', 'rev', 'archie', 'tessa', 'thanos']) assert.ok(actionsOf(role)!.length, role);
+  assert.deepEqual(actionsOf('rev')!.map((a) => a.method), ['PUT']);
+  assert.ok(!actionsOf('flow')!.some((a) => a.path.endsWith('/size-check')));
+  assert.ok(!actionsOf('archie')!.some((a) => a.path.endsWith('/start')));
   assert.equal(actionsOf('cody'), undefined);
   assert.deepEqual(addonActionsOf(GCP_THANOS_SKILL, 'fleet'), actionsOf('thanos'), 'the same on either cloud');
   // Nothing an agent is granted changes what a fleet admin decides.
@@ -60,8 +63,8 @@ test('the install grants each agent exactly its actions, keeps the rest of its p
   await withFleet({}, async (f, run) => {
     const first = await run(...INSTALL);
     assert.match(first.text, /granted {2}acme-thanos: granted 8 Portal actions/);
-    for (const role of ['thanos', 'tessa']) assert.deepEqual(granted(f, `acme-${role}`), actionsOf(role));
-    for (const role of ['cody', 'flow']) assert.equal(f.agents.get(`acme-${role}`)!.policy.addons, undefined);
+    for (const role of ['flow', 'rev', 'archie', 'thanos', 'tessa']) assert.deepEqual(granted(f, `acme-${role}`), actionsOf(role));
+    for (const role of ['cody']) assert.equal(f.agents.get(`acme-${role}`)!.policy.addons, undefined);
     const thanos = f.agents.get('acme-thanos')!;
     assert.ok(!JSON.stringify(thanos.policy.routes).includes('addon:'), 'never among the routes');
     // What others put in the policy stays, another add-on's grants included.

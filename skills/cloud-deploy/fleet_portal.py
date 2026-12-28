@@ -72,7 +72,7 @@ def check() -> None:
     _connection()
 
 
-def call(method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
+def call(method: str, path: str, body: dict | None = None) -> tuple[int, dict | list]:
     """One call to the portal's own path. Returns the portal's status and answer; a refusal by the factory is raised."""
     base, token = _connection()
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/json", "User-Agent": "fleet-agent"}
@@ -91,8 +91,9 @@ def call(method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
         answer = json.loads(raw.decode("utf-8"))
     except ValueError:
         answer = {}
-    answer = answer if isinstance(answer, dict) else {}
-    code = answer.get("error")
+    if not isinstance(answer, (dict, list)):
+        answer = {}
+    code = answer.get("error") if isinstance(answer, dict) else None
     if status >= 300 and isinstance(code, str) and code in REASONS:
         reason = REASONS[code]
         raise PortalError(code, f"{reason[0].upper()}{reason[1:]}.")
@@ -118,6 +119,6 @@ def read_environment(arguments: dict, context: dict) -> str:
         status, answer = call("GET", f"/api/agent/products/{urllib.parse.quote(product, safe='')}/environment")
     except PortalError as err:
         return json.dumps({"ok": False, "error": err.error, "reason": err.reason})
-    if status != 200:
+    if status != 200 or not isinstance(answer, dict):
         return json.dumps({"ok": False, "error": "portal_failed", "reason": f"The Product Portal answered {status}."})
     return json.dumps({"ok": True, "asked": True, **{k: answer.get(k) for k in ("product", "environment", "thanos", "deploy")}})

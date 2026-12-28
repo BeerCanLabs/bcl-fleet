@@ -1,26 +1,27 @@
-"""review_record_epic against local stand-ins for the Product Portal and GitHub."""
+"""review_record_epic against local stand-ins for the factory's way to the Product Portal, and for GitHub."""
 import base64
 import contextlib
 import hashlib
 import io
 import json
+import os
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest import mock
 
 import review
 from tests.fake_github import RUN_TOKEN, FakeGitHub
 
-TOKEN = "rev-entry-for-tests-" + "x" * 24
-OTHER = "cody-entry-for-tests-" + "y" * 24
 TEXT = "# Epic\r\n\r\nOutcome: orders ship \u2014 on time.\r\n"
 SHA = hashlib.sha256(TEXT.replace("\r\n", "\n").encode()).hexdigest()
 
 
 class Portal:
-    """Answers as the portal does: only `rev` may record, and it echoes the token back to prove it is never repeated."""
+    """Answers as the factory and the portal do for one agent's run: only `rev` may record. A refused run's token is echoed
+    back, to prove it is never repeated."""
 
-    def __init__(self, answer=None):
+    def __init__(self, answer=None, agent="rev"):
         self.calls = []
         portal = self
 
@@ -31,9 +32,9 @@ class Portal:
             def do_PUT(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 portal.calls.append((self.path, dict(self.headers), body))
-                agent = {TOKEN: "rev", OTHER: "cody"}.get(self.headers.get("X-Portal-Agent-Token"))
+                known = self.headers.get("Authorization") == f"Bearer {RUN_TOKEN}"
                 status, out = answer or (
-                    (401, {"error": f"sign_in_required {self.headers.get('X-Portal-Agent-Token')}"}) if agent is None
+                    (401, {"error": f"sign_in_required {self.headers.get('Authorization')}"}) if not known
                     else (403, {"error": "agent_not_allowed"}) if agent != "rev"
                     else (200, {**body, "author": "rev", "recordedAt": "2026-01-02T00:00:00.000Z"}))
                 raw = json.dumps(out).encode()
@@ -45,7 +46,7 @@ class Portal:
                 self.wfile.write(raw)
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/fleet/"
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/addons/fleet"
 
     def __enter__(self):
         threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
@@ -72,29 +73,29 @@ def github(*comments, **over):
             f"/repos/{REPO}/issues/40": {"body": TEXT}, COMMENTS: list(comments), **over}
 
 
-def record(url, token=TOKEN, answers=None, context=None, **over):
+def record(url, answers=None, context=None, **over):
     arguments = {"product_id": "acme widgets", "repo": REPO, "epic": 40, **over}
     handler = next(t for t in review.tools() if t["name"] == "review_record_epic")["handler"]
     said = io.StringIO()
-    with FakeGitHub(github(report()) if answers is None else answers, {"FLEET_PORTAL_URL": url, "FLEET_PORTAL_AGENT_TOKEN": token}) as fake, \
+    with FakeGitHub(github(report()) if answers is None else answers, {"FACTORY_ADDON_FLEET_URL": url, "FACTORY_GATEKEEPER_EGRESS_URL": url.removesuffix("/addons/fleet")}) as fake, \
             contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
         out = handler(arguments, context or {})
     assert {method for method, _ in fake.calls} <= {"GET"}, "GitHub is only read"
-    for secret in filter(None, (token, RUN_TOKEN)):
-        assert secret not in out + said.getvalue(), "a credential is repeated"
+    assert RUN_TOKEN not in out + said.getvalue(), "a credential is repeated"
     return json.loads(out)
 
 
 class RecordEpicTest(unittest.TestCase):
-    def test_the_posted_record_is_sent_with_revs_credential(self):
+    def test_the_posted_record_is_sent_through_the_factory(self):
         with Portal() as portal:
             got = record(portal.url)
         self.assertEqual(got, {"ok": True, "recorded": True, "product_id": "acme widgets", "epic": 40, "outcome": "pass_to_approval", "text_sha256": SHA,
                                "recorded_at": "2026-01-02T00:00:00.000Z", "epic_text_unchanged": True})
         (path, headers, body), = portal.calls
-        self.assertEqual(path, "/fleet/api/products/acme%20widgets/epic-reviews/40")
+        self.assertEqual(path, "/addons/fleet/api/products/acme%20widgets/epic-reviews/40")
         self.assertEqual(body, {"outcome": "pass_to_approval", "text_sha256": SHA})
-        self.assertNotIn("authorization", {k.lower() for k in headers}, "the factory's run token stays in the factory")
+        self.assertEqual(headers["Authorization"], f"Bearer {RUN_TOKEN}")
+        self.assertFalse([k for k in headers if k.lower() == "x-portal-agent-token"], "no shared token")
 
     def test_the_outcome_comes_from_the_record_and_not_from_the_caller(self):
         with Portal() as portal:
@@ -127,30 +128,37 @@ class RecordEpicTest(unittest.TestCase):
                 self.assertEqual((got["ok"], got["error"]), (False, error))
             self.assertEqual(portal.calls, [])
 
-    def test_a_missing_setting_is_named_and_nothing_is_sent(self):
-        with Portal() as portal:
-            for url, token, named in (("", TOKEN, "FLEET_PORTAL_URL"), (portal.url, "", "FLEET_PORTAL_AGENT_TOKEN"), (portal.url, "short", "FLEET_PORTAL_AGENT_TOKEN"), (portal.url, TOKEN + "\nX: y", "FLEET_PORTAL_AGENT_TOKEN")):
-                got = record(url, token)
-                self.assertEqual((got["ok"], got["error"]), (False, "portal_not_configured"))
-                self.assertIn(named, got["reason"])
-                self.assertIn("not recorded", got["reason"])
+    def test_without_the_factory_feature_it_says_so_and_uses_no_shared_token(self):
+        with Portal() as portal, mock.patch.dict(os.environ, {"FLEET_PORTAL_URL": portal.url, "FLEET_PORTAL_AGENT_TOKEN": "t" * 40}):
+            got = record("")
+            self.assertEqual((got["ok"], got["error"]), (False, "addon_calls_not_supported"))
+            self.assertIn("not recorded", got["reason"])
+            self.assertIn("needs a factory that supports agent calls to add-ons", got["reason"])
             self.assertEqual(portal.calls, [])
 
-    def test_the_token_is_not_sent_in_the_clear_to_a_public_host(self):
-        for url in ("http://portal.example.com", "ftp://portal.example.com", "portal.example.com", "https://user@portal.example.com", "https://portal.example.com/?a=b", "http://[bad"):
-            self.assertEqual(record(url)["error"], "portal_not_configured", url)
+    def test_the_run_token_goes_to_the_factorys_address_only(self):
+        with Portal() as portal:
+            for url in (portal.url.replace("/addons/fleet", "/elsewhere"), "ftp://factory.example/addons/fleet", "factory.example/addons/fleet", "https://user@factory.example/addons/fleet", "https://factory.example/addons/fleet?a=b", "http://[bad"):
+                self.assertEqual(record(url)["error"], "addon_address_invalid", url)
+            self.assertEqual(portal.calls, [])
 
     def test_each_refusal_is_plain(self):
-        with Portal() as portal:
-            self.assertEqual(record(portal.url, "unknown-" + "z" * 30)["error"], "portal_refused_credential")
-            self.assertEqual(record(portal.url, OTHER)["error"], "portal_agent_not_rev")
+        with Portal(agent="cody") as portal:
+            self.assertEqual(record(portal.url)["error"], "agent_not_allowed")
+        for code in ("addon_action_not_granted", "agent_assertion_invalid", "paused"):
+            with Portal((403, {"error": code})) as portal:
+                got = record(portal.url)
+                self.assertEqual((got["ok"], got["error"]), (False, code))
+                self.assertIn("not recorded", got["reason"])
+        with Portal((401, {"error": f"sign_in_required {RUN_TOKEN}"})) as portal:
+            self.assertEqual(record(portal.url)["error"], "portal_failed")
         for answer, error in (((404, {"error": "product_not_found"}), "portal_product_not_found"), ((500, {}), "portal_failed"), ((302, {}), "portal_failed"),
                               ((200, {}), "portal_failed"), ((200, {"outcome": "send_back", "text_sha256": SHA, "author": "rev"}), "portal_failed")):
             with self.subTest(answer), Portal(answer) as portal:
                 got = record(portal.url)
                 self.assertEqual((got["ok"], got["error"]), (False, error))
                 self.assertEqual(len(portal.calls), 1, "a redirect is not followed")
-        self.assertEqual(record("http://127.0.0.1:1")["error"], "portal_unreachable")
+        self.assertEqual(record("http://127.0.0.1:1/addons/fleet")["error"], "portal_unreachable")
 
     def test_bad_input_and_a_dry_run_send_nothing(self):
         with Portal() as portal:

@@ -82,11 +82,13 @@ export function readActions(manifest: string): { actions: SkillAction[]; issues:
   return { issues, actions: issues.length ? [] : items.map((a) => ({ id: a.id!, route: a.route!, method: a.method!, path: a.path!, hold: a.hold === 'true' })) };
 }
 
-/** What a fleet skill calls in the add-on `name`. */
-export function addonActionsOf(id: string, name: string, root = REPO_ROOT): AddonAction[] {
+/** What a fleet skill calls in the add-on `name`: all of it, or the actions named in `only`. */
+export function addonActionsOf(id: string, name: string, only?: string[], root = REPO_ROOT): AddonAction[] {
   const { actions, issues } = readActions(readFileSync(join(skillDir(id, root), 'skill.yaml'), 'utf8'));
   if (issues.length) throw new Error(`skills/${id}/skill.yaml: ${issues.join('; ')}`);
-  return actions.filter((a) => a.route === `addon:${name}`).map(({ method, path, hold }) => ({ method, path, hold }));
+  const unknown = only?.filter((x) => !actions.some((a) => a.id === x)) ?? [];
+  if (unknown.length) throw new Error(`skills/${id}/skill.yaml has no action ${unknown.join(', ')}`);
+  return actions.filter((a) => a.route === `addon:${name}` && (!only || only.includes(a.id))).map(({ method, path, hold }) => ({ method, path, hold }));
 }
 
 function files(dir: string): string[] {

@@ -7,9 +7,16 @@ name: Review
 description: "Two-pass review round for a story pull request or an epic ticket. Pass 1 jurors review independently; Rev merges without adding or dropping a finding; pass 2 new jurors vote; Rev tallies. Design in docs/rev-flip.md."
 language: python
 entry: review
+# What this skill calls in the Product Portal, through the factory. The install grants exactly this.
 requires:
-  routes: [github]
+  routes: [github, "addon:fleet"]
+actions:
+  - id: review_record_epic
+    route: addon:fleet
+    method: PUT
+    path: /api/products/{product}/epic-reviews/{epic}
+    hold: false
 smoke:
-  action: review_instructions
+  action: review_record_epic
   input: {}
   dryRun: true
