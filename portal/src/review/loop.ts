@@ -273,8 +273,8 @@ export function blockStory(state: StoryState): StoryState {
 /** What failed: Rev sent it back, QA failed, or a review round ended without a verdict. All share one limit. */
 export type FailureKind = 'review' | 'qa' | 'juror';
 
-/** In time order. The same `id` counts once. `team` is a person who may write to the repo. */
-export type AttemptEvent = { kind: FailureKind; id?: string } | { kind: 'comment'; team: boolean };
+/** In time order. The same `id` counts once. `team` is a person who may write to the repo. `stop`: the story's stop was recorded. */
+export type AttemptEvent = { kind: FailureKind; id?: string } | { kind: 'comment'; team: boolean } | { kind: 'stop' };
 
 export interface Attempts {
   failed_attempts: number;
@@ -290,14 +290,18 @@ const FAILURE_NAMES: Array<[FailureKind, string]> = [['review', 'review send-bac
 /**
  * The one count of failed attempts a story has (process/review-loop.md, "When a story stops"). Python twin: `count` in
  * skills/review/fleet_attempts.py. Before a story stops, no comment changes the count.
+ * A recorded stop holds also when the product has raised its limit since.
  */
 export function countAttempts(events: AttemptEvent[], limit: number): Attempts {
   let by: Record<FailureKind, number> = { review: 0, qa: 0, juror: 0 };
   let seen = new Set<string>();
   const failed = () => by.review + by.qa + by.juror;
+  let recorded = false;
   for (const event of events) {
-    if (event.kind === 'comment') {
-      if (failed() >= limit && event.team) {
+    if (event.kind === 'stop') recorded = true;
+    else if (event.kind === 'comment') {
+      if (event.team && (recorded || failed() >= limit)) {
+        recorded = false;
         by = { review: 0, qa: 0, juror: 0 };
         seen = new Set();
       }

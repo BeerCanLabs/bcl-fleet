@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 import board_ops
+import fleet_attempts
 from tests.fake_github import RUN_TOKEN, FakeGitHub
 
 HERE = Path(__file__).resolve().parent
@@ -27,6 +28,19 @@ class GateToolTest(unittest.TestCase):
                 self.assertEqual(got, {**got, **case["expect"]})
                 self.assertEqual({method for method, _ in github.calls}, {"GET"}, "a gate only reads")
                 self.assertEqual(github.auth, {f"Bearer {RUN_TOKEN}"})
+
+    def test_a_stopped_story_is_not_merged_whatever_was_approved(self):
+        shared = json.loads((HERE / "fixtures" / "merge_gate.json").read_text(encoding="utf-8"))
+        case = next(c for c in shared["cases"] if c["expect"].get("merge") and c["pr"] == 7)
+        github = {**shared["github"], **case["github"]}
+        path = f"/repos/{case['repo']}/issues/7/comments?per_page=100&page=1"
+        failed = lambda n: {"user": {"login": "acme-flo[bot]", "type": "Bot"}, "created_at": f"2026-01-01T00:00:0{n}Z", "body": fleet_attempts.qa_comment(
+            {"pr": 7, "story": 1, "head_sha": f"{n:040x}", "criteria": [{"id": "AC1", "criterion": "works", "result": "fail"}]})}
+        env = {"FLEET_REVIEWER_LOGIN": case["reviewer"]} if "reviewer" in case else {}
+        for failures, reason in ((4, case["expect"]["reason"]), (5, "story_stopped")):
+            with FakeGitHub({**github, path: [*github[path], *map(failed, range(failures))]}, env):
+                got = json.loads(call(board_ops, "board_ops_merge_gate", {"repo": case["repo"], "pr": 7}))
+            self.assertEqual((got["merge"], got["reason"]), (failures < 5, reason), got)
 
     def test_the_caller_cannot_state_the_facts(self):
         shared = json.loads((HERE / "fixtures" / "merge_gate.json").read_text(encoding="utf-8"))

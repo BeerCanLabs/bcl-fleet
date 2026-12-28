@@ -1,8 +1,9 @@
 """Starts the jurors of one round together and reads their answers (docs/rev-flip.md, process/quality-dial.md).
 
 Each juror is a run of the factory's juror helper, pinned to its own model. The factory's runtime gives a helper only
-its prompt, so the prompt carries the whole diff; a change that does not fit is refused, never cut. Reads of GitHub go
-through fleet_github. The panel rules are those of skills/review/src/panel.ts: a juror that does not answer in time or
+its prompt, and cuts a long one, so the prompt carries the diff. A diff that does not fit in one prompt goes to every
+juror in parts, one helper run for each, and the parts' findings are joined; nothing is ever cut. Reads of GitHub go through
+fleet_github. The panel rules are those of skills/review/src/panel.ts: a juror that does not answer in time or
 gives no usable reply is asked once more, then replaced, and the panel never shrinks.
 """
 from __future__ import annotations
@@ -29,6 +30,8 @@ DEFAULTS = {"juror_count": 3, "juror_timeout_seconds": 600, "diff_split_limit_by
 MAX_PROMPT_CHARS = 20_000
 #: GitHub lists at most this many files in a comparison.
 MAX_COMPARED_FILES = 300
+#: A longer hunk, such as a new file, is cut between lines into hunks of about this size.
+HUNK_CHARS = 6_000
 ENDED = ("DONE", "FAILED", "TIMED_OUT", "CANCELLED", "PRE_FLIGHT_MISSING_SECRET")
 
 RUBRIC = """Severity rubric:
@@ -81,6 +84,10 @@ class _TimedOut(Exception):
     pass
 
 
+class _TooBig(Exception):
+    """One piece of the change does not fit in a prompt."""
+
+
 def _ask(helper: str, model: str, prompt: str, seconds: float) -> str:
     """One helper run, from start to answer. Raises _TimedOut when it takes longer, and stops it."""
     end = time.monotonic() + seconds
@@ -118,8 +125,12 @@ def _json_of(reply: str):
     raise FindingError("the reply is not JSON")
 
 
-def fill_panel(count: int, prefix: str, models: list[str], ask, read_reply) -> list[dict]:
-    """`count` answers, asked for at the same time. Each slot: ask, ask once more, then the next model."""
+def fill_panel(count: int, prefix: str, models: list[str], parts: int, ask, read_reply, join) -> list[dict]:
+    """`count` answers, asked for at the same time. Each slot: ask, ask once more, then the next model.
+
+    A slot answers every part, also at the same time. A part that was answered is not paid for again, unless the slot goes to
+    another model: one juror is one model over the whole change.
+    """
     lock, spare = threading.Lock(), [count]
 
     def replacement(failed: str) -> str:
@@ -134,17 +145,28 @@ def fill_panel(count: int, prefix: str, models: list[str], ask, read_reply) -> l
     def slot(i: int) -> dict:
         name, model = f"{prefix}-{i + 1}", models[i % len(models)]
         status, reason = "failed", ""
+        done: dict[int, object] = {}
+
+        def one(part: int):
+            try:
+                done[part] = read_reply(name, part, _json_of(ask(name, part, model)))
+            except _TimedOut:
+                return "timeout", "no answer in time"
+            except FindingError as err:
+                return "invalid", str(err)
+            except RuntimeError as err:
+                return "failed", str(err)
+            return None
+
         for attempt in range(3):
             if attempt == 2:
                 model = replacement(model)
-            try:
-                return {"name": name, "status": "replaced" if attempt == 2 else "ok", "value": read_reply(name, _json_of(ask(name, model)))}
-            except _TimedOut:
-                status, reason = "timeout", "no answer in time"
-            except FindingError as err:
-                status, reason = "invalid", str(err)
-            except RuntimeError as err:
-                status, reason = "failed", str(err)
+                done.clear()
+            with ThreadPoolExecutor(max_workers=parts) as each:
+                bad = [b for b in each.map(one, [p for p in range(parts) if p not in done]) if b]
+            if not bad:
+                return {"name": name, "status": "replaced" if attempt == 2 else "ok", "value": join([done[p] for p in range(parts)])}
+            status, reason = bad[0]
         return {"name": name, "status": status, "value": None, "reason": reason[:200]}
 
     with ThreadPoolExecutor(max_workers=count) as pool:
@@ -194,8 +216,69 @@ def _files(listed: list[dict]) -> dict[str, dict]:
     return out
 
 
-def _diff(files: dict[str, dict]) -> str:
-    return "\n".join(f"--- {f['before']}\n+++ {name} ({f['status']})\n{f['patch'] or '(no text diff: a binary file, a move or a mode change)'}" for name, f in files.items())
+def _hunks(patch: str) -> list[str]:
+    """The hunks of a patch. A long one becomes several, each with the header that says where its lines are."""
+    out = []
+    for hunk in re.split(r"\n(?=@@ -)", patch):
+        start = re.match(r"@@ -(\d+)(?:,\d+)? \+(\d+)", hunk)
+        if len(hunk) <= HUNK_CHARS or not start:
+            out.append(hunk)
+            continue
+        old, new = int(start.group(1)), int(start.group(2))
+        rows: list[str] = []
+
+        def close() -> None:
+            nonlocal old, new, rows
+            gone, come = sum(r[:1] in ("-", " ", "") for r in rows), sum(r[:1] in ("+", " ", "") for r in rows)
+            out.append("\n".join([f"@@ -{old},{gone} +{new},{come} @@", *rows]))
+            old, new, rows = old + gone, new + come, []
+
+        for row in hunk.split("\n")[1:]:
+            if rows and sum(map(len, rows)) + len(rows) + len(row) > HUNK_CHARS and not row.startswith("\\"):
+                close()
+            rows.append(row)
+        close()
+    return out
+
+
+def _pieces(files: dict[str, dict]) -> list[dict]:
+    """The diff in pieces that can go to different prompts: {file, lines, text}, one for each hunk."""
+    out = []
+    for name, f in files.items():
+        head = f"--- {f['before']}\n+++ {name} ({f['status']})\n"
+        for hunk in _hunks(f["patch"]) if f["patch"] else ["(no text diff: a binary file, a move or a mode change)"]:
+            start = re.match(r"@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))?", hunk)
+            first, size = (int(start.group(1)), int(start.group(2) or 1)) if start else (1, 0)
+            out.append({"file": name, "lines": (first, first + size), "head": head, "text": hunk})
+    return out
+
+
+def _diff(pieces: list[dict]) -> str:
+    out, last = [], None
+    for p in pieces:
+        out.append(p["text"] if p["head"] == last else p["head"] + p["text"])
+        last = p["head"]
+    return "\n".join(out)
+
+
+def split(pieces: list[dict], fits) -> list[list[dict]]:
+    """The pieces in order, in as few parts as `fits` allows. Raises _TooBig when one piece alone does not fit."""
+    parts: list[list[dict]] = [[]]
+    for p in pieces:
+        if fits([*parts[-1], p]):
+            parts[-1].append(p)
+        elif parts[-1] and fits([p]):
+            parts.append([p])
+        else:
+            raise _TooBig(p["file"])
+    return parts
+
+
+def part_of(finding: dict, parts: list[list[dict]]) -> int:
+    """The part to vote on a finding with: the one that shows its line, else the first that shows its file."""
+    here = [(n, p) for n, part in enumerate(parts) for p in part if p["file"] == finding.get("file")]
+    line = finding.get("line")
+    return next((n for n, p in here if is_int(line) and p["lines"][0] <= line <= p["lines"][1]), here[0][0] if here else 0)
 
 
 def _last_reviewed(pull: dict, reviewer: str) -> dict | None:
@@ -243,6 +326,15 @@ def _plain(items: list[dict]) -> str:
     return json.dumps([{k: i[k] for k in keep if k in i} for i in items], ensure_ascii=False)
 
 
+def _part_note(given: dict, fence) -> list[str]:
+    """Said when the diff goes out in parts, so a juror does not report the rest as missing."""
+    n, total = given.get("part", (1, 1))
+    if total == 1:
+        return []
+    return [f"The change is too long for one prompt. This is part {n} of {total}, and you get the others separately. Do not report something as missing "
+            "because it is not in this part. All files the change touches:", fence("CHANGED FILES", "\n".join(given["all_files"]))]
+
+
 def review_prompt(juror: str, given: dict) -> str:
     note, fence = _fence()
     later = []
@@ -250,14 +342,14 @@ def review_prompt(juror: str, given: dict) -> str:
         later = [fence("PREVIOUS FINDINGS", _plain(given["previous_kept"])), "Lines changed since the previously reviewed head:",
                  fence("CHANGED LINES", "\n".join(f"{f}: {ranges(n)}" for f, n in given["changed"].items()) or "none"),
                  "Check that each previous finding is fixed, and review only those lines."]
-    return "\n".join([f"Pass 1 review for {juror}. Do not look at other jurors.", note, RUBRIC, *later,
+    return "\n".join([f"Pass 1 review for {juror}. Do not look at other jurors.", note, RUBRIC, *_part_note(given, fence), *later,
                       fence("STORY", given["story"]), fence("PR BODY", given["pr_body"]), fence("DIFF", given["diff"]),
                       'Answer with JSON only: {"findings": [{"severity": "", "file": "", "line": 1, "finding": "", "suggested_fix": ""}]}. An empty list means you found nothing.'])
 
 
 def vote_prompt(voter: str, given: dict) -> str:
     note, fence = _fence()
-    return "\n".join([f"Pass 2 vote for {voter}. Vote keep or drop on each merged finding. Do not look at other votes.", note,
+    return "\n".join([f"Pass 2 vote for {voter}. Vote keep or drop on each merged finding. Do not look at other votes.", note, *_part_note(given, fence),
                       fence("DIFF", given["diff"]), fence("MERGED LIST", _plain(given["voter_list"])),
                       'Answer with JSON only: {"votes": [{"finding_id": "", "vote": "keep"}]}, with one vote for every finding id.'])
 
@@ -313,11 +405,12 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
     if len(listed) != pull["changed_files"]:
         raise GateReadError("incomplete_diff", "GitHub did not list every changed file")
     files = _files(listed)
-    diff = _diff(files)
+    pieces = _pieces(files)
+    diff = _diff(pieces)
     if len(diff.encode("utf-8", "surrogatepass")) > config["diff_split_limit_bytes"]:
         return {**none, "outcome": "needs_split", "reason": f"The diff is larger than review.diff_split_limit_bytes ({config['diff_split_limit_bytes']})."}
 
-    given: dict = {"diff": diff, "voter_list": ballot, "pr_body": pull["body"]}
+    given: dict = {"voter_list": ballot, "pr_body": pull["body"], "all_files": list(files)}
     about: dict = {"head_sha": pull["head"], "prior_send_backs": attempts["failed_attempts"]}
     if not voting:
         reviewer = reviewer_login(settings)
@@ -334,30 +427,45 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
             about.update(previous_head_sha=last["head_sha"], changed_lines={f: ranges(n) for f, n in changed.items()})
 
     prefix, write = ("voter", vote_prompt) if voting else ("juror", review_prompt)
-    prompts = {name: write(name, given) for name in (f"{prefix}-{i + 1}" for i in range(config["juror_count"]))}
-    longest = max(map(len, prompts.values()))
-    if longest > MAX_PROMPT_CHARS:
-        return {**none, "outcome": "needs_split", "reason": f"A juror would need {longest} characters and the factory gives a helper {MAX_PROMPT_CHARS}. It would review a cut diff."}
+    # Measured with the longest name and part numbers a prompt can have. A voter's part also carries the findings it votes on.
+    try:
+        parts = split(pieces, lambda some: len(write(f"{prefix}-5", {**given, "diff": _diff(some), "part": (99, 99)})) <= MAX_PROMPT_CHARS)
+    except _TooBig as err:
+        return {**none, "outcome": "needs_split", "reason": f"One piece of the change to {err} and what a juror must read with it do not fit in the {MAX_PROMPT_CHARS} characters the factory gives a helper. It would review a cut diff."}
+    shares = [[m for m in ballot if part_of(m, parts) == n] for n in range(len(parts))]
+    if voting:
+        kept = [n for n, share in enumerate(shares) if share]
+        parts, shares = [parts[n] for n in kept], [shares[n] for n in kept]
+    prompts = {name: [write(name, {**given, "diff": _diff(part), "part": (n + 1, len(parts)), **({"voter_list": shares[n]} if voting else {})}) for n, part in enumerate(parts)]
+               for name in (f"{prefix}-{i + 1}" for i in range(config["juror_count"]))}
     helper, models = _helper()
     if not models or (config["require_distinct_juror_models"] and len(set(models)) < config["juror_count"]):
         raise GateReadError("juror_models_missing", f"{helper} has {len(set(models))} approved model(s) and the round needs {config['juror_count']} different ones (review.require_distinct_juror_models).")
 
-    ids = [m["id"] for m in ballot]
     rows = [{"file": f, "line": n} for f, lines in given.get("changed", {}).items() for n in lines]
 
-    def read_reply(name: str, reply):
+    def read_reply(name: str, part: int, reply):
         if voting:
-            return parse_ballot(reply, ids)
-        return scope_later_round(parse_findings(reply, name, list(files)), given["round"], rows, given["previous_kept"])
+            return parse_ballot(reply, [m["id"] for m in shares[part]])
+        source = name if len(parts) == 1 else f"{name}-part-{part + 1}"
+        found = parse_findings(reply, source, list(files))
+        if len(parts) > 1:
+            found = [{**f, "id": f"{source}-{i + 1}"} for i, f in enumerate(found)]
+        return scope_later_round(found, given["round"], rows, given["previous_kept"])
+
+    def join(answers: list):
+        if voting:
+            return [vote for votes in answers for vote in votes]
+        return [f for found, _ in answers for f in found], [f for _, late in answers for f in late]
 
     started = []
 
-    def ask(name: str, model: str) -> str:
+    def ask(name: str, part: int, model: str) -> str:
         started.append(name)
-        return _ask(helper, model, prompts[name], config["juror_timeout_seconds"])
+        return _ask(helper, model, prompts[name][part], config["juror_timeout_seconds"])
 
     began = time.monotonic()
-    panel = fill_panel(config["juror_count"], prefix, models[::-1] if voting else models, ask, read_reply)
+    panel = fill_panel(config["juror_count"], prefix, models[::-1] if voting else models, len(parts), ask, read_reply, join)
     about["seconds"] = round(time.monotonic() - began, 1)
     assert_same_head(pull)
 
@@ -368,5 +476,5 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
         found, late = m["value"] or ([], [])
         return {**base, "findings": found, "late_blockers": late}
 
-    return {**about, "started": len(started), "outcome": "answered" if all(m["value"] is not None for m in panel) else "panel_incomplete",
+    return {**about, "started": len(started), "parts": len(parts), "outcome": "answered" if all(m["value"] is not None for m in panel) else "panel_incomplete",
             "ballots" if voting else "reviews": [entry(m) for m in panel]}
