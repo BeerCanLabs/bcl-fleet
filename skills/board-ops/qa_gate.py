@@ -140,5 +140,5 @@ def run(result, limit=None) -> dict:
     decision = decide(result, pull["head"], attempts)
     if not failed:
         return decision
-    comment = fleet_attempts.qa_comment(result)
+    comment = fleet_attempts.qa_comment(result, attempts["stopped"])
     return {**decision, "comment": f"{fleet_attempts.stop_text(attempts)}\n\n{comment}" if attempts["stopped"] else comment}
