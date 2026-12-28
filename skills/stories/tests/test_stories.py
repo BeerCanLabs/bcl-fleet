@@ -33,7 +33,7 @@ class StoriesSkillTest(unittest.TestCase):
         listed = [{"story": 11}, {"story": 12, "depends_on": [11]}]
         for tool, arguments, want in (
             ("stories_list", {}, ("GET", "/api/products/shop/stories", None)),
-            ("stories_next", {"phase": 7, "stories": listed, "other": 1}, ("POST", "/api/products/shop/stories/next", {"phase": 7, "stories": listed})),
+            ("stories_next", {"phase": 7, "stories": listed, "ended": {"story": 11, "run": "r1"}, "other": 1}, ("POST", "/api/products/shop/stories/next", {"phase": 7, "stories": listed, "ended": {"story": 11, "run": "r1"}})),
             ("stories_finish", {"story": 11, "outcome": "done"}, ("POST", "/api/products/shop/stories/finish", {"story": 11, "outcome": "done"})),
         ):
             out, calls = self.ask(tool, (200, {"start": ["11"]}), product_id="shop", **arguments)

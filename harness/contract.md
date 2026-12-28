@@ -20,7 +20,7 @@ Every wake carries exactly one event (`schemas/event.schema.json`). No polling, 
 | `review-requested` | Rev | Flo hands a PR to review, or to the pin check when the pull request is in the deploy repo |
 | `ux-review-requested` | UX Designer | Flo hands a screen-changing PR to the UX Designer, only when `fleet.uxDesigner` is set |
 | `helper-ended` | Rev | A juror run ends |
-| `coder-ended` | Flo | A run of Cody ends, whatever its outcome. Flo asks which stories may start and checks on the ones that are due (process/workflow.md, step 7). With a harness that does not send it, a story whose run was lost is checked at Flo's next event, or a person on the product gives its place back in the portal |
+| `coder-ended` | Flo | A run of Cody ends, whatever its outcome. The event names the `repo`, the story (`issue`) and the run (`payload.run`). Flo asks which stories may start and checks at once whether this story waits for something or its run was lost (process/workflow.md, step 7). With a harness that does not send it, a story whose run was lost is checked at Flo's next event, or a person on the product gives its place back in the portal |
 | `check-completed` | Flo | Required CI finishes on a head |
 | `review-outcome` | Flo, Cody | Rev posts a verdict |
 | `ux-verdict` | Flo | The UX Designer posts approve, or changes requested with the failed checklist rows. This is not a `review-outcome` and does not start a Rev round |

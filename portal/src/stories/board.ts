@@ -16,6 +16,8 @@ export interface StoryRecord {
   updatedAt: string;
   /** When Flo was last asked to check on it. */
   checkedAt?: string;
+  /** The last run of Cody that Flo reported as ended, so one ended run is checked once. */
+  endedRun?: string;
 }
 
 export interface NextStories extends StoryPlan {
@@ -40,7 +42,7 @@ export class StoryBoard {
   }
 
   /** Gives each story that may start its place, and says why the others wait. `finished`: stories known to be done. */
-  next(productId: string, input: { phase: number; stories: PlannedStory[]; finished: string[]; limit: number; checkAfterMinutes: number }): Promise<NextStories> {
+  next(productId: string, input: { phase: number; stories: PlannedStory[]; finished: string[]; limit: number; checkAfterMinutes: number; ended?: { story: string; run: string } }): Promise<NextStories> {
     return this.change(productId, (stories, at) => {
       for (const story of input.finished) {
         const known = stories.get(story);
@@ -51,8 +53,10 @@ export class StoryBoard {
       const plan = planStories({ stories: input.stories, done: inState('done'), running, limit: input.limit });
       for (const story of plan.start) stories.set(story, { story, phase: input.phase, state: 'running', startedAt: at, updatedAt: at });
       const due = Date.parse(at) - input.checkAfterMinutes * 60_000;
-      const check = [...running].filter((story) => Date.parse(stories.get(story)!.checkedAt ?? stories.get(story)!.startedAt) <= due);
-      for (const story of check) stories.set(story, { ...stories.get(story)!, checkedAt: at });
+      const { ended } = input;
+      const justEnded = (s: StoryRecord) => ended?.story === s.story && ended.run !== s.endedRun;
+      const check = [...running].filter((story) => justEnded(stories.get(story)!) || Date.parse(stories.get(story)!.checkedAt ?? stories.get(story)!.startedAt) <= due);
+      for (const story of check) stories.set(story, { ...stories.get(story)!, checkedAt: at, ...(ended?.story === story ? { endedRun: ended.run } : {}) });
       return { ...plan, running: [...running], check };
     });
   }

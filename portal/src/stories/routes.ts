@@ -18,6 +18,7 @@ export interface StoryRequest {
 
 const MAX_STORIES = 500;
 const STORY = /^(?:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#|#)?([1-9]\d{0,8})$/;
+const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const isObject = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const invalid = (...errors: string[]): StoryAnswer => ({ status: 400, body: { error: 'stories_invalid', errors } });
 
@@ -72,7 +73,14 @@ export async function answerStories(board: StoryBoard, req: StoryRequest): Promi
     if (!Number.isSafeInteger(input.phase) || (input.phase as number) < 1) return invalid('phase must be the number of the phase issue');
     const read = readStories(input.stories, repos);
     if (typeof read === 'string') return invalid(read);
-    const next = await board.next(productId, { phase: input.phase as number, ...read, limit, checkAfterMinutes: config.stories.check_after_minutes });
+    let ended: { story: string; run: string } | undefined;
+    if (input.ended !== undefined) {
+      const e = isObject(input.ended) ? input.ended : {};
+      const story = storyKey(e.story, repos);
+      if (!story || typeof e.run !== 'string' || !RUN_ID.test(e.run)) return invalid('ended must have the story and the run of Cody that ended');
+      ended = { story, run: e.run };
+    }
+    const next = await board.next(productId, { phase: input.phase as number, ...read, limit, checkAfterMinutes: config.stories.check_after_minutes, ...(ended ? { ended } : {}) });
     return { status: 200, body: { productId, phase: input.phase, limit, ...next } };
   }
 

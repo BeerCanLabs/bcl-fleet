@@ -45,7 +45,7 @@ def list_stories(arguments: dict, context: dict) -> str:
 
 
 def next_stories(arguments: dict, context: dict) -> str:
-    return _ask(arguments, context, "POST", "/next", ("phase", "stories"))
+    return _ask(arguments, context, "POST", "/next", ("phase", "stories", "ended"))
 
 
 def finish_story(arguments: dict, context: dict) -> str:
@@ -75,7 +75,8 @@ def tools() -> list[dict]:
             "stories": {"type": "array", "description": "Every Ready story of the phase, most important first, and every Done story that one of them needs. Never one that is neither Ready nor Done.", "items": {
                 "type": "object", "required": ["story"], "properties": {
                     "story": STORY, "depends_on": {"type": "array", "items": STORY, "description": "Stories that must be done first."},
-                    "done": {"type": "boolean", "description": "true when the story is already Done."}}}}}, ["phase", "stories"]),
+                    "done": {"type": "boolean", "description": "true when the story is already Done."}}}},
+            "ended": {"type": "object", "description": "Only when a run of Cody ended: its story and run id.", "required": ["story", "run"], "properties": {"story": STORY, "run": {"type": "string"}}}}, ["phase", "stories"]),
         _tool("stories_finish", "Gives a story's place back: done when the story is Done, released when it stops without being done and may start again.", finish_story, {
             "story": STORY, "outcome": {"type": "string", "enum": ["done", "released"]}}, ["story", "outcome"]),
     ]

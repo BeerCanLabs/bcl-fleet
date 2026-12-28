@@ -25,13 +25,18 @@ actions:
               story: { description: "the story issue's number; owner/name#number when the product has several repos" }
               depends_on: { type: array, description: "stories that must be done first" }
               done: { type: boolean, description: "true when the story is already Done" }
+        ended:
+          type: object
+          description: only on coder-ended, the story and the run of Cody that ended
+          required: [story, run]
+          properties: { story: { description: "the story, as above" }, run: { type: string } }
     outputs:
       type: object
       required: [productId, phase, limit, start, running, check, waiting]
       properties:
         start: { type: array, description: "stories to start now; each has its place already" }
         running: { type: array, description: "stories that were in progress before this call" }
-        check: { type: array, description: "stories in running that you check now; no other run of Flo is given them for stories.check_after_minutes" }
+        check: { type: array, description: "stories in running that you check now; stories.check_after_minutes have passed, or the run in ended was theirs. No other run of Flo is given them now" }
         waiting: { type: array, items: { type: object, required: [story, reason] } }
   finish:
     inputs:
@@ -46,7 +51,7 @@ actions:
     inputs: { type: object, required: [product_id], properties: { product_id: { type: string } } }
     outputs: { type: object, required: [productId, limit, stories] }
 rules:
-  - call stories_next when a phase starts, when a story becomes Ready, when a run of Cody ends (coder-ended), and after a story is done or released, except as the refusal rule below says
+  - call stories_next when a phase starts, when a story becomes Ready, when a run of Cody ends (coder-ended; pass its story and run as ended, so the story is in check at once), and after a story is done or released, except as the refusal rule below says
   - list only stories that are Ready and whose slice may start (the slices it depends on are demoed and accepted)
   - also list each Done story that a listed story needs, with done true, whatever phase it was in
   - never list a story that is neither Ready nor Done, or one that waits for a person; the portal would start it. Name it only in depends_on, and the story that needs it waits
