@@ -1255,7 +1255,7 @@ export function createPortal(deps: PortalDeps) {
     const bytes = pieces ? MAX_BODY_BYTES : Math.min(Number(req.headers['content-length'] ?? 0) || 0, MAX_BODY_BYTES);
     fairUse.take(who, { requests: 1, changes: 1, bytes });
     if (!pieces) return;
-    let read = 0;
+    let read = req.readableLength; // what came with the headers is here already
     const push = req.push.bind(req);
     req.push = (chunk: Buffer | null, encoding?: BufferEncoding) => { read += chunk?.length ?? 0; return push(chunk, encoding); };
     res.once('close', () => fairUse.giveBack(who, 'bytes', Math.max(0, MAX_BODY_BYTES - read)));
