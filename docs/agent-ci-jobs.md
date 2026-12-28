@@ -13,8 +13,8 @@ A product whose CI is not GitHub Actions is **not supported** for this yet.
 
 ## The two workflows
 
-Each product gets two small files, `fleet-tessa.yml` and `fleet-thanos.yml` (`agentWorkflow` in `thanos/src/agent-workflows.ts`). A file
-only calls the fleet's own workflow, `.github/workflows/tessa-job.yml` or `thanos-job.yml` in this repository, at the tag `ci-jobs-v1`.
+Each product gets two small files, `fleet-tessa.yml` and `fleet-thanos.yml`, the same for every product (`agentWorkflow` in
+`thanos/src/agent-workflows.ts`). A file only calls the fleet's own workflow, `.github/workflows/tessa-job.yml` or `thanos-job.yml` in this repository, at the tag `ci-jobs-v1`.
 
 | | Tessa | Thanos |
 |---|---|---|
@@ -28,7 +28,9 @@ only calls the fleet's own workflow, `.github/workflows/tessa-job.yml` or `thano
   of a shell command.
 - **The fleet's code only.** The product's repository is not checked out, so nothing in a pull request runs here. Node, Terraform and
   the actions are pinned.
-- **Who may start it:** the agent's own GitHub App, and only the file on the default branch.
+- **Only the file on the default branch runs.** On the factory only the agent can start it. On GitHub anyone who may write to the
+  repository can press the button too; a job of theirs gets no cloud access, because the cloud checks who started it.
+- **The account and the region** come from the environment record in the request, and the role has the same name in every account.
 - **One job of each kind at a time,** and a new one does not stop the one that runs.
 - **The tag moves with a fleet release,** so products and clouds need no change for one. Whoever can move it decides what runs with the
   cloud access of every adopter. Before the first use a ruleset on this repository must let only its owner create or move `ci-jobs-*`.

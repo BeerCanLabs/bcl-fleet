@@ -2,7 +2,7 @@
 // product's repository and reads what it leaves. The job cannot ask the portal: he sends the records it needs and
 // writes back the ones it returns. The commands and their checks are those of cli.ts; nothing here decides anything.
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run, type Exec } from './exec.ts';
@@ -112,6 +112,16 @@ export function readRequest(text: string | undefined, repo: string | undefined):
   return { action: r.action as string, product, args, records: { ...records, environment: { ...record, credentialRef: record.cloud === 'aws' ? 'aws-default' : 'gcp-default' } } as unknown as Records };
 }
 
+/** The one role in each AWS account that lets the fleet's jobs in (docs/it/cloud-access-for-ci-jobs-aws.md). */
+export const JOBS_ROLE = 'bcl-fleet-jobs';
+
+/** Where the job signs in, as outputs for the next step of the workflow. Taken from the checked record only. */
+export function whereTo(text: string | undefined, repo: string | undefined): string {
+  const e = readRequest(text, repo).records.environment;
+  if (e.cloud !== 'aws') throw new Error('CI jobs for Google Cloud are not supported yet');
+  return `aws_role=arn:aws:iam::${e.account}:role/${JOBS_ROLE}\naws_region=${e.region}\n`;
+}
+
 async function writeRecords(dir: string, { product, records: r }: ThanosRequest): Promise<void> {
   const environment = r.environment.environment;
   await writeEnvironment(dir, r.environment);
@@ -124,16 +134,19 @@ async function writeRecords(dir: string, { product, records: r }: ThanosRequest)
 
 const parsed = (text: string): unknown => { try { return JSON.parse(text); } catch { return undefined; } };
 
+/** Leaves why nothing ran, where the agent reads it. */
+export function refuse(out: string, e: unknown): void {
+  mkdirSync(out, { recursive: true });
+  writeFileSync(join(out, 'result.json'), JSON.stringify({ ok: false, refused: true, reason: scrub((e as Error).message) }, null, 2) + '\n');
+}
+
 /** Runs the request. What is known is in `out`/result.json even when the command fails; `collect` adds the records. */
 export async function runRequest(text: string | undefined, o: { repo?: string; stateDir: string; out: string; exec?: Exec }): Promise<number> {
   mkdirSync(o.out, { recursive: true });
   mkdirSync(o.stateDir, { recursive: true });
   const save = (result: object) => writeFileSync(join(o.out, 'result.json'), JSON.stringify(result, null, 2) + '\n');
   let request: ThanosRequest;
-  try { request = readRequest(text, o.repo); } catch (e) {
-    save({ ok: false, refused: true, reason: scrub((e as Error).message) });
-    return 2;
-  }
+  try { request = readRequest(text, o.repo); } catch (e) { refuse(o.out, e); return 2; }
   const about = { action: request.action, product: request.product, environment: request.records.environment.environment };
   // In place before anything starts, so a job that is stopped halfway does not look finished.
   save({ ok: false, ...about, reason: 'the job stopped before the command ended' });
@@ -147,6 +160,7 @@ export async function runRequest(text: string | undefined, o: { repo?: string; s
 /** Adds the records as they are now, for Thanos to write to the portal. Also runs after a job that was stopped. */
 export async function collect(o: { stateDir: string; out: string }): Promise<void> {
   const file = join(o.out, 'result.json');
+  if (!existsSync(file)) return refuse(o.out, new Error('the job stopped before the command started; its log says why'));
   const result = parsed(readFileSync(file, 'utf8')) as { product?: string; environment?: string };
   if (!result?.product || !result.environment) return;
   const [infrastructure, deployment] = [await readInfra(o.stateDir, result.product, result.environment), await readDeployment(o.stateDir, result.product, result.environment)];

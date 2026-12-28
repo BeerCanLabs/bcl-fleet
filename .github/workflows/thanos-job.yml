@@ -6,17 +6,11 @@ on:
   workflow_call:
     inputs:
       request: { required: true, type: string }
-      app: { required: true, type: string }
-      aws_role: { type: string, default: '' }
-      aws_region: { type: string, default: '' }
-      google_provider: { type: string, default: '' }
-      google_account: { type: string, default: '' }
-      google_project: { type: string, default: '' }
 permissions: {}
 jobs:
   run:
-    # Started by Thanos's own GitHub App, from the file on the default branch. The cloud checks who started it as well.
-    if: github.actor == format('{0}[bot]', inputs.app) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    # Only from the file on the product's default branch. The cloud itself checks that Thanos started it.
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     permissions:
@@ -36,11 +30,16 @@ jobs:
           echo "a2e703725d8683be86bb5da967bf8272f4518bdaf10f21389e2b2c9eaeae8c8a  $RUNNER_TEMP/node.tar.gz" | sha256sum -c -
           mkdir "$RUNNER_TEMP/node" && tar -xzf "$RUNNER_TEMP/node.tar.gz" -C "$RUNNER_TEMP/node" --strip-components=1
           echo "$RUNNER_TEMP/node/bin" >> "$GITHUB_PATH"
-      - name: AWS access for one hour
-        if: inputs.aws_role != ''
+      - name: Which cloud account
+        id: cloud
         env:
-          ROLE: ${{ inputs.aws_role }}
-          AWS_REGION: ${{ inputs.aws_region }}
+          REQUEST: ${{ inputs.request }}
+        run: node fleet/thanos/agent-job.ts where --state-dir "$RUNNER_TEMP/state" --out "$RUNNER_TEMP/out"
+      - name: AWS access for one hour
+        if: steps.cloud.outputs.aws_role != ''
+        env:
+          ROLE: ${{ steps.cloud.outputs.aws_role }}
+          AWS_REGION: ${{ steps.cloud.outputs.aws_region }}
         run: |
           set -euo pipefail
           jwt=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -er .value)
@@ -52,27 +51,6 @@ jobs:
             echo "${pair%%:*}=$value" >> "$GITHUB_ENV"
           done
           echo "AWS_REGION=$AWS_REGION" >> "$GITHUB_ENV"
-      - name: Google Cloud access for one hour
-        if: inputs.google_provider != ''
-        env:
-          PROVIDER: ${{ inputs.google_provider }}
-          ACCOUNT: ${{ inputs.google_account }}
-          PROJECT: ${{ inputs.google_project }}
-        run: |
-          set -euo pipefail
-          file="$RUNNER_TEMP/google.json"
-          (umask 077; jq -n --arg url "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://iam.googleapis.com/$PROVIDER" --arg auth "Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" --arg provider "$PROVIDER" --arg account "$ACCOUNT" '{
-            type: "external_account", audience: ("//iam.googleapis.com/" + $provider), subject_token_type: "urn:ietf:params:oauth:token-type:jwt",
-            token_url: "https://sts.googleapis.com/v1/token",
-            service_account_impersonation_url: ("https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/" + $account + ":generateAccessToken"),
-            credential_source: {url: $url, headers: {Authorization: $auth}, format: {type: "json", subject_token_field_name: "value"}}}' > "$file")
-          curl -fsSL -o "$RUNNER_TEMP/terraform.zip" https://releases.hashicorp.com/terraform/1.9.8/terraform_1.9.8_linux_amd64.zip
-          echo "186e0145f5e5f2eb97cbd785bc78f21bae4ef15119349f6ad4fa535b83b10df8  $RUNNER_TEMP/terraform.zip" | sha256sum -c -
-          mkdir "$RUNNER_TEMP/terraform" && unzip -q "$RUNNER_TEMP/terraform.zip" -d "$RUNNER_TEMP/terraform"
-          echo "$RUNNER_TEMP/terraform" >> "$GITHUB_PATH"
-          gcloud auth login --quiet --cred-file="$file"
-          gcloud config set project "$PROJECT"
-          echo "GOOGLE_APPLICATION_CREDENTIALS=$file" >> "$GITHUB_ENV"
       - name: Run the command
         env:
           REQUEST: ${{ inputs.request }}
