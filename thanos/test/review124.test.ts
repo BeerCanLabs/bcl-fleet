@@ -93,7 +93,7 @@ test('review #124: when GitHub cannot be reached, deploy --repo still prints the
   runCli(['apply', '--product', 'notes']);
   try {
     const r = runCli(['deploy', '--product', 'notes', '--sha', SHA, '--build-dir', join(import.meta.dirname, '..', 'sample-product'), '--pr', '7', '--repo', 'example-org/notes'], { THANOS_GITHUB_API_URL: 'http://127.0.0.1:9', THANOS_GITHUB_TOKEN: 'tok' });
-    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.status, 0, r.stderr + r.stdout);
     const j = JSON.parse(r.stdout);
     assert.equal(j.status, 'deployed');
     assert.equal(j.pullRequest.posted, false);

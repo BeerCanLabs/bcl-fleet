@@ -2,7 +2,7 @@
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFileSync, existsSync, statSync } from 'node:fs';
-import { extname, join, normalize } from 'node:path';
+import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const TYPES: Record<string, string> = {
@@ -49,7 +49,7 @@ export async function startPreview(root: string, port = 0): Promise<PreviewServe
     }
     if (rel.endsWith('/')) rel += 'index.html';
     const file = normalize(join(root, rel));
-    if (!file.startsWith(normalize(root))) {
+    if (!file.startsWith(normalize(root + sep))) {
       send(res, 403, 'forbidden');
       return;
     }

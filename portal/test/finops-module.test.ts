@@ -75,6 +75,7 @@ const ROLE_MODELS = {
   'juror-1': 'claude-sonnet-5-5',
   'juror-2': 'gemini-4-argon',
   'juror-3': 'grok-4.7',
+  qa: 'claude-sonnet-5-5',
   opsLeader: 'claude-sonnet-5-5',
 };
 const MODEL_RATES = {
@@ -154,8 +155,9 @@ test('given the cost module listed, FinOps engine, skill, registration and name 
   });
   assert.equal(estimated.finops.agent, 'Ledger');
   assert.equal(estimated.finops.breakdown.stories, 2);
-  assert.equal(estimated.finops.breakdown.total_expected_usd, 14.40);
-  assert.equal(estimated.finops.breakdown.total_p90_usd, 19.55);
+  // Archie 3.50, Cody 4.60, Rev 2.20, Tessa 1.75, the jurors' 24 runs 5.08, Flo and FinOps 0.01, infrastructure 0.28.
+  assert.equal(estimated.finops.breakdown.total_expected_usd, 17.42);
+  assert.equal(estimated.finops.breakdown.total_p90_usd, 23.42);
   assert.match(estimated.markdown, /FinOps Reviewer:\*\* Ledger/);
 
   const skillOut = (cost!.estimateSkill as (input: unknown) => { finops: { agent: string } })({
