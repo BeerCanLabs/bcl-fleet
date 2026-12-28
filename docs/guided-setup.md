@@ -1965,6 +1965,20 @@ and in factory sign-in mode, with a local factory fake.
 Since December 27, 2026 the running portal waits up to 3 seconds for the lock instead of 15, never holding up its thread (December 28), and answers other requests
 meanwhile. The grooming command-line tool still waits up to 15 seconds.
 
+## A damaged file is named, never quoted
+
+When a file the portal keeps is not valid JSON, no answer and no start-up message quotes what is in it. The JSON parser's own
+message does, and the file may hold what the person asking may not see. The file is left as it is.
+
+- Most files: HTTP 500 with the code `data_file_damaged`, naming the file without the path of the data folder, for example
+  `map-locks/shop.json` or `environments/shop/infra/test.json`. `parseDataFile` in `thanos/src/damaged-file.ts` reads them,
+  in the portal and in Thanos.
+- Grooming records and a running portal's approvals keep their own codes (`grooming_file_unreadable`,
+  `approvals_file_unreadable`).
+- A file the portal cannot start without stops the start. That message is for whoever runs the portal, and has the full path.
+
+Tests: `portal/test/damaged-file.test.ts`.
+
 ## A portal error when the data folder cannot be written or read leaves out the file path
 
 Since December 27, 2026 every one of these files is replaced through a temporary file, so none is written directly any

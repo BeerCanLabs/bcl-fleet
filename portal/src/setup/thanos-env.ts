@@ -88,7 +88,7 @@ export async function saveProductEnvironment(stateDir: string, product: string, 
     }
   }
   let kept: EnvironmentRecord;
-  try { kept = await keepChoices(stateDir, record); } catch (e) { return { status: 409, body: { error: 'infrastructure_exists', errors: [(e as Error).message] } }; }
+  try { kept = await keepChoices(stateDir, record); } catch (e) { if (e instanceof DamagedFileError) throw e; return { status: 409, body: { error: 'infrastructure_exists', errors: [(e as Error).message] } }; }
   await writeEnvironment(stateDir, kept);
   return { status: 200, body: { saved: await productEnvironmentView(stateDir, product) } };
 }
@@ -182,6 +182,7 @@ export async function thanosAndTessaReadiness(
 
 /** The fleet's test product (docs/guided-setup.md, "The fleet's test product"). Fixed id, one per fleet. */
 import { FLEET_TEST_PRODUCT_ID } from '../registry/product.ts';
+import { DamagedFileError } from '../kept-file.ts';
 export { FLEET_TEST_PRODUCT_ID };
 export const FLEET_TEST_PRODUCT_NAME = 'Fleet test product';
 

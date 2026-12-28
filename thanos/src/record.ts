@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { assertNoSecrets } from './secrets.ts';
 import { sinkOf } from './results.ts';
 import { credentialRefFitsCloud, credentialRefValid } from './credentials.ts';
+import { parseDataFile } from './damaged-file.ts';
 
 export const CLOUDS = ['aws', 'gcp', 'local'] as const;
 export type Cloud = (typeof CLOUDS)[number];
@@ -124,7 +125,7 @@ export function localDir(stateDir: string, product: string, environment: string)
 
 async function readJson<T>(file: string): Promise<T | undefined> {
   try {
-    return JSON.parse(await readFile(file, 'utf8')) as T;
+    return parseDataFile(await readFile(file, 'utf8'), file) as T;
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw err;

@@ -270,6 +270,10 @@ class Checkout:
     def start(self, commit: str) -> None:
         """The checks run in the working copy itself."""
 
+    def changed(self) -> list[str]:
+        """The working copy is compared with the commit again when everything has run."""
+        return []
+
     def end(self) -> None:
         """Nothing was made."""
 
@@ -344,7 +348,8 @@ def _pushed(w: dict) -> list[str]:
 def _tests(w: dict) -> list[str]:
     done = w["place"].run(w["test_command"], w["seconds"])
     if done["passed"]:
-        return []
+        changed = w["changed"] = w["place"].changed()
+        return [f"The tests changed files of the commit: {', '.join(changed)}. What they checked is not what was pushed. Commit the change, or let the tests only report it."] if changed else []
     if done.get("stopped") and isinstance(w["place"], workspace.Workspace):
         return [f"The tests did not finish in the {done['seconds'] / 60:g} minutes one command gets in the workspace. Make them faster, or let the repo's test_command run fewer of them and CI the rest.\n{_shown(done)}"]
     return [f"The tests fail: {' '.join(w['test_command'])}\n{_shown(done)}"]
@@ -362,6 +367,8 @@ def _criteria(w: dict) -> list[str]:
             w["shown"].append((name, "passed" if done["passed"] else "FAILED", f"`{one_line(' '.join(command)).replace('`', '')}`"))
             if not done["passed"]:
                 wrong.append(f"{name} is not met: {' '.join(command)}\n{_shown(done)}")
+            elif changed := [f for f in w["place"].changed() if f not in w.get("changed", [])]:
+                wrong.append(f"The command that checks {name} changed files of the commit: {', '.join(changed)}. What is checked after it is not what was pushed. Let it only report.")
         elif verify not in BY_HAND:
             wrong.append(f"{name} is verified by {verify or 'a test'}, so it needs a command that checks it.")
         elif not text(given.get("evidence")).strip():
