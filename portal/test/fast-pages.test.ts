@@ -274,10 +274,20 @@ test('an approval that waited for the lock is judged by the team as it is then',
   await inUse(dir);
   const p = await portalOn(dir, () => json(404, {}));
   const lock = join(dir, 'approvals.json.lock');
+  // Both have to find the lock taken before the team changes, however busy the machine is: a second try says so.
+  let waited = 0;
+  const whenFree = p.approvals.whenFree.bind(p.approvals);
+  p.approvals.whenFree = (change, waitMs, before) => {
+    let tries = 0;
+    return whenFree(change, waitMs, async () => { if (++tries === 2) waited += 1; await before?.(); });
+  };
   try {
     writeFileSync(lock, `${process.ppid} ${hostname()} m\n`);
     const waiting = [p.call('POST', '/api/products/shop/items/epic-1/approvals', { version: 1 }), p.call('POST', '/api/products/shop/grooming/epics/1/approve', {})];
-    await sleep(150);
+    let answered = false;
+    for (const call of waiting) void call.finally(() => { answered = true; }).catch(() => {});
+    while (waited < waiting.length && !answered) await sleep(5);
+    assert.deepEqual([waited, answered], [2, false], 'both wait for the lock');
     await p.registry.setTeam('shop', [{ id: 'user:lee', role: 'product_owner' }]);
     rmSync(lock);
     assert.deepEqual((await Promise.all(waiting)).map((r) => [r.status, r.json().error]), [[404, 'product_not_found'], [404, 'product_not_found']]);

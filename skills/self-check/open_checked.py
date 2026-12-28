@@ -1,7 +1,8 @@
 """Cody's check of a story before review (process/self-check.md): it decides whether the pull request is a draft.
 
 The checks to make are the list on Cody's own rule sheet (cody-sheet.md, made by scripts/rule-sheets.py). The story, its
-criteria and the pushed head come from GitHub; the tests are run here, in the checkout, never reported by the agent.
+criteria and the pushed head come from GitHub. The tests are run by this code, in the factory's workspace or in a checkout
+on this machine, never reported by the agent.
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ import urllib.request
 from pathlib import Path
 
 import rule_change
+import workspace
 from fleet_github import REPO, GateReadError, NoRedirect, read, read_all, read_file, rec, segment, text
 from fleet_attempts import self_check_passed, stories_of
 from fleet_markers import _SECRETS, escape_comments, format_marker, is_int, is_sha, one_line
@@ -232,24 +234,90 @@ def _run(command: list[str], where: Path, seconds: float) -> dict:
             except ProcessLookupError:
                 pass
             process.wait()
-        # Hidden first and cut after, at a line, so a cut never leaves half of a secret unseen.
         out.seek(max(0, out.seek(0, os.SEEK_END) - 60_000))
-        lines = _hide(out.read().decode("utf-8", "replace")).split("\n")
-        while len(lines) > 1 and sum(map(len, lines)) + len(lines) > 3000:
-            lines.pop(0)
-        said = "\n".join(lines)[-3000:]
-    return {"passed": code == 0, "output": said if code is not None else f"stopped after {seconds:g} s\n{said}"}
+        said = out.read().decode("utf-8", "replace")
+    return {"passed": code == 0, "stopped": code is None, "seconds": seconds, "output": said}
 
 
-def _git(where: Path, *args: str) -> str:
+def _shown(done: dict) -> str:
+    """What a command said, without secrets and cut at a line, so a cut never leaves half of a secret unseen."""
+    lines = _hide(done["output"]).split("\n")
+    while len(lines) > 1 and sum(map(len, lines)) + len(lines) > 3000:
+        lines.pop(0)
+    said = "\n".join(lines)[-3000:]
+    return f"stopped after {done['seconds']:g} s\n{said}" if done.get("stopped") else said
+
+
+def _git(where: Path, *args: str, more: dict | None = None) -> str:
     try:
         # A setting of the checkout can make git start a program, so git gets no more than the tests do.
-        done = subprocess.run([*_alone(), "git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", str(where), *args], capture_output=True, text=True, timeout=60, env={k: os.environ[k] for k in (*PASS_ON, "HOME") if k in os.environ}, check=False)
+        done = subprocess.run([*_alone(), "git", *workspace.GIT_SAFE, "-C", str(where), *args], capture_output=True, text=True, timeout=300, env={**{k: os.environ[k] for k in (*PASS_ON, "HOME") if k in os.environ}, **(more or {})}, check=False)
     except (OSError, subprocess.TimeoutExpired):
         done = None
     if done is None or done.returncode != 0:
         raise GateReadError("checkout_unusable", f"git {args[0]} failed in the checkout")
     return done.stdout
+
+
+class Checkout:
+    """A working copy on this machine."""
+
+    fresh = False
+
+    def __init__(self, where: Path):
+        self.where = where
+
+    def start(self, commit: str) -> None:
+        """The checks run in the working copy itself."""
+
+    def changed(self) -> list[str]:
+        """The working copy is compared with the commit again when everything has run."""
+        return []
+
+    def end(self) -> None:
+        """Nothing was made."""
+
+    @property
+    def isolated(self) -> bool:
+        return bool(_alone())
+
+    def run(self, command: list[str], seconds: float) -> dict:
+        return _run(command, self.where, seconds)
+
+    def settings(self) -> str:
+        return _git(self.where, "config", "--local", "--list")
+
+    def misleading(self) -> list[str]:
+        posix = lambda pattern: pattern.replace("[[:space:]]", r"\s")
+        return [workspace.name_of(s) for s in _git(self.where, "config", "--list", "--show-scope").splitlines() if re.match(posix(workspace.MISLEADING), s, re.IGNORECASE) and not re.match(posix(workspace.HARMLESS), s)]
+
+    def dirty(self) -> bool:
+        with tempfile.TemporaryDirectory() as folder:
+            index = {"GIT_INDEX_FILE": str(Path(folder) / "index")}
+            _git(self.where, "read-tree", "HEAD", more=index)
+            return bool(_git(self.where, *workspace.STATUS, more=index).strip())
+
+    def hidden(self) -> list[str]:
+        return [line[2:] for line in _git(self.where, "ls-files", "-v").splitlines() if line[:1] == "S" or line[:1].islower()]
+
+    def head(self) -> str:
+        return _git(self.where, "rev-parse", "HEAD").strip()
+
+    def ignored(self) -> list[str]:
+        """Files git ignores that are in the checkout. The tests can use them, and nobody else has them."""
+        usual = ("node_modules/", "__pycache__/", ".venv/", "venv/")
+        found = [line[3:] for line in _git(self.where, "status", "--porcelain", "--ignored", "--untracked-files=normal").splitlines() if line.startswith("!! ")]
+        return [f for f in found if not f.endswith(usual)]
+
+
+def _place(repo: str, checkout):
+    """Where the checks run: the checkout that was named, else the run's workspace."""
+    if (checkout is None or checkout == "") and workspace.available():
+        return workspace.Workspace(repo)
+    where = Path(str(checkout or ""))
+    if not where.is_absolute() or not (where / ".git").exists():
+        raise GateReadError("input_invalid", "checkout must be the full path of the repo's working copy")
+    return Checkout(where)
 
 
 def _command(value, name: str) -> list[str]:
@@ -261,12 +329,15 @@ def _command(value, name: str) -> list[str]:
 # --- the checks: each returns what is wrong, empty when it passes ----------------------------------------------------
 
 def _pushed(w: dict) -> list[str]:
-    wrong = []
-    if _git(w["checkout"], "config", "--local", "--list") != w["git_settings"]:
+    place, wrong = w["place"], []
+    if place.settings() != w["git_settings"]:
         wrong.append("The git settings of the checkout changed while the checks ran.")
-    if _git(w["checkout"], "status", "--porcelain", "--untracked-files=all").strip():
+    misleading = place.misleading()
+    if misleading:
+        wrong.append(f"The checkout has git settings that make git look at other files than the tests use: {', '.join(misleading[:5])}. Remove them. When the repo needs one, stop and tell a person.")
+    if place.dirty():
         wrong.append("The checkout has changes that are not committed.")
-    hidden = [line[2:] for line in _git(w["checkout"], "ls-files", "-v").splitlines() if line[:1] == "S" or line[:1].islower()]
+    hidden = place.hidden()
     if hidden:
         wrong.append(f"Git is told not to look at changes in {', '.join(hidden[:5])} (skip-worktree or assume-unchanged).")
     if w["local"] != w["head"]:
@@ -275,8 +346,13 @@ def _pushed(w: dict) -> list[str]:
 
 
 def _tests(w: dict) -> list[str]:
-    done = _run(w["test_command"], w["checkout"], w["seconds"])
-    return [] if done["passed"] else [f"The tests fail: {' '.join(w['test_command'])}\n{done['output']}"]
+    done = w["place"].run(w["test_command"], w["seconds"])
+    if done["passed"]:
+        changed = w["changed"] = w["place"].changed()
+        return [f"The tests changed files of the commit: {', '.join(changed)}. What they checked is not what was pushed. Commit the change, or let the tests only report it."] if changed else []
+    if done.get("stopped") and isinstance(w["place"], workspace.Workspace):
+        return [f"The tests did not finish in the {done['seconds'] / 60:g} minutes one command gets in the workspace. Make them faster, or let the repo's test_command run fewer of them and CI the rest.\n{_shown(done)}"]
+    return [f"The tests fail: {' '.join(w['test_command'])}\n{_shown(done)}"]
 
 
 def _criteria(w: dict) -> list[str]:
@@ -287,10 +363,12 @@ def _criteria(w: dict) -> list[str]:
             wrong.append(f"{name} has no check. Every acceptance criterion of the story needs one.")
         elif given.get("command") is not None:
             command = given["command"]
-            done = _run(command, w["checkout"], w["seconds"])
+            done = w["place"].run(command, w["seconds"])
             w["shown"].append((name, "passed" if done["passed"] else "FAILED", f"`{one_line(' '.join(command)).replace('`', '')}`"))
             if not done["passed"]:
-                wrong.append(f"{name} is not met: {' '.join(command)}\n{done['output']}")
+                wrong.append(f"{name} is not met: {' '.join(command)}\n{_shown(done)}")
+            elif changed := [f for f in w["place"].changed() if f not in w.get("changed", [])]:
+                wrong.append(f"The command that checks {name} changed files of the commit: {', '.join(changed)}. What is checked after it is not what was pushed. Let it only report.")
         elif verify not in BY_HAND:
             wrong.append(f"{name} is verified by {verify or 'a test'}, so it needs a command that checks it.")
         elif not text(given.get("evidence")).strip():
@@ -303,13 +381,6 @@ def _criteria(w: dict) -> list[str]:
 
 def _rules(w: dict) -> list[str]:
     return [f"{r['file']}, {r['section']}: {r['why']}. Only a person may change it." for r in rule_change.run(w["repo"], branch=w["branch"])["refused"]]
-
-
-def _ignored(where: Path) -> list[str]:
-    """Files git ignores that are in the checkout. The tests can use them, and nobody else has them."""
-    usual = ("node_modules/", "__pycache__/", ".venv/", "venv/")
-    found = [line[3:] for line in _git(where, "status", "--porcelain", "--ignored", "--untracked-files=normal").splitlines() if line.startswith("!! ")]
-    return [f for f in found if not f.endswith(usual)]
 
 
 def _repo_test_command(repo: str, base: str) -> list[str] | None:
@@ -381,13 +452,15 @@ def _result(w: dict, names: list[str], failed: list[dict]) -> str:
     else:
         said = [f"Cody's check passed on `{w['head']}`: {', '.join(names)}."]
     lines = ["## Self-check", "", *said, "", f"Tests: `{one_line(' '.join(w['test_command'])).replace('`', '')}` ({whose})."]
+    if w["place"].fresh:
+        lines += ["They ran in a new copy of this commit, with the packages that were installed in the workspace."]
     if rows:
         lines += ["Cody named the check of each criterion; read whether it proves it.", "", "| Criterion | Result | Check or evidence |", "|---|---|---|", *rows]
     if w["ignored"]:
         lines += ["", f"Present in the checkout and ignored by git, so not in this branch: {one_line(', '.join(w['ignored'][:10])).replace('`', '')}."]
-    if not _alone():
+    if not w["place"].isolated:
         lines += ["", "This machine could not keep the tests apart from other processes, so code under test could have read their environment."]
-    record = {"v": 1, "story": w["story"], "head_sha": w["head"], "isolated": bool(_alone()), "passed": not failed, "checks": names, "criteria": list(w["criteria"])}
+    record = {"v": 1, "story": w["story"], "head_sha": w["head"], "isolated": w["place"].isolated, "passed": not failed, "checks": names, "criteria": list(w["criteria"])}
     # The record is the last line of the text, as for every fleet record (docs/rev-flip.md section 4).
     shown = escape_comments("\n".join(lines))
     return f"{START}\n{shown}\n{END}\n\n{format_marker('fleet-self-check', record)}"
@@ -445,33 +518,57 @@ def _draft_until_checked(repo: str, story: int, branch: str, base: str) -> dict 
     return _ours(repo, story, base, pull)
 
 
-def run(repo, story, branch, checkout, title, body, test_command, criteria, seconds=None) -> dict:
+def _open(repo: str, story: int, branch: str, base: str, title: str, body: str) -> dict:
+    closes = "" if story in stories_of(body, repo) else f"Closes #{story}\n\n"
+    pull = _send("POST", f"/repos/{repo}/pulls", {"title": title, "head": f"{repo.split('/')[0]}:{branch}", "base": base, "draft": True, "body": f"{closes}{body}"})
+    if not is_int(pull.get("number")):
+        raise GateReadError("pull_request_not_changed", "GitHub's answer names no pull request; look whether it exists before trying again")
+    return pull
+
+
+def _asked(repo, story, branch) -> tuple[int, str]:
     if not isinstance(repo, str) or not REPO.fullmatch(repo) or not is_int(story) or story < 1 or not isinstance(branch, str) or not branch:
         raise GateReadError("input_invalid", "repo must be owner/name, story a number and branch a name")
-    story = int(story)
     base = text(rec(read(f"/repos/{repo}")).get("default_branch"))
     if not base or branch == base:
         raise GateReadError("input_invalid", "branch must be a pushed branch other than the default one")
-    pull = _draft_until_checked(repo, story, branch, base)
+    return int(story), base
 
+
+def _texts(title, body) -> None:
     if not isinstance(title, str) or not title.strip() or not isinstance(body, str):
         raise GateReadError("input_invalid", "title and body are required")
+    if _OWN_MARK.search(body):
+        raise GateReadError("input_invalid", "body may not hold a fleet record or the marks of a self-check; the tool adds its own")
+
+
+def open_draft(repo, story, branch, title, body) -> dict:
+    """The draft of the first push. The story's branch gets one pull request, always as a draft."""
+    story, base = _asked(repo, story, branch)
+    pull = _draft_until_checked(repo, story, branch, base)
+    if pull is not None:
+        return {"opened": False, "pr": int(pull["number"])}
+    _texts(title, body)
+    return {"opened": True, "pr": int(_open(repo, story, branch, base, title, body.rstrip())["number"])}
+
+
+def run(repo, story, branch, checkout, title, body, test_command, criteria, seconds=None) -> dict:
+    story, base = _asked(repo, story, branch)
+    pull = _draft_until_checked(repo, story, branch, base)
+
+    _texts(title, body)
     if not isinstance(criteria, list) or not all(isinstance(c, dict) and isinstance(c.get("id"), str) for c in criteria) or len({c["id"] for c in criteria}) != len(criteria):
         raise GateReadError("input_invalid", "criteria must be a list of {id, command or evidence}, each id once")
     for c in criteria:
         if c.get("command") is not None:
             _command(c["command"], f"the command of {c['id']}")
-    if _OWN_MARK.search(body):
-        raise GateReadError("input_invalid", "body may not hold a fleet record or the marks of a self-check; the tool adds its own")
     words = [w for c in criteria for v in c.values() for w in (v if isinstance(v, list) else [v]) if isinstance(w, str)]
     if _has_secret(title, body, *words, *(w for w in (test_command if isinstance(test_command, list) else []) if isinstance(w, str))):
         raise GateReadError("secret_rejected", "The title, the body or a check holds text shaped like a secret.")
     seconds = TIMEOUT_SECONDS if seconds is None else seconds
     if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 < seconds <= 7200:
         raise GateReadError("input_invalid", "timeout_seconds must be a number up to 7200")
-    where = Path(str(checkout or ""))
-    if not where.is_absolute() or not (where / ".git").exists():
-        raise GateReadError("input_invalid", "checkout must be the full path of the repo's working copy")
+    place = _place(repo, checkout)
     names = checks_on_sheet()
     head = _head(repo, branch)
     if not is_sha(head):
@@ -482,25 +579,29 @@ def run(repo, story, branch, checkout, title, body, test_command, criteria, seco
     set_by_repo = _repo_test_command(repo, base)
     if not set_by_repo and not test_command:
         raise GateReadError("input_invalid", "Nothing says how to run the tests. Pass test_command, for example [\"npm\", \"test\"], and add a line such as `test_command: npm test` to sdlc.yaml on the default branch, so every run uses the same one.")
-    w = {"repo": repo, "story": story, "branch": branch, "head": head, "checkout": where, "local": _git(where, "rev-parse", "HEAD").strip(), "seconds": seconds, "git_settings": _git(where, "config", "--local", "--list"),
-         "test_command": set_by_repo or _command(test_command, "test_command"), "repo_command": bool(set_by_repo), "ignored": _ignored(where), "criteria": asked, "evidence": {c["id"]: c for c in criteria}, "shown": []}
+    w = {"repo": repo, "story": story, "branch": branch, "head": head, "place": place, "seconds": seconds,
+         "local": place.head(), "git_settings": place.settings(), "ignored": place.ignored(),
+         "test_command": set_by_repo or _command(test_command, "test_command"), "repo_command": bool(set_by_repo),
+         "criteria": asked, "evidence": {c["id"]: c for c in criteria}, "shown": []}
 
     failed = []
-    for name in names:
-        wrong = CHECKS[name](w)
-        failed += [{"check": name, "problem": p[:4000]} for p in wrong]
-        if wrong and name == "pushed":
-            break  # What would be tested is not what would be reviewed.
+    try:
+        for name in names:
+            wrong = CHECKS[name](w)
+            failed += [{"check": name, "problem": p[:4000]} for p in wrong]
+            if wrong and name == "pushed":
+                break  # What would be tested is not what would be reviewed.
+            if name == "pushed":
+                place.start(head)
+    finally:
+        place.end()
     # Tests may take long and may write files: the result is for this commit only.
-    if not failed and _pushed({**w, "local": _git(where, "rev-parse", "HEAD").strip(), "head": _head(repo, branch)}):
+    if not failed and _pushed({**w, "local": place.head(), "head": _head(repo, branch)}):
         failed = [{"check": "pushed", "problem": MOVED}]
 
     result = _result(w, names, failed)
     if pull is None:
-        closes = "" if story in stories_of(body, repo) else f"Closes #{story}\n\n"
-        pull = _send("POST", f"/repos/{repo}/pulls", {"title": title, "head": f"{repo.split('/')[0]}:{branch}", "base": base, "draft": True, "body": f"{closes}{body.rstrip()}\n\n{result}"})
-        if not is_int(pull.get("number")):
-            raise GateReadError("pull_request_not_changed", "GitHub's answer names no pull request; look whether it exists before trying again")
+        pull = _open(repo, story, branch, base, title, f"{body.rstrip()}\n\n{result}")
     else:
         # Read again: people and agents may have changed its text or state while the tests ran.
         pull = _ours(repo, story, base, rec(read(f"/repos/{repo}/pulls/{int(pull['number'])}")))
@@ -515,4 +616,4 @@ def run(repo, story, branch, checkout, title, body, test_command, criteria, seco
         if _head(repo, branch) != head:
             _set_draft(repo, pull, True)
             failed = [{"check": "pushed", "problem": MOVED}]
-    return {"passed": not failed, "ready_for_review": not failed, "pr": int(pull["number"]), "head_sha": head, "checks": names, "isolated": bool(_alone()), **({"failed": failed} if failed else {})}
+    return {"passed": not failed, "ready_for_review": not failed, "pr": int(pull["number"]), "head_sha": head, "checks": names, "isolated": w["place"].isolated, **({"failed": failed} if failed else {})}

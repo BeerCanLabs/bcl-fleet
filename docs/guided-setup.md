@@ -273,6 +273,13 @@ The readiness list has "A failed deploy starts Thanos". It is read from the fact
 webhook is set and its secret is stored. While the secret is missing it lists the steps, which are on the factory and in the
 product's cloud; the portal never takes the value. When the webhook is not set, it says who sets it.
 
+### Setup shows whether Cody can work in each product's repo
+
+The readiness list has "Cody can work in the products' repos" as soon as a product has a repo. It compares those repos with the ones
+in Cody's policy on the factory ([it/install-path.md](it/install-path.md), "Cody's workspace") and names each that is missing, with the exact
+values an admin can enter there. **Let Cody work in the products' repos** adds them with the signed-in admin's own rights on the factory
+(`POST /portal-api/cody-repos`). Telling Flo to go does the same for that product's repos when the person may; when not, Flo starts all the same.
+
 ### Setup shows whether stories run at the same time
 
 The readiness list has "Stories run at the same time" on a factory with teams: ready when the policies of Cody, Rev and Tessa name

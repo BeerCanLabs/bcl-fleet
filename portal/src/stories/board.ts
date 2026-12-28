@@ -60,7 +60,7 @@ export interface NextRound {
 /** Why a second send-back of the same head wakes nobody. */
 export const ALREADY_SENT_BACK = 'this commit was sent back already, and Cody was to be woken for it then; what was found since is on the pull request';
 /** Why there is no third wake for one head. */
-export const WOKEN_TWICE = 'Cody was woken twice for this commit and left no new one, so a person has to look';
+export const WOKEN_TWICE = 'Cody was woken twice for this commit and left no new one, so a person has to look; a new commit starts it again';
 
 type Products = Map<string, Map<string, StoryRecord>>;
 type SmallWork = Map<string, Record<string, { head: string; rewoken?: true }>>;
