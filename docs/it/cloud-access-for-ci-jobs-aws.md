@@ -1,7 +1,7 @@
 # Let Thanos's GitHub jobs into an AWS account
 
 **For:** someone who may change IAM in the AWS account. **Once per account.** About ten minutes.
-**State:** written from the AWS and GitHub documentation; not tried in a real account yet. The design is in
+**State:** a draft. Not checked against the AWS and GitHub documentation yet, and not tried in a real account. Do not use it yet. The design is in
 [agent-ci-jobs.md](../agent-ci-jobs.md).
 
 What it does: a GitHub job gets access for one hour by showing who it is. No key is made or stored.
