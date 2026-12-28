@@ -18,7 +18,7 @@ import { withFactory } from './helpers.ts';
 const BOARD_OPS = readManifest(skillDir('board-ops')).version!;
 
 /** The fleet skills the six agents adopt (Thanos's cloud-deploy on GCP included), without the vendored intent map skill. */
-const FLEET_SKILLS = ['board-ops', 'epic-map', 'onboard-product', 'review', 'tally', 'qa', 'qa-browser', 'qa-load', 'aws-deploy', GCP_THANOS_SKILL, 'stories', 'triage', 'rules', 'self-check'];
+const FLEET_SKILLS = ['board-ops', 'flow-ops', 'plan-ops', 'epic-map', 'onboard-product', 'review', 'tally', 'qa', 'qa-browser', 'qa-load', 'aws-deploy', GCP_THANOS_SKILL, 'stories', 'triage', 'rules', 'self-check'];
 
 const definition = buildDefinition({ commit: 'abcdef1' });
 

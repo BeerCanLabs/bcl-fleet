@@ -1,0 +1,416 @@
+{
+ "about": "Shared by skills/qa/tests/test_gates.py and skills/review/test/python-parity.test.ts.",
+ "cases": [
+  {
+   "name": "a pass moves the story to review",
+   "result": {
+    "schema": "qa-result",
+    "story": 21,
+    "repo": "example-org/widget-shop",
+    "pr": 7,
+    "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "overall": "pass",
+    "criteria": [
+     {
+      "id": "AC1",
+      "criterion": "Given a passing QA result, when Flo gates the story, then the story moves to review.",
+      "result": "pass",
+      "evidence": [
+       {
+        "kind": "other",
+        "summary": "Flo gate returned move-to-review",
+        "ref": "portal/test/qa.test.ts"
+       }
+      ]
+     }
+    ]
+   },
+   "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expect": {
+    "action": "move-to-review",
+    "story": 21,
+    "repo": "example-org/widget-shop",
+    "pr": 7,
+    "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   }
+  },
+  {
+   "name": "a fail sends the story back with the failing criteria",
+   "result": {
+    "schema": "qa-result",
+    "story": 21,
+    "repo": "example-org/widget-shop",
+    "pr": 7,
+    "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "overall": "fail",
+    "criteria": [
+     {
+      "id": "AC1",
+      "criterion": "Given a passing QA result, when Flo gates the story, then the story moves to review.",
+      "result": "pass",
+      "evidence": [
+       {
+        "kind": "other",
+        "summary": "Flo gate returned move-to-review",
+        "ref": "portal/test/qa.test.ts"
+       }
+      ]
+     },
+     {
+      "id": "AC2",
+      "criterion": "Given a failing QA result, when Flo gates the story, then the story goes back to Cody with the failing criteria listed.",
+      "result": "fail",
+      "evidence": [
+       {
+        "kind": "log",
+        "summary": "AC2 failed: failing criteria were not listed",
+        "ref": "qa-run.log"
+       }
+      ]
+     }
+    ]
+   },
+   "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "expect": {
+    "action": "send-back-to-cody",
+    "story": 21,
+    "repo": "example-org/widget-shop",
+    "pr": 7,
+    "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "failing_criteria": [
+     {
+      "id": "AC2",
+      "criterion": "Given a failing QA result, when Flo gates the story, then the story goes back to Cody with the failing criteria listed.",
+      "evidence": [
+       {
+        "kind": "log",
+        "summary": "AC2 failed: failing criteria were not listed",
+        "ref": "qa-run.log"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a result for another head is held",
+   "result": {
+    "schema": "qa-result",
+    "story": 21,
+    "repo": "example-org/widget-shop",
+    "pr": 7,
+    "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "overall": "pass",
+    "criteria": [
+     {
+      "id": "AC1",
+      "criterion": "Given a passing QA result, when Flo gates the story, then the story moves to review.",
+      "result": "pass",
+      "evidence": [
+       {
+        "kind": "other",
+        "summary": "Flo gate returned move-to-review",
+        "ref": "portal/test/qa.test.ts"
+       }
+      ]
+     }
+    ]
+   },
+   "head": "cccccccccccccccccccccccccccccccccccccccc",
+   "expect": {
+    "action": "hold",
+    "reason": "qa_result_stale",
+    "errors": [
+     "head_sha aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa is not the current head cccccccccccccccccccccccccccccccccccccccc"
+    ]
+   }
+  },
+  {
+   "name": "no result",
+   "result": null,
+   "head": "1111111111111111111111111111111111111111",
+   "expect": {
+    "action": "hold",
+    "reason": "qa_result_invalid",
+    "errors": [
+     "$: expected object, got null"
+    ]
+   }
+  },
+  {
+   "name": "overall pass with a failed criterion",
+   "result": {
+    "schema": "qa-result",
+    "story": 21,
+    "repo": "example-org/widget-shop",
+    "pr": 7,
+    "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "overall": "pass",
+    "criteria": [
+     {
+      "id": "AC1",
+      "criterion": "Given a passing QA result, when Flo gates the story, then the story moves to review.",
+      "result": "pass",
+      "evidence": [
+       {
+        "kind": "other",
+        "summary": "Flo gate returned move-to-review",
+        "ref": "portal/test/qa.test.ts"
+       }
+      ]
+     },
+     {
+      "id": "AC2",
+      "criterion": "Given a failing QA result, when Flo gates the story, then the story goes back to Cody with the failing criteria listed.",
+      "result": "fail",
+      "evidence": [
+       {
+        "kind": "log",
+        "summary": "AC2 failed: failing criteria were not listed",
+        "ref": "qa-run.log"
+       }
+      ]
+     }
+    ]
+   },
+   "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "expect": {
+    "action": "hold",
+    "reason": "qa_result_invalid",
+    "errors": [
+     "$.overall: must be fail given the criterion results"
+    ]
+   }
+  },
+  {
+   "name": "an unknown property",
+   "result": {
+    "schema": "qa-result",
+    "story": 21,
+    "repo": "example-org/widget-shop",
+    "pr": 7,
+    "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "overall": "pass",
+    "criteria": [
+     {
+      "id": "AC1",
+      "criterion": "Given a passing QA result, when Flo gates the story, then the story moves to review.",
+      "result": "pass",
+      "evidence": [
+       {
+        "kind": "other",
+        "summary": "Flo gate returned move-to-review",
+        "ref": "portal/test/qa.test.ts"
+       }
+      ]
+     }
+    ],
+    "approved": true
+   },
+   "head": "1111111111111111111111111111111111111111",
+   "expect": {
+    "action": "hold",
+    "reason": "qa_result_invalid",
+    "errors": [
+     "$.approved: unknown property"
+    ]
+   }
+  },
+  {
+   "name": "a head with text after it",
+   "result": {
+    "schema": "qa-result",
+    "story": 21,
+    "repo": "example-org/widget-shop",
+    "pr": 7,
+    "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n",
+    "overall": "pass",
+    "criteria": [
+     {
+      "id": "AC1",
+      "criterion": "Given a passing QA result, when Flo gates the story, then the story moves to review.",
+      "result": "pass",
+      "evidence": [
+       {
+        "kind": "other",
+        "summary": "Flo gate returned move-to-review",
+        "ref": "portal/test/qa.test.ts"
+       }
+      ]
+     }
+    ]
+   },
+   "head": "1111111111111111111111111111111111111111",
+   "expect": {
+    "action": "hold",
+    "reason": "qa_result_invalid",
+    "errors": [
+     "$.head_sha: does not match ^[0-9a-f]{40}$"
+    ]
+   }
+  },
+  {
+   "name": "a boolean where a number goes",
+   "result": {
+    "schema": "qa-result",
+    "story": 21,
+    "repo": "example-org/widget-shop",
+    "pr": true,
+    "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "overall": "pass",
+    "criteria": [
+     {
+      "id": "AC1",
+      "criterion": "Given a passing QA result, when Flo gates the story, then the story moves to review.",
+      "result": "pass",
+      "evidence": [
+       {
+        "kind": "other",
+        "summary": "Flo gate returned move-to-review",
+        "ref": "portal/test/qa.test.ts"
+       }
+      ]
+     }
+    ]
+   },
+   "head": "1111111111111111111111111111111111111111",
+   "expect": {
+    "action": "hold",
+    "reason": "qa_result_invalid",
+    "errors": [
+     "$.pr: expected integer, got boolean"
+    ]
+   }
+  },
+  {
+   "name": "no criteria",
+   "result": {
+    "schema": "qa-result",
+    "story": 21,
+    "repo": "example-org/widget-shop",
+    "pr": 7,
+    "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "overall": "pass",
+    "criteria": []
+   },
+   "head": "1111111111111111111111111111111111111111",
+   "expect": {
+    "action": "hold",
+    "reason": "qa_result_invalid",
+    "errors": [
+     "$.criteria: needs at least 1 item(s)"
+    ]
+   }
+  },
+  {
+   "name": "two criteria with one id",
+   "result": {
+    "schema": "qa-result",
+    "story": 21,
+    "repo": "example-org/widget-shop",
+    "pr": 7,
+    "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "overall": "fail",
+    "criteria": [
+     {
+      "id": "AC1",
+      "criterion": "Given a passing QA result, when Flo gates the story, then the story moves to review.",
+      "result": "pass",
+      "evidence": [
+       {
+        "kind": "other",
+        "summary": "Flo gate returned move-to-review",
+        "ref": "portal/test/qa.test.ts"
+       }
+      ]
+     },
+     {
+      "id": "AC1",
+      "criterion": "Given a failing QA result, when Flo gates the story, then the story goes back to Cody with the failing criteria listed.",
+      "result": "fail",
+      "evidence": [
+       {
+        "kind": "log",
+        "summary": "AC2 failed: failing criteria were not listed",
+        "ref": "qa-run.log"
+       }
+      ]
+     }
+    ]
+   },
+   "head": "1111111111111111111111111111111111111111",
+   "expect": {
+    "action": "hold",
+    "reason": "qa_result_invalid",
+    "errors": [
+     "$.criteria[1].id: duplicate AC1"
+    ]
+   }
+  },
+  {
+   "name": "a missing field",
+   "result": {
+    "schema": "qa-result",
+    "repo": "example-org/widget-shop",
+    "pr": 7,
+    "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "overall": "pass",
+    "criteria": [
+     {
+      "id": "AC1",
+      "criterion": "Given a passing QA result, when Flo gates the story, then the story moves to review.",
+      "result": "pass",
+      "evidence": [
+       {
+        "kind": "other",
+        "summary": "Flo gate returned move-to-review",
+        "ref": "portal/test/qa.test.ts"
+       }
+      ]
+     }
+    ]
+   },
+   "head": "1111111111111111111111111111111111111111",
+   "expect": {
+    "action": "hold",
+    "reason": "qa_result_invalid",
+    "errors": [
+     "$.story: required"
+    ]
+   }
+  },
+  {
+   "name": "evidence with a credential in a link",
+   "result": {
+    "schema": "qa-result",
+    "story": 21,
+    "repo": "example-org/widget-shop",
+    "pr": 7,
+    "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "overall": "pass",
+    "criteria": [
+     {
+      "id": "AC1",
+      "criterion": "Given a passing QA result, when Flo gates the story, then the story moves to review.",
+      "result": "pass",
+      "evidence": [
+       {
+        "kind": "other",
+        "summary": "Flo gate returned move-to-review",
+        "ref": "proto://user:pass@host.example/x"
+       }
+      ]
+     }
+    ]
+   },
+   "head": "1111111111111111111111111111111111111111",
+   "expect": {
+    "action": "hold",
+    "reason": "qa_result_invalid",
+    "errors": [
+     "secret_rejected: credential-url at $.criteria[0].evidence[0].ref"
+    ]
+   }
+  }
+ ]
+}

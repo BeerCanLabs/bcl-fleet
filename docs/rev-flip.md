@@ -90,7 +90,8 @@ Reference implementation of the round: `skills/review/` and `skills/tally/`.
    only because the jurors no longer mention one. The questions still open for the owner are carried in the same way (`prior_open_questions`).
 10. **Head check.** If the head moved during the round, the verdict is discarded and a new round starts.
 
-`juror_count: 0`: Rev reviews alone at `rev_model_tier`. Thresholds do not apply.
+`juror_count: 0`: Rev reviews alone at `rev_model_tier`. Thresholds do not apply. On a factory no tool does this yet (section 6), so a product
+there needs at least one juror.
 
 ## 4. Output: the round report and verdict record
 
@@ -113,7 +114,7 @@ record stays plain text. A reader that finds no record, two records, a record th
 pull request or head refuses it. The epic record (`fleet-epic-verdict`) and the pin-check record
 (`fleet-pin-check`) follow the same contract.
 
-The marker holds no secret and no model output text. The merge gate requires `outcome: approve` with `pr` equal to
+The marker holds no secret. `carry`, which only `review_run_round` writes, holds what jurors wrote for the next round; no gate reads it. The merge gate requires `outcome: approve` with `pr` equal to
 the pull request and `head_sha` equal to the PR head, posted by the Rev identity. It accepts a clean round of either kind: three reviews that
 found nothing, or a full tally with no kept blocker or bug.
 
@@ -121,19 +122,22 @@ The Markdown report names, for each finding, the jurors who raised it, each vote
 
 ### The merge gate
 
-Flo calls `board_ops_merge_gate` with a repo and a pull request number, and nothing else. The gate reads the rest from
+Flo calls `flow_ops_merge` with a repo and a pull request number, and nothing else. It asks the merge gate (`board_ops_merge_gate` answers
+the same without merging) and merges into the default branch at exactly the head the gate checked, never by rebase. The gate reads the rest from
 GitHub through `access/`: the author, the reviews, the head, the comments and the required checks. It answers `merge`
 with the head to merge, or a reason to hold. It holds when the latest review by the reviewer is not an approval of the
 current head, when that approval does not carry the one record described above, when the reviewer wrote the pull
-request, when Rev posted another verdict for the same head later, or when a required check is not green.
+request, when Rev posted another verdict for the same head later, or when a required check is not green. It also holds
+(`sent_back_in_the_same_round`) when another report of the same round and head kept a finding, whichever came first: two runs of Rev can hold
+one round at the same time, and the approval of one does not settle what the other kept. A new commit does.
 The packaged tool also holds (`story_stopped`) when the story has reached its limit of failed attempts; the TypeScript reference does not
 read that count. It also holds (`late_blocker_to_fix`) when a record Rev posted for the current head names a late blocker, unless a person
 accepted it before the approval. It reads that comment, and whether the person may write to the repo, from GitHub, and
 takes no one's word for it. A late blocker of an earlier head holds nothing: the approved head was reviewed since. Neither does one that Rev's record
 for this head lists in `dropped_late_blocker_ids`: the jury voted on it on the last attempt and did not keep it.
 When a person has accepted every late blocker of a head that was sent back for nothing else, it answers
-`late_blocker_accepted` with their ids. Flo hands the pull request to Rev again with those ids, and Rev counts the same round
-once more. Nobody has to ask for that, and no step waits for an acceptance.
+`late_blocker_accepted` with their ids. Flo hands the pull request to Rev again, and Rev counts the same round
+once more without them. On a factory `review_run_round` does that by itself, with no new juror. Nobody has to ask for that, and no step waits for an acceptance.
 
 - **Who counts as the reviewer** is the instance setting `FLEET_REVIEWER_LOGIN`, or `review.reviewer_login` in
   `sdlc.yaml` on the default branch, for example `acme-rev[bot]`. With neither, the gate holds.
@@ -157,7 +161,16 @@ Reference implementation: `portal/src/review/merge-gate.ts`; the packaged tool i
 
 ## 6. Helper wakes
 
-On a factory, Rev calls `review_run_jurors` once for each pass on a pull request. It starts the jurors together as runs of the
+On a factory, Rev calls `review_run_round` once for each round of a pull request. It runs both passes, counts, posts the report
+and, only when the outcome is `approve`, approves exactly the commit the jurors read. No review, vote or report passes through
+Rev's own model, so an approval cannot come from a round that was not held. What the next round needs (kept findings, open
+questions, late blockers) is in the record it posts (`carry`), and it reads that record back from GitHub. A commit that has
+a verdict starts no second round, so a wake that comes twice costs nothing. It reviews a pull request only when it goes
+into the default branch, because an approval would outlive a change of the base. A pin-only pull request of the deploy repo gets the
+pin check instead of jurors. With `juror_count: 0` it holds no round and
+approves nothing.
+
+For each pass it uses `review_run_jurors`. That starts the jurors together as runs of the
 juror helper (`SDLC_JUROR_ID`), each on another of the models an admin approved for that helper, waits for them and returns
 their checked answers, so a pass takes about as long as its slowest juror. It reads the diff, the story, the checks, the
 last reviewed head and the lines changed since then from GitHub, and starts nobody when a check is red. The factory still

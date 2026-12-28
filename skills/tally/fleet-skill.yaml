@@ -1,5 +1,5 @@
 id: tally
-version: 0.6.0
+version: 0.6.1
 summary: Merge juror findings without adding or dropping one, then tally pass 2 keep/drop votes into the verdict record.
 needs:
   access: {}
@@ -51,6 +51,7 @@ rules:
   merge: every original finding is in exactly one merged finding; no merged finding lacks a source
   severity_of_merged: the highest source severity; every distinct finding text is kept
   keep: blocker or bug kept when keep votes meet review.keep_threshold for that severity
+  pull_requests: on a factory Rev calls review_run_round, which does everything below for a pull request itself. The rules for tally_merge_reviews and tally_votes are for a harness without it
   record: post report unchanged; its last line is the verdict record the merge gate reads
   epic_record: post the report of tally_epic_votes unchanged on the epic; review_record_epic reads the outcome from it
   limit: review send-backs, QA failures and juror errors share review.max_retry_loops (process/review-loop.md). prior_send_backs is failed_attempts from review_attempts; a kept blocker or bug on the last attempt answers close_rethink (process/workflow.md step 12)

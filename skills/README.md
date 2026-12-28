@@ -18,10 +18,12 @@ a call, run `python3 scripts/skill-access.py`.
 | [pin-check/](pin-check/) | Rev's mechanical check of a pin-only deploy pull request; no jurors | contract; the tool is `review_pin_check` in `review` |
 | [ux-verdict/](ux-verdict/) | UX verdict on a pull request that changes a screen (checklist, evidence, approve or changes requested) | contract draft |
 
-| [review/](review/) | Two-pass round on a story PR or an epic: juror reviews, Rev merge, new juror votes, round report | reference implementation; tools `review_run_jurors`, `review_run_epic_jurors`, `review_attempts`, `review_check_findings`, `review_pin_check`, `review_record_epic` |
+| [review/](review/) | Two-pass round on a story PR or an epic: juror reviews, Rev merge, new juror votes, round report | reference implementation; tools `review_run_round`, `review_run_jurors`, `review_run_epic_jurors`, `review_attempts`, `review_check_findings`, `review_pin_check`, `review_record_epic` |
 | [tally/](tally/) | Merge findings without adding or dropping one; tally keep/drop votes | implementation; tools `tally_merge_reviews`, `tally_votes`, `tally_epic_votes` |
 | [open-questions/](open-questions/) | Owner questions, safe placeholders, PR listing, and the owner digest | contract draft |
-| [board-ops/](board-ops/) | Phase issue lifecycle, card moves, field updates on the product board | gate tools `board_ops_merge_gate`, `board_ops_qa_gate`, `board_ops_attempts`; the board moves are a contract draft |
+| [plan-ops/](plan-ops/) | Archie's reads and writes on GitHub: a PRD, epics, the hand-over of a map, stories | implementation; tools `plan_ops_*` |
+| [flow-ops/](flow-ops/) | Flo's writes: merge, record a QA failure or a stop, comment, save and show an epic map, the phase issue, board cards, the Ready check | implementation; tools `flow_ops_*` |
+| [board-ops/](board-ops/) | Phase issue lifecycle, card moves, field updates on the product board | gate tools `board_ops_merge_gate`, `board_ops_qa_gate`, `board_ops_attempts`, and `board_ops_read_issue`; the board moves are in flow-ops |
 | [onboard-product/](onboard-product/) | Flo, on a factory: create a brand-new product's repo, its linked board, and commit the portal's `sdlc.yaml` | implementation |
 | [stories/](stories/) | Flo asks the Product Portal which Ready stories may start now, side by side up to `stories.max_parallel`, and gives a story's place back | skill package |
 | [work-online/](work-online/) | Push as you go, handoff notes, resume from GitHub, stop if nowhere to push | contract draft |
