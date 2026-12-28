@@ -80,7 +80,7 @@ export function intentMapSkillText(): string {
 }
 
 export const INTENT_MAP_REPLY_FORMAT = {
-  instruction: 'End your final reply with one fenced json block holding the intent map. Use an epic map (epic-map-v3) for one epic, or an initiative map (initiative-map-v1) plus one epic map per epic. Each initiative epic names its epic map in epic_map. Leave epic.number out of a map while its epic has no issue on GitHub; never make a number up. Do not approve the map.',
+  instruction: 'End your final reply with one fenced json block holding the intent map. Use an epic map (epic-map-v3) for one epic, or an initiative map (initiative-map-v1) plus one epic map per epic. Each initiative epic names its epic map in epic_map. Leave epic.number out of a map while its epic has no issue on GitHub; never make a number up. Give each epic an epic.id of its own that says what it is about, and keep that id when you draw the same epic again; an initiative epic names its epic map by that id. Do not approve the map.',
   shape: { intentMap: { initiative: 'initiative-map-v1 JSON, or null for one epic', epics: ['epic-map-v3 JSON'] } },
 };
 

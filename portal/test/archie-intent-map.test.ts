@@ -296,15 +296,53 @@ test('a second PRD of a product gives a map of its own, and the approved map sta
     assert.equal((await fetch(p.base + '/ui/products/pantry-list/maps/epic-1', { headers: { cookie } })).status, 200);
     assert.equal(p.revisions.stored('pantry-list', 'epic-1').length, 2, 'the approved map got no new revision');
 
+    // A draft from before approved maps were kept: it has another epic's map in the approved one's place.
+    const stale = p.drafts.current('pantry-list')!;
+    stale.maps = [{ epicNumber: 1, file: 'epic-1.json', json: unnumbered('share', 'Share the list') }];
+    await draw(unnumbered('share', 'Share the list'));
+    assert.deepEqual((await listed()).sort(), ['epic-1 Keep a list, redrawn', 'epic-4 Share the list']);
+
     // The same epic again keeps its map, and an approved one is not changed.
     const again = await draw(unnumbered('list', 'Keep another list'));
     assert.match(again, /epic-1 is locked by approval/);
     assert.equal(p.revisions.stored('pantry-list', 'epic-1').length, 2);
     await draw(unnumbered('print', 'Print it in colour'));
-    assert.deepEqual((await listed()).sort(), ['epic-1 Keep a list, redrawn', 'epic-3 Print it in colour']);
+    assert.deepEqual((await listed()).sort(), ['epic-1 Keep a list, redrawn', 'epic-5 Print it in colour']);
   } finally {
     await closeAll(p.app, ff.server);
   }
+});
+
+/** Five maps of epics without issues, and an initiative map whose epics name them with `name`. */
+function drawn(name: (id: string, place: number) => string, order = ['share', 'print', 'sort', 'scan', 'send']) {
+  const initiative = initiativeExample();
+  initiative.epics = initiative.epics.map((card: Record<string, unknown>, i: number) => { delete card.number; return { ...card, epic_map: name(['share', 'print', 'sort', 'scan', 'send'][i]!, i + 1) }; });
+  const epics = order.map((id) => { const map = epic(1, 'Epic ' + id); delete map.epic.number; map.epic.id = id; return map; });
+  return archieReply({ intentMap: { initiative, epics } });
+}
+const known = (...maps: Array<[number, string, boolean]>) => ({ maps: maps.map(([n, epicId, approved]) => ({ n, epicId, approved })), used: (n: number) => maps.some((m) => m[0] === n) });
+
+test('an initiative map finds its epic maps by id, by the names Archie gave or by place, whatever numbers they are kept under', () => {
+  const cards = initiativeExample().epics.map((c: { id: string }) => c.id) as string[];
+  const linked = (out: ReturnType<typeof intentMapFromResult>) => cards.map((c) => out.epics.find((e) => e.mapId === out.links![c])!.json.epic as { id: string }).map((e) => e.id);
+  for (const name of [(id: string) => id + '.json', (_: string, n: number) => `epic-${n}.json`, () => 'some-file.json']) {
+    const out = intentMapFromResult(drawn(name), known([1, 'list', true], [2, 'old', true]));
+    assert.deepEqual(out.epics.map((e) => e.mapId), ['epic-3', 'epic-4', 'epic-5', 'epic-6', 'epic-7']);
+    assert.deepEqual(linked(out), ['share', 'print', 'sort', 'scan', 'send']);
+  }
+  const mixed = intentMapFromResult(drawn((id) => id + '.json', ['print', 'share', 'scan', 'sort', 'send']));
+  assert.deepEqual(linked(mixed), ['share', 'print', 'sort', 'scan', 'send'], 'also when the maps come in another order');
+});
+
+test('a map never takes the place of another epic\'s map', () => {
+  const map = (id: string, n?: number) => { const m = epic(n ?? 1, 'Epic ' + id); if (n === undefined) delete m.epic.number; m.epic.id = id; return m; };
+  const places = (maps: unknown[], has: ReturnType<typeof known>) => intentMapFromResult(archieReply({ intentMap: { initiative: null, epics: maps } }), has).epics.map((e) => e.mapId);
+  const has = known([1, 'list', true], [2, 'draft', false]);
+  assert.deepEqual(places([map('new')], has), ['epic-3']);
+  assert.deepEqual(places([map('new'), map('draft'), map('list')], has), ['epic-3', 'epic-2', 'epic-1'], 'the same epics keep theirs');
+  assert.deepEqual(places([map('new', 1)], has), ['epic-3'], 'an issue number an approved map of another epic has');
+  assert.deepEqual(places([map('new'), map('other', 3)], has), ['epic-4', 'epic-3'], 'a number that is known goes first');
+  assert.deepEqual(places([map('a'), map('b')], known()), ['epic-1', 'epic-2']);
 });
 
 test('a plain-language PRD is accepted for Archie in the factory; API answers 202 with the run', async () => {

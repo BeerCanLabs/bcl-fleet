@@ -190,12 +190,16 @@ Pantry List, a small database-backed website a person can use. It is not built i
 
 ### A product's next maps
 
-A map is made before its epic has an issue, so Archie leaves `epic.number` out until there is one. The portal keeps such a map
-under a number of its own (`epic-1`, `epic-2`): the one the same epic (`epic.id`) had before, else the first that no approved
-map has. A map that names its epic's number is kept under that number.
+A map is made before its epic has an issue, so Archie leaves `epic.number` out until there is one, and gives every epic an
+`epic.id` that says what it is about. The id says which epic a map is of. The portal keeps each map under a number:
 
-An approved map is never changed or dropped. When a later PRD brings new maps, the approved ones stay on the product's list
-beside them; maps nobody approved make way for the new ones and stay in the draft history.
+1. the one the same epic had before, while its map is on the product's list;
+2. else the epic's own number, unless an approved map of another epic has it;
+3. else the first number that was never used.
+
+An approved map is never changed or dropped. It stays on the product's list, as it was approved, whatever later PRDs bring.
+Maps nobody approved make way for new ones and stay in the draft history. Which epic map each epic of an initiative map means
+is settled when Archie answers, by the names he used, and kept with the draft.
 
 ## 6. Sending comments to Archie revises the map with Archie
 

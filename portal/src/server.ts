@@ -47,7 +47,7 @@ import { FactoryClient } from './setup/factory-client.ts';
 import { factoryPrices, roleAgentsFrom } from './setup/factory-prices.ts';
 import { SERVICE_READER, type FlowRunAuthorization } from './setup/flow-run.ts';
 import { StartAttempts } from './setup/start-attempts.ts';
-import { IntentMapResultError, intentMapFromResult } from './intake/archie-result.ts';
+import { IntentMapResultError, intentMapFromResult, epicIdOf } from './intake/archie-result.ts';
 import { archieSessionPage, draftPage, intakeForbiddenPage, productPage, productsPage } from './ui/intake.ts';
 import { renderMapHtml, type PageLinks } from '../../packages/map-design-system/src/render.ts';
 import { ApprovalError, ApprovalsFileError, FileApprovalStore, InMemoryApprovalStore } from './approval/store.ts';
@@ -154,7 +154,7 @@ import { listCatalogMaps, targetExists } from './maps/catalog.ts';
 import { mapsIndexPage, portalMapForComments, renderPortalMap } from './maps/page.ts';
 import { MapRevisionStore } from './maps/revisions.ts';
 import { reviseEpicMapFromComments } from './maps/revise.ts';
-import { ArchieRevisionStore, publicArchieRevision, revisedEpicFor, revisionPending, type ArchieRevisionRecord } from './intake/archie-revisions.ts';
+import { ArchieRevisionStore, epicNumberOfMapId, publicArchieRevision, revisedEpicFor, revisionPending, type ArchieRevisionRecord } from './intake/archie-revisions.ts';
 import { revisionPanel } from './maps/revision-panel.ts';
 import { MapLockStore, LockError } from './maps/lock.ts';
 import { mapApproval } from './maps/approval.ts';
@@ -729,9 +729,18 @@ async function refreshArchieRunOnce(opts: {
   let next: ArchieRunRecord = run;
   if (read.state === 'DONE') {
     try {
-      const approved = (n: number) => opts.locks.isLocked(run.productId, draftMapId(n));
-      const kept = opts.drafts.current(run.productId)?.maps ?? [];
-      const map = intentMapFromResult(read.result, { taken: approved, numberOf: (id) => kept.find((m) => m.json.epic.id === id)?.epicNumber });
+      const approved = opts.locks.list(run.productId).flatMap((l) => {
+        const n = epicNumberOfMapId(l.mapId);
+        const data = opts.revisions.stored(run.productId, l.mapId).find((r) => r.revision === l.revision)?.data;
+        return n === null || l.mapId !== draftMapId(n) || !data ? [] : [{ epicNumber: n, json: data as Record<string, unknown> }];
+      });
+      const map = intentMapFromResult(read.result, {
+        maps: [
+          ...approved.map((a) => ({ n: a.epicNumber, epicId: epicIdOf(a.json), approved: true })),
+          ...(opts.drafts.current(run.productId)?.maps ?? []).filter((m) => !approved.some((a) => a.epicNumber === m.epicNumber)).map((m) => ({ n: m.epicNumber, epicId: epicIdOf(m.json), approved: false })),
+        ],
+        used: (n) => opts.revisions.has(run.productId, draftMapId(n)) || opts.locks.isLocked(run.productId, draftMapId(n)),
+      });
       const ids = [...map.epics.map((e) => e.mapId), ...(map.initiative ? ['initiative'] : [])];
       if (ids.length && ids.every((mapId) => opts.locks.isLocked(run.productId, mapId))) {
         // Every map in Archie's intent map is locked by approval: publish no new draft revision.
@@ -755,6 +764,7 @@ async function refreshArchieRunOnce(opts: {
         runId: id,
         initiative: map.initiative,
         epics: map.epics.map((e) => ({ epicNumber: e.epicNumber, json: e.json })),
+        links: map.links,
         approved,
       });
       const locked: string[] = [];
