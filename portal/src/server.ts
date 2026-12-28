@@ -328,6 +328,9 @@ class RequestBodyError extends Error {
   constructor() { super('the request body must be JSON'); }
 }
 
+/** The person left the product's team while their change waited: the same answer as for anyone else outside it. */
+class NotOnTeamError extends Error {}
+
 /** A body over the portal's body limit: refused with 413, not a server error. */
 class RequestBodyTooLargeError extends Error {
   readonly code = 'request_body_too_large';
@@ -1343,7 +1346,16 @@ export function createPortal(deps: PortalDeps) {
       }
       // The grooming command-line tool may be changing the approvals. A change waits for it here, and other requests are
       // answered meanwhile.
-      const changeApprovals = <T>(change: () => T): Promise<T> => approvals.whenFree(change, 3_000);
+      // Who is on the team and what the approval rule says are read again after the wait, just before the change.
+      const changeApprovals = <T>(productId: string, change: (now: { team: TeamMember[]; approval_rule: { roles: string[] } }) => T): Promise<T> => {
+        let now = { team: [] as TeamMember[], approval_rule: { roles: [] as string[] } };
+        return approvals.whenFree(() => change(now), 3_000, async () => {
+          const latest = await deps.configs.latest(productId);
+          const product = await deps.registry.get(productId);
+          if (!product || !actorOnTeam(session?.principal ?? '', product.team ?? [])) throw new NotOnTeamError();
+          now = { team: product.team ?? [], approval_rule: resolveConfig(latest?.overrides ?? {}).approval_rule };
+        });
+      };
   // Readiness list with Thanos and Tessa from the real checks (#108, #111).
   // Readiness of the fleet agents and Chuck Finley from the factory, on a portal pointed at a factory
   // (docs/guided-setup.md, "Readiness checks the fleet agents and Chuck Finley from the factory").
@@ -1405,7 +1417,8 @@ export function createPortal(deps: PortalDeps) {
       };
       const isView = req.method === 'GET';
       /** What a page waits for the factory to say about runs. After that it shows what is stored; the read goes on. */
-      const onPage = <T>(work: Promise<T>, stored: T): Promise<T> => (isView ? new Deadline(deps.pageWaitMs ?? PAGE_WAIT_MS).within(work, stored) : work);
+      const pageDeadline = new Deadline(deps.pageWaitMs ?? PAGE_WAIT_MS);
+      const onPage = <T>(work: Promise<T>, stored: T): Promise<T> => (isView ? pageDeadline.within(work, stored) : work);
       // A product's Flo run as it stands now, refreshed from the harness while it is still going.
       const withFreshFlowRun = async (saved: Product, signedIn: PortalSession): Promise<Product> => {
         // #203: a brand-new product's run shown as succeeded is checked against what onboarding promised.
@@ -2928,7 +2941,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         };
         if (req.method === 'POST' && parts.length === 4) {
           const input = (await body(req)) as { id?: string; version?: number; content?: unknown };
-          return send(res, 201, await changeApprovals(() => putItem(String(input.id ?? ''), input)));
+          return send(res, 201, await changeApprovals(id, () => putItem(String(input.id ?? ''), input)));
         }
         const itemId = parts[4] ?? '';
         if (!itemId) return send(res, 404, { error: 'not_found' });
@@ -2940,18 +2953,18 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (req.method === 'PUT' && parts.length === 5) {
           const input = (await body(req)) as { version?: number; content?: unknown };
           if (input.version === undefined && input.content === undefined) throw new ApprovalError('item_invalid', ['version or content is required']);
-          return send(res, 200, await changeApprovals(() => putItem(itemId, input)));
+          return send(res, 200, await changeApprovals(id, () => putItem(itemId, input)));
         }
         if (parts[5] === 'approvals' && parts.length === 6) {
           if (req.method === 'POST') {
             const input = (await body(req)) as ApprovalInput;
             // The approver is the signed-in person. A memberId in the body is ignored.
-            const rec = await changeApprovals(() => approvals.record(id, itemId, {
+            const rec = await changeApprovals(id, (now) => approvals.record(id, itemId, {
               memberId: session.principal,
               role: input.role,
               version: Number(input.version),
               ...(typeof input.contentHash === 'string' ? { contentHash: input.contentHash } : {}),
-            }, team, roles));
+            }, now.team, now.approval_rule.roles));
             return send(res, 201, rec);
           }
           if (req.method === 'GET') {
@@ -2985,11 +2998,10 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           return send(res, 404, { error: 'product_not_found' });
         if (req.method === 'POST' && parts[4] === 'propose' && parts.length === 5) {
           const input = (await body(req)) as { prd?: string; start_number?: number };
-          const record = await changeApprovals(() => grooming.propose({
+          const record = await changeApprovals(id, (now) => grooming.propose({
             productId: id,
             prd: String(input.prd ?? ''),
-            team: product.team ?? [],
-            approval_rule: config.approval_rule,
+            ...now,
             start_number: input.start_number,
           }));
           return send(res, 201, {
@@ -3033,7 +3045,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           // The approver is the signed-in person; an actor named in the body is ignored.
           // Which approvals count is decided from the product's current team and approval rule
           // (docs/guided-setup.md, "Grooming epic approvals and breakdowns use the product's current team and approval rule").
-          const result = await changeApprovals(() => grooming.approveEpic({
+          const result = await changeApprovals(id, (now) => grooming.approveEpic({
             productId: id,
             epicNumber,
             actor,
@@ -3042,17 +3054,14 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
               ...(input.epic_version !== undefined ? { epic: Number(input.epic_version) } : {}),
               ...(input.map_version !== undefined ? { map: Number(input.map_version) } : {}),
             },
-            current: { team: product.team ?? [], approval_rule: config.approval_rule },
+            current: now,
           }));
           return send(res, 201, result);
         }
         if (req.method === 'POST' && parts[4] === 'epics' && parts[6] === 'breakdown' && parts.length === 7) {
           const epicNumber = Number(parts[5]);
           try {
-            const breakdown = await changeApprovals(() => grooming.breakdown(id, epicNumber, {
-              team: product.team ?? [],
-              approval_rule: config.approval_rule,
-            }));
+            const breakdown = await changeApprovals(id, (now) => grooming.breakdown(id, epicNumber, now));
             return send(res, 200, { ...breakdown, text: formatBreakdown(breakdown) });
           } catch (err) {
             const code = (err as { code?: string }).code;
@@ -3117,6 +3126,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
     } catch (err) {
       if (err instanceof AccessLayerError) return send(res, err.status, errorBody(err));
       if (err instanceof ThanosSwitchNotWrittenError) return send(res, 500, { error: err.code, errors: err.errors });
+      if (err instanceof NotOnTeamError) return send(res, 404, { error: 'product_not_found' });
       if (err instanceof RequestBodyError) return send(res, 400, { error: 'invalid_json', errors: [err.message] });
       if (err instanceof RequestBodyNotObjectError) return send(res, 400, { error: 'body_not_object', errors: [err.message] });
       if (err instanceof RequestBodyTooDeepError) return send(res, 400, { error: 'body_too_deep', errors: [err.message] });
@@ -3165,8 +3175,10 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       }),
       canRead: () => Boolean(deps.runChecks!.serviceToken()),
       saveNoted: async () => {
-        await deps.registry.saveNoted();
-        for (const store of [locks, archieRuns, archieRevisions, intake]) store.saveNoted();
+        // Each on its own, so that one that fails does not keep the others from being stored.
+        const done = await Promise.allSettled([deps.registry, locks, archieRuns, archieRevisions, intake].map(async (store) => store.saveNoted()));
+        const failed = done.find((d) => d.status === 'rejected');
+        if (failed) throw failed.reason;
       },
       intervalMs: deps.runChecks.intervalMs,
       limits: deps.runChecks.limits,

@@ -68,7 +68,7 @@ export class ArchieRevisionStore {
 
   put(record: ArchieRevisionRecord): ArchieRevisionRecord {
     const { run, changed } = this.set(record);
-    if (changed) this.save();
+    if (changed || this.noted) this.save();
     return run;
   }
 
