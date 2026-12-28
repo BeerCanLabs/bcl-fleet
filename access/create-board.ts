@@ -104,12 +104,8 @@ export class StandaloneBoardCreator implements BoardCreator {
       { l: org, q: title });
     type Node = { id: string; number: number; title: string; url?: string; closed?: boolean; items?: { totalCount?: number }; repositories?: { nodes?: Array<{ id: string }> } };
     const nodes = (found.data as { organization?: { projectsV2?: { nodes?: Node[] } } } | null)?.organization?.projectsV2?.nodes;
-    // Copying a board is not undone by GitHub, so a copy is not made without this answer. A GitHub that is down says
-    // nothing about earlier boards either: the next try finds one instead of making a second.
-    if (!nodes) {
-      if (templateId || found.status >= 500) graphqlFailed(found.errors, `GitHub did not list the boards of ${org}`);
-      return undefined;
-    }
+    // No answer is not "none": a board made now could be the second one. The next try finds the first.
+    if (!nodes) graphqlFailed(found.errors, `GitHub did not list the boards of ${org}`);
     const same = nodes.filter((p) => p.title === title && p.id !== templateId && !p.closed).sort((a, b) => b.number - a.number);
     const linked = same.find((p) => p.repositories?.nodes?.some((r) => r.id === repoNodeId));
     if (linked) return { board: linked, linked: true };

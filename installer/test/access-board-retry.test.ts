@@ -72,6 +72,15 @@ test('a new board never takes over an unlinked board that has its title', async 
   assert.deepEqual(gh.boards[0]!.linked, []);
 });
 
+test('an answer that is an error is not taken for "no earlier board"', async () => {
+  for (const [status, body] of [[200, { data: null, errors: [{ message: 'did not list the boards: busy' }] }], [403, { message: 'secondary rate limit' }], [429, {}]] as const) {
+    const gh = fakeGitHub({});
+    const refusing: GitHubFetch = async (url, init) => (init.body!.includes('projectsV2(') ? { ok: status === 200, status, json: async () => body } : gh.fetchFn(url, init));
+    await assert.rejects(new StandaloneBoardCreator(broker, refusing, 'https://api.github.test').createLinkedBoard('flow', input), /did not list the boards/);
+    assert.equal(gh.boards.length, 1, 'only the template');
+  }
+});
+
 test('when GitHub is down for the look at earlier boards, no second board is made; one temporary error is no problem', async () => {
   for (const [down, made] of [[1, true], [99, false]] as const) {
     const gh = fakeGitHub({});
