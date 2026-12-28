@@ -168,6 +168,18 @@ class ThanosJobsTest(unittest.TestCase):
         self.assertIn("not a record", out["earlier_job"]["note"])
 
 
+    def test_a_read_from_github_is_tried_again_after_a_temporary_error_and_a_start_is_not(self):
+        usual, failed = self.fake.answer, []
+        self.fake.answer = lambda *asked: (failed.pop(0), {}) if failed else usual(*asked)
+        failed[:] = [502, 503]
+        self.assertEqual(json.loads(fleet_jobs._ci("GET", f"/repos/{REPO}")), {"default_branch": "main"})
+        for method, status, sent in (("GET", 502, 3), ("GET", 403, 1), ("POST", 502, 1)):
+            self.fake.seen.clear()
+            failed[:] = [status] * sent
+            with self.assertRaises(fleet_jobs.JobError) as said:
+                fleet_jobs._ci(method, f"/repos/{REPO}", None if method == "GET" else {})
+            self.assertEqual((said.exception.error, len(self.fake.seen)), (f"http_{status}", sent))
+
     def test_a_dry_run_asks_nobody(self):
         self.assertTrue(json.loads(START({}, {"dryRun": True}))["dryRun"])
         self.assertEqual(self.fake.seen, [])

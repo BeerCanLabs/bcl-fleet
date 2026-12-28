@@ -1,5 +1,5 @@
 id: flow-ops
-version: 0.3.2
+version: 0.3.3
 summary: Flo's writes on pull requests, stories, the epic map, the phase issue and the board. Only Flo adopts it. Every tool decides again from what GitHub says and makes one fixed write.
 needs:
   access:

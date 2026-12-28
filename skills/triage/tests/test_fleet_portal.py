@@ -6,8 +6,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
 
 import fleet_portal
+import fleet_retry
 
 TOKEN = "run-token-for-this-test"
+fleet_retry.WAITS = (0, 0)
 
 
 class Gateway(BaseHTTPRequestHandler):
@@ -65,6 +67,14 @@ class FleetPortalTest(unittest.TestCase):
             self.assertNotEqual(got["reason"], "")
         Gateway.status, Gateway.answer = 404, {"error": "product_not_found"}
         self.assertEqual(self.ask(product_id="notes")["error"], "portal_failed")
+
+    def test_a_read_is_tried_again_after_a_temporary_error_and_a_write_is_not(self):
+        Gateway.status = 503
+        self.assertEqual(self.ask(product_id="notes")["error"], "portal_failed")
+        self.assertEqual(len(Gateway.seen), 3)
+        Gateway.seen.clear()
+        self.assertEqual(fleet_portal.call("PUT", "/x", {}), (503, {}))
+        self.assertEqual(len(Gateway.seen), 1)
 
     def test_a_redirect_is_not_followed(self):
         Gateway.status, Gateway.location = 302, f"{self.gateway}/elsewhere"

@@ -21,6 +21,7 @@ import zipfile
 import zlib
 
 import fleet_portal
+from fleet_retry import read_again
 from fleet_workflows import JOB_FILES
 
 TIMEOUT_SECONDS = 130
@@ -63,20 +64,27 @@ def _ci(method: str, path: str, body: dict | None = None) -> bytes:
     if body is not None:
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(base + path, data=None if body is None else json.dumps(body).encode("utf-8"), method=method, headers=headers)
+
+    def once(timeout: float) -> tuple[int, bytes, bool]:
+        try:
+            with urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout) as resp:
+                return resp.status, resp.read(MAX_DOWNLOAD + 1), True
+        except urllib.error.HTTPError as err:
+            with err:
+                return err.code, err.read(20_000), False
+
     try:
-        with urllib.request.build_opener(_NoRedirect).open(req, timeout=TIMEOUT_SECONDS) as resp:
-            raw = resp.read(MAX_DOWNLOAD + 1)
-    except urllib.error.HTTPError as err:
-        with err:
-            said = _object(err.read(20_000))
-        code = said.get("error") if isinstance(said.get("error"), str) else f"http_{err.code}"
-        if err.code == 404 and method == "POST":
-            raise JobError("workflow_missing", "GitHub knows no such workflow on the default branch, or this agent's GitHub App may not start it (Actions: write).") from None
-        raise JobError(code, REFUSALS.get(code) or f"GitHub answered {err.code}.") from None
+        status, raw, fine = read_again(once, TIMEOUT_SECONDS) if method == "GET" else once(TIMEOUT_SECONDS)
     except (urllib.error.URLError, http.client.HTTPException, OSError):
         if method == "POST":
             raise JobError("start_unknown", "No answer came, so it is not known whether the job started. Look at the repository's Actions page before starting it again.") from None
         raise JobError("github_unreachable", "GitHub could not be reached through the factory. Try again in a moment.") from None
+    if not fine:
+        said = _object(raw)
+        code = said.get("error") if isinstance(said.get("error"), str) else f"http_{status}"
+        if status == 404 and method == "POST":
+            raise JobError("workflow_missing", "GitHub knows no such workflow on the default branch, or this agent's GitHub App may not start it (Actions: write).")
+        raise JobError(code, REFUSALS.get(code) or f"GitHub answered {status}.")
     if len(raw) > MAX_DOWNLOAD:
         raise JobError("download_too_large", "The result is larger than can be read.")
     return raw

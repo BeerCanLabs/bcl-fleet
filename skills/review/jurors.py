@@ -24,6 +24,7 @@ import fleet_attempts
 from fleet_findings import FindingError, parse_ballot, parse_findings, scope_later_round
 from fleet_github import GateReadError, NoRedirect, checks_not_green, read, read_all, read_pull, read_settings, rec, reviewer_login, same_login, text
 from fleet_markers import is_int, parse_verdict
+from fleet_retry import read_again
 from round_tally import late_hints
 
 #: Code defaults of process/tunables.md; the agent passes the product's resolved values.
@@ -62,16 +63,20 @@ def _factory(method: str, path: str, body: dict | None = None, timeout: float = 
     req = urllib.request.Request(f"{base}/api/v1/runs/{urllib.parse.quote(run, safe='')}{path}", method=method,
                                  data=None if body is None else json.dumps(body).encode("utf-8"),
                                  headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json", "User-Agent": "fleet-agent"})
-    try:
-        with urllib.request.build_opener(NoRedirect).open(req, timeout=max(0.05, timeout)) as resp:
-            status, raw = resp.status, resp.read()
-    except urllib.error.HTTPError as err:
-        status = err.code
+
+    def once(seconds: float) -> tuple[int, bytes]:
         try:
-            with err:
-                raw = err.read()
-        except (OSError, http.client.HTTPException):
-            raw = b""
+            with urllib.request.build_opener(NoRedirect).open(req, timeout=max(0.05, seconds)) as resp:
+                return resp.status, resp.read()
+        except urllib.error.HTTPError as err:
+            try:
+                with err:
+                    return err.code, err.read()
+            except (OSError, http.client.HTTPException):
+                return err.code, b""
+
+    try:
+        status, raw = read_again(once, timeout) if method == "GET" else once(timeout)
     except (urllib.error.URLError, OSError, http.client.HTTPException) as err:
         # Refused: nobody took the request. Anything else may have been taken, so its answer is lost (0).
         return (-1 if isinstance(getattr(err, "reason", err), ConnectionRefusedError) else 0), {}

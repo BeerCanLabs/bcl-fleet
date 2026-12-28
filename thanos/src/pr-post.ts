@@ -2,6 +2,7 @@
 // Credentials come from the environment by reference and are never printed or recorded.
 
 import { readFile } from 'node:fs/promises';
+import { RETRY_WAITS_MS, retrySafe } from '../../access/http.ts';
 import { signAppJwt } from '../../access/jwt.ts';
 import type { DeploymentRecord } from './record.ts';
 import { assertNoSecrets, scrub } from './secrets.ts';
@@ -25,15 +26,29 @@ export function apiBase(env: NodeJS.ProcessEnv = process.env): string {
   return (env.THANOS_GITHUB_API_URL || 'https://api.github.com').replace(/\/$/, '');
 }
 
+/** How long one call, any further tries included, may take, and the waits before the second and the third try of a read. */
+export const LIMITS: { timeoutMs: number; waitsMs: readonly number[] } = { timeoutMs: 30_000, waitsMs: RETRY_WAITS_MS };
+
 async function gh(base: string, token: string, method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> {
-  const res = await fetch(base + path, {
+  const signal = AbortSignal.timeout(LIMITS.timeoutMs);
+  const send = () => fetch(base + path, {
     method,
     headers: { accept: 'application/vnd.github+json', authorization: 'Bearer ' + token, 'user-agent': 'bcl-fleet-thanos', 'x-github-api-version': '2022-11-28', ...(body ? { 'content-type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(30_000),
+    signal,
   });
+  type Said = { status: number; text: string };
+  let cut: Said | undefined;
+  const once = async (): Promise<Said> => {
+    cut = undefined;
+    const r = await send();
+    try { return { status: r.status, text: await r.text() }; } catch (err) { cut = { status: r.status, text: '' }; throw err; }
+  };
+  // Only a read is sent again: a status or comment whose answer was lost may have been posted. An answer that breaks off part
+  // way counts as a failed try, and after the last one as an answer without a body.
+  const res = await (method === 'GET' ? retrySafe(once, signal, LIMITS.waitsMs) : once()).catch((err: unknown) => { if (cut) return cut; throw err; });
   let parsed: any = undefined;
-  try { parsed = await res.json(); } catch { /* empty */ }
+  try { parsed = JSON.parse(res.text); } catch { /* empty */ }
   return { status: res.status, body: parsed };
 }
 
