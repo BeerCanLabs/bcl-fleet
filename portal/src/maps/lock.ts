@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { assertNoSecrets } from '../secrets/detect.ts';
 import type { FlowRunRecord } from '../registry/product.ts';
+import { parseDataFile } from '../kept-file.ts';
 
 export interface MapLock {
   productId: string;
@@ -51,7 +52,7 @@ export class MapLockStore {
     const path = this.file(productId);
     if (!path) return;
     try {
-      const snap = JSON.parse(readFileSync(path, 'utf8')) as { locks?: MapLock[] };
+      const snap = parseDataFile(readFileSync(path, 'utf8'), path) as { locks?: MapLock[] };
       for (const lock of snap.locks ?? []) {
         const k = key(lock.productId, lock.mapId);
         const noted = this.noted.get(k);
