@@ -59,10 +59,23 @@ function jsonBlocks(text: string): unknown[] {
   return blocks;
 }
 
-function epicNumberOf(map: Obj, index: number): number {
+/** The maps a product has already, so a map without an epic number does not take the place of another. */
+export interface KnownMaps {
+  /** The number under which the map of this epic id is kept. */
+  numberOf(epicId: string): number | undefined;
+  /** The number belongs to a map that may not be replaced. */
+  taken(n: number): boolean;
+}
+
+/** The number a map is kept under: its epic's, else that of the same epic's map before, else the first free one. */
+function epicNumberOf(map: Obj, index: number, used: Set<number>, known?: KnownMaps): number {
   const epic = isObj(map.epic) ? map.epic : {};
-  const n = epic.number;
-  return typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : index + 1;
+  if (typeof epic.number === 'number' && Number.isInteger(epic.number) && epic.number > 0) return epic.number;
+  const before = typeof epic.id === 'string' ? known?.numberOf(epic.id) : undefined;
+  if (before !== undefined && !used.has(before)) return before;
+  let n = index + 1;
+  while (used.has(n) || known?.taken(n)) n += 1;
+  return n;
 }
 
 function fileStem(path: string): string {
@@ -70,7 +83,7 @@ function fileStem(path: string): string {
 }
 
 /** Find the intent map in a run result and check it. Throws IntentMapResultError with a plain reason. */
-export function intentMapFromResult(result: unknown): ArchieIntentMap {
+export function intentMapFromResult(result: unknown, known?: KnownMaps): ArchieIntentMap {
   const candidates: unknown[] = [];
   const objects = (v: unknown, depth = 0): void => {
     if (depth > 4) return;
@@ -115,7 +128,7 @@ export function intentMapFromResult(result: unknown): ArchieIntentMap {
       errors.push(`epic map ${i + 1} is not valid: ${check.errors.join('; ') || 'not an epic map'}`);
       return;
     }
-    let n = epicNumberOf(map, i);
+    let n = epicNumberOf(map, i, used, known);
     while (used.has(n)) n += 1;
     used.add(n);
     warnings.push(...check.warnings.map((w) => `epic map epic-${n}: ${w}`));

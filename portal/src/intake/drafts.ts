@@ -29,7 +29,8 @@ export interface DraftRevision {
   prdTitle: string;
   initiative: DesignInitiativeMap | null;
   epics: DraftEpic[];
-  maps: Array<{ epicNumber: number; file: string; json: DesignEpicMap }>;
+  /** `kept`: an approved map from an earlier draft, which is not part of this one's initiative. */
+  maps: Array<{ epicNumber: number; file: string; json: DesignEpicMap; kept?: true }>;
   /** Who made the draft: Archie in the factory, or the portal's local stand-in when no factory is configured. */
   runner?: 'factory' | 'local-stand-in';
   /** The factory run of Archie that produced this draft. */
@@ -155,12 +156,16 @@ export class DraftStore {
     runId: string;
     initiative: Record<string, unknown> | null;
     epics: Array<{ epicNumber: number; json: Record<string, unknown> }>;
+    /** The team approved this map, so it stays with the product when the new maps do not have it. */
+    approved?: (epicNumber: number) => boolean;
   }): DraftRevision {
     const history = this.historyByProduct.get(opts.productId) ?? [];
     // Two submits of one PRD at once share one run: its map is published once.
     const published = history.find((d) => d.archieRunId === opts.runId);
     if (published) return structuredClone(published);
     const str = (v: unknown, fallback: string) => (typeof v === 'string' && v.trim() ? v.trim() : fallback);
+    const before = history.at(-1);
+    const stays = (n: number) => !opts.epics.some((e) => e.epicNumber === n) && opts.approved?.(n) === true;
     const revision: DraftRevision = {
       productId: opts.productId,
       revision: history.length + 1,
@@ -173,7 +178,8 @@ export class DraftStore {
       actor: opts.actor,
       prdTitle: opts.prdTitle,
       initiative: opts.initiative ? (structuredClone(opts.initiative) as unknown as DesignInitiativeMap) : null,
-      epics: opts.epics.map((e) => {
+      // The new ones first: an initiative map can name them by their place.
+      epics: [...opts.epics.map((e) => {
         const epic = (e.json.epic ?? {}) as Record<string, unknown>;
         return {
           number: e.epicNumber,
@@ -182,12 +188,12 @@ export class DraftStore {
           markdown: '',
           stories: [],
         };
-      }),
-      maps: opts.epics.map((e) => ({
+      }), ...(before?.epics ?? []).filter((e) => stays(e.number))],
+      maps: [...opts.epics.map((e) => ({
         epicNumber: e.epicNumber,
         file: 'epic-' + e.epicNumber + '.json',
         json: structuredClone(e.json) as unknown as DesignEpicMap,
-      })),
+      })), ...(before?.maps ?? []).filter((m) => stays(m.epicNumber)).map((m) => ({ ...m, kept: true as const }))],
     };
     try {
       assertNoSecrets(revision);

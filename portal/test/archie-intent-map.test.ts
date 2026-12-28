@@ -262,6 +262,51 @@ test('submitting a PRD starts Archie in the factory with the PRD and the intent 
   }
 });
 
+test('a second PRD of a product gives a map of its own, and the approved map stays on the list', async () => {
+  const ff = await fakeFactory();
+  const p = await startPortal(ff.url);
+  /** A map of an epic that has no issue yet, so it says no number. */
+  const unnumbered = (id: string, title: string) => {
+    const map = epic(1, title);
+    delete map.epic.number;
+    map.epic.id = id;
+    return map;
+  };
+  try {
+    const cookie = await factorySignIn(p.base);
+    await register(p.base, cookie);
+    const draw = async (...epics: unknown[]) => {
+      const sent = await submitForm(p.base, cookie, PRD + `\nAsked again: ${ff.runs.size}\n`);
+      const runId = [...ff.runs.keys()].at(-1)!;
+      ff.runs.set(runId, { runId, state: 'DONE', result: archieReply({ intentMap: { initiative: null, epics } }) });
+      return (await fetch(p.base + sent.headers.get('location')!, { headers: { cookie } })).text();
+    };
+    const listed = async () => [...(await (await fetch(p.base + '/ui/products/pantry-list/maps', { headers: { cookie } })).text()).matchAll(/maps\/(epic-\d+)">([^<]*)</g)].map((m) => `${m[1]} ${m[2]}`);
+    const wake = ff.calls.length;
+    await draw(unnumbered('list', 'Keep a list'));
+    assert.match(JSON.stringify(ff.calls.slice(wake).find((c) => /-archie\/wake$/.test(c.path))!.body), /Leave epic\.number out/);
+    assert.deepEqual(await listed(), ['epic-1 Keep a list']);
+    await draw(unnumbered('list', 'Keep a list, redrawn'));
+    assert.deepEqual(await listed(), ['epic-1 Keep a list, redrawn'], 'nobody approved the first, so it is drawn again');
+    const approve = (map: string) => fetch(p.base + `/api/products/pantry-list/maps/${map}/approve`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: '{}' });
+    assert.equal((await approve('epic-1')).status, 201);
+
+    await draw(unnumbered('share', 'Share the list'), unnumbered('print', 'Print the list'));
+    assert.deepEqual((await listed()).sort(), ['epic-1 Keep a list, redrawn', 'epic-2 Share the list', 'epic-3 Print the list']);
+    assert.equal((await fetch(p.base + '/ui/products/pantry-list/maps/epic-1', { headers: { cookie } })).status, 200);
+    assert.equal(p.revisions.stored('pantry-list', 'epic-1').length, 2, 'the approved map got no new revision');
+
+    // The same epic again keeps its map, and an approved one is not changed.
+    const again = await draw(unnumbered('list', 'Keep another list'));
+    assert.match(again, /epic-1 is locked by approval/);
+    assert.equal(p.revisions.stored('pantry-list', 'epic-1').length, 2);
+    await draw(unnumbered('print', 'Print it in colour'));
+    assert.deepEqual((await listed()).sort(), ['epic-1 Keep a list, redrawn', 'epic-3 Print it in colour']);
+  } finally {
+    await closeAll(p.app, ff.server);
+  }
+});
+
 test('a plain-language PRD is accepted for Archie in the factory; API answers 202 with the run', async () => {
   const ff = await fakeFactory({ wakeState: 'QUEUED' });
   const p = await startPortal(ff.url);

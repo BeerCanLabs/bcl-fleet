@@ -163,7 +163,7 @@ import { mapProgress, mapTitle } from './maps/progress.ts';
 import { progressPage, progressPanel } from './maps/progress-page.ts';
 import { answerDemos, mayActForTeam, SIGNING_AGENTS } from './maps/progress-routes.ts';
 import { MapProgressStore } from './maps/progress-store.ts';
-import { resolveProductMap } from './maps/resolve.ts';
+import { draftMapId, resolveProductMap } from './maps/resolve.ts';
 import { holdsDecisionAuthority } from './approval/authority.ts';
 import { classifyApproval } from './approval/count.ts';
 
@@ -729,7 +729,9 @@ async function refreshArchieRunOnce(opts: {
   let next: ArchieRunRecord = run;
   if (read.state === 'DONE') {
     try {
-      const map = intentMapFromResult(read.result);
+      const approved = (n: number) => opts.locks.isLocked(run.productId, draftMapId(n));
+      const kept = opts.drafts.current(run.productId)?.maps ?? [];
+      const map = intentMapFromResult(read.result, { taken: approved, numberOf: (id) => kept.find((m) => m.json.epic.id === id)?.epicNumber });
       const ids = [...map.epics.map((e) => e.mapId), ...(map.initiative ? ['initiative'] : [])];
       if (ids.length && ids.every((mapId) => opts.locks.isLocked(run.productId, mapId))) {
         // Every map in Archie's intent map is locked by approval: publish no new draft revision.
@@ -753,6 +755,7 @@ async function refreshArchieRunOnce(opts: {
         runId: id,
         initiative: map.initiative,
         epics: map.epics.map((e) => ({ epicNumber: e.epicNumber, json: e.json })),
+        approved,
       });
       const locked: string[] = [];
       const store = (mapId: string, data: unknown) => {

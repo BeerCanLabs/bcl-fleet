@@ -188,6 +188,15 @@ uses it.
 The test product for the GA acceptance test is defined in [ga-test-product/PRD.md](ga-test-product/PRD.md):
 Pantry List, a small database-backed website a person can use. It is not built in this repo.
 
+### A product's next maps
+
+A map is made before its epic has an issue, so Archie leaves `epic.number` out until there is one. The portal keeps such a map
+under a number of its own (`epic-1`, `epic-2`): the one the same epic (`epic.id`) had before, else the first that no approved
+map has. A map that names its epic's number is kept under that number.
+
+An approved map is never changed or dropped. When a later PRD brings new maps, the approved ones stay on the product's list
+beside them; maps nobody approved make way for the new ones and stay in the draft history.
+
 ## 6. Sending comments to Archie revises the map with Archie
 
 **Intent.** The team reviews Archie's draft map and leaves comments on its epics, slices, demos and
