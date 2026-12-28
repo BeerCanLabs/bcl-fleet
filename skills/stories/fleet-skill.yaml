@@ -116,7 +116,7 @@ errors:
   - run_invalid: the run id, the cost or the agent is missing or wrong; nothing was recorded
   - cost_center_required: the run's cost was recorded and counts, but the product has no cost center to charge it to
   - product_not_found: the portal has no such product
-side_effects: [records in the Product Portal which stories are in progress what each run was for and cost, and which phases are over]
+side_effects: [records in the Product Portal which stories are in progress, what each run was for and cost, and which phases are over]
 idempotency: a story that is in progress or done is not offered again; finish with done or released twice changes nothing more; lost counts each time; nextRound for the same head gives the same answer; a run's cost is recorded once
 portal_calls:
   - each tool makes one call to the Product Portal through the factory (docs/portal-sign-in.md, "Agents on a factory"); it needs a factory that supports agent calls to add-ons

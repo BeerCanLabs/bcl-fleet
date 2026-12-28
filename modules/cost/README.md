@@ -40,15 +40,17 @@ With a service token ([flow-handoff.md](../../docs/flow-handoff.md), section 7) 
 what each run of the six agents and of the jurors cost from the factory's ledger, at every run check (90 seconds), whether or
 not this module is on (`portal/src/stories/factory-costs.ts`):
 
-- The factory writes a ledger row with its price for each model call. A run's cost is the sum of its rows. It is read again
-  and set in the run's one row of `run-costs.json`, never added to it, so nothing is counted twice. It counts while the run
-  goes on, and is charged to the cost center once, two minutes after the run ended.
+- The factory writes a ledger row with its price for each model call. A run's cost is the sum of its rows. It is set in the
+  run's one row of `run-costs.json`, never added to it, so nothing is counted twice. It counts while the run goes on, and is
+  charged to the cost center once, two minutes after the run ended. A call that reaches the ledger later changes the row,
+  and the approval that is still pending; an approval that was given stays as it was given.
 - The factory does not know products. A run belongs to the product it asked the portal about (the factory signs which run is
   calling), or else to the product of the run it helps or that woke it, or to the product the portal started it for. A run
   with none of these counts toward no budget; the portal logs its cost an hour after it ended.
-- Only Flo knows which story a run was for. A run nobody told the portal about counts toward the phase, not toward a review
-  round's budget.
-- A charge made from a report of Flo's before the factory could be read stays as it was made.
+- An agent says what a run was for (`stories_record_cost`), and the portal then reads its cost at once. Until somebody says
+  it, the run counts toward the phase in progress, and toward no review round. A report cannot move a run to another product,
+  and people cannot report runs here.
+- A cost that an agent names is used only until the factory's is known.
 
 When the ledger cannot be read, the portal logs why, and budgets count what Flo reports, as without a service token. A run
 that is not settled yet is kept in `open-runs.json`. Finley works for the whole factory, so his runs are not read; Flo

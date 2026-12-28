@@ -24,6 +24,8 @@ export interface OpenRun {
   story?: string;
   phase?: number;
   round?: number;
+  /** Its cost may have changed since it was last read. Absent when nothing new was seen. */
+  changed?: true;
 }
 
 export type RunPlace = Pick<OpenRun, 'productId' | 'story' | 'phase' | 'round'>;
@@ -45,7 +47,7 @@ export interface FactoryCostsOptions {
   agents: ReadonlyMap<string, CostAgent>;
   /** The product and phase of a run that is known elsewhere: started by the portal, or recorded before. */
   known: (runId: string) => Promise<RunPlace | null>;
-  /** Stores a run's cost so far. Called again with the same amount changes nothing. */
+  /** Stores a run's cost so far. Called again with the same amount changes nothing. `phase` and `round` are missing when nobody said them. */
   record: (run: MeasuredRun) => Promise<void>;
   log?: (line: string) => void;
   now?: () => number;
@@ -79,11 +81,11 @@ export class FactoryCosts {
   private readonly file?: string;
   private readonly changes = new ChangeQueue();
   private open = new Map<string, OpenRun>();
-  /** Runs settled since the start, so the overlap does not open them again. */
-  private readonly settled = new Set<string>();
+  /** When each run was settled, so only a model call that arrives later opens it again. */
+  private readonly settled = new Map<string, number>();
+  private readonly measuring = new Map<string, Promise<unknown>>();
   private since: number;
   private said = '';
-  private works = false;
 
   constructor(o: FactoryCostsOptions) {
     this.o = o;
@@ -95,60 +97,84 @@ export class FactoryCosts {
     if (kept === undefined) return;
     const { since, runs } = rec(kept);
     if (typeof since !== 'number' || !Array.isArray(runs) || !runs.every((r) => typeof rec(r).runId === 'string' && typeof rec(r).at === 'string')) throw new KeptFileError(this.file + ' does not hold a list of open runs');
-    this.open = new Map((runs as OpenRun[]).map((r) => [r.runId, r]));
-    // The factory does not answer for a range without end, and what is older than the open runs was read before.
+    this.open = new Map((runs as OpenRun[]).map((r) => [r.runId, { ...r, changed: true }]));
+    // What is older than a week is not read again.
     this.since = Math.max(since, this.now() - 7 * 24 * 60 * 60_000);
   }
 
-  /** Whether the last read worked, so what an agent reports about a cost is not needed. */
-  get reading(): boolean { return this.works && this.o.canRead(); }
+  /** Whether costs are to be read from the factory. */
+  get on(): boolean { return this.o.canRead(); }
+
+  /** A run asked the portal about a product; the factory signed that it was this run. The first product stays. */
+  async seen(runId: string, productId: string): Promise<void> {
+    if (!this.on || !RUN.test(runId) || this.settled.has(runId) || this.open.get(runId)?.productId) return;
+    this.note(runId, { productId });
+    await this.save();
+  }
 
   /**
-   * A run asked about a product, or an agent said what a run was for. What is known already stays; only gaps are filled.
-   * False: its cost is not read any more.
+   * An agent says what a run was for. Answers false, and keeps nothing, when the run is another product's. Its cost is
+   * read at once where that works, so that the next decision about a budget counts it.
    */
-  async seen(runId: string, place: RunPlace): Promise<boolean> {
-    if (!RUN.test(runId) || this.settled.has(runId)) return false;
-    const was = this.open.get(runId);
-    const next: OpenRun = { ...place, ...(was ?? { runId, at: new Date(this.now()).toISOString() }) };
-    if (was && Object.keys(next).length === Object.keys(was).length) return true;
-    this.open.set(runId, next);
+  async report(runId: string, place: RunPlace & { productId: string }): Promise<boolean> {
+    if (!RUN.test(runId)) return false;
+    const owner = await this.ownerOf(runId);
+    if (owner && owner !== place.productId) return false;
+    this.settled.delete(runId);
+    this.note(runId, { ...place, changed: true });
+    try {
+      await this.measure(runId);
+    } catch (e) {
+      if (!(e instanceof Unreadable)) throw e; // the next check reads it
+    }
     await this.save();
     return true;
   }
 
   /** One read of what the fleet's runs cost since the last one. Says once when it cannot be read. */
   async check(): Promise<void> {
-    if (!this.o.canRead()) return;
+    if (!this.on) return;
     const from = this.now();
+    let problem = '';
+    let works = true;
     try {
-      await this.readNewCalls();
-      for (const run of [...this.open.values()]) await this.measure(run);
+      await this.readNewRows();
       this.since = from;
-      this.works = true;
-      this.say('');
-      await this.save();
     } catch (e) {
       if (!(e instanceof Unreadable)) throw e;
-      this.works = false;
-      this.say(`Run costs: ${e.message}, so budgets count only what Flo reports`);
+      works = false;
+      problem = `Run costs: ${e.message}, so budgets count only what Flo reports`;
     }
+    if (works) {
+      // One run that cannot be read does not keep the others from being counted.
+      for (const runId of [...this.open.keys()]) {
+        try { await this.measure(runId); } catch (e) {
+          if (!(e instanceof Unreadable)) throw e;
+          problem = `Run costs: ${e.message}, so the cost of run ${runId} is not known yet`;
+        }
+      }
+    }
+    this.say(problem);
+    for (const [runId, at] of this.settled) if (at < from - FORGET_MS) this.settled.delete(runId);
+    await this.save();
   }
 
-  /** Notes each run of the fleet that made a model call since the last read. */
-  private async readNewCalls(): Promise<void> {
+  private note(runId: string, more: Partial<OpenRun>): void {
+    this.open.set(runId, { runId, at: new Date(this.now()).toISOString(), ...this.open.get(runId), ...more });
+  }
+
+  /** Notes each run of the fleet that made a model call, or was woken when a helper ended, since the last read. */
+  private async readNewRows(): Promise<void> {
     const from = new Date(this.since - OVERLAP_MS).toISOString();
-    for (let offset = 0; ; offset += PAGE) {
-      const rows = await this.list(`/api/v1/ledger?from=${encodeURIComponent(from)}&limit=${PAGE}&offset=${offset}`, 'the ledger');
-      for (const row of rows) {
-        const { runId, agentId, parentRunId } = row;
-        if (row.type !== 'llm' || typeof runId !== 'string' || typeof agentId !== 'string' || !this.agentOf(row) || this.settled.has(runId)) continue;
-        const was = this.open.get(runId) ?? { runId, at: String(row.timestamp ?? new Date(this.now()).toISOString()) };
-        this.open.set(runId, { ...was, agentId, ...(typeof parentRunId === 'string' ? { parentRunId } : {}) });
-        // The run that was helped is known by its own calls, or by its id alone.
-        if (typeof parentRunId === 'string' && !this.settled.has(parentRunId) && !this.open.has(parentRunId)) this.open.set(parentRunId, { runId: parentRunId, at: was.at });
-      }
-      if (rows.length < PAGE) return;
+    for await (const row of this.rows(`from=${encodeURIComponent(from)}`)) {
+      const { runId, agentId, parentRunId, timestamp } = row;
+      const woken = row.action === 'HELPER_RUN_ENDED_WAKE';
+      if ((row.type !== 'llm' && !woken) || typeof runId !== 'string' || typeof agentId !== 'string' || !this.agentOf(row)) continue;
+      const settledAt = this.settled.get(runId);
+      if (settledAt !== undefined && Date.parse(String(timestamp)) <= settledAt) continue;
+      this.settled.delete(runId);
+      if (!this.open.has(runId)) this.note(runId, { at: String(timestamp) });
+      this.note(runId, { agentId, changed: true, ...(typeof parentRunId === 'string' ? { parentRunId } : {}) });
     }
   }
 
@@ -160,58 +186,111 @@ export class FactoryCosts {
     return parent === 'rev' && String(row.agentId).startsWith(row.parentAgentId.replace(/rev$/, 'juror') + '.') ? 'juror' : parent;
   }
 
-  private async measure(run: OpenRun): Promise<void> {
-    const forget = () => { this.open.delete(run.runId); this.settled.add(run.runId); };
-    const answer = await this.o.read(`/api/v1/runs/${encodeURIComponent(run.runId)}`);
-    if (answer?.status === 404) {
-      if (this.now() - Date.parse(run.at) > FORGET_MS) forget();
+  /** One reading of a run at a time; who asks while one is going on gets a fresh one after it. */
+  private measure(runId: string): Promise<void> {
+    const next = (this.measuring.get(runId) ?? Promise.resolve()).catch(() => {}).then(() => this.measureNow(runId));
+    this.measuring.set(runId, next);
+    return next.finally(() => { if (this.measuring.get(runId) === next) this.measuring.delete(runId); });
+  }
+
+  private async measureNow(runId: string): Promise<void> {
+    const run = this.open.get(runId);
+    if (!run) return;
+    const settle = () => { this.open.delete(runId); this.settled.set(runId, readAt); };
+    const readAt = this.now();
+    const live = await this.runOf(runId);
+    if (!live) {
+      if (readAt - Date.parse(run.at) > FORGET_MS) settle();
       return;
     }
-    if (answer?.status !== 200) throw this.unreadable('a run', answer);
-    const live = rec(answer.body);
     const ended = ENDED.has(String(live.state));
-    const idle = this.now() - Date.parse(String(live.updatedAt ?? run.at));
-    const agentId = run.agentId ?? String(live.agentId ?? '');
-    const rows = (await this.list(`/api/v1/ledger?agent=${encodeURIComponent(agentId)}&from=${encodeURIComponent(String(live.createdAt ?? run.at))}`, 'the ledger'))
-      .filter((r) => r.runId === run.runId && r.type === 'llm');
-    const costUsd = Math.round(rows.reduce((n, r) => n + (typeof r.costUsd === 'number' && r.costUsd > 0 ? r.costUsd : 0), 0) * 1e6) / 1e6;
-    const place = await this.placeOf(run, live);
-    const agent = rows[0] ? this.agentOf(rows[0]) : this.o.agents.get(agentId);
-    if (place?.productId && agent) {
-      const final = ended && idle >= SETTLE_MS;
-      if (rows.length || final) await this.o.record({ ...place, productId: place.productId, runId: run.runId, agent, costUsd, final });
-      if (final) forget();
-    } else if (ended && idle >= UNPLACED_MS) {
-      if (costUsd > 0) this.o.log?.(`Run costs: run ${run.runId} of ${agentId} cost $${costUsd.toFixed(2)} and nothing says which product it was for, so it counts toward no budget`);
-      forget();
+    const idle = readAt - Date.parse(String(live.updatedAt ?? run.at));
+    const final = ended && idle >= SETTLE_MS;
+    const unplaced = ended && idle >= UNPLACED_MS;
+    if (!run.changed && !final) return;
+    if (run.changed) this.open.set(runId, (({ changed: _changed, ...rest }) => rest)(run));
+    try {
+      const agentId = run.agentId ?? String(live.agentId ?? '');
+      let costUsd = 0;
+      let agent = this.o.agents.get(agentId);
+      let calls = 0;
+      for await (const row of this.rows(`agent=${encodeURIComponent(agentId)}&from=${encodeURIComponent(String(live.createdAt ?? run.at))}`)) {
+        if (row.runId !== runId || row.type !== 'llm') continue;
+        calls += 1;
+        agent ??= this.agentOf(row);
+        if (typeof row.costUsd === 'number' && row.costUsd > 0) costUsd += row.costUsd;
+      }
+      costUsd = Math.round(costUsd * 1e6) / 1e6;
+      const found = await this.placeOf(runId, live);
+      // What was said about the run while this was read counts too.
+      const { story, phase, round, productId = found?.productId } = this.open.get(runId) ?? run;
+      if (productId && agent) {
+        const place = { ...(found?.productId === productId ? found : {}), ...(story ? { story } : {}), ...(phase ? { phase } : {}), ...(round ? { round } : {}) };
+        if (calls || final) await this.o.record({ ...place, productId, runId, agent, costUsd, final });
+        if (final && !this.open.get(runId)?.changed) settle();
+      } else if (unplaced) {
+        if (costUsd > 0) this.o.log?.(`Run costs: run ${runId} of ${agentId} cost $${costUsd.toFixed(2)} and nothing says which product it was for, so it counts toward no budget`);
+        settle();
+      } else {
+        this.note(runId, { changed: true });
+      }
+    } catch (e) {
+      if (this.open.has(runId)) this.note(runId, { changed: true });
+      throw e;
     }
   }
 
-  /** The product of a run: what it asked about, else that of the run it helps, else that of the run that woke it. */
-  private async placeOf(run: OpenRun, live: Record<string, unknown>): Promise<RunPlace | null> {
-    let at: { runId: string; open?: OpenRun; live?: Record<string, unknown> } = { runId: run.runId, open: run, live };
-    const mine: RunPlace = { ...(run.story ? { story: run.story } : {}), ...(run.phase ? { phase: run.phase } : {}), ...(run.round ? { round: run.round } : {}) };
-    const passed = new Set<string>();
-    while (!passed.has(at.runId) && passed.size < 8) {
-      passed.add(at.runId);
-      const place = at.open?.productId ? at.open : await this.o.known(at.runId);
-      if (place?.productId) {
-        // A helper works on the same story; a run that was only woken may be for another one.
-        const helped = passed.size > 1 && run.parentRunId === at.runId ? { ...(place.story ? { story: place.story } : {}), ...(place.round ? { round: place.round } : {}) } : {};
-        return { productId: place.productId, ...(place.phase ? { phase: place.phase } : {}), ...helped, ...mine };
+  /** The product a run is known to be for, or null. */
+  private async ownerOf(runId: string): Promise<string | null> {
+    try {
+      const at = this.open.get(runId)?.productId ?? (await this.o.known(runId))?.productId;
+      return at ?? (await this.placeOf(runId))?.productId ?? null;
+    } catch (e) {
+      if (e instanceof Unreadable) return null;
+      throw e;
+    }
+  }
+
+  /** The product of a run: what it asked about, else that of the run it helps, or whose helper's end woke it, else that of the run that woke it. */
+  private async placeOf(runId: string, first?: Record<string, unknown>): Promise<RunPlace | null> {
+    let at = runId;
+    let live = first;
+    let sameStory = true;
+    for (let hops = 0; hops < 8; hops++) {
+      const open = this.open.get(at);
+      const known = open?.productId ? open : await this.o.known(at);
+      if (known?.productId) {
+        // A run that was only woken may be for another story.
+        const { productId, story, phase, round } = known;
+        return { productId, ...(phase ? { phase } : {}), ...(sameStory && story ? { story } : {}), ...(sameStory && round ? { round } : {}) };
       }
-      at.live ??= rec((await this.o.read(`/api/v1/runs/${encodeURIComponent(at.runId)}`))?.body);
-      const before = at.open?.parentRunId ?? at.live.parentRunId ?? /^run:[^:]+:(.+)$/.exec(String(at.live.actor ?? ''))?.[1];
+      live ??= await this.runOf(at) ?? {};
+      const helped = open?.parentRunId ?? live.parentRunId;
+      const before = helped ?? /^run:[^:]+:(.+)$/.exec(String(live.actor ?? ''))?.[1];
       if (typeof before !== 'string' || !RUN.test(before)) return null;
-      at = { runId: before, open: this.open.get(before) };
+      sameStory &&= helped !== undefined;
+      at = before;
+      live = undefined;
     }
     return null;
   }
 
-  private async list(path: string, what: string): Promise<Array<Record<string, unknown>>> {
-    const a = await this.o.read(path);
-    if (a?.status !== 200 || !Array.isArray(a.body)) throw this.unreadable(what, a);
-    return a.body.map(rec);
+  /** A run as the factory shows it; null when it knows no such run. */
+  private async runOf(runId: string): Promise<Record<string, unknown> | null> {
+    const a = await this.o.read(`/api/v1/runs/${encodeURIComponent(runId)}`);
+    if (a?.status === 404) return null;
+    if (a?.status !== 200) throw this.unreadable('a run', a);
+    return rec(a.body);
+  }
+
+  /** Ledger rows, a page at a time. */
+  private async *rows(query: string): AsyncGenerator<Record<string, unknown>> {
+    for (let offset = 0; ; offset += PAGE) {
+      const a = await this.o.read(`/api/v1/ledger?${query}&limit=${PAGE}&offset=${offset}`);
+      if (a?.status !== 200 || !Array.isArray(a.body)) throw this.unreadable('the ledger', a);
+      yield* a.body.map(rec);
+      if (a.body.length < PAGE) return;
+    }
   }
 
   private unreadable(what: string, a: FactoryAnswer | null): Unreadable {

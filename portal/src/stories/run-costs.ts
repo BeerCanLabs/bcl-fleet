@@ -3,6 +3,7 @@
 // Kept in memory, or in <dataDir>/run-costs.json so a portal restart keeps them.
 
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { ChangeQueue, writeDataFile } from '../data-folder-write.ts';
 import { KeptFileError, readKeptJson } from '../kept-file.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
@@ -25,6 +26,8 @@ export interface RunCost {
   round?: number;
   /** Set when the cost was read from the factory's ledger: `so-far` while the run may still spend. */
   factory?: 'so-far' | 'final';
+  /** What the portal took from the work in progress, because nobody said it. */
+  guessed?: Array<'phase' | 'round'>;
 }
 
 export class RunCostStore {
@@ -32,17 +35,46 @@ export class RunCostStore {
   private readonly changes = new ChangeQueue();
 
   /**
-   * Sets what the factory says a run cost so far, in the run's one row. A charge that was made stays as it was made. What
-   * the row says about the run's phase, story and round stays; gaps are filled.
+   * Sets what the factory says a run cost so far, in the run's one row, also when it was reported or charged before. What an
+   * agent said the run was for stays; `guess` fills what nobody said, and is replaced when somebody does.
    */
-  measure(row: RunCost): Promise<RunCost> {
+  measure(row: RunCost, guess: Pick<RunCost, 'phase' | 'round'> = {}): Promise<RunCost> {
+    return this.change(row, (known) => {
+      const { chargedAt: _at, ...fresh } = row;
+      const next: RunCost = known ? { ...fresh, ...known, costUsd: row.costUsd, factory: row.factory } : { ...row };
+      for (const field of ['phase', 'round'] as const) {
+        if (next[field] !== undefined || guess[field] === undefined) continue;
+        next[field] = guess[field];
+        next.guessed = [...(next.guessed ?? []), field];
+      }
+      return next;
+    });
+  }
+
+  /** What an agent says a recorded run was for: it fills gaps and replaces guesses, and never changes the cost. */
+  describe(runId: string, place: Pick<RunCost, 'story' | 'phase' | 'round'>): Promise<RunCost | null> {
+    const row = this.rows.get(runId);
+    if (!row) return Promise.resolve(null);
+    return this.change(row, (known) => {
+      const next = { ...known! };
+      for (const field of ['story', 'phase', 'round'] as const) {
+        if (place[field] === undefined || (known![field] !== undefined && !(known!.guessed as string[] | undefined)?.includes(field))) continue;
+        Object.assign(next, { [field]: place[field] });
+        const left = next.guessed?.filter((g) => g !== field);
+        if (left?.length) next.guessed = left; else delete next.guessed;
+      }
+      return next;
+    });
+  }
+
+  private change(row: RunCost, make: (known: RunCost | undefined) => RunCost): Promise<RunCost> {
     assertNoSecrets(row);
     return this.changes.run(async () => {
       const known = this.rows.get(row.runId);
       if (known && known.productId !== row.productId) return structuredClone(known);
-      const next: RunCost = known ? { ...row, ...known, ...(known.costCenter ? {} : { costUsd: row.costUsd }), factory: row.factory } : structuredClone(row);
-      if (known && JSON.stringify(next) === JSON.stringify(known)) return structuredClone(known);
-      const rows = new Map(this.rows).set(row.runId, next);
+      const next = make(known);
+      if (known && isDeepStrictEqual(next, known)) return structuredClone(known);
+      const rows = new Map(this.rows).set(row.runId, structuredClone(next));
       await this.save(rows);
       this.rows = rows;
       return structuredClone(next);
@@ -62,9 +94,7 @@ export class RunCostStore {
         if (known.productId !== row.productId) return structuredClone(known) as T;
         if (!known.costCenter && row.costCenter) Object.assign(next, { costCenter: row.costCenter, biller: row.biller });
         if (known.phase === undefined && row.phase !== undefined) next.phase = row.phase;
-        // The factory knows what a run cost, and an agent knows what it was for.
-        if (known.factory) for (const field of ['story', 'round'] as const) if (known[field] === undefined && row[field] !== undefined) Object.assign(next, { [field]: row[field] });
-        if (next.costCenter === known.costCenter && next.phase === known.phase && next.story === known.story && next.round === known.round) return structuredClone(known) as T;
+        if (next.costCenter === known.costCenter && next.phase === known.phase) return structuredClone(known) as T;
       }
       const rows = new Map(this.rows).set(row.runId, next);
       await this.save(rows);

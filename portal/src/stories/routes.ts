@@ -204,13 +204,16 @@ export async function recordRunCost(
   return { row, budget: phaseBudget(config, costs.listByProduct(productId), row.phase) };
 }
 
-/** Stores what the factory's ledger says a run cost. Its phase and round are those in progress when it is first stored. */
+/** Stores what the factory's ledger says a run cost. Where nobody said its phase or round, those in progress are taken. */
 export async function recordMeasured(board: StoryBoard, costs: RunCostStore, run: MeasuredRun, now: () => string = () => new Date().toISOString()): Promise<RunCost> {
-  const story = run.story ? board.list(run.productId).find((s) => s.story === run.story) : undefined;
-  const phase = run.phase ?? story?.phase ?? board.currentPhase(run.productId) ?? undefined;
-  const round = run.round ?? (story ? roundOf(story) : undefined);
-  return costs.measure({
-    runId: run.runId, productId: run.productId, costUsd: run.costUsd, chargedAt: now(), agent: run.agent, factory: run.final ? 'final' : 'so-far',
-    ...(phase !== undefined ? { phase } : {}), ...(run.story ? { story: run.story } : {}), ...(round !== undefined ? { round } : {}),
-  });
+  const { productId, runId, agent, costUsd, final, ...said } = run;
+  const story = said.story ? board.list(productId).find((s) => s.story === said.story) : undefined;
+  const phase = story?.phase ?? board.currentPhase(productId) ?? undefined;
+  return costs.measure({ runId, productId, costUsd, chargedAt: now(), agent, factory: final ? 'final' : 'so-far', ...said }, { ...(phase !== undefined ? { phase } : {}), ...(story ? { round: roundOf(story) } : {}) });
+}
+
+/** What an agent says a run was for, with the story's own phase and current round where it names none. */
+export function placeSaid(board: StoryBoard, productId: string, place: Pick<RunCost, 'story' | 'phase' | 'round'>): Pick<RunCost, 'story' | 'phase' | 'round'> {
+  const story = place.story ? board.list(productId).find((s) => s.story === place.story) : undefined;
+  return story ? { phase: story.phase, round: roundOf(story), ...place } : place;
 }

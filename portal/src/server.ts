@@ -23,7 +23,7 @@ import { FileReviewRoundStore, InMemoryReviewRoundStore } from './config/review-
 import { KeptFileError } from './kept-file.ts';
 import { FileStoryBoard, StoryBoard } from './stories/board.ts';
 import { phaseBudget, smallWorkHold } from './stories/budget.ts';
-import { answerStories, recordMeasured, recordRunCost, runPlace } from './stories/routes.ts';
+import { answerStories, placeSaid, recordMeasured, recordRunCost, runPlace } from './stories/routes.ts';
 import { FileRunCostStore, RunCostStore, type CostAgent } from './stories/run-costs.ts';
 import { costAgentsFrom, FactoryCosts } from './stories/factory-costs.ts';
 import { isDataFolderWrite, removeLeftoverTemporaryFiles } from './data-folder-write.ts';
@@ -1301,10 +1301,17 @@ export function createPortal(deps: PortalDeps) {
     },
     record: async (run) => {
       const row = await recordMeasured(stories, runCosts, run);
-      if (run.final && !row.costCenter && (await deps.registry.get(run.productId))?.costCenter && (await costStateFor()).ns) await chargeRun(row);
+      if (run.final && (await deps.registry.get(run.productId))?.costCenter && (await costStateFor()).ns) await chargeRun(row);
     },
     log: (line) => console.log(line),
   }) : null;
+  /** An agent says what a run was for. False: the run is another product's. */
+  const sayRanFor = async (productId: string, runId: string, place: { story?: string; phase?: number; round?: number }): Promise<boolean> => {
+    const said = placeSaid(stories, productId, place);
+    if (!(await factoryCosts!.report(runId, { productId, ...said }))) return false;
+    await runCosts.describe(runId, said);
+    return true;
+  };
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     // Counted from the start of the request, so asking whether the person is a fleet admin is inside it.
     const setupDeadline = new Deadline(setupLimitMs);
@@ -1408,7 +1415,7 @@ export function createPortal(deps: PortalDeps) {
         if (!allowed) return send(res, 404, { error: rule.refusal ?? 'product_not_found' });
       }
       // The factory signs which run is calling, so what that run costs can be counted for the product it asks about.
-      if (caller?.kind === 'agent' && factoryCosts && params.product && await deps.registry.get(params.product)) await factoryCosts.seen(caller.run, { productId: params.product });
+      if (caller?.kind === 'agent' && factoryCosts && params.product && await deps.registry.get(params.product)) await factoryCosts.seen(caller.run, params.product);
       // The grooming command-line tool may be changing the approvals. A change waits for it here, and other requests are
       // answered meanwhile.
       // Who is on the team and what the approval rule says are read again after the wait, just before the change.
@@ -2467,20 +2474,22 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (!mayUse(product)) return send(res, 404, { error: 'product_not_found' });
         if (!product) return send(res, 404, { error: 'product_not_found', errors: [`product ${payload.productId} not found`] });
         const config = resolveConfig((await deps.configs.latest(product.productId))?.overrides ?? {});
-        // The factory says what the run cost; the report only says what it was for. Finley's runs are not read there.
-        if (factoryCosts?.reading && (payload as { agent?: unknown }).agent !== 'finley') {
-          const { errors, ...place } = runPlace(product, payload);
+        // Where the factory says what runs cost, a report only says what a run was for. Finley's runs are not read there.
+        if (factoryCosts?.on && (payload as { agent?: unknown }).agent !== 'finley') {
+          if (!agent) return send(res, 403, { error: 'forbidden', errors: ['this portal reads what runs cost from the factory, and only the fleet says what a run was for'] });
+          const { errors, ...said } = runPlace(product, payload);
           if (errors.length) return send(res, 400, { error: 'run_invalid', errors });
+          if (!(await sayRanFor(product.productId, payload.runId!, said))) return send(res, 400, { error: 'run_invalid', errors: [`run ${payload.runId} belongs to another product`] });
           const row = await runCosts.getByRunId(payload.runId!);
-          if (row && row.productId !== product.productId) return send(res, 400, { error: 'run_invalid', errors: [`run ${row.runId} already belongs to another product`] });
-          const known = await factoryCosts.seen(payload.runId!, { productId: product.productId, ...place });
-          if (row || known) {
-            if (row) await runCosts.record({ ...row, ...place });
-            const phase = place.phase ?? row?.phase ?? stories.currentPhase(product.productId);
+          // A cost that is named is used only until the factory's is known.
+          if (row?.factory || payload.costUsd === undefined) {
+            if (row?.factory === 'final' && !row.costCenter && st.ns) await chargeRun(row);
+            const phase = row?.phase ?? said.phase ?? stories.currentPhase(product.productId);
             const budget = phase === null ? null : phaseBudget(config, runCosts.listByProduct(product.productId), phase);
             return send(res, 200, {
-              run: { runId: payload.runId, productId: product.productId, ...(row ? { costUsd: row.costUsd } : {}) }, charged: Boolean(row?.costCenter), charge: null,
-              note: 'the portal reads what this run cost from the factory', ...(budget && budget.state !== 'no-cap' ? { budget } : {}),
+              run: { runId: payload.runId, productId: product.productId, ...(row ? { costUsd: row.costUsd } : {}) }, charged: Boolean((await runCosts.getByRunId(payload.runId!))?.costCenter), charge: null,
+              note: row?.factory ? 'the portal reads what this run cost from the factory' : 'the portal reads what this run cost from the factory; it could not yet, and counts it as soon as it can',
+              ...(budget && budget.state !== 'no-cap' ? { budget } : {}),
             });
           }
         }
@@ -3167,7 +3176,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         return send(res, 200, { productId: id, version: v.version, ...(notices.length ? { notices } : {}) });
       }
       if (parts[3] === 'stories') {
-        const answer = await answerStories(stories, runCosts, { method: req.method ?? '', path: parts.slice(4), product, config, body: () => body(req), ...(factoryCosts ? { ranFor: async (run: string, story: string) => { await factoryCosts.seen(run, { productId: id, story }); } } : {}) });
+        const answer = await answerStories(stories, runCosts, { method: req.method ?? '', path: parts.slice(4), product, config, body: () => body(req), ...(factoryCosts?.on ? { ranFor: async (run: string, story: string) => { await sayRanFor(id, run, { story }); } } : {}) });
         return send(res, answer.status, answer.body);
       }
       if (req.method === 'POST' && parts[3] === 'review-rounds') {

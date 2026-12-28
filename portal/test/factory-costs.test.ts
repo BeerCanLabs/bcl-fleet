@@ -3,7 +3,7 @@
 // metadata, and one ledger row for each model call. No model is called.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -25,7 +25,7 @@ function ledger(now: () => number) {
   const runs = new Map<string, Record<string, unknown>>();
   const rows: Array<Record<string, unknown>> = [];
   const iso = (t = now()) => new Date(t).toISOString();
-  const state = { status: 200 as number | null, reads: [] as string[] };
+  const state = { status: 200 as number | null, reads: [] as string[], broken: '' };
   return {
     state, runs, rows,
     /** `by`: the run that woke it. `of`: the run it helps. */
@@ -48,6 +48,7 @@ function ledger(now: () => number) {
       if (state.status === null) return null;
       if (state.status !== 200) return { status: state.status, body: { error: 'refused' } };
       const one = /^\/api\/v1\/runs\/(.+)$/.exec(url.pathname);
+      if (one && one[1] === state.broken) return { status: 500, body: {} };
       if (one) return runs.has(one[1]!) ? { status: 200, body: runs.get(one[1]!) } : { status: 404, body: { error: 'not_found' } };
       assert.equal(url.pathname, '/api/v1/ledger');
       const [agent, from, limit, offset] = ['agent', 'from', 'limit', 'offset'].map((k) => url.searchParams.get(k));
@@ -73,7 +74,7 @@ test('a run\'s cost is the sum of its model calls, set again at each check, and 
   const { clock, factory, got, reader } = costs();
   factory.start('flo-1', 'acme-flow');
   factory.call('flo-1', 0.25);
-  await reader.seen('flo-1', { productId: 'shop' });
+  await reader.seen('flo-1', 'shop');
   await reader.check();
   assert.deepEqual(got.get('flo-1'), { runId: 'flo-1', productId: 'shop', agent: 'flow', costUsd: 0.25, final: false });
   factory.call('flo-1', 0.5);
@@ -101,8 +102,8 @@ test('a run belongs to the product of the run that woke it, or that it helps; a 
   factory.start('help-1', 'acme-tests.helper.0c1d', { of: 'cody-1' });
   factory.start('other-1', 'someone-else');
   for (const id of ['cody-1', 'rev-1', 'juror-1', 'help-1', 'other-1']) factory.call(id, 1);
-  await reader.seen('flo-1', { productId: 'shop', phase: 7 });
-  await reader.seen('rev-1', { productId: 'shop', story: '11', round: 2 });
+  assert.equal(await reader.report('flo-1', { productId: 'shop', phase: 7 }), true);
+  assert.equal(await reader.report('rev-1', { productId: 'shop', story: '11', round: 2 }), true);
   await reader.check();
   assert.deepEqual([...got.values()].map((r) => [r.runId, r.agent, r.productId, r.story, r.round, r.costUsd]).sort(), [
     ['cody-1', 'cody', 'shop', undefined, undefined, 1], ['help-1', 'cody', 'shop', undefined, undefined, 1],
@@ -133,8 +134,10 @@ test('a run seen only later is placed then; the first product stays', async () =
   factory.call('rev-1', 1);
   await reader.check();
   assert.equal(got.size, 0);
-  await reader.seen('rev-1', { productId: 'shop' });
-  await reader.seen('rev-1', { productId: 'other', story: '4' });
+  await reader.seen('rev-1', 'shop');
+  await reader.seen('rev-1', 'other');
+  assert.equal(await reader.report('rev-1', { productId: 'other', story: '4' }), false, 'another product does not get it');
+  assert.equal(await reader.report('rev-1', { productId: 'shop', story: '4' }), true);
   await reader.check();
   assert.deepEqual([got.get('rev-1')!.productId, got.get('rev-1')!.story], ['shop', '4']);
 });
@@ -142,13 +145,13 @@ test('a run seen only later is placed then; the first product stays', async () =
 test('a ledger that cannot be read is said once, changes nothing, and is caught up with later', async () => {
   const { clock, factory, got, said, reader } = costs();
   factory.start('flo-1', 'acme-flow');
-  await reader.seen('flo-1', { productId: 'shop' });
+  await reader.seen('flo-1', 'shop');
   factory.call('flo-1', 1);
   factory.state.status = 403;
   await reader.check();
   clock.t += 30 * MIN;
   await reader.check();
-  assert.deepEqual([said, got.size, reader.reading], [['Run costs: the ledger could not be read from the factory (HTTP 403; its token needs runs.read and ledger.read), so budgets count only what Flo reports'], 0, false]);
+  assert.deepEqual([said, got.size], [['Run costs: the ledger could not be read from the factory (HTTP 403; its token needs runs.read and ledger.read), so budgets count only what Flo reports'], 0]);
   factory.state.status = null;
   await reader.check();
   assert.match(said[1]!, /it did not answer/);
@@ -156,7 +159,7 @@ test('a ledger that cannot be read is said once, changes nothing, and is caught 
   factory.start('cody-1', 'acme-cody', { by: 'flo-1' });
   clock.t += 30 * MIN;
   await reader.check();
-  assert.deepEqual([got.get('flo-1')!.costUsd, reader.reading], [1, true]);
+  assert.equal(got.get('flo-1')!.costUsd, 1);
 });
 
 test('more than one page of model calls is read to the end', async () => {
@@ -165,7 +168,7 @@ test('more than one page of model calls is read to the end', async () => {
   for (let i = 0; i < 600; i++) factory.call('flo-1', 0.001);
   factory.start('cody-1', 'acme-cody', { by: 'flo-1' });
   factory.call('cody-1', 1);
-  await reader.seen('flo-1', { productId: 'shop' });
+  await reader.seen('flo-1', 'shop');
   await reader.check();
   assert.deepEqual([got.get('flo-1')!.costUsd, got.get('cody-1')!.costUsd], [0.6, 1]);
 });
@@ -175,7 +178,7 @@ test('open runs are kept over a restart, and what was spent meanwhile is read', 
   try {
     const w = costs({ dir });
     w.factory.start('flo-1', 'acme-flow');
-    await w.reader.seen('flo-1', { productId: 'shop' });
+    await w.reader.seen('flo-1', 'shop');
     await w.reader.check();
     w.clock.t += 3 * 60 * MIN;
     w.factory.start('cody-1', 'acme-cody', { by: 'flo-1' });
@@ -189,18 +192,94 @@ test('open runs are kept over a restart, and what was spent meanwhile is read', 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('the factory\'s amount replaces a reported one in the same row; a charge that was made stays', async () => {
+test('a model call that reaches the ledger after a run was settled is still counted', async () => {
+  const { clock, factory, got, reader } = costs();
+  factory.start('flo-1', 'acme-flow');
+  factory.call('flo-1', 1);
+  factory.end('flo-1');
+  await reader.seen('flo-1', 'shop');
+  clock.t += SETTLE_MS;
+  await reader.check();
+  assert.equal(got.get('flo-1')!.final, true);
+  clock.t += MIN;
+  factory.call('flo-1', 2);
+  await reader.check();
+  assert.equal(got.get('flo-1')!.costUsd, 3);
+});
+
+test('a run woken because a juror ended belongs to the round of the run that started the juror', async () => {
+  const { factory, got, reader } = costs();
+  factory.start('rev-1', 'acme-rev');
+  await reader.report('rev-1', { productId: 'shop', story: '11', round: 2 });
+  factory.start('rev-2', 'acme-rev');
+  factory.runs.get('rev-2')!.actor = 'factory:helper-run-ended';
+  factory.rows.push({ agentId: 'acme-rev', runId: 'rev-2', type: 'action', action: 'HELPER_RUN_ENDED_WAKE', actor: 'factory:helper-run-ended', parentAgentId: 'acme-rev', parentRunId: 'rev-1', timestamp: factory.runs.get('rev-2')!.createdAt });
+  factory.call('rev-2', 1);
+  await reader.check();
+  assert.deepEqual([got.get('rev-2')!.agent, got.get('rev-2')!.productId, got.get('rev-2')!.story, got.get('rev-2')!.round], ['rev', 'shop', '11', 2]);
+});
+
+test('one run that cannot be read does not keep the others from being counted', async () => {
+  const { factory, got, said, reader } = costs();
+  for (const id of ['bad-1', 'flo-1']) { factory.start(id, 'acme-flow'); factory.call(id, 1); await reader.seen(id, 'shop'); }
+  factory.state.broken = 'bad-1';
+  await reader.check();
+  await reader.check();
+  assert.deepEqual([[...got.keys()], said], [['flo-1'], ['Run costs: a run could not be read from the factory (HTTP 500), so the cost of run bad-1 is not known yet']]);
+  factory.state.broken = '';
+  await reader.check();
+  assert.equal(got.get('bad-1')!.costUsd, 1);
+});
+
+test('a run in which nothing happens costs the factory one small read, and without a token nothing is kept', async () => {
+  const { clock, factory, reader } = costs();
+  factory.start('flo-1', 'acme-flow');
+  factory.call('flo-1', 1);
+  await reader.seen('flo-1', 'shop');
+  await reader.check();
+  clock.t += 10 * MIN;
+  await reader.check();
+  factory.state.reads.length = 0;
+  await reader.check();
+  assert.deepEqual(factory.state.reads.map((p) => p.split('?')[0]), ['/api/v1/ledger', '/api/v1/runs/flo-1']);
+
+  const dir = mkdtempSync(join(tmpdir(), 'no-token-'));
+  try {
+    const off = new FactoryCosts({ read: factory.read, canRead: () => false, agents, known: async () => null, record: async () => {}, dir });
+    await off.seen('flo-1', 'shop');
+    await off.check();
+    assert.equal(existsSync(join(dir, 'open-runs.json')), false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('what an agent says while a run is being read is not lost', async () => {
+  const { factory, got, reader } = costs();
+  factory.start('rev-1', 'acme-rev');
+  factory.call('rev-1', 1);
+  await reader.seen('rev-1', 'shop');
+  await Promise.all([reader.check(), reader.report('rev-1', { productId: 'shop', story: '11', round: 1 })]);
+  assert.deepEqual([got.get('rev-1')!.story, got.get('rev-1')!.round], ['11', 1]);
+});
+
+test('the factory\'s amount is the one in a run\'s row; what an agent said stays, and a guess gives way', async () => {
   const store = new RunCostStore();
   const row = { runId: 'r', productId: 'shop', chargedAt: 't', agent: 'rev' as const };
   await store.record({ ...row, costUsd: 9, story: '11', round: 1, phase: 7 });
-  await store.measure({ ...row, costUsd: 2, factory: 'so-far', phase: 8 });
+  await store.measure({ ...row, costUsd: 2, factory: 'so-far' }, { phase: 8, round: 5 });
   assert.deepEqual(store.listByProduct('shop').map((r) => [r.costUsd, r.story, r.round, r.phase]), [[2, '11', 1, 7]]);
   assert.equal((await store.record({ ...row, costUsd: 50 })).costUsd, 2, 'a later report changes no amount');
-  await store.record({ ...row, costUsd: 2, costCenter: 'CC', biller: 'b' });
-  assert.equal((await store.measure({ ...row, costUsd: 3, factory: 'final' })).costUsd, 2);
   assert.equal((await store.measure({ ...row, productId: 'other', costUsd: 3 })).productId, 'shop');
-  await store.measure({ ...row, runId: 's', costUsd: 1, factory: 'final' });
-  assert.deepEqual([(await store.record({ ...row, runId: 's', costUsd: 1, story: '12', round: 3 })).story, store.listByProduct('shop').length], ['12', 2], 'what it was for can still be said');
+  await store.record({ ...row, costUsd: 2, costCenter: 'CC', biller: 'b' });
+  const charged = await store.measure({ ...row, costUsd: 3, factory: 'final' });
+  assert.deepEqual([charged.costUsd, charged.costCenter], [3, 'CC']);
+
+  await store.measure({ ...row, runId: 's', costUsd: 1, factory: 'final' }, { phase: 7 });
+  assert.equal((await store.measure({ ...row, runId: 's', costUsd: 1, factory: 'final' }, { phase: 8 })).phase, 7, 'one guess is not replaced by another');
+  assert.equal((await store.describe('s', { phase: 8 }))!.phase, 8);
+  const said = (await store.describe('s', { story: '12', phase: 9, round: 3 }))!;
+  assert.deepEqual([said.story, said.phase, said.round, said.guessed], ['12', 8, 3, undefined], 'what was said first stays');
+  assert.equal(await store.describe('none', { phase: 1 }), null);
+  assert.equal(store.listByProduct('shop').length, 2);
 });
 
 test('in the portal: a cap stops new stories although Flo reports no cost, and each run is charged once', async () => {
@@ -241,7 +320,7 @@ test('in the portal: a cap stops new stories although Flo reports no cost, and e
     factory.call('rev-1', 5);
     const said = await as('flo-1', 'POST', '/api/runs/finish', { productId: 'shop', runId: 'rev-1', agent: 'rev', story: 11, costUsd: 400 });
     assert.deepEqual([said.status, said.body.note], [200, 'the portal reads what this run cost from the factory']);
-    await until('Rev\'s run counts', async () => await spent() === 9);
+    // No check is waited for: the report itself read the cost.
     const back = (await as('flo-1', 'POST', '/api/products/shop/stories/next-round', { story: 11, head_sha: 'a'.repeat(40) })).body;
     assert.equal(back.go, false);
     assert.match(back.reason, /^review round 1 of #11 cost \$5\.00/);
@@ -253,13 +332,30 @@ test('in the portal: a cap stops new stories although Flo reports no cost, and e
 
     assert.equal((await as('flo-1', 'POST', '/api/runs/finish', { productId: 'shop', runId: 'rev-1', agent: 'nobody' })).status, 400);
 
+    // Nobody can move a run to another product: not a person, and not an agent by mistake.
+    await registry.register({ name: 'Other', productId: 'other', repos: ['acme/other'], techLead: 'tl.lee', pm: 'pat.po' }, 1);
+    factory.start('cody-2', 'acme-cody', { by: 'flo-1' });
+    factory.call('cody-2', 1);
+    const mine = await fetch(`${base}/api/runs/finish`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ productId: 'other', runId: 'cody-2', phase: 99, costUsd: 0 }) });
+    assert.equal(mine.status, 403);
+    const moved = await as('flo-1', 'POST', '/api/runs/finish', { productId: 'other', runId: 'cody-2', agent: 'cody', phase: 99 });
+    assert.deepEqual([moved.status, moved.body.errors], [400, ['run cody-2 belongs to another product']]);
+    await until('it counts where it belongs', async () => await spent() === 11);
+
+    // Archie plans the next phase while this one goes on. The portal guessed this phase; Flo knows better.
+    factory.start('archie-1', 'acme-archie', { by: 'flo-1' });
+    factory.call('archie-1', 2);
+    await until('it is taken for this phase', async () => await spent() === 13);
+    assert.equal((await as('flo-1', 'POST', '/api/runs/finish', { productId: 'shop', runId: 'archie-1', agent: 'archie', phase: 8 })).status, 200);
+    assert.equal(await spent(), 11);
+
     // Each run is charged when it is settled.
     const charges = async () => (await (await fetch(`${base}/api/cost-centers/CC-100/charges`, { headers: { cookie } })).json() as { charges?: Array<{ runId: string; costUsd: number }> }).charges ?? [];
     assert.deepEqual(await charges(), []);
     for (const id of ['cody-1', 'rev-1']) factory.end(id, SETTLE_MS);
     await until('both are charged', async () => (await charges()).length === 2);
     assert.deepEqual((await charges()).map((c) => [c.runId, c.costUsd]).sort(), [['cody-1', 5], ['rev-1', 5]]);
-    assert.equal(await spent(), 10);
+    assert.equal(await spent(), 11);
     assert.deepEqual([...tokens], ['GET Bearer reader'], 'it only reads, with the portal\'s own token');
   } finally { server.closeAllConnections(); server.close(); gateway.close(); }
 });
