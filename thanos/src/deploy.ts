@@ -111,7 +111,7 @@ export async function deploy(input: DeployInput, exec: Exec = run): Promise<Depl
     : !dbReachable
       ? record('failed', url, { reason: 'the deployed build answers, but its health check does not report the database reachable', database: { engine: 'postgres', reachable: false } })
       : runningSha !== undefined && runningSha !== sha
-        ? record('failed', url, { reason: `the running build reports commit ${runningSha}, not the commit being deployed ${sha}`, database: { engine: 'postgres', reachable: true } })
+        ? record('failed', url, { reason: `the running build reports ${/^[0-9a-f]{40}$/.test(runningSha) ? 'commit ' + runningSha : 'something that is not a commit'}, not the commit being deployed ${sha}`, database: { engine: 'postgres', reachable: true } })
         : record('deployed', url, { database: { engine: 'postgres', reachable: true } });
   await writeDeployment(stateDir, r);
   return r;
