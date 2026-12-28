@@ -163,16 +163,19 @@ def _votes(arguments: dict) -> dict:
 
 
 def _epic_votes(arguments: dict) -> dict:
-    text = arguments.get("epic_text")
-    if not isinstance(text, str) or not text.strip():
-        raise InputError("epic_text is required: the exact text the jurors reviewed")
-    try:
-        sha = hash_epic_text(text)
-    except UnicodeEncodeError:
-        raise InputError("epic_text is not valid text") from None
+    text, sha, names = (arguments.get(k) for k in ("epic_text", "text_sha256", "sections"))
+    if text is None and isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha) and isinstance(names, list) and names and all(isinstance(n, str) and n.strip() for n in names):
+        pass  # A long epic does not fit in this call with the answers, so review_run_epic_jurors names what it read.
+    elif not isinstance(text, str) or not text.strip():
+        raise InputError("epic_text is required: the exact text the jurors reviewed. Or give text_sha256 and sections as review_run_epic_jurors returned them")
+    else:
+        try:
+            sha, names = hash_epic_text(text), sections(text)
+        except UnicodeEncodeError:
+            raise InputError("epic_text is not valid text") from None
     head = {"epic": _int(arguments.get("epic"), "epic", 1), "text_sha256": sha, "round": _int(arguments.get("round"), "round", 1)}
     # The contradiction rule is for pull requests (process/review-loop.md), so an epic round has no earlier findings to give.
-    out = _count(arguments, head, _reviews({**arguments, "changed_files": None}, names=sections(text)), epic_report)
+    out = _count(arguments, head, _reviews({**arguments, "changed_files": None}, names=names), epic_report)
     return {**out, "outcome": EPIC_OUTCOMES[out["outcome"]], "text_sha256": sha}
 
 
@@ -211,9 +214,12 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
         brief = lambda items: [{k: m[k] for k in ("id", "severity", "file", "line", "section", "rule", "change", "safe_placeholder", "open_question", "raised_by", "kept_by") if k in m} | ({"suggested_fix": m["suggested_fix"]} if "rule" in m and "change" not in m and "suggested_fix" in m else {}) for m in items]
         done = {**head, "outcome": outcome, "kind": kind, "send_backs": send_backs, "max_retry_loops": config["max_retry_loops"], **({"short": True} if short else {})}
         why = {"reason": reason} if reason else {}
+        # The next round's jurors check these, so they need the words too.
+        cut = lambda said, most: _cut(said, most) if short else said
+        kept_full = [{**k, **{t: cut(m[t], most) for t, most in (("finding", 250), ("suggested_fix", 100)) if t in m}} for k, m in zip(brief(kept), kept)]
         if late is None:
             text = write(done, reviews, list(merged), list(ballots), reason)
-            return {"outcome": outcome, "kind": kind, "send_backs": send_backs, "kept": brief(kept), "open_questions": brief(questions),
+            return {"outcome": outcome, "kind": kind, "send_backs": send_backs, "kept": kept_full, "open_questions": brief(questions),
                     "late_blockers": sum(len(r["late_blockers"]) for r in reviews), "report": text, **why}
         carried = carried_questions(earlier[1], list(merged))
         # One that the tally made an owner question is on that list instead, and holds nothing (process/review-loop.md).
@@ -223,9 +229,6 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
         lost = {m["id"] for m in merged if m.get("late") and len(m["kept_by"]) < need} if outcome != "review_error" and late_needs_vote(config, prior) else set()
         shown = [{**f, "open": False, "dropped": True} if f["id"] in lost else f for f in every_late if f["id"] not in questioned]
         text = write(done, reviews, list(merged), list(ballots), reason, shown, carried)
-        # The next round's jurors check these, so they need the words too.
-        cut = lambda said, most: _cut(said, most) if short else said
-        kept_full = [{**k, **{t: cut(m[t], most) for t, most in (("finding", 250), ("suggested_fix", 100)) if t in m}} for k, m in zip(brief(kept), kept)]
         asked = [{**q, "finding": m["finding"]} for q, m in zip(brief(questions), questions)]
         return {"outcome": outcome, "kind": kind, "send_backs": send_backs, "kept": kept_full, "open_questions": asked + carried,
                 "late_blockers": shown, "report": text, **why}
@@ -357,7 +360,9 @@ def tools() -> list[dict]:
                 "type": "object",
                 "properties": {
                     "epic": {"type": "integer", "minimum": 1, "description": "The epic's issue number."},
-                    "epic_text": {"type": "string", "description": "The exact epic text the jurors reviewed."},
+                    "epic_text": {"type": "string", "description": "The exact epic text the jurors reviewed. Not needed with text_sha256 and sections."},
+                    "text_sha256": {"type": "string", "description": "From review_run_epic_jurors, unchanged, with sections: which text was reviewed."},
+                    "sections": {"type": "array", "items": {"type": "string"}, "description": "From review_run_epic_jurors, unchanged: the sections of that text."},
                     "round": {"type": "integer", "minimum": 1},
                     "config_version": {"type": "integer", "minimum": 0},
                     "prior_send_backs": PRIOR,
@@ -366,7 +371,7 @@ def tools() -> list[dict]:
                     "ballots": BALLOTS,
                     "config": CONFIG,
                 },
-                "required": ["epic", "epic_text", "round", "reviews"],
+                "required": ["epic", "round", "reviews"],
             },
             "handler": lambda a, c: _answer(_epic_votes, a),
         },

@@ -755,6 +755,47 @@ def _protect_default_branch(repo: str) -> dict:
 
 # --- commit_sdlc_yaml ---------------------------------------------------------------------------------------------
 
+#: test_command as the portal's file, a person or this tool may write it. Two files that differ only there are the same.
+TEST_COMMAND = re.compile(r"^test_command[ \t]*:.*(?:\n|\Z)", re.MULTILINE)
+ABOUT_TESTS = re.compile(r"^(?:# *)?test_command[ \t]*:.*(?:\n|\Z)", re.MULTILINE)
+NO_TEST_COMMAND = ("sdlc.yaml sets no test_command, because the repo does not show one clear way to run its tests. When it has tests, add one line to "
+                   "sdlc.yaml on the default branch, for example `test_command: npm test`. Cody's self-check runs it before review; until then Cody names the command.")
+
+
+def _test_command(repo: str, ref: str) -> str:
+    """The one command the repo's own files say its tests run with, or "" when they name none or more than one."""
+    def said(name: str) -> str:
+        status, body = _request("GET", f"/repos/{repo}/contents/{name}{ref}")
+        try:
+            return base64.b64decode(str(body.get("content") or "")).decode("utf-8") if status == 200 and isinstance(body, dict) else ""
+        except (ValueError, UnicodeDecodeError):
+            return ""
+
+    try:
+        status, listed = _request("GET", f"/repos/{repo}/contents/{ref}")
+        names = {str(f.get("name")) for f in listed if isinstance(f, dict)} if status == 200 and isinstance(listed, list) else set()
+        found = []
+        if "package.json" in names:
+            try:
+                script = json.loads(said("package.json"))["scripts"]["test"]
+            except (ValueError, KeyError, TypeError, RecursionError):
+                script = ""
+            # npm init writes a test script that only fails.
+            if isinstance(script, str) and script.strip() and "no test specified" not in script:
+                found.append("npm test")
+        if "Makefile" in names and re.search(r"^test[ \t]*:(?!=)", said("Makefile"), re.MULTILINE):
+            found.append("make test")
+        # With these the tests run in an environment of the tool, which plain python3 does not have.
+        if names & {"uv.lock", "poetry.lock", "pdm.lock", "Pipfile"}:
+            return ""
+        if "pytest.ini" in names or ("pyproject.toml" in names and "[tool.pytest" in said("pyproject.toml")):
+            found.append("python3 -m pytest")
+        found += [command for name, command in (("go.mod", "go test ./..."), ("Cargo.toml", "cargo test")) if name in names]
+        return found[0] if len(found) == 1 else ""
+    except GitHubError:
+        return ""
+
+
 def _commit_sdlc(arguments: dict, context: dict) -> str:
     repo = str(arguments.get("repo") or "").strip()
     branch = str(arguments.get("branch") or "").strip()
@@ -802,6 +843,16 @@ def _commit_sdlc(arguments: dict, context: dict) -> str:
             return _fail("branch_not_found", f"{repo} has no branch {branch}" + (f" (its default branch is {have})" if have else "") +
                          f", so {SDLC_PATH} was not committed. Set the base branch in fleet configuration, or create {branch}, then start Flo again.", got)
 
+    named = TEST_COMMAND.search(content)
+    detected = "" if named else _test_command(repo, ref)
+    if detected:
+        content += f"test_command: {detected}\n"
+
+    def tests(text: str) -> dict:
+        line = TEST_COMMAND.search(text)
+        value = line.group(0).partition(":")[2].strip() if line else ""
+        return {"test_command": value} if value else {"test_command": None, "test_command_note": NO_TEST_COMMAND}
+
     while True:
         status, current = _request("GET", path + ref)
         if status == 200 and isinstance(current, dict):
@@ -809,11 +860,11 @@ def _commit_sdlc(arguments: dict, context: dict) -> str:
                 existing = base64.b64decode(str(current.get("content") or "")).decode("utf-8")
             except (ValueError, UnicodeDecodeError):
                 existing = None
-            if existing == content:
+            if existing is not None and ABOUT_TESTS.sub("", existing) == ABOUT_TESTS.sub("", content):
                 q = f"?path={SDLC_PATH}&per_page=1" + (f"&sha={urllib.parse.quote(branch, safe='')}" if branch else "")
                 got, commits = _request("GET", f"/repos/{repo}/commits{q}")
                 commit = commits[0].get("sha") if got == 200 and isinstance(commits, list) and commits and isinstance(commits[0], dict) else ""
-                return _ok(unchanged=True, repo=repo, branch=branch or None, path=SDLC_PATH, commit=commit or "", blob=current.get("sha") or "",
+                return _ok(unchanged=True, repo=repo, branch=branch or None, path=SDLC_PATH, commit=commit or "", blob=current.get("sha") or "", **tests(existing),
                            **_finish_repo(repo, made, arguments.get("protect_existing") is True))
             # Never overwrite an sdlc.yaml someone else wrote.
             return _fail("sdlc_yaml_exists", f"{repo} already has a different {SDLC_PATH}{' on ' + branch if branch else ''}, so Flo did not overwrite it. "
@@ -833,7 +884,7 @@ def _commit_sdlc(arguments: dict, context: dict) -> str:
             blob = (written.get("content") or {}).get("sha") or ""
             if not commit:
                 return _fail("github_failed", f"GitHub wrote {SDLC_PATH} to {repo} but did not return the commit.", put)
-            return _ok(unchanged=False, repo=repo, branch=branch or None, path=SDLC_PATH, commit=commit, blob=blob,
+            return _ok(unchanged=False, repo=repo, branch=branch or None, path=SDLC_PATH, commit=commit, blob=blob, **tests(content),
                        **_finish_repo(repo, made, arguments.get("protect_existing") is True))
         if put in (404, 409, 422) and waits:
             # 404/409: a repo just made from a template is not ready yet. 422: the file appeared meanwhile; read again.
@@ -933,7 +984,7 @@ def tools() -> list[dict]:
         },
         {
             "name": "commit_sdlc_yaml",
-            "description": "Commit the exact sdlc.yaml text the portal gave to the repo's sdlc.yaml. In a repo Flo created, then add a starter workflow and protect the default branch with a ruleset. Replaces __board__ with board. An identical file is left alone and its commit returned; a different existing sdlc.yaml is never overwritten. protection says whether the branch is protected, and why not.",
+            "description": "Commit the exact sdlc.yaml text the portal gave to the repo's sdlc.yaml. In a repo Flo created, then add a starter workflow and protect the default branch with a ruleset. Replaces __board__ with board, and adds test_command when the repo's files show one clear way to run its tests; when test_command is null, pass on test_command_note. An identical file is left alone and its commit returned; a different existing sdlc.yaml is never overwritten. protection says whether the branch is protected, and why not.",
             "parameters": {
                 "type": "object",
                 "properties": {

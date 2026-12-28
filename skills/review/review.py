@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 
 import fleet_attempts
+import epic_jurors
 import jurors
 import pin_check
 import portal_record
@@ -88,6 +89,12 @@ def run_jurors(arguments: dict, context: dict) -> str:
     return answer(lambda: jurors.run(given.pop("repo", None), given.pop("pr", None), **given), dry=is_dry(arguments, context), plan={k: given.get(k) for k in ("repo", "pr")})
 
 
+def run_epic_jurors(arguments: dict, context: dict) -> str:
+    keys = ("repo", "epic", "stage", "map_text", "previous_text", "previous_map_text", "previous_kept", "voter_list", "text_sha256", "config")
+    given = {k: arguments[k] for k in keys if arguments.get(k) is not None}
+    return answer(lambda: epic_jurors.run(given.pop("repo", None), given.pop("epic", None), **given), dry=is_dry(arguments, context), plan={k: given.get(k) for k in ("repo", "epic")})
+
+
 def tools() -> list[dict]:
     return [
         {
@@ -114,6 +121,28 @@ def tools() -> list[dict]:
                 "required": ["repo", "pr"],
             },
             "handler": run_jurors,
+        },
+        {
+            "name": "review_run_epic_jurors",
+            "description": "review_run_jurors for an epic: runs one pass of a round on the epic's text with every juror at the same time and the same time limit. Reads the text, the rounds before and the failed attempts from the epic on GitHub. Starts nobody when the epic is held (epic_held), when its text does not fit (needs_split) or when only nits are left to vote on. Pass 1 returns reviews for tally_merge_reviews and tally_epic_votes, pass 2 (stage vote) returns ballots. Give tally_epic_votes text_sha256, sections, round and prior_send_backs as returned. Give it also the reviews or ballots of every other outcome that has them, and post its report: it is a failed attempt. Call it only for an epic that is ready for review.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "repo": {"type": "string", "description": "owner/name of the repo that holds the epic."},
+                    "epic": {"type": "integer", "minimum": 1, "description": "The epic's issue number."},
+                    "stage": {"type": "string", "enum": ["review", "vote"], "description": "review (pass 1, the default) or vote (pass 2)."},
+                    "map_text": {"type": "string", "description": "The epic map's text, for both passes."},
+                    "previous_text": {"type": "string", "description": "Pass 1 from round 2 on: the epic text of the last round. Without it every section counts as changed."},
+                    "previous_map_text": {"type": "string", "description": "Pass 1 from round 2 on, with map_text: the map's text of the last round. Unless it is the same as map_text, every section counts as changed."},
+                    "previous_kept": {"type": "array", "items": {"type": "object"}, "description": "Pass 1, required from round 2 on: the kept list of the last round."},
+                    "voter_list": {"type": "array", "items": {"type": "object"}, "description": "Pass 2: voter_list from tally_merge_reviews, unchanged."},
+                    "text_sha256": {"type": "string", "description": "Pass 2: the text_sha256 pass 1 returned."},
+                    "config": {"type": "object", "description": "The product's resolved review settings: juror_count, juror_timeout_seconds, require_distinct_juror_models, max_retry_loops."},
+                    "dryRun": {"type": "boolean"},
+                },
+                "required": ["repo", "epic"],
+            },
+            "handler": run_epic_jurors,
         },
         {
             "name": "review_check_findings",

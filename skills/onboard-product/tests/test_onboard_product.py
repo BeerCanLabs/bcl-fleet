@@ -46,6 +46,7 @@ class FakeGitHub:
         self.rulesets = {}  # full name -> list of ruleset bodies
         self.refuse_ruleset = None  # (status, message) to answer POST /repos/{repo}/rulesets with
         self.ignore_rulesets = False  # accept a ruleset and never apply it
+        self.tree = {}  # full name -> {file name: text} at the root of the repo
         self.workflows = {}  # full name -> {file name: text}
         self.refuse_workflow = None  # status to answer a workflow PUT with
         self.issues = {}  # full name -> issues, newest first
@@ -127,6 +128,10 @@ class FakeGitHub:
             repo = self.add_repo(full, size=5, default_branch=src["default_branch"])
             self.not_ready[full] = self.generate_delay
             return 201, repo
+        m = re.match(r"^/repos/([^/]+/[^/]+)/contents/([^/]*)$", path)
+        if method == "GET" and m and m.group(1) in self.tree and m.group(2) in ("", *self.tree[m.group(1)]):
+            files = self.tree[m.group(1)]
+            return 200, {"content": base64.b64encode(files[m.group(2)].encode()).decode()} if m.group(2) else [{"name": n} for n in files]
         m = re.match(r"^/repos/([^/]+/[^/]+)/branches/([^/]+)$", path)
         if method == "GET" and m:
             repo = self.repos.get(m.group(1))
@@ -456,6 +461,24 @@ class OnboardProductSkillTest(unittest.TestCase):
         put = next(c for c in self.gh.calls if c["method"] == "PUT")
         self.assertNotIn("sha", put["body"])
         self.assertEqual(put["body"]["branch"], "main")
+
+    def test_the_test_command_comes_from_the_repo_or_is_asked_for(self):
+        node = lambda script: {"package.json": json.dumps({"scripts": {"test": script}})}
+        cases = (({}, None), (node("vitest run"), "npm test"), (node('echo "Error: no test specified" && exit 1'), None), ({"package.json": "{"}, None), ({"Makefile": "all:\n\ntest: all\n\tx\n"}, "make test"),
+                 ({"Makefile": "test := x\n"}, None), ({"pyproject.toml": "[tool.pytest.ini_options]\n"}, "python3 -m pytest"), ({"pyproject.toml": "[tool.pytest.ini_options]\n", "uv.lock": ""}, None), ({"package.json": "[" * 100_000}, None), ({"go.mod": "module x"}, "go test ./..."), ({"Cargo.toml": ""}, "cargo test"),
+                 ({**node("jest"), "go.mod": "module x"}, None))
+        for n, (files, want) in enumerate(cases):
+            with self.subTest(files):
+                repo = f"acme/widgets-{n}"
+                self.gh.add_repo(repo, made=True)
+                self.gh.tree[repo] = files
+                given = {"repo": repo, "branch": "main", "content": "# test_command: say it here\na: 1\n", "message": "m"}
+                out = call("commit_sdlc_yaml", **given)
+                self.assertEqual((out["ok"], out["test_command"], "test_command: npm test" in out.get("test_command_note", "")), (True, want, want is None))
+                self.assertEqual(self.gh.files[(repo, "main")][0], given["content"] + (f"test_command: {want}\n" if want else ""))
+                self.gh.files[(repo, "main")] = ("a: 1\ntest_command: ./check.sh\n", "b" * 40)
+                again = call("commit_sdlc_yaml", **given)
+                self.assertEqual((again["unchanged"], again["test_command"]), (True, "./check.sh"), "what a person set stays")
 
     def test_identical_content_is_a_no_op_and_a_different_sdlc_yaml_is_never_overwritten(self):
         self.gh.add_repo("acme/acme-widgets", made=True)

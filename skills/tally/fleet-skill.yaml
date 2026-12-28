@@ -1,5 +1,5 @@
 id: tally
-version: 0.5.0
+version: 0.6.0
 summary: Merge juror findings without adding or dropping one, then tally pass 2 keep/drop votes into the verdict record.
 needs:
   access: {}
@@ -9,7 +9,7 @@ tools:
   # What an agent calls. Both merge the same reviews with the same code, so the list voted on is the list counted.
   tally_merge_reviews: { inputs: { required: [reviews], optional: [groups, changed_files, head_sha, prior_send_backs, prior_late_blockers, accepted_late_blockers, config] }, outputs: { required: [ok, voter_list, sources] } }
   tally_votes:         { inputs: { required: [pr, head_sha, round, reviews], optional: [groups, changed_files, ballots, previous_kept, prior_open_questions, prior_late_blockers, accepted_late_blockers, prior_send_backs, config_version, config] }, outputs: { required: [ok, outcome, kind, send_backs, kept, open_questions, late_blockers, report] } }
-  tally_epic_votes:    { inputs: { required: [epic, epic_text, round, reviews], optional: [groups, ballots, prior_send_backs, config_version, config] }, outputs: { required: [ok, outcome, kind, send_backs, kept, open_questions, late_blockers, text_sha256, report] } }
+  tally_epic_votes:    { inputs: { required: [epic, round, reviews], optional: [epic_text, text_sha256, sections, groups, ballots, prior_send_backs, config_version, config] }, outputs: { required: [ok, outcome, kind, send_backs, kept, open_questions, late_blockers, text_sha256, report] } }
 actions:
   merge:
     inputs:
