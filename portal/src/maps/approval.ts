@@ -19,6 +19,8 @@ export interface MapApproval {
   approvedBy?: string;
   role?: string;
   approvedAt?: string;
+  /** The approved map itself, only when it is approved: Flo's tool saves it in the repo, and Archie's compares it with the file there. */
+  data?: unknown;
 }
 
 /** `revisions`: every stored revision of the map, oldest first. */
@@ -35,5 +37,5 @@ export function mapApproval(productId: string, map: string, lock: MapLock | null
   if (!lock) return no('The team has not approved this map on its page yet.');
   if (!shown || (lock.contentHash !== undefined && lock.contentHash !== about.contentHash)) return no('The stored map is not the one the team approved.');
   if (current!.revision !== lock.revision) return no(`The team approved revision ${lock.revision}, and there is a newer one, ${current!.revision}.`);
-  return { ...about, approved: true, approvedBy: lock.approvedBy, role: lock.role, approvedAt: lock.lockedAt };
+  return { ...about, approved: true, approvedBy: lock.approvedBy, role: lock.role, approvedAt: lock.lockedAt, data };
 }

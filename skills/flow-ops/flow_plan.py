@@ -26,17 +26,9 @@ PRODUCT_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 
 # --- the map ------------------------------------------------------------------------------------------------------
 
-def _as_data(said: str) -> dict | None:
-    """The data of a map file. None for YAML that is not also JSON: a skill has no reader for that."""
-    try:
-        return rec(json.loads(said)) or None
-    except ValueError:
-        return None
-
-
 def _version(said: str) -> int:
     """The version a map file names; 0 when it cannot be read."""
-    data = _as_data(said)
+    data = epic_maps.as_data(said)
     named = re.search(r"(?m)^version:[ \t]*['\"]?(\d{1,9})\b", said) if data is None else None
     return int(data["version"]) if data and str(data.get("version")).isdigit() else int(named.group(1)) if named else 0
 
@@ -51,35 +43,56 @@ def _done(write, good: tuple[int, ...], what: str) -> dict:
     return made
 
 
-def save_map(repo, epic, data=None, part=None, parts=None) -> dict:
+def _branch(repo: str, name: str) -> tuple[str, bool]:
+    """(a branch no pull request used before, whether it is there). One of a merged pull request has nothing left to merge."""
+    for n in range(1, 100):
+        branch = name if n == 1 else f"{name}-{n}"
+        if read(f"/repos/{repo}/git/ref/heads/{segment(branch)}", (404,)) is None:
+            return branch, False
+        if not records(read(f"/repos/{repo}/pulls?state=all&per_page=1&head={segment(repo.split('/')[0])}:{segment(branch)}")):
+            return branch, True
+    raise GateReadError("map_not_saved", f"{repo} has too many branches named {name}. A person has to delete the merged ones.")
+
+
+def save_map(repo, epic, data=None, part=None, parts=None, product=None, map_id=None) -> dict:
     """Puts the map on a branch with a pull request, which Rev reviews and the merge gate decides like any other."""
     repo, epic = checked(repo, epic)
+    ids = epic_maps.portal_ids(product, map_id)
+    if ids and data is not None:
+        raise GateReadError("input_invalid", "with product_id and map_id leave map out: the tool reads the approved map in the Product Portal itself")
+    if ids:
+        epic_maps.note_portal(repo, epic, ids)
     if data is not None:
         made = epic_maps.hand_over(repo, epic, data, part or 1, parts or 1)
         if (part or 1) != (parts or 1):
             return {"saved": False, **made}
-    shape, data = epic_maps.handed(repo, epic)
+    shape, data, ids = epic_maps.handed(repo, epic)
+    if not ids and shape["file"].endswith(".json") and (known := epic_maps.from_portal(repo, epic)):
+        raise GateReadError("epic_unapproved", f"the map of this epic comes from the Product Portal ({known['map']} of the product {known['product']}), and the last one handed over on GitHub was not approved there. Give product_id and map_id of the map that is approved.")
     default = epic_maps.default_branch(repo)
     there = epic_maps.map_file(repo, epic, default)
     if there:
-        was = _as_data(there[1])
+        was = epic_maps.as_data(there[1])
         if was == data:
             return {"saved": True, "already": True, "version": shape["version"], "path": there[0]}
-        if there[0] != shape["file"]:
+        # The approved map takes the place of whatever is there. It is locked, so nobody can raise its version or give it another format.
+        if there[0] != shape["file"] and not ids:
             raise GateReadError("map_invalid", f"the map of this epic is in {there[0]}, so the new version keeps that format")
-        if _version(there[1]) >= shape["version"]:
+        if _version(there[1]) >= shape["version"] and not ids:
             raise GateReadError("map_version_not_raised", f"version {_version(there[1])} is on {default} already; a changed map needs a higher one")
     start = f"fleet/epic-map-{epic}-v"
     mine = [p for p in read_all(f"/repos/{repo}/pulls") if text(rec(p.get("head")).get("ref")).startswith(start) and rec(rec(p.get("head")).get("repo")).get("full_name", "").lower() == repo.lower() and trusted(repo, p)]
-    branch = text(rec(mine[0]["head"]).get("ref")) if mine else f"{start}{shape['version']}"
-    if not mine and read(f"/repos/{repo}/git/ref/heads/{segment(branch)}", (404,)) is None:
+    branch, there_is = (text(rec(mine[0]["head"]).get("ref")), True) if mine else _branch(repo, f"{start}{shape['version']}{'-' + ids['map'] if ids else ''}")
+    if not there_is:
         head = text(rec(rec(read(f"/repos/{repo}/git/ref/heads/{segment(default)}")).get("object")).get("sha"))
         _done(lambda: send("POST", f"/repos/{repo}/git/refs", {"ref": f"refs/heads/{branch}", "sha": head}), (201,), "the branch of the map")
     file, wanted = rec(read(f"/repos/{repo}/contents/{shape['file']}?ref={segment(branch)}", (404,))), epic_maps.file_text(data)
     old = base64.b64decode(text(file.get("content"))).decode("utf-8", errors="replace") if file else None
     if old is not None and old != wanted and not (there and old == there[1]):
         maps, taken_over = epic_maps.known(repo, epic)
-        if _as_data(old) not in maps and digest(old) not in taken_over:
+        if epic_maps.as_data(old) not in maps and digest(old) not in taken_over:
+            if ids:
+                raise GateReadError("map_changed_by_someone", f"someone changed {shape['file']} on the branch {branch}, and the approved map cannot take a change. Ask them to undo it, or to have a new map drawn and approved in the Product Portal, with an epic.id of its own, because the approved one is locked.")
             raise GateReadError("map_changed_by_someone", f"someone changed {shape['file']} on the branch {branch}. Archie reads it there (plan_ops_read_file with branch), takes the change over, and hands the map over again with a higher version and replaces_sha256.")
     if old != wanted:
         body = {"message": f"Epic map of #{epic}, version {shape['version']}", "content": base64.b64encode(wanted.encode("utf-8")).decode("ascii"), "branch": branch, **({"sha": file["sha"]} if file else {})}
@@ -100,19 +113,23 @@ def save_map(repo, epic, data=None, part=None, parts=None) -> dict:
 
 
 def show_map(repo, epic, take_back=None) -> dict:
-    """Shows the map that is on the default branch, and keeps the label true: approved counts for the version that was shown."""
+    """Shows the map that is on the default branch. A new-format map (.json) is approved in the Product Portal alone, so no label is touched
+    for it. For an old one it keeps the label true: approved counts for the version that was shown."""
     repo, epic = checked(repo, epic)
     default = epic_maps.default_branch(repo)
     there = epic_maps.map_file(repo, epic, default)
     if there is None:
         raise GateReadError("map_not_on_default_branch", f"{default} has no map for epic #{epic}; save it with flow_ops_save_map and merge its pull request first")
     path, said = there
-    sha, data = digest(said), _as_data(said)
+    sha, data = digest(said), epic_maps.as_data(said)
     shape = epic_maps.view(data, epic) if data else None
-    out: dict = {"path": path, "posted": False}
+    in_portal = path.endswith(".json")
+    out: dict = {"path": path, "posted": False, "approved_in": "portal" if in_portal else "label"}
 
     def settle(force: bool = False) -> bool:
         """Takes an approval off that is not for this map. True when a valid one stands."""
+        if in_portal:
+            return False
         if not force and epic_maps.approved(repo, epic, said):
             return True
         if set_label(repo, epic, APPROVED, False):
@@ -122,12 +139,14 @@ def show_map(repo, epic, take_back=None) -> dict:
     valid = settle(take_back is True)
     if epic_maps.shown(repo, epic)[0] != sha:
         commit = text(rec((records(read(f"/repos/{repo}/commits?path={path}&sha={segment(default)}&per_page=1")) or [{}])[0]).get("sha"))
+        how = "on its page in the Product Portal (one that has no page there has to be drawn there first)" if in_portal else f"with the label `{APPROVED}`"
         words = (f"The epic map on {default}: [its file at this commit](https://github.com/{repo}/blob/{commit}/{path}). When Rev's review of the epic is clean, a person of the product team approves the map "
-                 f"with the label `{APPROVED}`. An approval counts for this version only.\n\n{epic_maps.as_text(shape) if shape else ''}")
+                 f"{how}. An approval counts for this version only.\n\n{epic_maps.as_text(shape) if shape else ''}")
         out.update(posted=True, commit=commit, **comment(repo, epic, with_marker(words.rstrip(), format_marker(SHOWN, {"v": 1, "epic": epic, "sha256": sha, "commit": commit}))))
         valid = settle()  # one that came while this was posted is for the map before
-    set_label(repo, epic, PROPOSED, not valid)
-    out["label"] = APPROVED if valid else PROPOSED
+    if not in_portal:
+        set_label(repo, epic, PROPOSED, not valid)
+        out["label"] = APPROVED if valid else PROPOSED
     if shape:
         out["version"] = shape["version"]
         slices = [{k: s[k] for k in ("id", "demo", "name", "phase", "demo_line", "stories", "after")} for s in shape["slices"]]
