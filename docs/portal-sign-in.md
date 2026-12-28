@@ -116,7 +116,8 @@ A request above that is answered 429 `too_many_requests` and is not carried out.
 say in how many seconds to try again; a page says the same in words. A refused request is not counted. Signing in, the health
 check and static files are not limited. The limits are in memory, for each running portal, so a restart starts them afresh.
 They are far above what the portal's own pages and the fleet's agents use. Small-work requests that nobody has sized yet are
-limited too ([process/small-work.md](../process/small-work.md)).
+limited too, to 200 for each person, so that one person cannot flood triage. Requests that have been sized have no limit
+([process/small-work.md](../process/small-work.md)).
 
 Code: `portal/src/fair-use.ts`. Tests: `portal/test/fair-use.test.ts`.
 

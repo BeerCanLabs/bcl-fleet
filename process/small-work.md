@@ -43,8 +43,7 @@ After the product is recorded, Archie checks whether the request fits one story.
    backlog**. Grooming is how that work is broken into stories ([phase-breakdown.md](phase-breakdown.md)).
 6. If the size assessment is missing or invalid, the size check records nothing new and the request stays
    `triaged` in the backlog (`size_invalid`). Work does not start.
-7. There is no cap on how many single-story requests may be in the backlog at once. Only requests nobody has sized yet are
-   limited, to 200 for each person, so that one person cannot flood triage.
+7. There is no cap on how many single-story requests may be in the backlog at once.
 
 The size check does not start the work.
 
