@@ -496,6 +496,28 @@ cases('an existing repo that is shown to be the team\'s is looked at in the same
   }
 });
 
+cases('a second repo of a product is looked at together with the first, and a check that fails changes nothing that was known', ANY, async (w) => {
+  w.theirs('acme/one');
+  await w.save('pat', { name: 'Two', kind: 'existing', repos: ['acme/one'], pm: 'user:pat', techLead: 'user:pat' });
+  w.post(await codeFor(w, 'pat', 'two'), 'a-writer', 'acme/one');
+  await w.say('pat', { action: 'check' }, 'two');
+  assert.deepEqual((await w.look('two')).product.branchLook?.repos, ['acme/one']);
+  await w.registry.recordRepo('two', { reposToProve: ['acme/two'] });
+  w.theirs('acme/two');
+  w.hub.repos['acme/two']!.rules = [{ type: 'pull_request', parameters: { required_approving_review_count: 1, dismiss_stale_reviews_on_push: true } }];
+  const known = (await w.look('two')).product.branchLook;
+  assert.equal(known?.protected, false);
+  const code = await codeFor(w, 'pat', 'two');
+  await w.say('pat', { action: 'check' }, 'two');
+  assert.deepEqual((await w.look('two')).product.branchLook, known, 'nobody posted the code yet');
+  w.post(code, 'a-writer', 'acme/two');
+  await w.say('pat', { action: 'check' }, 'two');
+  const { product } = await w.look('two');
+  assert.deepEqual([product.repos, product.branchLook?.protected, product.branchLook?.repos], [['acme/one', 'acme/two'], false, ['acme/one', 'acme/two']]);
+  assert.match(product.flowRun!.progress, /The default branch of acme\/one is not protected/);
+  assert.doesNotMatch(product.flowRun!.progress, /did not say/);
+});
+
 cases('a yes to protecting an existing repo waits until the repo is proven, for a fleet admin too', ANY, async (w) => {
   w.theirs('acme/old-shop');
   const saved = await w.save('boss', { name: 'Old Shop', kind: 'existing', repos: ['acme/old-shop'], pm: 'user:boss', techLead: 'user:pat', protectBranch: true });

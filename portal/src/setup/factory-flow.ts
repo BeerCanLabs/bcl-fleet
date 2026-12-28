@@ -396,8 +396,8 @@ export class FactoryFlowRunner implements FlowRunner {
     const ownershipBy = code ? { ownershipBy: by } : {};
     const saidYes = p.branchProtectionYes && sameRepo(p.branchProtectionYes.repo, repo) && ownership ? p.branchProtectionYes : undefined;
     const yes = p.kind === 'existing' ? saidYes : undefined;
-    // A repo that is only now shown to be the team's is looked at in the same run; it is not in p.repos yet.
-    const look = p.kind !== 'existing' || yes ? undefined : asked ? branchCheckFor({ ...p, repos: [asked] }) : input.proveOwnership ? undefined : branchCheckFor(p);
+    // A repo that is only now shown to be the team's is looked at in the same run, with the ones registered before.
+    const look = p.kind !== 'existing' || yes ? undefined : asked ? branchCheckFor({ ...p, repos: [...p.repos, asked] }) : input.proveOwnership ? undefined : branchCheckFor(p);
     const payload = {
       event: { type: 'product-saved', product: p.productId },
       source: 'product-portal',
@@ -658,7 +658,8 @@ export class FactoryFlowRunner implements FlowRunner {
     }
     if (record.onboarding?.branchCheck && next.state === 'succeeded') return this.withoutCode(await this.finishBranchCheck(next));
     // What she saw counts, however the rest of the run ended; without an answer the earlier one is no longer sure.
-    if (record.onboarding?.branchCheck && next.state === 'failed') {
+    // A run that was to check a repo first may have stopped there, so its silence says nothing.
+    if (record.onboarding?.branchCheck && !record.onboarding.checksRepo && next.state === 'failed') {
       return this.withoutCode(await this.finishBranchCheck({ ...next, onboarding: { ...next.onboarding, report: onboardingReport(run.result) } }));
     }
     if (record.purpose === 'onboarding' && product?.branchProtectionYes && next.state === 'succeeded') return this.finishProtection(product, next);
