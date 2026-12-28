@@ -38,7 +38,7 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 ## flow-ops
 
 - GitHub reads: `GET /repos/{}`, `GET /repos/{}/branches/{}`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/commits`, `GET /repos/{}/commits/{}/check-runs`, `GET /repos/{}/commits/{}/status`, `GET /repos/{}/compare/{}...{}`, `GET /repos/{}/contents/sdlc.yaml`, `GET /repos/{}/contents/{}`, `GET /repos/{}/git/ref/heads/{}`, `GET /repos/{}/issues`, `GET /repos/{}/issues/{}`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`, `GET /repos/{}/pulls`, `GET /repos/{}/pulls/{}`, `GET /repos/{}/pulls/{}/files`, `GET /repos/{}/pulls/{}/reviews`, `GET /repos/{}/rules/branches/{}`
-- GitHub writes: `DELETE /repos/{}/issues/{}/labels/{}`, `PATCH /repos/{}/issues/{}`, `POST /repos/{}/git/refs`, `POST /repos/{}/issues`, `POST /repos/{}/issues/{}/comments`, `POST /repos/{}/issues/{}/labels`, `POST /repos/{}/pulls`, `PUT /repos/{}/contents/docs/epic-maps/epic-{}.json`, `PUT /repos/{}/contents/docs/epic-maps/epic-{}.yaml`, `PUT /repos/{}/pulls/{}/merge`
+- GitHub writes: `DELETE /repos/{}/issues/{}/labels/{}`, `PATCH /repos/{}/issues/{}`, `PATCH /repos/{}/pulls/{}`, `POST /repos/{}/git/refs`, `POST /repos/{}/issues`, `POST /repos/{}/issues/{}/comments`, `POST /repos/{}/issues/{}/labels`, `POST /repos/{}/pulls`, `PUT /repos/{}/contents/docs/epic-maps/epic-{}.json`, `PUT /repos/{}/contents/docs/epic-maps/epic-{}.yaml`, `PUT /repos/{}/pulls/{}/merge`
 - GraphQL queries: `organization.projectV2`, `repository.issue`
 - GraphQL mutations: `addProjectV2ItemById`, `updateProjectV2ItemFieldValue`
 - Product Portal, tools: `POST /api/products/{}/ready`
@@ -54,8 +54,8 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 
 ## plan-ops
 
-- GitHub reads: `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/contents/{}`, `GET /repos/{}/issues`, `GET /repos/{}/issues/{}`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`
-- GitHub writes: `PATCH /repos/{}/issues/{}`, `POST /repos/{}/issues`, `POST /repos/{}/issues/{}/comments`
+- GitHub reads: `GET /repos/{}`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/contents/{}`, `GET /repos/{}/issues`, `GET /repos/{}/issues/{}`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`
+- GitHub writes: `DELETE /repos/{}/issues/{}/labels/{}`, `PATCH /repos/{}/issues/{}`, `POST /repos/{}/issues`, `POST /repos/{}/issues/{}/comments`, `POST /repos/{}/issues/{}/labels`
 - GitHub permissions the tools need: `contents: read`, `issues: write`, `metadata: read`
 
 ## qa
@@ -131,7 +131,7 @@ In the actions of `self-check`, with what every agent reads in `rules`.
 - `POST /repos/{}/pulls` (pull_requests: write): a draft pull request on the first push ([workflow.md](../process/workflow.md))
 - `PATCH /repos/{}/pulls/{}` (pull_requests: write): the handoff note and the open questions in its text; closes it for a rethink ([workflow.md](../process/workflow.md))
 - `POST /repos/{}/issues/{}/comments` (issues: write): the rethink note on the story ([workflow.md](../process/workflow.md))
-- **The minimum of its GitHub App lacks:** `checks: read` (only for the merge gate of board-ops, which is Flo's to call); `issues: write` (writes the rethink note on the story); `statuses: read` (only for the merge gate of board-ops, which is Flo's to call)
+- **The minimum of its GitHub App lacks:** `checks: read` (only for the merge gate of board-ops, which is Flo's to call); `statuses: read` (only for the merge gate of board-ops, which is Flo's to call)
 
 ### rev
 
@@ -139,7 +139,6 @@ In the actions of `review`, with what every agent reads in `rules`.
 
 - `GET /repos/{}/commits/{}/check-runs` (checks: read): CI is green before an approval ([quality-dial.md](../process/quality-dial.md))
 - `GET /repos/{}/commits/{}/status` (statuses: read): the same, for commit statuses ([quality-dial.md](../process/quality-dial.md))
-- **The minimum of its GitHub App lacks:** `issues: write` (posts the round report on an epic)
 
 ### archie
 

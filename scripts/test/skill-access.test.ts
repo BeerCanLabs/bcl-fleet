@@ -170,7 +170,8 @@ test('a call or a declaration that does not match the other fails, and so does a
     // The agent's own writes, against the least its GitHub App holds.
     ['skills/agent-calls.txt', 'thanos | POST /repos/{}/statuses/{} | statuses: write', 'thanos | git push | contents: write', /thanos: its work needs contents: write/],
     ['portal/src/github/identities.ts', "archie: { metadata: 'read', contents: 'read', issues: 'write' }", "archie: { metadata: 'read', contents: 'read', issues: 'read' }", /archie: its work needs issues: write/],
-    ['portal/src/github/identities.ts', "pull_requests: 'write', issues: 'read' },\n  rev:", "pull_requests: 'write', issues: 'write' },\n  rev:", /cody: issues: write is no longer missing/],
+    ['portal/src/github/identities.ts', "cody: { metadata: 'read',", "cody: { metadata: 'read', checks: 'read',", /cody: checks: read is no longer missing/],
+    ['portal/src/github/identities.ts', "pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read' },\n  archie:", "pull_requests: 'write', checks: 'read', statuses: 'read' },\n  archie:", /rev: its work needs issues: write/],
     // What cannot be read is not a pass.
     [selfCheck, '_send("POST", f"/repos/{repo}/pulls"', '_send(VERB, f"/repos/{repo}/pulls"', /the method and path of this request are not written out/],
     ['skills/rules/rule_change.py', 'read(f"/repos/{repo}")', 'read(somewhere(repo))', /the path of this request cannot be read/],

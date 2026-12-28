@@ -3,9 +3,11 @@ same request twice makes one issue."""
 from __future__ import annotations
 
 import hashlib
+import json
+import re
 
 from fleet_github import REPO, GateReadError, may_write, read, read_all, rec, records, segment, text
-from fleet_markers import format_marker, is_int, one_line, read_marker
+from fleet_markers import format_marker, is_int, one_line
 from fleet_write import WriteLost, check_text, plain_text, send
 
 #: Stands in a text for the number of its own issue, which nobody knows before it exists.
@@ -44,17 +46,17 @@ def labels_of(issue: dict) -> list[str]:
     return [text(rec(i).get("name")) for i in issue.get("labels") or []]
 
 
-def _who_labelled(repo: str, number: int, name: str) -> dict:
-    """The account that put this label on last."""
+def last_labelled(repo: str, number: int, name: str) -> tuple[dict, str]:
+    """The account that put this label on last, and when."""
     given = [e for e in read_all(f"/repos/{repo}/issues/{number}/timeline") if e.get("event") == "labeled" and rec(e.get("label")).get("name") == name]
-    return rec(given[-1].get("actor")) if given else {}
+    return (rec(given[-1].get("actor")), text(given[-1].get("created_at"))) if given else ({}, "")
 
 
 def set_label(repo: str, number: int, name: str, on: bool, own: bool = False) -> bool:
     """Puts a label on an issue or takes it off. True when it changed. With `own` it takes off only what an app put on."""
     if (name in labels_of(rec(read(f"/repos/{repo}/issues/{number}")))) == on:
         return False
-    if own and not on and _who_labelled(repo, number, name).get("type") != "Bot":
+    if own and not on and last_labelled(repo, number, name)[0].get("type") != "Bot":
         return False
     try:
         status, _ = send("POST", f"/repos/{repo}/issues/{number}/labels", {"labels": [name]}) if on else send("DELETE", f"/repos/{repo}/issues/{number}/labels/{segment(name)}", {})
@@ -66,26 +68,36 @@ def set_label(repo: str, number: int, name: str, on: bool, own: bool = False) ->
     return True
 
 
-def label_given_by_person(repo: str, number: int, name: str) -> bool:
-    """Whether the issue has this label and the last to put it there is a person who may write to the repo."""
-    if name not in labels_of(read_issue(repo, number)):
-        return False
-    who = _who_labelled(repo, number, name)
-    return who.get("type") == "User" and may_write(repo, text(who.get("login")))
+def _record_in(issue: dict, record: str) -> dict:
+    """The record in an issue an app made. People write below it too, so it can stand anywhere; the last one counts."""
+    if "pull_request" in issue or rec(issue.get("user")).get("type") != "Bot":
+        return {}
+    for raw in reversed(re.findall(rf"<!-- {record} (\{{[^\n]*?\}}) -->", text(issue.get("body")))):
+        try:
+            return rec(json.loads(raw))
+        except ValueError:
+            continue
+    return {}
 
 
 def find(repo: str, label: str, record: str, key: dict) -> dict | None:
     """The issue that carries this record. The oldest one, should there be two."""
+    is_it = lambda issue: all(_record_in(issue, record).get(k) == v for k, v in key.items())  # noqa: E731
     found = None
     for page in range(1, MAX_PAGES + 1):
         batch = records(read(f"/repos/{repo}/issues?state=all&labels={label}&per_page=100&page={page}"))
-        for issue in batch:
-            mark = read_marker(text(issue.get("body")), record) if "pull_request" not in issue and rec(issue.get("user")).get("type") == "Bot" else None
-            if mark and all(mark.get(k) == v for k, v in key.items()):
-                found = issue
+        found = next((i for i in reversed(batch) if is_it(i)), found)
         if len(batch) < 100:
-            return found
-    raise GateReadError("incomplete_read", f"{repo} has more than {MAX_PAGES * 100} issues with the label {label}")
+            break
+    else:
+        raise GateReadError("incomplete_read", f"{repo} has more than {MAX_PAGES * 100} issues with the label {label}")
+    # Someone may have taken the label off, so before a new one is made the newest issues are looked at too.
+    for page in range(1, 11) if found is None else ():
+        batch = records(read(f"/repos/{repo}/issues?state=all&per_page=100&page={page}"))
+        found = next((i for i in reversed(batch) if is_it(i)), None)
+        if found or len(batch) < 100:
+            break
+    return found
 
 
 def _change(repo: str, number: int, fields: dict) -> None:
@@ -128,14 +140,19 @@ def save(repo: str, label: str, record: str, key: dict, title, said, replaces=No
         made = True
     number, was = int(issue["number"]), text(issue.get("body"))
     final = body.replace(OWN_NUMBER, str(number))
-    fields = {} if text(issue.get("title")) == title else {"title": title}
+    fields = {}
     if not same_text(was, final):
         # The placeholder still there: an earlier call made the issue and could not finish.
         if not same_text(was, body) and replaces != digest(was):
             raise GateReadError("text_changed", f"{repo}#{number} has another text now. Read it, keep what others changed, and give its text_sha256 as replaces_sha256.")
         fields["body"] = final
+    # A title someone else gave stays, unless the caller says which text it knows.
+    if text(issue.get("title")) != title and (made or replaces == digest(was)):
+        fields["title"] = title
     if closed and issue.get("state") == "open":
         fields["state"] = "closed"
     if fields:
         _change(repo, number, fields)
+    if not made and label not in labels_of(issue):
+        set_label(repo, number, label, True)
     return {"number": number, "created": made, "changed": bool(fields) and not made, "url": text(issue.get("html_url")), "text_sha256": digest(text(read_issue(repo, number).get("body")))}

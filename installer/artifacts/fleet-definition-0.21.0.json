@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.21.0",
-  "bclFleetCommit": "889cff644b7010dd622ccb82b6c9e8f9d7d9ae3e",
+  "bclFleetCommit": "e0c1d97080ea1bb81700ed7f09b5db130b44a1d7",
   "roles": [
     {
       "role": "flow",
@@ -13,12 +13,11 @@
       "skills": [
         {
           "id": "board-ops",
-          "version": "0.7.0"
+          "version": "0.6.0"
         },
         {
           "id": "flow-ops",
-          "version": "0.2.0",
-          "addon": "fleet"
+          "version": "0.1.0"
         },
         {
           "id": "epic-map",
@@ -30,17 +29,17 @@
         },
         {
           "id": "stories",
-          "version": "0.3.3",
+          "version": "0.3.2",
           "addon": "fleet"
         },
         {
           "id": "triage",
-          "version": "0.4.2",
+          "version": "0.4.1",
           "addon": "fleet"
         },
         {
           "id": "rules",
-          "version": "0.3.3"
+          "version": "0.3.2"
         }
       ],
       "routes": [
@@ -87,11 +86,6 @@
       "addons": {
         "fleet": {
           "actions": [
-            {
-              "method": "POST",
-              "path": "/api/products/{product}/ready",
-              "hold": false
-            },
             {
               "method": "GET",
               "path": "/api/products/{product}/stories",
@@ -156,24 +150,22 @@
       "skills": [
         {
           "id": "board-ops",
-          "version": "0.7.0"
+          "version": "0.6.0"
         },
         {
           "id": "rules",
-          "version": "0.3.3"
+          "version": "0.3.2"
         },
         {
           "id": "self-check",
-          "version": "0.2.2"
+          "version": "0.2.1"
         }
       ],
       "routes": [
         "github",
         "models"
       ],
-      "wakeAgents": [
-        "flow"
-      ],
+      "wakeAgents": [],
       "subagents": [],
       "env": [
         "SDLC_FLEET_CONFIG"
@@ -186,7 +178,7 @@
           "metadata": "read",
           "contents": "write",
           "pull_requests": "write",
-          "issues": "read"
+          "issues": "write"
         },
         "optional": {
           "workflows": "write"
@@ -213,7 +205,7 @@
       "skills": [
         {
           "id": "review",
-          "version": "0.8.1",
+          "version": "0.8.0",
           "addon": "fleet"
         },
         {
@@ -222,16 +214,14 @@
         },
         {
           "id": "rules",
-          "version": "0.3.3"
+          "version": "0.3.2"
         }
       ],
       "routes": [
         "github",
         "models"
       ],
-      "wakeAgents": [
-        "flow"
-      ],
+      "wakeAgents": [],
       "subagents": [
         "juror"
       ],
@@ -288,17 +278,13 @@
           "version": "3.0.0"
         },
         {
-          "id": "plan-ops",
-          "version": "0.1.0"
-        },
-        {
           "id": "triage",
-          "version": "0.4.2",
+          "version": "0.4.1",
           "addon": "fleet"
         },
         {
           "id": "rules",
-          "version": "0.3.3"
+          "version": "0.3.2"
         }
       ],
       "routes": [
@@ -376,7 +362,7 @@
         },
         {
           "id": "rules",
-          "version": "0.3.3"
+          "version": "0.3.2"
         }
       ],
       "routes": [
@@ -454,7 +440,7 @@
         },
         {
           "id": "rules",
-          "version": "0.3.3"
+          "version": "0.3.2"
         }
       ],
       "routes": [

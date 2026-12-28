@@ -17,7 +17,7 @@ actions:
   close-phase:   { inputs: { required: [phase_issue] }, outputs: { required: [carried_over] } }
 rules:
   - the tools named flow_ops_* are Flo's alone (skill flow-ops); any other agent only reads with the tools here
-  - Flo merges with flow_ops_merge (flow-ops), which asks this gate itself. board_ops_merge_gate only reads: it answers whether a merge would be allowed; ok false means nothing was decided
+  - Flo merges with flow_ops_merge (flow-ops), which asks this gate itself. board_ops_merge_gate only reads. It answers whether a merge would be allowed; ok false means nothing was decided
   - reason owners_rule_changed means the pull request changes a rule only a person may change (docs/RULE_OWNERS.md); send it back to Cody to take that part out, and put the wanted change to the owner as a decision brief
   - the merge gate reads the author, the approval, the verdict record, the head and the required checks from GitHub; it takes no claim about them
   - 'reason late_blocker_to_fix means a blocker found late is still in this head: the pull request goes back to Cody like any send-back (process/severity-rubric.md). Never ask a person to decide on it and never wait for one'

@@ -39,8 +39,6 @@ SHARED = {"portalEnvironment": ("GET", "/api/agent/products/{}/environment")}
 #: What an agent's work needs and the minimum of its GitHub App does not hold, with what that means. Only the owner may give an
 #: app more, so these are shown in ACCESS.md and nothing is changed here. A new one fails.
 KNOWN_GAPS = {
-    ("rev", "issues: write"): "posts the round report on an epic",
-    ("cody", "issues: write"): "writes the rethink note on the story",
     ("cody", "checks: read"): "only for the merge gate of board-ops, which is Flo's to call",
     ("cody", "statuses: read"): "only for the merge gate of board-ops, which is Flo's to call",
     ("archie", "pull_requests: read"): "only when rules_check_change is given a pull request; Archie opens none",

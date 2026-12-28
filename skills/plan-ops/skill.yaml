@@ -11,7 +11,17 @@ requires:
   routes: [github]
 actions:
   # GitHub: written by scripts/skill-access.py from the code of the tools and skills/agent-calls.txt. Do not edit by hand.
+  - id: github-delete-issues-labels-one
+    route: github
+    method: DELETE
+    path: /repos/{owner}/{repo}/issues/{id}/labels/**
+    hold: false
   - id: plan_ops_instructions
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}
+    hold: false
+  - id: github-get-collaborators-permission-one
     route: github
     method: GET
     path: /repos/{owner}/{repo}/collaborators/{id}/permission
@@ -55,6 +65,11 @@ actions:
     route: github
     method: POST
     path: /repos/{owner}/{repo}/issues/{id}/comments
+    hold: false
+  - id: github-post-issues-labels-one
+    route: github
+    method: POST
+    path: /repos/{owner}/{repo}/issues/{id}/labels
     hold: false
   # End of what scripts/skill-access.py writes.
 smoke:

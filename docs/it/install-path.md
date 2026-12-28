@@ -674,8 +674,8 @@ permissions, never remove these. Secret references are names only (`github-app-<
 |---|---|---|
 | Flo | metadata read, contents write, pull requests write, issues write, checks read, statuses read, organization projects write, workflows write. While she sets up a repo, also administration write | Moves work, updates issues and the board, merges when the gate passes; creates a brand-new product's repo and its default branch ruleset (administration) and its board (organization projects), and adds the starter workflow to that repo (workflows) |
 | Archie | metadata read, contents read, issues write | Reads the repo, writes epic and story issues |
-| Cody | metadata read, contents write, pull requests write, issues read | Pushes code and opens pull requests |
-| Rev | metadata read, contents read, pull requests write, checks read, statuses read | Reviews and approves; never writes code |
+| Cody | metadata read, contents write, pull requests write, issues write | Pushes code and opens pull requests; writes the rethink note on the story |
+| Rev | metadata read, contents read, pull requests write, issues write, checks read, statuses read | Reviews and approves, posts the report of a round on an epic; never writes code |
 | Tessa | metadata read, contents read, pull requests write, issues read, checks read, statuses read | Posts QA results; never merges or deploys |
 | Thanos | metadata read, contents read, pull requests read, issues write, checks read, statuses read, statuses write, actions read | Reads the merged code he deploys and the pull request it came from; reads check runs, commit statuses and workflow runs to watch deploys; writes a commit status to record a deploy result; opens and updates issues when he diagnoses a problem and files a ticket |
 
@@ -700,6 +700,9 @@ itself, and neither the factory nor the installer can add it:
 
 Until then the installer, readiness and the repo check report `workflows:write` as missing for Flo, and a repo she creates
 gets no starter workflow.
+
+**Rev's and Cody's apps and Issues (write).** Since fleet release 0.20.0 it is part of their minimum. Apps that exist already
+need one change each: [accept-app-permissions.md](accept-app-permissions.md).
 
 Thanos's app cannot push code, approve, merge or change workflows: it has no contents write, no pull requests
 write, no workflows write and no administration. His cloud credentials are separate from his GitHub App and are

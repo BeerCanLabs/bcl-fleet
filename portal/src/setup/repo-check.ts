@@ -1,7 +1,7 @@
 // Live repo check for guided setup: public reachability, then each required identity's installation.
 
 import type { FleetIdentity } from '../../../access/interface.ts';
-import { type IdentityApp, identitiesFor, installLinks } from '../github/identities.ts';
+import { HOW_TO_ADD_PERMISSIONS, type IdentityApp, identitiesFor, installLinks } from '../github/identities.ts';
 import { type InstallationInspector, validateRepos } from '../github/validate.ts';
 import type { Deadline } from './shared-reads.ts';
 
@@ -12,6 +12,8 @@ export interface RepoCheckApp {
   identity: FleetIdentity;
   state: 'validated' | 'not-installed' | 'failed';
   reason?: string;
+  /** The app is installed and lacks a permission: which one and who adds it where. Installing it again would not help. */
+  permissionHelp?: string;
   installUrl?: string;
 }
 
@@ -69,7 +71,8 @@ export async function checkRepo(opts: {
     }
     if (s.state === 'validated') return { identity: s.identity, state: 'validated', installUrl };
     if (s.state === 'not-installed') return { identity: s.identity, state: 'not-installed', installUrl };
-    return { identity: s.identity, state: 'failed', reason: s.reason, installUrl };
+    const lacks = /^missing permissions: (.+)$/.exec(s.reason)?.[1];
+    return { identity: s.identity, state: 'failed', reason: s.reason, installUrl, ...(lacks ? { permissionHelp: `${s.identity}'s app is installed and lacks ${lacks}. ${HOW_TO_ADD_PERMISSIONS}.` } : {}) };
   }));
 
   const missing = apps.filter((a) => a.state !== 'validated');
@@ -85,6 +88,9 @@ export async function checkRepo(opts: {
   } else if (pub === 'not_public' && apps.every((a) => a.state !== 'validated')) {
     verdict = 'unreachable';
     summary = `I can't reach ${repo}. Either it doesn't exist (check the spelling), or it's private and the fleet's apps haven't been given access to it yet.`;
+  } else if (missing.every((a) => a.permissionHelp)) {
+    verdict = 'apps_missing';
+    summary = `I can reach ${repo}. These apps lack a permission, so part of their work has to wait: ${names(missing)}.`;
   } else {
     verdict = 'apps_missing';
     summary = `I can reach ${repo}, but ${names(missing)} can't work in it yet.`;

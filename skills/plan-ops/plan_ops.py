@@ -12,13 +12,13 @@ from pathlib import Path
 import epic_maps
 import issue_text
 from fleet_github import GateReadError, answer, is_dry, read_file, segment
-from fleet_issues import checked, label_given_by_person, read_issue, save
+from fleet_markers import is_int
+from fleet_issues import checked, read_issue, save
 
 HERE = Path(__file__).resolve().parent
 SKILL_ID = "plan-ops"
 DOC_FILES = ("fleet-skill.yaml", "SKILL.md", "README.md")
 KEY = re.compile(r"[a-z0-9][a-z0-9-]{0,48}")
-APPROVED = "epic-map:approved"
 MAX_PART = 15_000
 
 
@@ -33,7 +33,7 @@ def instructions(arguments: dict, context: dict) -> str:
 
 def _read_file(repo, path, start=None) -> dict:
     repo, start = checked(repo, 1)[0], start or 0
-    if not isinstance(path, str) or not path or path.startswith("/") or any(p in ("", ".", "..") for p in path.split("/")) or not isinstance(start, int) or start < 0:
+    if not isinstance(path, str) or not path or path.startswith("/") or any(p in ("", ".", "..") for p in path.split("/")) or not is_int(start) or start < 0:
         raise GateReadError("input_invalid", "path is a file in the repo, for example docs/prd.md, and start a number of characters")
     said = read_file(f"/repos/{repo}/contents/{'/'.join(segment(p) for p in path.split('/'))}")
     if said is None:
@@ -59,15 +59,16 @@ def _save_story(repo, epic, key, title, said, replaces=None) -> dict:
     repo, epic = checked(repo, epic)
 
     def may_create():
-        if not label_given_by_person(repo, epic, APPROVED):
-            raise GateReadError("epic_unapproved", f"a person of the product team has not approved the map of {repo}#{epic} (label {APPROVED}), so it gets no stories yet")
+        there = epic_maps.map_file(repo, epic, epic_maps.default_branch(repo))
+        if not epic_maps.approved(repo, epic, there and there[1]):
+            raise GateReadError("epic_unapproved", f"a person of the product team has not approved the current map of {repo}#{epic} (label {epic_maps.APPROVED}, given after Flo showed it), so it gets no stories yet")
     return save(repo, "story", "fleet-story", {"epic": epic, "key": _key(key)}, title, said, replaces, may_create=may_create)
 
 
-def _hand_over_map(repo, epic, data) -> dict:
+def _hand_over_map(repo, epic, data, part=None, parts=None) -> dict:
     repo, epic = checked(repo, epic)
     read_issue(repo, epic)  # refuses a pull request
-    return epic_maps.hand_over(repo, epic, data)
+    return epic_maps.hand_over(repo, epic, data, part or 1, parts or 1)
 
 
 def _tool(fn, *keys):
@@ -81,6 +82,7 @@ def tools() -> list[dict]:
     start = {"type": "integer", "minimum": 0, "description": "Characters to leave out, to read on after a cut."}
     texts = {"title": {"type": "string"}, "text": {"type": "string", "description": "The whole text, front matter first. {{number}} becomes the issue's own number."},
              "replaces_sha256": {"type": "string", "description": "Only to change a text that is there: its text_sha256 from your last read or save."}}
+    parts = {"part": {"type": "integer", "minimum": 1}, "parts": {"type": "integer", "minimum": 1, "maximum": 20, "description": "For a long map: call this once for each part, in order. Every part has kind, template, version and epic, and a share of the lists (demos, edges and so on)."}}
     dry = {"dryRun": {"type": "boolean"}}
     return [
         {
@@ -109,9 +111,9 @@ def tools() -> list[dict]:
         },
         {
             "name": "plan_ops_hand_over_map",
-            "description": "Puts an epic's map on the epic issue for Flo, who saves it in the repo. Check it with intent_map_validate first; its epic.number is the epic issue. Wake Flo afterwards with the repo and the epic only, never with the map.",
-            "parameters": {"type": "object", "properties": {"repo": repo, "epic": epic, "map": {"type": "object"}, **dry}, "required": ["repo", "epic", "map"]},
-            "handler": _tool(_hand_over_map, "repo", "epic", "map"),
+            "description": "Puts an epic's map on the epic issue for Flo, who saves it in the repo. Check it with intent_map_validate first; its epic.number is the epic issue. A map of more than about 8 demos is too long for one call: give it in parts. Wake Flo afterwards with the repo and the epic only, never with the map.",
+            "parameters": {"type": "object", "properties": {"repo": repo, "epic": epic, "map": {"type": "object"}, **parts, **dry}, "required": ["repo", "epic", "map"]},
+            "handler": _tool(_hand_over_map, "repo", "epic", "map", "part", "parts"),
         },
         {
             "name": "plan_ops_save_story",

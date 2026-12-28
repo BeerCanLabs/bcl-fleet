@@ -5,6 +5,8 @@ from pathlib import Path
 
 import epic_maps
 import plan_ops
+from fleet_issues import digest
+from fleet_markers import format_marker
 from tests import fake_hub
 from tests.fake_hub import ARCHIE, EPIC, FLO, PO, REPO, STRANGER, Hub, a_map
 
@@ -35,8 +37,12 @@ class PlanOpsTest(unittest.TestCase):
         self.assertEqual(call(hub, "plan_ops_save_epic", **given)["number"], 42)
 
     def test_stories_come_only_after_a_person_approved_the_map(self):
-        hub = Hub(ARCHIE)
-        self.assertEqual(call(hub, "plan_ops_save_story", **STORY)["error"], "epic_unapproved")
+        hub, path = Hub(ARCHIE), "docs/epic-maps/epic-40.json"
+        show = lambda: hub.comments[EPIC].append({"id": hub.now(), "user": FLO, "body": format_marker(epic_maps.SHOWN, {"v": 1, "epic": EPIC, "sha256": digest(hub.files[path])}), "created_at": hub.now()})  # noqa: E731
+        hub.label(EPIC, "epic-map:approved", PO)
+        self.assertEqual(call(hub, "plan_ops_save_story", **STORY)["error"], "epic_unapproved", "there is no map")
+        hub.issues[EPIC]["labels"], hub.files[path] = [], "{}"
+        show()
         for who in (FLO, STRANGER):
             hub.label(EPIC, "epic-map:approved", who)
             self.assertEqual(call(hub, "plan_ops_save_story", **STORY)["error"], "epic_unapproved", who)
@@ -45,7 +51,10 @@ class PlanOpsTest(unittest.TestCase):
         hub.label(EPIC, "epic-map:approved", PO)
         got = call(hub, "plan_ops_save_story", **STORY)
         self.assertEqual((got["number"], hub.labels(41)), (41, ["story"]))
-        hub.issues[EPIC]["labels"] = []
+        hub.files[path] = "{ }"
+        self.assertEqual(call(hub, "plan_ops_save_story", **{**STORY, "key": "tax"})["error"], "epic_unapproved", "the approval is for the map before")
+        show()
+        self.assertEqual(call(hub, "plan_ops_save_story", **{**STORY, "key": "tax"})["error"], "epic_unapproved", "and came before this one was shown")
         self.assertTrue(call(hub, "plan_ops_save_story", **{**STORY, "text": "fixed"}, replaces_sha256=got["text_sha256"])["changed"], "one that is there may be fixed while a new map waits")
 
     def test_a_map_is_handed_over_once_and_only_when_it_is_right(self):
@@ -55,6 +64,10 @@ class PlanOpsTest(unittest.TestCase):
         self.assertEqual(hub.writes, [])
         self.assertEqual(call(hub, "plan_ops_hand_over_map", repo=REPO, epic=EPIC, map=a_map())["version"], 1)
         self.assertTrue(call(hub, "plan_ops_hand_over_map", repo=REPO, epic=EPIC, map=a_map())["already"])
+        with hub:
+            self.assertEqual(epic_maps.handed(REPO, EPIC)[1], a_map())
+        hub.comments[EPIC][0]["body"] = hub.comments[EPIC][0]["body"].replace("guests can pay", "x")
+        self.assertEqual(call(hub, "plan_ops_hand_over_map", repo=REPO, epic=EPIC, map=a_map())["version"], 1, "a damaged one is replaced")
         with hub:
             self.assertEqual(epic_maps.handed(REPO, EPIC)[1], a_map())
         hub.issue(60)
