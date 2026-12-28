@@ -55,8 +55,10 @@ def _key(path: tuple) -> tuple:
 
 def left_open(text: str) -> str | None:
     """A comment or code block that is never closed: on GitHub it hides every rule after it."""
-    if re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL).count("<!--"):
-        return "a comment is not closed"
+    for said in text.split("<!--")[1:]:
+        inside, closed, _ = said.partition("-->")
+        if not closed or any(_HEADING.match(line) for line in inside.split("\n")):
+            return "a comment is not closed"
     fence = None
     for line in text.split("\n"):
         tick = re.match(r"\s*(```+|~~~+)", line)

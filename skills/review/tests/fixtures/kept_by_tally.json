@@ -1,0 +1,18 @@
+[
+ {
+  "id": "m1",
+  "severity": "bug",
+  "file": "a.ts",
+  "line": 2,
+  "raised_by": [
+   "juror-1"
+  ],
+  "kept_by": [
+   "voter-1",
+   "voter-2",
+   "voter-3"
+  ],
+  "finding": "adds the numbers wrongly",
+  "suggested_fix": "use +"
+ }
+]

@@ -23,8 +23,6 @@ from fleet_markers import format_marker, is_int
 
 HERE = Path(__file__).resolve().parent
 SKILL_ID = "review"
-#: The factory cuts a longer result.
-MAX_RESULT = 20_000
 DOC_FILES = ("fleet-skill.yaml", "SKILL.md", "README.md")
 
 
@@ -87,10 +85,7 @@ def attempts_tool(arguments: dict, context: dict) -> str:
 def run_jurors(arguments: dict, context: dict) -> str:
     keys = ("repo", "pr", "stage", "previous_kept", "voter_list", "head_sha", "config")
     given = {k: arguments[k] for k in keys if arguments.get(k) is not None}
-    out = answer(lambda: jurors.run(given.pop("repo", None), given.pop("pr", None), **given), dry=is_dry(arguments, context), plan={k: given.get(k) for k in ("repo", "pr")})
-    if len(out) <= MAX_RESULT:
-        return out
-    return json.dumps({"ok": False, "error": "result_too_large", "reason": f"The answers have {len(out)} characters and the limit is {MAX_RESULT}. Split the pull request."})
+    return answer(lambda: jurors.run(given.pop("repo", None), given.pop("pr", None), **given), dry=is_dry(arguments, context), plan={k: given.get(k) for k in ("repo", "pr")})
 
 
 def tools() -> list[dict]:
@@ -103,7 +98,7 @@ def tools() -> list[dict]:
         },
         {
             "name": "review_run_jurors",
-            "description": "Runs one pass of a round on a pull request: starts every juror at the same time, each on its own model, stops waiting for one at review.juror_timeout_seconds, asks it once more, then replaces it. A long diff goes to every juror in parts, each a paid run; started counts them. Reads the diff, the story, the required checks, the last reviewed head and the lines changed since then from GitHub. Starts nobody when the checks are not green, the story has stopped, the change has to be split, or only nits are left to vote on; outcome says which. Pass 1 returns reviews for tally_merge_reviews and tally_votes, pass 2 (stage vote) returns ballots for tally_votes. Give the tally a panel_incomplete answer too, and post its report: it is one of the story's failed attempts.",
+            "description": "Runs one pass of a round on a pull request: starts every juror at the same time, each on its own model, stops waiting for one at review.juror_timeout_seconds, asks it once more, then replaces it. A long diff goes to every juror in parts, each a paid run; started counts them. Reads the diff, the story, the required checks, the last reviewed head and the lines changed since then from GitHub. Starts nobody when the checks are not green, the story has stopped, the change has to be split, or only nits are left to vote on; outcome says which. Pass 1 returns reviews for tally_merge_reviews and tally_votes, pass 2 (stage vote) returns ballots for tally_votes. Give the tally the reviews or ballots of every other outcome that has them too (panel_incomplete, answers_too_large, needs_split on a vote), and post its report: it is one of the story's failed attempts.",
             "parameters": {
                 "type": "object",
                 "properties": {

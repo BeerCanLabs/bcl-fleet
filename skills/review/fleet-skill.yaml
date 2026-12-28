@@ -105,7 +105,7 @@ actions:
       type: object
       required: [outcome, report, marker, text_sha256]
 rules:
-  - run both passes of a pull request round with review_run_jurors. Never start its jurors yourself. It checks CI, the story's attempts and the size first, starts all jurors at once, and says in outcome why it started nobody
+  - run both passes of a pull request round with review_run_jurors. Never start its jurors yourself. It checks CI, the story's attempts and the size first, starts all jurors at once, and says in outcome why it started nobody (no_jurors means juror_count is 0 and Rev reviews alone)
   - give its reviews unchanged to tally_merge_reviews and tally_votes, with the prior_send_backs, round, head_sha and changed_files it returned; from round 2 on give it the last round's kept list as previous_kept
   - when tally_merge_reviews returns an empty voter_list, start no vote and call tally_votes without ballots
   - a helper-ended wake for a round you already counted needs nothing; end the turn
@@ -123,11 +123,10 @@ rules:
 settings: deploy.repo, deploy.pin_path, deploy.source_repo and optionally deploy.source_branch, from sdlc.yaml on the deploy repo's default branch
 errors:
   - incomplete_diff: the diff could not be loaded in full
-  - needs_split: the diff exceeds the review size limit
+  - needs_split: the diff exceeds the review size limit, or a juror would need more than 6 parts to read all of it
   - head_moved: the PR head changed during review
   - model_reply_invalid: reply still invalid after retry and replacement
   - helpers_not_configured, helpers_unavailable, juror_models_missing: the factory does not let Rev start the jurors the round needs; nobody was started
-  - result_too_large: the answers do not fit in one tool result; split the pull request
   - review_error: the panel could not be filled or the merge added or dropped a finding
   - finding_out_of_scope: a later-round finding that is not a blocker pointed at an unchanged line that was not a kept finding
   - github_not_configured, github_unreachable, github_failed, incomplete_read, settings_unreadable, input_invalid: a gate could not read what it needs, so it decides nothing
