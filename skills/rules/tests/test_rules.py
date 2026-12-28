@@ -231,7 +231,7 @@ class SheetTest(unittest.TestCase):
             _, every = rules.sections_of(agent)
             self.assertEqual(len(every), len(re.findall(r"(?m)^## ", whole)), f"{agent}: each name once")
             for name, rule in every.items():
-                self.assertEqual(call("rules_sheet", {"agent": agent, "sections": [name]}), rule + "\n")
+                self.assertEqual(call("rules_sheet", {"agent": agent, "sections": [name]}), "\n\n".join([rule, *(r for n, r in every.items() if n.startswith(name + " > "))]) + "\n")
             asked, got = sorted({n.split(": ")[0] for n in every}), []
             while asked:
                 said = call("rules_sheet", {"agent": agent, "sections": asked})

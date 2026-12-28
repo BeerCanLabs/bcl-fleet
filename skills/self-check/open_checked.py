@@ -155,7 +155,8 @@ def criteria_of(body: str) -> dict[str, str]:
     body = body.replace("\r\n", "\n").replace("\r", "\n")
     for gone in re.findall(r"<!--.*?-->", body, flags=re.DOTALL):
         # Marks of a comment that are meant as text would take the criteria between them away without a word.
-        if re.search(r"^#+ +Acceptance criteria\b|\*\*[A-Za-z]+-?[0-9]+[a-z]?\b", gone, re.MULTILINE | re.IGNORECASE):
+        begins = any((m := _ID_LINE.match(line)) and line[:m.start(1)].endswith("**") for line in gone.split("\n"))
+        if begins or re.search(r"^#+ +Acceptance criteria\b", gone, re.MULTILINE | re.IGNORECASE):
             raise _unreadable("A comment in the story hides acceptance criteria. Remove it.")
     head, section = _header_criteria(body), _list_section(re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL))
     if head is None:
@@ -395,8 +396,9 @@ def _result(w: dict, names: list[str], failed: list[dict]) -> str:
 def _record_only(found: re.Match) -> str:
     """Nothing for a record, whole or without its end; anything else stays, because a person wrote it."""
     if found.group(1):
-        return found.group(0) if "<!--" in found.group(1) else ""
-    said = found.group(2).strip()
+        said = found.group(1)
+    else:
+        said = found.group(2).strip()
     try:
         json.loads(said)
         return ""

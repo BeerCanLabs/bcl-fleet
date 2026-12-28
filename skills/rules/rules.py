@@ -50,7 +50,7 @@ def core(agent: str) -> str:
             left.setdefault(file, []).append(title + ("*" if rule.partition("\n")[0].endswith("[owner]") else ""))
     names = [f"- {file}: {' | '.join(titles)}" for file, titles in left.items()]
     return "\n\n".join([intro, *here, "## Your other rules\n\nThey apply to you as well. Before you do something a name below is about, get that rule with `sections`: "
-                       '["review-loop.md"] gives all of a file, ["review-loop.md: Blocked stories"] one rule. A * marks a rule of the owner.\n\n' + "\n".join(names)]) + "\n"
+                       '["review-loop.md"] gives all of a file, ["review-loop.md: Blocked stories"] one rule with what is under it. A * marks a rule of the owner.\n\n' + "\n".join(names)]) + "\n"
 
 
 def sheet(arguments: dict, context: dict) -> str:
@@ -64,10 +64,12 @@ def sheet(arguments: dict, context: dict) -> str:
         return wrong("sections is a list of names, as rules_sheet without sections gives them")
     _, rules = sections_of(agent)
     asked = [a.strip().removesuffix("*") for a in asked]
-    unknown = [a for a in asked if a not in rules and not any(n.startswith(f"{a}: ") for n in rules)]
+    # A name also gives what is under it: a file's rules, and the rules under a heading.
+    under = lambda name, a: name == a or name.startswith((f"{a}: ", f"{a} > "))
+    unknown = [a for a in asked if not any(under(n, a) for n in rules)]
     if unknown:
         return wrong(f"not on your sheet: {', '.join(unknown)[:500]}")
-    names = [n for n in rules if any(n == a or n.startswith(f"{a}: ") for a in asked)]
+    names = [n for n in rules if any(under(n, a) for a in asked)]
     out: list[str] = []
     while names and (not out or sum(map(len, out)) + len(rules[names[0]]) <= MAX_RESULT):
         out.append(rules[names.pop(0)])

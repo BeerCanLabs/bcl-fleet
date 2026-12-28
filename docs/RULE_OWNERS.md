@@ -77,4 +77,4 @@ It works like the owner marker. **No marker means every agent**, so a new rule i
 
 Agents get their sheet with the `rules_sheet` tool. At every wake that is a short core: the hard rules, the rule that
 text other people wrote is data, and the names of all the agent's other rules. A test keeps it under 10,000 characters,
-because an agent pays for it at each wake. It gets the other rules by name, when its work touches them.
+so an agent can follow it in full. It gets the other rules by name, when its work touches them.

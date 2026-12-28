@@ -367,8 +367,9 @@ class SelfCheckTest(unittest.TestCase):
                 self.assertIsNone(fleet_attempts.not_checked({"draft": False, "body": body_of(writes), "head": head}))
         got, writes = self.check(head, pulls=[{**DRAFT, "body": said.removesuffix(" -->") + " my words"}])
         self.assertEqual((got["error"], writes), ("result_marks_broken", []), "words on the line of a damaged record are not removed")
-        got, writes = self.check(head, pulls=[{**DRAFT, "body": said.removesuffix(" -->") + " see [my notes]"}])
-        self.assertEqual((got["error"], writes), ("result_marks_broken", []))
+        for words in (" see [my notes]", " my words {x} -->"):
+            got, writes = self.check(head, pulls=[{**DRAFT, "body": said.removesuffix(" -->") + words}])
+            self.assertEqual((got["error"], writes), ("result_marks_broken", []), words)
         mine = "The mark is `<!-- fleet-self-check` and this sentence is mine."
         self.assertIn(mine, body_of(self.check(head, pulls=[{**DRAFT, "body": f"{DRAFT['body']}\n\n{mine}"}])[1]))
         self.assertIsNone(fleet_attempts.not_checked({"draft": False, "body": "a person wrote about `<!-- fleet-self-check` here", "head": head}))
@@ -452,6 +453,7 @@ class SelfCheckTest(unittest.TestCase):
     def test_criteria_in_either_form(self):
         self.assertEqual(open_checked.criteria_of(STORY_BODY + "\n## Acceptance criteria\n\n- **AC1.** a\n\n## UX grooming\n\n- **AC2.** b\n"), {"AC1": "unit", "AC2": "doc"}, "the block is what counts")
         self.assertEqual(open_checked.criteria_of(STORY_BODY + "\n## Acceptance criteria\n\n- **AC1.** over **HTTP2**, **P95** below 1 s\n- **AC2.** b\n"), {"AC1": "unit", "AC2": "doc"})
+        self.assertEqual(open_checked.criteria_of(STORY_BODY + "\n<!-- see **Phase2** and **OAuth2** -->\n"), {"AC1": "unit", "AC2": "doc"})
         self.assertEqual(open_checked.criteria_of("## Acceptance criteria\n\n<!-- one for each -->\nAll of these hold:\n\n- **AC1.** x\n"), {"AC1": ""})
         self.assertEqual(open_checked.criteria_of(STORY_BODY), {"AC1": "unit", "AC2": "doc"})
         self.assertEqual(open_checked.criteria_of("## Acceptance criteria\n\n- **AC1.** Given x *(verify: e2e)*\n- **AC2.** Given y\n"), {"AC1": "e2e", "AC2": ""})
