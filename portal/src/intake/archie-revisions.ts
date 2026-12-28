@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { isUnfinished, sameRun, type RunWatch } from '../fleet/run-watch.ts';
 import type { ArchieRunRecord, ArchieRunState } from './factory-archie.ts';
 import type { ArchieEpicMap, ArchieIntentMap } from './archie-result.ts';
+import { epicIdOf, epicNumberIn } from './archie-result.ts';
 import { parseDataFile } from '../kept-file.ts';
 
 export interface ArchieRevisionRecord {
@@ -141,29 +142,19 @@ export function epicNumberOfMapId(mapId: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
-/** The epic id a stored or returned epic map carries, or null. */
-const epicIdOf = (json: unknown): string | null => {
-  const epic = json && typeof json === 'object' ? (json as { epic?: unknown }).epic : undefined;
-  const id = epic && typeof epic === 'object' ? (epic as { id?: unknown }).id : undefined;
-  return typeof id === 'string' && id ? id : null;
-};
-
-const epicNumberIn = (json: unknown): number | null => {
-  const epic = json && typeof json === 'object' ? (json as { epic?: unknown }).epic : undefined;
-  const n = epic && typeof epic === 'object' ? (epic as { number?: unknown }).number : undefined;
-  return typeof n === 'number' && Number.isInteger(n) ? n : null;
-};
-
 /**
- * Pick the revised epic map for a map id from Archie's returned intent map: the epic map whose epic number is
- * the map id's number. When none has that number, the only returned epic map (when the reply has no initiative
+ * Pick the revised epic map for a map id from Archie's returned intent map: the one with the stored map's epic id, else the one
+ * whose epic number is the map id's number, when that number is the stored epic's own and not only the portal's. When none has that number, the only returned epic map (when the reply has no initiative
  * map) is used only if it does not name a different epic. It names a different epic when its epic number differs
  * from the map id's number, or, when it has no epic number, when its epic id differs from the stored map's epic
  * id. Null when there is no revised map for this epic.
  */
 export function revisedEpicFor(map: ArchieIntentMap, mapId: string, storedMap?: unknown): ArchieEpicMap | null {
   const n = epicNumberOfMapId(mapId);
-  const byNumber = n === null ? undefined : map.epics.find((e) => epicNumberIn(e.json) === n);
+  const sameEpic = map.epics.filter((e) => epicIdOf(storedMap) !== null && epicIdOf(e.json) === epicIdOf(storedMap));
+  if (sameEpic.length === 1) return sameEpic[0]!;
+  const portalsOwn = storedMap !== undefined && epicNumberIn(storedMap) === null;
+  const byNumber = n === null || portalsOwn ? undefined : map.epics.find((e) => epicNumberIn(e.json) === n);
   if (byNumber) return byNumber;
   if (map.epics.length !== 1 || map.initiative) return null;
   const only = map.epics[0]!;
