@@ -29,8 +29,18 @@ export class StandaloneRepoCreator implements RepoCreator {
   async createOrgRepo(identity: FleetIdentity, input: CreateOrgRepoInput): Promise<CreatedRepo> {
     if (!REPO_NAME.test(input.name)) throw new AccessLayerError('registration_invalid', `repo name "${input.name}" is invalid`);
     const scoped = await this.broker.tokenForOrg(identity, input.org, { administration: 'write' });
+    try {
+      return await this.create(scoped.token, identity, input);
+    } finally {
+      // The administration right ends with the setup, not an hour later when the token runs out. GitHub may not answer;
+      // the repo is made either way, so that is no reason to fail.
+      await githubJson(this.fetchFn, `${this.apiBase}/installation/token`, { method: 'DELETE', token: scoped.token }).catch(() => undefined);
+    }
+  }
+
+  private async create(token: string, identity: FleetIdentity, input: CreateOrgRepoInput): Promise<CreatedRepo> {
     const full = `${input.org}/${input.name}`;
-    const existing = await githubJson(this.fetchFn, `${this.apiBase}/repos/${full}`, { token: scoped.token });
+    const existing = await githubJson(this.fetchFn, `${this.apiBase}/repos/${full}`, { token });
     if (existing.status === 200)
       throw new AccessLayerError('repo_exists', `A repo named ${full} already exists`, 409);
 
@@ -38,12 +48,12 @@ export class StandaloneRepoCreator implements RepoCreator {
     const created = input.template
       ? await githubJson(this.fetchFn, `${this.apiBase}/repos/${input.template}/generate`, {
         method: 'POST',
-        token: scoped.token,
+        token,
         body: { owner: input.org, name: input.name, description, private: input.visibility !== 'public', include_all_branches: false },
       })
       : await githubJson(this.fetchFn, `${this.apiBase}/orgs/${encodeURIComponent(input.org)}/repos`, {
         method: 'POST',
-        token: scoped.token,
+        token,
         body: {
           name: input.name,
           description,
