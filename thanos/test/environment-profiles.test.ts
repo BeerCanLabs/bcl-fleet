@@ -29,6 +29,8 @@ const resources = (e: EnvironmentRecord, opts = {}) => awsTemplate(e, opts).Reso
 
 function cloud(zone: object = { Name: 'example.com.', Config: { PrivateZone: false } }) {
   const state = { status: '', fail: '' };
+  /** What the last update that worked left the stack with. */
+  let outputs: Array<{ OutputKey: string; OutputValue: unknown }> = [];
   const calls: string[] = [];
   const templates: Array<Record<string, any>> = [];
   const exec: Exec = async (cmd, args) => {
@@ -38,11 +40,12 @@ function cloud(zone: object = { Name: 'example.com.', Config: { PrivateZone: fal
     if (a.startsWith('sts')) return ok('{"Account":"123456789012"}');
     if (a.startsWith('route53 get-hosted-zone')) return ok(JSON.stringify({ HostedZone: zone }));
     if (a.startsWith('cloudformation delete-stack')) state.status = 'gone';
-    if (a.startsWith('cloudformation describe-stacks')) return state.status !== 'gone' && (templates.length || state.status) ? ok(JSON.stringify({ Stacks: [{ StackName: 'bcl-notes-test', StackStatus: state.status || 'CREATE_COMPLETE', Tags: [{ Key: 'bcl:owner', Value: 'notes/test' }] }] })) : { code: 255, stdout: '', stderr: 'Stack does not exist', missing: false };
+    if (a.startsWith('cloudformation describe-stacks')) return state.status !== 'gone' && (templates.length || state.status) ? ok(JSON.stringify({ Stacks: [{ StackName: 'bcl-notes-test', Outputs: outputs, StackStatus: state.status || 'CREATE_COMPLETE', Tags: [{ Key: 'bcl:owner', Value: 'notes/test' }] }] })) : { code: 255, stdout: '', stderr: 'Stack does not exist', missing: false };
     if (a.startsWith('cloudformation deploy')) {
       templates.push(JSON.parse(readFileSync(args[args.indexOf('--template-file') + 1]!, 'utf8')));
       if (state.fail) return { code: 255, stdout: '', stderr: state.fail, missing: false };
       if (!/^UPDATE/.test(state.status)) state.status = '';
+      outputs = Object.entries(templates.at(-1)!.Outputs as Record<string, { Value: unknown }>).map(([OutputKey, o]) => ({ OutputKey, OutputValue: o.Value }));
     }
     return ok(a.includes('describe-stack-resources') ? '{"StackResources":[]}' : '{}');
   };
@@ -209,6 +212,21 @@ test('a missing or empty record never makes a protected environment that is runn
   const g = tmp();
   await writeInfra(g, { product: 'notes', environment: 'test', cloud: 'gcp', stack: 'database-website', resources: [], appliedAt: '', status: 'failed' });
   await assert.rejects(destroy(g, gcp({ protectData: true }), real, async () => { throw new Error('no cloud call expected'); }), /protected from deletion/);
+});
+
+test('removal from a machine whose record knows no load balancer keeps the one that is there and turns its protection off', async () => {
+  const c = cloud();
+  const e = env({ allowedFrom: '203.0.113.7', protectData: true, ...site });
+  await apply(tmp(), e, real, c.exec);
+  const other = tmp();
+  c.state.fail = 'AccessDenied';
+  await assert.rejects(apply(other, e, real, c.exec), /AccessDenied/);
+  assert.equal((await readInfra(other, 'notes', 'test'))?.domain, undefined);
+  c.state.fail = '';
+  await apply(other, e, { ...real, allowDelete: true }, c.exec);
+  const last = c.templates.at(-1)!.Resources;
+  assert.deepEqual([last.LoadBalancer?.Properties.LoadBalancerAttributes[0].Value, last.DomainRecord?.Properties.Name, last.Database.Properties.DeletionProtection], ['false', site.domain, false]);
+  await destroy(other, e, real, c.exec);
 });
 
 test('removal keeps the domain of the last apply, whatever was recorded since', async () => {

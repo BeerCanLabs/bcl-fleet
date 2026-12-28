@@ -59,9 +59,8 @@ export interface InfraRecord {
   names?: ResourceNames;
   /** Production only: the last apply turned deletion protection off, so destroy may run. */
   deletable?: true;
-  /** AWS: the domain the app answers on over HTTPS since the last apply, and its hosted zone. */
+  /** AWS: the domain the app answers on over HTTPS since the last apply. */
   domain?: string;
-  hostedZone?: string;
   /** AWS: this record began with a stack that did not exist, and no apply has finished since. */
   firstTry?: true;
   /** Local fake only: the port the hosting listens on. */

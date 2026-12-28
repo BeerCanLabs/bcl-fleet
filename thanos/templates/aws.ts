@@ -150,7 +150,7 @@ export function awsTemplate(env: EnvironmentRecord, opts: { deletable?: boolean;
       ServiceName: { Value: { Ref: 'Service' } },
       DatabaseEndpoint: { Value: { 'Fn::GetAtt': ['Database', 'Endpoint.Address'] } },
       DatabaseSecretName: { Value: { Ref: 'DbSecret' } },
-      ...(https ? { Url: { Value: `https://${env.domain}/` } } : {}),
+      ...(https ? { Url: { Value: `https://${env.domain}/` }, Domain: { Value: env.domain }, HostedZone: { Value: env.hostedZone } } : {}),
     },
   };
 }

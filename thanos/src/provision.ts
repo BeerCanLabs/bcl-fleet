@@ -312,7 +312,7 @@ export async function apply(stateDir: string, env: EnvironmentRecord, opts: { al
   if (closed) throw new Error(`cannot apply: ${closed}`);
   if (opts.allowDelete && !env.protectData) throw new Error('--allow-delete is only for an environment with data protection; others can be destroyed as they are');
   const deletable = opts.allowDelete === true;
-  const finish = async (named: EnvironmentRecord, done: Pick<InfraRecord, 'resources' | 'port' | 'domain' | 'hostedZone'>) => writeInfra(stateDir, {
+  const finish = async (named: EnvironmentRecord, done: Pick<InfraRecord, 'resources' | 'port' | 'domain'>) => writeInfra(stateDir, {
     product: env.product, environment: env.environment, cloud: env.cloud, stack: env.stack, ...done, appliedAt: new Date().toISOString(), status: 'ready', names: namesOf(named), ...(deletable ? { deletable } : {}),
   });
   if (env.cloud === 'local') {
@@ -333,12 +333,13 @@ export async function apply(stateDir: string, env: EnvironmentRecord, opts: { al
       const zone = deletable ? undefined : await zoneProblem(env, aws);
       if (zone) throw new Error(`cannot apply: ${zone}`);
       const before = await readInfra(stateDir, env.product, env.environment);
-      // What is about to be removed stays as the last apply made it, whatever was recorded since.
-      const wanted: EnvironmentRecord = deletable && before ? { ...named, domain: before.domain, hostedZone: before.hostedZone } : named;
+      // What is about to be removed stays as it is, whatever is recorded here or was left out: a load balancer that is still
+      // protected cannot be deleted by leaving it out.
+      const wanted: EnvironmentRecord = deletable ? { ...named, domain: stack?.https?.domain, hostedZone: stack?.https?.hostedZone } : named;
       const https = awsHttps(wanted);
       // AWS cannot clean up after a failed create what is already protected from deletion, so that comes in a second step.
       const making = !stack || stack.status === 'REVIEW_IN_PROGRESS' || neverWorked(stack.status, before);
-      const first = deletable || !env.protectData ? undefined : making ? { deletable: true } : https && !before?.domain ? { newBalancer: true } : undefined;
+      const first = deletable || !env.protectData ? undefined : making ? { deletable: true } : https && !stack?.https ? { newBalancer: true } : undefined;
       const deployStack = async (opts: { deletable?: boolean; newBalancer?: boolean }) => {
         const templateFile = await writeTemplates(stateDir, wanted, opts);
         const r = await aws(['cloudformation', 'deploy', '--stack-name', name, '--template-file', templateFile!, '--capabilities', 'CAPABILITY_IAM', '--no-fail-on-empty-changeset', '--tags', `bcl:owner=${env.product}/${env.environment}`], { timeoutMs: 3_600_000 });
@@ -351,7 +352,7 @@ export async function apply(stateDir: string, env: EnvironmentRecord, opts: { al
         const d = await aws(['cloudformation', 'describe-stack-resources', '--stack-name', name, '--output', 'json']);
         let resources: InfraRecord['resources'] = [];
         try { resources = (JSON.parse(d.stdout) as { StackResources: Array<{ ResourceType: string; LogicalResourceId: string; PhysicalResourceId: string }> }).StackResources.map((x) => ({ kind: x.ResourceType, name: x.LogicalResourceId, id: x.PhysicalResourceId })); } catch { /* the stack exists; its list could not be read */ }
-        await finish(named, { resources, ...(https ? { domain: wanted.domain, hostedZone: wanted.hostedZone } : {}) });
+        await finish(named, { resources, ...(https ? { domain: wanted.domain } : {}) });
       }, making && !before?.appliedAt);
     } else {
       const gcloud = gcloudCli(env, c, exec);
