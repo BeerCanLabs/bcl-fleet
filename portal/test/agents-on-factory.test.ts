@@ -22,6 +22,8 @@ import { openPortalState } from '../../thanos/src/portal-state.ts';
 import { clearRecords, readDeployment, readEnvironment, readInfra, writeDeployment, writeInfra, type DeploymentRecord } from '../../thanos/src/record.ts';
 import { assertMayCreate } from '../../thanos/src/switch.ts';
 import { isActive, type Turn } from '../../thanos/src/turns.ts';
+import { jobFile } from '../../thanos/src/cicd-job.ts';
+import { portalEnvironment } from '../../thanos/src/portal-state.ts';
 import { factoryGateway, type Grants } from './factory-gateway.ts';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -140,6 +142,22 @@ test('off in the portal, or no answer from it, is off: nothing is created and no
     assert.match(folder.err, /reads his records from the Product Portal/);
     await f.stop();
     await refusedAll(/refused, and nothing was changed: .*could not reach the Product Portal/);
+  } finally { f.close(); }
+});
+
+test('the portal says which GitHub App posts a product\'s CI/CD deploys once a job is recorded, and nothing before', async () => {
+  const f = await factory();
+  try {
+    const ask = () => portalEnvironment('notes', { env: f.tessa, ...NO_WAIT });
+    assert.equal((await ask()).deployApp, undefined);
+    const dir = await openPortalState('notes', { env: f.thanos, ...NO_WAIT });
+    const { sinkOf } = await import('../../thanos/src/results.ts');
+    await sinkOf(dir)!.job({
+      product: 'notes', environment: 'test', cloud: 'aws', job: 'bcl-notes-test-deploy', kind: 'codebuild-project', serviceIdentity: 'arn:aws:iam::123456789012:role/bcl-notes-test-codebuild', permissions: [], createdAt: new Date().toISOString(),
+      githubApp: { appId: '4242', keySecret: 'thanos-gh-key' }, wake: { url: 'https://factory.example', agent: 'acme-thanos', tokenSecret: 'thanos-wake' },
+    });
+    assert.ok(existsSync(jobFile(f.stateDir, 'notes')), 'a job that can start Thanos is a record the portal keeps');
+    assert.equal((await ask()).deployApp, '4242');
   } finally { f.close(); }
 });
 
