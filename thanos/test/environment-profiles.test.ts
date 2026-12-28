@@ -27,7 +27,8 @@ const site = { domain: 'notes.example.com', hostedZone: 'Z0123456789ABC' };
 const fixture = (name: string) => readFileSync(join(import.meta.dirname, 'fixtures', name), 'utf8');
 const resources = (e: EnvironmentRecord, opts = {}) => awsTemplate(e, opts).Resources as Record<string, any>;
 
-function cloud() {
+function cloud(zone: object = { Name: 'example.com.', Config: { PrivateZone: false } }) {
+  const state = { status: '', fail: '' };
   const calls: string[] = [];
   const templates: Array<Record<string, any>> = [];
   const exec: Exec = async (cmd, args) => {
@@ -35,11 +36,17 @@ function cloud() {
     calls.push(`${cmd} ${a}`);
     const ok = (stdout = '{}') => ({ code: 0, stdout, stderr: '', missing: false });
     if (a.startsWith('sts')) return ok('{"Account":"123456789012"}');
-    if (a.startsWith('cloudformation describe-stacks')) return templates.length ? ok(JSON.stringify({ Stacks: [{ StackName: 'bcl-notes-test', StackStatus: 'CREATE_COMPLETE', Tags: [{ Key: 'bcl:owner', Value: 'notes/test' }] }] })) : { code: 255, stdout: '', stderr: 'Stack does not exist', missing: false };
-    if (a.startsWith('cloudformation deploy')) templates.push(JSON.parse(readFileSync(args[args.indexOf('--template-file') + 1]!, 'utf8')));
+    if (a.startsWith('route53 get-hosted-zone')) return ok(JSON.stringify({ HostedZone: zone }));
+    if (a.startsWith('cloudformation delete-stack')) state.status = 'gone';
+    if (a.startsWith('cloudformation describe-stacks')) return state.status !== 'gone' && (templates.length || state.status) ? ok(JSON.stringify({ Stacks: [{ StackName: 'bcl-notes-test', StackStatus: state.status || 'CREATE_COMPLETE', Tags: [{ Key: 'bcl:owner', Value: 'notes/test' }] }] })) : { code: 255, stdout: '', stderr: 'Stack does not exist', missing: false };
+    if (a.startsWith('cloudformation deploy')) {
+      templates.push(JSON.parse(readFileSync(args[args.indexOf('--template-file') + 1]!, 'utf8')));
+      if (state.fail) return { code: 255, stdout: '', stderr: state.fail, missing: false };
+      if (!/^UPDATE/.test(state.status)) state.status = '';
+    }
     return ok(a.includes('describe-stack-resources') ? '{"StackResources":[]}' : '{}');
   };
-  return { calls, templates, exec };
+  return { calls, templates, exec, state };
 }
 
 test('AWS: with no allowed addresses, apply refuses before asking the cloud, plan says so, and nothing opens to everyone', async () => {
@@ -130,9 +137,9 @@ test('a deploy behind the load balancer records the https address and drops the 
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (u: URL) => { asked.push(String(u)); return new Response(JSON.stringify({ database: 'reachable', sha })); }) as typeof fetch;
   try {
-    for (const [kind, url] of [['AWS::ElasticLoadBalancingV2::LoadBalancer', 'https://notes.example.com/'], ['AWS::ECS::Service', 'http://203.0.113.50:8080/']] as const) {
+    for (const [domain, url] of [['notes.example.com', 'https://notes.example.com/'], ['earlier.example.com', 'https://earlier.example.com/'], [undefined, 'http://203.0.113.50:8080/']] as const) {
       const dir = tmp();
-      await writeInfra(dir, { product: 'notes', environment: 'test', cloud: 'aws', stack: 'database-website', resources: [{ kind, name: 'x' }], appliedAt: 'x', status: 'ready' });
+      await writeInfra(dir, { product: 'notes', environment: 'test', cloud: 'aws', stack: 'database-website', resources: [], appliedAt: 'x', status: 'ready', ...(domain ? { domain } : {}) });
       let registered = '';
       const exec: Exec = async (_c, args) => {
         const a = args.join(' ');
@@ -146,8 +153,63 @@ test('a deploy behind the load balancer records the https address and drops the 
       assert.deepEqual([r.status, r.url], ['deployed', url]);
       assert.deepEqual(JSON.parse(registered).containerDefinitions, [{ image: 'notes@sha256:1', environment: [] }]);
     }
-    assert.deepEqual(asked, ['https://notes.example.com/health', 'http://203.0.113.50:8080/health']);
+    assert.deepEqual(asked, ['https://notes.example.com/health', 'https://earlier.example.com/health', 'http://203.0.113.50:8080/health']);
   } finally { globalThis.fetch = realFetch; }
+});
+
+test('a hosted zone that cannot give a certificate is refused by plan and apply before anything is made', async () => {
+  const e = env({ allowedFrom: '203.0.113.7', protectData: true, ...site });
+  for (const [zone, why] of [[{ Name: 'example.org.' }, /is for example\.org, which does not hold notes\.example\.com/], [{ Name: 'ample.com.' }, /does not hold/], [{ Name: 'example.com.', Config: { PrivateZone: true } }, /is private/], [{}, /could not be read/]] as const) {
+    const c = cloud(zone);
+    await assert.rejects(apply(tmp(), e, real, c.exec), why);
+    assert.ok(!c.calls.some((x) => /cloudformation deploy/.test(x)));
+    const p = await plan(tmp(), e, c.exec);
+    assert.equal(p.failed, true);
+    assert.match(p.notes.join(), why);
+  }
+});
+
+test('a protected environment whose first create fails is made again, or removed, without anyone clearing it by hand', async () => {
+  const e = env({ allowedFrom: '203.0.113.7', protectData: true, ...site });
+  for (const status of ['ROLLBACK_COMPLETE', 'ROLLBACK_FAILED', 'DELETE_FAILED']) {
+    const dir = tmp();
+    const c = cloud();
+    c.state.fail = 'the address notes.example.com already exists';
+    await assert.rejects(apply(dir, e, real, c.exec), /already exists/);
+    assert.equal(c.templates.length, 1);
+    assert.equal(c.templates[0]!.Resources.Database.Properties.DeletionProtection, false);
+    c.state.fail = ''; c.state.status = status;
+    await apply(dir, e, real, c.exec);
+    assert.ok(c.calls.some((x) => /delete-stack/.test(x)), status);
+    assert.equal((await readInfra(dir, 'notes', 'test'))?.domain, site.domain);
+    const other = tmp();
+    const d = cloud();
+    d.state.fail = 'x';
+    await assert.rejects(apply(other, e, real, d.exec), /x/);
+    d.state.status = status;
+    await destroy(other, e, real, d.exec);
+    assert.equal(await readInfra(other, 'notes', 'test'), undefined);
+  }
+});
+
+test('an environment that had protection before HTTPS gets the load balancer unprotected first, and none when it is only being removed', async () => {
+  const e = env({ allowedFrom: '203.0.113.7', protectData: true, ...site });
+  const dir = tmp();
+  const c = cloud();
+  c.state.status = 'UPDATE_COMPLETE';
+  const before = { product: 'notes', environment: 'test', cloud: 'aws', stack: 'database-website', resources: [], appliedAt: '2026-12-27T00:00:00.000Z', status: 'ready' } as const;
+  await writeInfra(dir, { ...before, resources: [] });
+  assert.match((await plan(dir, e, c.exec)).notes.join(), /placeholder page after the apply until the next deploy/);
+  await apply(dir, e, real, c.exec);
+  assert.deepEqual(c.templates.map((t) => [t.Resources.Database.Properties.DeletionProtection, t.Resources.LoadBalancer.Properties.LoadBalancerAttributes[0].Value]), [[true, 'false'], [true, 'true']], 'the database never loses its protection');
+  // The same environment before that apply: removing it does not depend on the recorded domain.
+  const old = tmp();
+  const o = cloud({ Name: 'example.org.' });
+  o.state.status = 'UPDATE_ROLLBACK_COMPLETE';
+  await writeInfra(old, { ...before, resources: [] });
+  await apply(old, e, { ...real, allowDelete: true }, o.exec);
+  assert.deepEqual(o.templates.map((t) => [t.Resources.LoadBalancer, t.Resources.Database.Properties.DeletionProtection]), [[undefined, false]]);
+  await destroy(old, e, real, o.exec);
 });
 
 test('an environment with data protection is destroyed only after its protection was turned off, and a later apply turns it on again', async () => {
@@ -155,6 +217,9 @@ test('an environment with data protection is destroyed only after its protection
   const c = cloud();
   const e = env({ allowedFrom: '203.0.113.7', protectData: true, ...site });
   await apply(dir, e, real, c.exec);
+  const guards = (t: Record<string, any>) => [t.Resources.Database.Properties.DeletionProtection, t.Resources.LoadBalancer.Properties.LoadBalancerAttributes[0].Value];
+  assert.deepEqual(c.templates.map(guards), [[false, 'false'], [true, 'true']], 'protected once everything exists, so a failed create can be cleaned up');
+  c.templates.shift();
   await assert.rejects(destroy(dir, e, real, c.exec), /protected from deletion.*--allow-delete.*final snapshot/s);
   assert.equal(c.calls.some((x) => /delete-stack|s3 rm/.test(x)), false);
   await apply(dir, e, { ...real, allowDelete: true }, c.exec);

@@ -7,7 +7,7 @@ import { resolveCredentialAsync, credentialChildEnv, type ResolvedCredential } f
 import { run, runUnscrubbedStdout, type Exec, type ExecResult } from './exec.ts';
 import { localApply, localAssertOwner, localDestroy, localPlan, LOCAL_RESOURCES } from './local.ts';
 import { assertOwner, readBucket, readRunService, readStack, type Cli, type Owner } from './ownership.ts';
-import { clearRecords, earlierNames, inboundProblem, namesOf, readEnvironment, readInfra, withNames, writeInfra, type EnvironmentRecord, type InfraRecord, type InfraStatus, type ResourceNames } from './record.ts';
+import { awsHttps, clearRecords, earlierNames, inboundProblem, namesOf, readEnvironment, readInfra, withNames, writeInfra, type EnvironmentRecord, type InfraRecord, type InfraStatus, type ResourceNames } from './record.ts';
 import { scrub } from './secrets.ts';
 import { assertMayCreate } from './switch.ts';
 import { awsPlannedResources, awsTemplate } from '../templates/aws.ts';
@@ -94,7 +94,7 @@ function firstLine(s: string): string {
   return (err >= 0 ? lines.slice(err, err + 2).join(' ') : lines.slice(-1)[0] ?? '').slice(0, 300);
 }
 
-export async function writeTemplates(stateDir: string, env: EnvironmentRecord, opts: { deletable?: boolean } = {}): Promise<string | undefined> {
+export async function writeTemplates(stateDir: string, env: EnvironmentRecord, opts: { deletable?: boolean; newBalancer?: boolean } = {}): Promise<string | undefined> {
   const dir = workDir(stateDir, env);
   await mkdir(dir, { recursive: true });
   if (env.cloud === 'aws') {
@@ -156,6 +156,19 @@ function terraformError(what: string, r: ExecResult): Error {
     : `terraform ${what} failed: ${firstLine(r.stderr || r.stdout)}`);
 }
 
+/** Why HTTPS could not be made in the recorded hosted zone: without this a certificate waits for days for an answer that never comes. */
+async function zoneProblem(env: EnvironmentRecord, aws: Cli): Promise<string | undefined> {
+  if (!awsHttps(env)) return undefined;
+  const r = await aws(['route53', 'get-hosted-zone', '--id', env.hostedZone!, '--output', 'json']);
+  let z: { Name?: string; Config?: { PrivateZone?: boolean } } | undefined;
+  try { z = (JSON.parse(r.stdout) as { HostedZone?: typeof z }).HostedZone; } catch { /* reported below */ }
+  if (r.code !== 0 || !z?.Name) return `the hosted zone ${env.hostedZone} could not be read: ${firstLine(r.stderr) || 'AWS did not describe it'}`;
+  const name = z.Name.replace(/\.$/, '');
+  if (env.domain !== name && !env.domain!.endsWith('.' + name)) return `the hosted zone ${env.hostedZone} is for ${name}, which does not hold ${env.domain}`;
+  if (z.Config?.PrivateZone) return `the hosted zone ${env.hostedZone} is private, so AWS cannot check that ${env.domain} is yours and gives no certificate`;
+  return undefined;
+}
+
 export async function plan(stateDir: string, env: EnvironmentRecord, exec: Exec = run): Promise<PlanResult> {
   const p = await planned(stateDir, env, exec);
   const closed = inboundProblem(env);
@@ -181,8 +194,12 @@ async function planned(stateDir: string, env: EnvironmentRecord, exec: Exec): Pr
       return { ...base, method: 'generated CloudFormation template, validated locally', changes: planned, templateFile, notes };
     }
     const c = await resolveCredentialAsync('aws', env.credentialRef);
+    const zone = await zoneProblem(env, awsCli(env, c, exec));
+    const applied = await readInfra(stateDir, env.product, env.environment);
+    if (applied && awsHttps(env) && applied.domain !== env.domain) notes.push(`this puts a load balancer with HTTPS for ${env.domain} in front of the app; the app shows a placeholder page after the apply until the next deploy`);
     const v = await exec('aws', ['cloudformation', 'validate-template', '--template-body', `file://${templateFile}`, '--region', env.region, '--output', 'json', ...c.args], { env: childEnv(c) });
     let failed = false;
+    if (zone) { failed = true; notes.push(`apply would refuse: ${zone}`); }
     if (v.code !== 0) { failed = true; notes.push(`CloudFormation rejected the template: ${firstLine(v.stderr)}`); }
     const stack = namesOf(env).prefix;
     const d = await exec('aws', ['cloudformation', 'describe-stacks', '--stack-name', stack, '--region', env.region, '--output', 'json', ...c.args], { env: childEnv(c) });
@@ -288,7 +305,7 @@ export async function apply(stateDir: string, env: EnvironmentRecord, opts: { al
   if (closed) throw new Error(`cannot apply: ${closed}`);
   if (opts.allowDelete && !env.protectData) throw new Error('--allow-delete is only for an environment with data protection; others can be destroyed as they are');
   const deletable = opts.allowDelete === true;
-  const finish = async (named: EnvironmentRecord, done: Pick<InfraRecord, 'resources' | 'port'>) => writeInfra(stateDir, {
+  const finish = async (named: EnvironmentRecord, done: Pick<InfraRecord, 'resources' | 'port' | 'domain'>) => writeInfra(stateDir, {
     product: env.product, environment: env.environment, cloud: env.cloud, stack: env.stack, ...done, appliedAt: new Date().toISOString(), status: 'ready', names: namesOf(named), ...(deletable ? { deletable } : {}),
   });
   if (env.cloud === 'local') {
@@ -306,15 +323,28 @@ export async function apply(stateDir: string, env: EnvironmentRecord, opts: { al
       const stack = await readStack(aws, name);
       if (stack) assertOwner('stack ' + name, stack.owner, env);
       if (stack && AWS_BUSY.test(stack.status) && stack.status !== 'REVIEW_IN_PROGRESS') throw new Error(`stack ${name} is still changing (${stack.status}); run apply again when it has finished`);
-      const templateFile = await writeTemplates(stateDir, named, { deletable });
-      await recorded(stateDir, named, 'applying', 'failed', async () => {
-        if (stack && ['ROLLBACK_COMPLETE', 'ROLLBACK_FAILED'].includes(stack.status)) await clearFailedCreate(aws, name);
+      const zone = deletable ? undefined : await zoneProblem(env, aws);
+      if (zone) throw new Error(`cannot apply: ${zone}`);
+      const before = await readInfra(stateDir, env.product, env.environment);
+      // What is only made to be removed gets no load balancer it did not have.
+      const wanted: EnvironmentRecord = deletable && before && !before.domain ? { ...named, domain: undefined, hostedZone: undefined } : named;
+      const https = awsHttps(wanted);
+      // AWS cannot clean up after a failed create what is already protected from deletion, so that comes in a second step.
+      const making = !stack || ['ROLLBACK_COMPLETE', 'ROLLBACK_FAILED', 'CREATE_FAILED', 'REVIEW_IN_PROGRESS'].includes(stack.status) || (stack.status === 'DELETE_FAILED' && before?.appliedAt === '');
+      const first = deletable || !env.protectData ? undefined : making ? { deletable: true } : https && !before?.domain ? { newBalancer: true } : undefined;
+      const deployStack = async (opts: { deletable?: boolean; newBalancer?: boolean }) => {
+        const templateFile = await writeTemplates(stateDir, wanted, opts);
         const r = await aws(['cloudformation', 'deploy', '--stack-name', name, '--template-file', templateFile!, '--capabilities', 'CAPABILITY_IAM', '--no-fail-on-empty-changeset', '--tags', `bcl:owner=${env.product}/${env.environment}`], { timeoutMs: 3_600_000 });
         if (r.code !== 0) throw new Error(r.timedOut ? `CloudFormation is still working on stack ${name} after an hour; run apply again when it has finished` : `CloudFormation deploy failed: ${firstLine(r.stderr || r.stdout)}`);
+      };
+      await recorded(stateDir, named, 'applying', 'failed', async () => {
+        if (stack && making && stack.status !== 'REVIEW_IN_PROGRESS') await clearFailedCreate(aws, name);
+        if (first) await deployStack(first);
+        await deployStack({ deletable });
         const d = await aws(['cloudformation', 'describe-stack-resources', '--stack-name', name, '--output', 'json']);
         let resources: InfraRecord['resources'] = [];
         try { resources = (JSON.parse(d.stdout) as { StackResources: Array<{ ResourceType: string; LogicalResourceId: string; PhysicalResourceId: string }> }).StackResources.map((x) => ({ kind: x.ResourceType, name: x.LogicalResourceId, id: x.PhysicalResourceId })); } catch { /* the stack exists; its list could not be read */ }
-        await finish(named, { resources });
+        await finish(named, { resources, ...(https ? { domain: wanted.domain } : {}) });
       });
     } else {
       const gcloud = gcloudCli(env, c, exec);
@@ -333,7 +363,9 @@ export async function apply(stateDir: string, env: EnvironmentRecord, opts: { al
 /** Remove the environment and wait until it is gone. Only then is its record cleared. */
 export async function destroy(stateDir: string, env: EnvironmentRecord, opts: { allowRealCloud?: boolean } = {}, exec: Exec = run): Promise<void> {
   if (env.cloud !== 'local' && !opts.allowRealCloud) throw new RealCloudRefused(`refusing to destroy real ${env.cloud.toUpperCase()} resources without --allow-real-cloud`);
-  if (env.protectData && env.cloud !== 'local' && !(await readInfra(stateDir, env.product, env.environment))?.deletable) {
+  const made = await readInfra(stateDir, env.product, env.environment);
+  // One that was never finished holds nothing to protect.
+  if (env.protectData && env.cloud !== 'local' && !made?.deletable && made?.appliedAt !== '') {
     throw new Error(`${env.product}/${env.environment} has data protection, so it is protected from deletion. Turn the protection off first with: thanos apply --product ${env.product} --allow-delete --allow-real-cloud. Then run destroy again.` +
       (env.cloud === 'aws' ? ' AWS keeps a final snapshot of the database.' : ' Google Cloud keeps no final snapshot here, so export the database first.'));
   }

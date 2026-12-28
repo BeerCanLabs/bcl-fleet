@@ -59,6 +59,8 @@ export interface InfraRecord {
   names?: ResourceNames;
   /** Production only: the last apply turned deletion protection off, so destroy may run. */
   deletable?: true;
+  /** AWS: the domain the app answers on over HTTPS since the last apply. */
+  domain?: string;
   /** Local fake only: the port the hosting listens on. */
   port?: number;
 }

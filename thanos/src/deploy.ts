@@ -1,14 +1,12 @@
 // CI/CD deploy path (docs/thanos-environments.md sections 4 and 5): deploy an exact commit to the product's
 // test environment, wait for health, and record the test environment URL for Tessa.
 
-import { awsHttps, infraUsable, namesOf, readInfra, withNames, writeDeployment, type DeploymentRecord, type EnvironmentRecord } from './record.ts';
+import { infraUsable, namesOf, readInfra, withNames, writeDeployment, type DeploymentRecord, type EnvironmentRecord } from './record.ts';
 import { checkHealth, localDeploy } from './local.ts';
 import { resolveCredentialAsync, credentialChildEnv } from './credentials.ts';
 import { run, type Exec } from './exec.ts';
 import { RealCloudRefused } from './provision.ts';
 import { assertMayCreate } from './switch.ts';
-
-const LOAD_BALANCER = 'AWS::ElasticLoadBalancingV2::LoadBalancer';
 
 export interface DeployInput {
   stateDir: string;
@@ -84,9 +82,9 @@ export async function deploy(input: DeployInput, exec: Exec = run): Promise<Depl
     if (up.code !== 0) return fail('could not update the ECS service');
     const wait = await exec('aws', ['ecs', 'wait', 'services-stable', '--cluster', name, '--services', name, '--region', env.region, ...c.args], { env: childEnv, timeoutMs: 1_200_000 });
     if (wait.code !== 0) return fail('the ECS service did not become stable');
-    // Behind the load balancer once an apply has made it; a record of the wish alone changes nothing.
-    const https = awsHttps(env) && infra.resources.some((r) => r.kind === LOAD_BALANCER);
-    if (https) url = `https://${env.domain}/`;
+    // The domain of the last apply. One recorded since then has no address yet.
+    const https = infra.domain !== undefined;
+    if (https) url = `https://${infra.domain}/`;
     const tasks = https ? undefined : await exec('aws', ['ecs', 'list-tasks', '--cluster', name, '--service-name', name, '--region', env.region, '--output', 'json', ...c.args], { env: childEnv });
     if (tasks) try {
       const taskArn = (JSON.parse(tasks.stdout) as { taskArns: string[] }).taskArns[0]!;

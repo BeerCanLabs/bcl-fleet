@@ -40,8 +40,11 @@ function httpsResources(env: EnvironmentRecord, p: string, tags: unknown[], guar
 /** The placeholder has to pass the load balancer's health check until the first deploy, on the app's port and path. */
 const PLACEHOLDER = ['sh', '-c', 'sed -i "s/^Listen .*/Listen $PORT/" conf/httpd.conf && echo waiting > htdocs/health && exec httpd-foreground'];
 
-/** `deletable`: an environment with data protection that is about to be removed. Only its deletion protection is off. */
-export function awsTemplate(env: EnvironmentRecord, opts: { deletable?: boolean } = {}): Record<string, unknown> {
+/**
+ * `deletable`: an environment with data protection that is about to be removed, or is only being made. Only its deletion
+ * protection is off. `newBalancer`: the load balancer is only being made, so it alone is not protected yet.
+ */
+export function awsTemplate(env: EnvironmentRecord, opts: { deletable?: boolean; newBalancer?: boolean } = {}): Record<string, unknown> {
   const protect = env.protectData === true;
   const https = awsHttps(env);
   const p = namesOf(env).prefix;
@@ -125,7 +128,7 @@ export function awsTemplate(env: EnvironmentRecord, opts: { deletable?: boolean 
           Tags: tags,
         },
       },
-      ...(https ? httpsResources(env, p, tags, protect && !opts.deletable) : {}),
+      ...(https ? httpsResources(env, p, tags, protect && !opts.deletable && !opts.newBalancer) : {}),
       StateBucket: {
         Type: 'AWS::S3::Bucket',
         DeletionPolicy: 'Delete',
