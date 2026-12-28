@@ -359,13 +359,14 @@ async function readCredentials(t: FactoryTransport, id: string): Promise<{ prese
 }
 
 export async function readLive(t: FactoryTransport, agentIds: string[]): Promise<{ live: LiveState; catalog: CatalogModel[] }> {
-  const [catalog, reads, helpersR] = await Promise.all([
+  const [catalog, reads, helpersR, systemsR] = await Promise.all([
     listModels(t),
     Promise.all(agentIds.map(async (id) => {
       const [presence, app, creds] = await Promise.all([readAgentPresence(t, id), requestApp(t, id), readCredentials(t, id)]);
       return { id, ...presence, appRead: readApp(app, Boolean(presence.agent), presence.absent), creds };
     })),
     t.request('GET', '/api/v1/registry/subagents'),
+    t.request('GET', '/api/v1/systems'),
   ]);
   const agents: LiveState['agents'] = {};
   const apps: LiveState['apps'] = {};
@@ -389,7 +390,9 @@ export async function readLive(t: FactoryTransport, agentIds: string[]): Promise
     }
   }
   const helpers = helpersR.status === 200 ? listOf(helpersR.body).map((h) => String(rec(h).id ?? h)).filter(Boolean) : [];
-  return { live: { agents, helpers, apps, secrets, appReadsUnconfirmed, appReadsAgentAbsent, credentialsListed }, catalog };
+  const listed = systemsR.status === 200 ? rec(systemsR.body).systems : undefined;
+  const systems = Array.isArray(listed) ? listed.map(rec).filter((s) => s.status === 'approved' || s.approvedVersion != null).map((s) => String(s.id)) : undefined;
+  return { live: { agents, helpers, ...(systems ? { systems } : {}), apps, secrets, appReadsUnconfirmed, appReadsAgentAbsent, credentialsListed }, catalog };
 }
 
 export async function factoryRelease(t: FactoryTransport): Promise<string | undefined> {

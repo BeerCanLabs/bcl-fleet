@@ -159,6 +159,8 @@ interface Agent {
 
 export class FakeFactory {
   readonly agents = new Map<string, Agent>();
+  /** The approved systems; null when this person may not read them. */
+  systems: string[] | null = ['github', 'models', 'discord', 'slack', 'teams', 'buzz'];
   readonly helpers = new Map<string, Record<string, unknown>>();
   readonly runs = new Map<string, Record<string, unknown>>();
   /** The factory's skill catalog: `id@version` -> status. */
@@ -479,6 +481,7 @@ export class FakeFactory {
       this.agents.set(id, { id, name: String(body.name ?? id), state: 'SLEEPING', soul: String(body.soul ?? ''), policy: {}, models: { models: [] }, skills: [], credentials: [] });
       return this.json(res, 201, { id });
     }
+    if (path === '/api/v1/systems' && method === 'GET') return this.systems ? this.json(res, 200, { systems: this.systems.map((id) => ({ id, status: 'approved', approvedVersion: 1 })) }) : this.json(res, 403, { error: 'forbidden' });
     if (path === '/api/v1/registry/subagents' && method === 'GET') return this.json(res, 200, { items: [...this.helpers.values()] });
     if (path === '/api/v1/registry/subagents' && method === 'POST') {
       this.writes.push({ method, path });

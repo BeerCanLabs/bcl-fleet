@@ -92,8 +92,7 @@ Its tools ask nothing of GitHub, the portal or the factory.
 From `skills/agent-calls.txt`, kept by hand from the agents' instructions. "Lacks" compares all of an agent's writes and its
 tools' calls with the least its GitHub App is created with. An app can hold more.
 
-`git push` is no action of the `github` route: a factory sends git itself through a route of its own, which the fleet does
-not ask for. On such a factory a branch is made through GitHub's API.
+`git push` is no action of the `github` route: a factory sends git itself to github.com through a route of its own.
 
 ### flow
 
@@ -113,8 +112,6 @@ In the actions of `stories`, with what every agent reads in `rules`.
 - `GraphQL addProjectV2ItemById` (organization_projects: write): puts epics and stories on the board ([work-online.md](../process/work-online.md))
 - `GraphQL updateProjectV2ItemFieldValue` (organization_projects: write): moves cards ([work-online.md](../process/work-online.md))
 - `git push` (contents: write): the map's data file, picture and table ([fleet-skill.yaml](../skills/epic-map/fleet-skill.yaml))
-- `POST /repos/{}/git/refs` (contents: write): the branch of the map, on a factory without a route for git ([fleet-skill.yaml](../skills/epic-map/fleet-skill.yaml))
-- `PUT /repos/{}/contents/{}` (contents: write): the files of the map, the same way ([fleet-skill.yaml](../skills/epic-map/fleet-skill.yaml))
 - `POST /repos/{}/pulls` (pull_requests: write): the pull request with the map ([fleet-skill.yaml](../skills/epic-map/fleet-skill.yaml))
 - `GET /repos/{}/commits/{}/check-runs` (checks: read): whether the checks of a head are green ([workflow.md](../process/workflow.md))
 - `GET /repos/{}/commits/{}/status` (statuses: read): the same, for commit statuses ([workflow.md](../process/workflow.md))
@@ -128,10 +125,6 @@ In the actions of `self-check`, with what every agent reads in `rules`.
 - `POST /repos/{}/pulls` (pull_requests: write): a draft pull request on the first push ([workflow.md](../process/workflow.md))
 - `PATCH /repos/{}/pulls/{}` (pull_requests: write): the handoff note and the open questions in its text; closes it for a rethink ([workflow.md](../process/workflow.md))
 - `POST /repos/{}/issues/{}/comments` (issues: write): the rethink note on the story ([workflow.md](../process/workflow.md))
-- `POST /repos/{}/git/{}` (contents: write): the same through GitHub's API, on a factory without a route for git: blobs, trees, commits and the branch ([work-online.md](../process/work-online.md))
-- `PATCH /repos/{}/git/refs/{}` (contents: write): moves the branch to the new commit ([work-online.md](../process/work-online.md))
-- `GET /repos/{}/git/{}` (contents: read): the tree the commit starts from ([work-online.md](../process/work-online.md))
-- `PUT /repos/{}/contents/{}` (contents: write): one file of the branch, the same way ([work-online.md](../process/work-online.md))
 - **The minimum of its GitHub App lacks:** `checks: read` (only for the merge gate of board-ops, which is Flo's to call); `issues: write` (writes the rethink note on the story); `statuses: read` (only for the merge gate of board-ops, which is Flo's to call)
 
 ### rev

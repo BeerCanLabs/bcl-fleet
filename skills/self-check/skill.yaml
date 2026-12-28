@@ -36,11 +36,6 @@ actions:
     method: GET
     path: /repos/{owner}/{repo}/contents/**
     hold: false
-  - id: github-get-git
-    route: github
-    method: GET
-    path: /repos/{owner}/{repo}/git/**
-    hold: false
   - id: github-get-issues-one
     route: github
     method: GET
@@ -76,11 +71,6 @@ actions:
     method: GET
     path: /repos/{owner}/{repo}/pulls/{id}/reviews
     hold: false
-  - id: github-patch-git-refs
-    route: github
-    method: PATCH
-    path: /repos/{owner}/{repo}/git/refs/**
-    hold: false
   - id: github-patch-pulls-one
     route: github
     method: PATCH
@@ -91,11 +81,6 @@ actions:
     method: POST
     path: /graphql
     hold: false
-  - id: github-post-git
-    route: github
-    method: POST
-    path: /repos/{owner}/{repo}/git/**
-    hold: false
   - id: github-post-issues-comments-one
     route: github
     method: POST
@@ -105,11 +90,6 @@ actions:
     route: github
     method: POST
     path: /repos/{owner}/{repo}/pulls
-    hold: false
-  - id: github-put-contents
-    route: github
-    method: PUT
-    path: /repos/{owner}/{repo}/contents/**
     hold: false
   # End of what scripts/skill-access.py writes.
 smoke:

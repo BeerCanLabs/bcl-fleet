@@ -61,11 +61,6 @@ actions:
     method: POST
     path: /graphql
     hold: false
-  - id: github-post-git-refs
-    route: github
-    method: POST
-    path: /repos/{owner}/{repo}/git/refs
-    hold: false
   - id: github-post-issues
     route: github
     method: POST
@@ -85,11 +80,6 @@ actions:
     route: github
     method: POST
     path: /repos/{owner}/{repo}/pulls
-    hold: false
-  - id: github-put-contents
-    route: github
-    method: PUT
-    path: /repos/{owner}/{repo}/contents/**
     hold: false
   - id: github-put-pulls-merge-one
     route: github

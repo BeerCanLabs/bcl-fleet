@@ -101,6 +101,8 @@ export interface LiveState {
   addonCalls?: AddonCallSupport;
   agents: Record<string, LiveAgent>;
   helpers: string[];
+  /** The ids of the connected systems an admin approved on the factory. Absent when the factory did not say. */
+  systems?: string[];
   apps: Record<string, LiveApp>;
   secrets: Record<string, string[]>;
   /**

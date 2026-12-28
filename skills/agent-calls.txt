@@ -27,8 +27,6 @@ flow | PUT /repos/{}/pulls/{}/merge | contents: write | merges when the gate pas
 flow | GraphQL addProjectV2ItemById | organization_projects: write | puts epics and stories on the board | process/work-online.md
 flow | GraphQL updateProjectV2ItemFieldValue | organization_projects: write | moves cards | process/work-online.md
 flow | git push | contents: write | the map's data file, picture and table | skills/epic-map/fleet-skill.yaml
-flow | POST /repos/{}/git/refs | contents: write | the branch of the map, on a factory without a route for git | skills/epic-map/fleet-skill.yaml
-flow | PUT /repos/{}/contents/{} | contents: write | the files of the map, the same way | skills/epic-map/fleet-skill.yaml
 flow | POST /repos/{}/pulls | pull_requests: write | the pull request with the map | skills/epic-map/fleet-skill.yaml
 flow | GET /repos/{}/commits/{}/check-runs | checks: read | whether the checks of a head are green | process/workflow.md
 flow | GET /repos/{}/commits/{}/status | statuses: read | the same, for commit statuses | process/workflow.md
@@ -37,10 +35,6 @@ cody | git push | contents: write | the branch of a story | process/work-online.
 cody | POST /repos/{}/pulls | pull_requests: write | a draft pull request on the first push | process/workflow.md
 cody | PATCH /repos/{}/pulls/{} | pull_requests: write | the handoff note and the open questions in its text; closes it for a rethink | process/workflow.md
 cody | POST /repos/{}/issues/{}/comments | issues: write | the rethink note on the story | process/workflow.md
-cody | POST /repos/{}/git/{} | contents: write | the same through GitHub's API, on a factory without a route for git: blobs, trees, commits and the branch | process/work-online.md
-cody | PATCH /repos/{}/git/refs/{} | contents: write | moves the branch to the new commit | process/work-online.md
-cody | GET /repos/{}/git/{} | contents: read | the tree the commit starts from | process/work-online.md
-cody | PUT /repos/{}/contents/{} | contents: write | one file of the branch, the same way | process/work-online.md
 rev | POST /repos/{}/pulls/{}/reviews | pull_requests: write | approves the reviewed head | process/quality-dial.md
 rev | POST /repos/{}/issues/{}/comments | pull_requests: write | the round report on a pull request | process/quality-dial.md
 rev | POST /repos/{}/issues/{}/comments | issues: write | the round report on an epic | skills/review/fleet-skill.yaml

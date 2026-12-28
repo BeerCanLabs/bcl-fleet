@@ -39,6 +39,9 @@ function catalogModel(id: string | undefined, catalog: CatalogModel[]): CatalogM
   return catalog.find((m) => m.id === id);
 }
 
+/** What a missing system stops, for the person who adds it. */
+const SYSTEM_FOR: Record<string, string> = { github: 'the GitHub API: issues, pull requests, reviews and merges' };
+
 export function planFleet(opts: {
   definition: FleetDefinition;
   answers: Answers;
@@ -212,6 +215,15 @@ export function planFleet(opts: {
       }
     }
   }
+
+  // A route goes to a system an admin approved on the factory. Without it the agent's calls are refused there, one by one.
+  const wanted = new Map<string, string[]>();
+  for (const role of definition.roles) for (const route of role.routes) if (route !== 'models') wanted.set(route, [...(wanted.get(route) ?? []), ids[role.role]!]);
+  const absent = live.systems ? [...wanted].filter(([route]) => !live.systems!.includes(route)) : [];
+  for (const [route, agents] of absent) {
+    items.push({ op: 'needs', kind: 'system', id: route, summary: `add the system ${route} to the factory and approve it: ${agents.join(', ')} cannot reach it until then${SYSTEM_FOR[route] ? ` (${SYSTEM_FOR[route]})` : ''}`, approver: 'factory admin' });
+  }
+  if (!live.systems && wanted.size) checks.push({ id: 'systems', status: 'warn', detail: `could not confirm that the factory has the systems ${[...wanted.keys()].join(', ')}: it did not list its systems` });
 
   const helperId = `${answers.company}-juror`;
   // Rev is given this helper by name, so another one on the factory, such as a plain "juror", does not stand in for it.

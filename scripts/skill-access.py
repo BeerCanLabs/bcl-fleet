@@ -513,8 +513,7 @@ AGENTS_INTRO = """## What agents do without a tool
 From `skills/agent-calls.txt`, kept by hand from the agents' instructions. "Lacks" compares all of an agent's writes and its
 tools' calls with the least its GitHub App is created with. An app can hold more.
 
-`git push` is no action of the `github` route: a factory sends git itself through a route of its own, which the fleet does
-not ask for. On such a factory a branch is made through GitHub's API.
+`git push` is no action of the `github` route: a factory sends git itself to github.com through a route of its own.
 """
 
 INTRO = """# What the fleet's skills ask for
