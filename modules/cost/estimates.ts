@@ -178,13 +178,13 @@ async function resolveRoleModel(
     ? (ledgerModel === model
       ? `factory ledger confirms ${agentId} last ran ${ledgerModel}`
       : `factory ledger last billed ${agentId} on ${ledgerModel}; estimate uses live factory configuration ${model}`)
-    : `factory ledger has no model sighting for ${agentId}`;
+    : ledgerModel === undefined ? 'the factory ledger was not asked' : `factory ledger has no model sighting for ${agentId}`;
   return {
     role,
     agentId,
     model,
     modelSource: `live factory configuration for agent ${agentId}`,
-    ledgerModel,
+    ledgerModel: ledgerModel ?? null,
     ledgerSource,
     ...priceNote(price),
   };
@@ -278,7 +278,7 @@ export async function askFinleyEstimate(
         agentId: helperId,
         model,
         modelSource: `juror models Rev picks from (agent ${roles.reviewer})`,
-        ledgerModel: await deps.factory.latestLedgerModel(helperId),
+        ledgerModel: await deps.factory.latestLedgerModel(helperId) ?? null,
         ledgerSource: `juror grant for reviewer ${roles.reviewer}`,
         ...priceNote(price),
       });

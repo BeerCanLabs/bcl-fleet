@@ -246,6 +246,53 @@ test('small work waits while the phase budget is spent, and stops at a send-back
   } finally { p.close(); }
 });
 
+test('a closed phase holds no small work; a story in progress keeps it open, and a new story opens it again', async () => {
+  const p = await portal({ phase: { budget_usd: 10 } });
+  const close = (phase: unknown) => p.call('POST', '/api/products/shop/stories/close-phase', { phase });
+  const smallGoes = async (h: string) => (await p.sentBack(90, head(h), { small_work: true })).body.go;
+  try {
+    await p.next([story(11)]);
+    await p.cost('run-1', 10, { agent: 'cody', story: 11 });
+    assert.equal(await smallGoes('a'), false);
+    const early = await close(PHASE);
+    assert.deepEqual([early.status, early.body.error, early.body.errors], [409, 'phase_in_progress', ['phase #7 still has stories in progress: #11']]);
+    await p.finish(11);
+    const closed = await close(PHASE);
+    assert.deepEqual([closed.status, closed.body.closed, closed.body.budget.spentUsd], [200, true, 10]);
+    assert.equal((await close(PHASE)).status, 200, 'closing twice changes nothing');
+    assert.equal(await smallGoes('b'), true);
+    assert.equal((await p.board()).body.budget, null, 'no phase is in progress');
+    // What is spent between phases counts toward none.
+    assert.match((await p.cost('run-2', 5, { agent: 'cody', story: 90 })).body.note, /counts toward no phase budget/);
+    assert.equal((await p.next([story(12)], PHASE + 1)).body.budget.spentUsd, 0);
+    assert.equal((await p.board()).body.budget.phase, PHASE + 1);
+    // The owner goes on with the closed phase: it holds small work again.
+    await p.finish(12);
+    await p.configs.put('shop', { phase: { budget_usd: 11 } }, 'pat.po');
+    assert.deepEqual((await p.next([story(13)])).body.start, ['13']);
+    assert.equal((await p.board()).body.budget.phase, PHASE);
+    for (const bad of [undefined, 0, '7', 1.5]) assert.equal((await close(bad)).status, 400, String(bad));
+    const cookie = await sessionCookieFor(p.base, 'pat.po');
+    assert.equal((await p.call('POST', '/api/products/shop/stories/close-phase', { phase: PHASE }, { cookie })).status, 403, 'only Flo closes it');
+  } finally { p.close(); }
+});
+
+test('a closed phase stays closed after a restart', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'closed-phase-'));
+  try {
+    const board = new FileStoryBoard(dir);
+    await board.next('shop', { phase: 7, stories: [{ story: '11', dependsOn: [] }], finished: [], limit: 2, checkAfterMinutes: 60 });
+    await board.finish('shop', '11', 'done');
+    assert.deepEqual(await board.closePhase('shop', 7), []);
+    assert.equal(new FileStoryBoard(dir).currentPhase('shop'), null);
+    const kept = JSON.parse(readFileSync(join(dir, 'stories.json'), 'utf8'));
+    writeFileSync(join(dir, 'stories.json'), JSON.stringify({ products: kept.products }));
+    assert.equal(new FileStoryBoard(dir).currentPhase('shop'), 7, 'a file from before phases were closed');
+    writeFileSync(join(dir, 'stories.json'), JSON.stringify({ ...kept, closed_phases: { shop: 'x' } }));
+    assert.throws(() => new FileStoryBoard(dir), /does not hold a list of closed phases/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a story that is done is not taken for small work', async () => {
   const p = await portal({});
   try {

@@ -205,7 +205,7 @@ export class FactoryReadiness {
     const rev = this.pick('rev', rows);
     const [apps, agents, jurors] = await Promise.all([
       this.appReads(rows, call), this.agents(rows, list!, call),
-      !rev.ambiguous && rows.some((x) => String(x.id ?? x.agentId ?? '') === rev.id) ? jurorsItem(rev.id.replace(/rev$/, 'juror'), call) : jurorsNotChecked('Rev was not found on the factory.'),
+      !rev.ambiguous && rows.some((x) => String(x.id ?? x.agentId ?? '') === rev.id) ? jurorsItem(rev.id, call) : jurorsNotChecked('Rev was not found on the factory.'),
     ]);
     return {
       agents, finley: this.finley(rows), githubApps: this.githubApps(apps), jurors,

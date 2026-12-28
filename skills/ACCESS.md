@@ -76,7 +76,7 @@ action stands for the rest of a path.
 
 ## stories
 
-- Product Portal, tools: `GET /api/products/{}/stories`, `POST /api/products/{}/stories/finish`, `POST /api/products/{}/stories/next`, `POST /api/products/{}/stories/next-round`, `POST /api/runs/finish`
+- Product Portal, tools: `GET /api/products/{}/stories`, `POST /api/products/{}/stories/close-phase`, `POST /api/products/{}/stories/finish`, `POST /api/products/{}/stories/next`, `POST /api/products/{}/stories/next-round`, `POST /api/runs/finish`
 
 ## tally
 
