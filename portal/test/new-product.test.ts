@@ -111,6 +111,7 @@ function fakeGitHub(opts: { revCanSee?: boolean } = {}) {
       if (auth !== 'Bearer ghs_installation_token_for_create_only') return jsonRes(401, { message: 'installation token required' });
       const q = (body as { query: string; variables: Record<string, unknown> }).query;
       const v = (body as { query: string; variables: Record<string, unknown> }).variables;
+      if (q.includes('projectsV2(first:50,query:$q)')) return jsonRes(200, { data: { organization: { projectsV2: { nodes: [] } } } });
       if (q.includes('organization(login:$l){id}'))
         return jsonRes(200, { data: { organization: { id: 'ORG_example' } } });
       if (q.includes('createProjectV2')) {

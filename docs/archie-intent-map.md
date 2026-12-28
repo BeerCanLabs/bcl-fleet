@@ -416,6 +416,8 @@ owner's decision, and needs those examples and `process/epic-map.md` to change f
 - `render/html.py`: an epic map is linked only when its address is relative or `https`, and shown as text otherwise;
   the map data in the page holds no `<`.
 - `render/layout.py`: text wrapping takes time in proportion to the text, and gives the same lines as before.
+- `core/derive.py`: phases are worked out without recursion, so a chain of any length works. Before, a chain of about
+  1,000 demos stopped with an error.
 
 `scripts/sync-intent-map.mjs` applies the patch again on every sync. When upstream already has the changes it says to
 delete the patch, and when the patch does not apply it stops and changes nothing. Until upstream has them, a newer
