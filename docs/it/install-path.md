@@ -217,7 +217,8 @@ On #145, run on December 21, 2026 at about 1:44 AM MST in the same way: with a s
    `<factory>/fleet` as the place the fleet admin signs in. See "The install puts the Portal at /fleet" below.
 
 **Who may wake whom.** Flo may wake Cody, Rev, Tessa and Thanos, the agents she builds and deploys with
-([../flow-handoff.md](../flow-handoff.md)), and Archie. When every agent wakes, verification asks Flo to confirm she
+([../flow-handoff.md](../flow-handoff.md)), and Archie. Archie, Cody, Rev and Tessa may wake Flo when their part is done, and Archie may
+wake Rev. When every agent wakes, verification asks Flo to confirm she
 reaches Rev, Cody, Tessa and Thanos, and fails when any of the four is not reached.
 
 **Definition versions.** A change to the fleet definition takes a new version (`DEFINITION_VERSION` in
@@ -545,9 +546,8 @@ many stories are in progress is still the limit of the product ([workflow.md](..
 - `factory fleet status` and fleet setup in the portal say whether it is set.
 - **Limit of the account:** a factory puts no limit on such jobs. It warns its admins at 80% of the cloud account's limit when
   that limit is entered on the factory (`cloud_task_limit`).
-- **Two jobs on the same story** used to wait for each other and no longer do. Today that does no harm, because no agent can
-  push or post a review on a factory yet (below). Before one can, the fleet has to refuse a second start for the same story and
-  commit.
+- **Two jobs on the same story** do not wait for each other in the factory any more, so the fleet keeps them apart itself: the portal lets one commit
+  wake Cody once, and the merge gate does not take Rev's approval while another report of the same round kept a finding.
 
 **Later: one team for each product,** so that a product's jobs share a memory of their own. Two things are missing in the
 factory for it: a job that a GitHub event starts has no team, and `wake_agent` cannot name one for the job it starts. Without them
@@ -564,14 +564,13 @@ tried on a running factory). So, whatever is set up:
 | Cody | build, test or push code, or open a pull request, on a factory without workspaces (above) | a factory with workspaces |
 | Tessa | run browser or load checks | the workspace or a connector for CI jobs |
 | Thanos | run the deploy commands, creating the CI/CD job included, or read a build log. A person creates the job; it then deploys without the agent | a connector for CI jobs |
-| Flo, Archie | write epics, stories, the epic map with its labels, phase issues or cards on GitHub | tools for it in the fleet's skills |
-| Rev | post the report on an epic | the same |
+| Rev | post the report on an epic | a tool for it in the fleet's skills |
 | Cody | leave the rethink note on a story | the same |
 | Tessa, Thanos | write comments, statuses or tickets on GitHub | the same |
 
 Until then people do these steps. **Rev reviews and approves, and Flo merges, with tools of their own** (`review_run_round`,
-`flow_ops_merge`; not tried on a running factory). Nothing starts Flo when Rev is done, so a person does. Flo's check before a
-merge counts only an approval that Rev gave with a record of the round, so it says no to a person's approval; people can still
+`flow_ops_merge`; not tried on a running factory). Rev wakes Flo with the outcome. A comment of the team on GitHub starts no agent yet, so
+tell Flo about it. Her check before a merge counts only an approval that Rev gave with a record of the round, so it says no to a person's approval; people can still
 review and merge themselves, by the repo's own branch protection. Flo's onboarding of a new
 product's repo and board has its tools, and those do write to GitHub. The actions for the missing steps are declared
 already, so tools that make the same calls need no new approval of them; the new skill version is still to be adopted.

@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 import fleet_attempts
+import fleet_issues
 import fleet_write
 import flow_ops
 from fleet_markers import format_marker, read_marker, with_marker
@@ -58,7 +59,7 @@ class Live(FakeGitHub):
 
 
 def call(live, name, **arguments):
-    with live, mock.patch.object(flow_ops, "send", live.send), mock.patch.object(fleet_write, "send", live.send):
+    with live, mock.patch.object(flow_ops, "send", live.send), mock.patch.object(fleet_write, "send", live.send), mock.patch.object(fleet_issues, "send", live.send):
         return json.loads(next(t for t in flow_ops.tools() if t["name"] == name)["handler"](arguments, {}))
 
 

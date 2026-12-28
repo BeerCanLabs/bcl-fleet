@@ -17,6 +17,7 @@ rules:
   - test_command is the repo's own full test command. Never weaken it, skip a test or name a command that checks nothing to get a pass
   - give every acceptance criterion of the story its own check. When one cannot be checked by a command although the story asks for a test, stop and say so on the story
   - the tool turns a ready pull request into a draft before it checks anything, unless this same commit passed before, so an error leaves a draft. Fix the error and run it again
+  - at the end of every run for a story, whatever came of it, wake Flo once with wake_agent and the message {"type":"coder-ended","id":"coder-<run>","at":"<now>","repo":...,"issue":...,"pr":...,"payload":{"run":...}} (harness/contract.md). She decides who goes on
   - passed false keeps or makes the pull request a draft, and nobody reviews a draft. Fix what failed, push, and run it again. It is not one of the story's failed attempts
   - one command gets at most 20 minutes in a workspace. Tests that need longer do not pass, and the pull request stays a draft
   - the tests get an environment without the run token. In a workspace they run apart from this agent (isolated true), in the job's own home folder. In a checkout they get an empty home folder. Where the machine allows it they also run in a process space of their own (isolated true). Where it does not, code under test could still read another process's environment, so do not run code you have not read. They can always write to the checkout, .git/hooks included
