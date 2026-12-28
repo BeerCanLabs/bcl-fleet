@@ -17,7 +17,7 @@ const FIRST = 11_000;
 const END = 20_000;
 
 // For each user, so tests started by one user do not trip over another's files.
-const claims = join(tmpdir(), `bcl-fleet-test-ports-${process.getuid?.() ?? 'user'}`);
+export const claims = join(tmpdir(), `bcl-fleet-test-ports-${process.getuid?.() ?? 'user'}`);
 const mine = new Set<string>();
 process.on('exit', () => { for (const file of mine) try { unlinkSync(file); } catch { /* gone already */ } });
 

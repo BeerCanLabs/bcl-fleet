@@ -59,7 +59,8 @@ environment record (`thanos/src/record.ts`) names:
 | `credentialRef` | Credential reference from section 1. |
 | `stack` | What to create. `database-website` for the GA test product. |
 | `allowedFrom` | AWS: the IPv4 addresses or ranges that may reach the app. Required before `apply` on AWS (section 3). |
-| `protectData` | Whether the database is protected from loss. Off unless the company chooses it (section 3). |
+| `protectData` | Whether the database is protected from loss, and on AWS the app is served over HTTPS only. Off unless the company chooses it (section 3). |
+| `domain`, `hostedZone` | AWS with `protectData`: the name people open and the Route 53 hosted zone it is in (section 3). |
 
 Defaults come from the fleet admin cloud settings (cloud target, region, environment), which hold names only.
 A product can override any of them.
@@ -158,7 +159,7 @@ For a **database-backed website** (`database-website`), per product and environm
 |---|---|---|---|
 | Networking | A VPC with two public subnets in different zones, an internet gateway, a route table, and security groups: the app accepts HTTP only from the recorded addresses; the database accepts PostgreSQL only from the app. | Uses the project's default VPC with private services access for the database's private address, and a Serverless VPC Access connector so Cloud Run can reach it. Each product environment gets its own `/28` connector range, derived from its name, so two products in one project do not collide. The private services connection belongs to the default VPC and is shared by every product in the project; destroying one product environment must not remove it. | A loopback port. |
 | Database | Amazon RDS for PostgreSQL, not public, encrypted storage, password generated and kept in AWS Secrets Manager (never in outputs). | Cloud SQL for PostgreSQL with a private IP, password generated and kept in Secret Manager. | A PostgreSQL cluster for this product environment, on the machine (section 4c). |
-| Hosting (compute) | Amazon ECS on Fargate: a cluster, a task definition running the product image, and a service whose tasks get a public IP (no load balancer, to keep a test environment cheap). The task gets `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD` (the password from Secrets Manager). Until the first deploy the service runs a placeholder web server. | Cloud Run service running the product image, connected to Cloud SQL through the Cloud SQL socket at `/cloudsql/<connection name>`. It gets `DB_HOST` (that socket directory), `DB_NAME`, `DB_USER` and `DB_PASSWORD` (from Secret Manager), and runs as its own service account, which is granted permission to read the password secret and to connect to Cloud SQL. Until the first deploy it runs a placeholder image. | A Node process running the product build. |
+| Hosting (compute) | Amazon ECS on Fargate: a cluster, a task definition running the product image, and a service whose tasks get a public IP (no load balancer, to keep a test environment cheap; with data protection there is one, for HTTPS). The task gets `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD` (the password from Secrets Manager). Until the first deploy the service runs a placeholder web server. | Cloud Run service running the product image, connected to Cloud SQL through the Cloud SQL socket at `/cloudsql/<connection name>`. It gets `DB_HOST` (that socket directory), `DB_NAME`, `DB_USER` and `DB_PASSWORD` (from Secret Manager), and runs as its own service account, which is granted permission to read the password secret and to connect to Cloud SQL. Until the first deploy it runs a placeholder image. | A Node process running the product build. |
 | Image store | Amazon ECR repository for the product image. The repository is emptied when the stack is deleted, so `destroy` can finish. | Artifact Registry repository for the product image. | The build directory. |
 | Deploy records | An S3 bucket `bcl-<product>-<environment>-fleet-state` holding the fleet state directory the CI/CD deploy reads and writes. | A Cloud Storage bucket with the same name. | The state directory on the machine. |
 
@@ -201,9 +202,8 @@ Record every address that has to get in:
 
 An environment made before this rule keeps its open rule until the next `apply`, which needs the addresses.
 
-**HTTPS.** The app on AWS still answers plain HTTP on port 8080. Before real users it needs a load balancer with a
-certificate in front, accepting app traffic only from it, and a domain name: about $16 to $25 a month for each
-environment. This is not built. Cloud Run has HTTPS, and is open to the internet.
+**HTTPS.** Without data protection the app on AWS answers plain HTTP on port 8080. With it, HTTPS only (below). Cloud Run
+always has an https address, sends plain HTTP requests there, and is open to the internet.
 
 ### Data protection
 
@@ -216,6 +216,31 @@ work the same.
 | Deletion protection of the database | Off | On, on both clouds |
 | Final snapshot when it is deleted | None | AWS: yes. Google Cloud: none, so export the database first |
 | Backups | AWS 1 day, Google Cloud off | 14 days on AWS; 14 backups with point-in-time recovery on Google Cloud |
+| Traffic | AWS: plain HTTP on port 8080. Google Cloud: HTTPS | HTTPS only, on both clouds |
+
+**HTTPS on AWS needs a domain name** in a Route 53 public hosted zone of the same account:
+
+```sh
+node thanos/cli.ts env set --product <id> ... --protect-data --domain notes.example.com --hosted-zone Z0123456789ABCDEFGHIJ
+```
+
+- The stack then also has a certificate (made and renewed by AWS), the address for the name, and a load balancer whose only
+  listener is HTTPS on port 443. The allowed addresses reach the load balancer; only the load balancer reaches the app.
+  Between those two, inside the environment's own network, the traffic is plain HTTP.
+- Without a domain, `apply` refuses and `plan` and readiness say so. An environment made with data protection before this
+  goes on as it is, over HTTP, until its next `apply`, which needs the domain. That `apply` puts the placeholder page back, so
+  deploy again after it. Removing such an environment works without a domain.
+- After the `apply`, run `cicd --create` again where a state directory is uploaded by hand, or upload it again: the deploy job
+  finds the https address in the environment and infrastructure records.
+- `plan` and `apply` check that the hosted zone is public and holds the name. They cannot see whether the zone is in use: when
+  its parent domain does not point to it, the certificate waits, `apply` gives up after an hour, and CloudFormation ends the
+  attempt by itself later. The name must have no address yet.
+- Deletion protection of a new environment, and of a new load balancer, is turned on in a second step, so a failed first
+  attempt can be cleaned up: run `apply` again, or `destroy`.
+- A deploy uses the domain of the last `apply`. The certificate's proof record stays in the hosted zone after `destroy`.
+- On a factory, upgrade the portal together with Thanos: a portal from before this refuses an infrastructure record that names a
+  domain.
+- A preview is never protected, so on AWS it answers plain HTTP. On Google Cloud it answers HTTPS, as every address there does.
 
 - **To remove one**, turn the protection off first, only when a person asked for the environment to be removed:
   `apply --product <id> --allow-delete --allow-real-cloud`, then `destroy`. Any later `apply` without `--allow-delete`
@@ -227,7 +252,7 @@ work the same.
 - **A state directory holds one environment for a product** (accepted for now, December 27, 2026). A company that wants a
   second one gives it another name and passes its own directory to every command: `--state-dir <directory>`. Back up both.
   The portal shows only the environment in its own state directory.
-- Added cost, estimated from list prices: snapshots and backups past the size of the database, about $0.10 per GB a month
+- Added cost, estimated from list prices: the load balancer, about $16 to $25 a month on AWS; snapshots and backups past the size of the database, about $0.10 per GB a month
   on AWS; about $0.08 per GB a month and logs on Google Cloud.
 
 Infrastructure is described as code:
@@ -649,7 +674,8 @@ build its own, oldest first, while there are places, and posts each on its pull 
 - When GitHub does not give the whole list of open pull requests, it stops and removes nothing, and it asks about each pull
   request before it removes its preview. `preview sweep` still removes by age. A repository other than the CI/CD job's is refused.
 - It exits 1 when a preview could not be made or removed, or its deploy failed.
-- On a machine without the earlier records it applies and deploys what exists once more; on a factory the portal has them.
+- It needs the record of the CI/CD job with its repository, and stops before it removes anything when that is missing. Without the
+  other earlier records it applies and deploys what exists once more. On a factory the portal has all of them.
 - Run one at a time for a product. Creating a preview takes about 10 to 15 minutes.
 
 **What works now, and what remains.** `preview config`, `up`, `down`, `list`, `sweep` and `sync` work on the local fake (not
