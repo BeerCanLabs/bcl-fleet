@@ -70,7 +70,7 @@ test('two independent stories start together, and the dependent one starts when 
     const first = await flo(p, factory);
     assert.deepEqual(first.start, ['11', '12']);
     assert.deepEqual(working(factory), ['11', '12'], 'two runs of Cody work at the same time');
-    assert.deepEqual(reasons(first), { 13: 'waits for #11, not done yet' });
+    assert.deepEqual(reasons(first), { 13: 'waits for #11, not known to be done' });
 
     // Finishing the other story frees a place, but not for a story whose dependency is still in progress.
     factory.end('run-2');
@@ -160,10 +160,10 @@ test('the stories in progress survive a restart, and an unreadable file stops th
   const dir = mkdtempSync(join(tmpdir(), 'stories-'));
   try {
     const before = new FileStoryBoard(dir);
-    await before.next('shop', { phase: PHASE, stories: [{ story: '11', dependsOn: [] }, { story: '12', dependsOn: [] }], finished: ['10'], limit: 2 });
+    await before.next('shop', { phase: PHASE, stories: [{ story: '11', dependsOn: [] }, { story: '12', dependsOn: [] }], finished: ['10'], limit: 2, checkAfterMinutes: 60 });
     const after = new FileStoryBoard(dir);
     assert.deepEqual(after.list('shop'), before.list('shop'));
-    assert.deepEqual((await after.next('shop', { phase: PHASE, stories: [{ story: '14', dependsOn: ['10'] }], finished: [], limit: 2 })).start, []);
+    assert.deepEqual((await after.next('shop', { phase: PHASE, stories: [{ story: '14', dependsOn: ['10'] }], finished: [], limit: 2, checkAfterMinutes: 60 })).start, []);
     // A write that fails changes nothing.
     const file = join(dir, 'stories.json');
     const saved = readFileSync(file, 'utf8');
@@ -182,7 +182,37 @@ test('the stories in progress survive a restart, and an unreadable file stops th
   } finally { rmSync(bad, { recursive: true, force: true }); }
 });
 
-test('only Flo starts and finishes stories; the product team may look', async () => {
+test('a story in progress is given to one caller to check once the time has passed, and never before', async () => {
+  let now = Date.parse('2026-01-01T00:00:00Z');
+  const p = await portal({ stories: new StoryBoard({ now: () => new Date(now).toISOString() }) });
+  const next = async () => (await p.ask('POST', '/next', { phase: PHASE, stories: [{ story: 11 }] })).body as unknown as Next & { check: string[] };
+  try {
+    assert.deepEqual((await next()).start, ['11']);
+    // Another run of Flo asks at once: the story is in progress, and there is nothing to do for it.
+    const other = await next();
+    assert.deepEqual([other.start, other.running, other.check], [[], ['11'], []]);
+    now += 60 * 60_000;
+    assert.deepEqual((await Promise.all([next(), next(), next()])).map((n) => n.check), [['11'], [], []]);
+    now += 60 * 60_000;
+    assert.deepEqual((await next()).check, ['11']);
+    // The product team can free a place that nobody uses.
+    const cookie = await sessionCookieFor(p.base, 'tl.lee');
+    assert.equal((await p.ask('POST', '/release', { story: 11 }, { cookie })).status, 200);
+    assert.deepEqual((await next()).start, ['11']);
+  } finally { p.close(); }
+});
+
+test('a needed story of an earlier phase counts once it is listed as done; releasing twice is fine', async () => {
+  const p = await portal();
+  try {
+    const waits = (await p.ask('POST', '/next', { phase: PHASE, stories: [{ story: 31, depends_on: [5] }] })).body as unknown as Next;
+    assert.deepEqual(waits.waiting, [{ story: '31', reason: 'waits for #5, not known to be done' }]);
+    assert.deepEqual((await p.ask('POST', '/next', { phase: PHASE, stories: [{ story: 31, depends_on: [5] }, { story: 5, done: true }] })).body.start, ['31']);
+    for (let i = 0; i < 2; i++) assert.equal((await p.ask('POST', '/finish', { story: 31, outcome: 'released' })).status, 200);
+  } finally { p.close(); }
+});
+
+test('only Flo starts stories; the product team may look and give a place back', async () => {
   const p = await portal();
   try {
     const cookie = await sessionCookieFor(p.base, 'pat.po');
@@ -191,6 +221,7 @@ test('only Flo starts and finishes stories; the product team may look', async ()
     for (const headers of [{}, { cookie }, { authorization: 'Bearer cody-test-credential-0123456789abcdef' }] as Array<Record<string, string>>) {
       for (const path of ['/next', '/finish']) assert.ok([401, 403, 404].includes((await p.ask('POST', path, { phase: PHASE, stories: [] }, headers)).status), path);
     }
+    for (const headers of [{}, { cookie: outsider }, { authorization: `Bearer ${FLO}` }] as Array<Record<string, string>>) assert.ok([401, 403, 404].includes((await p.ask('POST', '/release', { story: 11 }, headers)).status));
     const seen = await p.ask('GET', '', undefined, { cookie });
     assert.equal(seen.status, 200);
     assert.deepEqual((seen.body.stories as Array<{ story: string }>).map((s) => s.story), ['11', '12']);
@@ -206,6 +237,7 @@ test('a request that names no story of the product, or makes no sense, starts no
       [{ phase: PHASE }, /stories must be a list/],
       [{ phase: PHASE, stories: [{ story: 1 }, { story: '#1' }] }, /#1 is listed twice/],
       [{ phase: PHASE, stories: [{ story: 1, depends_on: ['acme/shop#1'] }] }, /cannot depend on itself/],
+      [{ phase: PHASE, stories: [{ story: 4, depends_on: [1] }, { story: 1, depends_on: [9, 2] }, { story: 2, depends_on: [3] }, { story: 3, depends_on: [1] }] }, /wait for each other, so none could start: #1, #2, #3$/],
       [{ phase: PHASE, stories: [{ story: 'other/repo#1' }] }, /number of a story issue in this product/],
       [{ phase: PHASE, stories: [{ story: 1, depends_on: ['x'] }] }, /depends_on names something/],
       [{ phase: PHASE, stories: [{ story: 1, done: 'yes' }] }, /done must be true or false/],
@@ -232,7 +264,7 @@ test('the plan keeps the order it was given and names every open dependency', ()
     done: new Set(), running: new Set(), limit: 1,
   });
   assert.deepEqual(plan, { start: ['5'], waiting: [
-    { story: '3', reason: 'waits for #1, #2, not done yet' },
+    { story: '3', reason: 'waits for #1, #2, not known to be done' },
     { story: '4', reason: '1 story is in progress, and the limit (stories.max_parallel) is 1' },
   ] });
 });

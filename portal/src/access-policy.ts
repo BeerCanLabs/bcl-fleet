@@ -134,6 +134,7 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'GET', path: '/api/products/:product/stories', access: 'product', agents: ['flow'] },
   { methods: 'POST', path: '/api/products/:product/stories/next', access: 'agent', agents: ['flow'] },
   { methods: 'POST', path: '/api/products/:product/stories/finish', access: 'agent', agents: ['flow'] },
+  { methods: 'POST', path: '/api/products/:product/stories/release', access: 'product' },
   { methods: 'GET', path: '/api/products/:product/install-links', access: 'product' },
   { methods: 'GET', path: '/api/products/:product/checks', access: 'product' },
   { methods: 'POST', path: '/api/products/:product/ready', access: 'product', agents: ['flow'] },

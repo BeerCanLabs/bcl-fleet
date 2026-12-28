@@ -2,7 +2,7 @@
 // decides who may call it; this file reads the request and answers.
 
 import type { ProductConfig } from '../config/schema.ts';
-import { storyName, type PlannedStory } from './plan.ts';
+import { findLoop, storyName, type PlannedStory } from './plan.ts';
 import type { StoryBoard } from './board.ts';
 
 export interface StoryAnswer { status: number; body: unknown }
@@ -54,6 +54,8 @@ function readStories(raw: unknown, repos: string[]): { stories: PlannedStory[]; 
     if (item.done === true) finished.push(story);
     else stories.push({ story, dependsOn: [...new Set(dependsOn as string[])] });
   }
+  const loop = findLoop(stories);
+  if (loop) return `these stories wait for each other, so none could start: ${loop.map(storyName).join(', ')}`;
   return { stories, finished };
 }
 
@@ -70,18 +72,20 @@ export async function answerStories(board: StoryBoard, req: StoryRequest): Promi
     if (!Number.isSafeInteger(input.phase) || (input.phase as number) < 1) return invalid('phase must be the number of the phase issue');
     const read = readStories(input.stories, repos);
     if (typeof read === 'string') return invalid(read);
-    const next = await board.next(productId, { phase: input.phase as number, ...read, limit });
+    const next = await board.next(productId, { phase: input.phase as number, ...read, limit, checkAfterMinutes: config.stories.check_after_minutes });
     return { status: 200, body: { productId, phase: input.phase, limit, ...next } };
   }
 
-  if (req.method === 'POST' && action === 'finish') {
+  if (req.method === 'POST' && (action === 'finish' || action === 'release')) {
     const input = await req.body();
     if (!isObject(input)) return invalid('the request body must be a JSON object');
     const story = storyKey(input.story, repos);
     if (!story) return invalid('story must be the number of a story issue in this product');
-    if (input.outcome !== 'done' && input.outcome !== 'released') return invalid('outcome must be done or released');
-    if (!(await board.finish(productId, story, input.outcome))) return { status: 404, body: { error: 'story_not_started', errors: [`${storyName(story)} was not started`] } };
-    return { status: 200, body: { productId, story, outcome: input.outcome } };
+    // A person on the product may only give a place back (`release`); Flo says when a story is done.
+    const outcome = action === 'release' ? 'released' : input.outcome;
+    if (outcome !== 'done' && outcome !== 'released') return invalid('outcome must be done or released');
+    if (!(await board.finish(productId, story, outcome))) return { status: 404, body: { error: 'story_not_started', errors: [`${storyName(story)} was not started`] } };
+    return { status: 200, body: { productId, story, outcome } };
   }
 
   return { status: 404, body: { error: 'not_found' } };

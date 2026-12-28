@@ -14,10 +14,14 @@ export interface StoryRecord {
   state: 'running' | 'done';
   startedAt: string;
   updatedAt: string;
+  /** When Flo was last asked to check on it. */
+  checkedAt?: string;
 }
 
 export interface NextStories extends StoryPlan {
   running: string[];
+  /** Those in `running` that Flo checks now. Only one caller is given a story, until the time has passed again. */
+  check: string[];
 }
 
 type Products = Map<string, Map<string, StoryRecord>>;
@@ -36,7 +40,7 @@ export class StoryBoard {
   }
 
   /** Gives each story that may start its place, and says why the others wait. `finished`: stories known to be done. */
-  next(productId: string, input: { phase: number; stories: PlannedStory[]; finished: string[]; limit: number }): Promise<NextStories> {
+  next(productId: string, input: { phase: number; stories: PlannedStory[]; finished: string[]; limit: number; checkAfterMinutes: number }): Promise<NextStories> {
     return this.change(productId, (stories, at) => {
       for (const story of input.finished) {
         const known = stories.get(story);
@@ -46,15 +50,18 @@ export class StoryBoard {
       const running = inState('running');
       const plan = planStories({ stories: input.stories, done: inState('done'), running, limit: input.limit });
       for (const story of plan.start) stories.set(story, { story, phase: input.phase, state: 'running', startedAt: at, updatedAt: at });
-      return { ...plan, running: [...running] };
+      const due = Date.parse(at) - input.checkAfterMinutes * 60_000;
+      const check = [...running].filter((story) => Date.parse(stories.get(story)!.checkedAt ?? stories.get(story)!.startedAt) <= due);
+      for (const story of check) stories.set(story, { ...stories.get(story)!, checkedAt: at });
+      return { ...plan, running: [...running], check };
     });
   }
 
-  /** `done`: its place is free and stories that need it may start. `released`: its place is free and it may start again. */
+  /** `done`: its place is free and stories that need it may start. `released`: its place is free and it may start again, also when asked twice. */
   finish(productId: string, story: string, outcome: 'done' | 'released'): Promise<boolean> {
     return this.change(productId, (stories, at) => {
       const known = stories.get(story);
-      if (!known) return false;
+      if (!known) return outcome === 'released';
       if (outcome === 'released') stories.delete(story);
       else if (known.state !== 'done') stories.set(story, { ...known, state: 'done', updatedAt: at });
       return true;
