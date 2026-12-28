@@ -3,7 +3,7 @@
  * Rev's merge without adding or dropping a finding, three new jurors voting, Rev's tally.
  * Findings name a section of the epic. A clean round passes the epic to the team for approval.
  */
-import { mergeReviews, MergeInvalidError, voterList, withUniqueIds } from '../../tally/src/merge.ts';
+import { mergeReviews, MergeInvalidError, needsVote, voterList, withUniqueIds } from '../../tally/src/merge.ts';
 import { tallyVotes } from '../../tally/src/tally.ts';
 import { parseTicketFindings, parseBallot, scopeLaterRound } from './parse.ts';
 import { fillPanel } from './panel.ts';
@@ -305,10 +305,10 @@ export async function runEpicRound(input: EpicRoundInput, runtime: EpicJurorRunt
   record.merged = merged;
 
   record.stage = 'voting';
-  const voters = voterList(merged);
+  const voters = needsVote(merged) ? voterList(merged) : [];
   const mergedIds = merged.map((m) => m.id);
   const pass2Models = [...runtime.models].reverse();
-  const pass2 = await fillPanel(count, 'voter', {
+  const pass2 = await fillPanel(voters.length ? count : 0, 'voter', {
     models: pass2Models.length ? pass2Models : runtime.models,
     timeout_seconds: input.config.juror_timeout_seconds,
     run: async (id, model, signal) => {
@@ -327,7 +327,7 @@ export async function runEpicRound(input: EpicRoundInput, runtime: EpicJurorRunt
   }));
   record.pass2_runs = pass2.members.map((m) => `${input.repo}#${input.epic}:r${input.round}:${m.id}`);
 
-  if (!pass2.complete || record.ballots.length !== count) {
+  if (!pass2.complete || record.ballots.length !== (voters.length ? count : 0)) {
     return fail(input, record, text_sha256, pass2.reason ?? 'vote panel incomplete');
   }
 

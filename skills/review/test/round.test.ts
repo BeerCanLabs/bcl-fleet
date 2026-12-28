@@ -194,3 +194,11 @@ test('process docs describe pass 1, the merge, pass 2 and the tally', async () =
   assert.match(workflow, /new jurors vote/);
   assert.doesNotMatch(dial, /jury reviews Rev/);
 });
+
+test('when only nits remain no voter is started, and the round is clean', async () => {
+  const runtime = sandboxRuntime();
+  runtime.review = async (task) => ({ findings: task.juror === 'juror-1' ? [{ id: 'n', severity: 'nit', file: 'src/add.ts', line: 2, finding: 'rename add' }] : [] });
+  const result = await runRound(baseInput(), runtime);
+  assert.deepEqual([result.outcome, result.kind, runtime.voteCalls.length], ['approve', 'tally', 0]);
+  assert.match(result.report, /Only nits remained\. No vote ran\.[\s\S]*rename add/);
+});

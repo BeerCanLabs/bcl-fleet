@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.6.0",
-  "bclFleetCommit": "a106a8c675a9d312e49250eae1b38dc7b7b12e6c",
+  "bclFleetCommit": "92568167dcd49f6ff78a9669654d259eae55c836",
   "roles": [
     {
       "role": "flow",
@@ -21,7 +21,7 @@
         },
         {
           "id": "onboard-product",
-          "version": "0.3.0"
+          "version": "0.2.0"
         },
         {
           "id": "stories",
@@ -58,12 +58,11 @@
           "contents": "write",
           "pull_requests": "write",
           "issues": "write",
+          "administration": "write",
           "organization_projects": "write",
           "workflows": "write"
         },
-        "optional": {
-          "administration": "write"
-        }
+        "optional": {}
       },
       "secretRefs": [
         {
@@ -184,12 +183,12 @@
       "skills": [
         {
           "id": "review",
-          "version": "0.4.0",
+          "version": "0.5.0",
           "addon": "fleet"
         },
         {
           "id": "tally",
-          "version": "0.4.0"
+          "version": "0.5.0"
         }
       ],
       "routes": [
