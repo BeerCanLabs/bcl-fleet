@@ -32,7 +32,7 @@ import { deploy, type DeployInput } from './deploy.ts';
 import { apply, checkCredential, destroy, loadEnvironment, plan } from './provision.ts';
 import { readiness } from './readiness.ts';
 import { cicdStatus, createCicdJob, readCicdJob } from './cicd-job.ts';
-import { postDeployRecord, pullMovedOn, pullsForCommit, type PostResult as PostOutcome } from './pr-post.ts';
+import { postDeployRecord, pullMovedOn, pullsForCommit, type PostResult as PostOutcome, testedSince } from './pr-post.ts';
 import { ciContext } from './ci-context.ts';
 import { BuildRefused, pushVerifiedImage, readBuild } from './handoff.ts';
 import { fetchDeployment, publishDeployment } from './publish.ts';
@@ -240,7 +240,7 @@ async function main(): Promise<number> {
         publish, waitMinutes: minutes('wait-minutes', DEFAULT_WAIT_MINUTES, 0), testMinutes: minutes('turn-minutes', DEFAULT_TEST_MINUTES, 1),
         pollMs: Number(process.env.BCL_TURN_POLL_SECONDS) * 1000 || undefined,
         superseded: repo && pr ? () => pullMovedOn(repo, pr, sha) : undefined,
-        finished: repo ? async (h) => h.pr !== undefined && Boolean(await pullMovedOn(repo, h.pr, h.sha)) : undefined,
+        finished: repo ? async (h, takenAt) => h.pr !== undefined && (Boolean(await pullMovedOn(repo, h.pr, h.sha)) || await testedSince(repo, h.pr, h.sha, takenAt)) : undefined,
       });
       if ('record' in t) return report(t.record);
       if (t.notDeployed === 'superseded') { out({ product: env.product, environment: env.environment, sha, pr, status: 'skipped', reason: t.reason }); return 0; }
