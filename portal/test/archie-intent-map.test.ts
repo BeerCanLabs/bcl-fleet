@@ -320,7 +320,7 @@ function drawn(name: (id: string, place: number) => string, order = ['share', 'p
   const epics = order.map((id) => { const map = epic(1, 'Epic ' + id); delete map.epic.number; map.epic.id = id; return map; });
   return archieReply({ intentMap: { initiative, epics } });
 }
-const known = (...maps: Array<[number, string, number?]>) => ({ maps: maps.map(([n, epicId, issue]) => ({ n, epicId, issue: issue ?? null })), used: (n: number) => maps.some((m) => m[0] === n) });
+const known = (...maps: Array<[number, string, number?, boolean?]>) => ({ maps: maps.map(([n, epicId, issue, approved]) => ({ n, epicId, issue: issue ?? null, approved: approved ?? true })), used: (n: number) => maps.some((m) => m[0] === n) });
 
 test('an initiative map finds its epic maps by id, by the names Archie gave or by place, whatever numbers they are kept under', () => {
   const cards = initiativeExample().epics.map((c: { id: string }) => c.id) as string[];
@@ -341,17 +341,20 @@ test('an epic whose map has another name, or was not drawn again, does not take 
   assert.deepEqual(cards.map((c) => odd.links![c]), ['epic-2', 'epic-1', 'epic-3', 'epic-4', 'epic-5']);
   const partly = intentMapFromResult(drawn((id) => id + '.json', ['print', 'sort', 'scan', 'send']), known([1, 'share']));
   assert.deepEqual(cards.map((c) => partly.links![c]), ['epic-1', 'epic-2', 'epic-3', 'epic-4', 'epic-5'], 'the approved map of an epic that was not drawn again');
+  const gone = intentMapFromResult(drawn((id) => id + '.json', ['print', 'sort', 'scan', 'send']), known([1, 'share', undefined, false]));
+  assert.equal(gone.links![cards[0]!], undefined, 'a map nobody approved does not stay, so nothing links to it');
 });
 
 test('a map never takes the place of another epic\'s map', () => {
   const map = (id: string, n?: number) => { const m = epic(n ?? 1, 'Epic ' + id); if (n === undefined) delete m.epic.number; m.epic.id = id; return m; };
   const places = (maps: unknown[], has: ReturnType<typeof known>) => intentMapFromResult(archieReply({ intentMap: { initiative: null, epics: maps } }), has).epics.map((e) => e.mapId);
-  const has = known([1, 'list'], [2, 'draft'], [18, 'grooming', 18]);
+  const has = known([1, 'list'], [2, 'draft', undefined, false], [18, 'grooming', 18, false], [19, 'done', 19]);
   assert.deepEqual(places([map('new')], has), ['epic-3']);
   assert.deepEqual(places([map('new'), map('draft'), map('list')], has), ['epic-3', 'epic-2', 'epic-1'], 'the same epics keep theirs');
   assert.deepEqual(places([map('new', 1)], has), ['epic-3'], 'an issue number under which the portal keeps another epic');
   assert.deepEqual(places([map('new', 2)], has), ['epic-3'], 'also when nobody approved that one');
   assert.deepEqual(places([map('renamed', 18)], has), ['epic-18'], 'the same issue is the same epic');
+  assert.deepEqual(places([map('made-up', 19)], has), ['epic-3'], 'unless its map is approved: the new one is not lost');
   assert.deepEqual(places([map('new'), map('other', 3)], has), ['epic-4', 'epic-3'], 'a number that is known goes first');
   assert.deepEqual(places([map('a'), map('b')], known()), ['epic-1', 'epic-2']);
 });

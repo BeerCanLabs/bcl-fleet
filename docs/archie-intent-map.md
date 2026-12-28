@@ -191,7 +191,8 @@ Pantry List, a small database-backed website a person can use. It is not built i
 A map is made before its epic has an issue, so Archie leaves `epic.number` out until there is one, and gives every epic an
 `epic.id` that says what it is about. The id says which epic a map is of. The portal keeps each map under a number:
 
-1. the one the same epic had before, by its id or its issue, while its map is on the product's list;
+1. the one the same epic had before, by its id, while its map is on the product's list, or by its issue, unless that map is
+   approved under another id;
 2. else the epic's own number, unless a map of another epic has it;
 3. else the first number that was never used.
 

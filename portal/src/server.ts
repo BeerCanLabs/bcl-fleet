@@ -736,8 +736,8 @@ async function refreshArchieRunOnce(opts: {
       });
       const map = intentMapFromResult(read.result, {
         maps: [
-          ...approved.map((a) => ({ n: a.epicNumber, epicId: epicIdOf(a.json), issue: epicNumberIn(a.json) })),
-          ...(opts.drafts.current(run.productId)?.maps ?? []).filter((m) => !approved.some((a) => a.epicNumber === m.epicNumber)).map((m) => ({ n: m.epicNumber, epicId: epicIdOf(m.json), issue: epicNumberIn(m.json) })),
+          ...approved.map((a) => ({ n: a.epicNumber, epicId: epicIdOf(a.json), issue: epicNumberIn(a.json), approved: true })),
+          ...(opts.drafts.current(run.productId)?.maps ?? []).filter((m) => !approved.some((a) => a.epicNumber === m.epicNumber)).map((m) => ({ n: m.epicNumber, epicId: epicIdOf(m.json), issue: epicNumberIn(m.json), approved: false })),
         ],
         used: (n) => opts.revisions.has(run.productId, draftMapId(n)) || opts.locks.isLocked(run.productId, draftMapId(n)),
       });

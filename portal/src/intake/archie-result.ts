@@ -63,8 +63,8 @@ function jsonBlocks(text: string): unknown[] {
 
 /** The maps a product has already. */
 export interface KnownMaps {
-  /** Each with the id of its epic, and the number of the epic's issue when the map says one. */
-  maps: Array<{ n: number; epicId: string | null; issue: number | null }>;
+  /** Each with the id of its epic, the number of the epic's issue when the map says one, and whether the team approved it. */
+  maps: Array<{ n: number; epicId: string | null; issue: number | null; approved: boolean }>;
   /** Whether something was ever kept under this number. */
   used(n: number): boolean;
 }
@@ -88,7 +88,8 @@ function placesOf(maps: Obj[], known?: KnownMaps): number[] {
     if (same) give(i, same.n);
   });
   sameAs((m, map) => m.epicId !== null && m.epicId === epicIdOf(map));
-  sameAs((m, map) => m.issue !== null && m.issue === epicNumberIn(map));
+  // An approved map is not drawn again, so a map of another id with its number gets a place of its own: seen twice is better than lost.
+  sameAs((m, map) => m.issue !== null && m.issue === epicNumberIn(map) && !(m.approved && m.epicId !== null && epicIdOf(map) !== null));
   maps.forEach((map, i) => {
     const n = epicNumberIn(map);
     if (n !== null && !places.has(i) && !taken.has(n) && !known?.maps.some((m) => m.n === n)) give(i, n);
@@ -104,7 +105,7 @@ function placesOf(maps: Obj[], known?: KnownMaps): number[] {
 
 /**
  * The map each epic of an initiative map means, by the names Archie gave: the epic's id, its number, or, for maps without a
- * number, `epic-1` for the first. An epic whose map he did not draw again means the map the product has of it. Only then
+ * number, `epic-1` for the first. An epic whose map he did not draw again means the approved map the product has of it. Only then
  * does a place count, and only for a map nothing names.
  */
 function linksOf(cards: Obj[], maps: ArchieEpicMap[], known?: KnownMaps): Array<string | undefined> {
@@ -113,7 +114,7 @@ function linksOf(cards: Obj[], maps: ArchieEpicMap[], known?: KnownMaps): Array<
     const ids = [ref, ...(typeof card.id === 'string' ? [card.id] : [])].filter(Boolean);
     const find = (fits: (map: Obj, at: number) => boolean) => maps.find((m, at) => fits(m.json, at))?.mapId;
     const byId = (id: string) => find((m) => fileStem(epicIdOf(m) ?? '') === id);
-    const before = known?.maps.find((m) => m.epicId !== null && ids.includes(fileStem(m.epicId)));
+    const before = known?.maps.find((m) => m.approved && m.epicId !== null && ids.includes(fileStem(m.epicId)));
     return (ref ? byId(ref) ?? find((m) => epicNumberIn(m) !== null && ref === `epic-${epicNumberIn(m)}`) : undefined)
       ?? (typeof card.number === 'number' ? find((m) => epicNumberIn(m) === card.number) : undefined)
       ?? (typeof card.id === 'string' ? byId(card.id) : undefined)
