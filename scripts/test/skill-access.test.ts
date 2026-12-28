@@ -22,7 +22,7 @@ function copy(t: TestContext) {
   return (file: string, from: string, to: string) => {
     const was = readFileSync(join(dir, file), 'utf8');
     assert.ok(was.includes(from), `${file} holds ${from}`);
-    writeFileSync(join(dir, file), was.replace(from, to));
+    writeFileSync(join(dir, file), was.replace(from, () => to));
     const out = check(dir);
     writeFileSync(join(dir, file), was);
     return out;
@@ -32,6 +32,64 @@ function copy(t: TestContext) {
 test('every skill declares what its tools and commands ask for, and skills/ACCESS.md lists it', () => {
   const { status, said } = check();
   assert.equal(status, 0, said);
+});
+
+test('a new request cannot hide in the way it is written', (t) => {
+  const change = copy(t);
+  const file = 'skills/self-check/open_checked.py';
+  const line = '    base = text(rec(read(f"/repos/{repo}")).get("default_branch"))';
+  const imports = 'import urllib.request\n';
+  const own = /which can send a request of its own|sends a request of its own/;
+  const cases: Array<[string, RegExp, string?]> = [
+    // A reader or sender under another name, or handed on.
+    ['read(path=f"/repos/{repo}/issues/1/labels")', /is not its first argument/],
+    ['get = read; get(f"/repos/{repo}/issues/1/labels")', /read is handed on and not called/],
+    ['list(map(read, [f"/repos/{repo}/issues/1/labels"]))', /read is handed on and not called/],
+    ['send = _send; send("POST", f"/repos/{repo}/merges", {})', /_send is handed on and not called/],
+    ['fleet_github.read(f"/repos/{repo}/issues/1/labels")', /ACCESS\.md is out of date/, 'import fleet_github\n'],
+    ['gh_read(f"/repos/{repo}/issues/1/labels")', /under another name/, 'from fleet_github import read as gh_read\n'],
+    // Another way to the network.
+    ['urlopen("https://api.github.com")', own, 'from urllib.request import urlopen\n'],
+    ['http.client.HTTPSConnection("api.github.com").request("POST", "/")', own],
+    ['requests.post("https://api.github.com")', own, 'import requests\n'],
+    ['subprocess.run(["gh", "api", "-X", "POST", "/repos/a/b/merges"])', /starts gh/],
+    // A path that is not all there.
+    ['[read(f"/repos/{repo}/{k}") for k in ("actions/secrets", "hooks")]', /GET \/repos\/\{\}\/\{\} has no permission/],
+    ['p = f"/repos/{repo}"; p += "/actions/secrets"; read(p)', /the path of this request cannot be read/],
+    // Where the call is.
+    ['asyncio.run(_later(repo))', /ACCESS\.md is out of date/, 'async def _later(repo):\n    read(f"/repos/{repo}/issues/1/labels")\n\n\n'],
+    ['_TABLE["x"](repo)', /ACCESS\.md is out of date/, '_TABLE: dict = {"x": lambda repo: read(f"/repos/{repo}/issues/1/labels")}\n'],
+    // GraphQL: a second operation, and data further down.
+    ['_write("POST", "/graphql", {"query": "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { x } mergePullRequest(input: {pullRequestId: $id}) { x } }"})', /mergePullRequest has no permission/],
+    ['_write("POST", "/graphql", {"query": "query($l:String!){organization(login:$l){id} viewer{login}}"})', /viewer\.login has no permission/],
+    ['_write("POST", "/graphql", {"query": "query($l:String!){organization(login:$l){projectsV2(first:5){nodes{items(first:5){nodes{content{... on PullRequest{reviews(first:5){nodes{body}}}}}}}}}}"})', /organization…PullRequest has no permission/],
+  ];
+  for (const [call, expected, top] of cases) {
+    const was = readFileSync(join(root, file), 'utf8');
+    assert.ok(was.includes(imports) && was.includes(line));
+    const { status, said } = change(file, was, was.replace(imports, () => imports + (top ?? '')).replace(line, () => `    ${call}\n${line}`));
+    assert.equal(status, 1, `${call}\n${said}`);
+    assert.match(said, expected);
+  }
+  // A forwarding function with a request of its own.
+  const forward = change('skills/triage/triage.py', '    if callable(path):\n', '    fleet_portal.call("POST", "/api/audit", {})\n    if callable(path):\n');
+  assert.match(forward.said, /triage: a tool calls POST \/api\/audit/);
+
+  // Commands: each form is read, or refused.
+  const setup = "callPortal('PUT', '/api/agent/tessa-setup', record)";
+  for (const [to, expected] of [
+    ['callPortal("PUT", "/api/agent/x", record)', /a command calls PUT \/api\/agent\/x/],
+    ["callPortal(\n    'PUT', '/api/agent/x', record)", /a command calls PUT \/api\/agent\/x/],
+    ["callPortal('PUT', portalPath(o.product, 'x'), record)", /a command calls PUT \/api\/agent\/products\/\{\}\/x/],
+    ["callPortal('PUT', where, record)", /setup\.ts:\d+: this portal call cannot be read/],
+    ["callPortal(how, '/api/agent/tessa-setup', record)", /this portal call cannot be read/],
+    ["callPortal('PUT', '/api/agent/tessa-setup' + '/x', record)", /this portal call cannot be read/],
+    ["[callPortal].map((c) => c('PUT', '/x'))[0]!", /this portal call cannot be read/],
+  ] as const) {
+    const { status, said } = change('qa/src/setup.ts', setup, to);
+    assert.equal(status, 1, `${to}\n${said}`);
+    assert.match(said, expected);
+  }
 });
 
 test('a call or a declaration that does not match the other fails, and so does a call the check cannot read', (t) => {
@@ -52,7 +110,7 @@ test('a call or a declaration that does not match the other fails, and so does a
     ['portal/src/github/identities.ts', "archie: { metadata: 'read', contents: 'read', issues: 'write' }", "archie: { metadata: 'read', contents: 'read', issues: 'read' }", /archie: its work needs issues: write/],
     ['portal/src/github/identities.ts', "pull_requests: 'write', issues: 'read' },\n  rev:", "pull_requests: 'write', issues: 'write' },\n  rev:", /cody: issues: write is no longer missing/],
     // What cannot be read is not a pass.
-    [selfCheck, '_send("POST", f"/repos/{repo}/pulls"', '_send(VERB, f"/repos/{repo}/pulls"', /the method of this request is not written out/],
+    [selfCheck, '_send("POST", f"/repos/{repo}/pulls"', '_send(VERB, f"/repos/{repo}/pulls"', /the method and path of this request are not written out/],
     ['skills/rules/rule_change.py', 'read(f"/repos/{repo}")', 'read(somewhere(repo))', /the path of this request cannot be read/],
     [selfCheck, '    base = text(rec(read(f"/repos/{repo}")).get("default_branch"))', '    urllib.request.urlopen("https://api.github.com")\n    base = text(rec(read(f"/repos/{repo}")).get("default_branch"))', /sends a request of its own/],
     // A new call that is allowed still has to be on the list.

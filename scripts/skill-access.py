@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Lists what each fleet skill's tools ask of GitHub, the Product Portal and the factory, and compares it with what the
-skill declares. The list is read from the code, so a new call cannot go unseen.
+skill declares. The list is read from the code. What cannot be read, such as a request function under another name or a path
+put together elsewhere, is an error and not a pass.
 
     python3 scripts/skill-access.py            writes skills/ACCESS.md
     python3 scripts/skill-access.py --check    fails when it is out of date, or when a skill declares too little or too much
@@ -29,7 +30,11 @@ PASS_ON = {("open_checked.py", "_send"), ("stories.py", "_ask"), ("triage.py", "
 FACTORY = ("_factory",)
 #: The commands an agent runs besides its tools, and which skill holds the grant for their portal calls.
 COMMANDS = {"aws-deploy": "thanos/src", "cloud-deploy": "thanos/src", "qa": "qa/src"}
-COMMAND_CALL = re.compile(r"\b(?:send|callPortal(?:<[^(]*>)?)\('(GET|POST|PUT|PATCH|DELETE)', (?:portalPath\(\w+, |[\w.]+, )?([`'])(.*?)\2")
+COMMAND_CALL = re.compile(r"\b(?:send|callPortal(?:<[^(]*>)?)\(\s*(['\"])(GET|POST|PUT|PATCH|DELETE)\1,\s*(?:portalPath\([\w.]+,\s*|[\w.]+,\s*)?([`'\"])([^`'\"]*)\3\s*[,)]")
+#: The one call that passes on what the others give it (openPortalState in thanos/src/portal-state.ts).
+FORWARDS = "callPortal(method, portalPath(of, rest), body, opts)"
+#: A function other commands use to make a call.
+SHARED = {"portalEnvironment": ("GET", "/api/agent/products/{}/environment")}
 
 #: What an agent's work needs and the minimum of its GitHub App does not hold, with what that means. Only the owner may give an
 #: app more, so these are shown in ACCESS.md and nothing is changed here. A new one fails.
@@ -42,17 +47,23 @@ KNOWN_GAPS = {
     ("archie", "pull_requests: read"): "only when rules_check_change is given a pull request; Archie opens none",
 }
 
+#: Stands for a text that is changed after it was made.
+CHANGED = "<changed>"
+
 LEVEL = {"read": 1, "write": 2}
 #: The GitHub App permission each call needs, first match first. A path no line knows is an error.
 NEEDS = [
     (r"(POST) /orgs/\{\}/repos|POST /repos/\{\}/generate|POST /repos/\{\}/rulesets|PUT /repos/\{\}/topics", {"administration": "write"}),
     (r"PUT /repos/\{\}/contents/\.github/workflows/.*", {"contents": "write", "workflows": "write"}),
+    # A path only known when it runs can be a workflow file.
+    (r"PUT /repos/\{\}/contents/.*\{\}.*", {"contents": "write", "workflows": "write"}),
     (r"PUT /repos/\{\}/contents/.*", {"contents": "write"}),
     (r"GET /repos/\{\}/(contents/.*|compare/.*|commits|branches/\{\})", {"contents": "read"}),
     (r"GET /repos/\{\}/commits/\{\}/check-runs", {"checks": "read"}),
     (r"GET /repos/\{\}/commits/\{\}/status", {"statuses": "read"}),
     (r"GET /repos/\{\}/pulls(/.*)?", {"pull_requests": "read"}),
     (r"(POST|PATCH) /repos/\{\}/pulls(/\{\})?", {"pull_requests": "write"}),
+    # Also for the comments of a pull request, where GitHub takes pull_requests too: the path does not say which it is.
     (r"GET /repos/\{\}/issues/.*", {"issues": "read"}),
     (r"GET /repos/\{\}(/rules/branches/\{\}|/collaborators/\{\}/permission)?", {"metadata": "read"}),
 ]
@@ -66,6 +77,13 @@ GRAPHQL = {
     "markPullRequestReadyForReview": {"pull_requests": "write", "contents": "write"},
     "convertPullRequestToDraft": {"pull_requests": "write", "contents": "write"},
 }
+#: Fields with fields of their own that ask for nothing more than the operation they are in. Any other is an error.
+WITHIN = ("nodes", "projectV2", "projectsV2", "repository", "field", "options", "owner", "repositories", "author", "pullRequest", "projectV2Field",
+          "ProjectV2", "ProjectV2SingleSelectField", "pageInfo", "items")
+#: Ways to reach the network that are not ours.
+CLIENTS = ("requests", "httpx", "aiohttp", "urllib3", "socket", "websocket", "websockets", "ftplib", "smtplib")
+OPENS = ("Request", "urlopen", "urlretrieve", "build_opener", "HTTPConnection", "HTTPSConnection", "create_connection")
+PROGRAMS = ("gh", "curl", "wget")
 
 
 class AccessError(Exception):
@@ -81,18 +99,58 @@ class Skill:
             tree = ast.parse(file.read_text(encoding="utf-8"), str(file))
             self.modules[file.name] = tree
             for node in tree.body:
-                if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                     self.functions.setdefault(node.name, []).append((file.name, node))
-                elif isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
-                    self.constants.setdefault(node.targets[0].id, []).append((file.name, node.value))
+                elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+                    for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                        for name in ast.walk(target):
+                            if isinstance(name, ast.Name):
+                                self.constants.setdefault(name.id, []).append((file.name, node.value))
         self.entry = f"{entry}.py"
         self.calls: set[tuple[str, str, str]] = set()  # where, method, path
         self.operations: set[tuple[str, str]] = set()  # kind, name
+        for file, tree in self.modules.items():
+            self._plain(file, tree)
         self._walk()
+
+    def _wrong(self, file: str, node: ast.AST, why: str) -> AccessError:
+        return AccessError(f"{self.folder.name}/{file}:{node.lineno}: {why}")
+
+    def _called(self, func: ast.AST) -> str:
+        """The name of the function a call names, given as name or as module.name. The method of an object is none of ours."""
+        if isinstance(func, ast.Name):
+            return func.id
+        own = isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and f"{func.value.id}.py" in self.modules
+        return func.attr if own else ""
+
+    def _plain(self, file: str, tree: ast.Module) -> None:
+        """Refuses what would hide a request from the reading below, anywhere in a module."""
+        ours = {n for _, n in SENDERS | PASS_ON} | set(READS)
+        senders = {id(part) for node in tree.body if (file, getattr(node, "name", None)) in SENDERS for part in ast.walk(node)}
+        direct = {id(part.func) for part in ast.walk(tree) if isinstance(part, ast.Call)}
+        # portal_record.py hands fleet_portal.call to its _portal, with the method and path beside it.
+        direct |= {id(part.args[0]) for part in ast.walk(tree) if isinstance(part, ast.Call) and (file, self._called(part.func)) in PASS_ON and part.args}
+        for part in ast.walk(tree):
+            if isinstance(part, (ast.Import, ast.ImportFrom)):
+                module = getattr(part, "module", None) or ""
+                for name in part.names:
+                    top = (module or name.name).split(".")[0]
+                    if top in CLIENTS or (module in ("urllib.request", "http.client", "urllib", "http") and name.name in (*OPENS, "request", "client", "*")):
+                        raise self._wrong(file, part, f"imports {name.name}, which can send a request of its own; use the functions in SENDERS (scripts/skill-access.py)")
+                    if f"{top}.py" in self.modules and (name.asname or name.name == "*"):
+                        raise self._wrong(file, part, f"imports {name.name} under another name, so its calls cannot be followed")
+            elif isinstance(part, (ast.Name, ast.Attribute)) and id(part) not in senders:
+                name = part.id if isinstance(part, ast.Name) else part.attr
+                if name in OPENS:
+                    raise self._wrong(file, part, "sends a request of its own; send it through one of the functions in SENDERS (scripts/skill-access.py)")
+                if self._called(part) in ours and id(part) not in direct and isinstance(part.ctx, ast.Load) and self.functions.get(name):
+                    raise self._wrong(file, part, f"{name} is handed on and not called, so its request cannot be read")
+            elif isinstance(part, (ast.List, ast.Tuple)) and part.elts and getattr(part.elts[0], "value", None) in PROGRAMS and isinstance(part.elts[0], ast.Constant):
+                raise self._wrong(file, part, f"starts {part.elts[0].value}, which can send a request of its own")
 
     def _walk(self) -> None:
         # The entry module's own statements name its tools; from there, every function or constant a reached one mentions.
-        waiting = [(self.entry, n) for n in self.modules[self.entry].body if not isinstance(n, (ast.FunctionDef, ast.ClassDef, ast.Import, ast.ImportFrom))]
+        waiting = [(self.entry, n) for n in self.modules[self.entry].body if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Import, ast.ImportFrom))]
         waiting += [found for name in ("list_tools", "tools", "get_tools", "run") for found in self.functions.get(name, []) if found[0] == self.entry]
         seen: set[int] = set()
         while waiting:
@@ -108,24 +166,31 @@ class Skill:
 
     def _read(self, file: str, node: ast.AST) -> None:
         name = getattr(node, "name", None)
-        if (file, name) in SENDERS or (file == "fleet_github.py" and name in READS) or (file, name) in PASS_ON:
+        if (file, name) in SENDERS:
             return
+        # These pass on what they are given; a call of their own is read like any other.
+        passes = (file, name) in PASS_ON or (file == "fleet_github.py" and name in READS)
         for part in ast.walk(node):
-            if isinstance(part, ast.Attribute) and part.attr in ("Request", "urlopen", "build_opener"):
-                raise AccessError(f"{self.folder.name}/{file}:{part.lineno}: sends a request of its own; send it through one of the functions in SENDERS (scripts/skill-access.py)")
-            if not isinstance(part, ast.Call):
+            called = self._called(part.func) if isinstance(part, ast.Call) else ""
+            if not self.functions.get(called):
                 continue
-            called = part.func.id if isinstance(part.func, ast.Name) else part.func.attr if isinstance(part.func, ast.Attribute) else ""
             at = next((i for i, a in enumerate(part.args) if self._verb(a)), None)
-            sender = (called in {n for _, n in SENDERS}) or (file, called) in PASS_ON
-            if isinstance(part.func, ast.Name) and called in READS and part.args:
+            sender = called in {n for _, n in SENDERS} or (file, called) in PASS_ON
+            if called in READS:
+                if not part.args or isinstance(part.args[0], ast.Starred):
+                    raise self._wrong(file, part, "the path of this request is not its first argument")
+                if passes and all(t.startswith("{}") for t in self._texts(part.args[0], node)):
+                    continue  # the path it was given, with a page number
                 self._add(file, part, node, called, "GET", part.args[0])
             elif called == "_graphql":
+                if len(part.args) < 2:
+                    raise self._wrong(file, part, "the GraphQL operation is not the second argument")
                 self._graphql(file, part, node, part.args[1])
-            elif sender and at is not None:
-                self._add(file, part, node, called, part.args[at].value, part.args[at + 1], part)
-            elif sender and (called != "_portal" or any(getattr(a, "attr", getattr(a, "id", "")) == "call" for a in part.args)):
-                raise AccessError(f"{self.folder.name}/{file}:{part.lineno}: the method of this request is not written out")
+            elif sender and at is not None and len(part.args) > at + 1:
+                if (file, name) != ("onboard_product.py", "_graphql"):  # its callers' operations are read instead
+                    self._add(file, part, node, called, part.args[at].value, part.args[at + 1], part)
+            elif sender and not passes and not (called == "_portal" and getattr(part.args[0], "attr", "") == "check"):
+                raise self._wrong(file, part, "the method and path of this request are not written out")
 
     @staticmethod
     def _verb(node: ast.AST) -> bool:
@@ -139,25 +204,25 @@ class Skill:
                 query = next((v for a in whole.args if isinstance(a, ast.Dict) for k, v in zip(a.keys, a.values) if getattr(k, "value", None) == "query"), None)
                 self._graphql(file, part, scope, query)
                 continue
-            # A variable can hold owner and name in one ("acme/web"), or the two in turn.
-            text = re.sub(r"^/repos/\{\}/\{\}$", "/repos/{}", text)
-            if not text.startswith("/"):
+            if not text.startswith("/") or CHANGED in text:
                 raise AccessError(f"{self.folder.name}/{file}:{part.lineno}: the path of this request cannot be read from the code: {text}")
             where = "factory" if called in FACTORY else "portal" if text.startswith("/api/") else "github"
             self.calls.add((where, method, text))
 
     def _graphql(self, file, part, scope, query) -> None:
         for text in self._texts(query, scope) if query is not None else []:
+            text = text.strip()
             kind = "mutation" if text.startswith("mutation") else "query"
-            body = text[text.index("{") + 1:].lstrip()
-            root = re.match(r"\w+", body)
-            if not text.startswith(("mutation", "query")) or not root:
-                raise AccessError(f"{self.folder.name}/{file}:{part.lineno}: the GraphQL operation cannot be read from the code: {text[:80]}")
-            names = [root[0]] if kind == "mutation" else [f"{root[0]}.{field}" for field in _asked(body[root.end():])]
-            for name in names:
-                if name not in GRAPHQL:
-                    raise AccessError(f"{self.folder.name}/{file}:{part.lineno}: GraphQL operation {name} has no permission in scripts/skill-access.py")
-                self.operations.add((kind, name))
+            if not text.startswith(("mutation", "query")) or "{" not in text or CHANGED in text:
+                raise self._wrong(file, part, f"the GraphQL operation cannot be read from the code: {text[:80]}")
+            for root, under in _fields(text[text.index("{"):]):
+                asked = [f for f, _ in under]
+                names = [root] if kind == "mutation" else [f"{root}.{f}" for f, more in under if more] or [f"{root}.{f}" for f in asked]
+                inner = {f for f, more in _all(under) if more} - ({n.partition(".")[2] for n in names} if kind == "query" else set())
+                for name in [*names, *(f"{root}…{f}" for f in sorted(inner - set(WITHIN)))]:
+                    if name not in GRAPHQL:
+                        raise self._wrong(file, part, f"GraphQL operation {name} has no permission in scripts/skill-access.py")
+                    self.operations.add((kind, name))
         if query is None:
             raise AccessError(f"{self.folder.name}/{file}:{part.lineno}: a GraphQL call without a query")
 
@@ -169,7 +234,8 @@ class Skill:
         if isinstance(node, ast.Constant):
             return [node.value if isinstance(node.value, str) else "{}"]
         if isinstance(node, ast.JoinedStr):
-            parts = [again(v.value) if isinstance(v, ast.FormattedValue) else [str(v.value)] for v in node.values]
+            # A value made of owner and name ("acme/web") is one value.
+            parts = [[re.sub(r"^\{\w*\}/\{\w*\}$", "{}", t) for t in again(v.value)] if isinstance(v, ast.FormattedValue) else [str(v.value)] for v in node.values]
             return ["".join(p) for p in itertools.product(*parts)]
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
             return [a + b for a in again(node.left) for b in again(node.right)]
@@ -178,6 +244,8 @@ class Skill:
         if isinstance(node, ast.Lambda):
             return again(node.body)
         if isinstance(node, ast.Name):
+            if any(isinstance(n, ast.AugAssign) and getattr(n.target, "id", None) == node.id for n in ast.walk(scope)):
+                return [CHANGED]
             given = [n.value for n in ast.walk(scope) if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == node.id for t in n.targets)]
             for n in ast.walk(scope):
                 for t in n.targets if isinstance(n, ast.Assign) and isinstance(n.value, ast.Tuple) else []:
@@ -189,21 +257,25 @@ class Skill:
         return ["{}"]
 
 
-def _asked(text: str) -> list[str]:
-    """The fields right under a query's first object: "(owner:$o){id projectsV2(first:50){nodes{id}}}" asks for projectsV2.
-    A plain field such as id counts only when nothing else is asked."""
-    depth, brackets, found, plain = 0, 0, [], []
-    for m in re.finditer(r"\.\.\. on (\w+)|(\w+)(?=\s*(?:\([^)]*\))?\s*(\{)?)|[{}()]", text):
-        mark = m[0]
-        brackets += (mark == "(") - (mark == ")")
-        if brackets:
-            continue
-        depth += (mark == "{") - (mark == "}")
-        if depth == 1 and (m[1] or m[2]):
-            (found if m[1] or m[3] else plain).append(m[1] or m[2])
-        if depth == 0 and mark == "}":
-            break
-    return found or plain
+def _fields(text: str) -> list[tuple[str, list]]:
+    """The fields of a GraphQL selection, each with the fields under it. Arguments are left out."""
+    while re.search(r"\([^()]*\)", text):
+        text = re.sub(r"\([^()]*\)", "", text)
+    stack: list[list] = [[]]
+    for m in re.finditer(r"\.\.\. *on (\w+)|(?:\w+ *: *)?(\w+)|([{}])", text):
+        if m[3] == "{":
+            stack.append(stack[-1][-1][1] if stack[-1] else [])
+            if len(stack) == 2:
+                stack[0].append(("", stack[1]))
+        elif m[3] == "}":
+            stack.pop()
+        else:
+            stack[-1].append((m[1] or m[2], []))
+    return stack[0][0][1]
+
+
+def _all(fields: list) -> list[tuple[str, list]]:
+    return [one for f in fields for one in (f, *_all(f[1]))]
 
 
 def needed(skill: Skill) -> dict[str, str]:
@@ -213,7 +285,7 @@ def needed(skill: Skill) -> dict[str, str]:
             continue
         rule = next((need for pattern, need in NEEDS if re.fullmatch(pattern, f"{method} {path}")), None)
         if rule is None:
-            raise AccessError(f"{skill.folder.name}: {method} {path} has no permission in scripts/skill-access.py")
+            raise AccessError(f"{skill.folder.name}: {method} {path} has no permission in scripts/skill-access.py. Add it to NEEDS there; give a repo as one value (owner/name), and write out what follows it")
         _join(found, rule)
     for _, name in skill.operations:
         _join(found, GRAPHQL[name])
@@ -227,13 +299,13 @@ def _join(found: dict[str, str], more: dict[str, str]) -> None:
 
 
 def permissions(text: str) -> dict[str, str]:
-    m = re.search(r"^    github: \{ permissions: \{ (.*?) \} \}", text, re.M)
-    return dict(p.split(": ") for p in m[1].split(", ")) if m else {}
+    m = re.search(r"^    github: *\{ *permissions: *\{ *(.*?) *\} *\}", text, re.M)
+    return dict(re.split(r": *", p) for p in re.split(r", *", m[1])) if m else {}
 
 
 def actions(text: str) -> set[tuple[str, str]]:
     """Method and path of each action skill.yaml declares, with {} for each value in a path."""
-    found = re.findall(r"^  - id: \S+\n    route: (\S+)\n    method: (\S+)\n    path: (\S+)$", text, re.M)
+    found = re.findall(r"^  - id: \S+.*\n    route: (\S+).*\n    method: (\S+).*\n    path: (\S+)", text, re.M)
     if len(found) != len(re.findall(r"^  - id:", text, re.M)):
         raise AccessError("an action in skill.yaml is not written as id, route, method, path")
     return {(method, re.sub(r"\{[^{}]*\}", "{}", path)) for route, method, path in found if route == "addon:fleet"}
@@ -242,9 +314,18 @@ def actions(text: str) -> set[tuple[str, str]]:
 def by_command(root: Path, skill: str) -> set[tuple[str, str]]:
     found = set()
     for file in sorted((root / COMMANDS[skill]).glob("**/*.ts")) if skill in COMMANDS else []:
-        for method, _, path in COMMAND_CALL.findall(file.read_text(encoding="utf-8")):
-            path = re.sub(r"\$\{[^{}]*\}", "{}", path)
-            found.add((method, path if path.startswith("/") else f"/api/agent/products/{{}}/{path}"))
+        text = file.read_text(encoding="utf-8")
+        found |= {call for name, call in SHARED.items() if re.search(rf"\b{name}\(", text)}
+        # Every mention is a call that can be read, the import, or an error. "send" is a portal call in one file only.
+        for m in re.finditer(r"\bcallPortal\b" + (r"|\bsend\(" if file.name == "portal-state.ts" else ""), text):
+            line = text[text.rfind("\n", 0, m.start()) + 1:].split("\n", 1)[0]
+            if line.startswith(("import ", "//", " *")) or text.startswith(FORWARDS, m.start()):
+                continue
+            call = COMMAND_CALL.match(text, m.start())
+            if not call:
+                raise AccessError(f"{file.relative_to(root)}:{text.count(chr(10), 0, m.start()) + 1}: this portal call cannot be read; write method and path out in the call")
+            path = re.sub(r"\$\{[^{}]*\}", "{}", call[4]).split("?")[0]
+            found.add((call[2], path if path.startswith("/") else f"/api/agent/products/{{}}/{path}"))
     return found
 
 
@@ -321,6 +402,7 @@ def report(root: Path) -> tuple[str, list[str]]:
             continue  # described in the fleet's own format only: not a package, so it has no tools
         name = file.parent.name
         try:
+            commands = by_command(root, name)
             skill = Skill(file.parent, entry[1])
             needs, declared, portal = needed(skill), actions(text), {(m, p) for where, m, p in skill.calls if where == "portal"}
         except AccessError as err:
@@ -331,7 +413,6 @@ def report(root: Path) -> tuple[str, list[str]]:
         # Every GitHub App can read metadata, so no skill has to say so.
         short = [f"{k}: {v}" for k, v in sorted(needs.items()) if k != "metadata" and LEVEL.get(allowed.get(k, ""), 0) < LEVEL[v]]
         wrong += [f"{name}: its tools need {p}, which needs.access.github.permissions in fleet-skill.yaml does not declare" for p in short]
-        commands = by_command(root, name)
         wrong += [f"{name}: a tool calls {m} {p} in the portal, which skill.yaml does not declare" for m, p in sorted(portal - declared)]
         wrong += [f"{name}: a command calls {m} {p} in the portal, which skill.yaml does not declare" for m, p in sorted(commands - declared)]
         wrong += [f"{name}: skill.yaml declares {m} {p} in the portal, which nothing calls" for m, p in sorted(declared - portal - commands)]
@@ -352,18 +433,20 @@ def report(root: Path) -> tuple[str, list[str]]:
         if len(lines) == 2:
             lines.append("Its tools ask nothing of GitHub, the portal or the factory.")
         out.append("\n".join(lines) + "\n")
+    if wrong:
+        return "", wrong
     try:
         text, more = by_agent(root, all_needs)
         return "\n".join([*out, text]), wrong + more
     except AccessError as err:
-        return "\n".join(out), [*wrong, str(err)]
+        return "", [str(err)]
 
 
 def main(argv: list[str]) -> int:
     root = Path(next((a for a in argv if not a.startswith("--")), ROOT)).resolve()
     text, wrong = report(root)
     file = root / "skills" / OUT
-    if "--check" not in argv:
+    if "--check" not in argv and text:
         file.write_text(text, encoding="utf-8")
     elif not wrong and (not file.exists() or file.read_text(encoding="utf-8") != text):
         wrong.append(f"skills/{OUT} is out of date; run python3 scripts/skill-access.py")
