@@ -1,4 +1,5 @@
-// A review round has 3 reviewers and 3 new voters (docs/rev-flip.md), so each juror model runs twice a round.
+// Every pass has 3 reviewers, and every pass but the clean last one has 3 new voters (docs/rev-flip.md): 12 juror runs a
+// story.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,10 +7,9 @@ import { askFinleyEstimate, InMemoryEstimateStore, PASSES_PER_STORY, TOKEN_BASEL
 import { InMemoryFactorySource } from '../../modules/cost/factory.ts';
 import { COST_MODULE } from '../../modules/cost/charges.ts';
 
-const ROUNDS = PASSES_PER_STORY - 1;
-const roles = { chiefArchitect: 'a', finops: 'f', conductor: 'c', coder: 'd', reviewer: 'r' };
+const roles = { chiefArchitect: 'a', finops: 'f', conductor: 'c', coder: 'd', reviewer: 'r', qa: 't' };
 
-test('a live estimate counts six juror runs a round', async () => {
+test('a live estimate counts twelve juror runs a story', async () => {
   const factory = new InMemoryFactorySource();
   for (const id of Object.values(roles)) factory.setAgent({ agentId: id, currentModel: 'm', approvedModels: ['m'] });
   factory.setCatalogPrice({ name: 'm', inputPerMTok: 1, outputPerMTok: 1, subscription: false });
@@ -19,5 +19,7 @@ test('a live estimate counts six juror runs a round', async () => {
     registry: { get: async () => ({ productId: 'p' }) },
   } as never);
   const jurors = estimate.roles.filter((r) => r.role.startsWith('juror-'));
-  assert.equal(jurors.reduce((n, r) => n + r.input_tokens, 0), 2 * ROUNDS * 6 * TOKEN_BASELINE.juror.input);
+  assert.equal(3 * PASSES_PER_STORY + 3 * (PASSES_PER_STORY - 1), 12);
+  assert.equal(jurors.reduce((n, r) => n + r.runs, 0), 2 * 12);
+  assert.equal(jurors.reduce((n, r) => n + r.input_tokens, 0), 2 * 12 * TOKEN_BASELINE.juror.input);
 });
