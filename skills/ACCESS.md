@@ -33,7 +33,7 @@ writes would stop them. "Declared beyond the tools" names the permissions for th
 
 ## onboard-product
 
-- GitHub reads: `GET /repos/{}`, `GET /repos/{}/branches/{}`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/commits`, `GET /repos/{}/contents/.github/workflows`, `GET /repos/{}/contents/sdlc.yaml`, `GET /repos/{}/rules/branches/{}`
+- GitHub reads: `GET /repos/{}`, `GET /repos/{}/branches/{}`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/commits`, `GET /repos/{}/contents/`, `GET /repos/{}/contents/.github/workflows`, `GET /repos/{}/contents/sdlc.yaml`, `GET /repos/{}/contents/{}`, `GET /repos/{}/rules/branches/{}`
 - GitHub writes: `POST /orgs/{}/repos`, `POST /repos/{}/generate`, `POST /repos/{}/rulesets`, `PUT /repos/{}/contents/.github/workflows/test.yml`, `PUT /repos/{}/contents/sdlc.yaml`, `PUT /repos/{}/topics`
 - GraphQL queries: `node.ProjectV2`, `organization.id`, `organization.projectV2`, `organization.projectsV2`, `repository.issues`, `repository.projectsV2`
 - GraphQL mutations: `copyProjectV2`, `createProjectV2`, `linkProjectV2ToRepository`, `updateProjectV2Field`

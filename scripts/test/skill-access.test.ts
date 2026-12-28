@@ -42,6 +42,7 @@ test('a new request cannot hide in the way it is written', (t) => {
   const line = '    base = text(rec(read(f"/repos/{repo}")).get("default_branch"))';
   const imports = 'import urllib.request\n';
   const own = /which can send a request of its own|sends a request of its own/;
+  const secrets = /GET \/repos\/\{\}\/actions\/secrets has no permission/;
   const program = /names the program|starts a program/;
   const cases: Array<[string, RegExp, string?]> = [
     // A reader or sender under another name, or handed on.
@@ -65,10 +66,13 @@ test('a new request cannot hide in the way it is written', (t) => {
     // A path that is not all there.
     ['[read(f"/repos/{repo}/{k}") for k in ("actions/secrets", "hooks")]', /GET \/repos\/\{\}\/\{\} has no permission/],
     ['p = f"/repos/{repo}"; p += "/actions/secrets"; read(p)', /the path of this request cannot be read/],
-    ['_get(repo, "/actions/secrets")', /the path of this request cannot be read/, 'def _get(repo, rest):\n    return read(f"/repos/{repo}{rest}")\n\n\n'],
-    ['_get(repo, "/actions/secrets")', /the path of this request cannot be read/, 'def _get(repo, rest):\n    return read("/repos/" + repo + rest)\n\n\n'],
-    ['_get(repo, f"/repos/{repo}/actions/secrets")', /the path of this request cannot be read/, 'def _get(repo, path=None):\n    if path is None:\n        path = f"/repos/{repo}"\n    return read(path)\n\n\n'],
+    ['_get(repo, "/actions/secrets")', secrets, 'def _get(repo, rest):\n    return read(f"/repos/{repo}{rest}")\n\n\n'],
+    ['_get(repo, "/actions/secrets")', secrets, 'def _get(repo, rest):\n    return read("/repos/" + repo + rest)\n\n\n'],
+    ['_get(repo, f"/repos/{repo}/actions/secrets")', secrets, 'def _get(repo, path=None):\n    if path is None:\n        path = f"/repos/{repo}"\n    return read(path)\n\n\n'],
     ['target = f"{repo}/{story}"; read(f"/repos/{target}")', /GET \/repos\/\{\}\/\{\} has no permission/],
+    // The callers of a helper cannot all be read.
+    ['list(map(_get, [repo], ["/actions/secrets"]))', /the path of this request cannot be read/, 'def _get(repo, rest):\n    return read(f"/repos/{repo}{rest}")\n\n\n'],
+    ['_get(*[repo, "/actions/secrets"])', /the path of this request cannot be read/, 'def _get(repo, rest):\n    return read(f"/repos/{repo}{rest}")\n\n\n'],
     // Where the call is.
     ['asyncio.run(_later(repo))', /ACCESS\.md is out of date/, 'async def _later(repo):\n    read(f"/repos/{repo}/issues/1/labels")\n\n\n'],
     ['_TABLE["x"](repo)', /ACCESS\.md is out of date/, '_TABLE: dict = {"x": lambda repo: read(f"/repos/{repo}/issues/1/labels")}\n'],

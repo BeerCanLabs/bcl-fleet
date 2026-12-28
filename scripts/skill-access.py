@@ -112,8 +112,19 @@ class Skill:
         self.entry = f"{entry}.py"
         self.calls: set[tuple[str, str, str]] = set()  # where, method, path
         self.operations: set[tuple[str, str]] = set()  # kind, name
+        # Who calls each function by its name, from which top-level statement, and which functions are named without a call.
+        self.callers: dict[str, list[tuple[ast.AST, ast.Call]]] = {}
+        self.handed_on: set[str] = set()
         for file, tree in self.modules.items():
             self._plain(file, tree)
+            for caller in tree.body:
+                parts = list(ast.walk(caller))
+                direct = {id(p.func) for p in parts if isinstance(p, ast.Call)}
+                for part in parts:
+                    if isinstance(part, ast.Call):
+                        self.callers.setdefault(self._called(part.func), []).append((caller, part))
+                    elif isinstance(part, (ast.Name, ast.Attribute)) and id(part) not in direct:
+                        self.handed_on.add(self._called(part))
         self._walk()
 
     def _wrong(self, file: str, node: ast.AST, why: str) -> AccessError:
@@ -203,6 +214,27 @@ class Skill:
             elif sender and not passes and not (called == "_portal" and getattr(part.args[0], "attr", "") == "check"):
                 raise self._wrong(file, part, "the method and path of this request are not written out")
 
+    def _given(self, name: str, scope: ast.AST, depth: int) -> list[str]:
+        """What the callers of a function of this skill give it for one parameter; {} where that cannot be read."""
+        function = getattr(scope, "name", "")
+        # A repo's full name is one value. The functions that pass a path on are read at their callers.
+        if name == "repo" or function in READS or function in {n for _, n in PASS_ON}:
+            return ["{}"]
+        if len(self.functions.get(function, [])) != 1 or self.functions[function][0][1] is not scope or scope.args.vararg or scope.args.kwarg:
+            return ["{}"]
+        parameters = _parameters(scope.args)
+        at, found = list(parameters).index(name), []
+        for caller, part in self.callers.get(function, []):
+            if any(isinstance(a, ast.Starred) for a in part.args) or any(k.arg is None for k in part.keywords):
+                return ["{}"]
+            value = part.args[at] if at < len(part.args) else next((k.value for k in part.keywords if k.arg == name), parameters[name])
+            if value is not None and not (isinstance(value, ast.Constant) and value.value is None):
+                found += self._texts(value, caller, depth + 1)
+        # Handed on, for example as the handler of a tool: then anyone may call it.
+        if function in self.handed_on:
+            return ["{}"]
+        return found or ["{}"]
+
     @staticmethod
     def _verb(node: ast.AST) -> bool:
         return isinstance(node, ast.Constant) and node.value in VERBS
@@ -269,9 +301,16 @@ class Skill:
             args = getattr(scope, "args", None)
             is_given = bool(args) and any(a.arg == node.id for a in (*args.posonlyargs, *args.args, *args.kwonlyargs))
             known = given or ([] if is_given else [v for _, v in self.constants.get(node.id, [])])
-            found = [t for v in known for t in again(v)] + (["{}"] if is_given else [])
+            found = [t for v in known for t in again(v)] + (self._given(node.id, scope, depth) if is_given else [])
             return list(dict.fromkeys(found)) or ["{}"]
         return ["{}"]
+
+
+def _parameters(args: ast.arguments) -> dict[str, ast.AST | None]:
+    """The names of a function's parameters in order, each with its default."""
+    names = [a.arg for a in (*args.posonlyargs, *args.args)]
+    defaults = [None] * (len(names) - len(args.defaults)) + list(args.defaults)
+    return dict(zip(names, defaults)) | {a.arg: d for a, d in zip(args.kwonlyargs, args.kw_defaults)}
 
 
 def _fields(text: str) -> list[tuple[str, list]]:
