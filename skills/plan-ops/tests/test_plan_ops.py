@@ -108,6 +108,21 @@ class PlanOpsTest(unittest.TestCase):
         for bad in ({"map": None}, {"product_id": None}, {"map": "../x"}, {"product_id": "a/b"}):
             self.assertEqual(call(hub, "plan_ops_save_story", **{**given, **bad})["error"], "input_invalid")
 
+    def test_the_approved_map_can_be_read_before_it_is_in_the_repo(self):
+        big = a_map(note="x" * 30_000)
+        yes, said, at = {"productId": "shop", "map": "epic-3", "approved": True, "data": big}, "", 0
+        with mock.patch.object(fleet_portal, "call", lambda method, where: (200, yes)):
+            while True:
+                got = call(Hub(ARCHIE), "plan_ops_read_approved_map", product_id="shop", map="epic-3", start=at)
+                self.assertLess(len(json.dumps(got)), 20_000)
+                said, at = said + got["text"].split("\n", 1)[1].rsplit("\n", 1)[0], got["next_start"]
+                if not got["text_cut"]:
+                    break
+            self.assertEqual(json.loads(said), big)
+            self.assertEqual(call(Hub(ARCHIE), "plan_ops_read_approved_map", product_id="shop")["error"], "input_invalid")
+        with mock.patch.object(fleet_portal, "call", lambda method, where: (200, {**yes, "approved": False})):
+            self.assertEqual(call(Hub(ARCHIE), "plan_ops_read_approved_map", product_id="shop", map="epic-3")["error"], "epic_unapproved")
+
     def test_a_map_is_handed_over_once_and_only_when_it_is_right(self):
         hub = Hub(ARCHIE)
         self.assertEqual(call(hub, "plan_ops_hand_over_map", repo=REPO, epic=EPIC, map=a_map(edges=[]))["error"], "map_invalid")

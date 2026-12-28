@@ -49,7 +49,7 @@ def _branch(repo: str, name: str) -> tuple[str, bool]:
         branch = name if n == 1 else f"{name}-{n}"
         if read(f"/repos/{repo}/git/ref/heads/{segment(branch)}", (404,)) is None:
             return branch, False
-        if not any(rec(p.get("head")).get("ref") == branch for p in read_all(f"/repos/{repo}/pulls?state=all&head={segment(repo.split('/')[0])}:{segment(branch)}")):
+        if not records(read(f"/repos/{repo}/pulls?state=all&per_page=1&head={segment(repo.split('/')[0])}:{segment(branch)}")):
             return branch, True
     raise GateReadError("map_not_saved", f"{repo} has too many branches named {name}. A person has to delete the merged ones.")
 
@@ -67,6 +67,8 @@ def save_map(repo, epic, data=None, part=None, parts=None, product=None, map_id=
         if (part or 1) != (parts or 1):
             return {"saved": False, **made}
     shape, data, ids = epic_maps.handed(repo, epic)
+    if not ids and shape["file"].endswith(".json") and (known := epic_maps.from_portal(repo, epic)):
+        raise GateReadError("epic_unapproved", f"the map of this epic comes from the Product Portal ({known['map']} of the product {known['product']}), and the last one handed over on GitHub was not approved there. Give product_id and map_id of the map that is approved.")
     default = epic_maps.default_branch(repo)
     there = epic_maps.map_file(repo, epic, default)
     if there:

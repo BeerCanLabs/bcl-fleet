@@ -84,7 +84,7 @@ class Hub(FakeGitHub):
             name = urllib.parse.unquote("/".join(rest[3:]))
             return {"object": {"sha": "b" * 40}} if name in self.branches else missing
         if rest[0] == "pulls":
-            return [p for p in self.pulls if ask.get("state") == "all" or p["state"] == "open"]
+            return [p for p in self.pulls if (ask.get("state") == "all" or p["state"] == "open") and ask.get("head", p["head"]["ref"]).removeprefix("example:") == p["head"]["ref"]]
         if rest == ["issues"]:
             return [i for n, i in sorted(self.issues.items(), reverse=True) if ask.get("labels") is None or ask["labels"] in self.labels(n)]
         number = int(rest[1])

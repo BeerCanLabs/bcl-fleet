@@ -138,6 +138,10 @@ class MapTest(unittest.TestCase):
                 hub.pulls[0]["state"], hub.files[path] = "closed", epic_maps.file_text(a_map(4))
                 got = call(hub, "flow_ops_save_map", repo=REPO, epic=EPIC)
                 self.assertEqual((got["pr"], got["branch"], json.loads(hub.branches[got["branch"]][path])), (91, "fleet/epic-map-40-v1-epic-3-2", given))
+                with hub:
+                    epic_maps.hand_over(REPO, EPIC, a_map(9))
+                writes = len(hub.writes)
+                self.assertEqual((call(hub, "flow_ops_save_map", repo=REPO, epic=EPIC)["error"], len(hub.writes)), ("epic_unapproved", writes), "one that nobody approved does not replace it")
             self.assertIn("`epic-3` of the product `shop`", hub.comments[EPIC][0]["body"])
 
     def test_a_branch_whose_pull_request_was_never_made_is_used_again(self):
