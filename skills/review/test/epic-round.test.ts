@@ -133,7 +133,10 @@ test('Flo asks once per text, hands send-back to Archie, and holds after the sen
   assert.equal(fourth.decision.action, 'send_back');
   assert.equal(fourth.state.send_backs, 3);
   const rewritten3 = planted.replace('customers are happier', 'customers are happier now');
-  const fifth = await handleEpicReview(fourth.state, { ...input, epic_text: rewritten3, ready_for_review: readinessForReview(rewritten3).ready }, epicSandboxRuntime());
+  const nearly = await handleEpicReview(fourth.state, { ...input, epic_text: rewritten3, ready_for_review: readinessForReview(rewritten3).ready }, epicSandboxRuntime());
+  assert.deepEqual([nearly.decision.action, nearly.state.send_backs], ['send_back', 4]);
+  const rewritten4 = planted.replace('customers are happier', 'customers are happier again');
+  const fifth = await handleEpicReview(nearly.state, { ...input, epic_text: rewritten4, ready_for_review: readinessForReview(rewritten4).ready }, epicSandboxRuntime());
   assert.equal(fifth.decision.action, 'needs_human');
   assert.equal(fifth.state.held_for_human, true);
 });
