@@ -122,7 +122,7 @@ function onboardingMessage(by: string, name: string): string {
     'then commit_sdlc_yaml (repo, branch: baseBranch, content: sdlcYaml exactly as given, message: commitMessage, board: the board it returned, mark, ownership, protect_existing: protectExisting). ' +
     'Pass mark and ownership exactly as given; leave out what onboarding does not hold. ' +
     `If a tool answers ok: false, stop, say its reason plainly and end with one fenced json block, ${STOPPED_ANSWER}. ` +
-    'branchProtected is protection.protected from commit_sdlc_yaml; when it is false, or workflow.added is false, say the reason the tool gave. ' +
+    'branchProtected is protection.protected from commit_sdlc_yaml; when it is false, or workflow.added is false, say the reason the tool gave, and when test_command is null, say test_command_note. ' +
     `End your final answer with one fenced json block, ${ONBOARDING_ANSWER}, holding only values the tools returned.`;
 }
 

@@ -1,5 +1,5 @@
 id: review
-version: 0.6.0
+version: 0.7.0
 summary: Two-pass review round for a story pull request or an epic ticket. Pass 1 jurors review independently; Rev merges without adding or dropping a finding; pass 2 new jurors vote; Rev tallies. Design in docs/rev-flip.md.
 needs:
   access:
@@ -9,6 +9,7 @@ needs:
 tools:
   # What an agent calls. The pure steps of a round are plain code; Rev merges and counts with the tally skill.
   review_run_jurors:     { inputs: { required: [repo, pr], optional: [stage, previous_kept, voter_list, head_sha, config, dryRun] }, outputs: { required: [ok, outcome, head_sha, started], optional: [round, parts, prior_send_backs, changed_files, previous_head_sha, changed_lines, seconds, reviews, ballots, not_green, why, comment, reason] } }
+  review_run_epic_jurors: { inputs: { required: [repo, epic], optional: [stage, map_text, previous_text, previous_kept, voter_list, text_sha256, config, dryRun] }, outputs: { required: [ok, outcome, text_sha256, started], optional: [round, parts, sections, prior_send_backs, changed_sections, seconds, reviews, ballots, why, reason] } }
   review_check_findings: { inputs: { required: [juror, round, reply], optional: [changed_files, changed_lines, previous_kept, epic_text, previous_text] }, outputs: { required: [ok, juror, findings, late_blockers] } }
   review_pin_check:      { inputs: { required: [repo, pr], optional: [dryRun] }, outputs: { required: [ok, outcome, jurors, head_sha], optional: [reason, record, comment] } }
   review_attempts:       { inputs: { required: [repo, pr], optional: [max_retry_loops, dryRun] }, outputs: { required: [ok, story, pr, pulls, failed_attempts, limit, by, stopped], optional: [why, comment, warning, not_checked] } }
@@ -110,7 +111,7 @@ rules:
   - when tally_merge_reviews returns an empty voter_list, start no vote and call tally_votes without ballots
   - when tally_votes is refused because its arguments are too large, or pass 2 could not be held after pass 1 ran, the round still counts. Call tally_votes again without ballots, and in the first case with every juror as status invalid and no findings, but with its late_blockers. Post that review_error report
   - a helper-ended wake for a round you already counted needs nothing; end the turn
-  - for an epic, start no juror until the epic is ready for review
+  - for an epic, start no juror until the epic is ready for review. Then run both passes with review_run_epic_jurors, never one juror at a time, and give tally_epic_votes the text_sha256, sections, round and prior_send_backs it returned. epic_held means the epic reached the limit of failed attempts; post why once, and start nobody until someone on the team comments
   - start nothing on a draft, also when it was handed to you; Cody's self-check marks it ready for review (process/self-check.md). The same holds for self_check_not_current, a commit pushed after the check: tell Flo, who has Cody run it again
   - call review_attempts before a round. When stopped is true, start no juror; otherwise its failed_attempts is prior_send_backs for the tally tools
   - post the report of a round that ended in review_error too; it is one of the story's failed attempts, and the count reads its last line
@@ -134,6 +135,6 @@ errors:
   - github_not_configured, github_unreachable, github_failed, incomplete_read, settings_unreadable, input_invalid: a gate could not read what it needs, so it decides nothing
   - reviewer_identity_not_configured, epic_record_not_found, epic_record_unreadable, epic_record_mismatch: Rev's latest report on the epic gives no usable record, so nothing was recorded
   - portal_not_configured, portal_unreachable, portal_refused_credential, portal_agent_not_rev, portal_product_not_found, portal_failed: the epic review was not recorded
-side_effects: [review_record_epic records the epic review in the Product Portal; review_run_jurors starts helper runs, which cost money; run-round posts the round report and verdict; juror-review and juror-vote post nothing]
+side_effects: [review_record_epic records the epic review in the Product Portal; review_run_jurors and review_run_epic_jurors start helper runs, which cost money; run-round posts the round report and verdict; juror-review and juror-vote post nothing]
 idempotency: recording an epic review again replaces it; a round is keyed by (repo, pr, head_sha, round, juror|voter)
 scale: acts on the repo named in the inputs; does not list or read any other fleet repo (process/scale.md)
