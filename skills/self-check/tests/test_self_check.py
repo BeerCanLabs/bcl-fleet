@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -528,6 +529,39 @@ class SelfCheckTest(unittest.TestCase):
         got = self.failed_in_workspace(head, test_command=[sys.executable, "touch_test.py"])
         self.assertEqual((got["passed"], got["failed"][0]["check"]), (False, "pushed"), "a test that changes the checkout")
 
+    def test_settings_that_hide_files_from_git_do_not_help(self):
+        head, clean = self.commit(WRONG, note__txt="x\n"), self.work.parent / f"{self.work.name}-clean"
+        self.addCleanup(shutil.rmtree, clean, True)
+        shutil.copytree(self.work, clean)
+        settings, attributes = self.work / ".git" / "config", self.work / ".git" / "info" / "attributes"
+        kept = settings.read_text(encoding="utf-8")
+        right = lambda: (self.work / "add.py").write_text(RIGHT, encoding="utf-8")
+
+        def filtered():
+            right()
+            attributes.parent.mkdir(exist_ok=True)
+            attributes.write_text("add.py filter=x\n", encoding="utf-8")
+            self.git("config", "filter.x.clean", "git show HEAD:add.py")
+
+        def replaced():
+            right()
+            self.git("add", "-A")
+            other = self.git("commit-tree", "-p", "HEAD", "-m", "x", self.git("write-tree"))
+            self.git("replace", head, other)
+        for name, change in {"another worktree": lambda: (right(), self.git("config", "core.worktree", str(clean))), "a filter": filtered, "a replaced commit": replaced}.items():
+            for where in ("workspace", "checkout"):
+                with self.subTest(name, where=where):
+                    change()
+                    got = self.failed_in_workspace(head) if where == "workspace" else self.check(head)[0]
+                    self.assertEqual((got["passed"], got["failed"][0]["check"]), (False, "pushed"), got)
+                    settings.write_text(kept, encoding="utf-8")
+                    attributes.unlink(missing_ok=True)
+                    shutil.rmtree(self.work / ".git" / "refs" / "replace", True)
+                    self.git("reset", "-q", "--hard", head)
+        self.commit(RIGHT)
+        self.git("config", "filter.lfs.clean", "git-lfs clean -- %f")
+        self.assertTrue(self.check(self.git("rev-parse", "HEAD"))[0]["passed"], "Git LFS sets a filter too")
+
     def test_many_files_hide_nothing_from_the_check(self):
         head = self.commit(RIGHT, **{f"file{n:04d}__txt": "x" for n in range(1500)})
         self.git("update-index", "--assume-unchanged", "file0700.txt")
@@ -542,7 +576,7 @@ class SelfCheckTest(unittest.TestCase):
                 got, writes = self.check(head, checkout=None, pulls=[{**DRAFT, "draft": False}])
                 self.assertEqual((got["ok"], got["error"], moves(writes)), (False, "workspace_failed", ["draft"]), got)
         got = self.failed_in_workspace(head, lambda said: {"error": "it did not answer", "code": "workspace_unavailable"})
-        self.assertEqual((got["error"], got["reason"].endswith("Run the check again.")), ("workspace_failed", True))
+        self.assertEqual((got["error"], "it did not answer. Run the check once more. If it says the same, stop" in got["reason"]), ("workspace_failed", True))
         got = self.failed_in_workspace(head, lambda said: {"error": "this run has no workspace", "code": "no_workspace"})
         self.assertEqual(got["error"], "no_workspace")
         self.assertIn(f"A factory admin allows it one for {REPO}", got["reason"])

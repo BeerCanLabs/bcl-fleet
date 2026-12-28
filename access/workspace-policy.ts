@@ -10,6 +10,8 @@ export const PACKAGE_SITES = ['registry.npmjs.org', 'pypi.org', 'files.pythonhos
 export const MAX_REPOSITORIES = 50;
 /** The system that carries git; the factory's GitHub connector brings it. */
 const GIT_SYSTEM = 'github-git';
+/** What the factory takes as a repository; one name it refuses would refuse them all. */
+const REPOSITORY = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/(?!\.{1,2}$)(?!.*\.git$)[A-Za-z0-9._-]{1,100}$/i;
 
 export type WorkspaceState = 'ready' | 'missing' | 'no-git-system' | 'factory-too-old' | 'not-allowed' | 'full' | 'unknown';
 export interface WorkspaceAnswer { state: WorkspaceState; detail: string; missing: string[] }
@@ -26,7 +28,7 @@ const lacking = (policy: unknown, repos: readonly string[]): string[] => {
 /** The change that adds `repos`; what is there stays. Undefined when nothing is missing. */
 export function allowRepositories(repos: readonly string[]): (now: Readonly<Policy>) => Policy | undefined {
   return (now) => {
-    const missing = lacking(now, repos);
+    const missing = lacking(now, repos).filter((r) => REPOSITORY.test(r));
     if (!missing.length) return undefined;
     const workspace = rec(now.workspace);
     return { workspace: { ...workspace, repositories: [...listOf(workspace.repositories), ...missing], packageSites: Array.isArray(workspace.packageSites) ? workspace.packageSites : PACKAGE_SITES } };
@@ -58,7 +60,9 @@ export async function allowWorkspace(request: PolicyRequest, agentId: string, re
     full = next !== undefined && listOf(rec(next.workspace).repositories).length > MAX_REPOSITORIES;
     return full ? undefined : next;
   }).catch((): { status: 'failed'; reason: string } => ({ status: 'failed', reason: 'the factory did not answer' }));
-  if (full) return { state: 'full', missing, detail: `the factory lets one agent work in ${MAX_REPOSITORIES} repositories, and this would be more. A factory admin takes one off ${agentId} first` };
+  if (full) return { state: 'full', missing, detail: `the factory lets one agent work in ${MAX_REPOSITORIES} repositories, and this would be more. A factory admin takes some off ${agentId} first` };
+  const refused = missing.filter((r) => !REPOSITORY.test(r));
+  if (!('reason' in set) && refused.length) return { state: 'unknown', missing: refused, detail: `the factory does not take the name ${refused.join(', ')}; the other repos are allowed` };
   if (set.status === 'changed') return { state: 'ready', missing: [], detail: `${agentId} may now work in ${missing.join(', ')}` };
   if (!('reason' in set)) return { state: 'ready', missing: [], detail: `${agentId} may work in ${repos.join(', ')} already` };
   if (/unknown policy field workspace/.test(set.reason)) return { state: 'factory-too-old', missing, detail: `this factory has no workspaces yet, so ${agentId} cannot build, test or push code there. Update the factory first` };

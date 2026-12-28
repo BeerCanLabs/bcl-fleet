@@ -224,7 +224,7 @@ export class FactoryReadiness {
     const routes = rec(policy?.body).routes;
     const notYet = chatNotYetText(Array.isArray(routes) ? routes.map(String) : []);
     return {
-      agents, finley: this.finley(rows), githubApps: this.githubApps(apps), jurors, work: workspace?.state === 'ready' ? { ...work, detail: agentWorkDetail(true) } : work, ...(workspace ? { workspace } : {}), ...(deployHook ? { deployHook } : {}), ...(sideBySide ? { sideBySide } : {}),
+      agents, finley: this.finley(rows), githubApps: this.githubApps(apps), jurors, work: workspace?.state === 'ready' || workspace?.needs?.includes('repos') ? { ...work, detail: agentWorkDetail(true) } : work, ...(workspace ? { workspace } : {}), ...(deployHook ? { deployHook } : {}), ...(sideBySide ? { sideBySide } : {}),
       ...(notYet ? { chat: { id: 'chat', label: 'Chat with the fleet', state: 'not-ready' as const, detail: `Not ready: ${notYet}. Your team's choice is kept, and nothing has to be done.` } } : {}),
       githubOrg: org ? this.orgAccess(apps, org) : orgAccessNotChecked('', ''),
     };

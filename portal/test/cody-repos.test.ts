@@ -58,7 +58,7 @@ test('setup names the repos Cody may not work in, one press adds them, and then 
     const before = await p.item();
     assert.deepEqual([before.cody!.state, before.cody!.needs], ['not-ready', ['repos']]);
     assert.match(before.cody!.detail, /^Not ready: acme-cody may not work in acme\/shop, acme\/notes yet\./);
-    assert.match(before.work.detail, /Cody cannot build, test or push code/);
+    assert.doesNotMatch(before.work.detail, /Cody cannot build/, 'the item above says what to do about it');
     assert.equal((await p.allow('text/plain')).status, 415, 'no form of another site');
     const done = await p.allow();
     assert.deepEqual([done.status, await done.json()], [200, { state: 'ready', message: 'acme-cody may now work in acme/shop, acme/notes.' }]);

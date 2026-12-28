@@ -64,6 +64,13 @@ test('an admin\'s own package sites stay, also none; what somebody adds in betwe
   assert.deepEqual(busy.f.policy.workspace, { repositories: ['acme/other', 'acme/web'], packageSites: ['pypi.org'] });
 });
 
+test('a name the factory does not take does not keep the other repos out', async () => {
+  const { f, request } = factory({});
+  const got = await allowWorkspace(request, 'acme-cody', ['acme/web', 'acme/old.git']);
+  assert.deepEqual([got.state, got.missing, (f.policy.workspace as { repositories: string[] }).repositories], ['unknown', ['acme/old.git'], ['acme/web']]);
+  assert.match(got.detail, /does not take the name acme\/old\.git; the other repos are allowed/);
+});
+
 test('what stands in the way is said in words a person can act on', async () => {
   const state = async (over: Parameters<typeof factory>[1], policy: Policy = {}) => allowWorkspace(factory(policy, over).request, 'acme-cody', ['acme/web']);
   const refused = await state({ put: { status: 403, error: 'forbidden' } });

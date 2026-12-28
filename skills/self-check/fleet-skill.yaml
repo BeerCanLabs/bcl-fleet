@@ -11,7 +11,8 @@ tools:
   self_check_ready_for_review: { inputs: { required: [repo, story, branch, title, body, test_command, criteria], optional: [checkout, timeout_seconds, dryRun] }, outputs: { required: [ok, passed, ready_for_review, pr, head_sha, checks, isolated], optional: [failed] } }
   self_check_open_draft: { inputs: { required: [repo, story, branch, title, body], optional: [dryRun] }, outputs: { required: [ok, opened, pr] } }
 rules:
-  - with a workspace, work only through its tools: workspace_open with the repo, workspace_run for commands, workspace_push to push. It ends with the run, and what is not pushed is lost, so push before you finish. For a fix round open the same branch again
+  - with a workspace, work only through its tools: workspace_open with the repo, workspace_run for commands, workspace_push to push. It ends with the run, and what is not pushed is lost, so push before you finish. For a fix round, or when you go on after a run that ended, give workspace_open the story's branch, or it starts a new one and the story gets a second pull request. After the first push open the draft at once, so the next run finds the branch there
+  - no_workspace and a workspace_failed that comes twice are not yours to fix. Say on the story what the tool said and stop; never mark the pull request ready another way
   - never open the pull request with workspace_open_pull_request, which opens it as ready. Open the draft on the first push with self_check_open_draft, as process/work-online.md says. Mark it ready for review only with this tool, never yourself, and run the tool again after every fix round and after every other push
   - test_command is the repo's own full test command. Never weaken it, skip a test or name a command that checks nothing to get a pass
   - give every acceptance criterion of the story its own check. When one cannot be checked by a command although the story asks for a test, stop and say so on the story

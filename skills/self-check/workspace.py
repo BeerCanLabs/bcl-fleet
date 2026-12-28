@@ -1,4 +1,4 @@
-"""The factory's workspace of this run: a container of its own with git and build tools, where Cody's checkout is.
+"""The factory's workspace of this run: git and build tools, and Cody's checkout. Its commands run as another user than the agent.
 
 Everything about the factory's side is here, in one place. `runtime.workspace` is the factory's contract for skill code
 (agent-factory docs/design/workspaces.md, TSK-727); it is there only in the factory's shared runtime.
@@ -11,6 +11,11 @@ from fleet_github import GateReadError, rec, text
 
 #: The factory's own limit for one command.
 MOST_SECONDS = 1200
+#: Settings outside the repo could hide files from git, so it reads none: not the home folder's, and no replaced commits.
+GIT_ENV = {"GIT_CONFIG_GLOBAL": "/dev/null", "HOME": "/nonexistent", "XDG_CONFIG_HOME": "/nonexistent"}
+GIT_SAFE = ("--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.excludesFile=/dev/null", "-c", "core.attributesFile=/dev/null")
+#: Settings of the checkout itself that make git look at other files than the tests use. Git LFS has a filter of its own.
+MISLEADING = r"^(core\.(worktree|sparsecheckout|checkstat|trustctime)|extensions\.worktreeconfig|include(if)?\..*|filter\.([^l]|l[^f]|lf[^s]|lfs[^.]).*)$"
 
 
 def _factory_call():
@@ -38,13 +43,16 @@ def ask_workspace(name: str, arguments: dict) -> dict:
     if code == "no_workspace":
         raise GateReadError("no_workspace", f"This agent has no workspace on the factory. A factory admin allows it one for {arguments.get('repository')}; until then nothing here can run the tests.")
     if code is not None or said.get("error") is not None or not said:
-        again = " Run the check again." if code == "workspace_unavailable" or not said else ""
-        raise GateReadError("workspace_failed", f"The workspace did not do {name}: {text(said.get('error'))[:300] or 'it gave no usable answer'}.{again}")
+        why = text(said.get("error"))[:800] or "it gave no usable answer"
+        if code is not None or not said:
+            # It may have been a moment's trouble, or a factory where no workspace can be made; only its own words tell.
+            raise GateReadError("workspace_failed", f"The workspace did not answer: {why.rstrip('.')}. Run the check once more. If it says the same, stop, and tell the person who asked.")
+        raise GateReadError("workspace_failed", f"The workspace did not do {name}: {why}")
     return said
 
 
 class Workspace:
-    """Where the checks run. The code under test shares no machine and no environment with the run token."""
+    """Where the checks run. The code under test runs as another user, in an environment without the run token."""
 
     isolated = True
 
@@ -65,8 +73,7 @@ class Workspace:
 
     def git(self, *args: str, then: str = "") -> str:
         """`then` makes long output short in the workspace: its answers are cut in the middle, and a cut could hide a line."""
-        # Commands of the job share a home folder, and settings there could hide files from git.
-        git = shlex.join(["env", "GIT_CONFIG_GLOBAL=/dev/null", "git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", *args])
+        git = shlex.join(["env", *(f"{k}={v}" for k, v in GIT_ENV.items()), "git", *GIT_SAFE, *args])
         tail = f' | {then}' if then else ""
         done = self._shell(f'said=$({git}) || exit 97; printf "%s\\n" "$said"{tail}; exit 0', 60)
         if not done["passed"]:
@@ -75,6 +82,9 @@ class Workspace:
 
     def settings(self) -> str:
         return self.git("config", "--local", "--list", then="sha256sum")
+
+    def misleading(self) -> list[str]:
+        return [s for s in self.git("config", "--local", "--name-only", "--list", then=f"grep -iE {shlex.quote(MISLEADING)} | head -n 5").splitlines() if s]
 
     def dirty(self) -> bool:
         return bool(self.git("status", "--porcelain", "--untracked-files=all", then="head -n 5").strip())

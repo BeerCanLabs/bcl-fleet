@@ -251,7 +251,7 @@ def _shown(done: dict) -> str:
 def _git(where: Path, *args: str) -> str:
     try:
         # A setting of the checkout can make git start a program, so git gets no more than the tests do.
-        done = subprocess.run([*_alone(), "git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", str(where), *args], capture_output=True, text=True, timeout=60, env={k: os.environ[k] for k in (*PASS_ON, "HOME") if k in os.environ}, check=False)
+        done = subprocess.run([*_alone(), "git", *workspace.GIT_SAFE, "-C", str(where), *args], capture_output=True, text=True, timeout=60, env={k: os.environ[k] for k in (*PASS_ON, "HOME") if k in os.environ}, check=False)
     except (OSError, subprocess.TimeoutExpired):
         done = None
     if done is None or done.returncode != 0:
@@ -274,6 +274,9 @@ class Checkout:
 
     def settings(self) -> str:
         return _git(self.where, "config", "--local", "--list")
+
+    def misleading(self) -> list[str]:
+        return [s for s in _git(self.where, "config", "--local", "--name-only", "--list").splitlines() if re.match(workspace.MISLEADING, s, re.IGNORECASE)]
 
     def dirty(self) -> bool:
         return bool(_git(self.where, "status", "--porcelain", "--untracked-files=all").strip())
@@ -313,6 +316,9 @@ def _pushed(w: dict) -> list[str]:
     place, wrong = w["place"], []
     if place.settings() != w["git_settings"]:
         wrong.append("The git settings of the checkout changed while the checks ran.")
+    misleading = place.misleading()
+    if misleading:
+        wrong.append(f"The checkout has git settings that make git look at other files than the tests use: {', '.join(misleading[:5])}. Remove them.")
     if place.dirty():
         wrong.append("The checkout has changes that are not committed.")
     hidden = place.hidden()

@@ -508,14 +508,16 @@ A factory with workspaces (agent-factory TSK-727) gives an agent a container wit
 and pushes there, and only in the repositories that his policy names (`workspace.repositories`, exact names, at most 50).
 
 - **The portal adds a product's repos,** when somebody who may set policy (`policy.set`) tells Flo to go on it, or with one press in
-  fleet setup. It never takes one away, and changes nothing else in the policy.
+  fleet setup. It never takes one away, and changes nothing else in the policy. The first repo makes the factory start Cody anew with a workspace.
 - **Packages** come from `registry.npmjs.org`, `pypi.org` and `files.pythonhosted.org`. A product that needs another site has it added by a factory admin,
   in `workspace.packageSites` of Cody's policy. What an admin set there stays.
 - **The factory needs** the systems `github` and `github-git` (`factory connector add github-actions`) and a workspace image (`FACTORY_WORKSPACE_IMAGE`,
   normally set by a factory release). The factory tells about a missing image only when somebody gives an agent a workspace, so fleet setup says it then.
 - **Google Cloud is not proven.** A workspace there needs a network of its own for each command, and the factory has not shown yet that Cloud Run allows it. When it
   does not, Cody has no workspace there and says so.
-- **Before a pull request is ready,** the fleet's own code runs the repo's tests in the workspace on the pushed commit. It does not take the agent's word for it.
+- **Before a pull request is ready,** the fleet's own code runs the repo's tests in the workspace on the pushed commit, instead of
+  believing what the agent says. It refuses a checkout whose git settings hide files. As in any CI, the code under test can still influence its own result,
+  so CI, Tessa and Rev check again.
 - **One command gets at most 20 minutes.** Tests that need longer do not pass, and the pull request stays a draft. The image is Alpine
   Linux; a tool built only for glibc does not run in it. Browser tests and deploys are CI jobs.
 - A workspace ends with its job, and what was not pushed is lost.
@@ -553,7 +555,7 @@ one product's work would be split between two memories, and a person in several 
 ### What agents cannot do on a factory yet
 
 Every fleet agent runs in the factory's shared runtime. It has the tools of its skills and the runtime's own, such as memory
-and handoff: no git, no shell and no general GitHub tool (read in agent-factory at `ab22cdb`, its GAP-549 and GAP-550; not
+and handoff. Git and a shell come only with a workspace, and there is no general GitHub tool (read in agent-factory at `a4f35fb7`; not
 tried on a running factory). So, whatever is set up:
 
 | Agent | Cannot do yet | Waits for |
