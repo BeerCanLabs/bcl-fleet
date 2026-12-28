@@ -12,6 +12,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeDataFileSync } from '../data-folder-write.ts';
 import type { Product, RepoOwnershipRecord } from '../registry/product.ts';
+import { parseDataFile } from '../kept-file.ts';
 
 /** How long a code can be used. A repo admin is often someone else, who needs time to answer. */
 export const CODE_LIFETIME_MS = 24 * 60 * 60_000;
@@ -65,7 +66,7 @@ export class RepoOwnership {
     mkdirSync(opts.dataDir, { recursive: true });
     this.file = join(opts.dataDir, 'repo-ownership.json');
     try {
-      const snap = JSON.parse(readFileSync(this.file, 'utf8')) as { marks?: Record<string, string>; challenges?: Challenge[] };
+      const snap = parseDataFile(readFileSync(this.file, 'utf8'), this.file) as { marks?: Record<string, string>; challenges?: Challenge[] };
       this.marks = new Map(Object.entries(snap.marks ?? {}));
       this.challenges = snap.challenges ?? [];
     } catch (err) {

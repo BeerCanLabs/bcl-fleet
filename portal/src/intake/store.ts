@@ -6,6 +6,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { writeDataFileSync } from '../data-folder-write.ts';
 import { join } from 'node:path';
 import { assertNoSecrets } from '../secrets/detect.ts';
+import { parseDataFile } from '../kept-file.ts';
 
 export interface ArchieMessage {
   from: 'member' | 'archie';
@@ -45,7 +46,7 @@ export class ArchieIntakeStore {
     this.dataDir = opts.dataDir;
     if (!this.dataDir) return;
     try {
-      const snap = JSON.parse(readFileSync(join(this.dataDir, 'archie-sessions.json'), 'utf8')) as { sessions?: ArchieSession[] };
+      const snap = parseDataFile(readFileSync(join(this.dataDir, 'archie-sessions.json'), 'utf8'), join(this.dataDir, 'archie-sessions.json')) as { sessions?: ArchieSession[] };
       for (const s of snap.sessions ?? []) this.sessions.set(s.id, s);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;

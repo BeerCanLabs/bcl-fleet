@@ -5,6 +5,7 @@ import { writeDataFileSync } from '../data-folder-write.ts';
 import { join } from 'node:path';
 import { normalizeMap, type NormalizedMap } from '../../../packages/map-design-system/src/model.ts';
 import { getCatalogMap } from './catalog.ts';
+import { parseDataFile } from '../kept-file.ts';
 
 export interface MapRevision {
   productId: string;
@@ -48,7 +49,7 @@ export class MapRevisionStore {
     const path = this.file(productId);
     if (!path) return;
     try {
-      const snap = JSON.parse(readFileSync(path, 'utf8')) as { revisions?: MapRevision[] };
+      const snap = parseDataFile(readFileSync(path, 'utf8'), path) as { revisions?: MapRevision[] };
       for (const rev of snap.revisions ?? []) {
         const k = key(rev.productId, rev.mapId);
         const list = this.revisions.get(k) ?? [];
