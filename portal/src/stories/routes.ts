@@ -103,7 +103,7 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
       budget = budgetOf(s.phase);
       return phaseHold(budget) ?? holdRound(s);
     });
-    if (!next && !board.list(productId).some((s) => s.story === story)) {
+    if (!next && input.small_work === true) {
       // Small work (process/small-work.md) has no place on the board. Only the phase budget holds it.
       const phase = board.currentPhase(productId);
       const reason = phase === null ? null : phaseHold(budgetOf(phase));
@@ -155,7 +155,7 @@ export async function recordRunCost(
   config: ProductConfig,
   input: FinishedRunInput,
   now: () => string = () => new Date().toISOString(),
-): Promise<{ row: RunCost; budget: PhaseBudget | null } | { status: number; body: { error: string; errors: string[] } }> {
+): Promise<{ row: RunCost; budget: PhaseBudget | null; note?: string } | { status: number; body: { error: string; errors: string[] } }> {
   const errors: string[] = [];
   if (typeof input.runId !== 'string' || !RUN_ID.test(input.runId)) errors.push('runId is required');
   if (typeof input.costUsd !== 'number' || !Number.isFinite(input.costUsd) || input.costUsd < 0) errors.push('costUsd must be a non-negative finite number');
@@ -169,10 +169,9 @@ export async function recordRunCost(
 
   const { productId } = product;
   const known = story ? board.list(productId).find((s) => s.story === story) : undefined;
-  const phase = (input.phase as number | undefined) ?? known?.phase ?? board.currentPhase(productId) ?? undefined;
-  if (phase === undefined && config.phase.budget_usd !== null) {
-    return { status: 400, body: { error: 'phase_required', errors: ['no story has started yet, so say which phase this run was for: phase is the number of the phase issue'] } };
-  }
+  // A run recorded before keeps its place: the phase in progress now is not a reason to move it.
+  const before = await costs.getByRunId(input.runId as string);
+  const phase = (input.phase as number | undefined) ?? known?.phase ?? (before ? undefined : board.currentPhase(productId) ?? undefined);
   const round = (input.round as number | undefined) ?? (known ? roundOf(known) : undefined);
   const row = await costs.record<RunCost>({
     runId: input.runId as string, productId, costUsd: input.costUsd as number, chargedAt: now(),
@@ -180,5 +179,8 @@ export async function recordRunCost(
     ...(phase !== undefined ? { phase } : {}), ...(story ? { story } : {}), ...(round !== undefined ? { round } : {}),
   });
   if (row.productId !== productId) return { status: 400, body: { error: 'run_invalid', errors: [`run ${row.runId} already belongs to another product`] } };
-  return { row, budget: row.phase === undefined ? null : phaseBudget(config, costs.listByProduct(productId), row.phase) };
+  if (row.phase === undefined) {
+    return { row, budget: null, ...(config.phase.budget_usd === null ? {} : { note: 'no story has started yet and the run names no phase, so its cost counts toward no phase budget; record the run again with its phase once there is one' }) };
+  }
+  return { row, budget: phaseBudget(config, costs.listByProduct(productId), row.phase) };
 }
