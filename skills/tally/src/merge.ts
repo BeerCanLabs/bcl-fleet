@@ -128,6 +128,11 @@ export function buildMerged(sources: SourceFinding[], groups: string[][]): Merge
   });
 }
 
+/** A nit never blocks, so a list of nits alone is not voted on (process/quality-dial.md, step 4). */
+export function needsVote(merged: MergedFinding[]): boolean {
+  return merged.some((m) => m.severity !== 'nit');
+}
+
 /** What a voter or a later juror may see of a merged finding: no juror names and no source ids. */
 export function voterList(merged: MergedFinding[]): VoterFinding[] {
   return merged.map(({ id, severity, file, line, finding, suggested_fix, rule, change, safe_placeholder, section }) => ({
@@ -139,5 +144,5 @@ export function mergeReviews(reviews: JurorReview[], groups?: string[][]): { mer
   const sources = sourceFindings(reviews);
   const resolved = groups ?? clusterFindings(sources);
   const merged = buildMerged(sources, resolved);
-  return { merged, voter_list: voterList(merged) };
+  return { merged, voter_list: needsVote(merged) ? voterList(merged) : [] };
 }

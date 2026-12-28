@@ -1,4 +1,4 @@
-import { mergeReviews, MergeInvalidError, voterList, withUniqueIds } from '../../tally/src/merge.ts';
+import { mergeReviews, MergeInvalidError, needsVote, voterList, withUniqueIds } from '../../tally/src/merge.ts';
 import { effectiveThreshold, lateNeedsVote, tallyVotes } from '../../tally/src/tally.ts';
 import { parseFindings, parseBallot, scopeLaterRound } from './parse.ts';
 import { fillPanel } from './panel.ts';
@@ -188,6 +188,8 @@ export async function runRound(input: RoundInput, runtime: JurorRuntime): Promis
     return fail(input, record, err instanceof Error ? err.message : 'merge failed');
   }
   record.merged = merged;
+
+  if (!needsVote([...merged, ...voteOnLate])) return count(input, record);
 
   record.stage = 'voting';
   // One vote for everything: on the last attempt the late blockers are on the same ballot.
