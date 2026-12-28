@@ -23,7 +23,7 @@ VERBS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 #: Functions that read from GitHub, with the path first (fleet_github.py).
 READS = ("read", "read_all", "read_file")
 #: The functions that send a request whose method and path they are given. Any other use of urllib is an error.
-SENDERS = {("fleet_github.py", "_request"), ("fleet_portal.py", "call"), ("onboard_product.py", "_request"), ("jurors.py", "_factory"), ("open_checked.py", "_write")}
+SENDERS = {("fleet_github.py", "_request"), ("fleet_portal.py", "call"), ("onboard_product.py", "_request"), ("jurors.py", "_factory"), ("open_checked.py", "_write"), ("fleet_jobs.py", "_ci")}
 #: Functions that pass a method and path on to those. Their callers are read instead of them.
 PASS_ON = {("open_checked.py", "_send"), ("stories.py", "_ask"), ("triage.py", "_ask"), ("portal_record.py", "_portal"), ("onboard_product.py", "_graphql")}
 #: Senders that reach the factory's own API for the agent's run, which needs no declaration.
@@ -62,6 +62,8 @@ NEEDS = [
     (r"PUT /repos/\{\}/contents/.*\{\}.*", {"contents": "write", "workflows": "write"}),
     (r"PUT /repos/\{\}/contents/.*", {"contents": "write"}),
     (r"GET /repos/\{\}/(contents/.*|compare/.*|commits|branches/\{\})", {"contents": "read"}),
+    (r"POST /repos/\{\}/actions/workflows/\{\}/dispatches", {"actions": "write"}),
+    (r"GET /repos/\{\}/actions/.*", {"actions": "read"}),
     (r"GET /repos/\{\}/commits/\{\}/check-runs", {"checks": "read"}),
     (r"GET /repos/\{\}/commits/\{\}/status", {"statuses": "read"}),
     (r"GET /repos/\{\}/pulls(/.*)?", {"pull_requests": "read"}),

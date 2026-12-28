@@ -2,7 +2,7 @@
 # rules, errors) is fleet-skill.yaml, in the format of skills/SKILL_SPEC.md; cloud_deploy.py serves it to the agent.
 spec: 1
 id: cloud-deploy
-version: 0.1.3
+version: 0.1.4
 name: Cloud Deploy
 description: "Provision, deploy, record and destroy a product's infrastructure with the cloud-neutral thanos/ commands, in the product's recorded environment on AWS or GCP."
 language: python
@@ -52,6 +52,16 @@ actions:
     path: /api/agent/products/{product}/cicd-job
     hold: false
   # GitHub: written by scripts/skill-access.py from the code of the tools and skills/agent-calls.txt. Do not edit by hand.
+  - id: github-get-repo
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}
+    hold: false
+  - id: github-get-actions-artifacts-zip-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/actions/artifacts/{id}/zip
+    hold: false
   - id: github-get-actions-jobs
     route: github
     method: GET
@@ -61,6 +71,11 @@ actions:
     route: github
     method: GET
     path: /repos/{owner}/{repo}/actions/runs/**
+    hold: false
+  - id: github-get-actions-workflows-runs-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/actions/workflows/{id}/runs
     hold: false
   - id: github-get-commits-check-runs-one
     route: github
@@ -76,6 +91,11 @@ actions:
     route: github
     method: PATCH
     path: /repos/{owner}/{repo}/issues/comments/{id}
+    hold: false
+  - id: github-post-actions-workflows-dispatches-one
+    route: github
+    method: POST
+    path: /repos/{owner}/{repo}/actions/workflows/{id}/dispatches
     hold: false
   - id: github-post-issues
     route: github

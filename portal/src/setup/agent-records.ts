@@ -70,7 +70,8 @@ export class AgentRecords {
   private readonly stateDir: string;
   private readonly switches: Pick<ThanosSwitches, 'answerFor'>;
   private readonly changes = new ChangeQueue();
-  constructor(stateDir: string, switches: Pick<ThanosSwitches, 'answerFor'>) { this.stateDir = stateDir; this.switches = switches; }
+  private readonly repositoryOf: (product: string) => Promise<string | undefined>;
+  constructor(stateDir: string, switches: Pick<ThanosSwitches, 'answerFor'>, repositoryOf: (product: string) => Promise<string | undefined> = async () => undefined) { this.stateDir = stateDir; this.switches = switches; this.repositoryOf = repositoryOf; }
 
   private file(product: string, kind: string, environment: string): string { return join(this.stateDir, 'environments', product, kind, `${environment}.json`); }
 
@@ -83,7 +84,9 @@ export class AgentRecords {
       const s = await this.switches.answerFor(product);
       // The id of the GitHub App a CI/CD job posts its deploys with, so Tessa believes no other.
       const app = (await json<{ githubApp?: { appId?: string } }>(jobFile(this.stateDir, product)))?.githubApp?.appId;
-      return { status: 200, body: { product, environment: env ?? null, thanos: s.thanos, deploy: s.deploy, ...(app ? { deployApp: app } : {}) } };
+      // Where the product's CI jobs run (docs/agent-ci-jobs.md).
+      const repository = await this.repositoryOf(product);
+      return { status: 200, body: { product, environment: env ?? null, thanos: s.thanos, deploy: s.deploy, ...(app ? { deployApp: app } : {}), ...(repository ? { repository } : {}) } };
     }
     if (kind === 'results') return { status: 200, body: await this.results(product) };
     if (!env) return no(409, 'environment_not_recorded', `no environment is recorded for product ${product}`);

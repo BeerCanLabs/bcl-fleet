@@ -17,8 +17,11 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 
 ## aws-deploy
 
-- Product Portal, tools: `GET /api/agent/products/{}/environment`
+- GitHub reads: `GET /repos/{}`, `GET /repos/{}/actions/artifacts/{}/zip`, `GET /repos/{}/actions/runs/{}`, `GET /repos/{}/actions/runs/{}/artifacts`, `GET /repos/{}/actions/workflows/{}/runs`
+- GitHub writes: `POST /repos/{}/actions/workflows/{}/dispatches`
+- Product Portal, tools: `DELETE /api/agent/products/{}/infrastructure/{}`, `GET /api/agent/products/{}/environment`, `GET /api/agent/products/{}/results`, `PUT /api/agent/products/{}/cicd-job`, `PUT /api/agent/products/{}/deployments/{}`, `PUT /api/agent/products/{}/infrastructure/{}`
 - Product Portal, commands: `DELETE /api/agent/products/{}/infrastructure/{}`, `GET /api/agent/products/{}/environment`, `GET /api/agent/products/{}/results`, `PUT /api/agent/products/{}/cicd-job`, `PUT /api/agent/products/{}/deployments/{}`, `PUT /api/agent/products/{}/infrastructure/{}`, `PUT /api/agent/products/{}/previews`, `PUT /api/agent/products/{}/turns/{}`
+- GitHub permissions the tools need: `actions: write`, `metadata: read`
 
 ## board-ops
 
@@ -28,8 +31,11 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 
 ## cloud-deploy
 
-- Product Portal, tools: `GET /api/agent/products/{}/environment`
+- GitHub reads: `GET /repos/{}`, `GET /repos/{}/actions/artifacts/{}/zip`, `GET /repos/{}/actions/runs/{}`, `GET /repos/{}/actions/runs/{}/artifacts`, `GET /repos/{}/actions/workflows/{}/runs`
+- GitHub writes: `POST /repos/{}/actions/workflows/{}/dispatches`
+- Product Portal, tools: `DELETE /api/agent/products/{}/infrastructure/{}`, `GET /api/agent/products/{}/environment`, `GET /api/agent/products/{}/results`, `PUT /api/agent/products/{}/cicd-job`, `PUT /api/agent/products/{}/deployments/{}`, `PUT /api/agent/products/{}/infrastructure/{}`
 - Product Portal, commands: `DELETE /api/agent/products/{}/infrastructure/{}`, `GET /api/agent/products/{}/environment`, `GET /api/agent/products/{}/results`, `PUT /api/agent/products/{}/cicd-job`, `PUT /api/agent/products/{}/deployments/{}`, `PUT /api/agent/products/{}/infrastructure/{}`, `PUT /api/agent/products/{}/previews`, `PUT /api/agent/products/{}/turns/{}`
+- GitHub permissions the tools need: `actions: write`, `metadata: read`
 
 ## epic-map
 
@@ -45,10 +51,11 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 
 ## qa
 
-- GitHub reads: `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`, `GET /repos/{}/pulls/{}`, `GET /repos/{}/pulls/{}/reviews`
-- Product Portal, tools: `GET /api/agent/products/{}/environment`
+- GitHub reads: `GET /repos/{}`, `GET /repos/{}/actions/artifacts/{}/zip`, `GET /repos/{}/actions/runs/{}`, `GET /repos/{}/actions/runs/{}/artifacts`, `GET /repos/{}/actions/workflows/{}/runs`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/issues/{}`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`, `GET /repos/{}/pulls/{}`, `GET /repos/{}/pulls/{}/reviews`
+- GitHub writes: `POST /repos/{}/actions/workflows/{}/dispatches`
+- Product Portal, tools: `GET /api/agent/products/{}/deployments/{}`, `GET /api/agent/products/{}/environment`, `POST /api/agent/products/{}/turns/{}/release`
 - Product Portal, commands: `GET /api/agent/products/{}/deployments/{}`, `GET /api/agent/products/{}/environment`, `POST /api/agent/products/{}/turns/{}/release`, `PUT /api/agent/tessa-setup`
-- GitHub permissions the tools need: `issues: read`, `metadata: read`, `pull_requests: read`
+- GitHub permissions the tools need: `actions: write`, `issues: read`, `metadata: read`, `pull_requests: read`
 - Declared beyond the tools: `checks: read`, `contents: read`, `pull_requests: write`, `statuses: read`
 
 ## qa-browser

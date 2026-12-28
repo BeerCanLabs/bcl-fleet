@@ -51,10 +51,22 @@ An admin's policy lists each job by exact repository, workflow and branch (`ciJo
 fleet adds no step of its own (decided by the owner, December 28, 2026): when the person who adds the product may set policy, the
 fleet writes the entries as part of adding it. Otherwise setup shows an admin the exact values once. No deploy asks for approval.
 
+## The agents' tools
+
+`thanos_start` and `thanos_result` (`skills/cloud-deploy/thanos_jobs.py`), `tessa_start` and `tessa_result` (`skills/qa/tessa_jobs.py`).
+
+- The records go from the portal into the request and from the result to the portal in code, never through the model. So does the
+  story, which is read from GitHub. The factory's own `github-actions` skill shows at most 12,000 characters of an output file, which
+  would cut a record, so these tools read the file themselves. They are held to the same approvals.
+- A result is used only from a run of the fleet's workflow file, on the default branch, started by hand. Any other run could leave
+  anything. It must be about the same product and environment.
+- Thanos starts no second job while one runs, and an older result is not written over a newer one.
+- Each agent's GitHub App needs **Actions (write)** to start a job. An app that exists already gets it only when the person who
+  manages the app adds it and an owner of the organization accepts.
+
 ## Still to do
 
 1. Put the workflows into the repository when a product is added, and keep them up to date.
-2. The tools in Tessa's and Thanos's skills that start a job, wait, read the result and write the records back.
-3. Writing the `ciJobs` entries when a product is added (`changePolicy` and `allowCiJob` in `access/agent-policy.ts` do the
-   change), and the setup item that is ready only when they are there.
-4. A stand-in for the factory's connector, made from its source, and the tests against it.
+2. Where the cloud role for the job is recorded, and the exact steps for the one-time setup in a cloud account.
+3. Writing the `ciJobs` entries when a product is added (`changePolicy` and `allowCiJob` in `access/agent-policy.ts` do the change),
+   and the setup item that is ready only when they are there.

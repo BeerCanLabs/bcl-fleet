@@ -1088,7 +1088,7 @@ export function createPortal(deps: PortalDeps) {
   const adminStore = deps.adminSettings ?? new InMemoryAdminSettingsStore();
   const stateDir = deps.fleetStateDir ?? fleetStateDir();
   const thanosSwitches = new ThanosSwitches(stateDir, adminStore, deps.configs, deps.thanosExec);
-  const agentRecords = new AgentRecords(stateDir, thanosSwitches);
+  const agentRecords = new AgentRecords(stateDir, thanosSwitches, async (id) => (await deps.registry.list()).find((p) => p.productId === id)?.repos[0]);
   // An install from before the setting, and settings changed while the portal was stopped.
   void thanosSwitches.write().catch((err: Error) => console.error(`Thanos's setting: ${err.message}`));
   const knownPeople = deps.knownPeople ?? new InMemoryKnownPeopleStore();

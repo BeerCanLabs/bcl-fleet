@@ -10,6 +10,7 @@ from pathlib import Path
 
 import fleet_portal
 import qa_gate
+import tessa_jobs
 from fleet_github import answer, is_dry
 
 HERE = Path(__file__).resolve().parent
@@ -53,4 +54,5 @@ def tools() -> list[dict]:
             "handler": qa_gate_tool,
         },
         {**fleet_portal.ENVIRONMENT_TOOL, "handler": fleet_portal.read_environment},
+        *tessa_jobs.tools(),
     ]
