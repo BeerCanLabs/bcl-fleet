@@ -238,14 +238,15 @@ test('200 random epic rounds: the Python tally gives the outcome, the record and
     }))));
     const round = pick([1, 2]);
     // Only the notes changed since the last round: a blocker elsewhere is a late one.
-    const late = round === 2 && chance(0.6);
+    const late = round === 2 && chance(0.9);
     if (late) for (const f of replies.flat()) if (f.severity !== 'blocker') f.section = sections.at(-1)!;
     const isLate = (f: { section: string }) => late && f.section !== sections.at(-1);
     const prior_send_backs = pick([0, 3, 4]);
     const failing = chance(0.1) ? 'juror-2' : null;
     const ballots: Array<{ voter: string; votes: unknown }> = [];
+    const prior_open_questions = round === 2 && chance(0.4) ? [{ file: pick(sections), ...(chance(0.5) ? { rule: pick(['r1', 'r3']) } : {}), finding: pick(['not testable', 'who pays?']) }] : [];
     const result = await runEpicRound({
-      repo: 'a/b', epic: 40, epic_text, map_text: '', round, prior_send_backs, config: DEFAULT_REVIEW_CONFIG, config_version: 4, previous_kept: [], ready_for_review: true,
+      repo: 'a/b', epic: 40, epic_text, map_text: '', round, prior_send_backs, config: DEFAULT_REVIEW_CONFIG, config_version: 4, previous_kept: [], prior_open_questions, ready_for_review: true,
       ...(late ? { previous_text: `${epic_text}another note\n` } : {}),
     }, {
       models: ['m1', 'm2', 'm3', 'm4'],
@@ -258,7 +259,7 @@ test('200 random epic rounds: the Python tally gives the outcome, the record and
     });
     const reviews = replies.map((findings, i) => ({ juror: `juror-${i + 1}`, ...(failing === `juror-${i + 1}` ? { status: 'failed', findings: [] } : { findings: findings.filter((f) => !isLate(f)), late_blockers: findings.filter(isLate) }) }));
     lates += Number(late && !failing && result.late_blockers.length > 0);
-    calls.push({ tool: 'tally_epic_votes', arguments: { epic: 40, epic_text, round, config_version: 4, prior_send_backs, reviews, ballots } });
+    calls.push({ tool: 'tally_epic_votes', arguments: { epic: 40, epic_text, round, config_version: 4, prior_send_backs, prior_open_questions, reviews, ballots } });
     want.push({ outcome: result.outcome, kind: result.kind, send_backs: result.send_backs, text_sha256: result.text_sha256, report: result.report, marker: plain(parseEpicMarker(result.report)) });
   }
   python(skillDir('tally'), 'tally', calls).forEach((g, i) => {

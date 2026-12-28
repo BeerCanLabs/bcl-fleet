@@ -25,7 +25,7 @@ export function carriedQuestions(prior: PriorQuestion[], merged: MergedFinding[]
 const listed = (m: MergedFinding) => !m.late || m.open_question !== undefined;
 
 const STORY_STOPS = 'The story stops here: it reached the limit of failed attempts. A comment from someone on the team starts it again with a fresh count.';
-export const EPIC_STOPS = 'The epic is held for a person: it reached the limit of failed attempts.';
+export const EPIC_STOPS = 'The epic is held for a person: it reached the limit of failed attempts. A comment from someone on the team starts it again with a fresh count.';
 
 /** The report for people. Post it through withMarker, which escapes comment openers and adds the record. */
 export function renderReport(input: {

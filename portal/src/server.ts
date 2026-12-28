@@ -104,6 +104,7 @@ import { configuredAppsText, fleetReadiness, orgAccessNotChecked, setupChoices, 
 import { FactoryReadiness } from './setup/factory-readiness.ts';
 import { githubWebOrigin } from './setup/github-urls.ts';
 import { FleetBudget } from './setup/fleet-budget.ts';
+import { allowWorkspace, type WorkspaceAnswer } from '../../access/workspace-policy.ts';
 import { Deadline, SharedReads } from './setup/shared-reads.ts';
 import { GITHUB_APP_CALLBACK_PATH, GITHUB_APP_START_PATH, GitHubAppSetup, manifestPostPage, setupProblemPage } from './setup/github-app-create.ts';
 import {
@@ -1479,15 +1480,25 @@ export function createPortal(deps: PortalDeps) {
     ({ ...item, state: 'not-checked', detail: 'Not checked yet: the check is taking longer than this page waits. Check again in a moment.' });
   // Products as product teams see them: the fleet's test product is left out (it still holds its repo claim).
   const teamProducts = async (): Promise<Product[]> => (await deps.registry.list()).filter((p) => !p.fleetTest);
+  const productRepos = async (): Promise<string[]> => [...new Set((await deps.registry.list()).flatMap((p) => p.repos))];
+  /** Adds repos to those Cody may work in on the factory, as this person. */
+  const allowCody = async (by: PortalSession, repos: readonly string[]): Promise<WorkspaceAnswer> => {
+    const factory = factoryUrl ? new FactoryReadiness({ factoryUrl, sessions, ...factoryFetchOpt }) : null;
+    if (!factory || !repos.length) return { state: 'unknown', missing: [...repos], detail: factory ? 'no product has a repo yet' : 'this portal is not pointed at a factory' };
+    const found = await factory.fleetAgents(by);
+    if ('problem' in found) return { state: 'unknown', missing: [...repos], detail: found.problem.replace(/\.$/, '') };
+    const cody = found.agents.find((x) => x.role === 'cody')!;
+    return allowWorkspace((method, path, body) => factory.request(by, method, path, body), cody.id, repos);
+  };
   // Thanos and Tessa are checked against the fleet's test product, not the product teams' products.
   const readinessFor = async (st: typeof settings, session: PortalSession | null = null, deadline = setupDeadline): Promise<ReadinessItem[]> => {
     const items = fleetReadiness(st, deps.apps);
     const testProduct = await fleetTestProduct();
     const [real, fleet] = await Promise.all([
       thanosReadiness(testProduct?.productId ?? null, cloudPrefill(st.cloud), deadline),
-      readinessUntil(deadline)?.itemsFor(session, configuredAppsText(deps.apps), st.new_product.github_org) ?? null,
+      readinessUntil(deadline)?.itemsFor(session, configuredAppsText(deps.apps), st.new_product.github_org, await productRepos()) ?? null,
     ]);
-    return [...items, ...(fleet ? [fleet.jurors, ...(fleet.deployHook ? [fleet.deployHook] : []), runCostsItem(factoryCosts, Boolean(process.env.ADDON_NAME?.trim())), fleet.work, ...(fleet.chat ? [fleet.chat] : [])] : [])].map((i) => (i.id === 'thanos' ? real?.thanos ?? late(i) : i.id === 'tessa' ? real?.tessa ?? late(i)
+    return [...items, ...(fleet ? [fleet.jurors, ...(fleet.deployHook ? [fleet.deployHook] : []), ...(fleet.sideBySide ? [fleet.sideBySide] : []), ...(fleet.workspace ? [fleet.workspace] : []), runCostsItem(factoryCosts, Boolean(process.env.ADDON_NAME?.trim())), fleet.work, ...(fleet.chat ? [fleet.chat] : [])] : [])].map((i) => (i.id === 'thanos' ? real?.thanos ?? late(i) : i.id === 'tessa' ? real?.tessa ?? late(i)
       : fleet && i.id === 'agents' ? fleet.agents : fleet && i.id === 'finley' ? fleet.finley
       : fleet && i.id === 'github-apps' ? fleet.githubApps : fleet && i.id === 'github-org' ? fleet.githubOrg : i));
   };
@@ -1896,6 +1907,15 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             return send(res, done.status, { message: done.message, ...(done.results ? { results: done.results } : {}) });
           }
           return send(res, 405, { error: 'method_not_allowed' });
+        }
+        // Lets Cody work in the repos of every product, with the admin's own rights on the factory (docs/guided-setup.md).
+        if (url.pathname === '/portal-api/cody-repos') {
+          if (req.method !== 'POST') return send(res, 405, { error: 'method_not_allowed' });
+          if (!String(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) return send(res, 415, { error: 'unsupported_media_type' });
+          setupReads.forget(session.id + ' ');
+          const done = await allowCody(session, await productRepos());
+          setupReads.forget(session.id + ' ');
+          return send(res, done.state === 'ready' ? 200 : 409, { state: done.state, message: `${done.detail}.` });
         }
         // Thanos environment for a product, recorded from guided setup (#108). Fleet admin only.
         if (parts[1] === 'thanos-environments' && parts[2] && parts.length === 3) {
@@ -2933,6 +2953,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           return send(res, 409, { error: 'map_changed', errors: ['the stored map is not the one that was approved, so Flo was not started. Tell a fleet admin.'] });
         let flow = lock.flow;
         if (!already) {
+          // Cody works in these repos next. When this person may not allow it, fleet setup says what an admin does; Flo starts either way.
+          if (product.repos.length) await new Deadline(deps.pageWaitMs ?? PAGE_WAIT_MS).within(allowCody(session, product.repos), null);
           flow = flowRunner.takeOverApprovedMap
             ? await flowRunner.takeOverApprovedMap({
               product,
@@ -3321,6 +3343,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         : code && /invalid|rejected|required|module_off|forbidden|unpriced|unavailable|missing/.test(code) ? 400
         : 500;
       if (status === 500) logError(req, err);
+      // A parser's message quotes what it read, which may be a file of the data folder.
+      if (err instanceof SyntaxError) return send(res, 500, { error: 'error', errors: ['the portal read something it could not understand. The portal\'s log says where, under this request\'s id.'] });
       send(res, status, errorBody(err));
     }
   };

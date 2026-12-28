@@ -194,7 +194,9 @@ test('Save and the owner go wake the installed Flo when the company slug is not 
       const out = await goToFlow(base, cookie, registry);
       assert.deepEqual(wakes(ff.calls), ['acme-flow', 'acme-flow']);
       assert.notEqual(out.flow?.state, 'failed', out.flow?.failure);
-      assert.equal(lists(ff.calls).length, 2);
+      // Save and the go each find Flo; the go also finds Cody once, to let Cody work in the product's repos
+      // (docs/it/install-path.md, "Cody's workspace").
+      assert.equal(lists(ff.calls).length, 3);
       assert.ok(lists(ff.calls).every((c) => c.auth.startsWith('tok-')), "the list is read with the signed-in person's token");
     } finally { await closeAll(app, ff.server); }
   });

@@ -9,7 +9,7 @@ import { parseTicketFindings, parseBallot, scopeLaterRound } from './parse.ts';
 import { lateAsKept, lateList } from './late.ts';
 import { fillPanel } from './panel.ts';
 import { formatMarker, readMarker, withMarker } from './marker.ts';
-import { artifactOf, EPIC_STOPS, lateBlockers, openQuestions, renderReport } from './report.ts';
+import { artifactOf, carriedQuestions, EPIC_STOPS, lateBlockers, openQuestions, renderReport } from './report.ts';
 import { buildEpicReviewTask, buildEpicVoteTask } from './task.ts';
 import { changedSections, hashTicketText, ticketSections } from './ticket.ts';
 import type {
@@ -21,6 +21,7 @@ import type {
   MergedFinding,
   ReviewConfig,
   RoundKind,
+  PriorQuestion,
   RoundRecord,
 } from './types.ts';
 
@@ -47,6 +48,8 @@ export interface EpicRoundInput {
   config_version: number;
   previous_text?: string;
   previous_kept: MergedFinding[];
+  /** Questions earlier rounds left open. They are only shown again: an epic round has no rule on contradictions. */
+  prior_open_questions?: PriorQuestion[];
   ready_for_review: boolean;
   readiness_errors?: string[];
   current_text?: string;
@@ -95,7 +98,7 @@ async function mergeWithRetry(reviews: JurorReview[], runtime: EpicJurorRuntime)
   }
 }
 
-export function renderEpicMarker(review: EpicReviewRecord, reviews: JurorReview[], ballots: Ballot[], merged: MergedFinding[], send_backs: number): string {
+export function renderEpicMarker(review: EpicReviewRecord, reviews: JurorReview[], ballots: Ballot[], merged: MergedFinding[], send_backs: number, carried: PriorQuestion[] = []): string {
   const body = {
     v: 1,
     epic: review.epic,
@@ -104,7 +107,7 @@ export function renderEpicMarker(review: EpicReviewRecord, reviews: JurorReview[
     config_version: review.config_version,
     outcome: review.outcome,
     kind: review.kind,
-    open_questions: openQuestions(merged),
+    open_questions: openQuestions(merged) + carried.length,
     jurors: reviews.map((r) => ({ id: r.juror, pass: 1, status: r.status })),
     voters: ballots.map((b) => ({ id: b.voter, pass: 2, status: b.status })),
     kept: merged
@@ -173,11 +176,12 @@ function fail(input: EpicRoundInput, record: RoundRecord, text_sha256: string, r
     v: 1, epic: input.epic, text_sha256, round: input.round, config_version: input.config_version,
     outcome, kind: 'error', author: 'rev',
   };
+  const carried = carriedQuestions(input.prior_open_questions ?? [], record.merged);
   const report = renderReport({
-    ...artifact, max_retry_loops: input.config.max_retry_loops, stops: EPIC_STOPS, reviews: record.reviews, ballots: record.ballots, reason,
+    ...artifact, max_retry_loops: input.config.max_retry_loops, stops: EPIC_STOPS, reviews: record.reviews, ballots: record.ballots, reason, carried,
     later_scope: input.round > 1 ? 'Scope: previous kept findings and only the sections changed since the last reviewed text.' : undefined,
   });
-  const marker = renderEpicMarker(review, record.reviews, record.ballots, record.merged, send_backs);
+  const marker = renderEpicMarker(review, record.reviews, record.ballots, record.merged, send_backs, carried);
   return {
     outcome,
     kind: 'error',
@@ -278,10 +282,11 @@ export async function runEpicRound(input: EpicRoundInput, runtime: EpicJurorRunt
       pr: input.epic, head_sha: record.head_sha, round: input.round, config_version: input.config_version,
       outcome: 'approve', kind: 'no_findings', reviews: record.reviews, merged: [], votes: [], send_backs: input.prior_send_backs,
     });
-    const marker = renderEpicMarker(review, record.reviews, [], [], input.prior_send_backs);
+    const carried = carriedQuestions(input.prior_open_questions ?? [], []);
+    const marker = renderEpicMarker(review, record.reviews, [], [], input.prior_send_backs, carried);
     const report = renderReport({
     max_retry_loops: input.config.max_retry_loops, stops: EPIC_STOPS,
-      ...artifact, reviews: record.reviews, ballots: [],
+      ...artifact, reviews: record.reviews, ballots: [], carried,
       later_scope: input.round > 1 ? 'Scope: previous kept findings and only the sections changed since the last reviewed text.' : undefined,
     });
     return {
@@ -351,9 +356,10 @@ export async function runEpicRound(input: EpicRoundInput, runtime: EpicJurorRunt
     pr: input.epic, head_sha: record.head_sha, round: input.round, config_version: input.config_version,
     outcome: tallied.outcome, kind, reviews: record.reviews, merged: tallied.merged, votes: tallied.votes, send_backs: tallied.send_backs,
   });
-  const marker = renderEpicMarker(review, record.reviews, record.ballots, tallied.merged, tallied.send_backs);
+  const carried = carriedQuestions(input.prior_open_questions ?? [], tallied.merged);
+  const marker = renderEpicMarker(review, record.reviews, record.ballots, tallied.merged, tallied.send_backs, carried);
   const report = renderReport({
-    ...artifact, max_retry_loops: input.config.max_retry_loops, stops: EPIC_STOPS, reviews: record.reviews, ballots: record.ballots,
+    ...artifact, max_retry_loops: input.config.max_retry_loops, stops: EPIC_STOPS, reviews: record.reviews, ballots: record.ballots, carried,
     later_scope: input.round > 1 ? 'Scope: previous kept findings and only the sections changed since the last reviewed text.' : undefined,
   });
   const handoff = outcome === 'pass_to_approval'

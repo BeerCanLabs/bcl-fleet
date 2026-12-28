@@ -846,6 +846,15 @@
     }
     if (!ctx.fleetTestProduct && nextKey !== 'testproduct') list.push({ label: 'Create the fleet\'s test product', go: function () { return showFleetTestProduct(); } });
     if (ctx.fleetTestProduct) list.push({ label: 'See the fleet\'s test product', go: function () { return showFleetTestProduct(); } });
+    if ((ctx.readiness || []).some(function (r) { return r.id === 'cody-workspace' && (r.needs || []).indexOf('repos') >= 0; })) {
+      list.push({ label: 'Let Cody work in the products\' repos', go: async function () {
+        clearAnswers();
+        var r = await api('POST', '/portal-api/cody-repos', {});
+        say((r.body && (r.body.message || (r.body.errors || [])[0])) || 'That did not work just now. Try again in a moment.');
+        await refreshContext();
+        showReadiness();
+      } });
+    }
     list.push({ label: 'Set up a product', cls: nextKey ? '' : 'primary', go: startProduct });
     list.push({ label: 'Change fleet configuration', go: startFleetConfig });
     // Thanos's environment is set up per product, so it is offered only once a product exists.

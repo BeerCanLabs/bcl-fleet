@@ -596,7 +596,7 @@ less than guaranteeing that parallel workers cannot invent divergent names for t
 ## epic-map.md: Showing it on the epic issue [agent]
 
 On a factory Archie hands the map over on the epic (`plan_ops_hand_over_map`), and Flo saves it at
-`docs/epic-maps/epic-<number>.json` (`.yaml` for an `epic-map-v1`) through a pull request that Rev reviews
+`docs/epic-maps/epic-<number>.json` (`.yaml` for an `epic-map-v1`) through a pull request, reviewed like any other
 (`flow_ops_save_map`). After the merge she shows it with `flow_ops_show_map`: a comment with the table, a diagram that
 GitHub draws, and a link to the file at that commit. No SVG or table is committed there. The same tool keeps the label
 true and takes an approval of an earlier version off.
@@ -1014,6 +1014,13 @@ repo and at 300 fleet repos. The reference budget and the test that checks it li
 
 Per-team run queues and isolation are a separate concern. A harness may still list registered products when an
 operator asks for a fleet inventory; that path is not on a pull-request, story, or product event.
+
+## severity-rubric.md: A blocker found late in an epic [owner]
+
+The same holds for an epic (decided by Dale Sackrider, December 28, 2026). A blocker found late, in a section that did not change,
+sends the epic back to Archie, and Rev reviews the new text. It is one of the epic's failed attempts, so this ends at
+`max_retry_loops`. On the last attempt the jury votes on it, and only a kept one holds the epic for a person. The accept comment is for
+pull requests only.
 
 ## small-work.md: Ad hoc small work [agent]
 

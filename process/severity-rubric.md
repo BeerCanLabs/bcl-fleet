@@ -41,7 +41,10 @@ merge gate reads all of this from GitHub. The fleet then goes on by itself: the 
 answers `late_blocker_accepted`, Flo asks Rev again, and Rev counts the same round without it. If Cody has pushed a fix
 by then, Rev reviews that head as usual.
 
-**In an epic** the same holds (decided by Dale Sackrider, December 28, 2026). A blocker found late, in a section that did not change,
+## A blocker found late in an epic
+<!-- rule-for: rev, archie -->
+
+The same holds for an epic (decided by Dale Sackrider, December 28, 2026). A blocker found late, in a section that did not change,
 sends the epic back to Archie, and Rev reviews the new text. It is one of the epic's failed attempts, so this ends at
 `max_retry_loops`. On the last attempt the jury votes on it, and only a kept one holds the epic for a person. The accept comment is for
 pull requests only.

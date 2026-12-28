@@ -255,7 +255,7 @@ def _line(f: dict) -> str:
 PULL_SCOPE = "Scope: previous kept findings and only the lines changed since the last reviewed head."
 EPIC_SCOPE = "Scope: previous kept findings and only the sections changed since the last reviewed text."
 STORY_STOPS = "The story stops here: it reached the limit of failed attempts. A comment from someone on the team starts it again with a fresh count."
-EPIC_STOPS = "The epic is held for a person: it reached the limit of failed attempts."
+EPIC_STOPS = "The epic is held for a person: it reached the limit of failed attempts. A comment from someone on the team starts it again with a fresh count."
 EPIC_OUTCOMES = {"approve": "pass_to_approval", "close_rethink": "needs_human", "send_back": "send_back", "review_error": "review_error"}
 _HANDOFF = {"pass_to_approval": "\n\nPassed to the team for approval.", "send_back": "\n\nSent back to Archie with the surviving findings.",
             "needs_human": "\n\nHeld for a person after the limit of failed attempts."}
@@ -333,13 +333,13 @@ def report(head: dict, reviews: list[dict], merged: list[dict], ballots: list[di
     return with_marker(_body(head, reviews, merged, ballots, reason, PULL_SCOPE, list(late_all), carried), marker)
 
 
-def epic_report(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dict], reason: str | None = None) -> str:
+def epic_report(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dict], reason: str | None = None, carried=()) -> str:
     """An epic round's report, ending in its fleet-epic-verdict record. Twin of runEpicRound in skills/review/src/epic-round.ts.
 
     `head` holds epic and text_sha256 in place of pr and head_sha; its outcome is the tally's.
     """
     outcome = EPIC_OUTCOMES[head["outcome"]]
     marker = format_marker("fleet-epic-verdict", {"v": 1, **{k: head[k] for k in ("epic", "text_sha256", "round", "config_version")}, "outcome": outcome, "kind": head["kind"],
-                                                  **_counts(head, reviews, merged, ballots, True)})
-    body = _body({**head, "head_sha": head["text_sha256"][:40]}, reviews, merged, ballots, reason, EPIC_SCOPE, stops=EPIC_STOPS)
+                                                  **_counts(head, reviews, merged, ballots, True, carried=carried)})
+    body = _body({**head, "head_sha": head["text_sha256"][:40]}, reviews, merged, ballots, reason, EPIC_SCOPE, carried=carried, stops=EPIC_STOPS)
     return with_marker(body + _HANDOFF.get(outcome, ""), marker)

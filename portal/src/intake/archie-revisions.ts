@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { isUnfinished, sameRun, type RunWatch } from '../fleet/run-watch.ts';
 import type { ArchieRunRecord, ArchieRunState } from './factory-archie.ts';
 import type { ArchieEpicMap, ArchieIntentMap } from './archie-result.ts';
+import { parseDataFile } from '../kept-file.ts';
 
 export interface ArchieRevisionRecord {
   id: string;
@@ -43,7 +44,7 @@ export class ArchieRevisionStore {
     const path = this.file();
     if (!path) return;
     try {
-      const snap = JSON.parse(readFileSync(path, 'utf8')) as { revisions?: ArchieRevisionRecord[] };
+      const snap = parseDataFile(readFileSync(path, 'utf8'), path) as { revisions?: ArchieRevisionRecord[] };
       this.records = snap.revisions ?? [];
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;

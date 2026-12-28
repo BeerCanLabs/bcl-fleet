@@ -347,8 +347,8 @@ export class FileApprovalStore extends InMemoryApprovalStore {
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
-    } catch (err) {
-      throw new ApprovalsFileError(this.file + ' cannot be read as JSON: ' + (err as Error).message);
+    } catch {
+      throw new ApprovalsFileError(this.file + ' cannot be read as JSON');
     }
     const products = (parsed as { products?: unknown })?.products;
     if (!products || typeof products !== 'object' || Array.isArray(products)) {
