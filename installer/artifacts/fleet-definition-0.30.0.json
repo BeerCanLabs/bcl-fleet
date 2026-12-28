@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.30.0",
-  "bclFleetCommit": "df19e123215b2ad41197935ee33915e0b922191a",
+  "bclFleetCommit": "069535c393abde04d089aa5df671fe462e57e1b4",
   "roles": [
     {
       "role": "flow",
