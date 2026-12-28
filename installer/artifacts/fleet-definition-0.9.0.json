@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.9.0",
-  "bclFleetCommit": "7377b01e86dfde771abac0f56409c2872376a95e",
+  "bclFleetCommit": "ec979b99d442c1754f5feee06eccbb05538263b9",
   "roles": [
     {
       "role": "flow",
@@ -21,7 +21,7 @@
         },
         {
           "id": "onboard-product",
-          "version": "0.3.0"
+          "version": "0.2.0"
         },
         {
           "id": "stories",
@@ -35,7 +35,7 @@
         },
         {
           "id": "rules",
-          "version": "0.2.0"
+          "version": "0.2.1"
         }
       ],
       "routes": [
@@ -144,7 +144,7 @@
         },
         {
           "id": "rules",
-          "version": "0.2.0"
+          "version": "0.2.1"
         },
         {
           "id": "self-check",
@@ -204,7 +204,7 @@
         },
         {
           "id": "rules",
-          "version": "0.2.0"
+          "version": "0.2.1"
         }
       ],
       "routes": [
@@ -274,7 +274,7 @@
         },
         {
           "id": "rules",
-          "version": "0.2.0"
+          "version": "0.2.1"
         }
       ],
       "routes": [
@@ -352,7 +352,7 @@
         },
         {
           "id": "rules",
-          "version": "0.2.0"
+          "version": "0.2.1"
         }
       ],
       "routes": [
@@ -430,7 +430,7 @@
         },
         {
           "id": "rules",
-          "version": "0.2.0"
+          "version": "0.2.1"
         }
       ],
       "routes": [

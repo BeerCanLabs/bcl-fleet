@@ -113,6 +113,7 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'POST', path: '/api/products/:product/billing/approve', access: 'product', costOwner: true, confirm: true },
   { methods: 'POST', path: '/api/products/:product/billing/withdraw', access: 'product', costOwner: true, confirm: true },
   { methods: 'GET POST', path: '/api/products/:product/estimates', access: 'product' },
+  { methods: 'GET', path: '/api/products/:product/estimates/compare', access: 'product' },
   { methods: 'GET', path: '/api/products/:product/costs', access: 'product', costOwner: true },
   { methods: 'POST', path: '/api/products/:product/costs/:run/approve', access: 'product', confirm: true },
   { methods: 'POST', path: '/api/products/:product/maps/:map/approve', access: 'team', refusal: 'comment_forbidden', confirm: true },

@@ -125,6 +125,7 @@ interface ChargeLedgerLike {
 
 interface EstimateStoreLike {
   latest(productId: string): Promise<{ estimateId: string; totalExpectedUsd: number } | null>;
+  latestFor(productId: string, phase: number): Promise<unknown>;
 }
 
 interface BillingStoreLike {
@@ -1423,7 +1424,7 @@ export function createPortal(deps: PortalDeps) {
       thanosReadiness(testProduct?.productId ?? null, cloudPrefill(st.cloud), deadline),
       readinessUntil(deadline)?.itemsFor(session, configuredAppsText(deps.apps), st.new_product.github_org) ?? null,
     ]);
-    return items.map((i) => (i.id === 'thanos' ? real?.thanos ?? late(i) : i.id === 'tessa' ? real?.tessa ?? late(i)
+    return [...items, ...(fleet ? [fleet.jurors] : [])].map((i) => (i.id === 'thanos' ? real?.thanos ?? late(i) : i.id === 'tessa' ? real?.tessa ?? late(i)
       : fleet && i.id === 'agents' ? fleet.agents : fleet && i.id === 'finley' ? fleet.finley
       : fleet && i.id === 'github-apps' ? fleet.githubApps : fleet && i.id === 'github-org' ? fleet.githubOrg : i));
   };
@@ -2618,14 +2619,22 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (st.ns && st.estimates && req.method === 'GET' && parts[3] === 'estimates' && parts.length === 4) {
         return send(res, 200, { productId: id, estimate: await st.estimates.latest(id) });
       }
+      if (st.ns && st.estimates && req.method === 'GET' && parts[3] === 'estimates' && parts[4] === 'compare' && parts.length === 5) {
+        const phase = Number(url.searchParams.get('phase'));
+        if (!Number.isSafeInteger(phase) || phase < 1) return send(res, 400, { error: 'estimate_invalid', errors: ['phase must be the number of the phase issue'] });
+        const estimate = await st.estimates.latestFor(id, phase);
+        if (!estimate) return send(res, 404, { error: 'estimate_not_found', errors: ['no estimate was made for this product'] });
+        return send(res, 200, { productId: id, ...(costFn(st.ns, 'compareEstimate') as (e: unknown, p: number, c: unknown) => object)(estimate, phase, runCosts.listByProduct(id)) });
+      }
       if (st.ns && st.estimates && req.method === 'POST' && parts[3] === 'estimates' && parts.length === 4) {
-        const payload = (await body(req)) as { stories?: number; deployPoints?: number; jurorCount?: number };
+        const payload = (await body(req)) as { stories?: number; deployPoints?: number; jurorCount?: number; phase?: number };
         const estimate = await (costFn(st.ns, 'askFinleyEstimate') as (input: unknown, d: unknown) => Promise<unknown>)(
           {
             productId: id,
             stories: payload.stories ?? 1,
             deployPoints: payload.deployPoints,
-            jurorCount: payload.jurorCount,
+            jurorCount: payload.jurorCount ?? config.review.juror_count,
+            phase: payload.phase,
           },
           {
             registry: deps.registry,

@@ -51,6 +51,7 @@ const roleAgents: RoleAgents = {
   conductor: 'example-flow',
   coder: 'example-cody',
   reviewer: 'example-rev',
+  qa: 'example-tessa',
   opsLeader: 'example-thanos',
 };
 
@@ -62,6 +63,7 @@ function seedFactory(): InMemoryFactorySource {
     ['example-flow', 'model-flow'],
     ['example-cody', 'model-coder'],
     ['example-rev', 'model-rev'],
+    ['example-tessa', 'model-rev'],
     ['example-thanos', 'model-ops'],
   ];
   for (const [agentId, model] of agents) {

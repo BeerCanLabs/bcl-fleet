@@ -21,7 +21,8 @@ The FinOps engine, skill, agent registration and name setting live in this packa
 | Piece | Where |
 |---|---|
 | Engine | [`finops.ts`](finops.ts) |
-| Live factory estimates | [`estimates.ts`](estimates.ts), [`factory.ts`](factory.ts) |
+| Live factory estimates | [`estimates.ts`](estimates.ts), [`factory.ts`](factory.ts); runs and tokens in [`usage.ts`](usage.ts) |
+| Estimate compared with recorded cost | [`compare.ts`](compare.ts) |
 | Charges | [`charges.ts`](charges.ts); the running portal keeps them in `run-costs.json` |
 | Billing approval | [`billing.ts`](billing.ts) |
 | Billing and estimates kept across a restart | [`kept.ts`](kept.ts): `billing.json`, `estimates.json` |

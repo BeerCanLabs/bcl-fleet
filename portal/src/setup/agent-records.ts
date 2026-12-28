@@ -51,7 +51,7 @@ const PREVIEWS = shape({
 const JOB = shape({
   product: isSlug, environment: isSlug, cloud, job: names, kind: oneOf('codebuild-project', 'cloud-build-trigger'), serviceIdentity: text(500),
   repo: optional(names), branch: optional(names), permissions: list(100, text(500)), createdAt: time, notes: optional(list(50, text(1_000))),
-  githubApp: optional(shape({ appId: names, keySecret: text(500), installationId: optional(names) })), wake: optional(shape({ url: webAddress, agent: names, tokenSecret: text(500) })), buildJob: optional(names), buildIdentity: optional(text(500)), toolSha256: optional(text(64)),
+  githubApp: optional(shape({ appId: names, keySecret: text(500), installationId: optional(names) })), wake: optional(shape({ url: webAddress, agent: names, secret: text(500) })), buildJob: optional(names), buildIdentity: optional(text(500)), toolSha256: optional(text(64)),
 });
 const RELEASE = shape({ pr, sha });
 const TESSA_SETUP = shape({ browser: oneOf('chromium'), installed: bool, launches: bool, version: optional(names), reason: optional(text(1_000)), checkedAt: time });
