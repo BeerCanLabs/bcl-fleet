@@ -1,4 +1,4 @@
-import { actionGapText, WHO_APPROVES_ACTIONS } from '../../access/action-grants.ts';
+import { actionGapText, FACTORY_CAME_FIRST, FLEET_FIRST, WHO_APPROVES_ACTIONS } from '../../access/action-grants.ts';
 import { THANOS_CLOUD_CREDENTIALS } from './definition.ts';
 // Planner: desired state from the definition and answers, compared with live factory state.
 // Pure: no I/O, no secrets.
@@ -227,6 +227,10 @@ export function planFleet(opts: {
       items.push({ op: 'needs', kind: 'action-approval', id, summary: `${id}: ${actionGapText(gap)}${adopts ? '. Approving the skill adoptions above approves their actions as well, when that person may set policy' : ''}`, approver: WHO_APPROVES_ACTIONS });
     }
   }
+
+  const present = definition.roles.map((r) => live.agents[ids[r.role]!]).filter((a) => a !== undefined);
+  if (present.some((a) => Array.isArray(a.actionGaps) && a.actionGaps.some((g) => g.nothingDeclared))) checks.push({ id: 'upgrade-order', status: 'warn', detail: FACTORY_CAME_FIRST });
+  else if (present.length && present.every((a) => a.actionGaps === undefined) && writes.some((w) => w.kind === 'skill-adopt')) checks.push({ id: 'upgrade-order', status: 'warn', detail: FLEET_FIRST });
 
   // A route goes to a system an admin approved on the factory. Without it the agent's calls are refused there, one by one.
   const wanted = new Map<string, string[]>();

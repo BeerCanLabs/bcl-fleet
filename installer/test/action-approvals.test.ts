@@ -48,5 +48,13 @@ test('upgrade and status name the actions that wait and who can approve them; st
     const plan = await run('upgrade', '--plan-only');
     assert.match(plan.out, /acme-cody: 1 action on github waits for approval/);
     assert.match(plan.out, /acme-rev: the factory refuses everything it does on github/);
+    // The factory was upgraded before the fleet: what gets the agents going again.
+    for (const { out } of [waits, plan]) assert.match(out, /FACTORY_ENFORCE_DECLARED_ACTIONS=false on the factory only records what it would refuse/);
+
+    // A factory without the rule, with a skill version still to adopt: approve it before the factory is upgraded.
+    f.actionGrants.clear();
+    assert.doesNotMatch((await run('upgrade', '--plan-only')).out, /before the factory is upgraded/, 'nothing is open');
+    f.agents.get('acme-cody')!.skills = [{ id: 'self-check', version: '0.1.0' }];
+    assert.match((await run('upgrade', '--plan-only')).out, /Approve the skill adoptions of this fleet release before the factory is upgraded/);
   });
 });
