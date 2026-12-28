@@ -91,7 +91,7 @@ def _record(product: str, name: str, left: dict) -> tuple[list[str], list[str]]:
     if not isinstance(records, dict) or not isinstance(before, dict):
         return [], []
     where, env = urllib.parse.quote(product, safe=""), urllib.parse.quote(str(name), safe="")
-    now, done, older = _kept(product, name), [], []
+    now, done, older, refused = _kept(product, name), [], [], []
     gone = left["ok"] and left.get("action") == "destroy"
     for key in KEPT:
         new = records.get(key) or None
@@ -106,13 +106,21 @@ def _record(product: str, name: str, left: dict) -> tuple[list[str], list[str]]:
             portal("DELETE", fleet_portal.call("DELETE", f"/api/agent/products/{where}/infrastructure/{env}"))
             return ["infrastructure is gone"], []
         else:
-            if key == "infrastructure":
-                portal("PUT", fleet_portal.call("PUT", f"/api/agent/products/{where}/infrastructure/{env}", new))
-            elif key == "deployment":
-                portal("PUT", fleet_portal.call("PUT", f"/api/agent/products/{where}/deployments/{env}", new))
-            else:
-                portal("PUT", fleet_portal.call("PUT", f"/api/agent/products/{where}/cicd-job", new))
-            done.append(what)
+            try:
+                if key == "infrastructure":
+                    portal("PUT", fleet_portal.call("PUT", f"/api/agent/products/{where}/infrastructure/{env}", new))
+                elif key == "deployment":
+                    portal("PUT", fleet_portal.call("PUT", f"/api/agent/products/{where}/deployments/{env}", new))
+                else:
+                    portal("PUT", fleet_portal.call("PUT", f"/api/agent/products/{where}/cicd-job", new))
+                done.append(what)
+            except JobError as err:
+                if err.error != "record_refused":
+                    raise
+                refused.append(f"{what}: {err.reason}")
+    if refused:
+        # The others are written first: one bad record must not cost a good one.
+        raise JobError("record_refused", f"{' '.join(refused)} Written: {', '.join(done) or 'nothing'}.")
     return done, older
 
 

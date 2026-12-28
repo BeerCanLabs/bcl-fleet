@@ -91,8 +91,8 @@
     "self-check@0.2.2": "sha256:72ca16436f8b400f34969cd01b74f9a954914c64cd66e9e165c9b7ea3eac203f",
     "stories@0.3.3": "sha256:71d5cb13b132a5b1071beadbf2d9d475894c24c6db9698740a868c1e72119b88",
     "triage@0.4.2": "sha256:6d474ee300acf158e96f22acdc6b6bbb692c9336650ef2e9fb9f683dca475254",
-    "aws-deploy@0.0.6": "sha256:a8df922a51619850aa8f58ed565cc75c401cf84b2794811909dacea94d82f64a",
-    "cloud-deploy@0.1.5": "sha256:281a6950f0fb8c6a76cf8b84f47c06bdc6ed9dac42df86ad84842ae53a1ce4ad",
+    "aws-deploy@0.0.6": "sha256:40453e991dd4885ded8be6eca82ed821efd7cdf314a5f5a5f0c0f9f47c0ff731",
+    "cloud-deploy@0.1.5": "sha256:8c47a8a95459735caac9be287a5337e3fea49e52c9a6d614636ea7e01943dc49",
     "onboard-product@0.6.1": "sha256:fd417c7e0fd0093ece32ad6ad874420621558d8499035232b4351cc164e3a80c",
     "qa@0.4.4": "sha256:c19a2477cccdeba91274ecc820c3c336ac9fc51af86cf86958bea95d59bb02c3"
   }

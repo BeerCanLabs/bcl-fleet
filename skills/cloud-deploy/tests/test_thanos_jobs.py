@@ -124,8 +124,10 @@ class ThanosJobsTest(unittest.TestCase):
 
     def test_a_portal_that_refuses_a_record_is_an_error(self):
         self.fake.portal[("PUT", f"{BASE}/infrastructure/test")] = (400, {"error": "record_invalid", "errors": ["not a record"]})
-        out = self.ask(RESULT, run_id=self.finished({"records": {"infrastructure": {"x": 1}}}))
+        out = self.ask(RESULT, run_id=self.finished({"records": {"infrastructure": {"x": 1}, "deployment": {"sha": "b"}}}))
         self.assertEqual((out["ok"], out["error"]), (False, "record_refused"))
+        self.assertIn("Written: deployment", out["reason"])
+        self.assertEqual(self.fake.sent("PUT", "/deployments/"), [{"sha": "b"}])
         # It must not keep every later job from starting.
         out = self.ask(START, action="plan")
         self.assertIn("not a record", out["earlier_job"]["note"])
