@@ -169,7 +169,8 @@ createServer((q, r) => { r.setHeader('content-type', 'application/json'); r.end(
 
 test('separated code reads the system and changes only its own folder: no sockets, no terminal, no tools of the person', async (t) => {
   if (spawnSync('unshare', ['--user', '--map-root-user', '--mount', '--pid', '--fork', '--mount-proc', 'true']).status !== 0) { t.diagnostic('this machine cannot separate product code; what happens then is covered above'); return; }
-  const dir = mkdtempSync(join(tmpdir(), 'thanos-view '));
+  // A space before a digit, and a backslash: the system's list of mounts writes both in its own way.
+  const dir = join(mkdtempSync(join(tmpdir(), 'thanos-view-')), 'a 1b\\c 07');
   const [work, home, tools] = [join(dir, 'home/work'), join(dir, 'home'), join(dir, 'home/.tools')];
   for (const d of [work, tools]) mkdirSync(d, { recursive: true });
   writeFileSync(join(home, 'secret'), 'PLANTED');
@@ -184,7 +185,7 @@ const attempt = (f) => { try { return String(f()); } catch (e) { return e.code; 
 const out = {
   root: fs.readdirSync('/').sort(), secret: attempt(() => fs.readFileSync(${JSON.stringify(join(home, 'secret'))})),
   tool: attempt(() => fs.readFileSync(${JSON.stringify(join(tools, 'npm-cli.js'))})), change: attempt(() => fs.appendFileSync(${JSON.stringify(join(tools, 'npm-cli.js'))}, 'x')),
-  system: attempt(() => fs.writeFileSync('/usr/bin/planted', 'x')), tty: attempt(() => fs.openSync('/dev/tty', 'r+')), tmp: fs.readdirSync('/tmp').filter((x) => !${JSON.stringify(dir)}.includes(x)),
+  system: attempt(() => fs.writeFileSync('/usr/bin/planted', 'x')), tty: attempt(() => fs.openSync('/dev/tty', 'r+')), tmp: fs.readdirSync('/tmp').filter((x) => !${JSON.stringify(dir)}.includes('/' + x + '/')),
   own: attempt(() => { fs.writeFileSync('made', 'x'); return 'written'; }), processes: fs.readdirSync('/proc').filter((x) => /^[0-9]+$/.test(x)).length,
 };
 net.connect(${JSON.stringify(socket)}).on('error', (e) => { out.socket = e.code; console.log(JSON.stringify(out)); }).on('connect', () => { out.socket = 'connected'; console.log(JSON.stringify(out)); process.exit(); });

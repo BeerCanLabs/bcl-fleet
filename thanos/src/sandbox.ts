@@ -40,11 +40,13 @@ mount -t tmpfs -o mode=755 tmpfs $new
 at() { if [ -d "$1" ]; then mkdir -p "$new$1"; else mkdir -p "$new$(dirname "$1")"; [ -e "$new$1" ] || : > "$new$1"; fi; }
 # Read-only, with every mount below it. A mount's other options stay: they may not be loosened here.
 ro() {
-  at "$1"; mount --rbind "$1" "$new$1"
+  at "$1"; mount --rbind "$1" "$new$1"; closed=
   while read -r _ _ _ _ where options _; do
-    where=$(printf '%b' "$where")
-    case "$where" in "$new$1" | "$new$1"/*) mount -o "remount,bind,ro,nosuid,nodev,$(echo ",$options," | sed 's/,rw,/,/; s/,ro,/,/; s/^,*//; s/,*$//')" "$where" ;; esac
+    # The list writes a space as \\040; printf wants \\0040, or it takes a digit that follows as part of it.
+    where=$(printf '%b' "$(printf '%s' "$where" | sed 's/\\\\/\\\\0/g')")
+    case "$where" in "$new$1" | "$new$1"/*) mount -o "remount,bind,ro,nosuid,nodev,$(echo ",$options," | sed 's/,rw,/,/; s/,ro,/,/; s/^,*//; s/,*$//')" "$where"; [ "$where" != "$new$1" ] || closed=yes ;; esac
   done < /proc/self/mountinfo
+  [ -n "$closed" ]
 }
 for d in ${SYSTEM.join(' ')}; do
   if [ -L "$d" ]; then ln -s "$(readlink "$d")" "$new$d"; elif [ -d "$d" ]; then ro "$d"; fi
