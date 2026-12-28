@@ -238,6 +238,8 @@ node thanos/cli.ts env set --product <id> ... --protect-data --domain notes.exam
 - Deletion protection of a new environment, and of a new load balancer, is turned on in a second step, so a failed first
   attempt can be cleaned up: run `apply` again, or `destroy`.
 - A deploy uses the domain of the last `apply`. The certificate's proof record stays in the hosted zone after `destroy`.
+- On a factory, upgrade the portal together with Thanos: a portal from before this refuses an infrastructure record that names a
+  domain.
 - A preview is never protected, so it answers plain HTTP.
 
 - **To remove one**, turn the protection off first, only when a person asked for the environment to be removed:
