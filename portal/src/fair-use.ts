@@ -17,10 +17,11 @@ export type Use = keyof FairUseLimits;
 
 const MB = 1024 * 1024;
 const perMinute = (n: number): Allowance => ({ size: n, perSecond: n / 60 });
+const perDay = (n: number): Allowance => ({ size: n, perSecond: n / 86_400 });
 const perHour = (n: number): Allowance => ({ size: n, perSecond: n / 3_600 });
 
 /** For one person. */
-export const PERSON_LIMITS: FairUseLimits = { requests: perMinute(600), changes: perMinute(300), bytes: perHour(20 * MB) };
+export const PERSON_LIMITS: FairUseLimits = { requests: perMinute(600), changes: perMinute(300), bytes: perDay(20 * MB) };
 /** For one agent: every run of it, for every product, counts as the same agent. */
 export const AGENT_LIMITS: FairUseLimits = { requests: perMinute(6_000), changes: perMinute(3_000), bytes: perHour(200 * MB) };
 
@@ -41,7 +42,7 @@ export class TooManyRequestsError extends Error {
   readonly code = 'too_many_requests';
   readonly retryAfter: number;
   constructor(retryAfter: number) {
-    const wait = retryAfter < 120 ? `${retryAfter} second${retryAfter === 1 ? '' : 's'}` : `${Math.ceil(retryAfter / 60)} minutes`;
+    const wait = retryAfter < 120 ? `${retryAfter} second${retryAfter === 1 ? '' : 's'}` : retryAfter < 7_200 ? `${Math.ceil(retryAfter / 60)} minutes` : `${Math.ceil(retryAfter / 3_600)} hours`;
     super(`You have sent the portal too much in a short time, so this request was not carried out. Try again in ${wait}.`);
     this.retryAfter = retryAfter;
   }
@@ -57,19 +58,26 @@ export class FairUse {
     this.now = now;
   }
 
-  /** Counts one use, or throws TooManyRequestsError. A refused use is not counted, so waiting as told is enough. */
-  take(who: User, use: Use, amount = 1): void {
-    const { size, perSecond } = this.limits[who.kind][use];
-    // Something larger than the whole allowance is let through when the allowance is full, and uses all of it.
-    const needs = Math.min(amount, size);
-    const have = this.have(who, use);
-    if (have < needs) throw new TooManyRequestsError(Math.max(1, Math.ceil((needs - have) / perSecond)));
-    this.keep(who, use, have - needs);
+  /**
+   * Counts one use of each allowance named, or throws TooManyRequestsError. When one of them is used up none is counted,
+   * so waiting as told is enough, and changes that are refused do not use up a person's reading.
+   */
+  take(who: User, uses: Partial<Record<Use, number>>): void {
+    const counted = (Object.entries(uses) as Array<[Use, number]>).map(([use, amount]) => {
+      const { size, perSecond } = this.limits[who.kind][use];
+      // Something larger than the whole allowance is let through when the allowance is full, and uses all of it.
+      const needs = Math.min(amount, size);
+      const have = this.have(who, use);
+      return { use, left: have - needs, wait: have < needs ? Math.max(1, Math.ceil((needs - have) / perSecond)) : 0 };
+    });
+    const wait = Math.max(...counted.map((c) => c.wait));
+    if (wait > 0) throw new TooManyRequestsError(wait);
+    for (const { use, left } of counted) this.keep(who, use, left);
   }
 
-  /** Counts a use whose size is known only after it happened. It can leave nothing, so that the next one waits. */
-  spend(who: User, use: Use, amount: number): void {
-    this.keep(who, use, Math.max(-this.limits[who.kind][use].size, this.have(who, use) - amount));
+  /** Gives back what was counted ahead and not used after all. */
+  giveBack(who: User, use: Use, amount: number): void {
+    this.keep(who, use, Math.min(this.limits[who.kind][use].size, this.have(who, use) + amount));
   }
 
   private have(who: User, use: Use): number {
