@@ -493,7 +493,8 @@ Thanos once**, with the product, environment, commit, pull request, reason and b
 - A version that waited its whole time for the test environment (section 5a) counts as failed: it is not deployed, and the
   record says who has the environment.
 - The request is sent once and not repeated, because after a lost answer the run may have started. It carries one key for
-  each build (`idempotency-key`, and `startKey` in the input), for a factory that can recognise it.
+  each build (`idempotency-key`, and `startKey` in the input), for a factory that can recognise it. On AWS that is the image
+  build, so running a failed deploy job again for the same image may not start him a second time on such a factory.
 - A job that the cloud ends at its time limit (4 hours), that a person stops, or whose token secret was deleted (the cloud then
   does not run it at all) starts nobody.
 - A waiting job takes the test environment over when the pull request that has it is closed or has moved on, so nobody has to

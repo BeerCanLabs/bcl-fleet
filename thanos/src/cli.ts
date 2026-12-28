@@ -357,7 +357,9 @@ main().then(end, async (e) => {
   const reason = (e as Error).message;
   console.error(reason);
   // Off is a decision, not a failure: Thanos could do nothing about it.
-  if (!deploying || !ciContext().ci || askedForThanos || e instanceof ThanosOff) return end(1);
+  if (!ciContext().ci || askedForThanos || e instanceof ThanosOff) return end(1);
+  // Not even the product's records could be read. The job's own steps start him: they know the product without them.
+  if (!deploying) process.exit(1);
   const { env, sha, pr } = deploying;
   // Not a deployment record: what the environment runs now is not known here.
   if (sha) await report({ product: env.product, environment: env.environment, cloud: env.cloud, url: null, sha, ...(pr ? { pr } : {}), deployedBy: 'thanos', via: viaOf(env), status: 'failed', reason, deployedAt: new Date().toISOString() });

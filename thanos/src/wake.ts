@@ -69,7 +69,8 @@ export async function wakeThanos(f: DeployFailure, env: NodeJS.ProcessEnv = proc
  */
 export function wakeCommand(o: { done: string; stage: string; build: string; image?: string; product: string; environment: string; repo?: string; sha?: string; sh?: (s: string) => string }): string {
   const esc = o.sh ?? ((s: string) => s);
-  const key = 'deploy-failed:' + (o.image ?? o.build);
+  // A job started by hand has no image build.
+  const key = 'deploy-failed:' + (o.image ? `\${${o.image.slice(1)}:-${o.build}}` : o.build);
   const at = esc('$(date -u +%Y-%m-%dT%H:%M:%SZ)');
   const event = `{"type":"deploy-failed","id":"${key}","at":"${at}","product":"${o.product}"${o.repo ? `,"repo":"${o.repo}"` : ''}${o.sha ? `,"head_sha":"${o.sha}"` : ''},"payload":{"environment":"${o.environment}","reason":"the job stopped: ${o.stage}","build":"${o.build}"${o.image ? `,"image_build":"${o.image}"` : ''}}}`;
   const body = `{"input":{"source":"cicd-deploy","event":${event},"message":"The CI/CD deploy of ${o.product} to ${o.environment} stopped. Read the log of the build in the event, fix what is yours to fix, and file a ticket for the rest.","startKey":"${key}"}}`;

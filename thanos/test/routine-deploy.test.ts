@@ -116,13 +116,13 @@ esac\n`);
 type Machine = Awaited<ReturnType<typeof machine>>;
 
 /** CodeBuild: the commands of a phase share one shell and stop at the first that fails; `finally` runs either way. */
-async function codeBuild(m: Machine, wake = true) {
+async function codeBuild(m: Machine, wake = true, image = BUILD_ID) {
   const spec = parse(awsBuildspec(aws, { repo: REPO, branch: 'main', wake }).replaceAll('/tmp/bcl', m.work));
   const script = ['install', 'pre_build', 'build'].map((p) => {
     const ph = spec.phases[p] as { commands: string[]; finally?: string[] };
     return `if [ -z "$FAILED" ]; then\n${ph.commands.map((c) => `[ -n "$FAILED" ] || eval ${sh(c)} || FAILED=1`).join('\n')}\n${(ph.finally ?? []).map((c) => `eval ${sh(c)}`).join('\n')}\nfi`;
   }).join('\n') + '\n[ -z "$FAILED" ]';
-  return m.run(script, { ...spec.env.variables, CODEBUILD_BUILD_ID: 'bcl-notes-test-deploy:77', BCL_BUILD_ID: BUILD_ID, ...(wake ? { THANOS_WAKE_URL: factoryUrl, THANOS_WAKE_AGENT: 'acme-thanos', THANOS_WAKE_TOKEN: TOKEN } : {}) });
+  return m.run(script, { ...spec.env.variables, CODEBUILD_BUILD_ID: 'bcl-notes-test-deploy:77', BCL_BUILD_ID: image, ...(wake ? { THANOS_WAKE_URL: factoryUrl, THANOS_WAKE_AGENT: 'acme-thanos', THANOS_WAKE_TOKEN: TOKEN } : {}) });
 }
 
 /** Cloud Build: each step in its own shell, with $NAME substituted and $$ meaning a dollar sign; stops at the first failed step that may not fail. */
@@ -221,6 +221,26 @@ test('AWS: a failure after the build is known names its commit and pull request,
     assert.deepEqual([e.head_sha, e.pr, e.payload.image_build, wakes[0]!.key], [SHA, 7, BUILD_ID, 'deploy-failed:' + BUILD_ID]);
     assert.match(e.payload.reason, /could not be (read|written)/);
   }
+});
+
+for (const [cloud, env, job] of [['AWS', aws, codeBuild], ['Google Cloud', gcp, cloudBuild]] as const) {
+  test(`${cloud}: an environment record that cannot be read starts Thanos once`, async () => {
+    for (const broken of ['{"product":"no', '{}']) {
+      wakes.length = 0; health = good;
+      const m = await machine(env);
+      writeFileSync(join(m.dir, 'bucket/environments/notes.json'), broken);
+      const r = await job(m);
+      assert.notEqual(r.code, 0);
+      assert.equal(wakes.length, 1, r.out);
+      assert.equal(wakes[0]!.input.event.product, 'notes');
+    }
+  });
+}
+
+test('AWS: a job started by hand, without an image build, has a key of its own', async () => {
+  wakes.length = 0;
+  await codeBuild(await machine(aws, { fail: '*nodejs.org*' }), true, '');
+  assert.deepEqual(wakes.map((w) => w.key), ['deploy-failed:bcl-notes-test-deploy:77']);
 });
 
 test('text the deployed build answers with does not reach the agent', async () => {
