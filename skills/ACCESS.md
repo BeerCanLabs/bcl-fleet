@@ -130,7 +130,7 @@ In the actions of `self-check`, with what every agent reads in `rules`.
 - `POST /repos/{}/pulls` (pull_requests: write): a draft pull request on the first push ([workflow.md](../process/workflow.md))
 - `PATCH /repos/{}/pulls/{}` (pull_requests: write): the handoff note and the open questions in its text; closes it for a rethink ([workflow.md](../process/workflow.md))
 - `POST /repos/{}/issues/{}/comments` (issues: write): the rethink note on the story ([workflow.md](../process/workflow.md))
-- **The minimum of its GitHub App lacks:** `checks: read` (only for the merge gate of board-ops, which is Flo's to call); `issues: write` (writes the rethink note on the story); `statuses: read` (only for the merge gate of board-ops, which is Flo's to call)
+- **The minimum of its GitHub App lacks:** `checks: read` (only for the merge gate of board-ops, which is Flo's to call); `statuses: read` (only for the merge gate of board-ops, which is Flo's to call)
 
 ### rev
 
@@ -141,7 +141,6 @@ In the actions of `review`, with what every agent reads in `rules`.
 - `POST /repos/{}/issues/{}/comments` (issues: write): the round report on an epic ([fleet-skill.yaml](../skills/review/fleet-skill.yaml))
 - `GET /repos/{}/commits/{}/check-runs` (checks: read): CI is green before an approval ([quality-dial.md](../process/quality-dial.md))
 - `GET /repos/{}/commits/{}/status` (statuses: read): the same, for commit statuses ([quality-dial.md](../process/quality-dial.md))
-- **The minimum of its GitHub App lacks:** `issues: read` (reads the story and the epic it reviews; installer/src/definition.ts does list Issues: write as required for Rev); `issues: write` (posts the round report on an epic)
 
 ### archie
 

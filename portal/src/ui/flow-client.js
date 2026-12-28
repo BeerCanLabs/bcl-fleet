@@ -1362,6 +1362,7 @@
       return askProtect();
     }
     (b.apps || []).forEach(function (app) {
+      if (app.permissionHelp) return say(app.permissionHelp);
       if (app.state === 'validated' || !app.installUrl) return;
       say(app.identity + ' still needs to be installed on this repo.', { links: [{ label: 'Install ' + app.identity, url: app.installUrl }] });
     });
