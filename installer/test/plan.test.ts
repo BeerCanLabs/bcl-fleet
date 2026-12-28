@@ -70,3 +70,18 @@ test('the juror helper Rev starts is created, also when the factory already has 
     assert.match(JSON.stringify(rev), /"SDLC_JUROR_ID":"acme-juror"/);
   }
 });
+
+test('a system an agent needs and the factory does not have is named, with who cannot reach it', () => {
+  const planWith = (systems?: string[]) => planFleet({
+    definition, answers: parseAnswers(sampleAnswers), catalog, live: { ...emptyLive, ...(systems ? { systems } : {}) }, factory: 'https://factory.example', actor: 'user:admin',
+  });
+  const missing = planWith(['models']);
+  assert.deepEqual(missing.humanSteps.filter((s) => s.kind === 'system').map((s) => [s.id, s.approver]), [['github', 'factory admin'], ['discord', 'factory admin']]);
+  assert.match(renderPlan(missing), /the factory does not list the system github; add it and have it approved, unless acme-flow, acme-cody, acme-rev[^\n]* already reach it by a route/);
+  assert.ok(missing.writes.some((w) => w.id === 'acme-cody' && JSON.stringify(w).includes('"github"')), 'the route is given all the same, so it works once the system is there');
+  assert.match(renderPlan(planWith(['github', 'models'])), /does not list the system discord;/, 'the chat system the company chose');
+  const there = planWith(['github', 'models', 'discord']);
+  assert.equal(there.items.some((i) => i.kind === 'system'), false);
+  assert.equal(there.checks.some((c) => c.id === 'systems'), false);
+  assert.match(planWith().checks.find((c) => c.id === 'systems')!.detail, /could not confirm that the factory has the systems github/);
+});

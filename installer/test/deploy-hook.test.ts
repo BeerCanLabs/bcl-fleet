@@ -43,7 +43,7 @@ test('an install sets the webhook once and says in plain steps where its secret 
     assert.deepEqual(f.agents.get('acme-thanos')!.triggers, HOOK);
     assert.ok([...f.agents.values()].every((a) => a.id === 'acme-thanos' || !a.triggers), 'nobody else gets one');
     assert.match(first.text, /open step {2}acme-thanos: the webhook is set and waits for its secret/);
-    assert.match(first.text, /1\. Make a secret[^\n]*\n\s+2\. In the Agent Factory, open the credentials page of acme-thanos[^\n]*\n\s+3\. Store the same value[^\n]*\n\s+4\. Ask Thanos to create/);
+    assert.match(first.text, /1\. Make a secret[^\n]*\n\s+2\. In the Agent Factory, open the credentials page of acme-thanos[^\n]*\n\s+3\. Store the same value[^\n]*\n\s+4\. Have the product's CI\/CD job created again/);
     const writes = settingsWrites(f);
 
     // Again on the Thanos that is there: nothing is written, with and without the secret.
