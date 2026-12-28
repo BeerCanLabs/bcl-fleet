@@ -1,4 +1,5 @@
 <!-- rule-owner: agent -->
+<!-- rule-for: flow, cody, rev, tessa, thanos -->
 # Definition of Done
 
 A story is Done only when **all** of the items that apply hold. Flo checks them after merge (and after deploy, when

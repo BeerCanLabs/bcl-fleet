@@ -42,6 +42,37 @@ class GateToolTest(unittest.TestCase):
                 got = json.loads(call(board_ops, "board_ops_merge_gate", {"repo": case["repo"], "pr": 7}))
             self.assertEqual((got["merge"], got["reason"]), (failures < 5, reason), got)
 
+    def test_an_apps_change_to_the_owners_rule_waits_for_a_person(self):
+        import base64
+        shared = json.loads((HERE / "fixtures" / "merge_gate.json").read_text(encoding="utf-8"))
+        case = next(c for c in shared["cases"] if c["expect"].get("merge") and c["pr"] == 7)
+        github, repo = {**shared["github"], **case["github"]}, f"/repos/{case['repo']}"
+        env = {"FLEET_REVIEWER_LOGIN": case["reviewer"]} if "reviewer" in case else {}
+        pull, reviews = github[f"{repo}/pulls/7"], f"{repo}/pulls/7/reviews?per_page=100&page=1"
+        head, base = pull["head"]["sha"], pull["base"]["ref"]
+        said = lambda t: {"content": base64.b64encode(t.encode()).decode()}
+
+        def gate(owner: str, author: str = "Bot", approved_by: str | None = None, then: str | None = None) -> dict:
+            rule = f"<!-- rule-owner: {owner} -->\n# R\n\nsix\n"
+            person = [{"user": {"login": approved_by, "type": "User"}, "state": "APPROVED", "commit_id": head, "submitted_at": "2026-01-01T00:00:00Z", "body": ""}] if approved_by else []
+            person += [{**person[0], "state": then}] if then else []
+            answers = {**github, f"{repo}/pulls/7": {**pull, "changed_files": 1, "user": {**pull["user"], "type": author}}, reviews: [*person, *github[reviews]],
+                       f"{repo}/pulls/7/files?per_page=100&page=1": [{"filename": "process/r.md", "status": "modified"}], f"{repo}/compare/{base}...{head}": {"merge_base_commit": {"sha": "c" * 40}},
+                       **{f"{repo}/contents/docs/RULE_OWNERS.md?ref={ref}": said("markers") for ref in ("c" * 40, base)}, f"{repo}/contents/process?ref={head}": [{"name": "r.md", "type": "file"}], f"{repo}/contents/process/r.md?ref={'c' * 40}": said(rule), f"{repo}/contents/process/r.md?ref={base}": said(rule),
+                       f"{repo}/contents/process/r.md?ref={head}": said(rule.replace("six", "ten")), f"{repo}/collaborators/dev/permission": {"permission": "write"}, f"{repo}/collaborators/stranger/permission": {"permission": "read"}}
+            with FakeGitHub(answers, env):
+                return json.loads(call(board_ops, "board_ops_merge_gate", {"repo": case["repo"], "pr": 7}))
+        self.assertTrue(gate("agent")["merge"])
+        got = gate("dale")
+        self.assertEqual((got["merge"], got["reason"], got["refused"][0]["section"]), (False, "owners_rule_changed", "R"), got)
+        self.assertFalse(gate("dale", approved_by="stranger")["merge"])
+        self.assertTrue(gate("dale", approved_by="dev")["merge"])
+        self.assertFalse(gate("dale", approved_by="dev", then="CHANGES_REQUESTED")["merge"], "a withdrawn approval")
+        self.assertTrue(gate("dale", author="User")["merge"], "a person's own pull request")
+        plain = {**github[reviews][-1]["user"], "type": "User"}
+        github[reviews] = [{**r, "user": plain} for r in github[reviews]]
+        self.assertFalse(gate("dale")["merge"], "the fleet's reviewer is an agent, also on a plain account")
+
     def test_no_story_it_closes_may_be_stopped(self):
         shared = json.loads((HERE / "fixtures" / "merge_gate.json").read_text(encoding="utf-8"))
         case = next(c for c in shared["cases"] if c["expect"].get("merge") and c["pr"] == 7)
@@ -52,7 +83,7 @@ class GateToolTest(unittest.TestCase):
         old = {"event": "cross-referenced", "actor": bot, "source": {"issue": {"number": 5, "pull_request": {}, "user": bot, "body": "Closes #22", "repository": {"full_name": case["repo"]}}}}
         for author in (bot, {"login": "stranger", "type": "User"}):
             for closes, merge in (("Closes #21\nCloses #22", False), ("Closes #21", True)):
-                answers = {**github, f"{repo}/pulls/7": {**github[f"{repo}/pulls/7"], "user": author, "body": closes}, f"{repo}/collaborators/stranger/permission": {"permission": "read"},
+                answers = {**github, f"{repo}/pulls/7": {**github[f"{repo}/pulls/7"], "user": author, "body": closes, "changed_files": 0}, f"{repo}/pulls/7/files{page}": [], f"{repo}/collaborators/stranger/permission": {"permission": "read"},
                            f"{repo}/issues/5/comments{page}": failed, f"{repo}/pulls/5/reviews{page}": [], **{f"{repo}/issues/{n}/comments{page}": [] for n in (21, 22)},
                            f"{repo}/issues/21/timeline{page}": [], f"{repo}/issues/22/timeline{page}": [old]}
                 with FakeGitHub(answers, env):

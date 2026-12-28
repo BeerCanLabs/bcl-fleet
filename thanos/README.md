@@ -17,6 +17,7 @@ node thanos/cli.ts turn show --product notes      # which version has the test e
 node thanos/cli.ts turn release --product notes --pr 7 --sha <40 hex>   # QA has finished with it
 node thanos/cli.ts preview config --product notes --enable   # an environment per pull request; off by default
 node thanos/cli.ts preview up --product notes --pr 7 --sha <40 hex> --build-dir thanos/sample-product
+node thanos/cli.ts preview sync --product notes --repo <owner/repo>   # AWS and Google Cloud: a preview for each open pull request, none for closed ones
 node thanos/cli.ts preview sweep --product notes  # remove previews past their age
 node thanos/cli.ts cicd --product notes           # CodeBuild build and deploy specs (AWS) or cloudbuild.yaml (GCP)
 node thanos/cli.ts cicd --product notes --create [--repo <owner/repo>] [--allow-real-cloud]   # create the CI/CD job and its permissions

@@ -1,11 +1,15 @@
 <!-- rule-owner: agent -->
+<!-- rule-for: flow -->
 # Tunables (per-product configuration)
+<!-- rule-for: flow, cody, rev, archie, tessa, thanos -->
 
 Every setting below lives in the Product Portal as per-product configuration. The **default** column is what code
 ships; a product overrides any of them. Schema and defaults in code: `portal/src/config/schema.ts` (which must match
 this table; this table wins). Hard rule: [hard-rules.md](hard-rules.md#1-no-hard-coded-tunables).
 
 ## Quality dial (Rev gate)
+<!-- rule-owner: dale -->
+<!-- rule-for: flow, archie, cody, rev -->
 
 | Key | Type / range | Default | Meaning |
 |---|---|---|---|
@@ -25,6 +29,8 @@ this table; this table wins). Hard rule: [hard-rules.md](hard-rules.md#1-no-hard
 Nits have no threshold: they are always notes and never block (hard rule 3).
 
 ## Phases
+<!-- rule-owner: dale -->
+<!-- rule-for: flow, archie -->
 
 A phase is one dependency layer of an approved epic map: the longest chain of dependent slices, not a time box (see [phases.md](phases.md) and [phase-breakdown.md](phase-breakdown.md)). An optional time box and the budget are read from these keys only; they are never hard-coded in process or code. `phase.duration_hours` has no preset. A time box exists only when the product owner sets one for that phase at phase start, and Flo records it on the phase issue. A stored block under the keys' earlier name is rejected with a pointer to `phase.*`.
 
@@ -38,6 +44,7 @@ A phase is one dependency layer of an approved epic map: the longest chain of de
 | `stories.check_after_minutes` | int 5-1440 | `60` | A story in progress is given to Flo to check this long after it started or was last checked, so a run of Cody that was lost does not hold its place. |
 
 ## Definition of Ready and Done
+<!-- rule-for: flow, archie -->
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
@@ -51,6 +58,7 @@ A phase is one dependency layer of an approved epic map: the longest chain of de
 |---|---|---|---|
 | `fleet.uxDesigner` | bool, agent id, or unset | unset | Optional UX Designer. Off when unset. When set, Flo brings the UX Designer into grooming for a story that adds a new screen ([ux-grooming.md](ux-grooming.md)). |
 ## Approvals
+<!-- rule-for: flow, archie -->
 
 Who may approve a grooming item is a per-product rule. The checker is in [approval.md](approval.md).
 
@@ -60,6 +68,7 @@ Who may approve a grooming item is a per-product rule. The checker is in [approv
 
 ## Deploy
 <!-- rule-owner: dale -->
+<!-- rule-for: flow, tessa, thanos -->
 
 The Definition of Done asks whether the product has a deploy environment, not whether it skips a step. v1 assumes
 DevSpace as that environment. Promotion from a lower environment to an upper environment is out of v1.
@@ -74,6 +83,7 @@ CD, belongs to the adopting company's CD pipeline
 
 ## QA load checks
 <!-- rule-owner: agent -->
+<!-- rule-for: tessa -->
 
 Tessa's smoke, load and performance checks read these defaults. A story may state tighter p95 or error-rate
 thresholds; the hard caps still apply. `qa.load.allowed_hosts` is empty until the product names its preview
@@ -96,6 +106,7 @@ hosts. An empty list refuses every target.
 
 ## QA (Tessa)
 <!-- rule-owner: agent -->
+<!-- rule-for: flow, tessa -->
 
 These keys stay **unset** (`null`) until a person decides them. See [qa-contract.md](qa-contract.md). Code ships no
 default that pretends the decision is already made.
@@ -105,12 +116,14 @@ default that pretends the decision is already made.
 | `qa.relative_to_review` | `before-review` \| `after-review` \| `parallel` \| unset | unset | Where Tessa's QA run sits relative to Rev. Open. |
 | `qa.model_tier` | `economy` \| `standard` \| `premium` \| unset | unset | Model tier for Tessa. Open. The instance picks the model id after a tier is chosen. |
 ## QA browser checks
+<!-- rule-for: tessa -->
 
 | Key | Type / range | Default | Meaning |
 |---|---|---|---|
 | `qa.browser.check_timeout_seconds` | int 1-300 | `30` | Longest a single UI criterion may run before it fails. |
 | `qa.browser.run_timeout_seconds` | int 1-1800 | `180` | Longest a whole browser run may take. Remaining UI criteria fail with a timeout. |
 ## Fleet setup: DRAFT add-on
+<!-- rule-for: archie -->
 
 DRAFT is fleet-level, not per-product, and required: setup always turns it on. Setup writes `fleet.yaml`.
 
@@ -136,6 +149,7 @@ DRAFT is fleet-level, not per-product, and required: setup always turns it on. S
 | `recovery.prs_per_repo` | int 1-100 | `20` | Open pull requests one recovery wake may list in one repo. |
 
 ## Name mapping to draft PR #2
+<!-- rule-for: none -->
 
 Draft PR #2 (`process/runtime-config.md`) uses camelCase names with partly different meanings. Until one naming is
 chosen, this is the mapping:
