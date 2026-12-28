@@ -127,7 +127,7 @@ test('every call of a tool and every call an agent makes on its own is an action
   const cases: Array<[string, string, string, RegExp]> = [
     ['skills/flow-ops/skill.yaml', merge, merge.replace('merge', 'update-branch'), stale('flow-ops')],
     ['skills/self-check/skill.yaml', '    method: PATCH\n    path: /repos/{owner}/{repo}/pulls/{id}\n', '    method: PUT\n    path: /repos/{owner}/{repo}/pulls/{id}/merge\n', stale('self-check')],
-    ['skills/agent-calls.txt', 'rev | POST /repos/{}/issues/{}/comments | issues: write | the round report', 'rev | PATCH /repos/{}/issues/{} | issues: write | the round report', stale('review')],
+    ['skills/agent-calls.txt', 'rev | GET /repos/{}/commits/{}/check-runs |', 'rev | PUT /repos/{}/pulls/{}/update-branch |', stale('review')],
     ['skills/agent-calls.txt', 'flow | GET /repos/{}/commits/{}/check-runs |', 'flow | PUT /repos/{}/pulls/{}/update-branch |', stale('stories')],
     ['skills/board-ops/pin_check.py', 'rec(read(f"/repos/{source}"))', 'rec(read(f"/repos/{source}/commits"))', stale('board-ops')],
     // A tool that writes, in a skill two agents have: both could make that write.

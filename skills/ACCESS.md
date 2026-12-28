@@ -7,7 +7,7 @@ its `skill.yaml` are not exactly the calls its tools and commands make.
 `{}` stands for a value. Every GraphQL call is `POST /graphql`; its operations are listed by name.
 
 **Every call is also an action in the `skill.yaml` of a skill the agent adopts**, for a factory that refuses what is not declared.
-What an agent is told to do without a tool (the report on an epic, a deploy record) is in the skill named for it under "What agents are
+What an agent is told to do without a tool (a rethink note, a deploy record) is in the skill named for it under "What agents are
 told to do without a tool"; in the factory's shared runtime it needs a tool first. A factory looks at all actions of an agent's skills together, so a call left out here is refused there. `**` in an
 action stands for the rest of a path.
 
@@ -76,11 +76,11 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 
 ## review
 
-- GitHub reads: `GET /repos/{}`, `GET /repos/{}/branches/{}`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/commits/{}/check-runs`, `GET /repos/{}/commits/{}/status`, `GET /repos/{}/compare/{}...{}`, `GET /repos/{}/contents/sdlc.yaml`, `GET /repos/{}/contents/{}`, `GET /repos/{}/issues/{}`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`, `GET /repos/{}/pulls/{}`, `GET /repos/{}/pulls/{}/files`, `GET /repos/{}/pulls/{}/reviews`, `GET /repos/{}/rules/branches/{}`
+- GitHub reads: `GET /repos/{}`, `GET /repos/{}/branches/{}`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/commits/{}/check-runs`, `GET /repos/{}/commits/{}/status`, `GET /repos/{}/compare/{}...{}`, `GET /repos/{}/contents/docs/epic-maps/epic-{}.{}`, `GET /repos/{}/contents/sdlc.yaml`, `GET /repos/{}/contents/{}`, `GET /repos/{}/issues/{}`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`, `GET /repos/{}/pulls/{}`, `GET /repos/{}/pulls/{}/files`, `GET /repos/{}/pulls/{}/reviews`, `GET /repos/{}/rules/branches/{}`
 - GitHub writes: `POST /repos/{}/issues/{}/comments`, `POST /repos/{}/pulls/{}/reviews`
 - Product Portal, tools: `PUT /api/products/{}/epic-reviews/{}`
 - Factory, for its own run: `GET /subagents`, `GET /subagents/runs/{}`, `POST /subagents/runs/{}/cancel`, `POST /subagents/spawn`
-- GitHub permissions the tools need: `checks: read`, `contents: read`, `issues: read`, `metadata: read`, `pull_requests: write`, `statuses: read`
+- GitHub permissions the tools need: `checks: read`, `contents: read`, `issues: write`, `metadata: read`, `pull_requests: write`, `statuses: read`
 
 ## rules
 
@@ -137,10 +137,9 @@ In the actions of `self-check`, with what every agent reads in `rules`.
 
 In the actions of `review`, with what every agent reads in `rules`.
 
-- `POST /repos/{}/issues/{}/comments` (issues: write): the round report on an epic ([fleet-skill.yaml](../skills/review/fleet-skill.yaml))
 - `GET /repos/{}/commits/{}/check-runs` (checks: read): CI is green before an approval ([quality-dial.md](../process/quality-dial.md))
 - `GET /repos/{}/commits/{}/status` (statuses: read): the same, for commit statuses ([quality-dial.md](../process/quality-dial.md))
-- **The minimum of its GitHub App lacks:** `issues: read` (reads the story and the epic it reviews; installer/src/definition.ts does list Issues: write as required for Rev); `issues: write` (posts the round report on an epic)
+- **The minimum of its GitHub App lacks:** `issues: write` (posts the round report on an epic)
 
 ### archie
 
