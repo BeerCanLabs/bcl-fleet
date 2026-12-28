@@ -91,8 +91,9 @@ add-ons. The commands are the same; `--state-dir` is refused there.
   job, because nobody has a state directory to upload.
 - **Turns** (section 5a) are kept in the state bucket, which the CI/CD job uses too. Tessa tells the portal that she has
   finished; Thanos frees the environment in the bucket the next time he looks (`turn show`, `turn release` or any deploy).
-  Until then, or until the turn ends by itself, a waiting CI/CD job goes on waiting.
-- A deploy made by the CI/CD job is in the bucket. `deployment --refresh` brings it to the portal, where Tessa reads it.
+  Until then a waiting CI/CD job goes on waiting, unless the turn ends by itself or its pull request is closed or moves on.
+- A deploy made by the CI/CD job is in the bucket. `deployment --refresh` brings it to the portal. Tessa does not need that:
+  she also reads the job's commit status (section 6).
 
 Resource names are `bcl-<product>-<environment>`, made safe for each cloud's naming rules. A name that is too long is
 cut and ends in a hash of the whole name, so two products or two environments never share resources by accident:
@@ -469,6 +470,38 @@ root that listens on port 8080.
   and removes the cluster. When the PostgreSQL server programs are not installed, `apply` fails plainly and
   says so.
 
+### 4d. Routine deploys need no agent
+
+The CI/CD job builds, deploys, records and posts by itself. **A deploy that works starts nobody. A deploy that fails starts
+Thanos once**, with the product, environment, commit, pull request, reason and build id.
+
+- The job asks the factory: `POST /api/v1/agents/<thanos>/wake` with the event `deploy-failed`
+  ([harness/contract.md](../harness/contract.md)). Give it the address and a token by reference, as with the GitHub App:
+
+  ```sh
+  node thanos/cli.ts cicd --product <id> --create --allow-real-cloud \
+    --wake-url https://<factory> --wake-agent <installed Thanos, for example acme-thanos> --wake-token-secret <name of the secret>
+  ```
+
+  The token is in the cloud's secret store and needs one right in the factory: `agents.wake` on Thanos. Only its name is
+  recorded. The job that runs repository code never has it. This repo does not know how the factory issues such a token.
+- Without these three, a failed deploy starts nobody. It is still recorded, and posted on the pull request, and
+  `cicd --create` and the job's log say what is missing.
+- A deploy tool that dies counts too, and so does a failure before it runs: a download, the product records, the sign-in to the image store, and an
+  image that does not build after a merge. A pull request that does not build is its author's to fix, so it starts nobody.
+- These start nobody either: a version whose pull request has moved on, and "Let Thanos create and deploy" being off.
+- A version that waited its whole time for the test environment (section 5a) counts as failed: it is not deployed, and the
+  record says who has the environment.
+- The request is sent once and not repeated, because after a lost answer the run may have started. It carries one key for
+  each build (`idempotency-key`, and `startKey` in the input), for a factory that can recognise it. On AWS that is the image
+  build, so running a failed deploy job again for the same image may not start him a second time on such a factory.
+- A job that the cloud ends at its time limit (4 hours), that a person stops, or whose token secret was deleted (the cloud then
+  does not run it at all) starts nobody.
+- A waiting job takes the test environment over when the pull request that has it is closed or has moved on, so nobody has to
+  free it. On a factory, Tessa finds a job's deploy in its commit status (section 6).
+
+A job made before this keeps working as it was until `cicd --create` runs again.
+
 ## 5. How the deployed test environment URL is recorded
 
 After a successful deploy, Thanos writes `environments/<product>/deployments/<environment>.json`:
@@ -506,7 +539,8 @@ keeps the environment while she tests it, and other versions wait.
   `If-None-Match`, Cloud Storage generation match), and the bucket refuses it if another machine wrote first. There is
   no lock on any machine. A record that cannot be read is an error, never "free".
 - The CI/CD deploy jobs use `deploy ... --take-turn`. They wait up to 120 minutes (`--wait-minutes`), then report on
-  the pull request who has the environment. A waiting version whose pull request has moved on or closed gives up.
+  the pull request who has the environment. A waiting version whose pull request has moved on or closed gives up,
+  and a version under test whose pull request has done so is replaced.
   Who goes next is not ordered: it is the first to look after the environment is free.
 - While a version is being deployed nobody can take the environment, not even a newer commit of the same pull request.
   Once it is up, its turn lasts 60 minutes (`--turn-minutes`), and a newer commit of the **same** pull request may
@@ -605,6 +639,11 @@ AWS (AWS with stand-in tools only, not yet in a real account). Remaining:
 
 On a factory (section 2) she reads both records from the Product Portal for each run and releases the turn there. When the
 portal does not answer, she tests nothing and every criterion fails with that reason.
+
+A CI/CD job cannot reach the portal. When the portal's record is not about the pull request head, she looks at the newest
+commit status `thanos/deploy/<environment>` on that head. She tests the address it names, with every check above, when the
+status is a success, less than 60 minutes old (the length of a turn), newer than the portal's record, and posted by the GitHub
+App recorded for the CI/CD job. A status from a workflow or another app is ignored. This needs `GITHUB_TOKEN` or `GH_TOKEN`.
 
 ### Tessa's test infrastructure
 
