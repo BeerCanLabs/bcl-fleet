@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.35.0",
-  "bclFleetCommit": "2bf2e83ef8411efd113ab37f1a822d8b5e2dfca6",
+  "bclFleetCommit": "b3bb230fca9b91324670b2a981e8eff3a580a051",
   "roles": [
     {
       "role": "flow",
@@ -30,7 +30,7 @@
         },
         {
           "id": "stories",
-          "version": "0.4.1",
+          "version": "0.4.2",
           "addon": "fleet"
         },
         {
@@ -384,7 +384,7 @@
       "skills": [
         {
           "id": "qa",
-          "version": "0.5.2",
+          "version": "0.5.3",
           "addon": "fleet"
         },
         {
