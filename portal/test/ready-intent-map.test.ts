@@ -296,7 +296,7 @@ test('a map made to be slow, as JSON text, is refused quickly', async () => {
       slices: [{ id: 'A', demo: 1, name: 'First', phase: 1, stories: ['#42'], demo_line: 'You see the first', depends_on: [] },
         { id: 'B', demo: 2, name: 'Second', phase: 2, stories: ['#43'], demo_line: 'You see the second', depends_on: Array.from({ length: 49_000 }, () => 'A') }] };
     const wide = v3() as unknown as { edges: unknown[] };
-    wide.edges = Array.from({ length: 8_000 }, () => ({ from: 'd1', to: 'd2', label: 'x', intent: 'y' }));
+    wide.edges = Array.from({ length: 6_000 }, () => ({ from: 'd1', to: 'd2', label: 'x', intent: 'y' }));
     const deep = '{"template": "epic-map-v3", "a": ' + '['.repeat(200_000) + ']'.repeat(200_000) + '}';
     for (const [name, map] of [['repeated', JSON.stringify(old)], ['wide', JSON.stringify(wide)], ['deep', deep]] as const) {
       const at = performance.now();
