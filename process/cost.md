@@ -50,7 +50,7 @@ default model table and no hard-coded price table.
    every pass but the clean last one is voted on by as many new jurors ([../docs/rev-flip.md](../docs/rev-flip.md)):
    with three jurors, 12 juror runs a story. A diff too long for one prompt is read in parts, a run for each; the
    estimate counts one part. The product's own juror count is used.
-   Tessa tests every pass. An estimate is refused when no agent is named for her (`qa` in `PORTAL_ROLE_AGENTS`).
+   The estimate counts one Tessa run for every pass. An estimate is refused when no agent is named for her (`qa` in `PORTAL_ROLE_AGENTS`).
    Input that is read again from the prompt cache is priced at the model list's price for cached input. When the list
    has none, it is priced as other input, and the estimate says so.
 5. A subscription model priced at $0 counts as $0.
