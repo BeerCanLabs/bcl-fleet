@@ -22,7 +22,7 @@ Every wake carries exactly one event (`schemas/event.schema.json`). No polling, 
 | `helper-ended` | Rev | A juror run ends |
 | `coder-ended` | Flo | A run of Cody ends, whatever its outcome. The event names the `repo`, the story (`issue`) and the run (`payload.run`). Flo asks which stories may start and checks at once whether this story waits for something or its run was lost (process/workflow.md, step 7). With a harness that does not send it, a story whose run was lost is checked at Flo's next event, or a person on the product gives its place back in the portal |
 | `check-completed` | Flo | Required CI finishes on a head |
-| `review-outcome` | Flo, Cody | Rev posts a verdict |
+| `review-outcome` | Flo | Rev posts a verdict. Flo wakes Cody for a send-back, once the round and the budget allow it |
 | `ux-verdict` | Flo | The UX Designer posts approve, or changes requested with the failed checklist rows. This is not a `review-outcome` and does not start a Rev round |
 | `pr-comment` | Flo | A comment lands on a fleet pull request, or on the story it closes while that story is stopped; the event names the pull request in both cases. A comment from someone on the team on a stopped or blocked story's pull request wakes the story and resets its count of failed attempts ([process/review-loop.md](../process/review-loop.md#when-a-story-stops)). A comment `late blocker: accept` makes Flo run the merge gate, which says whether Rev counts the round again ([process/severity-rubric.md](../process/severity-rubric.md#a-blocker-found-late)) |
 | `deploy-completed` | Flo | A deploy to the product's configured environment after a merge finishes (success or failure, with smoke-check result). Emitted only when `deploy.enabled` is true. |
