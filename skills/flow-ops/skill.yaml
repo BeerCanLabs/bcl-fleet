@@ -116,6 +116,11 @@ actions:
     method: PATCH
     path: /repos/{owner}/{repo}/issues/{id}
     hold: false
+  - id: github-patch-pulls-one
+    route: github
+    method: PATCH
+    path: /repos/{owner}/{repo}/pulls/{id}
+    hold: false
   - id: github-post-graphql
     route: github
     method: POST

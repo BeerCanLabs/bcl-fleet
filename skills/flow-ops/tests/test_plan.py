@@ -56,11 +56,44 @@ class MapTest(unittest.TestCase):
         hub.user = FLO
         got = call(hub, "flow_ops_save_map", repo=REPO, epic=EPIC)
         self.assertEqual((got["pr"], got["version"], len(hub.pulls), json.loads(hub.branches["fleet/epic-map-40-v1"][path])["version"]), (90, 2, 1, 2), "a fix goes to the same pull request")
+        self.assertIn("version 2", hub.pulls[0]["title"])
         hub.files.update(hub.branches["fleet/epic-map-40-v1"])
         hub.pulls[0]["state"] = "closed"
         self.assertTrue(call(hub, "flow_ops_save_map", repo=REPO, epic=EPIC)["saved"])
         self.assertEqual(call(hub, "flow_ops_save_map", repo=REPO, epic=EPIC, map=a_map(2, note="x"))["error"], "map_version_not_raised")
         self.assertEqual(call(hub, "flow_ops_save_map", repo=REPO, epic=41, map=a_map(3))["error"], "map_invalid")
+
+    def test_what_a_person_changed_on_the_branch_stays(self):
+        hub = handed()
+        call(hub, "flow_ops_save_map", repo=REPO, epic=EPIC)
+        there = hub.branches["fleet/epic-map-40-v1"]
+        there["docs/epic-maps/epic-40.json"] = mine = there["docs/epic-maps/epic-40.json"].replace("Guest checkout", "Guest checkout, fixed")
+        got = call(hub, "flow_ops_save_map", repo=REPO, epic=EPIC)
+        self.assertEqual((got["error"], there["docs/epic-maps/epic-40.json"]), ("map_version_not_raised", mine))
+        self.assertTrue(call(hub, "flow_ops_save_map", repo="Example/Widget".lower(), epic=EPIC, map=a_map(2))["pr"], 90)
+
+    def test_a_yaml_map_is_not_replaced_by_an_older_one(self):
+        hub = Hub()
+        hub.files["docs/epic-maps/epic-40.yaml"] = "kind: epic-map\nversion: 7 # x\n"
+        old = {"kind": "epic-map", "template": "epic-map-v1", "version": 1, "epic": {"number": EPIC, "title": "T"}, "phases": [{"phase": 1, "working": "w"}],
+               "slices": [{"id": "A", "demo": 1, "name": "n", "phase": 1, "demo_line": "d", "stories": [], "depends_on": []}]}
+        self.assertEqual(call(hub, "flow_ops_save_map", repo=REPO, epic=EPIC, map=old)["error"], "map_version_not_raised")
+        self.assertEqual(call(hub, "flow_ops_save_map", repo=REPO, epic=EPIC, map={**old, "version": 8})["pr"], 90)
+
+    def test_a_long_map_comes_in_parts(self):
+        whole, hub = a_map(), Hub()
+        head = {k: whole[k] for k in ("kind", "template", "version", "epic")}
+        shares = [{**head, "phases": whole["phases"], "demos": whole["demos"][:2]}, {**head, "demos": whole["demos"][2:], "edges": whole["edges"]}]
+        given = {"repo": REPO, "epic": EPIC, "parts": 2}
+        self.assertEqual(call(hub, "flow_ops_save_map", **given, part=2, map=shares[1])["error"], "map_not_handed_over")
+        self.assertEqual(call(hub, "flow_ops_save_map", **given, part=1, map=shares[0])["saved"], False)
+        self.assertEqual(call(hub, "flow_ops_save_map", repo=REPO, epic=EPIC)["error"], "map_not_handed_over", "half a map is none")
+        self.assertEqual(call(hub, "flow_ops_save_map", **given, part=2, map=shares[1])["pr"], 90)
+        self.assertEqual(json.loads(hub.branches["fleet/epic-map-40-v1"]["docs/epic-maps/epic-40.json"]), whole)
+
+    def test_a_map_from_the_portal_gets_the_number_of_its_issue(self):
+        given = a_map(epic={"id": "e", "title": "Guest checkout", "outcome": "guests can pay"})
+        self.assertEqual(call(Hub(), "flow_ops_save_map", repo=REPO, epic=EPIC, map=given)["pr"], 90)
 
     def test_it_goes_on_where_an_answer_was_lost(self):
         for steps in range(3):
@@ -101,6 +134,18 @@ class MapTest(unittest.TestCase):
             got = call(hub, "flow_ops_show_map", repo=REPO, epic=EPIC, **given)
             self.assertEqual((got["posted"], got["approval_taken_back"], hub.labels()), (False, True, ["epic-map:proposed"]), who)
 
+    def test_an_approval_given_while_the_new_map_is_shown_is_for_the_old_one(self):
+        hub, real = Hub(), Hub.write
+        hub.files["docs/epic-maps/epic-40.json"] = epic_maps.file_text(a_map())
+
+        def write(self, method, path, body, org):
+            if path.endswith("/comments"):
+                self.label(EPIC, "epic-map:approved", PO)
+            return real(self, method, path, body, org)
+        with mock.patch.object(Hub, "write", write):
+            got = call(hub, "flow_ops_show_map", repo=REPO, epic=EPIC)
+        self.assertEqual((got["label"], hub.labels()), ("epic-map:proposed", ["epic-map:proposed"]))
+
     def test_a_yaml_map_is_shown_by_its_link(self):
         hub = Hub()
         hub.files["docs/epic-maps/epic-40.yaml"] = "kind: epic-map\nversion: 1\n"
@@ -122,6 +167,15 @@ class PhaseTest(unittest.TestCase):
         got = call(hub, "flow_ops_save_phase", **{**given, "text": "new"}, replaces_sha256=now, close=True)
         self.assertEqual((got["changed"], hub.issues[41]["state"]), (True, "closed"))
         self.assertEqual(call(hub, "flow_ops_save_phase", **{**given, "phase": 2})["number"], 42)
+
+    def test_a_note_below_or_a_label_taken_off_makes_no_second_issue(self):
+        hub, given = Hub(), {"repo": REPO, "epic": EPIC, "phase": 1, "title": "P", "text": "x"}
+        call(hub, "flow_ops_save_phase", **given)
+        hub.issues[41].update(title="The owner's title", labels=[])
+        self.assertEqual(call(hub, "flow_ops_save_phase", **given)["number"], 41)
+        self.assertEqual((hub.issues[41]["title"], hub.labels(41)), ("The owner's title", ["phase"]))
+        hub.issues[41]["body"] += "\n\nA note of the owner."
+        self.assertEqual((call(hub, "flow_ops_save_phase", **given)["error"], max(hub.issues)), ("text_changed", 41))
 
     def test_a_lost_answer_makes_no_second_issue(self):
         for how, error in (("lost", None), ("dropped", "issue_not_saved")):
@@ -170,6 +224,11 @@ class ReadyTest(unittest.TestCase):
         got, sent = self.ask(hub, (200, {"stories": [{"ref": "#51", "ready": False, "errors": ["no goal"]}]}))
         self.assertEqual((got["stories"][0]["ready"], got["stories"][0]["errors"]), (False, ["no goal"]))
         self.assertEqual(sent, [("POST", "/api/products/shop/ready", {"stories": [{"markdown": hub.issues[51]["body"], "epic": "epic text", "map": "{}"}]})])
+        hub.issue(52, '---\nkind: story\nepic: "#999"\n---\n')
+        long = {"ready": False, "errors": ["e" * 900] * 60, "unverified": ["u"]}
+        got, _ = self.ask(hub, (200, {"stories": [long, {"ready": True}]}), (52, 51))
+        self.assertEqual(([s["ready"] for s in got["stories"]], got["stories"][0]["errors_left_out"] > 0), ([False, True], True))
+        self.assertLess(len(json.dumps(got)), 20_000)
         for answer in ((500, {}), (200, {"stories": []}), (200, {"ready": True})):
             self.assertFalse(self.ask(hub, answer)[0]["ok"], "no answer is no yes")
 

@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import json
 
-from fleet_github import GateReadError, read_all, rec, records, text
-from fleet_issues import digest, trusted
+from fleet_github import GateReadError, may_write, read, read_all, read_file, rec, records, segment, text
+from fleet_issues import digest, labels_of, last_labelled, read_issue, trusted
 from fleet_markers import format_marker, is_int, one_line, read_marker, with_marker
 from fleet_write import comment
 
-HANDED = "fleet-epic-map"
+HANDED, SHOWN = "fleet-epic-map", "fleet-epic-map-shown"
+APPROVED = "epic-map:approved"
 OPEN, CLOSE = "```json\n", "\n```"
 
 
@@ -77,31 +78,111 @@ def file_text(data: dict) -> str:
     return json.dumps(data, ensure_ascii=False, indent=2) + "\n"
 
 
-def hand_over(repo: str, epic: int, data) -> dict:
-    """Archie's part: puts the map on the epic as data, so nobody has to repeat it."""
-    shape = view(data)
-    if shape["epic"] != epic:
-        raise GateReadError("map_invalid", f"the map says it is for epic #{shape['epic']}")
+#: What a map lists, joined when it comes in parts.
+LISTS = ("stories", "related", "phases", "slices", "shared_contract", "lanes", "demos", "edges")
+
+
+def _join(parts: list[dict]) -> dict:
+    whole = {k: v for part in reversed(parts) for k, v in part.items() if k not in LISTS}
+    return {**whole, **{k: [i for part in parts for i in part.get(k) or []] for k in LISTS if any(k in part for part in parts)}}
+
+
+def hand_over(repo: str, epic: int, data, part=1, parts=1) -> dict:
+    """Puts the map on the epic as data, so nobody has to repeat it. The factory takes 20,000 characters in a call, so a long map comes in
+    parts: each has kind, template, version and epic, and a share of the lists. The whole is checked with the last."""
+    data = rec(data)
+    if not is_int(part) or not is_int(parts) or not 1 <= part <= parts <= 20:
+        raise GateReadError("input_invalid", "part and parts are whole numbers, 1 to 20")
+    part, parts, version = int(part), int(parts), data.get("version")
+    if rec(data.get("epic")).get("number") != epic or not is_int(version):
+        raise GateReadError("map_invalid", f"every part needs a version and epic.number {epic}")
+    said = f"Part {part} of {parts} of the map of this epic."
+    if part == parts:
+        whole = _join([*_earlier(repo, epic, version, parts, None), data]) if parts > 1 else data
+        shape = view(whole)
+        try:
+            if (last := handed(repo, epic, False)) and last[1] == whole:
+                return {"version": shape["version"], "already": True}
+        except GateReadError as err:
+            if err.error not in ("map_unreadable", "map_not_handed_over", "map_invalid"):
+                raise  # one that is damaged is replaced by this one
+        said = f"Map of this epic for Flo to save.\n\n{as_text(shape)}"
     # No "<" and no line break in it, so it cannot end the block or look like a record.
     raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
-    if (last := handed(repo, epic, False)) and last[1] == data:
-        return {"version": shape["version"], "already": True}
-    said = f"Map of this epic for Flo to save.\n\n{as_text(shape)}\n\n<details><summary>Data</summary>\n\n{OPEN}{raw}{CLOSE}\n\n</details>"
-    return {"version": shape["version"], **comment(repo, epic, with_marker(said, format_marker(HANDED, {"v": 1, "epic": epic, "version": shape["version"], "sha256": digest(raw)})))}
+    record = {"v": 1, "epic": epic, "version": int(version), "sha256": digest(raw), "part": part, "parts": parts}
+    said = f"{said}\n\n<details><summary>Data</summary>\n\n{OPEN}{raw}{CLOSE}\n\n</details>"
+    return {"version": int(version), **({"part": part, "parts": parts} if parts > 1 else {}), **comment(repo, epic, with_marker(said, format_marker(HANDED, record)))}
+
+
+def _posted(repo: str, epic: int) -> list[tuple[dict, str]]:
+    """(record, text) of every map or part of one that was handed over here, newest first."""
+    out = []
+    for post in reversed(read_all(f"/repos/{repo}/issues/{epic}/comments")):
+        said = text(post.get("body")).replace("\r\n", "\n")
+        mark = read_marker(said, HANDED)
+        if mark is not None and mark.get("epic") == epic and trusted(repo, post):
+            out.append((mark, said))
+    return out
+
+
+def _data(mark: dict, said: str) -> dict:
+    raw = said.partition(OPEN)[2].partition(CLOSE)[0]
+    if digest(raw) != mark.get("sha256"):
+        raise GateReadError("map_unreadable", "the last map on the epic is not the one that was handed over any more. It has to be handed over again.")
+    return rec(json.loads(raw))
+
+
+def _earlier(repo: str, epic: int, version: int, parts: int, posted) -> list[dict]:
+    """The parts before the last one, each as it was handed over last."""
+    posted, out = _posted(repo, epic) if posted is None else posted, []
+    for n in range(1, parts):
+        one = next((p for p in posted if p[0].get("version") == version and p[0].get("parts") == parts and p[0].get("part") == n), None)
+        if one is None:
+            raise GateReadError("map_not_handed_over", f"part {n} of {parts} of version {version} is missing")
+        out.append(_data(*one))
+    return out
 
 
 def handed(repo: str, epic: int, needed: bool = True) -> tuple[dict, dict] | None:
     """(shape, data) of the last map handed over on this epic."""
-    for post in reversed(read_all(f"/repos/{repo}/issues/{epic}/comments")):
-        said = text(post.get("body")).replace("\r\n", "\n")
-        mark = read_marker(said, HANDED)
-        if mark is None or mark.get("epic") != epic or not trusted(repo, post):
-            continue
-        raw = said.partition(OPEN)[2].partition(CLOSE)[0]
-        if digest(raw) != mark.get("sha256"):
-            raise GateReadError("map_unreadable", "the last map on the epic is not the one that was handed over any more. Archie hands it over again.")
-        data = json.loads(raw)
-        return view(data), data
-    if needed:
-        raise GateReadError("map_not_handed_over", f"nobody handed a map over on {repo}#{epic}. Archie does that with plan_ops_hand_over_map.")
+    posted = _posted(repo, epic)
+    if not posted:
+        if needed:
+            raise GateReadError("map_not_handed_over", f"nobody handed a map over on {repo}#{epic}. Archie does that with plan_ops_hand_over_map.")
+        return None
+    mark, said = posted[0]
+    parts = mark["parts"] if is_int(mark.get("parts")) else 1
+    if parts > 1 and mark.get("part") != parts:
+        raise GateReadError("map_not_handed_over", f"the last map on {repo}#{epic} is not complete: part {mark.get('part')} of {parts} came last")
+    data = _join([*_earlier(repo, epic, mark.get("version"), parts, posted[1:]), _data(mark, said)]) if parts > 1 else _data(mark, said)
+    return view(data), data
+
+
+# --- the map on the default branch, and its approval ----------------------------------------------------------------
+
+def default_branch(repo: str) -> str:
+    return text(rec(read(f"/repos/{repo}")).get("default_branch"))
+
+
+def map_file(repo: str, epic: int, ref: str) -> tuple[str, str] | None:
+    """(path, text) of the epic's map at a branch."""
+    for path in (f"docs/epic-maps/epic-{epic}.json", f"docs/epic-maps/epic-{epic}.yaml"):
+        said = read_file(f"/repos/{repo}/contents/{path}?ref={segment(ref)}")
+        if said is not None:
+            return path, said
     return None
+
+
+def shown(repo: str, epic: int) -> tuple[str, str]:
+    """(sha256 of the map that was shown on the epic last, when)."""
+    marks = [(text(m.get("sha256")), text(c.get("created_at"))) for c in read_all(f"/repos/{repo}/issues/{epic}/comments") if (m := read_marker(text(c.get("body")), SHOWN)) and m.get("epic") == epic and trusted(repo, c)]
+    return marks[-1] if marks else ("", "")
+
+
+def approved(repo: str, epic: int, said: str | None) -> bool:
+    """Whether a person who may write approved this very map: the label came after it was shown on the epic."""
+    if said is None or APPROVED not in labels_of(read_issue(repo, epic)):
+        return False
+    sha, at = shown(repo, epic)
+    who, when = last_labelled(repo, epic, APPROVED)
+    return sha == digest(said) and when > at and who.get("type") == "User" and may_write(repo, text(who.get("login")))

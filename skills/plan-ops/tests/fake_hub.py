@@ -58,7 +58,11 @@ class Hub(FakeGitHub):
 
     def label(self, number, name, who):
         self.issues[number]["labels"].append({"name": name})
-        self.events[number].append({"event": "labeled", "actor": who, "label": {"name": name}})
+        self.events[number].append({"event": "labeled", "actor": who, "label": {"name": name}, "created_at": self.now()})
+
+    def now(self):
+        self.clock = getattr(self, "clock", 0) + 1
+        return f"2026-01-01T{self.clock // 3600:02}:{self.clock // 60 % 60:02}:{self.clock % 60:02}Z"
 
     def labels(self, number=EPIC):
         return [i["name"] for i in self.issues[number]["labels"]]
@@ -82,7 +86,7 @@ class Hub(FakeGitHub):
         if rest[0] == "pulls":
             return [p for p in self.pulls if p["state"] == "open"]
         if rest == ["issues"]:
-            return [i for n, i in sorted(self.issues.items(), reverse=True) if ask["labels"] in self.labels(n)]
+            return [i for n, i in sorted(self.issues.items(), reverse=True) if ask.get("labels") is None or ask["labels"] in self.labels(n)]
         number = int(rest[1])
         if number not in self.issues:
             return missing
@@ -112,7 +116,7 @@ class Hub(FakeGitHub):
             self.issues[int(rest[1])].update(body)
             return 200, self.issues[int(rest[1])]
         if rest[0] == "issues" and rest[2] == "comments":
-            self.comments[int(rest[1])].append({"id": len(self.writes), "user": self.user, "body": body["body"], "created_at": f"2026-01-01T00:00:{len(self.writes):02}Z", "html_url": "https://github.example/c"})
+            self.comments[int(rest[1])].append({"id": len(self.writes), "user": self.user, "body": body["body"], "created_at": self.now(), "html_url": "https://github.example/c"})
             return 201, self.comments[int(rest[1])][-1]
         if rest[0] == "issues" and method == "POST":
             self.label(int(rest[1]), body["labels"][0], self.user)
@@ -126,6 +130,9 @@ class Hub(FakeGitHub):
         if rest[0] == "contents":
             self.branches[body["branch"]]["/".join(rest[1:])] = base64.b64decode(body["content"]).decode()
             return 201, {}
+        if rest[0] == "pulls" and method == "PATCH":
+            next(p for p in self.pulls if p["number"] == int(rest[1])).update(body)
+            return 200, {}
         self.pulls.append({"number": 90 + len(self.pulls), "state": "open", "user": self.user, "head": {"ref": body["head"], "repo": {"full_name": REPO}}, **{k: body[k] for k in ("title", "body")}})
         return 201, self.pulls[-1]
 
