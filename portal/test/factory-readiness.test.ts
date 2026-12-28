@@ -420,7 +420,7 @@ test('what agents cannot do on a factory yet is said for each of them, and does 
   await run({}, (r) => {
     const work = r.items['agent-work']!;
     assert.equal(work.state, 'not-ready');
-    assert.match(work.detail, /Cody cannot build, test or push code, Tessa cannot run browser or load checks, Thanos can deploy only through a CI\/CD job/);
+    assert.match(work.detail, /Cody cannot build, test or push code; Tessa cannot run browser or load checks; Thanos can deploy only through a CI\/CD job; Flo, Archie and Rev have no tool yet to comment, set labels, move cards, approve or merge/);
     assert.match(work.detail, /a workspace for coding agents and a connector for CI jobs/);
     assert.equal(r.items.agents!.state, 'ready', 'what works is not held back');
     assert.equal(r.items.chat, undefined, 'no chat was chosen that does not work');

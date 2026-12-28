@@ -490,16 +490,19 @@ agent declares it and a person approved it. The fleet's skills declare every Git
 
 ### What agents cannot do on a factory yet
 
-Every fleet agent runs in the factory's shared runtime. It has no git and no shell, and it starts no programs for an agent
-(read in agent-factory at `ab22cdb`, its GAP-549 and GAP-550; not tried on a running factory). So, whatever is set up:
+Every fleet agent runs in the factory's shared runtime, which gives it the tools of its skills and nothing else: no git, no
+shell and no general GitHub tool (read in agent-factory at `ab22cdb`, its GAP-549 and GAP-550; not tried on a running factory). So, whatever is set up:
 
 | Agent | Cannot do yet | Waits for |
 |---|---|---|
 | Cody | build, test or push code | a workspace for coding agents |
 | Tessa | run browser or load checks | the workspace or a connector for CI jobs |
 | Thanos | plan, create or deploy by a command; a deploy through a CI/CD job does not need the agent | a connector for CI jobs |
+| Flo, Archie, Rev | comment, set labels, move cards, approve or merge on GitHub | tools for it in the fleet's skills |
 
-What needs neither goes on: grooming, maps, reviews, the board and merges. The setup page shows this as an item of its own
+Until then people do these steps. What an agent's tools do cover works, for example onboarding a new product's repo and
+board, the reviews of the jurors, and the checks before a merge. The actions for the missing steps are declared already, so
+those tools need no new approval of the kind above when they come. The setup page shows this as an item of its own
 that is not Ready, and no other step waits for it. The text is in `access/factory-limits.ts`.
 
 **Chat.** The factory answers on Discord for every agent. On Slack and Microsoft Teams nothing in the fleet or the shared

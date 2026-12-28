@@ -508,7 +508,7 @@ def by_agent(root: Path, needs: dict[str, dict[str, str]]) -> tuple[str, list[st
     return "\n".join(out), wrong
 
 
-AGENTS_INTRO = """## What agents do without a tool
+AGENTS_INTRO = """## What agents are told to do without a tool
 
 From `skills/agent-calls.txt`, kept by hand from the agents' instructions. "Lacks" compares all of an agent's writes and its
 tools' calls with the least its GitHub App is created with. An app can hold more.
@@ -526,8 +526,8 @@ its `skill.yaml` are not exactly the calls its tools and commands make.
 `{}` stands for a value. Every GraphQL call is `POST /graphql`; its operations are listed by name.
 
 **Every call is also an action in the `skill.yaml` of a skill the agent adopts**, for a factory that refuses what is not declared.
-What an agent does without a tool (comments, labels, merges) is in the skill named for it under "What agents do without a
-tool". A factory looks at all actions of an agent's skills together, so a call left out here is refused there. `**` in an
+What an agent is told to do without a tool (comments, labels, merges) is in the skill named for it under "What agents are
+told to do without a tool"; in the factory's shared runtime it needs a tool first. A factory looks at all actions of an agent's skills together, so a call left out here is refused there. `**` in an
 action stands for the rest of a path.
 
 **`POST /graphql` is one action for everything GitHub offers there.** A factory looks at the address and not at the
