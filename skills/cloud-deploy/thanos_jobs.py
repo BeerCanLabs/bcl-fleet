@@ -86,6 +86,9 @@ def _finished(product: str, now: dict, run_id: object, wait: object) -> dict:
     name = now["environment"].get("environment")
     if left.get("product") != product or left.get("environment") != name:
         raise JobError("other_run", f"This result is about {left.get('product')}/{left.get('environment')}, not {product}/{name}.")
+    if left.get("account") != now["environment"].get("account"):
+        # Whoever starts the job names the account, and could name one of their own.
+        raise JobError("other_run", f"This job worked in another cloud account than the one recorded for {product} now. Its result is not used.")
     out = {"finished": True, "succeeded": left["ok"], "action": left.get("action"), "output": shown(left.get("output")), "url": got["url"]}
     if left.get("reason"):
         out["reason"] = shown(left["reason"])

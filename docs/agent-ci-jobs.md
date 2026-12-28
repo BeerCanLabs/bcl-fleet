@@ -87,7 +87,9 @@ project ([steps](it/cloud-access-for-ci-jobs-gcp.md)), made once. A job gets in 
   use the service account. Google asks for the number of the project, which the product's environment record holds beside its ID (`projectNumber`).
 - These statements come from search results of those pages, which could not be opened from where this was written. Read them again before
   the first real setup.
-- An hour is the limit of the access. An `apply` that takes longer fails and is run again.
+- An hour is the limit of the access. On Google Cloud Terraform is asked to stop some minutes before, so it saves what it did and is run again; nothing is
+  started when less than half an hour is left. A job that a person cancels on GitHub can leave Terraform's lock behind. When a later job says that the state is
+  locked and no other runs, a person removes the lock (`terraform force-unlock`, or the `default.tflock` file in the product's `-tfstate` bucket).
 
 ## Approval on the factory
 
@@ -98,15 +100,15 @@ fleet writes the entries as part of adding it. Otherwise setup shows an admin th
 
 ## The agents' tools
 
-`thanos_start` and `thanos_result` (`skills/cloud-deploy/thanos_jobs.py`), `tessa_start` and `tessa_result` (`skills/qa/tessa_jobs.py`).
+`thanos_start`, `thanos_result` and `thanos_previews` (`skills/cloud-deploy/thanos_jobs.py`), `tessa_start` and `tessa_result` (`skills/qa/tessa_jobs.py`).
 
 - The records go from the portal into the request and from the result to the portal in code, never through the model. So does the
   story, which is read from GitHub. The factory's own `github-actions` skill shows at most 12,000 characters of an output file, which
   would cut a record, so these tools read the file themselves. They are held to the same approvals.
-- A result is used only from a run of the fleet's workflow file, started by a dispatch on the default branch, and only when the file at that commit is the
+- A result is used only from a run of the fleet's workflow file that an app started by a dispatch on the default branch, and only when the file at that commit is the
   fleet's letter for letter. A changed file could leave anything.
 - **Thanos's result** is written to the portal only where the portal still has the record the job started from. So an old result, or one of a run with
-  made-up records, changes nothing. He starts no second job while one runs, and a start first writes what an unread job left.
+  made-up records, changes nothing. A job that worked in another cloud account than the recorded one is not used either. He starts no second job while one runs, and a start first writes what an unread job left.
 - **Tessa's result** counts only when the job was asked for the same checks of the same pull request and commit, the story as it is on GitHub now, and the address where the version is
   deployed now. A version that a CI/CD job deployed is found by Thanos's own status on the commit. When nothing was tested, it is no result.
 - A deploy does not wait in the job for the test environment, because its cloud access ends after an hour. It answers that another version is being tested,
@@ -118,7 +120,7 @@ fleet writes the entries as part of adding it. Otherwise setup shows an admin th
 
 - `preview sync` as a job: the command asks GitHub which pull requests are open, and the job has no access of Thanos's to ask with. He names each pull request
   instead (`preview-up`, `preview-down`), and `preview-sweep` removes the ones past their age.
-- On Google Cloud each repository is connected to Cloud Build by hand, and pull requests are built only while previews are on
+- On Google Cloud pull requests are built only while previews are on
   ([thanos-environments.md](thanos-environments.md), section 4a). Without previews Tessa can test only what is merged.
 - Terraform downloads its Google provider by version range, not pinned to one build. Terraform checks its publisher's signature.
 - Entries of a product whose repository changed stay in the policy until an admin removes them.

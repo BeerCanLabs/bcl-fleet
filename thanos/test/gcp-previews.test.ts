@@ -12,7 +12,7 @@ import { gcpCloudBuild, gcpPullBuild } from '../src/cicd.ts';
 import type { Exec, ExecResult } from '../src/exec.ts';
 import { openPulls } from '../src/pr-post.ts';
 import { listPreviews, previewDown, previewEnv, previewSync, previewUp, setPreviewSettings } from '../src/previews.ts';
-import { apply } from '../src/provision.ts';
+import { apply, destroy } from '../src/provision.ts';
 import { readDeployment, readInfra, validateEnvironment } from '../src/record.ts';
 import { sharedStore } from '../src/shared-store.ts';
 import { gcpTerraform } from '../templates/gcp.ts';
@@ -38,7 +38,9 @@ function google() {
   const accounts = new Set<string>();
   const builds: object[] = [];
   const calls: string[] = [];
-  const state = { failApply: '', failDestroy: '', failTriggerDelete: false };
+  const state = { failApply: '', failDestroy: '', failTriggerDelete: false, connected: false, peered: [] as string[] };
+  const linked = new Map<string, string>();
+  const where = new Map<string, string>();
   let gen = 0;
   const exec: Exec = async (cmd, args) => {
     const a = args.join(' ');
@@ -76,8 +78,12 @@ function google() {
     }
     if (a.startsWith('run services describe')) { const s = running.get(args[3]!); return s ? ok(JSON.stringify({ metadata: { labels: s.labels } })) : no('Cannot find service'); }
     if (a.startsWith('run services update')) { const s = running.get(args[3]!)!; s.image = opt('--image'); s.sha = opt('--update-env-vars').slice('BUILD_SHA='.length); return ok(`https://${args[3]}.run.example`); }
-    if (a.startsWith('builds triggers describe')) return triggers.has(args[3]!) ? ok(JSON.stringify({ id: 'id-of-' + args[3] })) : no('NOT_FOUND');
-    if (a.startsWith('builds triggers create github')) { triggers.set(opt('--name'), args); return ok(); }
+    if (a.startsWith('services vpc-peerings list')) return ok(JSON.stringify(state.peered.length ? [{ network: 'default', reservedPeeringRanges: state.peered }] : []));
+    if (a.startsWith('builds connections describe')) return state.connected ? ok('{}') : no('NOT_FOUND');
+    if (a.startsWith('builds repositories describe')) return linked.has(args[3]!) ? ok('{}') : no('NOT_FOUND');
+    if (a.startsWith('builds repositories create')) { linked.set(args[3]!, opt('--remote-uri')); return ok(); }
+    if (a.startsWith('builds triggers describe')) return triggers.has(args[3]!) && where.get(args[3]!) === opt('--region') ? ok(JSON.stringify({ id: 'id-of-' + args[3] })) : no('NOT_FOUND');
+    if (a.startsWith('builds triggers create github')) { triggers.set(opt('--name'), args); where.set(opt('--name'), opt('--region')); return ok(); }
     if (a.startsWith('builds triggers delete') && state.failTriggerDelete) return no('PERMISSION_DENIED');
     if (a.startsWith('builds triggers delete')) { triggers.delete(args[3]!); return ok(); }
     if (a.startsWith('builds list')) return ok(JSON.stringify(builds));
@@ -88,7 +94,7 @@ function google() {
   };
   /** Cloud Build's record of a finished pull request build. */
   const built = (pr: number, sha: string, over: object = {}) => builds.push({ buildTriggerId: 'id-of-bcl-notes-test-pr', status: 'SUCCESS', substitutions: { COMMIT_SHA: sha, _PR_NUMBER: String(pr) }, results: { images: [{ name: `${PULLS}:${sha}`, digest: digestOf(sha) }] }, ...over });
-  return { exec, buckets, objects, made, running, triggers, builds, built, calls, state };
+  return { exec, linked, buckets, objects, made, running, triggers, builds, built, calls, state };
 }
 
 async function ready(max = 2) {
@@ -205,6 +211,74 @@ test('off is the default: nothing is built or created, and turning previews off 
   const r = await createCicdJob(dir, env, { ...real }, g.exec);
   assert.deepEqual([[...g.triggers.keys()], r.job!.buildJob], [['bcl-notes-test-deploy'], undefined]);
   assert.deepEqual((await sync(dir, g, [])).removed, [7], 'one that exists still goes when its pull request closes');
+});
+
+test('with the project\'s one connection to GitHub, Thanos links the repository himself and its triggers and builds are in the region', async () => {
+  const dir = switchedOn(mkdtempSync(join(tmpdir(), 'thanos-gcp-link-')));
+  const g = google();
+  g.state.connected = true;
+  await apply(dir, env, real, g.exec);
+  await setPreviewSettings(dir, 'notes', { enabled: true });
+  const made = await createCicdJob(dir, env, { repo: REPO, ...real }, g.exec);
+  assert.deepEqual([made.status, made.job!.triggerRegion], ['created', 'us-central1'], made.detail);
+  const [[id, uri]] = [...g.linked] as [[string, string]];
+  assert.match(id, /^[a-z0-9-]+-[0-9a-f]{8}$/);
+  assert.equal(uri, `https://github.com/${REPO}.git`);
+  for (const t of g.triggers.values()) assert.match(t.join(' '), new RegExp(`--repository projects/my-project-1/locations/us-central1/connections/bcl-fleet/repositories/${id} --region us-central1 `));
+  assert.equal((await cicdStatus(dir, env, g.exec)).status, 'exists');
+  g.built(7, A);
+  assert.equal((await answering(g, () => previewUp({ stateDir: dir, env, pr: 7, sha: A, ...real }, g.exec))).status, 'deployed');
+  assert.ok(g.calls.some((c) => /builds list .*--region us-central1/.test(c)));
+  await createCicdJob(dir, env, { ...real }, g.exec);
+  assert.equal(g.calls.filter((c) => c.includes('builds repositories create')).length, 1, 'linked once');
+  // Turned off: the trigger is removed where it is.
+  await setPreviewSettings(dir, 'notes', { enabled: false });
+  await createCicdJob(dir, env, { ...real }, g.exec);
+  assert.ok(g.calls.some((c) => /triggers delete bcl-notes-test-pr --region us-central1/.test(c)));
+});
+
+test('a project has one private connection for databases: a product uses the one that is there, and keeps its own', async () => {
+  for (const [peered, own] of [[[], true], [['bcl-notes-test-psa'], true], [['bcl-fleet-services'], false]] as const) {
+    const dir = switchedOn(mkdtempSync(join(tmpdir(), 'thanos-gcp-peer-')));
+    const g = google();
+    g.state.peered = [...peered];
+    const r = await apply(dir, env, real, g.exec);
+    assert.equal(r.resources.some((x) => x.kind === 'google_service_networking_connection'), own);
+    const made = [...g.made.values()].flat();
+    assert.equal(made.includes('google_service_networking_connection.private_services'), own);
+    assert.ok(made.includes('google_vpc_access_connector.connector'));
+    const tf = readFileSync(join(dir, 'work', 'notes-test', 'main.tf'), 'utf8');
+    if (!own) assert.doesNotMatch(tf, /private_services/);
+    await destroy(dir, env, real, g.exec);
+  }
+});
+
+test('in a job Terraform is asked to stop before its access ends, and is not started when too little is left', async () => {
+  const g = google();
+  const limits: number[] = [];
+  const exec: Exec = async (cmd, args, o) => { if (cmd === 'terraform' && (args[1] === 'apply' || args[1] === 'destroy')) limits.push(o?.timeoutMs ?? 0); return g.exec(cmd, args, o); };
+  const dir = switchedOn(mkdtempSync(join(tmpdir(), 'thanos-gcp-hour-')));
+  try {
+    for (const minutes of [0, 58, 40]) {
+      if (minutes) process.env.BCL_ACCESS_UNTIL = new Date(Date.now() + minutes * 60_000).toISOString();
+      await apply(dir, env, real, exec);
+    }
+    assert.deepEqual(limits.map((l) => Math.round(l / 60_000)), [40, 40, 29]);
+    process.env.BCL_ACCESS_UNTIL = new Date(Date.now() + 20 * 60_000).toISOString();
+    await assert.rejects(destroy(dir, env, real, exec), /nothing was started: too little is left/);
+    assert.equal((await readInfra(dir, 'notes', 'test'))!.status, 'ready', 'the record does not say that anything began');
+  } finally { delete process.env.BCL_ACCESS_UNTIL; }
+  assert.equal(limits.length, 3);
+});
+
+test('a trigger of a repository that was connected by hand stays where it is when the project gets a connection', async () => {
+  const dir = switchedOn(mkdtempSync(join(tmpdir(), 'thanos-gcp-hand-')));
+  const g = google();
+  await apply(dir, env, real, g.exec);
+  await createCicdJob(dir, env, { repo: REPO, ...real }, g.exec);
+  g.state.connected = true;
+  const again = await createCicdJob(dir, env, { ...real }, g.exec);
+  assert.deepEqual([again.status, again.job!.triggerRegion, g.linked.size], ['updated', undefined, 0]);
 });
 
 test('code nobody has approved is built apart: its own account, its own image store, no secret, and forks wait for a maintainer', async () => {

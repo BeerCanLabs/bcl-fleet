@@ -121,7 +121,20 @@ async function gcpOwned(stateDir: string, env: EnvironmentRecord, gcloud: Cli): 
   if (service) assertOwner('Cloud Run service ' + p, service.owner, env);
   // Without its state Terraform would report success and leave everything running.
   if (service && !bucket && !(await localState(stateDir, named))) throw new Error(`${env.product}/${env.environment} exists, but its Terraform state is neither in ${stateBucket(named)} nor on this machine; run this once on the machine that created it, which moves the state to the bucket`);
-  return named;
+  return withPeering(named, gcloud);
+}
+
+/**
+ * A network has one private connection for databases. The first environment in a project used to make it for itself, and Google refuses
+ * a second one. So when there is one that is not this environment's own, it is used as it is and nothing of it is changed.
+ */
+async function withPeering(env: EnvironmentRecord, gcloud: Cli): Promise<EnvironmentRecord> {
+  if (env.mainConnector) return env;
+  const r = await gcloud(['services', 'vpc-peerings', 'list', '--network', 'default', '--service', 'servicenetworking.googleapis.com', '--format=json']);
+  let found: Array<{ reservedPeeringRanges?: string[] }> = [];
+  try { found = JSON.parse(r.stdout) as typeof found; } catch { /* it could not be read, or there is none */ }
+  const ranges = r.code === 0 && Array.isArray(found) ? found.flatMap((x) => x.reservedPeeringRanges ?? []) : [];
+  return ranges.length && !ranges.includes(namesOf(env).prefix + '-psa') ? { ...env, sharedPeering: true } : env;
 }
 
 /** The Terraform state an earlier version kept in the work directory, or undefined when there is none. */
@@ -213,6 +226,11 @@ async function planned(stateDir: string, env: EnvironmentRecord, exec: Exec): Pr
     return { ...base, method: `CloudFormation validate-template; stack ${stack} does not exist, so every resource would be created`, changes: planned, templateFile, notes, failed };
   }
   // gcp
+  if (credential.status === 'reachable') {
+    const c = await resolveCredentialAsync('gcp', env.credentialRef);
+    env = await withPeering(env, gcloudCli(env, c, exec));
+    if (env.sharedPeering) await writeTemplates(stateDir, env);
+  }
   const planned = gcpPlannedResources(env).map((r) => ({ action: 'create', ...r }));
   const dir = workDir(stateDir, env);
   // Built as in apply: the resolved credential, and for a keymaster: reference none of the machine's Google
@@ -258,6 +276,18 @@ const AWS_BUSY = /_IN_PROGRESS$/;
 /** Time for terraform to finish the calls it has started, save its state and release the lock. */
 const TERRAFORM_GRACE_MS = 600_000;
 const LOCK = '-lock-timeout=300s';
+
+/**
+ * How long a Terraform command may run. In a CI job the access ends after an hour, and a Terraform that loses it can neither save its
+ * state nor release its lock. So it is asked to stop in time, and nothing is started that late.
+ */
+function terraformTime(most: number): number {
+  const until = Date.parse(process.env.BCL_ACCESS_UNTIL ?? '');
+  if (Number.isNaN(until)) return most;
+  const left = until - Date.now() - TERRAFORM_GRACE_MS - 60_000;
+  if (left < 15 * 60_000) throw new Error('nothing was started: too little is left of the hour of access this job has. Start it again');
+  return Math.min(most, left);
+}
 
 function awsCli(env: EnvironmentRecord, c: ResolvedCredential, exec: Exec): Cli {
   return (args, opts) => exec('aws', [...args, '--region', env.region, ...c.args], { env: childEnv(c), ...opts });
@@ -357,9 +387,10 @@ export async function apply(stateDir: string, env: EnvironmentRecord, opts: { al
     } else {
       const gcloud = gcloudCli(env, c, exec);
       const named = await gcpOwned(stateDir, env, gcloud);
+      const time = terraformTime(2_400_000);
       await recorded(stateDir, named, 'applying', 'failed', async () => {
         const tf = await terraformReady(stateDir, named, c, gcloud, exec, { deletable });
-        const a = await tf(['apply', '-input=false', '-auto-approve', '-no-color', LOCK], 2_400_000);
+        const a = await tf(['apply', '-input=false', '-auto-approve', '-no-color', LOCK], time);
         if (a.code !== 0) throw terraformError('apply', a);
         await finish(named, { resources: gcpPlannedResources(named).map((x) => ({ kind: x.kind, name: x.name })) });
       });
@@ -410,9 +441,10 @@ export async function destroy(stateDir: string, env: EnvironmentRecord, opts: { 
   } else {
     const gcloud = gcloudCli(env, c, exec);
     const named = await gcpOwned(stateDir, env, gcloud);
+    const time = terraformTime(2_400_000);
     await recorded(stateDir, named, 'destroying', 'destroy-failed', async () => {
       const tf = await terraformReady(stateDir, named, c, gcloud, exec, { deletable: true });
-      const d = await tf(['destroy', '-input=false', '-auto-approve', '-no-color', LOCK], 2_400_000);
+      const d = await tf(['destroy', '-input=false', '-auto-approve', '-no-color', LOCK], time);
       if (d.code !== 0) throw terraformError('destroy', d);
       // The state is empty now. Its older versions describe resources that no longer exist.
       const b = await gcloud(['storage', 'rm', '--recursive', 'gs://' + stateBucket(named)], { timeoutMs: 300_000 });

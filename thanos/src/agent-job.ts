@@ -37,7 +37,7 @@ const ACTIONS: Record<string, Action> = {
   'turn-release': { args: ['turn', 'release'], needs: ['pr', 'sha'] },
   // A pull request is built on Google Cloud only for a preview (docs/thanos-environments.md section 4a). `preview sync` asks GitHub
   // which pull requests are open, which this job may not, so Thanos names each one.
-  'preview-up': { args: ['preview', 'up'], needs: ['pr', 'sha'], real: true, pulls: true },
+  'preview-up': { args: ['preview', 'up', '--wait-minutes', '0'], needs: ['pr', 'sha'], real: true, pulls: true },
   'preview-down': { args: ['preview', 'down'], needs: ['pr'], real: true, pulls: true },
   'preview-sweep': { args: ['preview', 'sweep'], real: true, pulls: true },
   'preview-list': { args: ['preview', 'list'] },
@@ -182,12 +182,12 @@ export async function runRequest(text: string | undefined, o: { repo?: string; s
   // `before` tells Thanos whether the portal still has what this job started from, so nothing newer is written over.
   const { infrastructure = null, deployment = null, cicdJob = null, previews = {} } = request.records;
   const each = Object.fromEntries(Object.entries(previews).map(([k, p]) => [k, { infrastructure: p.infrastructure ?? null, deployment: p.deployment ?? null }]));
-  const about = { action: request.action, product: request.product, environment: request.records.environment.environment, before: { infrastructure, deployment, cicdJob, ...(request.pulls ? { previews: each } : {}) } };
+  const about = { action: request.action, product: request.product, environment: request.records.environment.environment, account: request.records.environment.account, before: { infrastructure, deployment, cicdJob, ...(request.pulls ? { previews: each } : {}) } };
   // In place before anything starts, so a job that is stopped halfway does not look finished.
   save({ ok: false, ...about, reason: 'the job stopped before the command ended' });
   await writeRecords(o.stateDir, request);
   // Arguments go to the program as they are; there is no shell between.
-  const r = await (o.exec ?? run)(process.execPath, [CLI, ...request.args, '--state-dir', o.stateDir], { timeoutMs: 85 * 60_000 });
+  const r = await (o.exec ?? run)(process.execPath, [CLI, ...request.args, '--state-dir', o.stateDir], { timeoutMs: 85 * 60_000, env: { ...process.env, BCL_FLEET_JOB: '1' } });
   save({ ok: r.code === 0, ...about, exitCode: r.code, output: parsed(scrub(r.stdout)) ?? scrub(r.stdout).slice(-20_000), ...(r.code === 0 ? {} : { reason: scrub(r.stderr).trim().slice(-4_000) || 'the command failed and gave no reason' }) });
   return r.code;
 }

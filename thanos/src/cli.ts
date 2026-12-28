@@ -14,7 +14,7 @@
 //   node thanos/cli.ts turn show --product <id>
 //   node thanos/cli.ts turn release --product <id> --pr <n> --sha <40 hex>      (QA has finished with this version)
 //   node thanos/cli.ts preview config --product <id> [--enable | --disable] [--max <n>] [--max-age-hours <n>]      (off by default)
-//   node thanos/cli.ts preview up --product <id> --pr <n> --sha <40 hex> [--build-dir <dir> | --image <image>] [--repo <owner/repo>] [--allow-real-cloud]
+//   node thanos/cli.ts preview up --product <id> --pr <n> --sha <40 hex> [--build-dir <dir> | --image <image>] [--wait-minutes <n>] [--repo <owner/repo>] [--allow-real-cloud]
 //   node thanos/cli.ts preview sync --product <id> --repo <owner/repo> [--allow-real-cloud]      (a preview for each open pull request with a finished build; closed and aged ones are removed)
 //   node thanos/cli.ts preview list|down|sweep --product <id> [--pr <n>] [--repo <owner/repo>] [--allow-real-cloud]
 //   node thanos/cli.ts deployment --product <id> [--refresh]      (--refresh first reads the record a CI/CD job wrote)
@@ -266,7 +266,7 @@ async function main(): Promise<number> {
     if (sub === 'list') { out(await listPreviews(stateDir, env)); return 0; }
     if (sub === 'up') {
       const [pr, sha] = [Number(need('pr')), need('sha')];
-      return report(await previewUp({ stateDir, env, pr, sha, buildDir: flag('build-dir') ? resolve(flag('build-dir')!) : undefined, image: flag('image'), allowRealCloud, superseded: repo ? () => pullMovedOn(repo, pr, sha) : undefined }));
+      return report(await previewUp({ stateDir, env, pr, sha, buildDir: flag('build-dir') ? resolve(flag('build-dir')!) : undefined, image: flag('image'), allowRealCloud, waitMinutes: minutes('wait-minutes', 60, 0), superseded: repo ? () => pullMovedOn(repo, pr, sha) : undefined }));
     }
     if (sub === 'down') { const pr = Number(need('pr')); await previewDown({ stateDir, env, pr, allowRealCloud }); out({ removed: pr }); return 0; }
     if (sub === 'sweep') {

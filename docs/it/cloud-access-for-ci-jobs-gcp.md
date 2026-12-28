@@ -1,18 +1,19 @@
 # Let Thanos's GitHub jobs into a Google Cloud project
 
-**For:** an owner of the Google Cloud project. **Once per project;** only step 5 is for each product.
+**For:** an owner of the Google Cloud project. **Once per project;** a new product needs nothing here.
 **State:** a draft. **Not tried in a real project yet.** The commands were checked against the help of gcloud 594, not run. The design is in
 [agent-ci-jobs.md](../agent-ci-jobs.md); what could not be checked is at the end.
 
 A GitHub job gets access for one hour by showing who it is. No key is made or stored.
 
-**Use a project for the products only, not the factory's.** Thanos creates service accounts and acts as them, so in a project that holds the factory he
-could act as the factory.
+## 1. A project for the products, and three values
 
-## 1. Fill in three values
+**Not the factory's project.** Thanos creates service accounts and acts as them, so in the factory's project he could act as the factory.
 
 ```sh
-PROJECT=<project id>
+PROJECT=<a new project id>
+gcloud projects create "$PROJECT" --name "Products"                              # add --organization or --folder when you use them
+gcloud billing projects link "$PROJECT" --billing-account <BILLING ACCOUNT ID>    # gcloud billing accounts list
 ORG_ID=<number of your GitHub organization>     # the id in https://api.github.com/orgs/<ORGANIZATION>
 THANOS_ID=<number of your Thanos on GitHub>     # the id in https://api.github.com/users/<THANOS-APP>%5Bbot%5D
 NUMBER=$(gcloud projects describe "$PROJECT" --format='value(projectNumber)'); echo "$NUMBER"
@@ -25,9 +26,17 @@ product, "Google Cloud project number".
 
 ```sh
 gcloud services enable iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com cloudresourcemanager.googleapis.com \
-  serviceusage.googleapis.com cloudbuild.googleapis.com compute.googleapis.com --project "$PROJECT"
+  serviceusage.googleapis.com cloudbuild.googleapis.com compute.googleapis.com servicenetworking.googleapis.com vpcaccess.googleapis.com \
+  sqladmin.googleapis.com secretmanager.googleapis.com artifactregistry.googleapis.com run.googleapis.com storage.googleapis.com --project "$PROJECT"
 gcloud compute networks describe default --project "$PROJECT" --format='value(name)'   # must say: default
+gcloud compute addresses create bcl-fleet-services --global --purpose VPC_PEERING --prefix-length 16 --network default --project "$PROJECT"
+gcloud services vpc-peerings connect --service servicenetworking.googleapis.com --ranges bcl-fleet-services --network default --project "$PROJECT"
+gcloud projects remove-iam-policy-binding "$PROJECT" --role roles/editor --format=none \
+  --member "serviceAccount:$NUMBER-compute@developer.gserviceaccount.com"               # an error that there is none is fine
 ```
+
+The two network commands make the one private connection through which every product of the project reaches its database. The last one takes
+Google's default account its wide rights, because Thanos can act as any account of the project.
 
 ## 3. Tell Google to accept GitHub's word
 
@@ -59,14 +68,26 @@ gcloud projects add-iam-policy-binding "$PROJECT" --member "serviceAccount:$SA" 
   --condition-from-file only-two-roles.yaml --format=none
 ```
 
-The names `bcl-fleet-jobs` and `github` are fixed; the fleet looks for them. The last command lets Thanos give an app access to its
-database and a build its log, and no other role on the project. An organization that allows no public services (domain restricted sharing) has to except this
+The names `bcl-fleet-jobs` and `github` are fixed; the fleet looks for them. The last command lets Thanos himself give
+only two roles on the project: an app access to its database, and a build its log. It is no wall around him: he can act as any other account of the project,
+so keep accounts with more rights out of it. An organization that allows no public services (domain restricted sharing) has to except this
 project, because a product's website is public.
 
-## 5. For each product: connect its repository to Cloud Build
+## 5. Connect the GitHub organization to Cloud Build
 
-In the Google Cloud console: Cloud Build, Triggers, region **global**, **Connect repository**, GitHub (Cloud Build GitHub App), choose the repository, and
-make no trigger. It needs an admin of the repository. Without it Thanos's `cicd-create` says that the repository must be connected.
+```sh
+REGION=<the region of your products, such as us-central1>
+gcloud projects add-iam-policy-binding "$PROJECT" --role roles/secretmanager.admin --condition=None --format=none \
+  --member "serviceAccount:service-$NUMBER@gcp-sa-cloudbuild.iam.gserviceaccount.com"
+gcloud builds connections create github bcl-fleet --region "$REGION" --project "$PROJECT"     # open the address it prints and authorize
+gcloud builds connections describe bcl-fleet --region "$REGION" --project "$PROJECT"          # open the second address and install the app
+gcloud builds connections add-iam-policy-binding bcl-fleet --region "$REGION" --project "$PROJECT" \
+  --member "serviceAccount:$SA" --role roles/cloudbuild.connectionAdmin
+```
+
+Authorize with a GitHub account of the team, not of one person, that may administer the organization's repositories. Install the app for **all repositories**; with
+chosen ones, somebody adds each new product's repository to the app. Run `describe` again: it must say `COMPLETE`. From then on Thanos links each
+product's repository himself. Do this once for each region the products use. The name `bcl-fleet` is fixed.
 
 ## 6. Check it
 
@@ -81,9 +102,13 @@ make no trigger. It needs an admin of the repository. Without it Thanos's `cicd-
 ## What could not be checked
 
 Google's pages could not be opened from where this was written. Search results of them say: a project number is needed, not the ID; `google.subject` has at
-most 127 characters; GitHub needs a condition; an access token lasts one hour; limits on granting roles work as in step 4; and a repository is connected
-in the console. Not confirmed by them:
+most 127 characters; GitHub needs a condition; an access token lasts one hour; limits on granting roles work as in step 4; and one connection
+serves many repositories, each linked by a command. Not confirmed by them:
 
 - that these roles are enough. They were chosen from what Thanos's Terraform and commands create. A missing one shows as "permission denied" with its name in the job's output
+- that Google refuses a second private connection in a network, which is why there is one for all
 - the value of `actor_id` when an app starts a job, and the form of `job_workflow_ref` for a tag
+- that the role on the connection alone is enough to link a repository, and that builds of pull requests there still name the number of the pull request
+  (`_PR_NUMBER`), without which no preview is made
+- that Cloud Build's own account needs the role in step 5, which it uses to keep the connection's token
 - that GitHub's machines have `gcloud`. The job prints its version, and stops when it is missing

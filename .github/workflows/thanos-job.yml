@@ -88,6 +88,7 @@ jobs:
           echo "::add-mask::$token"
           echo "CLOUDSDK_AUTH_ACCESS_TOKEN=$token" >> "$GITHUB_ENV"
           echo "GOOGLE_OAUTH_ACCESS_TOKEN=$token" >> "$GITHUB_ENV"
+          echo "BCL_ACCESS_UNTIL=$(date -u -d '+58 minutes' +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
       - name: Run the command
         run: node fleet/thanos/agent-job.ts run --state-dir "$RUNNER_TEMP/state" --out "$RUNNER_TEMP/out"
       - name: Add the records

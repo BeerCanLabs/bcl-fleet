@@ -31,7 +31,7 @@ class ThanosJobsTest(unittest.TestCase):
 
     def finished(self, left, **run):
         run_id = self.fake.add(**run)
-        self.fake.left[run_id] = {"ok": True, "product": "notes", "environment": "test", "action": "apply", "output": {"x": 1}, "before": {"infrastructure": INFRA, "deployment": None, "cicdJob": None}, **left}
+        self.fake.left[run_id] = {"ok": True, "product": "notes", "environment": "test", "action": "apply", "output": {"x": 1}, "account": ENV["account"], "before": {"infrastructure": INFRA, "deployment": None, "cicdJob": None}, **left}
         return run_id
 
     def test_starts_the_approved_workflow_with_the_portals_records_unchanged(self):
@@ -141,10 +141,12 @@ class ThanosJobsTest(unittest.TestCase):
         self.assertTrue(self.ask(START, action="check")["ok"])
 
     def test_only_a_run_of_the_fleets_workflow_on_the_default_branch_is_believed(self):
-        for over in ({"path": ".github/workflows/test.yml"}, {"head_branch": "feature"}, {"event": "push"}):
+        for over in ({"path": ".github/workflows/test.yml"}, {"head_branch": "feature"}, {"event": "push"}, {"actor": {"id": 7, "type": "User"}}, {"actor": {"id": 8, "type": "Bot", "login": "github-actions[bot]"}}):
             out = self.ask(RESULT, run_id=self.finished({"records": {"infrastructure": {"x": 1}}}, **over))
             self.assertEqual(out["error"], "other_run", over)
         self.assertEqual(self.ask(RESULT, run_id=self.finished({"product": "shop"}))["error"], "other_run")
+        # A job that worked in an account of whoever started it.
+        self.assertEqual(self.ask(RESULT, run_id=self.finished({"account": "999999999999", "action": "destroy", "records": {"infrastructure": None}}))["error"], "other_run")
         self.assertEqual(self.fake.sent("PUT", "/"), [])
 
     def test_a_job_that_runs_or_left_nothing_is_no_success(self):

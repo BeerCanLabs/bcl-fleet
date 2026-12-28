@@ -99,6 +99,8 @@ export interface PreviewUpInput extends PreviewInput {
   /** local: the build directory. aws: the image; default: the checked build of this commit in the product's image store. */
   buildDir?: string;
   image?: string;
+  /** How long to wait while an earlier commit of the same pull request is being deployed. */
+  waitMinutes?: number;
   superseded?: () => Promise<string | undefined>;
 }
 
@@ -106,10 +108,10 @@ export interface PreviewUpInput extends PreviewInput {
  * The image Cloud Build made of this commit of this pull request, by digest. Only Cloud Build's own record is believed: the
  * job that runs a pull request's code can write to its image store, but not to that record.
  */
-async function pullBuildImage(env: EnvironmentRecord, pr: number, sha: string, exec: Exec): Promise<string> {
+async function pullBuildImage(env: EnvironmentRecord, region: string, pr: number, sha: string, exec: Exec): Promise<string> {
   const c = await resolveCredentialAsync('gcp', env.credentialRef);
   if (!c.ok && c.via === 'keymaster') throw new Error(c.reason);
-  const g = (args: string[]) => exec('gcloud', [...args, '--region', 'global', '--project', env.account, '--format=json', ...c.args], { env: credentialChildEnv(c) });
+  const g = (args: string[]) => exec('gcloud', [...args, '--region', region, '--project', env.account, '--format=json', ...c.args], { env: credentialChildEnv(c) });
   const name = cicdNames(env).gcpPullTrigger;
   const t = await g(['builds', 'triggers', 'describe', name]);
   let trigger: { id?: string } | undefined;
@@ -154,7 +156,7 @@ export async function previewUp(input: PreviewUpInput, exec: Exec = run): Promis
   allowed(env, allowRealCloud, 'create');
   await assertMayCreate(stateDir, env);
   if (!infraUsable(await readInfra(stateDir, env.product, env.environment))) throw new Error(`the main environment ${env.product}/${env.environment} is not created; previews are counted there`);
-  const image = env.cloud === 'local' ? undefined : input.image ?? await (env.cloud === 'aws' ? storedImage(env, sha, exec) : pullBuildImage(env, pr, sha, exec));
+  const image = env.cloud === 'local' ? undefined : input.image ?? await (env.cloud === 'aws' ? storedImage(env, sha, exec) : pullBuildImage(env, (await readCicdJob(stateDir, env.product))?.triggerRegion ?? 'global', pr, sha, exec));
 
   // Asked before anything is made, which takes a while and costs money.
   const why = await input.superseded?.();
@@ -175,7 +177,7 @@ export async function previewUp(input: PreviewUpInput, exec: Exec = run): Promis
   const infra = await readInfra(stateDir, preview.product, preview.environment);
   if (!infra || (infra.status ?? 'ready') !== 'ready') await apply(stateDir, preview, { allowRealCloud }, exec);
   // A turn in the preview's own environment keeps two commits of one pull request from deploying at once.
-  const r = await deployInTurn({ stateDir, env: preview, sha, pr, buildDir: input.buildDir, image, allowRealCloud }, { waitMinutes: 60, testMinutes: 60, superseded: input.superseded }, exec);
+  const r = await deployInTurn({ stateDir, env: preview, sha, pr, buildDir: input.buildDir, image, allowRealCloud }, { waitMinutes: input.waitMinutes ?? 60, testMinutes: 60, superseded: input.superseded }, exec);
   if ('record' in r) return r.record;
   throw new (r.notDeployed === 'superseded' ? NotNow : Error)('not deployed: ' + r.reason);
 }
