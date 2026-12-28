@@ -71,6 +71,6 @@ export function parentProductInitiative(opts: {
   const draft = opts.drafts?.current(opts.productId);
   if (!draft?.initiative) return null;
   const child = draft.maps.find((map) => draftMapId(map.epicNumber) === opts.mapId);
-  if (!child) return null;
+  if (!child || child.kept) return null;
   return catalogFromDraft('initiative', draft);
 }

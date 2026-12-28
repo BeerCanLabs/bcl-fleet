@@ -18,7 +18,7 @@ import { DraftStore } from '../src/intake/drafts.ts';
 import { ArchieRunStore } from '../src/intake/archie-runs.ts';
 import { MapRevisionStore } from '../src/maps/revisions.ts';
 import { MapCommentStore } from '../src/maps/comments.ts';
-import { ArchieRevisionStore } from '../src/intake/archie-revisions.ts';
+import { ArchieRevisionStore, revisedEpicFor } from '../src/intake/archie-revisions.ts';
 import { archieAgentIdFromEnv } from '../src/intake/factory-archie.ts';
 import { intentMapFromResult } from '../src/intake/archie-result.ts';
 import { freePort } from './helpers/free-port.ts';
@@ -593,4 +593,12 @@ test('review #133 follow-up: a run the factory refuses to show (403) fails the r
     sent = await sendToArchie(p.base, cookie);
     assert.equal(sent.status, 202, 'the comments can be sent again');
   } finally { await closeAll(p.app, ff.server); }
+});
+
+test('a revised map is found by its epic, not by a number only the portal gave it', () => {
+  const map = (id: string, number?: number) => ({ epic: { id, title: id, ...(number ? { number } : {}) } });
+  const answer = (...maps: Array<ReturnType<typeof map>>) => ({ initiative: null, epics: maps.map((json, i) => ({ mapId: `epic-${i + 1}`, epicNumber: i + 1, json })) });
+  assert.equal((revisedEpicFor(answer(map('share'), map('print')), 'epic-7', map('print'))?.json.epic as { id: string }).id, 'print');
+  assert.equal(revisedEpicFor(answer(map('other', 2), map('more', 3)), 'epic-2', map('print')), null, 'issue 2 is another epic');
+  assert.equal((revisedEpicFor(answer(map('renamed', 2), map('more', 3)), 'epic-2', map('print', 2))?.json.epic as { id: string }).id, 'renamed');
 });

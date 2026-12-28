@@ -13,7 +13,7 @@ import { MapLockStore, type MapLock } from './lock.ts';
 import { MapRevisionStore, RevisionError, revisionMap, type MapRevision } from './revisions.ts';
 
 /**
- * The stored epic map id for an epic on an initiative map Archie returned, when the epic's epic_map names
+ * For drafts from before their links were kept: the stored epic map id for an epic on an initiative map Archie returned, when the epic's epic_map names
  * a file other than the stored id. Matches Archie's epic_map name, then epic number, then position.
  */
 function linkedEpicMapId(
@@ -185,8 +185,13 @@ export function renderPortalMap(opts: {
   if (map.kind === 'initiative-map') {
     const epicHrefs: Record<string, string> = {};
     const raw = data as { epics?: Array<{ id?: string; epic_map?: string; number?: number }> };
+    const known = opts.drafts?.current(opts.productId)?.links;
     for (const epic of raw.epics ?? []) {
       if (!epic.id) continue;
+      if (known) {
+        if (known[epic.id]) epicHrefs[epic.id] = `/ui/products/${opts.productId}/maps/${known[epic.id]}`;
+        continue;
+      }
       let child = String(epic.epic_map ?? '').replace(/\.json$/i, '') || (epic.number ? `epic-${epic.number}` : '');
       if (!child) continue;
       if (!resolveProductMap({ productId: opts.productId, mapId: child, drafts: opts.drafts })) {

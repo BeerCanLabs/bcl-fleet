@@ -124,10 +124,8 @@ the portal reads the intent map from the result and checks it:
 A valid map is stored as a draft revision for the product, published by Archie, with the factory run id.
 Each epic map is stored as a map revision the owner can review at `/ui/products/:id/maps/epic-<n>`,
 and the initiative map, when there is one, at `/ui/products/:id/maps/initiative`. The stored maps are
-Archie's maps as returned, unchanged. Epics on an initiative map link to their epic maps: when an epic's
-`epic_map` names a file that is not one of the stored epic map ids, the portal finds that epic's stored
-epic map by Archie's `epic_map` name, by epic number or by position, and links to it when the page is
-drawn, without rewriting the stored map. A new map from Archie for an epic map that already has revisions is stored as
+Archie's maps as returned, unchanged. Which epic map each epic of an initiative map links to is settled when Archie
+answers and kept with the draft ("A product's next maps" below). A new map from Archie for an epic map that already has revisions is stored as
 the next revision of that map, unless that map is locked by approval; then the portal records that the map
 is locked and does not change it. When every map in Archie's intent map is locked, no new draft revision is
 published. A session that did not publish a draft shows the product's latest draft marked as an earlier draft
@@ -188,6 +186,20 @@ uses it.
 The test product for the GA acceptance test is defined in [ga-test-product/PRD.md](ga-test-product/PRD.md):
 Pantry List, a small database-backed website a person can use. It is not built in this repo.
 
+### A product's next maps
+
+A map is made before its epic has an issue, so Archie leaves `epic.number` out until there is one, and gives every epic an
+`epic.id` that says what it is about. The id says which epic a map is of. The portal keeps each map under a number:
+
+1. the one the same epic had before, by its id, while its map is on the product's list, or by its issue, unless that map is
+   approved under another id;
+2. else the epic's own number, unless a map of another epic has it;
+3. else the first number that was never used.
+
+An approved map is never changed or dropped. It stays on the product's list, as it was approved, whatever later PRDs bring.
+Maps nobody approved make way for new ones and stay in the draft history. Which epic map each epic of an initiative map means
+is settled when Archie answers, by the names he used, and kept with the draft.
+
 ## 6. Sending comments to Archie revises the map with Archie
 
 **Intent.** The team reviews Archie's draft map and leaves comments on its epics, slices, demos and
@@ -240,12 +252,12 @@ published the revised map.
 **Archie's revised map becomes the next revision.** When a team member opens the map page, or reads the
 product's maps, the portal refreshes an unfinished revision request from `GET /api/v1/runs/:id` with the
 reader's factory authorization. When the run is `DONE`, the portal reads the intent map from the result the
-way section 3 does and checks it. It then picks the revised map for this map id: the returned epic map whose epic number is the map id's
-number (`epic-<n>`). When no returned epic map has that number, it uses the only returned epic map, if there
-is one and the reply has no initiative map, only when that epic map does not name a different epic. It names a
-different epic when its epic number differs from the map id's number, or, when it has no epic number, when its
-epic id differs from the stored map's epic id. A returned epic map that names a different epic is not stored.
-When the map cannot be identified either way (no epic number and no epic id to compare), the only returned
+way section 3 does and checks it. It then picks the revised map for this map id: the returned epic map with the stored
+map's epic id. When none has it, it takes the one whose epic number is the map id's number (`epic-<n>`), unless that number is
+only the portal's because the stored map has none; else the only returned epic map, when the reply has no initiative map and
+that map does not name a different epic. It names a different epic when its epic number differs from the map id's number, or,
+when it has no epic number, when its epic id differs from the stored map's. A map of a different epic is not stored. When the
+map cannot be identified either way (no epic number and no epic id to compare), the only returned
 epic map is taken as this epic's revision. The revised
 map is stored unchanged as the next revision of that map, published by Archie, with a summary that names the
 factory run. The comments that were sent are marked sent. A finished run is stored once, even when several
