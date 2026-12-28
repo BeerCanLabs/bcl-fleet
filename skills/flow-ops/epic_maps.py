@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 
+import fleet_portal
 from fleet_github import GateReadError, may_write, read, read_all, read_file, rec, records, segment, text
 from fleet_issues import digest, labels_of, last_labelled, read_issue, trusted
 from fleet_markers import format_marker, is_int, one_line, read_marker, with_marker
@@ -12,6 +13,7 @@ from fleet_write import comment
 HANDED, SHOWN = "fleet-epic-map", "fleet-epic-map-shown"
 APPROVED = "epic-map:approved"
 OPEN, CLOSE = "```json\n", "\n```"
+PORTAL_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 
 
 def view(data, number=None) -> dict:
@@ -125,6 +127,11 @@ def hand_over(repo: str, epic: int, data, part=1, parts=1, replaces=None) -> dic
     return {"version": int(version), **({"part": part, "parts": parts} if parts > 1 else {}), **comment(repo, epic, with_marker(said, format_marker(HANDED, record)))}
 
 
+def _portal(mark: dict) -> dict | None:
+    ids = rec(mark.get("portal"))
+    return {"product": ids["product"], "map": ids["map"]} if all(isinstance(ids.get(k), str) and PORTAL_ID.fullmatch(ids[k]) for k in ("product", "map")) else None
+
+
 def _posted(repo: str, epic: int) -> list[tuple[dict, str]]:
     """(record, text) of every map or part of one that was handed over here, newest first."""
     out = []
@@ -154,19 +161,25 @@ def _earlier(repo: str, epic: int, version: int, parts: int, posted) -> list[dic
     return out
 
 
-def handed(repo: str, epic: int, needed: bool = True) -> tuple[dict, dict] | None:
-    """(shape, data) of the last map handed over on this epic."""
+def handed(repo: str, epic: int, needed: bool = True) -> tuple[dict, dict, dict | None] | None:
+    """(shape, data, ids in the portal) of the last map handed over on this epic. One from the portal is read there, and only when it is needed.
+    It was drawn before its epic had an issue, so the epic it is saved for decides and not a number on it."""
     posted = _posted(repo, epic)
     if not posted:
         if needed:
             raise GateReadError("map_not_handed_over", f"nobody handed a map over on {repo}#{epic}. Archie does that with plan_ops_hand_over_map.")
         return None
     mark, said = posted[0]
+    if ids := _portal(mark):
+        if not needed:
+            return None
+        data = approved_map(ids)
+        return view({**data, "epic": {**rec(data.get("epic")), "number": epic}}, epic), data, ids
     parts = mark["parts"] if is_int(mark.get("parts")) else 1
     if parts > 1 and mark.get("part") != parts:
         raise GateReadError("map_not_handed_over", f"the last map on {repo}#{epic} is not complete: part {mark.get('part')} of {parts} came last")
     data = _join([*_earlier(repo, epic, mark.get("version"), parts, posted[1:]), _data(mark, said)]) if parts > 1 else _data(mark, said)
-    return view(data, epic), data
+    return view(data, epic), data, None
 
 
 def known(repo: str, epic: int) -> tuple[list[dict], set[str]]:
@@ -176,10 +189,68 @@ def known(repo: str, epic: int) -> tuple[list[dict], set[str]]:
         parts = mark["parts"] if is_int(mark.get("parts")) else 1
         if mark.get("part", 1) == parts:
             try:
-                maps.append(_join([*_earlier(repo, epic, mark.get("version"), parts, posted[n + 1:]), _data(mark, said)]) if parts > 1 else _data(mark, said))
+                maps.append(approved_map(ids) if (ids := _portal(mark)) else _join([*_earlier(repo, epic, mark.get("version"), parts, posted[n + 1:]), _data(mark, said)]) if parts > 1 else _data(mark, said))
             except GateReadError:
                 continue
     return maps, {text(m.get("replaces")) for m, _ in posted[:1]}
+
+
+# --- the approval in the Product Portal ---------------------------------------------------------------------------
+
+def portal_ids(product, map_id) -> dict | None:
+    if product is None and map_id is None:
+        return None
+    if not all(isinstance(v, str) and PORTAL_ID.fullmatch(v) for v in (product, map_id)):
+        raise GateReadError("input_invalid", "the product's id and the map's id in the portal are given together, each in lowercase letters, digits and dashes, for example epic-3")
+    return {"product": product, "map": map_id}
+
+
+def from_portal(repo: str, epic: int) -> dict | None:
+    """The ids of the map that was saved from the portal last. They only say where to ask; the portal says whether it is approved."""
+    return next((ids for mark, _ in _posted(repo, epic) if (ids := _portal(mark))), None)
+
+
+def as_data(said: str) -> dict | None:
+    """The data of a map file. None for YAML that is not also JSON: a skill has no reader for that."""
+    try:
+        return rec(json.loads(said)) or None
+    except (ValueError, RecursionError):
+        return None
+
+
+def approved_map(ids: dict) -> dict:
+    """The map the team approved in the Product Portal, as it is there now. Raises unless it is approved. Every doubt is a no."""
+    product, map_id = ids["product"], ids["map"]
+    no = lambda why: GateReadError("epic_unapproved", f"{why.rstrip('.')}.")  # noqa: E731
+    try:
+        status, got = fleet_portal.call("GET", f"/api/products/{product}/map-approvals/{map_id}")
+    except fleet_portal.PortalError as err:
+        raise GateReadError(err.error, err.reason) from None
+    got = rec(got)
+    if status == 404:
+        raise no(f"The Product Portal has no map {map_id} of the product {product}. Only a map drawn there can be approved there")
+    if status != 200:
+        raise no(f"The Product Portal answered {status} on the map {map_id}")
+    if got.get("approved") is not True or got.get("map") != map_id or got.get("productId") != product:
+        raise no(f"The Product Portal does not say that the map {map_id} is approved: {str(got.get('reason') or 'nobody approved it')[:300]}")
+    if not rec(got.get("data")):
+        raise no("The Product Portal does not give the approved map (data). It has to be updated")
+    return got["data"]
+
+
+def same_map(a: dict | None, b: dict | None) -> bool:
+    """Whether two maps say the same. Only the approval field, which writes the approval down, may differ, as for the Ready check."""
+    plain = lambda m: json.dumps({k: v for k, v in m.items() if k != "approval"}, sort_keys=True)  # noqa: E731
+    return bool(a) and bool(b) and plain(a) == plain(b)
+
+
+def note_portal(repo: str, epic: int, ids: dict) -> None:
+    """Writes on the epic which map of the portal is its map, for Flo's and Archie's later runs."""
+    approved_map(ids)
+    posted = _posted(repo, epic)
+    if not posted or _portal(posted[0][0]) != ids:
+        said = f"The map of this epic is `{ids['map']}` of the product `{ids['product']}`, approved in the Product Portal. Flo saves it in the repo."
+        comment(repo, epic, with_marker(said, format_marker(HANDED, {"v": 1, "epic": epic, "portal": ids})))
 
 
 # --- the map on the default branch, and its approval ----------------------------------------------------------------

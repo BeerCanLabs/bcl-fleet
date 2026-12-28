@@ -139,11 +139,15 @@ less than guaranteeing that parallel workers cannot invent divergent names for t
 ## Showing it on the epic issue
 <!-- rule-for: flow, archie -->
 
-On a factory Archie hands the map over on the epic (`plan_ops_hand_over_map`), and Flo saves it at
-`docs/epic-maps/epic-<number>.json` (`.yaml` for an `epic-map-v1`) through a pull request, reviewed like any other
-(`flow_ops_save_map`). After the merge she shows it with `flow_ops_show_map`: a comment with the table, a diagram that
-GitHub draws, and a link to the file at that commit. No SVG or table is committed there. The same tool keeps the label
-true and takes an approval of an earlier version off.
+On a factory Flo saves the map through a pull request, reviewed like any other (`flow_ops_save_map`):
+
+- An intent map (`epic-map-v3`) after the team approved it in the Product Portal, at `docs/epic-maps/epic-<number>.json`.
+  Her tool reads the approved map there by its ids and writes the ids on the epic. Archie does not hand it over on GitHub.
+- An `epic-map-v1` as Archie hands it over on the epic (`plan_ops_hand_over_map`), at `docs/epic-maps/epic-<number>.yaml`.
+
+After the merge she shows it with `flow_ops_show_map`: a comment with the table, a diagram that GitHub draws, and a link to
+the file at that commit. No SVG or table is committed there. For an `epic-map-v1` the same tool keeps the label true and
+takes an approval of an earlier version off.
 
 Elsewhere Flo posts one comment on the epic issue that embeds the picture and links the table:
 

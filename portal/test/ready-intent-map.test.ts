@@ -40,9 +40,10 @@ async function portal(map: unknown = v3(), dataDir?: string) {
   const revisions = new MapRevisionStore({ dataDir });
   const revToken = 'rev-test-credential-0123456789abcdef';
   const flowToken = 'flow-test-credential-0123456789abcdef';
+  const archieToken = 'archie-test-credential-0123456789abcdef';
   const server = createPortal({
     registry, drafts, locks, revisions, configs: new InMemoryConfigStore(), apps: [], inspector: unconfiguredInspector,
-    actor: () => 'tester', agentCredentials: new AgentCredentials(`rev=${revToken}\nflow=${flowToken}`),
+    actor: () => 'tester', agentCredentials: new AgentCredentials(`rev=${revToken}\nflow=${flowToken}\narchie=${archieToken}`),
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -58,7 +59,7 @@ async function portal(map: unknown = v3(), dataDir?: string) {
     method: 'PUT', headers: { authorization: `Bearer ${revToken}` }, body: JSON.stringify({ outcome: 'pass_to_approval', text_sha256: hashTicketText(epicMd) }),
   })).status, 200);
   return {
-    locks, call, base, flowToken,
+    locks, call, base, flowToken, archieToken,
     close: () => server.close(),
     approveMap: async () => assert.equal((await call('POST', '/api/products/widget-shop/maps/epic-104/approve', {})).status, 201),
     /** The product owner signs the story in the portal, then Flo asks whether it is Ready. */
@@ -180,12 +181,12 @@ test('the agents can ask whether a map is approved, and why not', async () => {
   const ask = async (q = p, map = 'epic-104') => q.call('GET', `/api/products/widget-shop/map-approvals/${map}`);
   try {
     const before = await ask();
-    assert.deepEqual([before.status, before.body.approved, before.body.epicNumber], [200, false, 104]);
+    assert.deepEqual([before.status, before.body.approved, before.body.epicNumber, before.body.data], [200, false, 104, undefined]);
     assert.match(String(before.body.reason), /not approved this map/);
     assert.equal((await ask(p, 'epic-9')).status, 404);
     await p.approveMap();
     const { approvedAt, ...after } = (await ask()).body;
-    assert.deepEqual(after, { productId: 'widget-shop', map: 'epic-104', approved: true, revision: 1, contentHash: hashContent(v3()), epicNumber: 104, approvedBy: 'pat.po', role: 'product_owner' });
+    assert.deepEqual(after, { productId: 'widget-shop', map: 'epic-104', approved: true, revision: 1, contentHash: hashContent(v3()), epicNumber: 104, approvedBy: 'pat.po', role: 'product_owner', data: v3() });
     assert.ok(Date.parse(String(approvedAt)));
   } finally { p.close(); }
   const change = async (file: string, edit: (kept: any) => void, want: RegExp) => {
@@ -257,6 +258,55 @@ test('Flo\'s own tool gets the same answer: Ready with the approved map from the
     const newer = v3();
     newer.version += 1;
     assert.match((await floAsks(p, { 42: onMap }, file(newer))).out.stories![0]!.errors.join(), /epic map is not approved/);
+  } finally { p.close(); }
+});
+
+// ---- Archie's own tool (skills/plan-ops, plan_ops_save_story): it makes a story only for the approved map.
+
+const ARCHIE = `
+import json, sys, urllib.request, urllib.error
+given = json.load(sys.stdin)
+sys.path.insert(0, given["skill"])
+from unittest import mock
+import fleet_portal, plan_ops
+from tests.fake_hub import ARCHIE, REPO, EPIC, Hub, call
+def portal(method, path, body=None):
+    req = urllib.request.Request(given["base"] + path, method=method, headers={"Authorization": "Bearer " + given["token"]})
+    try:
+        with urllib.request.urlopen(req) as res:
+            return res.status, json.loads(res.read())
+    except urllib.error.HTTPError as err:
+        return err.code, json.loads(err.read())
+hub = Hub(ARCHIE)
+hub.files["docs/epic-maps/epic-%d.json" % EPIC] = given["map"]
+with mock.patch.object(fleet_portal, "call", portal):
+    out = call(hub, plan_ops.tools, "plan_ops_save_story", repo=REPO, epic=EPIC, key="k", title="T", text="x", product_id="widget-shop", map=given["id"])
+print(json.dumps(out))
+`;
+
+function archieAsks(p: { base: string; archieToken: string }, map: string, id = 'epic-104'): Promise<{ number?: number; error?: string; reason?: string }> {
+  return new Promise((done, fail) => {
+    const child = spawn('python3', ['-B', '-c', ARCHIE], { stdio: ['pipe', 'pipe', 'pipe'], timeout: 60_000 });
+    let said = '', wrong = '';
+    child.stdout.setEncoding('utf8').on('data', (d: string) => { said += d; });
+    child.stderr.setEncoding('utf8').on('data', (d: string) => { wrong += d; });
+    child.stdin.end(JSON.stringify({ skill: fileURLToPath(new URL('../../skills/plan-ops', import.meta.url)), base: p.base, token: p.archieToken, map, id }));
+    child.on('close', () => { if (said) done(JSON.parse(said)); else fail(new Error(wrong)); });
+  });
+}
+
+test('Archie\'s own tool makes a story only when the epic\'s map file is the map that was approved', async () => {
+  const map = { ...v3(), note: 'é € 😀 "' };
+  const p = await portal(map);
+  try {
+    const file = JSON.stringify(map, null, 2);
+    assert.match((await archieAsks(p, file)).reason!, /not approved this map/);
+    await p.approveMap();
+    assert.equal((await archieAsks(p, file)).number, 41, 'also when the map says another issue number');
+    assert.equal((await archieAsks(p, JSON.stringify({ ...map, approval: { required: true, state: 'approved' } }))).number, 41);
+    const other = await archieAsks(p, JSON.stringify({ ...map, version: map.version + 1 }));
+    assert.deepEqual([other.error, /is not the map epic-104 that was approved/.test(other.reason!)], ['epic_unapproved', true]);
+    assert.match((await archieAsks(p, file, 'epic-9')).reason!, /has no map epic-9/);
   } finally { p.close(); }
 });
 
