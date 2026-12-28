@@ -28,6 +28,8 @@ interface Opts {
   /** Rev's policy; by default as the install sets it. */
   revPolicy?: Record<string, unknown>;
   revPolicyStatus?: number;
+  /** GET /agents/:id/action-grants by agent; a factory without approved actions answers 404. A number is a status. */
+  actionGrants?: Record<string, unknown>;
   models?: Record<string, { status?: number; currentModel?: string | null; policyModel?: string; allowed?: string[] }>;
 }
 
@@ -97,6 +99,9 @@ async function fakeFactory(opts: Opts = {}) {
       if (id === `${company}-rev`) return json(opts.revPolicyStatus ?? 200, opts.revPolicy ?? { subagents: [`${company}-juror`], env: { SDLC_JUROR_ID: `${company}-juror` }, ...(o?.policyModel ? { currentModel: o.policyModel } : {}) });
       return json(200, o?.policyModel ? { currentModel: o.policyModel } : {});
     }
+    m = /^\/api\/v1\/agents\/([^/]+)\/action-grants$/.exec(url.pathname);
+    const grants = m && req.method === 'GET' ? opts.actionGrants?.[decodeURIComponent(m[1]!)] : undefined;
+    if (grants !== undefined) return typeof grants === 'number' ? json(grants, { error: 'refused' }) : json(200, grants);
     return json(404, { error: 'not_found' });
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -390,4 +395,23 @@ test('the setup data has each juror\'s model and price, and says when Rev may no
   await jurors({ helpersStatus: 403 }, is('not-checked', /^Not checked: the factory's helper list could not be read/));
   await jurors({ helpers: [] }, is('not-ready', /^Not ready: the juror helper acme-juror is not on the factory/));
   await jurors({ catalogStatus: 500 }, is('not-checked', /^Not checked: the factory's model list could not be read/));
+});
+
+test('an agent with actions nobody approved is not Ready, and the person who can approve them is named', async () => {
+  const view = (actions: Array<[string, string, boolean]>, over = {}) => ({ applies: true, systems: [{ system: 'github', allowed: true, actions: actions.map(([method, path, approved]) => ({ id: path, method, path, approved, hold: false })), ...over }] });
+  const fine = view([['GET', '/repos/{owner}/{repo}', true]]);
+  const all = (over: Record<string, unknown>) => ({ ...Object.fromEntries(ROLES.map((r) => [`acme-${r}`, fine])), ...over });
+  await run({ actionGrants: all({}) }, (r) => assert.equal(r.items.agents!.state, 'ready', r.items.agents!.detail));
+  await run({ actionGrants: all({ 'acme-cody': view([['GET', '/repos/{owner}/{repo}', true], ['POST', '/repos/{owner}/{repo}/pulls', false]]), 'acme-rev': view([]) }) }, (r) => {
+    assert.equal(r.items.agents!.state, 'not-ready', r.items.agents!.detail);
+    assert.match(r.items.agents!.detail, /Cody \(acme-cody\) attention: 1 action on github waits for approval, and the factory refuses it until then \(POST \/repos\/\{owner\}\/\{repo\}\/pulls\)/);
+    assert.match(r.items.agents!.detail, /Rev \(acme-rev\) attention: the factory refuses everything it does on github, reading included/);
+    assert.match(r.items.agents!.detail, /A factory admin who may set policy/);
+  });
+  // A system its policy does not allow is not asked for, and an answer that was refused is not a yes.
+  await run({ actionGrants: all({ 'acme-cody': view([['POST', '/x', false]], { allowed: false }) }) }, (r) => assert.equal(r.items.agents!.state, 'ready', r.items.agents!.detail));
+  await run({ actionGrants: all({ 'acme-cody': 403 }) }, (r) => {
+    assert.equal(r.items.agents!.state, 'not-checked', r.items.agents!.detail);
+    assert.match(r.items.agents!.detail, /could not read which of its actions are approved \(HTTP 403\)/);
+  });
 });

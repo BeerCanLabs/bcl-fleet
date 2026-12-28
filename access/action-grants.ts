@@ -1,0 +1,42 @@
+// What an agent may do at a connected system, as a factory with approved actions reports it
+// (GET /api/v1/agents/:id/action-grants, agent-factory TSK-722). There every call is refused unless a skill of the agent
+// declares it and a policy owner approved it. Shared by the installer and the portal's setup page. Reads only.
+
+export interface ActionGap {
+  system: string;
+  /** Declared by a skill and not approved yet, as "METHOD /path". */
+  waiting: string[];
+  /** No skill the agent has declares anything for this system, so it can do nothing there. */
+  nothingDeclared?: true;
+}
+
+export const actionGrantsPath = (agentId: string) => `/api/v1/agents/${encodeURIComponent(agentId)}/action-grants`;
+
+/** The systems the fleet's skills declare actions for. */
+const DECLARED_BY_SKILLS = ['github'];
+
+const rec = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {});
+
+/** What still stops the agent, for each system its policy allows; undefined when the answer cannot be understood. */
+export function actionGaps(body: unknown): ActionGap[] | undefined {
+  const view = rec(body);
+  if (view.applies === false) return [];
+  if (!Array.isArray(view.systems)) return undefined;
+  return view.systems.map(rec).filter((s) => s.allowed === true).flatMap((s) => {
+    const system = String(s.system);
+    const actions = Array.isArray(s.actions) ? s.actions.map(rec) : [];
+    const waiting = actions.filter((a) => a.approved !== true).map((a) => `${String(a.method)} ${String(a.path)}`);
+    if (waiting.length) return [{ system, waiting }];
+    return !actions.length && DECLARED_BY_SKILLS.includes(system) ? [{ system, waiting, nothingDeclared: true as const }] : [];
+  });
+}
+
+/** One gap in plain words, for a person who can close it. */
+export function actionGapText(gap: ActionGap): string {
+  if (gap.nothingDeclared) return `the factory refuses everything it does on ${gap.system}, reading included, because the skill versions it has declare nothing there; adopt the versions of this fleet release`;
+  const some = gap.waiting.slice(0, 3).join(', ');
+  const n = gap.waiting.length;
+  return `${n} ${n === 1 ? 'action' : 'actions'} on ${gap.system} ${n === 1 ? 'waits' : 'wait'} for approval, and the factory refuses ${n === 1 ? 'it' : 'them'} until then (${some}${n > 3 ? ` and ${n - 3} more` : ''})`;
+}
+
+export const WHO_APPROVES_ACTIONS = "a factory admin who may set policy (policy.set), in the agent's rules in the factory";

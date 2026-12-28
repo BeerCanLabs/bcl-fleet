@@ -1,5 +1,6 @@
 // Factory REST client. Every call uses the signed-in person's session. No cloud credentials.
 
+import { actionGaps, actionGrantsPath } from '../../access/action-grants.ts';
 import type { CatalogModel, LiveAgent, LiveApp, LiveState } from './types.ts';
 import { factoryGithubAppSecretNames } from './cloud.ts';
 
@@ -255,12 +256,15 @@ async function readAgentPresence(t: FactoryTransport, id: string): Promise<{ age
     if (!found) return { absent: list.status === 200 };
   }
   const recordBody = recR.status === 200 ? rec(recR.body) : { id };
-  const [pol, models, skills, soul] = await Promise.all([
+  const [pol, models, skills, soul, grants] = await Promise.all([
     t.request('GET', `/api/v1/agents/${encodeURIComponent(id)}/policy?include=revision`),
     t.request('GET', `/api/v1/agents/${encodeURIComponent(id)}/models`),
     t.request('GET', `/api/v1/agents/${encodeURIComponent(id)}/skills`),
     readSoul(t, id, recordBody),
+    t.request('GET', actionGrantsPath(id)),
   ]);
+  // 404: a factory without approved actions, where nothing waits.
+  const gaps = grants.status === 200 ? actionGaps(grants.body) ?? grants.status : grants.status === 404 ? undefined : grants.status;
   const agent: LiveAgent = {
     record: { id, name: typeof recordBody.name === 'string' ? recordBody.name : undefined, ...(soul !== undefined ? { soul } : {}) },
     policy: pol.status === 200 ? rec(pol.body) : {},
@@ -270,6 +274,7 @@ async function readAgentPresence(t: FactoryTransport, id: string): Promise<{ age
     // A real factory answers { agentId, adopted, requests, revoked, available }; the local fake answers { items }.
     skills: (Array.isArray(rec(skills.body).adopted) ? (rec(skills.body).adopted as unknown[]) : listOf(skills.body))
       .map((s) => ({ id: String(rec(s).id ?? rec(s).skillId ?? ''), version: String(rec(s).version ?? '') })).filter((s) => s.id),
+    ...(gaps !== undefined ? { actionGaps: gaps } : {}),
     ...(declaredSecretsOf(recordBody) ? { declaredSecrets: declaredSecretsOf(recordBody) } : {}),
   };
   return { agent, absent: false };

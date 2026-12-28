@@ -11,6 +11,7 @@ import type { Deadline, SharedReads } from './shared-reads.ts';
 import { agentListOf } from './installed-agent.ts';
 import { jurorsItem, jurorsNotChecked, type JurorsItem } from './juror-models.ts';
 import { orgAccessLabel, orgAccessNotChecked, type ReadinessItem } from './guided.ts';
+import { actionGaps, actionGapText, actionGrantsPath, WHO_APPROVES_ACTIONS } from '../../../access/action-grants.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
 import { HOW_TO_ADD_PERMISSIONS, holdsSetupPermission, REMOVE_SETUP_PERMISSION, REQUIRED_PERMISSIONS, missingPermissions } from '../github/identities.ts';
 import type { GitHubPermissions } from '../../../access/interface.ts';
@@ -516,6 +517,7 @@ export class FactoryReadiness {
     // Every read goes out at once: the catalog, and each agent's model.
     const catalogRead = call('/api/v1/models');
     const modelReads = new Map(ROLES.map(([role]) => [role, this.modelRead(this.pick(role, rows), rows, call)] as const));
+    const grantReads = new Map(ROLES.map(([role]) => { const p = this.pick(role, rows); return [role, p.ambiguous || !rows.some((x) => String(x.id ?? x.agentId ?? '') === p.id) ? null : call(actionGrantsPath(p.id!))] as const; }));
     const catalogAnswer = await catalogRead;
     let approved: string[] | undefined;
     let catalogProblem = '';
@@ -550,6 +552,12 @@ export class FactoryReadiness {
       else if (!model) { problems.push('no model'); unknownOnly = false; needs.add('model'); }
       else if (!approved) problems.push(`model ${model}, but ${catalogProblem}`);
       else if (!approved.includes(model)) { problems.push(`model ${model} is not an approved model in the factory catalog`); unknownOnly = false; needs.add('model'); }
+
+      // A factory that refuses what nobody approved: 404 where there is no such rule.
+      const grants = await grantReads.get(role);
+      const gaps = grants?.status === 200 ? actionGaps(grants.body) : grants?.status === 404 ? [] : undefined;
+      if (!gaps) problems.push(`could not read which of its actions are approved (${grants ? `HTTP ${grants.status}` : 'the factory did not answer'})`);
+      else if (gaps.length) { problems.push(`${gaps.map(actionGapText).join(', and ')}. ${WHO_APPROVES_ACTIONS[0]!.toUpperCase()}${WHO_APPROVES_ACTIONS.slice(1)} approves them`); unknownOnly = false; }
 
       if (!problems.length) results.push({ name, id, result: 'ok', reason: `state ${state}, model ${model}` });
       else results.push({ name, id, result: unknownOnly ? 'unknown' : 'attention', reason: problems.join('; ') });

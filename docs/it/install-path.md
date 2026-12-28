@@ -473,6 +473,21 @@ to add-ons. No token for agents is asked for, made or stored.
   `factory fleet upgrade`. `factory fleet status` shows what each agent has.
 - A run that started before the grant does not have it. The agent's next run does.
 
+### Each agent's approved actions
+
+A factory from agent-factory TSK-722 on refuses every call to a connected system, reading included, unless a skill of the
+agent declares it and a person approved it. The fleet's skills declare every GitHub call the agents make
+([skills/ACCESS.md](../../skills/ACCESS.md)). An older factory has no such rule and nothing here applies.
+
+- **Who approves.** Approving a skill adoption also approves the actions of that version, when the person may set policy
+  (`policy.set`). From anyone else they wait. The install approves nothing.
+- **What waits is said.** `install` and `upgrade` list it for each agent, `status` shows it under "Approved actions" and
+  exits 3, and the setup page is not Ready until it is done.
+- **Upgrade the fleet before the factory.** On its first start such a factory approves, once, what the agents' skills
+  already declare. Fleet releases before 0.19.0 declare nothing for GitHub, so their agents could do nothing there. If the
+  factory came first, run the fleet upgrade and approve the adoptions; until then the factory setting
+  `FACTORY_ENFORCE_DECLARED_ACTIONS=false` only records what it would refuse.
+
 ### Wake lists added by hand
 
 The install writes each agent's `wakeAgents` from the definition. When an upgrade would remove an entry the installer

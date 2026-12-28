@@ -1,3 +1,4 @@
+import { actionGapText, WHO_APPROVES_ACTIONS } from '../../access/action-grants.ts';
 import { THANOS_CLOUD_CREDENTIALS } from './definition.ts';
 // Planner: desired state from the definition and answers, compared with live factory state.
 // Pure: no I/O, no secrets.
@@ -213,6 +214,17 @@ export function planFleet(opts: {
           items.push({ op: 'needs', kind: 'credential', id, summary: `store Keymaster reference ${ref.name} for ${id} (${surfaceId})`, approver: 'person with credentials.agent.set', detail: { name: ref.name } });
         }
       }
+    }
+  }
+
+  for (const role of definition.roles) {
+    const id = ids[role.role]!;
+    const gaps = live.agents[id]?.actionGaps;
+    if (typeof gaps === 'number') checks.push({ id: 'actions', status: 'warn', detail: `could not confirm which actions of ${id} are approved (HTTP ${gaps})` });
+    // Versions this plan asks for bring their own actions; whoever approves the adoption and may set policy approves those too.
+    const adopts = writes.some((w) => w.kind === 'skill-adopt' && w.id === id);
+    for (const gap of Array.isArray(gaps) ? gaps : []) {
+      items.push({ op: 'needs', kind: 'action-approval', id, summary: `${id}: ${actionGapText(gap)}${adopts ? '. Approving the skill adoptions above approves their actions as well, when that person may set policy' : ''}`, approver: WHO_APPROVES_ACTIONS });
     }
   }
 

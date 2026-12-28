@@ -159,6 +159,8 @@ interface Agent {
 
 export class FakeFactory {
   readonly agents = new Map<string, Agent>();
+  /** What GET /agents/:id/action-grants answers for an agent; a factory without approved actions has none (404). */
+  actionGrants = new Map<string, unknown>();
   /** The approved systems; null when this person may not read them. */
   systems: string[] | null = ['github', 'models', 'discord', 'slack', 'teams', 'buzz'];
   readonly helpers = new Map<string, Record<string, unknown>>();
@@ -535,6 +537,8 @@ export class FakeFactory {
         return this.json(res, 200, { agentId: a.id, managed: true, settings: { soul: a.soul ?? '' }, changed: ['soul'] });
       }
     }
+    m = /^\/api\/v1\/agents\/([^/]+)\/action-grants$/.exec(path);
+    if (m && method === 'GET') return this.actionGrants.has(m[1]!) ? this.json(res, 200, this.actionGrants.get(m[1]!)) : this.json(res, 404, { error: 'not_found' });
     m = /^\/api\/v1\/agents\/([^/]+)\/policy$/.exec(path);
     if (m) {
       const a = this.agents.get(decodeURIComponent(m[1]!));

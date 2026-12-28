@@ -1,0 +1,52 @@
+// On a factory that refuses every action nobody approved (agent-factory TSK-722), install, upgrade and status say what
+// waits and who can approve it. Local factory fake; no real factory is asked.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { runFleet } from '../src/command.ts';
+import { installFleet } from '../../fleet/install.ts';
+import { actionGaps } from '../../access/action-grants.ts';
+import { captureIo, tempHome, withFactory } from './helpers.ts';
+
+const action = (method: string, path: string, approved: boolean) => ({ id: path, method, path, approved, hold: false });
+const github = (...actions: unknown[]) => ({ applies: true, systems: [{ system: 'github', allowed: true, actions }] });
+
+test('what waits is read from the factory\'s answer: only allowed systems, and a system for which nothing is declared', () => {
+  assert.deepEqual(actionGaps(github(action('GET', '/a', true))), []);
+  assert.deepEqual(actionGaps(github(action('GET', '/a', true), action('POST', '/b', false))), [{ system: 'github', waiting: ['POST /b'] }]);
+  assert.deepEqual(actionGaps(github()), [{ system: 'github', waiting: [], nothingDeclared: true }]);
+  assert.deepEqual(actionGaps({ applies: true, systems: [{ system: 'jira', allowed: false, actions: [action('GET', '/a', false)] }, { system: 'slack', allowed: true, actions: [] }] }), []);
+  assert.deepEqual(actionGaps({ applies: false }), []);
+  assert.equal(actionGaps({ error: 'x' }), undefined);
+});
+
+test('upgrade and status name the actions that wait and who can approve them; status exits 3', async () => {
+  await withFactory({ realKeymasterShapes: true }, async (f) => {
+    const home = tempHome();
+    const env = { BCL_FLEET_HOME: home, FACTORY_TOKEN: 'test-token', BCL_FACTORY_DEPLOYMENTS_DIR: join(home, 'no-deployments') };
+    const lines: string[] = [];
+    await installFleet({ factoryUrl: f.url, token: 'test-token', env, io: { say: (x) => lines.push(x), err: (x) => lines.push(x) } });
+    f.chooseModels();
+    for (const r of ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos']) f.grantApp(`acme-${r}`, ['acme/web'], []);
+    const run = async (...args: string[]) => { const io = captureIo(); const code = await runFleet([...args, '--url', f.url], io.io, { env }); return { code, out: io.stdout + io.stderr }; };
+
+    const before = await run('status');
+    assert.doesNotMatch(before.out, /Approved actions/, 'a factory without approved actions has nothing to say');
+
+    for (const id of f.agents.keys()) f.actionGrants.set(id, github(action('GET', '/repos/{owner}/{repo}', true)));
+    const fine = await run('status');
+    assert.equal(fine.code, before.code);
+    assert.match(fine.out, /ok +acme-cody\n/);
+
+    f.actionGrants.set('acme-cody', github(action('GET', '/repos/{owner}/{repo}', true), action('POST', '/repos/{owner}/{repo}/pulls', false)));
+    f.actionGrants.set('acme-rev', github());
+    const waits = await run('status');
+    assert.equal(waits.code, 3, waits.out);
+    assert.match(waits.out, /waiting +acme-cody: 1 action on github waits for approval, and the factory refuses it until then \(POST \/repos\/\{owner\}\/\{repo\}\/pulls\)/);
+    assert.match(waits.out, /waiting +acme-rev: the factory refuses everything it does on github, reading included/);
+    assert.match(waits.out, /Who can approve them: a factory admin who may set policy \(policy\.set\)/);
+    const plan = await run('upgrade', '--plan-only');
+    assert.match(plan.out, /acme-cody: 1 action on github waits for approval/);
+    assert.match(plan.out, /acme-rev: the factory refuses everything it does on github/);
+  });
+});

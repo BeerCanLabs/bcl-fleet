@@ -18,7 +18,7 @@ import { collectAnswers, parseAnswers, type PromptIo } from './prompts.ts';
 import { renderReviewerLogin, REVIEWER_LOGIN_ENV, REVIEWER_LOGIN_ROLES, reviewerLoginIssue } from './reviewer-login.ts';
 import { redact } from './secrets.ts';
 import { loadRecord, loadSavedDefinition, saveDefinition, saveRecord, saveSnapshot } from './store.ts';
-import { renderStatus, statusFleet } from './status.ts';
+import { renderStatus, statusFleet, anyActionsWaiting, renderActions } from './status.ts';
 import { anyAppPermissionsMissing, checkAppPermissions, renderAppPermissions } from './app-permissions.ts';
 import type { Answers, FleetDefinition, InstallRecord } from './types.ts';
 import { EXIT } from './types.ts';
@@ -563,6 +563,7 @@ async function statusCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: Comm
   let statusText = renderStatus(report);
   if (!running.allOk) statusText = statusText.replace(/\nHealthy\.\n$/, '\nNot healthy: see "Fleet agents running" below.\n');
   if (anyAppPermissionsMissing(report.appPermissions ?? [])) statusText = statusText.replace(/\nHealthy\.\n$/, '\nNot healthy: a GitHub App is missing minimum permissions; see "GitHub App permissions" below.\n');
+  if (anyActionsWaiting(report)) statusText = statusText.replace(/\nHealthy\.\n$/, '\nNot healthy: actions wait for approval; see "Approved actions" below.\n');
   if (record.incomplete) statusText = `${statusText.replace(/\nHealthy\.\n$/, '\n')}Not healthy: the last install did not finish. Run factory fleet upgrade.\n`;
   if (!o.json) out(io, statusText);
   const statusSetup = await setupReport(transport, record.company, definition);
@@ -600,6 +601,9 @@ async function statusCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: Comm
   payload.githubAppPermissions = appPermissions;
   if (!o.json) out(io, `\n${renderAppPermissions(appPermissions)}`);
   if (anyAppPermissionsMissing(appPermissions) && code === EXIT.ok) code = EXIT.check;
+  // The factory refuses an action nobody approved, without telling the installer: say it here, and exit 3.
+  if (!o.json && report.actions.length) out(io, `\n${renderActions(report)}`);
+  if (anyActionsWaiting(report) && code === EXIT.ok) code = EXIT.check;
   // Map d11: the Product Portal add-on at <factory>/fleet (read only).
   const portal = await portalStatus(transport, factory);
   payload.portal = portal;
