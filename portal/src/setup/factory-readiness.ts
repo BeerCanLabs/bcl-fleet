@@ -9,6 +9,7 @@ import type { FactoryGrant, PortalSession, SessionStore } from '../session.ts';
 import { refreshFactoryGrant } from './factory-client.ts';
 import type { Deadline, SharedReads } from './shared-reads.ts';
 import { agentListOf } from './installed-agent.ts';
+import { deployHookItem } from './deploy-hook-item.ts';
 import { jurorsItem, jurorsNotChecked, type JurorsItem } from './juror-models.ts';
 import { orgAccessLabel, orgAccessNotChecked, type ReadinessItem } from './guided.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
@@ -171,7 +172,7 @@ export class FactoryReadiness {
   }
 
   /** The agents and Finley items for one signed-in fleet admin's portal session. */
-  async itemsFor(session: PortalSession | null, configuredApps = '', org = ''): Promise<{ agents: ReadinessItem; finley: ReadinessItem; githubApps: ReadinessItem; githubOrg: ReadinessItem; jurors: JurorsItem }> {
+  async itemsFor(session: PortalSession | null, configuredApps = '', org = ''): Promise<{ agents: ReadinessItem; finley: ReadinessItem; githubApps: ReadinessItem; githubOrg: ReadinessItem; jurors: JurorsItem; deployHook?: ReadinessItem }> {
     const grant = session?.factoryGrant;
     if (!session || !grant) {
       const why = 'the portal has no factory authorization for you; sign in with the Agent Factory to check the factory.';
@@ -203,12 +204,14 @@ export class FactoryReadiness {
     }
     const rows = (agentListOf(list!.body) ?? []).map(rec);
     const rev = this.pick('rev', rows);
-    const [apps, agents, jurors] = await Promise.all([
+    const thanos = this.pick('thanos', rows);
+    const [apps, agents, jurors, deployHook] = await Promise.all([
       this.appReads(rows, call), this.agents(rows, list!, call),
       !rev.ambiguous && rows.some((x) => String(x.id ?? x.agentId ?? '') === rev.id) ? jurorsItem(rev.id, call) : jurorsNotChecked('Rev was not found on the factory.'),
+      !thanos.ambiguous && rows.some((x) => String(x.id ?? x.agentId ?? '') === thanos.id) ? deployHookItem(thanos.id, call) : undefined,
     ]);
     return {
-      agents, finley: this.finley(rows), githubApps: this.githubApps(apps), jurors,
+      agents, finley: this.finley(rows), githubApps: this.githubApps(apps), jurors, ...(deployHook ? { deployHook } : {}),
       githubOrg: org ? this.orgAccess(apps, org) : orgAccessNotChecked('', ''),
     };
   }

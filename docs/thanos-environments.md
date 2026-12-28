@@ -541,9 +541,15 @@ Thanos once**, with the product, environment, commit, pull request, reason and b
   another name.
 - One failure of one build starts him once. On AWS a deploy job that is run again for the same image does not start him again,
   and its log says so.
-- **Today a failed deploy starts nobody on a fleet that the install made.** On the factory Thanos needs a trigger `- type: webhook`
-  with a `secretRef` that names the hook's secret, and the factory does not yet give one to an agent made from a configuration.
-  Until it does, a failed deploy is recorded and posted on the pull request, and a person or Flo has to notice it.
+- **On an installed fleet** the install gives Thanos this webhook, with `DEPLOY_HOOK_SECRET` as the name of its secret. A person
+  enters the secret once, and until then a failed deploy is recorded and posted on the pull request, and starts nobody:
+  1. Make a secret, for example with `openssl rand -hex 32`.
+  2. In the Agent Factory, open the credentials page of Thanos (for example `acme-thanos`) and paste it at "Signing secret for
+     this agent's webhook (DEPLOY_HOOK_SECRET)".
+  3. Store the same value in the secret store of the cloud that the product deploys to, without a line break at the end.
+  4. Have the CI/CD job created again with the three flags above; `--wake-secret` is the name from step 3.
+- `factory fleet status` and fleet setup in the portal say whether steps 1 and 2 are done. A factory from before webhooks for
+  such agents cannot do this: the install says so and goes on ([it/install-path.md](it/install-path.md), "Thanos's deploy hook").
 - Without these three, a failed deploy starts nobody. It is still recorded, and posted on the pull request, and
   `cicd --create` and the job's log say what is missing.
 - A deploy tool that dies counts too, and so does a failure before it runs: a download, the product records, the sign-in to the image store, and an

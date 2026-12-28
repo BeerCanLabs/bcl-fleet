@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AddonAction, FleetDefinition, FleetRole } from './types.ts';
 import { addonActionsOf } from './skill-package.ts';
+import { DEPLOY_HOOK_SECRET } from '../../thanos/src/deploy-hook.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const INSTALLER_ROOT = join(HERE, '..');
@@ -15,7 +16,7 @@ export const REPO_ROOT = join(INSTALLER_ROOT, '..');
  * The published definition is versioned: a change to what it says (roles, skills, permissions, soul text, defaults)
  * takes a new version and a new artifact; a published artifact is not rewritten (installer/README.md).
  */
-export const DEFINITION_VERSION = '0.17.0';
+export const DEFINITION_VERSION = '0.18.0';
 
 const READ = { checks: 'read', statuses: 'read', metadata: 'read' } as const;
 
@@ -155,6 +156,8 @@ function roles(): FleetRole[] {
         optional: {},
       },
       secretRefs: [...githubAppSecrets('thanos'), ...THANOS_CLOUD_CREDENTIALS.map((c) => ({ name: c.name, purpose: c.purpose }))],
+      // A failed CI/CD deploy starts him with a signed call (docs/thanos-environments.md, section 4d).
+      triggers: [{ type: 'webhook', secretRef: DEPLOY_HOOK_SECRET }],
     },
   ];
 }
@@ -217,6 +220,9 @@ export function validateDefinition(def: unknown): string[] {
     else ids.add(role.role);
     if (role?.kind !== 'config-only') errors.push(`${role?.role}: kind must be config-only`);
     if (!Array.isArray(role?.secretRefs)) errors.push(`${role?.role}: secretRefs must be a list of names`);
+    for (const t of role?.triggers ?? []) {
+      if (t?.type !== 'webhook' || !/^[A-Z][A-Z0-9_]{0,63}$/.test(t.secretRef)) errors.push(`${role.role}: a trigger is a webhook with the name of its secret in capitals`);
+    }
     for (const s of role?.secretRefs ?? []) {
       if (!s?.name || /BEGIN |fk_|ghp_/.test(s.name)) errors.push(`${role?.role}: secretRefs hold names only`);
     }
