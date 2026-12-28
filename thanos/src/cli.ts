@@ -23,7 +23,7 @@
 //   node thanos/cli.ts readiness [--product <id>]
 // Prints names and references only, never secret values.
 
-import { rmSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { awsBuildspec, awsImageBuildspec, gcpCloudBuild } from './cicd.ts';
@@ -72,6 +72,9 @@ function asJob(env: EnvironmentRecord): EnvironmentRecord {
 
 /** In a CI/CD job a failed deploy starts Thanos, once (docs section 4d). Anywhere else someone is already looking. */
 let askedForThanos = false;
+/** What a deploy command is deploying, as far as it is known yet. */
+let deploying: { env: EnvironmentRecord; sha?: string; pr?: number } | undefined;
+const viaOf = (env: EnvironmentRecord): DeploymentRecord['via'] => (env.cloud === 'aws' ? 'codebuild' : env.cloud === 'gcp' ? 'cloud-build' : 'local');
 async function startThanos(f: DeployFailure) {
   if (askedForThanos || !ciContext().ci) return undefined;
   askedForThanos = true;
@@ -207,6 +210,7 @@ async function main(): Promise<number> {
     const recorded = await loadEnvironment(stateDir, need('product'));
     const env = cmd === 'deploy-build' || flags.get('job-identity') === true ? asJob(recorded) : recorded;
     const allowRealCloud = flags.get('allow-real-cloud') === true;
+    deploying = { env, sha: flag('sha'), ...(flag('pr') ? { pr: Number(flag('pr')) } : {}) };
     // Before a build is read, an image pushed or a turn taken.
     if (allowRealCloud) await assertMayCreate(stateDir, env);
     let input: DeployInput;
@@ -216,10 +220,12 @@ async function main(): Promise<number> {
       let build;
       try { build = await readBuild(env, need('build-id'), { project: need('build-project'), repo: flag('repo'), branch: flag('branch') ?? 'main' }); } catch (e) {
         // A pull request that does not build is its author's to fix, and GitHub shows it there. A merge that does not is a failed deploy.
+        if (e instanceof BuildRefused) deploying = { env, sha: e.sha, pr: e.pr };
         if (!(e instanceof BuildRefused && e.failed && e.pr)) throw e;
         out({ product: env.product, environment: env.environment, sha: e.sha, pr: e.pr, status: 'skipped', reason: e.message });
         return 0;
       }
+      deploying = { env, sha: build.sha, pr: build.pr };
       input = { stateDir, env, sha: build.sha, pr: build.pr, image: await pushVerifiedImage(env, build), allowRealCloud };
     } else {
       input = { stateDir, env, sha: need('sha'), pr: flag('pr') ? Number(flag('pr')) : undefined, buildDir: flag('build-dir') ? resolve(flag('build-dir')!) : undefined, image: flag('image'), allowRealCloud };
@@ -237,7 +243,7 @@ async function main(): Promise<number> {
       if ('record' in t) return report(t.record);
       if (t.notDeployed === 'superseded') { out({ product: env.product, environment: env.environment, sha, pr, status: 'skipped', reason: t.reason }); return 0; }
       // Told on the pull request; not a deployment record, because the environment holds another version.
-      return report({ product: env.product, environment: env.environment, cloud: env.cloud, url: null, sha, ...(pr ? { pr } : {}), deployedBy: 'thanos', via: env.cloud === 'aws' ? 'codebuild' : env.cloud === 'gcp' ? 'cloud-build' : 'local', status: 'failed', reason: t.reason, deployedAt: new Date().toISOString() });
+      return report({ product: env.product, environment: env.environment, cloud: env.cloud, url: null, sha, ...(pr ? { pr } : {}), deployedBy: 'thanos', via: viaOf(env), status: 'failed', reason: t.reason, deployedAt: new Date().toISOString() });
     }
     if (flags.get('ignore-turn') !== true && (env.cloud === 'local' || allowRealCloud)) await assertNoOtherTurn(input);
     const r = await deploy(input);
@@ -341,14 +347,20 @@ async function main(): Promise<number> {
   return 2;
 }
 
-main().then((code) => process.exit(code), async (e) => {
-  console.error((e as Error).message);
+/** Tells the job's own steps that this command has said what it had to say. Without it they start Thanos (wake.ts). */
+function end(code: number): never {
+  if (process.env.BCL_JOB_ENDED_FILE) { try { writeFileSync(process.env.BCL_JOB_ENDED_FILE, ''); } catch { /* they start him */ } }
+  process.exit(code);
+}
+
+main().then(end, async (e) => {
+  const reason = (e as Error).message;
+  console.error(reason);
   // Off is a decision, not a failure: Thanos could do nothing about it.
-  const product = flag('product');
-  if (product && ['deploy', 'deploy-build'].includes(positional[0] ?? '') && !(e instanceof ThanosOff)) {
-    const environment = await readEnvironment(stateDir, product).then((r) => r?.environment, () => undefined);
-    const wake = await startThanos({ product, environment: environment ?? 'unknown', reason: (e as Error).message, sha: e instanceof BuildRefused ? e.sha : flag('sha'), repo: flag('repo') ?? ciContext().repo });
-    if (wake) console.error(wake.detail);
-  }
-  process.exit(1);
-});
+  if (!deploying || !ciContext().ci || askedForThanos || e instanceof ThanosOff) return end(1);
+  const { env, sha, pr } = deploying;
+  // Not a deployment record: what the environment runs now is not known here.
+  if (sha) await report({ product: env.product, environment: env.environment, cloud: env.cloud, url: null, sha, ...(pr ? { pr } : {}), deployedBy: 'thanos', via: viaOf(env), status: 'failed', reason, deployedAt: new Date().toISOString() });
+  else console.error((await startThanos({ product: env.product, environment: env.environment, cloud: env.cloud, reason, ...(pr ? { pr } : {}), repo: flag('repo') ?? ciContext().repo }))?.detail);
+  end(1);
+}).catch((e) => { console.error((e as Error).message); process.exit(1); });

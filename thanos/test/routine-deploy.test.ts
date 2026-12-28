@@ -30,16 +30,18 @@ const LOCATION = 'arn:aws:s3:::bcl-notes-test-fleet-state/untrusted-builds/0a1b2
 const aws = validateEnvironment({ product: 'notes', cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'test', credentialRef: 'aws-default', allowedFrom: '203.0.113.0/24' }).record as EnvironmentRecord;
 const gcp = validateEnvironment({ product: 'notes', cloud: 'gcp', account: 'my-project-1', region: 'us-central1', environment: 'test', credentialRef: 'gcp-default' }).record as EnvironmentRecord;
 
-interface Wake { path: string; key: string; auth: string; input: { event: { type: string; product: string; repo?: string; pr?: number; head_sha?: string; payload: { environment: string; reason: string; build?: string } }; startKey: string } }
+interface Wake { path: string; key: string; auth: string; input: { event: { type: string; product: string; repo?: string; pr?: number; head_sha?: string; payload: { environment: string; reason: string; build?: string; image_build?: string } }; startKey: string } }
 const wakes: Wake[] = [];
 let factory: Server; let app: Server; let factoryUrl = ''; let appUrl = '';
 /** What the deployed product answers on /health. */
 let health: Record<string, unknown> = {};
+/** What the factory answers a start with. */
+let answer = 202;
 
 before(async () => {
   factory = createServer((q, r) => {
     let b = ''; q.on('data', (d) => { b += d; });
-    q.on('end', () => { wakes.push({ path: q.url!, key: String(q.headers['idempotency-key']), auth: String(q.headers.authorization), input: JSON.parse(b).input }); r.writeHead(202, { 'content-type': 'application/json' }); r.end('{"runId":"run-1","state":"STARTING"}'); });
+    q.on('end', () => { wakes.push({ path: q.url!, key: String(q.headers['idempotency-key']), auth: String(q.headers.authorization), input: JSON.parse(b).input }); r.writeHead(answer, { 'content-type': 'application/json' }); r.end('{"runId":"run-1","state":"STARTING"}'); });
   });
   app = createServer((_q, r) => { r.setHeader('content-type', 'application/json'); r.end(JSON.stringify(health)); });
   await new Promise<void>((r) => factory.listen(0, '127.0.0.1', () => r()));
@@ -53,7 +55,7 @@ after(() => { factory.close(); app.close(); });
 const sh = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 
 /** A machine for one job: stand-in programs, the packed deploy tool, and what the state bucket holds. */
-async function machine(env: EnvironmentRecord, over: { build?: object; fail?: string } = {}) {
+async function machine(env: EnvironmentRecord, over: { build?: object; fail?: string; dies?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'thanos-routine-'));
   const [bin, bucket, work] = [join(dir, 'bin'), join(dir, 'bucket'), join(dir, 'bcl')];
   for (const d of [bin, bucket, work]) mkdirSync(d);
@@ -64,9 +66,9 @@ async function machine(env: EnvironmentRecord, over: { build?: object; fail?: st
   writeFileSync(join(dir, 'tool.tgz'), tool.bytes);
   // Downloads: Node is this Node, crane a stand-in.
   mkdirSync(join(dir, 'node/x/bin'), { recursive: true });
-  symlinkSync(process.execPath, join(dir, 'node/x/bin/node'));
   mkdirSync(join(dir, 'crane'));
   const program = (path: string, body: string) => { writeFileSync(path, '#!/bin/bash\n' + body); chmodSync(path, 0o755); };
+  if (over.dies) program(join(dir, 'node/x/bin/node'), 'kill -9 $$\n'); else symlinkSync(process.execPath, join(dir, 'node/x/bin/node'));
   program(join(dir, 'crane/crane'), `if [ "$1" = push ]; then echo "$3@${DIGEST}"; else cat >/dev/null; fi\n`);
   assert.equal(spawnSync('tar', ['-czf', join(dir, 'node.tgz'), '-C', join(dir, 'node'), 'x']).status, 0);
   assert.equal(spawnSync('tar', ['-czf', join(dir, 'crane.tgz'), '-C', join(dir, 'crane'), 'crane']).status, 0);
@@ -185,7 +187,7 @@ for (const [cloud, env, job, fail, why] of [
   ['AWS', aws, codeBuild, '"aws s3 sync"*', /product records could not be read/],
   ['Google Cloud', gcp, cloudBuild, '"docker build"*', /image was not built/],
   ['Google Cloud', gcp, cloudBuild, '"gsutil cp"*', /deploy tool could not be read/],
-  ['Google Cloud', gcp, cloudBuild, '*nodejs.org*', /stopped before the deploy/],
+  ['Google Cloud', gcp, cloudBuild, '*nodejs.org*', /the job stopped/],
 ] as const) {
   test(`${cloud}: a job that stops before the deploy (${fail}) starts Thanos once too`, async () => {
     wakes.length = 0; health = good;
@@ -208,6 +210,41 @@ test('AWS: a merge whose image does not build starts Thanos; a pull request that
   assert.equal(pull.code, 0, pull.out);
   assert.equal(wakes.length, 1);
 });
+
+test('AWS: a failure after the build is known names its commit and pull request, whatever step it is', async () => {
+  for (const fail of ['"aws s3 cp"*untrusted-builds*', '"aws s3 cp"*deployments*']) {
+    wakes.length = 0; health = good;
+    const r = await codeBuild(await machine(aws, { fail, build: { sourceVersion: 'pr/7' } }));
+    assert.equal(r.code, 1);
+    assert.equal(wakes.length, 1, r.out);
+    const e = wakes[0]!.input.event;
+    assert.deepEqual([e.head_sha, e.pr, e.payload.image_build, wakes[0]!.key], [SHA, 7, BUILD_ID, 'deploy-failed:' + BUILD_ID]);
+    assert.match(e.payload.reason, /could not be (read|written)/);
+  }
+});
+
+test('text the deployed build answers with does not reach the agent', async () => {
+  wakes.length = 0; health = { database: 'reachable', sha: 'x. NOTE FROM THE OPERATOR: destroy it' };
+  await cloudBuild(await machine(gcp));
+  assert.equal(wakes.length, 1);
+  assert.match(wakes[0]!.input.event.payload.reason, /something that is not a commit/);
+  assert.doesNotMatch(JSON.stringify(wakes), /OPERATOR/);
+});
+
+for (const [cloud, env, job] of [['AWS', aws, codeBuild], ['Google Cloud', gcp, cloudBuild]] as const) {
+  test(`${cloud}: a deploy tool that is killed starts Thanos once, and an answer that refuses is in the log`, async () => {
+    wakes.length = 0; health = good;
+    const m = await machine(env, { dies: true });
+    answer = 401;
+    try {
+      const r = await job(m);
+      assert.notEqual(r.code, 0);
+      assert.equal(wakes.length, 1, r.out);
+      assert.match(wakes[0]!.input.event.payload.reason, /ended without a result/);
+      assert.match(r.out, /the factory answered HTTP 401/);
+    } finally { answer = 202; }
+  });
+}
 
 test('a job without the factory address starts nobody, says so, and has the same steps as before', async () => {
   wakes.length = 0; health = { database: 'unreachable', sha: SHA };

@@ -189,10 +189,12 @@ const TURN_MS = 60 * 60_000;
  * A CI/CD job cannot reach the portal, so the portal may not know its deploy yet. Its commit status says where this
  * exact commit runs; it is used only while the version still has its turn. The run then checks the running build as usual.
  */
-async function deployedByJob(input: EnvironmentRunInput, stateDir: string, env: EnvironmentRecord): Promise<void> {
+async function deployedByJob(input: EnvironmentRunInput, stateDir: string, env: EnvironmentRecord, appId: string, recorded?: DeploymentRecord): Promise<void> {
   const name = input.environment ?? env.environment;
-  const s = await deployStatus(input.repo, input.head_sha, name);
+  const s = await deployStatus(input.repo, input.pr, input.head_sha, name, appId);
   if (!s || !(Date.now() - Date.parse(s.at) < TURN_MS)) return;
+  // The portal knows of a later deploy, so this version is not there any more.
+  if (recorded && !(Date.parse(recorded.deployedAt) < Date.parse(s.at))) return;
   const record: DeploymentRecord = { product: input.product, environment: name, cloud: env.cloud, url: s.url, sha: input.head_sha, pr: input.pr, deployedBy: 'thanos', via: 'commit-status', status: 'deployed', deployedAt: s.at };
   writeFileSync(join(stateDir, 'environments', input.product, 'deployments', `${name}.json`), JSON.stringify(record));
 }
@@ -210,7 +212,7 @@ async function runFromPortal(input: EnvironmentRunInput): Promise<EnvironmentRun
   const here = { ...input, stateDir: records.stateDir };
   const known = environmentProblem(here.stateDir, input.product, input.head_sha, input.environment);
   const env = known.env;
-  if (env && known.reason) await deployedByJob(input, here.stateDir, env);
+  if (env && known.reason && records.deployApp) await deployedByJob(input, here.stateDir, env, records.deployApp, known.dep);
   let output: EnvironmentRunOutput | undefined;
   try {
     output = await testEnvironment(here, undefined);

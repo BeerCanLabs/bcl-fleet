@@ -487,12 +487,15 @@ Thanos once**, with the product, environment, commit, pull request, reason and b
   recorded. The job that runs repository code never has it. This repo does not know how the factory issues such a token.
 - Without these three, a failed deploy starts nobody. It is still recorded, and posted on the pull request, and
   `cicd --create` and the job's log say what is missing.
-- A failure before the deploy tool runs also counts: a download, the product records, the sign-in to the image store, and an
+- A deploy tool that dies counts too, and so does a failure before it runs: a download, the product records, the sign-in to the image store, and an
   image that does not build after a merge. A pull request that does not build is its author's to fix, so it starts nobody.
 - These start nobody either: a version whose pull request has moved on, and "Let Thanos create and deploy" being off.
+- A version that waited its whole time for the test environment (section 5a) counts as failed: it is not deployed, and the
+  record says who has the environment.
 - The request is sent once and not repeated, because after a lost answer the run may have started. It carries one key for
   each build (`idempotency-key`, and `startKey` in the input), for a factory that can recognise it.
-- A job that the cloud ends at its time limit (4 hours) or that a person stops starts nobody.
+- A job that the cloud ends at its time limit (4 hours), that a person stops, or whose token secret was deleted (the cloud then
+  does not run it at all) starts nobody.
 - A waiting job takes the test environment over when the pull request that has it is closed or has moved on, so nobody has to
   free it. On a factory, Tessa finds a job's deploy in its commit status (section 6).
 
@@ -637,8 +640,9 @@ On a factory (section 2) she reads both records from the Product Portal for each
 portal does not answer, she tests nothing and every criterion fails with that reason.
 
 A CI/CD job cannot reach the portal. When the portal's record is not about the pull request head, she looks at the newest
-commit status `thanos/deploy/<environment>` on that head. If a GitHub App posted it as a success less than 60 minutes ago
-(the length of a turn), she tests the address it names, with every check above. This needs `GITHUB_TOKEN` or `GH_TOKEN`.
+commit status `thanos/deploy/<environment>` on that head. She tests the address it names, with every check above, when the
+status is a success, less than 60 minutes old (the length of a turn), newer than the portal's record, and posted by the GitHub
+App recorded for the CI/CD job. A status from a workflow or another app is ignored. This needs `GITHUB_TOKEN` or `GH_TOKEN`.
 
 ### Tessa's test infrastructure
 

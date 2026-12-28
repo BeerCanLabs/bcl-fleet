@@ -81,7 +81,9 @@ export class AgentRecords {
     const [kind, name, last] = rest;
     if (kind === 'environment') {
       const s = await this.switches.answerFor(product);
-      return { status: 200, body: { product, environment: env ?? null, thanos: s.thanos, deploy: s.deploy } };
+      // The id of the GitHub App a CI/CD job posts its deploys with, so Tessa believes no other.
+      const app = (await json<{ githubApp?: { appId?: string } }>(jobFile(this.stateDir, product)))?.githubApp?.appId;
+      return { status: 200, body: { product, environment: env ?? null, thanos: s.thanos, deploy: s.deploy, ...(app ? { deployApp: app } : {}) } };
     }
     if (kind === 'results') return { status: 200, body: await this.results(product) };
     if (!env) return no(409, 'environment_not_recorded', `no environment is recorded for product ${product}`);
