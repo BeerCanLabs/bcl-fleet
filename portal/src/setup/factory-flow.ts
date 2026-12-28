@@ -139,6 +139,16 @@ function protectionMessage(yes: { repo: string; confirmedBy: string }): string {
     `If the tool answers ok: false, end with ${STOPPED_ANSWER} instead.`;
 }
 
+function accessMessage(repo: string): string {
+  return ` The portal has not registered ${repo} for this product yet, because it is not known whether it is the team's. Call check_repo_access of the onboard-product skill ` +
+    'with repo and ownership exactly as in repoAccess, and do nothing else with that repo. ' +
+    'When it answers ok, end your final answer with one fenced json block, {"onboarding": {"repo": "<owner/name>", "ownership": <the ownership it returned, unchanged>}}. ' +
+    `If it answers ok: false, end with ${STOPPED_ANSWER} instead.`;
+}
+
+const NO_ACCESS_HELP = 'Either GitHub could not be asked, or no one who may write to the repo has posted the code in a new issue there. ' +
+  "Flo's GitHub App must be installed on the repo, and its issues must be turned on. Check again, get a new code, or use another repo.";
+
 const NOT_PROVEN_HELP = 'Either GitHub could not be asked, or no one with admin permission on the repo has posted the code in a new issue there. ' +
   "Flo's GitHub App must be installed on the repo, and its issues must be turned on. Check again, or get a new code.";
 
@@ -160,7 +170,7 @@ export function onboardingReport(result: unknown): OnboardingReport {
     if (stopped && /^[a-z_]{1,60}$/.test(stopped)) r.stopped = stopped;
     const o2 = rec(src.ownership);
     if (typeof o2.code === 'string' && typeof o2.login === 'string' && /^[A-Za-z0-9_-]{1,60}$/.test(o2.login) && Number.isInteger(o2.issue) && /^fleet-owner-[a-z0-9-]{1,120}$/.test(o2.code)) {
-      r.ownership = { code: o2.code, login: o2.login, issue: o2.issue as number };
+      r.ownership = { code: o2.code, login: o2.login, issue: o2.issue as number, ...(o2.permission === 'write' ? { permission: 'write' as const } : {}) };
     }
     return r;
   };
@@ -351,13 +361,16 @@ export class FactoryFlowRunner implements FlowRunner {
       await this.o.registry.recordFlowRun(p.productId, run);
       return run;
     }
-    const repo = onboarding ? onboarding.repo : p.branchProtectionYes?.repo ?? '';
+    // An existing product's repo is shown to be the team's before anything else happens with it.
+    const asked = onboarding ? undefined : p.reposToProve?.[0];
+    const repo = onboarding ? onboarding.repo : asked ?? p.branchProtectionYes?.repo ?? '';
     // A new code comes before an earlier proof, which may no longer hold on GitHub.
     const code = input.proveOwnership ? this.ownership.open(p.productId, repo, by) : undefined;
-    const ownership: OwnershipCheck | undefined = code ?? provenCheck(p, repo);
+    const ownership: OwnershipCheck | undefined = code ?? (asked ? undefined : provenCheck(p, repo));
+    if (asked && !ownership) throw new FlowRunError('There is no code to check for this repo, or it has expired. Get a new one.');
     if (input.proveOwnership && !ownership) throw new FlowRunError('There is no code to check for this repo, or it has expired. Get a new one.');
     const ownershipBy = code ? { ownershipBy: by } : {};
-    const saidYes = p.branchProtectionYes && sameRepo(p.branchProtectionYes.repo, repo) && ownership ? p.branchProtectionYes : undefined;
+    const saidYes = !asked && p.branchProtectionYes && sameRepo(p.branchProtectionYes.repo, repo) && ownership ? p.branchProtectionYes : undefined;
     const yes = p.kind === 'existing' ? saidYes : undefined;
     const payload = {
       event: { type: 'product-saved', product: p.productId },
@@ -370,15 +383,18 @@ export class FactoryFlowRunner implements FlowRunner {
         ...onboarding, mark: this.ownership.mark(p.productId), ...(ownership ? { ownership, protectExisting: Boolean(saidYes) } : {}),
       } } : {}),
       ...(yes ? { branchProtection: { ...yes, ownership } } : {}),
+      ...(asked ? { repoAccess: { repo: asked, ownership } } : {}),
       message: onboarding
         ? onboardingMessage(by, p.name)
         : (input.proveOwnership ? `This is about the product ${p.productId}, which is already saved in the Product Portal.`
-          : `${by} saved the product ${p.name} in the Product Portal. Onboard it for the fleet.`) + (yes ? protectionMessage(yes) : ''),
+          : `${by} saved the product ${p.name} in the Product Portal. Onboard it for the fleet.`) + (yes ? protectionMessage(yes) : '') + (asked ? accessMessage(asked) : ''),
     };
     const marks: Partial<FlowRunRecord> = onboarding
       ? { purpose: 'onboarding', onboarding: { planned: { org: onboarding.org, repo: onboarding.repo, boardTitle: onboarding.boardTitle }, ...ownershipBy } }
+      : asked ? { purpose: 'onboarding', onboarding: { checksRepo: asked, ...ownershipBy } }
       : yes ? { purpose: 'onboarding', onboarding: { ...ownershipBy } } : {};
     let run = await this.wake(input.authorization, payload, 'start', `save:${p.productId}`, marks);
+    if (asked && run.state === 'succeeded') run = await this.finishRepoAccess(p, { ...marks, ...run });
     if (yes && run.state === 'succeeded') run = await this.finishProtection(p, { ...marks, ...run });
     if (onboarding) {
       run = { ...marks, ...run };
@@ -477,6 +493,28 @@ export class FactoryFlowRunner implements FlowRunner {
       ' Start Flo again to finish onboarding; each step is safe to repeat.');
   }
 
+  /** Flo looked for the code in an existing product's repo: when it shows that the repo is the team's, it is registered. */
+  private async finishRepoAccess(p: Product, finished: FlowRunRecord): Promise<FlowRunRecord> {
+    const repo = finished.onboarding!.checksRepo!;
+    const seen = finished.onboarding?.report?.ownership;
+    const by = finished.onboarding?.ownershipBy;
+    const run = this.withoutCode(finished);
+    const report = run.onboarding?.report;
+    const no = (stopped: string, failure: string): FlowRunRecord =>
+      ({ ...run, state: 'failed', progress: `${repo} is not registered for ${p.name}.`, onboarding: { ...run.onboarding, report: { ...report, stopped } }, failure });
+    const now = await this.o.registry.get(p.productId) ?? p;
+    const done = { ...run, progress: `${repo} is shown to be the team's, so it is registered for ${p.name}.` };
+    // The same result read a second time, for example by two people at once.
+    if (seen && now.repos.some((r) => sameRepo(r, repo)) && RepoOwnership.matches(now.repoOwnership, repo, seen.code)) return done;
+    const record = seen && by ? this.ownership.accept(p.productId, repo, by, seen) : null;
+    if (!record) return no('ownership_not_proven', `It is not shown that ${repo} belongs to the team of ${p.name}, so it is not registered. ${NO_ACCESS_HELP}`);
+    const holder = await this.o.registry.productForRepo(repo);
+    if (holder && holder.productId !== p.productId) return no('repo_claimed', repoClaimedText(repo));
+    await this.o.registry.claimProvenRepo(p.productId, repo, record);
+    this.ownership.spend(record);
+    return done;
+  }
+
   /** An existing product whose owner said yes to branch protection: record and show what Flo reported about it. */
   private async finishProtection(p: Product, finished: FlowRunRecord): Promise<FlowRunRecord> {
     const repo = p.branchProtectionYes!.repo;
@@ -544,6 +582,7 @@ export class FactoryFlowRunner implements FlowRunner {
     const next = applyRunState(record, run, flow, this.now());
     if (sameRun(next, record)) return record; // nothing to store
     if (record.purpose === 'onboarding' && product?.kind === 'new' && next.state === 'succeeded') return this.finishOnboarding(product, next);
+    if (record.purpose === 'onboarding' && product && record.onboarding?.checksRepo && next.state === 'succeeded') return this.finishRepoAccess(product, next);
     if (record.purpose === 'onboarding' && product?.branchProtectionYes && next.state === 'succeeded') return this.finishProtection(product, next);
     return next;
   }

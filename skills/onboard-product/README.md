@@ -70,6 +70,12 @@ default branch. Only after a yes, and with the repo's ownership to check as abov
 `branchProtection: {repo, confirmedBy, confirmedAt, ownership}`, and Flo calls `protect_default_branch` `{repo, confirmed_by,
 ownership}`, which adds the ruleset above and changes nothing else.
 
+**Whose existing repo it is.** The portal registers an existing product's repo only after someone who may write to it posted
+the product's one-time code there. The wake then holds `repoAccess: {repo, ownership}`, and Flo calls `check_repo_access`
+`{repo, ownership}` before anything else. It makes the same check as above, reads only, and takes write permission as well
+as admin, because nothing in the repo changes. Its answer adds `permission` to `ownership`. A proof by someone who may only
+write does not count for the tools that change a repo: those check for admin themselves.
+
 ## How the tools reach GitHub
 
 Each call goes to `$GITHUB_BASE_URL` (the factory's gatekeeper-egress) with `Authorization: Bearer
