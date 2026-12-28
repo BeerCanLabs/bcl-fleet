@@ -61,9 +61,14 @@ def _merge(repo, pr, limit=None) -> dict:
     return {"merged": False, "head_sha": gate["head_sha"], **({"reason": "github_refused", "status": status} if methods else {"reason": "merge_method_not_allowed"})}
 
 
-def _since_restart(repo: str, numbers: list[int]) -> list[dict]:
-    """The comments on these, oldest first, after the last one a person of the team wrote: that restarts a stopped story."""
-    posts = sorted((c for n in dict.fromkeys(numbers) for c in read_all(f"/repos/{repo}/issues/{n}/comments")), key=lambda c: text(c.get("created_at")))
+def _posts(repo: str, attempts: dict) -> list[dict]:
+    """The comments on the story and all its pull requests, oldest first."""
+    numbers = [*attempts["pulls"], *([attempts["story"]] if attempts["story"] else [])]
+    return sorted((c for n in dict.fromkeys(numbers) for c in read_all(f"/repos/{repo}/issues/{n}/comments")), key=lambda c: text(c.get("created_at")))
+
+
+def _since_restart(repo: str, posts: list[dict]) -> list[dict]:
+    """Those after the last one a person of the team wrote: that restarts a stopped story."""
     for i in reversed(range(len(posts))):
         if rec(posts[i].get("user")).get("type") == "User" and not posts[i].get("performed_via_github_app") and "<!-- fleet-" not in text(posts[i].get("body")) and trusted(repo, posts[i]):
             return posts[i + 1:]
@@ -78,7 +83,7 @@ def _record_qa(result, limit=None) -> dict:
         return {**decision, "posted": False}
     pr = int(result["pr"])
     failure = fleet_attempts.failure_of(said, pr)
-    for post in _since_restart(result["repo"], [pr, int(result["story"])]):
+    for post in _since_restart(result["repo"], _posts(result["repo"], fleet_attempts.read_attempts(result["repo"], pr, limit, story=int(result["story"])))):
         if fleet_attempts.failure_of(text(post.get("body")), pr) == failure and trusted(result["repo"], post):
             return {**decision, "posted": False, "already": True}
     return {**decision, "posted": True, **comment(result["repo"], pr, said)}
@@ -89,13 +94,13 @@ def _sync_stop(repo, pr, limit=None) -> dict:
     attempts = fleet_attempts.run(repo, pr, limit)
     said = attempts.pop("comment", None)
     out: dict = {**attempts, "posted": False}
+    posts = _posts(repo, attempts)
+    stop = lambda some: any(read_marker(text(p.get("body")), "fleet-story-stopped") is not None and trusted(repo, p) for p in some)
     if said:
-        posts = _since_restart(repo, [*attempts["pulls"], *([attempts["story"]] if attempts["story"] else [])])
-        if not any(read_marker(text(p.get("body")), "fleet-story-stopped") is not None and trusted(repo, p) for p in posts):
+        if not stop(_since_restart(repo, posts)):
             out.update(posted=True, **comment(repo, attempts["pr"], said))
-    if attempts["story"]:
-        # One a person put there is theirs to take off.
-        out["label_changed"] = set_label(repo, attempts["story"], BLOCKED, bool(said), own=True)
+    if attempts["story"] and (said or stop(posts)):  # without a stop the label has another reason
+        out["label_changed"] = set_label(repo, attempts["story"], BLOCKED, bool(said), own=True)  # one a person put there is theirs to take off
     return out
 
 

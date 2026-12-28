@@ -90,7 +90,8 @@ Reference implementation of the round: `skills/review/` and `skills/tally/`.
    only because the jurors no longer mention one. The questions still open for the owner are carried in the same way (`prior_open_questions`).
 10. **Head check.** If the head moved during the round, the verdict is discarded and a new round starts.
 
-`juror_count: 0`: Rev reviews alone at `rev_model_tier`. Thresholds do not apply.
+`juror_count: 0`: Rev reviews alone at `rev_model_tier`. Thresholds do not apply. On a factory no tool does this yet (section 6), so a product
+there needs at least one juror.
 
 ## 4. Output: the round report and verdict record
 
@@ -164,7 +165,8 @@ Rev's own model, so an approval cannot come from a round that was not held. What
 questions, late blockers) is in the record it posts (`carry`), and it reads that record back from GitHub. A commit that has
 a verdict starts no second round, so a wake that comes twice costs nothing. It reviews a pull request only when it goes
 into the default branch, because an approval would outlive a change of the base. A pin-only pull request of the deploy repo gets the
-pin check instead of jurors. With `juror_count: 0` it approves nothing: without jurors there is no vote it could stand on.
+pin check instead of jurors. With `juror_count: 0` it holds no round and
+approves nothing.
 
 For each pass it uses `review_run_jurors`. That starts the jurors together as runs of the
 juror helper (`SDLC_JUROR_ID`), each on another of the models an admin approved for that helper, waits for them and returns

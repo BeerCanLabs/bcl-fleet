@@ -1,0 +1,36 @@
+# What each agent asks of GitHub on its own, without a tool of a skill: agent | call | permission | what for | where it is told to.
+# "all" is every agent. Kept by hand, because it comes from instructions and not from code. scripts/skill-access.py puts it into
+# ACCESS.md and into the actions of the skill named for the agent there, and compares the permission with the minimum of the
+# agent's GitHub App (portal/src/github/identities.ts). A new line needs a new version of that skill.
+all | GET /repos/{} | metadata: read | the repo and its default branch | process/workflow.md
+all | GET /repos/{}/contents/{} | contents: read | files of the product | process/workflow.md
+all | GET /repos/{}/branches/{} | contents: read | branches and their heads | process/workflow.md
+all | GET /repos/{}/commits | contents: read | the history | process/workflow.md
+all | GET /repos/{}/commits/{} | contents: read | one commit | process/workflow.md
+all | GET /repos/{}/compare/{} | contents: read | what changed between two commits | process/workflow.md
+all | GET /repos/{}/pulls | pull_requests: read | open pull requests | process/workflow.md
+all | GET /repos/{}/pulls/{} | pull_requests: read | a pull request with its files, reviews and comments | process/workflow.md
+all | GET /repos/{}/issues | issues: read | epics and stories | process/workflow.md
+all | GET /repos/{}/issues/{} | issues: read | an epic or story with its comments, labels and timeline | process/workflow.md
+all | GET /repos/{}/labels | issues: read | the labels of a repo | process/epic-map.md
+flow | GET /repos/{}/commits/{}/check-runs | checks: read | whether the checks of a head are green | process/workflow.md
+flow | GET /repos/{}/commits/{}/status | statuses: read | the same, for commit statuses | process/workflow.md
+flow | GraphQL board queries | organization_projects: read | the items and columns of the board | process/work-online.md
+cody | git push | contents: write | the branch of a story | process/work-online.md
+cody | POST /repos/{}/pulls | pull_requests: write | a draft pull request on the first push | process/workflow.md
+cody | PATCH /repos/{}/pulls/{} | pull_requests: write | the handoff note and the open questions in its text; closes it for a rethink | process/workflow.md
+cody | POST /repos/{}/issues/{}/comments | issues: write | the rethink note on the story | process/workflow.md
+rev | POST /repos/{}/issues/{}/comments | issues: write | the round report on an epic | skills/review/fleet-skill.yaml
+rev | GET /repos/{}/commits/{}/check-runs | checks: read | CI is green before an approval | process/quality-dial.md
+rev | GET /repos/{}/commits/{}/status | statuses: read | the same, for commit statuses | process/quality-dial.md
+tessa | POST /repos/{}/issues/{}/comments | pull_requests: write | pass or fail for each criterion, on the pull request | skills/qa/fleet-skill.yaml
+tessa | PATCH /repos/{}/issues/comments/{} | pull_requests: write | the same comment on a second run | skills/qa-browser/fleet-skill.yaml
+tessa | GET /repos/{}/commits/{}/statuses | statuses: read | where the preview of a pull request is | qa/src/github.ts
+thanos | POST /repos/{}/statuses/{} | statuses: write | the result of a deploy | thanos/src/pr-post.ts
+thanos | POST /repos/{}/issues/{}/comments | issues: write | the deploy record on the pull request | thanos/src/pr-post.ts
+thanos | PATCH /repos/{}/issues/comments/{} | issues: write | the same comment after the next deploy | thanos/src/pr-post.ts
+thanos | POST /repos/{}/issues | issues: write | a ticket for a problem | process/roles.md
+thanos | GET /repos/{}/actions/runs/{} | actions: read | workflow runs and their jobs, when a deploy fails | process/roles.md
+thanos | GET /repos/{}/actions/jobs/{} | actions: read | one job and its log | process/roles.md
+thanos | GET /repos/{}/commits/{}/status | statuses: read | the state of a commit | process/roles.md
+thanos | GET /repos/{}/commits/{}/check-runs | checks: read | the same, for checks | process/roles.md

@@ -15,6 +15,153 @@ actions:
     method: POST
     path: /api/products/{product}/ready
     hold: false
+  # GitHub: written by scripts/skill-access.py from the code of the tools and skills/agent-calls.txt. Do not edit by hand.
+  - id: github-delete-issues-labels-one
+    route: github
+    method: DELETE
+    path: /repos/{owner}/{repo}/issues/{id}/labels/**
+    hold: false
+  - id: github-get-repo
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}
+    hold: false
+  - id: github-get-branches
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/branches/**
+    hold: false
+  - id: github-get-collaborators-permission-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/collaborators/{id}/permission
+    hold: false
+  - id: github-get-commits
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/commits
+    hold: false
+  - id: github-get-commits-check-runs-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/commits/{id}/check-runs
+    hold: false
+  - id: github-get-commits-status-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/commits/{id}/status
+    hold: false
+  - id: github-get-compare
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/compare/**
+    hold: false
+  - id: github-get-contents
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/contents/**
+    hold: false
+  - id: github-get-git-ref-heads-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/git/ref/heads/{id}
+    hold: false
+  - id: github-get-issues
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/issues
+    hold: false
+  - id: github-get-issues-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/issues/{id}
+    hold: false
+  - id: github-get-issues-comments-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/issues/{id}/comments
+    hold: false
+  - id: github-get-issues-timeline-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/issues/{id}/timeline
+    hold: false
+  - id: github-get-pulls
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/pulls
+    hold: false
+  - id: github-get-pulls-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/pulls/{id}
+    hold: false
+  - id: github-get-pulls-files-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/pulls/{id}/files
+    hold: false
+  - id: github-get-pulls-reviews-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/pulls/{id}/reviews
+    hold: false
+  - id: github-get-rules-branches
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/rules/branches/**
+    hold: false
+  - id: github-patch-issues-one
+    route: github
+    method: PATCH
+    path: /repos/{owner}/{repo}/issues/{id}
+    hold: false
+  - id: github-post-graphql
+    route: github
+    method: POST
+    path: /graphql
+    hold: false
+  - id: github-post-git-refs
+    route: github
+    method: POST
+    path: /repos/{owner}/{repo}/git/refs
+    hold: false
+  - id: github-post-issues
+    route: github
+    method: POST
+    path: /repos/{owner}/{repo}/issues
+    hold: false
+  - id: github-post-issues-comments-one
+    route: github
+    method: POST
+    path: /repos/{owner}/{repo}/issues/{id}/comments
+    hold: false
+  - id: github-post-issues-labels-one
+    route: github
+    method: POST
+    path: /repos/{owner}/{repo}/issues/{id}/labels
+    hold: false
+  - id: github-post-pulls
+    route: github
+    method: POST
+    path: /repos/{owner}/{repo}/pulls
+    hold: false
+  - id: github-put-contents-docs-epic-maps-epic-id-json-one
+    route: github
+    method: PUT
+    path: /repos/{owner}/{repo}/contents/docs/epic-maps/epic-{id}.json
+    hold: false
+  - id: github-put-contents-docs-epic-maps-epic-id-yaml-one
+    route: github
+    method: PUT
+    path: /repos/{owner}/{repo}/contents/docs/epic-maps/epic-{id}.yaml
+    hold: false
+  - id: github-put-pulls-merge-one
+    route: github
+    method: PUT
+    path: /repos/{owner}/{repo}/pulls/{id}/merge
+    hold: false
+  # End of what scripts/skill-access.py writes.
 smoke:
   action: flow_ops_check_ready
   input: {}

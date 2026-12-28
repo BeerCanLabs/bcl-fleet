@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.20.0",
-  "bclFleetCommit": "d6186420c74e87ee972bb55b835d3ae2575a4c94",
+  "bclFleetCommit": "f2184a05aada0c5f3b1808aec3845ec832094963",
   "roles": [
     {
       "role": "flow",
@@ -13,12 +13,11 @@
       "skills": [
         {
           "id": "board-ops",
-          "version": "0.7.0"
+          "version": "0.6.0"
         },
         {
           "id": "flow-ops",
-          "version": "0.2.0",
-          "addon": "fleet"
+          "version": "0.1.0"
         },
         {
           "id": "epic-map",
@@ -26,16 +25,16 @@
         },
         {
           "id": "onboard-product",
-          "version": "0.5.0"
+          "version": "0.5.1"
         },
         {
           "id": "stories",
-          "version": "0.3.0",
+          "version": "0.3.2",
           "addon": "fleet"
         },
         {
           "id": "triage",
-          "version": "0.4.0",
+          "version": "0.4.1",
           "addon": "fleet"
         },
         {
@@ -87,11 +86,6 @@
       "addons": {
         "fleet": {
           "actions": [
-            {
-              "method": "POST",
-              "path": "/api/products/{product}/ready",
-              "hold": false
-            },
             {
               "method": "GET",
               "path": "/api/products/{product}/stories",
@@ -156,7 +150,7 @@
       "skills": [
         {
           "id": "board-ops",
-          "version": "0.7.0"
+          "version": "0.6.0"
         },
         {
           "id": "rules",
@@ -164,7 +158,7 @@
         },
         {
           "id": "self-check",
-          "version": "0.2.0"
+          "version": "0.2.1"
         }
       ],
       "routes": [
@@ -211,7 +205,7 @@
       "skills": [
         {
           "id": "review",
-          "version": "0.8.1",
+          "version": "0.8.0",
           "addon": "fleet"
         },
         {
@@ -284,12 +278,8 @@
           "version": "3.0.0"
         },
         {
-          "id": "plan-ops",
-          "version": "0.1.0"
-        },
-        {
           "id": "triage",
-          "version": "0.4.0",
+          "version": "0.4.1",
           "addon": "fleet"
         },
         {
@@ -359,7 +349,7 @@
       "skills": [
         {
           "id": "qa",
-          "version": "0.4.1",
+          "version": "0.4.2",
           "addon": "fleet"
         },
         {
@@ -445,7 +435,7 @@
       "skills": [
         {
           "id": "aws-deploy",
-          "version": "0.0.3",
+          "version": "0.0.4",
           "addon": "fleet"
         },
         {

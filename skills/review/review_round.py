@@ -18,6 +18,7 @@ from fleet_write import WriteLost, check_text, comment, send
 
 #: What a later round gets from the one before.
 CARRIED = ("kept", "open_questions", "late_blockers")
+WITHDRAWN = "Someone dismissed this approval. Rev does not give it again for the same commit; a new commit gets a new round."
 
 
 def _records(pull: dict, reviewer: str) -> list[tuple[str, dict, str]]:
@@ -36,7 +37,9 @@ def _records(pull: dict, reviewer: str) -> list[tuple[str, dict, str]]:
 
 def _carry(records: list) -> dict:
     """What the last round kept, asked and found late."""
-    last = records[-1][1] if records else {}
+    # A pull request that was too big had no round, so what the round before kept is still open.
+    held = [r for _, r, _ in records if r["outcome"] != "needs_split"]
+    last = held[-1] if held else {}
     carry = rec(last.get("carry"))
     if carry:
         return {k: [rec(i) for i in carry[k]] if isinstance(carry.get(k), list) else [] for k in CARRIED}
@@ -101,8 +104,10 @@ def _pin(pull: dict, settings: dict, reviewer: str) -> dict | None:
     if result["outcome"] != "approve":
         return None
     done = {"outcome": "approve", "kind": "pin_check", "head_sha": pull["head"], "started": 0, "approved": True}
-    for r in read_all(f"/repos/{pull['repo']}/pulls/{pull['number']}/reviews"):
-        if same_login(text(rec(r.get("user")).get("login")), reviewer) and r.get("state") == "APPROVED" and r.get("commit_id") == pull["head"] and parse_pin_check(text(r.get("body"))) == result["record"]:
+    for r in reversed(read_all(f"/repos/{pull['repo']}/pulls/{pull['number']}/reviews")):
+        if same_login(text(rec(r.get("user")).get("login")), reviewer) and r.get("state") in ("APPROVED", "DISMISSED") and r.get("commit_id") == pull["head"] and parse_pin_check(text(r.get("body"))):
+            if r["state"] == "DISMISSED":
+                return {**done, "already_reviewed": True, "approved": False, "posted": False, "reason": WITHDRAWN}
             return {**done, "already_reviewed": True, "posted": False}
     assert_same_head(pull)
     _approve(pull, pull["head"], pin_check.comment(result["record"]))
@@ -172,7 +177,7 @@ def run(repo, pr, config=None, config_version=0) -> dict:
         missing = not any(where == "comment" and r == record for where, r, _ in here)
         withdrawn = record["outcome"] == "approve" and gate["reason"] == "approval_withdrawn"
         return {**none, "outcome": record["outcome"], "already_reviewed": True, "round": record.get("round"), "approved": record["outcome"] == "approve" and not withdrawn,
-                **({"reason": "Someone dismissed this approval. Rev does not give it again for the same commit; a new commit gets a new round."} if withdrawn else {}),
+                **({"reason": WITHDRAWN} if withdrawn else {}),
                 **({"posted": True, **comment(repo, pr, said)} if missing else {})}
 
     before = _carry(records)
@@ -180,6 +185,8 @@ def run(repo, pr, config=None, config_version=0) -> dict:
     if "reviews" not in first:
         return _too_big(pull, first, records, int(config_version))
     head = first["head_sha"]
+    if first["base"] != pull["base"]:
+        raise GateReadError("head_moved", "the base changed while the jurors ran, so their verdict is void; start a new round")
     given = {k: v for k, v in (("juror_count", rec(config).get("juror_count")), ("max_retry_loops", rec(config).get("max_retry_loops")), ("keep_threshold", rec(config).get("keep_threshold"))) if v is not None}
     counted = {"pr": pull["number"], "head_sha": head, "round": first["round"], "config_version": int(config_version), "prior_send_backs": first["prior_send_backs"], "reviews": first["reviews"],
                "changed_files": first.get("changed_files"), "previous_kept": before["kept"], "prior_open_questions": before["open_questions"], "prior_late_blockers": before["late_blockers"],

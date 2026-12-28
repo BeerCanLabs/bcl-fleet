@@ -452,7 +452,7 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
         return {**none, "outcome": "needs_split", "reason": f"The diff is larger than review.diff_split_limit_bytes ({config['diff_split_limit_bytes']})."}
 
     given: dict = {"voter_list": ballot, "pr_body": pull["body"], "all_files": list(files)}
-    about: dict = {"head_sha": pull["head"], "prior_send_backs": attempts["failed_attempts"]}
+    about: dict = {"head_sha": pull["head"], "base": pull["base"], "prior_send_backs": attempts["failed_attempts"]}
     if not voting:
         reviewer = reviewer_login(settings)
         if not reviewer:

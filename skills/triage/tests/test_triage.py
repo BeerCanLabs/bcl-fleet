@@ -28,7 +28,7 @@ class TriageSkillTest(unittest.TestCase):
         self.assertEqual((field(manifest, "id"), field(spec, "id"), field(manifest, "entry")), ("triage", "triage", "triage"))
         self.assertEqual(field(manifest, "version"), field(spec, "version"))
         names = [t["name"] for t in triage.tools()]
-        self.assertEqual(names[1:], re.findall(r"^  - id: (\S+)$", manifest, re.MULTILINE), "each action is a tool of the same name")
+        self.assertEqual(names[1:], re.findall(r"^  - id: (\S+)\n    route: addon:fleet$", manifest, re.MULTILINE), "each portal action is a tool of the same name")
         self.assertIn(spec, triage.tools()[0]["handler"]({}, {}))
 
     def test_each_tool_makes_its_one_call(self):

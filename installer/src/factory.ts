@@ -1,5 +1,6 @@
 // Factory REST client. Every call uses the signed-in person's session. No cloud credentials.
 
+import { actionGaps, actionGrantsPath } from '../../access/action-grants.ts';
 import type { CatalogModel, LiveAgent, LiveApp, LiveState } from './types.ts';
 import { factoryGithubAppSecretNames } from './cloud.ts';
 
@@ -255,12 +256,15 @@ async function readAgentPresence(t: FactoryTransport, id: string): Promise<{ age
     if (!found) return { absent: list.status === 200 };
   }
   const recordBody = recR.status === 200 ? rec(recR.body) : { id };
-  const [pol, models, skills, soul] = await Promise.all([
+  const [pol, models, skills, soul, grants] = await Promise.all([
     t.request('GET', `/api/v1/agents/${encodeURIComponent(id)}/policy?include=revision`),
     t.request('GET', `/api/v1/agents/${encodeURIComponent(id)}/models`),
     t.request('GET', `/api/v1/agents/${encodeURIComponent(id)}/skills`),
     readSoul(t, id, recordBody),
+    t.request('GET', actionGrantsPath(id)),
   ]);
+  // 404: a factory without approved actions, where nothing waits.
+  const gaps = grants.status === 200 ? actionGaps(grants.body) ?? grants.status : grants.status === 404 ? undefined : grants.status;
   const agent: LiveAgent = {
     record: { id, name: typeof recordBody.name === 'string' ? recordBody.name : undefined, ...(soul !== undefined ? { soul } : {}) },
     policy: pol.status === 200 ? rec(pol.body) : {},
@@ -270,6 +274,7 @@ async function readAgentPresence(t: FactoryTransport, id: string): Promise<{ age
     // A real factory answers { agentId, adopted, requests, revoked, available }; the local fake answers { items }.
     skills: (Array.isArray(rec(skills.body).adopted) ? (rec(skills.body).adopted as unknown[]) : listOf(skills.body))
       .map((s) => ({ id: String(rec(s).id ?? rec(s).skillId ?? ''), version: String(rec(s).version ?? '') })).filter((s) => s.id),
+    ...(gaps !== undefined ? { actionGaps: gaps } : {}),
     ...(declaredSecretsOf(recordBody) ? { declaredSecrets: declaredSecretsOf(recordBody) } : {}),
   };
   return { agent, absent: false };
@@ -359,13 +364,14 @@ async function readCredentials(t: FactoryTransport, id: string): Promise<{ prese
 }
 
 export async function readLive(t: FactoryTransport, agentIds: string[]): Promise<{ live: LiveState; catalog: CatalogModel[] }> {
-  const [catalog, reads, helpersR] = await Promise.all([
+  const [catalog, reads, helpersR, systemsR] = await Promise.all([
     listModels(t),
     Promise.all(agentIds.map(async (id) => {
       const [presence, app, creds] = await Promise.all([readAgentPresence(t, id), requestApp(t, id), readCredentials(t, id)]);
       return { id, ...presence, appRead: readApp(app, Boolean(presence.agent), presence.absent), creds };
     })),
     t.request('GET', '/api/v1/registry/subagents'),
+    t.request('GET', '/api/v1/systems'),
   ]);
   const agents: LiveState['agents'] = {};
   const apps: LiveState['apps'] = {};
@@ -389,7 +395,9 @@ export async function readLive(t: FactoryTransport, agentIds: string[]): Promise
     }
   }
   const helpers = helpersR.status === 200 ? listOf(helpersR.body).map((h) => String(rec(h).id ?? h)).filter(Boolean) : [];
-  return { live: { agents, helpers, apps, secrets, appReadsUnconfirmed, appReadsAgentAbsent, credentialsListed }, catalog };
+  const listed = systemsR.status === 200 ? rec(systemsR.body).systems : undefined;
+  const systems = Array.isArray(listed) ? listed.map(rec).filter((s) => s.status === 'approved' || s.approvedVersion != null).map((s) => String(s.id)) : undefined;
+  return { live: { agents, helpers, ...(systems ? { systems } : {}), apps, secrets, appReadsUnconfirmed, appReadsAgentAbsent, credentialsListed }, catalog };
 }
 
 export async function factoryRelease(t: FactoryTransport): Promise<string | undefined> {
