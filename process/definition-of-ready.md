@@ -48,6 +48,10 @@ A story is Ready only when **all** of these hold, on top of the fields, lenses a
    map's current version.
 5. **The story is assigned to a slice** in that map, and that slice lists the story.
 
+With an intent map (`epic-map-v3`), points 4 and 5 read: the product team approved the map on its page in the Product
+Portal, which locks that revision; and the story names the map, its demo and that demo's slice, and its epic lists the
+story. A map that differs from the approved revision is not approved. (Decided by Dale Sackrider, December 28, 2026.)
+
 A map changed after approval loses Ready for every story of the epic until the product team approves it again.
 Flo re-checks the gate on every `epic-map-changed` and `epic-map-approved` event, and the reference checker applies
 it with the epic, the map and the approval it is given; with none of them, a story is **not** Ready (fail closed).
@@ -107,7 +111,8 @@ The reference quality loop is `portal/src/quality/loop.ts`. The portal applies i
 
 There the request brings only the documents. The portal looks up the decisions in its own records:
 
-- **The map's approval**: the approvals recorded on the grooming item `map-<epic number>`.
+- **The map's approval**: for an intent map the lock made when the team approved it on its page; for an older map the
+  approvals recorded on the grooming item `map-<epic number>`.
 - **Rev's review of the epic**: the review Rev recorded with `PUT /api/products/:id/epic-reviews/<epic number>`.
 - **Signatures**: a signature counts only when its signer recorded an approval in the portal, in the same role and for
   the same version, on the item `story-<number>` (or `epic-<number>` for an epic).

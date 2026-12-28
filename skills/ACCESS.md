@@ -68,7 +68,7 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 
 - GitHub reads: `GET /repos/{}`, `GET /repos/{}/actions/artifacts/{}/zip`, `GET /repos/{}/actions/runs/{}`, `GET /repos/{}/actions/runs/{}/artifacts`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/commits/{}/statuses`, `GET /repos/{}/contents/.github/workflows/{}`, `GET /repos/{}/issues/{}`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`, `GET /repos/{}/pulls/{}`, `GET /repos/{}/pulls/{}/reviews`
 - GitHub writes: `POST /repos/{}/actions/workflows/{}/dispatches`
-- Product Portal, tools: `GET /api/agent/products/{}/deployments/{}`, `GET /api/agent/products/{}/environment`, `POST /api/agent/products/{}/turns/{}/release`
+- Product Portal, tools: `GET /api/agent/products/{}/deployments/{}`, `GET /api/agent/products/{}/environment`, `POST /api/agent/products/{}/turns/{}/release`, `POST /api/demos/{}/{}/sign-offs`
 - Product Portal, commands: `GET /api/agent/products/{}/deployments/{}`, `GET /api/agent/products/{}/environment`, `POST /api/agent/products/{}/turns/{}/release`, `PUT /api/agent/tessa-setup`
 - GitHub permissions the tools need: `actions: write`, `contents: read`, `issues: read`, `metadata: read`, `pull_requests: read`, `statuses: read`
 - Declared beyond the tools: `checks: read`, `pull_requests: write`
@@ -103,7 +103,7 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 
 ## stories
 
-- Product Portal, tools: `GET /api/products/{}/stories`, `POST /api/products/{}/stories/close-phase`, `POST /api/products/{}/stories/finish`, `POST /api/products/{}/stories/next`, `POST /api/products/{}/stories/next-round`, `POST /api/runs/finish`
+- Product Portal, tools: `GET /api/products/{}/stories`, `POST /api/products/{}/stories/close-phase`, `POST /api/products/{}/stories/demo-check`, `POST /api/products/{}/stories/finish`, `POST /api/products/{}/stories/next`, `POST /api/products/{}/stories/next-round`, `POST /api/products/{}/stories/waiting`, `POST /api/runs/finish`
 
 ## tally
 

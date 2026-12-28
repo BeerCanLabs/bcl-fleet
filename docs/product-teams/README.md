@@ -31,7 +31,7 @@ send a request to an organization owner.
 
 Your product's settings (review strictness, number of reviewers, juror model tier, retry loop count, phase
 budget, who signs stories, and whether the product deploys) have defaults. A phase has no preset length: it
-runs until its slices are demoed and accepted unless you set a time box for that phase. The number of phases
+runs until its demos are green ([when a demo is green](../../process/phases.md#when-a-demo-is-green)) unless you set a time box for that phase. The number of phases
 is the longest chain of dependent slices on the epic map, not a clock. Change juror count, juror model tier
 and retry loop count on the portal's quality settings page; you never edit code. The next review round uses
 the saved values and records the settings version. A product you have not changed keeps the shipped defaults.

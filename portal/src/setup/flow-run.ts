@@ -48,6 +48,8 @@ export interface FlowRunner {
    */
   refreshRun?(record: FlowRunRecord, authorization: FlowRunAuthorization, product?: Product): Promise<FlowRunRecord>;
   takeOverApprovedMap?(input: MapHandoffInput): Promise<FlowRunRecord>;
+  /** Tells Flo that a demo was signed off, taken back or given to an agent (docs/map-progress.md). */
+  demoChanged?(input: { product: Product; change: { id: string; map: string; demo?: string; change: string; note: string }; authorization: FlowRunAuthorization }): Promise<FlowRunRecord>;
 }
 
 export class FlowRunError extends Error {

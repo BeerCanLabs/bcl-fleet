@@ -141,8 +141,10 @@ class Workspace:
         """`then` makes long output short in the workspace: its answers are cut in the middle, and a cut could hide a line."""
         git = shlex.join(["env", *(f"{k}={v}" for k, v in GIT_ENV.items()), "git", *GIT_SAFE, *GIT_NO_HOME, *args])
         tail = f' | {then}' if then else ""
-        fresh = f'd=$(mktemp -d) || exit 97; export GIT_INDEX_FILE="$d/index"; {shlex.join(["env", *(f"{k}={v}" for k, v in GIT_ENV.items()), "git", *GIT_SAFE, "read-tree", "HEAD"])} || exit 97; ' if new_index else ""
-        done = self._shell(f'{fresh}said=$({git}) || exit 97; printf "%s\\n" "$said"{tail}; {'rm -rf "$d"; ' if new_index else ""}exit 0', 300)
+        reads = shlex.join(["env", *(f"{k}={v}" for k, v in GIT_ENV.items()), "git", *GIT_SAFE, "read-tree", "HEAD"])
+        fresh = f'd=$(mktemp -d) || exit 97; export GIT_INDEX_FILE="$d/index"; {reads} || exit 97; ' if new_index else ""
+        clean = 'rm -rf "$d"; ' if new_index else ""
+        done = self._shell(f'{fresh}said=$({git}) || exit 97; printf "%s\\n" "$said"{tail}; {clean}exit 0', 300)
         if not done["passed"]:
             raise GateReadError("checkout_unusable", f"git {args[0]} failed in the workspace")
         return done["output"].strip("\n")

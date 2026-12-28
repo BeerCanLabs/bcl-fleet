@@ -10,6 +10,7 @@
 - [archie-intent-map.md](archie-intent-map.md): a PRD submitted in the Product Portal starts Archie in the factory, and Archie's intent map becomes a draft map revision the owner reviews.
 - [ga-test-product/PRD.md](ga-test-product/PRD.md): Pantry List, the database-backed test product for the GA acceptance test.
 - [flow-handoff.md](flow-handoff.md): owner approves the map and tells Flo to go; the portal starts Flo in the factory.
+- [map-progress.md](map-progress.md): what is done, in progress and waiting on an approved map, and how the team signs a demo off or lets someone else.
 - [improvements.md](improvements.md): the fleet improvement tracker: what was found, what is done, and what is left, by area.
 - [ga.md](ga.md): GA intent, the GA acceptance test, working rules for reaching GA, and the remaining GA gaps.
 - [thanos-environments.md](thanos-environments.md): how Thanos gets cloud credentials and an environment per product, what he creates, CI/CD deploys, and how Tessa tests the deployed test environment (#108, #111).

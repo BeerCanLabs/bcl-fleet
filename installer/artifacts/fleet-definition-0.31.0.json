@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "version": "0.28.0",
-  "bclFleetCommit": "5b44d707771107597028bfa307992b4146342ee1",
+  "version": "0.31.0",
+  "bclFleetCommit": "6a5e9802a56fcd52f1145f4f0933daebc1380f72",
   "roles": [
     {
       "role": "flow",
@@ -26,11 +26,11 @@
         },
         {
           "id": "onboard-product",
-          "version": "0.6.1"
+          "version": "0.5.1"
         },
         {
           "id": "stories",
-          "version": "0.3.5",
+          "version": "0.4.1",
           "addon": "fleet"
         },
         {
@@ -40,7 +40,7 @@
         },
         {
           "id": "rules",
-          "version": "0.3.4"
+          "version": "0.4.1"
         }
       ],
       "routes": [
@@ -119,6 +119,16 @@
             },
             {
               "method": "POST",
+              "path": "/api/products/{product}/stories/waiting",
+              "hold": false
+            },
+            {
+              "method": "POST",
+              "path": "/api/products/{product}/stories/demo-check",
+              "hold": false
+            },
+            {
+              "method": "POST",
               "path": "/api/products/{product}/stories/close-phase",
               "hold": false
             },
@@ -160,7 +170,7 @@
         },
         {
           "id": "rules",
-          "version": "0.3.4"
+          "version": "0.4.1"
         },
         {
           "id": "self-check",
@@ -222,7 +232,7 @@
         },
         {
           "id": "rules",
-          "version": "0.3.4"
+          "version": "0.4.1"
         }
       ],
       "routes": [
@@ -298,7 +308,7 @@
         },
         {
           "id": "rules",
-          "version": "0.3.4"
+          "version": "0.4.1"
         }
       ],
       "routes": [
@@ -363,7 +373,7 @@
       "skills": [
         {
           "id": "qa",
-          "version": "0.4.4",
+          "version": "0.5.0",
           "addon": "fleet"
         },
         {
@@ -376,7 +386,7 @@
         },
         {
           "id": "rules",
-          "version": "0.3.4"
+          "version": "0.4.1"
         }
       ],
       "routes": [
@@ -398,8 +408,7 @@
           "metadata": "read",
           "contents": "read",
           "pull_requests": "write",
-          "issues": "read",
-          "actions": "write"
+          "issues": "read"
         },
         "optional": {}
       },
@@ -432,6 +441,11 @@
               "hold": false
             },
             {
+              "method": "POST",
+              "path": "/api/demos/{product}/{map}/sign-offs",
+              "hold": false
+            },
+            {
               "method": "PUT",
               "path": "/api/agent/tessa-setup",
               "hold": false
@@ -450,12 +464,12 @@
       "skills": [
         {
           "id": "aws-deploy",
-          "version": "0.0.6",
+          "version": "0.0.4",
           "addon": "fleet"
         },
         {
           "id": "rules",
-          "version": "0.3.4"
+          "version": "0.4.1"
         }
       ],
       "routes": [
@@ -476,7 +490,7 @@
           "issues": "write",
           "checks": "read",
           "statuses": "write",
-          "actions": "write"
+          "actions": "read"
         },
         "optional": {}
       },

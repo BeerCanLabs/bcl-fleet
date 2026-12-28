@@ -7,6 +7,8 @@ version: 1
 ref: "#<n>"                 # this story's own issue
 epic: "#<n>"                # the epic it belongs to; the epic needs an approved epic map
 slice: "<slice id>"         # the slice of that map this story is assigned to
+# map: "<map id>"         # with a map approved in the portal (epic-map-v3): its id there, e.g. epic-3
+# demo: "<demo id>"       # and the demo on that map this story is for
 layer: "<frontend | backend>"   # front end or back end; see process/frontend.md
 api_contract:
   role: "<defines | consumes | none>"

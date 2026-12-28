@@ -77,7 +77,7 @@ test('the install grants each agent exactly its actions, keeps the rest of its p
     const writes = f.writes.filter((w) => w.path.endsWith('/policy')).length;
     assert.match((await run('upgrade', '--yes')).text, /unchanged {2}acme-thanos/);
     assert.equal(f.writes.filter((w) => w.path.endsWith('/policy')).length, writes);
-    assert.match((await run('status')).text, /unchanged {2}acme-tessa: has its 4 Portal actions/);
+    assert.match((await run('status')).text, /unchanged {2}acme-tessa: has its 5 Portal actions/);
   });
 });
 
