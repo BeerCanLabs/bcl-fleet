@@ -21,7 +21,7 @@ interface Opts {
   listBody?: unknown;
   catalogStatus?: number;
   catalog?: Row[];
-  models?: Record<string, { status?: number; currentModel?: string | null; policyModel?: string }>;
+  models?: Record<string, { status?: number; currentModel?: string | null; policyModel?: string; allowed?: string[] }>;
 }
 
 async function fakeFactory(opts: Opts = {}) {
@@ -80,7 +80,7 @@ async function fakeFactory(opts: Opts = {}) {
       const o = opts.models?.[decodeURIComponent(m[1]!)];
       if (o?.status) return json(o.status, { error: 'refused' });
       const cur = o && 'currentModel' in o ? o.currentModel : 'model-economy';
-      return json(200, { ...(cur ? { currentModel: cur } : {}), models: [] });
+      return json(200, { ...(cur ? { currentModel: cur } : {}), models: o?.allowed ?? [] });
     }
     m = /^\/api\/v1\/agents\/([^/]+)\/policy$/.exec(url.pathname);
     if (m && req.method === 'GET') {
@@ -335,4 +335,21 @@ test('with no factory configured, both items stay Not checked yet', async () => 
     assert.match(r.items.agents!.detail, /Not checked yet/);
     assert.equal(r.items.finley!.state, 'not-checked');
   } finally { await close(app); }
+});
+
+test('the setup data has each juror\'s model and price, read from the factory', async () => {
+  const prices = { 'eco-a': [0.1, 0.5], 'eco-b': [0.2, 0.8], 'eco-c': [0.3, 1.2] } as const;
+  const catalog = [{ id: 'model-economy', approved: true }, ...Object.entries(prices).map(([name, [inputPerMTok, outputPerMTok]]) => ({ name, tier: 'economy', approved: true, price: { inputPerMTok, outputPerMTok } }))];
+  const rev = (allowed: string[]) => ({ 'acme-rev': { currentModel: 'model-economy', allowed } });
+  await run({ catalog, models: rev(['eco-a', 'eco-b', 'eco-c']) }, (r) => {
+    const item = r.items.jurors as Item & { jurors: unknown[] };
+    assert.equal(item.state, 'ready', item.detail);
+    assert.deepEqual(item.jurors, Object.entries(prices).map(([model, [inputPerMTok, outputPerMTok]], i) => ({ juror: `juror-${i + 1}`, model, tier: 'economy', inputPerMTok, outputPerMTok })));
+    assert.match(item.detail, /Juror 2: eco-b, \$0\.2 in and \$0\.8 out for a million tokens/);
+  }, { PORTAL_FLEET_COMPANY: 'acme' });
+  await run({ catalog, models: rev(['eco-a']) }, (r) => {
+    assert.equal(r.items.jurors!.state, 'not-ready');
+    assert.match(r.items.jurors!.detail, /Juror 3: Rev is allowed no other approved economy model for it/);
+  }, { PORTAL_FLEET_COMPANY: 'acme' });
+  await run({ catalogStatus: 500 }, (r) => assert.match(r.items.jurors!.detail, /^Not checked: the factory's model list could not be read/), { PORTAL_FLEET_COMPANY: 'acme' });
 });
