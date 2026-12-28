@@ -100,6 +100,17 @@ def find(repo: str, label: str, record: str, key: dict) -> dict | None:
     return found
 
 
+def keys_of(repo: str, label: str, record: str) -> list[str]:
+    """The keys in the records of the issues with this label, oldest first."""
+    issues: list[dict] = []
+    for page in range(1, MAX_PAGES + 1):
+        batch = records(read(f"/repos/{repo}/issues?state=all&labels={label}&per_page=100&page={page}"))
+        issues += batch
+        if len(batch) < 100:
+            return [k for i in reversed(issues) if isinstance(k := _record_in(i, record).get("key"), str)]
+    raise GateReadError("incomplete_read", f"{repo} has more than {MAX_PAGES * 100} issues with the label {label}")
+
+
 def _change(repo: str, number: int, fields: dict) -> None:
     try:
         status, _ = send("PATCH", f"/repos/{repo}/issues/{number}", fields)

@@ -92,7 +92,7 @@ def save_map(repo, epic, data=None, part=None, parts=None, product=None, map_id=
         maps, taken_over = epic_maps.known(repo, epic)
         if epic_maps.as_data(old) not in maps and digest(old) not in taken_over:
             if ids:
-                raise GateReadError("map_changed_by_someone", f"someone changed {shape['file']} on the branch {branch}, and the approved map cannot take a change. Ask them to undo it, or to have a new map drawn and approved in the Product Portal, with an epic.id of its own, because the approved one is locked.")
+                raise GateReadError("map_changed_by_someone", f"someone changed {shape['file']} on the branch {branch}, and the approved map cannot take a change. Ask them to undo it there, also when the change is wanted: then Archie draws the changed map in the Product Portal, where it is kept beside the approved one, the team approves it, and you save that one.")
             raise GateReadError("map_changed_by_someone", f"someone changed {shape['file']} on the branch {branch}. Archie reads it there (plan_ops_read_file with branch), takes the change over, and hands the map over again with a higher version and replaces_sha256.")
     if old != wanted:
         body = {"message": f"Epic map of #{epic}, version {shape['version']}", "content": base64.b64encode(wanted.encode("utf-8")).decode("ascii"), "branch": branch, **({"sha": file["sha"]} if file else {})}

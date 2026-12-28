@@ -33,6 +33,56 @@ class PlanOpsTest(unittest.TestCase):
         self.assertTrue(call(hub, "plan_ops_save_epic", **{**given, "text": "b"}, replaces_sha256=seen)["changed"])
         self.assertEqual(call(hub, "plan_ops_save_epic", **{**given, "key": "Other Name"})["error"], "input_invalid")
 
+    def test_a_changed_map_of_an_epic_finds_the_issue_the_epic_has(self):
+        epic = {"id": "guest-checkout", "title": "Guest checkout", "outcome": "guests can pay"}
+        maps = {"epic-1": a_map(epic=epic), "epic-2": a_map(epic={**epic, "title": "Guest checkout and gifts"}), "epic-3": a_map(epic={**epic, "id": "returns"}), "epic-4": a_map(epic={**epic, "id": "old", "number": EPIC})}
+        hub, given = Hub(ARCHIE), {"repo": REPO, "title": "Guest checkout", "text": "---\nnumber: {{number}}\n---\nPay.", "product_id": "shop"}
+
+        def portal(method, where):
+            _, _, _, product, _, one = where.split("/")
+            return 200, {"productId": product, "map": one, "approved": True, "data": maps[one]}
+        with mock.patch.object(fleet_portal, "call", portal):
+            first = call(hub, "plan_ops_save_epic", **given, map="epic-1")
+            self.assertEqual((first["number"], first["created"]), (41, True))
+            again = call(hub, "plan_ops_save_epic", **given, map="epic-2")
+            self.assertEqual((again["number"], again["created"], again["changed"]), (41, False, False))
+            other = call(hub, "plan_ops_save_epic", **{**given, "text": "Pay, also for gifts."}, map="epic-2")
+            self.assertEqual((other["error"], "#41 " in other["reason"], max(hub.issues)), ("text_changed", True, 41), "it says which issue the epic has")
+            changed = call(hub, "plan_ops_save_epic", **{**given, "text": "Pay, also for gifts."}, map="epic-2", replaces_sha256=first["text_sha256"])
+            self.assertEqual((changed["number"], changed["changed"]), (41, True))
+            self.assertEqual(call(hub, "plan_ops_save_epic", **given, map="epic-3")["number"], 42, "another epic")
+            self.assertEqual(call(hub, "plan_ops_save_epic", **{**given, "product_id": "other"}, map="epic-1")["number"], 43, "another product")
+            hub.issues[EPIC]["labels"] = [{"name": "epic"}]
+            known = call(hub, "plan_ops_save_epic", **given, map="epic-4")
+            self.assertEqual((known["error"], f"#{EPIC}," in known["reason"], max(hub.issues)), ("epic_known", True, 43))
+            maps["epic-5"] = a_map(epic={**epic, "id": "made-up", "number": 999})
+            self.assertEqual(call(hub, "plan_ops_save_epic", **given, map="epic-5")["number"], 44, "a number that is no issue stops nothing")
+            maps["epic-6"] = a_map(epic={"title": "No id"})
+            self.assertEqual(call(hub, "plan_ops_save_epic", **given, map="epic-6")["error"], "map_invalid")
+            for bad in ({}, {"map": "epic-1", "key": "k"}):
+                self.assertEqual(call(hub, "plan_ops_save_epic", **{**given, **bad})["error"], "input_invalid")
+        with mock.patch.object(fleet_portal, "call", lambda method, where: (200, {"productId": "shop", "map": "epic-9", "approved": False})):
+            self.assertEqual((call(hub, "plan_ops_save_epic", **given, map="epic-9")["error"], max(hub.issues)), ("epic_unapproved", 44))
+
+    def test_an_epic_saved_with_its_map_as_the_key_is_found_too(self):
+        maps = {"epic-1": a_map(), "epic-2": a_map(2), "epic-3": a_map(epic={"id": "returns", "title": "Returns"})}
+        hub, given, away = Hub(ARCHIE), {"repo": REPO, "title": "Guest checkout", "text": "Pay."}, []
+
+        def portal(method, where):
+            one = where.rsplit("/", 1)[1]
+            if one in away:
+                raise fleet_portal.PortalError("portal_unreachable", "away")
+            return (200, {"productId": "shop", "map": one, "approved": True, "data": maps[one]}) if one in maps else (404, {})
+        self.assertEqual([call(hub, "plan_ops_save_epic", **given, key=k)["number"] for k in ("epic-9", "epic-1")], [41, 42])
+        with mock.patch.object(fleet_portal, "call", portal):
+            for one in ("epic-1", "epic-2"):
+                got = call(hub, "plan_ops_save_epic", **given, product_id="shop", map=one)
+                self.assertEqual((got["number"], got["created"]), (42, False))
+            away.append("epic-1")
+            self.assertEqual((call(hub, "plan_ops_save_epic", **given, product_id="shop", map="epic-3")["error"], max(hub.issues)), ("portal_unreachable", 42), "nobody knows, so nothing is made")
+            away.clear()
+            self.assertEqual(call(hub, "plan_ops_save_epic", **given, product_id="shop", map="epic-3")["number"], 43)
+
     def test_a_person_s_issue_with_the_same_record_is_not_taken_over(self):
         hub, given = Hub(ARCHIE), {"repo": REPO, "key": "k", "title": "T", "text": "x"}
         hub.issue(41, 'mine\n\n<!-- fleet-epic {"v":1,"key":"k"} -->', ["epic"], STRANGER)
