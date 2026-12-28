@@ -141,14 +141,6 @@ class Workspace:
         self.there.stop()
 
 
-def ci(head: str, *runs, required=("test",)) -> dict:
-    """GitHub's answers about the checks of `head`: runs are (name, status, conclusion)."""
-    at = f"/repos/{REPO}/commits/{head}"
-    return {f"/repos/{REPO}/branches/main": {"protection": {"required_status_checks": {"contexts": list(required)}}}, f"/repos/{REPO}/rules/branches/main": [],
-            **{f"{at}/check-runs{q}": {"check_runs": [{"name": n, "status": s, "conclusion": c} for n, s, c in runs]} for q in ("", "?per_page=100", "?per_page=100&page=1")},
-            **{f"{at}/status{q}": {"statuses": []} for q in ("", "?per_page=100", "?per_page=100&page=1")}}
-
-
 class SelfCheckTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -510,7 +502,6 @@ class SelfCheckTest(unittest.TestCase):
             self.assertEqual((got["passed"], got["isolated"], moves(writes)), (passed, True, ["text", "ready"] if passed else ["text"]), got)
             self.assertEqual({(name, a["repository"]) for name, a in place.calls}, {("workspace_run", REPO)})
             self.assertTrue(all(0 < a["timeout_seconds"] <= 1200 for _, a in place.calls), "the factory's own limit")
-            self.assertEqual(read_marker(body_of(writes), "fleet-self-check")["tests_by"], "self-check")
             self.assertNotIn(TOKEN, json.dumps(place.calls))
         self.assertIn("AssertionError: -1 != 5", json.dumps(self.failed_in_workspace(self.commit(WRONG))))
 
@@ -550,34 +541,23 @@ class SelfCheckTest(unittest.TestCase):
             with self.subTest(name), Workspace(self.work, lambda said, body=body: body if tests(said) else None):
                 got, writes = self.check(head, checkout=None, pulls=[{**DRAFT, "draft": False}])
                 self.assertEqual((got["ok"], got["error"], moves(writes)), (False, "workspace_failed", ["draft"]), got)
-        got = self.failed_in_workspace(head, lambda said: {"error": "this run has no workspace"}, contents=ci(head, ("test", "completed", "success")))
-        self.assertEqual(got["error"], "workspace_failed", "CI does not stand in for a workspace that an admin has to allow")
+        got = self.failed_in_workspace(head, lambda said: {"error": "this run has no workspace"})
+        self.assertEqual(got["error"], "workspace_failed")
         self.assertIn(f"a factory admin allows it one for {REPO}", got["reason"])
 
-    def test_tests_too_long_for_the_workspace_are_judged_by_ci_for_the_same_commit(self):
+    def test_what_the_workspace_stopped_does_not_pass_and_the_draft_says_why(self):
         head = self.commit(RIGHT)
-        long = lambda said: {"exitCode": None, "output": "still going", "stopped": True} if "unittest" in said["command"] else None
-        for name, runs, passed in (("green", [("test", "completed", "success")], True), ("red", [("test", "completed", "failure")], False), ("running", [("test", "in_progress", None)], False), ("none", [], False), ("another check", [("lint", "completed", "success")], False)):
-            with self.subTest(name), Workspace(self.work, long):
-                got, writes = self.check(head, checkout=None, contents=ci(head, *runs))
-                self.assertEqual((got["ok"], got["passed"], moves(writes)), (True, passed, ["text", "ready"] if passed else ["text"]), got)
-                self.assertIn("so the result is CI's, for this same commit.", body_of(writes))
-                self.assertEqual(read_marker(body_of(writes), "fleet-self-check")["tests_by"], "ci")
-                self.assertRegex(body_of(writes), r"\| AC1 \| passed \|", "the criteria were still run in the workspace")
-        with Workspace(self.work, lambda said: {"exitCode": 0, "output": "", "stopped": True} if "assert" in said["command"] else None):
-            got = self.check(head, checkout=None, contents=ci(head, ("test", "completed", "success")))[0]
-        self.assertEqual((got["passed"], got["failed"][0]["check"]), (False, "criteria"), "a criterion's own check has no such way out")
+        for what, check in (("unittest", "tests"), ("assert", "criteria")):
+            with Workspace(self.work, lambda said, what=what: {"exitCode": 0, "output": "still going", "stopped": True} if what in said["command"] else None):
+                got, writes = self.check(head, checkout=None)
+            self.assertEqual((got["passed"], [f["check"] for f in got["failed"]], moves(writes)), (False, [check], ["text"]), got)
+        with Workspace(self.work, lambda said: {"exitCode": None, "output": "", "stopped": True} if "unittest" in said["command"] else None):
+            _, writes = self.check(head, checkout=None)
+        self.assertIn("- tests: The tests did not finish in the 20 minutes one command gets in the workspace. Make them faster,", body_of(writes))
 
-    def test_with_no_workspace_and_no_checkout_ci_decides_and_the_text_says_so(self):
-        head = self.commit(RIGHT)
-        for done, passed in (("success", True), ("failure", False)):
-            got, writes = self.check(head, checkout=None, contents=ci(head, ("test", "completed", done)))
-            self.assertEqual((got["ok"], got["passed"]), (True, passed), got)
-            self.assertIn("Nothing here can run the tests, so the result is CI's, for this same commit. The checks of the criteria were not run.", body_of(writes))
-            self.assertIn("| AC1 | not run here |", body_of(writes))
-        moved = lambda fake, path: fake.answers.update({f"/repos/{REPO}/branches/story-41": {"commit": {"sha": "c" * 40}}}) if "/compare/" in path else None
-        got, _ = self.check(head, checkout=None, contents=ci(head, ("test", "completed", "success")), on_read=moved)
-        self.assertEqual((got["passed"], got["failed"][0]["check"]), (False, "pushed"), "a push meanwhile")
+    def test_with_no_workspace_and_no_checkout_nothing_passes(self):
+        got, writes = self.check(self.commit(RIGHT), checkout=None, pulls=[{**DRAFT, "draft": False}])
+        self.assertEqual((got["error"], moves(writes)), ("input_invalid", ["draft"]))
 
     def test_the_draft_of_the_first_push(self):
         tool = next(t for t in self_check.tools() if t["name"] == "self_check_open_draft")["handler"]
