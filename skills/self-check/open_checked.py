@@ -270,6 +270,10 @@ class Checkout:
     def start(self, commit: str) -> None:
         """The checks run in the working copy itself."""
 
+    def changed(self) -> list[str]:
+        """The working copy is compared with the commit again when everything has run."""
+        return []
+
     def end(self) -> None:
         """Nothing was made."""
 
@@ -344,7 +348,8 @@ def _pushed(w: dict) -> list[str]:
 def _tests(w: dict) -> list[str]:
     done = w["place"].run(w["test_command"], w["seconds"])
     if done["passed"]:
-        return []
+        changed = w["place"].changed()
+        return [f"The tests changed files of the commit: {', '.join(changed)}. What they checked is not what was pushed. Commit the change, or let the tests only report it."] if changed else []
     if done.get("stopped") and isinstance(w["place"], workspace.Workspace):
         return [f"The tests did not finish in the {done['seconds'] / 60:g} minutes one command gets in the workspace. Make them faster, or let the repo's test_command run fewer of them and CI the rest.\n{_shown(done)}"]
     return [f"The tests fail: {' '.join(w['test_command'])}\n{_shown(done)}"]

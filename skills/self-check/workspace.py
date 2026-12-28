@@ -67,14 +67,23 @@ def name_of(line: str) -> str:
 #: Installed packages. They are not in the commit, and a new copy without them could run no test.
 PACKAGES = ("node_modules", ".venv", "venv")
 #: Makes the new copy in $d: the commit, an empty home folder, and the packages that were installed beside the checkout.
+#: The files are compared with the commit before the packages come in, because a setting can leave some out. Only submodules that
+#: were set up in the checkout are fetched. Packages are linked, not copied, so big ones cost no room; those of Python name their
+#: folder in full, and are pointed to the new one.
 COPY = """d=$(mktemp -d) || exit 97
+from=$(pwd -P)
+trap '[ $? -eq 0 ] || {{ git worktree remove --force "$d/src"; rm -rf "${{d:?}}"; }} >/dev/null 2>&1' EXIT
 mkdir "$d/home" && {git} worktree add --quiet --detach "$d/src" {commit} >&2 || exit 97
 [ "$({git} -C "$d/src" rev-parse HEAD)" = {commit} ] || exit 97
-if [ -f "$d/src/.gitmodules" ]; then {git} -C "$d/src" submodule --quiet update --init --recursive >&2 || exit 97; fi
+if [ -f "$d/src/.gitmodules" ]; then {git} -C "$d/src" submodule --quiet update --recursive >&2 || exit 97; fi
+(cd "$d/src" && export GIT_INDEX_FILE="$d/index" && {git} read-tree HEAD && differs=$({git} {status}) && [ -z "$differs" ] || {{ echo "files of the commit are missing or differ: $differs"; exit 97; }}) >&2 || exit 97
 find . -name .git -prune -o -type d '(' {names} ')' -prune -print | while IFS= read -r p; do
-  [ -e "$d/src/$p" ] || {{ mkdir -p "$d/src/$(dirname "$p")" && cp -al "$p" "$d/src/$p" 2>/dev/null || cp -a "$p" "$d/src/$p"; }} || exit 97
+  [ -e "$d/src/$p" ] && continue
+  mkdir -p "$d/src/$(dirname "$p")" && {{ cp -al "$p" "$d/src/$p" 2>/dev/null || cp -aT "$p" "$d/src/$p"; }} || exit 97
+  case "$p" in *node_modules) continue ;; esac
+  {{ grep -lIF "$from" "$d/src/$p"/bin/*; grep -rlIF --include='*.pth' --include='__editable__*.py' "$from" "$d/src/$p/lib"; }} 2>/dev/null | while IFS= read -r f; do sed -i "s|$from|$d/src|g" "$f" || exit 97; done || exit 97
 done || exit 97
-printf '%s\n' "$d"
+printf '%s\\n' "$d"
 """
 
 
@@ -83,19 +92,27 @@ class Workspace:
     worked in, because the commands of a run share that one. They run as another user, without the run token."""
 
     isolated = True
-    fresh = True
 
     def __init__(self, repo: str):
-        self.repo, self.copy = repo, ""
+        #: `fresh`: a new copy was made, so what ran, ran there.
+        self.repo, self.copy, self.fresh = repo, "", False
 
     def start(self, commit: str) -> None:
-        git = shlex.join(["env", *(f"{k}={v}" for k, v in GIT_ENV.items()), "git", *GIT_SAFE, *GIT_NO_HOME])
+        git = shlex.join(["env", *(f"{k}={v}" for k, v in GIT_ENV.items()), "git", *GIT_SAFE, *GIT_NO_HOME, "-c", "core.sparseCheckout=false"])
         names = " -o ".join(f"-name {n}" for n in PACKAGES)
-        done = self._shell(COPY.format(git=git, commit=shlex.quote(commit), names=names), MOST_SECONDS)
+        done = self._shell(COPY.format(git=git, commit=shlex.quote(commit), names=names, status=shlex.join(STATUS)), MOST_SECONDS)
         where = done["output"].strip().splitlines()[-1:] or [""]
         if not done["passed"] or not re.fullmatch(r"/[A-Za-z0-9._/-]+", where[0]):
-            raise GateReadError("workspace_failed", f"The workspace could not make a new copy of the commit for the checks: {done['output'][-500:].strip() or 'it said nothing'}")
-        self.copy = where[0]
+            raise GateReadError("workspace_failed", f"The workspace could not make a new copy of the commit for the checks: {done['output'][-500:].strip() or 'it said nothing'}. Run the check once more. If it says the same, stop, and tell the person who asked.")
+        self.copy, self.fresh = where[0], True
+
+    def changed(self) -> list[str]:
+        """Files of the commit that a command changed in the copy: what runs after it would check something else."""
+        git = shlex.join(["env", *(f"{k}={v}" for k, v in GIT_ENV.items()), "git", *GIT_SAFE, *GIT_NO_HOME])
+        done = self._shell(f'cd {self.copy}/src && export GIT_INDEX_FILE={self.copy}/after && {git} read-tree HEAD && said=$({git} status --porcelain --untracked-files=no --ignore-submodules=none) || exit 97; printf "%s\n" "$said" | head -n 5', 300)
+        if not done["passed"]:
+            raise GateReadError("workspace_failed", "The workspace could not say which files the tests changed. Run the check once more. If it says the same, stop, and tell the person who asked.")
+        return [line[3:] for line in done["output"].splitlines() if line.strip()]
 
     def end(self) -> None:
         if self.copy:
