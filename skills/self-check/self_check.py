@@ -1,6 +1,6 @@
 """Factory entry for the fleet's self-check skill.
 
-`self_check_open_pull_request` checks a story's work and opens its pull request only when everything passes.
+`self_check_ready_for_review` checks a story's work and marks its pull request ready for review only when everything passes.
 `self_check_instructions` gives Cody the fleet's description of the skill (fleet-skill.yaml).
 """
 from __future__ import annotations
@@ -24,7 +24,7 @@ def instructions(arguments: dict, context: dict) -> str:
     return f"Instructions for the fleet skill {SKILL_ID}.\n\n" + "\n\n".join(parts)
 
 
-def open_pull_request(arguments: dict, context: dict) -> str:
+def ready_for_review(arguments: dict, context: dict) -> str:
     keys = ("repo", "story", "branch", "checkout", "title", "body", "test_command", "criteria", "timeout_seconds")
     return answer(open_checked.run, *(arguments.get(k) for k in keys), dry=is_dry(arguments, context), plan={k: arguments.get(k) for k in ("repo", "story", "branch")})
 
@@ -39,8 +39,8 @@ def tools() -> list[dict]:
             "handler": instructions,
         },
         {
-            "name": "self_check_open_pull_request",
-            "description": "Checks a story's work and opens its pull request, or puts the new result on the one that is open. It runs the tests and the check of every acceptance criterion itself, in your checkout. When anything fails it opens nothing and failed says what to fix.",
+            "name": "self_check_ready_for_review",
+            "description": "Checks a story's work and decides whether its pull request is ready for review. It runs the tests and the check of every acceptance criterion itself, in your checkout, and puts the result on the pull request. All passed: the draft is marked ready. Anything failed: it stays a draft, or becomes one again, and failed says what to fix.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -49,7 +49,7 @@ def tools() -> list[dict]:
                     "branch": {"type": "string", "description": "The pushed branch."},
                     "checkout": {"type": "string", "description": "Full path of your working copy, at the pushed commit."},
                     "title": {"type": "string"},
-                    "body": {"type": "string", "description": "The pull request's text with the handoff note. The result is added to it. Not used when the pull request is already open."},
+                    "body": {"type": "string", "description": "The pull request's text with the handoff note. Used only when the branch has no pull request yet: it is then opened as a draft."},
                     "test_command": {**words, "description": "The repo's own test command, as words: [\"npm\", \"test\"]. Used only when sdlc.yaml on the default branch sets no test_command."},
                     "criteria": {"type": "array", "description": "One entry for each acceptance criterion of the story.", "items": {"type": "object", "properties": {
                         "id": {"type": "string", "description": "The criterion's id in the story, for example AC1."},
@@ -60,6 +60,6 @@ def tools() -> list[dict]:
                 },
                 "required": ["repo", "story", "branch", "checkout", "title", "body", "test_command", "criteria"],
             },
-            "handler": open_pull_request,
+            "handler": ready_for_review,
         },
     ]

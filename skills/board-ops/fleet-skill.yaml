@@ -1,5 +1,5 @@
 id: board-ops
-version: 0.4.0
+version: 0.5.0
 summary: Phase issue lifecycle and card moves on the product's board. Every item's column matches its real state. Never edits board views.
 needs:
   access:
@@ -22,6 +22,7 @@ rules:
   - 'on a pr-comment whose first line is "late blocker: accept", call board_ops_merge_gate. Reason late_blocker_accepted means every late blocker of this head was accepted: hand the pull request to Rev again at once (review-requested) with accepted_late_blockers unchanged. Never write that comment yourself'
   - the reviewer it accepts is FLEET_REVIEWER_LOGIN (instance setting) or review.reviewer_login in sdlc.yaml on the default branch; with neither it holds
   - gate every qa-result with board_ops_qa_gate before moving a story to review; when it returns a comment, post it on the pull request unchanged, because the count of failed attempts reads its last line
+  - hand a pull request to Tessa or Rev only when it is not a draft. A draft waits for Cody's self-check (process/self-check.md)
   - call board_ops_attempts before you hand a story to Cody, Tessa or Rev again. When stopped is true, post its comment once, add the blocked label and start no agent on that story. Other stories go on (process/review-loop.md, "When a story stops")
   - pass the product's resolved review.max_retry_loops as max_retry_loops to all three tools; without it they use 5
   - after a round report of Rev with close_rethink or review_error, call board_ops_attempts and post its comment when stopped is true. After stop-story from board_ops_qa_gate its own comment is enough

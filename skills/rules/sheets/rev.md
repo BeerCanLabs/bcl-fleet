@@ -637,6 +637,11 @@ repo and at 300 fleet repos. The reference budget and the test that checks it li
 Per-team run queues and isolation are a separate concern. A harness may still list registered products when an
 operator asks for a fleet inventory; that path is not on a pull-request, story, or product event.
 
+## self-check.md: Nobody reviews a draft [owner]
+
+Tessa, Rev and the jurors start only on a pull request that is ready, and a failed self-check is not one of the
+story's failed attempts ([review-loop.md](review-loop.md#when-a-story-stops)).
+
 ## severity-rubric.md: Severity rubric [owner]
 
 Jurors review a story pull request, or an epic ticket, against this rubric and return findings. Rev merges those

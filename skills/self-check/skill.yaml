@@ -4,12 +4,12 @@ spec: 1
 id: self-check
 version: 0.1.0
 name: Self-check
-description: "Cody checks a story's tests and acceptance criteria before its pull request is opened."
+description: "Cody checks a story's tests and acceptance criteria before its pull request is marked ready for review."
 language: python
 entry: self_check
 requires:
   routes: [github]
 smoke:
-  action: self_check_open_pull_request
+  action: self_check_ready_for_review
   input: {}
   dryRun: true

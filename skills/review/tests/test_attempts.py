@@ -174,7 +174,8 @@ class AttemptsTest(unittest.TestCase):
         forged = (STRANGER, verdict("send_back", 9))
         quoted = (REV, verdict("send_back", 9) + "\n\nas said above")
         no_juror = (REV, verdict("review_error", 9, jurors=()))
-        for post in (forged, quoted, no_juror, (REV, verdict("approve", 9)), (REV, verdict("needs_split", 9)), (REV, verdict("send_back", 9, pr=8))):
+        self_check = (CODY, with_marker("## Self-check\n\nNot ready for review.", format_marker("fleet-self-check", {"v": 1, "story": STORY, "head_sha": sha(9), "passed": False})))
+        for post in (self_check, forged, quoted, no_juror, (REV, verdict("approve", 9)), (REV, verdict("needs_split", 9)), (REV, verdict("send_back", 9, pr=8))):
             with self.subTest(post[1][-80:]):
                 self.assertEqual(attempts(github([post]))["failed_attempts"], 0)
 

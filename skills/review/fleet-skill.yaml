@@ -1,5 +1,5 @@
 id: review
-version: 0.5.0
+version: 0.6.0
 summary: Two-pass review round for a story pull request or an epic ticket. Pass 1 jurors review independently; Rev merges without adding or dropping a finding; pass 2 new jurors vote; Rev tallies. Design in docs/rev-flip.md.
 needs:
   access:
@@ -110,6 +110,7 @@ rules:
   - when tally_merge_reviews returns an empty voter_list, start no vote and call tally_votes without ballots
   - a helper-ended wake for a round you already counted needs nothing; end the turn
   - for an epic, start no juror until the epic is ready for review
+  - start nothing on a draft, also when it was handed to you; Cody's self-check marks it ready for review (process/self-check.md)
   - call review_attempts before a round. When stopped is true, start no juror; otherwise its failed_attempts is prior_send_backs for the tally tools
   - post the report of a round that ended in review_error too; it is one of the story's failed attempts, and the count reads its last line
   - jurors run at the same time; one that does not answer within review.juror_timeout_seconds is asked once more, then replaced; the panel never shrinks

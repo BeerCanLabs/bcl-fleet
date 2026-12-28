@@ -1,4 +1,4 @@
-"""Cody's check of a story before its pull request (process/self-check.md), and the pull request it allows.
+"""Cody's check of a story before review (process/self-check.md): it decides whether the pull request is a draft.
 
 The checks to make are the list on Cody's own rule sheet (cody-sheet.md, made by scripts/rule-sheets.py). The story, its
 criteria and the pushed head come from GitHub; the tests are run here, in the checkout, never reported by the agent.
@@ -266,19 +266,19 @@ def _repo_test_command(repo: str, base: str) -> list[str] | None:
 CHECKS = {"pushed": _pushed, "tests": _tests, "criteria": _criteria, "rules": _rules}
 
 
-def _write(method: str, path: str, body: dict) -> dict:
-    """The one write of this skill: the pull request. Cody's own GitHub App makes it, through the factory."""
+def _write(method: str, path: str, body: dict, headers: dict | None = None) -> dict:
+    """The writes of this skill, all on the one pull request. Cody's own GitHub App makes them, through the factory."""
     base, token = ((os.environ.get(k) or "").strip().rstrip("/") for k in ("GITHUB_BASE_URL", "FACTORY_RUN_TOKEN"))
     req = urllib.request.Request(base + path, data=json.dumps(body).encode("utf-8"), method=method, headers={
-        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "Content-Type": "application/json", "User-Agent": "fleet-self-check"})
+        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "Content-Type": "application/json", "User-Agent": "fleet-self-check", **(headers or {})})
     try:
         with urllib.request.build_opener(NoRedirect).open(req, timeout=30) as resp:
             return rec(json.loads(resp.read().decode("utf-8")))
     except urllib.error.HTTPError as err:
         with err:
-            raise GateReadError("pull_request_not_opened", f"GitHub answered {err.code}; look whether the pull request exists before trying again") from None
+            raise GateReadError("pull_request_not_changed", f"GitHub answered {err.code}; look at the pull request before trying again") from None
     except (urllib.error.URLError, OSError, ValueError):
-        raise GateReadError("pull_request_not_opened", "GitHub gave no usable answer; look whether the pull request exists before trying again") from None
+        raise GateReadError("pull_request_not_changed", "GitHub gave no usable answer; look at the pull request before trying again") from None
 
 
 def _send(method: str, path: str, body: dict) -> dict:
@@ -287,18 +287,33 @@ def _send(method: str, path: str, body: dict) -> dict:
     return _write(method, path, body)
 
 
-def _result(w: dict, names: list[str]) -> str:
+def _set_draft(repo: str, pull: dict, draft: bool) -> None:
+    """GitHub offers this change through GraphQL only. The header names the org to the factory, which picks the app's token by it."""
+    field = "convertPullRequestToDraft" if draft else "markPullRequestReadyForReview"
+    query = f"mutation($id: ID!) {{ {field}(input: {{pullRequestId: $id}}) {{ pullRequest {{ isDraft }} }} }}"
+    said = _write("POST", "/graphql", {"query": query, "variables": {"id": text(pull.get("node_id"))}}, {"X-GitHub-Org": repo.split("/")[0]})
+    if rec(rec(rec(said.get("data")).get(field)).get("pullRequest")).get("isDraft") is not draft:
+        raise GateReadError("draft_state_not_changed", f"GitHub did not {'turn the pull request back into a draft' if draft else 'mark the pull request ready for review'}. The agent's GitHub App needs pull requests: write and contents: write.")
+
+
+def _result(w: dict, names: list[str], failed: list[dict]) -> str:
     cell = lambda said: said.replace("\\", "\\\\").replace("|", "\\|")
     rows = [f"| {n} | {state} | {cell(how)} |" for n, state, how in w["shown"]]
     whose = "set by the repo" if w["repo_command"] else "named by Cody, because `sdlc.yaml` sets no `test_command`"
-    lines = ["## Self-check", "", f"Cody's check passed on `{w['head']}`: {', '.join(names)}.", f"Tests: `{one_line(' '.join(w['test_command'])).replace('`', '')}` ({whose}).",
-             "Cody named the check of each criterion; read whether it proves it.", "", "| Criterion | Result | Check or evidence |", "|---|---|---|", *rows]
+    if failed:
+        # The first line says what failed. The output of the tests stays with Cody.
+        said = [f"**Not ready for review.** Cody's check failed on `{w['head']}`, so this stays a draft:", "", *(f"- {f['check']}: {one_line(f['problem'].split(chr(10))[0])[:300]}" for f in failed)]
+    else:
+        said = [f"Cody's check passed on `{w['head']}`: {', '.join(names)}."]
+    lines = ["## Self-check", "", *said, "", f"Tests: `{one_line(' '.join(w['test_command'])).replace('`', '')}` ({whose})."]
+    if rows:
+        lines += ["Cody named the check of each criterion; read whether it proves it.", "", "| Criterion | Result | Check or evidence |", "|---|---|---|", *rows]
     if w["ignored"]:
         lines += ["", f"Present in the checkout and ignored by git, so not in this branch: {one_line(', '.join(w['ignored'][:10])).replace('`', '')}."]
-    record = {"v": 1, "story": w["story"], "head_sha": w["head"], "checks": names, "criteria": list(w["criteria"])}
+    record = {"v": 1, "story": w["story"], "head_sha": w["head"], "passed": not failed, "checks": names, "criteria": list(w["criteria"])}
     # The record is the last line of the text, as for every fleet record (docs/rev-flip.md section 4).
-    said = escape_comments("\n".join(lines))
-    return f"{START}\n{said}\n{END}\n\n{format_marker('fleet-self-check', record)}"
+    shown = escape_comments("\n".join(lines))
+    return f"{START}\n{shown}\n{END}\n\n{format_marker('fleet-self-check', record)}"
 
 
 def _without_result(body: str) -> str:
@@ -336,30 +351,33 @@ def run(repo, story, branch, checkout, title, body, test_command, criteria, seco
     w = {"repo": repo, "story": int(story), "branch": branch, "head": head, "checkout": where, "local": _git(where, "rev-parse", "HEAD").strip(), "seconds": seconds,
          "test_command": set_by_repo or _command(test_command, "test_command"), "repo_command": bool(set_by_repo), "ignored": _ignored(where), "criteria": asked, "evidence": {c["id"]: c for c in criteria}, "shown": []}
 
+    # The pull request is looked up first: tests are not worth running for one that belongs to other work.
+    mine = lambda p: text(rec(p.get("head")).get("ref")) == branch and text(rec(rec(p.get("head")).get("repo")).get("full_name")).lower() == repo.lower()
+    pull = next((p for p in read_all(f"/repos/{repo}/pulls") if mine(p)), None)
+    if pull and (text(rec(pull.get("base")).get("ref")) != base or int(story) not in stories_of(text(pull.get("body")), repo)):
+        raise GateReadError("other_pull_request", f"Pull request #{pull.get('number')} is open from this branch, but not into {base} for story #{int(story)}.")
+
     failed = []
     for name in names:
         wrong = CHECKS[name](w)
         failed += [{"check": name, "problem": p[:4000]} for p in wrong]
         if wrong and name == "pushed":
             break  # What would be tested is not what would be reviewed.
-    about = {"head_sha": head, "checks": names, "isolated": bool(_alone())}
-    if failed:
-        return {"passed": False, "opened": False, **about, "failed": failed}
     # Tests may take long and may write files: the result is for this commit only.
-    if _pushed({**w, "local": _git(where, "rev-parse", "HEAD").strip(), "head": text(rec(rec(read(f"/repos/{repo}/branches/{segment(branch)}")).get("commit")).get("sha"))}):
-        return {"passed": False, "opened": False, **about, "failed": [{"check": "pushed", "problem": "The branch or the checkout changed while the checks ran. Commit, push and run it again."}]}
+    if not failed and _pushed({**w, "local": _git(where, "rev-parse", "HEAD").strip(), "head": text(rec(rec(read(f"/repos/{repo}/branches/{segment(branch)}")).get("commit")).get("sha"))}):
+        failed = [{"check": "pushed", "problem": "The branch or the checkout changed while the checks ran. Commit, push and run it again."}]
 
-    owner = repo.split("/")[0]
-    open_now = [p for p in read_all(f"/repos/{repo}/pulls") if text(rec(p.get("head")).get("ref")) == branch and text(rec(rec(p.get("head")).get("repo")).get("full_name")).lower() == repo.lower()]
-    result = _result(w, names)
-    if open_now:
-        number, said = int(open_now[0]["number"]), text(open_now[0].get("body"))
-        if text(rec(open_now[0].get("base")).get("ref")) != base or int(story) not in stories_of(said, repo):
-            raise GateReadError("other_pull_request", f"Pull request #{number} is open from this branch, but not into {base} for story #{int(story)}.")
-        _send("PATCH", f"/repos/{repo}/pulls/{number}", {"body": f"{_without_result(said)}\n\n{result}"})
-        return {"passed": True, "opened": False, "updated": True, "pr": number, **about, "note": "Only the result was replaced; title and body were not used."}
-    closes = "" if int(story) in stories_of(body, repo) else f"Closes #{int(story)}\n\n"
-    made = _send("POST", f"/repos/{repo}/pulls", {"title": title, "head": f"{owner}:{branch}", "base": base, "draft": True, "body": f"{closes}{body.rstrip()}\n\n{result}"})
-    if not is_int(made.get("number")):
-        raise GateReadError("pull_request_not_opened", "GitHub's answer names no pull request; look whether it exists before trying again")
-    return {"passed": True, "opened": True, "pr": int(made["number"]), **about}
+    result = _result(w, names, failed)
+    if pull is None:
+        closes = "" if int(story) in stories_of(body, repo) else f"Closes #{int(story)}\n\n"
+        pull = _send("POST", f"/repos/{repo}/pulls", {"title": title, "head": f"{repo.split('/')[0]}:{branch}", "base": base, "draft": True, "body": f"{closes}{body.rstrip()}\n\n{result}"})
+        if not is_int(pull.get("number")):
+            raise GateReadError("pull_request_not_changed", "GitHub's answer names no pull request; look whether it exists before trying again")
+    else:
+        # Back to a draft before anything else, so nobody reviews work that failed.
+        if failed and pull.get("draft") is not True:
+            _set_draft(repo, pull, True)
+        _send("PATCH", f"/repos/{repo}/pulls/{int(pull['number'])}", {"body": f"{_without_result(text(pull.get('body')))}\n\n{result}"})
+    if not failed and pull.get("draft") is not False:
+        _set_draft(repo, pull, False)
+    return {"passed": not failed, "ready_for_review": not failed, "pr": int(pull["number"]), "head_sha": head, "checks": names, "isolated": bool(_alone()), **({"failed": failed} if failed else {})}

@@ -1,10 +1,12 @@
 <!-- rule-owner: dale -->
 <!-- rule-for: cody -->
-# Cody checks the work before a pull request
+# Cody checks the work before review
 
-Cody runs `self_check_open_pull_request` when a story's work is ready. The tool makes the checks below itself, reports only results it
-saw, and opens the pull request only when every one passes. What fails is fixed first, so it costs no QA run and no
-juror. After a fix round Cody runs it again on the same branch, and the result on the pull request is replaced.
+Cody opens the pull request as a draft on the first push ([work-online.md](work-online.md)). The self-check decides when it
+is ready for review: Cody runs `self_check_ready_for_review` when the story's work is done. The tool makes the checks below itself, reports
+only results it saw, and marks the draft ready only when every one passes. What fails keeps it a draft, with the reason on the
+pull request, and is fixed first, so it costs no QA run and no juror. After a fix round Cody runs it again: a failure then turns the pull
+request back into a draft.
 
 ## What is checked
 
@@ -19,3 +21,9 @@ Cody names the check of each criterion, so the pull request shows it and Rev's j
 
 The result is attached to the pull request: the commit, each check, and for each criterion the command or evidence. It
 does not replace CI, Tessa or Rev, who check again on their own.
+
+## Nobody reviews a draft
+<!-- rule-for: flow, cody, rev, tessa -->
+
+Tessa, Rev and the jurors start only on a pull request that is ready, and a failed self-check is not one of the
+story's failed attempts ([review-loop.md](review-loop.md#when-a-story-stops)).

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.6.0",
-  "bclFleetCommit": "59ad45fbd3eace7f0c5279f7d0a43fd2ec3718c1",
+  "bclFleetCommit": "02f57658fb2ba97c4fc93f584ac48debc8505ee2",
   "roles": [
     {
       "role": "flow",
@@ -13,7 +13,7 @@
       "skills": [
         {
           "id": "board-ops",
-          "version": "0.4.0"
+          "version": "0.5.0"
         },
         {
           "id": "epic-map",
@@ -110,7 +110,7 @@
       "skills": [
         {
           "id": "board-ops",
-          "version": "0.4.0"
+          "version": "0.5.0"
         },
         {
           "id": "rules",
@@ -165,7 +165,7 @@
       "skills": [
         {
           "id": "review",
-          "version": "0.5.0",
+          "version": "0.6.0",
           "addon": "fleet"
         },
         {
@@ -309,7 +309,7 @@
       "skills": [
         {
           "id": "qa",
-          "version": "0.3.0",
+          "version": "0.4.0",
           "addon": "fleet"
         },
         {

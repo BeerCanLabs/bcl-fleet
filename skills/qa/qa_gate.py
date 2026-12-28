@@ -132,6 +132,9 @@ def run(result, limit=None) -> dict:
     pull = read_pull(result["repo"], result["pr"])
     if pull["state"] != "open":
         return {"action": "hold", "reason": "pull_request_not_open", "errors": [f"{result['repo']}#{result['pr']} is not open"]}
+    if pull["draft"]:
+        # Not looked at yet, so nothing on it is a failed attempt (process/self-check.md).
+        return {"action": "hold", "reason": "pull_request_is_draft", "errors": [f"{result['repo']}#{result['pr']} is a draft; Cody's self-check marks it ready"]}
     if pull["head"] != result["head_sha"]:
         return decide(result, pull["head"])
     failed = result["overall"] == "fail"

@@ -92,6 +92,13 @@ class RoundTest(unittest.TestCase):
             got, factory = run(repo(green=False), nothing, **stage)
             self.assertEqual((got["outcome"], got["not_green"], got["started"], factory.started), ("checks_not_green", ["test"], 0, []))
 
+    def test_no_juror_starts_on_a_draft(self):
+        answers = repo()
+        answers[f"/repos/{REPO}/pulls/{PR}"]["draft"] = True
+        for stage in ({}, {"stage": "vote", "head_sha": HEAD, "voter_list": [{"id": "m1", **BUG}]}):
+            got, factory = run(answers, nothing, **stage)
+            self.assertEqual((got["outcome"], got["started"], factory.started), ("pull_request_is_draft", 0, []))
+
     def test_no_juror_starts_on_a_stopped_story(self):
         got, factory = run(repo([(REV, verdict("send_back", n)) for n in range(1, 6)]), nothing, previous_kept=[])
         self.assertEqual((got["outcome"], factory.started), ("story_stopped", []))

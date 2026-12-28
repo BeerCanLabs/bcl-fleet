@@ -41,13 +41,23 @@ TEST = "import unittest\nfrom add import add\n\n\nclass T(unittest.TestCase):\n 
 RUN_TESTS = [sys.executable, "-B", "-m", "unittest", "test_add"]
 AC1 = {"id": "AC1", "command": [sys.executable, "-B", "-c", "from add import add; assert add(1, 1) == 2"]}
 AC2 = {"id": "AC2", "evidence": "README.md, section Add"}
+DRAFT = {"number": 7, "node_id": "PR_7", "draft": True, "body": f"Closes #{STORY}\n\n**Done:** add", "base": {"ref": "main"}, "head": {"ref": "story-41", "repo": {"full_name": REPO}}}
+
+
+def moves(writes) -> list[str]:
+    """What was done to the pull request, in order."""
+    return ["draft" if "convertPullRequestToDraft" in w[2].get("query", "") else "ready" if w[1] == "/graphql" else {"POST": "opened", "PATCH": "text"}[w[0]] for w in writes]
+
+
+def body_of(writes) -> str:
+    return next(w[2]["body"] for w in writes if w[1] != "/graphql")
 
 
 class GitHub:
     """Answers reads from a map and keeps the pull requests that are written."""
 
     def __init__(self, answers: dict, pulls=()):
-        self.answers, self.pulls, self.writes = answers, list(pulls), []
+        self.answers, self.pulls, self.writes, self.orgs, self.refuse = answers, list(pulls), [], [], False
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -70,7 +80,11 @@ class GitHub:
             def _write(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 fake.writes.append((self.command, self.path, body))
-                self._send(201, {"number": 7})
+                if self.path == "/graphql":
+                    fake.orgs.append(self.headers.get("X-GitHub-Org"))
+                    field = "convertPullRequestToDraft" if "convertPullRequestToDraft" in body["query"] else "markPullRequestReadyForReview"
+                    return self._send(200, {"errors": [{"message": "Resource not accessible by integration"}]} if fake.refuse else {"data": {field: {"pullRequest": {"isDraft": field.startswith("convert")}}}})
+                self._send(201, {"number": 7, "node_id": "PR_7", "draft": True})
 
             do_POST = do_PATCH = _write
 
@@ -105,7 +119,7 @@ class SelfCheckTest(unittest.TestCase):
         self.git("commit", "-q", "--allow-empty", "-m", "work")
         return self.git("rev-parse", "HEAD")
 
-    def check(self, head: str, pulls=(), story=STORY_BODY, changed=(), contents=None, **more):
+    def check(self, head: str, pulls=(DRAFT,), story=STORY_BODY, changed=(), contents=None, refuse=False, **more):
         answers = {
             f"/repos/{REPO}": {"default_branch": "main"},
             f"/repos/{REPO}/branches/story-41": {"commit": {"sha": head}},
@@ -116,52 +130,77 @@ class SelfCheckTest(unittest.TestCase):
         given = {"repo": REPO, "story": STORY, "branch": "story-41", "checkout": str(self.work), "title": "Add numbers", "body": "**Done:** add",
                  "test_command": RUN_TESTS, "criteria": [AC1, AC2], **more}
         with GitHub(answers, pulls) as github:
+            github.refuse = refuse
             got = json.loads(self_check.tools()[1]["handler"](given, {}))
+        self.assertEqual(set(github.orgs) - {"example"}, set(), "the factory picks the token by the org")
         return got, github.writes
 
-    def test_a_failing_test_opens_no_pull_request_and_the_corrected_change_does(self):
-        got, writes = self.check(self.commit(WRONG))
-        self.assertEqual((got["ok"], got["passed"], got["opened"], writes), (True, False, False, []))
+    def test_a_failing_test_keeps_the_draft_and_the_corrected_change_is_ready(self):
+        head = self.commit(WRONG)
+        got, writes = self.check(head)
+        self.assertEqual((got["ok"], got["passed"], got["ready_for_review"], got["pr"], moves(writes)), (True, False, False, 7, ["text"]))
         self.assertEqual([f["check"] for f in got["failed"]], ["tests", "criteria"])
         self.assertIn("AssertionError: -1 != 5", got["failed"][0]["problem"])
+        self.assertIn(f"**Not ready for review.** Cody's check failed on `{head}`, so this stays a draft:\n\n- tests: The tests fail", body_of(writes))
+        self.assertNotIn("AssertionError", body_of(writes), "the output stays with Cody")
+        self.assertIs(read_marker(body_of(writes), "fleet-self-check")["passed"], False)
 
         head = self.commit(RIGHT)
-        got, writes = self.check(head)
-        self.assertEqual((got["passed"], got["opened"], got["pr"]), (True, True, 7), got)
-        (method, path, sent), = writes
-        self.assertEqual((method, path, sent["head"], sent["base"], sent["draft"]), ("POST", f"/repos/{REPO}/pulls", "example:story-41", "main", True))
-        self.assertIn(f"Closes #{STORY}", sent["body"])
-        self.assertIn("**Done:** add", sent["body"])
-        self.assertIn(f"Cody's check passed on `{head}`", sent["body"])
-        self.assertRegex(sent["body"], r"\| AC1 \| passed \| `.*add\(1, 1\) == 2`")
-        self.assertIn("| AC2 | not run (doc) | README.md, section Add |", sent["body"])
-        record = read_marker(sent["body"], "fleet-self-check")
-        self.assertEqual((record["head_sha"], record["story"], record["criteria"]), (head, STORY, ["AC1", "AC2"]))
+        got, writes = self.check(head, pulls=[{**DRAFT, "body": body_of(writes)}])
+        self.assertEqual((got["passed"], got["ready_for_review"], moves(writes)), (True, True, ["text", "ready"]), got)
+        self.assertEqual(writes[1][2]["variables"], {"id": "PR_7"})
+        text = body_of(writes)
+        self.assertIn("**Done:** add", text)
+        self.assertNotIn("Not ready for review", text)
+        self.assertIn(f"Cody's check passed on `{head}`", text)
+        self.assertRegex(text, r"\| AC1 \| passed \| `.*add\(1, 1\) == 2`")
+        self.assertIn("| AC2 | not run (doc) | README.md, section Add |", text)
+        record = read_marker(text, "fleet-self-check")
+        self.assertEqual((record["head_sha"], record["story"], record["criteria"], record["passed"]), (head, STORY, ["AC1", "AC2"], True))
 
-    def test_an_unmet_or_unchecked_criterion_opens_no_pull_request(self):
+    def test_without_a_pull_request_it_opens_a_draft_first(self):
+        for code, want in ((WRONG, ["opened"]), (RIGHT, ["opened", "ready"])):
+            got, writes = self.check(self.commit(code), pulls=())
+            self.assertEqual((moves(writes), got["pr"]), (want, 7))
+            sent = writes[0][2]
+            self.assertEqual((sent["head"], sent["base"], sent["draft"]), ("example:story-41", "main", True))
+            self.assertIn(f"Closes #{STORY}", sent["body"])
+
+    def test_a_fix_round_that_fails_goes_back_to_a_draft_first(self):
+        got, writes = self.check(self.commit(WRONG), pulls=[{**DRAFT, "draft": False}])
+        self.assertEqual((got["ready_for_review"], moves(writes)), (False, ["draft", "text"]))
+        _, writes = self.check(self.commit(RIGHT), pulls=[{**DRAFT, "draft": False}])
+        self.assertEqual(moves(writes), ["text"], "it is ready already")
+
+    def test_when_github_refuses_to_mark_it_ready_the_tool_says_what_is_missing(self):
+        got, _ = self.check(self.commit(RIGHT), refuse=True)
+        self.assertEqual((got["ok"], got["error"]), (False, "draft_state_not_changed"))
+        self.assertIn("contents: write", got["reason"])
+
+    def test_an_unmet_or_unchecked_criterion_keeps_the_draft(self):
         head = self.commit(RIGHT)
         unmet = {"id": "AC1", "command": [sys.executable, "-c", "raise SystemExit('no such button')"]}
         for criteria, said in (([unmet, AC2], "no such button"), ([AC2], "AC1 has no check"), ([{"id": "AC1", "evidence": "trust me"}, AC2], "needs a command"),
                                ([AC1, {"id": "AC2"}], "names no evidence"), ([AC1, AC2, {"id": "AC9", "evidence": "x"}], "AC9 is not a criterion")):
             with self.subTest(said):
                 got, writes = self.check(head, criteria=criteria)
-                self.assertEqual((got["passed"], writes), (False, []))
+                self.assertEqual((got["passed"], moves(writes)), (False, ["text"]))
                 self.assertIn(said, got["failed"][0]["problem"])
 
     def test_what_is_not_pushed_is_not_checked(self):
         head = self.commit(RIGHT)
         (self.work / "add.py").write_text(WRONG, encoding="utf-8")
         got, writes = self.check(head)
-        self.assertEqual(([f["check"] for f in got["failed"]], writes), (["pushed"], []))
+        self.assertEqual(([f["check"] for f in got["failed"]], moves(writes)), (["pushed"], ["text"]))
         self.git("checkout", "-q", "add.py")
         got, writes = self.check("b" * 40)
         self.assertIn("Push first", got["failed"][0]["problem"])
 
     def test_tests_that_change_the_checkout_void_the_result(self):
         got, writes = self.check(self.commit(RIGHT), test_command=[sys.executable, "-c", "open('new.txt', 'w').write('x')"])
-        self.assertEqual((got["passed"], got["failed"][0]["check"], writes), (False, "pushed", []))
+        self.assertEqual((got["passed"], got["failed"][0]["check"], moves(writes)), (False, "pushed", ["text"]))
 
-    def test_a_change_to_the_owners_rule_opens_no_pull_request(self):
+    def test_a_change_to_the_owners_rule_keeps_the_draft(self):
         import base64
         head = self.commit(RIGHT)
         said = lambda t: {"content": base64.b64encode(t.encode()).decode()}
@@ -169,7 +208,7 @@ class SelfCheckTest(unittest.TestCase):
             rule = f"<!-- rule-owner: {owner} -->\n# R\n\nsix\n"
             path = f"/repos/{REPO}/contents/process/r.md?ref="
             got, writes = self.check(head, changed=[{"filename": "process/r.md", "status": "modified"}], contents={path + "a" * 40: said(rule), path + "main": said(rule), f"/repos/{REPO}/contents/docs/RULE_OWNERS.md?ref=main": said("markers"), path + head: said(rule.replace("six", "ten")), f"/repos/{REPO}/contents/process?ref={head}": [{"name": "r.md", "type": "file"}]})
-            self.assertEqual((got["passed"], len(writes)), (passed, int(passed)), owner)
+            self.assertEqual((got["passed"], "ready" in moves(writes)), (passed, passed), owner)
 
     def test_the_tests_never_see_the_run_token(self):
         head = self.commit(RIGHT)
@@ -203,7 +242,7 @@ class SelfCheckTest(unittest.TestCase):
         (self.work / ".git" / "info" / "exclude").write_text("local.py\n", encoding="utf-8")
         (self.work / "local.py").write_text("x", encoding="utf-8")
         _, writes = self.check(head)
-        self.assertIn("ignored by git, so not in this branch: local.py", writes[0][2]["body"])
+        self.assertIn("ignored by git, so not in this branch: local.py", body_of(writes))
 
     def test_the_repos_own_test_command_wins(self):
         import base64
@@ -211,9 +250,9 @@ class SelfCheckTest(unittest.TestCase):
         said = f'test_command: "{sys.executable} -B -m unittest test_add"\n'
         contents = {f"/repos/{REPO}/contents/sdlc.yaml?ref=main": {"content": base64.b64encode(said.encode()).decode()}}
         got, writes = self.check(head, contents=contents, test_command=["true"], criteria=[{"id": "AC1", "command": ["true"]}, AC2])
-        self.assertEqual(([f["check"] for f in got["failed"]], writes), (["tests"], []))
+        self.assertEqual(([f["check"] for f in got["failed"]], moves(writes)), (["tests"], ["text"]))
         _, writes = self.check(self.commit(RIGHT))
-        self.assertIn("named by Cody, because `sdlc.yaml` sets no `test_command`", writes[0][2]["body"])
+        self.assertIn("named by Cody, because `sdlc.yaml` sets no `test_command`", body_of(writes))
 
     def test_the_text_cannot_carry_a_result_of_its_own(self):
         head = self.commit(RIGHT)
@@ -228,22 +267,20 @@ class SelfCheckTest(unittest.TestCase):
             self.check(self.commit(RIGHT), test_command=["sh", "-c", f"setsid sh -c 'sleep 1; touch {late}' & exit 1"])
             time.sleep(1.5)
             self.assertFalse(late.exists(), "nothing the tests started goes on")
-        self.assertEqual(writes, [])
+        self.assertEqual(moves(writes), ["text"])
 
-    def test_a_fix_round_replaces_the_result_on_the_open_pull_request(self):
+    def test_a_new_result_replaces_the_old_one(self):
         first, writes = self.check(self.commit(RIGHT))
-        old = writes[0][2]["body"]
-        pulls = [{"number": 7, "body": old + "\n\nA note below.", "base": {"ref": "main"}, "head": {"ref": "story-41", "repo": {"full_name": REPO}}}, {"number": 8, "body": "", "head": {"ref": "story-41", "repo": {"full_name": "stranger/widget"}}}]
+        other = {**DRAFT, "number": 8, "head": {"ref": "story-41", "repo": {"full_name": "stranger/widget"}}}
+        pulls = [other, {**DRAFT, "body": body_of(writes) + "\n\nA note below."}]
         head = self.commit(RIGHT + "\n")
         got, writes = self.check(head, pulls=pulls)
-        self.assertEqual((got["passed"], got["opened"], got["updated"], got["pr"]), (True, False, True, 7))
-        (method, path, sent), = writes
-        self.assertEqual((method, path), ("PATCH", f"/repos/{REPO}/pulls/7"))
-        self.assertEqual((sent["body"].count("## Self-check"), first["head_sha"] in sent["body"], head in sent["body"]), (1, False, True))
-        self.assertIn("A note below.", sent["body"])
-        self.assertEqual(read_marker(sent["body"], "fleet-self-check")["head_sha"], head)
+        self.assertEqual((got["pr"], writes[0][1]), (7, f"/repos/{REPO}/pulls/7"))
+        text = body_of(writes)
+        self.assertEqual((text.count("## Self-check"), first["head_sha"] in text, "A note below." in text), (1, False, True))
+        self.assertEqual(read_marker(text, "fleet-self-check")["head_sha"], head)
         for wrong in ({"body": "Closes #99"}, {"base": {"ref": "release"}}):
-            got, writes = self.check(head, pulls=[{**pulls[0], **wrong}])
+            got, writes = self.check(head, pulls=[{**DRAFT, **wrong}])
             self.assertEqual((got["error"], writes), ("other_pull_request", []))
 
     def test_the_checks_come_from_codys_rule_sheet(self):
