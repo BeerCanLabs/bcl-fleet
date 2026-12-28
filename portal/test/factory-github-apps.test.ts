@@ -11,6 +11,7 @@ import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { FactorySignIn } from '../src/factory-signin.ts';
 import type { InstallationInspector } from '../src/github/validate.ts';
+import { freePort } from './helpers/free-port.ts';
 
 type App = { installedRepos: string[]; permissions?: Record<string, string>; selection?: string; installUrl?: string; installed?: boolean; error?: string };
 interface Opts {
@@ -115,10 +116,7 @@ const cookieOf = (res: Response, name: string) =>
   (res.headers.getSetCookie() ?? []).map((c) => (c.split(';')[0] ?? '')).find((c) => c.startsWith(name + '=')) ?? '';
 
 async function startPortal(factoryUrl: string | undefined, inspector: InstallationInspector = unconfiguredInspector) {
-  const port = await new Promise<number>((resolve) => {
-    const p = createServer();
-    p.listen(0, '127.0.0.1', () => { const n = (p.address() as AddressInfo).port; p.close(() => resolve(n)); });
-  });
+  const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const registry = new InMemoryProductRegistry();
   const app = createPortal({

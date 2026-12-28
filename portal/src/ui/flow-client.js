@@ -213,12 +213,13 @@
     try { return JSON.parse(sessionStorage.getItem(storeKey()) || 'null'); } catch (e) { return null; }
   }
 
-  async function api(method, path, body) {
+  // `again` asks the portal not to use an answer it has shown already.
+  async function api(method, path, body, again) {
     var r = await fetch(path, {
       method: method,
       credentials: 'same-origin',
       redirect: 'error',
-      headers: body ? { 'content-type': 'application/json', accept: 'application/json' } : { accept: 'application/json' },
+      headers: Object.assign({ accept: 'application/json' }, body ? { 'content-type': 'application/json' } : {}, again ? { 'cache-control': 'no-cache' } : {}),
       body: body ? JSON.stringify(body) : undefined,
     });
     var j = null;
@@ -230,8 +231,8 @@
     }
     return { status: r.status, body: j };
   }
-  async function refreshContext() {
-    var r = await api('GET', '/portal-api/guided-setup');
+  async function refreshContext(first) {
+    var r = await api('GET', '/portal-api/guided-setup', undefined, !first);
     if (r.status === 200) { ctx = r.body; paintFleetCard(); }
     return r;
   }
@@ -884,7 +885,7 @@
   }
   async function showGitHubApps() {
     step = 'readiness';
-    var r = await api('GET', '/portal-api/github-apps');
+    var r = await api('GET', '/portal-api/github-apps', undefined, true);
     if (r.status !== 200 || !r.body) {
       say(r.status === 403 ? 'Only a fleet admin can create the fleet agents\' GitHub Apps.' : 'I couldn\'t read the fleet agents\' GitHub Apps just now. Try again in a moment.', { cls: 'warn' });
       readinessChips();
@@ -942,7 +943,7 @@
   function usd(n) { return '$' + (Number.isInteger(n) ? String(n) : n.toFixed(2)); }
   async function showFleetBudget() {
     step = 'readiness';
-    var r = await api('GET', '/portal-api/fleet-budget');
+    var r = await api('GET', '/portal-api/fleet-budget', undefined, true);
     if (r.status !== 200 || !r.body) {
       say(r.status === 403 ? 'Only a fleet admin can set the fleet budget.' : 'I couldn\'t read the fleet budget just now. Try again in a moment.', { cls: 'warn' });
       readinessChips();
@@ -1985,7 +1986,7 @@
   }
 
   (async function start() {
-    var r = await refreshContext();
+    var r = await refreshContext(true);
     if (r.status !== 200) {
       say('I can\'t start right now: ' + (r.status === 401 ? 'your sign-in has expired. Sign in again to continue.' : 'the portal didn\'t answer. Reload the page in a moment.'),
         r.status === 401 ? { links: [{ label: 'Sign in', url: '/auth/login' }] } : undefined);

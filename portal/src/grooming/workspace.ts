@@ -167,14 +167,15 @@ export class GroomingWorkspace {
     snap = parseGroomingRecord(text, productId);
     if (this.approvals instanceof FileApprovalStore) {
       // The portal keeps items and approvals in approvals.json, which is newer than this record's copy.
-      // Only what is not kept there yet (a record written before approvals.json existed) is taken from it.
-      this.approvals.adoptMissing(productId, snap.approvals);
+      // Only what is not kept there yet (a record written before approvals.json existed) is taken from it. Reading a
+      // record writes nothing: the next change writes what was taken.
+      this.approvals.offer(productId, snap.approvals, this.contentOf(snap.grooming));
     } else {
       this.approvals.importProduct(productId, snap.approvals);
+      this.adoptContent(snap.grooming);
     }
     this.records.set(productId, snap.grooming);
     this.seen.set(productId, text);
-    this.adoptContent(snap.grooming);
     return snap.grooming;
   }
 
@@ -188,13 +189,10 @@ export class GroomingWorkspace {
 
   /**
    * Gives items kept from before content was recorded the content this record holds, so an approval that does not name
-   * its content does not count for it. A failure leaves the item as it was: whatever is done next with it reads or
-   * writes the same file, and fails with the plain answer for that.
+   * its content does not count for it.
    */
   private adoptContent(record: ProductGrooming): void {
-    for (const { id, content } of this.contentOf(record)) {
-      try { this.approvals.adoptContent(record.productId, id, content); } catch { /* see above */ }
-    }
+    for (const { id, content } of this.contentOf(record)) this.approvals.adoptContent(record.productId, id, content);
   }
 
   /**
@@ -215,6 +213,8 @@ export class GroomingWorkspace {
    * changes nothing (docs/guided-setup.md, "Grooming records and recorded approvals survive a portal restart").
    */
   private keepingApprovalsOnFailure<T>(productId: string, change: () => T): T {
+    this.load(productId); // so that what its record brings in is part of what is put back
+    if (this.approvals instanceof FileApprovalStore) this.approvals.refreshFromDisk({ compare: true }); // and what another process stored
     const before = this.approvals.exportProduct(productId);
     try {
       return change();

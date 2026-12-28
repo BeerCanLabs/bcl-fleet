@@ -6,6 +6,7 @@
 import type { FleetIdentity, GitHubPermissions } from '../../../access/interface.ts';
 import type { FactoryGrant, PortalSession, SessionStore } from '../session.ts';
 import { refreshFactoryGrant } from '../setup/factory-client.ts';
+import type { Deadline } from '../setup/shared-reads.ts';
 import type { InstallationInfo, InstallationInspector } from './validate.ts';
 import { agentListOf, pickInstalledAgent } from '../setup/installed-agent.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
@@ -52,8 +53,10 @@ export class FactoryGitHubApps {
     this.hostCompany = companyFromHost(new URL(opts.factoryUrl).host);
   }
 
-  /** An inspector for one signed-in person's portal session. */
-  inspectorFor(session: PortalSession | null): InstallationInspector {
+  /** An inspector for one signed-in person's portal session. All its reads together wait no longer than `deadline`. */
+  inspectorFor(session: PortalSession | null, deadline?: Deadline): InstallationInspector {
+    const call = async (s: PortalSession, grant: FactoryGrant, path: string): Promise<Answer | null> =>
+      deadline?.passed ? null : deadline ? deadline.within(this.call(s, grant, path), null) : this.call(s, grant, path);
     // One agent list read and one installations read per agent, shared by every repo and identity of this request.
     const cache = new Map<string, Promise<unknown>>();
     const memo = <T>(key: string, fn: () => Promise<T>): Promise<T> => {
@@ -70,18 +73,18 @@ export class FactoryGitHubApps {
       const id = await memo('agent:' + identity, async (): Promise<AgentPick> => {
         const company = this.env.PORTAL_FLEET_COMPANY?.trim();
         if (company && COMPANY_SLUG.test(company)) return { kind: 'id', id: `${company}-${identity}`, guessed: false };
-        const list = await memo('list', () => this.call(session, grant, '/api/v1/registry/agents'));
+        const list = await memo('list', () => call(session, grant, '/api/v1/registry/agents'));
         return this.pick(identity, list);
       });
       if (id.kind === 'ambiguous') throw new UnconfirmedInstallation(`more than one agent could be ${identity}: ${id.candidates.join(', ')}`);
       const agentId = id.id;
-      const answer = await memo('app:' + agentId, () => this.call(session, this.sessions.get(session.id)?.factoryGrant ?? grant,
+      const answer = await memo('app:' + agentId, () => call(session, this.sessions.get(session.id)?.factoryGrant ?? grant,
         `/api/v1/keymaster/agents/${encodeURIComponent(agentId)}/github-app/installations`));
       // The factory answers 404 on this read when the agent does not exist. A 404 is 'not installed' only when the
       // factory's agent list shows the agent; otherwise the agent could not be found, so the check could not confirm it.
       let listed = false;
       if (answer?.status === 404) {
-        const list = await memo('list', () => this.call(session, this.sessions.get(session.id)?.factoryGrant ?? grant, '/api/v1/registry/agents'));
+        const list = await memo('list', () => call(session, this.sessions.get(session.id)?.factoryGrant ?? grant, '/api/v1/registry/agents'));
         listed = agentListed(list, agentId);
       }
       return { agentId, guessed: !listed, answer };

@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { FileProductRegistry } from '../src/registry/product.ts';
+import { freePort } from './helpers/free-port.ts';
 
 test('the portal stores a finished Archie run and Flo run with nobody signed in', { timeout: 60_000 }, async () => {
   const example = JSON.parse(readFileSync(new URL('../../skills/intent-map/examples/webhook-delivery.json', import.meta.url), 'utf8'));
@@ -24,7 +25,7 @@ test('the portal stores a finished Archie run and Flo run with nobody signed in'
   await reg.recordFlowRun(p.productId, { runId: 'run-b', state: 'running', progress: 'x', startedBy: 'user:a' });
   const now = new Date().toISOString();
   writeFileSync(join(dir, 'archie-runs.json'), JSON.stringify({ runs: [{ sessionId: 's', productId: p.productId, submittedBy: 'user:a', runner: 'factory', archieAgentId: 'x', runId: 'run-a', state: 'running', progress: 'x', submittedAt: now, updatedAt: now }] }));
-  const port = await new Promise<number>((r) => { const s = createServer().listen(0, '127.0.0.1', () => { const n = (s.address() as AddressInfo).port; s.close(() => r(n)); }); });
+  const port = await freePort();
   const child = spawn(process.execPath, [new URL('../src/server.ts', import.meta.url).pathname], { cwd: dir, env: { ...process.env, PORTAL_PORT: String(port), PORTAL_DATA_DIR: dir, PORTAL_PUBLIC_URL: `http://127.0.0.1:${port}`, PORTAL_FACTORY_URL: `http://127.0.0.1:${(f.address() as AddressInfo).port}`, PORTAL_FACTORY_SERVICE_TOKEN: 'svc', PORTAL_RUN_CHECK_SECONDS: '1', BCL_INTENT_MAP_UPDATE: 'off' } });
   let log = ''; child.stdout.on('data', (d) => { log += d; }); child.stderr.on('data', (d) => { log += d; });
   const read = (file: string) => JSON.parse(readFileSync(join(dir, file), 'utf8'));
