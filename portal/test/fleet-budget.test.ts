@@ -13,6 +13,7 @@ import { InMemoryAdminSettingsStore } from '../src/admin/store.ts';
 import { FactorySignIn } from '../src/factory-signin.ts';
 import { budgetChoices, splitBudget } from '../src/setup/fleet-budget.ts';
 import { expectedUse } from '../src/fleet/expected-use.ts';
+import { freePort } from './helpers/free-port.ts';
 
 const ROLES = ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'];
 
@@ -103,10 +104,7 @@ const cookieOf = (res: Response, name: string) =>
   (res.headers.getSetCookie() ?? []).map((c) => (c.split(';')[0] ?? '')).find((c) => c.startsWith(name + '=')) ?? '';
 
 async function startPortal(factoryUrl: string, o: { admin?: boolean; basePath?: string; org?: string; publicUrl?: (origin: string) => string } = {}) {
-  const port = await new Promise<number>((resolve) => {
-    const p = createServer();
-    p.listen(0, '127.0.0.1', () => { const k = (p.address() as AddressInfo).port; p.close(() => resolve(k)); });
-  });
+  const port = await freePort();
   const origin = `http://127.0.0.1:${port}`;
   const publicUrl = origin + (o.basePath ?? '');
   const adminSettings = new InMemoryAdminSettingsStore();

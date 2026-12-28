@@ -2,30 +2,19 @@
 // (docs/guided-setup.md, "A grooming record that cannot be read is answered plainly and is not overwritten").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createServer } from 'node:net';
+import { freePort } from './helpers/free-port.ts';
+import { runNode } from './helpers/run-command.ts';
 
 const serverTs = fileURLToPath(new URL('../src/server.ts', import.meta.url));
 const cliTs = fileURLToPath(new URL('../src/grooming/cli.ts', import.meta.url));
 const id = 'pantry-list';
 const P = '/api/products/' + id;
 const PLAIN = 'the grooming record for this product in the data folder cannot be read as a grooming record, so nothing was changed. The record is left as it is.';
-
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const s = createServer();
-    s.listen(0, '127.0.0.1', () => {
-      const a = s.address();
-      const port = typeof a === 'object' && a ? a.port : 0;
-      s.close(() => resolve(port));
-    });
-    s.on('error', reject);
-  });
-}
 
 async function startPortal(dataDir: string): Promise<{ base: string; child: ChildProcess }> {
   const port = await freePort();
@@ -60,8 +49,8 @@ async function call(base: string, method: string, path: string, headers: Record<
   return { status: res.status, text: await res.text() };
 }
 
-function cli(args: string[]) {
-  const r = spawnSync(process.execPath, [cliTs, ...args], { encoding: 'utf8', timeout: 30000 });
+async function cli(args: string[]) {
+  const r = await runNode([cliTs, ...args]);
   return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() };
 }
 
@@ -124,10 +113,10 @@ for (const warm of [false, true]) {
         assertPlain(await call(portal.base, 'GET', P + '/grooming', po), dir);
         assertPlain(await call(portal.base, 'POST', P + '/grooming/epics/1/approve', po, { role: 'product_owner' }), dir);
         assertPlain(await call(portal.base, 'POST', P + '/grooming/epics/1/breakdown', po, {}), dir);
-        assertCliPlain(cli(['list', '--product', id, '--actor', 'pat.po', '--data', dir]), dir);
-        assertCliPlain(cli(['approve', '--product', id, '--epic', '1', '--actor', 'pat.po', '--instruction', 'record approval', '--data', dir]), dir);
-        assertCliPlain(cli(['breakdown', '--product', id, '--epic', '1', '--data', dir]), dir);
-        assertCliPlain(cli(['propose', prdFile, '--product', id, '--team', teamYaml, '--data', dir]), dir);
+        assertCliPlain(await cli(['list', '--product', id, '--actor', 'pat.po', '--data', dir]), dir);
+        assertCliPlain(await cli(['approve', '--product', id, '--epic', '1', '--actor', 'pat.po', '--instruction', 'record approval', '--data', dir]), dir);
+        assertCliPlain(await cli(['breakdown', '--product', id, '--epic', '1', '--data', dir]), dir);
+        assertCliPlain(await cli(['propose', prdFile, '--product', id, '--team', teamYaml, '--data', dir]), dir);
         assert.equal(readFileSync(rec, 'utf8'), content, label + ': cli propose left the record');
         assertPlain(await call(portal.base, 'POST', P + '/grooming/propose', po, { prd }), dir);
         assert.equal(readFileSync(rec, 'utf8'), content, label + ': portal propose left the record');
@@ -172,9 +161,9 @@ test('unchanged: no grooming record answers 404 grooming_not_found, proposing wo
       writeFileSync(teamYaml, '- id: pat.po\n  role: product_owner\n');
       const prdFile = join(dir, 'prd.md');
       writeFileSync(prdFile, prd);
-      const c = cli(['propose', prdFile, '--product', id, '--team', teamYaml, '--data', dir]);
+      const c = await cli(['propose', prdFile, '--product', id, '--team', teamYaml, '--data', dir]);
       assert.equal(c.code, 0, c.err);
-      assert.equal(cli(['list', '--product', id, '--actor', 'pat.po', '--data', dir]).code, 0);
+      assert.equal((await cli(['list', '--product', id, '--actor', 'pat.po', '--data', dir])).code, 0);
     } finally {
       await stopPortal(again.child);
     }
@@ -211,10 +200,10 @@ for (const warm of [false, true]) {
         assertPlain(await call(portal.base, 'GET', P + '/grooming', po), dir);
         assertPlain(await call(portal.base, 'POST', P + '/grooming/epics/1/approve', po, { role: 'product_owner' }), dir);
         assertPlain(await call(portal.base, 'POST', P + '/grooming/epics/1/breakdown', po, {}), dir);
-        assertCliPlain(cli(['list', '--product', id, '--actor', 'pat.po', '--data', dir]), dir);
-        assertCliPlain(cli(['approve', '--product', id, '--epic', '1', '--actor', 'pat.po', '--instruction', 'record approval', '--data', dir]), dir);
-        assertCliPlain(cli(['breakdown', '--product', id, '--epic', '1', '--data', dir]), dir);
-        assertCliPlain(cli(['propose', prdFile, '--product', id, '--team', teamYaml, '--data', dir]), dir);
+        assertCliPlain(await cli(['list', '--product', id, '--actor', 'pat.po', '--data', dir]), dir);
+        assertCliPlain(await cli(['approve', '--product', id, '--epic', '1', '--actor', 'pat.po', '--instruction', 'record approval', '--data', dir]), dir);
+        assertCliPlain(await cli(['breakdown', '--product', id, '--epic', '1', '--data', dir]), dir);
+        assertCliPlain(await cli(['propose', prdFile, '--product', id, '--team', teamYaml, '--data', dir]), dir);
         assert.equal(readFileSync(rec, 'utf8'), content, label + ': cli propose left the record');
         assertPlain(await call(portal.base, 'POST', P + '/grooming/propose', po, { prd }), dir);
         assert.equal(readFileSync(rec, 'utf8'), content, label + ': portal propose left the record');
@@ -226,9 +215,9 @@ for (const warm of [false, true]) {
       if (!warm) portal = await startPortal(dir);
       const po = await signIn(portal.base, 'pat.po');
       assert.equal((await call(portal.base, 'GET', P + '/grooming', po)).status, 200);
-      const l = cli(['list', '--product', id, '--actor', 'pat.po', '--data', dir]);
+      const l = await cli(['list', '--product', id, '--actor', 'pat.po', '--data', dir]);
       assert.equal(l.code, 0, l.err);
-      const cp = cli(['propose', prdFile, '--product', id, '--team', teamYaml, '--data', dir]);
+      const cp = await cli(['propose', prdFile, '--product', id, '--team', teamYaml, '--data', dir]);
       assert.equal(cp.code, 0, cp.err);
     } finally {
       await stopPortal(portal.child);
