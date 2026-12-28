@@ -195,7 +195,11 @@ class RecordTest(unittest.TestCase):
     def test_whose_label_it_is_decides_and_not_which_pull_request(self):
         issue, timeline = f"/repos/{REPO}/issues/{STORY}", f"/repos/{REPO}/issues/{STORY}/timeline{PAGE}"
         for who, off in ((BOT, True), (DEV, False)):
-            live = story(labels=["blocked"])  # this pull request has no record of the stop
+            live = story(labels=["blocked"])
+            self.assertNotIn("label_changed", call(live, "flow_ops_sync_stop", repo=REPO, pr=PR), "nobody stopped it")
+            # The stop is not on this pull request.
+            live.answers[f"/repos/{REPO}/issues/{STORY}/comments{PAGE}"] = [{"id": 1, "user": BOT, "body": with_marker("stopped", format_marker("fleet-story-stopped", {"v": 1, "pr": 3})), "created_at": "2026-01-01T00:00:00Z"},
+                                                                          {"id": 2, "user": DEV, "body": "go on", "created_at": "2026-01-02T00:00:00Z"}]
             live.answers[timeline].append({"event": "labeled", "actor": who, "label": {"name": "blocked"}})
             got = call(live, "flow_ops_sync_stop", repo=REPO, pr=PR)
             self.assertEqual((got["label_changed"], live.answers[issue]["labels"] == []), (off, off))

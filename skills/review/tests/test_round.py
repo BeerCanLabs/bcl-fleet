@@ -214,6 +214,22 @@ class RoundTest(unittest.TestCase):
                 self.assertEqual((got["outcome"], factory.started, kinds(live)), ("needs_split", [], ["comments"]), got)
         self.assertEqual(run(live, juror())[0]["outcome"], "approve")
 
+    def test_a_change_too_big_does_not_forget_what_was_kept(self):
+        live = Live(repo())
+        run(live, juror([BUG]))
+        first = live.answers[COMMENTS + PAGE][-1]
+        first["body"] = first["body"].replace(HEAD, BEFORE)
+        with mock.patch.object(jurors, "_diff", lambda pieces: "x" * 2000):
+            self.assertEqual(run(live, juror(), config={"diff_split_limit_bytes": 1024})[0]["outcome"], "needs_split")
+        _, factory = run(live, juror())
+        self.assertIn("five is wrong", factory.started[0]["prompt"])
+
+    def test_a_base_that_changed_while_the_jurors_ran_voids_the_round(self):
+        live, real = Live(repo()), jurors.run
+        with mock.patch.object(jurors, "run", lambda *a, **k: {**real(*a, **k), "base": "feature"}):
+            got, _ = run(live, juror())
+        self.assertEqual((got["error"], live.writes), ("head_moved", []))
+
     def test_a_setting_nobody_can_use_is_refused_before_anyone_is_paid(self):
         got, factory = run(Live(repo()), juror([BUG]), config={"keep_threshold": {"blocker": 0}})
         self.assertEqual((got["error"], factory.started), ("input_invalid", []))
@@ -225,6 +241,8 @@ class RoundTest(unittest.TestCase):
             self.assertEqual((got["kind"], got["approved"], factory.started, kinds(live), live.writes[0][2]["commit_id"]), ("pin_check", True, [], ["reviews"], HEAD))
             self.assertEqual(parse_pin_check(live.writes[0][2]["body"])["pinned_sha"], "a" * 40)
             self.assertTrue(run(live, juror())[0]["already_reviewed"])
+            live.answers[REVIEWS + PAGE][-1]["state"] = "DISMISSED"
+            self.assertEqual(run(live, juror())[0]["approved"], False, "a person stopped it")
         self.assertEqual(len(live.writes), 1)
 
     def test_a_file_name_like_a_secret_does_not_lose_a_paid_round(self):
