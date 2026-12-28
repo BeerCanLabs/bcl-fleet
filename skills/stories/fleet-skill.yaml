@@ -90,7 +90,7 @@ rules:
   - a factory that runs one Cody at a time queues the second wake; leave it queued, and the stories run one after the other
   - when the factory refuses a wake, call stories_finish with released for that story; do not call stories_next again in this turn, because it would offer the same story. Report the refusal, and ask again on the next event
   - a story only in running needs nothing from you; another run of Flo may be waking Cody for it now
-  - for each story in check, look for a live or queued Cody run, and for CI, QA, review or a person it waits for. When there is none, its run was lost; call stories_finish with lost. When retry is true, wake Cody once for it, on its branch when it has one. When retry is false, wake nobody; the story gave its place back and waits for a person, so say so on the story and do not list it. When you cannot see whether a run of Cody is live, wake nobody and say on the story that a person should look; a person on the product can give its place back in the portal
+  - for each story in check, look for a live or queued Cody run, and for CI, QA, review or a person it waits for. When there is none, its run was lost; call stories_finish with lost. When retry is true, wake Cody once for it, on its branch when it has one. When retry is false, wake nobody; the story gave its place back and waits for a person. Say so on the story, move its card out of Ready so that no later run lists it, and do not list it until a person has made it Ready again. When you cannot see whether a run of Cody is live, wake nobody and say on the story that a person should look; a person on the product can give its place back in the portal
   - before stories_next_round, record the cost of every run of that round that has ended (Cody, Rev, the jurors, Tessa); a cost recorded later may let a story past a spent budget
   - call stories_next_round before every send-back to Cody, whether Rev or Tessa sent the story back; wake Cody only when go is true. When it answers story_not_started, the story's place was given back; wake nobody and report it
   - when go is false, wake nobody for the story and say the reason on its pull request; the story is offered again by stories_next once the product owner has raised the cap. Small work is not offered by stories_next; ask stories_next_round again when the cap is raised
@@ -100,7 +100,7 @@ rules:
   - when a tool answers ok false, start nothing and report its reason
 errors:
   - stories_invalid: the list names something that is not a story of this product, lists a story twice, or stories wait for each other in a circle
-  - story_not_started: the story is not in progress, or done was reported for one that was never started here
+  - story_not_started: the story is not in progress, so it has no place to give back and no run to retry; nothing changed
   - run_invalid: the run id, the cost or the agent is missing or wrong; nothing was recorded
   - phase_required: no story has started yet and a phase budget is set, so say which phase the run was for; nothing was recorded
   - cost_center_required: the run's cost was recorded and counts, but the product has no cost center to charge it to
