@@ -217,7 +217,8 @@ On #145, run on December 21, 2026 at about 1:44 AM MST in the same way: with a s
    `<factory>/fleet` as the place the fleet admin signs in. See "The install puts the Portal at /fleet" below.
 
 **Who may wake whom.** Flo may wake Cody, Rev, Tessa and Thanos, the agents she builds and deploys with
-([../flow-handoff.md](../flow-handoff.md)), and Archie. When every agent wakes, verification asks Flo to confirm she
+([../flow-handoff.md](../flow-handoff.md)), and Archie. Archie, Cody, Rev and Tessa may wake Flo when their part is done, and Archie may
+wake Rev. When every agent wakes, verification asks Flo to confirm she
 reaches Rev, Cody, Tessa and Thanos, and fails when any of the four is not reached.
 
 **Definition versions.** A change to the fleet definition takes a new version (`DEFINITION_VERSION` in
@@ -513,10 +514,14 @@ tried on a running factory). So, whatever is set up:
 | Cody | build, test or push code, or open a pull request | a workspace for coding agents |
 | Tessa | run browser or load checks | the workspace or a connector for CI jobs |
 | Thanos | run the deploy commands, creating the CI/CD job included, or read a build log. A person creates the job; it then deploys without the agent | a connector for CI jobs |
-| Every agent | write comments, issues, epics, stories, labels, cards, statuses, approvals, merges or tickets on GitHub | tools for it in the fleet's skills |
+| Rev | post the report on an epic | a tool for it in the fleet's skills |
+| Cody | leave the rethink note on a story | the same |
+| Tessa, Thanos | write comments, statuses or tickets on GitHub | the same |
 
-Until then people do these steps. **People also review and merge, by the repo's own branch protection:** Flo's check before a
-merge counts only an approval that Rev gave with a record of the round, so it says no to a person's approval. Flo's onboarding of a new
+Until then people do these steps. **Rev reviews and approves, and Flo merges, with tools of their own** (`review_run_round`,
+`flow_ops_merge`; not tried on a running factory). Rev wakes Flo with the outcome. A comment of the team on GitHub starts no agent yet, so
+tell Flo about it. Her check before a merge counts only an approval that Rev gave with a record of the round, so it says no to a person's approval; people can still
+review and merge themselves, by the repo's own branch protection. Flo's onboarding of a new
 product's repo and board has its tools, and those do write to GitHub. The actions for the missing steps are declared
 already, so tools that make the same calls need no new approval of them; the new skill version is still to be adopted.
 The setup page shows this as an item of its own
@@ -670,8 +675,8 @@ permissions, never remove these. Secret references are names only (`github-app-<
 |---|---|---|
 | Flo | metadata read, contents write, pull requests write, issues write, checks read, statuses read, organization projects write, workflows write. While she sets up a repo, also administration write | Moves work, updates issues and the board, merges when the gate passes; creates a brand-new product's repo and its default branch ruleset (administration) and its board (organization projects), and adds the starter workflow to that repo (workflows) |
 | Archie | metadata read, contents read, issues write | Reads the repo, writes epic and story issues |
-| Cody | metadata read, contents write, pull requests write, issues read | Pushes code and opens pull requests |
-| Rev | metadata read, contents read, pull requests write, checks read, statuses read | Reviews and approves; never writes code |
+| Cody | metadata read, contents write, pull requests write, issues write | Pushes code and opens pull requests; writes the rethink note on the story |
+| Rev | metadata read, contents read, pull requests write, issues write, checks read, statuses read | Reviews and approves, posts the report of a round on an epic; never writes code |
 | Tessa | metadata read, contents read, pull requests write, issues read, checks read, statuses read | Posts QA results; never merges or deploys |
 | Thanos | metadata read, contents read, pull requests read, issues write, checks read, statuses read, statuses write, actions read | Reads the merged code he deploys and the pull request it came from; reads check runs, commit statuses and workflow runs to watch deploys; writes a commit status to record a deploy result; opens and updates issues when he diagnoses a problem and files a ticket |
 
@@ -696,6 +701,9 @@ itself, and neither the factory nor the installer can add it:
 
 Until then the installer, readiness and the repo check report `workflows:write` as missing for Flo, and a repo she creates
 gets no starter workflow.
+
+**Rev's and Cody's apps and Issues (write).** Since fleet release 0.20.0 it is part of their minimum. Apps that exist already
+need one change each: [accept-app-permissions.md](accept-app-permissions.md).
 
 Thanos's app cannot push code, approve, merge or change workflows: it has no contents write, no pull requests
 write, no workflows write and no administration. His cloud credentials are separate from his GitHub App and are

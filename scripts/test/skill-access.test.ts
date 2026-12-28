@@ -125,15 +125,15 @@ test('every call of a tool and every call an agent makes on its own is an action
   const stale = (skill: string) => new RegExp(`${skill}: the GitHub actions in skill\\.yaml are not what its tools call and its agent does`);
   const merge = '    path: /repos/{owner}/{repo}/pulls/{id}/merge\n';
   const cases: Array<[string, string, string, RegExp]> = [
-    ['skills/stories/skill.yaml', merge, merge.replace('merge', 'update-branch'), stale('stories')],
+    ['skills/flow-ops/skill.yaml', merge, merge.replace('merge', 'update-branch'), stale('flow-ops')],
     ['skills/self-check/skill.yaml', '    method: PATCH\n    path: /repos/{owner}/{repo}/pulls/{id}\n', '    method: PUT\n    path: /repos/{owner}/{repo}/pulls/{id}/merge\n', stale('self-check')],
-    ['skills/agent-calls.txt', 'rev | POST /repos/{}/pulls/{}/reviews | pull_requests: write | approves the reviewed head | process/quality-dial.md\n', '', stale('review')],
-    ['skills/agent-calls.txt', 'flow | PUT /repos/{}/pulls/{}/merge |', 'flow | PUT /repos/{}/pulls/{}/update-branch |', stale('stories')],
-    ['skills/board-ops/pin_check.py', 'rec(read(f"/repos/{source}"))', 'rec(read(f"/repos/{source}/issues/{source}"))', stale('board-ops')],
+    ['skills/agent-calls.txt', 'rev | POST /repos/{}/issues/{}/comments | issues: write | the round report', 'rev | PATCH /repos/{}/issues/{} | issues: write | the round report', stale('review')],
+    ['skills/agent-calls.txt', 'flow | GET /repos/{}/commits/{}/check-runs |', 'flow | PUT /repos/{}/pulls/{}/update-branch |', stale('stories')],
+    ['skills/board-ops/pin_check.py', 'rec(read(f"/repos/{source}"))', 'rec(read(f"/repos/{source}/commits"))', stale('board-ops')],
     // A tool that writes, in a skill two agents have: both could make that write.
     ['installer/src/definition.ts', "skills: [skill('review'), skill('tally')", "skills: [skill('review'), skill('onboard-product'), skill('tally')", /onboard-product: its tools write to GitHub \(POST [\s\S]*updateProjectV2Field\) and flow and rev adopt it/],
     // Archie's calls are in a skill Flo has too, so a write only Archie makes would be Flo's as well.
-    ['skills/agent-calls.txt', 'archie | POST /repos/{}/issues |', 'archie | POST /repos/{}/pulls/{}/reviews |', /of archie is in the skill triage, so flow gets it too/],
+    ['skills/agent-calls.txt', 'thanos | POST /repos/{}/issues |', 'archie | POST /repos/{}/pulls/{}/reviews |', /of archie is in the skill triage, so flow gets it too/],
   ];
   for (const [file, from, to, expected] of cases) {
     const { status, said } = change(file, from, to);
@@ -170,7 +170,8 @@ test('a call or a declaration that does not match the other fails, and so does a
     // The agent's own writes, against the least its GitHub App holds.
     ['skills/agent-calls.txt', 'thanos | POST /repos/{}/statuses/{} | statuses: write', 'thanos | git push | contents: write', /thanos: its work needs contents: write/],
     ['portal/src/github/identities.ts', "archie: { metadata: 'read', contents: 'read', issues: 'write' }", "archie: { metadata: 'read', contents: 'read', issues: 'read' }", /archie: its work needs issues: write/],
-    ['portal/src/github/identities.ts', "pull_requests: 'write', issues: 'read' },\n  rev:", "pull_requests: 'write', issues: 'write' },\n  rev:", /cody: issues: write is no longer missing/],
+    ['portal/src/github/identities.ts', "cody: { metadata: 'read',", "cody: { metadata: 'read', checks: 'read',", /cody: checks: read is no longer missing/],
+    ['portal/src/github/identities.ts', "pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read' },\n  archie:", "pull_requests: 'write', checks: 'read', statuses: 'read' },\n  archie:", /rev: its work needs issues: write/],
     // What cannot be read is not a pass.
     [selfCheck, '_send("POST", f"/repos/{repo}/pulls"', '_send(VERB, f"/repos/{repo}/pulls"', /the method and path of this request are not written out/],
     ['skills/rules/rule_change.py', 'read(f"/repos/{repo}")', 'read(somewhere(repo))', /the path of this request cannot be read/],

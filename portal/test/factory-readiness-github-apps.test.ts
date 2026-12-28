@@ -15,8 +15,8 @@ import { freePort } from './helpers/free-port.ts';
 const PERMS: Record<string, Record<string, string>> = {
   flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read', administration: 'write', organization_projects: 'write', workflows: 'write' },
   archie: { metadata: 'read', contents: 'read', issues: 'write' },
-  cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read' },
-  rev: { metadata: 'read', contents: 'read', pull_requests: 'write', checks: 'read', statuses: 'read' },
+  cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write' },
+  rev: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read' },
   tessa: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'read', checks: 'read', statuses: 'read' },
   thanos: { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'read' },
 };
@@ -193,6 +193,15 @@ test('an app missing minimum permissions is named, and the item is Not ready', a
     assert.equal(item.state, 'not-ready', item.detail);
     assert.match(item.detail, /Thanos \(acme-thanos\) missing permissions: statuses:write, actions:read/);
     assert.match(item.detail, /The other 5 of six have their minimum permissions/);
+  });
+});
+
+test('apps from before Rev and Cody needed Issues (write) are named with who adds it where', async () => {
+  const { issues: _none, ...rev } = PERMS.rev!;
+  await run({ apps: appsWith({ rev: { installedRepos: ['acme/web'], permissions: rev }, cody: { installedRepos: ['acme/web'], permissions: { ...PERMS.cody!, issues: 'read' } } }) }, (item) => {
+    assert.equal(item.state, 'not-ready', item.detail);
+    for (const who of ['Rev \\(acme-rev\\)', 'Cody \\(acme-cody\\)']) assert.match(item.detail, new RegExp(`${who}[^.]*issues:write`));
+    assert.match(item.detail, /accepts the request in the organization's Settings, GitHub Apps/);
   });
 });
 
