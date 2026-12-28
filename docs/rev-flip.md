@@ -167,7 +167,12 @@ wakes Rev when each helper ends (`helper-run-ended`); such a wake has nothing le
   helper run for each part at the same time; each juror so covers the whole diff on one model, and its findings are joined
   before the merge. A voter gets each finding with the part that shows its line. A juror sees one part at a time, with the names of
   all changed files, so a problem that shows only across two parts is harder to find. A longer limit in the factory would remove this.
-- Each part is a paid run: a diff in 3 parts with 3 jurors starts 9 runs for pass 1. The answer names `parts` and `started`.
+- Each part is a paid run: a diff in 3 parts with 3 jurors starts 9 runs for pass 1. The answer names `parts` and `started`, also
+  when the head moved meanwhile. More than 6 parts is `needs_split`, because long text in a story or pull request would otherwise buy runs without end.
+- A juror's time includes the start of its run, which can take the factory over a minute the first time. With three approved
+  models a replacement runs on a model another juror already has; four give it one of its own.
+- The worst case is three times `juror_timeout_seconds` for each pass. With the default 600 that is an hour for both, about
+  as long as a factory lets one run last by default.
 - `needs_split` before that limit is left for a single line, or a story and pull request text, that alone do not fit.
 - The factory does not yet let an agent cancel its own helper. A juror over its time is no longer waited for and its answer
   is ignored; its run ends by the factory's own limits.

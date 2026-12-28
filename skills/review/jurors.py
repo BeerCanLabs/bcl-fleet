@@ -21,7 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import fleet_attempts
 from fleet_findings import FindingError, parse_ballot, parse_findings, scope_later_round
-from fleet_github import GateReadError, NoRedirect, assert_same_head, checks_not_green, read, read_all, read_pull, read_settings, rec, reviewer_login, same_login, text
+from fleet_github import GateReadError, NoRedirect, checks_not_green, read, read_all, read_pull, read_settings, rec, reviewer_login, same_login, text
 from fleet_markers import is_int, parse_verdict
 
 #: Code defaults of process/tunables.md; the agent passes the product's resolved values.
@@ -32,6 +32,10 @@ MAX_PROMPT_CHARS = 20_000
 MAX_COMPARED_FILES = 300
 #: A longer hunk, such as a new file, is cut between lines into hunks of about this size.
 HUNK_CHARS = 6_000
+#: Each part is a paid run for every juror, and long text by a stranger makes the parts smaller, so there is a most.
+MAX_PARTS = 6
+#: The factory cuts a tool's result, and the arguments of the next call, at 20,000 characters; the tally needs room for more.
+MAX_ANSWERS_CHARS = 14_000
 ENDED = ("DONE", "FAILED", "TIMED_OUT", "CANCELLED", "PRE_FLIGHT_MISSING_SECRET")
 
 RUBRIC = """Severity rubric:
@@ -53,7 +57,7 @@ def _factory(method: str, path: str, body: dict | None = None, timeout: float = 
                                  data=None if body is None else json.dumps(body).encode("utf-8"),
                                  headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json", "User-Agent": "fleet-agent"})
     try:
-        with urllib.request.build_opener(NoRedirect).open(req, timeout=max(0.05, min(20, timeout))) as resp:
+        with urllib.request.build_opener(NoRedirect).open(req, timeout=max(0.05, timeout)) as resp:
             status, raw = resp.status, resp.read()
     except urllib.error.HTTPError as err:
         with err:
@@ -88,13 +92,17 @@ class _TooBig(Exception):
     """One piece of the change does not fit in a prompt."""
 
 
-def _ask(helper: str, model: str, prompt: str, seconds: float) -> str:
-    """One helper run, from start to answer. Raises _TimedOut when it takes longer, and stops it."""
+def _ask(helper: str, model: str, prompt: str, seconds: float, paid) -> str:
+    """One helper run, from start to answer. Raises _TimedOut when it takes longer, and stops it. `paid` is called once it may have started."""
     end = time.monotonic() + seconds
     status, run = _factory("POST", "/subagents/spawn", {"subagent": helper, "model": model, "prompt": prompt}, seconds)
     run_id = run.get("runId")
+    if status < 300:
+        paid()
     if not 200 <= status < 300 or not isinstance(run_id, str):
-        if time.monotonic() >= end:
+        # A start can take the factory a minute or more. Without its answer the run may exist, so it is not started again at once.
+        if status == 0:
+            time.sleep(max(0, end - time.monotonic()))
             raise _TimedOut()
         raise RuntimeError(text(run.get("error")) or f"the factory answered {status}")
     where, wait = f"/subagents/runs/{urllib.parse.quote(run_id, safe='')}", 0.05
@@ -104,7 +112,7 @@ def _ask(helper: str, model: str, prompt: str, seconds: float) -> str:
             # The factory does not let an agent cancel its helper yet. Until it does, the answer is only ignored.
             _factory("POST", f"{where}/cancel", timeout=5)
             raise _TimedOut()
-        status, got = _factory("GET", where, timeout=left)
+        status, got = _factory("GET", where, timeout=min(20, left))
         if status == 200 and got.get("state") in ENDED:
             result = rec(got.get("result"))
             said = result.get("reply") if isinstance(result.get("reply"), str) else rec(result.get("output")).get("reply")
@@ -176,7 +184,7 @@ def fill_panel(count: int, prefix: str, models: list[str], parts: int, ask, read
 # --- what the jurors are given --------------------------------------------------------------------------------------
 
 def changed_lines(patch: str) -> list[int]:
-    """The lines of the new file a patch adds or changes. Where it only removes, the line that is now there."""
+    """The lines of the new file a patch adds or changes. Where it removes, the lines now before and after that place."""
     out: set[int] = set()
     line = 0
     for row in patch.split("\n"):
@@ -187,7 +195,7 @@ def changed_lines(patch: str) -> list[int]:
             out.add(line)
             line += 1
         elif row.startswith("-"):
-            out.add(line)
+            out |= {max(1, line - 1), line}
         elif not row.startswith("\\"):
             line += 1
     return sorted(out)
@@ -278,7 +286,7 @@ def part_of(finding: dict, parts: list[list[dict]]) -> int:
     """The part to vote on a finding with: the one that shows its line, else the first that shows its file."""
     here = [(n, p) for n, part in enumerate(parts) for p in part if p["file"] == finding.get("file")]
     line = finding.get("line")
-    return next((n for n, p in here if is_int(line) and p["lines"][0] <= line <= p["lines"][1]), here[0][0] if here else 0)
+    return next((n for end in (0, 1) for n, p in here if is_int(line) and p["lines"][0] <= line < p["lines"][1] + end), here[0][0] if here else 0)
 
 
 def _last_reviewed(pull: dict, reviewer: str) -> dict | None:
@@ -296,8 +304,10 @@ def _since(pull: dict, before: str, files: dict[str, dict]) -> dict[str, list[in
     everything = {name: changed_lines(f["patch"]) for name, f in files.items()}
     if before == pull["head"]:
         return {}
-    compared = rec(read(f"/repos/{pull['repo']}/compare/{before}...{pull['head']}", (404,))).get("files")
-    if not isinstance(compared, list) or len(compared) >= MAX_COMPARED_FILES:
+    answer = rec(read(f"/repos/{pull['repo']}/compare/{before}...{pull['head']}", (404,)))
+    compared = answer.get("files")
+    # After a force-push GitHub compares from where the two parted, so what the push took away would go unnamed.
+    if answer.get("status") not in ("ahead", "identical") or not isinstance(compared, list) or len(compared) >= MAX_COMPARED_FILES:
         return everything
     out = {}
     for f in map(rec, compared):
@@ -360,7 +370,7 @@ def _config(raw) -> dict:
     if raw is not None and not isinstance(raw, dict):
         raise GateReadError("input_invalid", "config must be an object")
     config = {k: (raw or {}).get(k, d) for k, d in DEFAULTS.items()}
-    for key, low, high in (("juror_count", 1, 5), ("diff_split_limit_bytes", 1, 10_000_000)):
+    for key, low, high in (("juror_count", 0, 5), ("diff_split_limit_bytes", 1, 10_000_000)):
         if not is_int(config[key]) or not low <= config[key] <= high:
             raise GateReadError("input_invalid", f"{key} must be a whole number from {low} to {high}")
         config[key] = int(config[key])
@@ -391,6 +401,8 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
         return {**none, "outcome": "pull_request_not_open"}
     if voting and head_sha != pull["head"]:
         raise GateReadError("head_moved", "the head is not the one the jurors reviewed; start a new round")
+    if config["juror_count"] == 0:
+        return {**none, "outcome": "no_jurors", "reason": "review.juror_count is 0: Rev reviews alone."}
     if voting and all(m.get("severity") == "nit" for m in ballot):
         return {**none, "outcome": "no_vote_needed", "reason": "Nothing to vote on: only nits remain, and a nit never blocks."}
     settings = read_settings(pull["repo"], pull["default_branch"])
@@ -420,6 +432,8 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
         round_no = (int(last["round"]) if is_int(last.get("round")) else 1) + 1 if last else 1
         if last and previous_kept is None:
             raise GateReadError("input_invalid", "previous_kept is required from round 2 on: the kept list of the last round, [] when there is none")
+        if last and not all(text(k.get("finding")).strip() for k in _objects(previous_kept, "previous_kept")):
+            raise GateReadError("input_invalid", "previous_kept must be the kept list of tally_votes, unchanged: a juror cannot check a finding without its text")
         changed = _since(pull, last["head_sha"], files) if last else {}
         given.update(round=round_no, previous_kept=_objects(previous_kept, "previous_kept") if last else [], changed=changed, story=_story(pull["repo"], attempts["story"]))
         about.update(round=round_no, changed_files=list(files))
@@ -427,17 +441,29 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
             about.update(previous_head_sha=last["head_sha"], changed_lines={f: ranges(n) for f, n in changed.items()})
 
     prefix, write = ("voter", vote_prompt) if voting else ("juror", review_prompt)
-    # Measured with the longest name and part numbers a prompt can have. A voter's part also carries the findings it votes on.
+    names = [f"{prefix}-{i + 1}" for i in range(config["juror_count"])]
+
+    def fits(some: list[dict], share=(), room: int = 0) -> bool:
+        return len(write(f"{prefix}-5", {**given, "diff": _diff(some), "part": (99, 99), "voter_list": share})) + room <= MAX_PROMPT_CHARS
+
+    def refuse(why: str) -> dict:
+        # Pass 1 was paid for, so a vote that cannot be held is a failed round for the tally to count, not a free refusal.
+        failed = {"ballots": [{"voter": n, "status": "invalid", "head_sha": pull["head"], "votes": []} for n in names]} if voting else {}
+        return {**none, **failed, "outcome": "needs_split", "reason": f"{why} The factory gives a helper {MAX_PROMPT_CHARS} characters, and no juror reviews a cut diff."}
+
+    shares: list[list[dict]] = []
     try:
-        parts = split(pieces, lambda some: len(write(f"{prefix}-5", {**given, "diff": _diff(some), "part": (99, 99)})) <= MAX_PROMPT_CHARS)
+        # A voter also gets findings with its part of the diff, so room is kept for them.
+        parts = split(pieces, lambda some: fits(some, room=5_000 if voting else 0))
+        if voting:
+            asked = [(parts[n], [m for m in ballot if part_of(m, parts) == n]) for n in range(len(parts))]
+            pairs = [(part, some) for part, share in asked if share for some in split(share, lambda some, part=part: fits(part, some))]
+            parts, shares = [part for part, _ in pairs], [some for _, some in pairs]
     except _TooBig as err:
-        return {**none, "outcome": "needs_split", "reason": f"One piece of the change to {err} and what a juror must read with it do not fit in the {MAX_PROMPT_CHARS} characters the factory gives a helper. It would review a cut diff."}
-    shares = [[m for m in ballot if part_of(m, parts) == n] for n in range(len(parts))]
-    if voting:
-        kept = [n for n, share in enumerate(shares) if share]
-        parts, shares = [parts[n] for n in kept], [shares[n] for n in kept]
-    prompts = {name: [write(name, {**given, "diff": _diff(part), "part": (n + 1, len(parts)), **({"voter_list": shares[n]} if voting else {})}) for n, part in enumerate(parts)]
-               for name in (f"{prefix}-{i + 1}" for i in range(config["juror_count"]))}
+        return refuse(f"One piece of the change to {err} does not fit in a prompt with what a juror must read with it.")
+    if len(parts) > MAX_PARTS:
+        return refuse(f"Each juror would need {len(parts)} runs to read everything, and {MAX_PARTS} is the most.")
+    prompts = {name: [write(name, {**given, "diff": _diff(part), "part": (n + 1, len(parts)), **({"voter_list": shares[n]} if voting else {})}) for n, part in enumerate(parts)] for name in names}
     helper, models = _helper()
     if not models or (config["require_distinct_juror_models"] and len(set(models)) < config["juror_count"]):
         raise GateReadError("juror_models_missing", f"{helper} has {len(set(models))} approved model(s) and the round needs {config['juror_count']} different ones (review.require_distinct_juror_models).")
@@ -461,13 +487,14 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
     started = []
 
     def ask(name: str, part: int, model: str) -> str:
-        started.append(name)
-        return _ask(helper, model, prompts[name][part], config["juror_timeout_seconds"])
+        return _ask(helper, model, prompts[name][part], config["juror_timeout_seconds"], lambda: started.append(name))
 
     began = time.monotonic()
     panel = fill_panel(config["juror_count"], prefix, models[::-1] if voting else models, len(parts), ask, read_reply, join)
     about["seconds"] = round(time.monotonic() - began, 1)
-    assert_same_head(pull)
+    about.update(started=len(started), parts=len(parts))
+    if read_pull(repo, pr)["head"] != pull["head"]:
+        return {**about, "outcome": "head_moved", "reason": "The head changed while the jurors ran, so their answers are void. Start a new round."}
 
     def entry(m: dict) -> dict:
         base = {prefix: m["name"], "status": m["status"], "head_sha": pull["head"], **({"reason": m["reason"]} if m.get("reason") else {})}
@@ -476,5 +503,9 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
         found, late = m["value"] or ([], [])
         return {**base, "findings": found, "late_blockers": late}
 
-    return {**about, "started": len(started), "parts": len(parts), "outcome": "answered" if all(m["value"] is not None for m in panel) else "panel_incomplete",
-            "ballots" if voting else "reviews": [entry(m) for m in panel]}
+    key, entries = "ballots" if voting else "reviews", [entry(m) for m in panel]
+    if len(json.dumps(entries, ensure_ascii=False)) > MAX_ANSWERS_CHARS:
+        empty = {"votes": []} if voting else {"findings": [], "late_blockers": []}
+        return {**about, "outcome": "answers_too_large", "reason": "The jurors said more than the next step can take. Post the failed round and split the pull request.",
+                key: [{prefix: e[prefix], "status": "invalid", "head_sha": e["head_sha"], **empty} for e in entries]}
+    return {**about, "outcome": "answered" if all(m["value"] is not None for m in panel) else "panel_incomplete", key: entries}

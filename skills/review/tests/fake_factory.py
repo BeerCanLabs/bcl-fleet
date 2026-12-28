@@ -15,6 +15,7 @@ class FakeFactory:
         self.juror, self.models = juror, list(models)
         self.started: list[dict] = []
         self.stopped: list[str] = []
+        self.start_seconds = 0.0
         self.lock = threading.Lock()
         fake = self
 
@@ -47,6 +48,7 @@ class FakeFactory:
                     return self._send(200, {})
                 if body.get("subagent") != HELPER or body.get("model") not in fake.models:
                     return self._send(400, {"error": "model_not_approved"})
+                time.sleep(fake.start_seconds)
                 with fake.lock:
                     n = len(fake.started)
                     seconds, reply = fake.juror(body["prompt"], body["model"], n)
