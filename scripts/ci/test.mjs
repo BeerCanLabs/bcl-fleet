@@ -14,13 +14,18 @@
 // there as an unprivileged user (CI_TEST_USER, default bcl-ci). CI_TEST_AS_ROOT=1 turns that off.
 
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
-import { basename, join, relative } from 'node:path';
+import { basename, delimiter, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../..', import.meta.url)).replace(/\/$/, '');
 const JOB_TIMEOUT_MS = 10 * 60 * 1000;
+
+/** Test files that need the network, with the reason. In every other one, a connection to another machine fails the file. */
+const NEEDS_NETWORK = {
+  'scripts/test/scan.test.ts': 'the scans download their rules, their list of known flaws and the base images',
+};
 
 // Longest first, so a long file does not start last and keep one CPU busy alone. Order only; every file still runs.
 const SLOW = [
@@ -130,11 +135,28 @@ function rerunUnprivileged(argv) {
   }
 }
 
-function runJob(job) {
+/** The settings that keep a test file off the network, and what they wrote down about it (scripts/ci/no-network.mjs). */
+function offline(env) {
+  const dir = mkdtempSync(join(tmpdir(), 'bcl-offline-'));
+  const outside = join(dir, 'outside');
+  mkdirSync(join(dir, 'bin'));
+  symlinkSync(join(root, 'scripts/ci/no-network-git'), join(dir, 'bin', 'git'));
+  env.BCL_NO_NETWORK = outside;
+  env.PATH = [join(dir, 'bin'), env.PATH].join(delimiter);
+  env.NODE_OPTIONS = [env.NODE_OPTIONS, `--import=${pathToFileURL(join(root, 'scripts/ci/no-network.mjs')).href}`].filter(Boolean).join(' ');
+  return () => {
+    const seen = existsSync(outside) ? readFileSync(outside, 'utf8').split('\n').filter(Boolean) : [];
+    rmSync(dir, { recursive: true, force: true });
+    return [...new Set(seen)].map((address) => ({ address, times: seen.filter((s) => s === address).length }));
+  };
+}
+
+export function runJob(job) {
   return new Promise((done) => {
     const started = Date.now();
     const env = { ...process.env, PYTHONDONTWRITEBYTECODE: '1' };
     delete env.NODE_TEST_CONTEXT;
+    const reached = job.kind === 'typecheck' || NEEDS_NETWORK[job.name] ? () => [] : offline(env);
     // Its own process group, so a job that runs out of time takes its browsers and servers with it.
     const child = spawn(job.cmd, job.args, { cwd: job.cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     let out = '';
@@ -147,7 +169,7 @@ function runJob(job) {
     child.on('error', (err) => { out += `\n${err.message}\n`; });
     child.on('close', (code) => {
       clearTimeout(timer);
-      done({ job, code: code ?? 1, out, ms: Date.now() - started, ...counts(job, out) });
+      done({ job, code: code ?? 1, out, ms: Date.now() - started, outside: reached(), ...counts(job, out) });
     });
   });
 }
@@ -239,9 +261,10 @@ async function main(argv) {
     for (let job = queue.shift(); job; job = queue.shift()) {
       const r = await runJob(job);
       // A test job that reports no test did not run its tests, whatever its exit code.
-      r.ok = r.code === 0 && r.failed === 0 && (job.kind === 'typecheck' || r.tests > 0);
+      r.ok = r.code === 0 && r.failed === 0 && !r.outside.length && (job.kind === 'typecheck' || r.tests > 0);
       results.push(r);
       console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${(r.ms / 1000).toFixed(1).padStart(6)}s ${String(r.tests || '').padStart(4)}  ${job.name}`);
+      for (const o of r.outside) console.log(`     | reached for the network: ${o.address}, ${o.times} time(s)`);
       if (!r.ok) console.log(r.out.replace(/^/gm, '     | '));
     }
   }));
@@ -264,7 +287,11 @@ async function main(argv) {
   const bad = results.filter((r) => !r.ok);
   console.log(`\n${bad.length ? `FAILED: ${bad.map((r) => r.job.name).join(', ')}` : 'all jobs passed'} in ${((Date.now() - started) / 1000).toFixed(1)}s`);
   // Last, so the end of a build log is enough to see what failed.
-  for (const r of bad) for (const f of failures(r.job, r.out)) console.log(`  ${r.job.name}: ${f.name}\n      ${f.error.slice(0, 300)}`);
+  for (const r of bad) {
+    for (const o of r.outside) console.log(`  ${r.job.name}: reached for the network: ${o.address}\n      give it a stand-in, or import fleet/test/no-lookup.ts when it is the intent map (docs/CODEBUILD_CI.md)`);
+    if (r.outside.length && r.code === 0) continue;
+    for (const f of failures(r.job, r.out)) console.log(`  ${r.job.name}: ${f.name}\n      ${f.error.slice(0, 300)}`);
+  }
   return bad.length ? 1 : 0;
 }
 

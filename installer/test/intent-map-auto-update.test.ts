@@ -2,10 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { REPO_ROOT } from '../src/definition.ts';
-import { forgetIntentMapLookups, resolveIntentMap, vendoredCommit } from '../../fleet/intent-map-source.ts';
+import { downloadCommit, forgetIntentMapLookups, latestMainCommit, resolveIntentMap, vendoredCommit } from '../../fleet/intent-map-source.ts';
 import { FakeFactory } from './fake-factory.ts';
 
 const gitEnv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' };
@@ -117,6 +119,24 @@ test('when the latest cannot be read, a vendored copy synced after the download 
   assert.equal(offline.vendored.slice(0, 7), newest.slice(0, 7));
   assert.equal(offline.origin, 'vendored');
   assert.equal(offline.commit.slice(0, 7), newest.slice(0, 7));
+});
+
+test('a GitHub that stalls holds nothing up: the lookup and the download end with the time they have', { timeout: 20_000 }, async () => {
+  const server = createServer((req, res) => {
+    if (!req.url!.startsWith('/archive/')) return; // no answer at all
+    res.writeHead(200, { 'content-type': 'application/gzip' });
+    res.write('the first bytes, and no more');
+  });
+  await new Promise<void>((r) => { server.listen(0, '127.0.0.1', r); });
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const started = performance.now();
+  try {
+    await assert.rejects(latestMainCommit({ BCL_INTENT_MAP_GIT_URL: `${base}/intent-map.git` }, fetch, Date.now() + 300), /could not read main/);
+    const dest = join(mkdtempSync(join(tmpdir(), 'intent-map-stall-')), 'copy');
+    await assert.rejects(downloadCommit('a'.repeat(40), dest, { BCL_INTENT_MAP_ARCHIVE_URL: `${base}/archive/{commit}` }, fetch, Date.now() + 300), /could not be reached/);
+    assert.equal(existsSync(dest), false);
+    assert.ok(performance.now() - started < 8_000, 'each step alone may take 10 seconds or more');
+  } finally { server.closeAllConnections(); server.close(); }
 });
 
 test('sync --commit accepts a named commit on main', () => {

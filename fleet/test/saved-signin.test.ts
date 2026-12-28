@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { withFactory } from '../../installer/test/helpers.ts';
+import { cliEnv } from './no-lookup.ts';
 import type { FakeFactoryOptions } from '../../installer/test/fake-factory.ts';
 
 const fleetCli = fileURLToPath(new URL('../cli.ts', import.meta.url));
@@ -20,7 +21,7 @@ const SESSION_KEY = 'fk1-saved-session-key-BBB';
 
 function runCli(args: string[], env: NodeJS.ProcessEnv, timeoutMs = 60_000) {
   return new Promise<{ code: number | null; timedOut: boolean; out: string; err: string }>((resolve) => {
-    const child = spawn(process.execPath, args, { env: { PATH: process.env.PATH, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, args, { env: cliEnv(env), stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     let err = '';
     let timedOut = false;

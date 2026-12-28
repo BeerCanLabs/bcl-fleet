@@ -1,6 +1,7 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import '../../fleet/test/no-lookup.ts';
 import { FakeFactory, type FakeFactoryOptions } from './fake-factory.ts';
 
 export function tempHome(): string {

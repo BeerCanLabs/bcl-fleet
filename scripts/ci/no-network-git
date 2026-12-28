@@ -1,0 +1,22 @@
+#!/bin/sh
+# git for the tests, first on their PATH (scripts/ci/test.mjs): a command that names an address outside this machine is
+# refused and written down beside it. Everything else goes to the real git.
+here=$(dirname "$0")
+case " $* " in
+  *" ls-remote "*|*" fetch "*|*" clone "*|*" pull "*|*" push "*|*" submodule "*)
+    for a in "$@"; do
+      case $a in
+        *://localhost[:/]*|*://127.*|file://*) ;;
+        http://*|https://*|ssh://*|git://*|git@*:*)
+          echo "$a (git)" >> "$here/../outside"
+          echo "fatal: unable to access '$a': tests do not reach the network" >&2
+          exit 128 ;;
+      esac
+    done ;;
+esac
+IFS=:
+for dir in $PATH; do
+  [ "$dir" = "$here" ] || [ ! -x "$dir/git" ] || { unset IFS; exec "$dir/git" "$@"; }
+done
+echo "git: not found" >&2
+exit 127

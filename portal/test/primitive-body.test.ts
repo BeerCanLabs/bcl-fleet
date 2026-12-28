@@ -11,6 +11,7 @@ import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { FactorySignIn } from '../src/factory-signin.ts';
 import { InMemoryKnownPeopleStore } from '../src/setup/known-people.ts';
 import { freePort } from './helpers/free-port.ts';
+import '../../fleet/test/no-lookup.ts';
 
 async function fakeFactory(state: { actor: string }) {
   const codes = new Map<string, string>();
