@@ -46,7 +46,8 @@ The rule is the owner's: [process/phases.md](../process/phases.md#when-a-demo-is
   the one place that decides who acts for the team.
 - **What is recorded:** the demo, the map's revision, who signed, for the team directly or by which delegation, when, what
   was seen, the commit the checks ran on, and a link if there is one. Records are only added. Taking a sign-off back is a
-  record too, and so is "it is not right yet": the demo is then in progress until it was checked again.
+  record too, and so is "it is not right yet": the demo is then in progress until it was checked again,
+  or the team takes that answer back.
 - **What has to be tried:** the interactive steps on the map, unless the team writes its own words.
 - **Delegating:** to a person, by the name they sign in with, or to an agent that has a tool for it (Tessa,
   `demo_sign_off` in `skills/qa`); for one demo or for every demo of the map. Anyone on the team can end it. What was

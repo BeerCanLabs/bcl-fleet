@@ -149,7 +149,7 @@ test('an interactive demo waits for the team, and turns green when somebody on i
     assert.equal((await p.see('d2')).state, 'done');
     await p.demos('pat.po', 'withdraw', { demo: 'd2', reason: 'Only one try on my phone.' });
     const back = await p.see('d2');
-    assert.deepEqual([back.state, back.reason], ['waiting', 'The sign-off was taken back: Only one try on my phone.']);
+    assert.deepEqual([back.state, back.reason], ['waiting', 'The last answer was taken back: Only one try on my phone.']);
     assert.equal(((await p.as('pat.po', 'GET', `/api/demos/shop/${MAP}`)).body.history as unknown[]).length, 2, 'both stay on record');
     await p.demos('pat.po', 'sign-offs', { demo: 'd2', seen: 'Two tries now.' });
     await p.flow('finish', { story: 12, outcome: 'reopened' });
@@ -374,9 +374,12 @@ test('a demo that was tried and is not right goes back to work, and nobody is as
     const state = await p.see('d2');
     assert.deepEqual([state.state, state.reason, state.try_it], ['in_progress', 'Tried by tessa, and it is not right yet: The log stays empty.', undefined]);
     assert.equal((await p.demos('agent:tessa', 'sign-offs', { demo: 'd2', seen: 'x' })).body.error, 'demo_not_ready');
+    assert.equal((await p.demos('pat.po', 'withdraw', { demo: 'd2', reason: 'She looked at the wrong product.' })).status, 200);
+    assert.ok((await p.see('d2')).try_it, 'an answer given by mistake can be taken back');
+    await p.demos('agent:tessa', 'sign-offs', { demo: 'd2', seen: 'Still empty.', right: false });
     await p.check('d2');
     assert.ok((await p.see('d2')).try_it);
     await p.demos('pat.po', 'tell-flo', {});
-    assert.deepEqual(told, ['delegated', 'asked'], 'naming the same agent twice tells Flo once');
+    assert.deepEqual(told, ['delegated', 'taken-back', 'asked'], 'naming the same agent twice tells Flo once');
   } finally { p.close(); }
 });

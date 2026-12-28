@@ -95,6 +95,7 @@ const SCRIPT = `
         if (d.signed_off.link) { var a = el('a', '', 'What was seen'); a.href = d.signed_off.link; a.rel = 'noreferrer noopener'; box.appendChild(a); }
         if (view.on_team) form(box, 'back ' + d.demo, 'Take the sign-off back', 'Why?', 'Take it back', function (v, f) { send('/withdraw', { demo: d.demo, reason: v }, f); });
       }
+      if (d.not_right && view.on_team) form(box, 'back ' + d.demo, 'Take that answer back', 'Why?', 'Take it back', function (v, f) { send('/withdraw', { demo: d.demo, reason: v }, f); });
       if (d.try_it) {
         if (d.try_it.steps.length) { var ul = el('ul'); d.try_it.steps.forEach(function (s) { ul.appendChild(el('li', '', s)); }); box.appendChild(ul); }
         if (signer) {

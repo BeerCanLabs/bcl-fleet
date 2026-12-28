@@ -111,7 +111,7 @@ export async function answerDemos(store: MapProgressStore, board: StoryBoard, ag
   if (action === 'withdraw') {
     const note = text(input.reason, 2_000);
     if (!note) return invalid('reason must say why, in at most 2000 characters');
-    if (!now()!.signed_off) return refuse(409, 'demo_not_signed_off', 'this demo has no sign-off to take back');
+    if (!now()!.signed_off && !now()!.not_right) return refuse(409, 'demo_not_signed_off', 'this demo has no answer to take back');
     const back = store.signOff(id, { map: map.mapId, revision: map.revision, demo: demo!.id, kind: 'withdrawn', by: who, note });
     return { status: 200, body: { demo: now(), ...await told({ id: back.id, demo: demo!.id, change: 'taken-back', note }) } };
   }

@@ -3,7 +3,7 @@
 
 import type { ProductConfig } from '../config/schema.ts';
 import { phaseBudget, phaseHold, roundHold, type PhaseBudget } from './budget.ts';
-import { mapProgress, demosOf, neededDemoHold, type MapProgress } from '../maps/progress.ts';
+import { mapProgress, demosOf, neededDemoHold, planMap, type MapProgress } from '../maps/progress.ts';
 import type { MapProgressStore } from '../maps/progress-store.ts';
 import { findLoop, storyName, type PlannedStory } from './plan.ts';
 import { roundOf, type StoryBoard, type StoryRecord } from './board.ts';
@@ -135,9 +135,10 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
     // A story that has started goes on. A new one waits until the demos its own demo needs are green.
     const finished = new Set(read.finished);
     const known = board.list(productId).map((s) => (finished.has(s.story) ? { ...s, state: 'done' as const } : s));
+    const planned = approved.map((m) => planMap(m, known, store.get(productId)));
     const early = read.stories.flatMap(({ story }) => {
       if (known.some((s) => s.story === story && (s.state === 'running' || s.state === 'stopped'))) return [];
-      const hold = neededDemoHold(story, approved, known, store.get(productId));
+      const hold = neededDemoHold(story, planned, store.get(productId));
       return hold ? [{ story, ...hold }] : [];
     });
     const stories = read.stories.filter((s) => !early.some((e) => e.story === s.story));
