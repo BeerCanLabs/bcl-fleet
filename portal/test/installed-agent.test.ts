@@ -12,6 +12,7 @@ import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { FactorySignIn } from '../src/factory-signin.ts';
 import { agentIdIsExplicit, pickInstalledAgent } from '../src/setup/installed-agent.ts';
+import { freePort } from './helpers/free-port.ts';
 
 type Call = { method: string; path: string; auth: string; body: unknown };
 interface FactoryOpts { agents?: unknown; listStatus?: number; expireFirstToken?: boolean }
@@ -95,10 +96,7 @@ const cookieOf = (res: Response, name: string) =>
   (res.headers.getSetCookie() ?? []).map((c) => (c.split(';')[0] ?? '')).find((c) => c.startsWith(name + '=')) ?? '';
 
 async function startPortal(factoryUrl: string) {
-  const port = await new Promise<number>((resolve) => {
-    const p = createServer();
-    p.listen(0, '127.0.0.1', () => { const n = (p.address() as AddressInfo).port; p.close(() => resolve(n)); });
-  });
+  const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const app = createPortal({
     registry: new InMemoryProductRegistry(),

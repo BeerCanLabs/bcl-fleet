@@ -4,7 +4,7 @@
 // ADDON_DATA_DIR across a restart.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer, type Server } from 'node:http';
+import { type Server } from 'node:http';
 import { spawn, type ChildProcess } from 'node:child_process';
 import type { AddressInfo } from 'node:net';
 import { mkdtemp, readdir } from 'node:fs/promises';
@@ -21,6 +21,7 @@ import { FactoryAdminCheck } from '../src/admin/fleet-admin.ts';
 import {
   applyAddonEnv, cookieWithBase, normalizeBasePath, rewriteDocument, rewriteJson, stripBase, withBase,
 } from '../src/base-path.ts';
+import { freePort } from './helpers/free-port.ts';
 
 const BASE = '/fleet';
 
@@ -347,14 +348,6 @@ test('internalFactoryFetch moves only public-factory requests to the internal ad
 // --- The running process: ADDON_* variables and data that survives a restart ------------------------------------------
 
 const serverTs = fileURLToPath(new URL('../src/server.ts', import.meta.url));
-
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((r) => probe.listen(0, '127.0.0.1', r));
-  const port = (probe.address() as AddressInfo).port;
-  await new Promise<void>((r) => probe.close(() => r()));
-  return port;
-}
 
 async function startAddon(dataDir: string, cwd: string): Promise<{ base: string; child: ChildProcess }> {
   const port = await freePort();

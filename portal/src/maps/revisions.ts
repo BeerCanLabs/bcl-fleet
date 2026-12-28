@@ -33,6 +33,8 @@ function key(productId: string, mapId: string): string {
 export class MapRevisionStore {
   private revisions = new Map<string, MapRevision[]>();
   private readonly dataDir?: string;
+  /** Products with a first revision that only a page view has asked for, so it is not in the file. */
+  private readonly unsaved = new Set<string>();
 
   constructor(opts: { dataDir?: string } = {}) {
     this.dataDir = opts.dataDir;
@@ -65,6 +67,12 @@ export class MapRevisionStore {
     mkdirSync(join(this.dataDir, 'map-revisions'), { recursive: true });
     const revisions = [...this.revisions.values()].flat().filter((r) => r.productId === productId);
     writeDataFileSync(path, JSON.stringify({ revisions }, null, 2));
+    this.unsaved.delete(productId);
+  }
+
+  /** Stores what was only shown so far. Called before anything is recorded about a map: a comment, an approval. */
+  keep(productId: string): void {
+    if (this.unsaved.has(productId)) this.save(productId);
   }
 
   seed(opts: {
@@ -72,11 +80,14 @@ export class MapRevisionStore {
     mapId: string;
     data: unknown;
     summary?: string[];
-  }): MapRevision {
+  }, save = true): MapRevision {
     this.load(opts.productId);
     const k = key(opts.productId, opts.mapId);
     const existing = this.revisions.get(k);
-    if (existing?.length) return structuredClone(existing[existing.length - 1]!);
+    if (existing?.length) {
+      if (save) this.keep(opts.productId);
+      return structuredClone(existing[existing.length - 1]!);
+    }
     const first: MapRevision = {
       productId: opts.productId,
       mapId: opts.mapId,
@@ -87,23 +98,25 @@ export class MapRevisionStore {
       publishedAt: new Date().toISOString(),
     };
     this.revisions.set(k, [first]);
-    this.save(opts.productId);
+    if (save) this.save(opts.productId);
+    else this.unsaved.add(opts.productId);
     return structuredClone(first);
   }
 
+  /** The latest revision. A map without one gets its first here, in memory only, because reading a map writes nothing. */
   ensure(productId: string, mapId: string, seedData?: unknown): MapRevision {
     this.load(productId);
     const k = key(productId, mapId);
     const existing = this.revisions.get(k);
     if (existing?.length) return structuredClone(existing[existing.length - 1]!);
     if (seedData !== undefined) {
-      return this.seed({ productId, mapId, data: seedData });
+      return this.seed({ productId, mapId, data: seedData }, false);
     }
     const catalog = getCatalogMap(mapId);
     if (!catalog || catalog.map.kind !== 'epic-map') {
       throw new RevisionError('revision_invalid', ['only epic maps have Archie revisions']);
     }
-    return this.seed({ productId, mapId, data: catalog.data });
+    return this.seed({ productId, mapId, data: catalog.data }, false);
   }
 
   list(productId: string, mapId: string, seedData?: unknown): MapRevision[] {
