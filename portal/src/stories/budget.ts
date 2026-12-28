@@ -37,6 +37,11 @@ export function phaseHold(budget: PhaseBudget): string | null {
   return budget.state === 'spent' ? `the phase budget is spent (${usd(budget.spentUsd)} of ${usd(budget.capUsd!)}); only the product owner can raise phase.budget_usd` : null;
 }
 
+/** Why small work may not start for the product now, or null: the budget of the phase in progress is spent. */
+export function smallWorkHold(config: ProductConfig, costs: RunCost[], phase: number | null): string | null {
+  return phase === null ? null : phaseHold(phaseBudget(config, costs, phase));
+}
+
 /** The runs a review round is made of. A run that does not say whose it is counts, so a cap is never missed. */
 const REVIEW_AGENTS = new Set([undefined, 'rev', 'juror']);
 

@@ -20,6 +20,7 @@ export interface StoryRequest {
 
 const MAX_STORIES = 500;
 const STORY = /^(?:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#|#)?([1-9]\d{0,8})$/;
+const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const isObject = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const invalid = (...errors: string[]): StoryAnswer => ({ status: 400, body: { error: 'stories_invalid', errors } });
 
@@ -80,7 +81,14 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
     const read = readStories(input.stories, repos);
     if (typeof read === 'string') return invalid(read);
     const phase = input.phase as number;
-    const next = await board.next(productId, { phase, ...read, limit, checkAfterMinutes: config.stories.check_after_minutes, hold: () => phaseHold(budgetOf(phase)), holdStopped: holdRound });
+    let ended: { story: string; run: string } | undefined;
+    if (input.ended !== undefined) {
+      const e = isObject(input.ended) ? input.ended : {};
+      const story = storyKey(e.story, repos);
+      if (!story || typeof e.run !== 'string' || !RUN_ID.test(e.run)) return invalid('ended must have the story and the run of Cody that ended');
+      ended = { story, run: e.run };
+    }
+    const next = await board.next(productId, { phase, ...read, limit, checkAfterMinutes: config.stories.check_after_minutes, ...(ended ? { ended } : {}), hold: () => phaseHold(budgetOf(phase)), holdStopped: holdRound });
     return { status: 200, body: { productId, phase, limit, ...next, budget: budgetOf(phase) } };
   }
 
@@ -95,6 +103,12 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
       budget = budgetOf(s.phase);
       return phaseHold(budget) ?? holdRound(s);
     });
+    if (!next && !board.list(productId).some((s) => s.story === story)) {
+      // Small work (process/small-work.md) has no place on the board. Only the phase budget holds it.
+      const phase = board.currentPhase(productId);
+      const reason = phase === null ? null : phaseHold(budgetOf(phase));
+      return { status: 200, body: { productId, story, go: reason === null, ...(reason ? { reason } : {}), budget: phase === null ? null : budgetOf(phase) } };
+    }
     if (!next) return { status: 404, body: { error: 'story_not_started', errors: [`${storyName(story)} is not in progress`] } };
     budget ??= budgetOf(board.list(productId).find((s) => s.story === story)!.phase);
     return { status: 200, body: { productId, story, ...next, budget } };
@@ -114,7 +128,12 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
     const story = storyKey(input.story, repos);
     if (!story) return invalid('story must be the number of a story issue in this product');
     const { outcome } = input;
-    if (outcome !== 'done' && outcome !== 'released') return invalid('outcome must be done or released');
+    if (outcome === 'lost') {
+      const retry = await board.lost(productId, story);
+      if (retry === null) return { status: 404, body: { error: 'story_not_started', errors: [`${storyName(story)} is not in progress`] } };
+      return { status: 200, body: { productId, story, outcome: retry ? 'lost' : 'released', retry } };
+    }
+    if (outcome !== 'done' && outcome !== 'released') return invalid('outcome must be done, released or lost');
     if (!(await board.finish(productId, story, outcome))) return { status: 404, body: { error: 'story_not_started', errors: [`${storyName(story)} was not started`] } };
     return { status: 200, body: { productId, story, outcome } };
   }
@@ -124,11 +143,10 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
 
 export interface FinishedRunInput { runId?: unknown; productId?: unknown; costUsd?: unknown; agent?: unknown; story?: unknown; phase?: unknown; round?: unknown }
 
-const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
-
 /**
  * Records what a finished run cost, with the cost module on or off. A run of a story counts toward the story's phase and
- * current review round, and any other run toward the phase in progress, unless the request says otherwise.
+ * current review round, and any other run toward the phase in progress, unless the request says otherwise. A run that was
+ * recorded for no phase gets its phase when it is recorded again with one.
  */
 export async function recordRunCost(
   board: StoryBoard,
@@ -152,6 +170,9 @@ export async function recordRunCost(
   const { productId } = product;
   const known = story ? board.list(productId).find((s) => s.story === story) : undefined;
   const phase = (input.phase as number | undefined) ?? known?.phase ?? board.currentPhase(productId) ?? undefined;
+  if (phase === undefined && config.phase.budget_usd !== null) {
+    return { status: 400, body: { error: 'phase_required', errors: ['no story has started yet, so say which phase this run was for: phase is the number of the phase issue'] } };
+  }
   const round = (input.round as number | undefined) ?? (known ? roundOf(known) : undefined);
   const row = await costs.record<RunCost>({
     runId: input.runId as string, productId, costUsd: input.costUsd as number, chargedAt: now(),

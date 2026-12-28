@@ -22,6 +22,7 @@ import { type ReviewRoundRecord, startReviewRound } from './config/review-round.
 import { FileReviewRoundStore, InMemoryReviewRoundStore } from './config/review-rounds-store.ts';
 import { KeptFileError } from './kept-file.ts';
 import { FileStoryBoard, StoryBoard } from './stories/board.ts';
+import { smallWorkHold } from './stories/budget.ts';
 import { answerStories, recordRunCost } from './stories/routes.ts';
 import { FileRunCostStore, RunCostStore } from './stories/run-costs.ts';
 import { isDataFolderWrite, removeLeftoverTemporaryFiles } from './data-folder-write.ts';
@@ -1429,7 +1430,7 @@ export function createPortal(deps: PortalDeps) {
         }
         if (req.method === 'POST' && parts.length === 4 && parts[3] === 'start') {
           const recorded = await startSmallWork(
-            { store: smallWork, modules: startCheckModules, productState: productStartState },
+            { store: smallWork, modules: startCheckModules, productState: { isDeployFrozen: (p) => productStartState.isDeployFrozen(p), hold: async (p) => smallWorkHold(resolveConfig((await deps.configs.latest(p))?.overrides ?? {}), runCosts.listByProduct(p), stories.currentPhase(p)) } },
             parts[2] ?? '',
           );
           return send(res, 200, recorded);
@@ -2333,6 +2334,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (!mayUse(product)) return send(res, 404, { error: 'product_not_found' });
         if (!product) return send(res, 404, { error: 'product_not_found', errors: [`product ${payload.productId} not found`] });
         const config = resolveConfig((await deps.configs.latest(product.productId))?.overrides ?? {});
+        // With the module off, a report that names no cost is only acknowledged, as before costs were recorded.
+        if (!st.ns && payload.costUsd === undefined) return send(res, 200, { run: { runId: payload.runId, productId: payload.productId }, charged: false, charge: null });
         const recorded = await recordRunCost(stories, runCosts, product, config, payload);
         if ('status' in recorded) return send(res, recorded.status, recorded.body);
         const budget = recorded.budget && recorded.budget.state !== 'no-cap' ? { budget: recorded.budget } : {};

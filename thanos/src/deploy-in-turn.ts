@@ -7,7 +7,7 @@ import { publishDeployment } from './publish.ts';
 import { infraUsable, readInfra, withNames, writeDeployment, type DeploymentRecord } from './record.ts';
 import { sinkOf } from './results.ts';
 import { sharedStore, type SharedStore } from './shared-store.ts';
-import { endTurn, holderName, isActive, startTesting, takeTurn, type Turn } from './turns.ts';
+import { endTurn, holderName, isActive, startTesting, takeTurn, type Turn, type TurnHolder } from './turns.ts';
 import { assertMayCreate } from './switch.ts';
 
 export interface TurnOptions {
@@ -15,6 +15,7 @@ export interface TurnOptions {
   waitMinutes: number;
   pollMs?: number;
   superseded?: () => Promise<string | undefined>;
+  finished?: (holder: TurnHolder) => Promise<boolean>;
   /** Write the record to the state bucket. */
   publish?: boolean;
 }

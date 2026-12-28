@@ -26,6 +26,10 @@ export interface StoryRecord {
   updatedAt: string;
   /** When Flo was last asked to check on it. */
   checkedAt?: string;
+  /** The last run of Cody that Flo reported as ended, so one ended run is checked once. */
+  endedRun?: string;
+  /** Its run of Cody was lost once and started again. */
+  retried?: boolean;
 }
 
 export const roundOf = (s: StoryRecord): number => s.round ?? 1;
@@ -76,7 +80,7 @@ export class StoryBoard {
    * stopped is offered again first, whether it is listed or not.
    */
   next(productId: string, input: {
-    phase: number; stories: PlannedStory[]; finished: string[]; limit: number; checkAfterMinutes: number;
+    phase: number; stories: PlannedStory[]; finished: string[]; limit: number; checkAfterMinutes: number; ended?: { story: string; run: string };
     hold?: () => string | null; holdStopped?: (s: StoryRecord) => string | null;
   }): Promise<NextStories> {
     return this.change(productId, (stories, at) => {
@@ -110,8 +114,9 @@ export class StoryBoard {
         stories.set(story, { story, phase: input.phase, state: 'running', round: was ? roundOf(was) + 1 : 1, startedAt: at, updatedAt: at });
       }
       const due = Date.parse(at) - input.checkAfterMinutes * 60_000;
-      const check = [...running].filter((story) => Date.parse(stories.get(story)!.checkedAt ?? stories.get(story)!.startedAt) <= due);
-      for (const story of check) stories.set(story, { ...stories.get(story)!, checkedAt: at });
+      const justEnded = (s: StoryRecord) => input.ended?.story === s.story && input.ended.run !== s.endedRun;
+      const check = [...running].filter((story) => justEnded(stories.get(story)!) || Date.parse(stories.get(story)!.checkedAt ?? stories.get(story)!.startedAt) <= due);
+      for (const story of check) stories.set(story, { ...stories.get(story)!, checkedAt: at, ...(input.ended?.story === story ? { endedRun: input.ended.run } : {}) });
       return {
         ...plan, running: [...running], check, resumed: plan.start.filter((s) => isStopped.has(s)),
         waiting: [...held.flatMap((s) => (s.reason === null ? [] : [{ story: s.story, reason: s.reason }])), ...overspent, ...plan.waiting],
@@ -128,11 +133,12 @@ export class StoryBoard {
       const known = stories.get(story);
       if (!known || (known.state !== 'running' && known.state !== 'stopped')) return null;
       const round = roundOf(known);
+      const { retried: _retried, ...onward } = known;
       if (known.state === 'stopped') return { go: false, round, reason: known.reason! };
       if (known.sentBackHead === head) return { go: true, round };
       const reason = hold(known);
       if (reason) stories.set(story, { ...known, state: 'stopped', reason, sentBackHead: head, updatedAt: at });
-      else stories.set(story, { ...known, round: round + 1, sentBackHead: head, updatedAt: at });
+      else stories.set(story, { ...onward, round: round + 1, sentBackHead: head, updatedAt: at });
       return reason ? { go: false, round, reason } : { go: true, round: round + 1 };
     });
   }
@@ -142,18 +148,31 @@ export class StoryBoard {
     return this.change(productId, (stories, at) => {
       const known = stories.get(story);
       if (!known) return outcome === 'released';
-      // A story that stopped for a budget has no place to give back, and stays stopped until the cap is raised.
-      if (known.state === 'stopped' && outcome === 'released') return true;
       if (known.state !== outcome) stories.set(story, ended(known, outcome, at));
       return true;
     });
   }
 
-  /** A person gives back the place of a story in progress. A story that is done stays done. */
+  /**
+   * Its run of Cody ended with nothing to show and nothing to wait for. The first time, Cody may try again and the story
+   * keeps its place (true). The second time it gives its place back, for a person to look at (false), so a run that
+   * always fails is not paid for again and again. Null: the story is not in progress.
+   */
+  lost(productId: string, story: string): Promise<boolean | null> {
+    return this.change(productId, (stories, at) => {
+      const known = stories.get(story);
+      if (known?.state !== 'running') return null;
+      if (known.retried) stories.set(story, ended(known, 'released', at));
+      else stories.set(story, { ...known, retried: true, checkedAt: at, updatedAt: at });
+      return !known.retried;
+    });
+  }
+
+  /** A person gives back the place of a story in progress, or withdraws one that stopped. A story that is done stays done. */
   release(productId: string, story: string): Promise<boolean> {
     return this.change(productId, (stories, at) => {
       const known = stories.get(story);
-      if (known?.state === 'running') stories.set(story, ended(known, 'released', at));
+      if (known?.state === 'running' || known?.state === 'stopped') stories.set(story, ended(known, 'released', at));
       return known?.state !== 'done';
     });
   }
@@ -181,7 +200,8 @@ export class StoryBoard {
 const isRecord = (v: unknown): v is StoryRecord => {
   const r = v as StoryRecord | null;
   return Boolean(r) && typeof r === 'object' && typeof r!.story === 'string' && Number.isInteger(r!.phase)
-    && ['running', 'stopped', 'released', 'done'].includes(r!.state) && (r!.round === undefined || Number.isInteger(r!.round)) && typeof r!.startedAt === 'string' && typeof r!.updatedAt === 'string';
+    && ['running', 'stopped', 'released', 'done'].includes(r!.state) && (r!.round === undefined || Number.isInteger(r!.round))
+    && (r!.state !== 'stopped' || typeof r!.reason === 'string') && typeof r!.startedAt === 'string' && typeof r!.updatedAt === 'string';
 };
 
 /** Stories kept in <dataDir>/stories.json. A file the portal cannot read stops the start and is left unchanged. */
