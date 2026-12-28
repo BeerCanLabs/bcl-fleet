@@ -44,7 +44,7 @@ export async function readWorkspace(read: Read, agentId: string, repos: readonly
   if (Array.isArray(listed) && !listed.map(rec).some((s) => s.id === GIT_SYSTEM && (s.status === 'approved' || s.approvedVersion != null))) {
     return { state: 'no-git-system', missing, detail: `the factory has no system ${GIT_SYSTEM}, so no agent can copy or push code. On a factory with workspaces a factory admin runs factory connector add github-actions; an older one has to be updated first` };
   }
-  if (missing.length) return { state: 'missing', missing, detail: `${agentId} may not work in ${missing.join(', ')} yet. ${byHand(agentId, missing)}` };
+  if (missing.length) return { state: 'missing', missing, detail: `${agentId} may not work in ${missing.join(', ')} yet. ${byHand(agentId, missing)}. The factory needs a workspace image for it (FACTORY_WORKSPACE_IMAGE), and says so when there is none` };
   return { state: 'ready', missing, detail: `${agentId} may work in ${repos.join(', ')}` };
 }
 
@@ -62,7 +62,7 @@ export async function allowWorkspace(request: PolicyRequest, agentId: string, re
   if (set.status === 'changed') return { state: 'ready', missing: [], detail: `${agentId} may now work in ${missing.join(', ')}` };
   if (!('reason' in set)) return { state: 'ready', missing: [], detail: `${agentId} may work in ${repos.join(', ')} already` };
   if (/unknown policy field workspace/.test(set.reason)) return { state: 'factory-too-old', missing, detail: `this factory has no workspaces yet, so ${agentId} cannot build, test or push code there. Update the factory first` };
-  if (/workspace_not_configured/.test(set.reason)) return { state: 'factory-too-old', missing, detail: 'this factory has no workspace image (FACTORY_WORKSPACE_IMAGE). Its operator sets one' };
+  if (/workspace_not_configured/.test(set.reason)) return { state: 'factory-too-old', missing, detail: 'this factory has no workspace image (FACTORY_WORKSPACE_IMAGE). The person who runs the factory sets it; a factory release normally does' };
   if (set.status === 'not-allowed') return { state: 'not-allowed', missing, detail: `${set.reason}. ${byHand(agentId, missing)}` };
   return { state: 'unknown', missing, detail: `${set.reason}. ${byHand(agentId, missing)}` };
 }

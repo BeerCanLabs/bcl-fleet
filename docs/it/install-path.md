@@ -511,7 +511,10 @@ and pushes there, and only in the repositories that his policy names (`workspace
   fleet setup. It never takes one away, and changes nothing else in the policy.
 - **Packages** come from `registry.npmjs.org`, `pypi.org` and `files.pythonhosted.org`. A product that needs another site has it added by a factory admin,
   in `workspace.packageSites` of Cody's policy. What an admin set there stays.
-- **The factory needs** the systems `github` and `github-git` (`factory connector add github-actions`) and a workspace image (`FACTORY_WORKSPACE_IMAGE`).
+- **The factory needs** the systems `github` and `github-git` (`factory connector add github-actions`) and a workspace image (`FACTORY_WORKSPACE_IMAGE`,
+  normally set by a factory release). The factory tells about a missing image only when somebody gives an agent a workspace, so fleet setup says it then.
+- **Google Cloud is not proven.** A workspace there needs a network of its own for each command, and the factory has not shown yet that Cloud Run allows it. When it
+  does not, Cody has no workspace there and says so.
 - **Before a pull request is ready,** the fleet's own code runs the repo's tests in the workspace on the pushed commit. It does not take the agent's word for it.
 - **One command gets at most 20 minutes.** Tests that need longer do not pass, and the pull request stays a draft. The image is Alpine
   Linux; a tool built only for glibc does not run in it. Browser tests and deploys are CI jobs.
