@@ -153,6 +153,10 @@ def _none_left(section: str, known) -> None:
 def criteria_of(body: str) -> dict[str, str]:
     """{id: verify} of every acceptance criterion of the story. Raises when one could have been missed."""
     body = body.replace("\r\n", "\n").replace("\r", "\n")
+    for gone in re.findall(r"<!--.*?-->", body, flags=re.DOTALL):
+        # Marks of a comment that are meant as text would take the criteria between them away without a word.
+        if re.search(r"^#+ +Acceptance criteria\b|\*\*[A-Za-z]+-?[0-9]+[a-z]?\b", gone, re.MULTILINE | re.IGNORECASE):
+            raise _unreadable("A comment in the story hides acceptance criteria. Remove it.")
     head, section = _header_criteria(body), _list_section(re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL))
     if head is None:
         listed = _listed_criteria(section)
@@ -164,6 +168,9 @@ def criteria_of(body: str) -> dict[str, str]:
     # The block is what counts. It may hold more than the list: UX grooming lists its criteria under a heading of its own.
     begins = [(line, _ID_LINE.match(line)) for line in section.split("\n")]
     listed = {m.group(1) for line, m in begins if m and line[:m.start(1)].endswith("**")}
+    # Anywhere else, as in a table, a bold word counts only when it is named like the criteria in the block.
+    kinds = {re.sub(r"[0-9]+[a-z]?$", "", n) for n in head}
+    listed |= {n for n in re.findall(r"\*\*([A-Za-z]+-?[0-9]+[a-z]?)\b", section) if re.sub(r"[0-9]+[a-z]?$", "", n) in kinds}
     if listed - set(head):
         raise _unreadable(f"The list below names criteria that the block at the top does not have: {', '.join(sorted(listed - set(head)))}.")
     _none_left(section, head)
@@ -385,9 +392,23 @@ def _result(w: dict, names: list[str], failed: list[dict]) -> str:
     return f"{START}\n{shown}\n{END}\n\n{format_marker('fleet-self-check', record)}"
 
 
+def _record_only(found: re.Match) -> str:
+    """Nothing for a record, whole or without its end; anything else stays, because a person wrote it."""
+    if found.group(1):
+        return found.group(0) if "<!--" in found.group(1) else ""
+    said = found.group(2).strip()
+    try:
+        json.loads(said)
+        return ""
+    except RecursionError:
+        return ""
+    except ValueError:
+        return "" if re.fullmatch(r'\{"v": ?1,', said) else found.group(0)  # Broken by a new line after its first field.
+
+
 def _without_result(body: str) -> str:
     # A record that lost its end goes only when its line holds nothing else; what is left of any other is for a person.
-    body = re.sub(r"<!--\s*fleet-self-check\s*\{[^\n]*?\}\s*-->|^<!--\s*fleet-self-check\s*\{[^\n]*[}\],]$", "", body, flags=re.MULTILINE)
+    body = re.sub(r"<!--\s*fleet-self-check\s*(\{[^\n]*?\})\s*-->|^<!--\s*fleet-self-check\s*(\{[^\n\r]*)(?=\r?$)", _record_only, body, flags=re.MULTILINE)
     return re.sub(rf"\n*{re.escape(START)}.*?{re.escape(END)}", "", body, flags=re.DOTALL).rstrip()
 
 

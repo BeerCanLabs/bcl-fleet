@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 import rules
-from rule_sections import AGENTS, RuleError, refused_changes, sections
+from rule_sections import AGENTS, RuleError, left_open, refused_changes, sections
 from tests.fake_github import FakeGitHub
 
 HERE = Path(rules.__file__).resolve().parent
@@ -177,6 +177,11 @@ class ChangeTest(unittest.TestCase):
                 self.assertEqual((got["ok"], got["allowed"]), (True, False), got)
         self.assertTrue(self.one(FILE.replace("\n", "\r\n"))["allowed"], "Windows line ends change nothing")
         self.assertFalse(check({"process/grooming.md": FILE}, {"process/grooming.md": FILE}, [{"filename": "process/grooming.md", "status": "changed"}], links=["process/grooming.md"])["allowed"], "a link to another file")
+
+    def test_a_code_block_closes_where_github_closes_it(self):
+        for text, hides in (("```\nx\n    ```\n", True), ("```\nx\r```\n", False), ("```\nx\n   ```\n", False), ("- a\n\n      ```\n      x\n      ```\n", False), ("```\nx\n\t```\n", True)):
+            with self.subTest(text):
+                self.assertEqual(left_open(text) is not None, hides)
 
     def test_other_files_are_not_its_business(self):
         got = check({"src/a.py": "1"}, {"src/a.py": "2"})
