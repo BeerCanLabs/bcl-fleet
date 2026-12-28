@@ -2,7 +2,8 @@
 // (docs/flow-handoff.md, #105, #29). The portal wakes Flo with the signed-in person's own factory
 // authorization. It never creates repos or boards, never stores a token on a record, and never does Flo's work.
 
-import { RegistrationError, type FlowOnboardingReport, type FlowRunRecord, type InMemoryProductRegistry, type Product } from '../registry/product.ts';
+import { isDeepStrictEqual } from 'node:util';
+import { RegistrationError, type FlowOnboardingReport, type FlowRunRecord, type InMemoryProductRegistry, type AgentJobsReport, type Product } from '../registry/product.ts';
 import type { SessionStore } from '../session.ts';
 import { FactoryClient } from './factory-client.ts';
 import { sameRun, sawMissing, sawState } from '../fleet/run-watch.ts';
@@ -113,7 +114,7 @@ export function onboardingInput(p: Product, defaults: NewProductDefaults):
   };
 }
 
-const ONBOARDING_ANSWER = '{"onboarding": {"repo": "<owner/name>", "repoExisted": <true|false>, "board": "<org/projects/N>", "boardUrl": "<board url>", "sdlcCommit": "<commit sha>", "branchProtected": <true|false>, "ownership": <ownership from create_product_repo, unchanged, or null>}}';
+const ONBOARDING_ANSWER = '{"onboarding": {"repo": "<owner/name>", "repoExisted": <true|false>, "board": "<org/projects/N>", "boardUrl": "<board url>", "sdlcCommit": "<commit sha>", "branchProtected": <true|false>, "jobs": <jobs from commit_sdlc_yaml, unchanged>, "ownership": <ownership from create_product_repo, unchanged, or null>}}';
 const STOPPED_ANSWER = '{"onboarding": {"repo": "<owner/name>", "stopped": "<the tool\'s error>", "ownership": <ownership from create_product_repo when it returned one, or null>}}';
 
 function onboardingMessage(by: string, name: string): string {
@@ -123,7 +124,7 @@ function onboardingMessage(by: string, name: string): string {
     'then commit_sdlc_yaml (repo, branch: baseBranch, content: sdlcYaml exactly as given, message: commitMessage, board: the board it returned, mark, ownership, protect_existing: protectExisting). ' +
     'Pass mark and ownership exactly as given; leave out what onboarding does not hold. ' +
     `If a tool answers ok: false, stop, say its reason plainly and end with one fenced json block, ${STOPPED_ANSWER}. ` +
-    'branchProtected is protection.protected from commit_sdlc_yaml; when it is false, or workflow.added is false, say the reason the tool gave, and when test_command is null, say test_command_note. ' +
+    'branchProtected is protection.protected from commit_sdlc_yaml; when it is false, or workflow.added is false, say the reason the tool gave, when jobs has a reason, say it, and when test_command is null, say test_command_note. ' +
     `End your final answer with one fenced json block, ${ONBOARDING_ANSWER}, holding only values the tools returned.`;
 }
 
@@ -133,23 +134,30 @@ export function branchProtectionText(isProtected: boolean | undefined): string {
   return isProtected ? 'The default branch is protected.' : "Warning: an agent may be able to merge its own work. The default branch is not protected; Flo's answer says why.";
 }
 
+/** Asks Flo for the two workflow files Tessa and Thanos start (docs/agent-ci-jobs.md) in the product's first repo. */
+const jobsFor = (p: Product, repo: string) => ({ payload: { fleetWorkflows: { repo } }, mark: { jobsFor: p.productId } });
+const JOBS_MESSAGE = ' Then call add_fleet_workflows of the onboard-product skill with repo: fleetWorkflows.repo. It opens one pull request with the two files Tessa and Thanos start their CI jobs with, ' +
+  'or finds the files or the pull request there. Say its url when a person has to merge it, or its reason, and carry on; it is not a reason to stop. ';
+const JOBS_ANSWER = '"jobs": <the jobs add_fleet_workflows returned, unchanged; leave this out if it did not answer>';
+
 function protectionMessage(yes: { repo: string; confirmedBy: string }): string {
   return ` ${yes.confirmedBy} also said yes in the portal to protecting the default branch of ${yes.repo}. Call protect_default_branch of the onboard-product skill ` +
-    'with repo, confirmed_by and ownership exactly as in branchProtection, and change no other repo. If the tool answers that the branch is not protected, say the reason it gave. ' +
-    'End your final answer with one fenced json block, {"onboarding": {"repo": "<owner/name>", "branchProtected": <true|false>, "ownership": <the ownership it returned, unchanged>}}, with protection.protected as branchProtected. ' +
+    'with repo, confirmed_by and ownership exactly as in branchProtection, and change no other repo. If the tool answers that the branch is not protected, say the reason it gave.' + JOBS_MESSAGE +
+    'End your final answer with one fenced json block, {"onboarding": {"repo": "<owner/name>", "branchProtected": <true|false>, ' + JOBS_ANSWER + ', "ownership": <the ownership it returned, unchanged>}}, with protection.protected as branchProtected. ' +
     `If the tool answers ok: false, end with ${STOPPED_ANSWER} instead.`;
 }
 
 /** Asks Flo whether an agent could merge its own work in the product's repos. She only looks. */
-function branchCheckFor(p: Product): { payload: { branchCheck?: { repos: string[] } }; message: string; mark: Pick<FlowRunRecord, 'onboarding'> } {
+function branchCheckFor(p: Product): { payload: { branchCheck?: { repos: string[] }; fleetWorkflows?: { repo: string } }; message: string; mark: Pick<FlowRunRecord, 'onboarding'> } {
   if (!p.repos?.length) return { payload: {}, message: '', mark: {} };
   const repos = [...p.repos];
+  const jobs = jobsFor(p, repos[0]!);
   return {
-    payload: { branchCheck: { repos } },
+    payload: { branchCheck: { repos }, ...jobs.payload },
     message: ' Call check_default_branches of the onboard-product skill with repos: branchCheck.repos. It only reads: change nothing in the repos for it. ' +
-      'For each one that is not protected, say the reason it gave and carry on; it is a warning, not a reason to stop. ' +
-      'End your final answer with one fenced json block, {"onboarding": {"branches": <branches it returned, unchanged>}}, and leave the block out if the tool did not answer.',
-    mark: { onboarding: { branchCheck: { productId: p.productId, repos } } },
+      'For each one that is not protected, say the reason it gave and carry on; it is a warning, not a reason to stop.' + JOBS_MESSAGE +
+      'End your final answer with one fenced json block, {"onboarding": {"branches": <branches check_default_branches returned, unchanged>, ' + JOBS_ANSWER + '}}, and leave the block out if neither tool answered.',
+    mark: { onboarding: { branchCheck: { productId: p.productId, repos }, ...jobs.mark } },
   };
 }
 
@@ -158,10 +166,10 @@ function accessMessage(repo: string, protect: boolean): string {
     'first, with repo and ownership exactly as in repoAccess, and do nothing with that repo before it answers ok. ' +
     `If it answers ok: false, stop and end with ${STOPPED_ANSWER}. ` +
     (protect ? 'When it answers ok, go on: onboard the product, and call protect_default_branch with repo, confirmed_by and ownership exactly as in branchProtection, because ' +
-      'someone said yes to that in the portal. If that tool refuses, say its reason; the repo stays registered. '
-      : 'When it answers ok, go on and onboard the product. Change nothing in the repo. Then call check_default_branches with repos: branchCheck.repos; it only reads. When the branch is not protected, ' +
-        'say the reason it gave and carry on; it is a warning, not a reason to stop. ') +
-    `End your final answer with one fenced json block, {"onboarding": {"repo": "<owner/name>", ${protect ? '"branchProtected": <protection.protected, or false when the tool refused>, ' : '"branches": <the branches check_default_branches returned, unchanged; leave this out if it did not answer>, '}"ownership": <the ownership check_repo_access returned, unchanged>}}.`;
+      'someone said yes to that in the portal. If that tool refuses, say its reason; the repo stays registered.' + JOBS_MESSAGE
+      : 'When it answers ok, go on and onboard the product. Change nothing on its default branch. Then call check_default_branches with repos: branchCheck.repos; it only reads. When the branch is not protected, ' +
+        'say the reason it gave and carry on; it is a warning, not a reason to stop.' + JOBS_MESSAGE) +
+    `End your final answer with one fenced json block, {"onboarding": {"repo": "<owner/name>", ${protect ? '"branchProtected": <protection.protected, or false when the tool refused>, ' : '"branches": <the branches check_default_branches returned, unchanged; leave this out if it did not answer>, '}${JOBS_ANSWER}, "ownership": <the ownership check_repo_access returned, unchanged>}}.`;
 }
 
 const NO_ACCESS_HELP = 'Either GitHub could not be asked, or no one who may write to the repo has posted the code in a new issue there. ' +
@@ -169,6 +177,16 @@ const NO_ACCESS_HELP = 'Either GitHub could not be asked, or no one who may writ
 
 const NOT_PROVEN_HELP = 'Either GitHub could not be asked, or no one with admin permission on the repo has posted the code in a new issue there. ' +
   "Flo's GitHub App must be installed on the repo, and its issues must be turned on. Check again, or get a new code.";
+
+/** What Flo's tool said about the two workflow files. Its text is shown on pages and its branch goes into a policy, so each part is checked. */
+function jobsReport(v: unknown): AgentJobsReport | undefined {
+  const j = rec(v);
+  if (typeof j.repo !== 'string' || !REPO_RE.test(j.repo) || typeof j.branch !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(j.branch)) return undefined;
+  const state = (['ready', 'pull-request', 'closed', 'failed'] as const).find((s) => s === j.state);
+  if (!state) return undefined;
+  const url = typeof j.url === 'string' && /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[0-9]+$/.test(j.url) ? j.url : undefined;
+  return { repo: j.repo, branch: j.branch, state, ...(url ? { url } : {}) };
+}
 
 export type OnboardingReport = FlowOnboardingReport;
 
@@ -183,9 +201,11 @@ export function onboardingReport(result: unknown): OnboardingReport {
     const stopped = str('stopped');
     const branches = Array.isArray(src.branches) ? src.branches.slice(0, 50).map(rec).filter((b) => typeof b.repo === 'string' && REPO_RE.test(b.repo))
       .map((b) => ({ repo: b.repo as string, protected: typeof b.protected === 'boolean' ? b.protected : null })) : [];
-    if (!(r.repo || r.board || r.sdlcCommit || stopped || branches.length)) return null;
+    const jobs = jobsReport(src.jobs);
+    if (!(r.repo || r.board || r.sdlcCommit || stopped || branches.length || jobs)) return null;
     for (const k of Object.keys(r) as Array<keyof OnboardingReport>) if (r[k] === undefined) delete r[k];
     if (branches.length) r.branches = branches;
+    if (jobs) r.jobs = jobs;
     if (typeof src.repoExisted === 'boolean') r.repoExisted = src.repoExisted;
     if (typeof src.branchProtected === 'boolean') r.branchProtected = src.branchProtected;
     if (stopped && /^[a-z_]{1,60}$/.test(stopped)) r.stopped = stopped;
@@ -398,6 +418,8 @@ export class FactoryFlowRunner implements FlowRunner {
     const yes = p.kind === 'existing' ? saidYes : undefined;
     // A repo that is only now shown to be the team's is looked at in the same run, with the ones registered before.
     const look = p.kind !== 'existing' || yes ? undefined : asked ? branchCheckFor({ ...p, repos: [...p.repos, asked] }) : input.proveOwnership ? undefined : branchCheckFor(p);
+    // The other runs that work on a registered repo, or on one that is shown to be the team's first.
+    const jobs = yes || asked ? jobsFor(p, p.repos[0] ?? repo) : undefined;
     const payload = {
       event: { type: 'product-saved', product: p.productId },
       source: 'product-portal',
@@ -411,15 +433,16 @@ export class FactoryFlowRunner implements FlowRunner {
       ...(yes ? { branchProtection: { ...yes, ownership } } : {}),
       ...(asked ? { repoAccess: { repo: asked, ownership } } : {}),
       ...look?.payload,
+      ...jobs?.payload,
       message: onboarding
         ? onboardingMessage(by, p.name)
         : (input.proveOwnership ? `This is about the product ${p.productId}, which is already saved in the Product Portal.`
           : `${by} saved the product ${p.name} in the Product Portal. Onboard it for the fleet.`) + (asked ? accessMessage(asked, Boolean(yes)) : yes ? protectionMessage(yes) : look?.message ?? ''),
     };
     const marks: Partial<FlowRunRecord> = onboarding
-      ? { purpose: 'onboarding', onboarding: { planned: { org: onboarding.org, repo: onboarding.repo, boardTitle: onboarding.boardTitle }, ...ownershipBy } }
-      : asked ? { purpose: 'onboarding', onboarding: { checksRepo: asked, ...ownershipBy, ...look?.mark.onboarding } }
-      : yes ? { purpose: 'onboarding', onboarding: { ...ownershipBy } }
+      ? { purpose: 'onboarding', onboarding: { planned: { org: onboarding.org, repo: onboarding.repo, boardTitle: onboarding.boardTitle }, jobsFor: p.productId, ...ownershipBy } }
+      : asked ? { purpose: 'onboarding', onboarding: { checksRepo: asked, ...ownershipBy, ...look?.mark.onboarding, ...jobs!.mark } }
+      : yes ? { purpose: 'onboarding', onboarding: { ...ownershipBy, ...jobs!.mark } }
         : look?.mark.onboarding ? { purpose: 'onboarding', ...look.mark } : {};
     let run = await this.wake(input.authorization, payload, 'start', `save:${p.productId}`, marks);
     if (asked && run.state === 'succeeded') run = await this.finishRepoAccess(p, { ...marks, ...run });
@@ -429,8 +452,16 @@ export class FactoryFlowRunner implements FlowRunner {
       run = { ...marks, ...run };
       if (run.state === 'succeeded') run = await this.finishOnboarding(p, run);
     }
+    await this.noteJobs(run);
     await this.o.registry.recordFlowRun(p.productId, run);
     return run;
+  }
+
+  /** Keeps what Flo said about the workflow files of Tessa and Thanos, when it is about the product's first repo. */
+  private async noteJobs(run: FlowRunRecord): Promise<void> {
+    const { jobsFor: id, report } = run.onboarding ?? {};
+    const product = id && report?.jobs ? await this.o.registry.get(id) : null;
+    if (product && sameRepo(report!.jobs!.repo, product.repos[0]) && !isDeepStrictEqual(product.agentJobs, report!.jobs)) await this.o.registry.recordAgentJobs(product.productId, report!.jobs!);
   }
 
   /**
@@ -618,11 +649,20 @@ export class FactoryFlowRunner implements FlowRunner {
     };
     const marks: Partial<FlowRunRecord> = { purpose: 'map-handoff', ...look.mark };
     const run = await this.wake(input.authorization, payload, 'go', `go:${p.productId}:${input.mapId}:r${input.revision}`, marks);
-    return run.state === 'succeeded' ? this.finishBranchCheck({ ...marks, ...run }) : run;
+    if (run.state !== 'succeeded') return run;
+    const done = await this.finishBranchCheck({ ...marks, ...run });
+    await this.noteJobs(done);
+    return done;
   }
 
   /** Refresh a recorded factory run. Returns the record unchanged when it cannot be read. */
   async refreshRun(record: FlowRunRecord, auth: FlowRunAuthorization, product?: Product): Promise<FlowRunRecord> {
+    const next = await this.refreshed(record, auth, product);
+    if (next !== record) await this.noteJobs(next);
+    return next;
+  }
+
+  private async refreshed(record: FlowRunRecord, auth: FlowRunAuthorization, product?: Product): Promise<FlowRunRecord> {
     // A brand-new product's onboarding run recorded as succeeded before #203, without the repo, board and commit, is
     // checked again from the result it recorded. A product that is onboarded is never re-checked.
     if (product && product.flowRun?.runId === record.runId && needsOnboardingCheck({ ...product, flowRun: record })) {

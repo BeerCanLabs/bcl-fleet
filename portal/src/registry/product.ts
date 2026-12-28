@@ -103,13 +103,19 @@ export interface FlowOnboardingReport {
   branchProtected?: boolean;
   /** What Flo saw on each repo she was asked to look at; null when GitHub did not say. */
   branches?: Array<{ repo: string; protected: boolean | null }>;
+  jobs?: AgentJobsReport;
   /** The error code of the tool that stopped onboarding, such as repo_exists. */
   stopped?: string;
   /** What the tool read on GitHub about the one-time code. Dropped once the portal has checked it. */
   ownership?: { login: string; issue: number; code: string; permission?: 'write' };
 }
 
+/** The two workflow files Tessa and Thanos start (docs/agent-ci-jobs.md), as Flo's tool found or put them. */
+export interface AgentJobsReport { repo: string; branch: string; state: 'ready' | 'pull-request' | 'closed' | 'failed'; url?: string }
+
 export interface FlowOnboardingRecord {
+  /** The product this run adds the workflow files of Tessa and Thanos for. */
+  jobsFor?: string;
   /** The product whose repos' default branches this run was asked to look at, and to change nothing in. */
   branchCheck?: { productId: string; repos: string[] };
   /** The person whose one-time code this run checks. */
@@ -138,6 +144,8 @@ export interface Product extends RegistrationInput {
    * known. Kept apart from branchProtected, which settles a person's yes to protecting the repo; a look does not.
    */
   branchLook?: { protected: boolean | null; repos: string[]; at: string };
+  /** What Flo last said about the workflow files of Tessa and Thanos in the product's first repo. */
+  agentJobs?: AgentJobsReport;
   /** The repo name the product team chose instead of the fleet's naming rule. The product's name and id do not follow it. */
   repoName?: string;
   /** Proof that a repo Flo did not create belongs to this product's team. */
@@ -358,6 +366,15 @@ export class InMemoryProductRegistry implements ProductRegistry {
     return next;
   }
 
+  /** What Flo said about the workflow files Tessa and Thanos start. */
+  async recordAgentJobs(productId: string, agentJobs: AgentJobsReport): Promise<Product> {
+    const current = this.products.get(productId);
+    if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
+    const next: Product = { ...current, agentJobs: structuredClone(agentJobs) };
+    this.products.set(productId, next);
+    return next;
+  }
+
   /** Changes only what is known about the product's repo. A value of null removes the field. */
   async recordRepo(productId: string, change: RepoChange): Promise<Product> {
     assertNoSecrets(change);
@@ -573,6 +590,10 @@ export class FileProductRegistry extends InMemoryProductRegistry {
 
   override async recordBranchLook(productId: string, branchLook: NonNullable<Product['branchLook']>): Promise<Product> {
     return this.change(() => super.recordBranchLook(productId, branchLook));
+  }
+
+  override async recordAgentJobs(productId: string, agentJobs: AgentJobsReport): Promise<Product> {
+    return this.change(() => super.recordAgentJobs(productId, agentJobs));
   }
 
   override async recordRepo(productId: string, change: RepoChange): Promise<Product> {

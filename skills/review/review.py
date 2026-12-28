@@ -15,6 +15,7 @@ from pathlib import Path
 import fleet_attempts
 import epic_jurors
 import jurors
+import review_round
 import pin_check
 import portal_record
 from fleet_epic import changed_sections, sections
@@ -64,7 +65,7 @@ def check_findings(arguments: dict, context: dict) -> str:
 def _pin_check(repo, pr) -> dict:
     result = pin_check.run(repo, pr)
     if result["outcome"] == "approve":
-        result["comment"] = "Pin check passed: only the deploy pin changed, and it names a commit with green required checks.\n\n" + format_marker("fleet-pin-check", result["record"])
+        result["comment"] = pin_check.comment(result["record"])
     return result
 
 
@@ -95,6 +96,12 @@ def run_epic_jurors(arguments: dict, context: dict) -> str:
     return answer(lambda: epic_jurors.run(given.pop("repo", None), given.pop("epic", None), **given), dry=is_dry(arguments, context), plan={k: given.get(k) for k in ("repo", "epic")})
 
 
+def run_round(arguments: dict, context: dict) -> str:
+    keys = ("repo", "pr", "config", "config_version")
+    given = {k: arguments[k] for k in keys if arguments.get(k) is not None}
+    return answer(lambda: review_round.run(given.pop("repo", None), given.pop("pr", None), **given), dry=is_dry(arguments, context), plan={k: given.get(k) for k in ("repo", "pr")})
+
+
 def tools() -> list[dict]:
     return [
         {
@@ -102,6 +109,22 @@ def tools() -> list[dict]:
             "description": "Returns the instructions of the fleet's review skill: its needs, actions, rules and errors. Call this before using the skill.",
             "parameters": {"type": "object", "properties": {}},
             "handler": instructions,
+        },
+        {
+            "name": "review_run_round",
+            "description": "Runs a whole review round on a pull request in one call: the jurors of both passes, the count of their votes, the report on the pull request, and, when the outcome is approve, the approval of exactly the commit they read. Everything a round needs, also from the rounds before, comes from GitHub. This is the only way to approve. posted false means that no round was held, and outcome says why (checks_not_green, not_the_default_branch, pull_request_is_draft, self_check_not_current, story_stopped, needs_split, no_jurors, head_moved, pull_request_not_open). A pin-only pull request of the deploy repo gets the pin check and no jurors. Calling it again for a commit that has its verdict starts nobody; when a person accepted its late blockers since, the same round is counted again without them.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "repo": {"type": "string", "description": "owner/name"},
+                    "pr": {"type": "integer", "minimum": 1},
+                    "config": {"type": "object", "description": "The product's resolved review settings: juror_count, juror_timeout_seconds, diff_split_limit_bytes, require_distinct_juror_models, max_retry_loops, keep_threshold."},
+                    "config_version": {"type": "integer", "minimum": 0},
+                    "dryRun": {"type": "boolean"},
+                },
+                "required": ["repo", "pr"],
+            },
+            "handler": run_round,
         },
         {
             "name": "review_run_jurors",

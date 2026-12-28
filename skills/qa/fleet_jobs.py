@@ -125,9 +125,11 @@ def _run(run: dict, workflow: str, branch: str) -> bool:
     return str(run.get("path") or "").split("@")[0] == f".github/workflows/{workflow}" and run.get("event") == "workflow_dispatch" and run.get("head_branch") == branch
 
 
-def _newest(repo: str, workflow: str) -> dict:
-    found = _object(_ci("GET", f"/repos/{repo}/actions/workflows/{urllib.parse.quote(workflow, safe='')}/runs?per_page=1")).get("workflow_runs")
-    return found[0] if isinstance(found, list) and found and isinstance(found[0], dict) else {}
+def _newest(repo: str, workflow: str, like: dict | None = None) -> dict:
+    """The newest run, or the newest one started by whoever started `like`: a person's press of the button holds no record back."""
+    found = _object(_ci("GET", f"/repos/{repo}/actions/workflows/{urllib.parse.quote(workflow, safe='')}/runs?per_page=50")).get("workflow_runs")
+    who = lambda run: (run.get("actor") or {}).get("id")
+    return next((r for r in found if isinstance(r, dict) and (like is None or who(r) == who(like))), {}) if isinstance(found, list) else {}
 
 
 def start(repo: str, workflow: str, request: dict, alone: bool) -> dict:
@@ -177,7 +179,7 @@ def result(repo: str, workflow: str, run_id: object, wait_seconds: object, outpu
     left = _object(text) if len(text) <= MAX_RESULT else {}
     if not isinstance(left.get("ok"), bool):
         raise JobError("unreadable_result", f"The job's result could not be read. {url}")
-    return {"finished": True, "url": url, "left": left, "newest": _newest(repo, workflow).get("id") == run_id}
+    return {"finished": True, "url": url, "left": left, "newest": _newest(repo, workflow, run).get("id") == run_id}
 
 
 def shown(value: object) -> object:

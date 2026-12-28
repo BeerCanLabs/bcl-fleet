@@ -25,8 +25,8 @@ jobs:
       request: ${{{{ inputs.request }}}}
 """
 
-#: Path in the repository -> the exact text.
-FILES = {
-    ".github/workflows/fleet-tessa.yml": _TEXT.format(name="Tessa", key="tessa", more=""),
-    ".github/workflows/fleet-thanos.yml": _TEXT.format(name="Thanos", key="thanos", more="\n      id-token: write"),
+#: File in .github/workflows -> the exact text.
+JOB_FILES = {
+    "fleet-tessa.yml": _TEXT.format(name="Tessa", key="tessa", more=""),
+    "fleet-thanos.yml": _TEXT.format(name="Thanos", key="thanos", more="\n      id-token: write"),
 }

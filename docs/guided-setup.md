@@ -273,6 +273,21 @@ The readiness list has "A failed deploy starts Thanos". It is read from the fact
 webhook is set and its secret is stored. While the secret is missing it lists the steps, which are on the factory and in the
 product's cloud; the portal never takes the value. When the webhook is not set, it says who sets it.
 
+### Setup shows whether Tessa and Thanos may start their CI jobs
+
+The readiness list has "Tessa and Thanos may start their CI jobs" as soon as a product has a repo ([agent-ci-jobs.md](agent-ci-jobs.md)). It is ready when
+both agents' policies on the factory list the job of every product, and Flo last found the two workflow files in each repository.
+
+- **The portal writes the entries itself**, with the rights of the person who added the product, when Flo has finished with it, and again with
+  the rights of whoever tells Flo to go on a map. Nobody is asked, and nobody else's rights are used. A refusal stops neither.
+- **What is missing is shown** with its exact repository, workflow and branch, also for products from before an upgrade. **Let Tessa and Thanos start
+  their CI jobs** writes all of it at once, as the signed-in admin (`POST /portal-api/agent-jobs`). The rest of each policy is kept.
+- Until Flo has named a repo's default branch, the base branch of the fleet configuration stands for it, or `main`. When she names
+  another one, the entry is replaced.
+- The factory lets one agent have 50 such entries, so one of each for 50 products. The item says when there is no room.
+
+Code: `portal/src/setup/agent-jobs.ts` and `access/agent-policy.ts`. Tests: `portal/test/agent-jobs.test.ts`.
+
 ### Setup shows each juror's model and price
 
 The readiness list has the item **Review jurors** (`jurors` in `GET /portal-api/guided-setup`, fleet admin only, on a

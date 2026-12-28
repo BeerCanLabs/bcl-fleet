@@ -80,7 +80,17 @@ def request(method, path, body=None, org=None):
     if rest.startswith("rules/"):
         return 200, repo.get("rules", [])
     if rest.startswith("branches/"):
-        return 200, {}
+        return (404, {}) if "fleet%2F" in rest and full not in hub["offered"] else (200, {"commit": {"sha": "c"}})
+    if rest == "git/refs":
+        hub["offered"].append(full)
+        return 201, {}
+    if rest == "pulls":
+        if method == "GET":
+            return 200, hub["pulls"].get(full, [])
+        hub["pulls"][full] = [{"state": "open", "html_url": "https://github.com/" + full + "/pull/9"}]
+        return 201, hub["pulls"][full][0]
+    if "/workflows/fleet-" in rest and method == "PUT" and body["branch"] != repo["default_branch"]:
+        return 201, {}
     if rest.startswith("contents/") and method == "PUT":
         hub["files"][full + "/" + rest[9:]] = skill.base64.b64decode(body["content"]).decode()
         return 201, {"commit": {"sha": "0123456789abcdef0123456789abcdef01234567"}, "content": {"sha": "b"}}
@@ -88,6 +98,11 @@ def request(method, path, body=None, org=None):
 skill._request = request
 call = {t["name"]: (lambda h: lambda **a: json.loads(h(a, {})))(t["handler"]) for t in skill.tools()}
 def onboard():
+    said = answer()
+    if wake.get("fleetWorkflows") and "stopped" not in said:
+        said["jobs"] = call["add_fleet_workflows"](repo=wake["fleetWorkflows"]["repo"])["jobs"]
+    return said
+def answer():
     o = wake.get("onboarding")
     if not o and wake.get("repoAccess"):
         a = wake["repoAccess"]
@@ -117,19 +132,19 @@ def onboard():
     if not b["ok"]:
         return {"repo": repo, "stopped": b["error"], "ownership": r["ownership"]}
     c = call["commit_sdlc_yaml"](repo=repo, branch=o["baseBranch"], content=o["sdlcYaml"], message=o["commitMessage"], board=b["board"]["board"], protect_existing=o.get("protectExisting", False), **own)
-    return {"repo": repo, "repoExisted": r["existed"], "board": b["board"]["board"], "boardUrl": b["board"]["url"], "sdlcCommit": c["commit"], "branchProtected": c["protection"]["protected"], "ownership": r["ownership"]}
+    return {"repo": repo, "repoExisted": r["existed"], "board": b["board"]["board"], "boardUrl": b["board"]["url"], "sdlcCommit": c["commit"], "branchProtected": c["protection"]["protected"], "jobs": c.get("jobs"), "ownership": r["ownership"]}
 print(json.dumps({"hub": hub, "onboarding": onboard()}))
 `;
 
 type Who = 'pat' | 'lee' | 'boss' | 'outsider' | 'agent';
 interface Hub {
   repos: Record<string, Record<string, unknown>>; issues: Record<string, unknown[]>; admins: Record<string, string>;
-  files: Record<string, string>; boards: string[]; calls: string[][]; down?: boolean; noBoards?: boolean;
+  files: Record<string, string>; boards: string[]; calls: string[][]; offered: string[]; pulls: Record<string, unknown[]>; down?: boolean; noBoards?: boolean;
 }
 
 async function world(who?: string, registry = new InMemoryProductRegistry()) {
   let now = Date.now();
-  const hub: Hub = { repos: {}, issues: {}, admins: {}, files: {}, boards: [], calls: [] };
+  const hub: Hub = { repos: {}, issues: {}, admins: {}, files: {}, boards: [], calls: [], offered: [], pulls: {} };
   const wakes: Array<Record<string, any>> = [];
   const runs = new Map<string, Record<string, unknown>>();
   /** What Flo answers; a test may play a Flo who makes something up. */
@@ -580,7 +595,7 @@ cases('a proof that no longer holds on GitHub can be given again', ANY, async (w
 
 const OLD = { name: 'Old Shop', kind: 'existing', repos: ['acme/old-shop'], pm: 'user:pat', techLead: 'user:lee' };
 
-cases('someone without write access cannot register a repo, and someone with it can; nothing in the repo is changed', undefined, async (w) => {
+cases('someone without write access cannot register a repo, and someone with it can; Flo offers the job files there and changes nothing else', undefined, async (w) => {
   w.theirs('acme/old-shop');
   // The outsider can read the repo, so they can open an issue there, but not write to it.
   assert.equal((await w.save('outsider', { ...OLD, name: 'Not Mine', pm: 'user:outsider', techLead: 'user:outsider' })).status, 201);
@@ -606,7 +621,11 @@ cases('someone without write access cannot register a repo, and someone with it 
   assert.deepEqual([seen.product.repoOwnership!.provenBy, seen.product.repoOwnership!.githubLogin, seen.product.repoOwnership!.permission], ['user:pat', 'a-dev', 'write']);
   assert.deepEqual(await w.registry.productForRepo('Acme/Old-Shop'), { productId: 'old-shop' });
   assert.doesNotMatch(JSON.stringify(seen), new RegExp(code), 'the used code is not kept');
-  assert.deepEqual([w.changes(), w.hub.boards], [[], []]);
+  // One pull request with the two files Tessa and Thanos start (docs/agent-ci-jobs.md), from a branch of its own.
+  const at = '/repos/acme/old-shop';
+  assert.deepEqual(w.changes(), [['POST', `${at}/git/refs`], ['PUT', `${at}/contents/.github/workflows/fleet-tessa.yml`], ['PUT', `${at}/contents/.github/workflows/fleet-thanos.yml`], ['POST', `${at}/pulls`]]);
+  assert.deepEqual([w.hub.files, w.hub.boards], [{}, []], 'nothing on the default branch');
+  assert.deepEqual(seen.product.agentJobs, { repo: 'acme/old-shop', branch: 'main', state: 'pull-request', url: 'https://github.com/acme/old-shop/pull/9' });
   // From now on it is taken.
   assert.equal((await w.say('outsider', { action: 'code' }, 'not-mine')).body.error, 'repo_claimed');
   assert.equal((await w.save('outsider', { ...OLD, name: 'Third' })).status, 400);

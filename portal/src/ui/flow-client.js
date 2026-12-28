@@ -844,6 +844,7 @@
       var n = NEXT_STEPS[nextKey];
       list.push({ label: n.label, cls: 'primary', go: n.go || function () { say(n.text); readinessChips(); markAsk(); } });
     }
+    if ((ctx.readiness || []).some(function (r) { return r.id === 'agent-jobs' && r.canAllow; })) list.push({ label: 'Let Tessa and Thanos start their CI jobs', go: function () { return allowAgentJobs(); } });
     if (!ctx.fleetTestProduct && nextKey !== 'testproduct') list.push({ label: 'Create the fleet\'s test product', go: function () { return showFleetTestProduct(); } });
     if (ctx.fleetTestProduct) list.push({ label: 'See the fleet\'s test product', go: function () { return showFleetTestProduct(); } });
     list.push({ label: 'Set up a product', cls: nextKey ? '' : 'primary', go: startProduct });
@@ -853,6 +854,18 @@
     if (ctx.productCount > 0) list.push({ label: "Set up Thanos's environment for a product", go: function () { goTo(THANOS_PAGE); } });
     list.push({ label: 'Check again', go: async function () { await refreshContext(); showReadiness(); } });
     chips(list);
+  }
+
+  // The entries the readiness list shows, for every product at once (docs/agent-ci-jobs.md).
+  async function allowAgentJobs() {
+    if (busy) return;
+    busy = true;
+    var r = await api('POST', '/portal-api/agent-jobs', {});
+    busy = false;
+    say((r.body && r.body.message) || 'That didn\'t work. Try again in a moment.', r.status === 200 ? {} : { cls: 'warn' });
+    await refreshContext();
+    showReadiness();
+    markAsk();
   }
 
   // Guided setup creates each fleet agent's GitHub App (map demo d8; docs/guided-setup.md, "Guided setup creates each

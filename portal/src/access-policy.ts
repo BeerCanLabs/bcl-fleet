@@ -168,6 +168,7 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'GET', path: '/portal-api/github-org-access', access: 'admin', adminOnly: 'check the fleet\'s GitHub organization' },
   { methods: 'GET', path: '/portal-api/github-apps', access: 'admin', adminOnly: 'create the fleet agents\' GitHub Apps' },
   { methods: 'GET', path: '/portal-api/fleet-budget', access: 'admin', adminOnly: 'see or set the fleet budget' },
+  { methods: 'POST', path: '/portal-api/agent-jobs', access: 'admin', adminOnly: 'let Tessa and Thanos start their CI jobs', confirm: true },
   { methods: '*', path: '/portal-api/fleet-budget', access: 'admin', adminOnly: 'see or set the fleet budget', confirm: true },
   { methods: 'GET', path: '/portal-api/thanos-environments/:id', access: 'admin', adminOnly: 'see or set up Thanos\'s environment for a product' },
   { methods: '*', path: '/portal-api/thanos-environments/:id', access: 'admin', adminOnly: 'see or set up Thanos\'s environment for a product', confirm: true },

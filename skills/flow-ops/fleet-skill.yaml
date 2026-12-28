@@ -1,0 +1,21 @@
+id: flow-ops
+version: 0.1.0
+summary: Flo's writes on pull requests and stories. Only Flo adopts it. Every tool decides again from what GitHub says and makes one fixed write.
+needs:
+  access:
+    github: { permissions: { contents: write, pull_requests: write, issues: write, checks: read, statuses: read } }
+  models: none
+tools:
+  flow_ops_merge:     { inputs: { required: [repo, pr], optional: [max_retry_loops, dryRun] }, outputs: { required: [ok, merged, head_sha], optional: [merge_sha, method, already, reason, why, refused, not_green, accepted_late_blockers, base, status] } }
+  flow_ops_record_qa: { inputs: { required: [result], optional: [max_retry_loops, dryRun] }, outputs: { required: [ok, action, posted], optional: [already, comment_url, story, repo, pr, head_sha, failing_criteria, failed_attempts, limit, why, reason, errors] } }
+  flow_ops_sync_stop: { inputs: { required: [repo, pr], optional: [max_retry_loops, dryRun] }, outputs: { required: [ok, story, pr, stopped, posted], optional: [label_changed, comment_url, failed_attempts, limit, by, why, warning, not_checked] } }
+  flow_ops_comment:   { inputs: { required: [repo, number, text], optional: [dryRun] }, outputs: { required: [ok, comment_url] } }
+rules:
+  - merge only with flow_ops_merge. When merged is false nothing was merged; act on the reason as the rules of board-ops say for board_ops_merge_gate, and never look for another way to merge
+  - give every qa-result of Tessa to flow_ops_record_qa and do the action it returns. Do not post a QA failure yourself
+  - before you hand a story to Cody, Tessa or Rev again, after every round report of Rev, and on a pr-comment for a stopped story, call flow_ops_sync_stop. Start no agent on the story while stopped is true. It posts why, and sets and takes off the label blocked. A blocked label a person put there stays
+  - flow_ops_comment is for your own words, such as a handoff note, a decision brief or a budget message. A record of a verdict, a QA result or a stop comes only from the tool that decides it
+  - pass the product's resolved review.max_retry_loops as max_retry_loops; without it the tools use 5
+errors: [input_invalid, secret_rejected, story_mismatch, head_moved, github_not_configured, github_unreachable, github_failed, incomplete_read, incomplete_diff, settings_unreadable, comment_not_posted, label_not_changed, merge_not_done]
+side_effects: [merges a pull request; comments on pull requests and issues; puts the label blocked on a story or takes it off]
+idempotency: a merged pull request answers merged with already true; a QA failure is recorded once for each commit; a stop is said once

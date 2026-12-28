@@ -1,7 +1,11 @@
 # Tessa's and Thanos's commands as CI jobs
 
-**State: being built.** The two workflows and what they run are here, with tests. Nothing puts them in a product's repository yet,
-no agent starts them, and nothing here ran on GitHub or in a cloud.
+**State: built and tested with stand-ins; not used yet.** Nothing here ran on GitHub, in a cloud or on a running factory. Before the first use:
+
+1. The owner of this repository creates the tag `ci-jobs-v1` and a ruleset that lets only them create, move or delete `ci-jobs-*`.
+2. The factory can start CI jobs (agent-factory pull request 1456).
+3. Tessa's and Thanos's GitHub Apps have **Actions (write)**, and an owner of the organization accepted it.
+4. For deploys, the [role in AWS](it/cloud-access-for-ci-jobs-aws.md).
 
 ## Why
 
@@ -9,7 +13,7 @@ On a factory the agents share a runtime with no shell, no browser and no cloud t
 browser and load checks cannot run there. The product's own GitHub Actions can run them. The agent starts a job, waits for it and
 reads what it leaves, through the factory's CI connector. Outside a factory the commands stay as they are.
 
-A product whose CI is not GitHub Actions is **not supported** for this yet.
+A product whose CI is not GitHub Actions is **not supported** for this yet. Neither are deploys to Google Cloud.
 
 ## The two workflows
 
@@ -35,6 +39,13 @@ Each product gets two small files, `fleet-tessa.yml` and `fleet-thanos.yml`, the
 - **The tag moves with a fleet release,** so products and clouds need no change for one. Whoever can move it decides what runs with the
   cloud access of every adopter. Before the first use a ruleset on this repository must let only its owner create or move `ci-jobs-*`.
 - An organization that allows only chosen actions has to allow `BeerCanLabs/bcl-fleet` and `actions/*`.
+
+## How the files get into a repository
+
+- **A repository Flo makes** gets them with its first commits, before its default branch is protected.
+- **Any other** gets one pull request with them, from a branch of its own, which a person merges. Flo opens it when a product is added and at each go
+  on a map, so products from before an upgrade get it too. She does not open again what a person closed.
+- When the text of the files changes, the next look opens a new pull request. The fleet's own workflow changes without one.
 
 ## The records
 
@@ -69,7 +80,8 @@ role lets in a job only when all of these are true, and GitHub signs each of the
 
 An admin's policy lists each job by exact repository, workflow and branch (`ciJobs`). That is how the factory's permission works. The
 fleet adds no step of its own (decided by the owner, December 28, 2026): when the person who adds the product may set policy, the
-fleet writes the entries as part of adding it. Otherwise setup shows an admin the exact values once. No deploy asks for approval.
+fleet writes the entries as part of adding it. Otherwise setup shows an admin the exact values, and one button writes them for every product
+([guided-setup.md](guided-setup.md#setup-shows-whether-tessa-and-thanos-may-start-their-ci-jobs)). No deploy asks for approval.
 
 ## The agents' tools
 
@@ -86,7 +98,4 @@ fleet writes the entries as part of adding it. Otherwise setup shows an admin th
 
 ## Still to do
 
-1. Put the workflows into the repository when a product is added, and keep them up to date.
-2. The steps and the values for Google Cloud.
-3. Writing the `ciJobs` entries when a product is added (`changePolicy` and `allowCiJob` in `access/agent-policy.ts` do the change),
-   and the setup item that is ready only when they are there.
+The steps and the values for Google Cloud.

@@ -10,6 +10,8 @@ import { refreshFactoryGrant } from './factory-client.ts';
 import type { Deadline, SharedReads } from './shared-reads.ts';
 import { agentListOf } from './installed-agent.ts';
 import { deployHookItem } from './deploy-hook-item.ts';
+import { agentJobsItem, writeJobEntries } from './agent-jobs.ts';
+import type { Product } from '../registry/product.ts';
 import { jurorsItem, jurorsNotChecked, type JurorsItem } from './juror-models.ts';
 import { orgAccessLabel, orgAccessNotChecked, type ReadinessItem } from './guided.ts';
 import { AGENT_WORK_DETAIL, AGENT_WORK_LABEL, chatNotYetText } from '../../../access/factory-limits.ts';
@@ -174,7 +176,7 @@ export class FactoryReadiness {
   }
 
   /** The agents and Finley items for one signed-in fleet admin's portal session. */
-  async itemsFor(session: PortalSession | null, configuredApps = '', org = ''): Promise<{ agents: ReadinessItem; finley: ReadinessItem; githubApps: ReadinessItem; githubOrg: ReadinessItem; jurors: JurorsItem; work: ReadinessItem; chat?: ReadinessItem; deployHook?: ReadinessItem }> {
+  async itemsFor(session: PortalSession | null, configuredApps = '', org = '', jobs?: { products: readonly Product[]; branch: string }): Promise<{ agents: ReadinessItem; finley: ReadinessItem; githubApps: ReadinessItem; githubOrg: ReadinessItem; jurors: JurorsItem; work: ReadinessItem; chat?: ReadinessItem; deployHook?: ReadinessItem; agentJobs?: ReadinessItem }> {
     // Says what no setup can change yet. No later step waits for it.
     const work: ReadinessItem = { id: 'agent-work', label: AGENT_WORK_LABEL, state: 'not-ready', detail: AGENT_WORK_DETAIL };
     const grant = session?.factoryGrant;
@@ -210,17 +212,19 @@ export class FactoryReadiness {
     const rev = this.pick('rev', rows);
     const revFound = !rev.ambiguous && rows.some((x) => String(x.id ?? x.agentId ?? '') === rev.id);
     const thanos = this.pick('thanos', rows);
-    const [apps, agents, jurors, deployHook] = await Promise.all([
+    const tessa = this.pick('tessa', rows);
+    const [apps, agents, jurors, deployHook, agentJobs] = await Promise.all([
       this.appReads(rows, call), this.agents(rows, list!, call),
       revFound ? jurorsItem(rev.id, call) : jurorsNotChecked('Rev was not found on the factory.'),
       !thanos.ambiguous && rows.some((x) => String(x.id ?? x.agentId ?? '') === thanos.id) ? deployHookItem(thanos.id, call) : undefined,
+      jobs && tessa.id && thanos.id ? agentJobsItem(call, { tessa: tessa.id, thanos: thanos.id }, jobs.products, jobs.branch) : undefined,
     ]);
     // The chats a team chose are routes of every fleet agent, so one agent's policy shows them.
     const policy = revFound ? await call(`/api/v1/agents/${encodeURIComponent(rev.id!)}/policy?include=revision`) : null;
     const routes = rec(policy?.body).routes;
     const notYet = chatNotYetText(Array.isArray(routes) ? routes.map(String) : []);
     return {
-      agents, finley: this.finley(rows), githubApps: this.githubApps(apps), jurors, work, ...(deployHook ? { deployHook } : {}),
+      agents, finley: this.finley(rows), githubApps: this.githubApps(apps), jurors, work, ...(deployHook ? { deployHook } : {}), ...(agentJobs ? { agentJobs } : {}),
       ...(notYet ? { chat: { id: 'chat', label: 'Chat with the fleet', state: 'not-ready' as const, detail: `Not ready: ${notYet}. Your team's choice is kept, and nothing has to be done.` } } : {}),
       githubOrg: org ? this.orgAccess(apps, org) : orgAccessNotChecked('', ''),
     };
@@ -271,6 +275,18 @@ export class FactoryReadiness {
     const grant = this.sessions.get(session.id)?.factoryGrant ?? session.factoryGrant;
     if (!grant) return null;
     return this.call(session, grant, path, method, body);
+  }
+
+  /**
+   * Lets Tessa and Thanos start their CI jobs for these products, as the signed-in person. Empty when all is written, else
+   * why not: the setup page then shows someone who may set policy the exact values (agent-jobs.ts).
+   */
+  async allowAgentJobs(session: PortalSession, products: readonly Product[], branch: string): Promise<string[]> {
+    if (!products.some((p) => p.repos.length)) return [];
+    const found = await this.fleetAgents(session);
+    if ('problem' in found) return [found.problem];
+    const id = (role: string) => found.agents.find((a) => a.role === role)!.id;
+    return writeJobEntries((method, path, body) => this.request(session, method, path, body), { tessa: id('tessa'), thanos: id('thanos') }, products, branch);
   }
 
   /** The six fleet agents as the factory lists them (id, name, state), found the way readiness finds them. */

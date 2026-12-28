@@ -62,7 +62,7 @@ class FakeJobs:
         if m and method == "GET":
             rest = m[1]
             if rest == f"workflows/{self.workflow}/runs":
-                return 200, {"workflow_runs": self.runs[-1:]}
+                return 200, {"workflow_runs": self.runs[::-1]}
             if run := re.fullmatch(r"runs/(\d+)", rest):
                 found = next((r for r in self.runs if r["id"] == int(run[1])), None)
                 return (200, found) if found else (404, {})
@@ -78,7 +78,7 @@ class FakeJobs:
         return (200, self.github[path]) if method == "GET" and path in self.github else (404, {"message": "Not Found"})
 
     def add(self, **over) -> int:
-        run = {"id": 100 + len(self.runs), "path": f".github/workflows/{self.workflow}", "event": "workflow_dispatch", "head_branch": "main", "status": "completed", "conclusion": "success", **over}
+        run = {"id": 100 + len(self.runs), "path": f".github/workflows/{self.workflow}", "event": "workflow_dispatch", "head_branch": "main", "status": "completed", "conclusion": "success", "actor": {"id": 41}, **over}
         self.runs.append(run)
         return run["id"]
 

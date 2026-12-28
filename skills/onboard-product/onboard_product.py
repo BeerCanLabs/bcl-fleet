@@ -35,6 +35,8 @@ import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from fleet_workflows import JOB_FILES
+
 HERE = Path(__file__).resolve().parent
 SKILL_ID = "onboard-product"
 DOC_FILES = ("fleet-skill.yaml", "SKILL.md", "README.md")
@@ -67,6 +69,8 @@ SHA256 = re.compile(r"^[0-9a-f]{64}$")
 ISSUE_PAGES = 10
 WORKFLOW_DIR = ".github/workflows"
 WORKFLOW_PATH = f"{WORKFLOW_DIR}/test.yml"
+#: The pull request with the job files comes from a branch named after their text, so new files make a new pull request.
+JOBS_BRANCH = "fleet/agent-jobs-" + hashlib.sha256("".join(JOB_FILES.values()).encode("utf-8")).hexdigest()[:8]
 SECRET_SHAPES = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16})")
 
 
@@ -625,6 +629,7 @@ def _add_starter_workflow(repo: str, branch: str) -> dict:
         names = [str(f.get("name")) for f in listed if isinstance(f, dict)] if status == 200 and isinstance(listed, list) else []
         if "test.yml" in names:
             return answer(False, "The repo already has it.")
+        names = [n for n in names if n not in JOB_FILES]
         if names:
             return answer(False, f"The repo already has workflows ({', '.join(names[:5])}), so none was added. Pull requests merge only when one of them reports a check named {REQUIRED_CHECK}.")
         if status not in (200, 404):
@@ -641,6 +646,92 @@ def _add_starter_workflow(repo: str, branch: str) -> dict:
         return answer(False, f"The starter workflow was not added: {err.reason}")
 
 
+# --- the workflows Tessa and Thanos start (docs/agent-ci-jobs.md) ----------------------------------------------------
+
+def _put_job_files(repo: str, branch: str) -> None:
+    """Commit each job file that the branch does not hold exactly."""
+    for name, text in JOB_FILES.items():
+        have = _job_file(repo, branch, name)
+        if have and have[0] == text:
+            continue
+        body = {"message": f"Add {name}, which a fleet agent starts", "branch": branch, "content": base64.b64encode(text.encode("utf-8")).decode("ascii")}
+        status, answer = _request("PUT", f"/repos/{repo}/contents/{WORKFLOW_DIR}/{name}", {**body, "sha": have[1]} if have else body)
+        if status not in (200, 201):
+            raise GitHubError("app_cannot_write", status, f"GitHub did not take {name} (status {status}{': ' + _message(answer) if _message(answer) else ''})"
+                              + (". Flo's GitHub App needs Contents (write) and Workflows (write) on the repo" if status in (401, 403, 404) else ""))
+
+
+def _job_file(repo: str, branch: str, name: str) -> tuple[str | None, str] | None:
+    """The file's text and blob sha on the branch, or None when it is not there."""
+    status, body = _request("GET", f"/repos/{repo}/contents/{WORKFLOW_DIR}/{name}?ref={urllib.parse.quote(branch, safe='')}")
+    if status == 404:
+        return None
+    if status != 200 or not isinstance(body, dict):
+        raise GitHubError("github_failed", status, f"GitHub did not show {name} (status {status})")
+    try:
+        text = base64.b64decode(str(body.get("content") or "")).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        text = None
+    return text, str(body.get("sha") or "")
+
+
+def _jobs(repo: str, branch: str, straight: bool) -> dict:
+    """Put the job files on the default branch: straight in a repo Flo is setting up, elsewhere through a pull request."""
+    def answer(state: str, **more) -> dict:
+        return {"repo": repo, "branch": branch, "state": state, **more}
+
+    try:
+        if straight and not _needs_pull_request(repo, branch):
+            _put_job_files(repo, branch)
+            return answer("ready")
+        if all((_job_file(repo, branch, name) or ("",))[0] == text for name, text in JOB_FILES.items()):
+            return answer("ready")
+        owner = repo.split("/")[0]
+        status, pulls = _request("GET", f"/repos/{repo}/pulls?state=all&per_page=1&head={urllib.parse.quote(f'{owner}:{JOBS_BRANCH}', safe='')}")
+        if status != 200 or not isinstance(pulls, list):
+            raise GitHubError("github_failed", status, f"GitHub did not list the pull requests (status {status})")
+        if pulls:
+            pull = pulls[0]
+            url = str(pull.get("html_url") or "")
+            if pull.get("state") == "open":
+                return answer("pull-request", url=url)
+            return answer("closed", url=url, reason="A person closed the pull request with these files, or removed them after it was merged, so Flo opened no other. Reopen it, or add the files by hand.")
+        ref = urllib.parse.quote(JOBS_BRANCH, safe="")
+        if _request("GET", f"/repos/{repo}/branches/{ref}")[0] == 404:
+            got, base = _request("GET", f"/repos/{repo}/branches/{urllib.parse.quote(branch, safe='')}")
+            sha = (base.get("commit") or {}).get("sha") if got == 200 and isinstance(base, dict) else ""
+            if not sha:
+                raise GitHubError("branch_not_found", got, f"GitHub did not show the branch {branch} (status {got})")
+            made, body = _request("POST", f"/repos/{repo}/git/refs", {"ref": f"refs/heads/{JOBS_BRANCH}", "sha": sha})
+            if made not in (200, 201):
+                raise GitHubError("app_cannot_write", made, f"GitHub did not make the branch {JOBS_BRANCH} (status {made}{': ' + _message(body) if _message(body) else ''})")
+        _put_job_files(repo, JOBS_BRANCH)
+        opened, body = _request("POST", f"/repos/{repo}/pulls", {
+            "title": "Let the fleet's Tessa and Thanos run their tools in GitHub Actions", "head": JOBS_BRANCH, "base": branch,
+            "body": "The Agent Factory gives agents no shell, browser or cloud tools. With these two files Tessa (tests) and Thanos (deploys) "
+                    "start a job here instead. Each file only calls the fleet's own workflow; none of this repository's code runs in it, and it "
+                    "runs only when it is started by hand or by the agent.\n\nWhat they do and which access they have: "
+                    "https://github.com/BeerCanLabs/bcl-fleet/blob/main/docs/agent-ci-jobs.md"})
+        if opened not in (200, 201) or not isinstance(body, dict) or not body.get("html_url"):
+            raise GitHubError("pull_request_not_opened", opened, f"GitHub did not open the pull request (status {opened}{': ' + _message(body) if _message(body) else ''})")
+        return answer("pull-request", url=str(body["html_url"]))
+    except GitHubError as err:
+        return answer("failed", reason=_scrub(f"The workflows for Tessa and Thanos were not added to {repo}: {err.reason}."))
+
+
+def _add_fleet_workflows(arguments: dict, context: dict) -> str:
+    repo = str(arguments.get("repo") or "").strip()
+    if not FULL_REPO.match(repo):
+        return _fail("input_invalid", f'repo "{repo}" must be owner/name.')
+    if _dry(arguments, context):
+        return _ok(dryRun=True, repo=repo)
+    status, info = _request("GET", f"/repos/{repo}")
+    branch = str(info.get("default_branch") or "") if status == 200 and isinstance(info, dict) else ""
+    if not branch:
+        return _fail("repo_not_found", f"Flo's GitHub App cannot see {repo} (status {status}).", status)
+    return _ok(jobs=_jobs(repo, branch, False))
+
+
 def _finish_repo(repo: str, made: bool, protect_existing: bool) -> dict:
     """What follows the sdlc.yaml commit: the starter workflow and the protection of a repo Flo made; nothing on others."""
     try:
@@ -650,7 +741,10 @@ def _finish_repo(repo: str, made: bool, protect_existing: bool) -> dict:
     info = info if isinstance(info, dict) else {}
     branch = str(info.get("default_branch") or "") if got == 200 else ""
     if made and branch:
-        return {"workflow": _add_starter_workflow(repo, branch), "protection": _protect_default_branch(repo)}
+        # Before the protection: after it, every change needs a pull request.
+        workflow = _add_starter_workflow(repo, branch)
+        jobs = _jobs(repo, branch, True)
+        return {"workflow": workflow, "jobs": jobs, "protection": _protect_default_branch(repo)}
     workflow = {"added": False, "path": WORKFLOW_PATH, "reason": "The repo existed before onboarding, so no workflow was added."}
     if protect_existing:
         return {"workflow": workflow, "protection": _protect_default_branch(repo)}
@@ -688,6 +782,12 @@ def _look_at_branch(repo: str, branch: str) -> dict:
         # approval rule of the older kind only to an app that may administer the repo.
         return {"protected": None, "reason": f"{repo} has an older branch protection rule, whose settings Flo cannot read. A ruleset can be read."}
     return {"protected": False, "reason": f"The default branch of {repo} does not require {', '.join(missing)}."}
+
+
+def _needs_pull_request(repo: str, branch: str) -> bool:
+    """Whether a commit straight to the branch would be refused, because an earlier try got as far as protecting it."""
+    status, rules = _request("GET", f"/repos/{repo}/rules/branches/{urllib.parse.quote(branch, safe='')}?per_page=100")
+    return status == 200 and isinstance(rules, list) and any(isinstance(r, dict) and r.get("type") == "pull_request" for r in rules)
 
 
 def _check_default_branches(arguments: dict, context: dict) -> str:
@@ -984,7 +1084,7 @@ def tools() -> list[dict]:
         },
         {
             "name": "commit_sdlc_yaml",
-            "description": "Commit the exact sdlc.yaml text the portal gave to the repo's sdlc.yaml. In a repo Flo created, then add a starter workflow and protect the default branch with a ruleset. Replaces __board__ with board, and adds test_command when the repo's files show one clear way to run its tests; when test_command is null, pass on test_command_note. An identical file is left alone and its commit returned; a different existing sdlc.yaml is never overwritten. protection says whether the branch is protected, and why not.",
+            "description": "Commit the exact sdlc.yaml text the portal gave to the repo's sdlc.yaml. In a repo Flo created, then add a starter workflow and the files Tessa and Thanos start their jobs with (jobs), and protect the default branch with a ruleset. Replaces __board__ with board, and adds test_command when the repo's files show one clear way to run its tests; when test_command is null, pass on test_command_note. An identical file is left alone and its commit returned; a different existing sdlc.yaml is never overwritten. protection says whether the branch is protected, and why not.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1011,6 +1111,16 @@ def tools() -> list[dict]:
                 "required": ["repos"],
             },
             "handler": lambda a, c: _run(_check_default_branches, a, c),
+        },
+        {
+            "name": "add_fleet_workflows",
+            "description": "Open a pull request that adds the two small workflow files Tessa and Thanos start their jobs with. It changes nothing on the default branch, opens the pull request once, and answers jobs.state: ready (the files are there), pull-request (url: a person merges it), closed or failed (reason). Use it when the wake holds fleetWorkflows.",
+            "parameters": {
+                "type": "object",
+                "properties": {"repo": {"type": "string", "description": "fleetWorkflows.repo from the wake, exactly."}, "dryRun": {"type": "boolean"}},
+                "required": ["repo"],
+            },
+            "handler": lambda a, c: _run(_add_fleet_workflows, a, c),
         },
         {
             "name": "protect_default_branch",

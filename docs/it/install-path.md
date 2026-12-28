@@ -511,16 +511,25 @@ tried on a running factory). So, whatever is set up:
 | Agent | Cannot do yet | Waits for |
 |---|---|---|
 | Cody | build, test or push code, or open a pull request | a workspace for coding agents |
-| Tessa | run browser or load checks | the workspace or a connector for CI jobs |
-| Thanos | run the deploy commands, creating the CI/CD job included, or read a build log. A person creates the job; it then deploys without the agent | a connector for CI jobs |
-| Every agent | write comments, issues, epics, stories, labels, cards, statuses, approvals, merges or tickets on GitHub | tools for it in the fleet's skills |
+| Flo, Archie | write epics, stories, the epic map with its labels, phase issues or cards on GitHub | tools for it in the fleet's skills |
+| Rev | post the report on an epic | the same |
+| Cody | leave the rethink note on a story | the same |
+| Tessa, Thanos | write comments, statuses or tickets on GitHub | the same |
 
-Until then people do these steps. **People also review and merge, by the repo's own branch protection:** Flo's check before a
-merge counts only an approval that Rev gave with a record of the round, so it says no to a person's approval. Flo's onboarding of a new
+Until then people do these steps. **Rev reviews and approves, and Flo merges, with tools of their own** (`review_run_round`,
+`flow_ops_merge`; not tried on a running factory). Nothing starts Flo when Rev is done, so a person does. Flo's check before a
+merge counts only an approval that Rev gave with a record of the round, so it says no to a person's approval; people can still
+review and merge themselves, by the repo's own branch protection. Flo's onboarding of a new
 product's repo and board has its tools, and those do write to GitHub. The actions for the missing steps are declared
 already, so tools that make the same calls need no new approval of them; the new skill version is still to be adopted.
 The setup page shows this as an item of its own
 that is not Ready, and no other step waits for it. The text is in `access/factory-limits.ts`.
+
+**Tessa's checks and Thanos's commands** run as GitHub Actions jobs of the product's repository
+([agent-ci-jobs.md](../agent-ci-jobs.md); not tried on a running factory). It needs a factory that can start CI jobs (agent-factory pull request 1456),
+**Actions (write)** on both agents' GitHub Apps, and for deploys the [AWS role](cloud-access-for-ci-jobs-aws.md). The setup page item
+"Tessa and Thanos may start their CI jobs" says what is missing. Not supported: a product whose CI is not GitHub Actions, and
+deploys to Google Cloud. There a person still does these steps.
 
 **Chat.** The factory answers on Discord for every agent. On Slack and Microsoft Teams nothing in the fleet or the shared
 runtime reads or answers, so the installer does not offer them. A fleet that chose one before keeps the choice, and the

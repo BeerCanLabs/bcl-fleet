@@ -100,8 +100,8 @@ test('a product\'s file only calls the fleet\'s workflow, with one input and the
     assert.deepEqual([job.steps, job.with, Object.keys(called(which).on.workflow_call.inputs)], [undefined, { request: '${{ inputs.request }}' }, ['request']]);
     assert.equal(w.concurrency['cancel-in-progress'], false);
   }
-  const flo = spawnSync('python3', ['-c', 'import json, fleet_workflows; print(json.dumps(fleet_workflows.FILES))'], { cwd: join(import.meta.dirname, '../../skills/onboard-product'), encoding: 'utf8' });
-  assert.deepEqual(JSON.parse(flo.stdout), { [WORKFLOWS.tessa]: agentWorkflow('tessa'), [WORKFLOWS.thanos]: agentWorkflow('thanos') });
+  const flo = spawnSync('python3', ['-c', 'import json, fleet_workflows; print(json.dumps(fleet_workflows.JOB_FILES))'], { cwd: join(import.meta.dirname, '../../skills/onboard-product'), encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(flo.stdout), { 'fleet-tessa.yml': agentWorkflow('tessa'), 'fleet-thanos.yml': agentWorkflow('thanos') });
 });
 
 test('the job signs in to the account in the checked record, and to no other place', () => {

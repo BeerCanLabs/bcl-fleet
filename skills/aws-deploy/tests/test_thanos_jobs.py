@@ -64,6 +64,11 @@ class ThanosJobsTest(unittest.TestCase):
         self.assertEqual(self.ask(RESULT, run_id=self.finished({"action": "destroy", "records": {"infrastructure": None}}))["recorded"], ["infrastructure is gone"])
         self.assertEqual(len(self.fake.sent("DELETE", "/infrastructure/")), 1)
 
+    def test_a_run_a_person_started_does_not_hold_back_the_records_of_an_earlier_one(self):
+        mine = self.finished({"records": {"infrastructure": INFRA}})
+        self.fake.add(actor={"id": 7}, conclusion="failure")
+        self.assertTrue(self.ask(RESULT, run_id=mine)["recorded"])
+
     def test_an_older_result_does_not_undo_a_newer_one(self):
         old = self.finished({"records": {"infrastructure": INFRA}})
         self.finished({"records": {}})
