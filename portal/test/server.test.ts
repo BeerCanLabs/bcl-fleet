@@ -101,7 +101,7 @@ test('quality settings page, per-product overrides, and the next review round', 
     const first = (await before.json()) as { juror_count: number; juror_model_tier: string; max_retry_loops: number; config_version: number };
     assert.equal(first.juror_count, 3);
     assert.equal(first.juror_model_tier, 'economy');
-    assert.equal(first.max_retry_loops, 3);
+    assert.equal(first.max_retry_loops, 5);
     assert.equal(first.config_version, 0);
 
     const put = await fetch(base + '/api/products/widget-shop/config', {
@@ -126,7 +126,7 @@ test('quality settings page, per-product overrides, and the next review round', 
     };
     assert.equal(otherRound.juror_count, 3);
     assert.equal(otherRound.juror_model_tier, 'economy');
-    assert.equal(otherRound.max_retry_loops, 3);
+    assert.equal(otherRound.max_retry_loops, 5);
     assert.equal(otherRound.config_version, 0);
 
     const secret = await fetch(base + '/api/products/widget-shop/config', {

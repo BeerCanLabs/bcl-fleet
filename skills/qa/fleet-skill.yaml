@@ -1,13 +1,13 @@
 id: qa
-version: 0.2.0
+version: 0.3.0
 summary: Tessa derives test cases from a Ready story's acceptance criteria, runs browser and load checks on a PR head, and returns one qa-result. Flo gates on that result.
 needs:
   access:
     github: { permissions: { contents: read, pull_requests: write, issues: read, checks: read, statuses: read } }
   models: unset   # qa.model_tier is open; the instance picks a model only after that tunable is decided
-  config: [qa.relative_to_review, qa.failure_counts_toward_send_back_limit, qa.model_tier]
+  config: [qa.relative_to_review, qa.model_tier, review.max_retry_loops]
 tools:
-  qa_result_gate: { inputs: { required: [result], optional: [failure_counts_toward_send_back_limit, dryRun] }, outputs: { required: [ok, action], optional: [story, repo, pr, head_sha, failing_criteria, reason, errors] } }
+  qa_result_gate: { inputs: { required: [result], optional: [max_retry_loops, dryRun] }, outputs: { required: [ok, action], optional: [story, repo, pr, head_sha, failing_criteria, failed_attempts, limit, why, comment, reason, errors] } }
 actions:
   run:
     inputs:
