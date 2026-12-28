@@ -279,16 +279,23 @@ async function findNames(stateDir: string, env: EnvironmentRecord, ownerOf: (nam
 }
 
 /** Write the record before the work, and keep it with the reason when the work fails. */
-async function recorded(stateDir: string, env: EnvironmentRecord, doing: InfraStatus, onFailure: InfraStatus, work: () => Promise<void>): Promise<void> {
+async function recorded(stateDir: string, env: EnvironmentRecord, doing: InfraStatus, onFailure: InfraStatus, work: () => Promise<void>, firstTry = false): Promise<void> {
   const before = await readInfra(stateDir, env.product, env.environment);
   const { reason: _old, ...kept } = before ?? { resources: [], appliedAt: '' };
-  const base: InfraRecord = { ...kept, product: env.product, environment: env.environment, cloud: env.cloud, stack: env.stack, names: namesOf(env) };
+  const base: InfraRecord = { ...kept, product: env.product, environment: env.environment, cloud: env.cloud, stack: env.stack, names: namesOf(env), ...(firstTry ? { firstTry } : {}) };
   await writeInfra(stateDir, { ...base, status: doing });
   try { await work(); } catch (e) {
     await writeInfra(stateDir, { ...base, status: onFailure, reason: scrub((e as Error).message).slice(0, 500) });
     throw e;
   }
 }
+
+/**
+ * Whether a stack is what a failed first create left. AWS says so itself, except when deleting it failed too: then the
+ * record must say that this environment began here. A record that is missing or empty proves nothing.
+ */
+const neverWorked = (status: string, record: InfraRecord | undefined): boolean =>
+  ['ROLLBACK_COMPLETE', 'ROLLBACK_FAILED', 'CREATE_FAILED'].includes(status) || (status === 'DELETE_FAILED' && record?.firstTry === true);
 
 /** A stack left by a failed first create can only be deleted; it holds nothing that ever worked. */
 async function clearFailedCreate(aws: Cli, name: string): Promise<void> {
@@ -305,7 +312,7 @@ export async function apply(stateDir: string, env: EnvironmentRecord, opts: { al
   if (closed) throw new Error(`cannot apply: ${closed}`);
   if (opts.allowDelete && !env.protectData) throw new Error('--allow-delete is only for an environment with data protection; others can be destroyed as they are');
   const deletable = opts.allowDelete === true;
-  const finish = async (named: EnvironmentRecord, done: Pick<InfraRecord, 'resources' | 'port' | 'domain'>) => writeInfra(stateDir, {
+  const finish = async (named: EnvironmentRecord, done: Pick<InfraRecord, 'resources' | 'port' | 'domain' | 'hostedZone'>) => writeInfra(stateDir, {
     product: env.product, environment: env.environment, cloud: env.cloud, stack: env.stack, ...done, appliedAt: new Date().toISOString(), status: 'ready', names: namesOf(named), ...(deletable ? { deletable } : {}),
   });
   if (env.cloud === 'local') {
@@ -326,11 +333,11 @@ export async function apply(stateDir: string, env: EnvironmentRecord, opts: { al
       const zone = deletable ? undefined : await zoneProblem(env, aws);
       if (zone) throw new Error(`cannot apply: ${zone}`);
       const before = await readInfra(stateDir, env.product, env.environment);
-      // What is only made to be removed gets no load balancer it did not have.
-      const wanted: EnvironmentRecord = deletable && before && !before.domain ? { ...named, domain: undefined, hostedZone: undefined } : named;
+      // What is about to be removed stays as the last apply made it, whatever was recorded since.
+      const wanted: EnvironmentRecord = deletable && before ? { ...named, domain: before.domain, hostedZone: before.hostedZone } : named;
       const https = awsHttps(wanted);
       // AWS cannot clean up after a failed create what is already protected from deletion, so that comes in a second step.
-      const making = !stack || ['ROLLBACK_COMPLETE', 'ROLLBACK_FAILED', 'CREATE_FAILED', 'REVIEW_IN_PROGRESS'].includes(stack.status) || (stack.status === 'DELETE_FAILED' && before?.appliedAt === '');
+      const making = !stack || stack.status === 'REVIEW_IN_PROGRESS' || neverWorked(stack.status, before);
       const first = deletable || !env.protectData ? undefined : making ? { deletable: true } : https && !before?.domain ? { newBalancer: true } : undefined;
       const deployStack = async (opts: { deletable?: boolean; newBalancer?: boolean }) => {
         const templateFile = await writeTemplates(stateDir, wanted, opts);
@@ -344,8 +351,8 @@ export async function apply(stateDir: string, env: EnvironmentRecord, opts: { al
         const d = await aws(['cloudformation', 'describe-stack-resources', '--stack-name', name, '--output', 'json']);
         let resources: InfraRecord['resources'] = [];
         try { resources = (JSON.parse(d.stdout) as { StackResources: Array<{ ResourceType: string; LogicalResourceId: string; PhysicalResourceId: string }> }).StackResources.map((x) => ({ kind: x.ResourceType, name: x.LogicalResourceId, id: x.PhysicalResourceId })); } catch { /* the stack exists; its list could not be read */ }
-        await finish(named, { resources, ...(https ? { domain: wanted.domain } : {}) });
-      });
+        await finish(named, { resources, ...(https ? { domain: wanted.domain, hostedZone: wanted.hostedZone } : {}) });
+      }, making && !before?.appliedAt);
     } else {
       const gcloud = gcloudCli(env, c, exec);
       const named = await gcpOwned(stateDir, env, gcloud);
@@ -364,11 +371,11 @@ export async function apply(stateDir: string, env: EnvironmentRecord, opts: { al
 export async function destroy(stateDir: string, env: EnvironmentRecord, opts: { allowRealCloud?: boolean } = {}, exec: Exec = run): Promise<void> {
   if (env.cloud !== 'local' && !opts.allowRealCloud) throw new RealCloudRefused(`refusing to destroy real ${env.cloud.toUpperCase()} resources without --allow-real-cloud`);
   const made = await readInfra(stateDir, env.product, env.environment);
-  // One that was never finished holds nothing to protect.
-  if (env.protectData && env.cloud !== 'local' && !made?.deletable && made?.appliedAt !== '') {
+  const assertUnprotected = () => {
+    if (!env.protectData || made?.deletable) return;
     throw new Error(`${env.product}/${env.environment} has data protection, so it is protected from deletion. Turn the protection off first with: thanos apply --product ${env.product} --allow-delete --allow-real-cloud. Then run destroy again.` +
       (env.cloud === 'aws' ? ' AWS keeps a final snapshot of the database.' : ' Google Cloud keeps no final snapshot here, so export the database first.'));
-  }
+  };
   if (env.cloud === 'local') {
     await localAssertOwner(stateDir, env);
     await localDestroy(stateDir, env);
@@ -376,13 +383,16 @@ export async function destroy(stateDir: string, env: EnvironmentRecord, opts: { 
   }
   const c = await resolveCredentialAsync(env.cloud, env.credentialRef);
   if (!c.ok && c.via === 'keymaster') throw new Error(`cannot destroy: ${c.reason}`);
+  if (env.cloud === 'gcp') assertUnprotected();
   if (env.cloud === 'aws') {
     const aws = awsCli(env, c, exec);
     const named = await findNames(stateDir, env, (n) => readStack(aws, n.prefix));
     const name = namesOf(named).prefix;
     const stack = await readStack(aws, name);
+    if (stack) assertOwner('stack ' + name, stack.owner, env);
+    // What a failed first create left holds nothing to protect.
+    if (stack ? !neverWorked(stack.status, made) : !made?.firstTry) assertUnprotected();
     if (stack) {
-      assertOwner('stack ' + name, stack.owner, env);
       await recorded(stateDir, named, 'destroying', 'destroy-failed', async () => {
         // CloudFormation does not delete a bucket that holds files.
         const e = await aws(['s3', 'rm', `s3://${name}-fleet-state`, '--recursive'], { timeoutMs: 900_000 });

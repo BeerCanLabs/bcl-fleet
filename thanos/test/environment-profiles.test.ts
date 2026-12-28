@@ -192,6 +192,35 @@ test('a protected environment whose first create fails is made again, or removed
   }
 });
 
+test('a missing or empty record never makes a protected environment that is running removable', async () => {
+  const e = env({ allowedFrom: '203.0.113.7', protectData: true, ...site });
+  for (const status of ['CREATE_COMPLETE', 'UPDATE_COMPLETE', 'UPDATE_ROLLBACK_COMPLETE', 'DELETE_FAILED']) {
+    const dir = tmp();
+    const c = cloud();
+    c.state.status = status;
+    await assert.rejects(destroy(dir, e, real, c.exec), /protected from deletion/, status);
+    // An apply from a new machine that fails leaves a record without a date.
+    c.state.fail = 'AccessDenied';
+    await assert.rejects(apply(dir, e, real, c.exec), /AccessDenied/);
+    assert.equal((await readInfra(dir, 'notes', 'test'))?.appliedAt, '');
+    await assert.rejects(destroy(dir, e, real, c.exec), /protected from deletion/, status);
+    assert.ok(!c.calls.some((x) => /delete-stack|s3 rm/.test(x)), status);
+  }
+  const g = tmp();
+  await writeInfra(g, { product: 'notes', environment: 'test', cloud: 'gcp', stack: 'database-website', resources: [], appliedAt: '', status: 'failed' });
+  await assert.rejects(destroy(g, gcp({ protectData: true }), real, async () => { throw new Error('no cloud call expected'); }), /protected from deletion/);
+});
+
+test('removal keeps the domain of the last apply, whatever was recorded since', async () => {
+  const dir = tmp();
+  const c = cloud();
+  await apply(dir, env({ allowedFrom: '203.0.113.7', protectData: true, ...site }), real, c.exec);
+  const later = env({ allowedFrom: '203.0.113.7', protectData: true, domain: 'wrong.example.org', hostedZone: 'Z9999999999' });
+  await apply(dir, later, { ...real, allowDelete: true }, c.exec);
+  assert.deepEqual([c.templates.at(-1)!.Resources.DomainRecord.Properties.Name, c.templates.at(-1)!.Resources.DomainRecord.Properties.HostedZoneId], [site.domain, site.hostedZone]);
+  await destroy(dir, later, real, c.exec);
+});
+
 test('an environment that had protection before HTTPS gets the load balancer unprotected first, and none when it is only being removed', async () => {
   const e = env({ allowedFrom: '203.0.113.7', protectData: true, ...site });
   const dir = tmp();
