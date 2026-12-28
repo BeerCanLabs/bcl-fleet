@@ -5,7 +5,7 @@
 // the system may give the same port to another test's server or connection. The ports here are below the range the system
 // picks from by itself, and each is claimed with a file, so no other test process uses it. When the address need not be
 // known first, listen on port 0 instead.
-import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, unlinkSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,14 +13,8 @@ import { join } from 'node:path';
 /** Above 10080, which fetch refuses to connect to. */
 const FIRST = 11_000;
 
-/** One past the last port to use: the start of the system's own range, where it can be read. */
-function end(): number {
-  try {
-    const low = Number(readFileSync('/proc/sys/net/ipv4/ip_local_port_range', 'utf8').trim().split(/\s+/)[0]);
-    if (low >= FIRST + 1_000) return Math.min(low, 32_768);
-  } catch { /* not Linux */ }
-  return 32_768;
-}
+/** One past the last port. Linux gives out ports from 32768 by itself, macOS and Windows from 49152. */
+const END = 20_000;
 
 // For each user, so tests started by one user do not trip over another's files.
 const claims = join(tmpdir(), `bcl-fleet-test-ports-${process.getuid?.() ?? 'user'}`);
@@ -39,7 +33,7 @@ function unused(port: number): Promise<boolean> {
 /** A port that stays this process's own until it ends. */
 export async function freePort(): Promise<number> {
   mkdirSync(claims, { recursive: true });
-  const size = end() - FIRST;
+  const size = END - FIRST;
   const start = Math.floor(Math.random() * size);
   for (let i = 0; i < size; i++) {
     const port = FIRST + ((start + i) % size);
