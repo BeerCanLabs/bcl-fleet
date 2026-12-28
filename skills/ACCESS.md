@@ -19,7 +19,7 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 
 - GitHub reads: `GET /repos/{}`, `GET /repos/{}/actions/artifacts/{}/zip`, `GET /repos/{}/actions/runs/{}`, `GET /repos/{}/actions/runs/{}/artifacts`, `GET /repos/{}/actions/workflows/{}/runs`, `GET /repos/{}/contents/.github/workflows/{}`
 - GitHub writes: `POST /repos/{}/actions/workflows/{}/dispatches`
-- Product Portal, tools: `DELETE /api/agent/products/{}/infrastructure/{}`, `GET /api/agent/products/{}/environment`, `GET /api/agent/products/{}/results`, `PUT /api/agent/products/{}/cicd-job`, `PUT /api/agent/products/{}/deployments/{}`, `PUT /api/agent/products/{}/infrastructure/{}`
+- Product Portal, tools: `DELETE /api/agent/products/{}/infrastructure/{}`, `GET /api/agent/products/{}/environment`, `GET /api/agent/products/{}/results`, `PUT /api/agent/products/{}/cicd-job`, `PUT /api/agent/products/{}/deployments/{}`, `PUT /api/agent/products/{}/infrastructure/{}`, `PUT /api/agent/products/{}/previews`
 - Product Portal, commands: `DELETE /api/agent/products/{}/infrastructure/{}`, `GET /api/agent/products/{}/environment`, `GET /api/agent/products/{}/results`, `PUT /api/agent/products/{}/cicd-job`, `PUT /api/agent/products/{}/deployments/{}`, `PUT /api/agent/products/{}/infrastructure/{}`, `PUT /api/agent/products/{}/previews`, `PUT /api/agent/products/{}/turns/{}`
 - GitHub permissions the tools need: `actions: write`, `contents: read`, `metadata: read`
 
@@ -33,7 +33,7 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 
 - GitHub reads: `GET /repos/{}`, `GET /repos/{}/actions/artifacts/{}/zip`, `GET /repos/{}/actions/runs/{}`, `GET /repos/{}/actions/runs/{}/artifacts`, `GET /repos/{}/actions/workflows/{}/runs`, `GET /repos/{}/contents/.github/workflows/{}`
 - GitHub writes: `POST /repos/{}/actions/workflows/{}/dispatches`
-- Product Portal, tools: `DELETE /api/agent/products/{}/infrastructure/{}`, `GET /api/agent/products/{}/environment`, `GET /api/agent/products/{}/results`, `PUT /api/agent/products/{}/cicd-job`, `PUT /api/agent/products/{}/deployments/{}`, `PUT /api/agent/products/{}/infrastructure/{}`
+- Product Portal, tools: `DELETE /api/agent/products/{}/infrastructure/{}`, `GET /api/agent/products/{}/environment`, `GET /api/agent/products/{}/results`, `PUT /api/agent/products/{}/cicd-job`, `PUT /api/agent/products/{}/deployments/{}`, `PUT /api/agent/products/{}/infrastructure/{}`, `PUT /api/agent/products/{}/previews`
 - Product Portal, commands: `DELETE /api/agent/products/{}/infrastructure/{}`, `GET /api/agent/products/{}/environment`, `GET /api/agent/products/{}/results`, `PUT /api/agent/products/{}/cicd-job`, `PUT /api/agent/products/{}/deployments/{}`, `PUT /api/agent/products/{}/infrastructure/{}`, `PUT /api/agent/products/{}/previews`, `PUT /api/agent/products/{}/turns/{}`
 - GitHub permissions the tools need: `actions: write`, `contents: read`, `metadata: read`
 

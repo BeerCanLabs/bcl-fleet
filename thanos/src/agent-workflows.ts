@@ -63,3 +63,12 @@ export function awsJobTrust(account: string, organizationId: string, thanosBotId
     }],
   };
 }
+
+/**
+ * The same test for Google Cloud: what the one provider of a project lets in (docs/it/cloud-access-for-ci-jobs-gcp.md). It stands on the
+ * provider, so a token of any other workflow, organization or person is refused before it becomes an identity there.
+ */
+export function gcpJobCondition(organizationId: string, thanosBotId: string): string {
+  if (![organizationId, thanosBotId].every((v) => /^[0-9]{1,20}$/.test(v))) throw new Error("the ids of the GitHub organization and of Thanos's GitHub account are numbers");
+  return `assertion.job_workflow_ref == '${called('thanos')}@refs/tags/${JOBS_TAG}' && assertion.repository_owner_id == '${organizationId}' && assertion.actor_id == '${thanosBotId}'`;
+}

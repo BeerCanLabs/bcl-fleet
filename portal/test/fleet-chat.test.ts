@@ -910,6 +910,9 @@ test('recording an environment while Thanos is not turned on says that he create
       await c.click(/Widget Shop/);
       await c.click(/^The fleet default/);
       assert.equal(await c.fill('my-project-1'), '');
+      assert.match(c.lastSaid(), /number of the Google Cloud project my-project-1/);
+      if (deploys === 'yes') await c.click('Leave it out');
+      else { assert.match(await c.fill('my-project-1'), /digits only/); assert.equal(await c.fill('123456789012'), ''); }
       await c.click(/^Default Google|^Default gcloud|^Default GCP/);
       assert.match(c.lastSaid(), /run against this database/, 'asked on Google Cloud too');
       await c.click('No, it can be removed with its data');
@@ -917,6 +920,7 @@ test('recording an environment while Thanos is not turned on says that he create
       await c.settle();
       assert.equal(c.messages().some((m) => /^Thanos creates and deploys nothing yet/.test(m)), deploys === 'no', c.messages().join('\n'));
       assert.equal((await readEnvironment(process.env.BCL_FLEET_STATE_DIR, 'widget-shop'))?.protectData, false);
+      assert.equal((await readEnvironment(process.env.BCL_FLEET_STATE_DIR, 'widget-shop'))?.projectNumber, deploys === 'yes' ? undefined : '123456789012');
     } finally { c.close(); delete process.env.BCL_FLEET_STATE_DIR; }
   }
 });

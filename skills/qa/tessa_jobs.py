@@ -31,7 +31,7 @@ def _start(arguments: dict) -> dict:
         raise JobError("input_invalid", "checks is environment or load, and head_sha the pull request's full head commit")
     now = read_product(product)
     repo = now["repository"]
-    deployed = _deployment(product, now, pr, head, True)
+    deployed = _deployment(product, now, pr, head, True, _preview(arguments, pr))
     if not deployed:
         raise JobError("not_deployed", f"Neither the portal nor a status of Thanos on {head} says where this version runs, so there is nothing to test yet.")
     # The story as it is on GitHub now, not as it was told.
@@ -47,16 +47,27 @@ def _story(repo: str, story: int) -> str:
     return text(rec(read(f"/repos/{repo}/issues/{int(story)}")).get("body"))
 
 
-def _deployment(product: str, now: dict, pr: int, head: str, starting: bool) -> dict | None:
+def _preview(arguments: dict, pr: int) -> str | None:
+    """The preview to test, which is the pull request's own, or None for the product's test environment."""
+    name = arguments.get("environment")
+    if name not in (None, "", f"pr-{pr}"):
+        raise JobError("input_invalid", f"environment is pr-{pr}, the preview of this pull request, or left out for the product's test environment")
+    return name or None
+
+
+def _deployment(product: str, now: dict, pr: int, head: str, starting: bool, preview: str | None) -> dict | None:
     """Where this commit runs: the portal's record, or Thanos's status on the commit, because a CI/CD job cannot reach the portal."""
     env = now["environment"]
-    name = text(env.get("environment"))
+    name = preview or text(env.get("environment"))
     if not _SLUG.fullmatch(name):
         raise JobError("environment_missing", "The environment recorded for the product has no usable name.")
     status, answer = fleet_portal.call("GET", f"/api/agent/products/{urllib.parse.quote(product, safe='')}/deployments/{urllib.parse.quote(name, safe='')}")
     known = rec(portal("GET", (status, answer)).get("deployment")) if status != 404 else {}
     if known.get("sha") == head and known.get("status") == "deployed":
         return known
+    if preview:
+        # Thanos makes previews himself, so the portal always knows them.
+        return None
     said = _status(now["repository"], pr, head, name, text(now.get("deployApp")))
     # Only a start asks how old it is: checks that began in time may end later.
     if said and starting and time.time() - _time(said["at"]) > TURN_SECONDS:
@@ -111,7 +122,7 @@ def _result(arguments: dict) -> dict:
         raise JobError("other_run", "This run tested another story, pull request or commit, or the story has changed since. Its result is not used; start the checks again.")
     if (asked.get("checks"), asked.get("healthPath"), asked.get("apiPath")) != (arguments.get("checks", "environment"), arguments.get("health_path") or None, arguments.get("api_path") or None):
         raise JobError("other_run", f"This run made other checks than you asked about ({shown(asked.get('checks'))}), or used other paths. Give checks, health_path and api_path as in tessa_start.")
-    if there != _where(rec(_deployment(product, now, pr, head, False))):
+    if there != _where(rec(_deployment(product, now, pr, head, False, _preview(arguments, pr)))):
         raise JobError("other_run", "This run did not test the address where the version is deployed now. Its result is not used; start the checks again.")
     tested = rec(left.get("tested"))
     if tested and tested.get("status") != "tested":
@@ -141,9 +152,10 @@ def tools() -> list[dict]:
          "parameters": {"type": "object", "required": ["product_id", "story", "pr", "head_sha"], "properties": {
              "product_id": product, "checks": {"type": "string", "enum": ["environment", "load"], "description": "environment (default): browser and database checks. load: browser and load checks."},
              "story": {"type": "integer", "minimum": 1, "description": "The story's issue number."}, "pr": {"type": "integer", "minimum": 1}, "head_sha": {"type": "string"},
+             "environment": {"type": "string", "description": "pr-<number> to test this pull request's preview. Default: the product's test environment."},
              "health_path": {"type": "string"}, "api_path": {"type": "string"}, "dryRun": yes}}},
         {"name": "tessa_result", "handler": handler(_asking_github(_result)),
          "description": "Reads what a job started with tessa_start left. result is the qa-result; post comment on the pull request exactly as it is, from its first line. checked false means the checks did not run, which is no pass. finished false means call it again.",
          "parameters": {"type": "object", "required": ["product_id", "run_id", "story", "pr", "head_sha"], "properties": {
-             "product_id": product, "run_id": {"type": "integer"}, "story": {"type": "integer", "minimum": 1}, "pr": {"type": "integer", "minimum": 1}, "head_sha": {"type": "string", "description": "These and the next three as given to tessa_start."}, "checks": {"type": "string", "enum": ["environment", "load"]}, "health_path": {"type": "string"}, "api_path": {"type": "string"}, "wait_seconds": {"type": "integer", "minimum": 0, "maximum": 60}, "dryRun": yes}}},
+             "product_id": product, "run_id": {"type": "integer"}, "story": {"type": "integer", "minimum": 1}, "pr": {"type": "integer", "minimum": 1}, "head_sha": {"type": "string", "description": "These and the next four as given to tessa_start."}, "checks": {"type": "string", "enum": ["environment", "load"]}, "environment": {"type": "string"}, "health_path": {"type": "string"}, "api_path": {"type": "string"}, "wait_seconds": {"type": "integer", "minimum": 0, "maximum": 60}, "dryRun": yes}}},
     ]

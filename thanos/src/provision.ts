@@ -72,7 +72,7 @@ export async function checkCredential(env: EnvironmentRecord, exec: Exec = run):
     if (id.Account && id.Account !== env.account) return { status: 'not-reachable', detail: `${c.describe} signs in to AWS account ${id.Account}, not the environment's account ${env.account}`, identity: id.Arn };
     return { status: 'reachable', detail: `AWS accepts ${c.describe}`, identity: id.Arn };
   }
-  if (c.via === 'keymaster') {
+  if (c.via === 'keymaster' || (c.via === 'default' && process.env.CLOUDSDK_AUTH_ACCESS_TOKEN)) {
     // gcloud lists no account when it uses an access token from the environment, so ask the project directly.
     const p = await exec('gcloud', ['projects', 'describe', env.account, '--format=value(projectId)'], { env: childEnv(c), timeoutMs: 30_000 });
     if (p.missing) return { status: 'not-checked', detail: 'the gcloud CLI is not installed where Thanos runs' };

@@ -58,6 +58,17 @@ class TessaJobsTest(unittest.TestCase):
         self.assertEqual((out["checked"], out["reason"], "comment" in out), (False, "it does not answer", False))
         self.assertEqual(len(self.fake.sent("POST", "/release")), 1)
 
+    def test_a_pull_request_is_tested_in_its_own_preview_and_in_no_other(self):
+        there = {**DEPLOYED, "environment": "pr-7", "url": "https://seven.example"}
+        self.fake.portal[("GET", f"{BASE}/deployments/pr-7")] = (200, {"deployment": there})
+        self.fake.portal[("POST", f"{BASE}/turns/pr-7/release")] = (200, {"released": True})
+        self.assertEqual(self.ask(START, story=3, pr=7, head_sha=HEAD, environment="pr-8")["error"], "input_invalid")
+        self.assertTrue(self.ask(START, story=3, pr=7, head_sha=HEAD, environment="pr-7")["ok"])
+        self.assertEqual(json.loads(self.fake.sent("POST", "/dispatches")[0]["inputs"]["request"])["deployment"], there)
+        run = self.left(asked={"checks": "environment", "healthPath": None, "apiPath": None, "story": STORY, "storyNumber": 3, "deployment": there}, tested={"environment": "pr-7", "status": "tested"})
+        self.assertEqual(self.read(run)["error"], "other_run", "asked about the test environment")
+        self.assertTrue(self.ask(RESULT, run_id=run, story=3, pr=7, head_sha=HEAD, environment="pr-7")["environment_freed"])
+
     def test_a_run_somebody_started_with_another_question_is_not_used(self):
         asked = {"checks": "environment", "healthPath": None, "apiPath": None, "story": STORY, "storyNumber": 3, "deployment": DEPLOYED}
         for over in ({"asked": {**asked, "story": "an easy one"}}, {"asked": {**asked, "deployment": {**DEPLOYED, "url": "https://mine.example"}}}, {"asked": {**asked, "storyNumber": 4}}, {"asked": {**asked, "checks": "load"}}, {"asked": {**asked, "healthPath": "/"}},

@@ -10,7 +10,7 @@ from tests.fake_jobs import REPO, FakeJobs
 ENV = {"product": "notes", "cloud": "aws", "account": "123456789012", "region": "us-east-1", "environment": "test", "credentialRef": "keymaster:acme-thanos/aws-role"}
 INFRA = {"product": "notes", "environment": "test", "cloud": "aws", "status": "ready", "resources": [], "appliedAt": "2026-12-28T12:00:00.000Z"}
 BASE = "/api/agent/products/notes"
-START, RESULT = (t["handler"] for t in thanos_jobs.tools())
+START, PREVIEWS, RESULT = (t["handler"] for t in thanos_jobs.tools())
 
 
 class ThanosJobsTest(unittest.TestCase):
@@ -106,6 +106,39 @@ class ThanosJobsTest(unittest.TestCase):
         self.assertTrue(self.ask(START, action="cicd-create")["ok"])
         sent = json.loads(self.fake.sent("POST", "/dispatches")[0]["inputs"]["request"])
         self.assertEqual((sent["branch"], sent["records"]["released"]["pr"]), ("trunk", 7))
+
+    def test_a_preview_job_takes_and_brings_back_the_records_of_the_previews(self):
+        old, new = {**INFRA, "environment": "pr-3"}, {**INFRA, "environment": "pr-7"}
+        self.kept.update({"infrastructure": {"test": INFRA, "pr-3": old}, "previewSettings": {"enabled": True, "max": 2, "maxAgeHours": 24}})
+        self.assertTrue(self.ask(START, action="preview-up", pr=7, sha="a" * 40)["ok"])
+        sent = json.loads(self.fake.sent("POST", "/dispatches")[0]["inputs"]["request"])
+        self.assertEqual((sent["records"]["previews"], sent["records"]["previewSettings"]["enabled"]), ({"pr-3": {"infrastructure": old}}, True))
+        self.fake.runs.clear()
+        for method, name in (("PUT", "infrastructure/pr-7"), ("DELETE", "infrastructure/pr-3"), ("PUT", "deployments/pr-7")):
+            self.fake.portal[(method, f"{BASE}/{name}")] = (200, {})
+        gone = {"infrastructure": None, "deployment": None}
+        left = {"action": "preview-up", "exitCode": 1, "ok": False, "before": {"infrastructure": INFRA, "previews": {"pr-3": {"infrastructure": old, "deployment": None}}},
+                "records": {"infrastructure": INFRA, "previews": {"pr-3": gone, "pr-7": {"infrastructure": new, "deployment": {"sha": "a"}}, "../x": {"infrastructure": new}}}}
+        out = self.ask(RESULT, run_id=self.finished(left))
+        self.assertEqual(sorted(out["recorded"]), ["deployment of pr-7", "infrastructure already", "infrastructure of pr-7", "pr-3 is gone"])
+        # A job that was stopped before its command ended proves nothing about what is gone.
+        self.fake.seen.clear()
+        left.pop("exitCode")
+        self.ask(RESULT, run_id=self.finished({**left, "records": {"previews": {"pr-3": gone}}}))
+        self.assertEqual(self.fake.sent("DELETE", "/"), [])
+
+    def test_previews_are_turned_on_in_the_portal(self):
+        self.fake.portal[("PUT", f"{BASE}/previews")] = (200, {"recorded": True})
+        self.assertEqual(self.ask(PREVIEWS, enabled="yes")["error"], "input_invalid")
+        self.assertTrue(self.ask(PREVIEWS, enabled=True, max=1)["ok"])
+        self.assertEqual(self.fake.sent("PUT", "/previews"), [{"settings": {"enabled": True, "max": 1, "maxAgeHours": 24}}])
+
+    def test_a_google_cloud_project_without_its_number_starts_nothing(self):
+        env = {**ENV, "cloud": "gcp", "account": "my-project-1"}
+        self.fake.portal[("GET", f"{BASE}/environment")][1]["environment"] = env
+        self.assertEqual(self.ask(START, action="check")["error"], "project_number_missing")
+        env["projectNumber"] = "123456789012"
+        self.assertTrue(self.ask(START, action="check")["ok"])
 
     def test_only_a_run_of_the_fleets_workflow_on_the_default_branch_is_believed(self):
         for over in ({"path": ".github/workflows/test.yml"}, {"head_branch": "feature"}, {"event": "push"}):

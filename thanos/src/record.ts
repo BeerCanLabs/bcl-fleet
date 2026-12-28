@@ -38,6 +38,8 @@ export interface EnvironmentRecord {
   /** AWS with data protection: the name people open, and the Route 53 hosted zone it is in. The app then answers HTTPS only. */
   domain?: string;
   hostedZone?: string;
+  /** Google Cloud: the number of the project in `account`. A CI job needs it to sign in (docs/agent-ci-jobs.md). */
+  projectNumber?: string;
   updatedAt: string;
   /** Filled in from the infrastructure record when an environment is loaded (withNames); not part of the stored record. */
   names?: ResourceNames;
@@ -213,6 +215,9 @@ export function validateEnvironment(input: Record<string, unknown>): { record?: 
   else if (Boolean(domain) !== Boolean(hostedZone)) errors.push('a domain and its Route 53 hosted zone go together');
   if (domain && !DOMAIN.test(domain)) errors.push('domain must be a full name such as notes.example.com, with no address or path');
   if (hostedZone && !/^Z[A-Z0-9]{5,31}$/.test(hostedZone)) errors.push('hostedZone must be a Route 53 hosted zone id, for example Z0123456789ABCDEFGHIJ');
+  const projectNumber = s('projectNumber');
+  if (projectNumber && cloud !== 'gcp') errors.push('a project number can only be set for a Google Cloud environment');
+  else if (projectNumber && !/^[1-9][0-9]{5,19}$/.test(projectNumber)) errors.push('projectNumber must be the number of the Google Cloud project, for example 123456789012');
   if (protectData !== undefined && typeof protectData !== 'boolean') errors.push('protectData must be true or false');
   if (!SLUG.test(product)) errors.push('product must be a lowercase slug (the product id in the Product Portal registry)');
   if (!(CLOUDS as readonly string[]).includes(cloud)) errors.push('cloud must be aws, gcp or local');
@@ -232,7 +237,7 @@ export function validateEnvironment(input: Record<string, unknown>): { record?: 
     record: {
       product, cloud: cloud as Cloud, account: cloud === 'local' ? 'local' : account,
       region: region || 'local', environment, credentialRef, stack: stack as Stack,
-      ...(from.length ? { allowedFrom: [...new Set(ranges as string[])] } : {}), ...(typeof protectData === 'boolean' ? { protectData } : {}), ...(domain ? { domain, hostedZone } : {}),
+      ...(from.length ? { allowedFrom: [...new Set(ranges as string[])] } : {}), ...(typeof protectData === 'boolean' ? { protectData } : {}), ...(domain ? { domain, hostedZone } : {}), ...(projectNumber ? { projectNumber } : {}),
       updatedAt: new Date().toISOString(),
     },
   };
@@ -255,6 +260,7 @@ export async function keepChoices(stateDir: string, record: EnvironmentRecord): 
     ...(!record.allowedFrom && before.allowedFrom ? { allowedFrom: before.allowedFrom } : {}),
     ...(record.protectData === undefined && before.protectData !== undefined ? { protectData: before.protectData } : {}),
     ...(!record.domain && before.domain ? { domain: before.domain, hostedZone: before.hostedZone } : {}),
+    ...(!record.projectNumber && before.projectNumber && before.account === record.account ? { projectNumber: before.projectNumber } : {}),
   };
 }
 
