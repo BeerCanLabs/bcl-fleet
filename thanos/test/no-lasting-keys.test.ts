@@ -20,6 +20,9 @@ const ROLE = 'arn:aws:iam::123456789012:role/thanos-notes';
 const LASTING = { aws_access_key_id: 'fakelastingkeyid', aws_secret_access_key: 'fake-lasting-secret-4T-0123456789' };
 const aws = (credentialRef: string) => validateEnvironment({ product: 'notes', cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'test', credentialRef, allowedFrom: '203.0.113.0/24' }).record!;
 
+// An address of its own on this machine: the port is always 8080, and two runs of this suite may not meet.
+const APP_ADDRESS = `127.${1 + Math.floor(Math.random() * 254)}.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}`;
+
 function thanos(args: string[], env: NodeJS.ProcessEnv): Promise<{ code: number | null; out: string; err: string }> {
   return new Promise((done) => {
     const c = spawn(process.execPath, [cli, ...args, '--product', 'notes'], { env });
@@ -47,12 +50,12 @@ case "$*" in
   *register-task-definition*) echo '{"taskDefinition":{"taskDefinitionArn":"arn:td:2"}}' ;;
   *list-tasks*) echo '{"taskArns":["t1"]}' ;;
   *describe-tasks*) echo '{"tasks":[{"attachments":[{"details":[{"name":"networkInterfaceId","value":"eni-1"}]}]}]}' ;;
-  *describe-network-interfaces*) echo 127.0.0.4 ;;
+  *describe-network-interfaces*) echo ${APP_ADDRESS} ;;
 esac
 `);
   chmodSync(join(bin, 'aws'), 0o755);
   const app = createServer((_q, r) => r.end(JSON.stringify({ database: 'reachable', sha: SHA })));
-  await new Promise<void>((r) => app.listen(8080, '127.0.0.4', () => r()));
+  await new Promise<void>((r) => app.listen(8080, APP_ADDRESS, () => r()));
   try {
     const r = await thanos(['deploy', '--sha', SHA, '--image', 'notes:1', '--allow-real-cloud', '--state-dir', state], {
       PATH: `${bin}:${process.env.PATH}`, HOME: dir, AWS_PROFILE: 'the-persons-own', AWS_ROLE: JSON.stringify({ role_arn: ROLE, ...LASTING }),
@@ -151,7 +154,8 @@ createServer((q, r) => { r.setHeader('content-type', 'application/json'); r.end(
     for (const attack of [`SELECT pg_read_file('${join(home, '.aws/credentials')}')`, `COPY t FROM '${join(home, '.aws/credentials')}'`, "COPY t FROM PROGRAM 'env'"]) {
       const r = sql(attack);
       assert.notEqual(r.status, 0, attack);
-      assert.match(r.stderr, /permission denied/, attack);
+      // PostgreSQL 14 and earlier say it in other words.
+      assert.match(r.stderr, /permission denied|must be superuser/, attack);
     }
     const postmaster = Number(readFileSync(join(localDir(state, 'notes', 'test'), 'pgdata/postmaster.pid'), 'utf8').split('\n')[0]);
     assert.doesNotMatch(readFileSync(`/proc/${postmaster}/environ`, 'utf8'), /PLANTED/, 'nor does the server know any secret');
