@@ -15,7 +15,8 @@ _HEADING = re.compile(r"(#{1,6})\s+(.*?)\s*$")
 _MARKER = re.compile(r"\s*(?:<!--|#)\s*(rule-owner|rule-for):\s*([A-Za-z, -]*?)\s*(?:-->)?\s*$")
 
 
-_LIKE_MARKER = re.compile(r"rule[\s_-]*(?:owner|for)\s*:", re.IGNORECASE)
+#: Anything in a comment that looks meant as a marker, however it is spelt.
+_LIKE_MARKER = re.compile(r"(?:<!--|^\s*#)[^>]*?\brule[^a-z0-9>]{0,3}(?:owner|for)", re.IGNORECASE)
 
 
 class RuleError(ValueError):
@@ -62,7 +63,7 @@ def left_open(text: str) -> str | None:
     fence = None
     for line in text.split("\n"):
         tick = re.match(r"\s*(```+|~~~+)", line)
-        if tick and (fence is None or tick.group(1).startswith(fence)):
+        if tick and (fence is None or (tick.group(1).startswith(fence) and not line.strip().strip(fence[0]))):
             fence = None if fence else tick.group(1)
     return "a code block is not closed" if fence else None
 
@@ -84,6 +85,7 @@ def sections(text: str, file: str = "", markdown: bool = True) -> list[dict]:
     top = lines[: cuts[0][0]] if cuts else lines
     base = {"owner": OWNER, "for": list(AGENTS), **_markers(top, file)}
     out = [{"path": (), "level": 0, **base, "text": "\n".join(top)}]
+    before_heading = False
     stack: list[dict] = []
     for n, (start, level, title) in enumerate(cuts):
         body = lines[start: cuts[n + 1][0] if n + 1 < len(cuts) else len(lines)]
@@ -95,6 +97,11 @@ def sections(text: str, file: str = "", markdown: bool = True) -> list[dict]:
         section = {"path": (*above["path"], title), "level": level, "owner": source["owner"], "for": source["for"], **_markers(body[1:], f"{file} {title}"), "text": "\n".join(body)}
         if any(_key(s["path"]) == _key(section["path"]) for s in out):
             raise RuleError(f"{file}: two sections are named {' > '.join(section['path'])}")
+        # A marker just above a heading was meant for what follows it, so neither side may count as the agents'.
+        if before_heading:
+            section.update(owner=OWNER, unclear=True)
+        last = [line for line in body if line.strip()][-1:]
+        before_heading = len([line for line in body if line.strip()]) > 1 and bool(_LIKE_MARKER.search(last[0])) and bool(section.get("unclear"))
         stack.append(section)
         out.append(section)
     return out
@@ -123,10 +130,12 @@ def refused_changes(before: str | None, after: str | None, file: str = "", lates
         if owners(path, s) and (s["text"].strip() or path):
             if now is None:
                 out.append(_no(file, s, "the rule is the owner's and was removed or moved"))
-            elif now["text"] != s["text"]:
+            elif now["text"].rstrip("\n") != s["text"].rstrip("\n"):
                 out.append(_no(file, s, "the rule is the owner's"))
             elif (now["owner"], now["for"]) != (s["owner"], s["for"]):
                 out.append(_no(file, s, "the rule is the owner's, and a marker above it changes who owns it or who gets it"))
+        elif (now is None or now["text"] != s["text"]) and latest is not None and (path not in tip or tip[path]["text"].rstrip("\n") != s["text"].rstrip("\n")) and (s["text"].strip() or path):
+            out.append(_no(file, s, "this rule has changed on the target branch since; bring the branch up to date first, so it is clear whose it is now"))
         elif now is not None and now["owner"] != AGENT and s["text"].strip():
             out.append(_no(file, s, "an agent cannot hand its rule to the owner"))
     for path, s in new.items():

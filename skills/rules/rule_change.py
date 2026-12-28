@@ -6,7 +6,10 @@ from fleet_markers import is_sha
 from rule_sections import refused_changes
 
 #: What the markers mean, and the code that reads them and makes the sheets, are the owner's.
-ALWAYS_OWNER = ("docs/RULE_OWNERS.md", "scripts/rule-sheets.py", "scripts/test/rule-sheets.test.ts")
+#: So is the code that makes the check count: the merge gate, and what runs the tests in CI.
+OWNERS_FILE = "docs/RULE_OWNERS.md"
+ALWAYS_OWNER = (OWNERS_FILE, "scripts/rule-sheets.py", "scripts/test/rule-sheets.test.ts", "scripts/ci/test.mjs", "scripts/pack-skill.mjs",
+                "skills/board-ops/board_ops.py", "skills/board-ops/merge_gate.py")
 GUARD = "skills/rules/"
 #: Made from process/ by scripts/rule-sheets.py. A test in CI fails when one is not what process/ says.
 MADE = "skills/rules/sheets/"
@@ -57,15 +60,21 @@ def run(repo, pr=None, branch=None) -> dict:
         files = read_all(f"/repos/{repo}/pulls/{int(pr)}/files")
         if len(files) != pull["changed_files"]:
             raise GateReadError("incomplete_diff", "GitHub did not list every changed file")
-    if pr is None or any(is_rule_file(text(f.get(k))) for f in files for k in ("filename", "previous_filename")):
-        compared = rec(read(f"/repos/{repo}/compare/{segment(base)}...{head}"))
-        start = text(rec(compared.get("merge_base_commit")).get("sha"))
-        if not is_sha(start):
-            raise GateReadError("github_failed", "GitHub did not say where the branch starts")
-        if pr is None:
-            files = compared.get("files")
-            if not isinstance(files, list) or len(files) >= MAX_COMPARED_FILES:
-                raise GateReadError("incomplete_diff", "GitHub did not list every changed file")
+    nothing = {"allowed": True, "head_sha": head, "checked": [], "refused": []}
+    if pr is not None and not any(is_rule_file(text(f.get(k))) for f in files for k in ("filename", "previous_filename")):
+        return nothing
+    compared = rec(read(f"/repos/{repo}/compare/{segment(base)}...{head}"))
+    start = text(rec(compared.get("merge_base_commit")).get("sha"))
+    if not is_sha(start):
+        raise GateReadError("github_failed", "GitHub did not say where the branch starts")
+    # Only a repo that has owner markers has rules of the fleet: in any other, process/ is a folder like the rest. Read from
+    # before the change, so a change cannot switch the check off.
+    if all(_contents(repo, OWNERS_FILE, ref, missing=True) is None for ref in (start, segment(base))):
+        return nothing
+    if pr is None:
+        files = compared.get("files")
+        if not isinstance(files, list) or len(files) >= MAX_COMPARED_FILES:
+            raise GateReadError("incomplete_diff", "GitHub did not list every changed file")
     checked, refused = [], []
     for f in map(rec, files):
         path, before, status = text(f.get("filename")), text(f.get("previous_filename")), f.get("status")

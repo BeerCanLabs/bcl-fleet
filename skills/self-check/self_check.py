@@ -49,8 +49,8 @@ def tools() -> list[dict]:
                     "branch": {"type": "string", "description": "The pushed branch."},
                     "checkout": {"type": "string", "description": "Full path of your working copy, at the pushed commit."},
                     "title": {"type": "string"},
-                    "body": {"type": "string", "description": "The pull request's text with the handoff note. The result is added to it."},
-                    "test_command": {**words, "description": "The repo's own test command, as words: [\"npm\", \"test\"]."},
+                    "body": {"type": "string", "description": "The pull request's text with the handoff note. The result is added to it. Not used when the pull request is already open."},
+                    "test_command": {**words, "description": "The repo's own test command, as words: [\"npm\", \"test\"]. Used only when sdlc.yaml on the default branch sets no test_command."},
                     "criteria": {"type": "array", "description": "One entry for each acceptance criterion of the story.", "items": {"type": "object", "properties": {
                         "id": {"type": "string", "description": "The criterion's id in the story, for example AC1."},
                         "command": {**words, "description": "The command that checks it."},

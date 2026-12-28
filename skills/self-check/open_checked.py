@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -16,7 +18,8 @@ import urllib.request
 from pathlib import Path
 
 import rule_change
-from fleet_github import REPO, GateReadError, NoRedirect, read, read_all, rec, segment, text
+from fleet_github import REPO, GateReadError, NoRedirect, read, read_all, read_file, rec, segment, text
+from fleet_attempts import stories_of
 from fleet_markers import _SECRETS, escape_comments, format_marker, is_int, is_sha, one_line
 
 SHEET = Path(__file__).resolve().parent / "cody-sheet.md"
@@ -26,45 +29,139 @@ TIMEOUT_SECONDS = 1800
 BY_HAND = ("manual", "visual", "doc")
 START, END = "<!-- self-check:start -->", "<!-- self-check:end -->"
 #: What a test needs from the environment. The run token and every other secret stay out of the code under test.
-PASS_ON = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TZ")
+PASS_ON = ("PATH", "LANG", "LC_ALL", "TMPDIR", "TZ")
+#: The story template's ways to verify a criterion.
+WAYS = ("unit", "integration", "e2e", "visual", "manual", "doc")
+#: Checks that no edit of the sheet can take away.
+ALWAYS = {"pushed", "tests", "criteria"}
+_KEY_BLOCK = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.DOTALL)
+_OWN_MARK = re.compile(r"<!--\s*(?:fleet-|self-check:)", re.IGNORECASE)
+
+
+def _stop(error: str, reason: str) -> GateReadError:
+    return GateReadError(error, reason)
 
 
 def checks_on_sheet() -> list[str]:
-    """The checks Cody's rule sheet asks for. One this tool cannot make is an error, never skipped."""
+    """The checks Cody's rule sheet asks for. One this tool cannot make, or a line it cannot read, is an error, never skipped."""
     _, found, rest = SHEET.read_text(encoding="utf-8").partition(HEADING)
-    names = re.findall(r"^- `([a-z-]+)`:", rest.partition("\n## ")[0], re.MULTILINE)
-    if not found or not names or set(names) - set(CHECKS):
-        raise GateReadError("rule_sheet_unusable", f"Cody's rule sheet asks for checks this tool does not make: {', '.join(sorted(set(names) - set(CHECKS))) or 'none found'}")
+    lines = [line for line in rest.partition("\n## ")[0].split("\n") if line.startswith("-")]
+    names = [m.group(1) if (m := re.match(r"- `([a-z-]+)`: ", line)) else line for line in lines]
+    unknown = [n for n in names if n not in CHECKS]
+    if not found or unknown or not ALWAYS <= set(names):
+        raise _stop("rule_sheet_unusable", f"Cody's rule sheet does not list the checks as this tool knows them: {', '.join(unknown) or 'one of ' + ', '.join(sorted(ALWAYS)) + ' is missing'}")
     return names
 
 
-def criteria_of(body: str) -> dict[str, str]:
-    """{id: verify} of the story's acceptance criteria, from the block at its top or its list."""
+def _unreadable(why: str) -> GateReadError:
+    return _stop("story_criteria_unreadable", f"{why} Write the story's criteria as in process/templates/story.md, so none is missed.")
+
+
+def _header_criteria(body: str) -> dict[str, str] | None:
+    """{id: verify} from the block at the top of the story, read strictly: what is not understood is an error."""
+    lines = body.split("\n")
+    start = next((i for i, line in enumerate(lines) if re.match(r"acceptance_criteria\s*:", line)), None)
+    if start is None:
+        return None
+    if re.sub(r"#.*", "", lines[start].split(":", 1)[1]).strip():
+        raise _unreadable("The acceptance_criteria block is not a list with one item for each line.")
+    items: list[list[tuple[str, str]]] = []
+    dash = keys = -1
+    for line in lines[start + 1:]:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if "\t" in line[:len(line) - len(line.lstrip())]:
+            raise _unreadable("The acceptance_criteria block is indented with tabs.")
+        indent = len(line) - len(line.lstrip(" "))
+        item = re.match(r" *-( +)(?=\S)", line)
+        if item and (dash < 0 or indent == dash):
+            dash, keys = indent, indent + 1 + len(item.group(1))
+            items.append([])
+            line, indent = " " * keys + line[keys:], keys
+        elif indent == 0:
+            break
+        if not items or indent < keys:
+            raise _unreadable(f"This line of acceptance_criteria is out of place: {line.strip()[:80]}")
+        if indent == keys:
+            pair = re.match(r"([a-z_]+): *(.*)$", line[keys:])
+            if not pair:
+                raise _unreadable(f"This line of acceptance_criteria could not be read: {line.strip()[:80]}")
+            items[-1].append((pair.group(1), re.sub(r"\s+#.*$", "", pair.group(2)).strip().strip("\"'")))
     out: dict[str, str] = {}
-    head = re.search(r"^acceptance_criteria:[^\n]*\n((?:[ -].*\n|\n)*)", body, re.MULTILINE)
-    for item in re.split(r"^\s*- (?=id:)", head.group(1), flags=re.MULTILINE)[1:] if head else []:
-        name = re.match(r"id:\s*[\"']?([A-Za-z0-9_.-]+)", item)
-        verify = re.search(r"^\s*verify:\s*[\"']?([a-z0-9]+)", item, re.MULTILINE)
-        if name:
-            out[name.group(1)] = verify.group(1) if verify else ""
+    for item in items:
+        ids, ways = [v for k, v in item if k == "id"], [v for k, v in item if k == "verify"]
+        if len(ids) != 1 or not re.fullmatch(r"[A-Za-z0-9_.-]+", ids[0]) or ids[0] in out:
+            raise _unreadable("Every criterion needs one id of its own.")
+        if len(ways) != 1 or ways[0] not in WAYS:
+            raise _unreadable(f"{ids[0]} needs one verify: {', '.join(WAYS)}.")
+        out[ids[0]] = ways[0]
     if not out:
-        for name, said in re.findall(r"^\s*[-*] \*\*([A-Za-z]+[0-9]+)\.?\*\*(.*)$", body, re.MULTILINE):
-            verify = re.search(r"verify:\s*([a-z0-9]+)", said)
-            out[name] = verify.group(1) if verify else ""
+        raise _unreadable("The acceptance_criteria block is empty.")
     return out
 
 
+def _listed_criteria(body: str) -> dict[str, str]:
+    """{id: verify or ""} from the list under the heading Acceptance criteria."""
+    part = re.search(r"^#{2,3} +Acceptance criteria\s*?\n(.*?)(?=^#{1,3} |\Z)", body, re.MULTILINE | re.DOTALL | re.IGNORECASE)
+    out: dict[str, str] = {}
+    for line in part.group(1).split("\n") if part else []:
+        if not re.match(r"(?:[-*+] |\d+[.)] |\*\*)", line):
+            continue
+        name = re.match(r"(?:[-*+] |\d+[.)] )? *(?:\[[ xX]\] )?\*\*([A-Za-z]+-?[0-9]+[a-z]?)\b", line)
+        if not name or name.group(1) in out:
+            raise _unreadable(f"This criterion has no id of its own: {line.strip()[:80]}")
+        way = re.findall(r"verify: *([^)*]+)", line)
+        out[name.group(1)] = way[0].strip() if len(way) == 1 else ""
+    return out
+
+
+def criteria_of(body: str) -> dict[str, str]:
+    """{id: verify} of every acceptance criterion of the story. Raises when one could have been missed."""
+    body = body.replace("\r\n", "\n").replace("\r", "\n")
+    head, listed = _header_criteria(body), _listed_criteria(body)
+    if head is None:
+        wrong = [n for n, way in listed.items() if way and way not in WAYS]
+        if wrong:
+            raise _unreadable(f"{wrong[0]} needs one verify: {', '.join(WAYS)}.")
+        return listed
+    if listed and set(listed) != set(head):
+        raise _unreadable(f"The block at the top and the list below name different criteria: {', '.join(sorted(set(head) ^ set(listed)))}.")
+    return head
+
+
+def _has_secret(*texts: str) -> bool:
+    return any(p.search(t) for p in _SECRETS for t in texts)
+
+
 def _hide(said: str) -> str:
-    return "\n".join("[redacted secret-shaped text]" if any(p.search(line) for p in _SECRETS) else line for line in said.splitlines())
+    said = _KEY_BLOCK.sub("[redacted secret-shaped text]", said)
+    return "\n".join("[redacted secret-shaped text]" if _has_secret(line) else line for line in said.splitlines())
+
+
+def _alone() -> list[str]:
+    """What starts a command with its own view of processes: it cannot read another process's environment, where the run
+    token is, and everything it started ends with it. Empty when this machine does not allow that."""
+    if _alone.found is None:
+        own = [] if os.geteuid() == 0 else ["--user", "--map-current-user"]
+        way = ["unshare", *own, "--pid", "--fork", "--mount-proc", "--kill-child", "--"]
+        try:
+            ok = bool(shutil.which("unshare")) and subprocess.run([*way, "true"], capture_output=True, timeout=20, check=False).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            ok = False
+        _alone.found = way if ok else []
+    return _alone.found
+
+
+_alone.found = None
 
 
 def _run(command: list[str], where: Path, seconds: float) -> dict:
-    env = {k: os.environ[k] for k in PASS_ON if k in os.environ}
-    with tempfile.TemporaryFile() as out:
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryDirectory() as home:
+        env = {**{k: os.environ[k] for k in PASS_ON if k in os.environ}, "HOME": home}
         try:
-            process = subprocess.Popen(command, cwd=where, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
-        except OSError as err:
-            return {"passed": False, "output": f"could not start: {err.strerror or err}"}
+            process = subprocess.Popen([*_alone(), *command], cwd=where, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+        except (OSError, ValueError) as err:
+            return {"passed": False, "output": f"could not start: {getattr(err, 'strerror', None) or err}"}
         try:
             code = process.wait(timeout=seconds)
         except subprocess.TimeoutExpired:
@@ -76,20 +173,27 @@ def _run(command: list[str], where: Path, seconds: float) -> dict:
             except ProcessLookupError:
                 pass
             process.wait()
-        out.seek(max(0, out.seek(0, os.SEEK_END) - 3000))
-        said = _hide(out.read().decode("utf-8", "replace"))
+        # Hidden first and cut after, at a line, so a cut never leaves half of a secret unseen.
+        out.seek(max(0, out.seek(0, os.SEEK_END) - 60_000))
+        lines = _hide(out.read().decode("utf-8", "replace")).split("\n")
+        while len(lines) > 1 and sum(map(len, lines)) + len(lines) > 3000:
+            lines.pop(0)
+        said = "\n".join(lines)[-3000:]
     return {"passed": code == 0, "output": said if code is not None else f"stopped after {seconds:g} s\n{said}"}
 
 
 def _git(where: Path, *args: str) -> str:
-    done = subprocess.run(["git", "-C", str(where), *args], capture_output=True, text=True, timeout=60, env={k: os.environ[k] for k in PASS_ON if k in os.environ}, check=False)
-    if done.returncode != 0:
+    try:
+        done = subprocess.run(["git", "-C", str(where), *args], capture_output=True, text=True, timeout=60, env={k: os.environ[k] for k in (*PASS_ON, "HOME") if k in os.environ}, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        done = None
+    if done is None or done.returncode != 0:
         raise GateReadError("checkout_unusable", f"git {args[0]} failed in the checkout")
     return done.stdout
 
 
 def _command(value, name: str) -> list[str]:
-    if not isinstance(value, list) or not value or not all(isinstance(v, str) and v for v in value):
+    if not isinstance(value, list) or not value or not all(isinstance(v, str) and v and "\0" not in v for v in value):
         raise GateReadError("input_invalid", f"{name} must be a command as a list of words, for example [\"npm\", \"test\"]")
     return value
 
@@ -98,8 +202,11 @@ def _command(value, name: str) -> list[str]:
 
 def _pushed(w: dict) -> list[str]:
     wrong = []
-    if _git(w["checkout"], "status", "--porcelain").strip():
+    if _git(w["checkout"], "status", "--porcelain", "--untracked-files=all").strip():
         wrong.append("The checkout has changes that are not committed.")
+    hidden = [line[2:] for line in _git(w["checkout"], "ls-files", "-v").splitlines() if line[:1] == "S" or line[:1].islower()]
+    if hidden:
+        wrong.append(f"Git is told not to look at changes in {', '.join(hidden[:5])} (skip-worktree or assume-unchanged).")
     if w["local"] != w["head"]:
         wrong.append(f"The checkout is at {w['local'][:12]} and the pushed branch at {w['head'][:12]}. Push first.")
     return wrong
@@ -136,6 +243,26 @@ def _rules(w: dict) -> list[str]:
     return [f"{r['file']}, {r['section']}: {r['why']}. Only a person may change it." for r in rule_change.run(w["repo"], branch=w["branch"])["refused"]]
 
 
+def _ignored(where: Path) -> list[str]:
+    """Files git ignores that are in the checkout. The tests can use them, and nobody else has them."""
+    usual = ("node_modules/", "__pycache__/", ".venv/", "venv/", "dist/", "build/", "target/", ".git/")
+    found = [line[3:] for line in _git(where, "status", "--porcelain", "--ignored", "--untracked-files=normal").splitlines() if line.startswith("!! ")]
+    return [f for f in found if not f.endswith(usual)]
+
+
+def _repo_test_command(repo: str, base: str) -> list[str] | None:
+    """test_command of sdlc.yaml on the default branch, when the repo sets one."""
+    found = re.search(r"^test_command:[ \t]*(.+?)[ \t]*$", (read_file(f"/repos/{repo}/contents/sdlc.yaml?ref={segment(base)}") or "").replace("\r\n", "\n"), re.MULTILINE)
+    if not found:
+        return None
+    said = found.group(1)
+    said = said[1:-1] if said[:1] in ("'", '"') and said[-1:] == said[:1] else said
+    try:
+        return _command(shlex.split(said), "test_command in sdlc.yaml")
+    except ValueError:
+        raise _stop("settings_unreadable", "test_command in sdlc.yaml is not a command") from None
+
+
 CHECKS = {"pushed": _pushed, "tests": _tests, "criteria": _criteria, "rules": _rules}
 
 
@@ -154,12 +281,29 @@ def _write(method: str, path: str, body: dict) -> dict:
         raise GateReadError("pull_request_not_opened", "GitHub gave no usable answer; look whether the pull request exists before trying again") from None
 
 
+def _send(method: str, path: str, body: dict) -> dict:
+    if _has_secret(*(v for v in body.values() if isinstance(v, str))):
+        raise GateReadError("secret_rejected", "The text for the pull request holds something shaped like a secret.")
+    return _write(method, path, body)
+
+
 def _result(w: dict, names: list[str]) -> str:
-    rows = [f"| {n} | {state} | {how.replace('|', chr(92) + '|')} |" for n, state, how in w["shown"]]
-    lines = [START, "## Self-check", "", f"Cody's check passed on `{w['head']}`: {', '.join(names)}.", f"Tests: `{one_line(' '.join(w['test_command'])).replace('`', '')}`", "",
-             "| Criterion | Result | Check or evidence |", "|---|---|---|", *rows]
+    cell = lambda said: said.replace("\\", "\\\\").replace("|", "\\|")
+    rows = [f"| {n} | {state} | {cell(how)} |" for n, state, how in w["shown"]]
+    whose = "set by the repo" if w["repo_command"] else "named by Cody, because `sdlc.yaml` sets no `test_command`"
+    lines = ["## Self-check", "", f"Cody's check passed on `{w['head']}`: {', '.join(names)}.", f"Tests: `{one_line(' '.join(w['test_command'])).replace('`', '')}` ({whose}).",
+             "Cody named the check of each criterion; read whether it proves it.", "", "| Criterion | Result | Check or evidence |", "|---|---|---|", *rows]
+    if w["ignored"]:
+        lines += ["", f"Present in the checkout and ignored by git, so not in this branch: {one_line(', '.join(w['ignored'][:10])).replace('`', '')}."]
     record = {"v": 1, "story": w["story"], "head_sha": w["head"], "checks": names, "criteria": list(w["criteria"])}
-    return "\n".join([lines[0], escape_comments("\n".join(lines[1:])), "", format_marker("fleet-self-check", record), END])
+    # The record is the last line of the text, as for every fleet record (docs/rev-flip.md section 4).
+    said = escape_comments("\n".join(lines))
+    return f"{START}\n{said}\n{END}\n\n{format_marker('fleet-self-check', record)}"
+
+
+def _without_result(body: str) -> str:
+    body = re.sub(r"<!-- fleet-self-check \{.*?\} -->", "", body)
+    return re.sub(rf"\n*{re.escape(START)}.*?(?:{re.escape(END)}|\Z)", "", body, flags=re.DOTALL).rstrip()
 
 
 def run(repo, story, branch, checkout, title, body, test_command, criteria, seconds=None) -> dict:
@@ -169,7 +313,10 @@ def run(repo, story, branch, checkout, title, body, test_command, criteria, seco
         raise GateReadError("input_invalid", "title and body are required")
     if not isinstance(criteria, list) or not all(isinstance(c, dict) and isinstance(c.get("id"), str) for c in criteria) or len({c["id"] for c in criteria}) != len(criteria):
         raise GateReadError("input_invalid", "criteria must be a list of {id, command or evidence}, each id once")
-    if any(p.search(f"{title}\n{body}\n{json.dumps(criteria)}\n{json.dumps(test_command)}") for p in _SECRETS):
+    if _OWN_MARK.search(body):
+        raise GateReadError("input_invalid", "body may not hold a fleet record or the marks of a self-check; the tool adds its own")
+    words = [w for c in criteria for v in c.values() for w in (v if isinstance(v, list) else [v]) if isinstance(w, str)]
+    if _has_secret(title, body, *words, *(w for w in (test_command if isinstance(test_command, list) else []) if isinstance(w, str))):
         raise GateReadError("secret_rejected", "The title, the body or a check holds text shaped like a secret.")
     seconds = TIMEOUT_SECONDS if seconds is None else seconds
     if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 < seconds <= 7200:
@@ -185,8 +332,9 @@ def run(repo, story, branch, checkout, title, body, test_command, criteria, seco
     asked = criteria_of(text(rec(read(f"/repos/{repo}/issues/{int(story)}")).get("body")))
     if not asked:
         raise GateReadError("story_without_criteria", f"Story #{int(story)} lists no acceptance criteria, so nothing can be checked against it.")
+    set_by_repo = _repo_test_command(repo, base)
     w = {"repo": repo, "story": int(story), "branch": branch, "head": head, "checkout": where, "local": _git(where, "rev-parse", "HEAD").strip(), "seconds": seconds,
-         "test_command": _command(test_command, "test_command"), "criteria": asked, "evidence": {c["id"]: c for c in criteria}, "shown": []}
+         "test_command": set_by_repo or _command(test_command, "test_command"), "repo_command": bool(set_by_repo), "ignored": _ignored(where), "criteria": asked, "evidence": {c["id"]: c for c in criteria}, "shown": []}
 
     failed = []
     for name in names:
@@ -194,7 +342,7 @@ def run(repo, story, branch, checkout, title, body, test_command, criteria, seco
         failed += [{"check": name, "problem": p[:4000]} for p in wrong]
         if wrong and name == "pushed":
             break  # What would be tested is not what would be reviewed.
-    about = {"head_sha": head, "checks": names}
+    about = {"head_sha": head, "checks": names, "isolated": bool(_alone())}
     if failed:
         return {"passed": False, "opened": False, **about, "failed": failed}
     # Tests may take long and may write files: the result is for this commit only.
@@ -206,12 +354,12 @@ def run(repo, story, branch, checkout, title, body, test_command, criteria, seco
     result = _result(w, names)
     if open_now:
         number, said = int(open_now[0]["number"]), text(open_now[0].get("body"))
-        kept = re.sub(rf"\n*{re.escape(START)}.*?{re.escape(END)}", "", said, flags=re.DOTALL).rstrip()
-        _write("PATCH", f"/repos/{repo}/pulls/{number}", {"body": f"{kept}\n\n{result}"})
-        return {"passed": True, "opened": False, "updated": True, "pr": number, **about}
-    closes = "" if re.search(rf"\bcloses #{int(story)}\b", body, re.IGNORECASE) else f"Closes #{int(story)}\n\n"
-    clean = body.replace(START, "").replace(END, "").rstrip()
-    made = _write("POST", f"/repos/{repo}/pulls", {"title": title, "head": f"{owner}:{branch}", "base": base, "draft": True, "body": f"{closes}{clean}\n\n{result}"})
+        if text(rec(open_now[0].get("base")).get("ref")) != base or int(story) not in stories_of(said, repo):
+            raise GateReadError("other_pull_request", f"Pull request #{number} is open from this branch, but not into {base} for story #{int(story)}.")
+        _send("PATCH", f"/repos/{repo}/pulls/{number}", {"body": f"{_without_result(said)}\n\n{result}"})
+        return {"passed": True, "opened": False, "updated": True, "pr": number, **about, "note": "Only the result was replaced; title and body were not used."}
+    closes = "" if int(story) in stories_of(body, repo) else f"Closes #{int(story)}\n\n"
+    made = _send("POST", f"/repos/{repo}/pulls", {"title": title, "head": f"{owner}:{branch}", "base": base, "draft": True, "body": f"{closes}{body.rstrip()}\n\n{result}"})
     if not is_int(made.get("number")):
         raise GateReadError("pull_request_not_opened", "GitHub's answer names no pull request; look whether it exists before trying again")
     return {"passed": True, "opened": True, "pr": int(made["number"]), **about}

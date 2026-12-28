@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -134,7 +135,7 @@ class SelfCheckTest(unittest.TestCase):
         self.assertIn(f"Cody's check passed on `{head}`", sent["body"])
         self.assertRegex(sent["body"], r"\| AC1 \| passed \| `.*add\(1, 1\) == 2`")
         self.assertIn("| AC2 | not run (doc) | README.md, section Add |", sent["body"])
-        record = read_marker(sent["body"].replace(open_checked.END, ""), "fleet-self-check")
+        record = read_marker(sent["body"], "fleet-self-check")
         self.assertEqual((record["head_sha"], record["story"], record["criteria"]), (head, STORY, ["AC1", "AC2"]))
 
     def test_an_unmet_or_unchecked_criterion_opens_no_pull_request(self):
@@ -167,7 +168,7 @@ class SelfCheckTest(unittest.TestCase):
         for owner, passed in (("agent", True), ("dale", False)):
             rule = f"<!-- rule-owner: {owner} -->\n# R\n\nsix\n"
             path = f"/repos/{REPO}/contents/process/r.md?ref="
-            got, writes = self.check(head, changed=[{"filename": "process/r.md", "status": "modified"}], contents={path + "a" * 40: said(rule), path + "main": said(rule), path + head: said(rule.replace("six", "ten")), f"/repos/{REPO}/contents/process?ref={head}": [{"name": "r.md", "type": "file"}]})
+            got, writes = self.check(head, changed=[{"filename": "process/r.md", "status": "modified"}], contents={path + "a" * 40: said(rule), path + "main": said(rule), f"/repos/{REPO}/contents/docs/RULE_OWNERS.md?ref=main": said("markers"), path + head: said(rule.replace("six", "ten")), f"/repos/{REPO}/contents/process?ref={head}": [{"name": "r.md", "type": "file"}]})
             self.assertEqual((got["passed"], len(writes)), (passed, int(passed)), owner)
 
     def test_the_tests_never_see_the_run_token(self):
@@ -178,17 +179,61 @@ class SelfCheckTest(unittest.TestCase):
         leak = "gh" + "p_" + "a" * 36
         got, _ = self.check(head, test_command=[sys.executable, "-c", f"print('gh' + 'p_' + 'a' * 36); raise SystemExit(1)"])
         self.assertNotIn(leak, json.dumps(got))
-        self.assertEqual(self.check(head, body=leak)[0]["error"], "secret_rejected")
+        for where in ({"body": leak}, {"criteria": [AC1, {"id": "AC2", "evidence": f"see:\n{leak}"}]}, {"test_command": ["sh", "-c", f"x\t{leak}"]}):
+            self.assertEqual(self.check(head, **where)[0]["error"], "secret_rejected")
+        key = "import sys; print('-----BEGIN PRIVATE' + ' KEY-----'); [print('KEY' + 'BODY', n) for n in range(400)]; sys.exit(1)"
+        self.assertNotIn("KEYBODY", json.dumps(self.check(head, test_command=[sys.executable, "-c", key])[0]))
+
+    @unittest.skipUnless(open_checked._alone(), "this machine allows no process space of its own")
+    def test_the_tests_cannot_read_the_token_from_another_process(self):
+        look = "import glob; print([p for p in glob.glob('/proc/[0-9]*/environ') if b'" + TOKEN + "' in open(p, 'rb').read()]); raise SystemExit(1)"
+        got, _ = self.check(self.commit(RIGHT), test_command=[sys.executable, "-c", look])
+        self.assertTrue(got["isolated"])
+        self.assertIn("\n[]", got["failed"][0]["problem"])
+
+    def test_what_git_does_not_show_is_seen(self):
+        self.git("config", "status.showUntrackedFiles", "no")
+        head = self.commit(RIGHT)
+        (self.work / "extra.py").write_text("x", encoding="utf-8")
+        self.assertEqual(self.check(head)[0]["failed"][0]["check"], "pushed")
+        (self.work / "extra.py").unlink()
+        self.git("update-index", "--skip-worktree", "add.py")
+        self.assertIn("skip-worktree", self.check(head)[0]["failed"][0]["problem"])
+        self.git("update-index", "--no-skip-worktree", "add.py")
+        (self.work / ".git" / "info" / "exclude").write_text("local.py\n", encoding="utf-8")
+        (self.work / "local.py").write_text("x", encoding="utf-8")
+        _, writes = self.check(head)
+        self.assertIn("ignored by git, so not in this branch: local.py", writes[0][2]["body"])
+
+    def test_the_repos_own_test_command_wins(self):
+        import base64
+        head = self.commit(WRONG)
+        said = f'test_command: "{sys.executable} -B -m unittest test_add"\n'
+        contents = {f"/repos/{REPO}/contents/sdlc.yaml?ref=main": {"content": base64.b64encode(said.encode()).decode()}}
+        got, writes = self.check(head, contents=contents, test_command=["true"], criteria=[{"id": "AC1", "command": ["true"]}, AC2])
+        self.assertEqual(([f["check"] for f in got["failed"]], writes), (["tests"], []))
+        _, writes = self.check(self.commit(RIGHT))
+        self.assertIn("named by Cody, because `sdlc.yaml` sets no `test_command`", writes[0][2]["body"])
+
+    def test_the_text_cannot_carry_a_result_of_its_own(self):
+        head = self.commit(RIGHT)
+        for body in ('<!-- fleet-self-check {"v":1} -->', "<!-- self-check:start -->", "<!--  Fleet-verdict {} -->"):
+            self.assertEqual(self.check(head, body=body)[0]["error"], "input_invalid")
 
     def test_a_test_that_hangs_is_stopped_with_what_it_started(self):
         got, writes = self.check(self.commit(RIGHT), test_command=["sh", "-c", "sleep 60 & sleep 60"], timeout_seconds=0.5)
         self.assertIn("stopped after 0.5 s", got["failed"][0]["problem"])
+        if open_checked._alone():
+            late = self.work.parent / f"{self.work.name}-late"
+            self.check(self.commit(RIGHT), test_command=["sh", "-c", f"setsid sh -c 'sleep 1; touch {late}' & exit 1"])
+            time.sleep(1.5)
+            self.assertFalse(late.exists(), "nothing the tests started goes on")
         self.assertEqual(writes, [])
 
     def test_a_fix_round_replaces_the_result_on_the_open_pull_request(self):
         first, writes = self.check(self.commit(RIGHT))
         old = writes[0][2]["body"]
-        pulls = [{"number": 7, "body": old + "\n\nA note below.", "head": {"ref": "story-41", "repo": {"full_name": REPO}}}, {"number": 8, "body": "", "head": {"ref": "story-41", "repo": {"full_name": "stranger/widget"}}}]
+        pulls = [{"number": 7, "body": old + "\n\nA note below.", "base": {"ref": "main"}, "head": {"ref": "story-41", "repo": {"full_name": REPO}}}, {"number": 8, "body": "", "head": {"ref": "story-41", "repo": {"full_name": "stranger/widget"}}}]
         head = self.commit(RIGHT + "\n")
         got, writes = self.check(head, pulls=pulls)
         self.assertEqual((got["passed"], got["opened"], got["updated"], got["pr"]), (True, False, True, 7))
@@ -196,6 +241,10 @@ class SelfCheckTest(unittest.TestCase):
         self.assertEqual((method, path), ("PATCH", f"/repos/{REPO}/pulls/7"))
         self.assertEqual((sent["body"].count("## Self-check"), first["head_sha"] in sent["body"], head in sent["body"]), (1, False, True))
         self.assertIn("A note below.", sent["body"])
+        self.assertEqual(read_marker(sent["body"], "fleet-self-check")["head_sha"], head)
+        for wrong in ({"body": "Closes #99"}, {"base": {"ref": "release"}}):
+            got, writes = self.check(head, pulls=[{**pulls[0], **wrong}])
+            self.assertEqual((got["error"], writes), ("other_pull_request", []))
 
     def test_the_checks_come_from_codys_rule_sheet(self):
         self.assertEqual(open_checked.checks_on_sheet(), ["pushed", "tests", "criteria", "rules"])
@@ -203,13 +252,29 @@ class SelfCheckTest(unittest.TestCase):
         head = self.commit(WRONG)
         with tempfile.TemporaryDirectory() as folder:
             other = Path(folder) / "sheet.md"
-            for said, want in ((sheet.replace("- `tests`: ", "- `lint`: "), "rule_sheet_unusable"), ("# nothing", "rule_sheet_unusable")):
+            for said, want in ((sheet.replace("- `tests`: ", new), "rule_sheet_unusable") for new in ("- `lint`: ", "- `tests` : ", "- `lint_all`: ", "  also ")):
                 other.write_text(said, encoding="utf-8")
                 with mock.patch.object(open_checked, "SHEET", other):
                     self.assertEqual(self.check(head)[0]["error"], want)
 
     def test_a_story_without_criteria_stops(self):
         self.assertEqual(self.check(self.commit(RIGHT), story="just do it")[0]["error"], "story_without_criteria")
+
+    def test_no_criterion_is_missed_without_a_word(self):
+        two = "acceptance_criteria:\n  - id: AC1\n    verify: unit\n{}\n  - id: AC2\n    verify: e2e\nlenses:\n"
+        both = {"AC1": "unit", "AC2": "e2e"}
+        for name, body in {"Windows line ends": two.format("").replace("\n", "\r\n"), "a comment": two.format("# more"), "a note in it": two.format("    then: |\n      verify: manual by eye"),
+                           "more keys": two.format("    evidence: x # y"), "wide": two.replace("  - id", "  -   id").replace("    verify", "      verify").format(""), "no indent": two.replace("  - id", "- id").replace("    verify", "  verify").format("")}.items():
+            with self.subTest(name):
+                self.assertEqual(open_checked.criteria_of(body), both)
+        for name, body in {"id not first is fine only when read": "acceptance_criteria:\n  - id: AC1\n    verify: unit\n  - {id: AC2, verify: e2e}\n", "tab": two.format("").replace("  - id: AC2", "\t- id: AC2"), "same id": two.format("").replace("AC2", "AC1"),
+                           "two ways": two.format("").replace("e2e", "manual, e2e"), "no way": two.format("").replace("    verify: e2e\n", ""), "template": two.format("").replace("e2e", '"<unit | manual>"'), "one line": "acceptance_criteria: [a, b]\n",
+                           "the list has more": two.format("") + "\n## Acceptance criteria\n\n- **AC1.** x\n- **AC2.** y\n- **AC3.** z\n", "a list item without an id": "## Acceptance criteria\n\n- **AC1.** x\n- it is fast\n"}.items():
+            with self.subTest(name), self.assertRaises(open_checked.GateReadError):
+                open_checked.criteria_of(body)
+        self.assertEqual(open_checked.criteria_of("acceptance_criteria:\n  - given: x\n    id: AC1\n    verify: doc\n"), {"AC1": "doc"})
+        listed = "## Acceptance criteria\n\n- [ ] **AC1.** a\n1. **AC-2 (speed).** b *(verify: e2e)*\n**AC3a:** c\n\n## Notes\n\n- not one\n"
+        self.assertEqual(open_checked.criteria_of(listed), {"AC1": "", "AC-2": "e2e", "AC3a": ""})
 
     def test_criteria_in_either_form(self):
         self.assertEqual(open_checked.criteria_of(STORY_BODY), {"AC1": "unit", "AC2": "doc"})
