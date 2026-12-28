@@ -596,7 +596,7 @@ less than guaranteeing that parallel workers cannot invent divergent names for t
 ## epic-map.md: Showing it on the epic issue [agent]
 
 On a factory Archie hands the map over on the epic (`plan_ops_hand_over_map`), and Flo saves it at
-`docs/epic-maps/epic-<number>.json` (`.yaml` for an `epic-map-v1`) through a pull request that Rev reviews
+`docs/epic-maps/epic-<number>.json` (`.yaml` for an `epic-map-v1`) through a pull request, reviewed like any other
 (`flow_ops_save_map`). After the merge she shows it with `flow_ops_show_map`: a comment with the table, a diagram that
 GitHub draws, and a link to the file at that commit. No SVG or table is committed there. The same tool keeps the label
 true and takes an approval of an earlier version off.
