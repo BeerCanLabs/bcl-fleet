@@ -1199,7 +1199,7 @@ round 3. Where `main` at `10f0172` answered `{"deployFreeze":false}`, `[]`, 404 
 again at round 1. After the restart, the second request, size-checked and then started, answered 200 with status
 `waiting` and the reason "product is in deploy freeze; small work waits"; after the freeze was cleared, it started.
 The same held on a portal pointed at a local factory fake, with factory sign-in. The deploy freezes are kept in
-`deploy-freezes.json`, the small-work requests in `small-work.json` and the review rounds in `review-rounds.json`, all in
+`deploy-freezes.json`, the small-work requests in `small-work/<id>.json` (since December 28, 2026; `small-work.json` holds the ones from before) and the review rounds in `review-rounds.json`, all in
 the data folder. When the data folder could not be written, setting a freeze, submitting a small-work request or starting
 a review round answered 500 and nothing changed in memory. A kept file that cannot be read stops the portal at start
 with exit code 1 and one plain message naming the file, and the file is left unchanged. A portal started without a data

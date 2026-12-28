@@ -38,7 +38,9 @@ export interface GateInput {
   priorOpenQuestions?: OpenQuestion[];
   prBody: string;
   ciGreen: boolean;
+  /** The story's failed attempts so far, of every kind (countAttempts). */
   sendBacks: number;
+  /** review.max_retry_loops: the failed attempt with this number stops the story. */
   maxRetryLoops: number;
 }
 
@@ -220,12 +222,8 @@ export function decideGate(input: GateInput): GateResult {
   let outcome: GateOutcome = 'approve';
 
   if (sendBackFindings.length > 0) {
-    if (sendBacks >= input.maxRetryLoops) {
-      outcome = 'close_rethink';
-    } else {
-      sendBacks += 1;
-      outcome = 'send_back';
-    }
+    sendBacks += 1;
+    outcome = sendBacks >= input.maxRetryLoops ? 'close_rethink' : 'send_back';
   } else if (!input.ciGreen) {
     outcome = 'send_back';
   }
@@ -272,8 +270,59 @@ export function blockStory(state: StoryState): StoryState {
   return { ...state, status: 'blocked' };
 }
 
-/** A person's comment on the blocked story's pull request wakes it and resets the round count. */
-export function onPrComment(state: StoryState, commenter: { human: boolean }): StoryState {
-  if (state.status !== 'blocked' || !commenter.human) return state;
+/** What failed: Rev sent it back, QA failed, or a review round ended without a verdict. All share one limit. */
+export type FailureKind = 'review' | 'qa' | 'juror';
+
+/** In time order. The same `id` counts once. `team` is a person who may write to the repo. `stop`: the story's stop was recorded. */
+export type AttemptEvent = { kind: FailureKind; id?: string } | { kind: 'comment'; team: boolean } | { kind: 'stop' };
+
+export interface Attempts {
+  failed_attempts: number;
+  limit: number;
+  by: Record<FailureKind, number>;
+  stopped: boolean;
+  /** Why the story stopped, for the comment on its pull request. */
+  why?: string;
+}
+
+const FAILURE_NAMES: Array<[FailureKind, string]> = [['review', 'review send-back'], ['qa', 'QA failure'], ['juror', 'juror error']];
+
+/**
+ * The one count of failed attempts a story has (process/review-loop.md, "When a story stops"). Python twin: `count` in
+ * skills/review/fleet_attempts.py. Before a story stops, no comment changes the count.
+ * When the product has raised its limit since a recorded stop, the story goes on with its count, and the team's next comment
+ * still restarts it until another attempt has failed.
+ */
+export function countAttempts(events: AttemptEvent[], limit: number): Attempts {
+  let by: Record<FailureKind, number> = { review: 0, qa: 0, juror: 0 };
+  let seen = new Set<string>();
+  const failed = () => by.review + by.qa + by.juror;
+  let recorded = false;
+  for (const event of events) {
+    if (event.kind === 'stop') recorded = failed() > 0; // One posted after the restart it came before says nothing new.
+    else if (event.kind === 'comment') {
+      if (event.team && (recorded || failed() >= limit)) {
+        recorded = false;
+        by = { review: 0, qa: 0, juror: 0 };
+        seen = new Set();
+      }
+    } else if (event.id === undefined || !seen.has(event.id)) {
+      if (event.id !== undefined) seen.add(event.id);
+      by[event.kind] += 1;
+      recorded = false;
+    }
+  }
+  const total = failed();
+  const stopped = total >= limit;
+  const parts = FAILURE_NAMES.map(([kind, name]) => `${by[kind]} ${name}${by[kind] === 1 ? '' : 's'}`).join(', ');
+  return {
+    failed_attempts: total, limit, by, stopped,
+    ...(stopped ? { why: `Stopped after ${total} failed attempts (limit ${limit}): ${parts}. A comment from someone on the team starts it again with a fresh count.` } : {}),
+  };
+}
+
+/** A comment from someone on the team on the blocked story's pull request wakes it and resets the count. */
+export function onPrComment(state: StoryState, commenter: { human: boolean; team: boolean }): StoryState {
+  if (state.status !== 'blocked' || !commenter.human || !commenter.team) return state;
   return { ...state, status: 'active', rounds: 0, sendBacks: 0 };
 }

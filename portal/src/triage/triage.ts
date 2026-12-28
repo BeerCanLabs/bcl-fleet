@@ -17,8 +17,6 @@ const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
  * many single-story requests may be in the backlog (process/small-work.md).
  */
 export const MAX_UNSIZED_PER_PERSON = 200;
-/** The same for the requests agents submitted for one product. */
-export const MAX_UNSIZED_FROM_AGENTS = 1_000;
 
 export interface SmallWorkInput {
   repo?: unknown;
@@ -102,10 +100,8 @@ export async function submitSmallWork(deps: TriageDeps, input: SmallWorkInput): 
   if (body !== undefined) request.body = body;
   if (deps.submittedBy) request.submittedBy = deps.submittedBy;
   // Counted just before it is stored, so requests that arrive together are counted too.
-  const unsized = deps.store.countUnsized((r) => (deps.submittedBy ? r.submittedBy === deps.submittedBy : !r.submittedBy && r.productId === resolved.productId));
-  const most = deps.submittedBy ? MAX_UNSIZED_PER_PERSON : MAX_UNSIZED_FROM_AGENTS;
-  if (unsized >= most) {
-    throw new SmallWorkError('small_work_full', [`${deps.submittedBy ? 'You have' : 'This product has'} ${unsized} requests that Archie has not sized yet, the most there can be. Try again later, when he has sized some of them.`]);
+  if (deps.submittedBy && deps.store.countUnsized(deps.submittedBy) >= MAX_UNSIZED_PER_PERSON) {
+    throw new SmallWorkError('small_work_full', [`You have ${MAX_UNSIZED_PER_PERSON} requests that nobody has sized yet, the most there can be. Try again later, when some of them are sized.`]);
   }
   return deps.store.put(request);
 }

@@ -76,7 +76,8 @@ async function setup(o: Fake, extra: { attempts?: StartAttempts; expired?: boole
   const registry = new InMemoryProductRegistry();
   const product = await registry.register({ name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'user:pat.po', pm: 'user:pat.po' }, 10) as Product;
   const attempts = extra.attempts ?? new StartAttempts();
-  const common = { factoryUrl: f.url, sessions, timeoutMs: 150, findInstalled: false, now: () => clock.now, startAttempts: attempts };
+  // Short only where an answer is to come too late; elsewhere a busy machine must not look like a silent factory.
+  const common = { factoryUrl: f.url, sessions, timeoutMs: o.answers === 'late' ? 150 : 10_000, findInstalled: false, now: () => clock.now, startAttempts: attempts };
   const flow = new FactoryFlowRunner({ ...common, flowAgentId: 'acme-flow', registry });
   const archie = new FactoryArchieRunner({
     ...common, archieAgentId: 'acme-archie',

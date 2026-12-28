@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { DEFAULTS, resolveConfig } from '../src/config/schema.ts';
+import { DEFAULTS, resolveConfig, validateConfig } from '../src/config/schema.ts';
 import { gateQaResult } from '../src/qa/gate.ts';
+import { countAttempts } from '../src/review/loop.ts';
 import { checkQaResult, type QaResult } from '../src/qa/result.ts';
 
 const EXAMPLES = new URL('../../harness/schemas/examples/', import.meta.url);
@@ -35,7 +36,6 @@ test('Flo sends a failing result back to Cody with the failing criteria listed',
   assert.deepEqual(decision.failing_criteria.map((c) => c.id), ['AC2']);
   assert.match(decision.failing_criteria[0]?.criterion ?? '', /failing QA result/);
   assert.equal(decision.failing_criteria[0]?.evidence[0]?.summary, 'AC2 failed: failing criteria were not listed');
-  assert.equal(decision.counts_toward_send_back_limit, null);
 });
 
 test('a missing, invalid, or stale result does not move the story to review', () => {
@@ -55,16 +55,23 @@ test('overall must agree with the criterion results', () => {
   assert.equal(gateQaResult({ result: mismatch }).action, 'hold');
 });
 
-test('open QA tunables stay unset and a decided send-back flag is reported, not invented', () => {
+test('open QA tunables stay unset, and a stored value of the retired one is ignored', () => {
   assert.equal(DEFAULTS.qa.relative_to_review, null);
-  assert.equal(DEFAULTS.qa.failure_counts_toward_send_back_limit, null);
   assert.equal(DEFAULTS.qa.model_tier, null);
-  const counted = gateQaResult({
-    result: fail(),
-    config: resolveConfig({ qa: { failure_counts_toward_send_back_limit: true } }),
-  });
-  assert.equal(counted.action, 'send-back-to-cody');
-  if (counted.action === 'send-back-to-cody') assert.equal(counted.counts_toward_send_back_limit, true);
+  const stored = resolveConfig({ qa: { failure_counts_toward_send_back_limit: false } } as never);
+  assert.deepEqual(validateConfig(stored), []);
+  assert.deepEqual(stored, DEFAULTS);
+});
+
+test('a QA failure is one of the story\'s failed attempts, and the last one stops the story', () => {
+  const qa = (n: number) => countAttempts(Array.from({ length: n }, () => ({ kind: 'qa' as const })), DEFAULTS.review.max_retry_loops);
+  const fourth = gateQaResult({ result: fail(), attempts: qa(4) });
+  assert.deepEqual(fourth.action === 'send-back-to-cody' && [fourth.failed_attempts, fourth.limit], [4, 5]);
+  const fifth = gateQaResult({ result: fail(), attempts: qa(5) });
+  assert.equal(fifth.action, 'stop-story');
+  if (fifth.action === 'stop-story') assert.match(fifth.why ?? '', /^Stopped after 5 failed attempts \(limit 5\): 0 review send-backs, 5 QA failures, 0 juror errors\./);
+  const late = gateQaResult({ result: pass(), attempts: qa(5) });
+  assert.deepEqual(late.action === 'hold' && late.reason, 'story_stopped');
 });
 
 test('a qa-result that contains a secret-shaped value is rejected', () => {

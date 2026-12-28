@@ -27,8 +27,7 @@ def instructions(arguments: dict, context: dict) -> str:
 
 
 def qa_gate_tool(arguments: dict, context: dict) -> str:
-    counts = arguments.get("failure_counts_toward_send_back_limit")
-    return answer(qa_gate.run, arguments.get("result"), counts if isinstance(counts, bool) else None, dry=is_dry(arguments, context))
+    return answer(qa_gate.run, arguments.get("result"), arguments.get("max_retry_loops"), dry=is_dry(arguments, context))
 
 
 def tools() -> list[dict]:
@@ -41,12 +40,12 @@ def tools() -> list[dict]:
         },
         {
             "name": "qa_result_gate",
-            "description": "Gates one qa-result: checks it against the contract and against the pull request's current head, read from GitHub. Returns move-to-review, send-back-to-cody with the failing criteria, or hold when the result is missing, invalid or for another head.",
+            "description": "Gates one qa-result: checks it against the contract and against the pull request's current head, read from GitHub. Returns move-to-review, send-back-to-cody with the failing criteria, stop-story when that failure was the story's last attempt, or hold when the result is missing, invalid or for another head, or the story has stopped. On a failure Flo posts comment on the pull request unchanged: its last line is the record the count reads.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "result": {"type": "object", "description": "The qa-result, exactly as Tessa returned it."},
-                    "failure_counts_toward_send_back_limit": {"type": "boolean", "description": "The product's qa.failure_counts_toward_send_back_limit. Leave out while it is unset."},
+                    "max_retry_loops": {"type": "integer", "minimum": 1, "maximum": 10, "description": "The product's review.max_retry_loops: how many failed attempts stop a story (default 5)."},
                     "dryRun": {"type": "boolean"},
                 },
                 "required": ["result"],

@@ -310,9 +310,6 @@ const GITHUB_ORG_RE = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 /** The largest request body the portal reads. */
 const MAX_BODY_BYTES = 512_000;
 
-/** Who sent a body that does not say its size, so that the size is counted once it is read. */
-const uncounted = new WeakMap<IncomingMessage, (bytes: number) => void>();
-
 async function rawBody(req: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -324,7 +321,6 @@ async function rawBody(req: IncomingMessage): Promise<string> {
     if (size > MAX_BODY_BYTES) { tooLarge = true; chunks.length = 0; continue; }
     chunks.push(c as Buffer);
   }
-  uncounted.get(req)?.(size);
   if (tooLarge) throw new RequestBodyTooLargeError();
   return chunks.length ? Buffer.concat(chunks).toString('utf8') : '';
 }
@@ -1250,15 +1246,19 @@ export function createPortal(deps: PortalDeps) {
     deps.log?.(errorEntry(err, { id: requestIds.get(req) ?? '', method: req.method ?? '', route: routes.get(req) ?? '' }));
   const fairUse = deps.fairUse === undefined ? new FairUse() : deps.fairUse;
   /** Counts a request against its sender's fair use, or throws TooManyRequestsError. */
-  const countUse = (req: IncomingMessage, who: User): void => {
+  const countUse = (req: IncomingMessage, res: ServerResponse, who: User): void => {
     if (!fairUse) return;
-    fairUse.take(who, 'requests');
-    if (req.method === 'GET' || req.method === 'HEAD') return;
-    fairUse.take(who, 'changes');
-    const says = Number(req.headers['content-length']);
-    // A body over the portal's limit is thrown away, so no more than the limit counts.
-    if (Number.isFinite(says)) fairUse.take(who, 'bytes', Math.min(says, MAX_BODY_BYTES));
-    else { fairUse.take(who, 'bytes'); uncounted.set(req, (bytes) => fairUse.spend(who, 'bytes', Math.min(bytes, MAX_BODY_BYTES))); }
+    if (req.method === 'GET' || req.method === 'HEAD') return fairUse.take(who, { requests: 1 });
+    // A body over the portal's limit is thrown away, so no more than the limit counts. One that is sent in pieces does not
+    // say its size: the most it can be is counted first, and what it was not is given back at the end.
+    const pieces = req.headers['transfer-encoding'] !== undefined;
+    const bytes = pieces ? MAX_BODY_BYTES : Math.min(Number(req.headers['content-length'] ?? 0) || 0, MAX_BODY_BYTES);
+    fairUse.take(who, { requests: 1, changes: 1, bytes });
+    if (!pieces) return;
+    let read = 0;
+    const push = req.push.bind(req);
+    req.push = (chunk: Buffer | null, encoding?: BufferEncoding) => { read += chunk?.length ?? 0; return push(chunk, encoding); };
+    res.once('close', () => fairUse.giveBack(who, 'bytes', Math.max(0, MAX_BODY_BYTES - read)));
   };
   const setupLimitMs = deps.setupLimitMs ?? SETUP_LIMIT_MS;
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
@@ -1324,7 +1324,7 @@ export function createPortal(deps: PortalDeps) {
       }
       if (rule.access !== 'public' && (session || agent)) {
         try {
-          countUse(req, session ? { kind: 'person', id: session.principal } : { kind: 'agent', id: String(agent) });
+          countUse(req, res, session ? { kind: 'person', id: session.principal } : { kind: 'agent', id: String(agent) });
         } catch (err) {
           if (!(err instanceof TooManyRequestsError)) throw err;
           const wait = { 'retry-after': String(err.retryAfter), 'cache-control': 'no-store' };

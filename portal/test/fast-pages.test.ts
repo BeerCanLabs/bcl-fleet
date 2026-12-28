@@ -241,6 +241,7 @@ test('approvals taken from an older record stay while other processes change the
   store.putItem('b', 'x', 1);
   store.offer('a', OLD(1), []);
   store.offer('a', OLD(1), []); // the record was read again
+  assert.throws(() => store.offer('a', { items: [{ productId: 'a', id: 'epic-2', version: 0 }], approvals: {} }, []), /item_invalid/); // it was damaged for a while
   new FileApprovalStore(dir).putItem('b', 'x', 2);
   assert.equal(store.getItem('b', 'x')!.version, 2);
   assert.equal(store.exportProduct('a').approvals['epic-1']!.length, 1);
@@ -262,6 +263,11 @@ test('an epic approval that is refused does not lose the approvals an older reco
   const g = new GroomingWorkspace({ approvals, dataDir: dir });
   assert.throws(() => g.approveEpic({ productId: 'shop', epicNumber: 1, actor: PAT, shown: { epic: 99 } }), /item_version_conflict/);
   assert.equal(approvals.exportProduct('shop').approvals['epic-1']!.length, 1);
+  // Nor one that another portal on the folder stored in the meantime.
+  approvals.putItem('shop', 'note-1', 1);
+  new FileApprovalStore(dir).record('shop', 'epic-1', { memberId: PAT, version: 1 }, [{ id: PAT, role: 'product_owner' }], ['product_owner']);
+  assert.throws(() => g.approveEpic({ productId: 'shop', epicNumber: 1, actor: PAT, shown: { epic: 99 } }), /item_version_conflict/);
+  assert.equal(new FileApprovalStore(dir).exportProduct('shop').approvals['epic-1']!.length, 2);
 }));
 
 test('an approval that waited for the lock is judged by the team as it is then', inFolder(async (dir) => {

@@ -4,13 +4,13 @@ import { pathToFileURL } from 'node:url';
 import { runTessa, type TessaRunInput, type TessaRunOutput } from './tessa.ts';
 
 export interface FlowGateDecision {
-  action: 'move-to-review' | 'send-back-to-cody' | 'hold';
+  action: 'move-to-review' | 'send-back-to-cody' | 'stop-story' | 'hold';
   story?: number;
   repo?: string;
   pr?: number;
   head_sha?: string;
   failing_criteria?: Array<{ id: string; criterion: string }>;
-  counts_toward_send_back_limit?: boolean | null;
+  failed_attempts?: number;
   reason?: string;
   errors?: string[];
 }

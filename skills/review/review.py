@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import fleet_attempts
 import pin_check
 import portal_record
 from fleet_epic import changed_sections, sections
@@ -75,6 +76,11 @@ def record_epic(arguments: dict, context: dict) -> str:
     return answer(portal_record.record, *values, dry=is_dry(arguments, context), plan=dict(zip(("product_id", "repo", "epic"), values)))
 
 
+def attempts_tool(arguments: dict, context: dict) -> str:
+    repo, pr = arguments.get("repo"), arguments.get("pr")
+    return answer(fleet_attempts.run, repo, pr, arguments.get("max_retry_loops"), dry=is_dry(arguments, context), plan={"repo": repo, "pr": pr})
+
+
 def tools() -> list[dict]:
     return [
         {
@@ -115,6 +121,21 @@ def tools() -> list[dict]:
                 "required": ["repo", "pr"],
             },
             "handler": pin_check_tool,
+        },
+        {
+            "name": "review_attempts",
+            "description": "Counts the story's failed attempts from the records on its pull requests: review send-backs, QA failures and juror errors share one limit. Returns failed_attempts, by kind, and stopped. When stopped is true start no juror; otherwise give failed_attempts to the tally tools as prior_send_backs.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "repo": {"type": "string", "description": "owner/name"},
+                    "pr": {"type": "integer", "minimum": 1},
+                    "max_retry_loops": {"type": "integer", "minimum": 1, "maximum": 10, "description": "The product's review.max_retry_loops: how many failed attempts stop a story (default 5)."},
+                    "dryRun": {"type": "boolean"},
+                },
+                "required": ["repo", "pr"],
+            },
+            "handler": attempts_tool,
         },
         {
             "name": "review_record_epic",

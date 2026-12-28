@@ -114,5 +114,10 @@ export async function handleEpicReview(
     return { state: next, decision: { action: 'pass_to_approval', result, record: result.review } };
   }
   next.requested_for = null;
+  next.send_backs = result.send_backs;
+  if (result.outcome === 'review_error' && next.send_backs >= input.config.max_retry_loops) {
+    next.held_for_human = true;
+    return { state: next, decision: { action: 'needs_human', result } };
+  }
   return { state: next, decision: { action: 'review_error', result } };
 }

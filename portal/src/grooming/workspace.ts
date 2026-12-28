@@ -214,6 +214,7 @@ export class GroomingWorkspace {
    */
   private keepingApprovalsOnFailure<T>(productId: string, change: () => T): T {
     this.load(productId); // so that what its record brings in is part of what is put back
+    if (this.approvals instanceof FileApprovalStore) this.approvals.refreshFromDisk({ compare: true }); // and what another process stored
     const before = this.approvals.exportProduct(productId);
     try {
       return change();
