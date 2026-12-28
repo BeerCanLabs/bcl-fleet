@@ -537,8 +537,7 @@ Thanos once**, with the product, environment, commit, pull request, reason and b
   The secret can start Thanos and do nothing else. It is kept twice: in the cloud's secret store for the job, and in the factory
   for the hook. Only its name is recorded. It is never sent, logged or given to a program as an argument, and the job that runs
   repository code never has it. Store it without a line break at the end: the factory may drop one that the job keeps, and then
-  the signatures differ. On the factory its name is in capitals, for example `THANOS_WAKE_SECRET`; the job's copy may have
-  another name.
+  the signatures differ. On the factory its name is `DEPLOY_HOOK_SECRET`; the job's copy may have another name.
 - One failure of one build starts him once. On AWS a deploy job that is run again for the same image does not start him again,
   and its log says so.
 - **On an installed fleet** the install gives Thanos this webhook, with `DEPLOY_HOOK_SECRET` as the name of its secret. A person
@@ -550,7 +549,7 @@ Thanos once**, with the product, environment, commit, pull request, reason and b
   4. Have the CI/CD job created again with the three flags above; `--wake-secret` is the name from step 3.
 - `factory fleet status` and fleet setup in the portal say whether steps 1 and 2 are done. A factory from before webhooks for
   such agents cannot do this: the install says so and goes on ([it/install-path.md](it/install-path.md), "Thanos's deploy hook").
-- Without these three, a failed deploy starts nobody. It is still recorded, and posted on the pull request, and
+- Without the three `--wake-…` flags, a failed deploy starts nobody. It is still recorded, and posted on the pull request, and
   `cicd --create` and the job's log say what is missing.
 - A deploy tool that dies counts too, and so does a failure before it runs: a download, the product records, the sign-in to the image store, and an
   image that does not build after a merge. A pull request that does not build is its author's to fix, so it starts nobody.

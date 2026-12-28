@@ -18,7 +18,7 @@ async function one(t: FactoryTransport, id: string, secretRef: string, write: bo
   const url = `/api/v1/agents/${encodeURIComponent(id)}/settings`;
   if (write) t.forget?.();
   const live = await t.request('GET', url);
-  if (live.status !== 200) return say('unknown', live.status === 404 ? 'the agent is not on the factory yet' : `its settings could not be read (HTTP ${live.status}); run the command again`);
+  if (live.status !== 200) return say('unknown', live.status === 404 ? 'the agent is not on the factory yet' : [401, 403].includes(live.status) ? `you may not read its settings (HTTP ${live.status}); a factory admin runs factory fleet status` : `its settings could not be read (HTTP ${live.status}); run the command again`);
   let have = webhookSecretRef(live.body);
   if (have !== undefined && have !== secretRef) return say('other-trigger', `it has a webhook of its own, signed with ${have}, which this install did not set and leaves as it is. To use the fleet's, remove that one on the factory, then run factory fleet upgrade. ${WITHOUT}`);
   if (have === undefined) {
@@ -27,6 +27,7 @@ async function one(t: FactoryTransport, id: string, secretRef: string, write: bo
     const body = (put.body && typeof put.body === 'object' ? put.body : {}) as { error?: unknown; message?: unknown };
     if (put.status === 400 && /unknown setting/.test(String(body.message))) return say('factory-too-old', `this factory cannot give an agent a webhook yet. Update the factory, then run factory fleet upgrade. ${WITHOUT}`);
     if (put.status === 401 || put.status === 403) return say('not-allowed', `you may not let another system start an agent (HTTP ${put.status}). A factory admin, who holds policy.set, runs factory fleet upgrade. ${WITHOUT}`);
+    if (put.status === 422) return say('unknown', `the factory refused the webhook (HTTP 422): an agent that runs from a repository has its triggers there. ${WITHOUT}`);
     if (put.status !== 200) return say('unknown', `the factory did not set the webhook (HTTP ${put.status}); run factory fleet upgrade again. ${WITHOUT}`);
     have = webhookSecretRef(put.body);
     if (have !== secretRef) return say('unknown', `the factory answered but did not keep the webhook. ${WITHOUT}`);

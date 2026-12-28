@@ -481,8 +481,8 @@ name of the signing secret, never the secret.
 
 - **Set by install and upgrade,** as a change of its own after the agents are there. It needs `policy.set`, because it widens who
   can start him. A Thanos that is already installed gets it on the next upgrade, and one that has it is not written again.
-- **It never fails an install** and does not change the exit code. A factory that does not know the field, or a person who may
-  not set it, is said in the report, with who does what next. Until it works, a failed deploy is posted on the pull request.
+- **It never fails an install** and does not change the exit code. When the factory does not know the field or refuses it, the report says so and who does
+  what next. (A person without `policy.set` cannot install or upgrade a fleet at all, and is told so before anything is written.) Until it works, a failed deploy is posted on the pull request.
 - **A webhook that somebody else set on him stays.** The report names it.
 - **The secret is a person's to enter,** on his credentials page in the factory. The report, `factory fleet status` and fleet setup
   in the portal list the steps while it is missing. The install never asks for it, makes it or sees it.

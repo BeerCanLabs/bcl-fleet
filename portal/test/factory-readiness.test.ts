@@ -353,6 +353,16 @@ test('the setup data tells the fleet admin that run costs are not read from the 
   }, { PORTAL_FLEET_COMPANY: 'acme' });
 });
 
+test('the setup data says whether a failed deploy can start Thanos', async () => {
+  // This factory gives no settings, so nothing is claimed; what each answer means is in installer/test/deploy-hook.test.ts.
+  await run({}, (r) => {
+    const item = r.items['deploy-hook']!;
+    assert.equal(item.state, 'not-checked', item.detail);
+    assert.match(item.detail, /the settings of acme-thanos could not be read from the factory/);
+    assert.equal(item.label, 'A failed deploy starts Thanos');
+  }, { PORTAL_FLEET_COMPANY: 'acme' });
+});
+
 test('the setup data has each juror\'s model and price, and says when Rev may not start them', async () => {
   const prices = { 'eco-a': [0.1, 0.5], 'eco-b': [0.2, 0.8], 'eco-c': [0.3, 1.2], 'eco-d': [0.4, 1.6], big: [3, 9] } as const;
   const catalog: NonNullable<Opts['catalog']> = [{ name: 'model-economy' }, ...Object.entries(prices).map(([name, [inputPerMTok, outputPerMTok]]) => ({ name, provider: 'p', id: `p/${name}`, price: { inputPerMTok, outputPerMTok } }))];
