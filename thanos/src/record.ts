@@ -40,6 +40,8 @@ export interface EnvironmentRecord {
   updatedAt: string;
   /** Filled in from the infrastructure record when an environment is loaded (withNames); not part of the stored record. */
   names?: ResourceNames;
+  /** A preview on Google Cloud: the VPC connector of the product's main environment, which it uses too. Not part of the stored record. */
+  mainConnector?: string;
 }
 
 export type InfraStatus = 'applying' | 'ready' | 'failed' | 'destroying' | 'destroy-failed';

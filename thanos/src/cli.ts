@@ -15,6 +15,7 @@
 //   node thanos/cli.ts turn release --product <id> --pr <n> --sha <40 hex>      (QA has finished with this version)
 //   node thanos/cli.ts preview config --product <id> [--enable | --disable] [--max <n>] [--max-age-hours <n>]      (off by default)
 //   node thanos/cli.ts preview up --product <id> --pr <n> --sha <40 hex> [--build-dir <dir> | --image <image>] [--repo <owner/repo>] [--allow-real-cloud]
+//   node thanos/cli.ts preview sync --product <id> --repo <owner/repo> [--allow-real-cloud]      (a preview for each open pull request with a finished build; closed and aged ones are removed)
 //   node thanos/cli.ts preview list|down|sweep --product <id> [--pr <n>] [--repo <owner/repo>] [--allow-real-cloud]
 //   node thanos/cli.ts deployment --product <id> [--refresh]      (--refresh first reads the record a CI/CD job wrote)
 //   node thanos/cli.ts cicd --product <id> [--out <dir>] [--create [--repo <owner/repo>] [--branch <name>] [--allow-real-cloud] | --status] [on create: --github-app-id <id> --github-key-secret <secret> [--github-installation-id <id>]]
@@ -26,7 +27,7 @@
 import { rmSync, writeFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { awsBuildspec, awsImageBuildspec, gcpCloudBuild } from './cicd.ts';
+import { awsBuildspec, awsImageBuildspec, gcpCloudBuild, gcpPullBuild } from './cicd.ts';
 import { deploy, type DeployInput } from './deploy.ts';
 import { apply, checkCredential, destroy, loadEnvironment, plan } from './provision.ts';
 import { readiness } from './readiness.ts';
@@ -36,7 +37,7 @@ import { ciContext } from './ci-context.ts';
 import { BuildRefused, pushVerifiedImage, readBuild } from './handoff.ts';
 import { fetchDeployment, publishDeployment } from './publish.ts';
 import { assertNoOtherTurn, deployInTurn, turnStore } from './deploy-in-turn.ts';
-import { assertNoPreviews, listPreviews, previewDown, previewSettings, previewSweep, previewUp, pullClosed, setPreviewSettings } from './previews.ts';
+import { assertNoPreviews, listPreviews, previewDown, previewSettings, previewSweep, previewSync, previewUp, pullClosed, setPreviewSettings } from './previews.ts';
 import { onFactory } from '../../access/factory-addon.ts';
 import { openPortalState } from './portal-state.ts';
 import { assertMayCreate, pushSwitch, switchProblem, ThanosOff } from './switch.ts';
@@ -273,7 +274,14 @@ async function main(): Promise<number> {
       out(r);
       return r.failed.length ? 1 : 0;
     }
-    console.error('usage: node thanos/cli.ts preview config|up|list|down|sweep ...');
+    if (sub === 'sync') {
+      const r = await previewSync({ stateDir, env, allowRealCloud, repo: need('repo') });
+      const posted = [];
+      for (const d of r.created) posted.push({ pr: d.pr, ...await postDeployRecord(repo!, d.pr, d).catch((e: Error) => ({ posted: false, detail: 'not posted on the pull request: ' + e.message })) });
+      out({ ...r, posted });
+      return r.failed.length || r.created.some((d) => d.status !== 'deployed') ? 1 : 0;
+    }
+    console.error('usage: node thanos/cli.ts preview config|up|list|down|sweep|sync ...');
     return 2;
   }
   if (cmd === 'turn') {
@@ -303,7 +311,7 @@ async function main(): Promise<number> {
     await mkdir(dir, { recursive: true });
     const recordedJob = await readCicdJob(stateDir, env.product);
     const files = env.cloud === 'gcp'
-      ? { 'cloudbuild.yaml': gcpCloudBuild(env, undefined, flag('repo') ?? recordedJob?.repo, recordedJob?.githubApp, recordedJob?.wake) }
+      ? { ...((await previewSettings(stateDir, env.product)).enabled ? { 'cloudbuild-pr.yaml': gcpPullBuild(env) } : {}), 'cloudbuild.yaml': gcpCloudBuild(env, undefined, flag('repo') ?? recordedJob?.repo, recordedJob?.githubApp, recordedJob?.wake) }
       : { 'buildspec-build.yml': awsImageBuildspec(env), 'buildspec-deploy.yml': awsBuildspec(env, { repo: flag('repo') ?? recordedJob?.repo, branch: flag('branch') ?? recordedJob?.branch, wake: Boolean(recordedJob?.wake) }) };
     for (const [f, body] of Object.entries(files)) await writeFile(join(dir, f), body);
     const written = Object.keys(files).map((f) => join(dir, f));

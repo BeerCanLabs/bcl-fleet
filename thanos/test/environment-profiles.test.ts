@@ -154,7 +154,7 @@ test('a deploy behind the load balancer records the https address and drops the 
       };
       const r = await deploy({ stateDir: dir, env: e, sha, image: 'notes@sha256:1', ...real }, exec);
       assert.deepEqual([r.status, r.url], ['deployed', url]);
-      assert.deepEqual(JSON.parse(registered).containerDefinitions, [{ image: 'notes@sha256:1', environment: [] }]);
+      assert.deepEqual(JSON.parse(registered).containerDefinitions, [{ image: 'notes@sha256:1', environment: [{ name: 'BUILD_SHA', value: sha }] }]);
     }
     assert.deepEqual(asked, ['https://notes.example.com/health', 'https://earlier.example.com/health', 'http://203.0.113.50:8080/health']);
   } finally { globalThis.fetch = realFetch; }

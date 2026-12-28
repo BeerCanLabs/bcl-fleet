@@ -423,10 +423,17 @@ test data.
 **Google Cloud** has one job. It runs only for pushes to the configured branch, so everything it builds is merged, and
 its build may share a machine with the deploy role. It follows the same rules for the deploy tool (pinned copy,
 checksum, outside the checkout), for images and for downloads. State and the tool are on a volume, `/bcl`, not in
-`/workspace`, which is the Docker build context. Pull request versions are **not** deployed on Google Cloud. Doing so
-needs the same split: a second trigger with its own service account that may only write its output, with comment
-control on, and a deploy build that starts from Cloud Build's own record of the first. Do not add a pull request trigger
-to the existing job.
+`/workspace`, which is the Docker build context. It never runs for a pull request.
+
+Pull requests are built on Google Cloud only when previews are on (section 5b), by a job of their own that holds to the same
+rule. `cicd --create` makes it then, and removes its trigger when it runs after previews were turned off:
+
+- The trigger `<prefix>-pr` builds pull requests to the configured branch. One from an outside contributor waits for a comment
+  by someone with write access. Its commands are held by the trigger, not read from the repository.
+- It runs as the service account `<prefix>-pr`, which may write its own logs and push to the image store `<prefix>-pr`, and
+  nothing else. It has no secret and no deploy tool. Images there are deleted after 14 days.
+- Nothing it writes is believed. `preview up` asks Cloud Build for its record of a successful build by that trigger, of that
+  commit, for that pull request, and runs the image by the digest in the record.
 
 To renew a pinned image or program, change its digest or checksum in `thanos/src/cicd.ts` (the registry's
 `Docker-Content-Digest` for a tag; the publisher's checksum file for a download), then run `cicd --create` for each
@@ -635,20 +642,48 @@ App can say so, those whose pull request is closed; it exits 1 if any could not 
 itself when all places are taken. `destroy` refuses to remove the main environment while previews exist, because the
 list of them would go with it.
 
-**Who creates it.** Thanos, with his own credential, not the CI/CD deploy job: creating a stack needs permission to
-create roles, networks and databases, which the deploy job must not have. The image comes from the deploy job, which
+**Who creates it.** `preview up` or `preview sync`, with Thanos's own credential, not the CI/CD deploy job: creating a stack needs permission to
+create roles, networks and databases, which the deploy job must not have. On AWS the image comes from the deploy job, which
 stores every checked pull request build in the product's image store (section 4a) before it waits for its turn.
 `preview up` finds it there by commit and runs it by digest.
 
-**What works now, and what remains.** `preview config`, `up`, `down`, `list` and `sweep` work on the local fake and on
-AWS (AWS with stand-in tools only, not yet in a real account). Remaining:
+**On Google Cloud** a preview is the same stack with these differences:
 
-1. Nothing starts `preview up` or `preview sweep` by itself. The harness has to run `up` when a build finishes and
-   `sweep` on a schedule, at least hourly. **Until a scheduled sweep exists, a preview past its age keeps running.**
-2. With previews on, the deploy job still also deploys pull requests to the main test environment, in turns.
-3. Google Cloud is refused: pull requests are not built there yet (section 4a), and environments in one project share
-   the default VPC's private services connection, which has to hold the ranges of all of them.
-4. Tessa's run does not choose `pr-<number>` by itself; the caller passes `--environment`.
+- It uses the VPC connector and the private services connection of the product's main environment instead of its own. Previews
+  exist only while the main environment does.
+- Its database has a random ending in its name, because Google keeps the name of a deleted database for a while and a pull
+  request can get a preview twice.
+- Its app runs code nobody has approved, in the project's network. Its account may connect to its own database only. Other
+  databases of the project are in reach of the network and are protected by their passwords.
+- After it is removed, the image of the pull request stays for up to 14 days. The image store and the account of the build job
+  stay when previews are turned off; they cost next to nothing and may be deleted by hand.
+- It costs about **$0.02 an hour, $0.40 a day** while nobody uses it: one `db-f1-micro` database with 10 GB; Cloud Run costs
+  nothing when idle. This is an estimate from us-central1 list prices; check it against current prices.
+
+**One command keeps them right.** It needs no decision, so no agent:
+
+```sh
+node thanos/cli.ts preview sync --product <id> --repo <owner/repo> --allow-real-cloud
+```
+
+It removes the previews of closed pull requests and those past their age, then gives each open pull request that has a finished
+build its own, oldest first, while there are places, and posts each on its pull request. Running it again changes nothing.
+
+- A version whose deploy failed is not tried again; a new commit is. A preview that reached its age comes back only with a new
+  commit. With previews off, `sync` only removes.
+- When GitHub does not give the whole list of open pull requests, it stops and removes nothing, and it asks about each pull
+  request before it removes its preview. `preview sweep` still removes by age. A repository other than the CI/CD job's is refused.
+- It exits 1 when a preview could not be made or removed, or its deploy failed.
+- On a machine without the earlier records it applies and deploys what exists once more; on a factory the portal has them.
+- Run one at a time for a product. Creating a preview takes about 10 to 15 minutes.
+
+**What works now, and what remains.** `preview config`, `up`, `down`, `list`, `sweep` and `sync` work on the local fake (not
+`sync`), on AWS and on Google Cloud (both with stand-in tools only, not yet in a real account). Remaining:
+
+1. **Nothing in this repo runs `preview sync` by itself.** Run it on a schedule where Thanos's credential is, at least hourly,
+   for example from cron or a scheduled factory run. Until then a preview of a closed pull request, or one past its age, stays.
+2. With previews on, the AWS deploy job still also deploys pull requests to the main test environment, in turns.
+3. Tessa's run does not choose `pr-<number>` by itself; the caller passes `--environment`.
 
 ## 6. How Tessa picks up that URL
 

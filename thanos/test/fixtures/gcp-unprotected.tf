@@ -105,7 +105,9 @@ resource "google_sql_database_instance" "db" {
   deletion_protection = false
   depends_on          = [google_service_networking_connection.private_services, google_project_service.sqladmin]
   settings {
-    tier = "db-f1-micro"
+    # Said, because PostgreSQL 16 otherwise gets Enterprise Plus, which costs more and does not have this small machine.
+    edition = "ENTERPRISE"
+    tier    = "db-f1-micro"
     ip_configuration {
       ipv4_enabled    = false
       private_network = data.google_compute_network.default.id
