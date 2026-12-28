@@ -94,3 +94,11 @@ def parse_pin_check(text: str) -> dict | None:
     if not is_int(raw.get("pr")) or raw["pr"] < 1:
         return None
     return raw if isinstance(raw.get("repo"), str) and isinstance(raw.get("pin_path"), str) else None
+
+
+def parse_qa_result(text: str) -> dict | None:
+    """The fleet-qa-result record of a comment, or None."""
+    raw = read_marker(text, "fleet-qa-result")
+    if raw is None or not is_int(raw.get("pr")) or raw["pr"] < 1 or not is_sha(raw.get("head_sha")):
+        return None
+    return raw if raw.get("overall") in ("pass", "fail") else None
