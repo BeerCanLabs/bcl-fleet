@@ -119,6 +119,17 @@ class ChangeTest(unittest.TestCase):
         self.assertFalse(got["allowed"])
         self.assertIn("up to date", got["refused"][0]["why"])
 
+    def test_a_new_section_under_what_has_become_the_owners_since(self):
+        old = "<!-- rule-owner: agent -->\n# R\n\n## A\n\nOne.\n"
+        now = old.replace("## A\n", "## A\n<!-- rule-owner: dale -->\n")
+        file = lambda text: {"process/r.md": text}
+        self.assertFalse(check(file(old), file(old + "\n### Except on Mondays\n\nx\n"), latest=file(now))["allowed"])
+        self.assertTrue(check(file(old), file(old + "\n## B\n\nx\n"), latest=file(now))["allowed"])
+        self.assertFalse(check(file(old), file(old + "\n## B\n\nx\n"), latest={})["allowed"], "moved on the target branch")
+
+    def test_a_code_block_around_the_owners_last_rule(self):
+        self.assertFalse(self.one(FILE.replace("At most", "```\nAt most") + "\n## New\n\n```js\nx\n```\n")["allowed"])
+
     def test_a_new_section_right_after_the_owners_last_one(self):
         self.assertTrue(self.one(FILE.rstrip("\n") + "\n## New\n\nx\n")["allowed"])
 
@@ -142,7 +153,7 @@ class ChangeTest(unittest.TestCase):
 
     def test_an_owner_marker_that_is_not_quite_right_still_protects(self):
         good = "<!-- rule-owner: dale -->"
-        for marker in ("<!-- rule-owner: dale (Dec 28) -->", "<!-- rule-owner: dale. -->", "<!-- Rule-Owner: dale -->", "<!-- rule-owner: dale --> decided", "<!-- rule-owner dale -->", "<!-- rule-owner=dale -->", "<!-- rule-owners: dale -->", "<!-- rule\u2011owner: dale -->", "<!-- rule-owner: agent --><!-- rule-owner: dale -->", "text first\n<!-- rule-owner: dale -->"):
+        for marker in ("<!-- rule-owner: dale (Dec 28) -->", "<!-- rule-owner: dale. -->", "<!-- Rule-Owner: dale -->", "<!-- rule-owner: dale --> decided", "<!-- rule-owner dale -->", "<!--\nrule-owner: dale\n-->", "<!-- note\nrule-owner: dale -->", "rule-owner: dale", "<!-- rule-owner=dale -->", "<!-- rule-owners: dale -->", "<!-- rule\u2011owner: dale -->", "<!-- rule-owner: agent --><!-- rule-owner: dale -->", "text first\n<!-- rule-owner: dale -->"):
             with self.subTest(marker):
                 before = FILE.replace(good, marker)
                 self.assertFalse(self.one(before.replace("A person.", "Anyone."), before)["allowed"])

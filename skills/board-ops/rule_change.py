@@ -88,6 +88,9 @@ def run(repo, pr=None, branch=None) -> dict:
             elif new and not _is_plain_file(repo, name, head):
                 refused.append({"file": name, "section": "(the whole file)", "why": "a rule file must be a plain file, not a link"})
             else:
-                refused += refused_changes(_contents(repo, name, start) if old else None, _contents(repo, name, head) if new else None, name,
-                                           _contents(repo, name, segment(base), missing=True))
+                latest = _contents(repo, name, segment(base), missing=True)
+                if old and latest is None:
+                    refused.append({"file": name, "section": "(the whole file)", "why": "the file was moved or removed on the target branch since; bring the branch up to date first"})
+                    continue
+                refused += refused_changes(_contents(repo, name, start) if old else None, _contents(repo, name, head) if new else None, name, latest)
     return {"allowed": not refused, "head_sha": head, "checked": checked, "refused": refused}
