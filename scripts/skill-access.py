@@ -23,7 +23,7 @@ VERBS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 #: Functions that read from GitHub, with the path first (fleet_github.py).
 READS = ("read", "read_all", "read_file")
 #: The functions that send a request whose method and path they are given. Any other use of urllib is an error.
-SENDERS = {("fleet_github.py", "_request"), ("fleet_portal.py", "call"), ("onboard_product.py", "_request"), ("jurors.py", "_factory"), ("open_checked.py", "_write")}
+SENDERS = {("fleet_github.py", "_request"), ("fleet_portal.py", "call"), ("onboard_product.py", "_request"), ("jurors.py", "_factory"), ("open_checked.py", "_write"), ("fleet_write.py", "send")}
 #: Functions that pass a method and path on to those. Their callers are read instead of them.
 PASS_ON = {("open_checked.py", "_send"), ("stories.py", "_ask"), ("triage.py", "_ask"), ("portal_record.py", "_portal"), ("onboard_product.py", "_graphql")}
 #: Senders that reach the factory's own API for the agent's run, which needs no declaration.
@@ -61,6 +61,12 @@ NEEDS = [
     (r"GET /repos/\{\}/(contents/.*|compare/.*|commits|branches/\{\})", {"contents": "read"}),
     (r"GET /repos/\{\}/commits/\{\}/check-runs", {"checks": "read"}),
     (r"GET /repos/\{\}/commits/\{\}/status", {"statuses": "read"}),
+    # On a pull request GitHub takes pull_requests: write for a comment; on an issue it wants issues: write, which the skill that
+    # comments there needs for its labels too.
+    (r"POST /repos/\{\}/issues/\{\}/comments", {"pull_requests": "write"}),
+    (r"POST /repos/\{\}/issues/\{\}/labels|DELETE /repos/\{\}/issues/\{\}/labels/.*", {"issues": "write"}),
+    (r"PUT /repos/\{\}/pulls/\{\}/merge", {"contents": "write"}),
+    (r"POST /repos/\{\}/pulls/\{\}/reviews", {"pull_requests": "write"}),
     (r"GET /repos/\{\}/pulls(/.*)?", {"pull_requests": "read"}),
     (r"(POST|PATCH) /repos/\{\}/pulls(/\{\})?", {"pull_requests": "write"}),
     # Also for the comments of a pull request, where GitHub takes pull_requests too: the path does not say which it is.
@@ -460,7 +466,7 @@ its `skill.yaml` are not exactly the calls its tools and commands make.
 
 **GitHub calls are listed here and not as actions in `skill.yaml`, on purpose.** On a factory that enforces declared
 actions, the first GitHub action any skill of an agent declares makes the factory refuse all other GitHub writes of that
-agent. Agents also write to GitHub without a tool (comments, labels, card moves, merges), so a list of only the tools'
+agent. Agents also write to GitHub without a tool (stories, card moves, the report on an epic), so a list of only the tools'
 writes would stop them. "Declared beyond the tools" names the permissions for that work.
 """
 

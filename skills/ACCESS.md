@@ -8,7 +8,7 @@ its `skill.yaml` are not exactly the calls its tools and commands make.
 
 **GitHub calls are listed here and not as actions in `skill.yaml`, on purpose.** On a factory that enforces declared
 actions, the first GitHub action any skill of an agent declares makes the factory refuse all other GitHub writes of that
-agent. Agents also write to GitHub without a tool (comments, labels, card moves, merges), so a list of only the tools'
+agent. Agents also write to GitHub without a tool (stories, card moves, the report on an epic), so a list of only the tools'
 writes would stop them. "Declared beyond the tools" names the permissions for that work.
 
 ## aws-deploy
@@ -18,7 +18,7 @@ writes would stop them. "Declared beyond the tools" names the permissions for th
 
 ## board-ops
 
-- GitHub reads: `GET /repos/{}`, `GET /repos/{}/branches/{}`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/commits/{}/check-runs`, `GET /repos/{}/commits/{}/status`, `GET /repos/{}/compare/{}...{}`, `GET /repos/{}/contents/sdlc.yaml`, `GET /repos/{}/contents/{}`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`, `GET /repos/{}/pulls/{}`, `GET /repos/{}/pulls/{}/files`, `GET /repos/{}/pulls/{}/reviews`, `GET /repos/{}/rules/branches/{}`
+- GitHub reads: `GET /repos/{}`, `GET /repos/{}/branches/{}`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/commits/{}/check-runs`, `GET /repos/{}/commits/{}/status`, `GET /repos/{}/compare/{}...{}`, `GET /repos/{}/contents/sdlc.yaml`, `GET /repos/{}/contents/{}`, `GET /repos/{}/issues/{}`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`, `GET /repos/{}/pulls/{}`, `GET /repos/{}/pulls/{}/files`, `GET /repos/{}/pulls/{}/reviews`, `GET /repos/{}/rules/branches/{}`
 - GitHub permissions the tools need: `checks: read`, `contents: read`, `issues: read`, `metadata: read`, `pull_requests: read`, `statuses: read`
 - Declared beyond the tools: `issues: write`, `organization_projects: write`
 
@@ -30,6 +30,12 @@ writes would stop them. "Declared beyond the tools" names the permissions for th
 ## epic-map
 
 - Declared beyond the tools: `contents: write`, `issues: write`, `pull_requests: write`
+
+## flow-ops
+
+- GitHub reads: `GET /repos/{}`, `GET /repos/{}/branches/{}`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/commits/{}/check-runs`, `GET /repos/{}/commits/{}/status`, `GET /repos/{}/compare/{}...{}`, `GET /repos/{}/contents/sdlc.yaml`, `GET /repos/{}/contents/{}`, `GET /repos/{}/issues/{}`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`, `GET /repos/{}/pulls/{}`, `GET /repos/{}/pulls/{}/files`, `GET /repos/{}/pulls/{}/reviews`, `GET /repos/{}/rules/branches/{}`
+- GitHub writes: `DELETE /repos/{}/issues/{}/labels/blocked`, `POST /repos/{}/issues/{}/comments`, `POST /repos/{}/issues/{}/labels`, `PUT /repos/{}/pulls/{}/merge`
+- GitHub permissions the tools need: `checks: read`, `contents: write`, `issues: write`, `metadata: read`, `pull_requests: write`, `statuses: read`
 
 ## onboard-product
 
@@ -58,9 +64,10 @@ writes would stop them. "Declared beyond the tools" names the permissions for th
 ## review
 
 - GitHub reads: `GET /repos/{}`, `GET /repos/{}/branches/{}`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/commits/{}/check-runs`, `GET /repos/{}/commits/{}/status`, `GET /repos/{}/compare/{}...{}`, `GET /repos/{}/contents/sdlc.yaml`, `GET /repos/{}/contents/{}`, `GET /repos/{}/issues/{}`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`, `GET /repos/{}/pulls/{}`, `GET /repos/{}/pulls/{}/files`, `GET /repos/{}/pulls/{}/reviews`, `GET /repos/{}/rules/branches/{}`
+- GitHub writes: `POST /repos/{}/issues/{}/comments`, `POST /repos/{}/pulls/{}/reviews`
 - Product Portal, tools: `PUT /api/products/{}/epic-reviews/{}`
 - Factory, for its own run: `GET /subagents`, `GET /subagents/runs/{}`, `POST /subagents/runs/{}/cancel`, `POST /subagents/spawn`
-- GitHub permissions the tools need: `checks: read`, `contents: read`, `issues: read`, `metadata: read`, `pull_requests: read`, `statuses: read`
+- GitHub permissions the tools need: `checks: read`, `contents: read`, `issues: read`, `metadata: read`, `pull_requests: write`, `statuses: read`
 
 ## rules
 
@@ -98,14 +105,8 @@ included, with the least its GitHub App is created with. An app can hold more.
 - `POST /repos/{}/issues` (issues: write): opens the phase issue ([phases.md](../process/phases.md))
 - `PATCH /repos/{}/issues/{}` (issues: write): closes the phase issue and keeps its record ([phases.md](../process/phases.md))
 - `PATCH /repos/{}/issues/{}` (issues: write): opens a story again after a failed deploy ([workflow.md](../process/workflow.md))
-- `POST /repos/{}/issues/{}/comments` (issues: write): handoff notes, and the map on the epic ([roles.md](../process/roles.md))
-- `POST /repos/{}/issues/{}/comments` (issues: write): why a story stopped, and a failed QA run on the pull request ([fleet-skill.yaml](../skills/board-ops/fleet-skill.yaml))
-- `POST /repos/{}/issues/{}/comments` (issues: write): budget messages on the phase issue ([fleet-skill.yaml](../skills/stories/fleet-skill.yaml))
 - `POST /repos/{}/issues/{}/labels` (issues: write): epic-map:proposed ([epic-map.md](../process/epic-map.md))
-- `POST /repos/{}/issues/{}/labels` (issues: write): blocked ([work-online.md](../process/work-online.md))
 - `DELETE /repos/{}/issues/{}/labels/{}` (issues: write): takes back an approval label from someone who may not give it ([epic-map.md](../process/epic-map.md))
-- `DELETE /repos/{}/issues/{}/labels/{}` (issues: write): takes off blocked ([fleet-skill.yaml](../skills/board-ops/fleet-skill.yaml))
-- `PUT /repos/{}/pulls/{}/merge` (contents: write): merges when the gate passes ([workflow.md](../process/workflow.md))
 - `GraphQL addProjectV2ItemById` (organization_projects: write): puts epics and stories on the board ([work-online.md](../process/work-online.md))
 - `GraphQL updateProjectV2ItemFieldValue` (organization_projects: write): moves cards ([work-online.md](../process/work-online.md))
 - `git push` (contents: write): the map's data file, picture and table ([fleet-skill.yaml](../skills/epic-map/fleet-skill.yaml))
@@ -121,8 +122,6 @@ included, with the least its GitHub App is created with. An app can hold more.
 
 ### rev
 
-- `POST /repos/{}/pulls/{}/reviews` (pull_requests: write): approves the reviewed head ([quality-dial.md](../process/quality-dial.md))
-- `POST /repos/{}/issues/{}/comments` (pull_requests: write): the round report on a pull request ([quality-dial.md](../process/quality-dial.md))
 - `POST /repos/{}/issues/{}/comments` (issues: write): the round report on an epic ([fleet-skill.yaml](../skills/review/fleet-skill.yaml))
 - **The minimum of its GitHub App lacks:** `issues: read` (reads the story and the epic it reviews; installer/src/definition.ts does list Issues: write as required for Rev); `issues: write` (posts the round report on an epic)
 

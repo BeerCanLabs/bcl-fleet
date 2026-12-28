@@ -29,7 +29,8 @@ Review send-backs, QA failures and juror errors share `review.max_retry_loops` (
 `portal/src/review/loop.ts` and `count` in `skills/review/fleet_attempts.py` run the same cases. The tools
 `board_ops_attempts` and `review_attempts` read the records on every pull request that closes the story, so the count
 does not depend on an agent's memory. A record counts when an app installed on the repo, or a person who may write to
-it, posted it. A failed QA run leaves the record `fleet-qa-result` in the comment that `board_ops_qa_gate` returns.
+it, posted it. A failed QA run leaves the record `fleet-qa-result` in the comment that `flow_ops_record_qa` posts.
+`flow_ops_sync_stop` posts why a story stopped, once, and sets the label `blocked` or takes it off.
 Only a comment from a person who may write to the repo restarts a stopped story.
 
 The story's pull requests are those by an app or a person who may write to the repo that close it, or that close no story
