@@ -202,6 +202,7 @@ test('QA gate API moves a passing result to review and sends a failing result ba
     const four = [{ kind: 'review' }, { kind: 'qa', id: 'qa:1:x' }, { kind: 'juror' }, { kind: 'comment', team: true }, { kind: 'review' }];
     const stopped = await gate({ result: fail, attempt_events: four });
     assert.deepEqual([stopped.action, stopped.failed_attempts], ['stop-story', 5], 'the fifth failed attempt of any kind');
+    assert.match((stopped as { limit_note?: string }).limit_note!, /default limit of 5/);
     assert.match(stopped.why!, /2 review send-backs, 2 QA failures, 1 juror error/);
     const five = [...four, { kind: 'qa', id: `qa:${fail.pr}:${fail.head_sha}` }];
     assert.equal((await gate({ result: fail, attempt_events: five })).failed_attempts, 5, 'this failure counts once');

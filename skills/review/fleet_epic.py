@@ -28,19 +28,28 @@ def sections(epic_text: str) -> list[str]:
 
 
 def _bodies(epic_text: str) -> dict[str, str]:
-    source = epic_text.replace("\r\n", "\n")
-    end = source.find("\n---\n", 4) if source.startswith("---\n") else -1
-    out = {"Header": source[:end + 5] if end >= 0 else ""}
-    for label, _ in _LABELS:
-        line = next((x for x in source.split("\n") if x.startswith(f"**{label}:**")), None)
-        if line:
-            out[label] = line
-    found = list(_HEADING.finditer(source))
-    for m, after in zip(found, [*found[1:], None]):
-        out[m.group(1)] = source[m.end():after.start() if after else len(source)].strip(_STRIP)
-    return out
+    """{section: its lines}. Every line is in at least one, so no edit can go unnamed: before the first heading in Header or
+    under its label, after it under its heading. Two headings with one name share their lines."""
+    out: dict[str, list[str]] = {"Header": []}
+    section, label, plain = "Header", None, False
+    for line in epic_text.replace("\r\n", "\n").split("\n"):
+        heading = _HEADING.fullmatch(line)
+        named = next(((name, f"**{name}:**" not in line) for name, key in _LABELS if f"**{name}:**" in line or line.startswith(f"{key}:")), None)
+        if heading:
+            section, label = heading.group(1), None
+        elif named:
+            label, plain = named
+        elif label and (line[:1] not in ("", " ", "\t") if plain else line.startswith("**") and ":**" in line):
+            label = None
+        if label:
+            out.setdefault(label, []).append(line)
+        if not label or plain or section != "Header":
+            out.setdefault(section, []).append(line)
+    return {name: "\n".join(lines).strip(_STRIP) for name, lines in out.items()}
 
 
 def changed_sections(previous: str, current: str) -> list[str]:
+    """The sections an edit touched: more when in doubt, never fewer."""
     before, after = _bodies(previous), _bodies(current)
-    return [name for name in dict.fromkeys([*before, *after]) if before.get(name, "") != after.get(name, "")]
+    changed = [name for name in dict.fromkeys([*before, *after]) if before.get(name, "") != after.get(name, "")]
+    return changed if changed or previous.replace("\r\n", "\n") == current.replace("\r\n", "\n") else sections(current)

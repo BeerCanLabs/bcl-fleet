@@ -465,7 +465,7 @@ class OnboardProductSkillTest(unittest.TestCase):
     def test_the_test_command_comes_from_the_repo_or_is_asked_for(self):
         node = lambda script: {"package.json": json.dumps({"scripts": {"test": script}})}
         cases = (({}, None), (node("vitest run"), "npm test"), (node('echo "Error: no test specified" && exit 1'), None), ({"package.json": "{"}, None), ({"Makefile": "all:\n\ntest: all\n\tx\n"}, "make test"),
-                 ({"Makefile": "test := x\n"}, None), ({"pyproject.toml": "[tool.pytest.ini_options]\n"}, "python3 -m pytest"), ({"go.mod": "module x"}, "go test ./..."), ({"Cargo.toml": ""}, "cargo test"),
+                 ({"Makefile": "test := x\n"}, None), ({"pyproject.toml": "[tool.pytest.ini_options]\n"}, "python3 -m pytest"), ({"pyproject.toml": "[tool.pytest.ini_options]\n", "uv.lock": ""}, None), ({"package.json": "[" * 100_000}, None), ({"go.mod": "module x"}, "go test ./..."), ({"Cargo.toml": ""}, "cargo test"),
                  ({**node("jest"), "go.mod": "module x"}, None))
         for n, (files, want) in enumerate(cases):
             with self.subTest(files):

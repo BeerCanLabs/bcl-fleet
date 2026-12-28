@@ -15,7 +15,7 @@ from fleet_findings import parse_ballot, parse_findings, scope_later_round
 from fleet_github import REPO, GateReadError, may_write, read, read_all, read_settings, rec, reviewer_login, same_login, text
 from fleet_markers import is_int, parse_epic_verdict
 from jurors import (HUNK_CHARS, LEAST_ANSWERS_CHARS, MAX_ANSWERS_CHARS, MAX_NEXT_CALL_CHARS, MAX_PARTS, MAX_PROMPT_CHARS, MAX_RESULT_CHARS,
-                    ROOM_FOR_BALLOTS, _ask, _config, _fence, _helper, _objects, _TooBig, fill_panel, part_of, split)
+                    ROOM_FOR_BALLOTS, _ask, _config, _fence, _helper, _objects, _TooBig, fill_panel, split)
 
 RUBRIC = """Epic review questions:
 - Is the outcome one a client would pay for or expect?
@@ -29,17 +29,24 @@ Severity rubric:
 - owner-decision: only the product owner can settle it and a safe placeholder can stand; never sends back, never blocks
 Each finding names one severity and one section from SECTION NAMES."""
 #: What each outcome of a round is for the count of failed attempts. A clean round and one that was not ready are none.
-FAILED = {"send_back": "review", "needs_human": "review", "review_error": "juror"}
+FAILED = ("send_back", "needs_human", "review_error")
 
 
-def _text_now(repo: str, epic: int) -> str:
+def _failure(record: dict) -> dict | None:
+    """The failed attempt a round's record tells of, counted as for a pull request (fleet_attempts.failure_of)."""
+    if record["outcome"] == "review_error":
+        return {"kind": "juror"} if record.get("jurors") else None  # A round that started no juror is not an attempt.
+    return {"kind": "review", "id": f"{record['text_sha256']}:{record.get('round')}"} if record["outcome"] in FAILED else None
+
+
+def _text_now(repo: str, epic: int) -> tuple[str, bool]:
     issue = rec(read(f"/repos/{repo}/issues/{epic}"))
     if "pull_request" in issue:
         raise GateReadError("input_invalid", f"{repo}#{epic} is a pull request; use review_run_jurors")
     said = text(issue.get("body"))
     if not said.strip():
         raise GateReadError("input_invalid", f"{repo}#{epic} has no text to review")
-    return said
+    return said, issue.get("state", "open") == "open"
 
 
 def _hash(said: str) -> str:
@@ -61,8 +68,7 @@ def _before(repo: str, epic: int, limit: int) -> tuple[dict | None, dict]:
         if same_login(who, reviewer):
             record = parse_epic_verdict(body)
             if record and record["epic"] == epic:
-                if record["outcome"] in FAILED:
-                    events.append({"kind": FAILED[record["outcome"]]})
+                events += [failure] if (failure := _failure(record)) else []
                 if record["outcome"] not in ("review_error", "not_ready"):
                     last = record
         elif who and body.strip() and user.get("type") == "User" and not post.get("performed_via_github_app") and "<!-- fleet-" not in body:
@@ -106,7 +112,8 @@ def review_prompt(juror: str, given: dict) -> str:
 
 def vote_prompt(voter: str, given: dict) -> str:
     note, fence = _fence()
-    return "\n".join([f"Pass 2 vote for {voter}. Vote keep or drop on each merged finding. Do not look at other votes.", note, *_body(fence, given),
+    part = ["Vote drop on a finding when this part does not show what it is about: the other parts vote on it too, and one keep counts."] if given["part"][1] > 1 else []
+    return "\n".join([f"Pass 2 vote for {voter}. Vote keep or drop on each merged finding. Do not look at other votes.", note, *part, *_body(fence, given),
                       fence("MERGED LIST", _plain(given["voter_list"])), 'Answer with JSON only: {"votes": [{"finding_id": "", "vote": "keep"}]}, with one vote for every finding id.'])
 
 
@@ -129,16 +136,19 @@ def run(repo, epic, stage="review", map_text="", previous_text=None, previous_ke
     ballot = _objects(voter_list, "voter_list") if voting else []
     if voting and not all(isinstance(m.get("id"), str) for m in ballot):
         raise GateReadError("input_invalid", "voter_list must be the list tally_merge_reviews returned")
-    said = _text_now(repo, epic)
+    limit = fleet_attempts.check_limit(config["max_retry_loops"])
+    said, is_open = _text_now(repo, epic)
     sha, names_of = _hash(said), sections(said)
     none = {"text_sha256": sha, "started": 0}
+    if not is_open:
+        return {**none, "outcome": "epic_not_open"}
     if voting and text_sha256 != sha:
         raise GateReadError("text_changed", "the epic's text is not the one the jurors reviewed; start a new round")
     if config["juror_count"] == 0:
         return {**none, "outcome": "no_jurors", "reason": "review.juror_count is 0: Rev reviews alone."}
     if voting and all(m.get("severity") == "nit" for m in ballot):
         return {**none, "outcome": "no_vote_needed", "reason": "Nothing to vote on: only nits remain, and a nit never blocks."}
-    last, attempts = _before(repo, epic, config["max_retry_loops"])
+    last, attempts = _before(repo, epic, limit)
     if attempts["stopped"]:
         return {**none, "outcome": "epic_held", "why": attempts["why"]}
 
@@ -180,8 +190,8 @@ def run(repo, epic, stage="review", map_text="", previous_text=None, previous_ke
         except _TooBig:
             parts = split(pieces, fits)
         if voting:
-            asked = [(parts[n], [m for m in ballot if part_of({**m, "file": m.get("section") or m.get("file")}, parts) == n]) for n in range(len(parts))]
-            pairs = [(part, some) for part, share in asked if share for some in split([{**m, "file": m.get("section") or m.get("file")} for m in share], lambda some, part=part: fits(part, some))]
+            # A finding names a section and no line, so no one part surely shows what it is about: every part votes on it.
+            pairs = [(part, some) for part in parts for some in split([{**m, "file": m.get("section") or m.get("file")} for m in ballot], lambda some, part=part: fits(part, some))]
             parts, shares = [part for part, _ in pairs], [some for _, some in pairs]
     except _TooBig as err:
         return refuse(f"One piece of the epic ({err}) does not fit in a prompt with what a juror must read with it.")
@@ -203,7 +213,9 @@ def run(repo, epic, stage="review", map_text="", previous_text=None, previous_ke
 
     def join(answers: list):
         if voting:
-            return [vote for votes in answers for vote in votes]
+            # One keep is enough: only the part that shows the passage can tell, and a finding must not be lost to the others.
+            keep = {v["finding_id"] for votes in answers for v in votes if v["vote"] == "keep"}
+            return [{"finding_id": m["id"], "vote": "keep" if m["id"] in keep else "drop"} for m in ballot]
         return [f for found, _ in answers for f in found], [f for _, late in answers for f in late]
 
     started: list[str] = []

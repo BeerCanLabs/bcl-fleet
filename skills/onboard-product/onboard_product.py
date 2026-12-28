@@ -727,13 +727,16 @@ def _test_command(repo: str, ref: str) -> str:
         if "package.json" in names:
             try:
                 script = json.loads(said("package.json"))["scripts"]["test"]
-            except (ValueError, KeyError, TypeError):
+            except (ValueError, KeyError, TypeError, RecursionError):
                 script = ""
             # npm init writes a test script that only fails.
             if isinstance(script, str) and script.strip() and "no test specified" not in script:
                 found.append("npm test")
         if "Makefile" in names and re.search(r"^test[ \t]*:(?!=)", said("Makefile"), re.MULTILINE):
             found.append("make test")
+        # With these the tests run in an environment of the tool, which plain python3 does not have.
+        if names & {"uv.lock", "poetry.lock", "pdm.lock", "Pipfile"}:
+            return ""
         if "pytest.ini" in names or ("pyproject.toml" in names and "[tool.pytest" in said("pyproject.toml")):
             found.append("python3 -m pytest")
         found += [command for name, command in (("go.mod", "go test ./..."), ("Cargo.toml", "cargo test")) if name in names]

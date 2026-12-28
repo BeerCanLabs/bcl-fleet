@@ -20,6 +20,8 @@ export type QaGateDecision =
       repo: string;
       pr: number;
       head_sha: string;
+      /** Set when the caller named no product, so the default limit was used. */
+      limit_note?: string;
     }
   | {
       action: 'send-back-to-cody' | 'stop-story';
@@ -31,6 +33,7 @@ export type QaGateDecision =
       /** The story's failed attempts, this one included, when the caller counted them. */
       failed_attempts?: number;
       limit?: number;
+      limit_note?: string;
       /** Set on stop-story. */
       why?: string;
     }
@@ -116,10 +119,11 @@ export function gateCountedQaResult(input: Omit<QaGateInput, 'attempts'> & { att
     return {
       action: 'hold',
       reason: 'attempts_not_counted',
-      errors: ['attempt_events is required: the story\'s failed attempts, stops and comments in time order, [] when there are none. Each is {kind: review|qa|juror, id?}, {kind: comment, team} or {kind: stop}'],
+      errors: ['attempt_events is required: the story\'s failed attempts, stops and comments in time order, [] when there are none. Each is {kind: review|qa|juror, id?}, {kind: comment, team} or {kind: stop}. A QA failure has the id qa:<pr>:<head_sha>, so it counts once'],
     };
   }
   const { pr, head_sha, overall } = checked.result;
   const all: AttemptEvent[] = overall === 'fail' ? [...events, { kind: 'qa', id: `qa:${pr}:${head_sha}` }] : events;
-  return gateQaResult({ ...input, attempts: countAttempts(all, (input.config ?? DEFAULTS).review.max_retry_loops) });
+  const decision = gateQaResult({ ...input, attempts: countAttempts(all, (input.config ?? DEFAULTS).review.max_retry_loops) });
+  return input.config || decision.action === 'hold' ? decision : { ...decision, limit_note: `No productId was given, so the default limit of ${DEFAULTS.review.max_retry_loops} was used.` };
 }

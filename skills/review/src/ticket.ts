@@ -23,29 +23,33 @@ export function ticketSections(markdown: string): string[] {
   return sections;
 }
 
+/**
+ * Each section with its lines. Every line is in at least one, so no edit can go unnamed: before the first heading in
+ * Header or under its label, after it under its heading. Two headings with one name share their lines.
+ */
 export function sectionBodies(markdown: string): Map<string, string> {
-  const text = markdown.replace(/\r\n/g, '\n');
-  const bodies = new Map<string, string>();
-  const headerEnd = text.startsWith('---\n') ? text.indexOf('\n---\n', 4) : -1;
-  bodies.set('Header', headerEnd >= 0 ? text.slice(0, headerEnd + 5) : '');
-  for (const label of LABELED) {
-    const line = text.split('\n').find((l) => l.startsWith(`**${label}:**`));
-    if (line) bodies.set(label, line);
+  const lines = new Map<string, string[]>([['Header', []]]);
+  const add = (name: string, line: string) => lines.set(name, [...(lines.get(name) ?? []), line]);
+  let section = 'Header';
+  let label: string | undefined;
+  let plain = false;
+  for (const line of markdown.replace(/\r\n/g, '\n').split('\n')) {
+    const heading = /^##\s+(.+?)\s*$/.exec(line);
+    const named = LABELED.find((l) => line.includes(`**${l}:**`) || line.startsWith(`${l === 'Outcome' ? 'outcome' : 'success_measure'}:`));
+    if (heading?.[1]) [section, label] = [heading[1], undefined];
+    else if (named) [label, plain] = [named, !line.includes(`**${named}:**`)];
+    else if (label && (plain ? !['', ' ', '\t'].includes(line.slice(0, 1)) : line.startsWith('**') && line.includes(':**'))) label = undefined;
+    if (label) add(label, line);
+    if (!label || plain || section !== 'Header') add(section, line);
   }
-  const heading = /^##\s+(.+?)\s*$/gm;
-  const matches = [...text.matchAll(heading)];
-  for (let i = 0; i < matches.length; i++) {
-    const name = matches[i]![1]!;
-    const start = (matches[i]!.index ?? 0) + matches[i]![0].length;
-    const end = i + 1 < matches.length ? (matches[i + 1]!.index ?? text.length) : text.length;
-    bodies.set(name, text.slice(start, end).trim());
-  }
-  return bodies;
+  return new Map([...lines].map(([name, said]) => [name, said.join('\n').trim()]));
 }
 
+/** The sections an edit touched: more when in doubt, never fewer. */
 export function changedSections(previous: string, current: string): string[] {
   const before = sectionBodies(previous);
   const after = sectionBodies(current);
   const names = new Set([...before.keys(), ...after.keys()]);
-  return [...names].filter((name) => (before.get(name) ?? '') !== (after.get(name) ?? ''));
+  const changed = [...names].filter((name) => (before.get(name) ?? '') !== (after.get(name) ?? ''));
+  return changed.length || previous.replace(/\r\n/g, '\n') === current.replace(/\r\n/g, '\n') ? changed : ticketSections(current);
 }

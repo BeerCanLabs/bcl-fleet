@@ -11,7 +11,7 @@ from unittest import mock
 import epic_jurors
 import jurors
 import review
-from fleet_epic import hash_epic_text
+from fleet_epic import changed_sections, hash_epic_text
 from fleet_markers import format_marker
 from tests.fake_factory import FakeFactory
 from tests.fake_github import FakeGitHub
@@ -24,7 +24,7 @@ VOTE = {"id": "m1", "severity": "bug", "file": "Scope", "section": "Scope", "lin
 
 
 def record(outcome: str, text: str = TEXT, n: int = 1) -> str:
-    return "report\n\n" + format_marker("fleet-epic-verdict", {"v": 1, "epic": EPIC, "text_sha256": hash_epic_text(text), "round": n, "outcome": outcome, "send_backs": n})
+    return "report\n\n" + format_marker("fleet-epic-verdict", {"v": 1, "epic": EPIC, "text_sha256": hash_epic_text(text), "round": n, "outcome": outcome, "send_backs": n, "jurors": [{"id": "juror-1"}]})
 
 
 def github(posts=(), text=TEXT) -> dict:
@@ -98,6 +98,41 @@ class EpicRoundTest(unittest.TestCase):
         self.assertEqual(got["prior_send_backs"], 0)
         got, _ = run(github([(STRANGER, record("needs_human"))] * 5), nothing)
         self.assertEqual((got["outcome"], got["prior_send_backs"], got["round"]), ("answered", 0, 1), "a record by someone else counts for nothing")
+
+    def test_failed_attempts_count_as_for_a_pull_request(self):
+        nobody = "r\n\n" + format_marker("fleet-epic-verdict", {"v": 1, "epic": EPIC, "text_sha256": hash_epic_text(TEXT), "round": 1, "outcome": "review_error", "jurors": []})
+        for posts, want in (([record("send_back")] * 3, 1), ([nobody] * 5, 0), ([record("review_error")] * 2, 2), ([record("send_back", n=1), record("send_back", n=2)], 2)):
+            got, _ = run(github([(REV, p) for p in posts]), nothing, previous_kept=[])
+            self.assertEqual(got["prior_send_backs"], want)
+        for limit in ("5", 0, 100):
+            got, factory = run(github(), nothing, config={"max_retry_loops": limit})
+            self.assertEqual((got["error"], factory.started), ("input_invalid", []))
+        got, factory = run({**github(), f"/repos/{REPO}/issues/{EPIC}": {"body": TEXT, "state": "closed"}}, nothing)
+        self.assertEqual((got["outcome"], factory.started), ("epic_not_open", []))
+
+    def test_a_voter_that_sees_the_passage_keeps_the_finding(self):
+        filler = "\n".join(f"line {n} " + "x" * 90 for n in range(300))
+        secret = "Card numbers go to the public log."
+        for name, text, more in (("Details", f"{TEXT}\n## Details\n\n{filler}\n{secret}", {}), ("Outcome", f"{TEXT}\n## Details\n\n{filler}\n**Outcome:** {secret}", {}), ("Header", TEXT, {"map_text": f"{filler}\n{secret}"})):
+            with self.subTest(name):
+                votes = lambda p, m, n: (0, {"votes": [{"finding_id": "m1", "vote": "keep" if secret in p else "drop"}]})
+                got, factory = run(github(text=text), votes, stage="vote", text_sha256=hash_epic_text(text), voter_list=[{**VOTE, "section": name, "file": name}], **more)
+                self.assertGreater(got["parts"], 1)
+                self.assertEqual([b["votes"] for b in got["ballots"]], [[{"finding_id": "m1", "vote": "keep"}]] * 3)
+                got, _ = run(github(text=text), lambda p, m, n: (0, {"votes": [{"finding_id": "m1", "vote": "drop"}]}), stage="vote", text_sha256=hash_epic_text(text), voter_list=[VOTE], **more)
+                self.assertEqual([b["votes"][0]["vote"] for b in got["ballots"]], ["drop"] * 3)
+
+    def test_every_edit_names_a_section(self):
+        base = "# Epic\n\nIntro.\n\n**Outcome:** ship\nsecond line\n\n**Success measure:** fast\nmore\n\n## Scope\n\na\n\n## Scope\n\nb\n"
+        for old, new, want in (("Intro.", "Intro, changed.", ["Header"]), ("second line", "other line", ["Outcome"]), ("more", "Card numbers go to the log", ["Success measure"]), ("\na\n", "\nchanged\n", ["Scope"]), ("\nb\n", "\nchanged\n", ["Scope"])):
+            got, factory = run(github([(REV, record("send_back", base))], base.replace(old, new, 1)), nothing, previous_kept=[], previous_text=base)
+            self.assertEqual(got["changed_sections"], want, new)
+        lines = base.split("\n")
+        for n in range(len(lines) + 1):
+            self.assertTrue(set(changed_sections(base, "\n".join([*lines[:n], "new text", *lines[n:]]))), n)
+        for head in ("outcome: a\n  b\nother: c", "success_measure: >\n  a\n\n  b"):
+            text = f"---\n{head}\n---\n\n## Scope\n"
+            self.assertIn("Outcome" if head.startswith("outcome") else "Success measure", changed_sections(text, text.replace("  b", "  B")))
 
     def test_a_text_that_changed_meanwhile_voids_the_answers(self):
         answers, path = github(), f"/repos/{REPO}/issues/{EPIC}"
