@@ -33,11 +33,11 @@ def _merge_gate(repo, pr, limit=None) -> dict:
     limit = fleet_attempts.check_limit(limit)
     result = merge_gate.run(repo, pr)
     if result["merge"]:
-        # The story it closes, whoever wrote it: a stopped story is not closed by a stranger's pull request either.
-        closes = fleet_attempts.stories_of(read_pull(repo, pr)["body"], repo)
-        attempts = fleet_attempts.read_attempts(repo, pr, limit, story=closes[0] if closes else None)
-        if attempts["stopped"]:
-            return {"merge": False, "reason": "story_stopped", "head_sha": result["head_sha"], "why": attempts["why"]}
+        # Every story it closes, whoever wrote it: a stopped story is not closed by a stranger's pull request either.
+        for story in fleet_attempts.stories_of(read_pull(repo, pr)["body"], repo) or [None]:
+            attempts = fleet_attempts.read_attempts(repo, pr, limit, story=story)
+            if attempts["stopped"]:
+                return {"merge": False, "reason": "story_stopped", "head_sha": result["head_sha"], "why": attempts["why"]}
     return result
 
 

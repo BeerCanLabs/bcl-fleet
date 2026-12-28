@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 import qa
+import qa_gate
 from tests.fake_github import FakeGitHub
 
 HERE = Path(__file__).resolve().parent
@@ -50,6 +51,7 @@ class GateToolTest(unittest.TestCase):
             seen.append((got["action"], got["failed_attempts"]))
             posts.append((flo, got["comment"]))
         self.assertEqual(seen, [*(("send-back-to-cody", n) for n in range(1, 5)), ("stop-story", 5), ("stop-story", 6)])
+        self.assertEqual([qa_gate.fleet_attempts.parse_qa_result(text).get("stopped") for _, text in posts], [None] * 4 + [True, True])
         self.assertIn("Stopped after 5 failed attempts (limit 5): 0 review send-backs, 5 QA failures, 0 juror errors.", posts[4][1])
         head = f"{7:040x}"
         passing = {**json.loads((HERE / "fixtures" / "qa_gate.json").read_text(encoding="utf-8"))["cases"][0]["result"], "head_sha": head}
@@ -69,6 +71,8 @@ class GateToolTest(unittest.TestCase):
         case = json.loads((HERE / "fixtures" / "qa_gate.json").read_text(encoding="utf-8"))["cases"][1]
         with FakeGitHub(story(case, body="Closes #4")):
             self.assertEqual(json.loads(call(qa, "qa_result_gate", {"result": case["result"]}))["error"], "story_mismatch")
+        with FakeGitHub(story(case, body="Closes #4\nCloses #21")):
+            self.assertEqual(json.loads(call(qa, "qa_result_gate", {"result": case["result"]}))["action"], "send-back-to-cody", "it closes this one too")
 
     def test_the_head_comes_from_github_or_nothing_is_decided(self):
         result = json.loads((HERE / "fixtures" / "qa_gate.json").read_text(encoding="utf-8"))["cases"][0]["result"]
