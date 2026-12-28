@@ -3282,7 +3282,13 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         try { grooming.peek(id); } catch { /* as for items */ }
         const results = checkReady(input.stories, { productId: id, config, team: product.team ?? [] }, {
           approvals, reviews: epicReviews,
-          lockedMaps: locks.list(id).map((l) => ({ mapId: l.mapId, revision: l.revision, contentHash: l.contentHash, data: revisions.stored(id, l.mapId).find((r) => r.revision === l.revision)?.data })),
+          lockedMaps: {
+            ids: () => locks.list(id).map((l) => l.mapId),
+            get: (mapId) => {
+              const lock = locks.get(id, mapId);
+              return lock ? { contentHash: lock.contentHash, data: revisions.stored(id, mapId).find((r) => r.revision === lock.revision)?.data } : null;
+            },
+          },
         });
         return send(res, 200, {
           productId: id,
