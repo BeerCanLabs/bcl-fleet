@@ -359,6 +359,8 @@ export class InMemoryProductRegistry implements ProductRegistry {
     const current = this.products.get(productId);
     if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
     const same = (r: string) => r.toLowerCase() === repo.toLowerCase();
+    // Two people who read the same result at once both get here.
+    if (current.repos.some(same) && current.repoOwnership?.codeSha256 === proof.codeSha256) return structuredClone(current);
     if (!current.reposToProve?.some(same)) throw new RegistrationError([`product ${productId} did not ask for the repo ${repo}`]);
     const owner = await this.productForRepo(repo);
     if (owner && owner.productId !== productId) throw new RegistrationError([`repo ${repo} is already claimed by another product`]);

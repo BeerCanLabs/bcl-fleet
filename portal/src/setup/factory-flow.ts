@@ -2,7 +2,7 @@
 // (docs/flow-handoff.md, #105, #29). The portal wakes Flo with the signed-in person's own factory
 // authorization. It never creates repos or boards, never stores a token on a record, and never does Flo's work.
 
-import type { FlowOnboardingReport, FlowRunRecord, InMemoryProductRegistry, Product } from '../registry/product.ts';
+import { RegistrationError, type FlowOnboardingReport, type FlowRunRecord, type InMemoryProductRegistry, type Product } from '../registry/product.ts';
 import type { SessionStore } from '../session.ts';
 import { FactoryClient } from './factory-client.ts';
 import { sameRun, sawMissing, sawState } from '../fleet/run-watch.ts';
@@ -510,7 +510,13 @@ export class FactoryFlowRunner implements FlowRunner {
     if (!record) return no('ownership_not_proven', `It is not shown that ${repo} belongs to the team of ${p.name}, so it is not registered. ${NO_ACCESS_HELP}`);
     const holder = await this.o.registry.productForRepo(repo);
     if (holder && holder.productId !== p.productId) return no('repo_claimed', repoClaimedText(repo));
-    await this.o.registry.claimProvenRepo(p.productId, repo, record);
+    try {
+      await this.o.registry.claimProvenRepo(p.productId, repo, record);
+    } catch (e) {
+      // Another product registered it, or this one asked for another repo, just now.
+      if (e instanceof RegistrationError) return no('repo_claimed', `${repo} could not be registered for ${p.name}: another product has it, or this product asked for another repo meanwhile.`);
+      throw e;
+    }
     this.ownership.spend(record);
     return done;
   }

@@ -409,7 +409,33 @@ it, and the fleet recommends no answer and marks none.
 - **Where it holds.** The server decides, whatever the chat shows: when a brand-new product is saved, when a yes to
   protecting an existing repo is saved, and each time Flo is started again for either. A product team that may not is
   answered 403 `repo_creation_not_allowed`, with a sentence that says the company limits this and that a fleet admin can do
-  it. Nothing is saved and Flo is not woken. An existing product without a yes to protection is saved as before.
+  it. Nothing is saved and Flo is not woken. An existing product without a yes to protection is saved whatever the answer.
+
+### A repo is registered only by someone who can write to it (December 28, 2026)
+
+Naming a repo is not enough to have it. On a portal pointed at a factory, an existing product is saved without its repo, and
+the repo is registered once it is shown to be the team's. Until then the product asks for it (`reposToProve`), agents are
+not told of it, Flo is not woken to onboard it, telling Flo to go on a map is refused (409 `repo_not_registered`), and another
+product may still show that the repo is theirs.
+
+1. After **Save** the chat offers **Get a code**, the same one-time code as below.
+2. Someone who may write to the repo opens a new issue there with the code in it.
+3. **It's posted, check it** wakes Flo with the code's hash. Her tool `check_repo_access` finds the issue and asks GitHub for
+   its author's permission: write or admin counts. It reads only.
+4. The portal compares the code she brings back with the one it gave out, registers the repo and records who asked, which
+   GitHub login posted it, and when.
+
+When the check does not show it, the repo is not registered, and the person can check again, get a new code or choose
+**Use another repo** (`action: "other-repo"`). A fleet admin's own product is asked the same. A proof by someone who may only
+write does not count for branch protection, which still takes an admin's. The company's answer to who may create repos does
+not matter here, because nothing is created or changed.
+
+The products API (`POST /api/products`) follows the same rule and answers with `repoQuestion`. Repos registered before this
+stay registered. A portal with no factory has nobody to ask, and registers a repo as it is given: use it for development only.
+Flo needs version 0.3.0 of the `onboard-product` skill; with an earlier one no existing repo can be registered until the fleet
+installer has run again.
+
+Code: `finishRepoAccess` in `portal/src/setup/factory-flow.ts`. Tests: `portal/test/repo-ownership.test.ts`.
 
 ### When a new product's repo already exists (decision, December 27, 2026)
 

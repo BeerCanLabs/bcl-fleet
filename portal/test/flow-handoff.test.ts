@@ -8,6 +8,7 @@ import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { draftsWithOwnMaps } from './fixtures/own-maps.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
+import { RepoOwnership } from '../src/setup/repo-ownership.ts';
 import { saveWithProvenRepo } from './helpers/proven-repo.ts';
 import { FactorySignIn } from '../src/factory-signin.ts';
 import { FactoryFlowRunner, flowAgentIdFromEnv } from '../src/setup/factory-flow.ts';
@@ -112,17 +113,18 @@ async function fakeFactory(opts: FactoryOpts = {}) {
 const cookieOf = (res: Response, name: string) =>
   (res.headers.getSetCookie() ?? []).map((c) => (c.split(';')[0] ?? '')).find((c) => c.startsWith(name + '=')) ?? '';
 
-async function startPortal(factoryUrl: string | null, registry = new InMemoryProductRegistry(), admin = false, flowRunner?: (sessions: MemorySessionStore) => FlowRunner) {
+async function startPortal(factoryUrl: string | null, registry = new InMemoryProductRegistry(), admin = false, flowRunner?: (sessions: MemorySessionStore, ownership: RepoOwnership) => FlowRunner) {
   const port = await new Promise<number>((resolve) => {
     const p = createServer();
     p.listen(0, '127.0.0.1', () => { const n = (p.address() as AddressInfo).port; p.close(() => resolve(n)); });
   });
   const base = `http://127.0.0.1:${port}`;
   const sessions = new MemorySessionStore();
+  const repoOwnership = new RepoOwnership();
   const app = createPortal({
     registry,
     sessions,
-    ...(flowRunner ? { flowRunner: flowRunner(sessions) } : {}),
+    ...(flowRunner ? { repoOwnership, flowRunner: flowRunner(sessions, repoOwnership) } : {}),
     configs: new InMemoryConfigStore(),
     apps: [],
     inspector: unconfiguredInspector,
@@ -262,6 +264,20 @@ test('go is refused before approval, and for a team member without decision auth
   } finally { await closeAll(app, ff.server); }
 });
 
+test('go is refused while the product\'s repo is not registered', async () => {
+  const ff = await fakeFactory();
+  const { app, base } = await startPortal(ff.url);
+  try {
+    const headers = { cookie: await factorySignIn(base), 'content-type': 'application/json' };
+    const post = (path: string, body: unknown) => fetch(base + path, { method: 'POST', headers, body: JSON.stringify(body) });
+    await (await post('/portal-api/products', { name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'user:pat.po', pm: 'user:pat.po' })).arrayBuffer();
+    assert.equal((await post(`/api/products/widget-shop/maps/${MAP}/approve`, { revision: 1 })).status, 201);
+    const res = await post(`/api/products/widget-shop/maps/${MAP}/go`, {});
+    assert.deepEqual([res.status, (await res.json() as { error: string }).error], [409, 'repo_not_registered']);
+    assert.equal(ff.calls.filter((c) => c.path.endsWith('/wake')).length, 0);
+  } finally { await closeAll(app, ff.server); }
+});
+
 for (const [status, pattern] of [
   [403, /not allowed to start Flo/],
   [404, /is not installed on the factory/],
@@ -294,7 +310,8 @@ test('factory unreachable: the go fails plainly and nothing falls back to the lo
   const registry = new InMemoryProductRegistry();
   // Who is asking can still be confirmed, but the connection for the start itself is refused.
   let refused = false;
-  const { app, base } = await startPortal(ff.url, registry, false, (sessions) => new FactoryFlowRunner({
+  const { app, base } = await startPortal(ff.url, registry, false, (sessions, ownership) => new FactoryFlowRunner({
+    ownership,
     flowAgentId: 'acme-flow', factoryUrl: ff.url, registry, sessions, findInstalled: false,
     fetch: ((input, init) => refused && String(input).endsWith('/wake')
       ? Promise.reject(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }))

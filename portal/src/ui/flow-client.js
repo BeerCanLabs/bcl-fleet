@@ -1504,12 +1504,13 @@
       var run = (r.body && r.body.flowRun) || product.flowRun || {};
       if (btn) { btn.disabled = true; btn.textContent = 'Saved'; }
       progress('saved');
-      say('Saved! ' + a.name + ' is registered. Flo is starting.', product.productId ? { links: [{ label: 'Open this product', url: '/ui/products/' + encodeURIComponent(product.productId) }] } : undefined);
+      var prove = r.body && r.body.repoQuestion && r.body.repoQuestion.kind === 'prove';
+      say('Saved! ' + a.name + ' is registered.' + (prove ? ' One thing is left: its repo.' : ' Flo is starting.'), product.productId ? { links: [{ label: 'Open this product', url: '/ui/products/' + encodeURIComponent(product.productId) }] } : undefined);
       var question = r.body && r.body.repoQuestion;
       if (run.progress && run.state !== 'succeeded' && run.state !== 'failed') say(run.progress);
       if (run.state === 'succeeded') say(run.result || 'Flo finished onboarding.');
       else if (run.state === 'failed') say(run.failure || 'Flo could not finish onboarding.', { cls: 'warn' });
-      else if (product.productId) {
+      else if (product.productId && !prove) {
         var poll = await api('GET', '/portal-api/products/' + encodeURIComponent(product.productId));
         var later = (poll.body && (poll.body.flowRun || (poll.body.product && poll.body.product.flowRun))) || {};
         if (later.progress && later.state !== 'succeeded' && later.state !== 'failed') say(later.progress);
@@ -1540,6 +1541,19 @@
   function renameChip(p, q) { return { label: 'Use another name', go: function () { return askRepoName(p, q); } }; }
   function askRepo(p, q) {
     clearAnswers();
+    if (q.kind === 'claimed' && p.kind === 'existing') {
+      say('The repo ' + q.repo + ' already belongs to another product in this fleet, so it can\'t be used here.');
+      return askOtherRepo(p, q);
+    }
+    if (q.kind === 'prove') {
+      say((q.tried ? 'I could not see that ' + q.repo + ' is your team\'s, so it is not registered yet.' : 'Before I register ' + q.repo + ' for this product, show that it is your team\'s.')
+        + ' I give you a one-time code, and someone who may write to the repo posts it there. Nothing in the repo is changed.');
+      chips([
+        { label: 'Get a code', cls: 'primary', go: function () { return getRepoCode(p, q); } },
+        { label: 'Use another repo', go: function () { return askOtherRepo(p, q); } },
+      ]);
+      return markAsk();
+    }
     if (q.kind === 'claimed') {
       say('The repo ' + q.repo + ' already belongs to another product in this fleet, so it can\'t be used here. Give this product\'s repo another name. The product\'s own name and ID stay as they are.');
       return askRepoName(p, q);
@@ -1558,6 +1572,19 @@
     }
     say((q.kind === 'not-proven' ? 'It is not proven that ' + q.repo + ' is yours.' : 'A repo named ' + q.repo + ' already exists.') + ' Flo changed nothing in it. What would you like to do?\n- If it is yours, prove it, and Flo goes on with it.\n- Or give this product\'s repo another name. The product\'s own name and ID stay as they are.');
     chips([{ label: 'It\'s ours', go: function () { return getRepoCode(p, q); } }, renameChip(p, q)]);
+    markAsk();
+  }
+  function askOtherRepo(p, q) {
+    chips(q.kind === 'prove' ? [{ label: 'Get a code for ' + q.repo, go: function () { return getRepoCode(p, q); } }] : []);
+    nameField({ label: 'Repository (owner/name)', check: function (v) { return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(v) ? '' : 'Write it as owner/name, like acme/widget-shop.'; },
+      go: async function (v) {
+        busy = true;
+        clearAnswers();
+        var r = await repoApi(p, { action: 'other-repo', repo: v });
+        busy = false;
+        if (r.status !== 200) { say(repoAnswerProblem(r), { cls: 'warn' }); markAsk(); return askOtherRepo(p, q); }
+        return askRepo(p, r.body.repoQuestion);
+      } });
     markAsk();
   }
   function askRepoName(p, q) {
@@ -1579,13 +1606,14 @@
     busy = false;
     var proof = r.status === 200 && r.body ? r.body.proof : null;
     if (!proof) { say(repoAnswerProblem(r), { cls: 'warn' }); return askRepo(p, q); }
-    say('Here is your code for ' + proof.repo + ':\n' + proof.code + '\nSomeone with admin permission on ' + proof.repo + ' opens a new issue there with this code in its description. By posting it they say that ' + (p.name || p.id) + ' may use the repo.\n- The code works once, only for this product, this repo and you, until ' + String(proof.expiresAt).replace('T', ' ').slice(0, 16) + ' UTC.\n- The issue must be new and not edited after it is opened.\n- Flo\'s GitHub App must be installed on the repo, and the repo\'s issues must be turned on.');
+    say('Here is your code for ' + proof.repo + ':\n' + proof.code + '\nSomeone ' + (q.kind === 'prove' ? 'who may write to ' : 'with admin permission on ') + proof.repo + ' opens a new issue there with this code in its description. By posting it they say that ' + (p.name || p.id) + ' may use the repo.\n- The code works once, only for this product, this repo and you, until ' + String(proof.expiresAt).replace('T', ' ').slice(0, 16) + ' UTC.\n- The issue must be new and not edited after it is opened.\n- Flo\'s GitHub App must be installed on the repo, and the repo\'s issues must be turned on.');
     return repoCodeChips(p, q);
   }
   function repoCodeChips(p, q) {
     var list = [{ label: 'It\'s posted, check it', cls: 'primary', go: function () { return p.kind === 'existing' ? checkRepoCode(p, q, true) : askProtectProven(p, q); } },
       { label: 'Get a new code', go: function () { return getRepoCode(p, q); } }];
     if (p.kind !== 'existing') list.push(renameChip(p, q));
+    if (q.kind === 'prove') list.push({ label: 'Use another repo', go: function () { return askOtherRepo(p, q); } });
     chips(list);
     markAsk();
   }
