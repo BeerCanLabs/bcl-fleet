@@ -100,7 +100,8 @@ def save_map(repo, epic, data=None, part=None, parts=None) -> dict:
 
 
 def show_map(repo, epic, take_back=None) -> dict:
-    """Shows the map that is on the default branch, and keeps the label true: approved counts for the version that was shown."""
+    """Shows the map that is on the default branch. A new-format map (.json) is approved in the Product Portal alone, so no label is touched
+    for it. For an old one it keeps the label true: approved counts for the version that was shown."""
     repo, epic = checked(repo, epic)
     default = epic_maps.default_branch(repo)
     there = epic_maps.map_file(repo, epic, default)
@@ -109,10 +110,13 @@ def show_map(repo, epic, take_back=None) -> dict:
     path, said = there
     sha, data = digest(said), _as_data(said)
     shape = epic_maps.view(data, epic) if data else None
-    out: dict = {"path": path, "posted": False}
+    in_portal = path.endswith(".json")
+    out: dict = {"path": path, "posted": False, "approved_in": "portal" if in_portal else "label"}
 
     def settle(force: bool = False) -> bool:
         """Takes an approval off that is not for this map. True when a valid one stands."""
+        if in_portal:
+            return False
         if not force and epic_maps.approved(repo, epic, said):
             return True
         if set_label(repo, epic, APPROVED, False):
@@ -122,12 +126,14 @@ def show_map(repo, epic, take_back=None) -> dict:
     valid = settle(take_back is True)
     if epic_maps.shown(repo, epic)[0] != sha:
         commit = text(rec((records(read(f"/repos/{repo}/commits?path={path}&sha={segment(default)}&per_page=1")) or [{}])[0]).get("sha"))
+        how = "on its page in the Product Portal" if in_portal else f"with the label `{APPROVED}`"
         words = (f"The epic map on {default}: [its file at this commit](https://github.com/{repo}/blob/{commit}/{path}). When Rev's review of the epic is clean, a person of the product team approves the map "
-                 f"with the label `{APPROVED}`. An approval counts for this version only.\n\n{epic_maps.as_text(shape) if shape else ''}")
+                 f"{how}. An approval counts for this version only.\n\n{epic_maps.as_text(shape) if shape else ''}")
         out.update(posted=True, commit=commit, **comment(repo, epic, with_marker(words.rstrip(), format_marker(SHOWN, {"v": 1, "epic": epic, "sha256": sha, "commit": commit}))))
         valid = settle()  # one that came while this was posted is for the map before
-    set_label(repo, epic, PROPOSED, not valid)
-    out["label"] = APPROVED if valid else PROPOSED
+    if not in_portal:
+        set_label(repo, epic, PROPOSED, not valid)
+        out["label"] = APPROVED if valid else PROPOSED
     if shape:
         out["version"] = shape["version"]
         slices = [{k: s[k] for k in ("id", "demo", "name", "phase", "demo_line", "stories", "after")} for s in shape["slices"]]

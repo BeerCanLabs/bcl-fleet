@@ -159,7 +159,7 @@ def tools() -> list[dict]:
         },
         {
             "name": "flow_ops_show_map",
-            "description": "Shows the epic map that is on the default branch on the epic issue, once for each version, and keeps the label true: epic-map:proposed for a map nobody approved yet; an approval of an earlier version is taken off. Returns the slices with their phases, demo lines and dependencies. It never approves.",
+            "description": "Shows the epic map that is on the default branch on the epic issue, once for each version, and says where the team approves it: in the Product Portal for a new-format map, or for an old .yaml map with the label, which it keeps true (an approval of an earlier version is taken off). Returns the slices with their phases, demo lines and dependencies. It never approves.",
             "parameters": {"type": "object", "properties": {"repo": repo, "epic": epic, "take_back_approval": {"type": "boolean", "description": "true when someone who may not approve put epic-map:approved on the epic."}, **dry}, "required": ["repo", "epic"]},
             "handler": _tool(flow_plan.show_map, "repo", "epic", "take_back_approval"),
         },

@@ -147,14 +147,14 @@ class MapTest(unittest.TestCase):
     def test_an_approval_counts_for_the_version_that_was_shown(self):
         hub = Hub()
         self.assertEqual(call(hub, "flow_ops_show_map", repo=REPO, epic=EPIC)["error"], "map_not_on_default_branch")
-        hub.files["docs/epic-maps/epic-40.json"] = epic_maps.file_text(a_map())
+        hub.files["docs/epic-maps/epic-40.yaml"] = epic_maps.file_text(a_map())
         got = call(hub, "flow_ops_show_map", repo=REPO, epic=EPIC)
         self.assertEqual((got["posted"], got["label"], hub.labels(), len(got["slices"])), (True, "epic-map:proposed", ["epic-map:proposed"], 3))
-        self.assertIn("c" * 40 + "/docs/epic-maps/epic-40.json", hub.comments[EPIC][0]["body"])
+        self.assertIn("c" * 40 + "/docs/epic-maps/epic-40.yaml", hub.comments[EPIC][0]["body"])
         hub.label(EPIC, "epic-map:approved", PO)
         got = call(hub, "flow_ops_show_map", repo=REPO, epic=EPIC)
         self.assertEqual((got["posted"], got["label"], hub.labels()), (False, "epic-map:approved", ["epic-map:approved"]))
-        hub.files["docs/epic-maps/epic-40.json"] = epic_maps.file_text(a_map(2))
+        hub.files["docs/epic-maps/epic-40.yaml"] = epic_maps.file_text(a_map(2))
         got = call(hub, "flow_ops_show_map", repo=REPO, epic=EPIC)
         self.assertEqual((got["posted"], got["approval_taken_back"], hub.labels()), (True, True, ["epic-map:proposed"]))
         for who, given in ((FLO, {}), (STRANGER, {}), (PO, {"take_back_approval": True})):
@@ -164,7 +164,7 @@ class MapTest(unittest.TestCase):
 
     def test_an_approval_given_while_the_new_map_is_shown_is_for_the_old_one(self):
         hub, real = Hub(), Hub.write
-        hub.files["docs/epic-maps/epic-40.json"] = epic_maps.file_text(a_map())
+        hub.files["docs/epic-maps/epic-40.yaml"] = epic_maps.file_text(a_map())
 
         def write(self, method, path, body, org):
             if path.endswith("/comments"):
@@ -173,6 +173,14 @@ class MapTest(unittest.TestCase):
         with mock.patch.object(Hub, "write", write):
             got = call(hub, "flow_ops_show_map", repo=REPO, epic=EPIC)
         self.assertEqual((got["label"], hub.labels()), ("epic-map:proposed", ["epic-map:proposed"]))
+
+    def test_a_new_format_map_is_approved_in_the_portal_and_no_label_is_touched(self):
+        hub = Hub()
+        hub.files["docs/epic-maps/epic-40.json"] = epic_maps.file_text(a_map())
+        hub.label(EPIC, "epic-map:approved", PO)
+        got = call(hub, "flow_ops_show_map", repo=REPO, epic=EPIC, take_back_approval=True)
+        said = hub.comments[EPIC][0]["body"]
+        self.assertEqual((got["posted"], got["approved_in"], hub.labels(), "Product Portal" in said, "epic-map:approved" in said), (True, "portal", ["epic-map:approved"], True, False))
 
     def test_a_yaml_map_is_shown_by_its_link(self):
         hub = Hub()

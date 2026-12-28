@@ -39,7 +39,7 @@ class PlanOpsTest(unittest.TestCase):
         self.assertEqual(call(hub, "plan_ops_save_epic", **given)["number"], 42)
 
     def test_stories_come_only_after_a_person_approved_the_map(self):
-        hub, path = Hub(ARCHIE), "docs/epic-maps/epic-40.json"
+        hub, path = Hub(ARCHIE), "docs/epic-maps/epic-40.yaml"
         show = lambda: hub.comments[EPIC].append({"id": hub.now(), "user": FLO, "body": format_marker(epic_maps.SHOWN, {"v": 1, "epic": EPIC, "sha256": digest(hub.files[path])}), "created_at": hub.now()})  # noqa: E731
         hub.label(EPIC, "epic-map:approved", PO)
         self.assertEqual(call(hub, "plan_ops_save_story", **STORY)["error"], "epic_unapproved", "there is no map")
@@ -58,6 +58,14 @@ class PlanOpsTest(unittest.TestCase):
         show()
         self.assertEqual(call(hub, "plan_ops_save_story", **{**STORY, "key": "tax"})["error"], "epic_unapproved", "and came before this one was shown")
         self.assertTrue(call(hub, "plan_ops_save_story", **{**STORY, "text": "fixed"}, replaces_sha256=got["text_sha256"])["changed"], "one that is there may be fixed while a new map waits")
+
+    def test_the_label_approves_no_new_format_map(self):
+        hub, path = Hub(ARCHIE), "docs/epic-maps/epic-40.json"
+        hub.files[path] = "{}"
+        hub.comments[EPIC].append({"id": 1, "user": FLO, "body": format_marker(epic_maps.SHOWN, {"v": 1, "epic": EPIC, "sha256": digest("{}")}), "created_at": hub.now()})
+        hub.label(EPIC, "epic-map:approved", PO)
+        got = call(hub, "plan_ops_save_story", **STORY)
+        self.assertEqual((got["error"], "Product Portal" in got["reason"], hub.writes), ("epic_unapproved", True, []))
 
     def test_for_a_map_in_the_portal_the_approval_there_counts(self):
         yes = {"productId": "shop", "map": "epic-3", "approved": True, "revision": 2, "epicNumber": None}

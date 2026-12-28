@@ -82,6 +82,8 @@ def _save_story(repo, epic, key, title, said, replaces=None, product=None, map_i
         if map_id is not None:
             return _approved_in_portal(product, map_id, epic)
         there = epic_maps.map_file(repo, epic, epic_maps.default_branch(repo))
+        if there and there[0].endswith(".json"):
+            raise GateReadError("epic_unapproved", f"the map of {repo}#{epic} is approved in the Product Portal and nowhere else, so give product_id and map (its id there)")
         if not epic_maps.approved(repo, epic, there and there[1]):
             raise GateReadError("epic_unapproved", f"a person of the product team has not approved the current map of {repo}#{epic} (label {epic_maps.APPROVED}, given after Flo showed it), so it gets no stories yet")
     return save(repo, "story", "fleet-story", {"epic": epic, "key": _key(key)}, title, said, replaces, may_create=may_create)
@@ -139,7 +141,7 @@ def tools() -> list[dict]:
         },
         {
             "name": "plan_ops_save_story",
-            "description": "Makes one story issue of an epic, or changes the text of the one with this key. It makes a new one only when the product team has approved the epic's map: in the Product Portal for a map that is there (give product_id and map), else with the label epic-map:approved.",
+            "description": "Makes one story issue of an epic, or changes the text of the one with this key. It makes a new one only when the product team has approved the epic's map: in the Product Portal (give product_id and map), or, only for a map in the old .yaml format, with the label epic-map:approved.",
             "parameters": {"type": "object", "properties": {"repo": repo, "epic": epic, "key": {"type": "string", "description": "A short name for this story within the epic that stays the same."}, "product_id": {"type": "string", "description": "The product's id in the portal, with map."}, "map": {"type": "string", "description": "The id of the epic's map in the portal, for example epic-3, as Flo gives it."}, **texts, **dry}, "required": ["repo", "epic", "key", "title", "text"]},
             "handler": _tool(_save_story, "repo", "epic", "key", "title", "text", "replaces_sha256", "product_id", "map"),
         },
