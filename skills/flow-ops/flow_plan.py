@@ -212,13 +212,23 @@ def check_ready(repo, product, stories) -> dict:
                     raise
                 epics[epic] = {}  # no such epic: the portal says so for this story, and the others are checked all the same
         given.append({"markdown": said, **epics.get(epic, {})})
-    try:
-        status, got = fleet_portal.call("POST", f"/api/products/{product}/ready", {"stories": given})
-    except fleet_portal.PortalError as err:
-        raise GateReadError(err.error, err.reason) from None
-    results = records(rec(got).get("stories"))
-    if status != 200 or len(results) != len(numbers):
-        raise GateReadError(text(rec(got).get("error")) or "portal_failed", f"The Product Portal answered {status} and checked nothing.")
+    results: list[dict] = []
+    while len(results) < len(given):
+        # Every story brings its epic's text and map along, and the portal takes 512,000 bytes in one request.
+        share, size = [], 0
+        for one in given[len(results):]:
+            size += len(json.dumps(one))
+            if share and size > 400_000:
+                break
+            share.append(one)
+        try:
+            status, got = fleet_portal.call("POST", f"/api/products/{product}/ready", {"stories": share})
+        except fleet_portal.PortalError as err:
+            raise GateReadError(err.error, err.reason) from None
+        said = records(rec(got).get("stories"))
+        if status != 200 or len(said) != len(share):
+            raise GateReadError(text(rec(got).get("error")) or "portal_failed", f"The Product Portal answered {status} and checked nothing.")
+        results += said
     return {"stories": [_brief(n, r, 15_000 // len(numbers)) for n, r in zip(numbers, results)]}
 
 
