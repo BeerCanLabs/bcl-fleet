@@ -487,6 +487,45 @@ name of the signing secret, never the secret.
 - **The secret is a person's to enter,** on his credentials page in the factory. The report, `factory fleet status` and fleet setup
   in the portal list the steps while it is missing. The install never asks for it, makes it or sees it.
 
+### Each agent's approved actions
+
+A factory from agent-factory TSK-722 on refuses every call to a connected system, reading included, unless a skill of the
+agent declares it and a person approved it. The fleet's skills declare every GitHub call the agents make
+([skills/ACCESS.md](../../skills/ACCESS.md)). An older factory has no such rule and nothing here applies.
+
+- **Who approves.** Approving a skill adoption also approves the actions of that version, when the person may set policy
+  (`policy.set`). From anyone else they wait. The install approves nothing.
+- **What waits is said.** `install` and `upgrade` list it for each agent, `status` shows it under "Approved actions" and
+  exits 3, and the setup page is not Ready until it is done.
+- **Upgrade the fleet before the factory.** On its first start such a factory approves, once, what the agents' skills
+  already declare. Fleet releases before 0.19.0 declare nothing for GitHub, so their agents could do nothing there. If the
+  factory came first, run the fleet upgrade and approve the adoptions; until then the factory setting
+  `FACTORY_ENFORCE_DECLARED_ACTIONS=false` only records what it would refuse.
+
+### What agents cannot do on a factory yet
+
+Every fleet agent runs in the factory's shared runtime. It has the tools of its skills and the runtime's own, such as memory
+and handoff: no git, no shell and no general GitHub tool (read in agent-factory at `ab22cdb`, its GAP-549 and GAP-550; not
+tried on a running factory). So, whatever is set up:
+
+| Agent | Cannot do yet | Waits for |
+|---|---|---|
+| Cody | build, test or push code, or open a pull request | a workspace for coding agents |
+| Tessa | run browser or load checks | the workspace or a connector for CI jobs |
+| Thanos | run the deploy commands, creating the CI/CD job included, or read a build log. A person creates the job; it then deploys without the agent | a connector for CI jobs |
+| Every agent | write comments, issues, epics, stories, labels, cards, statuses, approvals, merges or tickets on GitHub | tools for it in the fleet's skills |
+
+Until then people do these steps. **People also review and merge, by the repo's own branch protection:** Flo's check before a
+merge counts only an approval that Rev gave with a record of the round, so it says no to a person's approval. Flo's onboarding of a new
+product's repo and board has its tools, and those do write to GitHub. The actions for the missing steps are declared
+already, so tools that make the same calls need no new approval of them; the new skill version is still to be adopted.
+The setup page shows this as an item of its own
+that is not Ready, and no other step waits for it. The text is in `access/factory-limits.ts`.
+
+**Chat.** The factory answers on Discord for every agent. On Slack and Microsoft Teams nothing in the fleet or the shared
+runtime reads or answers, so the installer does not offer them. A fleet that chose one before keeps the choice, and the
+installer and the setup page say that it does not work yet.
+
 ### Wake lists added by hand
 
 The install writes each agent's `wakeAgents` from the definition. When an upgrade would remove an entry the installer

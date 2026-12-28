@@ -3,6 +3,7 @@
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { ACTIONS_NOTE } from '../../access/action-grants.ts';
 import { parseFleetArgs, USAGE, UsageError, type FleetArgs } from './args.ts';
 import { applyFleet } from './apply.ts';
 import { bearer, discoverAuth, signIn, type AuthDeps } from './auth.ts';
@@ -19,7 +20,7 @@ import { collectAnswers, parseAnswers, type PromptIo } from './prompts.ts';
 import { renderReviewerLogin, REVIEWER_LOGIN_ENV, REVIEWER_LOGIN_ROLES, reviewerLoginIssue } from './reviewer-login.ts';
 import { redact } from './secrets.ts';
 import { loadRecord, loadSavedDefinition, saveDefinition, saveRecord, saveSnapshot } from './store.ts';
-import { renderStatus, statusFleet } from './status.ts';
+import { renderStatus, statusFleet, anyActionsWaiting, renderActions } from './status.ts';
 import { anyAppPermissionsMissing, checkAppPermissions, renderAppPermissions } from './app-permissions.ts';
 import type { Answers, FleetDefinition, InstallRecord } from './types.ts';
 import { EXIT } from './types.ts';
@@ -431,7 +432,7 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
     return plan.summary.blocked ? EXIT.check : EXIT.ok;
   }
   // Said before anything is written. The printed plan already has it; the one command and --json print no plan first.
-  for (const c of plan.checks.filter((x) => x.id === 'wake-list')) {
+  for (const c of plan.checks.filter((x) => ['wake-list', 'upgrade-order', 'systems', 'actions', 'chat'].includes(x.id) && x.status === 'warn')) {
     if (ctx.oneCommand) ctx.oneCommand.say(`warning: ${c.detail}`);
     else if (o.json) err(io, `warning: ${c.detail}\n`);
   }
@@ -532,7 +533,7 @@ function oneCommandSummary(
   factory: string,
   actor: string,
   applyStatus: string,
-  humanSteps: Array<{ summary: string }>,
+  humanSteps: Array<{ kind?: string; summary: string }>,
   setupText: string,
   code: number,
   appPermissionsMissing = false,
@@ -541,6 +542,7 @@ function oneCommandSummary(
   if (humanSteps.length) {
     lines.push(`Open setup steps (${humanSteps.length}):`);
     for (const h of humanSteps) lines.push(`  - ${h.summary}`);
+    if (humanSteps.some((h) => h.kind === 'skill-adoption' || h.kind === 'action-approval')) lines.push(`${ACTIONS_NOTE}.`);
   }
   lines.push(code === EXIT.ok && appPermissionsMissing ? 'Setup is not complete: a GitHub App is missing minimum permissions (see "GitHub App permissions" above).'
     : code === EXIT.ok ? 'Setup checks passed.'
@@ -570,6 +572,7 @@ async function statusCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: Comm
   let statusText = renderStatus(report);
   if (!running.allOk) statusText = statusText.replace(/\nHealthy\.\n$/, '\nNot healthy: see "Fleet agents running" below.\n');
   if (anyAppPermissionsMissing(report.appPermissions ?? [])) statusText = statusText.replace(/\nHealthy\.\n$/, '\nNot healthy: a GitHub App is missing minimum permissions; see "GitHub App permissions" below.\n');
+  if (anyActionsWaiting(report)) statusText = statusText.replace(/\nHealthy\.\n$/, '\nNot healthy: actions wait for approval; see "Approved actions" below.\n');
   if (record.incomplete) statusText = `${statusText.replace(/\nHealthy\.\n$/, '\n')}Not healthy: the last install did not finish. Run factory fleet upgrade.\n`;
   if (!o.json) out(io, statusText);
   const statusSetup = await setupReport(transport, record.company, definition);
@@ -609,6 +612,9 @@ async function statusCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: Comm
   payload.githubAppPermissions = appPermissions;
   if (!o.json) out(io, `\n${renderAppPermissions(appPermissions)}`);
   if (anyAppPermissionsMissing(appPermissions) && code === EXIT.ok) code = EXIT.check;
+  // The factory refuses an action nobody approved, without telling the installer: say it here, and exit 3.
+  if (!o.json && report.actions.length) out(io, `\n${renderActions(report)}`);
+  if (anyActionsWaiting(report) && code === EXIT.ok) code = EXIT.check;
   // Map d11: the Product Portal add-on at <factory>/fleet (read only).
   const portal = await portalStatus(transport, factory);
   payload.portal = portal;
