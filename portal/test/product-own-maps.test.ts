@@ -12,6 +12,7 @@ import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { FactorySignIn } from '../src/factory-signin.ts';
 import { listProductMaps } from '../src/maps/resolve.ts';
 import { listCatalogMaps } from '../src/maps/catalog.ts';
+import { freePort } from './helpers/free-port.ts';
 
 const SAMPLE_IDS = [
   'epic-17-small-work', 'epic-18-grooming', 'epic-25-portal-setup', 'epic-40-engagement-loop',
@@ -69,13 +70,6 @@ async function fakeFactory() {
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   return { server, url: 'http://127.0.0.1:' + (server.address() as AddressInfo).port, runs };
-}
-
-async function freePort(): Promise<number> {
-  return new Promise<number>((resolve) => {
-    const p = createServer();
-    p.listen(0, '127.0.0.1', () => { const n = (p.address() as AddressInfo).port; p.close(() => resolve(n)); });
-  });
 }
 
 async function startPortal(factoryUrl: string | null) {

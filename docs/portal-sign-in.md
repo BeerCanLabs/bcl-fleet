@@ -189,7 +189,10 @@ team makes and gives to both sides. **With none configured, no agent is let in.*
 - The agent sends the token as `Authorization: Bearer <token>`, or in the `X-Portal-Agent-Token` header.
 - It opens only these addresses: `GET /api/repos/{owner}/{name}`, `/api/small-work` and what is under it,
   `GET /api/start-state/:id`, `POST /api/runs/start` and `/finish`, `POST /api/qa/gate`, and, for a product,
-  `review-rounds`, `ready` and reading `epic-reviews`. Any other address answers 403.
+  `review-rounds`, `ready`, and reading `stories` and `epic-reviews`. Only the agent named `flow` may start and finish
+  stories (`stories/next`, `stories/next-round`, `stories/finish`). Any other address answers 403.
+- A person on the product, and no agent, may give back the place of a story that nobody works on:
+  `POST /api/products/:id/stories/release` with `{ "story": 12 }`.
 - `PUT /api/products/:id/epic-reviews/:number` records Rev's review of an epic, with
   `{ "outcome": "pass_to_approval", "text_sha256": "<sha256 of the epic text>" }`. Only the agent named `rev` may use it.
 - To replace a token, list the agent twice with the old and the new token, move the agent to the new one, then remove the
@@ -372,7 +375,8 @@ that is itself a quoted portal path inside a page's embedded data (for example a
   build step (Node runs the TypeScript directly).
 - Runs as a non-root user. It writes only to `ADDON_DATA_DIR` (default `/data` in the image) and `/tmp`, so it runs
   with a read-only root file system.
-- Listens on `8080`. `HEALTHCHECK` calls `<base path>/healthz`.
+- Listens on `8080`. `HEALTHCHECK` calls `<base path>/healthz` with the image's own `wget`, so it starts no second Node
+  process.
 - No secrets, keys or company names are in the image. The factory supplies everything at run time.
 
 Publishing the image from bcl-fleet CI, pinned by digest, is the install's part of the map (demo d11), not this

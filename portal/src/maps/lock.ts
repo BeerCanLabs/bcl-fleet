@@ -36,6 +36,8 @@ function key(productId: string, mapId: string): string {
 export class MapLockStore {
   private locks = new Map<string, MapLock>();
   private readonly dataDir?: string;
+  /** What page views learnt about a lock's run, with the stored record it is newer than. */
+  private readonly noted = new Map<string, { stored: FlowRunRecord; flow: FlowRunRecord }>();
 
   constructor(opts: { dataDir?: string } = {}) {
     this.dataDir = opts.dataDir;
@@ -51,7 +53,11 @@ export class MapLockStore {
     try {
       const snap = JSON.parse(readFileSync(path, 'utf8')) as { locks?: MapLock[] };
       for (const lock of snap.locks ?? []) {
-        this.locks.set(key(lock.productId, lock.mapId), lock);
+        const k = key(lock.productId, lock.mapId);
+        const noted = this.noted.get(k);
+        if (noted && isDeepStrictEqual(noted.stored, lock.flow)) lock.flow = structuredClone(noted.flow);
+        else this.noted.delete(k); // another process stored something newer
+        this.locks.set(k, lock);
       }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
@@ -64,6 +70,7 @@ export class MapLockStore {
     mkdirSync(join(this.dataDir, 'map-locks'), { recursive: true });
     const locks = [...this.locks.values()].filter((lock) => lock.productId === productId);
     writeDataFileSync(path, JSON.stringify({ locks }, null, 2));
+    for (const lock of locks) this.noted.delete(key(lock.productId, lock.mapId));
   }
 
   get(productId: string, mapId: string): MapLock | null {
@@ -88,11 +95,32 @@ export class MapLockStore {
     this.load(productId);
     const found = this.locks.get(key(productId, mapId));
     if (!found) return null;
-    if (isDeepStrictEqual(found.flow, flow)) return structuredClone(found); // nothing new to write
+    if (isDeepStrictEqual(found.flow, flow) && !this.noted.has(key(productId, mapId))) return structuredClone(found); // nothing new to write
     const next = { ...found, flow: structuredClone(flow) };
     this.locks.set(key(productId, mapId), next);
     this.save(productId);
     return structuredClone(next);
+  }
+
+  /** What a page view learnt about a lock's run that is still going: kept in memory until the next save. */
+  noteFlow(productId: string, mapId: string, flow: FlowRunRecord): MapLock | null {
+    assertNoSecrets(flow);
+    this.load(productId);
+    const k = key(productId, mapId);
+    const found = this.locks.get(k);
+    if (!found) return null;
+    if (!isDeepStrictEqual(found.flow, flow)) {
+      this.noted.set(k, { stored: this.noted.get(k)?.stored ?? structuredClone(found.flow), flow: structuredClone(flow) });
+      this.locks.set(k, { ...found, flow: structuredClone(flow) });
+    }
+    return structuredClone(this.locks.get(k)!);
+  }
+
+  saveNoted(): void {
+    for (const productId of new Set([...this.noted.keys()].map((k) => k.slice(0, k.indexOf('::'))))) {
+      this.load(productId);
+      this.save(productId);
+    }
   }
 
   lock(record: MapLock): MapLock {
