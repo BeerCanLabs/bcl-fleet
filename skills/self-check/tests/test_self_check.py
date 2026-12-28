@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
+import fleet_attempts
 import open_checked
 import self_check
 from fleet_markers import read_marker
@@ -253,7 +254,7 @@ class SelfCheckTest(unittest.TestCase):
         self.assertEqual(([f["check"] for f in got["failed"]], moves(writes)), (["pushed"], ["text"]))
         self.git("checkout", "-q", "add.py")
         got, writes = self.check("b" * 40)
-        self.assertIn("Push first", got["failed"][0]["problem"])
+        self.assertIn("Pull or push", got["failed"][0]["problem"])
 
     def test_tests_that_change_the_checkout_void_the_result(self):
         got, writes = self.check(self.commit(RIGHT), test_command=[sys.executable, "-c", "open('new.txt', 'w').write('x')"])
@@ -353,6 +354,21 @@ class SelfCheckTest(unittest.TestCase):
                 got, writes = self.check(head)
             self.assertEqual((got["isolated"], "could not keep the tests apart" in body_of(writes), read_marker(body_of(writes), "fleet-self-check")["isolated"]), (not said, said, not said))
 
+    def test_a_damaged_record_is_no_pass_and_is_replaced(self):
+        head = self.commit(RIGHT)
+        _, writes = self.check(head)
+        said = body_of(writes)
+        for name, damaged in {"no end": said.removesuffix(" -->"), "a line break": said.replace('"v":1,', '"v":1,\n'), "too deep": said.replace('"v":1', '"v":' + "[" * 100_000)}.items():
+            with self.subTest(name):
+                self.assertNotEqual(damaged, said)
+                self.assertEqual(fleet_attempts.not_checked({"draft": False, "body": damaged, "head": head}), "self_check_not_current")
+                got, writes = self.check(head, pulls=[{**DRAFT, "body": damaged}])
+                self.assertTrue(got["passed"], got)
+                self.assertIsNone(fleet_attempts.not_checked({"draft": False, "body": body_of(writes), "head": head}))
+        self.assertIsNone(fleet_attempts.not_checked({"draft": False, "body": "a person wrote about fleet-self-check", "head": head}))
+        got, writes = self.check(head, pulls=[{**DRAFT, "body": said.replace(open_checked.START, "")}])
+        self.assertEqual((got["error"], writes), ("result_marks_broken", []))
+
     def test_a_persons_text_is_never_removed_with_the_result(self):
         head = self.commit(RIGHT)
         _, writes = self.check(head)
@@ -417,7 +433,7 @@ class SelfCheckTest(unittest.TestCase):
         for name, body in {"id not first is fine only when read": "acceptance_criteria:\n  - id: AC1\n    verify: unit\n  - {id: AC2, verify: e2e}\n", "tab": two.format("").replace("  - id: AC2", "\t- id: AC2"), "same id": two.format("").replace("AC2", "AC1"),
                            "two ways": two.format("").replace("e2e", "manual, e2e"), "no way": two.format("").replace("    verify: e2e\n", ""), "template": two.format("").replace("e2e", '"<unit | manual>"'), "one line": "acceptance_criteria: [a, b]\n",
                            "the list has more": two.format("") + "\n## Acceptance criteria\n\n- **AC1.** x\n- **AC2.** y\n- **AC3.** z\n", "an item at the edge": two.format("").replace("  - id: AC2", "- id: AC2"), "text at the edge": two.format("so far"), "two blocks": two.format("") + two.format(""), "too deep": two.format("").replace("  - id: AC2", "      - id: AC2"),
-                           "a plain line": "## Acceptance criteria\n\n- **AC1.** x\nAC2: y\n", "a table": "## Acceptance criteria\n\n- **AC1.** x\n| AC2 | y |\n", "two headings": "## Acceptance criteria\n\n- **AC1.** x\n\n## Acceptance criteria (mobile)\n\n- **AC2.** y\n", "one inside another": "## Acceptance criteria\n\n- **AC1.** x\n  - **AC2.** y\n", "one as a heading": "## Acceptance criteria\n\n- **AC1.** x\n### AC2: y\n",
+                           "a plain line": "## Acceptance criteria\n\n- **AC1.** x\nAC2: y\n", "a table": "## Acceptance criteria\n\n- **AC1.** x\n| AC2 | y |\n", "two headings": "## Acceptance criteria\n\n- **AC1.** x\n\n## Acceptance criteria (mobile)\n\n- **AC2.** y\n", "one inside another": "## Acceptance criteria\n\n- **AC1.** x\n  - **AC2.** y\n", "another kind inside": "## Acceptance criteria\n\n- **AC1.** x\n  - **UX1.** y\n", "one in the introduction": "## Acceptance criteria\n\nAC1 must hold:\n- **AC2.** x\n", "one as a heading": "## Acceptance criteria\n\n- **AC1.** x\n### AC2: y\n",
                            "not in the block": two.format("") + "\n## Acceptance criteria\n\n- **AC1.** x\n- **AC2.** x\n- AC3: y\n", "no id below the block": two.format("") + "\n## Acceptance criteria\n\n- **AC1.** x\n- **AC2.** x\n- and y\n",
                            "a list item without an id": "## Acceptance criteria\n\n- **AC1.** x\n- it is fast\n"}.items():
             with self.subTest(name), self.assertRaises(open_checked.GateReadError):
@@ -427,6 +443,8 @@ class SelfCheckTest(unittest.TestCase):
         self.assertEqual(open_checked.criteria_of(listed), {"AC1": "", "AC-2": "e2e", "AC3a": ""})
 
     def test_criteria_in_either_form(self):
+        self.assertEqual(open_checked.criteria_of(STORY_BODY + "\n## Acceptance criteria\n\n- **AC1.** a\n\n## UX grooming\n\n- **AC2.** b\n"), {"AC1": "unit", "AC2": "doc"}, "the block is what counts")
+        self.assertEqual(open_checked.criteria_of("## Acceptance criteria\n\n<!-- one for each -->\nAll of these hold:\n\n- **AC1.** x\n"), {"AC1": ""})
         self.assertEqual(open_checked.criteria_of(STORY_BODY), {"AC1": "unit", "AC2": "doc"})
         self.assertEqual(open_checked.criteria_of("## Acceptance criteria\n\n- **AC1.** Given x *(verify: e2e)*\n- **AC2.** Given y\n"), {"AC1": "e2e", "AC2": ""})
 

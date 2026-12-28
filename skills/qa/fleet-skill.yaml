@@ -21,7 +21,7 @@ actions:
     outputs:
       $ref: "../../harness/schemas/qa-result.schema.json"
     rules:
-      - starts nothing on a draft or on a commit pushed after Cody's self-check (process/self-check.md)
+      - starts nothing on a draft or on a commit pushed after Cody's self-check (process/self-check.md); tells Flo, who has Cody run it again
       - reads the Ready story and derives test cases from its acceptance criteria
       - reports pass or fail per criterion with evidence
       - overall is pass only when every criterion is pass

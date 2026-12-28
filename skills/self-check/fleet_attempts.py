@@ -52,10 +52,13 @@ def count(events: list[dict], limit: int) -> dict:
 
 def _self_check(body: str) -> dict | None:
     """The record of Cody's last self-check in a pull request's text; people may write below it."""
-    found = re.findall(r"<!-- fleet-self-check (\{.*?\}) -->", body)
+    said = re.split(r"<!--\s*fleet-self-check\b", body)
+    if len(said) == 1:
+        return None
+    whole = re.match(r" (\{.*?\}) -->", said[-1])
     try:
-        return rec(json.loads(found[-1])) if found else None
-    except ValueError:
+        return rec(json.loads(whole.group(1))) if whole else {}  # A damaged one is no pass; the next check replaces it.
+    except (ValueError, RecursionError):
         return {}
 
 
@@ -203,7 +206,8 @@ def read_attempts(repo, pr, limit=None, pending: dict | None = None, story: int 
     if pending:
         events.append(pending)
     alone = {} if story else {"warning": "No story counts with this pull request: it closes none, or its author may not write to the repo. Only its own failures are counted."}
-    return {"story": story, "pr": pull["number"], "pulls": pulls, **count(events, limit), **alone}
+    waits = not_checked(pull)
+    return {"story": story, "pr": pull["number"], "pulls": pulls, **count(events, limit), **alone, **({"not_checked": waits} if waits else {})}
 
 
 def stop_comment(attempts: dict) -> dict:

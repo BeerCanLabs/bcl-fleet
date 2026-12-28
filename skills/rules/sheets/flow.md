@@ -1361,7 +1361,7 @@ operator asks for a fleet inventory; that path is not on a pull-request, story, 
 ## self-check.md: Nobody reviews a draft [owner]
 
 Tessa, Rev and the jurors start only on a pull request that is ready. When it holds a self-check, that check must have passed for
-the current commit: after a later push they wait until Cody has run it again. A pull request without a self-check, such as a person's own, does not wait for one. A failed self-check is not one of the
+the current commit: after a later push, also one with GitHub's "Update branch", they wait, and Flo has Cody run it again. A pull request without a self-check, such as a person's own, does not wait for one. A failed self-check is not one of the
 story's failed attempts ([review-loop.md](review-loop.md#when-a-story-stops)).
 
 ## severity-rubric.md: Severity rubric [owner]

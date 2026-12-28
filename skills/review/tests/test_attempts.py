@@ -188,6 +188,12 @@ class AttemptsTest(unittest.TestCase):
         answers[f"/repos/{REPO}/issues/{STORY}/timeline{PAGE}"] = {"$status": 500}
         self.assertEqual(attempts(answers)["error"], "github_failed")
 
+    def test_it_says_when_a_push_waits_for_the_self_check(self):
+        for head, waits in ((sha(99), None), (sha(98), "self_check_not_current")):
+            answers = github([])
+            answers[f"/repos/{REPO}/pulls/{PR}"]["body"] += f'\n<!-- fleet-self-check {{"v":1,"head_sha":"{head}","passed":true}} -->'
+            self.assertEqual(attempts(answers).get("not_checked"), waits)
+
 
 if __name__ == "__main__":
     unittest.main()

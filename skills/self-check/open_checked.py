@@ -129,7 +129,8 @@ def _listed_criteria(section: str) -> dict[str, str]:
     """{id: verify or ""} of a story that has only the list. A line that is neither a criterion nor part of one is an error."""
     out: dict[str, str] = {}
     for line in section.split("\n"):
-        if not line.strip() or line.startswith("#") or (out and re.match(r"(?:  |\t)", line)):
+        introduces = not out and re.match(r"[^\s*+|#-].*:$", line.strip()) and not _ID_LINE.match(line)
+        if not line.strip() or introduces or line.startswith("#") or (out and re.match(r"(?:  |\t)", line)):
             continue
         name = re.match(r" ?(?:[-*+] |\d+[.)] )? *(?:\[[ xX]\] )?\*\*([A-Za-z]+-?[0-9]+[a-z]?)\b", line)
         if not name or name.group(1) in out:
@@ -144,14 +145,15 @@ def _none_left(section: str, known) -> None:
     kinds = {re.sub(r"[0-9]+[a-z]?$", "", n) for n in known}
     for line in section.split("\n"):
         m = _ID_LINE.match(line)
-        if m and m.group(2) in kinds and m.group(1) not in known:
+        bold = m and line[:m.start(1)].endswith("**")
+        if m and (bold or m.group(2) in kinds) and m.group(1) not in known:
             raise _unreadable(f"This line names a criterion that is not in the list: {line.strip()[:80]}")
 
 
 def criteria_of(body: str) -> dict[str, str]:
     """{id: verify} of every acceptance criterion of the story. Raises when one could have been missed."""
     body = body.replace("\r\n", "\n").replace("\r", "\n")
-    head, section = _header_criteria(body), _list_section(body)
+    head, section = _header_criteria(body), re.sub(r"<!--.*?-->", "", _list_section(body), flags=re.DOTALL)
     if head is None:
         listed = _listed_criteria(section)
         wrong = [n for n, way in listed.items() if way and way not in WAYS]
@@ -159,9 +161,10 @@ def criteria_of(body: str) -> dict[str, str]:
             raise _unreadable(f"{wrong[0]} needs one verify: {', '.join(WAYS)}.")
         _none_left(section, listed)
         return listed
+    # The block is what counts. It may hold more than the list: UX grooming lists its criteria under a heading of its own.
     listed = set(re.findall(r"\*\*([A-Za-z]+-?[0-9]+[a-z]?)\b", section))
-    if listed and listed != set(head):
-        raise _unreadable(f"The block at the top and the list below name different criteria: {', '.join(sorted(set(head) ^ listed))}.")
+    if listed - set(head):
+        raise _unreadable(f"The list below names criteria that the block at the top does not have: {', '.join(sorted(listed - set(head)))}.")
     _none_left(section, head)
     loose = next((line for line in section.split("\n") if listed and re.match(r"(?:[-*+]|\d+[.)]) ", line) and not _ID_LINE.match(line)), None)
     if loose:
@@ -258,7 +261,7 @@ def _pushed(w: dict) -> list[str]:
     if hidden:
         wrong.append(f"Git is told not to look at changes in {', '.join(hidden[:5])} (skip-worktree or assume-unchanged).")
     if w["local"] != w["head"]:
-        wrong.append(f"The checkout is at {w['local'][:12]} and the pushed branch at {w['head'][:12]}. Push first.")
+        wrong.append(f"The checkout is at {w['local'][:12]} and the pushed branch at {w['head'][:12]}. Pull or push, so both are the same commit; never force.")
     return wrong
 
 
@@ -382,7 +385,7 @@ def _result(w: dict, names: list[str], failed: list[dict]) -> str:
 
 
 def _without_result(body: str) -> str:
-    body = re.sub(r"<!-- fleet-self-check \{.*?\} -->", "", body)
+    body = re.sub(r"<!--\s*fleet-self-check\b.*?(?:-->|$)", "", body, flags=re.MULTILINE)
     return re.sub(rf"\n*{re.escape(START)}.*?{re.escape(END)}", "", body, flags=re.DOTALL).rstrip()
 
 
@@ -397,8 +400,9 @@ def _ours(repo: str, story: int, base: str, pull: dict) -> dict:
         raise GateReadError("pull_request_not_open", f"Pull request #{number} was closed.")
     if text(rec(pull.get("base")).get("ref")) != base or story not in stories_of(body, repo):
         raise GateReadError("other_pull_request", f"Pull request #{number} is open from this branch, but not into {base} for story #{story}.")
-    if START in _without_result(body):
-        raise GateReadError("result_marks_broken", f"In the text of pull request #{number} the line {END} after the last result is gone. Put it back, so nobody's text is removed with it.")
+    left = _without_result(body)
+    if START in left or END in left:
+        raise GateReadError("result_marks_broken", f"In the text of pull request #{number} one of the lines {START} and {END} around the last result is gone. Put it back, so nobody's text is removed with it.")
     return pull
 
 
