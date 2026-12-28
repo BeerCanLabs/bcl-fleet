@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { createServer, get as httpGet } from 'node:http';
+import { get as httpGet } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,6 +20,7 @@ import { FileProductRegistry, InMemoryProductRegistry, type FlowRunRecord } from
 import type { LogEntry } from '../src/request-log.ts';
 import { MemorySessionStore } from '../src/session.ts';
 import { sessionCookieFor } from './helpers/signed-in.ts';
+import { freePort } from './helpers/free-port.ts';
 
 const inFolder = async (run: (dir: string) => unknown) => {
   const dir = mkdtempSync(join(tmpdir(), 'portal-running-'));
@@ -235,14 +236,6 @@ test('/readyz answers 503 when the portal cannot take work', async () => {
     assert.equal((await fetch(p.base + '/healthz')).status, 200);
   } finally { p.close(); }
 });
-
-async function freePort(): Promise<number> {
-  const s = createServer();
-  await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
-  const { port } = s.address() as AddressInfo;
-  await new Promise((r) => s.close(r));
-  return port;
-}
 
 async function start(extra: Partial<PortalDeps>) {
   const registry = extra.registry ?? new InMemoryProductRegistry();

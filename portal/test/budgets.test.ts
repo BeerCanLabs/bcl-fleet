@@ -4,7 +4,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,6 +20,7 @@ import { FileRunCostStore } from '../src/stories/run-costs.ts';
 import { FileBillingStore, FileEstimateStore } from '../../modules/cost/kept.ts';
 import { startFleet, type StartedFleet } from '../../harness/fleet.ts';
 import { sessionCookieFor } from './helpers/signed-in.ts';
+import { freePort } from './helpers/free-port.ts';
 
 const FLO = 'flow-test-credential-0123456789abcdef';
 const PHASE = 7;
@@ -327,7 +327,7 @@ test('with the cost module on, a run is one row: its cost, its story and its cos
 // ---- A restart of the running portal, as its own process.
 
 async function startProcess(dataDir: string): Promise<{ base: string; child: ChildProcess }> {
-  const port = await new Promise<number>((resolve) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port: n } = s.address() as AddressInfo; s.close(() => resolve(n)); }); });
+  const port = await freePort();
   const env: NodeJS.ProcessEnv = {
     ...process.env, NODE_TEST_CONTEXT: '', PORTAL_PORT: String(port), PORTAL_DATA_DIR: dataDir, PORTAL_DEV_TYPED_LOGIN: '1',
     FLEET_MODULES: 'cost', PORTAL_AGENT_TOKENS: `flow=${FLO}`,

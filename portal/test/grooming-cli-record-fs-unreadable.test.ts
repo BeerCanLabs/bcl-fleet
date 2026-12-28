@@ -3,12 +3,13 @@
 // cannot be read because of a file system error").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createServer } from 'node:net';
+import { freePort } from './helpers/free-port.ts';
+import { runNode } from './helpers/run-command.ts';
 
 const serverTs = fileURLToPath(new URL('../src/server.ts', import.meta.url));
 const cliTs = fileURLToPath(new URL('../src/grooming/cli.ts', import.meta.url));
@@ -21,21 +22,21 @@ const BAD_CONTENT = 'the grooming record for this product in the data folder can
 // A directory at the record's path fails to read as root too, so that case runs everywhere, including CI as root.
 const notRoot = { skip: process.getuid?.() === 0 };
 
-function cli(args: string[]) {
-  const r = spawnSync(process.execPath, [cliTs, ...args], { encoding: 'utf8', timeout: 30000 });
+async function cli(args: string[]) {
+  const r = await runNode([cliTs, ...args]);
   return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() };
 }
 
 const prd = readFileSync(new URL('../../docs/ga-test-product/PRD.md', import.meta.url), 'utf8').replace('product: pantry-list\n', 'product: ' + id + '\nrepo: acme/' + id + '\n');
 
 /** A data folder made by the grooming command-line tool's propose --product, with no portal involved. */
-function setupCli() {
+async function setupCli() {
   const dir = mkdtempSync(join(tmpdir(), 'grooming-cli-record-fs-unreadable-'));
   const teamYaml = join(dir, 'team.yaml');
   writeFileSync(teamYaml, '- id: pat.po\n  role: product_owner\n');
   const prdFile = join(dir, 'prd.md');
   writeFileSync(prdFile, prd);
-  const c = cli(['propose', prdFile, '--product', id, '--team', teamYaml, '--data', dir]);
+  const c = await cli(['propose', prdFile, '--product', id, '--team', teamYaml, '--data', dir]);
   assert.equal(c.code, 0, c.err);
   const rec = join(dir, 'grooming', id + '.json');
   assert.ok(existsSync(rec));
@@ -58,20 +59,20 @@ function assertCliFsPlain(r: { code: number | null; out: string; err: string }, 
   assert.ok(!r.err.includes(dir) && !/EACCES|EISDIR|EPERM|permission denied|illegal operation|\n\s+at /.test(r.err), label + ': no path, file system code or stack: ' + r.err);
 }
 
-function runAll(s: { dir: string; teamYaml: string; prdFile: string }, label: string) {
+async function runAll(s: { dir: string; teamYaml: string; prdFile: string }, label: string) {
   for (const [name, args] of Object.entries(commands(s.dir, s.teamYaml, s.prdFile))) {
-    assertCliFsPlain(cli(args), s.dir, label + ' ' + name);
+    assertCliFsPlain(await cli(args), s.dir, label + ' ' + name);
   }
   assert.ok(!readdirSync(join(s.dir, 'grooming')).some((f) => f.endsWith('.tmp')), label + ': no temporary file left');
 }
 
-test('a directory at the grooming record\'s path: list, approve, breakdown and propose --product exit 1 with data_folder_unreadable and a plain message, and leave the directory', () => {
-  const s = setupCli();
+test('a directory at the grooming record\'s path: list, approve, breakdown and propose --product exit 1 with data_folder_unreadable and a plain message, and leave the directory', async () => {
+  const s = await setupCli();
   try {
     rmSync(s.rec);
     mkdirSync(s.rec);
     writeFileSync(join(s.rec, 'inside.txt'), 'kept');
-    runAll(s, 'directory:');
+    await runAll(s, 'directory:');
     assert.ok(statSync(s.rec).isDirectory(), 'the directory is still there');
     assert.deepEqual(readdirSync(s.rec), ['inside.txt'], 'the directory is unchanged');
     assert.deepEqual(readdirSync(join(s.dir, 'grooming')), [id + '.json']);
@@ -80,60 +81,48 @@ test('a directory at the grooming record\'s path: list, approve, breakdown and p
   }
 });
 
-test('a grooming record that cannot be read because of file permissions (mode 000): list, approve, breakdown and propose --product exit 1 with data_folder_unreadable and a plain message, and leave the record byte for byte', notRoot, () => {
-  const s = setupCli();
+test('a grooming record that cannot be read because of file permissions (mode 000): list, approve, breakdown and propose --product exit 1 with data_folder_unreadable and a plain message, and leave the record byte for byte', notRoot, async () => {
+  const s = await setupCli();
   try {
     const before = readFileSync(s.rec, 'utf8');
     chmodSync(s.rec, 0o000);
     try {
-      runAll(s, 'mode 000:');
+      await runAll(s, 'mode 000:');
     } finally {
       chmodSync(s.rec, 0o644);
     }
     assert.equal(readFileSync(s.rec, 'utf8'), before, 'the record is byte for byte as it was');
     assert.deepEqual(readdirSync(join(s.dir, 'grooming')), [id + '.json']);
     // Readable again: the commands work as before.
-    assert.equal(cli(['list', '--product', id, '--actor', 'pat.po', '--data', s.dir]).code, 0);
+    assert.equal((await cli(['list', '--product', id, '--actor', 'pat.po', '--data', s.dir])).code, 0);
   } finally {
     rmSync(s.dir, { recursive: true, force: true });
   }
 });
 
-test('unchanged: a grooming record that is not a grooming record still exits 1 with grooming_file_unreadable, no record exits 1 with grooming_not_found, and a valid record is listed, approved, broken down and proposed again', () => {
-  const s = setupCli();
+test('unchanged: a grooming record that is not a grooming record still exits 1 with grooming_file_unreadable, no record exits 1 with grooming_not_found, and a valid record is listed, approved, broken down and proposed again', async () => {
+  const s = await setupCli();
   try {
     const good = readFileSync(s.rec, 'utf8');
     writeFileSync(s.rec, '{ not json');
     for (const [name, args] of Object.entries(commands(s.dir, s.teamYaml, s.prdFile))) {
-      const r = cli(args);
+      const r = await cli(args);
       assert.equal(r.code, 1, name);
       assert.equal(r.err, 'grooming_file_unreadable: ' + BAD_CONTENT, name);
     }
     assert.equal(readFileSync(s.rec, 'utf8'), '{ not json');
     writeFileSync(s.rec, good);
-    assert.equal(cli(['list', '--product', id, '--actor', 'pat.po', '--data', s.dir]).code, 0);
-    assert.equal(cli(['approve', '--product', id, '--epic', '1', '--actor', 'pat.po', '--instruction', 'record approval', '--data', s.dir]).code, 0);
-    assert.equal(cli(['propose', s.prdFile, '--product', id, '--team', s.teamYaml, '--data', s.dir]).code, 0);
+    assert.equal((await cli(['list', '--product', id, '--actor', 'pat.po', '--data', s.dir])).code, 0);
+    assert.equal((await cli(['approve', '--product', id, '--epic', '1', '--actor', 'pat.po', '--instruction', 'record approval', '--data', s.dir])).code, 0);
+    assert.equal((await cli(['propose', s.prdFile, '--product', id, '--team', s.teamYaml, '--data', s.dir])).code, 0);
     rmSync(s.rec);
-    const none = cli(['list', '--product', id, '--actor', 'pat.po', '--data', s.dir]);
+    const none = await cli(['list', '--product', id, '--actor', 'pat.po', '--data', s.dir]);
     assert.equal(none.code, 1);
     assert.match(none.err, /^grooming_not_found: /);
   } finally {
     rmSync(s.dir, { recursive: true, force: true });
   }
 });
-
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const srv = createServer();
-    srv.listen(0, '127.0.0.1', () => {
-      const a = srv.address();
-      const port = typeof a === 'object' && a ? a.port : 0;
-      srv.close(() => resolve(port));
-    });
-    srv.on('error', reject);
-  });
-}
 
 async function startPortal(dataDir: string): Promise<{ base: string; child: ChildProcess }> {
   const port = await freePort();
@@ -192,7 +181,7 @@ test('the portal still answers 500 data_folder_unreadable without the file path 
     const prdFile = join(dir, 'prd.md');
     writeFileSync(prdFile, prd);
     // products.json lists the product, so list uses the current team from it.
-    runAll({ dir, teamYaml, prdFile }, 'portal data folder, directory:');
+    await runAll({ dir, teamYaml, prdFile }, 'portal data folder, directory:');
     assert.ok(statSync(rec).isDirectory(), 'the directory is still there');
   } finally {
     await stopPortal(portal.child);
