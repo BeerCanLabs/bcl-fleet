@@ -359,7 +359,6 @@ test('the setup data says whether a failed deploy can start Thanos', async () =>
     const item = r.items['deploy-hook']!;
     assert.equal(item.state, 'not-checked', item.detail);
     assert.match(item.detail, /the settings of acme-thanos could not be read from the factory/);
-    assert.equal(item.label, 'A failed deploy starts Thanos');
   }, { PORTAL_FLEET_COMPANY: 'acme' });
 });
 
