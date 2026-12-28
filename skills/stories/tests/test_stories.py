@@ -26,7 +26,7 @@ class StoriesSkillTest(unittest.TestCase):
         spec = (HERE / "fleet-skill.yaml").read_text(encoding="utf-8")
         self.assertEqual((field(manifest, "id"), field(spec, "id"), field(manifest, "entry")), ("stories", "stories", "stories"))
         self.assertEqual(field(manifest, "version"), field(spec, "version"))
-        self.assertEqual([t["name"] for t in stories.tools()][1:], re.findall(r"^  - id: (\S+)$", manifest, re.MULTILINE), "each action is a tool of the same name")
+        self.assertEqual([t["name"] for t in stories.tools()][1:], re.findall(r"^  - id: (\S+)\n    route: addon:fleet$", manifest, re.MULTILINE), "each portal action is a tool of the same name")
         self.assertIn(spec, stories.tools()[0]["handler"]({}, {}))
 
     def test_each_tool_makes_its_one_call(self):

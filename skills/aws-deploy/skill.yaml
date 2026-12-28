@@ -9,7 +9,7 @@ language: python
 entry: aws_deploy
 # What this skill calls in the Product Portal, through the factory. The install grants exactly these.
 requires:
-  routes: ["addon:fleet"]
+  routes: [github, "addon:fleet"]
 actions:
   - id: read_environment
     route: addon:fleet
@@ -51,6 +51,43 @@ actions:
     method: PUT
     path: /api/agent/products/{product}/cicd-job
     hold: false
+  # GitHub: written by scripts/skill-access.py from the code of the tools and skills/agent-calls.txt. Do not edit by hand.
+  - id: github-get-actions
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/actions/**
+    hold: false
+  - id: github-get-commits-check-runs-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/commits/{id}/check-runs
+    hold: false
+  - id: github-get-commits-status-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/commits/{id}/status
+    hold: false
+  - id: github-patch-issues-comments-one
+    route: github
+    method: PATCH
+    path: /repos/{owner}/{repo}/issues/comments/{id}
+    hold: false
+  - id: github-post-issues
+    route: github
+    method: POST
+    path: /repos/{owner}/{repo}/issues
+    hold: false
+  - id: github-post-issues-comments-one
+    route: github
+    method: POST
+    path: /repos/{owner}/{repo}/issues/{id}/comments
+    hold: false
+  - id: github-post-statuses-one
+    route: github
+    method: POST
+    path: /repos/{owner}/{repo}/statuses/{id}
+    hold: false
+  # End of what scripts/skill-access.py writes.
 smoke:
   action: read_environment
   input: {}

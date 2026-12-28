@@ -10,7 +10,7 @@ entry: triage
 # What this skill calls in the Product Portal, through the factory. The install grants each agent only its own part
 # (installer/src/definition.ts): Archie checks the size, Flo submits and starts.
 requires:
-  routes: ["addon:fleet"]
+  routes: [github, "addon:fleet"]
 actions:
   - id: triage_list
     route: addon:fleet
@@ -37,6 +37,18 @@ actions:
     method: POST
     path: /api/small-work/{request}/start
     hold: false
+  # GitHub: written by scripts/skill-access.py from the code of the tools and skills/agent-calls.txt. Do not edit by hand.
+  - id: github-patch-issues-one
+    route: github
+    method: PATCH
+    path: /repos/{owner}/{repo}/issues/{id}
+    hold: false
+  - id: github-post-issues
+    route: github
+    method: POST
+    path: /repos/{owner}/{repo}/issues
+    hold: false
+  # End of what scripts/skill-access.py writes.
 smoke:
   action: triage_list
   input: {}

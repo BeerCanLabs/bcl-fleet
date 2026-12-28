@@ -50,6 +50,12 @@ KNOWN_GAPS = {
 #: Stands for a text that is changed after it was made.
 CHANGED = "<changed>"
 
+#: The skill whose actions carry what an agent does on its own. Where others adopt it too, they must do the same writes.
+CARRIES = {"all": ("rules",), "flow": ("stories",), "cody": ("self-check",), "rev": ("review",), "archie": ("triage",), "tessa": ("qa",), "thanos": ("aws-deploy", "cloud-deploy")}
+#: The lines this script writes into skill.yaml.
+BEGIN = "  # GitHub: written by scripts/skill-access.py from the code of the tools and skills/agent-calls.txt. Do not edit by hand."
+END = "  # End of what scripts/skill-access.py writes."
+
 LEVEL = {"read": 1, "write": 2}
 #: The GitHub App permission each call needs, first match first. A path no line knows is an error.
 NEEDS = [
@@ -411,22 +417,81 @@ def roles(root: Path) -> dict[str, list[str]]:
     return {role: re.findall(r"skill\('([\w-]+)'\)", skills) for role, skills in re.findall(r"role: '(\w+)', identity:.*?\n\s+skills: \[(.*?)\],\n", text, re.S)}
 
 
-def agent_writes(root: Path) -> list[list[str]]:
-    lines = [n for n in (root / "skills/agent-writes.txt").read_text(encoding="utf-8").splitlines() if n.strip() and not n.startswith("#")]
+def agent_calls(root: Path) -> list[list[str]]:
+    lines = [n for n in (root / "skills/agent-calls.txt").read_text(encoding="utf-8").splitlines() if n.strip() and not n.startswith("#")]
     rows = [[part.strip() for part in line.split(" | ")] for line in lines]
     for row in rows:
-        if len(row) != 5 or not re.fullmatch(r"\w+: write", row[2]) or not (root / row[4]).is_file():
-            raise AccessError(f"skills/agent-writes.txt: {' | '.join(row)}: wants agent | call | permission: write | what for | an existing file")
+        if len(row) != 5 or not re.fullmatch(r"\w+: (read|write)", row[2]) or not (root / row[4]).is_file():
+            raise AccessError(f"skills/agent-calls.txt: {' | '.join(row)}: wants agent | call | permission | what for | an existing file")
     return rows
 
 
+def _too_much(rows: list[list[str]], adopted: dict[str, list[str]]) -> list[str]:
+    """A write of one agent that another would get too, through a skill both adopt, without being told to make it."""
+    wrong = []
+    for agent, skills in CARRIES.items():
+        for other, has in adopted.items():
+            if agent in ("all", other) or not set(skills) & set(has):
+                continue
+            mine = {r[1] for r in rows if r[0] == other}
+            wrong += [f"skills/agent-calls.txt: {r[1]} of {agent} is in the skill {skills[0]}, so {other} gets it too" for r in rows if r[0] == agent and not r[1].startswith("GET ") and r[1] not in mine]
+    return wrong
+
+
+def github_actions(skill: Skill, rows: list[list[str]]) -> list[tuple[str, str]]:
+    """Method and path of every GitHub action a skill has to declare: what its tools call and what its agent does on its own."""
+    calls = {f"{m} {p}" for w, m, p in skill.calls if w == "github"} | ({"POST /graphql"} if skill.operations else set())
+    for agent, skills in CARRIES.items():
+        if skill.folder.name in skills:
+            calls |= {"POST /graphql" if r[1].startswith("GraphQL ") else r[1] for r in rows if r[0] == agent and r[1] != "git push"}
+    found = set()
+    for call in calls:
+        method, path = call.split(" ", 1)
+        # A file path, a branch or a range of commits can hold slashes, written out or encoded.
+        path = re.sub(r"/(contents|branches|compare|labels|git|actions)/(refs/)?\{\}(\.\.\.\{\})?$|/contents/$", lambda m: f"/{m[1] or 'contents'}/{m[2] or ''}**", path)
+        path = re.sub(r"^/repos/\{\}", "/repos/{owner}/{repo}", path)
+        path = re.sub(r"^/orgs/\{\}", "/orgs/{org}", path)
+        # Everything about one issue or pull request, for the agents' own reads.
+        if skill.folder.name == "rules" and re.search(r"/(issues|pulls|commits)/\{\}$", path) and method == "GET":
+            path = path.removesuffix("{}") + "**"
+        found.add((method, path.replace("{}", "{id}")))
+    return sorted(a for a in found if not any(b != a and b[0] == a[0] == "GET" and b[1].endswith("/**") and (a[1] + "/").startswith(b[1][:-2]) for b in found))
+
+
+def with_actions(text: str, found: list[tuple[str, str]]) -> str:
+    """skill.yaml with these GitHub actions in place of the ones written before."""
+    text = re.sub(re.escape(BEGIN) + r"\n.*?" + re.escape(END) + r"\n", "", text, flags=re.S)
+    text = re.sub(r"^actions:\n(?=\S)", "", text, flags=re.M)
+    if not found:
+        return text
+    smoke = re.search(r"^smoke:\n  action: (\S+)$", text, re.M)[1]
+    lines, taken = [BEGIN], set(re.findall(r"^  - id: (\S+)", text, re.M))
+    for i, (method, path) in enumerate(found):
+        name = "-".join(["github", method.lower(), *(re.sub(r"[^a-z0-9]+", "-", p.lower()).strip("-") for p in path.removeprefix("/repos/{owner}/{repo}").split("/") if p and not p.startswith(("{", "*")))])
+        name = name if path.count("{id}") == 0 else f"{name}-one"
+        name = "github-get-repo" if name == "github-get" else name
+        if i == 0 and smoke not in taken:
+            name = smoke  # the factory wants the smoke test to be one of the actions
+        while name in taken:
+            name += "-x"
+        taken.add(name)
+        lines += [f"  - id: {name}", "    route: github", f"    method: {method}", f"    path: {path}", "    hold: false"]
+    block = "\n".join([*lines, END]) + "\n"
+    if not re.search(r"^actions:$", text, re.M):
+        block = "actions:\n" + block
+    text = re.sub(r"^smoke:$", lambda _: block + "smoke:", text, count=1, flags=re.M)
+    routes = re.search(r"^  routes: \[(.*)\]$", text, re.M)
+    return text if "github" in routes[1].split(", ") else text.replace(routes[0], f"  routes: [github, {routes[1]}]", 1)
+
+
 def by_agent(root: Path, needs: dict[str, dict[str, str]]) -> tuple[str, list[str]]:
-    minimum, adopted, rows, out, wrong = apps(root), roles(root), agent_writes(root), [AGENTS_INTRO], []
+    minimum, adopted, rows, out, wrong = apps(root), roles(root), agent_calls(root), [AGENTS_INTRO], []
     if len(adopted) != 6 or not all(adopted.values()):
         raise AccessError("the agents and their skills cannot be read from installer/src/definition.ts")
     gaps = set()
     for agent, skills in adopted.items():
         own = [r for r in rows if r[0] == agent]
+        # What every agent may look at is no need of each: GitHub refuses what its app does not hold.
         wants = {(n, level) for skill in skills for n, level in needs.get(skill, {}).items()} | {tuple(r[2].split(": ")) for r in own}
         if agent == "flow":
             wants.discard(("administration", "write"))  # held only while a repo is set up
@@ -436,18 +501,21 @@ def by_agent(root: Path, needs: dict[str, dict[str, str]]) -> tuple[str, list[st
         if lacks:
             said = [f"`{g}` ({KNOWN_GAPS.get((agent, g), 'new')})" for g in lacks]
             lines.append(f"- **The minimum of its GitHub App lacks:** {'; '.join(said)}")
-        out.append("\n".join([f"### {agent}", "", *lines, ""]))
+        out.append("\n".join([f"### {agent}", "", f"In the actions of {' and '.join(f'`{c}`' for c in CARRIES[agent])}, with what every agent reads in `rules`.", "", *lines, ""]))
     wrong += [f"{a}: its work needs {g}, which the minimum of its GitHub App (portal/src/github/identities.ts) does not hold" for a, g in sorted(gaps - KNOWN_GAPS.keys())]
     wrong += [f"{a}: {g} is no longer missing; take it out of KNOWN_GAPS (scripts/skill-access.py)" for a, g in sorted(KNOWN_GAPS.keys() - gaps)]
-    wrong += [f"skills/agent-writes.txt: no agent {r[0]}" for r in rows if r[0] not in adopted]
+    wrong += [f"skills/agent-calls.txt: no agent {r[0]}" for r in rows if r[0] not in (*adopted, "all")]
+    wrong += _too_much(rows, adopted)
     return "\n".join(out), wrong
 
 
-AGENTS_INTRO = """## What agents write without a tool
+AGENTS_INTRO = """## What agents do without a tool
 
-From `skills/agent-writes.txt`, kept by hand from the agents' instructions. With the tools' writes above, this is what would
-have to be declared before a factory may refuse undeclared GitHub writes. "Lacks" compares all of an agent's work, tools
-included, with the least its GitHub App is created with. An app can hold more.
+From `skills/agent-calls.txt`, kept by hand from the agents' instructions. "Lacks" compares all of an agent's writes and its
+tools' calls with the least its GitHub App is created with. An app can hold more.
+
+`git push` is no action of the `github` route: a factory sends git itself through a route of its own, which the fleet does
+not ask for. On such a factory a branch is made through GitHub's API.
 """
 
 INTRO = """# What the fleet's skills ask for
@@ -458,15 +526,19 @@ its `skill.yaml` are not exactly the calls its tools and commands make.
 
 `{}` stands for a value. Every GraphQL call is `POST /graphql`; its operations are listed by name.
 
-**GitHub calls are listed here and not as actions in `skill.yaml`, on purpose.** On a factory that enforces declared
-actions, the first GitHub action any skill of an agent declares makes the factory refuse all other GitHub writes of that
-agent. Agents also write to GitHub without a tool (comments, labels, card moves, merges), so a list of only the tools'
-writes would stop them. "Declared beyond the tools" names the permissions for that work.
+**Every call is also an action in the `skill.yaml` of a skill the agent adopts**, for a factory that refuses what is not declared.
+What an agent does without a tool (comments, labels, merges) is in the skill named for it under "What agents do without a
+tool". A factory looks at all actions of an agent's skills together, so a call left out here is refused there. `**` in an
+action stands for the rest of a path.
 """
 
 
-def report(root: Path) -> tuple[str, list[str]]:
+def report(root: Path, write: bool = False) -> tuple[str, list[str]]:
     out, wrong, all_needs = [INTRO], [], {}
+    try:
+        rows = agent_calls(root)
+    except AccessError as err:
+        return "", [str(err)]
     for file in sorted((root / "skills").glob("*/skill.yaml")):
         text = file.read_text(encoding="utf-8")
         entry = re.search(r"^entry: (\w+)$", text, re.M)
@@ -481,6 +553,11 @@ def report(root: Path) -> tuple[str, list[str]]:
             wrong.append(str(err))
             continue
         all_needs[name] = needs
+        wanted = with_actions(text, github_actions(skill, rows))
+        if write:
+            file.write_text(wanted, encoding="utf-8")
+        elif wanted != text:
+            wrong.append(f"{name}: the GitHub actions in skill.yaml are not what its tools call and its agent does; raise its version and run python3 scripts/skill-access.py")
         allowed = permissions((file.parent / "fleet-skill.yaml").read_text(encoding="utf-8"))
         # Every GitHub App can read metadata, so no skill has to say so.
         short = [f"{k}: {v}" for k, v in sorted(needs.items()) if k != "metadata" and LEVEL.get(allowed.get(k, ""), 0) < LEVEL[v]]
@@ -516,7 +593,7 @@ def report(root: Path) -> tuple[str, list[str]]:
 
 def main(argv: list[str]) -> int:
     root = Path(next((a for a in argv if not a.startswith("--")), ROOT)).resolve()
-    text, wrong = report(root)
+    text, wrong = report(root, write="--check" not in argv)
     file = root / "skills" / OUT
     if "--check" not in argv and text:
         file.write_text(text, encoding="utf-8")
