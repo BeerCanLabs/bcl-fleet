@@ -267,6 +267,12 @@ held for its budget until then.
 Code: `portal/src/setup/fleet-budget.ts`, the expected use in `portal/src/fleet/expected-use.ts`, the routes in `portal/src/server.ts`, and the step in
 `portal/src/ui/flow-client.js`. Tests: `portal/test/fleet-budget.test.ts`, `portal/test/fleet-chat.test.ts`.
 
+### Setup shows whether a failed deploy starts Thanos
+
+The readiness list has "A failed deploy starts Thanos". It is read from the factory as the signed-in fleet admin: ready when his
+webhook is set and its secret is stored. While the secret is missing it lists the steps, which are on the factory and in the
+product's cloud; the portal never takes the value. When the webhook is not set, it says who sets it.
+
 ### Setup shows each juror's model and price
 
 The readiness list has the item **Review jurors** (`jurors` in `GET /portal-api/guided-setup`, fleet admin only, on a

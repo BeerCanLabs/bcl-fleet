@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.19.0",
-  "bclFleetCommit": "ce897677a255bf071f269c13e6e63156f71543dd",
+  "bclFleetCommit": "0b2c95e511f5b5a305a2439108922ce4d4ca1bb0",
   "roles": [
     {
       "role": "flow",
@@ -477,6 +477,12 @@
         {
           "name": "GCP",
           "purpose": "GCP cloud credential for Thanos, held in the factory Keymaster and delivered by the factory harness; named by keymaster:<thanos>/gcp"
+        }
+      ],
+      "triggers": [
+        {
+          "type": "webhook",
+          "secretRef": "DEPLOY_HOOK_SECRET"
         }
       ],
       "addons": {
