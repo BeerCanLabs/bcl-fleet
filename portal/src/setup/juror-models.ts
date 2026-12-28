@@ -1,15 +1,16 @@
 // The review jurors' models and prices, shown and checked in fleet setup (docs/guided-setup.md, "Setup shows each
 // juror's model and price"). Read from the factory with the signed-in fleet admin's own authorization: the models
-// approved for the fleet's juror helper, and the factory's model list with its tiers and prices. Reads only; no model is named in this repository.
+// granted to the fleet's juror helper, the factory's model list with its prices, and whether Rev may start the helper. Reads only; no model is named in this repository.
 
 import { DEFAULTS, type ModelTier } from '../config/schema.ts';
+import { rec } from './factory-client.ts';
+import { helperList, jurorHelperId, modelList, pricesOf, usableModels, type FactoryRead } from './factory-prices.ts';
 import type { ReadinessItem } from './guided.ts';
 
 export interface JurorModel {
   juror: string;
   /** null: the juror helper has no further approved model for this juror. */
   model: string | null;
-  tier: string | null;
   /** US dollars for a million tokens; null when the factory names no price. */
   inputPerMTok: number | null;
   outputPerMTok: number | null;
@@ -19,28 +20,25 @@ export interface JurorModel {
 export interface JurorsItem extends ReadinessItem { jurors?: JurorModel[] }
 
 const LABEL = 'Review jurors: a model and a price for each';
-const rec = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {});
-const price = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+/** An economy model's output costs at most this for a million tokens: `fleet.models.economy_max_output_usd_per_mtok` (installer/src/definition.ts). */
+export const ECONOMY_MAX_OUTPUT_USD = 2;
 
 /**
- * What each juror runs on: Rev's juror tool takes the helper's approved models in their order (skills/review/jurors.py).
- * Past `count`, the models its votes and replacements can also use.
+ * What each juror runs on: Rev's juror tool takes the helper's models in the factory's order (skills/review/jurors.py).
+ * Past `count`, the models its votes and replacements can also use. The factory's model list has no tiers, so an
+ * economy model is told by its price; for the other tiers the fleet has no price rule and nothing is checked.
  */
-export function pickJurors(helperModels: string[], catalog: unknown[], count: number, tier: ModelTier): JurorModel[] {
-  const known = new Map(catalog.map(rec).map((m) => [String(m.name ?? m.id ?? ''), m]));
-  return Array.from({ length: Math.max(count, helperModels.length) }, (_, i): JurorModel => {
+export function pickJurors(helperModels: string[], offered: Array<Record<string, unknown>>, count: number, tier: ModelTier): JurorModel[] {
+  const known = new Map(offered.map((m) => [m.name, m]));
+  const models = usableModels(helperModels, offered);
+  return Array.from({ length: Math.max(count, models.length) }, (_, i): JurorModel => {
     const juror = i < count ? `juror-${i + 1}` : 'spare';
-    const model = helperModels[i];
-    if (!model) return { juror, model: null, tier: null, inputPerMTok: null, outputPerMTok: null, problem: `the juror helper has no ${helperModels.length ? 'other ' : ''}approved model for it` };
-    const entry = known.get(model);
-    const p = rec(entry?.price);
-    const [inputPerMTok, outputPerMTok] = [price(p.inputPerMTok), price(p.outputPerMTok)];
-    const problem = helperModels.indexOf(model) !== i ? 'the juror helper has it twice'
-      : !entry ? 'it is not in the factory\'s model list'
-      : entry.approved === false || entry.blocked ? 'the factory does not approve it'
-      : entry.tier !== tier ? `the factory's model list does not name it as ${tier}`
-      : inputPerMTok === null || outputPerMTok === null ? 'the factory\'s model list names no full price for it' : '';
-    return { juror, model, tier: typeof entry?.tier === 'string' ? entry.tier : null, inputPerMTok, outputPerMTok, ...(problem ? { problem } : {}) };
+    const model = models[i];
+    if (!model) return { juror, model: null, inputPerMTok: null, outputPerMTok: null, problem: `the juror helper has no ${models.length ? 'other ' : ''}model for it that the factory offers` };
+    const { inputPerMTok, outputPerMTok } = pricesOf(known.get(model));
+    const problem = inputPerMTok === null || outputPerMTok === null ? 'the factory\'s model list names no full price for it'
+      : tier === 'economy' && outputPerMTok > ECONOMY_MAX_OUTPUT_USD ? `it is not an economy model, whose output costs at most $${ECONOMY_MAX_OUTPUT_USD}` : '';
+    return { juror, model, inputPerMTok, outputPerMTok, ...(problem ? { problem } : {}) };
   });
 }
 
@@ -53,23 +51,35 @@ const item = (state: ReadinessItem['state'], detail: string, jurors?: JurorModel
 
 export const jurorsNotChecked = (why: string): JurorsItem => item('not-checked', `Not checked: ${why}`);
 
-/** Checked for the shipped juror count and tier; a product may set its own. `read` reads one factory address. */
+/**
+ * Checked for the shipped juror count and tier; a product may set its own. `read` reads one factory address. Rev may
+ * start the helper only when its policy lists it, and finds it by SDLC_JUROR_ID; the install sets both.
+ */
 export async function jurorsItem(
-  helperId: string,
-  read: (path: string) => Promise<{ status: number; body: unknown } | null>,
+  revId: string,
+  read: FactoryRead,
   review: { juror_count: number; juror_model_tier: ModelTier } = DEFAULTS.review,
 ): Promise<JurorsItem> {
-  const [helpers, catalog] = await Promise.all([read('/api/v1/registry/subagents'), read('/api/v1/models')]);
-  const all = Array.isArray(helpers?.body) ? helpers.body : rec(helpers?.body).items ?? rec(helpers?.body).subagents;
-  if (helpers?.status !== 200 || !Array.isArray(all)) return jurorsNotChecked('the factory\'s helper list could not be read.');
-  const helper = all.map(rec).find((h) => h.id === helperId);
-  if (!helper) return item('not-ready', `Not ready: the juror helper ${helperId} is not on the factory, so Rev cannot start its jurors.`);
-  const models = helper.approvedModels;
-  if (!Array.isArray(models)) return jurorsNotChecked(`the factory's helper list does not say which models ${helperId} may use.`);
-  const listed = Array.isArray(catalog?.body) ? catalog.body : rec(catalog?.body).items ?? rec(catalog?.body).models;
-  if (catalog?.status !== 200 || !Array.isArray(listed)) return jurorsNotChecked('the factory\'s model list could not be read.');
-  const picked = pickJurors(models.filter((m): m is string => typeof m === 'string' && m !== ''), listed, review.juror_count, review.juror_model_tier);
+  const helperId = jurorHelperId(revId);
+  const [helpersRead, modelsRead, policy] = await Promise.all([
+    read('/api/v1/registry/subagents'), read('/api/v1/models'), read(`/api/v1/agents/${encodeURIComponent(revId)}/policy?include=revision`),
+  ]);
+  const helpers = helperList(helpersRead);
+  if (!helpers) return jurorsNotChecked('the factory\'s helper list could not be read.');
+  const granted = helpers.get(helperId);
+  if (!granted) return item('not-ready', `Not ready: the juror helper ${helperId} is not on the factory, so Rev cannot start its jurors.`);
+  const offered = modelList(modelsRead);
+  if (!offered) return jurorsNotChecked('the factory\'s model list could not be read.');
+  const picked = pickJurors(granted, offered, review.juror_count, review.juror_model_tier);
   const jurors = picked.slice(0, review.juror_count);
-  const bad = picked.some((j) => j.problem);
-  return item(bad ? 'not-ready' : 'ready', `${bad ? 'Not ready' : 'Ready'}: ${picked.map(say).join('; ')}.`, jurors);
+  const { subagents, env } = rec(policy?.body);
+  const mayStart = policy?.status !== 200 ? null : Array.isArray(subagents) && subagents.includes(helperId);
+  const wrong = [
+    ...(mayStart === false ? [`Rev (${revId}) may not start ${helperId}: its policy does not list it`] : []),
+    ...(mayStart !== null && rec(env).SDLC_JUROR_ID !== helperId ? [`Rev's setting SDLC_JUROR_ID does not name ${helperId}`] : []),
+  ];
+  const text = [...wrong, ...picked.map(say)].join('; ');
+  if (wrong.length || picked.some((j) => j.problem)) return item('not-ready', `Not ready: ${text}.`, jurors);
+  if (mayStart === null) return item('not-checked', `Not checked: Rev's policy could not be read, so it is not known whether Rev may start its jurors. ${text}.`, jurors);
+  return item('ready', `Ready: ${text}.`, jurors);
 }

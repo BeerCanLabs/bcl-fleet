@@ -7,11 +7,12 @@ import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { AgentCredentials } from '../src/agent-credential.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
-import { pickJurors } from '../src/setup/juror-models.ts';
+import { ECONOMY_MAX_OUTPUT_USD, pickJurors } from '../src/setup/juror-models.ts';
 import { compareEstimate, type CostComparison } from '../../modules/cost/compare.ts';
 import { askFinleyEstimate, InMemoryEstimateStore, renderEstimateMarkdown, type CostEstimate } from '../../modules/cost/estimates.ts';
 import { InMemoryFactorySource, parseRoleAgents, type RoleAgents } from '../../modules/cost/factory.ts';
 import { costOf, expectedTokens } from '../../modules/cost/usage.ts';
+import { buildDefinition } from '../../installer/src/definition.ts';
 import { startFleet } from '../../harness/fleet.ts';
 import { sessionCookieFor } from './helpers/signed-in.ts';
 
@@ -141,27 +142,17 @@ test('the comparison says when the estimate, the stories or the recorded runs do
 });
 
 test('each juror has the model Rev\'s juror tool gives it, with its price; what is wrong or missing is said', () => {
-  const catalog = [
-    { name: 'eco-a', tier: 'economy', price: { inputPerMTok: 0.1, outputPerMTok: 0.5 } }, { name: 'eco-b', tier: 'economy', price: { outputPerMTok: 1 } },
-    { name: 'eco-blocked', tier: 'economy', blocked: true }, { name: 'eco-old', tier: 'economy', approved: false }, { name: 'std', tier: 'standard', price: { inputPerMTok: 1, outputPerMTok: 2 } },
+  const offered = [
+    { name: 'eco-b', price: { outputPerMTok: 1 } }, { name: 'eco-a', price: { inputPerMTok: 0.1, outputPerMTok: 0.5 } }, { name: 'std', price: { inputPerMTok: 1, outputPerMTok: 5 } },
   ];
-  const none = { inputPerMTok: null, outputPerMTok: null };
-  assert.deepEqual(pickJurors(['eco-a', 'eco-b'], catalog, 3, 'economy'), [
-    { juror: 'juror-1', model: 'eco-a', tier: 'economy', inputPerMTok: 0.1, outputPerMTok: 0.5 },
-    { juror: 'juror-2', model: 'eco-b', tier: 'economy', inputPerMTok: null, outputPerMTok: 1, problem: 'the factory\'s model list names no full price for it' },
-    { juror: 'juror-3', model: null, tier: null, ...none, problem: 'the juror helper has no other approved model for it' },
+  // The factory gives the grant in name order, once each, without what it no longer offers.
+  assert.deepEqual(pickJurors(['std', 'gone', 'eco-b', 'eco-a', 'eco-a'], offered, 2, 'economy'), [
+    { juror: 'juror-1', model: 'eco-a', inputPerMTok: 0.1, outputPerMTok: 0.5 },
+    { juror: 'juror-2', model: 'eco-b', inputPerMTok: null, outputPerMTok: 1, problem: 'the factory\'s model list names no full price for it' },
+    { juror: 'spare', model: 'std', inputPerMTok: 1, outputPerMTok: 5, problem: 'it is not an economy model, whose output costs at most $2' },
   ]);
-  assert.deepEqual(pickJurors(['std', 'eco-blocked', 'eco-old', 'gone', 'eco-a'], catalog, 4, 'economy'), [
-    { juror: 'juror-1', model: 'std', tier: 'standard', inputPerMTok: 1, outputPerMTok: 2, problem: 'the factory\'s model list does not name it as economy' },
-    { juror: 'juror-2', model: 'eco-blocked', tier: 'economy', ...none, problem: 'the factory does not approve it' },
-    { juror: 'juror-3', model: 'eco-old', tier: 'economy', ...none, problem: 'the factory does not approve it' },
-    { juror: 'juror-4', model: 'gone', tier: null, ...none, problem: 'it is not in the factory\'s model list' },
-    { juror: 'spare', model: 'eco-a', tier: 'economy', inputPerMTok: 0.1, outputPerMTok: 0.5 },
-  ]);
-  // The tool takes the list as it is, so a model listed twice runs two jurors; past the count are votes and replacements.
-  assert.deepEqual(pickJurors(['eco-a', 'eco-a', 'std', 'std'], catalog, 2, 'economy').map((j) => [j.juror, j.model, j.problem]), [
-    ['juror-1', 'eco-a', undefined], ['juror-2', 'eco-a', 'the juror helper has it twice'], ['spare', 'std', 'the factory\'s model list does not name it as economy'],
-    ['spare', 'std', 'the juror helper has it twice'],
-  ]);
-  assert.equal(pickJurors([], catalog, 1, 'economy')[0]!.problem, 'the juror helper has no approved model for it');
+  assert.equal(pickJurors(['std'], offered, 1, 'standard')[0]!.problem, undefined);
+  assert.deepEqual(pickJurors(['eco-a'], offered, 2, 'economy').map((j) => j.problem), [undefined, 'the juror helper has no other model for it that the factory offers']);
+  assert.equal(pickJurors(['gone'], offered, 1, 'economy')[0]!.problem, 'the juror helper has no model for it that the factory offers');
+  assert.equal(ECONOMY_MAX_OUTPUT_USD, buildDefinition({ commit: 'abcdef1' }).defaults['fleet.models.economy_max_output_usd_per_mtok'], 'the fleet definition\'s own limit');
 });
