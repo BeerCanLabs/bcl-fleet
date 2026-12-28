@@ -47,7 +47,7 @@ import { FactoryClient } from './setup/factory-client.ts';
 import { factoryPrices, roleAgentsFrom } from './setup/factory-prices.ts';
 import { SERVICE_READER, type FlowRunAuthorization } from './setup/flow-run.ts';
 import { StartAttempts } from './setup/start-attempts.ts';
-import { IntentMapResultError, intentMapFromResult, epicIdOf } from './intake/archie-result.ts';
+import { IntentMapResultError, intentMapFromResult, epicIdOf, epicNumberIn } from './intake/archie-result.ts';
 import { archieSessionPage, draftPage, intakeForbiddenPage, productPage, productsPage } from './ui/intake.ts';
 import { renderMapHtml, type PageLinks } from '../../packages/map-design-system/src/render.ts';
 import { ApprovalError, ApprovalsFileError, FileApprovalStore, InMemoryApprovalStore } from './approval/store.ts';
@@ -736,8 +736,8 @@ async function refreshArchieRunOnce(opts: {
       });
       const map = intentMapFromResult(read.result, {
         maps: [
-          ...approved.map((a) => ({ n: a.epicNumber, epicId: epicIdOf(a.json), approved: true })),
-          ...(opts.drafts.current(run.productId)?.maps ?? []).filter((m) => !approved.some((a) => a.epicNumber === m.epicNumber)).map((m) => ({ n: m.epicNumber, epicId: epicIdOf(m.json), approved: false })),
+          ...approved.map((a) => ({ n: a.epicNumber, epicId: epicIdOf(a.json), issue: epicNumberIn(a.json) })),
+          ...(opts.drafts.current(run.productId)?.maps ?? []).filter((m) => !approved.some((a) => a.epicNumber === m.epicNumber)).map((m) => ({ n: m.epicNumber, epicId: epicIdOf(m.json), issue: epicNumberIn(m.json) })),
         ],
         used: (n) => opts.revisions.has(run.productId, draftMapId(n)) || opts.locks.isLocked(run.productId, draftMapId(n)),
       });

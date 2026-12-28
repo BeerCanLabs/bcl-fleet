@@ -63,33 +63,35 @@ function jsonBlocks(text: string): unknown[] {
 
 /** The maps a product has already. */
 export interface KnownMaps {
-  /** Each with the id of its epic, and whether the team approved it. */
-  maps: Array<{ n: number; epicId: string | null; approved: boolean }>;
+  /** Each with the id of its epic, and the number of the epic's issue when the map says one. */
+  maps: Array<{ n: number; epicId: string | null; issue: number | null }>;
   /** Whether something was ever kept under this number. */
   used(n: number): boolean;
 }
 
 const epicOf = (map: Obj): Obj => (isObj(map.epic) ? map.epic : {});
-const numberIn = (map: Obj): number | null => { const n = epicOf(map).number; return typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : null; };
+/** The issue number a map says its epic has. */
+export const epicNumberIn = (map: unknown): number | null => { const n = isObj(map) ? epicOf(map).number : undefined; return typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : null; };
 /** The id of a map's epic. It says which epic a map is of; a number may still be missing. */
 export const epicIdOf = (map: unknown): string | null => { const id = isObj(map) ? epicOf(map).id : undefined; return typeof id === 'string' && id ? id : null; };
 
 /**
- * The number each map is kept under: that of the same epic's map before; else its own epic's number, unless an approved map
- * of another epic has it; else the first that was never used.
+ * The number each map is kept under: that of the same epic's map before, by the epic's id or its issue; else its own epic's
+ * number, unless a map of another epic has it; else the first that was never used.
  */
 function placesOf(maps: Obj[], known?: KnownMaps): number[] {
   const places = new Map<number, number>(); // index to number
   const taken = new Set<number>();
   const give = (i: number, n: number) => { places.set(i, n); taken.add(n); };
-  maps.forEach((map, i) => {
-    const id = epicIdOf(map);
-    const same = id === null ? undefined : known?.maps.find((m) => m.epicId === id && !taken.has(m.n));
+  const sameAs = (fits: (m: KnownMaps['maps'][number], map: Obj) => boolean) => maps.forEach((map, i) => {
+    const same = places.has(i) ? undefined : known?.maps.find((m) => !taken.has(m.n) && fits(m, map));
     if (same) give(i, same.n);
   });
+  sameAs((m, map) => m.epicId !== null && m.epicId === epicIdOf(map));
+  sameAs((m, map) => m.issue !== null && m.issue === epicNumberIn(map));
   maps.forEach((map, i) => {
-    const n = numberIn(map);
-    if (n !== null && !places.has(i) && !taken.has(n) && !known?.maps.some((m) => m.n === n && m.approved)) give(i, n);
+    const n = epicNumberIn(map);
+    if (n !== null && !places.has(i) && !taken.has(n) && !known?.maps.some((m) => m.n === n)) give(i, n);
   });
   maps.forEach((_, i) => {
     let n = 1;
@@ -102,16 +104,27 @@ function placesOf(maps: Obj[], known?: KnownMaps): number[] {
 
 /**
  * The map each epic of an initiative map means, by the names Archie gave: the epic's id, its number, or, for maps without a
- * number, `epic-1` for the first. What names nothing counts by its place.
+ * number, `epic-1` for the first. An epic whose map he did not draw again means the map the product has of it. Only then
+ * does a place count, and only for a map nothing names.
  */
-function linksOf(cards: Obj[], maps: Obj[]): Array<number | undefined> {
-  return cards.map((card, i) => {
+function linksOf(cards: Obj[], maps: ArchieEpicMap[], known?: KnownMaps): Array<string | undefined> {
+  const named = cards.map((card) => {
     const ref = typeof card.epic_map === 'string' ? fileStem(card.epic_map) : '';
-    const find = (fits: (map: Obj, at: number) => boolean) => { const at = maps.findIndex(fits); return at < 0 ? undefined : at; };
-    return (ref ? find((m) => fileStem(epicIdOf(m) ?? '') === ref) ?? find((m) => numberIn(m) !== null && ref === `epic-${numberIn(m)}`) : undefined)
-      ?? (typeof card.number === 'number' ? find((m) => numberIn(m) === card.number) : undefined)
-      ?? (ref ? find((m, at) => numberIn(m) === null && ref === `epic-${at + 1}`) : undefined)
-      ?? (i < maps.length ? i : undefined);
+    const ids = [ref, ...(typeof card.id === 'string' ? [card.id] : [])].filter(Boolean);
+    const find = (fits: (map: Obj, at: number) => boolean) => maps.find((m, at) => fits(m.json, at))?.mapId;
+    const byId = (id: string) => find((m) => fileStem(epicIdOf(m) ?? '') === id);
+    const before = known?.maps.find((m) => m.epicId !== null && ids.includes(fileStem(m.epicId)));
+    return (ref ? byId(ref) ?? find((m) => epicNumberIn(m) !== null && ref === `epic-${epicNumberIn(m)}`) : undefined)
+      ?? (typeof card.number === 'number' ? find((m) => epicNumberIn(m) === card.number) : undefined)
+      ?? (typeof card.id === 'string' ? byId(card.id) : undefined)
+      ?? (before ? `epic-${before.n}` : undefined)
+      ?? (ref ? find((m, at) => epicNumberIn(m) === null && ref === `epic-${at + 1}`) : undefined);
+  });
+  const free = maps.map((m) => m.mapId).filter((id) => !named.includes(id));
+  return named.map((id, i) => {
+    if (id !== undefined) return id;
+    const own = free.indexOf(maps[i]?.mapId ?? '');
+    return free.splice(own < 0 ? 0 : own, 1)[0];
   });
 }
 
@@ -181,11 +194,10 @@ export function intentMapFromResult(result: unknown, known?: KnownMaps): ArchieI
       const list = Array.isArray(initiative.epics) ? initiative.epics.filter(isObj) : [];
       const linked = new Set<string>();
       links = {};
-      for (const [i, at] of linksOf(list, epics.map((e) => e.json)).entries()) {
-        const target = at === undefined ? undefined : epics[at];
-        if (!target) continue;
-        linked.add(target.mapId);
-        if (typeof list[i]!.id === 'string') links[list[i]!.id as string] = target.mapId;
+      for (const [i, mapId] of linksOf(list, epics, known).entries()) {
+        if (!mapId) continue;
+        linked.add(mapId);
+        if (typeof list[i]!.id === 'string') links[list[i]!.id as string] = mapId;
       }
       const missing = epics.filter((e) => !linked.has(e.mapId));
       if (missing.length && list.length) {

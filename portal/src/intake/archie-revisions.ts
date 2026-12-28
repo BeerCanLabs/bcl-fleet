@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { isUnfinished, sameRun, type RunWatch } from '../fleet/run-watch.ts';
 import type { ArchieRunRecord, ArchieRunState } from './factory-archie.ts';
 import type { ArchieEpicMap, ArchieIntentMap } from './archie-result.ts';
-import { epicIdOf } from './archie-result.ts';
+import { epicIdOf, epicNumberIn } from './archie-result.ts';
 import { parseDataFile } from '../kept-file.ts';
 
 export interface ArchieRevisionRecord {
@@ -141,12 +141,6 @@ export function epicNumberOfMapId(mapId: string): number | null {
   const m = /^epic-(\d+)(?:-|$)/.exec(mapId);
   return m ? Number(m[1]) : null;
 }
-
-const epicNumberIn = (json: unknown): number | null => {
-  const epic = json && typeof json === 'object' ? (json as { epic?: unknown }).epic : undefined;
-  const n = epic && typeof epic === 'object' ? (epic as { number?: unknown }).number : undefined;
-  return typeof n === 'number' && Number.isInteger(n) ? n : null;
-};
 
 /**
  * Pick the revised epic map for a map id from Archie's returned intent map: the one with the stored map's epic id, else the one
