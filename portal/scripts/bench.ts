@@ -8,7 +8,7 @@
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
-import { createServer, type AddressInfo } from 'node:net';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +16,7 @@ import { DraftStore } from '../src/intake/drafts.ts';
 import { GroomingWorkspace } from '../src/grooming/workspace.ts';
 import { normalizeMap } from '../../packages/map-design-system/src/model.ts';
 import { InMemoryApprovalStore } from '../src/approval/store.ts';
+import { freePort } from '../test/helpers/free-port.ts';
 
 const flag = (name: string, fallback: string) => {
   const i = process.argv.indexOf(name);
@@ -65,10 +66,6 @@ function seed(count: number, going = false): string {
   return dir;
 }
 
-const freePort = () => new Promise<number>((done) => {
-  const s = createServer();
-  s.listen(0, '127.0.0.1', () => { const { port } = s.address() as AddressInfo; s.close(() => done(port)); });
-});
 const pct = (values: number[], p: number) => [...values].sort((a, b) => a - b)[Math.min(values.length - 1, Math.floor(values.length * p))]!;
 
 export interface Row { products: number; route: string; p50: number; p95: number }
