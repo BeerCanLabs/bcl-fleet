@@ -516,7 +516,8 @@ and pushes there, and only in the repositories that his policy names (`workspace
 - **Google Cloud is not proven.** A workspace there needs a network of its own for each command, and the factory has not shown yet that Cloud Run allows it. When it
   does not, Cody has no workspace there and says so.
 - **Before a pull request is ready,** the fleet's own code runs the repo's tests in the workspace on the pushed commit, instead of
-  believing what the agent says. It refuses a checkout whose git settings hide files. As in any CI, the code under test can still influence its own result,
+  believing what the agent says. It compares the files with the commit anew and
+  refuses the git settings that would hide a difference. As in any CI, the code under test can still influence its own result,
   so CI, Tessa and Rev check again.
 - **One command gets at most 20 minutes.** Tests that need longer do not pass, and the pull request stays a draft. The image is Alpine
   Linux; a tool built only for glibc does not run in it. Browser tests and deploys are CI jobs.

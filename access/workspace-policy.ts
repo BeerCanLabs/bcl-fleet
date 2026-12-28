@@ -41,13 +41,13 @@ const byHand = (agentId: string, repos: string[]) => `A factory admin, who holds
 export async function readWorkspace(read: Read, agentId: string, repos: readonly string[]): Promise<WorkspaceAnswer> {
   const [policy, systems] = await Promise.all([read(`/api/v1/agents/${encodeURIComponent(agentId)}/policy?include=revision`), read('/api/v1/systems')]);
   if (policy?.status !== 200) return { state: 'unknown', missing: [], detail: `the policy of ${agentId} could not be read (${said(policy)})` };
-  const missing = lacking(policy.body, repos);
+  const missing = lacking(policy.body, repos.filter((r) => REPOSITORY.test(r)));
   const listed = systems?.status === 200 ? rec(systems.body).systems : undefined;
   if (Array.isArray(listed) && !listed.map(rec).some((s) => s.id === GIT_SYSTEM && (s.status === 'approved' || s.approvedVersion != null))) {
     return { state: 'no-git-system', missing, detail: `the factory has no system ${GIT_SYSTEM}, so no agent can copy or push code. On a factory with workspaces a factory admin runs factory connector add github-actions; an older one has to be updated first` };
   }
   if (missing.length) return { state: 'missing', missing, detail: `${agentId} may not work in ${missing.join(', ')} yet. ${byHand(agentId, missing)}. The factory needs a workspace image for it (FACTORY_WORKSPACE_IMAGE), and says so when there is none` };
-  return { state: 'ready', missing, detail: `${agentId} may work in ${repos.join(', ')}` };
+  return { state: 'ready', missing, detail: `${agentId} may work in ${repos.filter((r) => REPOSITORY.test(r)).join(', ')}` };
 }
 
 /** Adds what is missing, with the rights of the person who asks. Never throws. */

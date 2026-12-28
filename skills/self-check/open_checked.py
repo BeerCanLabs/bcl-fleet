@@ -248,10 +248,10 @@ def _shown(done: dict) -> str:
     return f"stopped after {done['seconds']:g} s\n{said}" if done.get("stopped") else said
 
 
-def _git(where: Path, *args: str) -> str:
+def _git(where: Path, *args: str, more: dict | None = None) -> str:
     try:
         # A setting of the checkout can make git start a program, so git gets no more than the tests do.
-        done = subprocess.run([*_alone(), "git", *workspace.GIT_SAFE, "-C", str(where), *args], capture_output=True, text=True, timeout=60, env={k: os.environ[k] for k in (*PASS_ON, "HOME") if k in os.environ}, check=False)
+        done = subprocess.run([*_alone(), "git", *workspace.GIT_SAFE, "-C", str(where), *args], capture_output=True, text=True, timeout=300, env={**{k: os.environ[k] for k in (*PASS_ON, "HOME") if k in os.environ}, **(more or {})}, check=False)
     except (OSError, subprocess.TimeoutExpired):
         done = None
     if done is None or done.returncode != 0:
@@ -276,10 +276,14 @@ class Checkout:
         return _git(self.where, "config", "--local", "--list")
 
     def misleading(self) -> list[str]:
-        return [s for s in _git(self.where, "config", "--local", "--name-only", "--list").splitlines() if re.match(workspace.MISLEADING, s, re.IGNORECASE)]
+        posix = lambda pattern: pattern.replace("[[:space:]]", r"\s")
+        return [workspace.name_of(s) for s in _git(self.where, "config", "--list", "--show-scope").splitlines() if re.match(posix(workspace.MISLEADING), s, re.IGNORECASE) and not re.match(posix(workspace.HARMLESS), s)]
 
     def dirty(self) -> bool:
-        return bool(_git(self.where, "status", "--porcelain", "--untracked-files=all").strip())
+        with tempfile.TemporaryDirectory() as folder:
+            index = {"GIT_INDEX_FILE": str(Path(folder) / "index")}
+            _git(self.where, "read-tree", "HEAD", more=index)
+            return bool(_git(self.where, *workspace.STATUS, more=index).strip())
 
     def hidden(self) -> list[str]:
         return [line[2:] for line in _git(self.where, "ls-files", "-v").splitlines() if line[:1] == "S" or line[:1].islower()]
@@ -318,7 +322,7 @@ def _pushed(w: dict) -> list[str]:
         wrong.append("The git settings of the checkout changed while the checks ran.")
     misleading = place.misleading()
     if misleading:
-        wrong.append(f"The checkout has git settings that make git look at other files than the tests use: {', '.join(misleading[:5])}. Remove them.")
+        wrong.append(f"The checkout has git settings that make git look at other files than the tests use: {', '.join(misleading[:5])}. Remove them. When the repo needs one, stop and tell a person.")
     if place.dirty():
         wrong.append("The checkout has changes that are not committed.")
     hidden = place.hidden()

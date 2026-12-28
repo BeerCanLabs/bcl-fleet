@@ -518,12 +518,12 @@ class SelfCheckTest(unittest.TestCase):
             with self.subTest(name):
                 change()
                 got = self.failed_in_workspace(head)
-                self.assertEqual((got["passed"], [f["check"] for f in got["failed"]]), (False, ["pushed"]), got)
+                self.assertEqual((got["passed"], {f["check"] for f in got["failed"]}), (False, {"pushed"}), got)
                 self.git("update-index", "--no-skip-worktree", "add.py")
                 self.git("checkout", "-q", "--", ".")
                 (self.work / "new.py").unlink(missing_ok=True)
         got = self.failed_in_workspace("b" * 40)
-        self.assertEqual([f["check"] for f in got["failed"]], ["pushed"])
+        self.assertEqual({f["check"] for f in got["failed"]}, {"pushed"})
         (self.work / "touch_test.py").write_text("open('left.txt', 'w').close()\n")
         head = self.commit(RIGHT)
         got = self.failed_in_workspace(head, test_command=[sys.executable, "touch_test.py"])
@@ -543,14 +543,25 @@ class SelfCheckTest(unittest.TestCase):
             attributes.write_text("add.py filter=x\n", encoding="utf-8")
             self.git("config", "filter.x.clean", "git show HEAD:add.py")
 
+        def cleaned():
+            filtered()
+            self.git("add", "add.py")
+            self.git("config", "--unset", "filter.x.clean")
+
+        def false_lfs(name):
+            right()
+            attributes.parent.mkdir(exist_ok=True)
+            attributes.write_text(f"add.py filter={name}\n", encoding="utf-8")
+            self.git("config", f"filter.{name}.clean", "git show HEAD:add.py")
+
         def replaced():
             right()
             self.git("add", "-A")
             other = self.git("commit-tree", "-p", "HEAD", "-m", "x", self.git("write-tree"))
             self.git("replace", head, other)
-        for name, change in {"another worktree": lambda: (right(), self.git("config", "core.worktree", str(clean))), "a filter": filtered, "a replaced commit": replaced}.items():
+        for name, change in {"another worktree": lambda: (right(), self.git("config", "core.worktree", str(clean))), "a filter": filtered, "a filter that was removed again": cleaned, "a filter that says it is LFS": lambda: false_lfs("lfs"), "a name like LFS": lambda: false_lfs("lfs.x"), "a replaced commit": replaced}.items():
             for where in ("workspace", "checkout"):
-                with self.subTest(name, where=where):
+                with self.subTest(name, where=where), mock.patch.dict(os.environ, {"GIT_CONFIG_NOSYSTEM": "1"}):
                     change()
                     got = self.failed_in_workspace(head) if where == "workspace" else self.check(head)[0]
                     self.assertEqual((got["passed"], got["failed"][0]["check"]), (False, "pushed"), got)
@@ -560,6 +571,8 @@ class SelfCheckTest(unittest.TestCase):
                     self.git("reset", "-q", "--hard", head)
         self.commit(RIGHT)
         self.git("config", "filter.lfs.clean", "git-lfs clean -- %f")
+        self.git("config", "filter.lfs.required", "true")
+        self.git("config", "core.sparsecheckout", "false")
         self.assertTrue(self.check(self.git("rev-parse", "HEAD"))[0]["passed"], "Git LFS sets a filter too")
 
     def test_many_files_hide_nothing_from_the_check(self):
