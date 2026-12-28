@@ -440,6 +440,89 @@
     },
     "stopped": false
    }
+  },
+  {
+   "name": "once another attempt failed under the raised limit, a comment changes nothing",
+   "events": [
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "stop"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "comment",
+     "team": true
+    }
+   ],
+   "limit": 5,
+   "expect": {
+    "failed_attempts": 4,
+    "limit": 5,
+    "by": {
+     "review": 4,
+     "qa": 0,
+     "juror": 0
+    },
+    "stopped": false
+   }
+  },
+  {
+   "name": "a stop posted after the restart does not make the next comment a restart",
+   "events": [
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "comment",
+     "team": true
+    },
+    {
+     "kind": "stop"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "comment",
+     "team": true
+    }
+   ],
+   "limit": 5,
+   "expect": {
+    "failed_attempts": 2,
+    "limit": 5,
+    "by": {
+     "review": 2,
+     "qa": 0,
+     "juror": 0
+    },
+    "stopped": false
+   }
   }
  ]
 }

@@ -31,7 +31,7 @@ def qa_failed(n: int, pr: int = PR) -> str:
 def github(posts, pr_comments=None, body=f"Closes #{STORY}", others=()) -> dict:
     """GitHub's answers for one story. `posts` are (user, text), a minute apart, as comments on the pull request."""
     comment = lambda i, user, said: {"user": user, "body": said, "created_at": f"2026-01-01T00:{i:02}:00Z"}
-    source = lambda n, by=CODY, said=f"Fixes #{STORY}": {"event": "cross-referenced", "source": {"issue": {"number": n, "pull_request": {}, "user": by, "body": said, "repository": {"full_name": REPO}}}}
+    source = lambda n, by=CODY, said=f"Fixes #{STORY}", actor=None: {"event": "cross-referenced", "actor": actor or by, "source": {"issue": {"number": n, "pull_request": {}, "user": by, "body": said, "repository": {"full_name": REPO}}}}
     answers = {
         f"/repos/{REPO}/pulls/{PR}": {"state": "open", "body": body, "user": CODY, "head": {"sha": sha(99)}, "base": {"ref": "main", "repo": {"default_branch": "main"}}},
         f"/repos/{REPO}/pulls/{PR}/reviews{PAGE}": [],
@@ -95,12 +95,29 @@ class AttemptsTest(unittest.TestCase):
         for body in (f"Closes #{STORY}", f"closes {REPO}#{STORY}", f"Resolves: https://github.com/{REPO}/issues/{STORY}", f"Fixes other/repo#4\nFixes #{STORY}"):
             with self.subTest(body):
                 self.assertEqual(attempts(github([], body=body))["story"], STORY)
-        self.assertIn("names no story", attempts(github(FIVE[:1], body=f"Story {STORY}"))["warning"])
+        self.assertIn("No story counts with this pull request", attempts(github(FIVE[:1], body=f"Story {STORY}"))["warning"])
 
     def test_taking_out_the_closing_line_does_not_take_the_failures_away(self):
         failed = [(REV, verdict("send_back", n, pr=5)) for n in (1, 2, 3)]
         self.assertEqual(attempts(github(FIVE[:2], others=[(5, failed, CODY, f"Story #{STORY}")]))["failed_attempts"], 5)
         self.assertEqual(attempts(github(FIVE[:2], others=[(5, failed, CODY, f"Closes #4, see #{STORY}")]))["failed_attempts"], 2, "another story's")
+
+    def test_a_pull_request_that_only_a_comment_links_does_not_join(self):
+        failed = [(REV, verdict("send_back", n, pr=6)) for n in range(1, 6)]
+        for who in (STRANGER, DEV):
+            self.assertEqual(attempts(github([], others=[(6, failed, CODY, "Docs clean-up, no story", who)]))["failed_attempts"], 0)
+        self.assertEqual(attempts(github([], others=[(6, failed, CODY, "I took the line out", CODY)]))["failed_attempts"], 5, "its own text named the story once")
+
+    def test_the_story_is_the_one_named_with_closes(self):
+        for body in (f"This also fixes #4.\n\nCloses #{STORY}", f"<!-- e.g. Closes #1 -->\nCloses #{STORY}", f"`Closes #1`\n```\nCloses #2\n```\nCloses #{STORY}"):
+            with self.subTest(body):
+                self.assertEqual(attempts(github([], body=body))["story"], STORY)
+
+    def test_a_stop_in_the_last_failures_own_record_is_remembered(self):
+        qa = fleet_attempts.qa_comment({"pr": PR, "story": STORY, "head_sha": sha(3), "criteria": [{"id": "AC1", "criterion": "x", "result": "fail"}]}, stopped=True)
+        for last in ((TESSA, qa), (REV, verdict("close_rethink", 3))):
+            got = attempts(github([*FIVE[:2], last, (DEV, "go on"), (REV, verdict("send_back", 8)), (REV, verdict("send_back", 9))]))
+            self.assertEqual((got["failed_attempts"], got["stopped"]), (2, False), "stopped at 3 then, and the limit is 5 now")
 
     def test_a_strangers_pull_request_never_joins_the_story(self):
         failed = [(REV, verdict("send_back", n, pr=6)) for n in range(1, 6)]

@@ -12,7 +12,7 @@ from pathlib import Path
 import fleet_attempts
 import merge_gate
 import qa_gate
-from fleet_github import answer, is_dry
+from fleet_github import answer, is_dry, read_pull
 
 HERE = Path(__file__).resolve().parent
 SKILL_ID = "board-ops"
@@ -33,7 +33,9 @@ def _merge_gate(repo, pr, limit=None) -> dict:
     limit = fleet_attempts.check_limit(limit)
     result = merge_gate.run(repo, pr)
     if result["merge"]:
-        attempts = fleet_attempts.read_attempts(repo, pr, limit)
+        # The story it closes, whoever wrote it: a stopped story is not closed by a stranger's pull request either.
+        closes = fleet_attempts.stories_of(read_pull(repo, pr)["body"], repo)
+        attempts = fleet_attempts.read_attempts(repo, pr, limit, story=closes[0] if closes else None)
         if attempts["stopped"]:
             return {"merge": False, "reason": "story_stopped", "head_sha": result["head_sha"], "why": attempts["why"]}
     return result

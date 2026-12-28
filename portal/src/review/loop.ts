@@ -290,7 +290,8 @@ const FAILURE_NAMES: Array<[FailureKind, string]> = [['review', 'review send-bac
 /**
  * The one count of failed attempts a story has (process/review-loop.md, "When a story stops"). Python twin: `count` in
  * skills/review/fleet_attempts.py. Before a story stops, no comment changes the count.
- * A recorded stop holds also when the product has raised its limit since.
+ * When the product has raised its limit since a recorded stop, the story goes on with its count, and the team's next comment
+ * still restarts it until another attempt has failed.
  */
 export function countAttempts(events: AttemptEvent[], limit: number): Attempts {
   let by: Record<FailureKind, number> = { review: 0, qa: 0, juror: 0 };
@@ -298,7 +299,7 @@ export function countAttempts(events: AttemptEvent[], limit: number): Attempts {
   const failed = () => by.review + by.qa + by.juror;
   let recorded = false;
   for (const event of events) {
-    if (event.kind === 'stop') recorded = true;
+    if (event.kind === 'stop') recorded = failed() > 0; // One posted after the restart it came before says nothing new.
     else if (event.kind === 'comment') {
       if (event.team && (recorded || failed() >= limit)) {
         recorded = false;
@@ -308,6 +309,7 @@ export function countAttempts(events: AttemptEvent[], limit: number): Attempts {
     } else if (event.id === undefined || !seen.has(event.id)) {
       if (event.id !== undefined) seen.add(event.id);
       by[event.kind] += 1;
+      recorded = false;
     }
   }
   const total = failed();

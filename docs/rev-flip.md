@@ -126,7 +126,8 @@ GitHub through `access/`: the author, the reviews, the head, the comments and th
 with the head to merge, or a reason to hold. It holds when the latest review by the reviewer is not an approval of the
 current head, when that approval does not carry the one record described above, when the reviewer wrote the pull
 request, when Rev posted another verdict for the same head later, or when a required check is not green.
-It also holds (`late_blocker_to_fix`) when a record Rev posted for the current head names a late blocker, unless a person
+The packaged tool also holds (`story_stopped`) when the story has reached its limit of failed attempts; the TypeScript reference does not
+read that count. It also holds (`late_blocker_to_fix`) when a record Rev posted for the current head names a late blocker, unless a person
 accepted it before the approval. It reads that comment, and whether the person may write to the repo, from GitHub, and
 takes no one's word for it. A late blocker of an earlier head holds nothing: the approved head was reviewed since. Neither does one that Rev's record
 for this head lists in `dropped_late_blocker_ids`: the jury voted on it on the last attempt and did not keep it.
