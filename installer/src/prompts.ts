@@ -1,3 +1,4 @@
+import { chatAvailable, chatNotYetText } from '../../access/factory-limits.ts';
 import { createInterface } from 'node:readline/promises';
 import { reviewerLoginIssue } from './reviewer-login.ts';
 import { assertNoSecrets } from './secrets.ts';
@@ -47,9 +48,12 @@ export async function collectAnswers(opts: {
   const githubApps: Answers['githubApps'] = { ...(seed.githubApps ?? {}) };
   const models: Record<string, string> = { ...(seed.models ?? {}) };
 
-  io.write(`Chat surfaces available: ${surfaces.join(', ') || '(none)'}\n`);
+  const offered = surfaces.filter(chatAvailable);
+  const notYet = chatNotYetText(surfaces);
+  io.write(`Chat surfaces available: ${offered.join(', ') || '(none)'}\n${notYet ? `${notYet}.\n` : ''}`);
   const chatSurfaces = seed.chatSurfaces ?? splitList(await io.question('Chat surfaces to enable (comma-separated, empty for none): '));
   for (const s of chatSurfaces) {
+    if (!chatAvailable(s)) throw new Error(`${chatNotYetText([s])}. Leave it out`);
     if (surfaces.length && !surfaces.includes(s) && !definition.chatSurfaces.some((c) => c.id === s)) {
       throw new Error(`unknown chat surface: ${s}`);
     }

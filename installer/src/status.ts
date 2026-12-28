@@ -1,3 +1,4 @@
+import { actionGapText, FACTORY_CAME_FIRST, ACTIONS_NOTE, type ActionGap } from '../../access/action-grants.ts';
 import { readLive, type FactoryTransport } from './factory.ts';
 import { agentId, selectedRoles } from './plan.ts';
 import type { Answers, FleetDefinition, InstallRecord, LiveState } from './types.ts';
@@ -12,6 +13,8 @@ export interface StatusReport {
   secrets: Array<{ id: string; names: string[] }>;
   helpers: string[];
   healthy: boolean;
+  /** What each agent's skills declare and nobody approved yet, on a factory that refuses it until then. */
+  actions: Array<{ id: string; gaps: ActionGap[] | number }>;
   /** Each fleet agent's GitHub App permissions compared with its minimum (GA gap 4). */
   appPermissions?: AppPermissionCheck[];
 }
@@ -56,8 +59,26 @@ export function reportFromLive(record: InstallRecord, definition: FleetDefinitio
     apps,
     secrets,
     helpers: live.helpers,
+    actions: agents.flatMap(({ id }) => { const gaps = live.agents[id]?.actionGaps; return gaps === undefined ? [] : [{ id, gaps }]; }),
     healthy: agents.every((a) => a.present),
   };
+}
+
+/** Whether an agent has an action the factory refuses because nobody approved it. */
+export const anyActionsWaiting = (report: StatusReport): boolean => report.actions.some((a) => Array.isArray(a.gaps) && a.gaps.length > 0);
+
+/** The approved actions of each agent; '' on a factory that does not ask for approval. */
+export function renderActions(report: StatusReport): string {
+  if (!report.actions.length) return '';
+  const lines = ['Approved actions (what the factory lets each agent do at connected systems):'];
+  for (const { id, gaps } of report.actions) {
+    if (typeof gaps === 'number') lines.push(`  unknown  ${id}: could not confirm (HTTP ${gaps})`);
+    else if (!gaps.length) lines.push(`  ok       ${id}, for the skills it has`);
+    else for (const g of gaps) lines.push(`  waiting  ${id}: ${actionGapText(g)}`);
+  }
+  if (report.actions.some((a) => Array.isArray(a.gaps) && a.gaps.some((g) => g.nothingDeclared))) lines.push(`${FACTORY_CAME_FIRST}.`);
+  if (anyActionsWaiting(report)) lines.push(`${ACTIONS_NOTE}.`);
+  return `${lines.join('\n')}\n`;
 }
 
 export function renderStatus(report: StatusReport): string {

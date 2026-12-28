@@ -6,10 +6,14 @@ its `skill.yaml` are not exactly the calls its tools and commands make.
 
 `{}` stands for a value. Every GraphQL call is `POST /graphql`; its operations are listed by name.
 
-**GitHub calls are listed here and not as actions in `skill.yaml`, on purpose.** On a factory that enforces declared
-actions, the first GitHub action any skill of an agent declares makes the factory refuse all other GitHub writes of that
-agent. Agents also write to GitHub without a tool (stories, card moves, the report on an epic), so a list of only the tools'
-writes would stop them. "Declared beyond the tools" names the permissions for that work.
+**Every call is also an action in the `skill.yaml` of a skill the agent adopts**, for a factory that refuses what is not declared.
+What an agent is told to do without a tool (stories, card moves, the report on an epic) is in the skill named for it under "What agents are
+told to do without a tool"; in the factory's shared runtime it needs a tool first. A factory looks at all actions of an agent's skills together, so a call left out here is refused there. `**` in an
+action stands for the rest of a path.
+
+**`POST /graphql` is one action for everything GitHub offers there.** A factory looks at the address and not at the
+operation, so an agent that has it could also send a merge or an approval that way, as far as its GitHub App's permissions
+allow. Branch protection is what stops that. Flo and Cody have it.
 
 ## aws-deploy
 
@@ -94,13 +98,17 @@ Its tools ask nothing of GitHub, the portal or the factory.
 - Product Portal, tools: `GET /api/small-work`, `GET /api/small-work/{}`, `POST /api/small-work`, `POST /api/small-work/{}/size-check`, `POST /api/small-work/{}/start`
 - Declared beyond the tools: `issues: read`
 
-## What agents write without a tool
+## What agents are told to do without a tool
 
-From `skills/agent-writes.txt`, kept by hand from the agents' instructions. With the tools' writes above, this is what would
-have to be declared before a factory may refuse undeclared GitHub writes. "Lacks" compares all of an agent's work, tools
-included, with the least its GitHub App is created with. An app can hold more.
+From `skills/agent-calls.txt`, kept by hand from the agents' instructions. "Lacks" compares all of an agent's writes and its
+tools' calls with the least its GitHub App is created with. An app can hold more.
+
+`git push` is no action here. The factory's shared runtime has no git, so no agent can make it there yet
+(docs/it/install-path.md, "What agents cannot do on a factory yet").
 
 ### flow
+
+In the actions of `stories`, with what every agent reads in `rules`.
 
 - `POST /repos/{}/issues` (issues: write): opens the phase issue ([phases.md](../process/phases.md))
 - `PATCH /repos/{}/issues/{}` (issues: write): closes the phase issue and keeps its record ([phases.md](../process/phases.md))
@@ -111,8 +119,13 @@ included, with the least its GitHub App is created with. An app can hold more.
 - `GraphQL updateProjectV2ItemFieldValue` (organization_projects: write): moves cards ([work-online.md](../process/work-online.md))
 - `git push` (contents: write): the map's data file, picture and table ([fleet-skill.yaml](../skills/epic-map/fleet-skill.yaml))
 - `POST /repos/{}/pulls` (pull_requests: write): the pull request with the map ([fleet-skill.yaml](../skills/epic-map/fleet-skill.yaml))
+- `GET /repos/{}/commits/{}/check-runs` (checks: read): whether the checks of a head are green ([workflow.md](../process/workflow.md))
+- `GET /repos/{}/commits/{}/status` (statuses: read): the same, for commit statuses ([workflow.md](../process/workflow.md))
+- `GraphQL board queries` (organization_projects: read): the items and columns of the board ([work-online.md](../process/work-online.md))
 
 ### cody
+
+In the actions of `self-check`, with what every agent reads in `rules`.
 
 - `git push` (contents: write): the branch of a story ([work-online.md](../process/work-online.md))
 - `POST /repos/{}/pulls` (pull_requests: write): a draft pull request on the first push ([workflow.md](../process/workflow.md))
@@ -122,10 +135,16 @@ included, with the least its GitHub App is created with. An app can hold more.
 
 ### rev
 
+In the actions of `review`, with what every agent reads in `rules`.
+
 - `POST /repos/{}/issues/{}/comments` (issues: write): the round report on an epic ([fleet-skill.yaml](../skills/review/fleet-skill.yaml))
+- `GET /repos/{}/commits/{}/check-runs` (checks: read): CI is green before an approval ([quality-dial.md](../process/quality-dial.md))
+- `GET /repos/{}/commits/{}/status` (statuses: read): the same, for commit statuses ([quality-dial.md](../process/quality-dial.md))
 - **The minimum of its GitHub App lacks:** `issues: read` (reads the story and the epic it reviews; installer/src/definition.ts does list Issues: write as required for Rev); `issues: write` (posts the round report on an epic)
 
 ### archie
+
+In the actions of `triage`, with what every agent reads in `rules`.
 
 - `POST /repos/{}/issues` (issues: write): epics and stories ([roles.md](../process/roles.md))
 - `PATCH /repos/{}/issues/{}` (issues: write): fixes an epic a review sent back ([roles.md](../process/roles.md))
@@ -133,12 +152,21 @@ included, with the least its GitHub App is created with. An app can hold more.
 
 ### tessa
 
+In the actions of `qa`, with what every agent reads in `rules`.
+
 - `POST /repos/{}/issues/{}/comments` (pull_requests: write): pass or fail for each criterion, on the pull request ([fleet-skill.yaml](../skills/qa/fleet-skill.yaml))
 - `PATCH /repos/{}/issues/comments/{}` (pull_requests: write): the same comment on a second run ([fleet-skill.yaml](../skills/qa-browser/fleet-skill.yaml))
+- `GET /repos/{}/commits/{}/statuses` (statuses: read): where the preview of a pull request is ([github.ts](../qa/src/github.ts))
 
 ### thanos
+
+In the actions of `aws-deploy` and `cloud-deploy`, with what every agent reads in `rules`.
 
 - `POST /repos/{}/statuses/{}` (statuses: write): the result of a deploy ([pr-post.ts](../thanos/src/pr-post.ts))
 - `POST /repos/{}/issues/{}/comments` (issues: write): the deploy record on the pull request ([pr-post.ts](../thanos/src/pr-post.ts))
 - `PATCH /repos/{}/issues/comments/{}` (issues: write): the same comment after the next deploy ([pr-post.ts](../thanos/src/pr-post.ts))
 - `POST /repos/{}/issues` (issues: write): a ticket for a problem ([roles.md](../process/roles.md))
+- `GET /repos/{}/actions/runs/{}` (actions: read): workflow runs and their jobs, when a deploy fails ([roles.md](../process/roles.md))
+- `GET /repos/{}/actions/jobs/{}` (actions: read): one job and its log ([roles.md](../process/roles.md))
+- `GET /repos/{}/commits/{}/status` (statuses: read): the state of a commit ([roles.md](../process/roles.md))
+- `GET /repos/{}/commits/{}/check-runs` (checks: read): the same, for checks ([roles.md](../process/roles.md))

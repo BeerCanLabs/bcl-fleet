@@ -2,13 +2,81 @@
 # is fleet-skill.yaml, in the format of skills/SKILL_SPEC.md; onboard_product.py serves it to the agent.
 spec: 1
 id: onboard-product
-version: 0.5.0
+version: 0.5.1
 name: Onboard Product
 description: "Flo onboards a brand-new product on a factory: creates its repo, a board linked to it, commits the sdlc.yaml the Product Portal built, adds a starter workflow and protects the default branch. Each step is safe to repeat."
 language: python
 entry: onboard_product
 requires:
   routes: [github]
+actions:
+  # GitHub: written by scripts/skill-access.py from the code of the tools and skills/agent-calls.txt. Do not edit by hand.
+  - id: onboard_product_instructions
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}
+    hold: false
+  - id: github-get-branches
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/branches/**
+    hold: false
+  - id: github-get-collaborators-permission-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/collaborators/{id}/permission
+    hold: false
+  - id: github-get-commits
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/commits
+    hold: false
+  - id: github-get-contents
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/contents/**
+    hold: false
+  - id: github-get-rules-branches
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/rules/branches/**
+    hold: false
+  - id: github-post-graphql
+    route: github
+    method: POST
+    path: /graphql
+    hold: false
+  - id: github-post-orgs-repos
+    route: github
+    method: POST
+    path: /orgs/{org}/repos
+    hold: false
+  - id: github-post-generate
+    route: github
+    method: POST
+    path: /repos/{owner}/{repo}/generate
+    hold: false
+  - id: github-post-rulesets
+    route: github
+    method: POST
+    path: /repos/{owner}/{repo}/rulesets
+    hold: false
+  - id: github-put-contents-github-workflows-test-yml
+    route: github
+    method: PUT
+    path: /repos/{owner}/{repo}/contents/.github/workflows/test.yml
+    hold: false
+  - id: github-put-contents-sdlc-yaml
+    route: github
+    method: PUT
+    path: /repos/{owner}/{repo}/contents/sdlc.yaml
+    hold: false
+  - id: github-put-topics
+    route: github
+    method: PUT
+    path: /repos/{owner}/{repo}/topics
+    hold: false
+  # End of what scripts/skill-access.py writes.
 smoke:
   action: onboard_product_instructions
   input: {}

@@ -1,5 +1,5 @@
 id: triage
-version: 0.4.0
+version: 0.4.1
 summary: Accept a single-story request against one repo, record the product that owns that repo, record Archie's size check, and run Flo's start check before the work starts. Deterministic lookup, sizing table, and start check; no model in the routing. A request that is too big for one story is sent to grooming and stays in the backlog. A start-check refusal is recorded on the request and the work does not start.
 needs:
   access:

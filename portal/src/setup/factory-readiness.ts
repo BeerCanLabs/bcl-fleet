@@ -12,6 +12,8 @@ import { agentListOf } from './installed-agent.ts';
 import { deployHookItem } from './deploy-hook-item.ts';
 import { jurorsItem, jurorsNotChecked, type JurorsItem } from './juror-models.ts';
 import { orgAccessLabel, orgAccessNotChecked, type ReadinessItem } from './guided.ts';
+import { AGENT_WORK_DETAIL, AGENT_WORK_LABEL, chatNotYetText } from '../../../access/factory-limits.ts';
+import { actionGaps, actionGapText, actionGrantsPath, WHO_APPROVES_ACTIONS } from '../../../access/action-grants.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
 import { HOW_TO_ADD_PERMISSIONS, holdsSetupPermission, REMOVE_SETUP_PERMISSION, REQUIRED_PERMISSIONS, missingPermissions } from '../github/identities.ts';
 import type { GitHubPermissions } from '../../../access/interface.ts';
@@ -172,7 +174,9 @@ export class FactoryReadiness {
   }
 
   /** The agents and Finley items for one signed-in fleet admin's portal session. */
-  async itemsFor(session: PortalSession | null, configuredApps = '', org = ''): Promise<{ agents: ReadinessItem; finley: ReadinessItem; githubApps: ReadinessItem; githubOrg: ReadinessItem; jurors: JurorsItem; deployHook?: ReadinessItem }> {
+  async itemsFor(session: PortalSession | null, configuredApps = '', org = ''): Promise<{ agents: ReadinessItem; finley: ReadinessItem; githubApps: ReadinessItem; githubOrg: ReadinessItem; jurors: JurorsItem; work: ReadinessItem; chat?: ReadinessItem; deployHook?: ReadinessItem }> {
+    // Says what no setup can change yet. No later step waits for it.
+    const work: ReadinessItem = { id: 'agent-work', label: AGENT_WORK_LABEL, state: 'not-ready', detail: AGENT_WORK_DETAIL };
     const grant = session?.factoryGrant;
     if (!session || !grant) {
       const why = 'the portal has no factory authorization for you; sign in with the Agent Factory to check the factory.';
@@ -181,7 +185,7 @@ export class FactoryReadiness {
         finley: notChecked('finley', FINLEY_LABEL, why, FINLEY_GAP),
         githubApps: this.appsNotChecked(configuredApps, why),
         githubOrg: orgAccessNotChecked(org, why),
-        jurors: jurorsNotChecked(why),
+        jurors: jurorsNotChecked(why), work,
       };
     }
     // Each address is read once, also when two items need it.
@@ -199,19 +203,25 @@ export class FactoryReadiness {
         finley: notChecked('finley', FINLEY_LABEL, `${listProblem}.`, FINLEY_GAP),
         githubApps: this.appsNotChecked(configuredApps, `${listProblem}.`),
         githubOrg: orgAccessNotChecked(org, `${listProblem}.`),
-        jurors: jurorsNotChecked(`${listProblem}.`),
+        jurors: jurorsNotChecked(`${listProblem}.`), work,
       };
     }
     const rows = (agentListOf(list!.body) ?? []).map(rec);
     const rev = this.pick('rev', rows);
+    const revFound = !rev.ambiguous && rows.some((x) => String(x.id ?? x.agentId ?? '') === rev.id);
     const thanos = this.pick('thanos', rows);
     const [apps, agents, jurors, deployHook] = await Promise.all([
       this.appReads(rows, call), this.agents(rows, list!, call),
-      !rev.ambiguous && rows.some((x) => String(x.id ?? x.agentId ?? '') === rev.id) ? jurorsItem(rev.id, call) : jurorsNotChecked('Rev was not found on the factory.'),
+      revFound ? jurorsItem(rev.id, call) : jurorsNotChecked('Rev was not found on the factory.'),
       !thanos.ambiguous && rows.some((x) => String(x.id ?? x.agentId ?? '') === thanos.id) ? deployHookItem(thanos.id, call) : undefined,
     ]);
+    // The chats a team chose are routes of every fleet agent, so one agent's policy shows them.
+    const policy = revFound ? await call(`/api/v1/agents/${encodeURIComponent(rev.id!)}/policy?include=revision`) : null;
+    const routes = rec(policy?.body).routes;
+    const notYet = chatNotYetText(Array.isArray(routes) ? routes.map(String) : []);
     return {
-      agents, finley: this.finley(rows), githubApps: this.githubApps(apps), jurors, ...(deployHook ? { deployHook } : {}),
+      agents, finley: this.finley(rows), githubApps: this.githubApps(apps), jurors, work, ...(deployHook ? { deployHook } : {}),
+      ...(notYet ? { chat: { id: 'chat', label: 'Chat with the fleet', state: 'not-ready' as const, detail: `Not ready: ${notYet}. Your team's choice is kept, and nothing has to be done.` } } : {}),
       githubOrg: org ? this.orgAccess(apps, org) : orgAccessNotChecked('', ''),
     };
   }
@@ -519,6 +529,7 @@ export class FactoryReadiness {
     // Every read goes out at once: the catalog, and each agent's model.
     const catalogRead = call('/api/v1/models');
     const modelReads = new Map(ROLES.map(([role]) => [role, this.modelRead(this.pick(role, rows), rows, call)] as const));
+    const grantReads = new Map(ROLES.map(([role]) => { const p = this.pick(role, rows); return [role, p.ambiguous || !rows.some((x) => String(x.id ?? x.agentId ?? '') === p.id) ? null : call(actionGrantsPath(p.id!))] as const; }));
     const catalogAnswer = await catalogRead;
     let approved: string[] | undefined;
     let catalogProblem = '';
@@ -553,6 +564,12 @@ export class FactoryReadiness {
       else if (!model) { problems.push('no model'); unknownOnly = false; needs.add('model'); }
       else if (!approved) problems.push(`model ${model}, but ${catalogProblem}`);
       else if (!approved.includes(model)) { problems.push(`model ${model} is not an approved model in the factory catalog`); unknownOnly = false; needs.add('model'); }
+
+      // A factory that refuses what nobody approved: 404 where there is no such rule.
+      const grants = await grantReads.get(role);
+      const gaps = grants?.status === 200 ? actionGaps(grants.body) : grants?.status === 404 ? [] : undefined;
+      if (!gaps) problems.push(`could not read which of its actions are approved (${grants ? `HTTP ${grants.status}` : 'the factory did not answer'})`);
+      else if (gaps.length) { problems.push(`${gaps.map(actionGapText).join(', and ')}. ${WHO_APPROVES_ACTIONS[0]!.toUpperCase()}${WHO_APPROVES_ACTIONS.slice(1)} approves them`); unknownOnly = false; }
 
       if (!problems.length) results.push({ name, id, result: 'ok', reason: `state ${state}, model ${model}` });
       else results.push({ name, id, result: unknownOnly ? 'unknown' : 'attention', reason: problems.join('; ') });
@@ -600,7 +617,7 @@ export class FactoryReadiness {
       try { return await this.ask(session, grant, path, method, body); } finally { this.reads?.forget(session.id + ' '); }
     }
     const read = () => this.ask(session, grant, path);
-    if (this.reads) return this.reads.get(`${session.id} ${path}`, read, (a) => a?.status === 200, this.deadline);
+    if (this.reads) return this.reads.get(`${session.id} ${path}`, read, (a) => a?.status === 200 || (a?.status === 404 && path.endsWith('/action-grants')), this.deadline);
     if (this.deadline?.passed) return null;
     return this.deadline ? this.deadline.within(read(), null) : read();
   }
