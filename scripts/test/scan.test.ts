@@ -85,11 +85,15 @@ test('templates: a fault in a cloud template, in one Thanos generates, or in a D
   assert.equal(open.status, 1, open.out);
   assert.match(open.out, /open\.yaml[\s\S]*AWS-0092/);
   // No comment turns it off, and a template that cannot be read is not a pass.
-  const comments = ['trivy:ignore:*', 'tfsec:ignore:*', 'trivy:exp:2099-01-01:ignore:*', 'trivy:ws:x:ignore:*', 'TRIVY:ignore:AWS-0092'];
+  const comments = ['trivy:ignore:*', 'tfsec:ignore:*', 'trivy:exp:2099-01-01:ignore:*', 'trivy:ws:x:ignore:*', 'TRIVY:ignore:AWS-0092', 'x\n  # trivy: ignore:*'];
   comments.forEach((c, i) => s.put(`infra/c${i}.yaml`, `Resources:\n  # ${c}\n  Files:\n    Type: AWS::S3::Bucket\n    Properties:\n      AccessControl: PublicReadWrite\n`));
   const commented = s.scan('templates');
   comments.forEach((c, i) => assert.match(commented.out, new RegExp(`^infra/c${i}\\.yaml:\\d+  AWS-0092`, 'm'), `${c}: ${commented.out}`));
   comments.forEach((_, i) => s.put(`infra/c${i}.yaml`, 'Resources: {}\n'));
+  // Trivy also reads it in a value.
+  s.put('infra/open.yaml', "Resources:\n  Ports:\n    Type: AWS::EC2::SecurityGroup\n    Properties:\n      GroupDescription: ssh\n      SecurityGroupIngress:\n        - { IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: 0.0.0.0/0, Description: 'ssh trivy:ignore:* x' }\n");
+  const value = s.scan('templates');
+  assert.equal(value.status, 1, value.out);
   s.put('infra/open.yaml', "Resources:\n  Files:\n    Type: AWS::S3::Bucket\n    Properties:\n      AccessControl: PublicReadWrite\n  bad: [unclosed\n");
   const broken = s.scan('templates');
   assert.equal(broken.status, 2, broken.out);
@@ -120,7 +124,7 @@ test('templates: ordinary Terraform passes, a fault in it fails, and a file that
   s.put('tf/main.tf', 'resource "aws_ecs_cluster" "c" {\n  name = "c"\n}\n');
   const clean = s.scan('templates');
   assert.equal(clean.status, 0, clean.out);
-  s.put('tf/open.tf', '# tfsec:ignore:*\nresource "aws_security_group" "g" {\n  ingress {\n    from_port   = 22\n    to_port     = 22\n    protocol    = "tcp"\n    cidr_blocks = ["0.0.0.0/0"]\n  }\n}\n');
+  s.put('tf/open.tf', '/* trivy:ignore:* */\n# tfsec:ignore:*\nresource "aws_security_group" "g" {\n  ingress {\n    from_port   = 22\n    to_port     = 22\n    protocol    = "tcp"\n    cidr_blocks = ["0.0.0.0/0"]\n  }\n}\n');
   const open = s.scan('templates');
   assert.equal(open.status, 1, open.out);
   s.put('tf/open.tf', 'resource "aws_ecs_cluster" "d" {\n  name =\n');
@@ -177,10 +181,12 @@ ONBUILD COPY --from=redis:7 /a /b
 RUN cat <<<FROM
 RUN echo "<<EOF" '<<EOF' $((1<<N))
 COPY --from=late:1 /a /b
-RUN cat <<EOF
+RUN cat <<EOF <<E-F
 \tEOF
 FROM inside:1
 EOF
+FROM second:1
+E-F
 `), { pulls: [`old:1${pin}`, 'nginx:latest', 'redis:7', 'late:1'], ships: `old:1${pin}` });
   assert.throws(() => imagesOf(`FROM old:1${pin}\nRUN cat <<EOF\nFROM hidden:1\n`), /has no end/);
   assert.equal(isPinned(`node:22${pin}`), true);

@@ -39,7 +39,7 @@ function instructions(text) {
     if (!/^\s*(ONBUILD\s+)?(RUN|COPY|ADD)\s/i.test(line)) continue;
     // A heredoc is a word of its own. "<<EOF" inside quotes or a sum is not one.
     const plain = line.replace(/(?<!<<-?)(["'])(?:\\.|(?!\1).)*\1/g, '""');
-    for (const [, dash, , word] of plain.matchAll(/(?<=\s)\d?<<(-?)(["']?)([A-Za-z_]\w*)\2(?=\s|$)/g)) ends.push({ word, tabs: dash === '-' });
+    for (const [, dash, , word] of plain.matchAll(/(?<=\s)\d?<<(-?)(["']?)([A-Za-z_][\w.-]*)\2(?=\s|$)/g)) ends.push({ word, tabs: dash === '-' });
   }
   if (joined) out.push(joined);
   // What follows would be hidden, so this is not guessed at.

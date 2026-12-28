@@ -97,9 +97,10 @@ scan_templates() {
   copy_tree
   mkdir "$work/generated"
   if [ -d "$target/thanos/templates" ]; then node "$here/render-templates.ts" "$target" "$work/generated" || exit 2; fi
-  # A comment in a template can tell Trivy to ignore it, in several forms. No comment speaks to it here.
+  # Text in a template can tell Trivy to ignore it, in several forms and not only in a comment. None does here. An image
+  # name in a FROM line and a key named Trivy stay as they are.
   find "$work/tree" "$work/generated" -type f -exec perl -pi -e \
-    '$ARGV =~ /\.tf$/ ? s/(trivy|tfsec)\s*:/$1 /gi : 1 while s{((?:#|//).*?(?:trivy|tfsec))\s*:}{$1 }i' {} +
+    's/(trivy|tfsec)\s*:(?=\S|\s*(?:ignore|exp|ws)\b)/$1 /gi unless /^\s*FROM\s/i' {} +
   # --skip-check-update: the checks built into the pinned release, so the answer changes only when the pin does.
   for each in tree generated; do
     if [ "$each" = generated ] && [ -z "$(ls "$work/generated")" ]; then continue; fi
