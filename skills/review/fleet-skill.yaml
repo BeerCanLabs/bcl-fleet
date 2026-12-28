@@ -10,7 +10,7 @@ tools:
   # What an agent calls. The pure steps of a round are plain code; Rev merges and counts with the tally skill.
   review_check_findings: { inputs: { required: [juror, round, reply], optional: [changed_files, changed_lines, previous_kept, epic_text, previous_text] }, outputs: { required: [ok, juror, findings, late_blockers] } }
   review_pin_check:      { inputs: { required: [repo, pr], optional: [dryRun] }, outputs: { required: [ok, outcome, jurors, head_sha], optional: [reason, record, comment] } }
-  review_attempts:       { inputs: { required: [repo, pr], optional: [max_retry_loops, dryRun] }, outputs: { required: [ok, story, pr, pulls, failed_attempts, limit, by, stopped], optional: [why, comment] } }
+  review_attempts:       { inputs: { required: [repo, pr], optional: [max_retry_loops, dryRun] }, outputs: { required: [ok, story, pr, pulls, failed_attempts, limit, by, stopped], optional: [why, comment, warning] } }
   review_record_epic:    { inputs: { required: [product_id, repo, epic], optional: [dryRun] }, outputs: { required: [ok, recorded, product_id, epic, outcome, text_sha256, recorded_at, epic_text_unchanged] } }
 actions:
   juror-review:

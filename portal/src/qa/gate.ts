@@ -1,6 +1,7 @@
 // Flo gating on a qa-result (process/qa-contract.md).
 // Pass → move the story to review. Fail → send the story back to Cody with the failing criteria listed, or stop the
-// story when that was its last failed attempt (process/review-loop.md).
+// story when that was its last failed attempt (process/review-loop.md). It judges one result: the caller gives the count.
+// Flo's packaged tool reads the count from GitHub; a caller that gives none gets no stop.
 
 import type { ProductConfig } from '../config/schema.ts';
 import type { Attempts } from '../review/loop.ts';

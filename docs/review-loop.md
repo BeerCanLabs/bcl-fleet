@@ -32,8 +32,14 @@ does not depend on an agent's memory. A record counts when an app installed on t
 it, posted it. A failed QA run leaves the record `fleet-qa-result` in the comment that `board_ops_qa_gate` returns.
 Only a comment from a person who may write to the repo restarts a stopped story.
 
-The agents must act as GitHub Apps. An agent on a plain user account is told apart from a person only once it has
-posted a record or opened the pull request.
+The story's pull requests are those by an app or a person who may write to the repo that name the story and close no other
+one. A stranger's pull request never joins it. A pull request that closes no story is counted alone, with a warning.
+A stop is recorded (`fleet-story-stopped`), so raising the limit later does not bring back failures from before a restart.
+
+Limits to know: whoever may edit or delete a comment on GitHub can change the count. Lowering the limit judges old comments
+by the new one. The agents must act as GitHub Apps: an agent on a plain user account is told apart from a person only once
+it has posted a record. The portal's `POST /api/qa/gate`, `portal/src/qa/cli.ts` and the local loop in `qa/` judge one
+result and do not know the count.
 
 ## Out of scope here
 

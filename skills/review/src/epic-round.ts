@@ -173,8 +173,7 @@ function fail(input: EpicRoundInput, record: RoundRecord, text_sha256: string, r
     outcome, kind: 'error', author: 'rev',
   };
   const report = renderReport({
-    max_retry_loops: input.config.max_retry_loops, stops: EPIC_STOPS,
-    ...artifact, reviews: record.reviews, ballots: record.ballots, reason,
+    ...artifact, max_retry_loops: input.config.max_retry_loops, stops: EPIC_STOPS, reviews: record.reviews, ballots: record.ballots, reason,
     later_scope: input.round > 1 ? 'Scope: previous kept findings and only the sections changed since the last reviewed text.' : undefined,
   });
   const marker = renderEpicMarker(review, record.reviews, record.ballots, record.merged, send_backs);
@@ -349,8 +348,7 @@ export async function runEpicRound(input: EpicRoundInput, runtime: EpicJurorRunt
   });
   const marker = renderEpicMarker(review, record.reviews, record.ballots, tallied.merged, tallied.send_backs);
   const report = renderReport({
-    max_retry_loops: input.config.max_retry_loops, stops: EPIC_STOPS,
-    ...artifact, reviews: record.reviews, ballots: record.ballots,
+    ...artifact, max_retry_loops: input.config.max_retry_loops, stops: EPIC_STOPS, reviews: record.reviews, ballots: record.ballots,
     later_scope: input.round > 1 ? 'Scope: previous kept findings and only the sections changed since the last reviewed text.' : undefined,
   });
   const handoff = outcome === 'pass_to_approval'

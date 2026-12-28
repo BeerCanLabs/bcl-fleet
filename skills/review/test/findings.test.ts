@@ -166,7 +166,7 @@ const LIMIT = DEFAULT_REVIEW_CONFIG.max_retry_loops;
 const atLimit = { round: LIMIT, prior_send_backs: LIMIT - 1 };
 const verdict = (r: { report: string }) => parseMarker(r.report) as unknown as Record<string, unknown>;
 
-test('On the last attempt the jury votes on a late blocker, and one it keeps closes the pull request', async () => {
+test('on the last attempt the jury votes on a late blocker, and one it keeps closes the pull request', async () => {
   const runtime = lateRuntime();
   const ballots = voting(runtime, 'keep');
   const result = await runRound(input(atLimit), runtime);

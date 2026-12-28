@@ -28,9 +28,20 @@ def instructions(arguments: dict, context: dict) -> str:
     return f"Instructions for the fleet skill {SKILL_ID}.\n\n" + "\n\n".join(parts)
 
 
+def _merge_gate(repo, pr, limit=None) -> dict:
+    """The gate, and then the story's failed attempts: a stopped story is not merged, whatever was approved before."""
+    limit = fleet_attempts.check_limit(limit)
+    result = merge_gate.run(repo, pr)
+    if result["merge"]:
+        attempts = fleet_attempts.read_attempts(repo, pr, limit)
+        if attempts["stopped"]:
+            return {"merge": False, "reason": "story_stopped", "head_sha": result["head_sha"], "why": attempts["why"]}
+    return result
+
+
 def merge_gate_tool(arguments: dict, context: dict) -> str:
     repo, pr = arguments.get("repo"), arguments.get("pr")
-    return answer(merge_gate.run, repo, pr, dry=is_dry(arguments, context), plan={"repo": repo, "pr": pr})
+    return answer(_merge_gate, repo, pr, arguments.get("max_retry_loops"), dry=is_dry(arguments, context), plan={"repo": repo, "pr": pr})
 
 
 def qa_gate_tool(arguments: dict, context: dict) -> str:
@@ -58,6 +69,7 @@ def tools() -> list[dict]:
                 "properties": {
                     "repo": {"type": "string", "description": "owner/name"},
                     "pr": {"type": "integer", "minimum": 1},
+                    "max_retry_loops": {"type": "integer", "minimum": 1, "maximum": 10, "description": "The product's review.max_retry_loops: how many failed attempts stop a story (default 5)."},
                     "dryRun": {"type": "boolean"},
                 },
                 "required": ["repo", "pr"],

@@ -146,7 +146,7 @@ Reference implementation: `portal/src/review/merge-gate.ts`; the packaged tool i
 |---|---|
 | Juror timeout (`juror_timeout_seconds`) | Each attempt gets this long, then is told to stop. Retry once, then replace on the next approved model. Still missing: the panel is incomplete. |
 | Juror reply invalid | Ask once more, then replace. Still unusable: the panel is incomplete. |
-| Fewer than `juror_count` usable reviews | Verdict `review-error`. No approval, no send-back. The panel never continues short. |
+| Fewer than `juror_count` usable reviews | Verdict `review-error`. No approval, no send-back, one failed attempt. The panel never continues short. |
 | Merge adds or drops a finding | Re-ask once, then `review-error`. |
 | Head moved mid-round | Discard, start a new round on the new head. |
 | Diff could not load in full | `review-error` with `incomplete_diff`; never review a partial diff. |

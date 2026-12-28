@@ -21,7 +21,7 @@ def sha(n: int) -> str:
 
 
 def verdict(outcome: str, n: int = 1, pr: int = PR, jurors=({"id": "juror-1", "pass": 1, "status": "ok"},)) -> str:
-    return with_marker("## Round report", format_marker("fleet-verdict", {"v": 1, "pr": pr, "head_sha": sha(n), "outcome": outcome, "jurors": list(jurors)}))
+    return with_marker("## Round report", format_marker("fleet-verdict", {"v": 1, "pr": pr, "head_sha": sha(n), "round": n, "outcome": outcome, "jurors": list(jurors)}))
 
 
 def qa_failed(n: int, pr: int = PR) -> str:
@@ -31,17 +31,17 @@ def qa_failed(n: int, pr: int = PR) -> str:
 def github(posts, pr_comments=None, body=f"Closes #{STORY}", others=()) -> dict:
     """GitHub's answers for one story. `posts` are (user, text), a minute apart, as comments on the pull request."""
     comment = lambda i, user, said: {"user": user, "body": said, "created_at": f"2026-01-01T00:{i:02}:00Z"}
-    source = lambda n: {"event": "cross-referenced", "source": {"issue": {"number": n, "pull_request": {}, "body": f"Fixes #{STORY}", "repository": {"full_name": REPO}}}}
+    source = lambda n, by=CODY, said=f"Fixes #{STORY}": {"event": "cross-referenced", "source": {"issue": {"number": n, "pull_request": {}, "user": by, "body": said, "repository": {"full_name": REPO}}}}
     answers = {
         f"/repos/{REPO}/pulls/{PR}": {"state": "open", "body": body, "user": CODY, "head": {"sha": sha(99)}, "base": {"ref": "main", "repo": {"default_branch": "main"}}},
         f"/repos/{REPO}/pulls/{PR}/reviews{PAGE}": [],
         f"/repos/{REPO}/issues/{PR}/comments{PAGE}": [comment(i, *p) for i, p in enumerate(posts)],
-        f"/repos/{REPO}/issues/{STORY}/timeline{PAGE}": [{"event": "labeled"}, source(PR), *(source(n) for n, _ in others)],
+        f"/repos/{REPO}/issues/{STORY}/timeline{PAGE}": [{"event": "labeled"}, source(PR), *(source(n, *more) for n, _, *more in others)],
         f"/repos/{REPO}/issues/{STORY}/comments{PAGE}": [],
         f"/repos/{REPO}/collaborators/dev/permission": {"permission": "write"},
         f"/repos/{REPO}/collaborators/stranger/permission": {"permission": "read"},
     }
-    for n, said in others:
+    for n, said, *_ in others:
         answers[f"/repos/{REPO}/pulls/{n}/reviews{PAGE}"] = [{"user": u, "body": b, "submitted_at": "2025-12-01T00:00:00Z", "state": "COMMENTED"} for u, b in said]
         answers[f"/repos/{REPO}/issues/{n}/comments{PAGE}"] = []
     return answers
@@ -90,6 +90,55 @@ class AttemptsTest(unittest.TestCase):
         earlier = (5, [(REV, verdict("send_back", n, pr=5)) for n in (1, 2, 3)])
         got = attempts(github(FIVE[:2], others=[earlier]))
         self.assertEqual((got["pulls"], got["failed_attempts"], got["stopped"]), ([5, PR], 5, True))
+
+    def test_every_closing_form_names_the_story(self):
+        for body in (f"Closes #{STORY}", f"closes {REPO}#{STORY}", f"Resolves: https://github.com/{REPO}/issues/{STORY}", f"Fixes other/repo#4\nFixes #{STORY}"):
+            with self.subTest(body):
+                self.assertEqual(attempts(github([], body=body))["story"], STORY)
+        self.assertIn("names no story", attempts(github(FIVE[:1], body=f"Story {STORY}"))["warning"])
+
+    def test_taking_out_the_closing_line_does_not_take_the_failures_away(self):
+        failed = [(REV, verdict("send_back", n, pr=5)) for n in (1, 2, 3)]
+        self.assertEqual(attempts(github(FIVE[:2], others=[(5, failed, CODY, f"Story #{STORY}")]))["failed_attempts"], 5)
+        self.assertEqual(attempts(github(FIVE[:2], others=[(5, failed, CODY, f"Closes #4, see #{STORY}")]))["failed_attempts"], 2, "another story's")
+
+    def test_a_strangers_pull_request_never_joins_the_story(self):
+        failed = [(REV, verdict("send_back", n, pr=6)) for n in range(1, 6)]
+        self.assertEqual(attempts(github([], others=[(6, failed, STRANGER)]))["failed_attempts"], 0)
+        answers = github(FIVE, others=[(6, [], STRANGER)])
+        answers[f"/repos/{REPO}/issues/6/comments{PAGE}"] = [{"user": DEV, "body": "no thanks", "created_at": "2026-01-01T01:00:00Z"}]
+        self.assertTrue(attempts(answers)["stopped"])
+
+    def test_a_person_who_opened_the_pull_request_can_restart_it(self):
+        answers = github([*FIVE, (DEV, "go on")])
+        answers[f"/repos/{REPO}/pulls/{PR}"]["user"] = DEV
+        self.assertFalse(attempts(answers)["stopped"])
+
+    def test_the_stop_comment_never_restarts_the_story(self):
+        comment = attempts(github(FIVE))["comment"]
+        self.assertTrue(attempts(github([*FIVE, (DEV, comment)]))["stopped"], "also from an agent on a plain account")
+
+    def test_a_restart_holds_after_the_limit_was_raised(self):
+        stop = attempts(github(FIVE[:3]), max_retry_loops=3)["comment"]
+        got = attempts(github([*FIVE[:3], (REV, stop), (DEV, "go on"), *FIVE[3:]]))
+        self.assertEqual((got["failed_attempts"], got["stopped"]), (2, False))
+
+    def test_a_report_posted_twice_counts_once_and_each_juror_error_counts(self):
+        self.assertEqual(attempts(github([(REV, verdict("send_back", 1))] * 2))["failed_attempts"], 1)
+        self.assertEqual(attempts(github([(REV, verdict("review_error", 1))] * 2))["failed_attempts"], 2)
+
+    def test_a_review_is_not_a_restart(self):
+        answers = github(FIVE)
+        answers[f"/repos/{REPO}/pulls/{PR}/reviews{PAGE}"] = [{"user": DEV, "body": "go on", "submitted_at": "2026-01-01T01:00:00Z", "state": "COMMENTED"}]
+        self.assertTrue(attempts(answers)["stopped"])
+
+    def test_records_past_the_first_page_count(self):
+        answers = github([(STRANGER, f"spam {n}") for n in range(100)])
+        first = answers[f"/repos/{REPO}/issues/{PR}/comments{PAGE}"]
+        for i, c in enumerate(first):
+            c["created_at"] = f"2025-01-01T00:00:{i % 60:02}Z"
+        answers[f"/repos/{REPO}/issues/{PR}/comments?per_page=100&page=2"] = github(FIVE)[f"/repos/{REPO}/issues/{PR}/comments{PAGE}"]
+        self.assertTrue(attempts(answers)["stopped"])
 
     def test_what_is_not_a_failed_attempt(self):
         forged = (STRANGER, verdict("send_back", 9))
