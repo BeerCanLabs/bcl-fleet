@@ -4,9 +4,11 @@ import unittest
 from unittest import mock
 
 import epic_jurors
+import epic_round
 import fleet_write
 import portal_record
 import review
+from fleet_epic import hash_epic_text
 from fleet_github import GateReadError
 from fleet_markers import parse_epic_verdict
 from tests.fake_factory import FakeFactory
@@ -78,6 +80,43 @@ class EpicRoundTest(unittest.TestCase):
         self.assertEqual(got["round"], 2)
         self.assertRegex(factory.started[0]["prompt"], r"(?s)CHANGED SECTIONS.{0,80}\nHeader\nOutcome\nScope\nSlices\n")
 
+    def test_a_text_that_only_moved_is_read_again(self):
+        self.round(juror())
+        self.answers[ISSUE] = {**self.answers[ISSUE], "body": "---\noutcome: orders ship on time\n---\n\n## Slices\n\nOne.\n\n## Scope\n\nOnly new orders.\n"}
+        _, factory = self.round(juror())
+        self.assertRegex(factory.started[0]["prompt"], r"(?s)CHANGED SECTIONS.{0,80}\nHeader\nOutcome\nSlices\nScope\n")
+
+    def test_a_question_for_the_owner_is_shown_until_its_section_changes(self):
+        ask = {"severity": "owner-decision", "section": "Slices", "finding": "who pays?"}
+        self.assertEqual(self.round(juror([BUG, ask]))[0]["open_questions"][0]["finding"], "who pays?")
+        self.edit("Only new orders.", "Orders.")
+        got, _ = self.round(juror())
+        self.assertEqual((got["outcome"], len(got["open_questions"])), ("pass_to_approval", 1))
+        self.assertIn("who pays?", self.answers[COMMENTS][-1]["body"].split("<!-- fleet-")[0])
+        self.edit("One.", "One, paid by us.")
+        self.assertEqual(self.round(juror())[0]["open_questions"], [])
+
+    def test_a_failed_read_at_the_end_loses_no_paid_round(self):
+        real, reads = epic_jurors._text_now, []
+
+        def flaky(*args):
+            reads.append(1)
+            if len(reads) in (3, 4):
+                raise GateReadError("github_unreachable", "away")
+            return real(*args)
+        with mock.patch.object(epic_jurors, "_text_now", flaky), mock.patch.object(epic_round.time, "sleep"):
+            self.assertTrue(self.round(juror())[0]["posted"])
+
+    def test_an_epic_closed_meanwhile_gets_no_verdict(self):
+        real = epic_jurors.run
+
+        def then_closed(*args, **more):
+            got = real(*args, **more)
+            self.answers[ISSUE] = {**self.answers[ISSUE], "state": "closed"}
+            return got
+        with mock.patch.object(epic_jurors, "run", then_closed):
+            self.assertEqual((self.round(juror())[0]["outcome"], self.posts), ("epic_not_open", 0))
+
     def test_a_failed_round_forgets_nothing(self):
         self.round(juror([BUG]))
         self.edit("Only new orders.", "Orders.")
@@ -102,11 +141,14 @@ class EpicRoundTest(unittest.TestCase):
             self.edit("One.", "Two.")
             return got
         with mock.patch.object(epic_jurors, "run", then_edited):
-            self.assertEqual((self.round(juror())[0]["error"], self.posts), ("text_changed", 0))
+            got, _ = self.round(juror())
+            self.assertEqual((got["outcome"], got["posted"], self.posts), ("text_changed", False, 0))
 
     def test_the_portal_gets_the_round_and_may_be_away(self):
-        with mock.patch.object(portal_record, "record", lambda *a: {"recorded": True}):
+        with mock.patch.object(portal_record, "record", lambda *a: {"outcome": "pass_to_approval", "text_sha256": hash_epic_text(TEXT)}):
             self.assertTrue(self.round(juror(), product_id="shop")[0]["recorded"])
+        with mock.patch.object(portal_record, "record", lambda *a: {"outcome": "send_back", "text_sha256": hash_epic_text(TEXT)}):
+            self.assertFalse(self.round(juror(), product_id="shop")[0]["recorded"], "the portal got another round")
 
         def away(*args):
             raise GateReadError("portal_unreachable", "away")

@@ -207,7 +207,7 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
         whole = every_late
         for most in (100, 0):
             every_late = [{**{k: v for k, v in f.items() if k not in ("suggested_fix", "rule", "change", "safe_placeholder")}, "finding": _cut(f["finding"], most)} for f in whole]
-            result = written("review_error", "error", prior + 1, reason="The round found more than one report can hold. Split the pull request.", short=True)
+            result = written("review_error", "error", prior + 1, reason="The round found more than one report can hold. Split what is reviewed.", short=True)
             if fits(result):
                 break
         return result
@@ -220,8 +220,10 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
         cut = lambda said, most: _cut(said, most) if short else said
         kept_full = [{**k, **{t: cut(m[t], most) for t, most in (("finding", 250), ("suggested_fix", 100)) if t in m}} for k, m in zip(brief(kept), kept)]
         if late is None:
-            text = write(done, reviews, list(merged), list(ballots), reason)
-            return {"outcome": outcome, "kind": kind, "send_backs": send_backs, "kept": kept_full, "open_questions": brief(questions),
+            # Earlier questions are only shown: an epic round has no rule on contradictions.
+            carried = carried_questions(_earlier({"prior_open_questions": arguments.get("prior_open_questions")}, 1)[1], list(merged))
+            text = write(done, reviews, list(merged), list(ballots), reason, carried)
+            return {"outcome": outcome, "kind": kind, "send_backs": send_backs, "kept": kept_full, "open_questions": [{**q, "finding": cut(m["finding"], 250)} for q, m in zip(brief(questions), questions)] + carried,
                     "late_blockers": sum(len(r["late_blockers"]) for r in reviews), "report": text, **why}
         carried = carried_questions(earlier[1], list(merged))
         # One that the tally made an owner question is on that list instead, and holds nothing (process/review-loop.md).
@@ -371,6 +373,7 @@ def tools() -> list[dict]:
                     "reviews": REVIEWS,
                     "groups": GROUPS,
                     "ballots": BALLOTS,
+                    "prior_open_questions": {"type": "array", "items": {"type": "object"}, "description": "The open_questions of the last round that the owner has not answered. The report lists them again."},
                     "config": CONFIG,
                 },
                 "required": ["epic", "round", "reviews"],

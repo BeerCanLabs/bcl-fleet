@@ -6,6 +6,7 @@ section, so that round knows what changed since.
 from __future__ import annotations
 
 import hashlib
+import time
 
 import epic_jurors
 import portal_record
@@ -32,12 +33,28 @@ def _map(repo: str, epic: int, default: str) -> str:
     return ""
 
 
-def _changed(before: dict, now: dict, same_map: bool, names: list[str]) -> list[str]:
+def _changed(before: dict, sha: str, now: dict, same_map: bool, names: list[str]) -> list[str]:
     """The sections to look at: more when in doubt, never fewer. A section that is gone cannot be named, so then it is every one."""
     was = rec(before.get("sections"))
     if not was or not same_map or set(was) - set(now):
         return names
-    return [n for n in names if was.get(n) != now.get(n)]
+    changed = [n for n in names if was.get(n) != now.get(n)]
+    # Another text with the same sections: moved, or changed where no section shows it.
+    return changed if changed or before.get("text_sha256") == sha else names
+
+
+def _still(repo: str, epic: int, sha: str) -> str | None:
+    """Why the verdict may not be posted any more. One failed read must not throw away what was paid for, and a report names the text
+    it is about, so when GitHub cannot say it is posted."""
+    for wait in (0, 1, 3):
+        time.sleep(wait)
+        try:
+            said, is_open = epic_jurors._text_now(repo, epic)
+            return "text_changed" if epic_jurors._hash(said) != sha else None if is_open else "epic_not_open"
+        except GateReadError as err:
+            if err.error == "input_invalid":
+                return "text_changed"
+    return None
 
 
 def run(repo, epic, config=None, config_version=0, product_id=None) -> dict:
@@ -65,17 +82,20 @@ def run(repo, epic, config=None, config_version=0, product_id=None) -> dict:
     before = rec(last.get("carry"))
     same_map = before.get("map_sha256") == map_sha
     if last.get("text_sha256") == sha and last["outcome"] in ("pass_to_approval", "send_back") and (same_map or not before):
-        return {**none, "outcome": last["outcome"], "already_reviewed": True, "round": last.get("round"), **_record(product_id, repo, epic)}
+        return {**none, "outcome": last["outcome"], "already_reviewed": True, "round": last.get("round"), **_record(product_id, repo, epic, last["outcome"], sha)}
 
     # A report from before this tool has the places only; the jurors read what was wrong there in the report.
     kept = before.get("kept") if before else [{**k, "finding": "Kept in the last round; its report says what is wrong here."} for k in map(rec, last.get("kept") or [])]
     kept = [rec(k) for k in kept] if isinstance(kept, list) else []
     now = _hashes(said)
-    first = epic_jurors.run(repo, epic, map_text=map_text, previous_kept=kept, changed=_changed(before, now, same_map, sections(said)), config=config)
+    changed = _changed(before, sha, now, same_map, sections(said))
+    # A question about a section that changed since may be answered there, and the jurors look at it again.
+    questions = [q for q in map(rec, before.get("open_questions") or []) if isinstance(q.get("file"), str) and q["file"] not in changed]
+    first = epic_jurors.run(repo, epic, map_text=map_text, previous_kept=kept, changed=changed, config=config)
     if "reviews" not in first:
         return {**first, "posted": False}
     counted = {"epic": epic, "text_sha256": sha, "sections": first["sections"], "round": first["round"], "config_version": int(config_version), "prior_send_backs": first["prior_send_backs"],
-               "reviews": first["reviews"], "config": {k: v for k in ("juror_count", "max_retry_loops", "keep_threshold") if (v := rec(config).get(k)) is not None}}
+               "reviews": first["reviews"], "prior_open_questions": questions, "config": {k: v for k in ("juror_count", "max_retry_loops", "keep_threshold") if (v := rec(config).get(k)) is not None}}
     started = first["started"]
     try:
         voters = tally._merge_reviews(counted)["voter_list"] if first["outcome"] == "answered" else []
@@ -96,20 +116,26 @@ def run(repo, epic, config=None, config_version=0, product_id=None) -> dict:
         raise GateReadError("tally_refused", f"The round could not be counted: {str(err)[:300]}") from None
 
     # After a failed round the next one still checks what was open before it, against the same earlier text.
-    carry = {**before, "kept": kept} if result["outcome"] == "review_error" else {"kept": result["kept"], "sections": now, "map_sha256": map_sha}
-    if epic_jurors._hash(epic_jurors._text_now(repo, epic)[0]) != sha:
-        raise GateReadError("text_changed", "the epic's text changed while the jurors ran, so their verdict is void; start a new round")
+    carry = {**before, "kept": kept} if result["outcome"] == "review_error" else {
+        "kept": result["kept"], "open_questions": [{k: v for k, v in q.items() if k != "line"} for q in result["open_questions"]], "text_sha256": sha, "sections": now, "map_sha256": map_sha}
+    void = _still(repo, epic, sha)
+    if void:
+        return {**none, "outcome": void, "started": started, "reason": "The epic changed while the jurors ran, so their verdict is void."}
     made = comment(repo, epic, with_carry(result["report"], carry, "fleet-epic-verdict", parse_epic_verdict))
-    return {"outcome": result["outcome"], "kind": result["kind"], "text_sha256": sha, "round": first["round"], "failed_attempts": result["send_backs"], "started": started, "posted": True,
-            "kept": [{k: i[k] for k in ("id", "severity", "section", "finding") if k in i} for i in result["kept"]], **({"reason": result["reason"]} if result.get("reason") else {}), **made, **_record(product_id, repo, epic)}
+    return {"outcome": result["outcome"], "kind": result["kind"], "text_sha256": sha, "round": first["round"], "failed_attempts": result["send_backs"], "started": started, "posted": True, "map": bool(map_text),
+            "open_questions": [{k: q[k] for k in ("file", "finding", "safe_placeholder") if k in q} for q in result["open_questions"]],
+            "kept": [{k: i[k] for k in ("id", "severity", "section", "finding") if k in i} for i in result["kept"]], **({"reason": result["reason"]} if result.get("reason") else {}), **made, **_record(product_id, repo, epic, result["outcome"], sha)}
 
 
-def _record(product_id, repo: str, epic: int) -> dict:
+def _record(product_id, repo: str, epic: int, outcome: str, sha: str) -> dict:
     """The round in the Product Portal, whose Ready check reads it from there. The report on GitHub stands without it."""
     if product_id is None:
         return {"recorded": False, "record_reason": "no product_id was given; call review_record_epic"}
     try:
-        portal_record.record(product_id, repo, epic)
+        made = portal_record.record(product_id, repo, epic)
+        if (made["outcome"], made["text_sha256"]) != (outcome, sha):
+            # It takes the latest report GitHub shows, and that was not this one yet.
+            return {"recorded": False, "record_reason": f"the portal has the round before this one ({made['outcome']}); call review_record_epic again in a moment"}
         return {"recorded": True}
     except GateReadError as err:
         return {"recorded": False, "record_reason": f"{err.error}: {err.reason}"}
