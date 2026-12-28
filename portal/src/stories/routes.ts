@@ -103,7 +103,7 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
       budget = budgetOf(s.phase);
       return phaseHold(budget) ?? holdRound(s);
     });
-    if (!next && input.small_work === true) {
+    if (!next && input.small_work === true && !board.list(productId).some((s) => s.story === story)) {
       // Small work (process/small-work.md) has no place on the board. Only the phase budget holds it.
       const phase = board.currentPhase(productId);
       const reason = phase === null ? null : phaseHold(budgetOf(phase));

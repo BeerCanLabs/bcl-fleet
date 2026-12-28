@@ -246,6 +246,15 @@ test('small work waits while the phase budget is spent, and stops at a send-back
   } finally { p.close(); }
 });
 
+test('a story that is done is not taken for small work', async () => {
+  const p = await portal({});
+  try {
+    await p.next([story(11)]);
+    await p.finish(11);
+    assert.equal((await p.sentBack(11, head('a'), { small_work: true })).status, 404);
+  } finally { p.close(); }
+});
+
 test('a cost from before the first story is never left out of the budget unnoticed', async () => {
   const p = await portal({ phase: { budget_usd: 10 } });
   try {

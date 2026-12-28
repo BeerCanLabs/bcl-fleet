@@ -2,7 +2,7 @@
 # rules, errors) is fleet-skill.yaml, in the format of skills/SKILL_SPEC.md; qa.py serves it to the agent.
 spec: 1
 id: qa
-version: 0.2.0
+version: 0.3.0
 name: QA
 description: "Tessa derives test cases from a Ready story's acceptance criteria, runs browser and load checks on a PR head, and returns one qa-result. Flo gates on that result."
 language: python

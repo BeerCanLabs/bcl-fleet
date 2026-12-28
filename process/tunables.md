@@ -14,7 +14,7 @@ this table; this table wins). Hard rule: [hard-rules.md](hard-rules.md#1-no-hard
 | `review.juror_model_tier` | `economy` \| `standard` \| `premium` | `economy` | Model tier for jurors (lower tier by design; diversity comes from count and vendors). |
 | `review.rev_model_tier` | `economy` \| `standard` \| `premium` | `premium` | Model tier for Rev's merge (and Rev's own review when `juror_count` is 0). |
 | `review.require_distinct_juror_models` | bool | `true` | Jurors run on different models (cross-vendor where available). |
-| `review.max_retry_loops` | int 1-10 | `3` | Send-backs to Cody before the PR is closed for a rethink. |
+| `review.max_retry_loops` | int 1-10 | `5` | Failed attempts of any kind that stop a story: review send-backs, QA failures and juror errors, counted together ([review-loop.md](review-loop.md#when-a-story-stops)). |
 | `review.keep_threshold.blocker` | int 1-5 | `1` | Pass 2 jurors who must vote keep on a blocker for it to be kept (clamped to the votes received). |
 | `review.keep_threshold.bug` | int 1-5 | `2` | Pass 2 jurors who must vote keep on a bug for it to be kept (clamped to the votes received). |
 | `review.diff_split_limit_bytes` | int | `60000` | Above this, Rev returns `needs-split` instead of reviewing. |
@@ -103,7 +103,6 @@ default that pretends the decision is already made.
 | Key | Type / range | Default | Meaning |
 |---|---|---|---|
 | `qa.relative_to_review` | `before-review` \| `after-review` \| `parallel` \| unset | unset | Where Tessa's QA run sits relative to Rev. Open. |
-| `qa.failure_counts_toward_send_back_limit` | bool \| unset | unset | Whether a QA failure increments the send-back counter. Open. While unset, Flo still sends a failing result back to Cody and does not increment `review.max_retry_loops`. |
 | `qa.model_tier` | `economy` \| `standard` \| `premium` \| unset | unset | Model tier for Tessa. Open. The instance picks the model id after a tier is chosen. |
 ## QA browser checks
 

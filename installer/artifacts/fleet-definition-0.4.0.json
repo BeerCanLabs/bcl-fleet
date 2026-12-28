@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.4.0",
-  "bclFleetCommit": "5e7a1f6ed5b64925da005eb129ed47f45e3437fc",
+  "bclFleetCommit": "751235006e73585028980b7da791acafd86de9cc",
   "roles": [
     {
       "role": "flow",
@@ -13,7 +13,7 @@
       "skills": [
         {
           "id": "board-ops",
-          "version": "0.2.0"
+          "version": "0.3.0"
         },
         {
           "id": "epic-map",
@@ -25,7 +25,7 @@
         },
         {
           "id": "stories",
-          "version": "0.2.0",
+          "version": "0.1.0",
           "addon": "fleet"
         },
         {
@@ -89,17 +89,7 @@
             },
             {
               "method": "POST",
-              "path": "/api/products/{product}/stories/next-round",
-              "hold": false
-            },
-            {
-              "method": "POST",
               "path": "/api/products/{product}/stories/finish",
-              "hold": false
-            },
-            {
-              "method": "POST",
-              "path": "/api/runs/finish",
               "hold": false
             },
             {
@@ -136,7 +126,7 @@
       "skills": [
         {
           "id": "board-ops",
-          "version": "0.2.0"
+          "version": "0.3.0"
         }
       ],
       "routes": [
@@ -183,12 +173,12 @@
       "skills": [
         {
           "id": "review",
-          "version": "0.3.0",
+          "version": "0.4.0",
           "addon": "fleet"
         },
         {
           "id": "tally",
-          "version": "0.3.0"
+          "version": "0.4.0"
         }
       ],
       "routes": [
@@ -319,7 +309,7 @@
       "skills": [
         {
           "id": "qa",
-          "version": "0.2.0",
+          "version": "0.3.0",
           "addon": "fleet"
         },
         {

@@ -65,7 +65,6 @@ export interface ProductConfig {
     browser: { check_timeout_seconds: number; run_timeout_seconds: number };
     /** QA tunables. null means the decision is still open (process/qa-contract.md). */
     relative_to_review: QaRelativeToReview | null;
-    failure_counts_toward_send_back_limit: boolean | null;
     model_tier: ModelTier | null;
   };
   /** Recovery after un-pause: how many products one run may touch, and how many open PRs per repo. */
@@ -85,7 +84,7 @@ export const DEFAULTS: ProductConfig = Object.freeze({
     juror_model_tier: 'economy',
     rev_model_tier: 'premium',
     require_distinct_juror_models: true,
-    max_retry_loops: 3,
+    max_retry_loops: 5,
     keep_threshold: { blocker: 1, bug: 2 },
     diff_split_limit_bytes: 60_000,
     juror_timeout_seconds: 600,
@@ -124,7 +123,6 @@ export const DEFAULTS: ProductConfig = Object.freeze({
     },
     browser: { check_timeout_seconds: 30, run_timeout_seconds: 180 },
     relative_to_review: null,
-    failure_counts_toward_send_back_limit: null,
     model_tier: null,
   },
   recovery: { products_per_run: 1, prs_per_repo: 20 },
@@ -163,6 +161,8 @@ export function resolveConfig(overrides: ConfigOverrides = {}, base: ProductConf
     return structuredClone(b);
   };
   const resolved = merge(base, overrides) as ProductConfig;
+  // Retired: QA failures always count toward review.max_retry_loops. A stored value is ignored.
+  if (isPlainObject(resolved.qa)) delete (resolved.qa as Record<string, unknown>).failure_counts_toward_send_back_limit;
   // Accept #46's spelling: `true` or an agent id means on (becomes the default object, keeping the
   // agent id as the name); `false` means off (null).
   const rawUx = resolved.fleet?.uxDesigner as unknown;
@@ -318,8 +318,6 @@ export function validateConfig(c: ProductConfig): string[] {
   const qt = c.qa;
   if (qt.relative_to_review !== null && !QA_POSITIONS.includes(qt.relative_to_review))
     e.push(`qa.relative_to_review must be one of ${QA_POSITIONS.join(', ')}, or null while the decision is open`);
-  if (qt.failure_counts_toward_send_back_limit !== null && typeof qt.failure_counts_toward_send_back_limit !== 'boolean')
-    e.push('qa.failure_counts_toward_send_back_limit must be a boolean, or null while the decision is open');
   if (qt.model_tier !== null && !TIERS.includes(qt.model_tier))
     e.push('qa.model_tier must be a model tier, or null while the decision is open');
 
