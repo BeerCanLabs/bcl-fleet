@@ -113,6 +113,8 @@ test('the story names a demo of that map and the slice the demo is in', async ()
     await p.approveMap();
     const map = v3();
     for (const [fields, want] of [
+      ['slice: slice-1\ndemo: d1', /map is missing/],
+      ['slice: slice-1\nmap: epic-104\ndemo: {a: 1}', /demo \(none\), which is not on the epic map/],
       ['slice: slice-1', /demo.*missing/],
       ['slice: slice-1\nmap: epic-104\ndemo: d99', /demo d99, which is not on the epic map/],
       ['slice: slice-2\nmap: epic-104\ndemo: d1', /demo d1 is in slice slice-1 of the epic map, not slice-2/],
@@ -141,4 +143,18 @@ test('a lock that does not fit its stored revision approves nothing; one from be
     const p = await portal(v3(), dir);
     try { assert.equal((await p.ready(onMap)).ready, ready); } finally { p.close(); }
   }
+});
+
+test('a map approved as a grooming item, or a value of the wrong type, does not make a story of an intent map Ready', async () => {
+  const p = await portal();
+  try {
+    await p.call('POST', '/api/products/widget-shop/items', { id: 'map-40', version: 1, content: JSON.stringify(v3()) });
+    await p.call('POST', '/api/products/widget-shop/items/map-40/approvals', { version: 1 });
+    assert.match((await p.ready(onMap)).errors.join('\n'), /epic map is not approved/);
+    await p.approveMap();
+    for (const map of [5, true, [], { template: ['epic-map-v3'] }, { template: 'epic-map-v3', demos: null }]) {
+      assert.equal((await p.ready(onMap, { map })).ready, false, JSON.stringify(map));
+    }
+    assert.deepEqual((await p.ready(onMap)).errors, []);
+  } finally { p.close(); }
 });
