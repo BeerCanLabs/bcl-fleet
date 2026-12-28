@@ -16,6 +16,7 @@ class FakeFactory:
         self.started: list[dict] = []
         self.stopped: list[str] = []
         self.start_seconds = 0.0
+        self.lose_starts: list = []
         self.lock = threading.Lock()
         fake = self
 
@@ -53,6 +54,13 @@ class FakeFactory:
                     n = len(fake.started)
                     seconds, reply = fake.juror(body["prompt"], body["model"], n)
                     fake.started.append({**body, "at": time.monotonic(), "ends": time.monotonic() + seconds, "reply": reply if reply is None or isinstance(reply, str) else json.dumps(reply)})
+                # What a gateway does when it loses the answer to a start that did happen.
+                lost = fake.lose_starts.pop() if fake.lose_starts else None
+                if lost == "cut":
+                    self.close_connection = True
+                    return self.connection.close()
+                if lost:
+                    return self._send(lost, {})
                 self._send(201, {"runId": f"helper-{n}", "state": "STARTING"})
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)

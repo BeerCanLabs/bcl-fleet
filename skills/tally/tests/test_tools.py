@@ -139,6 +139,17 @@ class TallyToolTest(unittest.TestCase):
         if path.is_file():  # Not in the packaged skill.
             self.assertEqual(got["kept"], json.loads(path.read_text(encoding="utf-8")))
 
+    def test_every_round_that_was_paid_for_leaves_a_report(self):
+        for size, shortened, outcome in ((100, False, "send_back"), (250, True, "send_back"), (420, True, "send_back"), (3000, True, "review_error")):
+            with self.subTest(size):
+                lists = [[finding("bug", f"{j}{n} " + "word " * (size // 5), id=f"{j}{n}", line=100 * j + 10 * n + 1, suggested_fix="fix " * (size // 4)) for n in range(5)] for j in (1, 2, 3)]
+                ids = [m["id"] for m in call("tally_merge_reviews", reviews=reviews(*lists)).get("voter_list", [])] or [f"m{n}" for n in range(1, 16)]
+                got = votes(reviews=reviews(*lists), ballots=ballots(ids))
+                self.assertEqual((got["ok"], got["outcome"], got["send_backs"]), (True, outcome, 1))
+                self.assertLessEqual(len(json.dumps(got)), 20_000)
+                self.assertEqual(fleet_markers.parse_verdict(got["report"])["outcome"], outcome)
+                self.assertEqual(got["report"].count("11 word") < 2, shortened)
+
     def test_nits_alone_are_not_voted_on(self):
         nits = reviews([finding("nit", "rename it")], [finding("nit", "add a comma")], [])
         self.assertEqual(call("tally_merge_reviews", reviews=nits)["voter_list"], [])
@@ -174,7 +185,7 @@ class TallyToolTest(unittest.TestCase):
             self.assertEqual(votes(**bad)["error"], "input_invalid", bad)
 
     def test_a_result_the_factory_would_cut_is_refused(self):
-        self.assertEqual(votes(reviews=reviews([finding(text="x" * 9000)], [finding(text="y" * 9000)], []), ballots=ballots(["m1", "m2"]))["error"], "result_too_large")
+        self.assertEqual(votes(reviews=reviews([finding(text="x" * 9000)], [finding(text="y" * 9000)], []), ballots=ballots(["m1", "m2"]))["outcome"], "review_error", "it is counted, and says to split")
 
 
 if __name__ == "__main__":

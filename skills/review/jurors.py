@@ -8,6 +8,7 @@ gives no usable reply is asked once more, then replaced, and the panel never shr
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -36,6 +37,7 @@ HUNK_CHARS = 6_000
 MAX_PARTS = 6
 #: The factory cuts a tool's result, and the arguments of the next call, at 20,000 characters; the tally needs room for more.
 MAX_ANSWERS_CHARS = 14_000
+MAX_RESULT_CHARS = 19_000
 ENDED = ("DONE", "FAILED", "TIMED_OUT", "CANCELLED", "PRE_FLIGHT_MISSING_SECRET")
 
 RUBRIC = """Severity rubric:
@@ -60,10 +62,15 @@ def _factory(method: str, path: str, body: dict | None = None, timeout: float = 
         with urllib.request.build_opener(NoRedirect).open(req, timeout=max(0.05, timeout)) as resp:
             status, raw = resp.status, resp.read()
     except urllib.error.HTTPError as err:
-        with err:
-            status, raw = err.code, err.read()
-    except (urllib.error.URLError, OSError):
-        return 0, {}
+        status = err.code
+        try:
+            with err:
+                raw = err.read()
+        except (OSError, http.client.HTTPException):
+            raw = b""
+    except (urllib.error.URLError, OSError, http.client.HTTPException) as err:
+        # Refused: nobody took the request. Anything else may have been taken, so its answer is lost (0).
+        return (-1 if isinstance(getattr(err, "reason", err), ConnectionRefusedError) else 0), {}
     try:
         return status, rec(json.loads(raw.decode("utf-8")))
     except ValueError:
@@ -97,14 +104,19 @@ def _ask(helper: str, model: str, prompt: str, seconds: float, paid) -> str:
     end = time.monotonic() + seconds
     status, run = _factory("POST", "/subagents/spawn", {"subagent": helper, "model": model, "prompt": prompt}, seconds)
     run_id = run.get("runId")
-    if status < 300:
+    # A gateway in between that gave up says nothing about the run; the factory's own refusals name an error.
+    if status in (502, 503, 504) and not run.get("error"):
+        status = 0
+    if 0 <= status < 300:
         paid()
     if not 200 <= status < 300 or not isinstance(run_id, str):
         # A start can take the factory a minute or more. Without its answer the run may exist, so it is not started again at once.
         if status == 0:
             time.sleep(max(0, end - time.monotonic()))
             raise _TimedOut()
-        raise RuntimeError(text(run.get("error")) or f"the factory answered {status}")
+        if status < 0:
+            time.sleep(max(0, min(1, end - time.monotonic())))
+        raise RuntimeError(text(run.get("error")) or ("the factory could not be reached" if status < 0 else f"the factory answered {status}"))
     where, wait = f"/subagents/runs/{urllib.parse.quote(run_id, safe='')}", 0.05
     while True:
         left = end - time.monotonic()
@@ -386,6 +398,17 @@ def _objects(value, name: str) -> list[dict]:
     return value
 
 
+def _head_now(repo: str, pr: int) -> str | None:
+    """The head after the jurors ran. One failed read must not throw away what was paid for."""
+    for wait in (0, 1, 3):
+        time.sleep(wait)
+        try:
+            return read_pull(repo, pr)["head"]
+        except GateReadError:
+            continue
+    return None
+
+
 def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=None, config=None) -> dict:
     """Pass 1 (`review`) or pass 2 (`vote`) of a round. Nothing is started until every check that can refuse it has passed."""
     if stage not in ("review", "vote"):
@@ -454,7 +477,10 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
     shares: list[list[dict]] = []
     try:
         # A voter also gets findings with its part of the diff, so room is kept for them.
-        parts = split(pieces, lambda some: fits(some, room=5_000 if voting else 0))
+        try:
+            parts = split(pieces, lambda some: fits(some, room=5_000 if voting else 0))
+        except _TooBig:
+            parts = split(pieces, fits)
         if voting:
             asked = [(parts[n], [m for m in ballot if part_of(m, parts) == n]) for n in range(len(parts))]
             pairs = [(part, some) for part, share in asked if share for some in split(share, lambda some, part=part: fits(part, some))]
@@ -493,7 +519,8 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
     panel = fill_panel(config["juror_count"], prefix, models[::-1] if voting else models, len(parts), ask, read_reply, join)
     about["seconds"] = round(time.monotonic() - began, 1)
     about.update(started=len(started), parts=len(parts))
-    if read_pull(repo, pr)["head"] != pull["head"]:
+    now = _head_now(repo, pr)
+    if now is not None and now != pull["head"]:
         return {**about, "outcome": "head_moved", "reason": "The head changed while the jurors ran, so their answers are void. Start a new round."}
 
     def entry(m: dict) -> dict:
@@ -504,8 +531,16 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
         return {**base, "findings": found, "late_blockers": late}
 
     key, entries = "ballots" if voting else "reviews", [entry(m) for m in panel]
-    if len(json.dumps(entries, ensure_ascii=False)) > MAX_ANSWERS_CHARS:
+
+    def void(outcome: str, reason: str) -> dict:
+        """The round as the tally can count it: jurors were paid and gave nothing it can use."""
         empty = {"votes": []} if voting else {"findings": [], "late_blockers": []}
-        return {**about, "outcome": "answers_too_large", "reason": "The jurors said more than the next step can take. Post the failed round and split the pull request.",
-                key: [{prefix: e[prefix], "status": "invalid", "head_sha": e["head_sha"], **empty} for e in entries]}
-    return {**about, "outcome": "answered" if all(m["value"] is not None for m in panel) else "panel_incomplete", key: entries}
+        kept = {k: v for k, v in about.items() if k not in ("changed_files", "changed_lines")}
+        return {**kept, "outcome": outcome, "reason": reason, key: [{prefix: e[prefix], "status": "invalid", "head_sha": e["head_sha"], **empty} for e in entries]}
+
+    if now is None:
+        return void("head_unknown", "GitHub could not say whether the head is still the one the jurors read.")
+    result = {**about, "outcome": "answered" if all(m["value"] is not None for m in panel) else "panel_incomplete", key: entries}
+    if len(json.dumps(entries, ensure_ascii=False)) > MAX_ANSWERS_CHARS or len(json.dumps(result, ensure_ascii=False)) > MAX_RESULT_CHARS:
+        return void("answers_too_large", "The answers are more than the next step can take. Post the failed round and split the pull request.")
+    return result

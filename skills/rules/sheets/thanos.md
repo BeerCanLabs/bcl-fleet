@@ -106,7 +106,7 @@ Every fleet agent has a fixed name and title. The display name is `<Name> (Fleet
 
 | Role | Display name | Required | Does | Never does |
 |---|---|---|---|---|
-| Ops | Thanos | yes | Deploy to the product's first runtime environment (`deploy.environment`), watchdog, diagnose-and-ticket | Push code, approve or merge; wait for an approval beyond being enabled in fleet setup; destroy an environment nobody asked to remove ([workflow.md](workflow.md#thanos-is-approved-by-being-enabled)) |
+| Ops | Thanos | yes | Creates each product's environment and the CI/CD job that deploys to it (`deploy.environment`). The job makes routine deploys without him; when one fails it starts him with the details, and he diagnoses, repairs the infrastructure or the job, and files tickets | Push code, approve or merge; wait for an approval beyond being enabled in fleet setup; destroy an environment nobody asked to remove ([workflow.md](workflow.md#thanos-is-approved-by-being-enabled)) |
 
 ## roles.md: The six agents and Finley [owner]
 

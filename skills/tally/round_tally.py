@@ -264,7 +264,8 @@ def _body(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dic
     lines += ["", "### Pass 1 reviews", ""]
     for r in reviews:
         lines.append(f"- {r['juror']} ({r['status']}): {len(r['findings'])} finding(s)")
-        lines += [f"  - {f['severity']} {_line(f)}" for f in r["findings"]]
+        # Too long for one result: the words are in the merged list below, so here only the place.
+        lines += [f"  - {f['severity']} {one_line(_place(f)) if head.get('short') else _line(f)}" for f in r["findings"]]
     if head["kind"] == "no_findings":
         lines += ["", "All juror reviews found nothing. No vote ran."]
     elif listed := [m for m in merged if not m.get("late") or "open_question" in m]:

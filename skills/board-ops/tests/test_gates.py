@@ -73,6 +73,23 @@ class GateToolTest(unittest.TestCase):
         github[reviews] = [{**r, "user": plain} for r in github[reviews]]
         self.assertFalse(gate("dale")["merge"], "the fleet's reviewer is an agent, also on a plain account")
 
+    def test_no_story_it_closes_may_be_stopped(self):
+        shared = json.loads((HERE / "fixtures" / "merge_gate.json").read_text(encoding="utf-8"))
+        case = next(c for c in shared["cases"] if c["expect"].get("merge") and c["pr"] == 7)
+        github, repo, page = {**shared["github"], **case["github"]}, f"/repos/{case['repo']}", "?per_page=100&page=1"
+        env = {"FLEET_REVIEWER_LOGIN": case["reviewer"]} if "reviewer" in case else {}
+        bot = {"login": "acme-flo[bot]", "type": "Bot"}
+        failed = [{"user": bot, "created_at": f"2026-01-01T00:00:0{n}Z", "body": fleet_attempts.qa_comment({"pr": 5, "story": 22, "head_sha": f"{n:040x}", "criteria": []})} for n in range(5)]
+        old = {"event": "cross-referenced", "actor": bot, "source": {"issue": {"number": 5, "pull_request": {}, "user": bot, "body": "Closes #22", "repository": {"full_name": case["repo"]}}}}
+        for author in (bot, {"login": "stranger", "type": "User"}):
+            for closes, merge in (("Closes #21\nCloses #22", False), ("Closes #21", True)):
+                answers = {**github, f"{repo}/pulls/7": {**github[f"{repo}/pulls/7"], "user": author, "body": closes, "changed_files": 0}, f"{repo}/pulls/7/files{page}": [], f"{repo}/collaborators/stranger/permission": {"permission": "read"},
+                           f"{repo}/issues/5/comments{page}": failed, f"{repo}/pulls/5/reviews{page}": [], **{f"{repo}/issues/{n}/comments{page}": [] for n in (21, 22)},
+                           f"{repo}/issues/21/timeline{page}": [], f"{repo}/issues/22/timeline{page}": [old]}
+                with FakeGitHub(answers, env):
+                    got = json.loads(call(board_ops, "board_ops_merge_gate", {"repo": case["repo"], "pr": 7}))
+                self.assertEqual((got["merge"], got["reason"] == "story_stopped"), (merge, not merge), got)
+
     def test_the_caller_cannot_state_the_facts(self):
         shared = json.loads((HERE / "fixtures" / "merge_gate.json").read_text(encoding="utf-8"))
         case = next(c for c in shared["cases"] if c["name"] == "a required check failed")
