@@ -6,6 +6,7 @@ inputs by skills/review/test/python-parity.test.ts.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 
 from fleet_findings import SEVERITY_RANK
@@ -236,6 +237,23 @@ def late_list(reviews: list[dict], head_sha: str, prior=(), accepted=()) -> list
     return list(out.values())
 
 
+def written(value) -> int:
+    """How long this is in a record: `<` and `>` are escaped there."""
+    said = json.dumps(value, ensure_ascii=False)
+    return len(said) + 5 * (said.count("<") + said.count(">"))
+
+
+def late_hints(late: list[dict], room: int = 2_500) -> list[dict]:
+    """What a failed round found late, in the words that fit, for the next jurors. They review everything again, so nothing hangs on
+    this list: it only says what to look for."""
+    out: dict[str, dict] = {}
+    for f in late:
+        said = {"id": f.get("id"), "severity": "blocker", **{k: f[k] for k in ("file", "line", "section") if k in f}, "finding": f["finding"][:300]}
+        if written([*out.values(), said]) <= room:
+            out.setdefault(f"{said.get('section') or said['file']}\n{said['finding']}", said)
+    return list(out.values())
+
+
 def late_as_kept(late: list[dict]) -> list[dict]:
     """The open ones as findings for the tally: the same send-back, limit and owner questions as any kept blocker."""
     return [{**{k: v for k, v in f.items() if k not in ("head_sha", "open")}, "severity": "blocker", "source_ids": [], "raised_by": [f["raised_by"]], "late": True}
@@ -276,8 +294,9 @@ def _body(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dic
         lines += [f"  - {f['severity']} {one_line(_place(f)) if head.get('short') else _line(f)}" for f in r["findings"]]
     if head["kind"] == "no_findings":
         lines += ["", "All juror reviews found nothing. No vote ran."]
-    elif listed := [m for m in merged if not m.get("late") or "open_question" in m]:
-        # A late blocker has its own part of the report, unless it became a question for the owner.
+    elif listed := [m for m in merged if not m.get("late") or "open_question" in m or (late_all is None and any(v["finding_id"] == m["id"] for b in ballots for v in b["votes"]))]:
+        # A late blocker has its own part of the report, unless it became a question for the owner. That part shows no votes
+        # for an epic, so one the jury voted on is here too.
         lines += ["", "### Merged findings", ""]
         if head["kind"] == "tally" and not ballots and not needs_vote(merged):
             lines += ["Only nits remained. No vote ran.", ""]

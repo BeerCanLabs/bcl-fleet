@@ -24,6 +24,7 @@ import fleet_attempts
 from fleet_findings import FindingError, parse_ballot, parse_findings, scope_later_round
 from fleet_github import GateReadError, NoRedirect, checks_not_green, read, read_all, read_pull, read_settings, rec, reviewer_login, same_login, text
 from fleet_markers import is_int, parse_verdict
+from round_tally import late_hints
 
 #: Code defaults of process/tunables.md; the agent passes the product's resolved values.
 DEFAULTS = {"juror_count": 3, "juror_timeout_seconds": 600, "diff_split_limit_bytes": 60_000, "require_distinct_juror_models": True, "max_retry_loops": fleet_attempts.DEFAULT_LIMIT}
@@ -351,6 +352,26 @@ def _plain(items: list[dict]) -> str:
     return json.dumps([{k: i[k] for k in keep if k in i} for i in items], ensure_ascii=False)
 
 
+def read_scoped(found: list[dict], round_no: int, changed: list[dict], previous_kept: list[dict], everything: bool, seen: list) -> tuple[list[dict], list[dict]]:
+    """scope_later_round, which also keeps every late blocker in `seen`: a reply that is refused, or never gets whole, named it all the
+    same. With `everything` no finding is out of scope, and a blocker on what did not change is still a late one."""
+    late = scope_later_round([f for f in found if f["severity"] == "blocker"], round_no, changed, previous_kept)[1]
+    seen += late
+    return ([f for f in found if f not in late], late) if everything else scope_later_round(found, round_no, changed, previous_kept)
+
+
+def uncounted(seen: list[dict], entries: list[dict]) -> dict:
+    """late_seen: hints of the late blockers that no answer of the panel holds, for the round after when this one fails. The key alone
+    says that there are some; the words are there as far as they fit."""
+    held = {(f["file"], f["line"], f["finding"]) for e in entries for f in e.get("late_blockers") or []}
+    rest = [f for f in seen if (f["file"], f["line"], f["finding"]) not in held]
+    return {"late_seen": late_hints(rest)} if rest else {}
+
+
+#: The last round failed after it named a blocker on something that did not change, and nobody else would look there.
+LOOK_AGAIN = "Check that each previous finding is fixed. The last round failed after it found a blocker outside these changes, so review everything again."
+
+
 def _part_note(given: dict, fence) -> list[str]:
     """Said when the diff goes out in parts, so a juror does not report the rest as missing."""
     n, total = given.get("part", (1, 1))
@@ -364,9 +385,9 @@ def review_prompt(juror: str, given: dict) -> str:
     note, fence = _fence()
     later = []
     if given["round"] > 1:
-        later = [fence("PREVIOUS FINDINGS", _plain(given["previous_kept"])), "Lines changed since the previously reviewed head:",
+        later = [fence("PREVIOUS FINDINGS", _plain([*given["previous_kept"], *(given.get("look_again") or [])])), "Lines changed since the previously reviewed head:",
                  fence("CHANGED LINES", "\n".join(f"{f}: {ranges(n)}" for f, n in given["changed"].items()) or "none"),
-                 "Check that each previous finding is fixed, and review only those lines."]
+                 LOOK_AGAIN if given.get("look_again") is not None else "Check that each previous finding is fixed, and review only those lines."]
     return "\n".join([f"Pass 1 review for {juror}. Do not look at other jurors.", note, RUBRIC, *_part_note(given, fence), *later,
                       fence("STORY", given["story"]), fence("PR BODY", given["pr_body"]), fence("DIFF", given["diff"]),
                       'Answer with JSON only: {"findings": [{"severity": "", "file": "", "line": 1, "finding": "", "suggested_fix": ""}]}. An empty list means you found nothing.'])
@@ -412,8 +433,9 @@ def _head_now(repo: str, pr: int) -> str | None:
     return None
 
 
-def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=None, config=None) -> dict:
-    """Pass 1 (`review`) or pass 2 (`vote`) of a round. Nothing is started until every check that can refuse it has passed."""
+def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=None, config=None, look_again=None) -> dict:
+    """Pass 1 (`review`) or pass 2 (`vote`) of a round. Nothing is started until every check that can refuse it has passed.
+    `look_again`: the jurors review everything and not only what changed, with this list, which may be empty, of what a failed round found."""
     if stage not in ("review", "vote"):
         raise GateReadError("input_invalid", "stage must be review or vote")
     config = _config(config)
@@ -464,7 +486,7 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
         if last and not all(text(k.get("finding")).strip() for k in _objects(previous_kept, "previous_kept")):
             raise GateReadError("input_invalid", "previous_kept must be the kept list of tally_votes, unchanged: a juror cannot check a finding without its text")
         changed = _since(pull, last["head_sha"], files) if last else {}
-        given.update(round=round_no, previous_kept=_objects(previous_kept, "previous_kept") if last else [], changed=changed, story=_story(pull["repo"], attempts["story"]))
+        given.update(look_again=look_again, round=round_no, previous_kept=_objects(previous_kept, "previous_kept") if last else [], changed=changed, story=_story(pull["repo"], attempts["story"]))
         about.update(round=round_no, changed_files=list(files))
         if last:
             about.update(previous_head_sha=last["head_sha"], changed_lines={f: ranges(n) for f, n in changed.items()})
@@ -508,6 +530,8 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
 
     rows = [{"file": f, "line": n} for f, lines in given.get("changed", {}).items() for n in lines]
 
+    seen: list[dict] = []
+
     def read_reply(name: str, part: int, reply):
         if voting:
             return parse_ballot(reply, [m["id"] for m in shares[part]])
@@ -515,7 +539,7 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
         found = parse_findings(reply, source, list(files))
         if len(parts) > 1:
             found = [{**f, "id": f"{source}-{i + 1}"} for i, f in enumerate(found)]
-        return scope_later_round(found, given["round"], rows, given["previous_kept"])
+        return read_scoped(found, given["round"], rows, given["previous_kept"], look_again is not None, seen)
 
     def join(answers: list):
         if voting:
@@ -548,11 +572,11 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
         """The round as the tally can count it: jurors were paid and gave nothing it can use."""
         empty = {"votes": []} if voting else {"findings": [], "late_blockers": []}
         kept = {k: v for k, v in about.items() if k not in ("changed_files", "changed_lines")}
-        return {**kept, "outcome": outcome, "reason": reason, key: [{prefix: e[prefix], "status": "invalid", "head_sha": e["head_sha"], **empty} for e in entries]}
+        return {**kept, "outcome": outcome, "reason": reason, **uncounted(seen, []), key: [{prefix: e[prefix], "status": "invalid", "head_sha": e["head_sha"], **empty} for e in entries]}
 
     if now is None:
         return void("head_unknown", "GitHub could not say whether the head is still the one the jurors read.")
     result = {**about, "outcome": "answered" if all(m["value"] is not None for m in panel) else "panel_incomplete", key: entries}
     if len(json.dumps(entries, ensure_ascii=False)) > most or len(json.dumps(result, ensure_ascii=False)) > MAX_RESULT_CHARS:
         return void("answers_too_large", "The answers are more than the next step can take. Post the failed round and split the pull request.")
-    return result
+    return {**result, **uncounted(seen, [] if voting else entries)}

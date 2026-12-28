@@ -218,8 +218,9 @@ def as_data(said: str) -> dict | None:
         return None
 
 
-def approved_map(ids: dict) -> dict:
-    """The map the team approved in the Product Portal, as it is there now. Raises unless it is approved. Every doubt is a no."""
+def approved_map(ids: dict, needed: bool = True) -> dict | None:
+    """The map the team approved in the Product Portal, as it is there now. Raises unless it is approved. Every doubt is a no.
+    With `needed` false: None when the portal says that it has no such map."""
     product, map_id = ids["product"], ids["map"]
     no = lambda why: GateReadError("epic_unapproved", f"{why.rstrip('.')}.")  # noqa: E731
     try:
@@ -227,6 +228,8 @@ def approved_map(ids: dict) -> dict:
     except fleet_portal.PortalError as err:
         raise GateReadError(err.error, err.reason) from None
     got = rec(got)
+    if not needed and status == 404:
+        return None
     if status == 404:
         raise no(f"The Product Portal has no map {map_id} of the product {product}. Only a map drawn there can be approved there")
     if status != 200:
