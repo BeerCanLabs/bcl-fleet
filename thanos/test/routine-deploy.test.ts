@@ -45,6 +45,7 @@ const job = { get secret() { return given ?? SECRET; } };
 let given: string | undefined;
 /** What the factory answers a start with. */
 let answer = 202;
+let state = 'STARTING';
 
 before(async () => {
   // As the factory does it: the body is checked against its signature, and one delivery id starts one run.
@@ -58,7 +59,7 @@ before(async () => {
       if (!/^[A-Za-z0-9-]{1,64}$/.test(delivery)) return say(400, { error: 'missing_delivery_id' });
       if (wakes.some((w) => w.delivery === delivery)) return say(200, { ok: true, duplicate: true });
       wakes.push({ path: q.url!, delivery, input: JSON.parse(body.toString('utf8')) });
-      say(answer, { runId: 'run-1', state: 'STARTING' });
+      say(answer, { runId: 'run-1', state });
     });
   });
   app = createServer((_q, r) => { r.setHeader('content-type', 'application/json'); r.end(JSON.stringify(health)); });
@@ -333,7 +334,12 @@ test('a build that was sent before starts nobody and says so, and so does an eve
     const ignored = await wakeThanos(f, { ...env, BCL_BUILD_ID: 'again-2' });
     assert.equal(ignored.started, false);
     assert.match(ignored.detail, /did not act on it/);
-  } finally { answer = 202; }
+    // The factory answers 202 also for a run that could not start.
+    answer = 202; state = 'FAILED';
+    const failed = await wakeThanos(f, { ...env, BCL_BUILD_ID: 'again-3' });
+    assert.equal(failed.started, false);
+    assert.match(failed.detail, /ended at once as FAILED/);
+  } finally { answer = 202; state = 'STARTING'; }
 });
 
 test('a stored secret with a line break at its end is named as the cause, and is not printed', async () => {

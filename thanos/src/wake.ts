@@ -17,7 +17,7 @@ const AGENT = /^[a-z0-9][a-z0-9-]{0,99}$/;
 const NOT_SET_UP = 'Thanos was not started: this job has no factory address and hook secret; give them with cicd --create --wake-url <factory> --wake-agent <agent id> --wake-secret <name of the secret>';
 
 const LINE_BREAK = 'the stored hook secret ends with a line break; store it without one, in both places';
-const OTHER_SECRET = 'the job and the hook do not have the same secret';
+const OTHER_SECRET = 'the job and the hook do not have the same secret, or the agent has no hook';
 
 /** The factory's address without a trailing slash, or undefined when nothing must be sent there. */
 export function factoryAddress(url: string): string | undefined {
@@ -63,7 +63,13 @@ export async function wakeThanos(f: DeployFailure, env: NodeJS.ProcessEnv = proc
       headers: { 'content-type': 'application/json', accept: 'application/json', 'x-factory-signature': 'sha256=' + createHmac('sha256', secret).update(body).digest('hex'), 'x-github-delivery': createHash('sha256').update(key).digest('hex') },
       body,
     });
-    if (r.status === 202) return { started: true, detail: `started ${agent} with the failure` };
+    if (r.status === 202) {
+      // The factory also takes a run whose start failed at once; the answer is that run.
+      const run = await r.json().catch(() => undefined) as { state?: unknown } | undefined;
+      return run?.state === 'FAILED' || run?.state === 'CANCELLED'
+        ? { started: false, detail: `${agent} was not started: the factory took the event, and the run ended at once as ${run.state}` }
+        : { started: true, detail: `started ${agent} with the failure` };
+    }
     // 200 is a delivery that starts no run: one it had before, or one it does not act on.
     if (r.status === 200) {
       const said = await r.json().catch(() => undefined) as { duplicate?: unknown } | undefined;
@@ -109,7 +115,7 @@ for t in ${NEEDS}; do command -v ${esc('$t')} > /dev/null || missing="${esc('$mi
 if [ -n "${esc('$missing')}" ]; then echo "Thanos was not started: this image has no${esc('$missing')}"; else
 body="${body.replaceAll('"', '\\"')}"
 ${esc(SIGN)}
-curl -sS -m 20 -o /dev/null -w "starting Thanos: the factory answered HTTP %{http_code} (202: started; 200: nobody started, this build was sent before; 401: not the same secret)\\n" -X POST "${esc('$THANOS_WAKE_URL')}/api/v1/hooks/${esc('$THANOS_WAKE_AGENT')}" -H "content-type: application/json" -H "x-factory-signature: sha256=${esc('$sign')}" -H "x-github-delivery: ${esc('$(')}printf %s "${key}" | sum)" --data-binary "${esc('$body')}" || true
+curl -sS -m 20 -o /dev/null -w "starting Thanos: the factory answered HTTP %{http_code} (202: accepted; 200: nobody started, usually because this build was sent before; 401: not the same secret, or no hook)\\n" -X POST "${esc('$THANOS_WAKE_URL')}/api/v1/hooks/${esc('$THANOS_WAKE_AGENT')}" -H "content-type: application/json" -H "x-factory-signature: sha256=${esc('$sign')}" -H "x-github-delivery: ${esc('$(')}printf %s "${key}" | sum)" --data-binary "${esc('$body')}" || true
 fi
 }`;
 }
