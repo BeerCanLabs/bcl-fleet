@@ -1,4 +1,5 @@
 <!-- rule-owner: agent -->
+<!-- rule-for: flow, archie -->
 # Phase breakdown
 
 How a PRD or product roadmap becomes a map the product trio (tech lead, PM, UX designer) can read at a glance. AI writes the code; humans have to be able to say what is shipping.
@@ -24,6 +25,7 @@ cross-slice name in the epic map's `shared_contract` ([epic-map.md](epic-map.md#
 The phase stays the grouping and the demo unit: each slice is one demo the product owner accepts.
 
 ## Initiative
+<!-- rule-for: archie -->
 
 The hierarchy is Initiative, then Epics, then Slices and their Demos. Phases are the order the dependencies force, never sprints.
 

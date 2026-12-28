@@ -42,8 +42,8 @@ const skillsOf = (f: { agents: Map<string, { skills: Array<{ id: string }> }> },
 test('GCP: Thanos is given cloud-deploy and not aws-deploy; the other agents keep their skills', async () => {
   await withFactory({ cloudProviders: GCP }, async (f) => {
     const { out } = await oneCommand(f.url, env());
-    assert.deepEqual(skillsOf(f, 'acme-thanos'), ['cloud-deploy']);
-    assert.deepEqual(skillsOf(f, 'acme-tessa'), ['qa', 'qa-browser', 'qa-load']);
+    assert.deepEqual(skillsOf(f, 'acme-thanos'), ['cloud-deploy', 'rules']);
+    assert.deepEqual(skillsOf(f, 'acme-tessa'), ['qa', 'qa-browser', 'qa-load', 'rules']);
     assert.match(out, /Thanos skill: `cloud-deploy`/);
     assert.doesNotMatch(out, /aws-deploy, which targets AWS/);
   });
@@ -52,7 +52,7 @@ test('GCP: Thanos is given cloud-deploy and not aws-deploy; the other agents kee
 test('AWS: Thanos is still given aws-deploy', async () => {
   await withFactory({ cloudProviders: AWS }, async (f) => {
     const { out } = await oneCommand(f.url, env());
-    assert.deepEqual(skillsOf(f, 'acme-thanos'), ['aws-deploy']);
+    assert.deepEqual(skillsOf(f, 'acme-thanos'), ['aws-deploy', 'rules']);
     assert.doesNotMatch(out, /cloud-deploy/);
   });
 });
@@ -60,7 +60,7 @@ test('AWS: Thanos is still given aws-deploy', async () => {
 test('cloud unknown: Thanos keeps aws-deploy and the report says how to choose', async () => {
   await withFactory({ cloudProvidersStatus: 503 }, async (f) => {
     const { out } = await oneCommand(f.url, env());
-    assert.deepEqual(skillsOf(f, 'acme-thanos'), ['aws-deploy']);
+    assert.deepEqual(skillsOf(f, 'acme-thanos'), ['aws-deploy', 'rules']);
     assert.match(out, /Thanos skill: `aws-deploy` \(the factory cloud is unknown/);
   });
 });
@@ -69,11 +69,11 @@ test('GCP upgrade of an earlier install that gave Thanos aws-deploy: asks for cl
   await withFactory({ cloudProvidersStatus: 503 }, async (f) => {
     const e = env();
     await oneCommand(f.url, e);
-    assert.deepEqual(skillsOf(f, 'acme-thanos'), ['aws-deploy']);
+    assert.deepEqual(skillsOf(f, 'acme-thanos'), ['aws-deploy', 'rules']);
     const io = captureIo();
     const code = await runFleet(['upgrade', '--url', f.url, '--yes', '--cloud', 'gcp'], io.io, { env: e, request: factoryRequest(f.url) });
     assert.notEqual(code, 1, io.stdout + io.stderr);
-    assert.deepEqual(skillsOf(f, 'acme-thanos'), ['aws-deploy', 'cloud-deploy']);
+    assert.deepEqual(skillsOf(f, 'acme-thanos'), ['aws-deploy', 'rules', 'cloud-deploy']);
     assert.match(io.stdout, /Thanos still has `aws-deploy` from an earlier install/);
     assert.equal(f.writes.filter((w) => w.method === 'DELETE').length, 0);
     const st = captureIo();
@@ -89,7 +89,7 @@ test('GCP: when the factory refuses to adopt cloud-deploy (not in its catalog), 
     assert.notEqual(code, 1, out);
     for (const r of ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos']) assert.ok(f.agents.has(`acme-${r}`), r);
     assert.match(out, /Open step: the factory refused the cloud-deploy skill adoption on acme-thanos \(HTTP 404, not_found\)/);
-    assert.deepEqual(skillsOf(f, 'acme-thanos'), []);
+    assert.deepEqual(skillsOf(f, 'acme-thanos'), ['rules']);
   });
 });
 
@@ -109,7 +109,7 @@ test('review #134: a definition saved by a GCP install (cloud-deploy) is read as
   await withFactory({ cloudProviders: GCP }, async (f) => {
     const e = env();
     await oneCommand(f.url, e);
-    assert.deepEqual(skillsOf(f, 'acme-thanos'), ['cloud-deploy']);
+    assert.deepEqual(skillsOf(f, 'acme-thanos'), ['cloud-deploy', 'rules']);
     for (const later of ['aws', 'unknown'] as const) {
       f.opts.cloudProviders = later === 'aws' ? AWS : undefined;
       f.opts.cloudProvidersStatus = later === 'unknown' ? 503 : undefined;

@@ -1,4 +1,5 @@
 <!-- rule-owner: agent -->
+<!-- rule-for: flow, archie -->
 # Approvals from the right people
 
 An approval of a grooming item (an epic, an epic map, or another versioned item the product team signs) counts
@@ -76,6 +77,7 @@ The gate that only approved epics move on uses this same count
 current version cannot be broken into stories.
 
 ## Reference implementation
+<!-- rule-for: none -->
 
 `portal/src/approval/count.ts` classifies one approval. The portal API records items and approvals and reports
 which approvals count:

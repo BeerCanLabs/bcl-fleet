@@ -1,4 +1,5 @@
 <!-- rule-owner: agent -->
+<!-- rule-for: flow, rev -->
 # Pin pull requests
 
 A **pin pull request** lives in a product's deploy repo and moves the deploy pin to a commit that already

@@ -1,4 +1,5 @@
 <!-- rule-owner: agent -->
+<!-- rule-for: flow, ux-designer -->
 # UX criteria at grooming
 
 When a fleet has a UX Designer configured, Flo brings that agent into grooming for a story that adds a new
@@ -32,6 +33,7 @@ When `fleet.uxDesigner` is unset, Flo skips the wake. Grooming and the Definitio
 today: no UX step, and nothing waits on UX criteria or a mockup request.
 
 ## What the UX Designer adds
+<!-- rule-for: ux-designer -->
 
 On that wake the UX Designer writes onto the story (header and body), in place:
 
@@ -58,6 +60,7 @@ When `fleet.uxDesigner` is set and the story adds a new screen, the story is not
 When `fleet.uxDesigner` is unset, this check does not run.
 
 ## Demo
+<!-- rule-for: none -->
 
 Put a story that adds a new screen into grooming on a fleet with `fleet.uxDesigner` set. Flo wakes the UX
 Designer. Read the groomed story: it has Given / When / Then UX criteria that map to browser tests, and a

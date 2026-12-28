@@ -1,4 +1,5 @@
 <!-- rule-owner: agent -->
+<!-- rule-for: flow, tessa -->
 # QA contract (Tessa) and Flo gating
 
 Tessa is the fleet QA engineer. She independently runs a story's acceptance criteria and reports one
@@ -52,6 +53,7 @@ criteria is invalid. Flo fails closed on a missing, malformed, or stale result: 
 not move to review.
 
 ## What Flo does with the result
+<!-- rule-for: flow, cody, tessa -->
 
 Given a valid `qa-result` for the current head:
 

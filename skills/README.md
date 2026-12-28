@@ -5,12 +5,13 @@ id, version, inputs (JSON Schema), outputs (JSON Schema), errors, side effects, 
 A skill never names a harness and never holds a credential.
 
 See [SKILL_SPEC.md](SKILL_SPEC.md) for the format. The skills the fleet agents adopt (`board-ops`, `epic-map`,
-`onboard-product`, `review`, `stories`, `tally`, `triage`, `qa`, `qa-browser`, `qa-load`, `aws-deploy`, `cloud-deploy`) are also factory skill packages: their
+`onboard-product`, `review`, `rules`, `stories`, `tally`, `triage`, `qa`, `qa-browser`, `qa-load`, `aws-deploy`, `cloud-deploy`) are also factory skill packages: their
 `skill.yaml` is the factory manifest and their contract is in `fleet-skill.yaml`.
 
 | Skill | Purpose | Status |
 |---|---|---|
 | [qa/](qa/) | Tessa's independent acceptance-criteria run; returns one `qa-result` | gate tool `qa_result_gate`; the run is a contract draft |
+| [rules/](rules/) | Every agent's rule sheet, made from `process/`, and the check of who may change a rule | tools `rules_sheet`, `rules_check_change` |
 | [triage/](triage/) | Ad hoc small-work intake: record the product that owns the request's repo, Archie's size check, and Flo's start check before the work starts; a refusal is recorded on the request. Flo and Archie call the Product Portal with it, through the factory | skill package |
 | [pin-check/](pin-check/) | Rev's mechanical check of a pin-only deploy pull request; no jurors | contract; the tool is `review_pin_check` in `review` |
 | [ux-verdict/](ux-verdict/) | UX verdict on a pull request that changes a screen (checklist, evidence, approve or changes requested) | contract draft |

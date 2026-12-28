@@ -24,6 +24,7 @@ See also [hard-rules.md](hard-rules.md).
    back to local-only.
 
 ## Board columns
+<!-- rule-for: flow, cody -->
 
 A backlog item is in exactly one of five states. The board's status option names belong to the adopter's board;
 the fleet maps them and never renames them ([phases.md](phases.md), [skills/board-ops](../skills/board-ops/skill.yaml)).
@@ -74,6 +75,7 @@ If either check fails, the agent stops that step, reports `push_unavailable`, an
 working in a local-only copy.
 
 ## Reference checker
+<!-- rule-for: none -->
 
 A harness-neutral checker lives in the portal package (`portal/src/workonline/`, CLI:
 `node portal/src/workonline/cli.ts`). Any harness may reimplement it; this file is the contract.
