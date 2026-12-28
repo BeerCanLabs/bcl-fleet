@@ -472,11 +472,13 @@ def with_actions(text: str, found: list[tuple[str, str]]) -> str:
         return text
     smoke = re.search(r"^smoke:\n  action: (\S+)$", text, re.M)[1]
     lines, taken = [BEGIN], set(re.findall(r"^  - id: (\S+)", text, re.M))
+    # A person who approves the actions sees their names, so the smoke test's harmless one goes to a read.
+    first = next((i for i, (method, _) in enumerate(found) if method == "GET"), 0)
     for i, (method, path) in enumerate(found):
         name = "-".join(["github", method.lower(), *(re.sub(r"[^a-z0-9]+", "-", p.lower()).strip("-") for p in path.removeprefix("/repos/{owner}/{repo}").split("/") if p and not p.startswith(("{", "*")))])
         name = name if path.count("{id}") == 0 else f"{name}-one"
         name = "github-get-repo" if name == "github-get" else name
-        if i == 0 and smoke not in taken:
+        if i == first and smoke not in taken:
             name = smoke  # the factory wants the smoke test to be one of the actions
         while name in taken:
             name += "-x"

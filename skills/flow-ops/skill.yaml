@@ -11,12 +11,12 @@ requires:
   routes: [github]
 actions:
   # GitHub: written by scripts/skill-access.py from the code of the tools and skills/agent-calls.txt. Do not edit by hand.
-  - id: flow_ops_instructions
+  - id: github-delete-issues-labels-blocked-one
     route: github
     method: DELETE
     path: /repos/{owner}/{repo}/issues/{id}/labels/blocked
     hold: false
-  - id: github-get-repo
+  - id: flow_ops_instructions
     route: github
     method: GET
     path: /repos/{owner}/{repo}

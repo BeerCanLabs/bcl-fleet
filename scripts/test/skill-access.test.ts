@@ -129,7 +129,7 @@ test('every call of a tool and every call an agent makes on its own is an action
     ['skills/self-check/skill.yaml', '    method: PATCH\n    path: /repos/{owner}/{repo}/pulls/{id}\n', '    method: PUT\n    path: /repos/{owner}/{repo}/pulls/{id}/merge\n', stale('self-check')],
     ['skills/agent-calls.txt', 'rev | POST /repos/{}/issues/{}/comments | issues: write | the round report', 'rev | PATCH /repos/{}/issues/{} | issues: write | the round report', stale('review')],
     ['skills/agent-calls.txt', 'flow | GET /repos/{}/commits/{}/check-runs |', 'flow | PUT /repos/{}/pulls/{}/update-branch |', stale('stories')],
-    ['skills/board-ops/pin_check.py', 'rec(read(f"/repos/{source}"))', 'rec(read(f"/repos/{source}/issues/{source}"))', stale('board-ops')],
+    ['skills/board-ops/pin_check.py', 'rec(read(f"/repos/{source}"))', 'rec(read(f"/repos/{source}/commits"))', stale('board-ops')],
     // A tool that writes, in a skill two agents have: both could make that write.
     ['installer/src/definition.ts', "skills: [skill('review'), skill('tally')", "skills: [skill('review'), skill('onboard-product'), skill('tally')", /onboard-product: its tools write to GitHub \(POST [\s\S]*updateProjectV2Field\) and flow and rev adopt it/],
     // Archie's calls are in a skill Flo has too, so a write only Archie makes would be Flo's as well.
