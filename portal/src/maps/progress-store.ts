@@ -6,7 +6,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { KeptFileError, readKeptJson, writeKeptJson } from '../kept-file.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
-import type { Delegation, DemoChange, DemoCheck, Interaction, ProgressRecords, SignOff, StoryHold } from './progress.ts';
+import type { Delegation, DemoChange, DemoCheck, Interaction, ProgressRecords, SignOff, StoryHold, StoryLink } from './progress.ts';
 
 const LISTS = ['links', 'changes', 'waits', 'holds', 'checks', 'signOffs', 'delegations', 'interactions', 'dropped'] as const;
 const empty = (): ProgressRecords => ({ links: [], changes: [], waits: [], holds: [], checks: [], signOffs: [], delegations: [], interactions: [], dropped: [] });
@@ -49,7 +49,7 @@ export class MapProgressStore {
   }
 
   /** Gives stories their places. A demo that gets or loses a story has changed. */
-  link(productId: string, places: Array<{ story: string; map: string; demo: string; ready?: boolean }>): void {
+  link(productId: string, places: Array<StoryLink & { ready?: boolean }>): void {
     const { links, dropped } = this.get(productId);
     const back = places.filter((p) => p.ready !== false);
     const isDropped = (story: string) => dropped.some((d) => d.story === story) && !back.some((p) => p.story === story);
@@ -57,10 +57,17 @@ export class MapProgressStore {
     if (!fresh.length) return;
     const moved = links.filter((l) => fresh.some((p) => p.story === l.story));
     this.change(productId, {
-      links: [...links.filter((l) => !moved.includes(l)), ...fresh.map((p) => ({ story: p.story, map: p.map, demo: p.demo }))],
+      links: [...links.filter((l) => !moved.includes(l)), ...fresh.map((p) => ({ story: p.story, map: p.map, demo: p.demo, ...(p.ends ? { ends: p.ends } : {}) }))],
       changes: this.changed(productId, [...moved, ...fresh]),
       dropped: dropped.filter((d) => !fresh.some((p) => p.story === d.story)),
     });
+  }
+
+  /** The rounds these stories were in are over. */
+  roundsOver(productId: string, stories: string[]): void {
+    const { links } = this.get(productId);
+    if (!links.some((l) => l.ends && stories.includes(l.story))) return;
+    this.change(productId, { links: links.map(({ ends, ...l }) => (ends && !stories.includes(l.story) ? { ...l, ends } : l)) });
   }
 
   /** The story is not going to be built: its demo no longer waits for it. */

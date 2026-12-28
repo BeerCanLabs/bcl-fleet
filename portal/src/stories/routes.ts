@@ -103,10 +103,12 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
   const limit = config.stories.max_parallel;
   const action = req.path.join('/');
   const budgetOf = (phase: number): PhaseBudget => phaseBudget(config, costs.listByProduct(productId), phase);
-  /** Its demo is another one on the map that counts now, so it is not Ready (quality/ready.ts), whatever was read before. */
+  const going = (story: string): boolean => board.list(productId).some((s) => s.story === story && (s.state === 'running' || s.state === 'stopped'));
+  /** Its demo is another one on the map that counts now, so it is not Ready (quality/ready.ts), or it runs its last round on the old one. */
   const behind = (story: string, records = currentRecords(store.get(productId), maps())): string | null => {
     const left = records.left.find((l) => l.story === story);
-    return left ? `is not Ready: ${left.reason}` : null;
+    if (left) return `is not Ready: ${left.reason}`;
+    return (going(story) && records.links.find((l) => l.story === story)?.ends) || null;
   };
   const holdRound = (s: StoryRecord): string | null => roundHold(config, costs.listByProduct(productId), s.story, roundOf(s));
 
@@ -149,9 +151,10 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
     // A story that already has this place keeps it, whether it names the map that counts now or an earlier one with the same demo.
     const now = placeNow(approved);
     const has = (p: Place) => store.get(productId).links.some((l) => l.story === p.story && l.demo === p.demo && now(l.map, l.demo).map === now(p.map, p.demo).map);
-    // One that runs on a demo that was changed stays there until its round ends, also when its text names the new demo by now.
-    const ending = new Set(board.list(productId).filter((s) => s.state === 'running' && !read.finished.includes(s.story) && behind(s.story) !== null).map((s) => s.story));
-    store.link(productId, read.places.filter((p) => onMap(p) && !has(p) && !ending.has(p.story)));
+    // One that still runs on a demo that was changed can name the new one by now. That demo waits for it, and its round there ends first.
+    store.roundsOver(productId, store.get(productId).links.filter((l) => l.ends && (!going(l.story) || read.finished.includes(l.story))).map((l) => l.story));
+    const ends = (p: Place) => (going(p.story) && !read.finished.includes(p.story) ? behind(p.story) : null);
+    store.link(productId, read.places.filter((p) => onMap(p) && !has(p)).map((p) => { const why = ends(p); return why ? { ...p, ends: why } : p; }));
     const problems = read.places.filter((p) => !onMap(p)).map((p) => `${storyName(p.story)}: demo ${p.demo.slice(0, 60)} is not on an approved map ${p.map.slice(0, 60)} of this product`);
     // A story that has started goes on. A new one waits until the demos its own demo needs are green.
     const finished = new Set(read.finished);

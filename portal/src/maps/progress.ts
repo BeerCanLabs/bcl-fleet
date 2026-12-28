@@ -7,7 +7,11 @@ import { storyName } from '../stories/plan.ts';
 import type { StoryRecord } from '../stories/board.ts';
 
 /** A story's place on an approved map. */
-export interface StoryLink { story: string; map: string; demo: string }
+export interface StoryLink {
+  story: string; map: string; demo: string;
+  /** It got this place while it ran on a demo that was changed: why that round is its last before it starts here like a new story. */
+  ends?: string;
+}
 
 /** A story on a demo that is changed or gone on `now`, the map of the epic that counts. */
 export interface LeftBehind extends StoryLink { now: string; reason: string }

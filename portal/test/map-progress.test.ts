@@ -554,6 +554,23 @@ test('a story that stopped before its demo was changed waits on the new demo for
   } finally { p.close(); }
 });
 
+test('a changed demo is not green while a story that names it still ends its round on the old one', async () => {
+  const first = await portal();
+  await first.next([{ story: 13, ...at('d3') }]);
+  await first.change(105, (m) => { m.demos[2].name = 'Replay twice'; });
+  const both = [{ story: 13, ready: false, map: NEW, demo: 'd3' }, { story: 15, map: NEW, demo: 'd3' }];
+  assert.deepEqual((await first.next(both)).start, ['15']);
+  assert.equal((await first.done(15)).body.demos_to_check, undefined);
+  assert.equal((await first.flow('demo-check', { map: NEW, demo: 'd3', passed: true, commit: COMMIT, evidence: 'x' })).body.error, 'demo_not_built');
+  // Its last round ends, it is signed for the new demo, runs there, and is sent back like any other.
+  assert.equal((await first.flow('next-round', { story: 13, head_sha: COMMIT })).body.go, false);
+  assert.deepEqual((await first.next([{ ...both[0], ready: true }])).start, ['13']);
+  assert.equal((await first.flow('next-round', { story: 13, head_sha: 'd'.repeat(40) })).body.go, true);
+  first.close();
+  const kept = JSON.parse(readFileSync(join(first.dir, 'map-progress', 'shop.json'), 'utf8')) as { links: Body[] };
+  assert.deepEqual(kept.links.find((l) => l.story === '13'), { story: '13', map: NEW, demo: 'd3' });
+});
+
 test('a story whose text names the new demo while it still runs on the old one ends its round there first', async () => {
   for (const [ready, end] of [[false, 'next-round'], [true, 'next-round'], [false, 'lost'], [true, 'done']] as const) {
     const p = await portal();
@@ -562,6 +579,7 @@ test('a story whose text names the new demo while it still runs on the old one e
       await p.change(105, (m) => { m.demos[2].name = 'Replay twice'; m.edges.push({ from: 'd1', to: 'd3', label: 'delivers', intent: 'A replay needs a delivery that works' }); });
       const named = { story: 13, ready, map: NEW, demo: 'd3' };
       await p.next([named]);
+      assert.deepEqual((await demoNow(p, 'd3')).stories, [{ story: '13', state: 'running' }], 'the new demo waits for it');
       if (end === 'done') {
         await p.done(13);
         await p.next([{ ...named, done: true }]);
