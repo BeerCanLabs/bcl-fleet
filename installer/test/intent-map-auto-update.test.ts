@@ -2,10 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { REPO_ROOT } from '../src/definition.ts';
-import { forgetIntentMapLookups, resolveIntentMap, vendoredCommit } from '../../fleet/intent-map-source.ts';
+import { downloadCommit, forgetIntentMapLookups, latestMainCommit, resolveIntentMap, vendoredCommit } from '../../fleet/intent-map-source.ts';
 import { FakeFactory } from './fake-factory.ts';
 
 const gitEnv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' };
@@ -49,14 +51,14 @@ test('a newer main is downloaded and used; when the source cannot be read, the d
   forgetIntentMapLookups();
   // Nothing newer: the source main is the vendored content only if commits match, which they do not here,
   // so the first commit is downloaded.
-  let r = await resolveIntentMap({ env: { BCL_FLEET_HOME: home, BCL_INTENT_MAP_SOURCE: src.dir }, maxAgeMs: 0 });
+  let r = await resolveIntentMap({ env: { BCL_FLEET_HOME: home, BCL_INTENT_MAP_UPDATE: '', BCL_INTENT_MAP_SOURCE: src.dir }, maxAgeMs: 0 });
   assert.equal(r.copy.commit, src.head);
   assert.equal(r.copy.origin, 'downloaded');
   execFileSync('git', ['-C', src.dir, 'reset', '-q', '--hard', src.newer]);
-  r = await resolveIntentMap({ env: { BCL_FLEET_HOME: home, BCL_INTENT_MAP_SOURCE: src.dir }, maxAgeMs: 0 });
+  r = await resolveIntentMap({ env: { BCL_FLEET_HOME: home, BCL_INTENT_MAP_UPDATE: '', BCL_INTENT_MAP_SOURCE: src.dir }, maxAgeMs: 0 });
   assert.equal(r.copy.commit, src.newer);
   assert.match(readFileSync(join(r.copy.dir, 'SKILL.md'), 'utf8'), /<!-- newer -->/);
-  r = await resolveIntentMap({ env: { BCL_FLEET_HOME: home, BCL_INTENT_MAP_SOURCE: join(src.dir, 'missing') }, maxAgeMs: 0 });
+  r = await resolveIntentMap({ env: { BCL_FLEET_HOME: home, BCL_INTENT_MAP_UPDATE: '', BCL_INTENT_MAP_SOURCE: join(src.dir, 'missing') }, maxAgeMs: 0 });
   assert.equal(r.copy.commit, src.newer);
   assert.equal(r.upToDate, false);
   assert.match(r.problem ?? '', /could not read main/);
@@ -69,7 +71,7 @@ test('install, upgrade and status report the latest intent map, and Archie ends 
   const factory = new FakeFactory({});
   await factory.listen();
   try {
-    const env = { BCL_FLEET_HOME: home, BCL_INTENT_MAP_SOURCE: src.dir };
+    const env = { BCL_FLEET_HOME: home, BCL_INTENT_MAP_UPDATE: '', BCL_INTENT_MAP_SOURCE: src.dir };
     const first = await cli(['fleet/cli.ts', factory.url], env);
     assert.match(first.out, new RegExp(`Intent Map skill \\(Archie\\): intent-map 3\\.0\\.0 from the intent-map repository at ${src.newer.slice(0, 7)} \\(latest on main, downloaded`), first.out);
     assert.match(first.out, /Intent Map factory package: .*intent-map-3\.0\.0\.tar\.gz/);
@@ -105,7 +107,7 @@ test('when the latest cannot be read, a vendored copy synced after the download 
     });
     return JSON.parse(out.trim().split('\n').at(-1)!) as { commit: string; origin: string; vendored: string };
   };
-  const first = resolve({ BCL_INTENT_MAP_SOURCE: src.dir });
+  const first = resolve({ BCL_INTENT_MAP_UPDATE: '', BCL_INTENT_MAP_SOURCE: src.dir });
   assert.equal(first.commit, src.newer);
   assert.equal(first.origin, 'downloaded');
   // The repo is synced later to a commit newer than the download.
@@ -113,10 +115,37 @@ test('when the latest cannot be read, a vendored copy synced after the download 
   execFileSync('git', ['-C', src.dir, 'commit', '-q', '-am', 'newest'], { env: gitEnv });
   const newest = execFileSync('git', ['-C', src.dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   execFileSync(process.execPath, ['scripts/sync-intent-map.mjs', '--source', src.dir], { cwd: fleet, stdio: 'pipe' });
-  const offline = resolve({ BCL_INTENT_MAP_SOURCE: join(src.dir, 'missing') });
+  const offline = resolve({ BCL_INTENT_MAP_UPDATE: '', BCL_INTENT_MAP_SOURCE: join(src.dir, 'missing') });
   assert.equal(offline.vendored.slice(0, 7), newest.slice(0, 7));
   assert.equal(offline.origin, 'vendored');
   assert.equal(offline.commit.slice(0, 7), newest.slice(0, 7));
+});
+
+test('a GitHub that stalls holds nothing up: the lookup and the download end with the time they have', { timeout: 20_000 }, async () => {
+  const server = createServer((req, res) => {
+    if (!req.url!.startsWith('/archive/')) return; // no answer at all
+    res.writeHead(200, { 'content-type': 'application/gzip' });
+    res.write('the first bytes, and no more');
+  });
+  await new Promise<void>((r) => { server.listen(0, '127.0.0.1', r); });
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const started = performance.now();
+  try {
+    await assert.rejects(latestMainCommit({ BCL_INTENT_MAP_GIT_URL: `${base}/intent-map.git` }, fetch, Date.now() + 300), /could not read main/);
+    const dest = join(mkdtempSync(join(tmpdir(), 'intent-map-stall-')), 'copy');
+    await assert.rejects(downloadCommit('a'.repeat(40), dest, { BCL_INTENT_MAP_ARCHIVE_URL: `${base}/archive/{commit}` }, fetch, Date.now() + 300), /could not be reached/);
+    assert.equal(existsSync(dest), false);
+    // GitHub's API, which is asked when git gets no answer, stalls after it has begun to answer.
+    const bin = mkdtempSync(join(tmpdir(), 'no-git-'));
+    writeFileSync(join(bin, 'git'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}:${path}`;
+    try {
+      const stalls = ((_url, init) => fetch(`${base}/archive/x`, init)) as typeof fetch;
+      await assert.rejects(latestMainCommit({}, stalls, Date.now() + 300), /could not be reached/);
+    } finally { process.env.PATH = path; }
+    assert.ok(performance.now() - started < 8_000, 'each step alone may take 10 seconds or more');
+  } finally { server.closeAllConnections(); server.close(); }
 });
 
 test('sync --commit accepts a named commit on main', () => {

@@ -399,7 +399,7 @@ body ([archie-intent-map.md](../archie-intent-map.md), section 7). That does not
 refuses, or the download is not that commit), the fleet uses the newest copy it already holds: a copy downloaded
 by an earlier run, or else the vendored copy. It says so in the line it prints and keeps working. A copy
 downloaded by an earlier run is used only while the vendored copy has not been synced since that download.
-`BCL_INTENT_MAP_UPDATE=off` turns the lookup off and uses the vendored copy.
+The lookup and the download together take at most 45 seconds. `BCL_INTENT_MAP_UPDATE=off` turns the lookup off and uses the vendored copy.
 
 **Draft PR #122.** Draft [PR #122](https://github.com/BeerCanLabs/bcl-fleet/pull/122) built this on December 20,
 2026, and was held because the factory could not adopt `intent-map`. `main` has changed since then in the same

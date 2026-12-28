@@ -4,6 +4,7 @@ import { installFleet } from '../install.ts';
 import { run } from '../cli.ts';
 import { adopterVisibleHits } from '../adopter-visible.ts';
 import { FakeFactory, type FakeFactoryOptions } from '../../installer/test/fake-factory.ts';
+import './no-lookup.ts';
 
 const SIX = ['acme-flow', 'acme-archie', 'acme-cody', 'acme-rev', 'acme-tessa', 'acme-thanos'];
 const NAMES = [

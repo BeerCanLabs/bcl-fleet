@@ -16,6 +16,7 @@ import { SERVICE_READER } from '../src/setup/flow-run.ts';
 import { StartAttempts } from '../src/setup/start-attempts.ts';
 import { portalRuns, reconcilerSettings, RunReconciler, type RaisedAlert } from '../src/fleet/run-reconciler.ts';
 import { runLimits } from '../src/fleet/run-watch.ts';
+import '../../fleet/test/no-lookup.ts';
 
 const MINUTE = 60_000;
 const TOKEN = 'service-reader-value';

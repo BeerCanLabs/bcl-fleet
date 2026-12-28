@@ -14,6 +14,7 @@ import { saveWithProvenRepo } from './helpers/proven-repo.ts';
 import { FactorySignIn } from '../src/factory-signin.ts';
 import { agentIdIsExplicit, pickInstalledAgent } from '../src/setup/installed-agent.ts';
 import { freePort } from './helpers/free-port.ts';
+import '../../fleet/test/no-lookup.ts';
 
 type Call = { method: string; path: string; auth: string; body: unknown };
 interface FactoryOpts { agents?: unknown; listStatus?: number; expireFirstToken?: boolean }
