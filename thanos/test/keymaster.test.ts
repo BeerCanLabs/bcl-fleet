@@ -105,6 +105,10 @@ test('AWS: thanos check resolves a keymaster: reference delivered by the factory
   const ready = thanos(dir, bin, ['readiness', '--product', 'pantry-list'], { AWS_ROLE: awsValue });
   const items = JSON.parse(ready.out);
   assert.equal(items[0].stateLabel, 'Ready');
+  // Delivered under both names: neither goes on to another program.
+  const both = spawnSync(process.execPath, [cli, 'check', '--product', 'pantry-list', '--state-dir', join(dir, 'state')], { env: { PATH: bin + ':' + process.env.PATH, FAKE_LOG: join(dir, 'fake.log'), HOME: dir, 'aws-role': awsValue, AWS_ROLE: awsValue }, encoding: 'utf8' });
+  assert.equal(JSON.parse(both.stdout).status, 'reachable', both.stdout + both.stderr);
+  assert.doesNotMatch(readFileSync(join(dir, 'fake.log'), 'utf8'), /delivered=true/);
   // delivered under the name as written
   const c2 = thanos(dir, bin, ['check', '--product', 'pantry-list'], { 'aws-role': awsValue });
   assert.equal(JSON.parse(c2.out).status, 'reachable', c2.out);
@@ -153,6 +157,9 @@ test('AWS: stored keys that do not expire are refused with what to store instead
     const bad = thanos(dir, bin, ['check', '--product', 'pantry-list'], { AWS_ROLE: JSON.stringify({ role_arn }) });
     assert.match(JSON.parse(bad.out).detail, /role_arn is not the ARN/);
   }
+  // The sign-in service of the role's own part of AWS is asked.
+  thanos(dir, bin, ['check', '--product', 'pantry-list'], { AWS_ROLE: JSON.stringify({ role_arn: 'arn:aws-us-gov:iam::123456789012:role/x' }), AWS_PROFILE: 'machine-that-may-assume' });
+  assert.match(readFileSync(join(dir, 'fake.log'), 'utf8'), /assume-role --role-arn arn:aws-us-gov:\S+ .*--region us-gov-west-1/);
   assertNoSecretAnywhere(dir, lasting.out, lasting.err, temporary.out, temporary.err);
 });
 

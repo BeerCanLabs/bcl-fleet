@@ -4,13 +4,13 @@
 
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { cp, mkdir, readFile, rm, writeFile, access, readdir, chmod } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, writeFile, access, readdir, chmod, symlink } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { infraUsable, localDir, namesOf, readInfra, type EnvironmentRecord, type InfraRecord } from './record.ts';
 import { assertOwner, type Owner } from './ownership.ts';
 import { run } from './exec.ts';
-import { canSandbox, nodeAndNpm, privatePaths, sandboxed, type Hidden } from './sandbox.ts';
+import { canSandbox, nodeAndNpm, ownSession, privatePaths, sandboxed, type View } from './sandbox.ts';
 
 export const LOCAL_RESOURCES = [
   { kind: 'local:network', name: 'loopback-port', purpose: 'networking: loopback port' },
@@ -26,6 +26,8 @@ export const LOCAL_RESOURCES = [
 const APP_VARIABLES = ['PATH', 'LANG', 'LC_ALL', 'TZ', 'TMPDIR'];
 /** Installing a build's dependencies also runs product code (package scripts); npm needs the network settings too. It gets an empty home folder and a cache of its own. */
 const INSTALL_VARIABLES = [...APP_VARIABLES, 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'npm_config_cafile', 'npm_config_https_proxy', 'npm_config_noproxy', 'npm_config_registry'];
+/** unshare and pivot_root are among the administrator's programs on some systems. */
+const SYSTEM_PATH = [process.env.PATH, '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'].filter(Boolean).join(':');
 const CERTIFICATE_FILES = ['NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'npm_config_cafile'];
 
 function only(names: string[], env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
@@ -64,7 +66,10 @@ export async function findPgBin(env: NodeJS.ProcessEnv = process.env): Promise<s
 
 export const PG_MISSING = 'the PostgreSQL server programs (initdb, pg_ctl) are not installed on this machine; the local cloud fake uses PostgreSQL as its database. Install PostgreSQL (for example the postgresql package) or set BCL_PG_BIN to its bin directory';
 
-interface PgSettings { port: number; password: string }
+/** `password` is the product's, as `app`. `admin` is Thanos's: only he may do what reaches files and programs of this machine. */
+interface PgSettings { port: number; password: string; admin?: string }
+const ADMIN = 'thanos_admin';
+const PG_EARLIER = 'its database was made by an earlier version, which let the product\'s code read your files through it. It is a test database on this machine: run thanos destroy, then thanos apply, to make a new one';
 
 /** Database settings of the local PostgreSQL cluster. The password stays in a private file, never in records. */
 async function readPgSettings(dir: string): Promise<PgSettings | undefined> {
@@ -79,7 +84,7 @@ async function pgRunning(bin: string, dir: string): Promise<boolean> {
 async function startPg(bin: string, dir: string, port: number): Promise<void> {
   if (await pgRunning(bin, dir)) return;
   const r = await run(join(bin, 'pg_ctl'), ['start', '-w', '-t', '60', '-D', join(dir, 'pgdata'), '-l', join(dir, 'postgres.log'),
-    '-o', '-p ' + port + ' -c listen_addresses=127.0.0.1 -c unix_socket_directories=' + dir + ' -c fsync=off'], { timeoutMs: 90_000 });
+    '-o', '-p ' + port + ' -c listen_addresses=127.0.0.1 -c unix_socket_directories=' + dir + ' -c fsync=off'], { timeoutMs: 90_000, env: only(APP_VARIABLES) });
   if (r.code !== 0) throw new Error('the local PostgreSQL cluster did not start: ' + (r.stderr || r.stdout).trim().split('\n').slice(-3).join(' '));
 }
 
@@ -112,23 +117,27 @@ export async function localApply(stateDir: string, env: EnvironmentRecord): Prom
 
   // Database: a PostgreSQL cluster for this product environment.
   let pg = await readPgSettings(dir);
+  if (pg && !pg.admin && await exists(join(dir, 'pgdata', 'PG_VERSION'))) throw new Error(`${env.product}/${env.environment} cannot be used: ${PG_EARLIER}`);
   if (!pg || !(await exists(join(dir, 'pgdata', 'PG_VERSION')))) {
-    pg = { port: await freePort(), password: randomBytes(18).toString('base64url') };
+    pg = { port: await freePort(), password: randomBytes(18).toString('base64url'), admin: randomBytes(18).toString('base64url') };
     await rm(join(dir, 'pgdata'), { recursive: true, force: true });
     const pwFile = join(dir, '.initpw');
-    await writeFile(pwFile, pg.password + '\n', { mode: 0o600 });
-    const init = await run(join(bin, 'initdb'), ['-D', join(dir, 'pgdata'), '-U', 'app', '--pwfile', pwFile, '--auth=scram-sha-256', '-E', 'UTF8', '--no-locale'], { timeoutMs: 120_000 });
+    await writeFile(pwFile, pg.admin + '\n', { mode: 0o600 });
+    const init = await run(join(bin, 'initdb'), ['-D', join(dir, 'pgdata'), '-U', ADMIN, '--pwfile', pwFile, '--auth=scram-sha-256', '-E', 'UTF8', '--no-locale'], { timeoutMs: 120_000 });
     await rm(pwFile, { force: true });
     if (init.code !== 0) throw new Error('could not create the local PostgreSQL cluster: ' + (init.stderr || init.stdout).trim().split('\n').slice(-2).join(' '));
     await writeFile(join(dir, 'pg.json'), JSON.stringify(pg), { mode: 0o600 });
     await chmod(join(dir, 'pg.json'), 0o600);
   }
   await startPg(bin, dir, pg.port);
-  const createdb = await run(join(bin, 'psql').replace(/psql$/, 'psql'), ['-h', '127.0.0.1', '-p', String(pg.port), '-U', 'app', '-d', 'postgres', '-tAc', "SELECT 1 FROM pg_database WHERE datname = 'app'"],
-    { env: { ...process.env, PGPASSWORD: pg.password }, timeoutMs: 30_000 });
+  const sql = (text: string) => run(join(bin, 'psql'), ['-h', '127.0.0.1', '-p', String(pg!.port), '-U', ADMIN, '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-tAc', text], { env: { ...process.env, PGPASSWORD: pg!.admin }, timeoutMs: 30_000 });
+  // The product's own user may use its database and nothing else. The password has only letters, digits, - and _.
+  const role = await sql(`DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'app') THEN CREATE ROLE app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '${pg.password}'; END IF; END $$`);
+  if (role.code !== 0) throw new Error('could not create the user of the local database: ' + (role.stderr || role.stdout).trim());
+  const createdb = await sql("SELECT 1 FROM pg_database WHERE datname = 'app'");
   if (createdb.code !== 0) throw new Error('the local PostgreSQL cluster does not answer');
   if (createdb.stdout.trim() !== '1') {
-    const c = await run(join(bin, 'createdb'), ['-h', '127.0.0.1', '-p', String(pg.port), '-U', 'app', 'app'], { env: { ...process.env, PGPASSWORD: pg.password }, timeoutMs: 30_000 });
+    const c = await run(join(bin, 'createdb'), ['-h', '127.0.0.1', '-p', String(pg.port), '-U', ADMIN, '-O', 'app', 'app'], { env: { ...process.env, PGPASSWORD: pg.admin }, timeoutMs: 30_000 });
     if (c.code !== 0) throw new Error('could not create the local database app: ' + (c.stderr || c.stdout).trim());
   }
 
@@ -184,20 +193,21 @@ export async function checkHealth(url: string, timeoutMs = 5000): Promise<Health
 }
 
 /** Install a build's packages. Their scripts run only where they cannot see the person's files; elsewhere they do not run. */
-async function installPackages(dir: string, stored: string, hidden: Hidden, isolated: boolean): Promise<void> {
-  const { npmCli, path } = nodeAndNpm();
+async function installPackages(dir: string, stored: string, view: View, isolated: boolean): Promise<void> {
+  const { npmDir } = nodeAndNpm();
   const home = join(dir, 'install-home');
   const cache = join(dir, 'npm-cache');
+  const bin = join(home, 'bin');
   await rm(home, { recursive: true, force: true });
-  for (const d of [home, cache]) await mkdir(d, { recursive: true });
+  for (const d of [bin, cache]) await mkdir(d, { recursive: true });
+  // Package scripts call node, npm and npx by name, wherever those are installed.
+  await symlink(process.execPath, join(bin, 'node'));
+  if (npmDir) for (const n of ['npm', 'npx']) await symlink(join(npmDir, 'bin', n + '-cli.js'), join(bin, n));
   const args = [(await exists(join(stored, 'package-lock.json'))) ? 'ci' : 'install', '--omit=dev', '--no-audit', '--no-fund', ...(isolated ? [] : ['--ignore-scripts'])];
-  const npm = npmCli ? { cmd: process.execPath, args: [npmCli, ...args] } : { cmd: 'npm', args };
-  const env = { ...only(INSTALL_VARIABLES), PATH: path, HOME: home, npm_config_cache: cache };
-  const s = isolated ? sandboxed({ hide: hidden.hide, keep: [...hidden.keep, home, cache] }, npm.cmd, npm.args) : npm;
-  const r = await run(s.cmd, s.args, { cwd: stored, env, timeoutMs: 300_000 });
+  const s = isolated ? ownSession(sandboxed({ ...view, write: [stored, home, cache] }, 'npm', args)) : { cmd: 'npm', args };
+  const r = await run(s.cmd, s.args, { cwd: stored, env: { ...only(INSTALL_VARIABLES), PATH: [bin, SYSTEM_PATH].join(':'), HOME: home, npm_config_cache: cache }, timeoutMs: 300_000 });
   await rm(home, { recursive: true, force: true });
   if (r.code !== 0) throw new Error('could not install the build dependencies: ' + (r.stderr || r.stdout).trim().split('\n').slice(-2).join(' '));
-  if (!isolated) console.error("this machine cannot keep the product's install scripts away from your files, so they were not run (docs/thanos-environments.md section 4)");
 }
 
 /** Deploy a build directory (must contain server.ts) to the local environment and wait for health. */
@@ -209,6 +219,7 @@ export async function localDeploy(stateDir: string, env: EnvironmentRecord, buil
   const pg = await readPgSettings(dir);
   const bin = await findPgBin();
   if (!pg || !bin) throw new Error('the local PostgreSQL database for ' + env.product + '/' + env.environment + ' is not created; run thanos apply first');
+  if (!pg.admin) throw new Error(env.product + '/' + env.environment + ' cannot be deployed to: ' + PG_EARLIER);
   // The database may have been stopped since apply (for example a machine restart); start it again.
   await startPg(bin, dir, pg.port);
   // Image store: keep the build by SHA.
@@ -218,20 +229,21 @@ export async function localDeploy(stateDir: string, env: EnvironmentRecord, buil
   // Product code runs from here on. It sees the build and Node, and nothing else of the home folder or of Thanos's state.
   const runDir = join(dir, 'current');
   const certificates = CERTIFICATE_FILES.map((n) => process.env[n]).filter((f): f is string => Boolean(f));
-  const hidden: Hidden = { hide: privatePaths([stateDir]), keep: [stored, runDir, ...nodeAndNpm().keep, ...certificates] };
-  const isolated = await canSandbox(hidden, stored);
+  const view: View = { read: [...nodeAndNpm().keep, ...certificates], write: [stored], hide: privatePaths([stateDir]) };
+  const isolated = await canSandbox(view, stored);
+  if (!isolated) console.error("this machine cannot keep the product's code away from your files: install scripts do not run, and the product runs with your files in reach (docs/thanos-environments.md section 4)");
   // Dependencies: a build that names packages but has none installed gets them installed, as a Docker build does.
   if (await exists(join(stored, 'package.json')) && !(await exists(join(stored, 'node_modules')))) {
-    await installPackages(dir, stored, hidden, isolated);
+    await installPackages(dir, stored, view, isolated);
   }
   await localStopHosting(stateDir, env);
   // Hosting: run the stored build against the environment database.
   await rm(runDir, { recursive: true, force: true });
   await cp(stored, runDir, { recursive: true });
-  const server = isolated ? sandboxed(hidden, process.execPath, ['server.ts']) : { cmd: process.execPath, args: ['server.ts'] };
+  const server = isolated ? sandboxed({ ...view, write: [runDir] }, process.execPath, ['server.ts']) : { cmd: process.execPath, args: ['server.ts'] };
   const child = spawn(server.cmd, server.args, {
     cwd: runDir, detached: true, stdio: 'ignore',
-    env: { ...only(APP_VARIABLES), PORT: String(infra.port), BUILD_SHA: sha, DB_HOST: '127.0.0.1', DB_PORT: String(pg.port), DB_NAME: 'app', DB_USER: 'app', DB_PASSWORD: pg.password, HOST: '127.0.0.1' },
+    env: { ...only(APP_VARIABLES), PATH: SYSTEM_PATH, PORT: String(infra.port), BUILD_SHA: sha, DB_HOST: '127.0.0.1', DB_PORT: String(pg.port), DB_NAME: 'app', DB_USER: 'app', DB_PASSWORD: pg.password, HOST: '127.0.0.1' },
   });
   child.unref();
   await writeFile(join(dir, 'server.pid'), String(child.pid));

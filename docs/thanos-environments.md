@@ -300,15 +300,19 @@ product's process, and the installation of its dependencies, get a short allow-l
 `DB_*`, `PORT`, `HOST` and `BUILD_SHA` settings; they never inherit the environment Thanos runs in.
 
 **Product code on this machine.** Installing packages runs the product's own scripts, and those could read your files. On Linux
-the install and the running product therefore get a view of the disk without your home folder, without Thanos's state, and
-without the credential files his variables name. They see the build, Node and npm, an empty home folder, and no other process.
+the install and the running product therefore get a disk of their own. It holds the system's folders (`/usr`, `/etc`, `/opt` and
+the like), Node and npm, all read-only, and the build, which they may change. There is no home folder, no Thanos state, no file
+his variables name as a credential, no terminal, no other process, and none of the sockets other programs listen on.
 
-- This uses `unshare` from util-linux and needs no administrator rights. Some containers and Linux settings do not allow it,
-  and macOS does not have it. **There the install scripts do not run** (`npm --ignore-scripts`), and `deploy` says so. The
-  product itself still runs there, with your files in reach, so deploy only code you trust on such a machine.
+- The product's database user may use its own database and nothing else. A local database made before December 28, 2026 gave it
+  the rights of an administrator, through which it could read your files, so `apply` and `deploy` refuse it: run `destroy`,
+  then `apply`. The data in it is lost.
+- This uses `unshare`, `setsid` and `pivot_root` from util-linux and needs no administrator rights. Some containers and Linux
+  settings do not allow it, and macOS does not have it. **There the install scripts do not run** (`npm --ignore-scripts`), and
+  `deploy` says so. The product itself still runs there, with your files in reach, so deploy only code you trust on such a machine.
 - `~/.npmrc` is not read. For another package registry set `npm_config_registry`. A registry that needs a sign-in does not work
   for a local deploy.
-- Files outside these places, and the network, stay in reach.
+- The network stays in reach, and with it whatever listens on this machine without asking who calls.
 
 ### 4a. The CI/CD job and its permissions (GA gap 6)
 
@@ -821,6 +825,7 @@ A stored access key works until someone removes it, so a mistake that shows it i
 
 - Programs Thanos starts get only the temporary keys. The delivered value and the machine's own AWS sign-in are taken out of
   their environment, so nothing falls back to them.
+- GovCloud and China roles are assumed in their own part of AWS.
 - An `apply` that is still waiting after an hour can stop with an expired token. CloudFormation goes on; run `apply` again.
 - The CI/CD jobs on AWS never had keys: each runs with the role of its own project (section 4a).
 - `aws-profile:` and `env:` are for a person's own machine and use what is there. A profile can name a role too.

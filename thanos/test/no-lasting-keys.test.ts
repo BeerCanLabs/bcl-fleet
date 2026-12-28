@@ -10,7 +10,8 @@ import { join } from 'node:path';
 import { createCicdJob } from '../src/cicd-job.ts';
 import type { Exec } from '../src/exec.ts';
 import { localDir, validateEnvironment, writeEnvironment, writeInfra } from '../src/record.ts';
-import { canSandbox, nodeAndNpm, privatePaths } from '../src/sandbox.ts';
+import { findPgBin } from '../src/local.ts';
+import { canSandbox, nodeAndNpm, privatePaths, sandboxed } from '../src/sandbox.ts';
 import { switchedOn } from './switched-on.ts';
 
 const cli = join(import.meta.dirname, '..', 'cli.ts');
@@ -133,15 +134,27 @@ createServer((q, r) => { r.setHeader('content-type', 'application/json'); r.end(
     // Some containers do not allow the separation. The scripts are then not run at all.
     const possible = spawnSync('unshare', ['--user', '--map-root-user', '--mount', '--pid', '--fork', '--mount-proc', 'true']).status === 0;
     t.diagnostic(possible ? 'this machine can separate product code: the install script ran' : 'this machine cannot separate product code: the install script must not run');
-    assert.equal(await canSandbox({ hide: privatePaths([state], env), keep: [build, ...nodeAndNpm(env).keep] }, build), possible);
+    assert.equal(await canSandbox({ hide: privatePaths([state], env), read: nodeAndNpm(env).keep, write: [build] }, build), possible);
     if (possible) {
       assert.deepEqual(seen.install?.found, [], 'the install script ran and found nothing');
       assert.notEqual(seen.install!.home, home);
       assert.deepEqual(seen.server, [], 'the running product finds nothing either');
     } else {
       assert.equal(seen.install, null, 'no install script ran');
-      assert.match(d.err, /they were not run/);
+      assert.match(d.err, /install scripts do not run, and the product runs with your files in reach/);
     }
+    // Its database user cannot reach files or programs of this machine through the server, which runs outside the separation.
+    const pg = JSON.parse(readFileSync(join(localDir(state, 'notes', 'test'), 'pg.json'), 'utf8')) as { port: number; password: string };
+    const psql = join((await findPgBin())!, 'psql');
+    const sql = (text: string) => spawnSync(psql, ['-h', '127.0.0.1', '-p', String(pg.port), '-U', 'app', '-d', 'app', '-tAc', text], { env: { PATH: process.env.PATH, PGPASSWORD: pg.password }, encoding: 'utf8' });
+    assert.equal(sql('CREATE TABLE t (x text); SELECT rolsuper FROM pg_roles WHERE rolname = current_user').stdout.trim().split('\n').pop(), 'f');
+    for (const attack of [`SELECT pg_read_file('${join(home, '.aws/credentials')}')`, `COPY t FROM '${join(home, '.aws/credentials')}'`, "COPY t FROM PROGRAM 'env'"]) {
+      const r = sql(attack);
+      assert.notEqual(r.status, 0, attack);
+      assert.match(r.stderr, /permission denied/, attack);
+    }
+    const postmaster = Number(readFileSync(join(localDir(state, 'notes', 'test'), 'pgdata/postmaster.pid'), 'utf8').split('\n')[0]);
+    assert.doesNotMatch(readFileSync(`/proc/${postmaster}/environ`, 'utf8'), /PLANTED/, 'nor does the server know any secret');
     // What product code does to its view changes nothing outside it.
     assert.equal(readFileSync(join(home, '.aws/credentials'), 'utf8'), planted);
     // A second deploy stops the first one's server, which is in a process group of its own.
@@ -152,4 +165,52 @@ createServer((q, r) => { r.setHeader('content-type', 'application/json'); r.end(
     assert.equal(gone.code, 0, gone.err);
     assert.ok(!existsSync(localDir(state, 'notes', 'test')));
   }
+});
+
+test('separated code reads the system and changes only its own folder: no sockets, no terminal, no tools of the person', async (t) => {
+  if (spawnSync('unshare', ['--user', '--map-root-user', '--mount', '--pid', '--fork', '--mount-proc', 'true']).status !== 0) { t.diagnostic('this machine cannot separate product code; what happens then is covered above'); return; }
+  const dir = mkdtempSync(join(tmpdir(), 'thanos-view '));
+  const [work, home, tools] = [join(dir, 'home/work'), join(dir, 'home'), join(dir, 'home/.tools')];
+  for (const d of [work, tools]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(home, 'secret'), 'PLANTED');
+  writeFileSync(join(tools, 'npm-cli.js'), 'original');
+  // Another program of the same person, listening where such programs do.
+  const other = createServer((_q, r) => r.end('PLANTED'));
+  const socket = join(mkdtempSync(join(tmpdir(), 'sock-')), 's');
+  await new Promise<void>((r) => other.listen(socket, () => r()));
+  const probe = `
+const fs = require('fs'), net = require('net');
+const attempt = (f) => { try { return String(f()); } catch (e) { return e.code; } };
+const out = {
+  root: fs.readdirSync('/').sort(), secret: attempt(() => fs.readFileSync(${JSON.stringify(join(home, 'secret'))})),
+  tool: attempt(() => fs.readFileSync(${JSON.stringify(join(tools, 'npm-cli.js'))})), change: attempt(() => fs.appendFileSync(${JSON.stringify(join(tools, 'npm-cli.js'))}, 'x')),
+  system: attempt(() => fs.writeFileSync('/usr/bin/planted', 'x')), tty: attempt(() => fs.openSync('/dev/tty', 'r+')), tmp: fs.readdirSync('/tmp').filter((x) => !${JSON.stringify(dir)}.includes(x)),
+  own: attempt(() => { fs.writeFileSync('made', 'x'); return 'written'; }), processes: fs.readdirSync('/proc').filter((x) => /^[0-9]+$/.test(x)).length,
+};
+net.connect(${JSON.stringify(socket)}).on('error', (e) => { out.socket = e.code; console.log(JSON.stringify(out)); }).on('connect', () => { out.socket = 'connected'; console.log(JSON.stringify(out)); process.exit(); });
+`;
+  try {
+    const s = sandboxed({ read: [...nodeAndNpm().keep, tools], write: [work], hide: [home] }, process.execPath, ['-e', probe]);
+    const r = await new Promise<{ out: string; err: string }>((done) => {
+      const c = spawn(s.cmd, s.args, { cwd: work, env: { PATH: `${process.env.PATH}:/usr/sbin:/sbin` } });
+      let out = ''; let err = ''; c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { err += d; }); c.on('close', () => done({ out, err }));
+    });
+    assert.ok(r.out, r.err);
+    const got = JSON.parse(r.out) as Record<string, string> & { root: string[]; tmp: string[]; processes: number };
+    assert.ok(!got.root.includes('root') && !got.root.includes('run') && !got.root.includes('var') && !got.root.includes('sys'), got.root.join());
+    assert.deepEqual([got.secret, got.tool, got.change, got.tty, got.socket, got.own, got.tmp], ['ENOENT', 'original', 'EROFS', 'ENOENT', 'ENOENT', 'written', []]);
+    assert.match(got.system!, /EROFS|EACCES/);
+    assert.ok(got.processes <= 4, String(got.processes));
+    assert.equal(readFileSync(join(tools, 'npm-cli.js'), 'utf8'), 'original');
+    assert.ok(existsSync(join(work, 'made')));
+  } finally { other.close(); }
+});
+
+test('credential files named in any usual way are private', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'thanos-named-'));
+  const f = (n: string) => { writeFileSync(join(dir, n), 'x'); return join(dir, n); };
+  const [a, b, c, d, ca] = ['a', 'b', 'c', 'd', 'ca'].map(f);
+  const got = privatePaths([], { KUBECONFIG: `${a}:${b}`, PGPASSFILE: c, NPM_CONFIG_USERCONFIG: d, NODE_EXTRA_CA_CERTS: ca, SSL_CERT_FILE: ca });
+  for (const p of [a, b, c, d]) assert.ok(got.includes(p!), p);
+  assert.ok(!got.includes(ca!));
 });

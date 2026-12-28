@@ -115,6 +115,7 @@ export async function sharedStore(stateDir: string, env: EnvironmentRecord, name
   // Resolved again for each call: a wait for a turn can outlast a temporary credential.
   const call = async (cmd: string, args: string[]) => {
     const now = await resolveCredentialAsync(env.cloud, env.credentialRef);
+    if (!now.ok) throw new Error(`the state bucket cannot be used: ${now.reason}`);
     return exec(cmd, [...args, ...now.args], { env: credentialChildEnv(now) });
   };
   return env.cloud === 'aws'

@@ -63,6 +63,7 @@ const BUILD_ID = /^(arn:aws:codebuild:[a-z0-9-]+:[0-9]{12}:build\/)?([A-Za-z0-9_
 export async function readBuild(env: EnvironmentRecord, buildId: string, want: BuildExpectation, exec: Exec = run): Promise<VerifiedBuild> {
   if (!BUILD_ID.test(buildId)) throw new Error('--build-id must be a CodeBuild build id or its ARN');
   const c = await resolveCredentialAsync('aws', env.credentialRef);
+  if (!c.ok && c.via === 'keymaster') throw new Error(c.reason);
   const r = await exec('aws', ['codebuild', 'batch-get-builds', '--ids', buildId, '--region', env.region, '--output', 'json', ...c.args], { env: credentialChildEnv(c) });
   let build: CodeBuildBuild | undefined;
   try { build = (JSON.parse(r.stdout) as { builds?: CodeBuildBuild[] }).builds?.[0]; } catch { /* reported below */ }
@@ -73,6 +74,7 @@ export async function readBuild(env: EnvironmentRecord, buildId: string, want: B
 /** Copy the verified build's image into the product's image store. Returns the image by digest. */
 export async function pushVerifiedImage(env: EnvironmentRecord, b: VerifiedBuild, exec: Exec = run): Promise<string> {
   const c = await resolveCredentialAsync('aws', env.credentialRef);
+  if (!c.ok && c.via === 'keymaster') throw new Error(c.reason);
   const childEnv = credentialChildEnv(c);
   const dir = await mkdtemp(join(tmpdir(), 'thanos-build-'));
   try {
