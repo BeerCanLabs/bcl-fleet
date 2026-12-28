@@ -300,6 +300,22 @@ In the local fake the same steps run with a build directory and a Node process, 
 product's process, and the installation of its dependencies, get a short allow-list of environment variables plus the
 `DB_*`, `PORT`, `HOST` and `BUILD_SHA` settings; they never inherit the environment Thanos runs in.
 
+**Product code on this machine.** Installing packages runs the product's own scripts, and those could read your files. On Linux
+the install and the running product therefore get a disk of their own. It holds the system's folders (`/usr`, `/etc`, `/opt` and
+the like), Node and npm, all read-only, and the build, which they may change. There is no home folder, no Thanos state, no file
+his variables name as a credential, no terminal, no other process, and no socket file of another program.
+
+- The product's database user may use its own database and nothing else. A local database made before December 28, 2026 gave it
+  the rights of an administrator, through which it could read your files, so `apply` and `deploy` refuse it: run `destroy`,
+  then `apply`. The data in it is lost.
+- This uses `unshare`, `setsid`, `setpriv` and `pivot_root` from util-linux and needs no administrator rights. Some containers and Linux
+  settings do not allow it, and macOS does not have it. **There the install scripts do not run** (`npm --ignore-scripts`), and
+  `deploy` says so. The product itself still runs there, with your files in reach, so deploy only code you trust on such a machine.
+- `~/.npmrc` is not read. For another package registry set `npm_config_registry`. A registry that needs a sign-in does not work
+  for a local deploy.
+- The network stays in reach, and with it whatever listens on this machine without asking who calls. That includes sockets
+  without a file (abstract sockets), which some Linux desktops use for the display: on a desktop, deploy only code you trust.
+
 ### 4a. The CI/CD job and its permissions (GA gap 6)
 
 Intent: Tessa tests real builds that Thanos deploys to test environments **through CI/CD tools**. Generating the
@@ -844,6 +860,26 @@ check, and see the credential resolved by the factory harness and accepted by th
 Not checked." Acceptance: "A keymaster: reference is resolved at run time." and "No secret value is printed or
 recorded."
 
+### An AWS role, not lasting keys (December 28, 2026)
+
+A stored access key works until someone removes it, so a mistake that shows it is expensive. The value of
+`keymaster:<thanos>/aws-role` is a role, which Thanos assumes for one hour at a time (`sts assume-role`):
+
+| Value in Keymaster | What happens |
+|---|---|
+| `{"role_arn": "arn:aws:iam::<account>:role/<name>"}` | The machine's own AWS identity assumes the role, for example the role of the factory's task. The role's trust policy must allow that. Nothing secret is stored. **Use this where the machine has an identity.** |
+| The same with `aws_access_key_id` and `aws_secret_access_key` | These keys assume the role and are used for nothing else. Give their user only `sts:AssumeRole` on that role. |
+| Either, with `external_id` | Sent with the request, for a role that asks for one. |
+| `aws_access_key_id`, `aws_secret_access_key` and `aws_session_token` | Temporary already, so used as they are. |
+| `aws_access_key_id` and `aws_secret_access_key` alone | **Refused**, with what to store instead. This worked before December 28, 2026: replace the value in Keymaster. |
+
+- Programs Thanos starts get only the temporary keys. The delivered value and the machine's own AWS sign-in are taken out of
+  their environment, so nothing falls back to them.
+- GovCloud and China roles are assumed in their own part of AWS.
+- An `apply` that is still waiting after an hour can stop with an expired token. CloudFormation goes on; run `apply` again.
+- The CI/CD jobs on AWS never had keys: each runs with the role of its own project (section 4a).
+- `aws-profile:` and `env:` are for a person's own machine and use what is there. A profile can name a role too.
+
 ### What is on `main` today
 
 On `main` at `4999ba4`, run on December 21, 2026 at about 4:30 PM MST: a product environment for `pantry-list` was
@@ -878,9 +914,8 @@ Decision:
    or underscore replaced by `_` (so `aws-role` is read from `aws-role` or `AWS_ROLE`). Thanos does not call the
    Keymaster API and never asks for a value to be copied anywhere.
 3. The value is used in memory only and passed only to the cloud CLI child process environment:
-   - AWS: the value is a JSON object with `aws_access_key_id` and `aws_secret_access_key` (and optionally
-     `aws_session_token`), as AWS writes it; it becomes `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (and
-     `AWS_SESSION_TOKEN`) for the AWS CLI.
+   - AWS: the value is a JSON object that names **a role to assume** (see "An AWS role, not lasting keys" below). The
+     role's temporary keys become `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` for the AWS CLI.
    - GCP: the value is a Google OAuth access token for the service account Thanos uses, or a JSON object with an
      `access_token` field. It becomes `CLOUDSDK_AUTH_ACCESS_TOKEN` for gcloud and `GOOGLE_OAUTH_ACCESS_TOKEN` for
      Terraform, which both accept it without a file. A service-account key file is not accepted in this change,
