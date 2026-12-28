@@ -378,16 +378,19 @@ export async function createCicdJob(stateDir: string, env: EnvironmentRecord, op
     notes.push('no --repo given: the service account and its permissions are set, and no trigger is created; builds can be started with gcloud builds submit --config cloudbuild.yaml --service-account ' + sa);
   }
   const pulls = repo && (await previewSettings(stateDir, env.product)).enabled ? await gcpPullJob(env, { repo, branch, specDir }, { g, account, bind, steps, notes }) : undefined;
+  let stillThere: Pick<CicdJobRecord, 'buildJob' | 'buildIdentity'> | undefined;
   if (!pulls && before?.buildJob && before.cloud === 'gcp') {
     // Previews were turned off: pull requests are not built any more.
     const d = await g(['builds', 'triggers', 'delete', before.buildJob, '--region', 'global', '--quiet']);
-    if (d.code !== 0 && !/not.?found/i.test(d.stderr)) notes.push('Cloud Build trigger ' + before.buildJob + ' not updated: it could not be removed: ' + firstLine(d.stderr));
-    else steps.push('removed Cloud Build trigger ' + before.buildJob + ': previews are off');
+    if (d.code !== 0 && !/not.?found/i.test(d.stderr)) {
+      stillThere = { buildJob: before.buildJob, buildIdentity: before.buildIdentity };
+      notes.push('Cloud Build trigger ' + before.buildJob + ' not updated: it could not be removed: ' + firstLine(d.stderr));
+    } else steps.push('removed Cloud Build trigger ' + before.buildJob + ': previews are off');
   }
   if (before?.cloud === 'gcp' && before.serviceIdentity.includes('@') && before.serviceIdentity !== sa) notes.push('the job no longer runs as ' + before.serviceIdentity + '; remove the roles it was given for builds' + (before.serviceIdentity === appSa ? ' (the app still runs as it)' : ' and then the account'));
   if (!github) notes.push(NO_GITHUB_NOTE);
   if (!wake) notes.push(NO_WAKE_NOTE);
-  const rec: CicdJobRecord = { product: env.product, environment: env.environment, cloud: 'gcp', job: repo ? n.gcpTrigger : sa, kind: 'cloud-build-trigger', serviceIdentity: sa, ...(pulls ?? {}), toolSha256: tool.sha256, repo, branch, permissions: [...GCP_BUILD_ROLES.map((x) => x.role + ' on the ' + x.scope), 'service account user on the Cloud Run runtime service account', ...(github ? ["secret accessor on " + github.keySecret + " holding Thanos's GitHub App private key"] : []), ...(wake ? [canWake(wake)] : [])], ...(github ? { githubApp: github } : {}), ...(wake ? { wake } : {}), createdAt: new Date().toISOString(), ...(notes.length ? { notes } : {}) };
+  const rec: CicdJobRecord = { product: env.product, environment: env.environment, cloud: 'gcp', job: repo ? n.gcpTrigger : sa, kind: 'cloud-build-trigger', serviceIdentity: sa, ...(pulls ?? stillThere ?? {}), toolSha256: tool.sha256, repo, branch, permissions: [...GCP_BUILD_ROLES.map((x) => x.role + ' on the ' + x.scope), 'service account user on the Cloud Run runtime service account', ...(github ? ["secret accessor on " + github.keySecret + " holding Thanos's GitHub App private key"] : []), ...(wake ? [canWake(wake)] : [])], ...(github ? { githubApp: github } : {}), ...(wake ? { wake } : {}), createdAt: new Date().toISOString(), ...(notes.length ? { notes } : {}) };
   await writeCicdJob(stateDir, rec);
   return { status: notes.some((x) => /not granted|trigger .* not (created|updated)/.test(x)) ? 'failed' : present ? 'updated' : 'created', job: rec, detail: 'Cloud Build service account ' + sa + ' set up for ' + env.product + '/' + env.environment, steps };
 }
@@ -457,6 +460,8 @@ export async function cicdStatus(stateDir: string, env: EnvironmentRecord, exec:
   if (s.code !== 0) return { status: 'missing', detail: 'Cloud Build service account ' + sa + ' does not exist', job: rec };
   const t = rec?.repo ? await exec('gcloud', ['builds', 'triggers', 'describe', n.gcpTrigger, '--region', 'global', '--project', env.account, ...c.args], { env: e }) : undefined;
   if (t && t.code !== 0) return { status: 'missing', detail: 'Cloud Build service account ' + sa + ' exists, but trigger ' + n.gcpTrigger + ' for ' + rec!.repo + ' is missing' + ghStatus, job: rec };
-  if (rec?.repo && (await previewSettings(stateDir, env.product)).enabled && !rec.buildJob) return { status: 'outdated', detail: 'previews are on, but nothing builds pull requests yet; run thanos cicd --create', job: rec };
+  const previews = (await previewSettings(stateDir, env.product)).enabled;
+  if (!previews && rec?.buildJob) return { status: 'outdated', detail: 'previews are off, but pull requests are still built; run thanos cicd --create', job: rec };
+  if (rec?.repo && previews && !rec.buildJob) return { status: 'outdated', detail: 'previews are on, but nothing builds pull requests yet; run thanos cicd --create', job: rec };
   return { status: 'exists', detail: 'Cloud Build service account ' + sa + ' exists' + (t ? '; trigger ' + n.gcpTrigger + ' exists' : '') + ghStatus, job: rec };
 }

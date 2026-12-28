@@ -38,7 +38,7 @@ function google() {
   const accounts = new Set<string>();
   const builds: object[] = [];
   const calls: string[] = [];
-  const state = { failApply: '' };
+  const state = { failApply: '', failDestroy: '', failTriggerDelete: false };
   let gen = 0;
   const exec: Exec = async (cmd, args) => {
     const a = args.join(' ');
@@ -55,6 +55,7 @@ function google() {
         made.set(bucket, [...tf.matchAll(/^resource "(\S+)" "(\S+)"/gm)].map((m) => `${m[1]}.${m[2]}`));
         if (!running.has(service)) running.set(service, { labels: { bcl_product: label('bcl_product'), bcl_environment: label('bcl_environment') }, image: 'placeholder' });
       }
+      if (args[1] === 'destroy' && state.failDestroy === service) { running.delete(service); return no('Error: role "app" cannot be dropped'); }
       if (args[1] === 'destroy') { made.delete(bucket); running.delete(service); for (const k of objects.keys()) if (k.startsWith(`gs://${service}-fleet-state/`)) objects.delete(k); }
       return ok();
     }
@@ -77,6 +78,7 @@ function google() {
     if (a.startsWith('run services update')) { const s = running.get(args[3]!)!; s.image = opt('--image'); s.sha = opt('--update-env-vars').slice('BUILD_SHA='.length); return ok(`https://${args[3]}.run.example`); }
     if (a.startsWith('builds triggers describe')) return triggers.has(args[3]!) ? ok(JSON.stringify({ id: 'id-of-' + args[3] })) : no('NOT_FOUND');
     if (a.startsWith('builds triggers create github')) { triggers.set(opt('--name'), args); return ok(); }
+    if (a.startsWith('builds triggers delete') && state.failTriggerDelete) return no('PERMISSION_DENIED');
     if (a.startsWith('builds triggers delete')) { triggers.delete(args[3]!); return ok(); }
     if (a.startsWith('builds list')) return ok(JSON.stringify(builds));
     if (a.startsWith('iam service-accounts create')) { accounts.add(args[3]!); return ok(); }
@@ -108,7 +110,7 @@ async function answering<T>(g: ReturnType<typeof google>, work: () => Promise<T>
   }) as typeof fetch;
   try { return await work(); } finally { globalThis.fetch = fetched; }
 }
-const sync = (dir: string, g: ReturnType<typeof google>, open: Array<{ pr: number; sha: string }>) => answering(g, () => previewSync({ stateDir: dir, env, repo: REPO, pulls: async () => open, ...real }, g.exec));
+const sync = (dir: string, g: ReturnType<typeof google>, open: Array<{ pr: number; sha: string }>, over: object = {}) => answering(g, () => previewSync({ stateDir: dir, env, repo: REPO, pulls: async () => open, closed: async () => true, movedOn: async () => undefined, ...real, ...over }, g.exec));
 
 test('two pull requests each get a preview that runs their own version; closing both leaves nothing behind', async () => {
   const { dir, g } = await ready();
@@ -195,6 +197,11 @@ test('off is the default: nothing is built or created, and turning previews off 
   assert.equal((await cicdStatus(dir, env, g.exec)).status, 'exists');
   await sync(dir, g, [{ pr: 7, sha: A }]);
   await setPreviewSettings(dir, 'notes', { enabled: false });
+  assert.equal((await cicdStatus(dir, env, g.exec)).status, 'outdated');
+  g.state.failTriggerDelete = true;
+  const kept = await createCicdJob(dir, env, { ...real }, g.exec);
+  assert.deepEqual([kept.status, kept.job!.buildJob], ['failed', 'bcl-notes-test-pr'], 'a job that could not be removed is not forgotten');
+  g.state.failTriggerDelete = false;
   const r = await createCicdJob(dir, env, { ...real }, g.exec);
   assert.deepEqual([[...g.triggers.keys()], r.job!.buildJob], [['bcl-notes-test-deploy'], undefined]);
   assert.deepEqual((await sync(dir, g, [])).removed, [7], 'one that exists still goes when its pull request closes');
@@ -250,10 +257,11 @@ test('when GitHub does not give the whole list, no preview is taken for closed',
   g.built(7, A);
   await sync(dir, g, [{ pr: 7, sha: A }]);
   let page2 = 500;
+  let broken = false;
   const srv = createServer((q, r) => {
     const page = new URL(q.url!, 'http://x').searchParams.get('page');
     r.writeHead(page === '2' ? page2 : 200, { 'content-type': 'application/json' });
-    r.end(JSON.stringify(page === '1' ? Array.from({ length: 100 }, (_, i) => ({ number: i + 100, head: { sha: B } })) : page2 === 200 ? [{ number: 7, head: { sha: A } }] : {}));
+    r.end(JSON.stringify(page === '1' ? Array.from({ length: 100 }, (_, i) => ({ number: i + 100, head: { sha: B } })) : page2 === 200 ? broken ? [{ number: 7 }] : [{ number: 7, head: { sha: A } }] : {}));
   });
   await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
   const at = { THANOS_GITHUB_API_URL: 'http://127.0.0.1:' + (srv.address() as { port: number }).port, THANOS_GITHUB_TOKEN: 'tok' };
@@ -262,17 +270,55 @@ test('when GitHub does not give the whole list, no preview is taken for closed',
     assert.ok(g.running.has('bcl-notes-pr-7'));
     page2 = 200;
     assert.equal((await openPulls(REPO, at)).length, 101);
+    broken = true;
+    await assert.rejects(openPulls(REPO, at), /one has no number or head commit/);
     await assert.rejects(openPulls(REPO, {}), /could not be listed: Thanos's GitHub App credentials/);
   } finally { srv.close(); }
+});
+
+test('one missing from the list is kept unless GitHub says that it is closed, and another repository is refused', async () => {
+  const { dir, g } = await ready();
+  g.built(7, A);
+  await sync(dir, g, [{ pr: 7, sha: A }]);
+  const r = await sync(dir, g, [], { closed: async () => false });
+  assert.deepEqual([r.removed, r.kept], [[], [7]]);
+  await assert.rejects(sync(dir, g, [], { repo: 'example-org/other' }), /builds example-org\/notes, not example-org\/other; nothing was changed/);
+  assert.ok(g.running.has('bcl-notes-pr-7'));
+});
+
+test('a preview that was only half removed is made whole when its pull request is opened again at the same commit', async () => {
+  const { dir, g } = await ready();
+  g.built(7, A);
+  await sync(dir, g, [{ pr: 7, sha: A }]);
+  g.state.failDestroy = 'bcl-notes-pr-7';
+  assert.deepEqual((await sync(dir, g, [])).failed.map((f) => f.pr), [7]);
+  assert.ok(!g.running.has('bcl-notes-pr-7'));
+  g.state.failDestroy = '';
+  assert.deepEqual((await sync(dir, g, [{ pr: 7, sha: A }])).created.map((d) => [d.pr, d.status]), [[7, 'deployed']]);
+  assert.equal(g.running.get('bcl-notes-pr-7')!.sha, A);
+});
+
+test('a pull request that closes or moves on while previews are being made gets nothing', async () => {
+  const { dir, g } = await ready();
+  g.built(7, A);
+  const r = await sync(dir, g, [{ pr: 7, sha: A }], { movedOn: async () => 'pull request #7 is closed' });
+  assert.deepEqual([r.created, r.failed, r.waiting], [[], [], [{ pr: 7, reason: 'pull request #7 is closed' }]]);
+  assert.ok(!g.made.has('bcl-notes-pr-7-tfstate'));
+  assert.deepEqual(await listPreviews(dir, env, g.exec), []);
 });
 
 test('the main environment is made as before; a preview names the main connector and gives its database a name of its own', () => {
   const main = gcpTerraform(env);
   assert.match(main, /google_vpc_access_connector" "connector"/);
   assert.match(main, /name\s+= "bcl-notes-test-db"/);
-  assert.doesNotMatch(main, /random_id/);
+  assert.doesNotMatch(main, /random_id|condition \{/);
+  // PostgreSQL 16 gets Enterprise Plus unless it is said, and that has no shared-core machine.
+  assert.match(main, /edition = "ENTERPRISE"\s+tier\s+= "db-f1-micro"/);
   const p = gcpTerraform(previewEnv(env, 7));
   assert.match(p, /connector = "projects\/my-project-1\/locations\/us-central1\/connectors\/bcl-notes-test"/);
   assert.match(p, /name\s+= "bcl-notes-pr-7-db-\$\{random_id\.db\.hex\}"/);
+  // The user and the database go with their server, and the account reaches no other database of the project.
+  assert.equal(p.match(/deletion_policy = "ABANDON"/g)!.length, 2);
+  assert.match(p, /roles\/cloudsql\.client[\s\S]{0,400}expression = "resource\.type == 'sqladmin\.googleapis\.com\/Instance' && resource\.name == 'projects\/my-project-1\/instances\/\$\{google_sql_database_instance\.db\.name\}'"/);
   assert.doesNotMatch(p, /google_vpc_access_connector\.|google_service_networking_connection|global_address/);
 });

@@ -612,6 +612,10 @@ stores every checked pull request build in the product's image store (section 4a
   exist only while the main environment does.
 - Its database has a random ending in its name, because Google keeps the name of a deleted database for a while and a pull
   request can get a preview twice.
+- Its app runs code nobody has approved, in the project's network. Its account may connect to its own database only. Other
+  databases of the project are in reach of the network and are protected by their passwords.
+- After it is removed, the image of the pull request stays for up to 14 days. The image store and the account of the build job
+  stay when previews are turned off; they cost next to nothing and may be deleted by hand.
 - It costs about **$0.02 an hour, $0.40 a day** while nobody uses it: one `db-f1-micro` database with 10 GB; Cloud Run costs
   nothing when idle. This is an estimate from us-central1 list prices; check it against current prices.
 
@@ -626,9 +630,10 @@ build its own, oldest first, while there are places, and posts each on its pull 
 
 - A version whose deploy failed is not tried again; a new commit is. A preview that reached its age comes back only with a new
   commit. With previews off, `sync` only removes.
-- When GitHub does not give the whole list of open pull requests, it stops and removes nothing. `preview sweep` still removes
-  by age.
+- When GitHub does not give the whole list of open pull requests, it stops and removes nothing, and it asks about each pull
+  request before it removes its preview. `preview sweep` still removes by age. A repository other than the CI/CD job's is refused.
 - It exits 1 when a preview could not be made or removed, or its deploy failed.
+- On a machine without the earlier records it applies and deploys what exists once more; on a factory the portal has them.
 - Run one at a time for a product. Creating a preview takes about 10 to 15 minutes.
 
 **What works now, and what remains.** `preview config`, `up`, `down`, `list`, `sweep` and `sync` work on the local fake (not

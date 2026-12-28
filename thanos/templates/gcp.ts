@@ -24,6 +24,8 @@ export function gcpTerraform(env: EnvironmentRecord, opts: { deletable?: boolean
   const main = env.mainConnector;
   const dbName = main ? `${p.slice(0, 80)}-db-\${random_id.db.hex}` : `${p}-db`.slice(0, 98);
   const connectorId = main ? `"projects/${env.account}/locations/${env.region}/connectors/${main}"` : 'google_vpc_access_connector.connector.id';
+  // A user that owns tables cannot be deleted; both go with the preview's database server.
+  const withInstance = main ? '\n  deletion_policy = "ABANDON"' : '';
   const apis = APIS.map((a) => `resource "google_project_service" "${a}" {
   project            = "${env.account}"
   service            = "${a}.googleapis.com"
@@ -93,7 +95,9 @@ resource "google_sql_database_instance" "db" {
   deletion_protection = ${guarded}
   depends_on          = [${main ? '' : 'google_service_networking_connection.private_services, '}google_project_service.sqladmin]
   settings {
-    tier = "db-f1-micro"${protect ? `
+    # Said, because PostgreSQL 16 otherwise gets Enterprise Plus, which costs more and does not have this small machine.
+    edition = "ENTERPRISE"
+    tier    = "db-f1-micro"${protect ? `
     deletion_protection_enabled = ${guarded}` : ''}
     ip_configuration {
       ipv4_enabled    = false
@@ -110,7 +114,7 @@ resource "google_sql_database_instance" "db" {
 
 resource "google_sql_database" "app" {
   name     = "app"
-  instance = google_sql_database_instance.db.name
+  instance = google_sql_database_instance.db.name${withInstance}
 }
 
 resource "random_password" "db" {
@@ -121,7 +125,7 @@ resource "random_password" "db" {
 resource "google_sql_user" "app" {
   name     = "app"
   instance = google_sql_database_instance.db.name
-  password = random_password.db.result
+  password = random_password.db.result${withInstance}
 }
 
 resource "google_secret_manager_secret" "db_password" {
@@ -151,7 +155,12 @@ resource "google_secret_manager_secret_iam_member" "app" {
 resource "google_project_iam_member" "app_cloudsql" {
   project = "${env.account}"
   role    = "roles/cloudsql.client"
-  member  = "serviceAccount:\${google_service_account.app.email}"
+  member  = "serviceAccount:\${google_service_account.app.email}"${main ? `
+  # It runs code nobody has approved: this database only, not the others of the project.
+  condition {
+    title      = "own-database"
+    expression = "resource.type == 'sqladmin.googleapis.com/Instance' && resource.name == 'projects/${env.account}/instances/\${google_sql_database_instance.db.name}'"
+  }` : ''}
 }
 
 # Deploy records: the fleet state directory the CI/CD deploy reads and writes.

@@ -145,7 +145,10 @@ export async function openPulls(repo: string, env: NodeJS.ProcessEnv = process.e
   for (let page = 1; ; page++) {
     const r = await gh(apiBase(env), auth.token, 'GET', `/repos/${repo}/pulls?state=open&sort=created&direction=asc&per_page=100&page=${page}`);
     if (r.status !== 200 || !Array.isArray(r.body)) throw new Error(`the open pull requests could not be listed (HTTP ${r.status})`);
-    for (const p of r.body as Array<{ number?: number; head?: { sha?: string } }>) if (Number.isInteger(p.number) && /^[0-9a-f]{40}$/.test(p.head?.sha ?? '')) out.push({ pr: p.number!, sha: p.head!.sha! });
+    for (const p of r.body as Array<{ number?: number; head?: { sha?: string } }>) {
+      if (!Number.isInteger(p.number) || !/^[0-9a-f]{40}$/.test(p.head?.sha ?? '')) throw new Error('the open pull requests could not be listed: one has no number or head commit');
+      out.push({ pr: p.number!, sha: p.head!.sha! });
+    }
     if (r.body.length < 100) return out;
   }
 }

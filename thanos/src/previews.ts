@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { openPulls, pullMovedOn } from './pr-post.ts';
 import { pullImage } from './cicd.ts';
-import { cicdNames } from './cicd-job.ts';
+import { cicdNames, readCicdJob } from './cicd-job.ts';
 import { credentialChildEnv, resolveCredentialAsync } from './credentials.ts';
 import { deployInTurn } from './deploy-in-turn.ts';
 import { run, type Exec } from './exec.ts';
@@ -124,13 +124,11 @@ async function pullBuildImage(env: EnvironmentRecord, pr: number, sha: string, e
     const digest = x.results?.images?.find((i) => i.name === `${image}:${sha}`)?.digest;
     if (digest && /^sha256:[0-9a-f]{64}$/.test(digest)) return `${image}@${digest}`;
   }
-  throw new NotBuilt(`there is no finished build of ${sha.slice(0, 12)} for pull request #${pr} yet`);
+  throw new NotNow(`there is no finished build of ${sha.slice(0, 12)} for pull request #${pr} yet`);
 }
 
-/** The version cannot get a preview yet because it is not built; nothing is wrong. */
-class NotBuilt extends Error {}
-/** Every place is taken. */
-class NoPlace extends Error {}
+/** The version gets no preview now, and nothing is wrong: it is not built yet, every place is taken, or it is not wanted any more. */
+class NotNow extends Error {}
 
 /** The image the deploy job stored for this commit (section 4a), by digest. Only that job can write to the image store. */
 async function storedImage(env: EnvironmentRecord, sha: string, exec: Exec): Promise<string> {
@@ -139,7 +137,7 @@ async function storedImage(env: EnvironmentRecord, sha: string, exec: Exec): Pro
   const r = await exec('aws', ['ecr', 'describe-images', '--repository-name', repo, '--image-ids', 'imageTag=' + sha, '--region', env.region, '--output', 'json', ...c.args], { env: credentialChildEnv(c) });
   let digest: string | undefined;
   try { digest = (JSON.parse(r.stdout) as { imageDetails?: Array<{ imageDigest?: string }> }).imageDetails?.[0]?.imageDigest; } catch { /* reported below */ }
-  if (r.code !== 0 || !digest) throw new NotBuilt(`there is no checked build of ${sha.slice(0, 12)} in the image store of ${env.product} yet`);
+  if (r.code !== 0 || !digest) throw new NotNow(`there is no checked build of ${sha.slice(0, 12)} in the image store of ${env.product} yet`);
   return `${env.account}.dkr.ecr.${env.region}.amazonaws.com/${repo}@${digest}`;
 }
 
@@ -155,6 +153,10 @@ export async function previewUp(input: PreviewUpInput, exec: Exec = run): Promis
   if (!infraUsable(await readInfra(stateDir, env.product, env.environment))) throw new Error(`the main environment ${env.product}/${env.environment} is not created; previews are counted there`);
   const image = env.cloud === 'local' ? undefined : input.image ?? await (env.cloud === 'aws' ? storedImage(env, sha, exec) : pullBuildImage(env, pr, sha, exec));
 
+  // Asked before anything is made, which takes a while and costs money.
+  const why = await input.superseded?.();
+  if (why) throw new NotNow(why);
+
   const full = async () => {
     const list = await listPreviews(stateDir, env, exec);
     return !list.some((p) => p.pr === pr) && list.length >= settings.max;
@@ -162,7 +164,7 @@ export async function previewUp(input: PreviewUpInput, exec: Exec = run): Promis
   if (await full()) await previewSweep({ stateDir, env, allowRealCloud }, exec);
   await changeList(stateDir, env, exec, (now) => {
     if (now.some((p) => p.pr === pr)) return now.map((p) => (p.pr === pr ? { ...p, sha } : p));
-    if (now.length >= settings.max) throw new NoPlace(`${now.length} of ${settings.max} previews of ${env.product} exist (${now.map((p) => '#' + p.pr).join(', ')}); remove one with thanos preview down, or test ${'#' + pr} in the main environment`);
+    if (now.length >= settings.max) throw new NotNow(`${now.length} of ${settings.max} previews of ${env.product} exist (${now.map((p) => '#' + p.pr).join(', ')}); remove one with thanos preview down, or test ${'#' + pr} in the main environment`);
     const at = Date.now();
     return [...now, { pr, environment: preview.environment, sha, createdAt: new Date(at).toISOString(), expiresAt: new Date(at + settings.maxAgeHours * 3_600_000).toISOString() }];
   });
@@ -172,7 +174,7 @@ export async function previewUp(input: PreviewUpInput, exec: Exec = run): Promis
   // A turn in the preview's own environment keeps two commits of one pull request from deploying at once.
   const r = await deployInTurn({ stateDir, env: preview, sha, pr, buildDir: input.buildDir, image, allowRealCloud }, { waitMinutes: 60, testMinutes: 60, superseded: input.superseded }, exec);
   if ('record' in r) return r.record;
-  throw new Error('not deployed: ' + r.reason);
+  throw new (r.notDeployed === 'superseded' ? NotNow : Error)('not deployed: ' + r.reason);
 }
 
 export async function previewDown(input: PreviewInput, exec: Exec = run, aged?: { pr: number; sha: string }): Promise<void> {
@@ -202,11 +204,16 @@ export interface SyncResult extends SweepResult { created: DeploymentRecord[]; w
  * their age, then give each open pull request that has a finished build its own, oldest first, while there are places.
  * Running it again changes nothing. A version whose deploy failed is not tried again; a new commit is.
  */
-export async function previewSync(input: Omit<PreviewInput, 'pr'> & { repo: string; pulls?: typeof openPulls }, exec: Exec = run): Promise<SyncResult> {
+export async function previewSync(input: Omit<PreviewInput, 'pr'> & { repo: string; pulls?: typeof openPulls; closed?: (pr: number, sha: string) => Promise<boolean>; movedOn?: typeof pullMovedOn }, exec: Exec = run): Promise<SyncResult> {
   const { stateDir, env, allowRealCloud, repo } = input;
+  if (env.cloud === 'local') throw new Error('preview sync is for AWS and Google Cloud; nothing builds pull requests for the local fake');
+  const job = await readCicdJob(stateDir, env.product);
+  if (job?.repo && job.repo.toLowerCase() !== repo.toLowerCase()) throw new Error(`the CI/CD job of ${env.product} builds ${job.repo}, not ${repo}; nothing was changed`);
   const pulls = await (input.pulls ?? openPulls)(repo);
   const open = new Map(pulls.map((p) => [p.pr, p.sha]));
-  const out: SyncResult = { ...await previewSweep({ stateDir, env, allowRealCloud, isClosed: async (pr) => !open.has(pr) }, exec), created: [], waiting: [] };
+  // A list read in pages can miss one, so GitHub is asked about each before it is removed.
+  const closed = input.closed ?? pullClosed(repo);
+  const out: SyncResult = { ...await previewSweep({ stateDir, env, allowRealCloud, isClosed: async (pr, sha) => !open.has(pr) && closed(pr, sha) }, exec), created: [], waiting: [] };
   // Off means no new ones; what exists still goes at its time.
   if (!(await previewSettings(stateDir, env.product)).enabled) return out;
   const store = await listStore(stateDir, env, exec);
@@ -215,15 +222,16 @@ export async function previewSync(input: Omit<PreviewInput, 'pr'> & { repo: stri
   for (const { pr, sha } of pulls) {
     const has = now?.previews.find((p) => p.pr === pr);
     const last = await readDeployment(stateDir, env.product, 'pr-' + pr);
-    if (has?.sha === sha && last?.sha === sha) continue;
+    const whole = (await readInfra(stateDir, env.product, 'pr-' + pr))?.status === 'ready';
+    if (has?.sha === sha && last?.sha === sha && whole) continue;
     if (out.failed.some((f) => f.pr === pr)) continue;
     if (now?.aged?.some((a) => a.pr === pr && a.sha === sha)) { out.waiting.push({ pr, reason: 'its preview reached its age; a new commit gets another one' }); continue; }
     try {
-      const r = await previewUp({ stateDir, env, pr, sha, allowRealCloud, superseded: () => pullMovedOn(repo, pr, sha) }, exec);
+      const r = await previewUp({ stateDir, env, pr, sha, allowRealCloud, superseded: () => (input.movedOn ?? pullMovedOn)(repo, pr, sha) }, exec);
       out.created.push(r);
       if (!out.kept.includes(pr)) out.kept.push(pr);
     } catch (e) {
-      if (e instanceof NotBuilt || e instanceof NoPlace) out.waiting.push({ pr, reason: e.message });
+      if (e instanceof NotNow) out.waiting.push({ pr, reason: e.message });
       else out.failed.push({ pr, reason: (e as Error).message });
     }
   }
