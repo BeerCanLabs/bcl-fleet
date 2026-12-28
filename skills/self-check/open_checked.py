@@ -262,8 +262,16 @@ def _git(where: Path, *args: str, more: dict | None = None) -> str:
 class Checkout:
     """A working copy on this machine."""
 
+    fresh = False
+
     def __init__(self, where: Path):
         self.where = where
+
+    def start(self, commit: str) -> None:
+        """The checks run in the working copy itself."""
+
+    def end(self) -> None:
+        """Nothing was made."""
 
     @property
     def isolated(self) -> bool:
@@ -437,6 +445,8 @@ def _result(w: dict, names: list[str], failed: list[dict]) -> str:
     else:
         said = [f"Cody's check passed on `{w['head']}`: {', '.join(names)}."]
     lines = ["## Self-check", "", *said, "", f"Tests: `{one_line(' '.join(w['test_command'])).replace('`', '')}` ({whose})."]
+    if w["place"].fresh:
+        lines += ["They ran in a new copy of this commit, with the packages that were installed in the workspace."]
     if rows:
         lines += ["Cody named the check of each criterion; read whether it proves it.", "", "| Criterion | Result | Check or evidence |", "|---|---|---|", *rows]
     if w["ignored"]:
@@ -568,11 +578,16 @@ def run(repo, story, branch, checkout, title, body, test_command, criteria, seco
          "criteria": asked, "evidence": {c["id"]: c for c in criteria}, "shown": []}
 
     failed = []
-    for name in names:
-        wrong = CHECKS[name](w)
-        failed += [{"check": name, "problem": p[:4000]} for p in wrong]
-        if wrong and name == "pushed":
-            break  # What would be tested is not what would be reviewed.
+    try:
+        for name in names:
+            wrong = CHECKS[name](w)
+            failed += [{"check": name, "problem": p[:4000]} for p in wrong]
+            if wrong and name == "pushed":
+                break  # What would be tested is not what would be reviewed.
+            if name == "pushed":
+                place.start(head)
+    finally:
+        place.end()
     # Tests may take long and may write files: the result is for this commit only.
     if not failed and _pushed({**w, "local": place.head(), "head": _head(repo, branch)}):
         failed = [{"check": "pushed", "problem": MOVED}]

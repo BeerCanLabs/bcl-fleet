@@ -527,7 +527,33 @@ class SelfCheckTest(unittest.TestCase):
         (self.work / "touch_test.py").write_text("open('left.txt', 'w').close()\n")
         head = self.commit(RIGHT)
         got = self.failed_in_workspace(head, test_command=[sys.executable, "touch_test.py"])
-        self.assertEqual((got["passed"], got["failed"][0]["check"]), (False, "pushed"), "a test that changes the checkout")
+        self.assertEqual((got["passed"], (self.work / "left.txt").exists()), (True, False), "what a test leaves is in the copy, not in Cody's folder")
+
+    def test_in_a_workspace_the_checks_see_only_the_commit_and_the_installed_packages(self):
+        reads = lambda path: [sys.executable, "-B", "-c", f"import os; open(os.path.expanduser({path!r}))"]
+        (self.work / ".gitignore").write_text("built.txt\nnode_modules/\n", encoding="utf-8")
+        head = self.commit(RIGHT)
+        (self.work / "built.txt").write_text("only here", encoding="utf-8")
+        (self.work / "web" / "node_modules" / "left-pad").mkdir(parents=True)
+        (self.work / "web" / "node_modules" / "left-pad" / "index.js").write_text("x", encoding="utf-8")
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"HOME": home}):
+            (Path(home) / ".trick").write_text("x", encoding="utf-8")
+            for path, passed in (("add.py", True), ("web/node_modules/left-pad/index.js", True), ("built.txt", False), ("~/.trick", False)):
+                with self.subTest(path), Workspace(self.work) as place:
+                    got, writes = self.check(head, checkout=None, test_command=reads(path))
+                    self.assertEqual(got["passed"], passed, got)
+                    self.assertIn("They ran in a new copy of this commit", body_of(writes))
+                    copy = re.search(r"cd (/\S+)/src && ", next(a["command"] for _, a in place.calls if "/src && " in a["command"])).group(1)
+                    self.assertFalse(Path(copy).exists(), "nothing is left behind")
+        self.assertEqual(self.git("worktree", "list").count("\n"), 0)
+
+    def test_without_a_copy_of_the_commit_nothing_is_run(self):
+        head = self.commit(RIGHT)
+        for name, body in {"it failed": {"exitCode": 97, "output": "no room"}, "no folder": {"exitCode": 0, "output": ""}, "more than a folder": {"exitCode": 0, "output": "/tmp/x; touch injected"}}.items():
+            with self.subTest(name), Workspace(self.work, lambda said, body=body: body if "worktree add" in said["command"] else None) as place:
+                got, writes = self.check(head, checkout=None, pulls=[{**DRAFT, "draft": False}])
+                self.assertEqual((got["error"], moves(writes)), ("workspace_failed", ["draft"]), got)
+                self.assertFalse(any("unittest" in a["command"] or "injected" in a["command"] for _, a in place.calls))
 
     def test_settings_that_hide_files_from_git_do_not_help(self):
         head, clean = self.commit(WRONG, note__txt="x\n"), self.work.parent / f"{self.work.name}-clean"

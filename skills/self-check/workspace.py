@@ -5,6 +5,7 @@ Everything about the factory's side is here, in one place. `runtime.workspace` i
 """
 from __future__ import annotations
 
+import re
 import shlex
 
 from fleet_github import GateReadError, rec, text
@@ -63,13 +64,46 @@ def name_of(line: str) -> str:
     return line.split("\t", 1)[-1].split("=", 1)[0]
 
 
+#: Installed packages. They are not in the commit, and a new copy without them could run no test.
+PACKAGES = ("node_modules", ".venv", "venv")
+#: Makes the new copy in $d: the commit, an empty home folder, and the packages that were installed beside the checkout.
+COPY = """d=$(mktemp -d) || exit 97
+mkdir "$d/home" && {git} worktree add --quiet --detach "$d/src" {commit} >&2 || exit 97
+[ "$({git} -C "$d/src" rev-parse HEAD)" = {commit} ] || exit 97
+if [ -f "$d/src/.gitmodules" ]; then {git} -C "$d/src" submodule --quiet update --init --recursive >&2 || exit 97; fi
+find . -name .git -prune -o -type d '(' {names} ')' -prune -print | while IFS= read -r p; do
+  [ -e "$d/src/$p" ] || {{ mkdir -p "$d/src/$(dirname "$p")" && cp -al "$p" "$d/src/$p" 2>/dev/null || cp -a "$p" "$d/src/$p"; }} || exit 97
+done || exit 97
+printf '%s\n' "$d"
+"""
+
+
 class Workspace:
-    """Where the checks run. The code under test runs as another user, in an environment without the run token."""
+    """Where the checks run: in a new copy of the pushed commit with a home folder of its own, never in the folder the agent
+    worked in, because the commands of a run share that one. They run as another user, without the run token."""
 
     isolated = True
+    fresh = True
 
     def __init__(self, repo: str):
-        self.repo = repo
+        self.repo, self.copy = repo, ""
+
+    def start(self, commit: str) -> None:
+        git = shlex.join(["env", *(f"{k}={v}" for k, v in GIT_ENV.items()), "git", *GIT_SAFE, *GIT_NO_HOME])
+        names = " -o ".join(f"-name {n}" for n in PACKAGES)
+        done = self._shell(COPY.format(git=git, commit=shlex.quote(commit), names=names), MOST_SECONDS)
+        where = done["output"].strip().splitlines()[-1:] or [""]
+        if not done["passed"] or not re.fullmatch(r"/[A-Za-z0-9._/-]+", where[0]):
+            raise GateReadError("workspace_failed", f"The workspace could not make a new copy of the commit for the checks: {done['output'][-500:].strip() or 'it said nothing'}")
+        self.copy = where[0]
+
+    def end(self) -> None:
+        if self.copy:
+            try:
+                self._shell(f"git worktree remove --force {self.copy}/src; rm -rf {self.copy}", 300)
+            except GateReadError:
+                pass  # The workspace ends with the run, and takes the copy with it.
+            self.copy = ""
 
     def _shell(self, command: str, seconds: float) -> dict:
         seconds = min(max(1, int(seconds)), MOST_SECONDS)
@@ -81,7 +115,9 @@ class Workspace:
         return {"passed": code == 0 and not stopped, "stopped": stopped, "seconds": seconds, "output": text(said.get("output"))}
 
     def run(self, command: list[str], seconds: float) -> dict:
-        return self._shell(shlex.join(command), seconds)
+        if not self.copy:
+            raise GateReadError("workspace_failed", "There is no copy of the commit to check.")
+        return self._shell(f"cd {self.copy}/src && export HOME={self.copy}/home && {shlex.join(command)}", seconds)
 
     def git(self, *args: str, then: str = "", new_index: bool = False) -> str:
         """`then` makes long output short in the workspace: its answers are cut in the middle, and a cut could hide a line."""
@@ -110,5 +146,5 @@ class Workspace:
         return self.git("rev-parse", "HEAD").strip()
 
     def ignored(self) -> list[str]:
-        found = self.git("status", "--porcelain", "--ignored", "--untracked-files=normal", then="grep '^!! ' | grep -vE '(node_modules|__pycache__|\\.venv|venv)/$' | head -n 20")
-        return [line[3:] for line in found.splitlines() if line]
+        """None of them reaches the checks: the new copy has the commit's files and the packages only."""
+        return []
