@@ -1037,6 +1037,13 @@ repo and at 300 fleet repos. The reference budget and the test that checks it li
 Per-team run queues and isolation are a separate concern. A harness may still list registered products when an
 operator asks for a fleet inventory; that path is not on a pull-request, story, or product event.
 
+## severity-rubric.md: A blocker found late in an epic [owner]
+
+The same holds for an epic (decided by Dale Sackrider, December 28, 2026). A blocker found late, in a section that did not change,
+sends the epic back to Archie, and Rev reviews the new text. It is one of the epic's failed attempts, so this ends at
+`max_retry_loops`. On the last attempt the jury votes on it, and only a kept one holds the epic for a person. The accept comment is for
+pull requests only.
+
 ## small-work.md: Ad hoc small work [agent]
 
 A single-story request against one repo can enter the fleet without a planned batch of work. It goes through

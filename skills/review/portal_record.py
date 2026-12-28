@@ -18,6 +18,16 @@ OUTCOMES = ("pass_to_approval", "send_back", "review_error", "needs_human", "not
 _RECORD_LIKE = re.compile(r"<!--[ \t\n\r\f\v]*fleet-epic-verdict", re.IGNORECASE)
 
 
+def the_verdict(records: list[dict]) -> dict:
+    """The last of these records, oldest first. Two runs can end the same round within a second; then what one of them sent back stands,
+    also when the other let it pass and came last. An empty dict when there is none."""
+    last = records[-1] if records else {}
+    if last.get("outcome") == "pass_to_approval":
+        same = [r for r in records if (r["text_sha256"], r.get("round")) == (last["text_sha256"], last.get("round")) and r["outcome"] in ("send_back", "needs_human")]
+        return same[-1] if same else last
+    return last
+
+
 def _posted_record(repo: str, epic: int) -> tuple[dict, bool]:
     """The record of Rev's latest round on the epic, and whether the epic still has the text that was reviewed."""
     issue = rec(read(f"/repos/{repo}/issues/{epic}"))
@@ -34,6 +44,7 @@ def _posted_record(repo: str, epic: int) -> tuple[dict, bool]:
         raise GateReadError("epic_record_unreadable", "The epic review was not recorded: the latest report on the epic does not end with exactly one readable record. Post the report of tally_epic_votes unchanged.")
     if found["epic"] != epic:
         raise GateReadError("epic_record_mismatch", "The epic review was not recorded: the latest report on the epic is about another epic.")
+    found = the_verdict([r for r in map(parse_epic_verdict, posted) if r and r["epic"] == epic]) or found
     try:
         current = hash_epic_text(text(issue.get("body"))) == found["text_sha256"]
     except UnicodeEncodeError:

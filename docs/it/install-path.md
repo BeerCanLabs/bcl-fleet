@@ -565,8 +565,7 @@ tried on a running factory). So, whatever is set up:
 | Cody | build, test or push code, or open a pull request, on a factory without workspaces (above) | a factory with workspaces |
 | Tessa | run browser or load checks | the workspace or a connector for CI jobs |
 | Thanos | run the deploy commands, creating the CI/CD job included, or read a build log. A person creates the job; it then deploys without the agent | a connector for CI jobs |
-| Rev | post the report on an epic | a tool for it in the fleet's skills |
-| Cody | leave the rethink note on a story | the same |
+| Cody | leave the rethink note on a story | a tool for it in the fleet's skills |
 | Tessa, Thanos | write comments, statuses or tickets on GitHub | the same |
 
 Until then people do these steps. **Rev reviews and approves, and Flo merges, with tools of their own** (`review_run_round`,

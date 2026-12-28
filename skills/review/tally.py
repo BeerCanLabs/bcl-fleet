@@ -113,10 +113,11 @@ def _merge_reviews(arguments: dict) -> dict:
     late = []
     if late_needs_vote(_config(arguments.get("config")), _int(arguments.get("prior_send_backs", 0), "prior_send_backs", 0)):
         # On the last attempt the late blockers are on the same ballot, so only the jury can close the pull request.
-        # Without a head it is an epic round, where late blockers are never voted on.
         prior, accepted = _late(arguments, 1)
         if is_sha(arguments.get("head_sha")):
             late = late_as_kept(late_list(reviews, arguments["head_sha"], prior, accepted))
+        elif isinstance(arguments.get("text_sha256"), str):  # an epic
+            late = late_as_kept(late_list(reviews, arguments["text_sha256"]))
     ballot = [*merged, *late]
     return {
         "voter_list": voter_list(ballot) if needs_vote(ballot) else [],
@@ -190,7 +191,8 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
     head = {**head, "config_version": _int(arguments.get("config_version", 0), "config_version", 0)}
     ballots_in = _panel(arguments.get("ballots") or [], "voter", VOTER, head_sha)
 
-    every_late = late_list(reviews, head_sha, *late) if late is not None else []
+    # An epic round has no list from before: what was found late went back to Archie with the kept findings.
+    every_late = late_list(reviews, head_sha, *late) if late is not None else late_list(reviews, head["text_sha256"])
 
     def answer(outcome: str, kind: str, send_backs: int, *rest, reason=None) -> dict:
         """The result, always with a report that can be posted: the jurors were paid, so the round has to leave a record."""
@@ -205,7 +207,7 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
         whole = every_late
         for most in (100, 0):
             every_late = [{**{k: v for k, v in f.items() if k not in ("suggested_fix", "rule", "change", "safe_placeholder")}, "finding": _cut(f["finding"], most)} for f in whole]
-            result = written("review_error", "error", prior + 1, reason="The round found more than one report can hold. Split the pull request.", short=True)
+            result = written("review_error", "error", prior + 1, reason="The round found more than one report can hold. Split what is reviewed.", short=True)
             if fits(result):
                 break
         return result
@@ -218,8 +220,10 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
         cut = lambda said, most: _cut(said, most) if short else said
         kept_full = [{**k, **{t: cut(m[t], most) for t, most in (("finding", 250), ("suggested_fix", 100)) if t in m}} for k, m in zip(brief(kept), kept)]
         if late is None:
-            text = write(done, reviews, list(merged), list(ballots), reason)
-            return {"outcome": outcome, "kind": kind, "send_backs": send_backs, "kept": kept_full, "open_questions": brief(questions),
+            # Earlier questions are only shown: an epic round has no rule on contradictions.
+            carried = carried_questions(_earlier({"prior_open_questions": arguments.get("prior_open_questions")}, 1)[1], list(merged))
+            text = write(done, reviews, list(merged), list(ballots), reason, carried)
+            return {"outcome": outcome, "kind": kind, "send_backs": send_backs, "kept": kept_full, "open_questions": [{**q, "finding": cut(m["finding"], 250)} for q, m in zip(brief(questions), questions)] + carried,
                     "late_blockers": sum(len(r["late_blockers"]) for r in reviews), "report": text, **why}
         carried = carried_questions(earlier[1], list(merged))
         # One that the tally made an owner question is on that list instead, and holds nothing (process/review-loop.md).
@@ -322,9 +326,9 @@ def tools() -> list[dict]:
         },
         {
             "name": "tally_merge_reviews",
-            "description": "Merges the pass 1 juror reviews into one list without adding or dropping a finding. Give the returned voter_list to the pass 2 voters: it names no juror. An empty voter_list means no vote: nothing was found, or only nits. For a pull request also give head_sha, prior_send_backs, prior_late_blockers, accepted_late_blockers and config: on the last attempt the list also holds the late blockers, and it can then hold some when no juror found anything else.",
+            "description": "Merges the pass 1 juror reviews into one list without adding or dropping a finding. Give the returned voter_list to the pass 2 voters: it names no juror. An empty voter_list means no vote: nothing was found, or only nits. For an epic also give text_sha256, prior_send_backs and config; for a pull request head_sha, prior_send_backs, prior_late_blockers, accepted_late_blockers and config: on the last attempt the list also holds the late blockers, and it can then hold some when no juror found anything else.",
             "parameters": {"type": "object", "properties": {"reviews": REVIEWS, "groups": GROUPS, "changed_files": {"type": "array", "items": {"type": "string"}},
-                                                                 "head_sha": {"type": "string"}, "prior_send_backs": PRIOR, "prior_late_blockers": {"type": "array", "items": {"type": "object"}},
+                                                                 "head_sha": {"type": "string"}, "text_sha256": {"type": "string"}, "prior_send_backs": PRIOR, "prior_late_blockers": {"type": "array", "items": {"type": "object"}},
                                                                  "accepted_late_blockers": {"type": "array", "items": {"type": "string"}}, "config": CONFIG}, "required": ["reviews"]},
             "handler": lambda a, c: _answer(_merge_reviews, a),
         },
@@ -369,6 +373,7 @@ def tools() -> list[dict]:
                     "reviews": REVIEWS,
                     "groups": GROUPS,
                     "ballots": BALLOTS,
+                    "prior_open_questions": {"type": "array", "items": {"type": "object"}, "description": "The open_questions of the last round that the owner has not answered. The report lists them again."},
                     "config": CONFIG,
                 },
                 "required": ["epic", "round", "reviews"],

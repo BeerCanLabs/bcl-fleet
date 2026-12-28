@@ -7,7 +7,7 @@ const CODY = 'Cody cannot build, test or push code, or open a pull request';
 const CANNOT = [
   'Tessa cannot run browser or load checks',
   'Thanos cannot run the deploy commands or read a build log, so a person creates the CI/CD job that deploys',
-  'Rev has no tool yet for the report on an epic, and Tessa and Thanos none for comments, statuses or tickets on GitHub',
+  'Tessa and Thanos have no tool yet for comments, statuses or tickets on GitHub',
 ];
 
 export const AGENT_WORK_LABEL = 'Agents do all of their work on the factory';

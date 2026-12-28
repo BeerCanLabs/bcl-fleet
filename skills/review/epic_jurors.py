@@ -130,7 +130,7 @@ def _sha_now(repo: str, epic: int) -> str | None:
     return None
 
 
-def run(repo, epic, stage="review", map_text="", previous_text=None, previous_map_text=None, previous_kept=None, voter_list=None, text_sha256=None, config=None) -> dict:
+def run(repo, epic, stage="review", map_text="", previous_text=None, previous_map_text=None, previous_kept=None, voter_list=None, text_sha256=None, config=None, changed=None) -> dict:
     """Pass 1 (`review`) or pass 2 (`vote`) of a round on an epic. Nothing is started until every check that can refuse it has passed."""
     if stage not in ("review", "vote") or not isinstance(repo, str) or not REPO.fullmatch(repo) or not is_int(epic) or epic < 1 or not isinstance(map_text, str):
         raise GateReadError("input_invalid", "repo must be owner/name, epic a number, stage review or vote and map_text text")
@@ -165,7 +165,8 @@ def run(repo, epic, stage="review", map_text="", previous_text=None, previous_ma
             raise GateReadError("input_invalid", "previous_kept must be the kept list of tally_epic_votes with the finding's text: a juror cannot check a finding without it")
         # Without the text and the map that were reviewed last, every section counts as changed: more, never fewer.
         known = isinstance(previous_text, str) and last is not None and _hash(previous_text) == last["text_sha256"] and (not map_text.strip() or previous_map_text == map_text)
-        changed = changed_sections(previous_text, said) if known else names_of
+        # epic_round.py knows the changed sections from the last report.
+        changed = [n for n in names_of if n in changed] if last and isinstance(changed, list) else changed_sections(previous_text, said) if known else names_of
         given.update(round=round_no, previous_kept=kept, changed=changed)
         about.update(round=round_no, **({"changed_sections": changed} if last else {}))
 

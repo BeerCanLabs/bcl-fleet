@@ -8,6 +8,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 
@@ -62,7 +63,14 @@ def plain_text(said: str) -> str:
 def comment(repo: str, number: int, said: str) -> dict:
     """Posts one comment on an issue or pull request. When the answer is lost it looks whether the comment is there."""
     check_text(said)
-    known = {c.get("id") for c in read_all(f"/repos/{repo}/issues/{int(number)}/comments")}
+    for wait in (1, 3, None):
+        try:
+            known = {c.get("id") for c in read_all(f"/repos/{repo}/issues/{int(number)}/comments")}
+            break
+        except GateReadError:
+            if wait is None:
+                raise
+            time.sleep(wait)  # what is said here was often paid for, and nothing is posted yet
     try:
         status, made = send("POST", f"/repos/{repo}/issues/{int(number)}/comments", {"body": said})
     except WriteLost as err:

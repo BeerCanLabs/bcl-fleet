@@ -1448,9 +1448,6 @@ merge gate reads all of this from GitHub. The fleet then goes on by itself: the 
 answers `late_blocker_accepted`, Flo asks Rev again, and Rev counts the same round without it. If Cody has pushed a fix
 by then, Rev reviews that head as usual.
 
-An epic with a late blocker still goes to the team for approval, because a person decides there anyway. The report lists
-it.
-
 ## small-work.md: Ad hoc small work [agent]
 
 A single-story request against one repo can enter the fleet without a planned batch of work. It goes through

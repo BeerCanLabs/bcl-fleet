@@ -26,7 +26,7 @@ export function lateList(reviews: JurorReview[], head_sha: string, prior: PriorL
   const out = new Map<string, LateBlocker>();
   for (const { f, from, id } of found) {
     if (out.has(id)) continue;
-    const said = Object.fromEntries((['suggested_fix', 'rule', 'change', 'safe_placeholder'] as const).filter((k) => f[k] !== undefined).map((k) => [k, f[k]]));
+    const said = Object.fromEntries((['suggested_fix', 'rule', 'change', 'safe_placeholder', 'section'] as const).filter((k) => f[k] !== undefined).map((k) => [k, f[k]]));
     out.set(id, { id, file: f.file, line: f.line, finding: f.finding, ...said, head_sha, raised_by: from, open: !accepted.includes(id) && !dropped.has(id), ...(dropped.has(id) && !accepted.includes(id) ? { dropped: true as const } : {}) });
   }
   return [...out.values()];

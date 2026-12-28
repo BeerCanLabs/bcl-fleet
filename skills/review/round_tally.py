@@ -231,7 +231,7 @@ def late_list(reviews: list[dict], head_sha: str, prior=(), accepted=()) -> list
     dropped = {_prior_id(f) for f in prior if f["head_sha"] == head_sha and f.get("dropped") is True} - set(accepted)
     out: dict[str, dict] = {}
     for f, by, fid in [(f, r["juror"], late_id(f)) for r in reviews for f in r.get("late_blockers") or []] + [(f, "an earlier round", _prior_id(f)) for f in prior if f["head_sha"] == head_sha]:
-        said = {k: f[k] for k in ("suggested_fix", "rule", "change", "safe_placeholder") if f.get(k) is not None}
+        said = {k: f[k] for k in ("suggested_fix", "rule", "change", "safe_placeholder", "section") if f.get(k) is not None}
         out.setdefault(fid, {"id": fid, "file": f["file"], "line": int(f["line"]), "finding": f["finding"], **said, "head_sha": head_sha, "raised_by": by, "open": fid not in accepted and fid not in dropped, **({"dropped": True} if fid in dropped else {})})
     return list(out.values())
 
@@ -255,7 +255,7 @@ def _line(f: dict) -> str:
 PULL_SCOPE = "Scope: previous kept findings and only the lines changed since the last reviewed head."
 EPIC_SCOPE = "Scope: previous kept findings and only the sections changed since the last reviewed text."
 STORY_STOPS = "The story stops here: it reached the limit of failed attempts. A comment from someone on the team starts it again with a fresh count."
-EPIC_STOPS = "The epic is held for a person: it reached the limit of failed attempts."
+EPIC_STOPS = "The epic is held for a person: it reached the limit of failed attempts. A comment from someone on the team starts it again with a fresh count."
 EPIC_OUTCOMES = {"approve": "pass_to_approval", "close_rethink": "needs_human", "send_back": "send_back", "review_error": "review_error"}
 _HANDOFF = {"pass_to_approval": "\n\nPassed to the team for approval.", "send_back": "\n\nSent back to Archie with the surviving findings.",
             "needs_human": "\n\nHeld for a person after the limit of failed attempts."}
@@ -302,7 +302,7 @@ def _body(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dic
         return "\n".join(lines)
     late = [f"- {r['juror']}: {_line(f)}" for r in reviews for f in r.get("late_blockers") or []]
     if late:
-        lines += ["", "### Late blockers", "", "Found on lines this round did not change. Recorded for a person; not voted on and not counted as a send-back.", "", *late]
+        lines += ["", "### Late blockers", "", "Found in sections this round did not change. Each sends the epic back to Archie like a kept finding, without a vote. On the last attempt the jury votes on it, and only a kept one holds the epic for a person.", "", *late]
     return "\n".join(lines)
 
 
@@ -314,7 +314,7 @@ def _counts(head: dict, reviews: list[dict], merged: list[dict], ballots: list[d
         "jurors": [{"id": r["juror"], "pass": 1, "status": r["status"]} for r in reviews],
         "voters": [{"id": b["voter"], "pass": 2, "status": b["status"]} for b in ballots],
         "kept": [{"id": m["id"], "severity": m["severity"], **where(m), "raised_by": m["raised_by"], "kept_by": m["kept_by"]}
-                 for m in merged if not m.get("late") and "open_question" not in m and m.get("kept_by") and m["severity"] in ("blocker", "bug")],
+                 for m in merged if (epic or not m.get("late")) and "open_question" not in m and m.get("kept_by") and m["severity"] in ("blocker", "bug")],
         "notes": sum(1 for m in merged if m["severity"] == "nit"),
         **({"late_blockers": sum(len(r.get("late_blockers") or []) for r in reviews)} if epic else
            {"late_blockers": sum(1 for f in late_all if f["open"]), "late_blocker_ids": [f["id"] for f in late_all if not f.get("dropped")],
@@ -333,13 +333,13 @@ def report(head: dict, reviews: list[dict], merged: list[dict], ballots: list[di
     return with_marker(_body(head, reviews, merged, ballots, reason, PULL_SCOPE, list(late_all), carried), marker)
 
 
-def epic_report(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dict], reason: str | None = None) -> str:
+def epic_report(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dict], reason: str | None = None, carried=()) -> str:
     """An epic round's report, ending in its fleet-epic-verdict record. Twin of runEpicRound in skills/review/src/epic-round.ts.
 
     `head` holds epic and text_sha256 in place of pr and head_sha; its outcome is the tally's.
     """
     outcome = EPIC_OUTCOMES[head["outcome"]]
     marker = format_marker("fleet-epic-verdict", {"v": 1, **{k: head[k] for k in ("epic", "text_sha256", "round", "config_version")}, "outcome": outcome, "kind": head["kind"],
-                                                  **_counts(head, reviews, merged, ballots, True)})
-    body = _body({**head, "head_sha": head["text_sha256"][:40]}, reviews, merged, ballots, reason, EPIC_SCOPE, stops=EPIC_STOPS)
+                                                  **_counts(head, reviews, merged, ballots, True, carried=carried)})
+    body = _body({**head, "head_sha": head["text_sha256"][:40]}, reviews, merged, ballots, reason, EPIC_SCOPE, carried=carried, stops=EPIC_STOPS)
     return with_marker(body + _HANDOFF.get(outcome, ""), marker)
