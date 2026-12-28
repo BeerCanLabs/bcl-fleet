@@ -85,6 +85,8 @@ export function demosOf(data: unknown): MapDemo[] {
   }));
 }
 
+export const mapTitle = (data: unknown): string => normalizeMap(data).title;
+
 /** The team is told by this name; it is the reader. */
 export const YOUR_TEAM = 'your team';
 

@@ -1,0 +1,121 @@
+// /api/demos/:product/:map: what the demos of an approved map have come to, who signs one off, and to whom the team gives
+// that (docs/map-progress.md). It has its own address because somebody outside the team may be named for it, and that
+// person sees nothing else of the product.
+
+import type { TeamMember } from '../registry/product.ts';
+import type { StoryBoard } from '../stories/board.ts';
+import type { ApprovedMap, StoryAnswer } from '../stories/routes.ts';
+import { storyName } from '../stories/plan.ts';
+import { delegationsFor, demosOf, mapProgress, type Delegation, type Signer } from './progress.ts';
+import type { MapProgressStore } from './progress-store.ts';
+
+export interface DemoRequest {
+  method: string;
+  /** The segments after the map. */
+  path: string[];
+  product: { productId: string; name: string; team?: TeamMember[] };
+  map: ApprovedMap | null;
+  who: Signer;
+  body: () => Promise<unknown>;
+}
+
+/** Who may sign off and delegate for the team: anyone on it (the owner's decision, docs/map-progress.md). The only place that says so. */
+export function mayActForTeam(who: Signer, team: TeamMember[] = []): boolean {
+  return who.kind === 'person' && team.some((m) => m.id === who.id);
+}
+
+const same = (a: Signer, b: Signer): boolean => a.kind === b.kind && a.id === b.id;
+const refuse = (status: number, error: string, ...errors: string[]): StoryAnswer => ({ status, body: { error, errors } });
+const text = (v: unknown, max: number): string | null => { const t = typeof v === 'string' ? v.trim() : ''; return t.length <= max ? t : null; };
+const PERSON = /^\S{1,200}$/;
+
+export async function answerDemos(store: MapProgressStore, board: StoryBoard, agents: readonly string[], req: DemoRequest): Promise<StoryAnswer> {
+  const { product, map, who } = req;
+  const id = product.productId;
+  const onTeam = mayActForTeam(who, product.team);
+  const mine = (d: Delegation) => !d.endedAt && d.map === map?.mapId && same(d.to, who);
+  // Flo reads every map, to wake the agent a demo was given to.
+  const reads = req.method === 'GET' && who.kind === 'agent' && who.id === 'flow';
+  // The same answer whether the product, the map or the right to see it is missing.
+  if (!map || !(onTeam || reads || store.get(id).delegations.some(mine))) return refuse(404, 'demos_not_found', 'there is no such map for you');
+  const progress = () => mapProgress(map, board.list(id), store.get(id));
+  const action = req.path.join('/');
+
+  if (req.method === 'GET' && action === '') {
+    const records = store.get(id);
+    const p = progress();
+    const placed = new Set(records.links.map((l) => l.story));
+    return {
+      status: 200,
+      body: {
+        product: { id, name: product.name }, ...p,
+        ...(onTeam ? {
+          not_on_a_map: board.list(id).filter((s) => !placed.has(s.story)).map((s) => ({ story: storyName(s.story), state: s.state })),
+          delegations: records.delegations.filter((d) => d.map === map.mapId && !d.endedAt),
+          agents,
+        } : {}),
+        may_sign: p.demos.filter((d) => d.interactive && (onTeam || delegationsFor(records, map.mapId, d.demo).some((x) => same(x.to, who)))).map((d) => d.demo),
+        on_team: onTeam,
+        history: records.signOffs.filter((x) => x.map === map.mapId),
+      },
+    };
+  }
+  if (req.method !== 'POST') return refuse(404, 'not_found');
+
+  const read = await req.body();
+  const input = (read && typeof read === 'object' && !Array.isArray(read) ? read : {}) as Record<string, unknown>;
+  const demo = demosOf(map.data).find((d) => d.id === input.demo);
+  const invalid = (...errors: string[]) => refuse(400, 'demo_invalid', ...errors);
+  const now = () => progress().demos.find((d) => d.demo === demo?.id);
+  if (action !== 'delegations' && !/^delegations\/[^/]+\/end$/.test(action) && !demo) return invalid('demo must be the id of a demo on this map');
+
+  if (action === 'sign-offs') {
+    const by = delegationsFor(store.get(id), map.mapId, demo!.id).find((d) => same(d.to, who));
+    if (!onTeam && !by) return refuse(403, 'not_delegated', 'the team has not asked you to sign this demo off');
+    const note = text(input.seen, 2_000);
+    if (!note) return invalid('seen must say what you did and saw, in at most 2000 characters');
+    const link = text(input.link ?? '', 500);
+    if (link === null || (link && !/^https:\/\/\S+$/.test(link))) return invalid('link must be an https address');
+    const state = now()!;
+    if (!state.interactive) return refuse(409, 'demo_needs_no_sign_off', 'this demo turns green when its own checks pass');
+    if (state.state === 'done') return { status: 200, body: { demo: state, sign_off: state.signed_off } };
+    if (!state.try_it) return refuse(409, 'demo_not_ready', `this demo is not ready to try: ${state.reason ?? 'its work has not started'}`);
+    const commit = store.get(id).checks.find((c) => c.map === map.mapId && c.demo === demo!.id)?.commit;
+    const made = store.signOff(id, {
+      map: map.mapId, revision: map.revision, demo: demo!.id, kind: 'signed', by: who, note,
+      ...(onTeam ? {} : { delegation: by!.id }), ...(link ? { link } : {}), ...(commit ? { commit } : {}),
+    });
+    return { status: 201, body: { demo: now(), sign_off: made } };
+  }
+
+  // The rest is the team's own.
+  if (!onTeam) return refuse(403, 'team_only', 'only someone on the product team can do this');
+  if (action === 'withdraw') {
+    const note = text(input.reason, 2_000);
+    if (!note) return invalid('reason must say why, in at most 2000 characters');
+    if (!now()!.signed_off) return refuse(409, 'demo_not_signed_off', 'this demo has no sign-off to take back');
+    store.signOff(id, { map: map.mapId, revision: map.revision, demo: demo!.id, kind: 'withdrawn', by: who, note });
+    return { status: 200, body: { demo: now() } };
+  }
+  if (action === 'interaction') {
+    const own = text(input.text ?? '', 2_000);
+    if (own === null) return invalid('text must be at most 2000 characters');
+    store.interaction(id, { map: map.mapId, demo: demo!.id, text: own, by: who.id });
+    return { status: 200, body: { demo: now() } };
+  }
+  if (action === 'delegations') {
+    if (input.demo !== undefined && !demo) return invalid('demo must be the id of a demo on this map, or be left out for every demo');
+    if (demo && !demo.interactive) return refuse(409, 'demo_needs_no_sign_off', 'this demo turns green when its own checks pass');
+    const to = (input.to && typeof input.to === 'object' ? input.to : {}) as Record<string, unknown>;
+    if (to.kind === 'agent' ? !agents.includes(String(to.id)) : to.kind !== 'person' || typeof to.id !== 'string' || !PERSON.test(to.id)) {
+      return invalid(`to must be a person, by the name they sign in with, or an agent: ${agents.join(', ')}`);
+    }
+    return { status: 201, body: { delegation: store.delegate(id, { map: map.mapId, ...(demo ? { demo: demo.id } : {}), to: { kind: to.kind as Signer['kind'], id: to.id as string }, by: who.id }) } };
+  }
+  const end = /^delegations\/([^/]+)\/end$/.exec(action);
+  if (end) {
+    const ended = store.endDelegation(id, map.mapId, end[1]!, who.id);
+    return ended ? { status: 200, body: { delegation: ended } } : refuse(404, 'delegation_not_found');
+  }
+  return refuse(404, 'not_found');
+}

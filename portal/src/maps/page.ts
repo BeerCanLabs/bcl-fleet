@@ -7,6 +7,8 @@ import { holdsDecisionAuthority } from '../approval/authority.ts';
 import type { TeamMember } from '../registry/product.ts';
 import { getCatalogMap, type CatalogMap } from './catalog.ts';
 import { listProductMaps, parentProductInitiative, resolveProductMap } from './resolve.ts';
+import type { MapProgress } from './progress.ts';
+import { progressLine } from './progress-page.ts';
 import { MapLockStore, type MapLock } from './lock.ts';
 import { MapRevisionStore, RevisionError, revisionMap, type MapRevision } from './revisions.ts';
 
@@ -36,12 +38,15 @@ export function mapsIndexPage(opts: {
   actor: string;
   drafts?: DraftStore;
   locks?: MapLockStore;
+  /** What the demos of each approved map have come to. */
+  progress?: Map<string, MapProgress>;
 }): string {
   const maps = listProductMaps(opts.productId, opts.drafts);
   const items = maps.map((m) => {
     const kind = m.map.kind === 'initiative-map' ? 'Initiative map' : 'Epic map';
     const lock = m.map.kind === 'epic-map' ? opts.locks?.get(opts.productId, m.mapId) : null;
-    const status = lock ? ` · locked at revision ${lock.revision}` : '';
+    const progress = opts.progress?.get(m.mapId);
+    const status = lock ? ` · locked at revision ${lock.revision}${progress ? ` · <a href="/ui/demos/${escapeHtml(opts.productId)}/${escapeHtml(m.mapId)}">${escapeHtml(progressLine(progress))}</a>` : ''}` : '';
     return `<li><a href="/ui/products/${escapeHtml(opts.productId)}/maps/${escapeHtml(m.mapId)}">${escapeHtml(m.map.title)}</a> · ${kind}${status}</li>`;
   }).join('');
   return `<!doctype html>

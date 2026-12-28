@@ -147,7 +147,7 @@ import { checkReady } from './quality/ready.ts';
 import { EpicReviewStore } from './quality/epic-reviews.ts';
 import { matchRoute } from './access-policy.ts';
 import { AgentCredentialError, AgentCredentials, agentCredentialsFromEnv } from './agent-credential.ts';
-import { AgentAssertions, AgentAssertionSettingsError, agentAssertionsFromEnv, type FleetAgent } from './agent-assertion.ts';
+import { FLEET_AGENTS, AgentAssertions, AgentAssertionSettingsError, agentAssertionsFromEnv, type FleetAgent } from './agent-assertion.ts';
 import { AgentRecords } from './setup/agent-records.ts';
 import { MapCommentStore, assertCanComment, type CommentTarget } from './maps/comments.ts';
 import { listCatalogMaps, targetExists } from './maps/catalog.ts';
@@ -158,6 +158,10 @@ import { ArchieRevisionStore, publicArchieRevision, revisedEpicFor, revisionPend
 import { revisionPanel } from './maps/revision-panel.ts';
 import { MapLockStore, LockError } from './maps/lock.ts';
 import { goPanel, withGoPanel } from './maps/go-panel.ts';
+import { mapProgress, mapTitle } from './maps/progress.ts';
+import { progressPage, progressPanel } from './maps/progress-page.ts';
+import { answerDemos, mayActForTeam } from './maps/progress-routes.ts';
+import { MapProgressStore } from './maps/progress-store.ts';
 import { resolveProductMap } from './maps/resolve.ts';
 import { holdsDecisionAuthority } from './approval/authority.ts';
 import { classifyApproval } from './approval/count.ts';
@@ -256,6 +260,7 @@ export interface PortalDeps {
   comments?: MapCommentStore;
   revisions?: MapRevisionStore;
   locks?: MapLockStore;
+  mapProgress?: MapProgressStore;
   /** Service credentials the fleet's agents call the portal with. Default: none, so no agent is let in. */
   agentCredentials?: AgentCredentials;
   /** On a portal that runs as a factory add-on: how the factory says which agent is calling. Shared tokens then count for nothing. */
@@ -1226,6 +1231,12 @@ export function createPortal(deps: PortalDeps) {
   const comments = deps.comments ?? new MapCommentStore();
   const revisions = deps.revisions ?? new MapRevisionStore();
   const locks = deps.locks ?? new MapLockStore();
+  const demoRecords = deps.mapProgress ?? new MapProgressStore();
+  /** The product's approved epic maps, each as it was approved. */
+  const approvedMaps = (productId: string) => locks.list(productId).flatMap((l) => {
+    const data = revisions.stored(productId, l.mapId).find((r) => r.revision === l.revision)?.data;
+    return data === undefined ? [] : [{ mapId: l.mapId, revision: l.revision, data }];
+  });
   /** Models and prices for an estimate, read as the person who asks. */
   const estimateSource = (sessionId: string) => {
     if (!factoryUrl) return undefined;
@@ -2220,6 +2231,17 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       }
 
 
+      if (parts[1] === 'demos' && (parts[0] === 'ui' || parts[0] === 'api')) {
+        const product = await deps.registry.get(parts[2] ?? '');
+        const map = product ? approvedMaps(product.productId).find((m) => m.mapId === parts[3]) ?? null : null;
+        const who = session ? { kind: 'person' as const, id: session.principal } : { kind: 'agent' as const, id: String(agent) };
+        const answer = await answerDemos(demoRecords, stories, FLEET_AGENTS, {
+          method: req.method ?? '', path: parts.slice(4), product: product ?? { productId: '', name: '' }, map, who, body: () => body(req),
+        });
+        if (parts[0] === 'api') return send(res, answer.status, answer.body);
+        if (answer.status !== 200) return send(res, answer.status, answer.body);
+        return html(res, 200, progressPage({ productId: product!.productId, productName: product!.name, mapId: map!.mapId, title: mapTitle(map!.data), onTeam: mayActForTeam(who, product!.team) }));
+      }
       if (req.method === 'GET' && parts[0] === 'ui' && parts[1] === 'products' && parts[3] === 'maps') {
         if (!session) {
           return html(res, 401, signInPage(url.pathname));
@@ -2239,6 +2261,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             actor: session.principal,
             drafts,
             locks,
+            progress: new Map(approvedMaps(product.productId).map((m) => [m.mapId, mapProgress(m, stories.list(product.productId), demoRecords.get(product.productId))])),
           }));
         }
         const mapId = parts[4] ?? '';
@@ -2263,11 +2286,13 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           });
           if (!page) return send(res, 404, { error: 'not_found' });
           const latestRevisionRequest = archieRunner ? archieRevisions.latestForMap(product.productId, mapId) : null;
-          const shownPage = latestRevisionRequest ? withGoPanel(page, revisionPanel(latestRevisionRequest)) : page;
+          let shownPage = latestRevisionRequest ? withGoPanel(page, revisionPanel(latestRevisionRequest)) : page;
           const lock = revision === undefined || locks.get(product.productId, mapId)?.revision === revision
             ? locks.get(product.productId, mapId)
             : null;
           if (!lock) return html(res, 200, shownPage);
+          const approvedMap = approvedMaps(product.productId).find((m) => m.mapId === mapId);
+          if (approvedMap) shownPage = withGoPanel(shownPage, progressPanel(product.productId, mapProgress(approvedMap, stories.list(product.productId), demoRecords.get(product.productId))));
           let shownLock = lock;
           if (flowRunner.refreshRun && (lock.flow.runId || lock.flow.state === 'unknown')) {
             const read = flowRunner.refreshRun(lock.flow, { principal: session.principal, sessionId: session.id }).then((fresh) => {
@@ -3256,7 +3281,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         return send(res, 200, { productId: id, version: v.version, ...(notices.length ? { notices } : {}) });
       }
       if (parts[3] === 'stories') {
-        const answer = await answerStories(stories, runCosts, { method: req.method ?? '', path: parts.slice(4), product, config, body: () => body(req), ...(factoryCosts?.on ? { ranFor: async (run: string, story: string) => { await sayRanFor(id, run, { story }); } } : {}) });
+        const answer = await answerStories(stories, runCosts, { method: req.method ?? '', path: parts.slice(4), product, config, body: () => body(req), progress: { store: demoRecords, maps: () => approvedMaps(id) }, ...(factoryCosts?.on ? { ranFor: async (run: string, story: string) => { await sayRanFor(id, run, { story }); } } : {}) });
         return send(res, answer.status, answer.body);
       }
       if (req.method === 'POST' && parts[3] === 'review-rounds') {
@@ -3440,6 +3465,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     comments: new MapCommentStore({ dataDir }),
     revisions: new MapRevisionStore({ dataDir }),
     locks: new MapLockStore({ dataDir }),
+    mapProgress: new MapProgressStore({ dataDir }),
     intake: new ArchieIntakeStore({ dataDir }),
     drafts: new ProductDraftStore(dataDir),
     archieRuns: new ArchieRunStore({ dataDir }),

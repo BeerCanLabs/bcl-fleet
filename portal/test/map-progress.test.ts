@@ -1,0 +1,240 @@
+// What an approved intent map says about each demo, who may sign one off, and what that lets start (docs/map-progress.md).
+// The real portal runs here with people of a team, somebody outside it, and Flo and Tessa as agents.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { AgentCredentials } from '../src/agent-credential.ts';
+import { InMemoryConfigStore } from '../src/config/store.ts';
+import { DraftStore } from '../src/intake/drafts.ts';
+import { MapLockStore } from '../src/maps/lock.ts';
+import type { DemoProgress, MapProgress } from '../src/maps/progress.ts';
+import { MapProgressStore } from '../src/maps/progress-store.ts';
+import { MapRevisionStore } from '../src/maps/revisions.ts';
+import { InMemoryProductRegistry } from '../src/registry/product.ts';
+import { createPortal, unconfiguredInspector } from '../src/server.ts';
+import { FileStoryBoard } from '../src/stories/board.ts';
+import { sessionCookieFor } from './helpers/signed-in.ts';
+
+const COMMIT = 'c'.repeat(40);
+const MAP = 'epic-104';
+type Body = Record<string, any>;
+
+/** d1 only a harness runs; d2 needs d1 and a person; d3 is on its own. */
+function map() {
+  const m = JSON.parse(readFileSync(new URL('../../skills/intent-map/examples/webhook-delivery.json', import.meta.url), 'utf8'));
+  const [d1, d2, d3] = m.demos;
+  const act = (id: string, interactive: boolean, summary: string) => ({
+    id, summary, driver: interactive ? 'human-driven' : 'harness-driven', execution: interactive ? 'INTERACTIVE' : 'DETERMINISTIC', surfaces: [interactive ? 'ui' : 'api'], intervention: interactive ? 'person' : 'none',
+  });
+  d1.actions = [act('send', false, 'POST an event to the API and compare the stored row')];
+  d2.actions = [act('watch', true, 'Open the delivery log and find the retried event')];
+  d3.actions = [act('replay', false, 'POST a replay to the API and compare the stored row')];
+  m.demos = [d1, d2, d3];
+  m.edges = [{ from: 'd1', to: 'd2', label: 'delivers', intent: 'Retries need a delivery that works first' }];
+  return m;
+}
+
+let now = Date.parse('2026-12-28T10:00:00Z');
+const clock = () => new Date((now += 1000)).toISOString();
+
+async function portal(dir = mkdtempSync(join(tmpdir(), 'map-progress-'))) {
+  const drafts = new DraftStore();
+  const registry = new InMemoryProductRegistry();
+  await registry.register({ name: 'Shop', repos: ['acme/shop'], techLead: 'tl.lee', pm: 'pat.po', team: [{ id: 'pat.po', role: 'product_owner' }, { id: 'dev.kim', role: 'developer' }] });
+  drafts.publishFromArchie({ productId: 'shop', sessionId: 's', actor: 'archie', prdTitle: 'PRD', runId: 'r', initiative: null, epics: [{ epicNumber: 104, json: map() }] });
+  const secret = (n: string) => `${n}-test-credential-0123456789abcdef`;
+  const server = createPortal({
+    registry, drafts, configs: new InMemoryConfigStore(), apps: [], inspector: unconfiguredInspector, actor: () => 'tester',
+    stories: new FileStoryBoard(dir, { now: clock }), locks: new MapLockStore({ dataDir: dir }), revisions: new MapRevisionStore({ dataDir: dir }),
+    mapProgress: new MapProgressStore({ dataDir: dir, now: clock }),
+    agentCredentials: new AgentCredentials(['flow', 'tessa', 'rev'].map((a) => `${a}=${secret(a)}`).join('\n')),
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const cookies = new Map<string, string>();
+  const as = async (who: string, method: string, path: string, body?: unknown): Promise<{ status: number; body: Body; text: string }> => {
+    const agent = who.startsWith('agent:') ? who.slice(6) : null;
+    if (!agent && !cookies.has(who)) cookies.set(who, await sessionCookieFor(base, who));
+    const res = await fetch(base + path, {
+      method, headers: { 'content-type': 'application/json', ...(agent ? { authorization: `Bearer ${secret(agent)}` } : { cookie: cookies.get(who)! }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const text = await res.text();
+    let parsed: Body = {};
+    try { parsed = JSON.parse(text) as Body; } catch { /* a page */ }
+    return { status: res.status, body: parsed, text };
+  };
+  const flow = (path: string, body: unknown) => as('agent:flow', 'POST', `/api/products/shop/stories/${path}`, body);
+  const p = {
+    dir, as, flow, close: () => server.close(),
+    demos: (who: string, action: string, body: unknown) => as(who, 'POST', `/api/demos/shop/${MAP}/${action}`, body),
+    see: async (demo: string, who = 'pat.po'): Promise<DemoProgress> => ((await as(who, 'GET', `/api/demos/shop/${MAP}`)).body as unknown as MapProgress).demos.find((d) => d.demo === demo)!,
+    next: async (stories: object[]) => { const r = await flow('next', { phase: 7, stories }); assert.equal(r.status, 200, r.text); return r.body; },
+    done: (story: number) => flow('finish', { story, outcome: 'done' }),
+    check: (demo: string, passed = true) => flow('demo-check', { map: MAP, demo, passed, commit: COMMIT, evidence: 'https://ci.example.test/1' }),
+  };
+  if (!(await as('pat.po', 'GET', '/api/products/shop/maps/epic-104/approve')).body.lock) await as('pat.po', 'POST', `/api/products/shop/maps/${MAP}/approve`, {});
+  return p;
+}
+const at = (demo: string) => ({ map: MAP, demo });
+
+test('a demo goes from not started to green as its story runs, waits, is done and its checks pass; a reopened story takes it back', async () => {
+  const p = await portal();
+  try {
+    assert.equal((await p.see('d1')).state, 'not_started');
+    const next = await p.next([{ story: 11, ...at('d1') }, { story: 12, ...at('d2') }]);
+    assert.deepEqual(next.start, ['11']);
+    assert.deepEqual(next.waiting.map((w: Body) => w.story), ['12'], 'd2 needs d1');
+    assert.match(next.waiting[0].reason, /^waits for the demo ".+", which is not green yet$/);
+    assert.equal((await p.see('d1')).state, 'in_progress');
+    const held = await p.see('d2');
+    assert.deepEqual([held.state, held.waiting_on], ['waiting', 'other work']);
+
+    assert.equal((await p.flow('waiting', { story: 11, on: 'the product owner', reason: 'Which regions count?' })).status, 200);
+    const asked = await p.see('d1');
+    assert.deepEqual([asked.state, asked.waiting_on, asked.reason], ['waiting', 'the product owner', '#11: Which regions count?']);
+    await p.flow('waiting', { story: 11, on: null });
+    assert.equal((await p.see('d1')).state, 'in_progress');
+
+    assert.equal((await p.check('d1')).status, 409, 'its story is not done');
+    assert.deepEqual((await p.done(11)).body.demos_to_check, [{ map: MAP, demo: 'd1' }]);
+    assert.deepEqual([(await p.see('d1')).state, (await p.see('d1')).to_check], ['in_progress', true], 'done stories alone are not green');
+    await p.check('d1', false);
+    assert.match((await p.see('d1')).reason!, /checks failed/);
+    await p.check('d1');
+    assert.equal((await p.see('d1')).state, 'done', 'nobody has to accept a demo that needs no person');
+    assert.deepEqual((await p.next([{ story: 12, ...at('d2') }])).start, ['12'], 'and what needs it may start');
+
+    assert.equal((await p.flow('finish', { story: 11, outcome: 'reopened' })).status, 200);
+    assert.equal((await p.see('d1')).state, 'waiting');
+    await p.next([{ story: 11 }]);
+    await p.done(11);
+    assert.equal((await p.see('d1')).state, 'in_progress', 'the old check does not count for the new work');
+    await p.check('d1');
+    assert.equal((await p.see('d1')).state, 'done');
+    await p.next([{ story: 15, ...at('d1') }]);
+    assert.equal((await p.see('d1')).state, 'in_progress', 'and a story added to it takes it back too');
+  } finally { p.close(); }
+});
+
+/** d2 built and checked, so it is ready to try. */
+async function readyToTry() {
+  const p = await portal();
+  await p.next([{ story: 11, ...at('d1') }]);
+  await p.done(11);
+  await p.check('d1');
+  await p.next([{ story: 12, ...at('d2') }]);
+  await p.done(12);
+  await p.check('d2');
+  return p;
+}
+
+test('an interactive demo waits for the team, and turns green when somebody on it signs off; the sign-off can be taken back', async () => {
+  const p = await readyToTry();
+  try {
+    const ready = await p.see('d2');
+    assert.deepEqual([ready.state, ready.waiting_on, ready.reason], ['waiting', 'your team', 'Ready to try.']);
+    assert.deepEqual(ready.try_it!.steps, ['Open the delivery log and find the retried event']);
+    assert.equal((await p.demos('dev.kim', 'sign-offs', { demo: 'd2' })).status, 400, 'what was seen is part of the record');
+    const signed = await p.demos('dev.kim', 'sign-offs', { demo: 'd2', seen: 'The log shows two tries.' });
+    assert.equal(signed.status, 201, 'anyone on the team may');
+    const { by, note, commit, revision, delegation, at: when } = signed.body.sign_off;
+    assert.deepEqual([by, note, commit, revision, delegation], [{ kind: 'person', id: 'dev.kim' }, 'The log shows two tries.', COMMIT, 1, undefined]);
+    assert.ok(when);
+    assert.equal((await p.see('d2')).state, 'done');
+    await p.demos('pat.po', 'withdraw', { demo: 'd2', reason: 'Only one try on my phone.' });
+    const back = await p.see('d2');
+    assert.deepEqual([back.state, back.reason], ['waiting', 'The sign-off was taken back: Only one try on my phone.']);
+    assert.equal(((await p.as('pat.po', 'GET', `/api/demos/shop/${MAP}`)).body.history as unknown[]).length, 2, 'both stay on record');
+    await p.demos('pat.po', 'sign-offs', { demo: 'd2', seen: 'Two tries now.' });
+    await p.flow('finish', { story: 12, outcome: 'reopened' });
+    await p.next([{ story: 12 }]);
+    await p.done(12);
+    await p.check('d2');
+    assert.equal((await p.see('d2')).state, 'waiting', 'reworked, so it is tried again');
+  } finally { p.close(); }
+});
+
+test('the team can let a person or an agent sign off, for one demo or for all, and end it; nobody else can', async () => {
+  const p = await readyToTry();
+  try {
+    const seen = { demo: 'd2', seen: 'I found the retried event.' };
+    for (const who of ['out.sider', 'agent:tessa']) {
+      assert.equal((await p.as(who, 'GET', `/api/demos/shop/${MAP}`)).status, 404, who);
+      assert.equal((await p.demos(who, 'sign-offs', seen)).status, 404, who);
+      assert.equal((await p.as('dev.kim', 'POST', `/api/demos/shop/${MAP}/delegations`, { demo: 'd2', to: { kind: 'agent', id: 'nobody' } })).status, 400);
+    }
+    const toAgent = (await p.demos('dev.kim', 'delegations', { to: { kind: 'agent', id: 'tessa' } })).body.delegation;
+    const toPerson = (await p.demos('pat.po', 'delegations', { demo: 'd2', to: { kind: 'person', id: 'out.sider' } })).body.delegation;
+    assert.equal((await p.see('d2')).waiting_on, 'your team or tessa or out.sider');
+    assert.deepEqual((await p.as('agent:flow', 'GET', '/api/products/shop/stories')).body.maps[0].demos[1].try_it.delegates, [{ kind: 'agent', id: 'tessa' }, { kind: 'person', id: 'out.sider' }], 'Flo sees whom to wake');
+
+    // Somebody outside the team sees this map's demos and nothing else, and cannot pass it on.
+    const page = await p.as('out.sider', 'GET', `/ui/demos/shop/${MAP}`);
+    assert.equal(page.status, 200);
+    assert.doesNotMatch(page.text, /All maps/);
+    const view = (await p.as('out.sider', 'GET', `/api/demos/shop/${MAP}`)).body;
+    assert.deepEqual([view.on_team, view.may_sign, view.delegations, view.not_on_a_map], [false, ['d2'], undefined, undefined]);
+    for (const path of ['/api/products/shop', '/api/products/shop/stories', '/ui/products/shop/maps', `/api/products/shop/maps/${MAP}/comments`]) assert.equal((await p.as('out.sider', 'GET', path)).status, 404, path);
+    assert.equal((await p.demos('out.sider', 'delegations', { to: { kind: 'person', id: 'x' } })).status, 403);
+    assert.equal((await p.demos('out.sider', 'withdraw', { demo: 'd2', reason: 'x' })).status, 403);
+
+    const signed = await p.demos('agent:tessa', 'sign-offs', seen);
+    assert.equal(signed.status, 201);
+    assert.deepEqual([signed.body.sign_off.by, signed.body.sign_off.delegation], [{ kind: 'agent', id: 'tessa' }, toAgent.id]);
+    assert.equal((await p.see('d2')).state, 'done', 'it counts fully');
+
+    for (const d of [toAgent, toPerson]) assert.equal((await p.demos('dev.kim', `delegations/${d.id}/end`, {})).status, 200);
+    assert.equal((await p.see('d2')).state, 'done', 'what was signed stays signed');
+    assert.equal((await p.as('out.sider', 'GET', `/api/demos/shop/${MAP}`)).status, 404);
+    assert.equal((await p.demos('agent:tessa', 'sign-offs', seen)).status, 404);
+  } finally { p.close(); }
+});
+
+test('only an interactive demo that is ready can be signed off, and the team can say what has to be tried', async () => {
+  const p = await portal();
+  try {
+    assert.equal((await p.demos('pat.po', 'sign-offs', { demo: 'd2', seen: 'x' })).body.error, 'demo_not_ready');
+    assert.equal((await p.demos('pat.po', 'sign-offs', { demo: 'd1', seen: 'x' })).body.error, 'demo_needs_no_sign_off');
+    assert.equal((await p.demos('pat.po', 'sign-offs', { demo: 'd9', seen: 'x' })).status, 400);
+    await p.next([{ story: 12, ...at('d2') }, { story: 11, ...at('d1'), done: true }]);
+    await p.check('d1');
+    await p.next([{ story: 12 }]);
+    await p.done(12);
+    await p.check('d2');
+    await p.demos('pat.po', 'interaction', { demo: 'd2', text: 'Ask two customers to find it.' });
+    assert.deepEqual((await p.see('d2')).try_it!.steps, ['Ask two customers to find it.']);
+  } finally { p.close(); }
+});
+
+test('a story without a place, or with one that is not on an approved map, is started and named, never hidden', async () => {
+  const p = await portal();
+  try {
+    const next = await p.next([{ story: 20 }, { story: 21, map: MAP, demo: 'd77' }]);
+    assert.deepEqual(next.start, ['20', '21']);
+    assert.deepEqual(next.map_problems, [`#21: demo d77 is not on an approved map ${MAP} of this product`]);
+    assert.deepEqual((await p.as('pat.po', 'GET', `/api/demos/shop/${MAP}`)).body.not_on_a_map.map((s: Body) => s.story), ['#20', '#21']);
+    assert.equal((await p.flow('next', { phase: 7, stories: [{ story: 22, map: MAP }] })).status, 400);
+  } finally { p.close(); }
+});
+
+test('it is all there after a restart, looking writes nothing, and the approved map is as it was', async () => {
+  const first = await readyToTry();
+  const files = () => readdirSync(first.dir, { recursive: true }).map(String).filter((f) => f.endsWith('.json')).sort().map((f) => [f, readFileSync(join(first.dir, f), 'utf8')]);
+  await first.demos('pat.po', 'sign-offs', { demo: 'd2', seen: 'Fine.' });
+  first.close();
+  const p = await portal(first.dir);
+  try {
+    const before = files();
+    assert.equal((await p.see('d2')).state, 'done');
+    const list = await p.as('pat.po', 'GET', '/ui/products/shop/maps');
+    assert.match(list.text, /2 of 3 demos done/);
+    assert.match((await p.as('pat.po', 'GET', `/ui/products/shop/maps/${MAP}`)).text, /id="map-progress".*2 of 3 demos done/s);
+    await p.as('pat.po', 'GET', `/ui/demos/shop/${MAP}`);
+    assert.deepEqual(files(), before);
+    const stored = JSON.parse(readFileSync(join(first.dir, 'map-revisions', 'shop.json'), 'utf8')) as { revisions: Array<{ data: unknown }> };
+    assert.deepEqual(stored.revisions.map((r) => r.data), [map()]);
+  } finally { p.close(); }
+});

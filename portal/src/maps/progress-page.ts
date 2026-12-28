@@ -1,0 +1,146 @@
+// The page of an approved map's demos: what is done, in progress and waiting, and signing one off (docs/map-progress.md).
+// It asks for the states again while it is open, so nobody has to refresh it.
+
+import { escapeHtml } from '../ui/html.ts';
+import type { MapProgress } from './progress.ts';
+
+/** How often an open page asks again. */
+const EVERY_MS = 15_000;
+
+const CSS = `
+  body { font: 15px/1.45 system-ui, sans-serif; max-width: 880px; margin: 2rem auto; padding: 0 1rem; color: #1c1917; }
+  a { color: #0f766e; }
+  .demo { border: 1px solid #d6d3d1; border-left-width: 6px; border-radius: 8px; padding: 10px 14px; margin: 10px 0; }
+  .demo h3 { margin: 0; font-size: 16px; }
+  .demo p { margin: 6px 0; }
+  .state { font-weight: 600; }
+  .done { border-left-color: #15803d; } .done .state { color: #15803d; }
+  .in_progress { border-left-color: #1d4ed8; } .in_progress .state { color: #1d4ed8; }
+  .waiting { border-left-color: #b45309; } .waiting .state { color: #b45309; }
+  .not_started .state { color: #57534e; }
+  .quiet { color: #57534e; font-size: 13px; }
+  textarea, input, select { font: inherit; width: 100%; box-sizing: border-box; padding: 6px; }
+  label { display: block; margin: 8px 0 4px; }
+  button { font: inherit; padding: 5px 12px; margin: 6px 8px 0 0; }
+  .problem { color: #b91c1c; }
+`;
+
+// Text from people, agents and maps is only ever set as text, never as HTML.
+const SCRIPT = `
+(function () {
+  var root = document.getElementById('demos'), said = document.getElementById('said'), url = root.getAttribute('data-url');
+  var last = '', view = null;
+  var NAMES = { done: 'Done', in_progress: 'In progress', waiting: 'Waiting', not_started: 'Not started' };
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; }
+  function when(at) { return at ? new Date(at).toLocaleString() : ''; }
+  function who(s) { return s.kind === 'agent' ? 'the agent ' + s.id : s.id; }
+  function typing() {
+    return Array.prototype.some.call(root.querySelectorAll('textarea, input'), function (f) { return f.value !== f.defaultValue || f === document.activeElement; });
+  }
+  function send(path, body) {
+    said.textContent = '';
+    return fetch(url + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (b) { if (!r.ok) throw new Error((b.errors || [b.message || b.error]).join(' ')); }); })
+      .then(function () { last = ''; return load(true); })
+      .catch(function (e) { said.textContent = e.message || 'That did not work. Try again in a moment.'; });
+  }
+  function form(box, title, label, button, go) {
+    var d = el('details'), s = el('summary', '', title), f = el('form'), l = el('label', '', label), t = el('textarea'), b = el('button', '', button);
+    t.rows = 3; t.required = true; t.maxLength = 2000; l.appendChild(t); f.appendChild(l); f.appendChild(b); d.appendChild(s); d.appendChild(f); box.appendChild(d);
+    f.addEventListener('submit', function (ev) { ev.preventDefault(); go(t.value); });
+    return d;
+  }
+  function delegate(box, demo) {
+    var d = el('details'), f = el('form'), l = el('label', '', 'Who? A person, by the name they sign in with, or an agent: ' + view.agents.join(', ') + '.'), i = el('input'), b = el('button', '', 'Let them sign off');
+    i.required = true; l.appendChild(i); f.appendChild(l); f.appendChild(b); d.appendChild(el('summary', '', demo ? 'Let somebody else do this' : 'Let somebody else sign off every demo of this map')); d.appendChild(f); box.appendChild(d);
+    f.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var name = i.value.trim(), to = { kind: view.agents.indexOf(name) >= 0 ? 'agent' : 'person', id: name };
+      send('/delegations', demo ? { demo: demo, to: to } : { to: to });
+    });
+  }
+  function delegated(box, demo) {
+    (view.delegations || []).filter(function (d) { return (d.demo || '') === (demo || ''); }).forEach(function (d) {
+      var p = el('p', '', who(d.to) + ' may sign ' + (demo ? 'this demo' : 'every demo of this map') + ' off for the team, says ' + d.by + '. '), b = el('button', '', 'End this');
+      b.type = 'button'; b.addEventListener('click', function () { send('/delegations/' + encodeURIComponent(d.id) + '/end', {}); });
+      p.appendChild(b); box.appendChild(p);
+    });
+  }
+  function draw() {
+    root.textContent = '';
+    root.appendChild(el('p', '', view.done + ' of ' + view.total + ' demos are done.'));
+    view.demos.forEach(function (d) {
+      var box = el('section', 'demo ' + d.state), signer = view.may_sign.indexOf(d.demo) >= 0;
+      box.appendChild(el('h3', '', d.name));
+      box.appendChild(el('p', 'state', NAMES[d.state] + (d.waiting_on ? ' on ' + d.waiting_on : '')));
+      if (d.reason) box.appendChild(el('p', '', d.reason));
+      if (d.signed_off) {
+        box.appendChild(el('p', '', 'Signed off by ' + who(d.signed_off.by) + (d.signed_off.delegation ? ', for the team' : '') + ', ' + when(d.signed_off.at) + ': ' + d.signed_off.note));
+        if (view.on_team) form(box, 'Take the sign-off back', 'Why?', 'Take it back', function (v) { send('/withdraw', { demo: d.demo, reason: v }); });
+      }
+      if (d.try_it) {
+        if (d.try_it.steps.length) { var ul = el('ul'); d.try_it.steps.forEach(function (s) { ul.appendChild(el('li', '', s)); }); box.appendChild(ul); }
+        if (signer) form(box, 'I tried it', 'What did you do and see?', 'Sign it off', function (v) { send('/sign-offs', { demo: d.demo, seen: v }); }).open = true;
+      }
+      if (view.on_team && d.interactive && d.state !== 'done') {
+        delegated(box, d.demo); delegate(box, d.demo);
+        form(box, 'Say in your own words what has to be tried', 'What has to be tried?', 'Save', function (v) { send('/interaction', { demo: d.demo, text: v }); });
+      }
+      var stories = d.stories.map(function (s) { return (/#/.test(s.story) ? '' : '#') + s.story + ' ' + s.state.replace('_', ' '); }).join(', ');
+      box.appendChild(el('p', 'quiet', (stories ? 'Stories: ' + stories + '. ' : 'No story is linked to it yet. ') + (d.since ? 'Since ' + when(d.since) + '.' : '')));
+      root.appendChild(box);
+    });
+    if (view.on_team) {
+      delegated(root, ''); delegate(root, '');
+      if (view.not_on_a_map.length) root.appendChild(el('p', 'quiet', 'Not on a map: ' + view.not_on_a_map.map(function (s) { return s.story + ' (' + s.state + ')'; }).join(', ') + '.'));
+    }
+  }
+  function load(now) {
+    return fetch(url, { headers: { accept: 'application/json' } }).then(function (r) {
+      if (!r.ok) throw new Error(r.status === 401 ? 'Your sign-in has ended. Sign in again.' : 'The states could not be read. Trying again.');
+      return r.text();
+    }).then(function (t) {
+      document.getElementById('fresh').textContent = 'Up to date as of ' + new Date().toLocaleTimeString() + '.';
+      if (t === last || (!now && typing())) return;
+      last = t; view = JSON.parse(t); draw();
+    }).catch(function (e) { document.getElementById('fresh').textContent = e.message; });
+  }
+  load(true);
+  setInterval(function () { if (!document.hidden) load(false); }, ${EVERY_MS});
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) load(false); });
+})();
+`;
+
+export function progressPage(opts: { productId: string; productName: string; mapId: string; title: string; onTeam: boolean }): string {
+  const product = encodeURIComponent(opts.productId), map = encodeURIComponent(opts.mapId);
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${escapeHtml(opts.title)} · ${escapeHtml(opts.productName)}</title>
+  <style>${CSS}</style>
+</head>
+<body>
+  ${opts.onTeam ? `<p><a href="/ui/products/${product}/maps/${map}">The map</a> · <a href="/ui/products/${product}/maps">All maps</a></p>` : ''}
+  <h1>${escapeHtml(opts.title)}</h1>
+  <p id="fresh" class="quiet" role="status">Reading the states.</p>
+  <p id="said" class="problem" role="alert"></p>
+  <div id="demos" data-url="/api/demos/${product}/${map}"></div>
+  <script>${SCRIPT}</script>
+</body>
+</html>
+`;
+}
+
+/** "5 of 9 demos done, 2 waiting", for the maps list and the map's own page. */
+export function progressLine(p: MapProgress): string {
+  const waiting = p.demos.filter((d) => d.state === 'waiting').length;
+  const ready = p.demos.filter((d) => d.try_it).length;
+  return `${p.done} of ${p.total} demos done${waiting ? `, ${waiting} waiting` : ''}${ready ? ` (${ready} ready for your team to try)` : ''}`;
+}
+
+export function progressPanel(productId: string, p: MapProgress): string {
+  return `<section id="map-progress" style="max-width:880px;margin:1rem auto;padding:12px 16px;border:1px solid #d6d3d1;border-radius:8px;font:15px/1.45 system-ui,sans-serif">` +
+    `${escapeHtml(progressLine(p))}. <a href="/ui/demos/${encodeURIComponent(productId)}/${encodeURIComponent(p.map)}">See each demo, and sign one off</a></section>`;
+}
