@@ -4,7 +4,6 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findSecrets } from '../src/secrets/detect.ts';
@@ -12,6 +11,7 @@ import { submitSmallWork } from '../src/triage/triage.ts';
 import { parseLimitedYaml } from '../src/limited-yaml.ts';
 import { InMemorySmallWorkStore } from '../src/triage/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
+import { freePort } from './helpers/free-port.ts';
 
 const LIMIT_MS = 1000;
 const rep = (s: string, n: number) => s.repeat(Math.ceil(n / s.length)).slice(0, n);
@@ -86,12 +86,6 @@ let child: ChildProcess;
 let base = '';
 let cookie = '';
 let dir = '';
-
-const freePort = () => new Promise<number>((resolve, reject) => {
-  const s = createServer();
-  s.once('error', reject);
-  s.listen(0, '127.0.0.1', () => { const { port } = s.address() as { port: number }; s.close(() => resolve(port)); });
-});
 
 before(async () => {
   dir = mkdtempSync(join(tmpdir(), 'portal-hostile-'));

@@ -71,8 +71,10 @@ from the repo root) at `/fleet` on the factory's address, with its data in `ADDO
 | Factory adapter (gatekeeper delegates) | `src/github/adapters/factory.ts` | Wiring done; `GatekeeperClient` supplied by the harness |
 | Registration UI + JSON API | `src/ui/registration.html`, `src/server.ts` | Registration records the signed-in person. No setup-URL callback, in-memory registry. `GET /api/repos/{owner}/{name}` returns that repo's product and resolved config |
 | Quality settings + review-round API | `src/ui/quality-settings.html`, `src/server.ts` | `PUT /api/products/:id/config` saves juror count, juror model tier and retry loop count; `POST /api/products/:id/review-rounds` starts a round that uses those values and records `config_version` |
+| Which stories may start: independent ones side by side up to `stories.max_parallel`, dependent ones after what they need | `src/stories/` | Done; Flo asks through the `stories` skill. Kept in `stories.json` in the data folder. Several runs of Cody at once need a factory that allows them |
 | Tessa smoke, load and performance checks | `src/qa-load/` | Runs against a preview URL; posts p95 and error rate against thresholds |
-| Finished-run charges to a product cost center (cost module on) | `src/cost/charges.ts` | In-memory ledger. `POST /api/runs/finish` charges when `modules` lists `cost`; `GET /api/cost-centers/:id/charges` reads them. Module off charges nothing. Approval and estimates are later slices. |
+| Phase and round budgets | `src/stories/budget.ts`, `src/stories/run-costs.ts` | Done. `POST /api/runs/finish` records what each run cost in `run-costs.json`, with the cost module on or off. A spent phase budget starts no story; a story in progress stops after its current review round. The spend is only as complete as the costs reported |
+| Finished-run charges to a product cost center (cost module on) | `../modules/cost/` | `POST /api/runs/finish` charges when `modules` lists `cost`; `GET /api/cost-centers/:id/charges` reads the charges. Charges, billing and estimates survive a restart |
 | Single-repo fleet paths, bounded recovery, GitHub-call budget | `src/fleet/` | Reference paths for story start, review round, and recovery-scan; budget in `docs/scale.md` |
 | UX verdict planner, checklist and comment | `src/ux/` | Reference implementation of `process/ux-verdict.md` |
 | Brand-new product confirm: create repo, linked board, `sdlc.yaml` first commit, Cody/Rev visibility | `src/setup/new-product.ts` | Done for this slice |
@@ -167,6 +169,43 @@ December 27, 2026, before and after the two slowest costs were fixed:
 
 Waiting for each write to be on the disk, added after these numbers, costs up to 4 ms more for a change (a submitted PRD
 with 500 products: 28.1 / 29.4).
+
+### December 28, 2026: reads, setup pages and compressed data
+
+The same measurement, the average of two runs, before and after. The last four rows ask a stand-in factory that takes 300 ms for
+each answer (`--factory-delay`), six times each; `--server` times an earlier version of the portal on the same data.
+
+| Address | 1 before | 1 after | 50 before | 50 after | 500 before | 500 after |
+|---|---|---|---|---|---|---|
+| `GET /healthz` | 0.6 / 1.1 | 0.6 / 1.5 | 0.4 / 0.8 | 0.5 / 0.9 | 0.3 / 1.5 | 0.3 / 0.6 |
+| `GET /ui/products` | 1.2 / 2.0 | 1.2 / 2.2 | 1.4 / 2.5 | 1.4 / 2.9 | 3.2 / 5.4 | 3.2 / 5.2 |
+| `GET /api/products` | 0.8 / 1.1 | 0.8 / 0.9 | 0.9 / 1.2 | 1.2 / 1.8 | 2.9 / 6.2 | 3.5 / 5.5 |
+| `GET /portal-api/guided-setup` | 1.1 / 1.7 | 1.2 / 1.8 | 1.1 / 1.8 | 1.5 / 2.0 | 2.8 / 4.2 | 3.1 / 4.1 |
+| `GET /api/repos/:owner/:repo` | 0.9 / 1.1 | 0.9 / 1.2 | 0.6 / 1.0 | 1.0 / 2.1 | 0.5 / 2.3 | 0.9 / 2.1 |
+| `GET /ui/products/:id` | 1.1 / 1.9 | 1.1 / 1.6 | 0.9 / 1.4 | 1.0 / 1.6 | 0.9 / 2.9 | 0.9 / 1.8 |
+| `GET /ui/products/:id/maps/epic-1` | 2.2 / 3.0 | 2.2 / 2.5 | 2.5 / 3.8 | 2.2 / 3.5 | 2.4 / 3.2 | 2.0 / 2.2 |
+| `GET /api/.../maps/epic-1/comments` | 1.1 / 1.5 | 1.1 / 1.5 | 0.9 / 1.6 | 1.2 / 2.0 | 0.9 / 1.5 | 1.0 / 2.2 |
+| `GET /api/.../items/epic-1/approvals` | 0.8 / 1.1 | 0.8 / 1.1 | 3.2 / 5.0 | 3.2 / 4.9 | 6.2 / 8.2 | 3.0 / 4.6 |
+| `GET /api/small-work` | 0.7 / 1.0 | 0.8 / 1.1 | 1.1 / 1.4 | 1.6 / 2.9 | 4.8 / 7.2 | 7.1 / 9.2 |
+| `POST /api/small-work` | 1.5 / 2.0 | 1.4 / 1.8 | 1.4 / 1.9 | 1.6 / 2.2 | 3.9 / 5.8 | 4.2 / 5.7 |
+| `POST /api/.../items/epic-1/approvals` | 1.8 / 2.5 | 1.6 / 2.2 | 1.8 / 2.5 | 2.1 / 3.0 | 5.5 / 7.1 | 5.7 / 7.1 |
+| `PUT /api/.../team` | 1.7 / 2.2 | 1.6 / 2.3 | 2.2 / 2.8 | 2.3 / 3.1 | 8.4 / 9.8 | 8.3 / 9.8 |
+| `POST /api/.../maps/epic-1/comments` | 1.9 / 2.6 | 1.9 / 2.4 | 1.6 / 2.2 | 2.2 / 2.8 | 1.7 / 3.7 | 2.3 / 3.0 |
+| `POST /portal-api/products/:id/prd` | 11.0 / 14.2 | 11.8 / 15.7 | 11.1 / 12.6 | 12.4 / 14.8 | 26.0 / 29.9 | 27.2 / 30.9 |
+| `GET /portal-api/guided-setup (fleet admin), slow factory` | 610.1 / 919.6 | 3.0 / 922.0 | 609.2 / 923.0 | 3.2 / 924.5 | 612.6 / 927.3 | 5.5 / 927.9 |
+| `GET /portal-api/github-org-access, slow factory` | 607.0 / 607.8 | 1.1 / 1.8 | 606.9 / 607.8 | 1.1 / 2.2 | 606.5 / 607.7 | 1.0 / 1.6 |
+| `GET /portal-api/fleet-budget, slow factory` | 606.7 / 608.6 | 1.1 / 305.1 | 607.2 / 608.1 | 1.1 / 305.5 | 608.2 / 608.8 | 1.5 / 305.6 |
+| `GET /ui/products/:id (Flo working), slow factory` | 304.1 / 309.9 | 304.6 / 305.6 | 306.8 / 309.0 | 304.2 / 305.0 | 316.9 / 326.4 | 304.6 / 307.4 |
+
+- **Recorded approvals.** Each read went through the whole `approvals.json`. A read now looks only at whether the file is
+  still the one the portal knows, and reads it again only after another process, such as the command-line tool, changed it.
+- **Setup pages.** An answer from the factory is used again for 10 seconds by the same sign-in, so the first page takes as
+  long as before and the ones after it do not. A page never waits longer than 8 seconds in all
+  ([guided-setup.md](../docs/guided-setup.md), "Setup pages answer within one time limit").
+- **Page views write no file**, except for a run that ended, once ([flow-handoff.md](../docs/flow-handoff.md), section 7).
+- **Compressed data.** JSON answers of 1,400 bytes or more are compressed when the browser accepts it. On one machine that
+  costs a little time and saves none, so the largest lists are not faster in this table; over a network they are a small
+  part of their size.
 
 What still grows with the number of products: changes to `products.json`, `archie-sessions.json` and `small-work.json`
 write the whole file, and the lists read every product. At 500 products each stays under 30 ms.

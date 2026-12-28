@@ -13,6 +13,7 @@ import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { FactorySignIn, devTypedLoginFromEnv, factorySignInFromEnv } from '../src/factory-signin.ts';
+import { freePort } from './helpers/free-port.ts';
 
 type FactoryOpts = { actor?: string; whoamiStatus?: number; signedIn?: boolean };
 
@@ -70,14 +71,6 @@ async function fakeFactory(opts: FactoryOpts = {}) {
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, resources };
-}
-
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((r) => probe.listen(0, '127.0.0.1', r));
-  const port = (probe.address() as AddressInfo).port;
-  await new Promise<void>((r) => probe.close(() => r()));
-  return port;
 }
 
 function portal(extra: Record<string, unknown>): Server {

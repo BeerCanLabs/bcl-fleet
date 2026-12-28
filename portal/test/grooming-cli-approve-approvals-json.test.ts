@@ -2,30 +2,19 @@
 // (docs/guided-setup.md, "The grooming command-line tool's approve keeps its approval in approvals.json").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, chmodSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createServer } from 'node:net';
+import { freePort } from './helpers/free-port.ts';
+import { runNode } from './helpers/run-command.ts';
 
 const serverTs = fileURLToPath(new URL('../src/server.ts', import.meta.url));
 const cliTs = fileURLToPath(new URL('../src/grooming/cli.ts', import.meta.url));
 const INSTR = 'I approve this epic and its map';
 const id = 'pantry-list';
 const P = '/api/products/' + id;
-
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const s = createServer();
-    s.listen(0, '127.0.0.1', () => {
-      const a = s.address();
-      const port = typeof a === 'object' && a ? a.port : 0;
-      s.close(() => resolve(port));
-    });
-    s.on('error', reject);
-  });
-}
 
 async function startPortal(dataDir: string): Promise<{ base: string; child: ChildProcess }> {
   const port = await freePort();
@@ -60,8 +49,8 @@ async function call(base: string, method: string, path: string, headers: Record<
   return { status: res.status, text: await res.text() };
 }
 
-function run(args: string[]) {
-  const r = spawnSync(process.execPath, [cliTs, ...args], { encoding: 'utf8', timeout: 30000 });
+async function run(args: string[]) {
+  const r = await runNode([cliTs, ...args]);
   return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() };
 }
 const cliApprove = (dir: string) =>
@@ -86,11 +75,11 @@ async function portalFolder(portalApprove = false): Promise<string> {
   return dataDir;
 }
 
-function cliOnlyFolder(): string {
+async function cliOnlyFolder(): Promise<string> {
   const dir = mkdtempSync(join(tmpdir(), 'cli-only-approvals-json-'));
   writeFileSync(join(dir, 'team.yaml'), '- id: pat.po\n  role: product_owner\n- id: tl.lee\n  role: tech_lead\n');
   writeFileSync(join(dir, 'PRD.md'), prd());
-  assert.equal(run(['propose', join(dir, 'PRD.md'), '--product', id, '--team', join(dir, 'team.yaml'), '--data', dir]).code, 0);
+  assert.equal((await run(['propose', join(dir, 'PRD.md'), '--product', id, '--team', join(dir, 'team.yaml'), '--data', dir])).code, 0);
   return dir;
 }
 
@@ -113,7 +102,7 @@ async function listedApprovals(dir: string, item: string): Promise<string[]> {
 test('an approval recorded by the command-line approve on a portal data folder is listed by GET items approvals after a portal restart', async () => {
   const dir = await portalFolder();
   assert.deepEqual(approvalsFile(dir).products[id]!.approvals, {});
-  const a = cliApprove(dir);
+  const a = await cliApprove(dir);
   assert.equal(a.code, 0, a.out + a.err);
   const kept = approvalsFile(dir).products[id]!.approvals;
   assert.deepEqual((kept['epic-1'] ?? []).map((x) => x.memberId), ['pat.po']);
@@ -133,27 +122,27 @@ test('an approval recorded by the command-line approve on a portal data folder i
 
 test('a portal approval followed by the command-line breakdown is still listed after a restart', async () => {
   const dir = await portalFolder(true);
-  const b = cliBreakdown(dir);
+  const b = await cliBreakdown(dir);
   assert.equal(b.code, 0, b.err);
   assert.match(b.out, /status: broken_down/);
   assert.deepEqual(await listedApprovals(dir, 'epic-1'), ['pat.po']);
 });
 
-test('a data folder made only by the command-line tool keeps the approval in the grooming record and gets no approvals.json', () => {
-  const dir = cliOnlyFolder();
-  assert.equal(cliApprove(dir).code, 0);
+test('a data folder made only by the command-line tool keeps the approval in the grooming record and gets no approvals.json', async () => {
+  const dir = await cliOnlyFolder();
+  assert.equal((await cliApprove(dir)).code, 0);
   assert.ok(groomingHasApproval(dir));
   assert.ok(!existsSync(join(dir, 'approvals.json')));
-  assert.equal(cliBreakdown(dir).code, 0);
+  assert.equal((await cliBreakdown(dir)).code, 0);
   assert.ok(!existsSync(join(dir, 'approvals.json')));
 });
 
-test('the command-line approve keeps approvals of other products in approvals.json', () => {
-  const dir = cliOnlyFolder();
+test('the command-line approve keeps approvals of other products in approvals.json', async () => {
+  const dir = await cliOnlyFolder();
   const snap = (JSON.parse(readFileSync(join(dir, 'grooming', id + '.json'), 'utf8')) as { approvals: unknown }).approvals;
   const other = { items: [{ productId: 'other-product', id: 'epic-1', version: 1 }], approvals: { 'epic-1': [{ memberId: 'amy.po', role: 'product_owner', version: 1, recordedAt: '2026-12-20T00:00:00.000Z', decision: { class: 'counts', counts: true, reason: 'x' } }] } };
   writeFileSync(join(dir, 'approvals.json'), JSON.stringify({ products: { [id]: snap, 'other-product': other } }, null, 2));
-  assert.equal(cliApprove(dir).code, 0);
+  assert.equal((await cliApprove(dir)).code, 0);
   const after = approvalsFile(dir).products;
   assert.deepEqual(after['other-product'], other);
   assert.deepEqual((after[id]!.approvals['epic-1'] ?? []).map((x) => x.memberId), ['pat.po']);
@@ -164,7 +153,7 @@ test('an approvals.json that cannot be used makes the command-line approve and b
     const dir = await portalFolder();
     writeFileSync(join(dir, 'approvals.json'), content);
     const groomingBefore = readFileSync(join(dir, 'grooming', id + '.json'), 'utf8');
-    for (const [r, what] of [[cliApprove(dir), 'approved'], [cliBreakdown(dir), 'broken down']] as const) {
+    for (const [r, what] of [[await cliApprove(dir), 'approved'], [await cliBreakdown(dir), 'broken down']] as const) {
       assert.equal(r.code, 1, content);
       assert.equal(r.err, 'approvals_file_unreadable: approvals.json in the data folder cannot be used, so recorded approvals cannot be read from it. Nothing was ' + what + '.');
       assert.ok(!r.err.includes(dir) && !/^\s+at /m.test(r.err), 'no file path and no stack trace');
@@ -180,7 +169,7 @@ test('an approvals.json that cannot be written makes the command-line approve fa
   const before = readFileSync(join(dir, 'approvals.json'), 'utf8');
   chmodSync(dir, 0o555);
   let a;
-  try { a = cliApprove(dir); } finally { chmodSync(dir, 0o755); }
+  try { a = await cliApprove(dir); } finally { chmodSync(dir, 0o755); }
   assert.equal(a.code, 1);
   assert.equal(a.err, 'approvals_file_unwritable: approvals.json in the data folder could not be written, so the recorded approvals were not kept. Nothing was approved.');
   assert.ok(!a.err.includes(dir));
@@ -190,7 +179,7 @@ test('an approvals.json that cannot be written makes the command-line approve fa
   const dir2 = await portalFolder();
   const before2 = readFileSync(join(dir2, 'approvals.json'), 'utf8');
   mkdirSync(join(dir2, 'approvals.json.tmp'));
-  const a2 = cliApprove(dir2);
+  const a2 = await cliApprove(dir2);
   assert.equal(a2.code, 1);
   assert.match(a2.err, /^approvals_file_unwritable: approvals\.json in the data folder could not be written/);
   assert.ok(!a2.err.includes(dir2));

@@ -198,6 +198,13 @@ runs: it has no session, so it cannot start one. It is never written to a record
 the checks read nothing and judge each run by its stored times, so the alert still comes, but a run that finished may be
 reported as stuck until someone opens its page.
 
+**What a page view stores.** A page asks the factory how its runs are going and shows the answer. It writes no file for a
+run that is still going, moved on, is blocked, or is not known to the factory (`404`): the portal notes that in memory, and
+the next check, or the next change to the same file, stores it. After a restart the page asks again. One thing is stored by
+the view that sees it first, and only once: that a run ended, with its result, or that an unconfirmed start was found.
+Without a service token a view is the only time the portal can read a run, so a result not stored then would be lost.
+A page waits 2.5 seconds for these answers, then shows what it has; the read goes on and is there the next time.
+
 **States.**
 
 - `stuck`: the run stayed in one factory state for longer than its limit. It is still read, and it is `running` again

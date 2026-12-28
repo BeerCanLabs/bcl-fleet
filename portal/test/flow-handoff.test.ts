@@ -12,6 +12,7 @@ import { FactorySignIn } from '../src/factory-signin.ts';
 import { FactoryFlowRunner, flowAgentIdFromEnv } from '../src/setup/factory-flow.ts';
 import type { FlowRunner } from '../src/setup/flow-run.ts';
 import { MemorySessionStore } from '../src/session.ts';
+import { freePort } from './helpers/free-port.ts';
 
 type Call = { method: string; path: string; auth: string; body: unknown };
 
@@ -112,10 +113,7 @@ const cookieOf = (res: Response, name: string) =>
   (res.headers.getSetCookie() ?? []).map((c) => (c.split(';')[0] ?? '')).find((c) => c.startsWith(name + '=')) ?? '';
 
 async function startPortal(factoryUrl: string | null, registry = new InMemoryProductRegistry(), admin = false, flowRunner?: (sessions: MemorySessionStore) => FlowRunner) {
-  const port = await new Promise<number>((resolve) => {
-    const p = createServer();
-    p.listen(0, '127.0.0.1', () => { const n = (p.address() as AddressInfo).port; p.close(() => resolve(n)); });
-  });
+  const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const sessions = new MemorySessionStore();
   const app = createPortal({
