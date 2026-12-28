@@ -216,6 +216,11 @@ def run(repo, pr, config=None, config_version=0) -> dict:
     said = _with_carry(result["report"], {"kept": kept, "open_questions": result["open_questions"], "late_blockers": result["late_blockers"]})
     now = _open(repo, pr, head, pull["base"])
     approved = result["outcome"] == "approve"
+    # Another run may have finished this round meanwhile. Its verdict stands, unless this one kept what that one let pass.
+    meanwhile = [r for _, r, _ in _records(now, reviewer)[len(records):] if r["head_sha"] == head and r["outcome"] not in ("review_error", "needs_split")]
+    if meanwhile and (approved or result["outcome"] == "review_error" or meanwhile[-1]["outcome"] != "approve"):
+        last = meanwhile[-1]
+        return {**none, "outcome": last["outcome"], "already_reviewed": True, "round": last.get("round"), "approved": last["outcome"] == "approve", "started": started}
     if approved:
         _approve(now, head, said)
     return {"outcome": result["outcome"], "kind": result["kind"], "head_sha": head, "round": first["round"], "failed_attempts": result["send_backs"], "started": started, "approved": approved, "posted": True,

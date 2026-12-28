@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.29.0",
-  "bclFleetCommit": "9eea8a01628e748c66ff9ac335575d3cde682d54",
+  "bclFleetCommit": "84d28efd176fdaa531f8d1d971a93cc6cd119737",
   "roles": [
     {
       "role": "flow",
@@ -13,11 +13,11 @@
       "skills": [
         {
           "id": "board-ops",
-          "version": "0.7.0"
+          "version": "0.7.1"
         },
         {
           "id": "flow-ops",
-          "version": "0.2.0",
+          "version": "0.2.1",
           "addon": "fleet"
         },
         {
@@ -166,7 +166,7 @@
       "skills": [
         {
           "id": "board-ops",
-          "version": "0.7.0"
+          "version": "0.7.1"
         },
         {
           "id": "rules",
@@ -223,7 +223,7 @@
       "skills": [
         {
           "id": "review",
-          "version": "0.8.1",
+          "version": "0.8.2",
           "addon": "fleet"
         },
         {
