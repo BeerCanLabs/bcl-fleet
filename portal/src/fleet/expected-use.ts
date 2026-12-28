@@ -3,7 +3,8 @@
 
 export type FleetRole = 'flow' | 'archie' | 'cody' | 'rev' | 'tessa' | 'thanos';
 
-interface Tokens { input: number; output: number }
+/** `input` includes what is read from the prompt cache; `cachedShare` is that part of it, from 0 to 1. */
+interface Tokens { input: number; output: number; cachedShare: number }
 
 /** Coding passes a story takes on average: the first one, and the fixes after a send-back. */
 export const PASSES_PER_STORY = 2.5;
@@ -14,15 +15,19 @@ export const PASSES_PER_STORY = 2.5;
  */
 export const jurorRuns = (jurors: number, passes = PASSES_PER_STORY): number => jurors * (passes + Math.max(0, passes - 1));
 
-/** Measured tokens of one run. Tessa's are an assumption until her runs are recorded. */
+/**
+ * Tokens of one run: input and output as measured, except Tessa's. Tessa's, and every cached share, are assumptions until
+ * recorded costs correct them (process/cost.md, "Estimate and recorded cost"). An agent that works in many steps reads
+ * most of its input again from the cache.
+ */
 export const TOKENS_PER_RUN = {
-  archie: { input: 1_200_000, output: 110_000 },
-  flow: { input: 12_000, output: 1_200 },
-  cody: { input: 380_000, output: 16_000 },
-  rev: { input: 190_000, output: 6_000 },
-  juror: { input: 95_000, output: 2_500 },
-  tessa: { input: 150_000, output: 5_000 },
-  thanos: { input: 950_000, output: 60_000 },
+  archie: { input: 1_200_000, output: 110_000, cachedShare: 0.8 },
+  flow: { input: 12_000, output: 1_200, cachedShare: 0.5 },
+  cody: { input: 380_000, output: 16_000, cachedShare: 0.8 },
+  rev: { input: 190_000, output: 6_000, cachedShare: 0.7 },
+  juror: { input: 95_000, output: 2_500, cachedShare: 0.5 },
+  tessa: { input: 150_000, output: 5_000, cachedShare: 0.8 },
+  thanos: { input: 950_000, output: 60_000, cachedShare: 0.8 },
 } as const satisfies Record<FleetRole | 'juror', Tokens>;
 
 /** The phase the split is made for: five stories, planned once by Archie, with one deploy that needs Thanos. */
