@@ -440,7 +440,8 @@ The reference quality loop is `portal/src/quality/loop.ts`. The portal applies i
 
 There the request brings only the documents. The portal looks up the decisions in its own records:
 
-- **The map's approval**: the approvals recorded on the grooming item `map-<epic number>`.
+- **The map's approval**: for an intent map the lock made when the team approved it on its page; for an older map the
+  approvals recorded on the grooming item `map-<epic number>`.
 - **Rev's review of the epic**: the review Rev recorded with `PUT /api/products/:id/epic-reviews/<epic number>`.
 - **Signatures**: a signature counts only when its signer recorded an approval in the portal, in the same role and for
   the same version, on the item `story-<number>` (or `epic-<number>` for an epic).
@@ -625,6 +626,9 @@ flowchart LR
   P --> N["Stories are not Ready"]
 ```
 
+- An intent map (`epic-map-v3`) approved on its page in the Product Portal needs no label: that approval is the one that
+  counts ([definition-of-ready.md](definition-of-ready.md#the-epic-gate); decided by Dale Sackrider, December 28, 2026).
+  The rest of this section is about maps approved on GitHub.
 - The epic issue carries exactly one of `epic-map:proposed` or `epic-map:approved`.
 - **Only a human approves**: the person who applies `epic-map:approved` must hold a role that signs the product lens
   in the product's `dor.signers`. Flo reverts the label if an agent identity, or someone without that role, applies it.

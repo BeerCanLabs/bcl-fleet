@@ -167,6 +167,9 @@ flowchart LR
   P --> N["Stories are not Ready"]
 ```
 
+- An intent map (`epic-map-v3`) approved on its page in the Product Portal needs no label: that approval is the one that
+  counts ([definition-of-ready.md](definition-of-ready.md#the-epic-gate); decided by Dale Sackrider, December 28, 2026).
+  The rest of this section is about maps approved on GitHub.
 - The epic issue carries exactly one of `epic-map:proposed` or `epic-map:approved`.
 - **Only a human approves**: the person who applies `epic-map:approved` must hold a role that signs the product lens
   in the product's `dor.signers`. Flo reverts the label if an agent identity, or someone without that role, applies it.
