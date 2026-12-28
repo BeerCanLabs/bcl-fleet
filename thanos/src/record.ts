@@ -34,6 +34,9 @@ export interface EnvironmentRecord {
   allowedFrom?: string[];
   /** The company's choice: the database is protected from deletion, leaves a final snapshot on AWS, and keeps backups longer. */
   protectData?: boolean;
+  /** AWS with data protection: the name people open, and the Route 53 hosted zone it is in. The app then answers HTTPS only. */
+  domain?: string;
+  hostedZone?: string;
   updatedAt: string;
   /** Filled in from the infrastructure record when an environment is loaded (withNames); not part of the stored record. */
   names?: ResourceNames;
@@ -58,6 +61,10 @@ export interface InfraRecord {
   names?: ResourceNames;
   /** Production only: the last apply turned deletion protection off, so destroy may run. */
   deletable?: true;
+  /** AWS: the domain the app answers on over HTTPS since the last apply. */
+  domain?: string;
+  /** AWS: this record began with a stack that did not exist, and no apply has finished since. */
+  firstTry?: true;
   /** Local fake only: the port the hosting listens on. */
   port?: number;
 }
@@ -79,6 +86,8 @@ export interface DeploymentRecord {
   turn?: { expiresAt: string };
 }
 
+/** At most 64 characters: the longest name a certificate can be for. */
+const DOMAIN = /^(?=.{4,64}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const SLUG = /^[a-z0-9][a-z0-9-]{0,40}$/;
 const REGION = /^[a-z]+(-[a-z]+)+-?[0-9]+$/;
 const AWS_ACCOUNT = /^[0-9]{12}$/;
@@ -162,9 +171,19 @@ export function addressRange(text: string): string | undefined {
   return [24, 16, 8, 0].map((s) => Math.floor(base / 2 ** s) % 256).join('.') + '/' + bits;
 }
 
-/** Why Thanos may not create the environment yet, or undefined. An AWS app never opens to every address. */
-export function inboundProblem(env: EnvironmentRecord): string | undefined {
-  if (env.cloud !== 'aws' || env.allowedFrom?.length) return undefined;
+/** Whether the environment is made with HTTPS on AWS. On Google Cloud every app has it. */
+export const awsHttps = (env: EnvironmentRecord): boolean => env.cloud === 'aws' && env.protectData === true && Boolean(env.domain && env.hostedZone);
+
+/**
+ * Why Thanos may not create the environment yet, or undefined. An AWS app never opens to every address, and with data
+ * protection it never answers plain HTTP. `removing`: it is only changed so that it can be removed.
+ */
+export function inboundProblem(env: EnvironmentRecord, opts: { removing?: boolean } = {}): string | undefined {
+  if (env.cloud !== 'aws') return undefined;
+  if (env.allowedFrom?.length) {
+    return env.protectData !== true || awsHttps(env) || opts.removing ? undefined : `${env.product}/${env.environment} has data protection, so it answers HTTPS only, and that needs a domain name. ` +
+      `Record it with: node thanos/cli.ts env set --product ${env.product} ... --domain <name> --hosted-zone <Route 53 hosted zone id> (docs/thanos-environments.md section 3)`;
+  }
   return `no addresses may reach ${env.product}/${env.environment} yet, and Thanos does not open it to everyone. ` +
     `Record them with: node thanos/cli.ts env set --product ${env.product} ... --allow-from <address or range>[,<more>] (docs/thanos-environments.md section 3)`;
 }
@@ -188,6 +207,11 @@ export function validateEnvironment(input: Record<string, unknown>): { record?: 
   if (from.length && cloud !== 'aws') errors.push('allowed addresses can only be set for an AWS environment');
   else if (ranges.includes(undefined)) errors.push('allowed addresses must be IPv4 addresses or ranges no wider than /8, for example 203.0.113.7 or 203.0.113.0/24');
   if (from.length > 50) errors.push('at most 50 allowed addresses');
+  const [domain, hostedZone] = [s('domain').toLowerCase().replace(/\.$/, ''), s('hostedZone').replace(/^\/hostedzone\//, '')];
+  if ((domain || hostedZone) && cloud !== 'aws') errors.push('a domain can only be set for an AWS environment');
+  else if (Boolean(domain) !== Boolean(hostedZone)) errors.push('a domain and its Route 53 hosted zone go together');
+  if (domain && !DOMAIN.test(domain)) errors.push('domain must be a full name such as notes.example.com, with no address or path');
+  if (hostedZone && !/^Z[A-Z0-9]{5,31}$/.test(hostedZone)) errors.push('hostedZone must be a Route 53 hosted zone id, for example Z0123456789ABCDEFGHIJ');
   if (protectData !== undefined && typeof protectData !== 'boolean') errors.push('protectData must be true or false');
   if (!SLUG.test(product)) errors.push('product must be a lowercase slug (the product id in the Product Portal registry)');
   if (!(CLOUDS as readonly string[]).includes(cloud)) errors.push('cloud must be aws, gcp or local');
@@ -207,7 +231,7 @@ export function validateEnvironment(input: Record<string, unknown>): { record?: 
     record: {
       product, cloud: cloud as Cloud, account: cloud === 'local' ? 'local' : account,
       region: region || 'local', environment, credentialRef, stack: stack as Stack,
-      ...(from.length ? { allowedFrom: [...new Set(ranges as string[])] } : {}), ...(typeof protectData === 'boolean' ? { protectData } : {}),
+      ...(from.length ? { allowedFrom: [...new Set(ranges as string[])] } : {}), ...(typeof protectData === 'boolean' ? { protectData } : {}), ...(domain ? { domain, hostedZone } : {}),
       updatedAt: new Date().toISOString(),
     },
   };
@@ -216,7 +240,7 @@ export function validateEnvironment(input: Record<string, unknown>): { record?: 
 export const readEnvironment = (stateDir: string, product: string) => readChecked<EnvironmentRecord>(environmentPath(stateDir, product), product);
 export const writeEnvironment = (stateDir: string, r: EnvironmentRecord) => writeJson(environmentPath(stateDir, r.product), r);
 /**
- * A new record for a product keeps the addresses and the data protection recorded earlier when it does not name them.
+ * A new record for a product keeps the addresses, the data protection and the domain recorded earlier when it does not name them.
  * An environment that exists keeps its data protection: it is turned off with apply --allow-delete, on purpose.
  */
 export async function keepChoices(stateDir: string, record: EnvironmentRecord): Promise<EnvironmentRecord> {
@@ -229,6 +253,7 @@ export async function keepChoices(stateDir: string, record: EnvironmentRecord): 
     ...record,
     ...(!record.allowedFrom && before.allowedFrom ? { allowedFrom: before.allowedFrom } : {}),
     ...(record.protectData === undefined && before.protectData !== undefined ? { protectData: before.protectData } : {}),
+    ...(!record.domain && before.domain ? { domain: before.domain, hostedZone: before.hostedZone } : {}),
   };
 }
 

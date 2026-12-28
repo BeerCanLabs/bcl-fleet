@@ -453,6 +453,12 @@ repo and at 300 fleet repos. The reference budget and the test that checks it li
 Per-team run queues and isolation are a separate concern. A harness may still list registered products when an
 operator asks for a fleet inventory; that path is not on a pull-request, story, or product event.
 
+## self-check.md: Nobody reviews a draft [owner]
+
+Tessa, Rev and the jurors start only on a pull request that is ready. When it holds a self-check, that check must have passed for
+the current commit: after a later push, also one with GitHub's "Update branch", they wait, and Flo has Cody run it again. A pull request without a self-check, such as a person's own, does not wait for one. A failed self-check is not one of the
+story's failed attempts ([review-loop.md](review-loop.md#when-a-story-stops)).
+
 ## tunables.md: Tunables (per-product configuration) [agent]
 
 Every setting below lives in the Product Portal as per-product configuration. The **default** column is what code

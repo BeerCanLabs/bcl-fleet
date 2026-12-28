@@ -74,6 +74,18 @@ class GateToolTest(unittest.TestCase):
         with FakeGitHub(story(case, body="Closes #4\nCloses #21")):
             self.assertEqual(json.loads(call(qa, "qa_result_gate", {"result": case["result"]}))["action"], "send-back-to-cody", "it closes this one too")
 
+    def test_a_failure_on_a_draft_is_not_an_attempt(self):
+        case = json.loads((HERE / "fixtures" / "qa_gate.json").read_text(encoding="utf-8"))["cases"][1]
+        answers = story(case)
+        answers["/repos/example-org/widget-shop/pulls/7"]["draft"] = True
+        with FakeGitHub(answers):
+            got = json.loads(call(qa, "qa_result_gate", {"result": case["result"]}))
+        self.assertEqual((got["action"], got["reason"], "comment" in got), ("hold", "pull_request_is_draft", False))
+        answers["/repos/example-org/widget-shop/pulls/7"].update(draft=False, body='Closes #21\n<!-- fleet-self-check {"v":1,"head_sha":"' + "0" * 40 + '","passed":true} -->')
+        with FakeGitHub(answers):
+            got = json.loads(call(qa, "qa_result_gate", {"result": case["result"]}))
+        self.assertEqual((got["action"], got["reason"], "comment" in got), ("hold", "self_check_not_current", False), "pushed after the self-check")
+
     def test_the_head_comes_from_github_or_nothing_is_decided(self):
         result = json.loads((HERE / "fixtures" / "qa_gate.json").read_text(encoding="utf-8"))["cases"][0]["result"]
         with FakeGitHub({}):

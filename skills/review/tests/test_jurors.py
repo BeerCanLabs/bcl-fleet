@@ -92,6 +92,21 @@ class RoundTest(unittest.TestCase):
             got, factory = run(repo(green=False), nothing, **stage)
             self.assertEqual((got["outcome"], got["not_green"], got["started"], factory.started), ("checks_not_green", ["test"], 0, []))
 
+    def test_no_juror_starts_on_a_draft(self):
+        answers = repo()
+        answers[f"/repos/{REPO}/pulls/{PR}"]["draft"] = True
+        for stage in ({}, {"stage": "vote", "head_sha": HEAD, "voter_list": [{"id": "m1", **BUG}]}):
+            got, factory = run(answers, nothing, **stage)
+            self.assertEqual((got["outcome"], got["started"], factory.started), ("pull_request_is_draft", 0, []))
+
+    def test_no_juror_starts_on_a_commit_the_self_check_has_not_passed(self):
+        record = lambda head, passed: f'\n<!-- fleet-self-check {{"v":1,"head_sha":"{head}","passed":{passed}}} -->\n\nA note below.'
+        for head, passed, held in (("b" * 40, "true", True), (HEAD, "false", True), (HEAD, "true", False)):
+            answers = repo(green=False)
+            answers[f"/repos/{REPO}/pulls/{PR}"]["body"] += record(head, passed)
+            got, factory = run(answers, nothing)
+            self.assertEqual((got["outcome"], factory.started), ("self_check_not_current" if held else "checks_not_green", []))
+
     def test_no_juror_starts_on_a_stopped_story(self):
         got, factory = run(repo([(REV, verdict("send_back", n)) for n in range(1, 6)]), nothing, previous_kept=[])
         self.assertEqual((got["outcome"], factory.started), ("story_stopped", []))

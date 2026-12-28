@@ -174,7 +174,8 @@ class AttemptsTest(unittest.TestCase):
         forged = (STRANGER, verdict("send_back", 9))
         quoted = (REV, verdict("send_back", 9) + "\n\nas said above")
         no_juror = (REV, verdict("review_error", 9, jurors=()))
-        for post in (forged, quoted, no_juror, (REV, verdict("approve", 9)), (REV, verdict("needs_split", 9)), (REV, verdict("send_back", 9, pr=8))):
+        self_check = (CODY, with_marker("## Self-check\n\nNot ready for review.", format_marker("fleet-self-check", {"v": 1, "story": STORY, "head_sha": sha(9), "passed": False})))
+        for post in (self_check, forged, quoted, no_juror, (REV, verdict("approve", 9)), (REV, verdict("needs_split", 9)), (REV, verdict("send_back", 9, pr=8))):
             with self.subTest(post[1][-80:]):
                 self.assertEqual(attempts(github([post]))["failed_attempts"], 0)
 
@@ -186,6 +187,12 @@ class AttemptsTest(unittest.TestCase):
         answers = github(FIVE)
         answers[f"/repos/{REPO}/issues/{STORY}/timeline{PAGE}"] = {"$status": 500}
         self.assertEqual(attempts(answers)["error"], "github_failed")
+
+    def test_it_says_when_a_push_waits_for_the_self_check(self):
+        for head, waits in ((sha(99), None), (sha(98), "self_check_not_current")):
+            answers = github([])
+            answers[f"/repos/{REPO}/pulls/{PR}"]["body"] += f'\n<!-- fleet-self-check {{"v":1,"head_sha":"{head}","passed":true}} -->'
+            self.assertEqual(attempts(answers).get("not_checked"), waits)
 
 
 if __name__ == "__main__":

@@ -56,7 +56,7 @@ export function previewEnv(env: EnvironmentRecord, pr: number): EnvironmentRecor
   if (!Number.isInteger(pr) || pr < 1 || pr > 999_999_999) throw new Error('--pr must be a pull request number');
   if (NAME.test(env.environment)) throw new Error(`the environment ${env.environment} of ${env.product} is named like a preview, so ${env.product} cannot use previews`);
   // A preview has a database of its own and is removed again, so it never takes the main environment's data protection.
-  const { names: _main, protectData: _kept, ...rest } = env;
+  const { names: _main, protectData: _kept, domain: _name, hostedZone: _zone, ...rest } = env;
   return { ...rest, environment: 'pr-' + pr, ...(env.cloud === 'gcp' ? { mainConnector: namesOf(env).connector } : {}) };
 }
 
