@@ -334,7 +334,15 @@ class SelfCheckTest(unittest.TestCase):
         got, writes = self.check(head, contents=contents, test_command=["true"], criteria=[{"id": "AC1", "command": ["true"]}, AC2])
         self.assertEqual(([f["check"] for f in got["failed"]], moves(writes)), (["tests"], ["text"]))
         _, writes = self.check(self.commit(RIGHT))
-        self.assertIn("named by Cody, because `sdlc.yaml` sets no `test_command`", body_of(writes))
+        self.assertIn("named by Cody, because `sdlc.yaml` on the default branch sets no `test_command`", body_of(writes))
+
+    def test_without_a_test_command_it_says_what_to_do(self):
+        head = self.commit(RIGHT)
+        got, _ = self.check(head, test_command=None)
+        self.assertEqual(got["error"], "input_invalid")
+        self.assertIn("add a line such as `test_command: npm test` to sdlc.yaml on the default branch", got["reason"])
+        _, writes = self.check(head)
+        self.assertIn("named by Cody, because `sdlc.yaml` on the default branch sets no `test_command`. To settle it, add one line there", body_of(writes))
 
     def test_a_test_command_that_is_not_one_plain_command_stops(self):
         with mock.patch.object(open_checked, "read_file") as file:

@@ -40,8 +40,9 @@ A stop is recorded (`fleet-story-stopped`), so raising the limit later does not 
 
 Limits to know: whoever may edit or delete a comment on GitHub can change the count. Lowering the limit judges old comments
 by the new one. The agents must act as GitHub Apps: an agent on a plain user account is told apart from a person only once
-it has posted a record. For the same reason a person who posts such a record by hand cannot restart that story. The portal's `POST /api/qa/gate`, `portal/src/qa/cli.ts` and the local loop in `qa/` judge one
-result and do not know the count.
+it has posted a record. For the same reason a person who posts such a record by hand cannot restart that story. The portal's `POST /api/qa/gate` cannot read
+GitHub: the caller passes the story's attempts (`attempt_events`; a QA failure has the id `qa:<pr>:<head_sha>`), the portal counts them against the product's limit, and it holds a
+result that comes without them. `portal/src/qa/cli.ts` and the local loop in `qa/` judge one result and do not know the count.
 
 ## Out of scope here
 

@@ -187,16 +187,31 @@ test('QA gate API moves a passing result to review and sends a failing result ba
   const pass = JSON.parse(readFileSync(new URL('../../harness/schemas/examples/qa-result.pass.json', import.meta.url), 'utf8'));
   const fail = JSON.parse(readFileSync(new URL('../../harness/schemas/examples/qa-result.fail.json', import.meta.url), 'utf8'));
   try {
-    const passRes = await fetch(base + '/api/qa/gate', { method: 'POST', body: JSON.stringify({ result: pass }) });
+    const passRes = await fetch(base + '/api/qa/gate', { method: 'POST', body: JSON.stringify({ result: pass, attempt_events: [] }) });
     assert.equal(passRes.status, 200);
     const passBody = (await passRes.json()) as { action: string };
     assert.equal(passBody.action, 'move-to-review');
 
-    const failRes = await fetch(base + '/api/qa/gate', { method: 'POST', body: JSON.stringify({ result: fail }) });
+    const failRes = await fetch(base + '/api/qa/gate', { method: 'POST', body: JSON.stringify({ result: fail, attempt_events: [] }) });
     assert.equal(failRes.status, 200);
     const failBody = (await failRes.json()) as { action: string; failing_criteria: Array<{ id: string }> };
     assert.equal(failBody.action, 'send-back-to-cody');
     assert.deepEqual(failBody.failing_criteria.map((c) => c.id), ['AC2']);
+
+    const gate = async (body: unknown) => (await (await fetch(base + '/api/qa/gate', { method: 'POST', body: JSON.stringify(body) })).json()) as { action: string; reason?: string; failed_attempts?: number; why?: string };
+    const four = [{ kind: 'review' }, { kind: 'qa', id: 'qa:1:x' }, { kind: 'juror' }, { kind: 'comment', team: true }, { kind: 'review' }];
+    const stopped = await gate({ result: fail, attempt_events: four });
+    assert.deepEqual([stopped.action, stopped.failed_attempts], ['stop-story', 5], 'the fifth failed attempt of any kind');
+    assert.match((stopped as { limit_note?: string }).limit_note!, /default limit of 5/);
+    assert.match(stopped.why!, /2 review send-backs, 2 QA failures, 1 juror error/);
+    const five = [...four, { kind: 'qa', id: `qa:${fail.pr}:${fail.head_sha}` }];
+    assert.equal((await gate({ result: fail, attempt_events: five })).failed_attempts, 5, 'this failure counts once');
+    assert.equal((await gate({ result: pass, attempt_events: five })).reason, 'story_stopped');
+    assert.equal((await gate({ result: pass, attempt_events: [...five, { kind: 'comment', team: false }] })).reason, 'story_stopped', 'a comment from outside the team changes nothing');
+    assert.equal((await gate({ result: pass, attempt_events: [...five, { kind: 'comment', team: true }] })).action, 'move-to-review');
+    for (const uncounted of [{ result: fail }, { result: pass }, { result: fail, attempt_events: [{ kind: 'other' }] }, { result: fail, attempt_events: 4 }]) {
+      assert.equal((await gate(uncounted)).reason, 'attempts_not_counted', 'nothing is decided without the count');
+    }
 
     const hold = await fetch(base + '/api/qa/gate', { method: 'POST', body: JSON.stringify({ result: { schema: 'qa-result' } }) });
     assert.equal(hold.status, 400);

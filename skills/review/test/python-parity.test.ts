@@ -218,6 +218,7 @@ test('both read the hash, the sections and the changed sections of an epic alike
   const texts = [
     'a\r\nb\n', 'a\rb', '# Épic — 日本\r\n\r\n', '', '\ufeffx', plantedEpic(), fixedEpic(), plantedEpic().replace(/\n/g, '\r\n'), '---\na: 1\n---\n##  Scope \u00a0\n x \n## Scope\ny\n##NoSpace\n### Deeper\n##\n\nNext line',
     '## A\nsame\n## B\nold', '## A\n same \n## B\nnew\n## C', 'outcome: x\nsuccess_measure: y\n**Outcome:** z', '**Success measure:** q\n## Outcome\nw',
+    '---\noutcome: a\n  b\nother: c\n---\nintro\n\n**Outcome:** x\nmore\n\n- **Success measure:** y\n**Other:** z\n## Scope\na\n**Outcome:** in\nb\n## Scope\nc', '---\noutcome: a\n  B\nother: c\n---\nintro 2\n\n**Outcome:** x\nmore 2\n\n- **Success measure:** y\n**Other:** z2\n## Scope\na2\n**Outcome:** in\nb\n## Scope\nc2',
   ];
   const out = execFileSync('python3', ['-I', '-B', '-c', 'import json,sys; sys.path.append(sys.argv[1]); import fleet_epic as e; t=json.loads(sys.argv[2]); print(json.dumps([[e.hash_epic_text(x), e.sections(x), [e.changed_sections(x, y) for y in t]] for x in t]))', skillDir('tally'), JSON.stringify(texts)], { encoding: 'utf8', maxBuffer: 1 << 26 });
   assert.deepEqual(JSON.parse(out), texts.map((x) => [hashTicketText(x), ticketSections(x), texts.map((y) => changedSections(x, y))]));
