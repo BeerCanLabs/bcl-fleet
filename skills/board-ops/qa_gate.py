@@ -132,9 +132,10 @@ def run(result, limit=None) -> dict:
     pull = read_pull(result["repo"], result["pr"])
     if pull["state"] != "open":
         return {"action": "hold", "reason": "pull_request_not_open", "errors": [f"{result['repo']}#{result['pr']} is not open"]}
-    if pull["draft"]:
+    waits = fleet_attempts.not_checked(pull)
+    if waits:
         # Not looked at yet, so nothing on it is a failed attempt (process/self-check.md).
-        return {"action": "hold", "reason": "pull_request_is_draft", "errors": [f"{result['repo']}#{result['pr']} is a draft; Cody's self-check marks it ready"]}
+        return {"action": "hold", "reason": waits, "errors": [f"Cody's self-check has not passed for the current commit of {result['repo']}#{result['pr']}"]}
     if pull["head"] != result["head_sha"]:
         return decide(result, pull["head"])
     failed = result["overall"] == "fail"

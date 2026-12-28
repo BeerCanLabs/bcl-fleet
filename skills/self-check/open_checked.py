@@ -5,6 +5,7 @@ criteria and the pushed head come from GitHub; the tests are run here, in the ch
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -18,7 +19,7 @@ from pathlib import Path
 
 import rule_change
 from fleet_github import REPO, GateReadError, NoRedirect, read, read_all, read_file, rec, segment, text
-from fleet_attempts import stories_of
+from fleet_attempts import self_check_passed, stories_of
 from fleet_markers import _SECRETS, escape_comments, format_marker, is_int, is_sha, one_line
 
 SHEET = Path(__file__).resolve().parent / "cody-sheet.md"
@@ -26,6 +27,7 @@ HEADING = "## self-check.md: What is checked "
 TIMEOUT_SECONDS = 1800
 #: Not run by a command: a person or a page is the evidence (the story template's `verify`).
 BY_HAND = ("manual", "visual", "doc")
+MOVED = "The branch or the checkout changed while the checks ran. Commit, push and run it again."
 START, END = "<!-- self-check:start -->", "<!-- self-check:end -->"
 #: What a test needs from the environment. The run token and every other secret stay out of the code under test.
 PASS_ON = ("PATH", "LANG", "LC_ALL", "TMPDIR", "TZ")
@@ -33,7 +35,7 @@ PASS_ON = ("PATH", "LANG", "LC_ALL", "TMPDIR", "TZ")
 WAYS = ("unit", "integration", "e2e", "visual", "manual", "doc")
 #: Checks that no edit of the sheet can take away.
 ALWAYS = {"pushed", "tests", "criteria"}
-_KEY_BLOCK = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.DOTALL)
+_KEY_BLOCK = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)|\A.*?-----END [A-Z ]*PRIVATE KEY-----", re.DOTALL)
 _OWN_MARK = re.compile(r"<!--\s*(?:fleet-|self-check:)", re.IGNORECASE)
 
 
@@ -106,11 +108,18 @@ def _header_criteria(body: str) -> dict[str, str] | None:
     return out
 
 
+#: A line that begins with an id: "- **AC2.** ...", "### AC2: ...", "2. [ ] AC2 ...".
+_ID_LINE = re.compile(r"\s*(?:#+ +)?(?:[-*+] +|\d+[.)] +)?(?:\[[ xX]\] *)?[*_`]*(([A-Za-z]+-?)[0-9]+[a-z]?)\b")
+
+
 def _list_section(body: str) -> str:
     """What is under the heading Acceptance criteria, with the smaller headings in it."""
-    found = re.search(r"^(#{1,6}) +Acceptance criteria\b.*$", body, re.MULTILINE | re.IGNORECASE)
-    if not found:
+    every = list(re.finditer(r"^(#{1,6}) +Acceptance criteria\b.*$", body, re.MULTILINE | re.IGNORECASE))
+    if len(every) > 1:
+        raise _unreadable("The story has more than one heading Acceptance criteria.")
+    if not every:
         return ""
+    found = every[0]
     rest = body[found.end():]
     after = re.search(rf"^#{{1,{len(found.group(1))}}} ", rest, re.MULTILINE)
     return rest[:after.start()] if after else rest
@@ -130,6 +139,15 @@ def _listed_criteria(section: str) -> dict[str, str]:
     return out
 
 
+def _none_left(section: str, known) -> None:
+    """Every line that begins like a criterion's id names one that was read."""
+    kinds = {re.sub(r"[0-9]+[a-z]?$", "", n) for n in known}
+    for line in section.split("\n"):
+        m = _ID_LINE.match(line)
+        if m and m.group(2) in kinds and m.group(1) not in known:
+            raise _unreadable(f"This line names a criterion that is not in the list: {line.strip()[:80]}")
+
+
 def criteria_of(body: str) -> dict[str, str]:
     """{id: verify} of every acceptance criterion of the story. Raises when one could have been missed."""
     body = body.replace("\r\n", "\n").replace("\r", "\n")
@@ -139,10 +157,15 @@ def criteria_of(body: str) -> dict[str, str]:
         wrong = [n for n, way in listed.items() if way and way not in WAYS]
         if wrong:
             raise _unreadable(f"{wrong[0]} needs one verify: {', '.join(WAYS)}.")
+        _none_left(section, listed)
         return listed
     listed = set(re.findall(r"\*\*([A-Za-z]+-?[0-9]+[a-z]?)\b", section))
     if listed and listed != set(head):
         raise _unreadable(f"The block at the top and the list below name different criteria: {', '.join(sorted(set(head) ^ listed))}.")
+    _none_left(section, head)
+    loose = next((line for line in section.split("\n") if listed and re.match(r"(?:[-*+]|\d+[.)]) ", line) and not _ID_LINE.match(line)), None)
+    if loose:
+        raise _unreadable(f"This line of the acceptance criteria has no id: {loose.strip()[:80]}")
     return head
 
 
@@ -152,6 +175,8 @@ def _has_secret(*texts: str) -> bool:
 
 def _hide(said: str) -> str:
     said = _KEY_BLOCK.sub("[redacted secret-shaped text]", said)
+    token = (os.environ.get("FACTORY_RUN_TOKEN") or "").strip()
+    said = said.replace(token, "[redacted secret-shaped text]") if token else said
     return "\n".join("[redacted secret-shaped text]" if _has_secret(line) else line for line in said.splitlines())
 
 
@@ -249,7 +274,7 @@ def _criteria(w: dict) -> list[str]:
         if given is None:
             wrong.append(f"{name} has no check. Every acceptance criterion of the story needs one.")
         elif given.get("command") is not None:
-            command = _command(given["command"], f"the command of {name}")
+            command = given["command"]
             done = _run(command, w["checkout"], w["seconds"])
             w["shown"].append((name, "passed" if done["passed"] else "FAILED", f"`{one_line(' '.join(command)).replace('`', '')}`"))
             if not done["passed"]:
@@ -315,7 +340,7 @@ def _write(method: str, path: str, body: dict, headers: dict | None = None) -> d
     except urllib.error.HTTPError as err:
         with err:
             raise GateReadError("pull_request_not_changed", f"GitHub answered {err.code}; look at the pull request before trying again") from None
-    except (urllib.error.URLError, OSError, ValueError):
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
         raise GateReadError("pull_request_not_changed", "GitHub gave no usable answer; look at the pull request before trying again") from None
 
 
@@ -361,13 +386,52 @@ def _without_result(body: str) -> str:
     return re.sub(rf"\n*{re.escape(START)}.*?{re.escape(END)}", "", body, flags=re.DOTALL).rstrip()
 
 
+def _head(repo: str, branch: str) -> str:
+    return text(rec(rec(read(f"/repos/{repo}/branches/{segment(branch)}")).get("commit")).get("sha"))
+
+
+def _ours(repo: str, story: int, base: str, pull: dict) -> dict:
+    """The pull request, when it is open for this story and its text can take the result."""
+    number, body = pull.get("number"), text(pull.get("body"))
+    if text(pull.get("state")) == "closed":
+        raise GateReadError("pull_request_not_open", f"Pull request #{number} was closed.")
+    if text(rec(pull.get("base")).get("ref")) != base or story not in stories_of(body, repo):
+        raise GateReadError("other_pull_request", f"Pull request #{number} is open from this branch, but not into {base} for story #{story}.")
+    if START in _without_result(body):
+        raise GateReadError("result_marks_broken", f"In the text of pull request #{number} the line {END} after the last result is gone. Put it back, so nobody's text is removed with it.")
+    return pull
+
+
+def _draft_until_checked(repo: str, story: int, branch: str, base: str) -> dict | None:
+    """The branch's pull request. One that is ready becomes a draft now, before anything can fail or stop: whatever happens
+    to this run, nobody reviews a commit that did not pass."""
+    mine = lambda p: text(rec(p.get("head")).get("ref")) == branch and text(rec(rec(p.get("head")).get("repo")).get("full_name")).lower() == repo.lower()
+    pull = next((p for p in read_all(f"/repos/{repo}/pulls") if mine(p)), None)
+    if pull is None:
+        return None
+    if text(rec(pull.get("base")).get("ref")) != base or story not in stories_of(text(pull.get("body")), repo):
+        return _ours(repo, story, base, pull)
+    if pull.get("draft") is not True and not self_check_passed(text(pull.get("body")), text(rec(pull.get("head")).get("sha"))):
+        _set_draft(repo, pull, True)
+    return _ours(repo, story, base, pull)
+
+
 def run(repo, story, branch, checkout, title, body, test_command, criteria, seconds=None) -> dict:
     if not isinstance(repo, str) or not REPO.fullmatch(repo) or not is_int(story) or story < 1 or not isinstance(branch, str) or not branch:
         raise GateReadError("input_invalid", "repo must be owner/name, story a number and branch a name")
+    story = int(story)
+    base = text(rec(read(f"/repos/{repo}")).get("default_branch"))
+    if not base or branch == base:
+        raise GateReadError("input_invalid", "branch must be a pushed branch other than the default one")
+    pull = _draft_until_checked(repo, story, branch, base)
+
     if not isinstance(title, str) or not title.strip() or not isinstance(body, str):
         raise GateReadError("input_invalid", "title and body are required")
     if not isinstance(criteria, list) or not all(isinstance(c, dict) and isinstance(c.get("id"), str) for c in criteria) or len({c["id"] for c in criteria}) != len(criteria):
         raise GateReadError("input_invalid", "criteria must be a list of {id, command or evidence}, each id once")
+    for c in criteria:
+        if c.get("command") is not None:
+            _command(c["command"], f"the command of {c['id']}")
     if _OWN_MARK.search(body):
         raise GateReadError("input_invalid", "body may not hold a fleet record or the marks of a self-check; the tool adds its own")
     words = [w for c in criteria for v in c.values() for w in (v if isinstance(v, list) else [v]) if isinstance(w, str)]
@@ -380,24 +444,15 @@ def run(repo, story, branch, checkout, title, body, test_command, criteria, seco
     if not where.is_absolute() or not (where / ".git").exists():
         raise GateReadError("input_invalid", "checkout must be the full path of the repo's working copy")
     names = checks_on_sheet()
-    base = text(rec(read(f"/repos/{repo}")).get("default_branch"))
-    head = text(rec(rec(read(f"/repos/{repo}/branches/{segment(branch)}")).get("commit")).get("sha"))
-    if not base or not is_sha(head) or branch == base:
+    head = _head(repo, branch)
+    if not is_sha(head):
         raise GateReadError("input_invalid", "branch must be a pushed branch other than the default one")
-    asked = criteria_of(text(rec(read(f"/repos/{repo}/issues/{int(story)}")).get("body")))
+    asked = criteria_of(text(rec(read(f"/repos/{repo}/issues/{story}")).get("body")))
     if not asked:
-        raise GateReadError("story_without_criteria", f"Story #{int(story)} lists no acceptance criteria, so nothing can be checked against it.")
+        raise GateReadError("story_without_criteria", f"Story #{story} lists no acceptance criteria, so nothing can be checked against it.")
     set_by_repo = _repo_test_command(repo, base)
-    w = {"repo": repo, "story": int(story), "branch": branch, "head": head, "checkout": where, "local": _git(where, "rev-parse", "HEAD").strip(), "seconds": seconds, "git_settings": _git(where, "config", "--local", "--list"),
+    w = {"repo": repo, "story": story, "branch": branch, "head": head, "checkout": where, "local": _git(where, "rev-parse", "HEAD").strip(), "seconds": seconds, "git_settings": _git(where, "config", "--local", "--list"),
          "test_command": set_by_repo or _command(test_command, "test_command"), "repo_command": bool(set_by_repo), "ignored": _ignored(where), "criteria": asked, "evidence": {c["id"]: c for c in criteria}, "shown": []}
-
-    # The pull request is looked up first: tests are not worth running for one that belongs to other work.
-    mine = lambda p: text(rec(p.get("head")).get("ref")) == branch and text(rec(rec(p.get("head")).get("repo")).get("full_name")).lower() == repo.lower()
-    pull = next((p for p in read_all(f"/repos/{repo}/pulls") if mine(p)), None)
-    if pull and (text(rec(pull.get("base")).get("ref")) != base or int(story) not in stories_of(text(pull.get("body")), repo)):
-        raise GateReadError("other_pull_request", f"Pull request #{pull.get('number')} is open from this branch, but not into {base} for story #{int(story)}.")
-    if pull and START in _without_result(text(pull.get("body"))):
-        raise GateReadError("result_marks_broken", f"In the text of pull request #{pull.get('number')} the line {END} after the last result is gone. Put it back, so nobody's text is removed with it.")
 
     failed = []
     for name in names:
@@ -406,20 +461,27 @@ def run(repo, story, branch, checkout, title, body, test_command, criteria, seco
         if wrong and name == "pushed":
             break  # What would be tested is not what would be reviewed.
     # Tests may take long and may write files: the result is for this commit only.
-    if not failed and _pushed({**w, "local": _git(where, "rev-parse", "HEAD").strip(), "head": text(rec(rec(read(f"/repos/{repo}/branches/{segment(branch)}")).get("commit")).get("sha"))}):
-        failed = [{"check": "pushed", "problem": "The branch or the checkout changed while the checks ran. Commit, push and run it again."}]
+    if not failed and _pushed({**w, "local": _git(where, "rev-parse", "HEAD").strip(), "head": _head(repo, branch)}):
+        failed = [{"check": "pushed", "problem": MOVED}]
 
     result = _result(w, names, failed)
     if pull is None:
-        closes = "" if int(story) in stories_of(body, repo) else f"Closes #{int(story)}\n\n"
+        closes = "" if story in stories_of(body, repo) else f"Closes #{story}\n\n"
         pull = _send("POST", f"/repos/{repo}/pulls", {"title": title, "head": f"{repo.split('/')[0]}:{branch}", "base": base, "draft": True, "body": f"{closes}{body.rstrip()}\n\n{result}"})
         if not is_int(pull.get("number")):
             raise GateReadError("pull_request_not_changed", "GitHub's answer names no pull request; look whether it exists before trying again")
     else:
+        # Read again: people and agents may have changed its text or state while the tests ran.
+        pull = _ours(repo, story, base, rec(read(f"/repos/{repo}/pulls/{int(pull['number'])}")))
         # Back to a draft before anything else, so nobody reviews work that failed.
         if failed and pull.get("draft") is not True:
             _set_draft(repo, pull, True)
         _send("PATCH", f"/repos/{repo}/pulls/{int(pull['number'])}", {"body": f"{_without_result(text(pull.get('body')))}\n\n{result}"})
-    if not failed and pull.get("draft") is not False:
-        _set_draft(repo, pull, False)
+    if not failed:
+        if pull.get("draft") is not False:
+            _set_draft(repo, pull, False)
+        # GitHub marks a pull request ready, not a commit: one pushed in this moment was not checked.
+        if _head(repo, branch) != head:
+            _set_draft(repo, pull, True)
+            failed = [{"check": "pushed", "problem": MOVED}]
     return {"passed": not failed, "ready_for_review": not failed, "pr": int(pull["number"]), "head_sha": head, "checks": names, "isolated": bool(_alone()), **({"failed": failed} if failed else {})}

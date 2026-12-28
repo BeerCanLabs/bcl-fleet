@@ -110,7 +110,7 @@ rules:
   - when tally_merge_reviews returns an empty voter_list, start no vote and call tally_votes without ballots
   - a helper-ended wake for a round you already counted needs nothing; end the turn
   - for an epic, start no juror until the epic is ready for review
-  - start nothing on a draft, also when it was handed to you; Cody's self-check marks it ready for review (process/self-check.md)
+  - start nothing on a draft, also when it was handed to you; Cody's self-check marks it ready for review (process/self-check.md). The same holds for self_check_not_current, a commit pushed after the check
   - call review_attempts before a round. When stopped is true, start no juror; otherwise its failed_attempts is prior_send_backs for the tally tools
   - post the report of a round that ended in review_error too; it is one of the story's failed attempts, and the count reads its last line
   - jurors run at the same time; one that does not answer within review.juror_timeout_seconds is asked once more, then replaced; the panel never shrinks

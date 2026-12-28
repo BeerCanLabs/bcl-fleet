@@ -58,6 +58,7 @@ class GitHub:
 
     def __init__(self, answers: dict, pulls=()):
         self.answers, self.pulls, self.writes, self.orgs, self.refuse = answers, list(pulls), [], [], False
+        self.on_read, self.edited = None, dict
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -74,6 +75,11 @@ class GitHub:
             def do_GET(self):
                 if self.path.startswith(f"/repos/{REPO}/pulls?"):
                     return self._send(200, fake.pulls)
+                if fake.on_read:
+                    fake.on_read(fake, self.path)
+                one = next((p for p in fake.pulls if self.path == f"/repos/{REPO}/pulls/{p['number']}"), None)
+                if one:
+                    return self._send(200, {**one, **fake.edited()})
                 body = fake.answers.get(self.path)
                 self._send(404 if body is None else 200, body)
 
@@ -83,7 +89,11 @@ class GitHub:
                 if self.path == "/graphql":
                     fake.orgs.append(self.headers.get("X-GitHub-Org"))
                     field = "convertPullRequestToDraft" if "convertPullRequestToDraft" in body["query"] else "markPullRequestReadyForReview"
+                    if not fake.refuse:
+                        fake.pulls = [{**p, "draft": field.startswith("convert")} if p["node_id"] == body["variables"]["id"] else p for p in fake.pulls]
                     return self._send(200, {"errors": [{"message": "Resource not accessible by integration"}]} if fake.refuse else {"data": {field: {"pullRequest": {"isDraft": field.startswith("convert")}}}})
+                if self.command == "POST":
+                    fake.pulls = [{**DRAFT, "body": body["body"]}]
                 self._send(201, {"number": 7, "node_id": "PR_7", "draft": True})
 
             do_POST = do_PATCH = _write
@@ -119,7 +129,7 @@ class SelfCheckTest(unittest.TestCase):
         self.git("commit", "-q", "--allow-empty", "-m", "work")
         return self.git("rev-parse", "HEAD")
 
-    def check(self, head: str, pulls=(DRAFT,), story=STORY_BODY, changed=(), contents=None, refuse=False, **more):
+    def check(self, head: str, pulls=(DRAFT,), story=STORY_BODY, changed=(), contents=None, refuse=False, on_read=None, edited=dict, **more):
         answers = {
             f"/repos/{REPO}": {"default_branch": "main"},
             f"/repos/{REPO}/branches/story-41": {"commit": {"sha": head}},
@@ -130,7 +140,7 @@ class SelfCheckTest(unittest.TestCase):
         given = {"repo": REPO, "story": STORY, "branch": "story-41", "checkout": str(self.work), "title": "Add numbers", "body": "**Done:** add",
                  "test_command": RUN_TESTS, "criteria": [AC1, AC2], **more}
         with GitHub(answers, pulls) as github:
-            github.refuse = refuse
+            github.refuse, github.on_read, github.edited = refuse, on_read, edited
             got = json.loads(self_check.tools()[1]["handler"](given, {}))
         self.assertEqual(set(github.orgs) - {"example"}, set(), "the factory picks the token by the org")
         return got, github.writes
@@ -169,8 +179,57 @@ class SelfCheckTest(unittest.TestCase):
     def test_a_fix_round_that_fails_goes_back_to_a_draft_first(self):
         got, writes = self.check(self.commit(WRONG), pulls=[{**DRAFT, "draft": False}])
         self.assertEqual((got["ready_for_review"], moves(writes)), (False, ["draft", "text"]))
-        _, writes = self.check(self.commit(RIGHT), pulls=[{**DRAFT, "draft": False}])
-        self.assertEqual(moves(writes), ["text"], "it is ready already")
+        head = self.commit(RIGHT)
+        _, writes = self.check(head, pulls=[{**DRAFT, "draft": False}])
+        self.assertEqual(moves(writes), ["draft", "text", "ready"], "nobody looks at it while it is checked")
+        checked = {**DRAFT, "draft": False, "body": body_of(writes), "head": {**DRAFT["head"], "sha": head}}
+        self.assertEqual(moves(self.check(head, pulls=[checked])[1]), ["text"], "this commit has passed already")
+        self.assertEqual(moves(self.check(head, pulls=[{**checked, "head": {**DRAFT["head"], "sha": "b" * 40}}])[1]), ["draft", "text", "ready"], "another commit has not")
+
+    def test_whatever_goes_wrong_nobody_reviews_what_did_not_pass(self):
+        head, ready = self.commit(WRONG), [{**DRAFT, "draft": False}]
+        rules = f"/repos/{REPO}/compare/main...{head}"
+        cases = {"the last check cannot read GitHub": {"contents": {rules: None}}, "the change is too long to judge": {"changed": [{"filename": f"f{n}", "status": "modified"} for n in range(300)], "contents": {f"/repos/{REPO}/contents/docs/RULE_OWNERS.md?ref=main": {"content": "bWFya2Vycw=="}}},
+                 "a command that is none": {"criteria": [{"id": "AC1", "command": []}, AC2]}, "a story that cannot be read": {"story": STORY_BODY.replace("verify: unit", "")},
+                 "no such checkout": {"checkout": "/nowhere"}, "a secret": {"title": "gh" + "p_" + "a" * 36}, "no such file": {"contents": {f"/repos/{REPO}/issues/{STORY}": None}}}
+        for name, given in cases.items():
+            with self.subTest(name):
+                got, writes = self.check(head, pulls=ready, **given)
+                self.assertEqual((got["ok"], moves(writes)), (False, ["draft"]), got)
+        for name in open_checked.CHECKS:
+            with self.subTest(name), mock.patch.dict(open_checked.CHECKS, {name: mock.Mock(side_effect=open_checked.GateReadError("github_failed", "x"))}):
+                self.assertEqual(moves(self.check(head, pulls=ready)[1]), ["draft"])
+
+    def test_what_people_change_while_the_tests_run_is_kept(self):
+        head = self.commit(RIGHT)
+        note = lambda **more: lambda: {"body": DRAFT["body"] + "\n\nOWNER NOTE", **more}
+        got, writes = self.check(head, edited=note())
+        self.assertIn("OWNER NOTE", body_of(writes))
+        got, writes = self.check(head, edited=note(draft=False))
+        self.assertEqual((got["ready_for_review"], moves(writes)), (True, ["text"]))
+        got, writes = self.check(self.commit(WRONG), edited=note(draft=False))
+        self.assertEqual((got["ready_for_review"], moves(writes)), (False, ["draft", "text"]), "marked ready by hand meanwhile")
+        for change, error in ((note(state="closed"), "pull_request_not_open"), (lambda: {"body": "Closes #9"}, "other_pull_request"), (lambda: {"body": DRAFT["body"] + open_checked.START}, "result_marks_broken")):
+            got, writes = self.check(head, edited=change)
+            self.assertEqual((got.get("error"), writes), (error, []))
+
+    def test_a_commit_pushed_meanwhile_does_not_become_ready(self):
+        head, branch = self.commit(RIGHT), f"/repos/{REPO}/branches/story-41"
+        for when, want in ((3, ["text"]), (4, ["text", "ready", "draft"])):  # read at the start, by the rules check, at the end, and once it is ready
+            seen = []
+
+            def push(fake, path):
+                seen.extend([path] if path == branch else [])
+                if len(seen) == when:
+                    fake.answers[branch] = {"commit": {"sha": "b" * 40}}
+            got, writes = self.check(head, on_read=push)
+            self.assertEqual((got["passed"], got["ready_for_review"], got["failed"][0]["check"], moves(writes)), (False, False, "pushed", want))
+
+    def test_a_secret_the_agent_did_not_name_is_not_posted(self):
+        import base64
+        said = {"content": base64.b64encode(b"test_command: true gh" + b"p_" + b"a" * 36).decode()}
+        got, writes = self.check(self.commit(RIGHT), contents={f"/repos/{REPO}/contents/sdlc.yaml?ref=main": said})
+        self.assertEqual((got["error"], writes), ("secret_rejected", []))
 
     def test_when_github_refuses_to_mark_it_ready_the_tool_says_what_is_missing(self):
         got, _ = self.check(self.commit(RIGHT), refuse=True)
@@ -215,6 +274,9 @@ class SelfCheckTest(unittest.TestCase):
         got, _ = self.check(head, test_command=[sys.executable, "-c", "import os; print(sorted(os.environ)); raise SystemExit(1)"])
         self.assertNotIn("TOKEN", got["failed"][0]["problem"].split("\n", 1)[1])
         self.assertNotIn("GITHUB", got["failed"][0]["problem"].split("\n", 1)[1])
+        got, _ = self.check(head, test_command=[sys.executable, "-c", f"print('{TOKEN}'); raise SystemExit(1)"])
+        self.assertNotIn(TOKEN, got["failed"][0]["problem"].split("\n", 1)[1])
+        self.assertNotIn("BODY", open_checked._hide("BODY\n-----END PRIVATE" + " KEY-----\nafter"))
         leak = "gh" + "p_" + "a" * 36
         got, _ = self.check(head, test_command=[sys.executable, "-c", f"print('gh' + 'p_' + 'a' * 36); raise SystemExit(1)"])
         self.assertNotIn(leak, json.dumps(got))
@@ -305,6 +367,11 @@ class SelfCheckTest(unittest.TestCase):
     def test_a_test_that_hangs_is_stopped_with_what_it_started(self):
         got, writes = self.check(self.commit(RIGHT), test_command=["sh", "-c", "sleep 60 & sleep 60"], timeout_seconds=0.5)
         self.assertIn("stopped after 0.5 s", got["failed"][0]["problem"])
+        with mock.patch.object(open_checked._alone, "found", []):  # Without a process space of its own, the group is what ends it.
+            late = self.work.parent / f"{self.work.name}-later"
+            self.check(self.commit(RIGHT), test_command=["sh", "-c", f"(sleep 1; touch {late}) & exit 1"])
+            time.sleep(1.5)
+            self.assertFalse(late.exists(), "nothing the tests started goes on")
         if open_checked._alone():
             late = self.work.parent / f"{self.work.name}-late"
             self.check(self.commit(RIGHT), test_command=["sh", "-c", f"setsid sh -c 'sleep 1; touch {late}' & exit 1"])
@@ -350,7 +417,9 @@ class SelfCheckTest(unittest.TestCase):
         for name, body in {"id not first is fine only when read": "acceptance_criteria:\n  - id: AC1\n    verify: unit\n  - {id: AC2, verify: e2e}\n", "tab": two.format("").replace("  - id: AC2", "\t- id: AC2"), "same id": two.format("").replace("AC2", "AC1"),
                            "two ways": two.format("").replace("e2e", "manual, e2e"), "no way": two.format("").replace("    verify: e2e\n", ""), "template": two.format("").replace("e2e", '"<unit | manual>"'), "one line": "acceptance_criteria: [a, b]\n",
                            "the list has more": two.format("") + "\n## Acceptance criteria\n\n- **AC1.** x\n- **AC2.** y\n- **AC3.** z\n", "an item at the edge": two.format("").replace("  - id: AC2", "- id: AC2"), "text at the edge": two.format("so far"), "two blocks": two.format("") + two.format(""), "too deep": two.format("").replace("  - id: AC2", "      - id: AC2"),
-                           "a plain line": "## Acceptance criteria\n\n- **AC1.** x\nAC2: y\n", "a table": "## Acceptance criteria\n\n- **AC1.** x\n| AC2 | y |\n", "a list item without an id": "## Acceptance criteria\n\n- **AC1.** x\n- it is fast\n"}.items():
+                           "a plain line": "## Acceptance criteria\n\n- **AC1.** x\nAC2: y\n", "a table": "## Acceptance criteria\n\n- **AC1.** x\n| AC2 | y |\n", "two headings": "## Acceptance criteria\n\n- **AC1.** x\n\n## Acceptance criteria (mobile)\n\n- **AC2.** y\n", "one inside another": "## Acceptance criteria\n\n- **AC1.** x\n  - **AC2.** y\n", "one as a heading": "## Acceptance criteria\n\n- **AC1.** x\n### AC2: y\n",
+                           "not in the block": two.format("") + "\n## Acceptance criteria\n\n- **AC1.** x\n- **AC2.** x\n- AC3: y\n", "no id below the block": two.format("") + "\n## Acceptance criteria\n\n- **AC1.** x\n- **AC2.** x\n- and y\n",
+                           "a list item without an id": "## Acceptance criteria\n\n- **AC1.** x\n- it is fast\n"}.items():
             with self.subTest(name), self.assertRaises(open_checked.GateReadError):
                 open_checked.criteria_of(body)
         self.assertEqual(open_checked.criteria_of("acceptance_criteria:\n  - given: x\n    id: AC1\n    verify: doc\n"), {"AC1": "doc"})

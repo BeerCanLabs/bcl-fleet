@@ -5,8 +5,8 @@
 Cody opens the pull request as a draft on the first push ([work-online.md](work-online.md)). The self-check decides when it
 is ready for review: Cody runs `self_check_ready_for_review` when the story's work is done. The tool makes the checks below itself, reports
 only results it saw, and marks the draft ready only when every one passes. What fails keeps it a draft, with the reason on the
-pull request, and is fixed first, so it costs no QA run and no juror. After a fix round Cody runs it again: a failure then turns the pull
-request back into a draft.
+pull request, and is fixed first, so it costs no QA run and no juror. After a fix round, or any
+other push, Cody runs it again. The pull request is a draft while the check runs, and becomes ready again only when it passes.
 
 ## What is checked
 
@@ -27,5 +27,6 @@ second, the result says so.
 ## Nobody reviews a draft
 <!-- rule-for: flow, cody, rev, tessa -->
 
-Tessa, Rev and the jurors start only on a pull request that is ready, and a failed self-check is not one of the
+Tessa, Rev and the jurors start only on a pull request that is ready. When it holds a self-check, that check must have passed for
+the current commit: after a later push they wait until Cody has run it again. A pull request without a self-check, such as a person's own, does not wait for one. A failed self-check is not one of the
 story's failed attempts ([review-loop.md](review-loop.md#when-a-story-stops)).
