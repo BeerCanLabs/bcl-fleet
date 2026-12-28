@@ -16,7 +16,7 @@ tools:
   create_product_repo:  { inputs: { required: [org, name, visibility, mark], optional: [description, template, base_branch, ownership, dryRun] }, outputs: { required: [ok, existed, repo, ownership], optional: [note] } }
   create_linked_board:  { inputs: { required: [org, repo, title, mark], optional: [columns, template_project, ownership, dryRun] }, outputs: { required: [ok, existed, board] } }
   commit_sdlc_yaml:     { inputs: { required: [repo, content, message, mark], optional: [branch, board, protect_existing, ownership, dryRun] }, outputs: { required: [ok, unchanged, commit, workflow, protection] } }
-  check_default_branch: { inputs: { required: [repo], optional: [dryRun] }, outputs: { required: [ok, repo, protection] } }
+  check_default_branches: { inputs: { required: [repos], optional: [dryRun] }, outputs: { required: [ok, branches] } }
   protect_default_branch: { inputs: { required: [repo, confirmed_by, ownership], optional: [dryRun] }, outputs: { required: [ok, repo, ownership, protection] } }
 order:
   - create_product_repo with onboarding.org, onboarding.repoName, onboarding.visibility, onboarding.description, onboarding.template, base_branch onboarding.baseBranch, and onboarding.mark and onboarding.ownership unchanged
@@ -37,7 +37,7 @@ rules:
   - the default branch is called protected only when protection.protected is true; never claim it otherwise, and never work around a refusal
   - never set protect_existing unless onboarding.protectExisting is true, which means a person said yes in the Product Portal to protecting that repo's default branch; an existing repo is otherwise left as it is
   - an existing product's wake holds branchProtection only when a person said yes in the Product Portal; then call protect_default_branch with its repo, confirmedBy and ownership, unchanged. Without it, never call that tool
-  - 'an existing product''s wake holds branchCheck when nobody asked for protection; call check_default_branch with its repo, say the reason when protection.protected is false, and carry on: an unprotected repo is a warning, never a reason to stop. When the tool answers ok false, say so and leave branchProtected out'
+  - 'a wake that holds branchCheck asks whether an agent could merge its own work; call check_default_branches with its repos, put the branches it returned in the final json block as {"onboarding": {"branches"}}, say the reason of each one that is not protected, and carry on: an unprotected repo is a warning, never a reason to stop. When the tool answers ok false, say so and leave branches out'
   - a different sdlc.yaml already in the repo is never overwritten (sdlc_yaml_exists); a person who owns the repo decides
   - a repo whose default branch is not the base branch is reported (base_branch_mismatch) and nothing is committed to a branch that does not exist (branch_not_found)
 side_effects:

@@ -90,6 +90,8 @@ call = {t["name"]: (lambda h: lambda **a: json.loads(h(a, {})))(t["handler"]) fo
 def onboard():
     o = wake.get("onboarding")
     if not o:
+        if wake.get("branchCheck"):
+            return {"branches": call["check_default_branches"](repos=wake["branchCheck"]["repos"])["branches"]}
         b = wake.get("branchProtection")
         if not b:
             return {"repo": "none/none"}
@@ -439,6 +441,22 @@ cases('while Flo is working nothing is decided again', ANY, async (w) => {
 
 // ---- protecting an existing product's repo
 
+cases('saving an existing product: the real tool looks at its repo, an unprotected one is recorded and warned about, nothing is changed', ANY, async (w) => {
+  const pull = { type: 'pull_request', parameters: { required_approving_review_count: 1, dismiss_stale_reviews_on_push: true } };
+  for (const [name, rules, recorded, said] of [['open-shop', undefined, false, /Warning: an agent could merge its own work\. The default branch of acme\/open-shop is not protected/],
+    ['safe-shop', [pull], true, /The default branch of acme\/safe-shop is protected/]] as const) {
+    w.theirs(`acme/${name}`);
+    if (rules) w.hub.repos[`acme/${name}`]!.rules = rules;
+    const saved = await w.save('pat', { name, kind: 'existing', repos: [`acme/${name}`], pm: 'user:pat', techLead: 'user:pat' });
+    assert.equal(saved.status, 201);
+    const seen = await w.look(name);
+    assert.equal(seen.product.branchProtected, recorded);
+    assert.match(seen.product.flowRun!.progress, said);
+    assert.equal(seen.product.flowRun!.state, 'succeeded');
+    assert.deepEqual(w.hub.repos[`acme/${name}`]!.rules, rules);
+  }
+});
+
 cases('a yes to protecting an existing repo waits until the repo is proven, for a fleet admin too', ANY, async (w) => {
   w.theirs('acme/old-shop');
   const saved = await w.save('boss', { name: 'Old Shop', kind: 'existing', repos: ['acme/old-shop'], pm: 'user:boss', techLead: 'user:pat', protectBranch: true });
@@ -449,7 +467,7 @@ cases('a yes to protecting an existing repo waits until the repo is proven, for 
   const code = await codeFor(w, 'pat', 'old-shop');
   await w.say('pat', { action: 'check' }, 'old-shop');
   let seen = await w.look('old-shop');
-  assert.deepEqual([seen.repoQuestion.kind, seen.product.branchProtected, w.hub.repos['acme/old-shop']!.rules], ['not-proven', undefined, undefined]);
+  assert.deepEqual([seen.repoQuestion.kind, seen.product.branchProtected, w.hub.repos['acme/old-shop']!.rules], ['not-proven', false, undefined]);
   w.post(code, 'octo-admin', 'acme/old-shop');
   await w.say('pat', { action: 'check' }, 'old-shop');
   seen = await w.look('old-shop');

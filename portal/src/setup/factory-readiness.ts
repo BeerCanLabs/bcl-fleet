@@ -134,9 +134,10 @@ function appRow(r: AppRead, org: string, github: string): FleetAppRow {
   const granted = installed.map((o) => permsOf(o.permissions));
   const known = granted.filter((x): x is Record<string, string> => x !== undefined);
   const missing = missingAcross(r.role, known);
-  if (missing.length) return { ...base, state: 'missing-permissions', detail: `Its GitHub App is installed on ${org} but lacks ${missing.join(', ')}. ${HOW_TO_ADD_PERMISSIONS}.`, ...withLink };
+  const setup = holdsSetupPermission(r.role, known) ? ` ${REMOVE_SETUP_PERMISSION}.` : '';
+  if (missing.length) return { ...base, state: 'missing-permissions', detail: `Its GitHub App is installed on ${org} but lacks ${missing.join(', ')}. ${HOW_TO_ADD_PERMISSIONS}.${setup}`, ...withLink };
   if (known.length !== granted.length) return unknown(`Its GitHub App is installed on ${org}, but the factory did not report its permissions.`);
-  return { ...base, state: 'installed', detail: `Installed on ${org} with its minimum permissions.${holdsSetupPermission(r.role, known) ? ` ${REMOVE_SETUP_PERMISSION}.` : ''}`, ...withLink };
+  return { ...base, state: 'installed', detail: `Installed on ${org} with its minimum permissions.${setup}`, ...withLink };
 }
 
 export class FactoryReadiness {

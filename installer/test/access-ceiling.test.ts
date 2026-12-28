@@ -67,6 +67,7 @@ test('Flo holds the administration right only while she sets up a repo', async (
     assert.deepEqual(seen, ['GET /repos/acme/new', 'POST /orgs/acme/repos', 'DELETE /installation/token'], 'the token that made the repo is ended, whether or not it worked');
     assert.deepEqual(admin(), []);
   }
+  await assert.rejects(flo(gh(201)).tokenForOrg('flow', 'acme', { administration: 'write', contents: 'write' }), { code: 'permission_exceeds_grant' }, 'administration comes alone');
   // Afterwards no token for the repo has it, not even when the instance gives Flo's app more.
   const all: GitHubPermissions = { ...REQUIRED_PERMISSIONS.flow, administration: 'write' };
   for (const b of [flo(gh(201)), flo(gh(201), { maxPermissions: all })]) {

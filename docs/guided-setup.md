@@ -350,8 +350,8 @@ never calls GitHub for it.
    dismissed on new commits, status check `test`, no force push or deletion) and reads it back. When the GitHub plan
    or permission does not allow a ruleset or the workflow, Flo's answer says so and why. A repo that already existed
    is not touched until it is proven to be the team's (below). Then it gets no workflow, and its branch is protected only if a person says yes to that. The portal records `branchProtected` on the
-   product. For an existing repo nobody asked to protect, the wake holds `branchCheck` and Flo only looks
-   (`check_default_branch`). The product page and the run's progress always say whether the default branch is protected:
+   product. For existing repos nobody asked to protect, the wake holds `branchCheck` and Flo only looks
+   (`check_default_branches`). She looks again at every go on an approved map, since rules change. The product page, the run's progress and the setup chat always say whether the default branch is protected:
    when it is not, or nobody has confirmed it, they warn that an agent could merge its own work, and work carries on.
 3. **Flo's GitHub App permissions.** Flo's minimum permissions include Organization projects (write) on the
    organization, so readiness ("GitHub Apps with the permissions correct for that agent") and the GitHub App guided setup

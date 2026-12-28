@@ -49,7 +49,7 @@ Every tool that changes a repo first finds out whose it is, and changes nothing 
 - **Anyone else's.** `repo_exists`, or `ownership_not_proven` when the check found no such issue or GitHub could not be
   asked. The answer says nothing else about the repo.
 
-A proven repo gets no workflow. `protection.protected` then only says whether the rules above are already in force, unless
+A proven repo gets no workflow. `protection.protected` then only says whether merging needs someone else's approval (as `check_default_branches` does), unless
 the portal set `protectExisting`: a person also said yes to protecting it, and Flo passes `protect_existing: true`.
 
 Flo then ends its final answer with one fenced json block:
@@ -70,10 +70,12 @@ default branch. Only after a yes, and with the repo's ownership to check as abov
 `branchProtection: {repo, confirmedBy, confirmedAt, ownership}`, and Flo calls `protect_default_branch` `{repo, confirmed_by,
 ownership}`, which adds the ruleset above and changes nothing else.
 
-Without a yes, the wake holds `branchCheck: {repo}` instead, and Flo calls `check_default_branch` `{repo}`. It only reads, so it
-needs no proof of ownership, and answers `protection: {protected, branch, reason}`. An unprotected repo is a warning: the
-portal shows it, and work carries on. Branch protection of the older kind (not a ruleset) does not count, because
-GitHub does not show its approval rule to Flo.
+Without a yes, the wake holds `branchCheck: {repos}` instead, and so does the wake for the go on an approved map, so the answer
+is renewed. Flo calls `check_default_branches` `{repos}`. It only reads, so it needs no proof of ownership, and answers
+`branches: [{repo, protected, reason}]`. `protected` is true when merging needs a pull request, one approval, and a new
+approval after new commits; a missing status check is named but does not count. It is null when GitHub does not say, as
+for branch protection of the older kind (not a ruleset), whose approval rule GitHub does not show to Flo. An unprotected repo is a
+warning: the portal shows it, and work carries on.
 
 ## How the tools reach GitHub
 

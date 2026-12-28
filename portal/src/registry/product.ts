@@ -94,6 +94,8 @@ export interface FlowOnboardingReport {
   repoExisted?: boolean;
   /** Whether GitHub showed the default branch rules in force after onboarding. */
   branchProtected?: boolean;
+  /** What Flo saw on each repo she was asked to look at; null when GitHub did not say. */
+  branches?: Array<{ repo: string; protected: boolean | null }>;
   /** The error code of the tool that stopped onboarding, such as repo_exists. */
   stopped?: string;
   /** What the tool read on GitHub about the one-time code. Dropped once the portal has checked it. */
@@ -101,8 +103,8 @@ export interface FlowOnboardingReport {
 }
 
 export interface FlowOnboardingRecord {
-  /** The existing repo whose default branch this run was asked to look at, and to change nothing in. */
-  branchCheck?: string;
+  /** The product whose repos' default branches this run was asked to look at, and to change nothing in. */
+  branchCheck?: { productId: string; repos: string[] };
   /** The person whose one-time code this run checks. */
   ownershipBy?: string;
   planned?: { org: string; repo: string; boardTitle: string };
@@ -320,8 +322,8 @@ export class InMemoryProductRegistry implements ProductRegistry {
     return next;
   }
 
-  /** What Flo reported about the default branch of an existing product's repo. */
-  async recordBranchProtection(productId: string, branchProtected: boolean): Promise<Product> {
+  /** What Flo last reported about the default branches of a product's repos; undefined when it is not known. */
+  async recordBranchProtection(productId: string, branchProtected: boolean | undefined): Promise<Product> {
     const current = this.products.get(productId);
     if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
     const next: Product = { ...current, branchProtected };
@@ -500,7 +502,7 @@ export class FileProductRegistry extends InMemoryProductRegistry {
     return this.change(() => super.recordNewProductSetup(productId, setup));
   }
 
-  override async recordBranchProtection(productId: string, branchProtected: boolean): Promise<Product> {
+  override async recordBranchProtection(productId: string, branchProtected: boolean | undefined): Promise<Product> {
     return this.change(() => super.recordBranchProtection(productId, branchProtected));
   }
 

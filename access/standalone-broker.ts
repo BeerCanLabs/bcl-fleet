@@ -85,6 +85,8 @@ export class StandaloneTokenBroker implements TokenBroker {
     const { administration, ...rest } = app.maxPermissions ?? { ...own(ROLE_CEILINGS), ...own(SETUP_CEILINGS) };
     // Administration could change the rules that stop an agent from merging its own work, so no token for a product's
     // repo has it, whatever the instance allows: only the organization token that creates a repo.
+    if (permissions.administration && Object.keys(permissions).length > 1)
+      throw new AccessLayerError('permission_exceeds_grant', 'a token with administration may have nothing else', 403);
     const ceiling: GitHubPermissions = repositories || !administration ? rest : { ...rest, administration };
     for (const [name, level] of Object.entries(permissions)) {
       const most = Object.hasOwn(ceiling, name) ? ceiling[name as keyof GitHubPermissions]! : undefined;
