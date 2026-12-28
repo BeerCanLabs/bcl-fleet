@@ -146,15 +146,10 @@ actions:
     method: POST
     path: /repos/{owner}/{repo}/pulls
     hold: false
-  - id: github-put-contents-docs-epic-maps-epic-id-json-one
+  - id: github-put-contents-docs-epic-maps
     route: github
     method: PUT
-    path: /repos/{owner}/{repo}/contents/docs/epic-maps/epic-{id}.json
-    hold: false
-  - id: github-put-contents-docs-epic-maps-epic-id-yaml-one
-    route: github
-    method: PUT
-    path: /repos/{owner}/{repo}/contents/docs/epic-maps/epic-{id}.yaml
+    path: /repos/{owner}/{repo}/contents/docs/epic-maps/**
     hold: false
   - id: github-put-pulls-merge-one
     route: github

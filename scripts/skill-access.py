@@ -464,6 +464,8 @@ def github_actions(skill: Skill, rows: list[list[str]]) -> list[tuple[str, str]]
         method, path = call.split(" ", 1)
         # A file path, a branch or a range of commits can hold slashes, written out or encoded.
         path = re.sub(r"/(contents|branches|compare|labels|git|actions/runs|actions/jobs)/(refs/)?\{\}(\.\.\.\{\})?$|/contents/$", lambda m: f"/{m[1] or 'contents'}/{m[2] or ''}**", path)
+        # A factory knows whole segments only, so a file name with a value in it is its folder.
+        path = re.sub(r"/(?=[^/]*\{\})(?!\{\}$)[^/]+$", "/**", path)
         path = re.sub(r"^/repos/\{\}", "/repos/{owner}/{repo}", path)
         path = re.sub(r"^/orgs/\{\}", "/orgs/{org}", path)
         # Everything about one issue or pull request, for the agents' own reads.
