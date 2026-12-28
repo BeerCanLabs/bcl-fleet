@@ -131,8 +131,60 @@ class RoundTest(unittest.TestCase):
         self.assertEqual([(b["voter"], b["status"], b["votes"]) for b in got["ballots"]], [(f"voter-{n}", "ok", votes["votes"]) for n in (1, 2, 3)])
         self.assertEqual(run(repo(), nothing, stage="vote", head_sha=BEFORE, voter_list=ballot)[0]["error"], "head_moved")
 
+    def long_change(self):
+        """Two files of three hunks each, about 45,000 characters in all."""
+        def hunk(name, start):
+            return f"@@ -{start},0 +{start},300 @@\n" + "\n".join(f"+{name} line {start + n:04} {'x' * 8}" for n in range(300))
+        files = {name: "\n".join(hunk(name, start) for start in (1, 1001, 2001)) for name in ("src/a.py", "src/b.py")}
+        answers = repo()
+        answers[f"/repos/{REPO}/pulls/{PR}"]["changed_files"] = 2
+        answers[f"/repos/{REPO}/pulls/{PR}/files{PAGE}"] = [{"filename": n, "status": "modified", "changes": 900, "patch": p} for n, p in files.items()]
+        return answers, [line for p in files.values() for line in p.split("\n")]
+
+    def test_a_long_change_goes_to_every_juror_in_parts_and_nothing_is_lost(self):
+        answers, lines = self.long_change()
+        began = time.monotonic()
+        got, factory = run(answers, lambda p, m, n: (0.5, {"findings": [{**BUG, "id": "same", "line": 5}] if "+src/a.py line 0005" in p else []}))
+        self.assertLess(time.monotonic() - began, 2.5, "the parts run at the same time too")
+        self.assertEqual(got["outcome"], "answered", got)
+        self.assertGreater(got["parts"], 1)
+        self.assertEqual(got["started"], 3 * got["parts"], "every part is counted")
+        for juror in ("juror-1", "juror-2", "juror-3"):
+            own = [r for r in factory.started if who(r["prompt"]) == juror]
+            self.assertEqual(len({r["model"] for r in own}), 1, "one juror is one model")
+            seen = "\n".join(r["prompt"] for r in own).split("\n")
+            self.assertEqual([line for line in lines if line not in seen], [])
+        self.assertLessEqual(max(len(r["prompt"]) for r in factory.started), jurors.MAX_PROMPT_CHARS)
+        self.assertEqual([len(r["findings"]) for r in got["reviews"]], [1, 1, 1])
+        self.assertIn("src/b.py", factory.started[0]["prompt"])
+
+    def test_only_the_part_without_an_answer_is_asked_again(self):
+        answers, _ = self.long_change()
+        failed = []
+
+        def juror(prompt, model, n):
+            if who(prompt) == "juror-1" and "This is part 2 of" in prompt and not failed:
+                failed.append(n)
+                return 0, "no JSON"
+            return 0, {"findings": []}
+        got, _ = run(answers, juror)
+        self.assertEqual((got["outcome"], got["started"]), ("answered", 3 * got["parts"] + 1))
+
+    def test_each_finding_is_voted_on_once_with_the_part_that_shows_it(self):
+        answers, _ = self.long_change()
+        ballot = [{"id": "m1", **BUG, "line": 5}, {"id": "m2", **BUG, "file": "src/b.py", "line": 2100}]
+        shown = {"m1": "+src/a.py line 0005", "m2": "+src/b.py line 2100"}
+
+        def voter(prompt, model, n):
+            mine = [i for i in shown if f'"id": "{i}"' in prompt]
+            assert mine and all(shown[i] in prompt for i in mine)
+            return 0, {"votes": [{"finding_id": i, "vote": "keep"} for i in mine]}
+        got, factory = run(answers, voter, stage="vote", head_sha=HEAD, voter_list=ballot)
+        self.assertEqual((got["outcome"], got["parts"]), ("answered", 2), got)
+        self.assertEqual([sorted(v["finding_id"] for v in b["votes"]) for b in got["ballots"]], [["m1", "m2"]] * 3)
+
     def test_a_change_that_does_not_fit_is_never_cut(self):
-        big = "@@ -0,0 +1,900 @@\n" + "\n".join("+" + "x" * 25 for _ in range(900))
+        big = "@@ -0,0 +1,1 @@\n+" + "x" * 25_000
         for answers, config in ((repo(patch=big), {}), (repo(), {"diff_split_limit_bytes": 20})):
             got, factory = run(answers, nothing, config=config)
             self.assertEqual((got["outcome"], factory.started), ("needs_split", []))
@@ -161,6 +213,15 @@ class RoundTest(unittest.TestCase):
 
 
 class PatchTest(unittest.TestCase):
+    def test_a_long_hunk_is_cut_between_lines_and_keeps_its_line_numbers(self):
+        rows = [("-old " if n % 7 == 0 else " same " if n % 5 == 0 else "+new ") + f"{n:05} " + "x" * 20 for n in range(1500)]
+        patch = "\n".join([f"@@ -10,{sum(r[0] in '- ' for r in rows)} +20,{sum(r[0] in '+ ' for r in rows)} @@ def f():", *rows, "\\ No newline at end of file"])
+        cut = jurors._hunks(patch)
+        self.assertGreater(len(cut), 5)
+        self.assertLess(max(map(len, cut)), jurors.HUNK_CHARS + 100)
+        self.assertEqual([r for h in cut for r in h.split("\n")[1:]], patch.split("\n")[1:], "no line is lost or repeated")
+        self.assertEqual(jurors.changed_lines("\n".join(cut)), jurors.changed_lines(patch))
+
     def test_changed_lines(self):
         self.assertEqual(jurors.changed_lines(PATCH), [2, 3, 5])
         self.assertEqual(jurors.changed_lines("@@ -1,3 +1,2 @@\n a\n-b\n c\n\\ No newline at end of file"), [2])

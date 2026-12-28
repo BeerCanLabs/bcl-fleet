@@ -147,7 +147,7 @@ Reference implementation: `portal/src/review/merge-gate.ts`; the packaged tool i
 |---|---|
 | Juror timeout (`juror_timeout_seconds`) | Each attempt gets this long, then is told to stop. Retry once, then replace on the next approved model. Still missing: the panel is incomplete. |
 | Juror reply invalid | Ask once more, then replace. Still unusable: the panel is incomplete. |
-| Fewer than `juror_count` usable reviews | Verdict `review-error`. No approval, no send-back. The panel never continues short. |
+| Fewer than `juror_count` usable reviews | Verdict `review-error`. No approval, no send-back, one failed attempt. The panel never continues short. |
 | Merge adds or drops a finding | Re-ask once, then `review-error`. |
 | Head moved mid-round | Discard, start a new round on the new head. |
 | Diff could not load in full | `review-error` with `incomplete_diff`; never review a partial diff. |
@@ -162,8 +162,13 @@ their checked answers, so a pass takes about as long as its slowest juror. It re
 last reviewed head and the lines changed since then from GitHub, and starts nobody when a check is red. The factory still
 wakes Rev when each helper ends (`helper-run-ended`); such a wake has nothing left to do.
 
-- The factory's runtime gives a helper at most 20,000 characters and cuts the rest without saying so. The tool never sends
-  more: it answers `needs_split`, also when the diff is under `diff_split_limit_bytes`. A larger limit needs a factory change.
+- The factory's runtime gives a helper at most 20,000 characters and cuts the rest without saying so, and a helper has no
+  tool to read the diff with. The tool never sends more. A longer diff goes to **every** juror in parts, cut between lines, one
+  helper run for each part at the same time; each juror so covers the whole diff on one model, and its findings are joined
+  before the merge. A voter gets each finding with the part that shows its line. A juror sees one part at a time, with the names of
+  all changed files, so a problem that shows only across two parts is harder to find. A longer limit in the factory would remove this.
+- Each part is a paid run: a diff in 3 parts with 3 jurors starts 9 runs for pass 1. The answer names `parts` and `started`.
+- `needs_split` before that limit is left for a single line, or a story and pull request text, that alone do not fit.
 - The factory does not yet let an agent cancel its own helper. A juror over its time is no longer waited for and its answer
   is ignored; its run ends by the factory's own limits.
 - Epic rounds still start their jurors one call at a time.

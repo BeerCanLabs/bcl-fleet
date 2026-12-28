@@ -103,7 +103,7 @@ def tools() -> list[dict]:
         },
         {
             "name": "review_run_jurors",
-            "description": "Runs one pass of a round on a pull request: starts every juror at the same time, each on its own model, stops waiting for one at review.juror_timeout_seconds, asks it once more, then replaces it. Reads the diff, the story, the required checks, the last reviewed head and the lines changed since then from GitHub. Starts nobody when the checks are not green, the story has stopped, the change has to be split, or only nits are left to vote on; outcome says which. Pass 1 returns reviews for tally_merge_reviews and tally_votes, pass 2 (stage vote) returns ballots for tally_votes. Give the tally a panel_incomplete answer too, and post its report: it is one of the story's failed attempts.",
+            "description": "Runs one pass of a round on a pull request: starts every juror at the same time, each on its own model, stops waiting for one at review.juror_timeout_seconds, asks it once more, then replaces it. A long diff goes to every juror in parts, each a paid run; started counts them. Reads the diff, the story, the required checks, the last reviewed head and the lines changed since then from GitHub. Starts nobody when the checks are not green, the story has stopped, the change has to be split, or only nits are left to vote on; outcome says which. Pass 1 returns reviews for tally_merge_reviews and tally_votes, pass 2 (stage vote) returns ballots for tally_votes. Give the tally a panel_incomplete answer too, and post its report: it is one of the story's failed attempts.",
             "parameters": {
                 "type": "object",
                 "properties": {

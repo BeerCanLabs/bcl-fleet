@@ -136,9 +136,9 @@ def run(result, limit=None) -> dict:
         return decide(result, pull["head"])
     failed = result["overall"] == "fail"
     pending = {"kind": "qa", "id": fleet_attempts.qa_id(result["pr"], result["head_sha"])} if failed else None
-    attempts = fleet_attempts.read_attempts(result["repo"], result["pr"], limit, pending)
+    attempts = fleet_attempts.read_attempts(result["repo"], result["pr"], limit, pending, result["story"])
     decision = decide(result, pull["head"], attempts)
     if not failed:
         return decision
     comment = fleet_attempts.qa_comment(result)
-    return {**decision, "comment": f"{fleet_attempts.stop_comment(attempts)['comment']}\n\n{comment}" if attempts["stopped"] else comment}
+    return {**decision, "comment": f"{fleet_attempts.stop_text(attempts)}\n\n{comment}" if attempts["stopped"] else comment}

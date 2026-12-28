@@ -16,13 +16,15 @@ def call(module, name, arguments, context=None):
 PAGE = "?per_page=100&page=1"
 
 
-def story(case: dict, posts=()) -> dict:
+def story(case: dict, posts=(), body="Closes #21") -> dict:
     """GitHub's answers for the pull request of a case, with `posts` (user, text) as its comments."""
     base = "/repos/example-org/widget-shop"
     return {
-        f"{base}/pulls/7": {"state": "open", "user": {"login": "a"}, "head": {"sha": case["head"]}, "base": {"ref": "main", "repo": {"default_branch": "main"}}},
+        f"{base}/pulls/7": {"state": "open", "user": {"login": "acme-cody[bot]", "type": "Bot"}, "body": body, "head": {"sha": case["head"]}, "base": {"ref": "main", "repo": {"default_branch": "main"}}},
         f"{base}/pulls/7/reviews{PAGE}": [],
         f"{base}/issues/7/comments{PAGE}": [{"user": user, "body": text, "created_at": f"2026-01-01T00:{i:02}:00Z"} for i, (user, text) in enumerate(posts)],
+        f"{base}/issues/21/timeline{PAGE}": [],
+        f"{base}/issues/21/comments{PAGE}": [],
         f"{base}/collaborators/stranger/permission": {"permission": "read"},
         f"{base}/collaborators/dev/permission": {"permission": "write"},
     }
@@ -62,6 +64,11 @@ class GateToolTest(unittest.TestCase):
         with FakeGitHub(story(case, [({"login": "acme-flo[bot]", "type": "Bot"}, first["comment"])])):
             again = json.loads(call(qa, "qa_result_gate", {"result": case["result"]}))
         self.assertEqual(again, first)
+
+    def test_a_result_for_another_story_is_not_counted(self):
+        case = json.loads((HERE / "fixtures" / "qa_gate.json").read_text(encoding="utf-8"))["cases"][1]
+        with FakeGitHub(story(case, body="Closes #4")):
+            self.assertEqual(json.loads(call(qa, "qa_result_gate", {"result": case["result"]}))["error"], "story_mismatch")
 
     def test_the_head_comes_from_github_or_nothing_is_decided(self):
         result = json.loads((HERE / "fixtures" / "qa_gate.json").read_text(encoding="utf-8"))["cases"][0]["result"]
