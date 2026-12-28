@@ -90,10 +90,9 @@ export function assertWithinLimits(value: unknown, limits: Pick<YamlLimits, 'max
 /** JSON is read in time that follows its length, so it may be as large as a request, and hold more. */
 const JSON_LIMITS = { maxNodes: 50_000, maxDepth: YAML_LIMITS.maxDepth };
 
-/** The value of a text that is JSON, or undefined when it is not. */
+/** The value of a text that is JSON, or undefined when it is not. The JSON parser does not call itself for each level. */
 export function parseLimitedJson(text: string): { value: unknown } | undefined {
   if (!/^\s*\{/.test(text)) return undefined;
-  assertShallowSource(text);
   let value: unknown;
   try { value = JSON.parse(text); } catch { return undefined; }
   assertWithinLimits(value, JSON_LIMITS);

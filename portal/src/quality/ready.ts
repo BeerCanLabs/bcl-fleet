@@ -83,9 +83,12 @@ class ApprovedMaps {
     return found;
   }
 
-  /** A map given as text: an intent map is JSON, an older one YAML. */
+  /** A map given as text: an intent map is JSON and may be large, an older one is YAML within the usual limits. */
   parse(text: string, budget: YamlBudget): unknown {
-    if (!this.texts.has(text)) this.texts.set(text, (parseLimitedJson(text) ?? { value: parseEpicMap(text, budget) }).value);
+    if (!this.texts.has(text)) {
+      const json = parseLimitedJson(text)?.value;
+      this.texts.set(text, isIntentMap(json) ? json : parseEpicMap(text, budget));
+    }
     return this.texts.get(text);
   }
 

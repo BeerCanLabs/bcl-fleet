@@ -249,7 +249,8 @@ test('Flo\'s own tool gets the same answer: Ready with the approved map from the
     await p.ready(onMap); // the product owner signs the story
     assert.match((await floAsks(p, { 42: onMap }, file(v3()))).out.stories![0]!.errors.join(), /epic map is not approved/);
     await p.approveMap();
-    for (const map of [file(v3()), null]) {
+    const oneLine = JSON.stringify(v3()).replaceAll('":', '": ').replaceAll(',"', ', "'); // as Python writes it
+    for (const map of [file(v3()), oneLine, null]) {
       const { out } = await floAsks(p, { 42: onMap }, map);
       assert.deepEqual(out.stories, [{ story: 42, ready: true, errors: [] }], JSON.stringify(out));
     }
@@ -282,6 +283,28 @@ test('Flo can check many stories of a large map: it is read once, and every stor
     for (const s of out.stories!.filter((x) => x.story !== 42)) {
       assert.match(s.errors.join('\n'), /is not one of the epic's stories/);
       assert.doesNotMatch(s.errors.join('\n'), /limit|too long|time|keys|epic map/);
+    }
+  } finally { p.close(); }
+});
+
+test('a map made to be slow, as JSON text, is refused quickly', async () => {
+  const p = await portal();
+  try {
+    await p.approveMap();
+    const old = { kind: 'epic-map', template: 'epic-map-v1', version: 1, epic: { number: 40, title: 'An old map' }, stories: ['#42', '#43'],
+      phases: [{ phase: 1, working: 'the first part works' }, { phase: 2, working: 'the second part works' }],
+      slices: [{ id: 'A', demo: 1, name: 'First', phase: 1, stories: ['#42'], demo_line: 'You see the first', depends_on: [] },
+        { id: 'B', demo: 2, name: 'Second', phase: 2, stories: ['#43'], demo_line: 'You see the second', depends_on: Array.from({ length: 49_000 }, () => 'A') }] };
+    const wide = v3() as unknown as { edges: unknown[] };
+    wide.edges = Array.from({ length: 8_000 }, () => ({ from: 'd1', to: 'd2', label: 'x', intent: 'y' }));
+    const deep = '{"template": "epic-map-v3", "a": ' + '['.repeat(200_000) + ']'.repeat(200_000) + '}';
+    for (const [name, map] of [['repeated', JSON.stringify(old)], ['wide', JSON.stringify(wide)], ['deep', deep]] as const) {
+      const at = performance.now();
+      const answer = await p.call('POST', '/api/products/widget-shop/ready', { stories: [{ markdown: onMap, epic: epicMd, map, mapLabel: 'epic-map:approved' }] });
+      const ms = performance.now() - at;
+      assert.equal(answer.status, 200, name);
+      assert.equal((answer.body as unknown as Ready).stories[0]!.ready, false, name);
+      assert.ok(ms < 1000, `${name} took ${Math.round(ms)} ms`);
     }
   } finally { p.close(); }
 });
