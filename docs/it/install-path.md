@@ -524,9 +524,8 @@ many stories are in progress is still the limit of the product ([workflow.md](..
 - `factory fleet status` and fleet setup in the portal say whether it is set.
 - **Limit of the account:** a factory puts no limit on such jobs. It warns its admins at 80% of the cloud account's limit when
   that limit is entered on the factory (`cloud_task_limit`).
-- **Two jobs on the same story** used to wait for each other and no longer do. Today that does no harm, because no agent can
-  push or post a review on a factory yet (below). Before one can, the fleet has to refuse a second start for the same story and
-  commit.
+- **Two jobs on the same story** do not wait for each other in the factory any more, so the fleet keeps them apart itself: the portal lets one commit
+  wake Cody once, and the merge gate does not take Rev's approval while another report of the same round kept a finding.
 
 **Later: one team for each product,** so that a product's jobs share a memory of their own. Two things are missing in the
 factory for it: a job that a GitHub event starts has no team, and `wake_agent` cannot name one for the job it starts. Without them
