@@ -545,7 +545,7 @@ class SelfCheckTest(unittest.TestCase):
         self.assertEqual((got["error"], got["reason"].endswith("Run the check again.")), ("workspace_failed", True))
         got = self.failed_in_workspace(head, lambda said: {"error": "this run has no workspace", "code": "no_workspace"})
         self.assertEqual(got["error"], "no_workspace")
-        self.assertIn(f"a factory admin allows it one for {REPO}", got["reason"])
+        self.assertIn(f"A factory admin allows it one for {REPO}", got["reason"])
 
     def test_what_the_workspace_stopped_does_not_pass_and_the_draft_says_why(self):
         head = self.commit(RIGHT)
