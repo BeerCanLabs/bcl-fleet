@@ -159,8 +159,9 @@ test('each juror has the model Rev\'s juror tool gives it, with its price; what 
     { juror: 'spare', model: 'eco-a', tier: 'economy', inputPerMTok: 0.1, outputPerMTok: 0.5 },
   ]);
   // The tool takes the list as it is, so a model listed twice runs two jurors; past the count are votes and replacements.
-  assert.deepEqual(pickJurors(['eco-a', 'eco-a', 'std'], catalog, 2, 'economy').map((j) => [j.juror, j.model, j.problem]), [
-    ['juror-1', 'eco-a', undefined], ['juror-2', 'eco-a', 'another juror has the same model'], ['spare', 'std', 'the factory\'s model list does not name it as economy'],
+  assert.deepEqual(pickJurors(['eco-a', 'eco-a', 'std', 'std'], catalog, 2, 'economy').map((j) => [j.juror, j.model, j.problem]), [
+    ['juror-1', 'eco-a', undefined], ['juror-2', 'eco-a', 'the juror helper has it twice'], ['spare', 'std', 'the factory\'s model list does not name it as economy'],
+    ['spare', 'std', 'the juror helper has it twice'],
   ]);
   assert.equal(pickJurors([], catalog, 1, 'economy')[0]!.problem, 'the juror helper has no approved model for it');
 });

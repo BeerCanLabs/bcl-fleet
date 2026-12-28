@@ -35,7 +35,7 @@ export function pickJurors(helperModels: string[], catalog: unknown[], count: nu
     const entry = known.get(model);
     const p = rec(entry?.price);
     const [inputPerMTok, outputPerMTok] = [price(p.inputPerMTok), price(p.outputPerMTok)];
-    const problem = i < count && helperModels.indexOf(model) !== i ? 'another juror has the same model'
+    const problem = helperModels.indexOf(model) !== i ? 'the juror helper has it twice'
       : !entry ? 'it is not in the factory\'s model list'
       : entry.approved === false || entry.blocked ? 'the factory does not approve it'
       : entry.tier !== tier ? `the factory's model list does not name it as ${tier}`
@@ -70,7 +70,6 @@ export async function jurorsItem(
   if (catalog?.status !== 200 || !Array.isArray(listed)) return jurorsNotChecked('the factory\'s model list could not be read.');
   const picked = pickJurors(models.filter((m): m is string => typeof m === 'string' && m !== ''), listed, review.juror_count, review.juror_model_tier);
   const jurors = picked.slice(0, review.juror_count);
-  const spare = picked.slice(review.juror_count).filter((j) => j.problem);
-  const bad = [...jurors, ...spare].some((j) => j.problem);
-  return item(bad ? 'not-ready' : 'ready', `${bad ? 'Not ready' : 'Ready'}: ${[...jurors, ...spare].map(say).join('; ')}.`, jurors);
+  const bad = picked.some((j) => j.problem);
+  return item(bad ? 'not-ready' : 'ready', `${bad ? 'Not ready' : 'Ready'}: ${picked.map(say).join('; ')}.`, jurors);
 }

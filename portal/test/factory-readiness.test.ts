@@ -371,6 +371,11 @@ test('the setup data has each juror\'s model and price, read from the factory', 
     assert.equal(item.jurors.length, 3);
     assert.match(item.detail, /Votes and replacements also use: big, .*does not name it as economy/);
   }, env);
+  const fourth = { name: 'eco-d', tier: 'economy', approved: true, price: { inputPerMTok: 0.4, outputPerMTok: 1.6 } };
+  await run({ catalog: [...catalog, fourth], helpers: helpers('eco-a', 'eco-b', 'eco-c', 'eco-d') }, (r) => {
+    assert.equal(r.items.jurors!.state, 'ready', r.items.jurors!.detail);
+    assert.match(r.items.jurors!.detail, /Votes and replacements also use: eco-d, \$0\.4 in and \$1\.6 out/);
+  }, env);
   // The helper goes with the Rev that was found, also when no company is set.
   await run({ catalog, helpers: helpers('eco-a', 'eco-b', 'eco-c') }, (r) => assert.equal(r.items.jurors!.state, 'ready', r.items.jurors!.detail));
   await run({ catalog, helpersStatus: 403 }, (r) => assert.match(r.items.jurors!.detail, /^Not checked: the factory's helper list could not be read/), env);
