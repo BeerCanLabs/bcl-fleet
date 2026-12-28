@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # The Product Portal image, run by the Agent Factory as an add-on service at /fleet
 # (docs/portal-sign-in.md, "The Portal as a factory add-on service"; map demos d4 and d5).
 # Build from the repo root: docker build -f portal/Dockerfile -t bcl-fleet-portal .
@@ -19,6 +18,8 @@ ENV NODE_ENV=production \
     PORTAL_PORT=8080 \
     ADDON_DATA_DIR=/data \
     NPM_CONFIG_UPDATE_NOTIFIER=false
+# The portal never runs npm, whose own packages often have known flaws, so the image does not hold it.
+RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 WORKDIR /app
 # Source is owned by root and read-only to the portal user; the portal writes only to ADDON_DATA_DIR and /tmp.
 COPY . .
