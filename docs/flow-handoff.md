@@ -39,7 +39,10 @@ Checked in `BeerCanLabs/agent-factory` at `6a19d5c` (December 20, 2026). The fle
 ## Stories of an approved intent map
 
 The map the owner approves on its page is an intent map (`epic-map-v3`), and approval locks that revision. The Ready check
-(`POST /api/products/:id/ready`) takes that lock as the map's approval:
+(`POST /api/products/:id/ready`) takes that lock as the map's approval. The
+owner decided on December 28, 2026 that this approval is enough for work to start; an intent map needs no
+`epic-map:approved` label.
+
 
 - The map given with the story must have the content of the locked revision. Only its `approval` field, which writes the
   approval down, may differ. The map may also be left out: the portal then reads the locked revision the story names.
