@@ -137,10 +137,17 @@ def read_pull(repo, pr) -> dict:
         "number": int(pr), "repo": repo, "state": text(p.get("state")), "draft": p.get("draft") is True,
         "head": text(rec(p.get("head")).get("sha")), "base": text(base.get("ref")), "author": text(rec(p.get("user")).get("login")),
         "default_branch": text(rec(base.get("repo")).get("default_branch")), "changed_files": p.get("changed_files"),
+        "body": text(p.get("body")), "user": rec(p.get("user")),
     }
     if not all(facts[k] for k in ("head", "base", "author", "default_branch")):
         raise GateReadError("github_failed", f"GitHub's answer for {repo}#{int(pr)} is incomplete")
     return facts
+
+
+def may_write(repo: str, login: str) -> bool:
+    """Whether GitHub says this person may write to the repo."""
+    access = rec(read(f"/repos/{repo}/collaborators/{segment(login)}/permission", (404,)))
+    return access.get("permission") in ("admin", "write")
 
 
 def assert_same_head(pull: dict) -> None:

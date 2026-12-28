@@ -419,12 +419,14 @@ export class FileApprovalStore extends InMemoryApprovalStore {
   offer(productId: string, snapshot: ProductApprovals, contents: Array<{ id: string; content: ContentHashes }>): void {
     this.refreshFromDisk();
     // With an earlier offer still in memory only, "nothing to add" does not mean that the file has it.
-    const unsaved = this.offered.has(productId);
+    const unsaved = this.offered.get(productId);
     this.offered.set(productId, { snapshot: structuredClone(snapshot), contents });
     try {
       if (!this.adoptOffered(productId) && !unsaved) this.offered.delete(productId);
     } catch (err) {
-      this.offered.delete(productId);
+      // A record that cannot be taken in does not take away what an earlier one brought.
+      if (unsaved) this.offered.set(productId, unsaved);
+      else this.offered.delete(productId);
       throw err;
     }
   }

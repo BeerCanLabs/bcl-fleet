@@ -107,7 +107,7 @@ test('--check detects a published fleet definition that disagrees with the vendo
   setPublishedIntentMap(fleet, '2.9.0');
   const r = sync(fleet, src.dir, '--check');
   assert.equal(r.status, 3, r.out);
-  assert.match(r.out, /installer\/artifacts\/fleet-definition-0\.2\.0\.json lists intent-map 2\.9\.0 for Archie, but the vendored skill is intent-map 3\.0\.0/);
+  assert.ok(r.out.includes(`installer/artifacts/fleet-definition-${DEFINITION_VERSION}.json lists intent-map 2.9.0 for Archie, but the vendored skill is intent-map 3.0.0`), r.out);
   assert.equal(publishedIntentMap(fleet), '2.9.0', '--check changes nothing');
 });
 
@@ -119,7 +119,7 @@ test('after a sync left the published fleet definition behind, --check detects i
   setPublishedIntentMap(fleet, '3.0.0');
   const check = sync(fleet, src.dir, '--check');
   assert.equal(check.status, 3, check.out);
-  assert.match(check.out, /fleet-definition-0\.2\.0\.json lists intent-map 3\.0\.0 for Archie, but the vendored skill is intent-map 3\.1\.0/);
+  assert.ok(check.out.includes(`fleet-definition-${DEFINITION_VERSION}.json lists intent-map 3.0.0 for Archie, but the vendored skill is intent-map 3.1.0`), check.out);
   const fix = sync(fleet, src.dir);
   assert.equal(fix.status, 0, fix.out);
   assert.equal(publishedIntentMap(fleet), '3.1.0');

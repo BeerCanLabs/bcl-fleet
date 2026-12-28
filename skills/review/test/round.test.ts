@@ -93,7 +93,7 @@ test('an unrestorable panel fails closed and does not continue short', async () 
   };
   const result = await runRound(baseInput(), runtime);
   assert.equal(result.outcome, 'review_error');
-  assert.equal(result.send_backs, 0);
+  assert.equal(result.send_backs, 1, 'a juror error is one of the story\'s failed attempts');
   assert.ok(result.record.reviews.length <= 3);
 });
 
