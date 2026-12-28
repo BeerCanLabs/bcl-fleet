@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 from fleet_github import GateReadError, may_write, read, read_all, read_file, rec, records, segment, text
 from fleet_issues import digest, labels_of, last_labelled, read_issue, trusted
@@ -87,12 +88,15 @@ def _join(parts: list[dict]) -> dict:
     return {**whole, **{k: [i for part in parts for i in part.get(k) or []] for k in LISTS if any(k in part for part in parts)}}
 
 
-def hand_over(repo: str, epic: int, data, part=1, parts=1) -> dict:
+def hand_over(repo: str, epic: int, data, part=1, parts=1, replaces=None) -> dict:
     """Puts the map on the epic as data, so nobody has to repeat it. The factory takes 20,000 characters in a call, so a long map comes in
-    parts: each has kind, template, version and epic, and a share of the lists. The whole is checked with the last."""
+    parts: each has kind, template, version and epic, and a share of the lists. The whole is checked with the last. `replaces`
+    names a file on the map's branch, by its sha256, whose changes this map has taken over."""
     data = rec(data)
     if not is_int(part) or not is_int(parts) or not 1 <= part <= parts <= 20:
         raise GateReadError("input_invalid", "part and parts are whole numbers, 1 to 20")
+    if not (replaces is None or (isinstance(replaces, str) and re.fullmatch(r"[0-9a-f]{64}", replaces))):
+        raise GateReadError("input_invalid", "replaces_sha256 is the text_sha256 of the file that was read")
     part, parts, version = int(part), int(parts), data.get("version")
     if rec(data.get("epic")).get("number") != epic or not is_int(version):
         raise GateReadError("map_invalid", f"every part needs a version and epic.number {epic}")
@@ -101,7 +105,7 @@ def hand_over(repo: str, epic: int, data, part=1, parts=1) -> dict:
         whole = _join([*_earlier(repo, epic, version, parts, None), data]) if parts > 1 else data
         shape = view(whole)
         try:
-            if (last := handed(repo, epic, False)) and last[1] == whole:
+            if replaces is None and (last := handed(repo, epic, False)) and last[1] == whole:
                 return {"version": shape["version"], "already": True}
         except GateReadError as err:
             if err.error not in ("map_unreadable", "map_not_handed_over", "map_invalid"):
@@ -109,7 +113,11 @@ def hand_over(repo: str, epic: int, data, part=1, parts=1) -> dict:
         said = f"Map of this epic for Flo to save.\n\n{as_text(shape)}"
     # No "<" and no line break in it, so it cannot end the block or look like a record.
     raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
-    record = {"v": 1, "epic": epic, "version": int(version), "sha256": digest(raw), "part": part, "parts": parts}
+    record = {"v": 1, "epic": epic, "version": int(version), "sha256": digest(raw), "part": part, "parts": parts, **({"replaces": replaces} if replaces else {})}
+    if part < parts:
+        same = next((m for m, _ in _posted(repo, epic) if (m.get("version"), m.get("part"), m.get("parts")) == (version, part, parts)), {})
+        if same.get("sha256") == record["sha256"]:
+            return {"version": int(version), "part": part, "parts": parts, "already": True}
     said = f"{said}\n\n<details><summary>Data</summary>\n\n{OPEN}{raw}{CLOSE}\n\n</details>"
     return {"version": int(version), **({"part": part, "parts": parts} if parts > 1 else {}), **comment(repo, epic, with_marker(said, format_marker(HANDED, record)))}
 
@@ -156,6 +164,19 @@ def handed(repo: str, epic: int, needed: bool = True) -> tuple[dict, dict] | Non
         raise GateReadError("map_not_handed_over", f"the last map on {repo}#{epic} is not complete: part {mark.get('part')} of {parts} came last")
     data = _join([*_earlier(repo, epic, mark.get("version"), parts, posted[1:]), _data(mark, said)]) if parts > 1 else _data(mark, said)
     return view(data), data
+
+
+def known(repo: str, epic: int) -> tuple[list[dict], set[str]]:
+    """(every map that was handed over here, the sha256 of the changed files they took over)."""
+    posted, maps = _posted(repo, epic), []
+    for n, (mark, said) in enumerate(posted):
+        parts = mark["parts"] if is_int(mark.get("parts")) else 1
+        if mark.get("part", 1) == parts:
+            try:
+                maps.append(_join([*_earlier(repo, epic, mark.get("version"), parts, posted[n + 1:]), _data(mark, said)]) if parts > 1 else _data(mark, said))
+            except GateReadError:
+                continue
+    return maps, {text(m.get("replaces")) for m, _ in posted[:1]}
 
 
 # --- the map on the default branch, and its approval ----------------------------------------------------------------

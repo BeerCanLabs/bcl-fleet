@@ -85,6 +85,8 @@ class PlanOpsTest(unittest.TestCase):
                 self.assertLessEqual(len(json.dumps(got)), 20_000)
                 read, left = read + got["text"].split("\n", 1)[1].rsplit("\n", 1)[0], got["text_cut"]
             self.assertEqual(read, prd, name)
+        hub.branches["fix/a b"] = {"m.json": "{}"}
+        self.assertEqual(call(hub, "plan_ops_read_file", repo=REPO, path="m.json", branch="fix/a b")["text_sha256"], digest("{}"))
         for path in ("../x", "/etc/passwd", "a//b", "", None, "docs/none.md"):
             self.assertFalse(call(hub, "plan_ops_read_file", repo=REPO, path=path)["ok"], path)
 

@@ -69,8 +69,24 @@ class MapTest(unittest.TestCase):
         there = hub.branches["fleet/epic-map-40-v1"]
         there["docs/epic-maps/epic-40.json"] = mine = there["docs/epic-maps/epic-40.json"].replace("Guest checkout", "Guest checkout, fixed")
         got = call(hub, "flow_ops_save_map", repo=REPO, epic=EPIC)
-        self.assertEqual((got["error"], there["docs/epic-maps/epic-40.json"]), ("map_version_not_raised", mine))
-        self.assertTrue(call(hub, "flow_ops_save_map", repo="Example/Widget".lower(), epic=EPIC, map=a_map(2))["pr"], 90)
+        self.assertEqual((got["error"], there["docs/epic-maps/epic-40.json"]), ("map_changed_by_someone", mine))
+        self.assertEqual(call(hub, "flow_ops_save_map", repo=REPO, epic=EPIC, map=a_map(2))["error"], "map_changed_by_someone", "a higher version alone does not know of it")
+        with hub:
+            epic_maps.hand_over(REPO, EPIC, a_map(3), replaces=fleet_issues.digest(mine))
+        hub.pulls[0]["title"] = "The map, please look"
+        self.assertEqual(call(hub, "flow_ops_save_map", repo="Example/Widget".lower(), epic=EPIC)["pr"], 90)
+        self.assertEqual((json.loads(there["docs/epic-maps/epic-40.json"])["version"], hub.pulls[0]["title"], "version 3" in hub.pulls[0]["body"]), (3, "The map, please look", True))
+        hub.pulls[0]["body"] = "mine"
+        call(hub, "flow_ops_save_map", repo=REPO, epic=EPIC)
+        self.assertEqual(hub.pulls[0]["body"], "mine")
+
+    def test_a_map_nobody_can_read_a_version_from_is_replaced(self):
+        for said, error in (('version: "7"\n', "map_version_not_raised"), ("kind: epic-map\n", None)):
+            hub = Hub()
+            hub.files["docs/epic-maps/epic-40.yaml"] = said
+            old = {"kind": "epic-map", "template": "epic-map-v1", "version": 2, "epic": {"number": EPIC, "title": "T"}, "phases": [{"phase": 1, "working": "w"}],
+                   "slices": [{"id": "A", "demo": 1, "name": "n", "phase": 1, "demo_line": "d", "stories": [], "depends_on": []}]}
+            self.assertEqual(call(hub, "flow_ops_save_map", repo=REPO, epic=EPIC, map=old).get("error"), error)
 
     def test_a_yaml_map_is_not_replaced_by_an_older_one(self):
         hub = Hub()
@@ -90,6 +106,8 @@ class MapTest(unittest.TestCase):
         self.assertEqual(call(hub, "flow_ops_save_map", repo=REPO, epic=EPIC)["error"], "map_not_handed_over", "half a map is none")
         self.assertEqual(call(hub, "flow_ops_save_map", **given, part=2, map=shares[1])["pr"], 90)
         self.assertEqual(json.loads(hub.branches["fleet/epic-map-40-v1"]["docs/epic-maps/epic-40.json"]), whole)
+        self.assertTrue(call(hub, "flow_ops_save_map", **given, part=1, map=shares[0])["already"])
+        self.assertEqual(call(hub, "flow_ops_save_map", repo=REPO, epic=EPIC)["pr"], 90, "a part sent twice breaks nothing")
 
     def test_a_map_from_the_portal_gets_the_number_of_its_issue(self):
         given = a_map(epic={"id": "e", "title": "Guest checkout", "outcome": "guests can pay"})
