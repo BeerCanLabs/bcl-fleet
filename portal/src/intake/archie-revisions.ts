@@ -9,6 +9,8 @@ import { join } from 'node:path';
 import { isUnfinished, sameRun, type RunWatch } from '../fleet/run-watch.ts';
 import type { ArchieRunRecord, ArchieRunState } from './factory-archie.ts';
 import type { ArchieEpicMap, ArchieIntentMap } from './archie-result.ts';
+import { epicIdOf, epicNumberIn } from './archie-result.ts';
+import { parseDataFile } from '../kept-file.ts';
 
 export interface ArchieRevisionRecord {
   id: string;
@@ -35,13 +37,15 @@ export interface ArchieRevisionRecord {
 export class ArchieRevisionStore {
   private records: ArchieRevisionRecord[] = [];
   private readonly dataDir?: string;
+  /** Something was noted that the file does not have. */
+  private noted = false;
 
   constructor(opts: { dataDir?: string } = {}) {
     this.dataDir = opts.dataDir;
     const path = this.file();
     if (!path) return;
     try {
-      const snap = JSON.parse(readFileSync(path, 'utf8')) as { revisions?: ArchieRevisionRecord[] };
+      const snap = parseDataFile(readFileSync(path, 'utf8'), path) as { revisions?: ArchieRevisionRecord[] };
       this.records = snap.revisions ?? [];
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
@@ -57,6 +61,7 @@ export class ArchieRevisionStore {
     if (!path || !this.dataDir) return;
     mkdirSync(this.dataDir, { recursive: true });
     writeDataFileSync(path, JSON.stringify({ revisions: this.records }, null, 2));
+    this.noted = false;
   }
 
   newId(): string {
@@ -64,14 +69,28 @@ export class ArchieRevisionStore {
   }
 
   put(record: ArchieRevisionRecord): ArchieRevisionRecord {
+    const { run, changed } = this.set(record);
+    if (changed || this.noted) this.save();
+    return run;
+  }
+
+  /** What a page view learnt about a run that is still going: kept in memory until the next save. */
+  note(record: ArchieRevisionRecord): ArchieRevisionRecord {
+    const { run, changed } = this.set(record);
+    if (changed) this.noted = true;
+    return run;
+  }
+
+  saveNoted(): void { if (this.noted) this.save(); }
+
+  private set(record: ArchieRevisionRecord): { run: ArchieRevisionRecord; changed: boolean } {
     const stored = this.records.find((r) => r.id === record.id);
-    if (stored && sameRun(record, stored)) return structuredClone(stored);
+    if (stored && sameRun(record, stored)) return { run: structuredClone(stored), changed: false };
     const next = { ...record, updatedAt: new Date().toISOString() };
     const i = this.records.findIndex((r) => r.id === next.id);
     if (i >= 0) this.records[i] = next;
     else this.records.push(next);
-    this.save();
-    return structuredClone(next);
+    return { run: structuredClone(next), changed: true };
   }
 
   get(id: string): ArchieRevisionRecord | null {
@@ -123,29 +142,19 @@ export function epicNumberOfMapId(mapId: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
-/** The epic id a stored or returned epic map carries, or null. */
-const epicIdOf = (json: unknown): string | null => {
-  const epic = json && typeof json === 'object' ? (json as { epic?: unknown }).epic : undefined;
-  const id = epic && typeof epic === 'object' ? (epic as { id?: unknown }).id : undefined;
-  return typeof id === 'string' && id ? id : null;
-};
-
-const epicNumberIn = (json: unknown): number | null => {
-  const epic = json && typeof json === 'object' ? (json as { epic?: unknown }).epic : undefined;
-  const n = epic && typeof epic === 'object' ? (epic as { number?: unknown }).number : undefined;
-  return typeof n === 'number' && Number.isInteger(n) ? n : null;
-};
-
 /**
- * Pick the revised epic map for a map id from Archie's returned intent map: the epic map whose epic number is
- * the map id's number. When none has that number, the only returned epic map (when the reply has no initiative
+ * Pick the revised epic map for a map id from Archie's returned intent map: the one with the stored map's epic id, else the one
+ * whose epic number is the map id's number, when that number is the stored epic's own and not only the portal's. When none has that number, the only returned epic map (when the reply has no initiative
  * map) is used only if it does not name a different epic. It names a different epic when its epic number differs
  * from the map id's number, or, when it has no epic number, when its epic id differs from the stored map's epic
  * id. Null when there is no revised map for this epic.
  */
 export function revisedEpicFor(map: ArchieIntentMap, mapId: string, storedMap?: unknown): ArchieEpicMap | null {
   const n = epicNumberOfMapId(mapId);
-  const byNumber = n === null ? undefined : map.epics.find((e) => epicNumberIn(e.json) === n);
+  const sameEpic = map.epics.filter((e) => epicIdOf(storedMap) !== null && epicIdOf(e.json) === epicIdOf(storedMap));
+  if (sameEpic.length === 1) return sameEpic[0]!;
+  const portalsOwn = storedMap !== undefined && epicNumberIn(storedMap) === null;
+  const byNumber = n === null || portalsOwn ? undefined : map.epics.find((e) => epicNumberIn(e.json) === n);
   if (byNumber) return byNumber;
   if (map.epics.length !== 1 || map.initiative) return null;
   const only = map.epics[0]!;

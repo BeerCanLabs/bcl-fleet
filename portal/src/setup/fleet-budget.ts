@@ -1,16 +1,17 @@
 // Guided setup sets the fleet budget (map demo d9; docs/guided-setup.md, "Guided setup sets the fleet budget").
-// The fleet admin picks one monthly budget for the fleet from a short list of amounts. The portal splits it evenly
-// across the six fleet agents and sets each agent's monthly budget on the factory with the admin's own factory
+// The fleet admin picks one monthly budget for the fleet from a short list of amounts. The portal splits it by each
+// fleet agent's expected use (fleet/expected-use.ts), so the busiest agent does not run out first, and sets each agent's monthly budget on the factory with the admin's own factory
 // authorization (`PUT /api/v1/budget/agents/:id`, the budget Chuck Finley governs). That admits each agent held for
 // its budget; the portal then starts the deploy of each agent waiting for one. The amounts never exceed the
 // factory's own monthly total: when the factory's total cannot be read, no amount is offered. Nothing is spent here.
 
 import type { PortalSession } from '../session.ts';
 import type { FactoryReadiness } from './factory-readiness.ts';
+import { expectedUse, sharesOf } from '../fleet/expected-use.ts';
 
 /** The monthly amounts offered, in US dollars, before the factory's own total trims them. */
 export const BUDGET_AMOUNTS = [50, 100, 150, 200, 300, 500] as const;
-/** The agent that takes the cents left over from an even split: it writes the code, so it spends the most. */
+/** The agent that takes the cents left over from the split: it writes the code, so it spends the most. */
 const REMAINDER_ROLE = 'cody';
 /** Agents in these states are already running; a budget change needs no deploy. */
 const DEPLOYED = new Set(['SLEEPING', 'IDLE', 'RUNNING', 'WORKING', 'TRAINING', 'DEPLOYING']);
@@ -20,7 +21,7 @@ const rec = (v: unknown): Record<string, unknown> =>
 const money = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
 
 export interface BudgetAgent { role: string; name: string; id: string; state: string; perMonthUsd: number | null }
-export interface BudgetView { agents: BudgetAgent[]; factoryMonthUsd: number | null; choices: number[]; fleetMonthUsd: number | null; message?: string }
+export interface BudgetView { agents: BudgetAgent[]; factoryMonthUsd: number | null; choices: number[]; fleetMonthUsd: number | null; /** Each agent's share of each amount in `choices`, by amount and role. */ splits: Record<string, Record<string, number>>; message?: string }
 export interface BudgetAgentResult { role: string; name: string; id: string; perMonthUsd: number; budget: 'set' | 'failed'; deploy: 'started' | 'not-needed' | 'failed' | 'skipped'; detail: string }
 
 /** The amounts to offer: the list, trimmed to the factory's monthly total (the total itself if none fit); none when it is unknown. */
@@ -30,16 +31,15 @@ export function budgetChoices(factoryMonthUsd: number | null): number[] {
   return fit.length ? fit : factoryMonthUsd > 0 ? [factoryMonthUsd] : [];
 }
 
-/** An even split in cents, the remainder to Cody, so the six shares add up to the fleet budget exactly. */
+/** The budget split by expected use, in cents, the remainder to Cody, so the shares add up to the fleet budget exactly. */
 export function splitBudget(totalUsd: number, roles: readonly string[]): Record<string, number> {
+  const use: Record<string, number> = expectedUse();
+  const shares = sharesOf(Object.fromEntries(roles.map((r) => [r, use[r] ?? 0])));
   const cents = Math.round(totalUsd * 100);
-  const each = Math.floor(cents / roles.length);
-  const left = cents - each * roles.length;
-  const out: Record<string, number> = {};
-  for (const r of roles) out[r] = each / 100;
+  const each = new Map(roles.map((r) => [r, Math.floor(cents * shares[r]!)]));
   const extra = roles.includes(REMAINDER_ROLE) ? REMAINDER_ROLE : roles[0]!;
-  out[extra] = (each + left) / 100;
-  return out;
+  each.set(extra, each.get(extra)! + cents - [...each.values()].reduce((n, c) => n + c, 0));
+  return Object.fromEntries([...each].map(([r, c]) => [r, c / 100]));
 }
 
 function monthOf(policy: unknown): number | null {
@@ -76,10 +76,12 @@ export class FleetBudget {
       })),
       this.factoryMonth(session),
     ]);
+    const choices = budgetChoices(factoryMonthUsd);
     const set = agents.map((a) => a.perMonthUsd);
     const fleetMonthUsd = set.every((v) => typeof v === 'number') ? Math.round(set.reduce((n, v) => n + (v as number), 0) * 100) / 100 : null;
     return {
-      agents, factoryMonthUsd, choices: budgetChoices(factoryMonthUsd), fleetMonthUsd,
+      agents, factoryMonthUsd, choices, fleetMonthUsd,
+      splits: Object.fromEntries(choices.map((amount) => [String(amount), splitBudget(amount, agents.map((a) => a.role))])),
       ...(factoryMonthUsd === null ? { message: 'I couldn\'t read this factory\'s monthly budget, so I can\'t offer an amount that fits inside it. Try again in a moment, or ask a factory admin to set the factory budget.' } : {}),
     };
   }

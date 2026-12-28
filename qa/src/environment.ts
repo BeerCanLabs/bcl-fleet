@@ -2,17 +2,18 @@
 // Reads the deployment record, refuses to pass when no matching environment exists, then runs Playwright
 // browser checks and an integration check against the database-backed app.
 
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { onFactory } from '../../access/factory-addon.ts';
 import { checkTarget, bareHost } from './allowlist.ts';
 import { launchGuardedBrowser } from './guard.ts';
+import { deployStatus } from './github.ts';
 import { refreshDeployment, releaseTurn, THANOS_CLI, type TurnRelease } from './thanos.ts';
 import { guardedGet, resolveHost, type NetworkPolicy } from './network.ts';
 import { readFromPortal, releaseInPortal } from './portal.ts';
 import { runBrowserChecks } from './runner.ts';
 import { criterionText, parseStory } from './story.ts';
-import { assembleQaResult, type QaCriterion, type QaResult } from './assemble.ts';
+import { assembleQaResult, COMBINED_COMMENT_MARKER, type QaCriterion, type QaResult } from './assemble.ts';
 import { DEFAULT_CHECK_TIMEOUT_SECONDS, DEFAULT_RUN_TIMEOUT_SECONDS } from './types.ts';
 import { assertNoSecrets } from './secrets.ts';
 import type { QaBrowserResult } from './types.ts';
@@ -37,6 +38,8 @@ export interface EnvironmentRecord { product: string; environment: string; cloud
 export interface EnvironmentRunInput {
   /** Where the records are. On a factory they are read from the Product Portal instead, for each run. */
   stateDir: string;
+  /** The caller read the records just now and releases the turn itself (agent-job.ts), so Thanos is not asked again. */
+  recordsGiven?: boolean;
   product: string;
   /** Environment name; default: the one recorded for the product. */
   environment?: string;
@@ -181,6 +184,23 @@ function failAll(input: EnvironmentRunInput, reason: string): QaResult {
   };
 }
 
+/** A version keeps the environment this long for its tests (thanos/src/turns.ts), so an older deploy may be gone. */
+const TURN_MS = 60 * 60_000;
+
+/**
+ * A CI/CD job cannot reach the portal, so the portal may not know its deploy yet. Its commit status says where this
+ * exact commit runs; it is used only while the version still has its turn. The run then checks the running build as usual.
+ */
+async function deployedByJob(input: EnvironmentRunInput, stateDir: string, env: EnvironmentRecord, appId: string, recorded?: DeploymentRecord): Promise<void> {
+  const name = input.environment ?? env.environment;
+  const s = await deployStatus(input.repo, input.pr, input.head_sha, name, appId);
+  if (!s || !(Date.now() - Date.parse(s.at) < TURN_MS)) return;
+  // The portal knows of a later deploy, so this version is not there any more.
+  if (recorded && !(Date.parse(recorded.deployedAt) < Date.parse(s.at))) return;
+  const record: DeploymentRecord = { product: input.product, environment: name, cloud: env.cloud, url: s.url, sha: input.head_sha, pr: input.pr, deployedBy: 'thanos', via: 'commit-status', status: 'deployed', deployedAt: s.at };
+  writeFileSync(join(stateDir, 'environments', input.product, 'deployments', `${name}.json`), JSON.stringify(record));
+}
+
 /** On a factory. The portal is asked every time; when it cannot be, nothing is tested and the result says why. */
 async function runFromPortal(input: EnvironmentRunInput): Promise<EnvironmentRunOutput> {
   let records: Awaited<ReturnType<typeof readFromPortal>>;
@@ -192,7 +212,9 @@ async function runFromPortal(input: EnvironmentRunInput): Promise<EnvironmentRun
     return output;
   }
   const here = { ...input, stateDir: records.stateDir };
-  const env = environmentProblem(here.stateDir, input.product, input.head_sha, input.environment).env;
+  const known = environmentProblem(here.stateDir, input.product, input.head_sha, input.environment);
+  const env = known.env;
+  if (env && known.reason && records.deployApp) await deployedByJob(input, here.stateDir, env, records.deployApp, known.dep);
   let output: EnvironmentRunOutput | undefined;
   try {
     output = await testEnvironment(here, undefined);
@@ -213,7 +235,7 @@ export async function runTessaOnEnvironment(input: EnvironmentRunInput): Promise
   if (onFactory()) return runFromPortal(input);
   const cli = input.thanos_cli ?? THANOS_CLI;
   // Thanos is asked only about a product he has a record of.
-  const known = environmentProblem(input.stateDir, input.product, input.head_sha, input.environment).env !== undefined;
+  const known = !input.recordsGiven && environmentProblem(input.stateDir, input.product, input.head_sha, input.environment).env !== undefined;
   let output: EnvironmentRunOutput | undefined;
   try {
     const stale = known ? await refreshDeployment(cli, input.stateDir, input.product) : undefined;
@@ -298,6 +320,9 @@ async function testEnvironment(input: EnvironmentRunInput, stale: string | undef
 
 export function renderEnvironmentComment(result: QaResult, product: string, environment: string | undefined, url: string | undefined, reason?: string): string {
   const lines = [
+    // A deploy job that waits for this environment looks for this line (thanos/src/pr-post.ts, testedSince). A version that
+    // was not tested may still be on its way there, so its result does not free anything.
+    ...(reason ? [] : [`<!-- ${COMBINED_COMMENT_MARKER} ${result.head_sha} -->`]),
     `### Tessa QA on the Thanos-deployed test environment: **${result.overall}**`,
     '',
     `- Product: ${product}${environment ? ', environment ' + environment : ''}`,

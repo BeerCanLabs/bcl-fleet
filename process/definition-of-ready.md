@@ -1,4 +1,5 @@
 <!-- rule-owner: agent -->
+<!-- rule-for: flow, archie -->
 # Definition of Ready
 
 A story may start only when it passes every **required field** and every **lens** below, and every signer the product
@@ -6,6 +7,7 @@ requires has signed its **current version**. Template: [templates/story.md](temp
 form: [templates/story.schema.json](templates/story.schema.json) (checked by `process/templates/validate.mjs`).
 
 ## Required fields
+<!-- rule-for: flow, archie, ux-designer -->
 
 1. **Product and repo.** The product id, and the repo(s), each claimed by that product in the Product Portal.
 2. **Goal.** One user-facing sentence: who gets what, and why.
@@ -34,6 +36,7 @@ form: [templates/story.schema.json](templates/story.schema.json) (checked by `pr
 
 ## The epic gate
 <!-- rule-owner: dale -->
+<!-- rule-for: flow, archie, rev -->
 
 A story is Ready only when **all** of these hold, on top of the fields, lenses and signatures:
 
@@ -45,7 +48,17 @@ A story is Ready only when **all** of these hold, on top of the fields, lenses a
    map's current version.
 5. **The story is assigned to a slice** in that map, and that slice lists the story.
 
-A map changed after approval loses Ready for every story of the epic until the product team approves it again.
+With an intent map (`epic-map-v3`), points 4 and 5 read: the product team approved the map on its page in the Product
+Portal, which locks that revision; and the story names the map, its demo and that demo's slice, and its epic lists the
+story. A map that differs from the approved revision is not approved. (Decided by Dale Sackrider, December 28, 2026.)
+
+**While a changed intent map waits for approval, work goes on from the last approved one:** its stories stay Ready, and new
+ones may start. (Decided by Dale Sackrider, December 28, 2026.) Once the team approves the changed map, that one counts:
+demos that are the same on both go on with their stories, and changed ones start anew, so a story whose demo was changed or
+is gone is not Ready.
+
+A map approved on GitHub with the label has no earlier version to go on from: when it changes after approval, every story
+of the epic loses Ready until the product team approves it again.
 Flo re-checks the gate on every `epic-map-changed` and `epic-map-approved` event, and the reference checker applies
 it with the epic, the map and the approval it is given; with none of them, a story is **not** Ready (fail closed).
 Nothing here defines how the product team grooms or collaborates on a map; only that its approval is required.
@@ -104,7 +117,8 @@ The reference quality loop is `portal/src/quality/loop.ts`. The portal applies i
 
 There the request brings only the documents. The portal looks up the decisions in its own records:
 
-- **The map's approval**: the approvals recorded on the grooming item `map-<epic number>`.
+- **The map's approval**: for an intent map the lock made when the team approved it on its page; for an older map the
+  approvals recorded on the grooming item `map-<epic number>`.
 - **Rev's review of the epic**: the review Rev recorded with `PUT /api/products/:id/epic-reviews/<epic number>`.
 - **Signatures**: a signature counts only when its signer recorded an approval in the portal, in the same role and for
   the same version, on the item `story-<number>` (or `epic-<number>` for an epic).

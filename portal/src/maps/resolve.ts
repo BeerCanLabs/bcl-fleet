@@ -2,7 +2,9 @@
 
 import { normalizeMap } from '../../../packages/map-design-system/src/model.ts';
 import type { DraftRevision, DraftStore } from '../intake/drafts.ts';
+import { epicIdOf } from '../intake/archie-result.ts';
 import type { CatalogMap } from './catalog.ts';
+import type { MapLock } from './lock.ts';
 
 export function draftMapId(epicNumber: number): string {
   return `epic-${epicNumber}`;
@@ -63,6 +65,14 @@ export function listProductMaps(productId: string, drafts?: DraftStore): Catalog
   return maps;
 }
 
+/** The approved map a map would change, or did when it is approved too: the last one of the same epic the team approved before it. */
+export function changesMap(mapId: string, maps: Array<{ mapId: string; data: unknown }>, locks: MapLock[]): string | null {
+  const epic = epicIdOf(maps.find((m) => m.mapId === mapId)?.data);
+  const own = locks.findIndex((l) => l.mapId === mapId);
+  if (epic === null) return null;
+  return (own < 0 ? locks : locks.slice(0, own)).findLast((l) => maps.some((m) => m.mapId === l.mapId && epicIdOf(m.data) === epic))?.mapId ?? null;
+}
+
 export function parentProductInitiative(opts: {
   productId: string;
   mapId: string;
@@ -71,6 +81,6 @@ export function parentProductInitiative(opts: {
   const draft = opts.drafts?.current(opts.productId);
   if (!draft?.initiative) return null;
   const child = draft.maps.find((map) => draftMapId(map.epicNumber) === opts.mapId);
-  if (!child) return null;
+  if (!child || child.kept) return null;
   return catalogFromDraft('initiative', draft);
 }

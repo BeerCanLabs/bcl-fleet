@@ -11,6 +11,7 @@ import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { FactorySignIn } from '../src/factory-signin.ts';
 import type { InstallationInspector } from '../src/github/validate.ts';
+import { freePort } from './helpers/free-port.ts';
 
 type App = { installedRepos: string[]; permissions?: Record<string, string>; selection?: string; installUrl?: string; installed?: boolean; error?: string };
 interface Opts {
@@ -29,10 +30,10 @@ interface Opts {
 const PERMS: Record<string, Record<string, string>> = {
   flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read', administration: 'write', organization_projects: 'write', workflows: 'write' },
   archie: { metadata: 'read', contents: 'read', issues: 'write' },
-  cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read' },
-  rev: { metadata: 'read', contents: 'read', pull_requests: 'write', checks: 'read', statuses: 'read' },
-  tessa: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'read', checks: 'read', statuses: 'read' },
-  thanos: { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'read' },
+  cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write' },
+  rev: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read' },
+  tessa: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'read', checks: 'read', statuses: 'read', actions: 'write' },
+  thanos: { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'write' },
 };
 const ROLES = Object.keys(PERMS);
 
@@ -115,10 +116,7 @@ const cookieOf = (res: Response, name: string) =>
   (res.headers.getSetCookie() ?? []).map((c) => (c.split(';')[0] ?? '')).find((c) => c.startsWith(name + '=')) ?? '';
 
 async function startPortal(factoryUrl: string | undefined, inspector: InstallationInspector = unconfiguredInspector) {
-  const port = await new Promise<number>((resolve) => {
-    const p = createServer();
-    p.listen(0, '127.0.0.1', () => { const n = (p.address() as AddressInfo).port; p.close(() => resolve(n)); });
-  });
+  const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const registry = new InMemoryProductRegistry();
   const app = createPortal({
@@ -129,6 +127,8 @@ async function startPortal(factoryUrl: string | undefined, inspector: Installati
     actor: () => 'unused',
     devTypedLogin: !factoryUrl,
     isAdmin: () => true,
+    // GitHub's own public API knows none of these repos.
+    fetch: ((url, init) => (String(url).startsWith('https://api.github.com/') ? Promise.resolve(Response.json({ message: 'Not Found' }, { status: 404 })) : fetch(url, init))) as typeof fetch,
     ...(factoryUrl ? { factorySignIn: new FactorySignIn({ factoryUrl, publicUrl: base }), factoryUrl } : {}),
   });
   await new Promise<void>((r) => app.listen(port, '127.0.0.1', r));
@@ -339,6 +339,23 @@ test('review: PORTAL_FLEET_COMPANY names agents the factory does not have: could
       const c = await repoCheck(base, cookie, 'BeerCanLabs/bcl-fleet');
       assert.equal(c.verdict, 'unknown', JSON.stringify(c));
       assert.ok(c.apps.every((a) => a.state === 'failed' && (a.reason ?? '').startsWith('lookup_error')), JSON.stringify(c));
+    } finally { await close(app, ff.server); }
+  });
+});
+
+test('apps from before Rev and Cody needed Issues (write): the check says what they lack and who adds it, not to install them', async () => {
+  await withEnv({}, async () => {
+    const apps = allApps('acme');
+    const { issues: _none, ...rev } = PERMS.rev!;
+    apps['acme-rev'] = { installedRepos: ['acme/web'], permissions: rev };
+    apps['acme-cody'] = { installedRepos: ['acme/web'], permissions: { ...PERMS.cody!, issues: 'read' } };
+    const ff = await fakeFactory({ apps });
+    const { app, base } = await startPortal(ff.url);
+    try {
+      const c = await repoCheck(base, await factorySignIn(base)) as unknown as { summary: string; apps: Array<{ identity: string; permissionHelp?: string }> };
+      assert.match(c.summary, /These apps lack a permission, so part of their work has to wait: cody, rev\./);
+      assert.deepEqual(c.apps.filter((a) => a.permissionHelp).map((a) => a.identity).sort(), ['cody', 'rev']);
+      assert.match(c.apps.find((a) => a.identity === 'rev')!.permissionHelp!, /^rev's app is installed and lacks issues:write\. .*under Permissions & events, and an owner of each organization/);
     } finally { await close(app, ff.server); }
   });
 });

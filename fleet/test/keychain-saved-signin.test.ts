@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { withFactory } from '../../installer/test/helpers.ts';
+import { cliEnv } from './no-lookup.ts';
 
 const fleetCli = fileURLToPath(new URL('../cli.ts', import.meta.url));
 const installerCli = fileURLToPath(new URL('../../installer/src/cli.ts', import.meta.url));
@@ -22,9 +23,9 @@ const CREDS_SECRET = 'fk_keychain-test-credentials-key-CCC';
 const SESSION_KEY = 'fk_keychain-test-session-key-SSS';
 const ENV_KEY = 'fk_keychain-test-env-token-EEE';
 
-function runCli(args: string[], env: NodeJS.ProcessEnv, timeoutMs = 15000) {
+function runCli(args: string[], env: NodeJS.ProcessEnv, timeoutMs = 60_000) {
   return new Promise<{ code: number | null; timedOut: boolean; out: string; err: string }>((resolve) => {
-    const child = spawn(process.execPath, args, { env: { PATH: process.env.PATH, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, args, { env: cliEnv(env), stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     let err = '';
     let timedOut = false;

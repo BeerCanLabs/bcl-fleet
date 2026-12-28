@@ -25,7 +25,7 @@ test('one install link per fleet identity: Flo, Archie, Cody, Rev, Tessa and Tha
 
 test("Thanos's GitHub App minimum permissions: read code, PRs, checks, statuses and workflow runs; write statuses and issues; never push, approve or merge", () => {
   assert.deepEqual(REQUIRED_PERMISSIONS.thanos, {
-    metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'read',
+    metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'write',
   });
   assert.notEqual(REQUIRED_PERMISSIONS.thanos.contents, 'write');
   assert.notEqual(REQUIRED_PERMISSIONS.thanos.pull_requests, 'write');

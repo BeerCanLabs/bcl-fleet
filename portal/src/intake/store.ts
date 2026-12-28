@@ -6,6 +6,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { writeDataFileSync } from '../data-folder-write.ts';
 import { join } from 'node:path';
 import { assertNoSecrets } from '../secrets/detect.ts';
+import { parseDataFile } from '../kept-file.ts';
 
 export interface ArchieMessage {
   from: 'member' | 'archie';
@@ -38,12 +39,14 @@ export class IntakeError extends Error {
 export class ArchieIntakeStore {
   private sessions = new Map<string, ArchieSession>();
   private readonly dataDir?: string;
+  /** A reply was noted that the file does not have. */
+  private noted = false;
 
   constructor(opts: { dataDir?: string } = {}) {
     this.dataDir = opts.dataDir;
     if (!this.dataDir) return;
     try {
-      const snap = JSON.parse(readFileSync(join(this.dataDir, 'archie-sessions.json'), 'utf8')) as { sessions?: ArchieSession[] };
+      const snap = parseDataFile(readFileSync(join(this.dataDir, 'archie-sessions.json'), 'utf8'), join(this.dataDir, 'archie-sessions.json')) as { sessions?: ArchieSession[] };
       for (const s of snap.sessions ?? []) this.sessions.set(s.id, s);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
@@ -54,17 +57,24 @@ export class ArchieIntakeStore {
     if (!this.dataDir) return;
     mkdirSync(this.dataDir, { recursive: true });
     writeDataFileSync(join(this.dataDir, 'archie-sessions.json'), JSON.stringify({ sessions: [...this.sessions.values()] }, null, 2));
+    this.noted = false;
   }
 
-  /** Replace Archie's reply in a session, for example to show the factory run's state. */
-  setArchieReply(sessionId: string, text: string): ArchieSession | null {
+  saveNoted(): void { if (this.noted) this.save(); }
+
+  /**
+   * Replace Archie's reply in a session, for example to show the factory run's state. With `note` it is kept in memory
+   * until the next save, for a page view.
+   */
+  setArchieReply(sessionId: string, text: string, opts: { note?: boolean } = {}): ArchieSession | null {
     const session = this.sessions.get(sessionId);
     if (!session) return null;
     const reply = session.messages.find((m) => m.from === 'archie');
     if (reply?.text === text) return session; // this file holds every PRD: do not rewrite it on each page view
     if (reply) reply.text = text;
     else session.messages.push({ from: 'archie', text });
-    this.save();
+    if (opts.note) this.noted = true;
+    else this.save();
     return session;
   }
 

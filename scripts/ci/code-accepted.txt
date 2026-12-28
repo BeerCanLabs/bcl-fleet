@@ -1,0 +1,22 @@
+# Findings of the code scan that do not fail CI, one a line: a rule, optionally one file it is off for, and the reason.
+# A rule with no file is off everywhere. "not-read <file>" accepts a file the tool cannot parse.
+javascript.lang.security.html-in-template-string  # matches every template string that holds HTML (169 of them), escaped or not
+javascript.lang.security.audit.detect-non-literal-regexp  # every pattern built here comes from our own schemas, markers and numbers
+javascript.lang.security.audit.detect-redos  # matches any repeated group; the ones here start with a separator, so they stay linear
+javascript.lang.correctness.no-stringify-keys  # wrong about these lines: no object is made into a key
+javascript.lang.security.audit.unsafe-dynamic-method  # a call through our own fixed table
+javascript.lang.correctness.no-replaceall  # an old browser rule; Node has replaceAll
+python.lang.maintainability.useless-inner-function  # wrong about functions that call themselves
+python.lang.security.audit.exec-detected  # the intent map command line runs its own file
+python.lang.security.audit.dynamic-urllib-use-detected  # the address comes from the factory's setting
+javascript.lang.security.audit.detect-non-literal-fs-filename  # matches every file call whose path is not a constant (377)
+javascript.lang.security.audit.path-traversal.path-join-resolve-traversal  # the same for path.join and path.resolve (276)
+javascript.lang.security.detect-child-process scripts/ci/test.mjs  # runs its own fixed list of commands, without a shell
+javascript.lang.security.detect-child-process skills/map-skill.ts  # runs this skill's own command with an argument list, without a shell
+javascript.lang.security.detect-child-process thanos/src/exec.ts  # Thanos's one way to run a program: an argument list, without a shell
+javascript.express.security.audit.express-path-join-resolve-traversal qa/src/preview.ts  # the next line refuses a path outside the folder
+javascript.lang.security.detect-child-process thanos/src/local.ts  # starts Node or the sandbox with an argument list, without a shell
+python.lang.correctness.list-modify-while-iterate skills/intent-map/core/derive.py  # a work list read while it grows, on purpose; each demo joins it once, so the loop ends
+python.lang.correctness.common-mistakes.string-concat-in-list skills/review/jurors.py  # one sentence written over two lines
+python.lang.correctness.common-mistakes.string-concat-in-list skills/rules/rules.py  # one sentence written over two lines
+python.lang.security.audit.dangerous-subprocess-use-audit skills/self-check/open_checked.py  # runs git, the test command and the story's check commands, each an argument list; the only shell text is fixed and passes them on as arguments

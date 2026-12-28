@@ -228,7 +228,7 @@ async function lateBlockers(get: GitHubGet, pull: PullFacts, reviewer: string, p
       if (!first.has(id)) first.set(id, p.at);
       if (record.head_sha === pull.head) named.add(id);
     }
-    // At the round limit the jury voted on it for this head and did not keep it.
+    // On the last attempt the jury voted on it for this head and did not keep it.
     if (record.head_sha === pull.head && Array.isArray(record.dropped_late_blocker_ids)) for (const id of record.dropped_late_blocker_ids.map(String)) named.delete(id);
   }
   if (!named.size) return { named: [], accepted: [] };
@@ -304,6 +304,9 @@ export async function runMergeGate(get: GitHubGet, input: { repo: string; pr: nu
     ...reviews.filter((r) => r !== latest).map((r) => ({ at: str(r.submitted_at), text: str(r.body) })),
     ...everyComment.filter((c) => sameLogin(str(rec(c.user).login), reviewer)).map((c) => ({ at: str(c.updated_at), text: str(c.body) })),
   ];
+  // Two runs of Rev can hold the same round at once. What one of them kept is not settled by the other's approval.
+  const same = verdict ? posted.map((c) => parseMarker(c.text)).find((o) => o && o.pr === pull.number && o.head_sha === pull.head && o.outcome !== 'approve' && o.round === verdict.round && Array.isArray(o.kept) && o.kept.length > 0) : undefined;
+  if (same) return hold('sent_back_in_the_same_round');
   const later = posted.filter((c) => c.at >= str(latest.submitted_at) && VERDICT_LIKE.test(c.text));
   for (const c of later) {
     const other = parseMarker(c.text);

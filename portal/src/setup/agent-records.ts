@@ -12,6 +12,7 @@ import { clearRecords, deploymentPath, infraPath, isSlug, readDeployment, readEn
 import type { TurnReleased } from '../../../thanos/src/results.ts';
 import { findSecretKinds } from '../../../thanos/src/secrets.ts';
 import type { ThanosSwitches } from './thanos-switch.ts';
+import { parseDataFile } from '../kept-file.ts';
 
 export interface Answer { status: number; body: Record<string, unknown> }
 
@@ -36,7 +37,7 @@ const INFRA = shape({
   product: isSlug, environment: isSlug, cloud, stack: oneOf('database-website'),
   resources: list(500, shape({ kind: names, name: names, id: optional(text(500)) })), appliedAt: (v) => v === '' || time(v),
   status: optional(oneOf('applying', 'ready', 'failed', 'destroying', 'destroy-failed')), reason: optional(text(600)),
-  names: optional(shape({ prefix: names, runtimeAccount: names, connector: names })), deletable: optional((v) => v === true),
+  names: optional(shape({ prefix: names, runtimeAccount: names, connector: names })), deletable: optional((v) => v === true), domain: optional(names), firstTry: optional((v) => v === true),
 });
 const DEPLOYMENT = shape({
   product: isSlug, environment: isSlug, cloud, url: webAddress, sha, pr: optional(pr), deployedBy: oneOf('thanos'), via: oneOf('codebuild', 'cloud-build'),
@@ -51,7 +52,7 @@ const PREVIEWS = shape({
 const JOB = shape({
   product: isSlug, environment: isSlug, cloud, job: names, kind: oneOf('codebuild-project', 'cloud-build-trigger'), serviceIdentity: text(500),
   repo: optional(names), branch: optional(names), permissions: list(100, text(500)), createdAt: time, notes: optional(list(50, text(1_000))),
-  githubApp: optional(shape({ appId: names, keySecret: text(500), installationId: optional(names) })), buildJob: optional(names), buildIdentity: optional(text(500)), toolSha256: optional(text(64)),
+  githubApp: optional(shape({ appId: names, keySecret: text(500), installationId: optional(names) })), wake: optional(shape({ url: webAddress, agent: names, secret: text(500) })), buildJob: optional(names), buildIdentity: optional(text(500)), triggerRegion: optional(names), toolSha256: optional(text(64)),
 });
 const RELEASE = shape({ pr, sha });
 const TESSA_SETUP = shape({ browser: oneOf('chromium'), installed: bool, launches: bool, version: optional(names), reason: optional(text(1_000)), checkedAt: time });
@@ -60,7 +61,7 @@ const no = (status: number, error: string, message: string): Answer => ({ status
 const PREVIEW = /^pr-[1-9][0-9]{0,8}$/;
 
 async function json<T>(file: string): Promise<T | undefined> {
-  try { return JSON.parse(await readFile(file, 'utf8')) as T; } catch (e) {
+  try { return parseDataFile(await readFile(file, 'utf8'), file) as T; } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw e;
   }
@@ -70,7 +71,8 @@ export class AgentRecords {
   private readonly stateDir: string;
   private readonly switches: Pick<ThanosSwitches, 'answerFor'>;
   private readonly changes = new ChangeQueue();
-  constructor(stateDir: string, switches: Pick<ThanosSwitches, 'answerFor'>) { this.stateDir = stateDir; this.switches = switches; }
+  private readonly repositoryOf: (product: string) => Promise<string | undefined>;
+  constructor(stateDir: string, switches: Pick<ThanosSwitches, 'answerFor'>, repositoryOf: (product: string) => Promise<string | undefined> = async () => undefined) { this.stateDir = stateDir; this.switches = switches; this.repositoryOf = repositoryOf; }
 
   private file(product: string, kind: string, environment: string): string { return join(this.stateDir, 'environments', product, kind, `${environment}.json`); }
 
@@ -81,7 +83,11 @@ export class AgentRecords {
     const [kind, name, last] = rest;
     if (kind === 'environment') {
       const s = await this.switches.answerFor(product);
-      return { status: 200, body: { product, environment: env ?? null, thanos: s.thanos, deploy: s.deploy } };
+      // The id of the GitHub App a CI/CD job posts its deploys with, so Tessa believes no other.
+      const app = (await json<{ githubApp?: { appId?: string } }>(jobFile(this.stateDir, product)))?.githubApp?.appId;
+      // Where the product's CI jobs run (docs/agent-ci-jobs.md).
+      const repository = await this.repositoryOf(product);
+      return { status: 200, body: { product, environment: env ?? null, thanos: s.thanos, deploy: s.deploy, ...(app ? { deployApp: app } : {}), ...(repository ? { repository } : {}) } };
     }
     if (kind === 'results') return { status: 200, body: await this.results(product) };
     if (!env) return no(409, 'environment_not_recorded', `no environment is recorded for product ${product}`);
@@ -99,7 +105,7 @@ export class AgentRecords {
   }
 
   async tessaSetup(given: unknown): Promise<Answer> {
-    return this.kept(TESSA_SETUP, given, tessaSetupPath(this.stateDir));
+    return this.changes.run(() => this.kept(TESSA_SETUP, given, tessaSetupPath(this.stateDir)));
   }
 
   private async kept(check: Check, given: unknown, file: string): Promise<Answer> {

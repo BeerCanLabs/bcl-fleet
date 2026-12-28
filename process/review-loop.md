@@ -1,4 +1,5 @@
 <!-- rule-owner: agent -->
+<!-- rule-for: flow, rev -->
 # Review loop: owner questions, contradicting rounds, blocked stories
 
 The quality gate in [quality-dial.md](quality-dial.md) still sends a pull request back for a kept blocker or bug.
@@ -9,6 +10,7 @@ Reference implementation: `portal/src/review/loop.ts`. Skill contracts: `skills/
 `skills/open-questions/`.
 
 ## Finding classes
+<!-- rule-for: flow, rev, cody -->
 
 Every review finding carries exactly one class:
 
@@ -24,6 +26,7 @@ which owner-only field value the product should use. Rev marks it separately fro
 class. A finding that is really a bug stays a bug.
 
 ## Owner-decision path
+<!-- rule-for: flow, rev, cody -->
 
 1. Rev records the finding as `owner-decision` and does **not** send the pull request back for it.
 2. Cody applies the **safe placeholder** the schema or the finding names (an explicit open / TBD / fail-closed
@@ -37,6 +40,7 @@ class. A finding that is really a bug stays a bug.
 Nits stay notes. Kept blockers and bugs still send the pull request back.
 
 ## Contradicting rounds
+<!-- rule-for: flow, rev, cody -->
 
 A finding **contradicts** the previous round when it names the **same file and the same rule** and asks for the
 **opposite change** (for example `require-auth` after the last round asked for `allow-unauthenticated`, or the
@@ -53,17 +57,20 @@ When that happens the gate:
 The same file and rule with the **same** change is not a contradiction; a kept blocker or bug still sends back.
 
 ## Carrying questions between rounds
+<!-- rule-for: rev -->
 
 Every round is given the questions earlier rounds left open, and its report on the pull request lists the ones it did not
 raise again. Rev passes the `open_questions` a round returned to the next round, without those the owner has answered.
 
 ## Digest
+<!-- rule-for: flow -->
 
 Flo keeps one digest of open questions per product. Each entry names the story, the pull request, the file,
 the rule, the question, and the placeholder in use. The digest is how a person sees questions that survived
 merge. It holds no secrets.
 
 ## Blocked stories
+<!-- rule-for: flow, cody -->
 
 A story is **blocked** only after the gate has decided it cannot proceed. Before that decision:
 
@@ -73,12 +80,30 @@ A story is **blocked** only after the gate has decided it cannot proceed. Before
    blocked: work continues on that pull request (review, send-back, or merge). Blocking while an open pull
    request exists is a bug.
 
-A **person's comment** on the pull request of a blocked story **wakes** the story: status returns to active and
-the **round count resets** to zero (send-backs reset with it). A comment from a fleet agent identity does not
-wake the story.
+A comment from someone on the team wakes a blocked story in the same way as a stopped one (below).
+
+## When a story stops
+<!-- rule-owner: dale -->
+<!-- rule-for: flow, rev, cody, tessa -->
+
+Decided by Dale Sackrider, December 28, 2026.
+
+- **One limit for every kind of failure.** Review send-backs, QA failures and juror errors (a review round that started
+  jurors and ended without a verdict) count together. The story stops at the failed attempt with number
+  `review.max_retry_loops`: 5 by default, and each product can change it.
+- **The count belongs to the story.** A new pull request for the same story goes on with it. It is read from the
+  records on the story's pull requests, so no agent keeps it.
+- **A stopped story says why.** Flo posts how many attempts of each kind failed and adds the `blocked` label. No agent
+  works on that story. Other stories carry on. This holds even when its pull request is still open.
+- **A comment from someone on the team restarts it with a fresh count**, on the pull request or on the story. The team
+  is a person who may write to the repo. It has to be a normal comment, not a review or a reply inside one. A comment from anyone else, or from an agent or app, changes nothing, and
+  neither does any comment before the story stops.
+
+A round that starts no juror (checks not green, `needs-split`) is not an attempt. A stopped story is not merged.
 
 ## What this file does not change
+<!-- rule-for: none -->
 
-Juror count, keep thresholds, `max_retry_loops`, pin-only pull requests, and per-product quality settings stay
-in their own specs. This file only adds the owner-question path, the contradiction stop, and the blocked-story
-wake and pre-block checks.
+Juror count, keep thresholds, pin-only pull requests, and per-product quality settings stay
+in their own specs. This file only adds the owner-question path, the contradiction stop, the blocked-story
+pre-block checks, and when a story stops.

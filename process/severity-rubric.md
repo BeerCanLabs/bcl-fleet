@@ -1,4 +1,5 @@
 <!-- rule-owner: dale -->
+<!-- rule-for: flow, cody, rev -->
 # Severity rubric
 
 Jurors review a story pull request, or an epic ticket, against this rubric and return findings. Rev merges those
@@ -19,14 +20,15 @@ since the previously reviewed head. A new finding on an unchanged line is refuse
 findings still not fixed, or a **blocker**.
 
 ## A blocker found late
+<!-- rule-for: flow, cody, rev -->
 
 A blocker that a later round finds on an unchanged line is not voted on. It **sends the pull request back to Cody like
 any kept blocker**: it counts as a send-back, Cody fixes it, and Rev reviews the new head. No person is asked, and nothing
 waits for one ([workflow.md](workflow.md#principle-the-fleet-checks-intent-it-does-not-gate-runtime-environments)).
 
 The merge gate does not merge the head it was found on. A new head that Rev approves clears it. It is one
-juror's finding, so on its own it never closes a pull request (decided by Dale Sackrider, December 28, 2026). At the round
-limit (`max_retry_loops`, [workflow.md](workflow.md) step 12) it goes on the round's ballot with everything else, under the
+juror's finding, so on its own it never closes a pull request (decided by Dale Sackrider, December 28, 2026). On the
+story's last attempt (`max_retry_loops`, [workflow.md](workflow.md) step 12) it goes on the round's ballot with everything else, under the
 usual `review.keep_threshold.blocker`. Kept, it closes the pull request for a rethink. Not kept, it is dropped and the
 round ends as it would without it. Rev's record names a dropped one, so it is not voted on again on the same head. A vote
 that fails is `review-error`, as for any finding: nothing is closed and nothing approved. When it names a file and rule whose question is already open, or asks for the
@@ -39,5 +41,10 @@ merge gate reads all of this from GitHub. The fleet then goes on by itself: the 
 answers `late_blocker_accepted`, Flo asks Rev again, and Rev counts the same round without it. If Cody has pushed a fix
 by then, Rev reviews that head as usual.
 
-An epic with a late blocker still goes to the team for approval, because a person decides there anyway. The report lists
-it.
+## A blocker found late in an epic
+<!-- rule-for: rev, archie -->
+
+The same holds for an epic (decided by Dale Sackrider, December 28, 2026). A blocker found late, in a section that did not change,
+sends the epic back to Archie, and Rev reviews the new text. It is one of the epic's failed attempts, so this ends at
+`max_retry_loops`. On the last attempt the jury votes on it, and only a kept one holds the epic for a person. The accept comment is for
+pull requests only.

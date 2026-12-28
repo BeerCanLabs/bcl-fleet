@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { runFleet } from '../src/command.ts';
 import { installFleet } from '../../fleet/install.ts';
 import { REQUIRED_PERMISSIONS } from '../../portal/src/github/identities.ts';
+import { buildDefinition } from '../src/definition.ts';
 import { tempHome, withFactory, captureIo } from './helpers.ts';
 import type { FakeFactory } from './fake-factory.ts';
 import { TEST_PORTAL_IMAGE } from './fake-factory.ts';
@@ -51,7 +52,7 @@ for (const shapes of [true, false]) {
       setPerms(f, 'thanos', { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'read' });
       const st = await run(['status', '--url', f.url], e);
       assert.equal(st.code, 3, st.out);
-      assert.match(st.out, /missing\s+acme-thanos: GitHub App is missing minimum permissions statuses:write, actions:read/);
+      assert.match(st.out, /missing\s+acme-thanos: GitHub App is missing minimum permissions statuses:write, actions:write/);
       assert.match(st.out, /Not healthy: a GitHub App is missing minimum permissions/);
       assert.doesNotMatch(st.out, /\nHealthy\./);
       const js = await run(['status', '--url', f.url, '--json'], e);
@@ -59,7 +60,7 @@ for (const shapes of [true, false]) {
       const payload = JSON.parse(js.out.slice(js.out.indexOf('\n{') + 1, js.out.lastIndexOf('}') + 1));
       const thanos = payload.githubAppPermissions.find((c: { id: string }) => c.id === 'acme-thanos');
       assert.equal(thanos.state, 'missing');
-      assert.deepEqual(thanos.missing, ['statuses:write', 'actions:read']);
+      assert.deepEqual(thanos.missing, ['statuses:write', 'actions:write']);
     });
   });
 }
@@ -114,7 +115,7 @@ test('upgrade --plan-only and its --json report missing permissions as an open s
   await withFactory({ realKeymasterShapes: true }, async (f) => {
     const e = env();
     await installed(f, e);
-    setPerms(f, 'cody', { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'read' });
+    setPerms(f, 'cody', { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'write' });
     const writes = f.writes.length;
     const plan = await run(['upgrade', '--url', f.url, '--plan-only'], e);
     assert.equal(plan.code, 0, plan.out);
@@ -168,6 +169,23 @@ test('the minimum permissions used are the portal\'s minimum permissions for all
   }
 });
 
+test('Flo\'s app without Administration meets her minimum; with it, status says it is for setup only and how to remove it', async () => {
+  assert.equal(REQUIRED_PERMISSIONS.flow.administration, undefined);
+  await withFactory({ realKeymasterShapes: true }, async (f) => {
+    const e = env();
+    await installed(f, e);
+    setPerms(f, 'flow', { ...REQUIRED_PERMISSIONS.flow, administration: 'write' });
+    const held = await run(['status', '--url', f.url], e);
+    assert.match(held.out, /acme-flow: GitHub App has its minimum permissions/);
+    assert.match(held.out, /Flo's GitHub App also holds Administration \(write\), which she needs only while she sets up a repo\..*removes it on GitHub/);
+    setPerms(f, 'flow', REQUIRED_PERMISSIONS.flow);
+    const gone = await run(['status', '--url', f.url], e);
+    assert.match(gone.out, /acme-flow: GitHub App has its minimum permissions/);
+    assert.doesNotMatch(gone.out, /also holds Administration/);
+    assert.equal(gone.code, held.code, 'it is a reminder, not a fault');
+  });
+});
+
 test('Flo\'s app needs Workflows (write), and an app without it is told how GitHub adds it', async () => {
   assert.equal(REQUIRED_PERMISSIONS.flow.workflows, 'write');
   await withFactory({ realKeymasterShapes: true }, async (f) => {
@@ -179,5 +197,27 @@ test('Flo\'s app needs Workflows (write), and an app without it is told how GitH
     assert.equal(st.code, 3, st.out);
     assert.match(st.out, /acme-flow: GitHub App is missing minimum permissions workflows:write/);
     assert.match(st.out, /adds it on GitHub under Permissions & events, and an owner of each organization that has the app then accepts the request/);
+  });
+});
+
+test('Rev and Cody need Issues (write); apps from before it are named with who does what, and an install does not fail on it', async () => {
+  const definition = buildDefinition({ commit: 'abcdef1' });
+  for (const role of ['rev', 'cody'] as const) {
+    assert.equal(REQUIRED_PERMISSIONS[role].issues, 'write');
+    assert.equal(definition.roles.find((r) => r.role === role)!.github!.required.issues, 'write', 'the definition says the same');
+  }
+  assert.equal(REQUIRED_PERMISSIONS.rev.contents, 'read', 'Rev still cannot push');
+  await withFactory({ realKeymasterShapes: true }, async (f) => {
+    const e = env();
+    await installed(f, e);
+    const fine = await run(['upgrade', '--url', f.url, '--yes'], e);
+    const { issues: _none, ...rev } = REQUIRED_PERMISSIONS.rev;
+    setPerms(f, 'rev', rev);
+    setPerms(f, 'cody', { ...REQUIRED_PERMISSIONS.cody, issues: 'read' });
+    const up = await run(['upgrade', '--url', f.url, '--yes'], e);
+    assert.equal(up.code, fine.code, up.out);
+    for (const id of ['acme-rev', 'acme-cody']) assert.match(up.out, new RegExp(`${id}: GitHub App is missing minimum permissions issues:write; open step for the person who manages ${id}'s GitHub App on GitHub`));
+    assert.match(up.out, /an owner of each organization that has the app then accepts the request in the organization's Settings, GitHub Apps\. Until then the app keeps the permissions it has/);
+    assert.equal((await run(['status', '--url', f.url], e)).code, 3);
   });
 });

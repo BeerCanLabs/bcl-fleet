@@ -7,7 +7,7 @@ import { resolveCredentialAsync, credentialChildEnv, type ResolvedCredential } f
 import { run, runUnscrubbedStdout, type Exec, type ExecResult } from './exec.ts';
 import { localApply, localAssertOwner, localDestroy, localPlan, LOCAL_RESOURCES } from './local.ts';
 import { assertOwner, readBucket, readRunService, readStack, type Cli, type Owner } from './ownership.ts';
-import { clearRecords, earlierNames, inboundProblem, namesOf, readEnvironment, readInfra, withNames, writeInfra, type EnvironmentRecord, type InfraRecord, type InfraStatus, type ResourceNames } from './record.ts';
+import { awsHttps, clearRecords, earlierNames, inboundProblem, namesOf, readEnvironment, readInfra, withNames, writeInfra, type EnvironmentRecord, type InfraRecord, type InfraStatus, type ResourceNames } from './record.ts';
 import { scrub } from './secrets.ts';
 import { assertMayCreate } from './switch.ts';
 import { awsPlannedResources, awsTemplate } from '../templates/aws.ts';
@@ -72,7 +72,7 @@ export async function checkCredential(env: EnvironmentRecord, exec: Exec = run):
     if (id.Account && id.Account !== env.account) return { status: 'not-reachable', detail: `${c.describe} signs in to AWS account ${id.Account}, not the environment's account ${env.account}`, identity: id.Arn };
     return { status: 'reachable', detail: `AWS accepts ${c.describe}`, identity: id.Arn };
   }
-  if (c.via === 'keymaster') {
+  if (c.via === 'keymaster' || (c.via === 'default' && process.env.CLOUDSDK_AUTH_ACCESS_TOKEN)) {
     // gcloud lists no account when it uses an access token from the environment, so ask the project directly.
     const p = await exec('gcloud', ['projects', 'describe', env.account, '--format=value(projectId)'], { env: childEnv(c), timeoutMs: 30_000 });
     if (p.missing) return { status: 'not-checked', detail: 'the gcloud CLI is not installed where Thanos runs' };
@@ -94,7 +94,7 @@ function firstLine(s: string): string {
   return (err >= 0 ? lines.slice(err, err + 2).join(' ') : lines.slice(-1)[0] ?? '').slice(0, 300);
 }
 
-export async function writeTemplates(stateDir: string, env: EnvironmentRecord, opts: { deletable?: boolean } = {}): Promise<string | undefined> {
+export async function writeTemplates(stateDir: string, env: EnvironmentRecord, opts: { deletable?: boolean; newBalancer?: boolean } = {}): Promise<string | undefined> {
   const dir = workDir(stateDir, env);
   await mkdir(dir, { recursive: true });
   if (env.cloud === 'aws') {
@@ -121,7 +121,22 @@ async function gcpOwned(stateDir: string, env: EnvironmentRecord, gcloud: Cli): 
   if (service) assertOwner('Cloud Run service ' + p, service.owner, env);
   // Without its state Terraform would report success and leave everything running.
   if (service && !bucket && !(await localState(stateDir, named))) throw new Error(`${env.product}/${env.environment} exists, but its Terraform state is neither in ${stateBucket(named)} nor on this machine; run this once on the machine that created it, which moves the state to the bucket`);
-  return named;
+  return withPeering(named, gcloud);
+}
+
+/**
+ * A network has one private connection for databases. The first environment in a project used to make it for itself, and Google refuses
+ * a second one. So when there is one that is not this environment's own, it is used as it is and nothing of it is changed.
+ */
+async function withPeering(env: EnvironmentRecord, gcloud: Cli): Promise<EnvironmentRecord> {
+  if (env.mainConnector) return env;
+  const r = await gcloud(['services', 'vpc-peerings', 'list', '--network', 'default', '--service', 'servicenetworking.googleapis.com', '--format=json']);
+  // In a new project the service is off until Terraform turns it on, and then there is none.
+  if (r.code !== 0 && !/SERVICE_DISABLED|has not been used|not enabled|not.?found/i.test(r.stderr)) throw new Error(`could not look for a private database connection in ${env.account}: ${firstLine(r.stderr)}`);
+  let found: Array<{ reservedPeeringRanges?: string[] }> = [];
+  try { found = JSON.parse(r.stdout) as typeof found; } catch { /* there is none */ }
+  const ranges = r.code === 0 && Array.isArray(found) ? found.flatMap((x) => x.reservedPeeringRanges ?? []) : [];
+  return ranges.length && !ranges.includes(namesOf(env).prefix + '-psa') ? { ...env, sharedPeering: true } : env;
 }
 
 /** The Terraform state an earlier version kept in the work directory, or undefined when there is none. */
@@ -156,6 +171,19 @@ function terraformError(what: string, r: ExecResult): Error {
     : `terraform ${what} failed: ${firstLine(r.stderr || r.stdout)}`);
 }
 
+/** Why HTTPS could not be made in the recorded hosted zone: without this a certificate waits for days for an answer that never comes. */
+async function zoneProblem(env: EnvironmentRecord, aws: Cli): Promise<string | undefined> {
+  if (!awsHttps(env)) return undefined;
+  const r = await aws(['route53', 'get-hosted-zone', '--id', env.hostedZone!, '--output', 'json']);
+  let z: { Name?: string; Config?: { PrivateZone?: boolean } } | undefined;
+  try { z = (JSON.parse(r.stdout) as { HostedZone?: typeof z }).HostedZone; } catch { /* reported below */ }
+  if (r.code !== 0 || !z?.Name) return `the hosted zone ${env.hostedZone} could not be read: ${firstLine(r.stderr) || 'AWS did not describe it'}`;
+  const name = z.Name.replace(/\.$/, '');
+  if (env.domain !== name && !env.domain!.endsWith('.' + name)) return `the hosted zone ${env.hostedZone} is for ${name}, which does not hold ${env.domain}`;
+  if (z.Config?.PrivateZone) return `the hosted zone ${env.hostedZone} is private, so AWS cannot check that ${env.domain} is yours and gives no certificate`;
+  return undefined;
+}
+
 export async function plan(stateDir: string, env: EnvironmentRecord, exec: Exec = run): Promise<PlanResult> {
   const p = await planned(stateDir, env, exec);
   const closed = inboundProblem(env);
@@ -181,8 +209,12 @@ async function planned(stateDir: string, env: EnvironmentRecord, exec: Exec): Pr
       return { ...base, method: 'generated CloudFormation template, validated locally', changes: planned, templateFile, notes };
     }
     const c = await resolveCredentialAsync('aws', env.credentialRef);
+    const zone = await zoneProblem(env, awsCli(env, c, exec));
+    const applied = await readInfra(stateDir, env.product, env.environment);
+    if (applied && awsHttps(env) && applied.domain !== env.domain) notes.push(`this puts a load balancer with HTTPS for ${env.domain} in front of the app; the app shows a placeholder page after the apply until the next deploy`);
     const v = await exec('aws', ['cloudformation', 'validate-template', '--template-body', `file://${templateFile}`, '--region', env.region, '--output', 'json', ...c.args], { env: childEnv(c) });
     let failed = false;
+    if (zone) { failed = true; notes.push(`apply would refuse: ${zone}`); }
     if (v.code !== 0) { failed = true; notes.push(`CloudFormation rejected the template: ${firstLine(v.stderr)}`); }
     const stack = namesOf(env).prefix;
     const d = await exec('aws', ['cloudformation', 'describe-stacks', '--stack-name', stack, '--region', env.region, '--output', 'json', ...c.args], { env: childEnv(c) });
@@ -196,6 +228,12 @@ async function planned(stateDir: string, env: EnvironmentRecord, exec: Exec): Pr
     return { ...base, method: `CloudFormation validate-template; stack ${stack} does not exist, so every resource would be created`, changes: planned, templateFile, notes, failed };
   }
   // gcp
+  if (credential.status === 'reachable') {
+    const c = await resolveCredentialAsync('gcp', env.credentialRef);
+    // A plan creates nothing, so it goes on; apply stops there.
+    try { env = await withPeering(env, gcloudCli(env, c, exec)); } catch (e) { notes.push(`${(e as Error).message}. The plan below assumes that there is none.`); }
+    if (env.sharedPeering) await writeTemplates(stateDir, env);
+  }
   const planned = gcpPlannedResources(env).map((r) => ({ action: 'create', ...r }));
   const dir = workDir(stateDir, env);
   // Built as in apply: the resolved credential, and for a keymaster: reference none of the machine's Google
@@ -242,6 +280,18 @@ const AWS_BUSY = /_IN_PROGRESS$/;
 const TERRAFORM_GRACE_MS = 600_000;
 const LOCK = '-lock-timeout=300s';
 
+/**
+ * How long a Terraform command may run. In a CI job the access ends after an hour, and a Terraform that loses it can neither save its
+ * state nor release its lock. So it is asked to stop in time, and nothing is started that late.
+ */
+function terraformTime(most: number, least = 15 * 60_000): number {
+  const until = Date.parse(process.env.BCL_ACCESS_UNTIL ?? '');
+  if (Number.isNaN(until)) return most;
+  const left = until - Date.now() - TERRAFORM_GRACE_MS - 60_000;
+  if (left < least) throw new Error('nothing was started: too little is left of the hour of access this job has. Start it again');
+  return Math.min(most, left);
+}
+
 function awsCli(env: EnvironmentRecord, c: ResolvedCredential, exec: Exec): Cli {
   return (args, opts) => exec('aws', [...args, '--region', env.region, ...c.args], { env: childEnv(c), ...opts });
 }
@@ -262,16 +312,23 @@ async function findNames(stateDir: string, env: EnvironmentRecord, ownerOf: (nam
 }
 
 /** Write the record before the work, and keep it with the reason when the work fails. */
-async function recorded(stateDir: string, env: EnvironmentRecord, doing: InfraStatus, onFailure: InfraStatus, work: () => Promise<void>): Promise<void> {
+async function recorded(stateDir: string, env: EnvironmentRecord, doing: InfraStatus, onFailure: InfraStatus, work: () => Promise<void>, firstTry = false): Promise<void> {
   const before = await readInfra(stateDir, env.product, env.environment);
   const { reason: _old, ...kept } = before ?? { resources: [], appliedAt: '' };
-  const base: InfraRecord = { ...kept, product: env.product, environment: env.environment, cloud: env.cloud, stack: env.stack, names: namesOf(env) };
+  const base: InfraRecord = { ...kept, product: env.product, environment: env.environment, cloud: env.cloud, stack: env.stack, names: namesOf(env), ...(firstTry ? { firstTry } : {}) };
   await writeInfra(stateDir, { ...base, status: doing });
   try { await work(); } catch (e) {
     await writeInfra(stateDir, { ...base, status: onFailure, reason: scrub((e as Error).message).slice(0, 500) });
     throw e;
   }
 }
+
+/**
+ * Whether a stack is what a failed first create left. AWS says so itself, except when deleting it failed too: then the
+ * record must say that this environment began here. A record that is missing or empty proves nothing.
+ */
+const neverWorked = (status: string, record: InfraRecord | undefined): boolean =>
+  ['ROLLBACK_COMPLETE', 'ROLLBACK_FAILED', 'CREATE_FAILED'].includes(status) || (status === 'DELETE_FAILED' && record?.firstTry === true);
 
 /** A stack left by a failed first create can only be deleted; it holds nothing that ever worked. */
 async function clearFailedCreate(aws: Cli, name: string): Promise<void> {
@@ -284,11 +341,11 @@ export async function apply(stateDir: string, env: EnvironmentRecord, opts: { al
   if (env.cloud !== 'local' && !opts.allowRealCloud) throw new RealCloudRefused(`refusing to create real ${env.cloud.toUpperCase()} resources without --allow-real-cloud (real databases and hosting cost money while they exist)`);
   // Turning data protection off belongs to a destroy a person asked for, which works while Thanos is off.
   if (!(opts.allowDelete && await readInfra(stateDir, env.product, env.environment))) await assertMayCreate(stateDir, env);
-  const closed = inboundProblem(env);
+  const closed = inboundProblem(env, { removing: opts.allowDelete });
   if (closed) throw new Error(`cannot apply: ${closed}`);
   if (opts.allowDelete && !env.protectData) throw new Error('--allow-delete is only for an environment with data protection; others can be destroyed as they are');
   const deletable = opts.allowDelete === true;
-  const finish = async (named: EnvironmentRecord, done: Pick<InfraRecord, 'resources' | 'port'>) => writeInfra(stateDir, {
+  const finish = async (named: EnvironmentRecord, done: Pick<InfraRecord, 'resources' | 'port' | 'domain'>) => writeInfra(stateDir, {
     product: env.product, environment: env.environment, cloud: env.cloud, stack: env.stack, ...done, appliedAt: new Date().toISOString(), status: 'ready', names: namesOf(named), ...(deletable ? { deletable } : {}),
   });
   if (env.cloud === 'local') {
@@ -306,22 +363,37 @@ export async function apply(stateDir: string, env: EnvironmentRecord, opts: { al
       const stack = await readStack(aws, name);
       if (stack) assertOwner('stack ' + name, stack.owner, env);
       if (stack && AWS_BUSY.test(stack.status) && stack.status !== 'REVIEW_IN_PROGRESS') throw new Error(`stack ${name} is still changing (${stack.status}); run apply again when it has finished`);
-      const templateFile = await writeTemplates(stateDir, named, { deletable });
-      await recorded(stateDir, named, 'applying', 'failed', async () => {
-        if (stack && ['ROLLBACK_COMPLETE', 'ROLLBACK_FAILED'].includes(stack.status)) await clearFailedCreate(aws, name);
+      const zone = deletable ? undefined : await zoneProblem(env, aws);
+      if (zone) throw new Error(`cannot apply: ${zone}`);
+      const before = await readInfra(stateDir, env.product, env.environment);
+      // What is about to be removed stays as it is, whatever is recorded here or was left out: a load balancer that is still
+      // protected cannot be deleted by leaving it out.
+      const wanted: EnvironmentRecord = deletable ? { ...named, domain: stack?.https?.domain, hostedZone: stack?.https?.hostedZone } : named;
+      const https = awsHttps(wanted);
+      // AWS cannot clean up after a failed create what is already protected from deletion, so that comes in a second step.
+      const making = !stack || stack.status === 'REVIEW_IN_PROGRESS' || neverWorked(stack.status, before);
+      const first = deletable || !env.protectData ? undefined : making ? { deletable: true } : https && !stack?.https ? { newBalancer: true } : undefined;
+      const deployStack = async (opts: { deletable?: boolean; newBalancer?: boolean }) => {
+        const templateFile = await writeTemplates(stateDir, wanted, opts);
         const r = await aws(['cloudformation', 'deploy', '--stack-name', name, '--template-file', templateFile!, '--capabilities', 'CAPABILITY_IAM', '--no-fail-on-empty-changeset', '--tags', `bcl:owner=${env.product}/${env.environment}`], { timeoutMs: 3_600_000 });
         if (r.code !== 0) throw new Error(r.timedOut ? `CloudFormation is still working on stack ${name} after an hour; run apply again when it has finished` : `CloudFormation deploy failed: ${firstLine(r.stderr || r.stdout)}`);
+      };
+      await recorded(stateDir, named, 'applying', 'failed', async () => {
+        if (stack && making && stack.status !== 'REVIEW_IN_PROGRESS') await clearFailedCreate(aws, name);
+        if (first) await deployStack(first);
+        await deployStack({ deletable });
         const d = await aws(['cloudformation', 'describe-stack-resources', '--stack-name', name, '--output', 'json']);
         let resources: InfraRecord['resources'] = [];
         try { resources = (JSON.parse(d.stdout) as { StackResources: Array<{ ResourceType: string; LogicalResourceId: string; PhysicalResourceId: string }> }).StackResources.map((x) => ({ kind: x.ResourceType, name: x.LogicalResourceId, id: x.PhysicalResourceId })); } catch { /* the stack exists; its list could not be read */ }
-        await finish(named, { resources });
-      });
+        await finish(named, { resources, ...(https ? { domain: wanted.domain } : {}) });
+      }, making && !before?.appliedAt);
     } else {
       const gcloud = gcloudCli(env, c, exec);
       const named = await gcpOwned(stateDir, env, gcloud);
+      const time = terraformTime(2_400_000);
       await recorded(stateDir, named, 'applying', 'failed', async () => {
         const tf = await terraformReady(stateDir, named, c, gcloud, exec, { deletable });
-        const a = await tf(['apply', '-input=false', '-auto-approve', '-no-color', LOCK], 2_400_000);
+        const a = await tf(['apply', '-input=false', '-auto-approve', '-no-color', LOCK], terraformTime(time, 0));
         if (a.code !== 0) throw terraformError('apply', a);
         await finish(named, { resources: gcpPlannedResources(named).map((x) => ({ kind: x.kind, name: x.name })) });
       });
@@ -333,10 +405,12 @@ export async function apply(stateDir: string, env: EnvironmentRecord, opts: { al
 /** Remove the environment and wait until it is gone. Only then is its record cleared. */
 export async function destroy(stateDir: string, env: EnvironmentRecord, opts: { allowRealCloud?: boolean } = {}, exec: Exec = run): Promise<void> {
   if (env.cloud !== 'local' && !opts.allowRealCloud) throw new RealCloudRefused(`refusing to destroy real ${env.cloud.toUpperCase()} resources without --allow-real-cloud`);
-  if (env.protectData && env.cloud !== 'local' && !(await readInfra(stateDir, env.product, env.environment))?.deletable) {
+  const made = await readInfra(stateDir, env.product, env.environment);
+  const assertUnprotected = () => {
+    if (!env.protectData || made?.deletable) return;
     throw new Error(`${env.product}/${env.environment} has data protection, so it is protected from deletion. Turn the protection off first with: thanos apply --product ${env.product} --allow-delete --allow-real-cloud. Then run destroy again.` +
       (env.cloud === 'aws' ? ' AWS keeps a final snapshot of the database.' : ' Google Cloud keeps no final snapshot here, so export the database first.'));
-  }
+  };
   if (env.cloud === 'local') {
     await localAssertOwner(stateDir, env);
     await localDestroy(stateDir, env);
@@ -344,13 +418,16 @@ export async function destroy(stateDir: string, env: EnvironmentRecord, opts: { 
   }
   const c = await resolveCredentialAsync(env.cloud, env.credentialRef);
   if (!c.ok && c.via === 'keymaster') throw new Error(`cannot destroy: ${c.reason}`);
+  if (env.cloud === 'gcp') assertUnprotected();
   if (env.cloud === 'aws') {
     const aws = awsCli(env, c, exec);
     const named = await findNames(stateDir, env, (n) => readStack(aws, n.prefix));
     const name = namesOf(named).prefix;
     const stack = await readStack(aws, name);
+    if (stack) assertOwner('stack ' + name, stack.owner, env);
+    // What a failed first create left holds nothing to protect.
+    if (stack ? !neverWorked(stack.status, made) : !made?.firstTry) assertUnprotected();
     if (stack) {
-      assertOwner('stack ' + name, stack.owner, env);
       await recorded(stateDir, named, 'destroying', 'destroy-failed', async () => {
         // CloudFormation does not delete a bucket that holds files.
         const e = await aws(['s3', 'rm', `s3://${name}-fleet-state`, '--recursive'], { timeoutMs: 900_000 });
@@ -367,9 +444,10 @@ export async function destroy(stateDir: string, env: EnvironmentRecord, opts: { 
   } else {
     const gcloud = gcloudCli(env, c, exec);
     const named = await gcpOwned(stateDir, env, gcloud);
+    const time = terraformTime(2_400_000);
     await recorded(stateDir, named, 'destroying', 'destroy-failed', async () => {
       const tf = await terraformReady(stateDir, named, c, gcloud, exec, { deletable: true });
-      const d = await tf(['destroy', '-input=false', '-auto-approve', '-no-color', LOCK], 2_400_000);
+      const d = await tf(['destroy', '-input=false', '-auto-approve', '-no-color', LOCK], terraformTime(time, 0));
       if (d.code !== 0) throw terraformError('destroy', d);
       // The state is empty now. Its older versions describe resources that no longer exist.
       const b = await gcloud(['storage', 'rm', '--recursive', 'gs://' + stateBucket(named)], { timeoutMs: 300_000 });

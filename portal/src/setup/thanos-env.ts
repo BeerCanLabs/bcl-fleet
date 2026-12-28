@@ -21,7 +21,7 @@ export const fleetStateDir = (env: NodeJS.ProcessEnv = process.env): string => d
 export interface ProductEnvironmentView {
   product: string;
   recorded: boolean;
-  environment?: { cloud: string; account: string; region: string; environment: string; credentialRef: string; allowedFrom?: string[]; protectData?: boolean };
+  environment?: { cloud: string; account: string; region: string; environment: string; credentialRef: string; allowedFrom?: string[]; protectData?: boolean; domain?: string; hostedZone?: string; projectNumber?: string };
   /** What still keeps Thanos from creating it. */
   needs?: string;
   infrastructureExists: boolean;
@@ -37,11 +37,20 @@ export async function productEnvironmentView(stateDir: string, product: string):
   return {
     product,
     recorded: true,
-    environment: { cloud: env.cloud, account: env.account, region: env.region, environment: env.environment, credentialRef: env.credentialRef, ...(env.allowedFrom ? { allowedFrom: env.allowedFrom } : {}), ...(env.protectData !== undefined ? { protectData: env.protectData } : {}) },
+    environment: { cloud: env.cloud, account: env.account, region: env.region, environment: env.environment, credentialRef: env.credentialRef, ...(env.allowedFrom ? { allowedFrom: env.allowedFrom } : {}), ...(env.protectData !== undefined ? { protectData: env.protectData } : {}), ...(env.domain ? { domain: env.domain, hostedZone: env.hostedZone } : {}), ...(env.projectNumber ? { projectNumber: env.projectNumber } : {}) },
     ...(inboundProblem(env) ? { needs: inboundProblem(env)! } : {}),
     infrastructureExists: Boolean(infra),
     ...(dep ? { deployment: { status: dep.status, url: dep.url, sha: dep.sha, environment: dep.environment } } : {}),
   };
+}
+
+/** The number of a Google Cloud project, from another product recorded in it. It is asked for once in a project. */
+async function knownProjectNumber(stateDir: string, project: string): Promise<string> {
+  for (const other of await recordedProducts(stateDir)) {
+    const env = await readEnvironment(stateDir, other).catch(() => undefined); // a damaged record of another product says nothing here
+    if (env?.cloud === 'gcp' && env.account === project && env.projectNumber) return env.projectNumber;
+  }
+  return '';
 }
 
 export interface SaveResult {
@@ -67,6 +76,8 @@ export async function saveProductEnvironment(stateDir: string, product: string, 
   const { record, errors } = validateEnvironment({
     product, cloud, account: pick('account'), region: pick('region'), environment: pick('environment'),
     credentialRef: pick('credentialRef'), stack: 'database-website', allowedFrom: raw.allowedFrom, protectData: raw.protectData,
+    domain: pick('domain'), hostedZone: pick('hostedZone'),
+    projectNumber: cloud === 'gcp' ? pick('projectNumber') || await knownProjectNumber(stateDir, pick('account')) : pick('projectNumber'),
   });
   if (!record) {
     // Validation messages name fields and accepted forms, never the refused value; still, drop anything secret-shaped.
@@ -87,7 +98,7 @@ export async function saveProductEnvironment(stateDir: string, product: string, 
     }
   }
   let kept: EnvironmentRecord;
-  try { kept = await keepChoices(stateDir, record); } catch (e) { return { status: 409, body: { error: 'infrastructure_exists', errors: [(e as Error).message] } }; }
+  try { kept = await keepChoices(stateDir, record); } catch (e) { if (e instanceof DamagedFileError) throw e; return { status: 409, body: { error: 'infrastructure_exists', errors: [(e as Error).message] } }; }
   await writeEnvironment(stateDir, kept);
   return { status: 200, body: { saved: await productEnvironmentView(stateDir, product) } };
 }
@@ -181,6 +192,7 @@ export async function thanosAndTessaReadiness(
 
 /** The fleet's test product (docs/guided-setup.md, "The fleet's test product"). Fixed id, one per fleet. */
 import { FLEET_TEST_PRODUCT_ID } from '../registry/product.ts';
+import { DamagedFileError } from '../kept-file.ts';
 export { FLEET_TEST_PRODUCT_ID };
 export const FLEET_TEST_PRODUCT_NAME = 'Fleet test product';
 

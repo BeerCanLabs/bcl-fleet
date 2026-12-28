@@ -1,3 +1,5 @@
+import type { ActionGap } from '../../access/action-grants.ts';
+
 export type ModelTier = 'economy' | 'standard' | 'premium';
 export type GitHubLevel = 'read' | 'write';
 
@@ -26,6 +28,8 @@ export interface FleetRole {
   modelTier: ModelTier;
   github: { required: Record<string, GitHubLevel>; optional: Record<string, GitHubLevel> } | null;
   secretRefs: SecretRef[];
+  /** A webhook that starts the agent, in the factory's own shape. `secretRef` names its signing secret and is never it. */
+  triggers?: Array<{ type: 'webhook'; secretRef: string }>;
   /** Exactly what the agent may call in each add-on, from the skills that declare it. */
   addons?: Record<string, { actions: AddonAction[] }>;
 }
@@ -82,6 +86,11 @@ export interface LiveAgent {
   skills: Array<{ id: string; version: string }>;
   /** The HTTP status of a policy read that failed (not a 404), so the policy is not known. */
   policyUnread?: number;
+  /**
+   * What still waits for approval at each connected system, on a factory that refuses what nobody approved. Absent on a
+   * factory without approved actions; a number is the HTTP status of a read that failed.
+   */
+  actionGaps?: ActionGap[] | number;
   /** The secrets the factory says the agent declares (requires, ungated, gated), when its record lists them. */
   declaredSecrets?: string[];
 }
@@ -101,6 +110,8 @@ export interface LiveState {
   addonCalls?: AddonCallSupport;
   agents: Record<string, LiveAgent>;
   helpers: string[];
+  /** The ids of the connected systems an admin approved on the factory. Absent when the factory did not say. */
+  systems?: string[];
   apps: Record<string, LiveApp>;
   secrets: Record<string, string[]>;
   /**

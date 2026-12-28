@@ -35,7 +35,7 @@ export interface JurorReview {
 }
 
 /** A late blocker of an earlier round, as that round's result gave it. */
-export interface PriorLateBlocker extends Pick<Finding, 'file' | 'line' | 'finding' | 'suggested_fix' | 'rule' | 'change' | 'safe_placeholder'> {
+export interface PriorLateBlocker extends Pick<Finding, 'file' | 'line' | 'finding' | 'suggested_fix' | 'rule' | 'change' | 'safe_placeholder' | 'section'> {
   /** The head it was found on. A round on another head reviews that head's code, so it no longer counts there. */
   head_sha: string;
   dropped?: true;
@@ -46,7 +46,7 @@ export interface LateBlocker extends PriorLateBlocker {
   raised_by: string;
   /** Sends the pull request back like a kept blocker. False when a person accepted it, or the jury dropped it. */
   open: boolean;
-  /** At the round limit the jury voted and did not keep it (process/severity-rubric.md). It is not voted on again on this head. */
+  /** On the last attempt the jury voted and did not keep it (process/severity-rubric.md). It is not voted on again on this head. */
   dropped?: true;
 }
 
@@ -69,7 +69,7 @@ export interface MergedFinding {
   /** Set by the tally when the finding waits for the owner instead of sending back (process/review-loop.md). */
   open_question?: 'owner-decision' | 'contradiction' | 'already-open';
   section?: string;
-  /** A late blocker: kept without a vote, except at the round limit. */
+  /** A late blocker: kept without a vote, except on the last attempt. */
   late?: true;
 }
 

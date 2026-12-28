@@ -36,6 +36,8 @@ export interface ProductConfig {
   };
   /** duration_hours is null unless the product owner set a time box for one phase. There is no preset length. */
   phase: { duration_hours: number | null; budget_usd: number | null; budget_warn_pct: number };
+  /** How many stories of the product may be in progress at once, and when Flo checks on one it has not heard of. */
+  stories: { max_parallel: number; check_after_minutes: number };
   dor: { template: string; signers: SignerRule[]; allow_same_person_multiple_roles: boolean };
   /** Roles whose approval of a grooming item counts. See process/approval.md. */
   approval_rule: { roles: string[] };
@@ -63,7 +65,6 @@ export interface ProductConfig {
     browser: { check_timeout_seconds: number; run_timeout_seconds: number };
     /** QA tunables. null means the decision is still open (process/qa-contract.md). */
     relative_to_review: QaRelativeToReview | null;
-    failure_counts_toward_send_back_limit: boolean | null;
     model_tier: ModelTier | null;
   };
   /** Recovery after un-pause: how many products one run may touch, and how many open PRs per repo. */
@@ -83,7 +84,7 @@ export const DEFAULTS: ProductConfig = Object.freeze({
     juror_model_tier: 'economy',
     rev_model_tier: 'premium',
     require_distinct_juror_models: true,
-    max_retry_loops: 3,
+    max_retry_loops: 5,
     keep_threshold: { blocker: 1, bug: 2 },
     diff_split_limit_bytes: 60_000,
     juror_timeout_seconds: 600,
@@ -91,6 +92,7 @@ export const DEFAULTS: ProductConfig = Object.freeze({
     round_budget_usd: null,
   },
   phase: { duration_hours: null, budget_usd: null, budget_warn_pct: 80 },
+  stories: { max_parallel: 2, check_after_minutes: 60 },
   dor: {
     template: 'story-v1',
     signers: [
@@ -121,7 +123,6 @@ export const DEFAULTS: ProductConfig = Object.freeze({
     },
     browser: { check_timeout_seconds: 30, run_timeout_seconds: 180 },
     relative_to_review: null,
-    failure_counts_toward_send_back_limit: null,
     model_tier: null,
   },
   recovery: { products_per_run: 1, prs_per_repo: 20 },
@@ -160,6 +161,8 @@ export function resolveConfig(overrides: ConfigOverrides = {}, base: ProductConf
     return structuredClone(b);
   };
   const resolved = merge(base, overrides) as ProductConfig;
+  // Retired: QA failures always count toward review.max_retry_loops. A stored value is ignored.
+  if (isPlainObject(resolved.qa)) delete (resolved.qa as Record<string, unknown>).failure_counts_toward_send_back_limit;
   // Accept #46's spelling: `true` or an agent id means on (becomes the default object, keeping the
   // agent id as the name); `false` means off (null).
   const rawUx = resolved.fleet?.uxDesigner as unknown;
@@ -235,6 +238,8 @@ export function validateConfig(c: ProductConfig): string[] {
     e.push('phase.duration_hours must be a number from 1 to 40, or null when no time box is set');
   numOrNull(c.phase.budget_usd, 'phase.budget_usd');
   int(c.phase.budget_warn_pct, 1, 100, 'phase.budget_warn_pct');
+  int(c.stories?.max_parallel, 1, 20, 'stories.max_parallel');
+  int(c.stories?.check_after_minutes, 5, 1_440, 'stories.check_after_minutes');
 
   if (!Array.isArray(c.dor.signers) || c.dor.signers.length === 0) e.push('dor.signers must list at least one signer');
   else {
@@ -313,8 +318,6 @@ export function validateConfig(c: ProductConfig): string[] {
   const qt = c.qa;
   if (qt.relative_to_review !== null && !QA_POSITIONS.includes(qt.relative_to_review))
     e.push(`qa.relative_to_review must be one of ${QA_POSITIONS.join(', ')}, or null while the decision is open`);
-  if (qt.failure_counts_toward_send_back_limit !== null && typeof qt.failure_counts_toward_send_back_limit !== 'boolean')
-    e.push('qa.failure_counts_toward_send_back_limit must be a boolean, or null while the decision is open');
   if (qt.model_tier !== null && !TIERS.includes(qt.model_tier))
     e.push('qa.model_tier must be a model tier, or null while the decision is open');
 

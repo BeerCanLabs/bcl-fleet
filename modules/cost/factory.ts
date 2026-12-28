@@ -11,13 +11,16 @@ export interface FactoryCatalogPrice {
   name: string;
   inputPerMTok: number;
   outputPerMTok: number;
+  /** Input read from the prompt cache, when the factory names a price for it. */
+  cachedInputPerMTok?: number | null;
   subscription: boolean;
 }
 
 export interface FactoryEstimateSource {
   getAgentConfig(agentId: string): Promise<FactoryAgentConfig>;
   listCatalog(): Promise<FactoryCatalogPrice[]>;
-  latestLedgerModel(agentId: string): Promise<string | null>;
+  /** null: the ledger has none. undefined: the ledger was not asked. */
+  latestLedgerModel(agentId: string): Promise<string | null | undefined>;
   /** Models Rev actually picks jurors from (the juror helper grant / live helper configs). */
   jurorGrantModels(reviewerAgentId: string): Promise<string[]>;
 }
@@ -91,6 +94,8 @@ export interface RoleAgents {
   conductor: string;
   coder: string;
   reviewer: string;
+  /** Tessa. An estimate is refused without it. */
+  qa?: string;
   opsLeader?: string;
 }
 
@@ -108,6 +113,7 @@ export function parseRoleAgents(raw: unknown): RoleAgents | null {
     coder: String(o.coder).trim(),
     reviewer: String(o.reviewer).trim(),
   };
+  if (typeof o.qa === 'string' && o.qa.trim()) roles.qa = o.qa.trim();
   if (typeof o.opsLeader === 'string' && o.opsLeader.trim()) roles.opsLeader = o.opsLeader.trim();
   return roles;
 }

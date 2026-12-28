@@ -1,4 +1,5 @@
 <!-- rule-owner: agent -->
+<!-- rule-for: flow, cody, rev, tessa, thanos -->
 # Definition of Done
 
 A story is Done only when **all** of the items that apply hold. Flo checks them after merge (and after deploy, when
@@ -31,7 +32,7 @@ protection and CD pipeline; the fleet never pauses a merge or a deploy to wait f
    revert story.
 6. **Docs updated** where behavior changed (user docs, runbook, or API reference).
 7. **No secret** in the diff, PR text, comments, logs or memory (secrets scan green). See [secrets-rule.md](secrets-rule.md).
-8. **Closed and shown.** The story is closed by the merge and shown at the phase demo, where the PO accepts it.
+8. **Closed and shown.** The story is closed by the merge and shown in its slice's demo ([phases.md](phases.md#when-a-demo-is-green)).
 9. **Tracked online.** The story's board card is in Done, and the issue and pull request say what is done, what
    is next and where the branch is ([work-online.md](work-online.md)).
 10. **Front-end evidence** (only when the story's `layer` is `frontend`). A visual or browser check ran against the

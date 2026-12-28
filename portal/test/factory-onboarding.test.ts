@@ -7,6 +7,7 @@ import { parse } from 'yaml';
 import { FactoryFlowRunner, SDLC_BOARD_PLACEHOLDER, needsOnboardingCheck, onboardingInput, onboardingReport } from '../src/setup/factory-flow.ts';
 import { InMemoryProductRegistry, type FlowRunRecord, type Product } from '../src/registry/product.ts';
 import { productPage } from '../src/ui/intake.ts';
+import { REMOVE_SETUP_PERMISSION } from '../src/github/identities.ts';
 import { MemorySessionStore } from '../src/session.ts';
 import type { NewProductDefaults } from '../src/setup/new-product.ts';
 
@@ -123,7 +124,8 @@ test('DONE with the repo, board and commit: they are recorded and the run succee
   const s = await setup();
   const { flow, product } = await finish(s, { state: 'DONE', result: GOOD });
   assert.equal(flow.state, 'succeeded');
-  assert.equal(flow.progress, "Flo's run run-1 in the factory onboarded Brand New Notes: repo example-org/brand-new-notes, board example-org/projects/7, sdlc.yaml commit 0123456789ab. Flo did not say whether the default branch is protected.");
+  assert.equal(flow.progress, "Flo's run run-1 in the factory onboarded Brand New Notes: repo example-org/brand-new-notes, board example-org/projects/7, sdlc.yaml commit 0123456789ab. "
+    + `${REMOVE_SETUP_PERMISSION}. Warning: an agent may be able to merge its own work. Flo did not say whether the default branch is protected.`);
   assert.deepEqual(product.repos, ['example-org/brand-new-notes']);
   assert.equal(product.board, 'example-org/projects/7');
   assert.equal(product.boardUrl, 'https://github.com/orgs/example-org/projects/7');
@@ -142,12 +144,12 @@ test('whether the default branch is protected is recorded on the product and sai
     assert.match(flow.progress, said);
     assert.equal(product.branchProtected, branchProtected);
     const page = productPage({ company: 'Acme', principal: 'user:pat.po', isAdmin: false, product });
-    assert.match(page, branchProtected ? /The default branch was protected/ : /The default branch is not protected/);
+    assert.match(page, branchProtected ? /The default branch was protected/ : /Warning: The default branch was not protected when Flo set the repo up or was asked to protect it, so an agent may be able to merge its own work/);
   }
   const s = await setup();
   const { product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', board: 'example-org/projects/7', sdlcCommit: SHA, branchProtected: 'yes' } }) });
   assert.equal(product.branchProtected, undefined);
-  assert.doesNotMatch(productPage({ company: 'Acme', principal: 'user:pat.po', isAdmin: false, product }), /default branch/);
+  assert.match(productPage({ company: 'Acme', principal: 'user:pat.po', isAdmin: false, product }), /role="alert">Warning: Nobody has confirmed that the default branch of every repo is protected/);
 });
 
 test('a board in another org than the plan is refused plainly, and nothing is recorded', async () => {
@@ -311,5 +313,77 @@ test('an existing product: only a yes sends Flo the protection request, and what
   const plain = await s.registry.register({ name: 'Widget Shop', kind: 'existing', repos: ['example-org/widget-shop'], techLead: 'user:pat.po', pm: 'user:pat.po' });
   await s.runner.start({ product: plain, authorization: s.auth, defaults: DEFAULTS });
   assert.equal(s.fake.wakes[0]!.input.branchProtection, undefined);
-  assert.doesNotMatch(s.fake.wakes[0]!.input.message, /protect/);
+  assert.doesNotMatch(s.fake.wakes[0]!.input.message, /protect_default_branch|said yes/);
+});
+
+const SHOP = 'example-org/widget-shop', SHOP_API = 'example-org/widget-api';
+const show = (product: Product) => productPage({ company: 'Acme', principal: 'user:pat.po', isAdmin: false, product });
+const saw = (...branches: unknown[]) => JSON.stringify({ onboarding: { branches } });
+
+test('existing repos nobody asked to protect: Flo looks at each, a gap gets a clear warning, and work carries on', async () => {
+  const safe = { repo: 'Example-Org/widget-shop', protected: true }, api = { repo: SHOP_API, protected: true };
+  for (const [result, recorded, said, page] of [
+    [saw(safe, api), true, /finished\. The default branch of example-org\/widget-shop and example-org\/widget-api is protected\.$/, /<p class="branch-protection">The default branch of every repo was protected/],
+    [saw(safe, { ...api, protected: false }), false, /Warning: an agent could merge its own work\. The default branch of example-org\/widget-api is not protected; Flo's answer says why\.$/, /role="alert">Warning: The default branch of at least one repo was not protected when Flo last reported, on \d{4}-\d\d-\d\d, so an agent could merge its own work\. Work carries on\./],
+    [saw(safe, { ...api, protected: null, reason: 'older' }), null, /Warning: an agent may be able to merge its own work\. Flo did not say whether the default branch of example-org\/widget-api/, /role="alert">Warning: Nobody has confirmed/],
+    [saw(safe, { repo: 'example-org/another', protected: true }), null, /may be able to merge its own work/, /role="alert">Warning: Nobody has confirmed/],
+    [saw(safe, { ...api, protected: 'yes' }), null, /may be able to merge its own work/, /role="alert">Warning: Nobody has confirmed/],
+    ['Looked around.', null, /may be able to merge its own work/, /role="alert">Warning: Nobody has confirmed/],
+  ] as const) {
+    for (const atOnce of [false, true]) {
+      const s = await setup(atOnce ? 'DONE' : 'STARTING');
+      s.fake.run = { runId: 'run-1', state: atOnce ? 'DONE' : 'WORKING', result };
+      const product = await s.registry.register({ name: 'Widget Shop', kind: 'existing', repos: [SHOP, SHOP_API], techLead: 'user:pat.po', pm: 'user:pat.po' }, 2);
+      assert.match(show(product), /Warning: Nobody has confirmed/, 'before anyone looked');
+      await s.runner.start({ product, authorization: s.auth, defaults: DEFAULTS });
+      assert.deepEqual(s.fake.wakes[0]!.input.branchCheck, { repos: [SHOP, SHOP_API] });
+      assert.match(s.fake.wakes[0]!.input.message, /Call check_default_branches .*change nothing in the repos/);
+      s.fake.run = { runId: 'run-1', state: 'DONE', result };
+      const saved = (await s.registry.get(product.productId))!;
+      const flow = await s.runner.refreshRun(saved.flowRun!, s.auth, saved);
+      assert.equal(flow.state, 'succeeded', flow.failure);
+      assert.match(flow.progress, said);
+      const now = (await s.registry.get(product.productId))!;
+      assert.deepEqual([now.branchLook!.protected, now.branchLook!.repos], [recorded, [SHOP, SHOP_API]]);
+      assert.equal(now.branchProtected, undefined, 'a look settles no request to protect');
+      assert.match(show(now), page);
+      assert.match(show({ ...now, repos: [...now.repos, 'example-org/new'] }), /Warning: Nobody has confirmed/, 'a repo added since was not looked at');
+    }
+  }
+});
+
+test('Flo looks again at every go on a map: a fixed repo loses its warning, an opened one gets it, and an old answer is not kept', async () => {
+  for (const atOnce of [false, true]) {
+    const s = await setup(atOnce ? 'DONE' : 'STARTING');
+    const { productId } = await s.registry.register({ name: 'Widget Shop', kind: 'existing', repos: [SHOP], techLead: 'user:pat.po', pm: 'user:pat.po' });
+    await s.registry.recordBranchProtection(productId, false);
+    for (const [revision, protectedNow, page] of [[1, true, /The default branch was protected/], [2, false, /Warning: The default branch was not protected when Flo last reported, on .* could merge its own work/], [3, true, /was protected/], [4, null, /Warning: Nobody has confirmed/]] as const) {
+      s.fake.run = { runId: 'run-1', state: 'DONE', result: saw({ repo: SHOP, protected: protectedNow }) };
+      const go = await s.runner.takeOverApprovedMap({ product: (await s.registry.get(productId))!, mapId: 'epic-1', revision, authorization: s.auth });
+      assert.deepEqual(s.fake.wakes.at(-1)!.input.branchCheck, { repos: [SHOP] });
+      // The portal reads a go's run without naming the product.
+      const done = await s.runner.refreshRun(go, s.auth);
+      assert.deepEqual([done.state, done.purpose], ['succeeded', 'map-handoff'], done.failure);
+      assert.match(show((await s.registry.get(productId))!), page);
+    }
+  }
+});
+
+test('a go that fails keeps what Flo saw, and without an answer an earlier one no longer counts', async () => {
+  for (const [result, page] of [[saw({ repo: SHOP, protected: false }), /was not protected when Flo last reported/], [undefined, /Nobody has confirmed/]] as const) {
+    const s = await setup();
+    const { productId } = await s.registry.register({ name: 'Widget Shop', kind: 'existing', repos: [SHOP], techLead: 'user:pat.po', pm: 'user:pat.po' });
+    await s.registry.recordBranchLook(productId, { protected: true, repos: [SHOP], at: '2026-12-01T00:00:00.000Z' });
+    assert.match(show((await s.registry.get(productId))!), /was protected when Flo last reported, on 2026-12-01/);
+    const go = await s.runner.takeOverApprovedMap({ product: (await s.registry.get(productId))!, mapId: 'epic-1', revision: 1, authorization: s.auth });
+    s.fake.run = { runId: 'run-1', state: 'FAILED', error: 'out of budget', ...(result ? { result } : {}) };
+    const done = await s.runner.refreshRun(go, s.auth);
+    assert.deepEqual([done.state, done.failure], ['failed', 'out of budget']);
+    assert.match(show((await s.registry.get(productId))!), page);
+  }
+});
+
+test('a product with no repo yet has nothing to warn about', async () => {
+  const s = await setup();
+  assert.doesNotMatch(productPage({ company: 'Acme', principal: 'user:pat.po', isAdmin: false, product: s.product }), /branch-protection/);
 });

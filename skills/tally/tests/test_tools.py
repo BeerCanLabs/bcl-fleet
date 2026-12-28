@@ -1,8 +1,10 @@
 """The tally tools as an agent calls them."""
 import json
 import unittest
+from pathlib import Path
 
 import fleet_markers
+import round_tally
 import tally
 
 HEAD = "1" * 40
@@ -43,7 +45,7 @@ class TallyToolTest(unittest.TestCase):
         record = fleet_markers.parse_verdict(got["report"])
         self.assertEqual((record["outcome"], record["pr"], record["head_sha"]), ("send_back", 7, HEAD))
         self.assertEqual(votes(reviews=reviews([quoted], [], []), ballots=ballots(["m1"], "drop"))["outcome"], "approve")
-        self.assertEqual([votes(reviews=reviews([quoted], [], []), ballots=ballots(["m1"]), prior_send_backs=n)["outcome"] for n in (2, 3)], ["send_back", "close_rethink"])
+        self.assertEqual([votes(reviews=reviews([quoted], [], []), ballots=ballots(["m1"]), prior_send_backs=n)["outcome"] for n in (3, 4)], ["send_back", "close_rethink"])
 
     def test_the_opposite_of_the_last_round_is_an_open_question(self):
         asks = lambda change: reviews([finding(rule="auth", change=change)], [], [])
@@ -71,7 +73,7 @@ class TallyToolTest(unittest.TestCase):
         self.assertEqual(votes(**again)["outcome"], "send_back", "the same head is not fixed")
         fixed = votes(**{**again, "head_sha": "2" * 40})
         self.assertEqual((fixed["outcome"], fixed["send_backs"], fixed["late_blockers"]), ("approve", 1, []))
-        self.assertEqual(votes(reviews=late, **base, prior_send_backs=2)["outcome"], "send_back")
+        self.assertEqual(votes(reviews=late, **base, prior_send_backs=3)["outcome"], "send_back")
         done = votes(reviews=late, **base, accepted_late_blockers=[got["late_blockers"][0]["id"]])
         self.assertEqual((done["outcome"], done["send_backs"], done["late_blockers"][0]["open"]), ("approve", 0, False))
         record = fleet_markers.parse_verdict(done["report"])
@@ -83,17 +85,17 @@ class TallyToolTest(unittest.TestCase):
 
     def test_at_the_limit_the_jury_votes_on_a_late_blocker_and_only_a_kept_one_closes(self):
         late = [{"juror": "juror-1", "findings": [], "late_blockers": [finding("blocker", "drops the check", line=90)]}, *reviews([], [], [])[1:]]
-        limit = {"round": 4, "prior_send_backs": 3, "previous_kept": [], "prior_late_blockers": []}
-        listed = call("tally_merge_reviews", reviews=late, head_sha=HEAD, prior_send_backs=3)["voter_list"]
+        limit = {"round": 5, "prior_send_backs": 4, "previous_kept": [], "prior_late_blockers": []}
+        listed = call("tally_merge_reviews", reviews=late, head_sha=HEAD, prior_send_backs=4)["voter_list"]
         self.assertEqual([(m["line"], "raised_by" in m, "late" in m) for m in listed], [(90, False, False)])
-        self.assertEqual(call("tally_merge_reviews", reviews=late, head_sha=HEAD, prior_send_backs=2)["voter_list"], [])
+        self.assertEqual(call("tally_merge_reviews", reviews=late, head_sha=HEAD, prior_send_backs=3)["voter_list"], [])
         fid = listed[0]["id"]
         kept = votes(reviews=late, **limit, ballots=ballots([fid]))
-        self.assertEqual((kept["outcome"], kept["send_backs"]), ("close_rethink", 3))
+        self.assertEqual((kept["outcome"], kept["send_backs"]), ("close_rethink", 5))
         lost = votes(reviews=late, **limit, ballots=ballots([fid], "drop"))
         self.assertEqual((lost["outcome"], lost["late_blockers"][0]["open"], lost["late_blockers"][0]["dropped"]), ("approve", False, True))
         self.assertEqual(fleet_markers.parse_verdict(lost["report"])["dropped_late_blocker_ids"], [fid])
-        again = votes(**{**limit, "round": 5, "prior_late_blockers": lost["late_blockers"]}, reviews=late)
+        again = votes(**{**limit, "round": 6, "prior_late_blockers": lost["late_blockers"]}, reviews=late)
         self.assertEqual(again["outcome"], "approve", "settled for this head without another vote")
         self.assertEqual(votes(reviews=late, **limit)["outcome"], "review_error", "no vote, no decision")
         self.assertEqual(votes(reviews=late, **limit, ballots=ballots(["m1"]))["error"], "input_invalid")
@@ -121,7 +123,7 @@ class TallyToolTest(unittest.TestCase):
         self.assertEqual((record["epic"], record["outcome"], record["text_sha256"]), (40, "send_back", got["text_sha256"]))
         self.assertIsNone(fleet_markers.parse_verdict(got["report"]), "an epic record never passes for a pull request's")
         self.assertEqual(epic(reviews=reviews([], [], []))["outcome"], "pass_to_approval")
-        self.assertEqual(epic(reviews=reviews([on("Scope")], [], []), ballots=ballots(["m1"]), prior_send_backs=3)["outcome"], "needs_human")
+        self.assertEqual(epic(reviews=reviews([on("Scope")], [], []), ballots=ballots(["m1"]), prior_send_backs=4)["outcome"], "needs_human")
         self.assertEqual(fleet_markers.parse_epic_verdict(epic(reviews=reviews([], []))["report"])["outcome"], "review_error")
         for bad in ({"reviews": reviews([on("Budget")], [], [])}, {"reviews": reviews([finding()], [], [])}, {"reviews": reviews([], [], []), "epic_text": " "}, {"reviews": reviews([], [], []), "epic": 0}, {"reviews": reviews([], [], []), "epic_text": "\ud800"}):
             self.assertEqual(epic(**bad)["error"], "input_invalid", bad)
@@ -129,6 +131,54 @@ class TallyToolTest(unittest.TestCase):
     def test_no_findings_need_no_vote(self):
         got = votes(reviews=reviews([], [], []))
         self.assertEqual((got["outcome"], got["kind"]), ("approve", "no_findings"))
+
+    def test_what_was_kept_goes_to_the_next_jurors_with_its_words(self):
+        """skills/review/tests/test_jurors.py gives this same file to the next round's jurors."""
+        got = votes(reviews=reviews([finding("bug", "adds the numbers wrongly", suggested_fix="use +")], [], []), ballots=ballots(["m1"]))
+        path = Path(__file__).resolve().parents[2] / "review" / "tests" / "fixtures" / "kept_by_tally.json"
+        self.assertEqual((got["kept"][0]["finding"], got["kept"][0]["suggested_fix"]), ("adds the numbers wrongly", "use +"))
+        if path.is_file():  # Not in the packaged skill.
+            self.assertEqual(got["kept"], json.loads(path.read_text(encoding="utf-8")))
+
+    def test_every_round_that_was_paid_for_leaves_a_report(self):
+        for size, shortened, outcome in ((100, False, "send_back"), (250, True, "send_back"), (420, True, "send_back"), (3000, True, "review_error")):
+            with self.subTest(size):
+                lists = [[finding("bug", f"{j}{n} " + "word " * (size // 5), id=f"{j}{n}", line=100 * j + 10 * n + 1, suggested_fix="fix " * (size // 4)) for n in range(5)] for j in (1, 2, 3)]
+                ids = [m["id"] for m in call("tally_merge_reviews", reviews=reviews(*lists)).get("voter_list", [])] or [f"m{n}" for n in range(1, 16)]
+                got = votes(reviews=reviews(*lists), ballots=ballots(ids))
+                self.assertEqual((got["ok"], got["outcome"], got["send_backs"]), (True, outcome, 1))
+                self.assertLessEqual(len(json.dumps(got)), 20_000)
+                self.assertEqual(fleet_markers.parse_verdict(got["report"])["outcome"], outcome)
+                self.assertEqual(got["report"].count("11 word") < 2, shortened)
+
+    def test_a_report_that_is_too_long_forgets_no_late_blocker(self):
+        for many, size in ((12, 900), (30, 400)):
+            late = [finding("blocker", f"{n} " + "word " * (size // 5), line=90 + n) for n in range(many)]
+            found = [{"juror": "juror-1", "findings": [], "late_blockers": late}, *reviews([], [], [])[1:]]
+            base = {"round": 2, "previous_kept": [], "prior_late_blockers": []}
+            ids = [f["id"] for f in round_tally.late_list(found, HEAD)]
+            got = votes(reviews=found, **base)
+            record = fleet_markers.parse_verdict(got["report"])
+            self.assertEqual((got["outcome"], [f["id"] for f in got["late_blockers"]], record["late_blockers"], record["late_blocker_ids"]), ("review_error", ids, many, ids))
+            self.assertLessEqual(len(json.dumps(got)), 20_000)
+            again = votes(reviews=reviews([], [], []), **{**base, "round": 3, "prior_send_backs": 1, "prior_late_blockers": got["late_blockers"]})
+            self.assertEqual((again["outcome"] in ("send_back", "review_error"), [f["id"] for f in again["late_blockers"]]), (True, ids), "the same ones in the next round")
+            accepted = votes(reviews=reviews([], [], []), **{**base, "round": 3, "prior_send_backs": 1, "prior_late_blockers": got["late_blockers"], "accepted_late_blockers": ids})
+            self.assertEqual(accepted["outcome"], "approve")
+
+    def test_nits_alone_are_not_voted_on(self):
+        nits = reviews([finding("nit", "rename it")], [finding("nit", "add a comma")], [])
+        self.assertEqual(call("tally_merge_reviews", reviews=nits)["voter_list"], [])
+        got = votes(reviews=nits)
+        self.assertEqual((got["outcome"], got["kind"], got["send_backs"]), ("approve", "tally", 0))
+        record = fleet_markers.parse_verdict(got["report"])
+        self.assertEqual((record["voters"], record["notes"]), ([], 2))
+        self.assertIn("Only nits remained. No vote ran.", got["report"])
+        self.assertIn("rename it", got["report"], "the nits are still listed")
+        for other in ("bug", "blocker", "owner-decision"):
+            mixed = reviews([finding("nit", "rename it")], [finding(other, "adds the numbers wrongly")], [])
+            self.assertEqual(len(call("tally_merge_reviews", reviews=mixed)["voter_list"]), 2, other)
+            self.assertEqual(votes(reviews=mixed)["outcome"], "review_error", "it needs the vote")
 
     def test_a_short_panel_is_a_review_error(self):
         short = reviews([], [])
@@ -151,7 +201,7 @@ class TallyToolTest(unittest.TestCase):
             self.assertEqual(votes(**bad)["error"], "input_invalid", bad)
 
     def test_a_result_the_factory_would_cut_is_refused(self):
-        self.assertEqual(votes(reviews=reviews([finding(text="x" * 9000)], [finding(text="y" * 9000)], []), ballots=ballots(["m1", "m2"]))["error"], "result_too_large")
+        self.assertEqual(votes(reviews=reviews([finding(text="x" * 9000)], [finding(text="y" * 9000)], []), ballots=ballots(["m1", "m2"]))["outcome"], "review_error", "it is counted, and says to split")
 
 
 if __name__ == "__main__":

@@ -21,7 +21,7 @@ review:
   juror_model_tier: economy
   rev_model_tier: premium
   require_distinct_juror_models: true
-  max_retry_loops: 3
+  max_retry_loops: 5             # failed attempts of any kind that stop the story
   keep_threshold:
     blocker: 1
     bug: 2
@@ -64,21 +64,23 @@ Reference implementation of the round: `skills/review/` and `skills/tally/`.
    unique first. The voter list carries no juror names. A merge that adds or drops a finding is asked once more, then the
    round fails closed with `review-error`.
 6. **Pass 2.** `juror_count` **new** jurors receive the diff and the merged list and vote keep or drop on each
-   merged finding id. They do not see pass 1 identities or other votes.
+   merged finding id. They do not see pass 1 identities or other votes. When only nits remain, no vote runs; the outcome is
+   `approve` with kind `tally` and no voters.
 7. **Tally.** A blocker or bug is kept when keep votes meet the effective `keep_threshold`. Nits are notes.
 8. **Verdict.**
    - No kept blocker or bug, CI green on the reviewed head: Rev **approves** pinned to the head SHA.
    - Kept blocker or bug: Rev posts the findings as a comment (never REQUEST_CHANGES), Flo sends the PR back to
-     Cody, send-back count + 1. After `max_retry_loops` send-backs (three by default) the next kept blocker or bug
-     closes the PR instead: Cody closes it and writes a rethink note (`process/workflow.md` step 12).
+     Cody, failed attempts + 1. The failed attempt with number `max_retry_loops` (5 by default; QA failures and juror errors
+     count too) closes the PR instead: Cody closes it and writes a rethink note, and the story stops
+     (`process/review-loop.md`, "When a story stops"). `send_backs` in the record is this shared count.
    - Nits: posted in the report as notes.
    - Owner decisions: one that any voter keeps is an open question. It never sends back and never withholds approval.
    - Contradiction: a kept finding that asks for the opposite of the last round's change, for the same file and rule,
      becomes an open question with its safe placeholder. It is not a send-back and is not counted as one, and neither
      is a later finding on a question that is already open (`process/review-loop.md`). Pull requests only, not epics.
-   - Late blocker: counted as a kept blocker without a vote, so it sends the pull request back. At the round limit it is on the
+   - Late blocker: counted as a kept blocker without a vote, so it sends the pull request back. On the last attempt it is on the
      pass 2 ballot, also when no juror found anything else, and closes the pull request only when the vote keeps it (`process/severity-rubric.md`, "A blocker found late").
-   - Incomplete panel: `review-error`, no approval and no send-back.
+   - Incomplete panel: `review-error`, no approval and no send-back, one failed attempt.
 9. **Later rounds.** Round 2 and later give jurors the previous kept findings and a list of the lines changed since the
    previously reviewed head, and ask them to review only those. A new finding on an unchanged line is refused unless it is a kept finding still not
    fixed. A **blocker** found there does not fail the round: it is not voted on, and it
@@ -88,7 +90,8 @@ Reference implementation of the round: `skills/review/` and `skills/tally/`.
    only because the jurors no longer mention one. The questions still open for the owner are carried in the same way (`prior_open_questions`).
 10. **Head check.** If the head moved during the round, the verdict is discarded and a new round starts.
 
-`juror_count: 0`: Rev reviews alone at `rev_model_tier`. Thresholds do not apply.
+`juror_count: 0`: Rev reviews alone at `rev_model_tier`. Thresholds do not apply. On a factory no tool does this yet (section 6), so a product
+there needs at least one juror.
 
 ## 4. Output: the round report and verdict record
 
@@ -111,7 +114,7 @@ record stays plain text. A reader that finds no record, two records, a record th
 pull request or head refuses it. The epic record (`fleet-epic-verdict`) and the pin-check record
 (`fleet-pin-check`) follow the same contract.
 
-The marker holds no secret and no model output text. The merge gate requires `outcome: approve` with `pr` equal to
+The marker holds no secret. `carry`, which `review_run_round` and `review_run_epic_round` write, holds what jurors wrote for the next round; no gate reads it. The merge gate requires `outcome: approve` with `pr` equal to
 the pull request and `head_sha` equal to the PR head, posted by the Rev identity. It accepts a clean round of either kind: three reviews that
 found nothing, or a full tally with no kept blocker or bug.
 
@@ -119,18 +122,22 @@ The Markdown report names, for each finding, the jurors who raised it, each vote
 
 ### The merge gate
 
-Flo calls `board_ops_merge_gate` with a repo and a pull request number, and nothing else. The gate reads the rest from
+Flo calls `flow_ops_merge` with a repo and a pull request number, and nothing else. It asks the merge gate (`board_ops_merge_gate` answers
+the same without merging) and merges into the default branch at exactly the head the gate checked, never by rebase. The gate reads the rest from
 GitHub through `access/`: the author, the reviews, the head, the comments and the required checks. It answers `merge`
 with the head to merge, or a reason to hold. It holds when the latest review by the reviewer is not an approval of the
 current head, when that approval does not carry the one record described above, when the reviewer wrote the pull
-request, when Rev posted another verdict for the same head later, or when a required check is not green.
-It also holds (`late_blocker_to_fix`) when a record Rev posted for the current head names a late blocker, unless a person
+request, when Rev posted another verdict for the same head later, or when a required check is not green. It also holds
+(`sent_back_in_the_same_round`) when another report of the same round and head kept a finding, whichever came first: two runs of Rev can hold
+one round at the same time, and the approval of one does not settle what the other kept. A new commit does.
+The packaged tool also holds (`story_stopped`) when the story has reached its limit of failed attempts; the TypeScript reference does not
+read that count. It also holds (`late_blocker_to_fix`) when a record Rev posted for the current head names a late blocker, unless a person
 accepted it before the approval. It reads that comment, and whether the person may write to the repo, from GitHub, and
 takes no one's word for it. A late blocker of an earlier head holds nothing: the approved head was reviewed since. Neither does one that Rev's record
-for this head lists in `dropped_late_blocker_ids`: the jury voted on it at the round limit and did not keep it.
+for this head lists in `dropped_late_blocker_ids`: the jury voted on it on the last attempt and did not keep it.
 When a person has accepted every late blocker of a head that was sent back for nothing else, it answers
-`late_blocker_accepted` with their ids. Flo hands the pull request to Rev again with those ids, and Rev counts the same round
-once more. Nobody has to ask for that, and no step waits for an acceptance.
+`late_blocker_accepted` with their ids. Flo hands the pull request to Rev again, and Rev counts the same round
+once more without them. On a factory `review_run_round` does that by itself, with no new juror. Nobody has to ask for that, and no step waits for an acceptance.
 
 - **Who counts as the reviewer** is the instance setting `FLEET_REVIEWER_LOGIN`, or `review.reviewer_login` in
   `sdlc.yaml` on the default branch, for example `acme-rev[bot]`. With neither, the gate holds.
@@ -145,7 +152,7 @@ Reference implementation: `portal/src/review/merge-gate.ts`; the packaged tool i
 |---|---|
 | Juror timeout (`juror_timeout_seconds`) | Each attempt gets this long, then is told to stop. Retry once, then replace on the next approved model. Still missing: the panel is incomplete. |
 | Juror reply invalid | Ask once more, then replace. Still unusable: the panel is incomplete. |
-| Fewer than `juror_count` usable reviews | Verdict `review-error`. No approval, no send-back. The panel never continues short. |
+| Fewer than `juror_count` usable reviews | Verdict `review-error`. No approval, no send-back, one failed attempt. The panel never continues short. |
 | Merge adds or drops a finding | Re-ask once, then `review-error`. |
 | Head moved mid-round | Discard, start a new round on the new head. |
 | Diff could not load in full | `review-error` with `incomplete_diff`; never review a partial diff. |
@@ -153,6 +160,39 @@ Reference implementation: `portal/src/review/merge-gate.ts`; the packaged tool i
 | Helper wake pointer does not match the round record | No-op. The record written for that pull request stays the authority. |
 
 ## 6. Helper wakes
+
+On a factory, Rev calls `review_run_round` once for each round of a pull request. It runs both passes, counts, posts the report
+and, only when the outcome is `approve`, approves exactly the commit the jurors read. No review, vote or report passes through
+Rev's own model, so an approval cannot come from a round that was not held. What the next round needs (kept findings, open
+questions, late blockers) is in the record it posts (`carry`), and it reads that record back from GitHub. A commit that has
+a verdict starts no second round, so a wake that comes twice costs nothing. It reviews a pull request only when it goes
+into the default branch, because an approval would outlive a change of the base. A pin-only pull request of the deploy repo gets the
+pin check instead of jurors. With `juror_count: 0` it holds no round and
+approves nothing.
+
+For each pass it uses `review_run_jurors`. That starts the jurors together as runs of the
+juror helper (`SDLC_JUROR_ID`), each on another of the models an admin approved for that helper, waits for them and returns
+their checked answers, so a pass takes about as long as its slowest juror. It reads the diff, the story, the checks, the
+last reviewed head and the lines changed since then from GitHub, and starts nobody when a check is red. The factory still
+wakes Rev when each helper ends (`helper-run-ended`); such a wake has nothing left to do.
+
+- The factory's runtime gives a helper at most 20,000 characters and cuts the rest without saying so, and a helper has no
+  tool to read the diff with. The tool never sends more. A longer diff goes to **every** juror in parts, cut between lines, one
+  helper run for each part at the same time; each juror so covers the whole diff on one model, and its findings are joined
+  before the merge. A voter gets each finding with the part that shows its line. A juror sees one part at a time, with the names of
+  all changed files, so a problem that shows only across two parts is harder to find. A longer limit in the factory would remove this.
+- Each part is a paid run: a diff in 3 parts with 3 jurors starts 9 runs for pass 1. The answer names `parts` and `started`, also
+  when the head moved meanwhile. More than 6 parts is `needs_split`, because long text in a story or pull request would otherwise buy runs without end.
+- When the head moves while the jurors run, their answers are void and the round is no failed attempt, because nobody
+  failed. The runs were paid for all the same, so repeated pushes during a round cost money that no attempt shows.
+- A juror's time includes the start of its run, which can take the factory over a minute the first time. With three approved
+  models a replacement runs on a model another juror already has; four give it one of its own.
+- The worst case is three times `juror_timeout_seconds` for each pass. With the default 600 that is an hour for both, about
+  as long as a factory lets one run last by default.
+- `needs_split` before that limit is left for a single line, or a story and pull request text, that alone do not fit.
+- The factory does not yet let an agent cancel its own helper. A juror over its time is no longer waited for and its answer
+  is ignored; its run ends by the factory's own limits.
+- Epic rounds do the same with `review_run_epic_round` (section 7).
 
 A `helper-ended` event carries `repo`, `pr`, `head_sha` and the helper run id. Rev reads that one pull request's
 round record and confirms the pointer before acting. It does not list pull requests in every configured repo to
@@ -171,14 +211,17 @@ product team is asked to approve it. The round is the story round, on the epic t
 4. A kept blocker or bug sends the epic back to Archie with the surviving findings. Nits are notes.
 5. A clean round passes the epic to the team for approval. Rev's record carries the outcome and the sha256 of the
    reviewed text. The record counts only from Rev's identity. An edit to the epic makes the review stale.
-   On a factory Rev counts the round with `tally_epic_votes`, posts its report unchanged on the epic, and calls
-   `review_record_epic`. That tool reads the outcome and the sha256 from the record in Rev's latest report on GitHub,
-   never from the caller, and records them in the Product Portal (`PUT /api/products/:id/epic-reviews/:number`). The
-   portal's Ready check reads the review only from there, so an unrecorded review leaves every story of the epic not
-   Ready. Rev needs its GitHub login configured (section 4), and a factory that supports agent calls
-   to add-ons ([portal-sign-in.md](portal-sign-in.md#agents-on-a-factory)). When the portal cannot be reached that way the
-   tool says why and records nothing.
-6. After `max_retry_loops` send-backs the epic is held for a person.
+   On a factory Rev calls `review_run_epic_round` once for each round. It runs both passes as for a pull request (section 6), counts,
+   posts the report on the epic and, given the product's id, records it in the Product Portal
+   (`PUT /api/products/:id/epic-reviews/:number`). The portal's Ready check reads the review only from there, so an unrecorded
+   review leaves every story of the epic not Ready. `review_record_epic` records the last round again when the portal was away;
+   it reads the outcome and the sha256 from the report on GitHub, never from the caller. Rev needs its GitHub login configured
+   (section 4), and a factory that supports agent calls to add-ons ([portal-sign-in.md](portal-sign-in.md#agents-on-a-factory)).
+   The tool reads the epic and its map from GitHub. Its report keeps (`carry`) what is still open and a hash of each section, so the next
+   round knows which sections changed; a changed map puts every section in question. A blocker found late, in a section that did not
+   change, goes back to Archie like a kept one, and is voted on only on the last attempt (`process/severity-rubric.md`).
+6. At `max_retry_loops` failed attempts (send-backs and juror errors) the epic is held for a person. A comment on the epic from
+   someone who may write to the repo starts it again with a fresh count.
 7. A story is not Ready until its epic carries a clean review record for the epic's current text.
 
 The epic text and map are fenced as untrusted data. If the text changes during the round, the verdict is discarded.

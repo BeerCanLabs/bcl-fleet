@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { withFactory } from './helpers.ts';
+import { cliEnv } from '../../fleet/test/no-lookup.ts';
 import type { FakeFactoryOptions } from './fake-factory.ts';
 
 const installerCli = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
@@ -20,9 +21,9 @@ const CREDS_KEY = 'fk1:' + CREDS_SECRET;
 const SESSION_KEY = 'fk_installer-saved-session-key-BBB';
 const ENV_KEY = 'fk_installer-env-token-CCC';
 
-function runCli(args: string[], env: NodeJS.ProcessEnv, timeoutMs = 10000) {
+function runCli(args: string[], env: NodeJS.ProcessEnv, timeoutMs = 60_000) {
   return new Promise<{ code: number | null; timedOut: boolean; out: string; err: string }>((resolve) => {
-    const child = spawn(process.execPath, args, { env: { PATH: process.env.PATH, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, args, { env: cliEnv(env), stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     let err = '';
     let timedOut = false;

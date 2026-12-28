@@ -1,0 +1,98 @@
+# Factory skill package manifest (spec: 1). The fleet's own description of this skill (needs, actions,
+# rules, errors) is fleet-skill.yaml, in the format of skills/SKILL_SPEC.md; self_check.py serves it to the agent.
+spec: 1
+id: self-check
+version: 0.3.1
+name: Self-check
+description: "Cody checks a story's tests and acceptance criteria before its pull request is marked ready for review."
+language: python
+entry: self_check
+requires:
+  routes: [github]
+actions:
+  # GitHub: written by scripts/skill-access.py from the code of the tools and skills/agent-calls.txt. Do not edit by hand.
+  - id: self_check_ready_for_review
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}
+    hold: false
+  - id: github-get-branches
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/branches/**
+    hold: false
+  - id: github-get-collaborators-permission-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/collaborators/{id}/permission
+    hold: false
+  - id: github-get-compare
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/compare/**
+    hold: false
+  - id: github-get-contents
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/contents/**
+    hold: false
+  - id: github-get-issues-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/issues/{id}
+    hold: false
+  - id: github-get-issues-comments-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/issues/{id}/comments
+    hold: false
+  - id: github-get-issues-timeline-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/issues/{id}/timeline
+    hold: false
+  - id: github-get-pulls
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/pulls
+    hold: false
+  - id: github-get-pulls-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/pulls/{id}
+    hold: false
+  - id: github-get-pulls-files-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/pulls/{id}/files
+    hold: false
+  - id: github-get-pulls-reviews-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/pulls/{id}/reviews
+    hold: false
+  - id: github-patch-pulls-one
+    route: github
+    method: PATCH
+    path: /repos/{owner}/{repo}/pulls/{id}
+    hold: false
+  - id: github-post-graphql
+    route: github
+    method: POST
+    path: /graphql
+    hold: false
+  - id: github-post-issues-comments-one
+    route: github
+    method: POST
+    path: /repos/{owner}/{repo}/issues/{id}/comments
+    hold: false
+  - id: github-post-pulls
+    route: github
+    method: POST
+    path: /repos/{owner}/{repo}/pulls
+    hold: false
+  # End of what scripts/skill-access.py writes.
+smoke:
+  action: self_check_ready_for_review
+  input: {}
+  dryRun: true

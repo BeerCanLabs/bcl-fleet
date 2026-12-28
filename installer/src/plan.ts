@@ -1,3 +1,5 @@
+import { chatAvailable, chatNotYetText } from '../../access/factory-limits.ts';
+import { actionGapText, FACTORY_CAME_FIRST, FLEET_FIRST, WHO_APPROVES_ACTIONS } from '../../access/action-grants.ts';
 import { THANOS_CLOUD_CREDENTIALS } from './definition.ts';
 // Planner: desired state from the definition and answers, compared with live factory state.
 // Pure: no I/O, no secrets.
@@ -38,6 +40,9 @@ function sameSet(a: unknown, b: unknown): boolean {
 function catalogModel(id: string | undefined, catalog: CatalogModel[]): CatalogModel | undefined {
   return catalog.find((m) => m.id === id);
 }
+
+/** What a missing system stops, for the person who adds it. */
+const SYSTEM_FOR: Record<string, string> = { github: 'the GitHub API: issues, pull requests, reviews and merges' };
 
 export function planFleet(opts: {
   definition: FleetDefinition;
@@ -164,7 +169,7 @@ export function planFleet(opts: {
         items.push({ op: 'needs', kind: 'addon-calls', id, summary: `${s.id} ${s.version} was not put on ${id}: ${problem}`, approver: 'factory admin' });
         continue;
       }
-      items.push({ op: 'needs', kind: 'skill-adoption', id, summary: `adopt ${s.id} ${s.version} on ${id}`, approver: 'person holding skills.adopt.decide' });
+      items.push({ op: 'needs', kind: 'skill-adoption', id, summary: `adopt ${s.id} ${s.version} on ${id}`, approver: 'person holding skills.adopt.decide; one who may also set policy (policy.set) approves its actions with it' });
       // A skill must be in the factory's skill catalog before an agent can adopt it, so the install registers the
       // fleet's package for it first (once per skill version), then asks for the adoption.
       if (!writes.some((w) => w.kind === 'skill-register' && w.skill?.id === s.id && w.skill.version === s.version)) {
@@ -201,7 +206,8 @@ export function planFleet(opts: {
       }
     }
 
-    for (const surfaceId of answers.chatSurfaces) {
+    // A chat that does not work yet needs no token.
+    for (const surfaceId of answers.chatSurfaces.filter(chatAvailable)) {
       const surface = definition.chatSurfaces.find((s) => s.id === surfaceId);
       for (const ref of surface?.secretRefs ?? []) {
         const have = new Set(live.secrets[id] ?? []);
@@ -213,8 +219,35 @@ export function planFleet(opts: {
     }
   }
 
+  for (const role of definition.roles) {
+    const id = ids[role.role]!;
+    const gaps = live.agents[id]?.actionGaps;
+    if (typeof gaps === 'number') checks.push({ id: 'actions', status: 'warn', detail: `could not confirm which actions of ${id} are approved (HTTP ${gaps})` });
+    // Versions this plan asks for bring their own actions; whoever approves the adoption and may set policy approves those too.
+    const adopts = writes.some((w) => w.kind === 'skill-adopt' && w.id === id);
+    for (const gap of Array.isArray(gaps) ? gaps : []) {
+      items.push({ op: 'needs', kind: 'action-approval', id, summary: `${id}: ${actionGapText(gap)}${adopts ? '. Approving the skill adoptions above approves their actions as well, when that person may set policy' : ''}`, approver: WHO_APPROVES_ACTIONS });
+    }
+  }
+
+  const present = definition.roles.map((r) => live.agents[ids[r.role]!]).filter((a) => a !== undefined);
+  if (present.some((a) => Array.isArray(a.actionGaps) && a.actionGaps.some((g) => g.nothingDeclared))) checks.push({ id: 'upgrade-order', status: 'warn', detail: FACTORY_CAME_FIRST });
+  else if (present.length && present.every((a) => a.actionGaps === undefined) && writes.some((w) => w.kind === 'skill-adopt')) checks.push({ id: 'upgrade-order', status: 'warn', detail: FLEET_FIRST });
+
+  // A route goes to a system an admin approved on the factory. Without it the agent's calls are refused there, one by one.
+  const wanted = new Map<string, string[]>();
+  if (chatNotYetText(answers.chatSurfaces)) checks.push({ id: 'chat', status: 'warn', detail: `${chatNotYetText(answers.chatSurfaces)}. The choice is kept` });
+  const chat = answers.chatSurfaces.filter(chatAvailable).map((s) => definition.chatSurfaces.find((c) => c.id === s)?.route ?? s);
+  for (const role of definition.roles) for (const route of new Set([...role.routes, ...chat])) if (route !== 'models') wanted.set(route, [...(wanted.get(route) ?? []), ids[role.role]!]);
+  const absent = live.systems ? [...wanted].filter(([route]) => !live.systems!.includes(route)) : [];
+  for (const [route, agents] of absent) {
+    items.push({ op: 'needs', kind: 'system', id: route, summary: `the factory does not list the system ${route}; add it and have it approved, unless ${agents.join(', ')} already reach it by a route of the factory's own set-up${SYSTEM_FOR[route] ? ` (${SYSTEM_FOR[route]})` : ''}`, approver: 'factory admin' });
+  }
+  if (!live.systems && wanted.size) checks.push({ id: 'systems', status: 'warn', detail: `could not confirm that the factory has the systems ${[...wanted.keys()].join(', ')}: it did not list its systems` });
+
   const helperId = `${answers.company}-juror`;
-  if (!live.helpers.includes(helperId) && !live.helpers.includes('juror')) {
+  // Rev is given this helper by name, so another one on the factory, such as a plain "juror", does not stand in for it.
+  if (!live.helpers.includes(helperId)) {
     items.push({ op: 'create', kind: 'helper', id: helperId, summary: `register juror helper ${helperId}` });
     writes.push({ kind: 'helper-create', id: helperId, helper: { ...definition.helpers[0]!, id: helperId } });
   }

@@ -141,7 +141,10 @@ async function startChat(opts: { products?: boolean; saved?: Record<string, unkn
       return new Response(JSON.stringify(opts.githubApps()), { status: 200, headers: { 'content-type': 'application/json' } });
     }
     try {
-      return await fetch(base + path, { ...init, redirect: 'manual', headers: { ...(init.headers as Record<string, string>), cookie } });
+      const res = await fetch(base + path, { ...init, redirect: 'manual', headers: { ...(init.headers as Record<string, string>), cookie } });
+      // The request is not over before its body is here: a compressed one arrives a little after its headers.
+      const body = await res.arrayBuffer();
+      return new Response(body.byteLength ? body : null, { status: res.status, headers: { 'content-type': res.headers.get('content-type') ?? '' } });
     } finally { pending -= 1; }
   };
   const store = new Map<string, string>(Object.entries(opts.storedRaw ?? {}));
@@ -634,17 +637,17 @@ test('the fleet budget step offers monthly amounts, confirms the split, and sets
     saved: savedFleet, search: '?budget=1',
     fleetBudget: (method, body) => {
       if (method === 'POST') { posted.push(body); return { status: 200, body: { message: 'The fleet budget is $100 a month, split across the six agents. Their deploys have started; check again in a minute or two.' } }; }
-      return { status: 200, body: { agents, factoryMonthUsd: 300, choices: [50, 100, 150, 200, 300], fleetMonthUsd: null } };
+      return { status: 200, body: { agents, factoryMonthUsd: 300, choices: [50, 100, 150, 200, 300], fleetMonthUsd: null, splits: { 100: { flo: 5, archie: 11.09, cody: 36.5, rev: 25.62, tessa: 13.87, thanos: 7.92 } } } };
     },
   });
   try {
     const list = c.p.log.querySelectorAll('ul.status').pop()!;
     assert.match(list.textContent, /No budget yetFloWaiting for its budget/);
     assert.match(c.p.log.textContent, /This factory allows \$300 a month in all/);
-    assert.equal(c.lastSaid(), 'Pick the fleet\'s monthly budget. I split it evenly across the six agents.');
+    assert.equal(c.lastSaid(), 'Pick the fleet\'s monthly budget. I split it by how much each agent is expected to use.');
     assert.deepEqual(c.chipLabels(), ['$50 a month', '$100 a month', '$150 a month', '$200 a month', '$300 a month', 'Back to fleet readiness']);
     await c.click('$100 a month');
-    assert.equal(c.lastSaid(), 'Set the fleet budget to $100 a month? Each agent gets about $16.66 a month, and each agent waiting for its budget is then deployed.');
+    assert.equal(c.lastSaid(), 'Set the fleet budget to $100 a month? Each month: Flo $5, Archie $11.09, Cody $36.50, Rev $25.62, Tessa $13.87, Thanos $7.92. Each agent waiting for its budget is then deployed.');
     assert.deepEqual(posted, [], 'nothing is set before the admin confirms');
     await c.click('Set $100 a month');
     assert.deepEqual(posted, [{ monthlyUsd: 100 }]);
@@ -751,6 +754,15 @@ test('the chat says whether the test product\'s default branch is protected', as
   }
 });
 
+test('the chat gives the warning that an agent could merge its own work, after setting up the test product', async () => {
+  const progress = "Flo's run run-1 finished. Warning: an agent may be able to merge its own work. Flo did not say whether the default branch is protected.";
+  const c = await startChat({ saved: complete, search: '?testproduct=1', flowRun: () => ({ runId: 'run-1', state: 'succeeded', progress, result: 'Done.', purpose: 'onboarding' }) });
+  try {
+    await c.click("Create the fleet's test product");
+    assert.ok(c.messages().some((m) => m.startsWith('Warning: an agent may be able to merge its own work.')), c.messages().join('\n'));
+  } finally { c.close(); }
+});
+
 /** Product onboarding for an existing product, kept at the repo question. */
 async function atRepo(admin = true) {
   const flowRun = () => ({ runId: 'run-1', state: 'running' as const, progress: 'Flo is onboarding it.' });
@@ -821,6 +833,11 @@ test('the chat asks who may reach an AWS environment, refuses what Thanos refuse
     assert.deepEqual(c.chipLabels(), ['Yes, protect the data', 'No, it can be removed with its data']);
     assert.ok(c.chipEls().every((x) => x.className === 'chip'));
     await c.click('Yes, protect the data');
+    // Protected on AWS means HTTPS only, which needs a name.
+    assert.match(c.lastSaid(), /^Which domain name should people open for Widget Shop\?.*HTTPS only/);
+    for (const v of ['notes.example.com', 'https://notes.example.com, Z0123456789ABC', 'notes.example.com, zone', 'localhost, Z0123456789ABC']) assert.match(await c.fill(v), /^Like notes\.example\.com/, v);
+    await c.click("I'll give them later");
+    assert.match(c.recap().textContent, /Domain name for HTTPS\(not set: Thanos will not create it\)/);
     assert.match(c.recap().textContent, /Data protectionYes, protect the data/);
     assert.match(c.recap().textContent, /Who may reach it\(not set: Thanos will not create it\)/);
     c.recap().querySelector('button.save')!.click();
@@ -834,10 +851,13 @@ test('the chat asks who may reach an AWS environment, refuses what Thanos refuse
     assert.match(again.lastSaid(), /^Which addresses may reach Widget Shop on AWS\?/);
     for (const good of ['10.0.0.0/8, 203.0.113.7,198.51.100.9/24']) assert.equal(await again.fill(good), '');
     await again.click('Keep "Yes, protect the data"');
+    assert.equal(await again.fill('Shop.example.com, Z0123456789ABC'), '');
+    assert.match(again.recap().textContent, /Domain name for HTTPSshop\.example\.com, Z0123456789ABC/);
     again.recap().querySelector('button.save')!.click();
     await again.settle();
     assert.deepEqual((await readEnvironment(process.env.BCL_FLEET_STATE_DIR!, 'widget-shop'))?.allowedFrom, ['10.0.0.0/8', '203.0.113.7/32', '198.51.100.0/24']);
     assert.equal((await readEnvironment(process.env.BCL_FLEET_STATE_DIR!, 'widget-shop'))?.protectData, true);
+    assert.equal((await readEnvironment(process.env.BCL_FLEET_STATE_DIR!, 'widget-shop'))?.domain, 'shop.example.com');
     assert.ok(!again.messages().some((m) => /One thing is left/.test(m)));
   } finally { again.close(); delete process.env.BCL_FLEET_STATE_DIR; }
 });
@@ -890,6 +910,9 @@ test('recording an environment while Thanos is not turned on says that he create
       await c.click(/Widget Shop/);
       await c.click(/^The fleet default/);
       assert.equal(await c.fill('my-project-1'), '');
+      assert.match(c.lastSaid(), /number of the Google Cloud project my-project-1/);
+      if (deploys === 'yes') await c.click('Leave it out');
+      else { assert.match(await c.fill('my-project-1'), /digits only/); assert.equal(await c.fill('123456789012'), ''); }
       await c.click(/^Default Google|^Default gcloud|^Default GCP/);
       assert.match(c.lastSaid(), /run against this database/, 'asked on Google Cloud too');
       await c.click('No, it can be removed with its data');
@@ -897,6 +920,7 @@ test('recording an environment while Thanos is not turned on says that he create
       await c.settle();
       assert.equal(c.messages().some((m) => /^Thanos creates and deploys nothing yet/.test(m)), deploys === 'no', c.messages().join('\n'));
       assert.equal((await readEnvironment(process.env.BCL_FLEET_STATE_DIR, 'widget-shop'))?.protectData, false);
+      assert.equal((await readEnvironment(process.env.BCL_FLEET_STATE_DIR, 'widget-shop'))?.projectNumber, deploys === 'yes' ? undefined : '123456789012');
     } finally { c.close(); delete process.env.BCL_FLEET_STATE_DIR; }
   }
 });
@@ -980,6 +1004,25 @@ test('"Use another name": the chat takes a repo name only, and the product keeps
     assert.deepEqual([p.productId, p.name], ['pantry', 'Pantry']);
     assert.ok(c.messages().includes('Flo onboarded Pantry on acme/pantry-app.'), c.messages().join('\n'));
   } finally { c.close(); }
+});
+
+test('a stuck check of a repo is no dead end: the chat goes on to a new code or another repo; a running one is waited for', async () => {
+  for (const state of ['stuck', 'running'] as const) {
+    const registry = new InMemoryProductRegistry();
+    await registry.register({ name: 'Pantry', kind: 'existing', repos: [], reposToProve: ['acme/pantry'], techLead: 'user:admin', pm: 'user:admin' });
+    await registry.recordFlowRun('pantry', { runId: 'run-1', state, progress: 'Flo is checking.', startedBy: 'user:admin', purpose: 'onboarding' });
+    const c = await startChat({ mode: 'product', admin: false, saved: complete, search: '?repo=pantry', registry });
+    try {
+      if (state === 'running') { assert.deepEqual(c.chipLabels(), ['See how it went']); continue; }
+      assert.deepEqual(c.chipLabels(), ['See how it went', 'Try again or use another repo']);
+      await c.click('Try again or use another repo');
+      assert.deepEqual(c.chipLabels(), ['Get a code', 'Use another repo']);
+      await c.click('Use another repo');
+      await c.fill('acme/larder');
+      assert.deepEqual((await registry.get('pantry'))!.reposToProve, ['acme/larder']);
+      assert.match(c.lastSaid(), /acme\/larder/);
+    } finally { c.close(); }
+  }
 });
 
 test('the product page\'s link asks the same question again, and tells someone outside the team nothing', async () => {

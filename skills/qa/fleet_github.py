@@ -7,6 +7,7 @@ A read that fails, or that GitHub cut short, raises GateReadError and the gate h
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import os
 import re
@@ -51,7 +52,7 @@ def _request(path: str) -> tuple[int, object]:
     except urllib.error.HTTPError as err:
         with err:
             return err.code, None
-    except (urllib.error.URLError, OSError):
+    except (urllib.error.URLError, http.client.HTTPException, OSError):
         raise GateReadError("github_unreachable", "GitHub could not be reached through the factory. Try again in a moment.") from None
     try:
         return status, json.loads(raw.decode("utf-8"))
@@ -137,10 +138,17 @@ def read_pull(repo, pr) -> dict:
         "number": int(pr), "repo": repo, "state": text(p.get("state")), "draft": p.get("draft") is True,
         "head": text(rec(p.get("head")).get("sha")), "base": text(base.get("ref")), "author": text(rec(p.get("user")).get("login")),
         "default_branch": text(rec(base.get("repo")).get("default_branch")), "changed_files": p.get("changed_files"),
+        "body": text(p.get("body")), "user": rec(p.get("user")),
     }
     if not all(facts[k] for k in ("head", "base", "author", "default_branch")):
         raise GateReadError("github_failed", f"GitHub's answer for {repo}#{int(pr)} is incomplete")
     return facts
+
+
+def may_write(repo: str, login: str) -> bool:
+    """Whether GitHub says this person may write to the repo."""
+    access = rec(read(f"/repos/{repo}/collaborators/{segment(login)}/permission", (404,)))
+    return access.get("permission") in ("admin", "write")
 
 
 def assert_same_head(pull: dict) -> None:

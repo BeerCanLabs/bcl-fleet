@@ -6,6 +6,7 @@ inputs by skills/review/test/python-parity.test.ts.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 
 from fleet_findings import SEVERITY_RANK
@@ -129,6 +130,11 @@ def merge(reviews: list[dict], groups=None) -> list[dict]:
     return merged
 
 
+def needs_vote(merged: list[dict]) -> bool:
+    """A nit never blocks, so a list of nits alone is not voted on (process/quality-dial.md, step 4)."""
+    return any(m["severity"] != "nit" for m in merged)
+
+
 def voter_list(merged: list[dict]) -> list[dict]:
     return [{k: v for k, v in m.items() if k not in ("source_ids", "raised_by", "kept_by", "late")} for m in merged]
 
@@ -160,9 +166,14 @@ def _placeholder(finding: dict, prior: dict | None = None) -> str:
     return "false" if change in ("true", "false") else "TBD"
 
 
+def last_attempt(config: dict, prior_send_backs: int) -> bool:
+    """Whether one more failure stops the story. `prior_send_backs` is its failed attempts so far, of every kind."""
+    return prior_send_backs + 1 >= config["max_retry_loops"]
+
+
 def late_needs_vote(config: dict, prior_send_backs: int) -> bool:
-    """At the round limit a kept blocker closes the pull request, so the jury votes on one found late."""
-    return prior_send_backs >= config["max_retry_loops"]
+    """On the last attempt a kept blocker closes the pull request, so the jury votes on one found late."""
+    return last_attempt(config, prior_send_backs)
 
 
 def tally(merged: list[dict], ballots: list[dict], config: dict, prior_send_backs: int, previous_kept=(), prior_open_questions=()) -> dict:
@@ -192,11 +203,9 @@ def tally(merged: list[dict], ballots: list[dict], config: dict, prior_send_back
     questions = [m for m in merged if "open_question" in m]
     if not kept:
         outcome, send_backs = "approve", prior_send_backs
-    elif prior_send_backs >= config["max_retry_loops"]:
-        # Closed after max_retry_loops send-backs: process/tunables.md, process/workflow.md step 12.
-        outcome, send_backs = "close_rethink", prior_send_backs
     else:
-        outcome, send_backs = "send_back", prior_send_backs + 1
+        # The last of max_retry_loops failed attempts closes it: process/tunables.md, process/workflow.md step 12.
+        outcome, send_backs = "close_rethink" if last_attempt(config, prior_send_backs) else "send_back", prior_send_backs + 1
     return {"outcome": outcome, "kept": kept, "open_questions": questions, "send_backs": send_backs}
 
 
@@ -206,22 +215,47 @@ def late_id(f: dict) -> str:
     return hashlib.sha256(said.encode("utf-16", "surrogatepass").decode("utf-16", "replace").encode("utf-8")).hexdigest()[:12]
 
 
+SHORTENED = " [...]"
+
+
+def _prior_id(f: dict) -> str:
+    """The id of one from an earlier round. One the tally had to shorten keeps the id its full text gave it."""
+    told = f.get("id")
+    return told if f["finding"].endswith(SHORTENED) and isinstance(told, str) and re.fullmatch(r"[0-9a-f]{12}", told) else late_id(f)
+
+
 def late_list(reviews: list[dict], head_sha: str, prior=(), accepted=()) -> list[dict]:
     """The late blockers of this head, each once: this round's, and those an earlier round found on the same head.
 
     One found on another head went back to Cody with the kept findings, so this round's jurors check the fix.
     """
-    dropped = {late_id(f) for f in prior if f["head_sha"] == head_sha and f.get("dropped") is True} - set(accepted)
+    dropped = {_prior_id(f) for f in prior if f["head_sha"] == head_sha and f.get("dropped") is True} - set(accepted)
     out: dict[str, dict] = {}
-    for f, by in [(f, r["juror"]) for r in reviews for f in r.get("late_blockers") or []] + [(f, "an earlier round") for f in prior if f["head_sha"] == head_sha]:
-        fid = late_id(f)
-        said = {k: f[k] for k in ("suggested_fix", "rule", "change", "safe_placeholder") if f.get(k) is not None}
+    for f, by, fid in [(f, r["juror"], late_id(f)) for r in reviews for f in r.get("late_blockers") or []] + [(f, "an earlier round", _prior_id(f)) for f in prior if f["head_sha"] == head_sha]:
+        said = {k: f[k] for k in ("suggested_fix", "rule", "change", "safe_placeholder", "section") if f.get(k) is not None}
         out.setdefault(fid, {"id": fid, "file": f["file"], "line": int(f["line"]), "finding": f["finding"], **said, "head_sha": head_sha, "raised_by": by, "open": fid not in accepted and fid not in dropped, **({"dropped": True} if fid in dropped else {})})
     return list(out.values())
 
 
+def written(value) -> int:
+    """How long this is in a record: `<` and `>` are escaped there."""
+    said = json.dumps(value, ensure_ascii=False)
+    return len(said) + 5 * (said.count("<") + said.count(">"))
+
+
+def late_hints(late: list[dict], room: int = 2_500) -> list[dict]:
+    """What a failed round found late, in the words that fit, for the next jurors. They review everything again, so nothing hangs on
+    this list: it only says what to look for."""
+    out: dict[str, dict] = {}
+    for f in late:
+        said = {"id": f.get("id"), "severity": "blocker", **{k: f[k] for k in ("file", "line", "section") if k in f}, "finding": f["finding"][:300]}
+        if written([*out.values(), said]) <= room:
+            out.setdefault(f"{said.get('section') or said['file']}\n{said['finding']}", said)
+    return list(out.values())
+
+
 def late_as_kept(late: list[dict]) -> list[dict]:
-    """The open ones as findings for the tally: the same send-back, round limit and owner questions as any kept blocker."""
+    """The open ones as findings for the tally: the same send-back, limit and owner questions as any kept blocker."""
     return [{**{k: v for k, v in f.items() if k not in ("head_sha", "open")}, "severity": "blocker", "source_ids": [], "raised_by": [f["raised_by"]], "late": True}
             for f in late if f["open"]]
 
@@ -238,26 +272,34 @@ def _line(f: dict) -> str:
 
 PULL_SCOPE = "Scope: previous kept findings and only the lines changed since the last reviewed head."
 EPIC_SCOPE = "Scope: previous kept findings and only the sections changed since the last reviewed text."
+STORY_STOPS = "The story stops here: it reached the limit of failed attempts. A comment from someone on the team starts it again with a fresh count."
+EPIC_STOPS = "The epic is held for a person: it reached the limit of failed attempts. A comment from someone on the team starts it again with a fresh count."
 EPIC_OUTCOMES = {"approve": "pass_to_approval", "close_rethink": "needs_human", "send_back": "send_back", "review_error": "review_error"}
 _HANDOFF = {"pass_to_approval": "\n\nPassed to the team for approval.", "send_back": "\n\nSent back to Archie with the surviving findings.",
-            "needs_human": "\n\nHeld for a person after the send-back limit."}
+            "needs_human": "\n\nHeld for a person after the limit of failed attempts."}
 
 
-def _body(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dict], reason: str | None, scope: str, late_all=None, carried=()) -> str:
-    lines = [f"## Round {head['round']} report", "", f"Head: `{head['head_sha']}`", f"Outcome: **{head['outcome']}** ({head['kind']})", f"Send-backs: {head['send_backs']}"]
+def _body(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dict], reason: str | None, scope: str, late_all=None, carried=(), stops=None) -> str:
+    lines = [f"## Round {head['round']} report", "", f"Head: `{head['head_sha']}`", f"Outcome: **{head['outcome']}** ({head['kind']})", f"Failed attempts: {head['send_backs']} of {head['max_retry_loops']}"]
     if head["round"] > 1:
         lines.append(scope)
     if reason:
         lines.append(f"Reason: {one_line(reason)}")
+    if head["outcome"] in ("close_rethink", "review_error") and head["send_backs"] >= head["max_retry_loops"]:
+        lines.append(stops or STORY_STOPS)
     lines += ["", "### Pass 1 reviews", ""]
     for r in reviews:
         lines.append(f"- {r['juror']} ({r['status']}): {len(r['findings'])} finding(s)")
-        lines += [f"  - {f['severity']} {_line(f)}" for f in r["findings"]]
+        # Too long for one result: the words are in the merged list below, so here only the place.
+        lines += [f"  - {f['severity']} {one_line(_place(f)) if head.get('short') else _line(f)}" for f in r["findings"]]
     if head["kind"] == "no_findings":
         lines += ["", "All juror reviews found nothing. No vote ran."]
-    elif listed := [m for m in merged if not m.get("late") or "open_question" in m]:
-        # A late blocker has its own part of the report, unless it became a question for the owner.
+    elif listed := [m for m in merged if not m.get("late") or "open_question" in m or (late_all is None and any(v["finding_id"] == m["id"] for b in ballots for v in b["votes"]))]:
+        # A late blocker has its own part of the report, unless it became a question for the owner. That part shows no votes
+        # for an epic, so one the jury voted on is here too.
         lines += ["", "### Merged findings", ""]
+        if head["kind"] == "tally" and not ballots and not needs_vote(merged):
+            lines += ["Only nits remained. No vote ran.", ""]
         for m in listed:
             votes = [f"{b['voter']}={v['vote']}" for b in ballots for v in b["votes"] if v["finding_id"] == m["id"]]
             lines += [f"- {m['id']} {m['severity']} {_line(m)}", f"  - raised by: {', '.join(m['raised_by'])}",
@@ -274,12 +316,12 @@ def _body(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dic
             lines.append(f"- {one_line(place)}{' (' + one_line(q['rule']) + ')' if q.get('rule') else ''}{said}; placeholder: {one_line(redact(held, at))}")
     if late_all is not None:
         if late_all:
-            lines += ["", "### Late blockers", "", "Found on lines the round did not change, so not voted on. An open one sends the pull request back to Cody like any kept blocker. A person who may write to the repo can comment `late blocker: accept` instead; nothing waits for that. At the round limit the jury votes on it, and only a kept one closes the pull request.", ""]
+            lines += ["", "### Late blockers", "", "Found on lines the round did not change, so not voted on. An open one sends the pull request back to Cody like any kept blocker. A person who may write to the repo can comment `late blocker: accept` instead; nothing waits for that. On the last attempt the jury votes on it, and only a kept one closes the pull request.", ""]
             lines += [f"- {f['id']} ({'open' if f['open'] else 'not kept by the vote' if f.get('dropped') else 'accepted'}) {f['raised_by']}: {_line(f)}" for f in late_all]
         return "\n".join(lines)
     late = [f"- {r['juror']}: {_line(f)}" for r in reviews for f in r.get("late_blockers") or []]
     if late:
-        lines += ["", "### Late blockers", "", "Found on lines this round did not change. Recorded for a person; not voted on and not counted as a send-back.", "", *late]
+        lines += ["", "### Late blockers", "", "Found in sections this round did not change. Each sends the epic back to Archie like a kept finding, without a vote. On the last attempt the jury votes on it, and only a kept one holds the epic for a person.", "", *late]
     return "\n".join(lines)
 
 
@@ -291,7 +333,7 @@ def _counts(head: dict, reviews: list[dict], merged: list[dict], ballots: list[d
         "jurors": [{"id": r["juror"], "pass": 1, "status": r["status"]} for r in reviews],
         "voters": [{"id": b["voter"], "pass": 2, "status": b["status"]} for b in ballots],
         "kept": [{"id": m["id"], "severity": m["severity"], **where(m), "raised_by": m["raised_by"], "kept_by": m["kept_by"]}
-                 for m in merged if not m.get("late") and "open_question" not in m and m.get("kept_by") and m["severity"] in ("blocker", "bug")],
+                 for m in merged if (epic or not m.get("late")) and "open_question" not in m and m.get("kept_by") and m["severity"] in ("blocker", "bug")],
         "notes": sum(1 for m in merged if m["severity"] == "nit"),
         **({"late_blockers": sum(len(r.get("late_blockers") or []) for r in reviews)} if epic else
            {"late_blockers": sum(1 for f in late_all if f["open"]), "late_blocker_ids": [f["id"] for f in late_all if not f.get("dropped")],
@@ -303,20 +345,20 @@ def _counts(head: dict, reviews: list[dict], merged: list[dict], ballots: list[d
 def report(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dict], reason: str | None = None, late_all=(), carried=()) -> str:
     """A pull request round's report, ending in its fleet-verdict record.
 
-    `head` holds pr, head_sha, round, config_version, outcome, kind and send_backs.
+    `head` holds pr, head_sha, round, config_version, outcome, kind, send_backs and max_retry_loops.
     """
     marker = format_marker("fleet-verdict", {"v": 1, **{k: head[k] for k in ("pr", "head_sha", "round", "config_version", "outcome", "kind")},
                                              **_counts(head, reviews, merged, ballots, False, late_all, carried)})
     return with_marker(_body(head, reviews, merged, ballots, reason, PULL_SCOPE, list(late_all), carried), marker)
 
 
-def epic_report(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dict], reason: str | None = None) -> str:
+def epic_report(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dict], reason: str | None = None, carried=()) -> str:
     """An epic round's report, ending in its fleet-epic-verdict record. Twin of runEpicRound in skills/review/src/epic-round.ts.
 
     `head` holds epic and text_sha256 in place of pr and head_sha; its outcome is the tally's.
     """
     outcome = EPIC_OUTCOMES[head["outcome"]]
     marker = format_marker("fleet-epic-verdict", {"v": 1, **{k: head[k] for k in ("epic", "text_sha256", "round", "config_version")}, "outcome": outcome, "kind": head["kind"],
-                                                  **_counts(head, reviews, merged, ballots, True)})
-    body = _body({**head, "head_sha": head["text_sha256"][:40]}, reviews, merged, ballots, reason, EPIC_SCOPE)
+                                                  **_counts(head, reviews, merged, ballots, True, carried=carried)})
+    body = _body({**head, "head_sha": head["text_sha256"][:40]}, reviews, merged, ballots, reason, EPIC_SCOPE, carried=carried, stops=EPIC_STOPS)
     return with_marker(body + _HANDOFF.get(outcome, ""), marker)

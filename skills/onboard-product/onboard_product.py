@@ -13,7 +13,8 @@ requires a pull request. Flo's own repos carry a topic with the product's mark, 
 
 A repo without that mark is someone else's until a person proves otherwise: every tool that changes a repo stops before
 it, unless a new issue there, opened by someone with admin permission on the repo, holds the one-time code the portal
-gave out. The tools get only the code's hash. A proven repo gets no workflow, and its branch is protected only when a
+gave out. The tools get only the code's hash. An existing product's repo is registered in the portal only after the same
+check by check_repo_access, for which write permission is enough because it changes nothing. A proven repo gets no workflow, and its branch is protected only when a
 person said yes to that as well (protect_existing).
 
 Every tool is safe to call again: an existing repo, a board with the same title or an identical sdlc.yaml is returned
@@ -33,6 +34,8 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
+
+from fleet_workflows import JOB_FILES
 
 HERE = Path(__file__).resolve().parent
 SKILL_ID = "onboard-product"
@@ -66,6 +69,8 @@ SHA256 = re.compile(r"^[0-9a-f]{64}$")
 ISSUE_PAGES = 10
 WORKFLOW_DIR = ".github/workflows"
 WORKFLOW_PATH = f"{WORKFLOW_DIR}/test.yml"
+#: The pull request with the job files comes from a branch named after their text, so new files make a new pull request.
+JOBS_BRANCH = "fleet/agent-jobs-" + hashlib.sha256("".join(JOB_FILES.values()).encode("utf-8")).hexdigest()[:8]
 SECRET_SHAPES = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16})")
 
 
@@ -225,12 +230,17 @@ def _instant(text: object) -> datetime | None:
     return at if at.tzinfo else None
 
 
-def _prove(repo: str, ownership: object) -> dict:
+def _prove(repo: str, ownership: object, enough: tuple[str, ...] = ("admin",)) -> dict:
     """Who with admin permission on the repo posted the one-time code there. Raises ownership_not_proven otherwise.
+
+    `enough` names the permissions that count. Anything that changes a repo asks for admin; only check_repo_access, which
+    changes nothing, also takes write (GitHub reports the maintain role as write).
 
     The issue must be unedited: someone who may write to the repo can edit an admin's issue, and the author stays the
     admin. Nothing an issue says is passed on, except a code that matches the hash.
     """
+    nobody = f"no one with {' or '.join(enough)} permission on it posted the code in a new issue"
+
     def no(why: str) -> GitHubError:
         return GitHubError("ownership_not_proven", 0, f"It is not proven that {repo} belongs to this product's team, so nothing in it was changed: {why}.")
 
@@ -249,7 +259,7 @@ def _prove(repo: str, ownership: object) -> dict:
             for issue in page.get("nodes") or []:
                 at = _instant(issue.get("createdAt"))
                 if not at or at < since:
-                    raise no("no one with admin permission on it posted the code in a new issue")
+                    raise no(nobody)
                 author = issue.get("author") or {}
                 code = next((c for c in OWNER_CODE.findall(str(issue.get("body") or ""))
                              if hmac.compare_digest(hashlib.sha256(c.encode("ascii")).hexdigest(), want)), None)
@@ -257,15 +267,17 @@ def _prove(repo: str, ownership: object) -> dict:
                 if not code or at > expires or issue.get("lastEditedAt") or author.get("__typename") != "User" or not login:
                     continue
                 status, may = _request("GET", f"/repos/{repo}/collaborators/{urllib.parse.quote(login, safe='')}/permission")
-                if status == 200 and isinstance(may, dict) and may.get("permission") == "admin":
-                    return {"proven": True, "login": login, "issue": int(issue.get("number") or 0), "code": code}
+                if status == 200 and isinstance(may, dict) and may.get("permission") in enough:
+                    return {"proven": True, "login": login, "issue": int(issue.get("number") or 0), "code": code,
+                            # Whoever only wrote is not taken for an admin later.
+                            **({"permission": may["permission"]} if "write" in enough else {})}
             info = page.get("pageInfo") or {}
             if not info.get("hasNextPage"):
                 break
             cursor = info.get("endCursor")
     except GitHubError as err:
         raise err if err.error == "ownership_not_proven" else no("GitHub could not be asked")
-    raise no("no one with admin permission on it posted the code in a new issue")
+    raise no(nobody)
 
 
 def _made_for(info: object, mark: object) -> bool:
@@ -617,6 +629,7 @@ def _add_starter_workflow(repo: str, branch: str) -> dict:
         names = [str(f.get("name")) for f in listed if isinstance(f, dict)] if status == 200 and isinstance(listed, list) else []
         if "test.yml" in names:
             return answer(False, "The repo already has it.")
+        names = [n for n in names if n not in JOB_FILES]
         if names:
             return answer(False, f"The repo already has workflows ({', '.join(names[:5])}), so none was added. Pull requests merge only when one of them reports a check named {REQUIRED_CHECK}.")
         if status not in (200, 404):
@@ -633,6 +646,97 @@ def _add_starter_workflow(repo: str, branch: str) -> dict:
         return answer(False, f"The starter workflow was not added: {err.reason}")
 
 
+# --- the workflows Tessa and Thanos start (docs/agent-ci-jobs.md) ----------------------------------------------------
+
+def _put_job_files(repo: str, branch: str) -> None:
+    """Commit each job file that the branch does not hold exactly."""
+    for name, text in JOB_FILES.items():
+        have = _job_file(repo, branch, name)
+        if have and have[0] == text:
+            continue
+        body = {"message": f"Add {name}, which a fleet agent starts", "branch": branch, "content": base64.b64encode(text.encode("utf-8")).decode("ascii")}
+        status, answer = _request("PUT", f"/repos/{repo}/contents/{WORKFLOW_DIR}/{name}", {**body, "sha": have[1]} if have else body)
+        if status not in (200, 201):
+            raise GitHubError("app_cannot_write", status, f"GitHub did not take {name} (status {status}{': ' + _message(answer) if _message(answer) else ''})"
+                              + (". Flo's GitHub App needs Contents (write) and Workflows (write) on the repo" if status in (401, 403, 404) else ""))
+
+
+def _job_file(repo: str, branch: str, name: str) -> tuple[str | None, str] | None:
+    """The file's text and blob sha on the branch, or None when it is not there."""
+    status, body = _request("GET", f"/repos/{repo}/contents/{WORKFLOW_DIR}/{name}?ref={urllib.parse.quote(branch, safe='')}")
+    if status == 404:
+        return None
+    if status != 200 or not isinstance(body, dict):
+        raise GitHubError("github_failed", status, f"GitHub did not show {name} (status {status})")
+    try:
+        text = base64.b64decode(str(body.get("content") or "")).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        text = None
+    return text, str(body.get("sha") or "")
+
+
+def _jobs(repo: str, branch: str, straight: bool) -> dict:
+    """Put the job files on the default branch: straight in a repo Flo is setting up, elsewhere through a pull request."""
+    def answer(state: str, **more) -> dict:
+        return {"repo": repo, "branch": branch, "state": state, **more}
+
+    try:
+        if straight and not _needs_pull_request(repo, branch):
+            _put_job_files(repo, branch)
+            return answer("ready")
+        if all((_job_file(repo, branch, name) or ("",))[0] == text for name, text in JOB_FILES.items()):
+            return answer("ready")
+        owner = repo.split("/")[0]
+        status, pulls = _request("GET", f"/repos/{repo}/pulls?state=all&per_page=1&base={urllib.parse.quote(branch, safe='')}&head={urllib.parse.quote(f'{owner}:{JOBS_BRANCH}', safe='')}")
+        if status != 200 or not isinstance(pulls, list):
+            raise GitHubError("github_failed", status, f"GitHub did not list the pull requests (status {status})")
+        if pulls:
+            pull = pulls[0]
+            url = str(pull.get("html_url") or "")
+            if pull.get("state") == "open":
+                return answer("pull-request", url=url)
+            return answer("closed", url=url, reason="A person closed the pull request with these files, or removed them after it was merged, so Flo opened no other. Reopen it, or add the files by hand.")
+        ref = urllib.parse.quote(JOBS_BRANCH, safe="")
+        if _request("GET", f"/repos/{repo}/branches/{ref}")[0] == 404:
+            got, base = _request("GET", f"/repos/{repo}/branches/{urllib.parse.quote(branch, safe='')}")
+            sha = (base.get("commit") or {}).get("sha") if got == 200 and isinstance(base, dict) else ""
+            if not sha:
+                raise GitHubError("branch_not_found", got, f"GitHub did not show the branch {branch} (status {got})")
+            made, body = _request("POST", f"/repos/{repo}/git/refs", {"ref": f"refs/heads/{JOBS_BRANCH}", "sha": sha})
+            if made not in (200, 201):
+                raise GitHubError("app_cannot_write", made, f"GitHub did not make the branch {JOBS_BRANCH} (status {made}{': ' + _message(body) if _message(body) else ''})")
+        _put_job_files(repo, JOBS_BRANCH)
+        opened, body = _request("POST", f"/repos/{repo}/pulls", {
+            "title": "Let the fleet's Tessa and Thanos run their tools in GitHub Actions", "head": JOBS_BRANCH, "base": branch,
+            "body": "The Agent Factory gives agents no shell, browser or cloud tools. With these two files Tessa (tests) and Thanos (deploys) "
+                    "start a job here instead. Each file only calls the fleet's own workflow; none of this repository's code runs in it, and it "
+                    "runs only when it is started by hand or by the agent.\n\nWhat they do and which access they have: "
+                    "https://github.com/BeerCanLabs/bcl-fleet/blob/main/docs/agent-ci-jobs.md"})
+        if opened not in (200, 201) or not isinstance(body, dict) or not body.get("html_url"):
+            raise GitHubError("pull_request_not_opened", opened, f"GitHub did not open the pull request (status {opened}{': ' + _message(body) if _message(body) else ''})")
+        return answer("pull-request", url=str(body["html_url"]))
+    except GitHubError as err:
+        return answer("failed", reason=_scrub(f"The workflows for Tessa and Thanos were not added to {repo}: {err.reason}."))
+
+
+def _add_fleet_workflows(arguments: dict, context: dict) -> str:
+    repo = str(arguments.get("repo") or "").strip()
+    if not FULL_REPO.match(repo):
+        return _fail("input_invalid", f'repo "{repo}" must be owner/name.')
+    if _dry(arguments, context):
+        return _ok(dryRun=True, repo=repo)
+    if arguments.get("ownership"):
+        # A repo that is not registered for the product yet.
+        _prove(repo, arguments["ownership"], ("admin", "write"))
+    elif arguments.get("registered") is not True:
+        return _fail("ownership_not_proven", f"The wake says neither that {repo} is registered for the product nor how to prove whose it is, so nothing was offered there.")
+    status, info = _request("GET", f"/repos/{repo}")
+    branch = str(info.get("default_branch") or "") if status == 200 and isinstance(info, dict) else ""
+    if not branch:
+        return _fail("repo_not_found", f"Flo's GitHub App cannot see {repo} (status {status}).", status)
+    return _ok(jobs=_jobs(repo, branch, False))
+
+
 def _finish_repo(repo: str, made: bool, protect_existing: bool) -> dict:
     """What follows the sdlc.yaml commit: the starter workflow and the protection of a repo Flo made; nothing on others."""
     try:
@@ -642,7 +746,10 @@ def _finish_repo(repo: str, made: bool, protect_existing: bool) -> dict:
     info = info if isinstance(info, dict) else {}
     branch = str(info.get("default_branch") or "") if got == 200 else ""
     if made and branch:
-        return {"workflow": _add_starter_workflow(repo, branch), "protection": _protect_default_branch(repo)}
+        # Before the protection: after it, every change needs a pull request.
+        workflow = _add_starter_workflow(repo, branch)
+        jobs = _jobs(repo, branch, True)
+        return {"workflow": workflow, "jobs": jobs, "protection": _protect_default_branch(repo)}
     workflow = {"added": False, "path": WORKFLOW_PATH, "reason": "The repo existed before onboarding, so no workflow was added."}
     if protect_existing:
         return {"workflow": workflow, "protection": _protect_default_branch(repo)}
@@ -650,12 +757,61 @@ def _finish_repo(repo: str, made: bool, protect_existing: bool) -> dict:
                   "reason": f"{repo} is not a repo Flo created, and nobody said yes to protecting it, so its branch rules were not changed."}
     if branch:
         try:
-            status, rules = _request("GET", f"/repos/{repo}/rules/branches/{urllib.parse.quote(branch, safe='')}?per_page=100")
-            if status == 200 and isinstance(rules, list) and not _missing_protection(rules):
-                protection = {"protected": True, "branch": branch, "ruleset": RULESET_NAME}
+            protection["protected"] = _look_at_branch(repo, branch)["protected"]
         except GitHubError:
-            pass
+            protection["protected"] = None
+        if protection["protected"]:
+            del protection["reason"]
     return {"workflow": workflow, "protection": protection}
+
+
+#: Without these an agent could merge its own work. The rest of _missing_protection is wanted, and named, but not this.
+NEEDS_SOMEONE_ELSE = ("a pull request", "one approval", "dismissing approvals on new commits")
+
+
+def _look_at_branch(repo: str, branch: str) -> dict:
+    """Whether merging into the branch needs someone else's approval: True, False, or None when GitHub does not say."""
+    ref = urllib.parse.quote(branch, safe="")
+    status, rules = _request("GET", f"/repos/{repo}/rules/branches/{ref}?per_page=100")
+    if status != 200 or not isinstance(rules, list):
+        return {"protected": None, "reason": f"GitHub did not say which rules {repo} has (status {status})."}
+    missing = _missing_protection(rules)
+    if not any(m in NEEDS_SOMEONE_ELSE for m in missing):
+        return {"protected": True, **({"reason": f"The default branch of {repo} also does not require {', '.join(missing)}."} if missing else {})}
+    got, body = _request("GET", f"/repos/{repo}/branches/{ref}")
+    if got != 200 or not isinstance(body, dict):
+        return {"protected": None, "reason": f"GitHub did not say whether {repo} has an older branch protection rule (status {got})."}
+    older = body.get("protection")
+    if older.get("enabled") is True if isinstance(older, dict) else body.get("protected") is True and not rules:
+        # protection.enabled is about the older kind only; protected may be true for a ruleset too. GitHub shows the
+        # approval rule of the older kind only to an app that may administer the repo.
+        return {"protected": None, "reason": f"{repo} has an older branch protection rule, whose settings Flo cannot read. A ruleset can be read."}
+    return {"protected": False, "reason": f"The default branch of {repo} does not require {', '.join(missing)}."}
+
+
+def _needs_pull_request(repo: str, branch: str) -> bool:
+    """Whether a commit straight to the branch would be refused, because an earlier try got as far as protecting it."""
+    status, rules = _request("GET", f"/repos/{repo}/rules/branches/{urllib.parse.quote(branch, safe='')}?per_page=100")
+    return status == 200 and isinstance(rules, list) and any(isinstance(r, dict) and r.get("type") == "pull_request" for r in rules)
+
+
+def _check_default_branches(arguments: dict, context: dict) -> str:
+    """Reads only, so it needs no yes and no proof of ownership. One repo that cannot be read does not hide the others."""
+    repos = arguments.get("repos")
+    if not isinstance(repos, list) or not 1 <= len(repos) <= 50 or not all(isinstance(r, str) and FULL_REPO.match(r) for r in repos):
+        return _fail("input_invalid", "repos must be a list of 1 to 50 repos, each owner/name.")
+    if _dry(arguments, context):
+        return _ok(dryRun=True, repos=repos)
+    branches = []
+    for repo in repos:
+        try:
+            status, info = _request("GET", f"/repos/{repo}")
+            branch = str(info.get("default_branch") or "") if status == 200 and isinstance(info, dict) else ""
+            seen = _look_at_branch(repo, branch) if branch else {"protected": None, "reason": f"Flo's GitHub App cannot see {repo} (status {status})."}
+        except GitHubError as err:
+            seen = {"protected": None, "reason": err.reason}
+        branches.append({"repo": repo, **seen, **({"reason": _scrub(seen["reason"])} if "reason" in seen else {})})
+    return _ok(branches=branches)
 
 
 def _protect_default_branch(repo: str) -> dict:
@@ -704,6 +860,47 @@ def _protect_default_branch(repo: str) -> dict:
 
 # --- commit_sdlc_yaml ---------------------------------------------------------------------------------------------
 
+#: test_command as the portal's file, a person or this tool may write it. Two files that differ only there are the same.
+TEST_COMMAND = re.compile(r"^test_command[ \t]*:.*(?:\n|\Z)", re.MULTILINE)
+ABOUT_TESTS = re.compile(r"^(?:# *)?test_command[ \t]*:.*(?:\n|\Z)", re.MULTILINE)
+NO_TEST_COMMAND = ("sdlc.yaml sets no test_command, because the repo does not show one clear way to run its tests. When it has tests, add one line to "
+                   "sdlc.yaml on the default branch, for example `test_command: npm test`. Cody's self-check runs it before review; until then Cody names the command.")
+
+
+def _test_command(repo: str, ref: str) -> str:
+    """The one command the repo's own files say its tests run with, or "" when they name none or more than one."""
+    def said(name: str) -> str:
+        status, body = _request("GET", f"/repos/{repo}/contents/{name}{ref}")
+        try:
+            return base64.b64decode(str(body.get("content") or "")).decode("utf-8") if status == 200 and isinstance(body, dict) else ""
+        except (ValueError, UnicodeDecodeError):
+            return ""
+
+    try:
+        status, listed = _request("GET", f"/repos/{repo}/contents/{ref}")
+        names = {str(f.get("name")) for f in listed if isinstance(f, dict)} if status == 200 and isinstance(listed, list) else set()
+        found = []
+        if "package.json" in names:
+            try:
+                script = json.loads(said("package.json"))["scripts"]["test"]
+            except (ValueError, KeyError, TypeError, RecursionError):
+                script = ""
+            # npm init writes a test script that only fails.
+            if isinstance(script, str) and script.strip() and "no test specified" not in script:
+                found.append("npm test")
+        if "Makefile" in names and re.search(r"^test[ \t]*:(?!=)", said("Makefile"), re.MULTILINE):
+            found.append("make test")
+        # With these the tests run in an environment of the tool, which plain python3 does not have.
+        if names & {"uv.lock", "poetry.lock", "pdm.lock", "Pipfile"}:
+            return ""
+        if "pytest.ini" in names or ("pyproject.toml" in names and "[tool.pytest" in said("pyproject.toml")):
+            found.append("python3 -m pytest")
+        found += [command for name, command in (("go.mod", "go test ./..."), ("Cargo.toml", "cargo test")) if name in names]
+        return found[0] if len(found) == 1 else ""
+    except GitHubError:
+        return ""
+
+
 def _commit_sdlc(arguments: dict, context: dict) -> str:
     repo = str(arguments.get("repo") or "").strip()
     branch = str(arguments.get("branch") or "").strip()
@@ -751,6 +948,16 @@ def _commit_sdlc(arguments: dict, context: dict) -> str:
             return _fail("branch_not_found", f"{repo} has no branch {branch}" + (f" (its default branch is {have})" if have else "") +
                          f", so {SDLC_PATH} was not committed. Set the base branch in fleet configuration, or create {branch}, then start Flo again.", got)
 
+    named = TEST_COMMAND.search(content)
+    detected = "" if named else _test_command(repo, ref)
+    if detected:
+        content += f"test_command: {detected}\n"
+
+    def tests(text: str) -> dict:
+        line = TEST_COMMAND.search(text)
+        value = line.group(0).partition(":")[2].strip() if line else ""
+        return {"test_command": value} if value else {"test_command": None, "test_command_note": NO_TEST_COMMAND}
+
     while True:
         status, current = _request("GET", path + ref)
         if status == 200 and isinstance(current, dict):
@@ -758,11 +965,11 @@ def _commit_sdlc(arguments: dict, context: dict) -> str:
                 existing = base64.b64decode(str(current.get("content") or "")).decode("utf-8")
             except (ValueError, UnicodeDecodeError):
                 existing = None
-            if existing == content:
+            if existing is not None and ABOUT_TESTS.sub("", existing) == ABOUT_TESTS.sub("", content):
                 q = f"?path={SDLC_PATH}&per_page=1" + (f"&sha={urllib.parse.quote(branch, safe='')}" if branch else "")
                 got, commits = _request("GET", f"/repos/{repo}/commits{q}")
                 commit = commits[0].get("sha") if got == 200 and isinstance(commits, list) and commits and isinstance(commits[0], dict) else ""
-                return _ok(unchanged=True, repo=repo, branch=branch or None, path=SDLC_PATH, commit=commit or "", blob=current.get("sha") or "",
+                return _ok(unchanged=True, repo=repo, branch=branch or None, path=SDLC_PATH, commit=commit or "", blob=current.get("sha") or "", **tests(existing),
                            **_finish_repo(repo, made, arguments.get("protect_existing") is True))
             # Never overwrite an sdlc.yaml someone else wrote.
             return _fail("sdlc_yaml_exists", f"{repo} already has a different {SDLC_PATH}{' on ' + branch if branch else ''}, so Flo did not overwrite it. "
@@ -782,7 +989,7 @@ def _commit_sdlc(arguments: dict, context: dict) -> str:
             blob = (written.get("content") or {}).get("sha") or ""
             if not commit:
                 return _fail("github_failed", f"GitHub wrote {SDLC_PATH} to {repo} but did not return the commit.", put)
-            return _ok(unchanged=False, repo=repo, branch=branch or None, path=SDLC_PATH, commit=commit, blob=blob,
+            return _ok(unchanged=False, repo=repo, branch=branch or None, path=SDLC_PATH, commit=commit, blob=blob, **tests(content),
                        **_finish_repo(repo, made, arguments.get("protect_existing") is True))
         if put in (404, 409, 422) and waits:
             # 404/409: a repo just made from a template is not ready yet. 422: the file appeared meanwhile; read again.
@@ -812,6 +1019,15 @@ def _protect_existing(arguments: dict, context: dict) -> str:
         raise _repo_exists(repo)
     proof = _prove(repo, arguments["ownership"])
     return _ok(repo=repo, ownership=proof, protection=_protect_default_branch(repo))
+
+
+def _check_access(arguments: dict, context: dict) -> str:
+    repo = str(arguments.get("repo") or "").strip()
+    if not FULL_REPO.match(repo):
+        return _fail("input_invalid", f'repo "{repo}" must be owner/name.')
+    if _dry(arguments, context):
+        return _ok(dryRun=True, repo=repo)
+    return _ok(repo=repo, ownership=_prove(repo, arguments.get("ownership"), ("admin", "write")))
 
 
 # --- tools --------------------------------------------------------------------------------------------------------
@@ -873,7 +1089,7 @@ def tools() -> list[dict]:
         },
         {
             "name": "commit_sdlc_yaml",
-            "description": "Commit the exact sdlc.yaml text the portal gave to the repo's sdlc.yaml. In a repo Flo created, then add a starter workflow and protect the default branch with a ruleset. Replaces __board__ with board. An identical file is left alone and its commit returned; a different existing sdlc.yaml is never overwritten. protection says whether the branch is protected, and why not.",
+            "description": "Commit the exact sdlc.yaml text the portal gave to the repo's sdlc.yaml. In a repo Flo created, then add a starter workflow and the files Tessa and Thanos start their jobs with (jobs), and protect the default branch with a ruleset. Replaces __board__ with board, and adds test_command when the repo's files show one clear way to run its tests; when test_command is null, pass on test_command_note. An identical file is left alone and its commit returned; a different existing sdlc.yaml is never overwritten. protection says whether the branch is protected, and why not.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -892,6 +1108,26 @@ def tools() -> list[dict]:
             "handler": lambda a, c: _run(_commit_sdlc, a, c),
         },
         {
+            "name": "check_default_branches",
+            "description": "Say for each repo whether merging into its default branch needs someone else's approval (protected: true, false, or null when GitHub does not say), and why not. Reads only and changes nothing, so it needs no yes and no proof of ownership. Use it when the wake holds branchCheck.",
+            "parameters": {
+                "type": "object",
+                "properties": {"repos": {"type": "array", "items": {"type": "string"}, "description": "branchCheck.repos from the wake, exactly."}, "dryRun": {"type": "boolean"}},
+                "required": ["repos"],
+            },
+            "handler": lambda a, c: _run(_check_default_branches, a, c),
+        },
+        {
+            "name": "add_fleet_workflows",
+            "description": "Open a pull request that adds the two small workflow files Tessa and Thanos start their jobs with. It changes nothing on the default branch, opens the pull request once, and answers jobs.state: ready (the files are there), pull-request (url: a person merges it), closed or failed (reason). Use it when the wake holds fleetWorkflows.",
+            "parameters": {
+                "type": "object",
+                "properties": {"repo": {"type": "string", "description": "fleetWorkflows.repo from the wake, exactly."}, "ownership": {**OWNERSHIP_INPUT, "description": "fleetWorkflows.ownership from the wake, exactly. Nothing is offered when it does not prove whose repo it is."}, "registered": {"type": "boolean", "description": "fleetWorkflows.registered from the wake: the repo is registered for this product."}, "dryRun": {"type": "boolean"}},
+                "required": ["repo"],
+            },
+            "handler": lambda a, c: _run(_add_fleet_workflows, a, c),
+        },
+        {
             "name": "protect_default_branch",
             "description": "Protect the default branch of an existing product's repo with the fleet's ruleset, and nothing else. Only when the wake holds branchProtection: a person said yes to it in the Product Portal.",
             "parameters": {
@@ -905,5 +1141,19 @@ def tools() -> list[dict]:
                 "required": ["repo", "confirmed_by", "ownership"],
             },
             "handler": lambda a, c: _run(_protect_existing, a, c),
+        },
+        {
+            "name": "check_repo_access",
+            "description": "Check that someone who may write to an existing product's repo posted the portal's one-time code there. Reads only; it changes nothing. Call it first when the wake holds repoAccess, and do nothing with the repo unless it answers ok.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "repo": {"type": "string", "description": "repoAccess.repo from the wake, exactly."},
+                    "ownership": {**OWNERSHIP_INPUT, "description": "repoAccess.ownership from the wake, exactly."},
+                    "dryRun": {"type": "boolean"},
+                },
+                "required": ["repo", "ownership"],
+            },
+            "handler": lambda a, c: _run(_check_access, a, c),
         },
     ]

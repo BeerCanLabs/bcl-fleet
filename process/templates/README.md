@@ -23,6 +23,8 @@ that Flo and Cody parse; the Markdown body is for people. The header must match 
 4. **Epic gate:** the story's epic uses the epic template with an outcome, its current text has a clean two-pass
    review from Rev, its epic map passes the epic-map validator and is approved at its current version, and the story
    is in a slice of that map ([definition-of-ready.md](../definition-of-ready.md#the-epic-gate)).
+   With a map approved in the Product Portal (`epic-map-v3`), the story also names that map and its demo
+   (`map`, `demo`); see [flow-handoff.md](../../docs/flow-handoff.md#stories-of-an-approved-intent-map).
 5. **DRAFT add-on (optional):** when fleet setup turned the DRAFT add-on on, the epic also records the architecture
    check against DRAFT, with gaps listed. When the add-on is off, this check is absent.
 

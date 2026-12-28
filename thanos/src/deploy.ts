@@ -67,10 +67,14 @@ export async function deploy(input: DeployInput, exec: Exec = run): Promise<Depl
     if (td.code !== 0) return fail(`cannot read task definition ${name}`);
     let def: Record<string, unknown>;
     try {
-      const parsed = JSON.parse(td.stdout) as { taskDefinition: Record<string, unknown> & { containerDefinitions: Array<{ image: string }> } };
+      const parsed = JSON.parse(td.stdout) as { taskDefinition: Record<string, unknown> & { containerDefinitions: Array<{ image: string; command?: string[]; environment?: Array<{ name: string; value: string }> }> } };
       def = parsed.taskDefinition;
       for (const k of ['taskDefinitionArn', 'revision', 'status', 'requiresAttributes', 'compatibilities', 'registeredAt', 'registeredBy']) delete def[k];
-      parsed.taskDefinition.containerDefinitions[0]!.image = input.image;
+      // The first apply gives a command only to its placeholder image; the product's own image has its own.
+      const app = parsed.taskDefinition.containerDefinitions[0]!;
+      delete app.command;
+      app.image = input.image;
+      app.environment = [...(app.environment ?? []).filter((v) => v.name !== 'BUILD_SHA'), { name: 'BUILD_SHA', value: sha }];
     } catch { return fail('task definition could not be read'); }
     const reg = await exec('aws', ['ecs', 'register-task-definition', '--cli-input-json', JSON.stringify(def), '--region', env.region, '--output', 'json', ...c.args], { env: childEnv });
     if (reg.code !== 0) return fail('could not register the new task definition');
@@ -79,8 +83,11 @@ export async function deploy(input: DeployInput, exec: Exec = run): Promise<Depl
     if (up.code !== 0) return fail('could not update the ECS service');
     const wait = await exec('aws', ['ecs', 'wait', 'services-stable', '--cluster', name, '--services', name, '--region', env.region, ...c.args], { env: childEnv, timeoutMs: 1_200_000 });
     if (wait.code !== 0) return fail('the ECS service did not become stable');
-    const tasks = await exec('aws', ['ecs', 'list-tasks', '--cluster', name, '--service-name', name, '--region', env.region, '--output', 'json', ...c.args], { env: childEnv });
-    try {
+    // The domain of the last apply. One recorded since then has no address yet.
+    const https = infra.domain !== undefined;
+    if (https) url = `https://${infra.domain}/`;
+    const tasks = https ? undefined : await exec('aws', ['ecs', 'list-tasks', '--cluster', name, '--service-name', name, '--region', env.region, '--output', 'json', ...c.args], { env: childEnv });
+    if (tasks) try {
       const taskArn = (JSON.parse(tasks.stdout) as { taskArns: string[] }).taskArns[0]!;
       const d = await exec('aws', ['ecs', 'describe-tasks', '--cluster', name, '--tasks', taskArn, '--region', env.region, '--output', 'json', ...c.args], { env: childEnv });
       const t = (JSON.parse(d.stdout) as { tasks: Array<{ attachments: Array<{ details: Array<{ name: string; value: string }> }> }> }).tasks[0]!;
@@ -94,7 +101,7 @@ export async function deploy(input: DeployInput, exec: Exec = run): Promise<Depl
     const c = await resolveCredentialAsync('gcp', env.credentialRef);
     if (!c.ok && c.via === 'keymaster') return fail(c.reason ?? 'credential reference could not be resolved');
     const childEnv = credentialChildEnv(c);
-    const up = await exec('gcloud', ['run', 'services', 'update', name, '--image', input.image, '--region', env.region, '--project', env.account, '--format=value(status.url)', ...c.args], { env: childEnv, timeoutMs: 900_000 });
+    const up = await exec('gcloud', ['run', 'services', 'update', name, '--image', input.image, '--update-env-vars', 'BUILD_SHA=' + sha, '--region', env.region, '--project', env.account, '--format=value(status.url)', ...c.args], { env: childEnv, timeoutMs: 900_000 });
     if (up.code !== 0) return fail('could not update the Cloud Run service');
     url = up.stdout.trim() ? `${up.stdout.trim().replace(/\/$/, '')}/` : null;
   }
@@ -111,7 +118,7 @@ export async function deploy(input: DeployInput, exec: Exec = run): Promise<Depl
     : !dbReachable
       ? record('failed', url, { reason: 'the deployed build answers, but its health check does not report the database reachable', database: { engine: 'postgres', reachable: false } })
       : runningSha !== undefined && runningSha !== sha
-        ? record('failed', url, { reason: `the running build reports commit ${runningSha}, not the commit being deployed ${sha}`, database: { engine: 'postgres', reachable: true } })
+        ? record('failed', url, { reason: `the running build reports ${/^[0-9a-f]{40}$/.test(runningSha) ? 'commit ' + runningSha : 'something that is not a commit'}, not the commit being deployed ${sha}`, database: { engine: 'postgres', reachable: true } })
         : record('deployed', url, { database: { engine: 'postgres', reachable: true } });
   await writeDeployment(stateDir, r);
   return r;

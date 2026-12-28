@@ -6,17 +6,20 @@ import { writeDataFileSync } from '../data-folder-write.ts';
 import { join } from 'node:path';
 import { sameRun } from '../fleet/run-watch.ts';
 import type { ArchieRunRecord } from './factory-archie.ts';
+import { parseDataFile } from '../kept-file.ts';
 
 export class ArchieRunStore {
   private runs = new Map<string, ArchieRunRecord>();
   private readonly dataDir?: string;
+  /** Something was noted that the file does not have. */
+  private noted = false;
 
   constructor(opts: { dataDir?: string } = {}) {
     this.dataDir = opts.dataDir;
     const path = this.file();
     if (!path) return;
     try {
-      const snap = JSON.parse(readFileSync(path, 'utf8')) as { runs?: ArchieRunRecord[] };
+      const snap = parseDataFile(readFileSync(path, 'utf8'), path) as { runs?: ArchieRunRecord[] };
       for (const run of snap.runs ?? []) this.runs.set(run.sessionId, run);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
@@ -32,16 +35,31 @@ export class ArchieRunStore {
     if (!path || !this.dataDir) return;
     mkdirSync(this.dataDir, { recursive: true });
     writeDataFileSync(path, JSON.stringify({ runs: [...this.runs.values()] }, null, 2));
+    this.noted = false;
   }
 
   /** Stores a record. An unchanged one is not written again, so `updatedAt` is the time of the last real change. */
   put(record: ArchieRunRecord): ArchieRunRecord {
+    const { run, changed } = this.set(record);
+    if (changed || this.noted) this.save();
+    return run;
+  }
+
+  /** What a page view learnt about a run that is still going: kept in memory until the next save. */
+  note(record: ArchieRunRecord): ArchieRunRecord {
+    const { run, changed } = this.set(record);
+    if (changed) this.noted = true;
+    return run;
+  }
+
+  saveNoted(): void { if (this.noted) this.save(); }
+
+  private set(record: ArchieRunRecord): { run: ArchieRunRecord; changed: boolean } {
     const stored = this.runs.get(record.sessionId);
-    if (stored && sameRun(record, stored)) return structuredClone(stored);
+    if (stored && sameRun(record, stored)) return { run: structuredClone(stored), changed: false };
     const next = { ...record, updatedAt: new Date().toISOString() };
     this.runs.set(next.sessionId, next);
-    this.save();
-    return structuredClone(next);
+    return { run: structuredClone(next), changed: true };
   }
 
   get(sessionId: string): ArchieRunRecord | null {

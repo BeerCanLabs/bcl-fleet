@@ -11,7 +11,8 @@ import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { InMemoryAdminSettingsStore } from '../src/admin/store.ts';
 import { FactorySignIn } from '../src/factory-signin.ts';
-import { REQUIRED_PERMISSIONS } from '../src/github/identities.ts';
+import { REQUIRED_PERMISSIONS, SETUP_PERMISSIONS } from '../src/github/identities.ts';
+import { freePort } from './helpers/free-port.ts';
 
 const ROLES = ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'];
 const GITHUB = 'https://github.com';
@@ -119,10 +120,7 @@ const cookieOf = (res: Response, name: string) =>
   (res.headers.getSetCookie() ?? []).map((c) => (c.split(';')[0] ?? '')).find((c) => c.startsWith(name + '=')) ?? '';
 
 async function startPortal(factoryUrl: string, o: { admin?: boolean; basePath?: string; org?: string; publicUrl?: (origin: string) => string } = {}) {
-  const port = await new Promise<number>((resolve) => {
-    const p = createServer();
-    p.listen(0, '127.0.0.1', () => { const k = (p.address() as AddressInfo).port; p.close(() => resolve(k)); });
-  });
+  const port = await freePort();
   const origin = `http://127.0.0.1:${port}`;
   const publicUrl = origin + (o.basePath ?? '');
   const adminSettings = new InMemoryAdminSettingsStore();
@@ -178,7 +176,7 @@ test('Create GitHub App: the factory starts it with the fleet org as the admin, 
     const starts = ff.calls.filter((c) => c.path.endsWith('/github-app/start'));
     assert.equal(starts.length, 1);
     assert.equal(starts[0]!.path, '/api/v1/keymaster/agents/acme-flow/github-app/start');
-    assert.deepEqual(starts[0]!.body, { org: 'acme', permissions: REQUIRED_PERMISSIONS.flow }, 'the start carries the fleet org and Flo\'s minimum permissions');
+    assert.deepEqual(starts[0]!.body, { org: 'acme', permissions: { ...REQUIRED_PERMISSIONS.flow, administration: 'write' } }, 'the start carries the fleet org, Flo\'s minimum permissions and the one she needs for setup');
     assert.match(starts[0]!.auth, /^tok-/, 'the start uses the signed-in admin\'s own factory authorization');
 
     const form = formOf(page);
@@ -313,7 +311,7 @@ test('the GitHub Apps step lists each fleet agent with its state and what to do 
   const ff = await fakeFactory({
     installs: {
       'acme-archie': owner({ installed: false, error: 'not_installed', installUrl: `${GITHUB}/apps/acme-archie-app/installations/new` }),
-      'acme-cody': owner({ installed: true, repositorySelection: 'selected', repositories: ['acme/web'], permissions: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read' } }),
+      'acme-cody': owner({ installed: true, repositorySelection: 'selected', repositories: ['acme/web'], permissions: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write' } }),
       'acme-rev': owner({ installed: true, repositories: ['acme/web'], permissions: { metadata: 'read', contents: 'read' } }),
       'acme-tessa': { configured: true, owners: [] },
     },
@@ -333,7 +331,7 @@ test('the GitHub Apps step lists each fleet agent with its state and what to do 
     assert.equal(by.archie!.installUrl, `${GITHUB}/apps/acme-archie-app/installations/new`);
     assert.equal(by.cody!.state, 'installed');
     assert.equal(by.rev!.state, 'missing-permissions');
-    assert.match(by.rev!.detail, /lacks pull_requests:write, checks:read, statuses:read/);
+    assert.match(by.rev!.detail, /lacks pull_requests:write, issues:write, checks:read, statuses:read/);
     assert.equal(by.tessa!.state, 'not-installed');
     assert.equal(by.tessa!.installUrl, undefined, 'with no install page named, the portal finds it through the factory');
     assert.ok(ff.calls.every((c) => c.method === 'GET'), 'listing makes no factory write');
@@ -381,7 +379,7 @@ test('each agent\'s start carries that agent\'s minimum permissions', async () =
     const cookie = await signIn(base, origin);
     for (const role of ROLES) assert.equal((await create(base, cookie, role)).status, 200, role);
     const bodies = Object.fromEntries(ff.calls.filter((c) => c.path.endsWith('/github-app/start')).map((c) => [c.path.split('/')[5]!.replace(/^acme-/, ''), c.body]));
-    for (const role of ROLES) assert.deepEqual(bodies[role], { org: 'acme', permissions: (REQUIRED_PERMISSIONS as Record<string, unknown>)[role] }, role);
+    for (const role of ROLES) assert.deepEqual(bodies[role], { org: 'acme', permissions: { ...(REQUIRED_PERMISSIONS as Record<string, object>)[role], ...SETUP_PERMISSIONS[role] } }, role);
   } finally { await close(app, ff.server); }
 });
 

@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # The Product Portal image, run by the Agent Factory as an add-on service at /fleet
 # (docs/portal-sign-in.md, "The Portal as a factory add-on service"; map demos d4 and d5).
 # Build from the repo root: docker build -f portal/Dockerfile -t bcl-fleet-portal .
@@ -19,6 +18,8 @@ ENV NODE_ENV=production \
     PORTAL_PORT=8080 \
     ADDON_DATA_DIR=/data \
     NPM_CONFIG_UPDATE_NOTIFIER=false
+# The portal never runs npm, whose own packages often have known flaws, so the image does not hold it.
+RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 WORKDIR /app
 # Source is owned by root and read-only to the portal user; the portal writes only to ADDON_DATA_DIR and /tmp.
 COPY . .
@@ -27,6 +28,7 @@ RUN mkdir -p /data && chown node:node /data && chmod 0750 /data
 USER node
 VOLUME ["/data"]
 EXPOSE 8080
+# The image's own small wget, not a second node process every 30 seconds. A proxy setting does not apply to it.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD ["node", "-e", "const b=(process.env.ADDON_BASE_PATH||process.env.PORTAL_BASE_PATH||'').replace(/\\/+$/,'');fetch('http://127.0.0.1:'+(process.env.PORTAL_PORT||8080)+b+'/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+  CMD b="${PORTAL_BASE_PATH:-$ADDON_BASE_PATH}"; exec wget -q -Y off -T 4 -O /dev/null "http://127.0.0.1:${PORTAL_PORT:-8080}${b%/}/healthz"
 CMD ["node", "portal/src/server.ts"]

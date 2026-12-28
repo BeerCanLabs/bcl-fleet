@@ -36,8 +36,11 @@ test('CI/CD deploy posts on the pull request when known; push build finds it by 
   const pullsFile = join(dir0, 'pulls.json');
   writeFileSync(pullsFile, '[]');
   const server = spawn(process.execPath, [join(import.meta.dirname, 'gh-fake-cipost.mjs'), logFile, pullsFile]);
-  await new Promise((r) => setTimeout(r, 500));
-  const port = 4882;
+  // Its port, said once it listens: a busy machine can take a while.
+  const port = await new Promise<number>((done, failed) => {
+    server.stdout.once('data', (d) => done(Number(String(d).trim())));
+    server.once('exit', (code) => failed(new Error('the fake GitHub ended with ' + code)));
+  });
   const dir = mkdtempSync(join(tmpdir(), 'thanos-cipost-'));
   const base: NodeJS.ProcessEnv = { ...process.env, THANOS_GITHUB_API_URL: 'http://127.0.0.1:' + port, THANOS_GITHUB_TOKEN: 'tok' };
   for (const k of ['CODEBUILD_BUILD_ID', 'CODEBUILD_SOURCE_REPO_URL', 'CODEBUILD_WEBHOOK_TRIGGER', 'CODEBUILD_SOURCE_VERSION', 'BCL_CI_REPO', 'BCL_CI_PR_NUMBER']) delete base[k];

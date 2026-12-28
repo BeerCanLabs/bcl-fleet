@@ -2,6 +2,7 @@
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { readActions } from '../src/skill-package.ts';
 
@@ -78,6 +79,10 @@ export interface FakeFactoryOptions {
    * it in its API description, refuses a skill that names an add-on and refuses `addons` in a policy.
    */
   addonCalls?: boolean;
+  /** false: a factory that knows no triggers in the settings; 'refused': this person may not set one. */
+  agentTriggers?: boolean | 'refused';
+  /** Teams (agent-factory TSK-725). Absent: 404, like a factory from before them, which also refuses `teams` in a policy. 'refused': this person may not keep teams. */
+  teams?: boolean | 'refused';
   /** How long every request takes, to measure a command against a slow factory. */
   latencyMs?: number;
   /** Requests the factory never answers, as on a stalled connection. */
@@ -139,6 +144,10 @@ export function addonErrors(name: string, body: Record<string, unknown>): Array<
   return errors;
 }
 
+/** As the factory names it (packages/control-plane/src/webhook-triggers.ts). */
+export const hookSecretName = (id: string, ref: string) =>
+  `WEBHOOK_SIGNING_${id.toUpperCase().replace(/[^A-Z0-9]/g, '_').slice(0, 40)}_${ref}_${createHash('sha256').update(`${id}\0${ref}`).digest('hex').slice(0, 16).toUpperCase()}`;
+
 interface Agent {
   id: string;
   name?: string;
@@ -152,6 +161,9 @@ interface Agent {
   /** Secrets the agent's registry record declares (requires), when the test sets them; absent: the record lists no requires. */
   requires?: string[];
   missingCredentials?: string[];
+  triggers?: Array<{ type: string; secretRef: string }>;
+  /** Whether a person stored the signing secret of the agent's webhook. */
+  hookSecret?: boolean;
   /** Goes up with every policy write; a write that names an older one is refused. */
   policyWrites?: number;
   app?: { installedRepos: string[]; permissions: Record<string, string> };
@@ -159,6 +171,14 @@ interface Agent {
 
 export class FakeFactory {
   readonly agents = new Map<string, Agent>();
+  /** What GET /agents/:id/action-grants answers for an agent; a factory without approved actions has none (404). */
+  actionGrants = new Map<string, unknown>();
+  teams = new Map<string, Record<string, unknown>>();
+  /** Ids of deleted teams, which a factory never uses again. */
+  deletedTeams: string[] = [];
+  /** The approved systems; null when this person may not read them. */
+  proposedSystems: string[] = [];
+  systems: string[] | null = ['github', 'models', 'discord', 'slack', 'teams', 'buzz'];
   readonly helpers = new Map<string, Record<string, unknown>>();
   readonly runs = new Map<string, Record<string, unknown>>();
   /** The factory's skill catalog: `id@version` -> status. */
@@ -300,10 +320,10 @@ export class FakeFactory {
     const minimum: Record<string, Record<string, string>> = {
       flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read', administration: 'write', organization_projects: 'write', workflows: 'write' },
       archie: { metadata: 'read', contents: 'read', issues: 'write' },
-      cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read' },
-      rev: { metadata: 'read', contents: 'read', pull_requests: 'write', checks: 'read', statuses: 'read' },
-      tessa: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'read', checks: 'read', statuses: 'read' },
-      thanos: { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'read' },
+      cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write' },
+      rev: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read' },
+      tessa: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'read', checks: 'read', statuses: 'read', actions: 'write' },
+      thanos: { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'write' },
     };
     a.app = { installedRepos: repos, permissions: { ...(minimum[role] ?? minimum.flow!) } };
     a.credentials = [...new Set([...a.credentials, ...credentials])];
@@ -479,6 +499,7 @@ export class FakeFactory {
       this.agents.set(id, { id, name: String(body.name ?? id), state: 'SLEEPING', soul: String(body.soul ?? ''), policy: {}, models: { models: [] }, skills: [], credentials: [] });
       return this.json(res, 201, { id });
     }
+    if (path === '/api/v1/systems' && method === 'GET') return this.systems ? this.json(res, 200, { systems: this.systems.map((id) => ({ id, ...(this.proposedSystems.includes(id) ? { status: 'pending' } : { status: 'approved', approvedVersion: 1 }) })) }) : this.json(res, 403, { error: 'forbidden' });
     if (path === '/api/v1/registry/subagents' && method === 'GET') return this.json(res, 200, { items: [...this.helpers.values()] });
     if (path === '/api/v1/registry/subagents' && method === 'POST') {
       this.writes.push({ method, path });
@@ -525,13 +546,33 @@ export class FakeFactory {
     if (m) {
       const a = this.agents.get(decodeURIComponent(m[1]!));
       if (!a) return this.json(res, 404, { error: 'not_found' });
-      if (method === 'GET') return this.json(res, 200, { agentId: a.id, managed: true, settings: { soul: a.soul ?? '' } });
+      if (method === 'GET') return this.json(res, 200, { agentId: a.id, managed: true, settings: { soul: a.soul ?? '', ...(a.triggers ? { triggers: a.triggers } : {}) } });
       if (method === 'PUT') {
         this.writes.push({ method, path });
+        // As the factory answers (agent-settings.ts): one that is too old knows no triggers, and setting one takes policy.set.
+        if ('triggers' in body) {
+          if (this.opts.agentTriggers === false) return this.json(res, 400, { error: 'invalid_settings', message: 'unknown setting "triggers"' });
+          if (this.opts.agentTriggers === 'refused') return this.json(res, 403, { error: 'triggers_need_admin', message: 'an admin adds or changes it' });
+          a.triggers = body.triggers as Agent['triggers'];
+          return this.json(res, 200, { agentId: a.id, managed: true, settings: { soul: a.soul ?? '', triggers: a.triggers }, changed: ['triggers'] });
+        }
         if (typeof body.soul === 'string') a.soul = body.soul;
         return this.json(res, 200, { agentId: a.id, managed: true, settings: { soul: a.soul ?? '' }, changed: ['soul'] });
       }
     }
+    // As the factory answers (agent-factory packages/control-plane/src/team-routes.ts).
+    if (path === '/api/v1/teams' && this.opts.teams) {
+      if (this.opts.teams === 'refused') return this.json(res, 403, { error: 'forbidden' });
+      if (method === 'GET') return this.json(res, 200, { teams: [...this.teams.values()] });
+      const id = String(body.id);
+      if (this.teams.has(id)) return this.json(res, 409, { error: 'team_exists' });
+      if (this.deletedTeams.includes(id)) return this.json(res, 409, { error: 'team_id_used' });
+      this.writes.push({ method, path });
+      this.teams.set(id, body);
+      return this.json(res, 201, { team: { ...body, agents: [] } });
+    }
+    m = /^\/api\/v1\/agents\/([^/]+)\/action-grants$/.exec(path);
+    if (m && method === 'GET') return this.actionGrants.has(m[1]!) ? this.json(res, 200, this.actionGrants.get(m[1]!)) : this.json(res, 404, { error: 'not_found' });
     m = /^\/api\/v1\/agents\/([^/]+)\/policy$/.exec(path);
     if (m) {
       const a = this.agents.get(decodeURIComponent(m[1]!));
@@ -540,6 +581,9 @@ export class FakeFactory {
       this.beforePolicyWrite?.(a.id);
       const { revision, ...policy } = body;
       if (revision !== undefined && revision !== `p1:${a.policyWrites ?? 0}`) return this.json(res, 409, { error: 'policy_revision_conflict' });
+      if (policy.teams !== undefined && !this.opts.teams) return this.json(res, 400, { error: 'unknown policy field teams' });
+      const unknownTeam = (policy.teams as string[] | undefined)?.find((t) => !this.teams.has(t));
+      if (unknownTeam) return this.json(res, 422, { error: 'unknown_team', team: unknownTeam });
       const refused = this.addonsRefusal(a, policy.addons);
       if (refused) return this.json(res, refused.status, { error: refused.error });
       this.writes.push({ method, path });
@@ -590,6 +634,7 @@ export class FakeFactory {
         // Declared credentials with a status, plus the agent's GitHub App secrets when stored.
         const items = (a?.credentials ?? []).map((name) => ({ kind: 'static', name, status: 'present', outstanding: false }));
         for (const name of a?.missingCredentials ?? []) items.push({ kind: 'static', name, status: 'missing', outstanding: true });
+        for (const t of a?.triggers ?? []) items.push({ kind: 'static', name: hookSecretName(a!.id, t.secretRef), status: a!.hookSecret ? 'present' : 'missing', outstanding: !a!.hookSecret });
         return this.json(res, 200, { agentId: decodeURIComponent(m[1]!), summary: {}, credentials: items });
       }
       return this.json(res, 200, { items: (a?.credentials ?? []).map((name) => ({ name, present: true })) });

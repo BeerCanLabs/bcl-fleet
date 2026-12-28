@@ -10,13 +10,14 @@
 - [archie-intent-map.md](archie-intent-map.md): a PRD submitted in the Product Portal starts Archie in the factory, and Archie's intent map becomes a draft map revision the owner reviews.
 - [ga-test-product/PRD.md](ga-test-product/PRD.md): Pantry List, the database-backed test product for the GA acceptance test.
 - [flow-handoff.md](flow-handoff.md): owner approves the map and tells Flo to go; the portal starts Flo in the factory.
+- [map-progress.md](map-progress.md): what is done, in progress and waiting on an approved map, and how the team signs a demo off or lets someone else.
 - [improvements.md](improvements.md): the fleet improvement tracker: what was found, what is done, and what is left, by area.
 - [ga.md](ga.md): GA intent, the GA acceptance test, working rules for reaching GA, and the remaining GA gaps.
 - [thanos-environments.md](thanos-environments.md): how Thanos gets cloud credentials and an environment per product, what he creates, CI/CD deploys, and how Tessa tests the deployed test environment (#108, #111).
 - [guided-setup.md](guided-setup.md): the guided setup and configuration flow in the Product Portal chat: each question, its structured answers, and what it saves.
 - [it/install-path.md](it/install-path.md): the one install path that puts the six fleet agents on a factory.
 - [../installer/README.md](../installer/README.md): `factory fleet install | upgrade | status`, which runs the same install.
-- Cost charges: with the optional `cost` module listed, a finished run's cost is charged to the product's `costCenter`. See `portal/src/cost/charges.ts`. Billing approval, activation and team cost approval are in `process/cost.md`.
+- Cost charges: with the optional `cost` module listed, a finished run's cost is charged to the product's `costCenter`. See `modules/cost/charges.ts`. What a run cost is recorded with or without the module, for the budgets: `portal/src/stories/`. Billing approval, activation and team cost approval are in `process/cost.md`.
 - [scale.md](scale.md): GitHub-call budget for one story start and one review round at 1 repo and at 300 repos.
 - Work happens online: [`process/work-online.md`](../process/work-online.md).
 - [../process/frontend.md](../process/frontend.md): Cody's front-end conventions, layer tags, and front-end Done checks.

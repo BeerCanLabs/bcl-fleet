@@ -10,8 +10,11 @@ import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { draftsWithOwnMaps } from './fixtures/own-maps.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
+import { saveWithProvenRepo } from './helpers/proven-repo.ts';
 import { FactorySignIn } from '../src/factory-signin.ts';
 import { agentIdIsExplicit, pickInstalledAgent } from '../src/setup/installed-agent.ts';
+import { freePort } from './helpers/free-port.ts';
+import '../../fleet/test/no-lookup.ts';
 
 type Call = { method: string; path: string; auth: string; body: unknown };
 interface FactoryOpts { agents?: unknown; listStatus?: number; expireFirstToken?: boolean }
@@ -95,13 +98,11 @@ const cookieOf = (res: Response, name: string) =>
   (res.headers.getSetCookie() ?? []).map((c) => (c.split(';')[0] ?? '')).find((c) => c.startsWith(name + '=')) ?? '';
 
 async function startPortal(factoryUrl: string) {
-  const port = await new Promise<number>((resolve) => {
-    const p = createServer();
-    p.listen(0, '127.0.0.1', () => { const n = (p.address() as AddressInfo).port; p.close(() => resolve(n)); });
-  });
+  const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
+  const registry = new InMemoryProductRegistry();
   const app = createPortal({
-    registry: new InMemoryProductRegistry(),
+    registry,
     configs: new InMemoryConfigStore(),
     apps: [],
     inspector: unconfiguredInspector,
@@ -113,7 +114,7 @@ async function startPortal(factoryUrl: string) {
     factoryUrl,
   });
   await new Promise<void>((r) => app.listen(port, '127.0.0.1', r));
-  return { app, base };
+  return { app, base, registry };
 }
 
 async function factorySignIn(base: string): Promise<string> {
@@ -130,16 +131,12 @@ async function factorySignIn(base: string): Promise<string> {
 const team = [{ id: 'user:pat.po', role: 'product_owner' }];
 const MAP = 'epic-40';
 
-async function saveProduct(base: string, cookie: string) {
-  const reg = await fetch(base + '/portal-api/products', {
-    method: 'POST', headers: { cookie, 'content-type': 'application/json' },
-    body: JSON.stringify({ name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'user:pat.po', pm: 'user:pat.po', team }),
-  });
-  return await reg.json() as { flowRun?: { state: string; failure?: string; progress: string } };
+async function saveProduct(base: string, cookie: string, registry: InMemoryProductRegistry) {
+  return saveWithProvenRepo(base, cookie, registry, { name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'user:pat.po', pm: 'user:pat.po', team });
 }
 
-async function goToFlow(base: string, cookie: string) {
-  await saveProduct(base, cookie);
+async function goToFlow(base: string, cookie: string, registry: InMemoryProductRegistry) {
+  await saveProduct(base, cookie, registry);
   const approve = await fetch(base + `/api/products/widget-shop/maps/${MAP}/approve`, {
     method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ revision: 1 }),
   });
@@ -148,12 +145,8 @@ async function goToFlow(base: string, cookie: string) {
   return await go.json() as { flow?: { state: string; failure?: string } };
 }
 
-async function submitPrd(base: string, cookie: string) {
-  const reg = await fetch(base + '/portal-api/products', {
-    method: 'POST', headers: { cookie, 'content-type': 'application/json' },
-    body: JSON.stringify({ name: 'Pantry List', repos: ['example-org/pantry-list'], techLead: 'user:pat.po', pm: 'user:pat.po', team }),
-  });
-  assert.ok(reg.status < 300, 'product registered: ' + reg.status);
+async function submitPrd(base: string, cookie: string, registry: InMemoryProductRegistry) {
+  await saveWithProvenRepo(base, cookie, registry, { name: 'Pantry List', repos: ['example-org/pantry-list'], techLead: 'user:pat.po', pm: 'user:pat.po', team });
   await fetch(base + '/ui/products/pantry-list/prd', {
     method: 'POST', headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ prd: '# Pantry List\n\nA database-backed website that lists what is in the pantry.' }), redirect: 'manual',
@@ -196,13 +189,15 @@ test('pickInstalledAgent follows the documented order', () => {
 test('Save and the owner go wake the installed Flo when the company slug is not the host label', async () => {
   await withEnv({}, async () => {
     const ff = await fakeFactory({ agents: fleet('acme') });
-    const { app, base } = await startPortal(ff.url);
+    const { app, base, registry } = await startPortal(ff.url);
     try {
       const cookie = await factorySignIn(base);
-      const out = await goToFlow(base, cookie);
+      const out = await goToFlow(base, cookie, registry);
       assert.deepEqual(wakes(ff.calls), ['acme-flow', 'acme-flow']);
       assert.notEqual(out.flow?.state, 'failed', out.flow?.failure);
-      assert.equal(lists(ff.calls).length, 2);
+      // Save and the go each find Flo; the go also finds Cody, to let Cody work in the product's repos
+      // (docs/it/install-path.md, "Cody's workspace"), and Tessa and Thanos, whose CI jobs it allows (docs/agent-ci-jobs.md).
+      assert.equal(lists(ff.calls).length, 4);
       assert.ok(lists(ff.calls).every((c) => c.auth.startsWith('tok-')), "the list is read with the signed-in person's token");
     } finally { await closeAll(app, ff.server); }
   });
@@ -211,10 +206,10 @@ test('Save and the owner go wake the installed Flo when the company slug is not 
 test('a PRD wakes the installed Archie when the company slug is not the host label', async () => {
   await withEnv({}, async () => {
     const ff = await fakeFactory({ agents: fleet('acme') });
-    const { app, base } = await startPortal(ff.url);
+    const { app, base, registry } = await startPortal(ff.url);
     try {
       const cookie = await factorySignIn(base);
-      await submitPrd(base, cookie);
+      await submitPrd(base, cookie, registry);
       assert.ok(wakes(ff.calls).includes('acme-archie'), 'woke ' + wakes(ff.calls).join(', '));
       const page = await (await fetch(base + '/ui/products/pantry-list', { headers: { cookie } })).text();
       assert.match(page, /Archie in the factory \(acme-archie\)/);
@@ -226,10 +221,10 @@ test('a PRD wakes the installed Archie when the company slug is not the host lab
 test('the host guess is kept when it is listed, even if another Flo is listed too', async () => {
   await withEnv({}, async () => {
     const ff = await fakeFactory({ agents: [...fleet('acme'), ...fleet('127')] });
-    const { app, base } = await startPortal(ff.url);
+    const { app, base, registry } = await startPortal(ff.url);
     try {
       const cookie = await factorySignIn(base);
-      await saveProduct(base, cookie);
+      await saveProduct(base, cookie, registry);
       assert.deepEqual(wakes(ff.calls), ['127-flow']);
     } finally { await closeAll(app, ff.server); }
   });
@@ -238,10 +233,10 @@ test('the host guess is kept when it is listed, even if another Flo is listed to
 test('more than one Flo and no host guess listed: nothing is woken and the failure names the candidates', async () => {
   await withEnv({}, async () => {
     const ff = await fakeFactory({ agents: [...fleet('acme'), ...fleet('beta')] });
-    const { app, base } = await startPortal(ff.url);
+    const { app, base, registry } = await startPortal(ff.url);
     try {
       const cookie = await factorySignIn(base);
-      const saved = await saveProduct(base, cookie);
+      const saved = await saveProduct(base, cookie, registry);
       assert.equal(saved.flowRun?.state, 'failed');
       assert.match(saved.flowRun?.failure ?? '', /more than one Flo \(acme-flow, beta-flow\)/);
       assert.match(saved.flowRun?.failure ?? '', /PORTAL_FLOW_AGENT_ID/);
@@ -253,10 +248,10 @@ test('more than one Flo and no host guess listed: nothing is woken and the failu
 test('more than one Archie and no host guess listed: nothing is woken and the failure names the candidates', async () => {
   await withEnv({}, async () => {
     const ff = await fakeFactory({ agents: [...fleet('acme'), ...fleet('beta')] });
-    const { app, base } = await startPortal(ff.url);
+    const { app, base, registry } = await startPortal(ff.url);
     try {
       const cookie = await factorySignIn(base);
-      await submitPrd(base, cookie);
+      await submitPrd(base, cookie, registry);
       assert.ok(!wakes(ff.calls).some((w) => w.endsWith('-archie')), 'woke ' + wakes(ff.calls).join(', '));
       const page = await (await fetch(base + '/ui/products/pantry-list', { headers: { cookie } })).text();
       assert.match(page, /more than one Archie \(acme-archie, beta-archie\)/);
@@ -267,10 +262,10 @@ test('more than one Archie and no host guess listed: nothing is woken and the fa
 test('an unreadable agent list falls back to the host guess', async () => {
   await withEnv({}, async () => {
     const ff = await fakeFactory({ agents: fleet('127'), listStatus: 403 });
-    const { app, base } = await startPortal(ff.url);
+    const { app, base, registry } = await startPortal(ff.url);
     try {
       const cookie = await factorySignIn(base);
-      const saved = await saveProduct(base, cookie);
+      const saved = await saveProduct(base, cookie, registry);
       assert.deepEqual(wakes(ff.calls), ['127-flow']);
       assert.notEqual(saved.flowRun?.state, 'failed', saved.flowRun?.failure);
     } finally { await closeAll(app, ff.server); }
@@ -280,10 +275,10 @@ test('an unreadable agent list falls back to the host guess', async () => {
 test('an explicit company slug is used as set and the agent list is not read', async () => {
   await withEnv({ PORTAL_FLEET_COMPANY: 'acme' }, async () => {
     const ff = await fakeFactory({ agents: fleet('acme') });
-    const { app, base } = await startPortal(ff.url);
+    const { app, base, registry } = await startPortal(ff.url);
     try {
       const cookie = await factorySignIn(base);
-      await submitPrd(base, cookie);
+      await submitPrd(base, cookie, registry);
       assert.ok(wakes(ff.calls).includes('acme-flow'));
       assert.ok(wakes(ff.calls).includes('acme-archie'));
       assert.equal(lists(ff.calls).length, 0);
@@ -294,10 +289,10 @@ test('an explicit company slug is used as set and the agent list is not read', a
 test('an expired factory token is refreshed by the list read, and the wake uses the refreshed token', async () => {
   await withEnv({}, async () => {
     const ff = await fakeFactory({ agents: fleet('acme'), expireFirstToken: true });
-    const { app, base } = await startPortal(ff.url);
+    const { app, base, registry } = await startPortal(ff.url);
     try {
       const cookie = await factorySignIn(base);
-      const saved = await saveProduct(base, cookie);
+      const saved = await saveProduct(base, cookie, registry);
       assert.notEqual(saved.flowRun?.state, 'failed', saved.flowRun?.failure);
       assert.deepEqual(wakes(ff.calls), ['acme-flow']);
       const wake = ff.calls.find((c) => c.method === 'POST')!;

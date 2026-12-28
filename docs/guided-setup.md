@@ -240,7 +240,8 @@ product is registered, since that environment is per product) and **Check again*
 
 ### Guided setup sets the fleet budget (map demo d9, December 23, 2026)
 
-The fleet admin picks one monthly budget for the whole fleet. The portal splits it across the six fleet agents and
+The fleet admin picks one monthly budget for the whole fleet. The portal splits it across the six fleet agents by how
+much each is expected to use (Cody most, then Rev with the jurors; none less than 5%) and
 sets each agent's monthly budget on the factory, which is the budget Chuck Finley holds each agent to. An agent stays
 held for its budget until then.
 
@@ -253,8 +254,8 @@ held for its budget until then.
    read, so an amount is never offered uncapped). No amount is typed in.
 3. **Confirm.** The portal says the amount and each agent's share before anything is set.
 4. **Set.** `POST /portal-api/fleet-budget` with `{ "monthlyUsd": <an offered amount> }` (a JSON body only; any other
-   amount is refused with the offered list). The portal splits the amount evenly in cents (the leftover cents go to
-   Cody, who writes the code) and sets each agent's monthly budget with the admin's own factory authorization
+   amount is refused with the offered list). The portal splits the amount by expected use, in cents (the leftover cents go to
+   Cody, who writes the code), and sets each agent's monthly budget with the admin's own factory authorization
    (`PUT /api/v1/budget/agents/:id`, body `{ "budgetUsd": { "perMonth": <share> } }`). The factory then moves each
    agent held for its budget to waiting for a deploy, and the portal starts that deploy
    (`POST /api/v1/registry/agents/:id/deploy`). An agent already running is not deployed again.
@@ -263,8 +264,65 @@ held for its budget until then.
    answer names who has the new share. An agent that was not deployed (the factory did not move it to waiting for a
    deploy, or its deploy was refused) is named too, and the answer is never a plain success.
 
-Code: `portal/src/setup/fleet-budget.ts`, the routes in `portal/src/server.ts`, and the step in
+Code: `portal/src/setup/fleet-budget.ts`, the expected use in `portal/src/fleet/expected-use.ts`, the routes in `portal/src/server.ts`, and the step in
 `portal/src/ui/flow-client.js`. Tests: `portal/test/fleet-budget.test.ts`, `portal/test/fleet-chat.test.ts`.
+
+### Setup shows whether a failed deploy starts Thanos
+
+The readiness list has "A failed deploy starts Thanos". It is read from the factory as the signed-in fleet admin: ready when his
+webhook is set and its secret is stored. While the secret is missing it lists the steps, which are on the factory and in the
+product's cloud; the portal never takes the value. When the webhook is not set, it says who sets it.
+
+### Setup shows whether Tessa and Thanos may start their CI jobs
+
+The readiness list has "Tessa and Thanos may start their CI jobs" as soon as a product has a repo ([agent-ci-jobs.md](agent-ci-jobs.md)). It is ready when
+both agents' policies on the factory list the job of every product, and Flo last found the two workflow files in each repository.
+
+- **The portal writes the entries itself**, with the rights of the person who added the product, when Flo has finished with it, and again with
+  the rights of whoever tells Flo to go on a map. Nobody is asked, and nobody else's rights are used. A refusal stops neither.
+- **What is missing is shown** with its exact repository, workflow and branch, also for products from before an upgrade. **Let Tessa and Thanos start
+  their CI jobs** writes all of it at once, as the signed-in admin (`POST /portal-api/agent-jobs`). The rest of each policy is kept.
+- Until Flo has named a repo's default branch, the base branch of the fleet configuration stands for it, or `main`. When she names
+  another one, the entry is replaced.
+- The factory lets one agent have 50 such entries, so one of each for 50 products. The item says when there is no room.
+
+Code: `portal/src/setup/agent-jobs.ts` and `access/agent-policy.ts`. Tests: `portal/test/agent-jobs.test.ts`.
+
+### Setup shows whether Cody can work in each product's repo
+
+The readiness list has "Cody can work in the products' repos" as soon as a product has a repo. It compares those repos with the ones
+in Cody's policy on the factory ([it/install-path.md](it/install-path.md), "Cody's workspace") and names each that is missing, with the exact
+values an admin can enter there. **Let Cody work in the products' repos** adds them with the signed-in admin's own rights on the factory
+(`POST /portal-api/cody-repos`). Adding a product, and telling Flo to go, do the same for that product's repos when the person may; when not, Flo starts all the same.
+
+### Setup shows whether stories run at the same time
+
+The readiness list has "Stories run at the same time" on a factory with teams: ready when the policies of Cody, Rev and Tessa name
+a team ([it/install-path.md](it/install-path.md), "Stories at the same time"). When one does not, it says which, and that a factory
+admin runs `factory fleet upgrade`. When the factory has chat channels that belong to a team, it says that instead, because an upgrade
+would not change it. On a factory without teams, or while one of the three is
+missing there, the item is not shown.
+
+### Setup shows each juror's model and price
+
+The readiness list has the item **Review jurors** (`jurors` in `GET /portal-api/guided-setup`, fleet admin only, on a
+portal pointed at a factory). For each juror it names the model and its price for input and output. The models are the
+ones granted to the fleet's juror helper (`<company>-juror`) that the factory still offers, in the factory's order, which is
+how Rev's juror tool takes them ([rev-flip.md](rev-flip.md)). Votes and replacements use the later ones too, so the item
+names and checks those as well.
+
+It is **not ready** when:
+
+- the helper is missing, or a juror has no model of its own;
+- a model has no price in the factory's model list, or is no economy model while the jurors' tier is `economy`. The factory
+  has no tiers, so an economy model is one whose output costs at most $2 for a million tokens, the fleet definition's
+  `fleet.models.economy_max_output_usd_per_mtok`. For the other tiers the fleet has no price rule, and nothing is checked;
+- Rev may not start the helper: its policy on the factory does not list it, or its setting `SDLC_JUROR_ID` does not name it.
+  The install sets both.
+
+It is **not checked**, never ready, when the factory does not let the portal read one of these. It is checked for the shipped
+juror count and tier; a product may set its own ([tunables.md](../process/tunables.md)). Code:
+`portal/src/setup/juror-models.ts`. Tests: `portal/test/factory-readiness.test.ts`, `portal/test/estimate-vs-recorded.test.ts`.
 
 ### The fleet's test product (intent, December 23, 2026)
 
@@ -301,7 +359,7 @@ before any product team registers a product (#197).
    them. The route's answer carries `prefill` (cloud, region and environment from the saved cloud settings) while no
    environment is recorded, and the chat's button **Answer Thanos's questions for the fleet's test product** opens the
    Thanos environment questions (`/ui/setup/product?thanos=1&product=fleet-test-product`) with cloud, region and
-   environment already filled in from the guidelines, asking only what is not in them (E5 to E8).
+   environment already filled in from the guidelines, asking only what is not in them (E5 to E9).
 7. **Readiness from the test product.** The Thanos and Tessa readiness items are checked against the fleet's test
    product, not the product teams' products, and name it:
    - no test product: "Not configured: the fleet's test product has not been created yet. Create it from the saved
@@ -350,10 +408,14 @@ never calls GitHub for it.
    dismissed on new commits, status check `test`, no force push or deletion) and reads it back. When the GitHub plan
    or permission does not allow a ruleset or the workflow, Flo's answer says so and why. A repo that already existed
    is not touched until it is proven to be the team's (below). Then it gets no workflow, and its branch is protected only if a person says yes to that. The portal records `branchProtected` on the
-   product, and the product page and the run's progress say whether the default branch is protected.
-3. **Flo's GitHub App permissions.** Flo's minimum permissions include Administration (write) and Organization
-   projects (write) on the organization, so readiness ("GitHub Apps with the permissions correct for that agent") and
-   the GitHub App guided setup creates both ask for them. They ask for Workflows (write) too, for
+   product. For existing repos nobody asked to protect, the wake holds `branchCheck` and Flo only looks
+   (`check_default_branches`). She looks again at every go on an approved map, since rules change. The product page and the run's progress always say whether the default branch is protected
+   and when Flo looked. When it is not, or nobody has confirmed it, they, and the setup chat if the run ends while it is
+   open, warn that an agent could merge its own work, and work carries on.
+3. **Flo's GitHub App permissions.** Flo's minimum permissions include Organization projects (write) on the
+   organization, so readiness ("GitHub Apps with the permissions correct for that agent") and the GitHub App guided setup
+   creates both ask for it. The app also starts with Administration (write), which Flo needs only while she sets up a
+   repo and which is then removed ([it/install-path.md](it/install-path.md#github-app-for-each-fleet-agent)). They ask for Workflows (write) too, for
    the starter workflow; an app that already exists needs it added and accepted on GitHub ([it/install-path.md](it/install-path.md)). Without Administration (write), the skill answers "Flo's
    GitHub App cannot create repos in <org>: it needs Administration (write) there."
 4. **Success only when it happened (#203).** When the factory reports Flo's run DONE, the portal reads Flo's
@@ -409,7 +471,43 @@ it, and the fleet recommends no answer and marks none.
 - **Where it holds.** The server decides, whatever the chat shows: when a brand-new product is saved, when a yes to
   protecting an existing repo is saved, and each time Flo is started again for either. A product team that may not is
   answered 403 `repo_creation_not_allowed`, with a sentence that says the company limits this and that a fleet admin can do
-  it. Nothing is saved and Flo is not woken. An existing product without a yes to protection is saved as before.
+  it. Nothing is saved and Flo is not woken. An existing product without a yes to protection is saved whatever the answer.
+
+### A repo is registered only by someone who can write to it (December 28, 2026)
+
+Naming a repo is not enough to have it. On a portal pointed at a factory, an existing product is saved without its repo, and
+the repo is registered once it is shown to be the team's. Until then the product asks for it (`reposToProve`), agents are
+not told of it, Flo is not woken to onboard it, telling Flo to go on a map is refused (409 `repo_not_registered`), and another
+product may still show that the repo is theirs.
+
+1. After **Save** the chat offers **Get a code**, the same one-time code as below.
+2. Someone who may write to the repo opens a new issue there with the code in it.
+3. **It's posted, check it** wakes Flo with the code's hash. Her tool `check_repo_access` finds the issue and asks GitHub for
+   its author's permission: write or admin counts. It reads only.
+4. Flo then onboards the product, and protects the default branch if someone said yes to that and an admin posted the code.
+5. The portal compares the code she brings back with the one it gave out, registers the repo and records who asked, which
+   GitHub login posted it, and when.
+
+When the check does not show it, the repo is not registered, and the person can check again, get a new code or choose
+**Use another repo** (`action: "other-repo"`), also while a check is stuck. A product that has another repo already can go on
+without this one (`action: "drop-repo"`). A brand-new product cannot be saved with a repo: Flo creates it.
+ A fleet admin's own product is asked the same. A proof by someone who may only
+write does not count for branch protection, which still takes an admin's. The company's answer to who may create repos does
+not matter here, because nothing is created or changed, unless the repo is to be protected as well.
+
+**What this rests on.** The portal cannot read GitHub on a factory. The code shows that Flo's answer belongs to this
+request; that its author may write to the repo is what Flo's tool found, and Flo passes that on. A Flo who was misled into
+making up an answer, and who was told the code, could register a repo wrongly, and registering a repo is what
+lets the fleet's other agents work in it, as far as their GitHub Apps are installed there. Her own tools that change a repo ask
+GitHub themselves each time. The same trust holds for a brand-new product's repo, where Flo says whether it was
+there before.
+
+The products API (`POST /api/products`) follows the same rule and answers with `repoQuestion`. Repos registered before this
+stay registered. A portal with no factory has nobody to ask, and registers a repo as it is given: use it for development only.
+Flo needs version 0.3.0 of the `onboard-product` skill; with an earlier one no existing repo can be registered until the fleet
+installer has run again.
+
+Code: `finishRepoAccess` in `portal/src/setup/factory-flow.ts`. Tests: `portal/test/repo-ownership.test.ts`.
 
 ### When a new product's repo already exists (decision, December 27, 2026)
 
@@ -446,7 +544,7 @@ portal keeps for each product and never shows. A repo with this product's mark i
 on with it. A repo with another product's mark, or only the topic `fleet-created`, is not. A product team can start Flo
 again itself after a failed run.
 
-The answers go to `POST /portal-api/products/<id>/repo`, with `action` `code`, `check`, `rename`, `retry` or `leave`. Only
+The answers go to `POST /portal-api/products/<id>/repo`, with `action` `code`, `check`, `rename`, `other-repo`, `drop-repo`, `retry` or `leave`. Only
 the product's own team may use it, never an agent, and the factory is asked again who the person is. Marks and code hashes
 are kept in `repo-ownership.json` in the portal data folder. If that file is lost, Flo treats repos from unfinished tries
 as someone else's, and the team proves them or picks another name.
@@ -571,6 +669,21 @@ The portal tests add 18 cases for this (`portal/test/factory-readiness.test.ts`)
 not that it has answered with its model, as for `factory fleet status` without `--verify`.
 
 **#148 is on `main`.** [PR #148](https://github.com/BeerCanLabs/bcl-fleet/pull/148) was merged on December 21, 2026 at 3:24 AM MST (reviewed head `a930f43`, merge commit `2cf54c1`). Since then, on `main`, a portal pointed at a factory checks the six fleet agents and Chuck Finley in the readiness list as described above.
+
+### Setup pages answer within one time limit (December 28, 2026)
+
+Fleet setup asks the factory a dozen things, and Thanos's credentials are checked with the cloud. Each has a time limit of
+its own, but one after another they could keep a page waiting for most of a minute.
+
+- **One limit.** Everything a setup page asks, from the start of the request, gets 8 seconds together: the readiness list,
+  the organization access check, the GitHub Apps list, the fleet budget and the repo check. What has not answered by then is
+  shown as not checked, and the rest as usual. Changes, such as setting the fleet budget, are never cut short.
+- **Late answers count.** A read goes on after its page has given up, and the next **Check again** takes its answer.
+- **Shared answers.** An answer from the factory is used again for 10 seconds by the same sign-in, so moving between setup
+  pages does not ask everything again. A refusal is not kept. **Check again** asks again (`Cache-Control: no-cache`), and a
+  change made through the portal drops what was read before it.
+
+Code: `portal/src/setup/shared-reads.ts`. Tests: `portal/test/fast-pages.test.ts`.
 
 ### Readiness checks each fleet agent's GitHub App from the factory (intent, December 21, 2026)
 
@@ -909,10 +1022,12 @@ After **Save** on a product (P8), once the chat has shown Flo's status for the r
 | E3 (choose) | Which region should Thanos use for <product>? | Buttons with the common regions for the chosen cloud, as in F3, plus a name field "Another region". | environment `region` |
 | E4 (choose) | What is the environment name for <product>? | Buttons: **devspace**, **dev**, **test**, **staging**, **prod**, plus a name field "Another environment name". | environment `environment` |
 | E5 | Which <AWS account / Google Cloud project> should Thanos create <product>'s infrastructure in? | A name field "AWS account ID" (12 digits) or "Google Cloud project ID", for that one name only. | environment `account` |
+| E5b (GCP) | What is the number of the Google Cloud project? Google asks for it when one of Thanos's CI jobs signs in. | A name field "Project number", or **Leave it out**. When another product already uses this project, the portal takes the number from there. | environment `projectNumber` |
 | E6 | Which credential should Thanos use for <cloud>? Only a reference is stored, never the credential itself. | Buttons for the reference forms of that cloud: AWS **Keymaster secret for Thanos**, **Default AWS credentials where Thanos runs**, **A named AWS profile**, **AWS keys in environment variables with a prefix**; GCP **Keymaster secret for Thanos**, **Default Google credentials where Thanos runs**, **A named gcloud account**, **A service account key file named by an environment variable prefix**. A choice that needs a name shows a name field for that one name: "Keymaster secret name", "AWS profile name", "gcloud account", or "Environment variable prefix". | environment `credentialRef` (`keymaster:thanos/<name>`, `aws-default`, `aws-profile:<name>`, `gcp-default`, `gcp-account:<name>`, `env:<PREFIX>`) |
 | E7 (AWS) | Which addresses may reach <product> on AWS? | A name field "Allowed addresses, separated by commas", or **I'll give them later**. No address is suggested. | environment `allowedFrom` |
 | E8 | Should the database of <product> be protected from loss? With a plain warning: protected or not, pull requests deployed to this environment run against this database, so their code can change or delete what is in it. | Buttons: **Yes, protect the data**, **No, it can be removed with its data**. No answer is suggested or marked. | environment `protectData` |
-| E9 | Recap of the environment. | Buttons: **Save environment**, **Change** for each answer, **Set up later**. | writes the environment record |
+| E9 (AWS, data protected) | Which domain name should people open for <product>? With its data protected it answers HTTPS only. | A name field "Domain name and hosted zone id, separated by a comma", or **I'll give them later**. | environment `domain`, `hostedZone` |
+| E10 | Recap of the environment. | Buttons: **Save environment**, **Change** for each answer, **Set up later**. | writes the environment record |
 
 Rules:
 
@@ -1158,7 +1273,7 @@ round 3. Where `main` at `10f0172` answered `{"deployFreeze":false}`, `[]`, 404 
 again at round 1. After the restart, the second request, size-checked and then started, answered 200 with status
 `waiting` and the reason "product is in deploy freeze; small work waits"; after the freeze was cleared, it started.
 The same held on a portal pointed at a local factory fake, with factory sign-in. The deploy freezes are kept in
-`deploy-freezes.json`, the small-work requests in `small-work.json` and the review rounds in `review-rounds.json`, all in
+`deploy-freezes.json`, the small-work requests in `small-work/<id>.json` (since December 28, 2026; `small-work.json` holds the ones from before) and the review rounds in `review-rounds.json`, all in
 the data folder. When the data folder could not be written, setting a freeze, submitting a small-work request or starting
 a review round answered 500 and nothing changed in memory. A kept file that cannot be read stops the portal at start
 with exit code 1 and one plain message naming the file, and the file is left unchanged. A portal started without a data
@@ -1863,8 +1978,22 @@ where before it answered exit 1 `approvals_file_unwritable`. After the process h
 lock it left was removed and the next portal write answered 201. The same results were seen in development sign-in
 and in factory sign-in mode, with a local factory fake.
 
-Since December 27, 2026 the running portal waits up to 3 seconds for the lock instead of 15, and answers other requests
+Since December 27, 2026 the running portal waits up to 3 seconds for the lock instead of 15, never holding up its thread (December 28), and answers other requests
 meanwhile. The grooming command-line tool still waits up to 15 seconds.
+
+## A damaged file is named, never quoted
+
+When a file the portal keeps is not valid JSON, no answer and no start-up message quotes what is in it. The JSON parser's own
+message does, and the file may hold what the person asking may not see. The file is left as it is.
+
+- Most files: HTTP 500 with the code `data_file_damaged`, naming the file without the path of the data folder, for example
+  `map-locks/shop.json` or `environments/shop/infra/test.json`. `parseDataFile` in `thanos/src/damaged-file.ts` reads them,
+  in the portal and in Thanos.
+- Grooming records and a running portal's approvals keep their own codes (`grooming_file_unreadable`,
+  `approvals_file_unreadable`).
+- A file the portal cannot start without stops the start. That message is for whoever runs the portal, and has the full path.
+
+Tests: `portal/test/damaged-file.test.ts`.
 
 ## A portal error when the data folder cannot be written or read leaves out the file path
 

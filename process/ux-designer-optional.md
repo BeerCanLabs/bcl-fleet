@@ -1,4 +1,5 @@
 <!-- rule-owner: agent -->
+<!-- rule-for: flow, ux-designer -->
 # Fleet without UX Designer unchanged
 
 The UX Designer is optional. A fleet that does not set `fleet.uxDesigner` grooms and reviews a UI story
@@ -41,6 +42,7 @@ role off and once with the live agent on. When the role is off, the grooming pat
 are skipped.
 
 ## Demo
+<!-- rule-for: none -->
 
 Run the check on the new-screen example story and a screen-changing file list:
 

@@ -1,4 +1,5 @@
 <!-- rule-owner: agent -->
+<!-- rule-for: flow, archie -->
 # Phase breakdown
 
 How a PRD or product roadmap becomes a map the product trio (tech lead, PM, UX designer) can read at a glance. AI writes the code; humans have to be able to say what is shipping.
@@ -16,14 +17,15 @@ A phase is not a calendar slot and not a time box. It is the ordering the depend
 number of phases for an epic equals the longest chain of dependent slices on its map. An epic may be one
 demonstrable chunk (one phase) or many. Phase count never comes from a calendar or an estimate.
 
-Dependent slices are a chain and must be demonstrated in order: each demo is accepted before the slice that
+Dependent slices are a chain and must be demonstrated in order: each demo is [green](phases.md#when-a-demo-is-green) before the slice that
 depends on it starts. Independent slices can be worked and demonstrated at any time without waiting. A slice does
 not wait for an unrelated slice in an earlier phase. Slices in the same phase have no dependency between them and
 may be worked in parallel, each branch on its own fleet instantiation. Before that fan-out, pin every shared
 cross-slice name in the epic map's `shared_contract` ([epic-map.md](epic-map.md#parallel-build-naming-consistency)).
-The phase stays the grouping and the demo unit: each slice is one demo the product owner accepts.
+The phase stays the grouping and the demo unit: each slice is one demo.
 
 ## Initiative
+<!-- rule-for: archie -->
 
 The hierarchy is Initiative, then Epics, then Slices and their Demos. Phases are the order the dependencies force, never sprints.
 
@@ -50,7 +52,7 @@ An Initiative Map is informational only and has no approval gate. Only the neste
 5. **Rev reviews the epic, then the product team approves the map.** The review is the same two-pass round as a
    story pull request. Until the review is clean and the team approves, none of the epic's stories can be planned
    into a phase.
-6. **Each phase runs** ([phases.md](phases.md)): the owner starts it, Flo plans the slices whose dependencies are already accepted, the work runs, and each slice is demoed and accepted. A later slice does not wait for unrelated slices in an earlier phase.
+6. **Each phase runs** ([phases.md](phases.md)): the owner starts it, Flo plans the slices whose needed demos are already green, the work runs, and each slice's demo turns green. A later slice does not wait for unrelated slices in an earlier phase.
 7. **Human checkpoint.** At every phase demo, product leadership sees what is working and decides whether delivery is on track.
 
 Output: the epic map. Each node is one slice and one demo, labelled with something someone can see, not the technical
@@ -63,8 +65,8 @@ not time boxes. They are the ordering the dependency graph forces. A slice with 
 other slice is in phase `1 + the latest phase among its dependencies`. That derivation is the longest chain. An
 epic may be one demonstrable chunk (one phase) or many. The count never comes from a calendar or an estimate.
 
-Dependent slices are demonstrated in order. A slice starts only once every slice it depends on has been demoed and
-accepted. Independent slices can be worked and demonstrated at any time without waiting. A slice does not wait for
+Dependent slices are demonstrated in order. A slice starts only once every demo it needs is
+green. Independent slices can be worked and demonstrated at any time without waiting. A slice does not wait for
 an unrelated slice in an earlier phase. The phase stays the grouping and the demo unit.
 
 ## Time box is optional
@@ -72,7 +74,7 @@ an unrelated slice in an earlier phase. The phase stays the grouping and the dem
 `phase.duration_hours` has no default. It is unset unless the product owner sets a time box for that phase at
 phase start, recorded on the phase issue. The range, when a number is set, lives in [tunables.md](tunables.md) and
 `portal/src/config/schema.ts` (that table wins). Code must not hard-code a duration. When the value is unset, the
-phase runs until its slices are demoed and accepted. Story estimates may be summed for the owner, and work is not
+phase runs until its demos are green. Story estimates may be summed for the owner, and work is not
 refused, trimmed, or split to fit a clock. When the owner sets a time box, planning accepts only stories expected
 to finish inside it. Spend caps use `phase.budget_usd` and `phase.budget_warn_pct` the same way as before (a cap
 only when the product sets one).

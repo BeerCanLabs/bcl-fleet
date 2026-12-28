@@ -2,7 +2,9 @@
 // Prices come from the factory model list. There is no hard-coded default model or price table.
 
 import { assertNoSecrets } from '../../portal/src/secrets/detect.ts';
+import { PASSES_PER_STORY } from '../../portal/src/fleet/expected-use.ts';
 import { costModuleOn, type ProductLookup } from './charges.ts';
+import { costOf, expectedTokens, validPrice } from './usage.ts';
 import {
   FactorySourceError,
   type FactoryCatalogPrice,
@@ -10,25 +12,13 @@ import {
   type RoleAgents,
 } from './factory.ts';
 
-/** Measured per-pass token baseline. These are usage counts, not model or price defaults. */
-export const TOKEN_BASELINE = Object.freeze({
-  chiefArchitect: Object.freeze({ input: 1_200_000, output: 110_000 }),
-  finops: Object.freeze({ input: 15_000, output: 1_500 }),
-  conductor: Object.freeze({ input: 12_000, output: 1_200 }),
-  coder: Object.freeze({ input: 380_000, output: 16_000 }),
-  reviewer: Object.freeze({ input: 190_000, output: 6_000 }),
-  juror: Object.freeze({ input: 95_000, output: 2_500 }),
-  opsLeader: Object.freeze({ input: 950_000, output: 60_000 }),
-});
-
-export const PASSES_PER_STORY = 2.5;
+export { TOKEN_BASELINE } from './usage.ts';
+export { PASSES_PER_STORY };
 export const P90_PASSES_PER_STORY = 3.0;
 export const P90_BUFFER = 1.15;
 export const INFRA_USD_PER_STORY = 0.14;
 export const INFRA_USD_PER_DEPLOY_POINT = 0.20;
 export const DEFAULT_JUROR_COUNT = 3;
-/** A review round runs the jury twice: reviewers, then as many new voters on the merged findings (docs/rev-flip.md). */
-export const JURY_PASSES_PER_ROUND = 2;
 
 const ROLE_LABELS: Record<string, string> = Object.freeze({
   chiefArchitect: 'Chief Architect',
@@ -36,6 +26,7 @@ const ROLE_LABELS: Record<string, string> = Object.freeze({
   conductor: 'Conductor',
   coder: 'Coder',
   reviewer: 'PR Reviewer',
+  qa: 'QA Engineer',
   opsLeader: 'Ops Leader',
 });
 
@@ -48,6 +39,8 @@ export interface EstimateSourceNote {
   ledgerSource: string;
   inputPerMTok: number;
   outputPerMTok: number;
+  /** Absent when the factory names no price for cached input; it is then priced as plain input. */
+  cachedInputPerMTok?: number;
   priceSource: string;
 }
 
@@ -55,7 +48,11 @@ export interface EstimateRoleRow {
   role: string;
   agentId: string;
   model: string;
+  /** Runs this estimate counts. A juror's are its reviews and its votes. */
+  runs: number;
+  /** All input, the cached part included. */
   input_tokens: number;
+  cached_input_tokens: number;
   output_tokens: number;
   cost_usd: number;
   sources: EstimateSourceNote;
@@ -64,6 +61,8 @@ export interface EstimateRoleRow {
 export interface CostEstimate {
   estimateId: string;
   productId: string;
+  /** The phase issue's number, when the estimate was asked for one phase. */
+  phase?: number;
   stories: number;
   deployPoints: number;
   jurorCount: number;
@@ -92,6 +91,8 @@ export class EstimateError extends Error {
 export interface EstimateStore {
   put(estimate: CostEstimate): Promise<CostEstimate>;
   latest(productId: string): Promise<CostEstimate | null>;
+  /** The latest estimate made for that phase, else the product's latest. */
+  latestFor(productId: string, phase: number): Promise<CostEstimate | null>;
   get(estimateId: string): Promise<CostEstimate | null>;
 }
 
@@ -114,6 +115,11 @@ export class InMemoryEstimateStore implements EstimateStore {
     return found ? structuredClone(found) : null;
   }
 
+  async latestFor(productId: string, phase: number): Promise<CostEstimate | null> {
+    const own = [...this.byId.values()].filter((e) => e.productId === productId && e.phase === phase).at(-1);
+    return own ? structuredClone(own) : this.latest(productId);
+  }
+
   async get(estimateId: string): Promise<CostEstimate | null> {
     const found = this.byId.get(estimateId);
     return found ? structuredClone(found) : null;
@@ -132,7 +138,6 @@ export interface EstimateDeps {
 
 const roundN = (val: number, digits: number) =>
   Number((Math.floor(val * (10 ** digits) + 0.5 + 1e-9) / (10 ** digits)).toFixed(digits));
-const roundInt = (val: number) => Math.floor(val + 0.5 + 1e-9);
 
 function catalogMap(entries: FactoryCatalogPrice[]): Map<string, FactoryCatalogPrice> {
   return new Map(entries.map((e) => [e.name, e]));
@@ -140,11 +145,7 @@ function catalogMap(entries: FactoryCatalogPrice[]): Map<string, FactoryCatalogP
 
 function priceFor(catalog: Map<string, FactoryCatalogPrice>, model: string, role: string): FactoryCatalogPrice {
   const entry = catalog.get(model);
-  if (
-    !entry
-    || typeof entry.inputPerMTok !== 'number' || !Number.isFinite(entry.inputPerMTok) || entry.inputPerMTok < 0
-    || typeof entry.outputPerMTok !== 'number' || !Number.isFinite(entry.outputPerMTok) || entry.outputPerMTok < 0
-  ) {
+  if (!entry || !validPrice(entry)) {
     throw new EstimateError(
       'model_unpriced',
       [`model ${model} has no price in the factory model list (role ${role})`],
@@ -177,22 +178,26 @@ async function resolveRoleModel(
     ? (ledgerModel === model
       ? `factory ledger confirms ${agentId} last ran ${ledgerModel}`
       : `factory ledger last billed ${agentId} on ${ledgerModel}; estimate uses live factory configuration ${model}`)
-    : `factory ledger has no model sighting for ${agentId}`;
+    : ledgerModel === undefined ? 'the factory ledger was not asked' : `factory ledger has no model sighting for ${agentId}`;
   return {
     role,
     agentId,
     model,
     modelSource: `live factory configuration for agent ${agentId}`,
-    ledgerModel,
+    ledgerModel: ledgerModel ?? null,
     ledgerSource,
-    inputPerMTok: price.inputPerMTok,
-    outputPerMTok: price.outputPerMTok,
-    priceSource: `factory model list for ${model}`,
+    ...priceNote(price),
   };
 }
 
-function rowCost(tokensIn: number, tokensOut: number, price: FactoryCatalogPrice): number {
-  return (tokensIn * price.inputPerMTok + tokensOut * price.outputPerMTok) / 1_000_000;
+function priceNote(price: FactoryCatalogPrice): Pick<EstimateSourceNote, 'inputPerMTok' | 'outputPerMTok' | 'cachedInputPerMTok' | 'priceSource'> {
+  const { inputPerMTok, outputPerMTok, cachedInputPerMTok } = price;
+  return {
+    inputPerMTok, outputPerMTok,
+    ...(cachedInputPerMTok == null
+      ? { priceSource: `factory model list for ${price.name}; it names no price for cached input, so cached input is priced as plain input` }
+      : { cachedInputPerMTok, priceSource: `factory model list for ${price.name}` }),
+  };
 }
 
 /**
@@ -200,7 +205,7 @@ function rowCost(tokensIn: number, tokensOut: number, price: FactoryCatalogPrice
  * Prices come from the factory model list. A model with no price fails and names the model.
  */
 export async function askFinleyEstimate(
-  input: { productId: string; stories: number; deployPoints?: number; jurorCount?: number },
+  input: { productId: string; stories: number; deployPoints?: number; jurorCount?: number; phase?: number },
   deps: EstimateDeps,
 ): Promise<CostEstimate> {
   assertNoSecrets(input);
@@ -214,6 +219,9 @@ export async function askFinleyEstimate(
   const deployPoints = input.deployPoints ?? 0;
   if (!Number.isInteger(deployPoints) || deployPoints < 0) {
     throw new EstimateError('estimate_invalid', ['deployPoints must be a non-negative integer']);
+  }
+  if (input.phase !== undefined && (!Number.isSafeInteger(input.phase) || input.phase < 1)) {
+    throw new EstimateError('estimate_invalid', ['phase must be the number of the phase issue']);
   }
   const jurorCount = input.jurorCount ?? DEFAULT_JUROR_COUNT;
   if (!Number.isInteger(jurorCount) || jurorCount < 0 || jurorCount > 5) {
@@ -240,7 +248,9 @@ export async function askFinleyEstimate(
     ['conductor', roles.conductor],
     ['coder', roles.coder],
     ['reviewer', roles.reviewer],
+    ['qa', roles.qa ?? ''],
   ];
+  if (!roles.qa) throw new EstimateError('role_agents_required', ['qa agent id is required, so Tessa\'s runs are priced too']);
   if (deployPoints > 0) {
     if (!roles.opsLeader) {
       throw new EstimateError('role_agents_required', ['opsLeader agent id is required when deployPoints > 0']);
@@ -268,50 +278,32 @@ export async function askFinleyEstimate(
         agentId: helperId,
         model,
         modelSource: `juror models Rev picks from (agent ${roles.reviewer})`,
-        ledgerModel: await deps.factory.latestLedgerModel(helperId),
+        ledgerModel: await deps.factory.latestLedgerModel(helperId) ?? null,
         ledgerSource: `juror grant for reviewer ${roles.reviewer}`,
-        inputPerMTok: price.inputPerMTok,
-        outputPerMTok: price.outputPerMTok,
-        priceSource: `factory model list for ${model}`,
+        ...priceNote(price),
       });
     }
   }
 
-  const storyPasses = input.stories * PASSES_PER_STORY;
-  const juryPasses = input.stories * Math.max(0, PASSES_PER_STORY - 1) * JURY_PASSES_PER_ROUND;
-  const p90StoryPasses = input.stories * Math.max(PASSES_PER_STORY, P90_PASSES_PER_STORY);
-  const p90JuryPasses = input.stories * Math.max(0, Math.max(PASSES_PER_STORY, P90_PASSES_PER_STORY) - 1) * JURY_PASSES_PER_ROUND;
-
-  const tokensFor = (role: string, expected: boolean): { input: number; output: number } => {
-    const passes = expected ? storyPasses : p90StoryPasses;
-    const jury = expected ? juryPasses : p90JuryPasses;
-    if (role === 'chiefArchitect') return TOKEN_BASELINE.chiefArchitect;
-    if (role === 'finops') return TOKEN_BASELINE.finops;
-    if (role === 'conductor') return { input: passes * TOKEN_BASELINE.conductor.input, output: passes * TOKEN_BASELINE.conductor.output };
-    if (role === 'coder') return { input: passes * TOKEN_BASELINE.coder.input, output: passes * TOKEN_BASELINE.coder.output };
-    if (role === 'reviewer') return { input: passes * TOKEN_BASELINE.reviewer.input, output: passes * TOKEN_BASELINE.reviewer.output };
-    if (role.startsWith('juror-')) return { input: jury * TOKEN_BASELINE.juror.input, output: jury * TOKEN_BASELINE.juror.output };
-    if (role === 'opsLeader') return { input: deployPoints * TOKEN_BASELINE.opsLeader.input, output: deployPoints * TOKEN_BASELINE.opsLeader.output };
-    throw new EstimateError('estimate_invalid', [`unknown role ${role}`]);
-  };
+  const plan = { stories: input.stories, passes: PASSES_PER_STORY, deployPoints };
+  const p90Plan = { ...plan, passes: Math.max(PASSES_PER_STORY, P90_PASSES_PER_STORY) };
 
   let rawModelCost = 0;
   let rawP90ModelCost = 0;
   const roleRows: EstimateRoleRow[] = resolved.map((src) => {
-    const price = { name: src.model, inputPerMTok: src.inputPerMTok, outputPerMTok: src.outputPerMTok, subscription: false };
-    const expected = tokensFor(src.role, true);
-    const p90 = tokensFor(src.role, false);
-    const input_tokens = roundInt(expected.input);
-    const output_tokens = roundInt(expected.output);
-    rawModelCost += rowCost(input_tokens, output_tokens, price);
-    rawP90ModelCost += rowCost(roundInt(p90.input), roundInt(p90.output), price);
+    const expected = expectedTokens(src.role, plan);
+    const cost = costOf(expected, src);
+    rawModelCost += cost;
+    rawP90ModelCost += costOf(expectedTokens(src.role, p90Plan), src);
     return {
       role: src.role,
       agentId: src.agentId,
       model: src.model,
-      input_tokens,
-      output_tokens,
-      cost_usd: roundN(rowCost(input_tokens, output_tokens, price), 4),
+      runs: expected.runs,
+      input_tokens: expected.input,
+      cached_input_tokens: expected.cachedInput,
+      output_tokens: expected.output,
+      cost_usd: roundN(cost, 4),
       sources: src,
     };
   });
@@ -326,6 +318,7 @@ export async function askFinleyEstimate(
   const estimate: CostEstimate = {
     estimateId: (deps.nextId ?? (() => `est-${Date.now()}`))(),
     productId: product.productId,
+    ...(input.phase !== undefined ? { phase: input.phase } : {}),
     stories: input.stories,
     deployPoints,
     jurorCount,
@@ -347,13 +340,13 @@ export function renderEstimateMarkdown(estimate: CostEstimate): string {
     '',
     `**Summary:** ${estimate.summary}`,
     '',
-    '| Role | Agent | Model | Model source | Price source | Cost (USD) |',
-    '|---|---|---|---|---|---:|',
+    '| Role | Agent | Model | Runs | Model source | Price source | Cost (USD) |',
+    '|---|---|---|---:|---|---|---:|',
   ];
   for (const row of estimate.roles) {
     const label = ROLE_LABELS[row.role] ?? row.role;
     lines.push(
-      `| ${label} | \`${row.agentId}\` | \`${row.model}\` | ${row.sources.modelSource}; ${row.sources.ledgerSource} | ${row.sources.priceSource} ($${row.sources.inputPerMTok} / $${row.sources.outputPerMTok} per MTok) | $${row.cost_usd.toFixed(4)} |`,
+      `| ${label} | \`${row.agentId}\` | \`${row.model}\` | ${row.runs} | ${row.sources.modelSource}; ${row.sources.ledgerSource} | ${row.sources.priceSource} ($${row.sources.inputPerMTok}${row.sources.cachedInputPerMTok === undefined ? '' : ` / $${row.sources.cachedInputPerMTok} cached`} / $${row.sources.outputPerMTok} per MTok) | $${row.cost_usd.toFixed(4)} |`,
     );
   }
   lines.push(

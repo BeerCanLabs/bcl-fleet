@@ -10,6 +10,7 @@ import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { FactorySignIn } from '../src/factory-signin.ts';
+import { freePort } from './helpers/free-port.ts';
 
 const ROLES = ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'];
 type Row = Record<string, unknown>;
@@ -21,7 +22,19 @@ interface Opts {
   listBody?: unknown;
   catalogStatus?: number;
   catalog?: Row[];
-  models?: Record<string, { status?: number; currentModel?: string | null; policyModel?: string }>;
+  /** The factory's helper list; by default it has the fleet's juror helper with no model. */
+  helpers?: unknown;
+  helpersStatus?: number;
+  /** Rev's policy; by default as the install sets it. */
+  revPolicy?: Record<string, unknown>;
+  revPolicyStatus?: number;
+  /** GET /agents/:id/action-grants by agent; a factory without approved actions answers 404. A number is a status. */
+  actionGrants?: Record<string, unknown>;
+  /** Teams in the policies, by agent. Absent: a factory without teams. A number: how the list of teams answers. */
+  teams?: Record<string, string[]>;
+  teamsStatus?: number;
+  teamList?: unknown[];
+  models?: Record<string, { status?: number; currentModel?: string | null; policyModel?: string; allowed?: string[] }>;
 }
 
 async function fakeFactory(opts: Opts = {}) {
@@ -71,6 +84,7 @@ async function fakeFactory(opts: Opts = {}) {
       const finley = opts.finley === undefined ? { id: 'finley', name: 'Chuck Finley', houseStaff: true, state: 'SLEEPING' } : opts.finley;
       return json(200, [...(opts.agents ?? ROLES.map((r) => ({ id: `${company}-${r}`, state: 'SLEEPING' }))), ...(finley ? [finley] : [])]);
     }
+    if (url.pathname === '/api/v1/registry/subagents') return json(opts.helpersStatus ?? 200, opts.helpers ?? [{ id: `${company}-juror`, approvedModels: [] }]);
     if (url.pathname === '/api/v1/models') {
       if (opts.catalogStatus && opts.catalogStatus !== 200) return json(opts.catalogStatus, { error: 'refused' });
       return json(200, { items: opts.catalog ?? [{ id: 'model-economy', approved: true }, { id: 'model-old', approved: false }] });
@@ -80,13 +94,20 @@ async function fakeFactory(opts: Opts = {}) {
       const o = opts.models?.[decodeURIComponent(m[1]!)];
       if (o?.status) return json(o.status, { error: 'refused' });
       const cur = o && 'currentModel' in o ? o.currentModel : 'model-economy';
-      return json(200, { ...(cur ? { currentModel: cur } : {}), models: [] });
+      return json(200, { ...(cur ? { currentModel: cur } : {}), models: o?.allowed ?? [] });
     }
     m = /^\/api\/v1\/agents\/([^/]+)\/policy$/.exec(url.pathname);
     if (m && req.method === 'GET') {
-      const o = opts.models?.[decodeURIComponent(m[1]!)];
+      const id = decodeURIComponent(m[1]!);
+      const o = opts.models?.[id];
+      if (opts.teams?.[id]) return json(200, { teams: opts.teams[id] });
+      if (id === `${company}-rev`) return json(opts.revPolicyStatus ?? 200, opts.revPolicy ?? { subagents: [`${company}-juror`], env: { SDLC_JUROR_ID: `${company}-juror` }, ...(o?.policyModel ? { currentModel: o.policyModel } : {}) });
       return json(200, o?.policyModel ? { currentModel: o.policyModel } : {});
     }
+    if (url.pathname === '/api/v1/teams' && opts.teams) return json(opts.teamsStatus ?? 200, { teams: opts.teamList ?? [] });
+    m = /^\/api\/v1\/agents\/([^/]+)\/action-grants$/.exec(url.pathname);
+    const grants = m && req.method === 'GET' ? opts.actionGrants?.[decodeURIComponent(m[1]!)] : undefined;
+    if (grants !== undefined) return typeof grants === 'number' ? json(grants, { error: 'refused' }) : json(200, grants);
     return json(404, { error: 'not_found' });
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -97,10 +118,7 @@ const cookieOf = (res: Response, name: string) =>
   (res.headers.getSetCookie() ?? []).map((c) => (c.split(';')[0] ?? '')).find((c) => c.startsWith(name + '=')) ?? '';
 
 async function startPortal(factoryUrl: string | undefined, admin = true) {
-  const port = await new Promise<number>((resolve) => {
-    const p = createServer();
-    p.listen(0, '127.0.0.1', () => { const x = (p.address() as AddressInfo).port; p.close(() => resolve(x)); });
-  });
+  const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const app = createPortal({
     registry: new InMemoryProductRegistry(),
@@ -167,7 +185,9 @@ test('all six agents SLEEPING with an approved model, and Finley house staff: bo
     assert.equal(r.items.agents!.state, 'ready', r.items.agents!.detail);
     assert.match(r.items.agents!.detail, /all six fleet agents/);
     assert.equal(r.items.finley!.state, 'ready', r.items.finley!.detail);
-    assert.equal(calls.filter((c) => c.path === '/api/v1/registry/agents').length, 1);
+    for (const path of ['/api/v1/registry/agents', '/api/v1/models', '/api/v1/agents/' + r.items.agents!.detail.match(/Rev (\S+?)[,)]/)![1] + '/models']) {
+      assert.equal(calls.filter((c) => c.path === path).length, 1, path);
+    }
   });
 });
 
@@ -335,4 +355,117 @@ test('with no factory configured, both items stay Not checked yet', async () => 
     assert.match(r.items.agents!.detail, /Not checked yet/);
     assert.equal(r.items.finley!.state, 'not-checked');
   } finally { await close(app); }
+});
+
+test('the setup data tells the fleet admin that run costs are not read from the factory', async () => {
+  await run({}, (r) => {
+    assert.equal(r.items['run-costs']!.state, 'not-ready');
+    assert.match(r.items['run-costs']!.detail, /PORTAL_FACTORY_SERVICE_TOKEN_FILE/);
+  }, { PORTAL_FLEET_COMPANY: 'acme' });
+});
+
+test('the setup data says whether a failed deploy can start Thanos', async () => {
+  // This factory gives no settings, so nothing is claimed; what each answer means is in installer/test/deploy-hook.test.ts.
+  await run({}, (r) => {
+    const item = r.items['deploy-hook']!;
+    assert.equal(item.state, 'not-checked', item.detail);
+    assert.match(item.detail, /the settings of acme-thanos could not be read from the factory/);
+  }, { PORTAL_FLEET_COMPANY: 'acme' });
+});
+
+test('the setup data says when stories cannot run at the same time; on a factory without teams it says nothing', async () => {
+  const of = (...ids: string[]) => Object.fromEntries(ids.map((id) => [id, ['acme-fleet']]));
+  await run({ teams: of('acme-cody', 'acme-rev', 'acme-tessa') }, (r) => assert.equal(r.items['side-by-side']!.state, 'ready', r.items['side-by-side']!.detail));
+  for (const teamsStatus of [200, 403]) {
+    await run({ teams: of('acme-rev', 'acme-tessa'), teamsStatus }, (r) => {
+      assert.equal(r.items['side-by-side']!.state, 'not-ready');
+      assert.match(r.items['side-by-side']!.detail, /^Not ready: acme-cody does one job at a time\. A factory admin runs factory fleet upgrade, which sets it\. .*Nothing else changes\.$/);
+    });
+  }
+  await run({ teams: { 'acme-rev': ['x'] }, teamList: [{ id: 'payments', channels: ['discord:1'] }] }, (r) => {
+    assert.equal(r.items['side-by-side']!.state, 'not-ready');
+    assert.match(r.items['side-by-side']!.detail, /chat channels that belong to a team \(payments\), and there acme-cody, acme-tessa would no longer answer/);
+    assert.doesNotMatch(r.items['side-by-side']!.detail, /runs factory fleet upgrade/, 'an upgrade would not change it');
+  });
+  await run({}, (r) => assert.equal(r.items['side-by-side'], undefined));
+});
+
+test('the setup data has each juror\'s model and price, and says when Rev may not start them', async () => {
+  const prices = { 'eco-a': [0.1, 0.5], 'eco-b': [0.2, 0.8], 'eco-c': [0.3, 1.2], 'eco-d': [0.4, 1.6], big: [3, 9] } as const;
+  const catalog: NonNullable<Opts['catalog']> = [{ name: 'model-economy' }, ...Object.entries(prices).map(([name, [inputPerMTok, outputPerMTok]]) => ({ name, provider: 'p', id: `p/${name}`, price: { inputPerMTok, outputPerMTok } }))];
+  const helpers = (...approvedModels: string[]) => [{ id: 'other-juror', approvedModels: ['eco-c'] }, { id: 'acme-juror', approvedModels }];
+  const three = helpers('eco-a', 'eco-b', 'eco-c');
+  const env = { PORTAL_FLEET_COMPANY: 'acme' };
+  const jurors = async (opts: Opts, check: (item: Item & { jurors?: unknown[] }) => void, e: Record<string, string> = env) => run({ catalog, ...opts }, (r) => check(r.items.jurors!), e);
+  const is = (state: string, detail: RegExp) => (item: Item) => { assert.equal(item.state, state, item.detail); assert.match(item.detail, detail); };
+
+  await jurors({ helpers: three }, (item) => {
+    is('ready', /Juror 2: eco-b, \$0\.2 in and \$0\.8 out for a million tokens/)(item);
+    assert.deepEqual(item.jurors, ['eco-a', 'eco-b', 'eco-c'].map((model, i) => ({ juror: `juror-${i + 1}`, model, inputPerMTok: prices[model as 'eco-a'][0], outputPerMTok: prices[model as 'eco-a'][1] })));
+  });
+  // The helper goes with the Rev that was found, also when no company is set.
+  await jurors({ helpers: three }, is('ready', /Juror 1: eco-a/), {});
+  await jurors({ helpers: helpers('eco-a') }, is('not-ready', /Juror 3: the juror helper has no other model for it that the factory offers/));
+  await jurors({ helpers: [{ id: 'acme-juror' }] }, is('not-ready', /Juror 1: the juror helper has no model for it/));
+  // Votes take the models from the end, so a fourth one counts too.
+  await jurors({ helpers: helpers('eco-a', 'eco-b', 'eco-c', 'eco-d') }, (item) => {
+    is('ready', /Votes and replacements also use: eco-d, \$0\.4 in and \$1\.6 out/)(item);
+    assert.equal(item.jurors!.length, 3);
+  });
+  await jurors({ helpers: helpers('big', 'eco-a', 'eco-b', 'eco-c') }, is('not-ready', /Juror 1: big, .*it is not an economy model/));
+
+  // A person's own subscription under a granted name is nothing a helper may use, though an admin sees it in the list.
+  const own = catalog.map((m) => ((m as { name: string }).name === 'eco-c' ? { ...(m as object), credentialMode: 'subscription', scope: 'personal' } : m)) as typeof catalog;
+  await jurors({ catalog: own, helpers: three }, is('not-ready', /Juror 3: the juror helper has no other model for it/));
+
+  // The models are fine, but Rev may not start the helper, or would not find it.
+  await jurors({ helpers: three, revPolicy: { subagents: ['other-juror'], env: { SDLC_JUROR_ID: 'acme-juror' } } }, is('not-ready', /Rev \(acme-rev\) may not start acme-juror: its policy does not list it/));
+  await jurors({ helpers: three, revPolicy: { currentModel: 'model-economy' } }, is('not-ready', /may not start acme-juror.*SDLC_JUROR_ID does not name acme-juror/));
+  await jurors({ helpers: three, revPolicy: { subagents: ['acme-juror'], env: {} } }, is('not-ready', /SDLC_JUROR_ID does not name acme-juror/));
+  await jurors({ helpers: three, revPolicyStatus: 403 }, is('not-checked', /Rev's policy could not be read, so it is not known whether Rev may start its jurors.*Juror 1: eco-a/));
+
+  await jurors({ helpersStatus: 403 }, is('not-checked', /^Not checked: the factory's helper list could not be read/));
+  await jurors({ helpers: [] }, is('not-ready', /^Not ready: the juror helper acme-juror is not on the factory/));
+  await jurors({ catalogStatus: 500 }, is('not-checked', /^Not checked: the factory's model list could not be read/));
+});
+
+test('an agent with actions nobody approved is not Ready, and the person who can approve them is named', async () => {
+  const view = (actions: Array<[string, string, boolean]>, over = {}) => ({ applies: true, systems: [{ system: 'github', allowed: true, actions: actions.map(([method, path, approved]) => ({ id: path, method, path, approved, hold: false })), ...over }] });
+  const fine = view([['GET', '/repos/{owner}/{repo}', true]]);
+  const all = (over: Record<string, unknown>) => ({ ...Object.fromEntries(ROLES.map((r) => [`acme-${r}`, fine])), ...over });
+  await run({ actionGrants: all({}) }, (r) => assert.equal(r.items.agents!.state, 'ready', r.items.agents!.detail));
+  await run({ actionGrants: all({ 'acme-cody': view([['GET', '/repos/{owner}/{repo}', true], ['POST', '/repos/{owner}/{repo}/pulls', false]]), 'acme-rev': view([]) }) }, (r) => {
+    assert.equal(r.items.agents!.state, 'not-ready', r.items.agents!.detail);
+    assert.match(r.items.agents!.detail, /Cody \(acme-cody\) attention: 1 action on github waits for approval, and the factory refuses it until then \(POST \/repos\/\{owner\}\/\{repo\}\/pulls\)/);
+    assert.match(r.items.agents!.detail, /Rev \(acme-rev\) attention: the factory refuses everything it does on github, reading included/);
+    assert.match(r.items.agents!.detail, /A factory admin who may set policy/);
+  });
+  // A system its policy does not allow is not asked for, and an answer that was refused is not a yes.
+  await run({ actionGrants: all({ 'acme-cody': view([['POST', '/x', false]], { allowed: false }) }) }, (r) => assert.equal(r.items.agents!.state, 'ready', r.items.agents!.detail));
+  await run({ actionGrants: all({ 'acme-cody': 403 }) }, (r) => {
+    assert.equal(r.items.agents!.state, 'not-checked', r.items.agents!.detail);
+    assert.match(r.items.agents!.detail, /could not read which of its actions are approved \(HTTP 403\)/);
+  });
+});
+
+test('what agents cannot do on a factory yet is said for each of them, and does not make another item wait', async () => {
+  await run({}, (r) => {
+    const work = r.items['agent-work']!;
+    assert.equal(work.state, 'not-ready');
+    assert.match(work.detail, /Cody cannot build, test or push code, or open a pull request; Tessa and Thanos have no tool yet for comments, statuses or tickets/);
+    assert.match(work.detail, /Building waits for a factory feature, a workspace for coding agents/);
+    assert.equal(r.items.agents!.state, 'ready', 'what works is not held back');
+    assert.equal(r.items.chat, undefined, 'no chat was chosen that does not work');
+  });
+  // When the factory cannot list its agents, nothing else is known, and this still is.
+  await run({ listStatus: 500 }, (r) => assert.equal(r.items['agent-work']!.state, 'not-ready'));
+});
+
+test('a team that chose Slack or Teams is told that no agent answers there yet; Discord is not mentioned', async () => {
+  const policy = (routes: string[]) => ({ routes, subagents: ['acme-juror'], env: { SDLC_JUROR_ID: 'acme-juror' } });
+  await run({ revPolicy: policy(['github', 'models', 'discord', 'slack', 'teams']) }, (r) => {
+    assert.equal(r.items.chat!.state, 'not-ready');
+    assert.match(r.items.chat!.detail, /Slack and Microsoft Teams are not available yet: no fleet agent reads or answers there\. Your team's choice is kept/);
+  });
+  await run({ revPolicy: policy(['github', 'models', 'discord']) }, (r) => assert.equal(r.items.chat, undefined));
 });

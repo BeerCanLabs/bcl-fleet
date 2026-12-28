@@ -4,6 +4,9 @@
 
 import type { FactoryGrant, SessionStore } from '../session.ts';
 
+/** An object to read fields from; anything else reads as empty. */
+export const rec = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {});
+
 export interface FactoryAnswer { status: number; body: unknown }
 /** No answer. `sent: false` means the factory certainly never received the request. */
 export interface NoFactoryAnswer { status: 0; sent: boolean }

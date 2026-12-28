@@ -1,4 +1,5 @@
-"""The gate on a qa-result (process/qa-contract.md): pass moves the story to review, fail sends it back to Cody.
+"""The gate on a qa-result (process/qa-contract.md): pass moves the story to review, fail sends it back to Cody, or
+stops the story when that was its last attempt (process/review-loop.md).
 
 Python twin of portal/src/qa/result.ts and gate.ts, with the schema validator of portal/src/dor/jsonschema.ts and the
 secret shapes of portal/src/secrets/detect.ts. Both run the cases in tests/fixtures/qa_gate.json.
@@ -9,6 +10,7 @@ import json
 import re
 from pathlib import Path
 
+import fleet_attempts
 from fleet_github import read_pull
 from fleet_markers import is_int
 
@@ -103,25 +105,44 @@ def check(result) -> list[str]:
     return errors
 
 
-def decide(result, current_head: str | None, counts: bool | None = None) -> dict:
+def decide(result, current_head: str | None, attempts: dict | None = None) -> dict:
+    """What follows from a result. `attempts` is the story's count of failed attempts, a failure of this result included."""
     errors = check(result)
     if errors:
         return {"action": "hold", "reason": "qa_result_invalid", "errors": errors}
     if current_head and current_head != result["head_sha"]:
         return {"action": "hold", "reason": "qa_result_stale", "errors": [f"head_sha {result['head_sha']} is not the current head {current_head}"]}
     about = {k: result[k] for k in ("story", "repo", "pr", "head_sha")}
+    stopped = bool(attempts and attempts["stopped"])
     if result["overall"] == "pass":
-        return {"action": "move-to-review", **about}
+        return {"action": "hold", "reason": "story_stopped", "errors": [attempts["why"]]} if stopped else {"action": "move-to-review", **about}
     failing = [{k: c[k] for k in ("id", "criterion", "evidence")} for c in result["criteria"] if c["result"] == "fail"]
-    return {"action": "send-back-to-cody", **about, "failing_criteria": failing, "counts_toward_send_back_limit": counts}
+    counted = {k: attempts[k] for k in ("failed_attempts", "limit")} if attempts else {}
+    if stopped:
+        return {"action": "stop-story", **about, "failing_criteria": failing, **counted, "why": attempts["why"]}
+    return {"action": "send-back-to-cody", **about, "failing_criteria": failing, **counted}
 
 
-def run(result, counts: bool | None = None) -> dict:
-    """Gate a result against the pull request's current head, read from GitHub."""
+def run(result, limit=None) -> dict:
+    """Gate a result against the pull request's current head and the story's failed attempts, read from GitHub."""
     errors = check(result)
     if errors:
         return {"action": "hold", "reason": "qa_result_invalid", "errors": errors}
+    limit = fleet_attempts.check_limit(limit)
     pull = read_pull(result["repo"], result["pr"])
     if pull["state"] != "open":
         return {"action": "hold", "reason": "pull_request_not_open", "errors": [f"{result['repo']}#{result['pr']} is not open"]}
-    return decide(result, pull["head"], counts)
+    waits = fleet_attempts.not_checked(pull)
+    if waits:
+        # Not looked at yet, so nothing on it is a failed attempt (process/self-check.md).
+        return {"action": "hold", "reason": waits, "errors": [f"Cody's self-check has not passed for the current commit of {result['repo']}#{result['pr']}"]}
+    if pull["head"] != result["head_sha"]:
+        return decide(result, pull["head"])
+    failed = result["overall"] == "fail"
+    pending = {"kind": "qa", "id": fleet_attempts.qa_id(result["pr"], result["head_sha"])} if failed else None
+    attempts = fleet_attempts.read_attempts(result["repo"], result["pr"], limit, pending, result["story"])
+    decision = decide(result, pull["head"], attempts)
+    if not failed:
+        return decision
+    comment = fleet_attempts.qa_comment(result, attempts["stopped"])
+    return {**decision, "comment": f"{fleet_attempts.stop_text(attempts)}\n\n{comment}" if attempts["stopped"] else comment}

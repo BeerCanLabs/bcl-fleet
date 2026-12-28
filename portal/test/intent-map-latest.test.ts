@@ -26,7 +26,7 @@ function source() {
   git('commit', '-q', '-m', 'reviewed');
   appendFileSync(join(dir, 'SKILL.md'), '\nA newer rule.\n');
   git('commit', '-q', '-am', 'newer');
-  const env: NodeJS.ProcessEnv = { BCL_FLEET_HOME: mkdtempSync(join(tmpdir(), 'intent-map-latest-home-')), BCL_INTENT_MAP_SOURCE: dir };
+  const env: NodeJS.ProcessEnv = { BCL_FLEET_HOME: mkdtempSync(join(tmpdir(), 'intent-map-latest-home-')), BCL_INTENT_MAP_UPDATE: '', BCL_INTENT_MAP_SOURCE: dir };
   return { dir, git, newer: git('rev-parse', 'HEAD'), env };
 }
 

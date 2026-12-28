@@ -5,6 +5,7 @@ import { writeDataFileSync } from '../data-folder-write.ts';
 import { join } from 'node:path';
 import { normalizeMap, type NormalizedMap } from '../../../packages/map-design-system/src/model.ts';
 import { getCatalogMap } from './catalog.ts';
+import { parseDataFile } from '../kept-file.ts';
 
 export interface MapRevision {
   productId: string;
@@ -33,6 +34,8 @@ function key(productId: string, mapId: string): string {
 export class MapRevisionStore {
   private revisions = new Map<string, MapRevision[]>();
   private readonly dataDir?: string;
+  /** Products with a first revision that only a page view has asked for, so it is not in the file. */
+  private readonly unsaved = new Set<string>();
 
   constructor(opts: { dataDir?: string } = {}) {
     this.dataDir = opts.dataDir;
@@ -46,7 +49,7 @@ export class MapRevisionStore {
     const path = this.file(productId);
     if (!path) return;
     try {
-      const snap = JSON.parse(readFileSync(path, 'utf8')) as { revisions?: MapRevision[] };
+      const snap = parseDataFile(readFileSync(path, 'utf8'), path) as { revisions?: MapRevision[] };
       for (const rev of snap.revisions ?? []) {
         const k = key(rev.productId, rev.mapId);
         const list = this.revisions.get(k) ?? [];
@@ -65,6 +68,12 @@ export class MapRevisionStore {
     mkdirSync(join(this.dataDir, 'map-revisions'), { recursive: true });
     const revisions = [...this.revisions.values()].flat().filter((r) => r.productId === productId);
     writeDataFileSync(path, JSON.stringify({ revisions }, null, 2));
+    this.unsaved.delete(productId);
+  }
+
+  /** Stores what was only shown so far. Called before anything is recorded about a map: a comment, an approval. */
+  keep(productId: string): void {
+    if (this.unsaved.has(productId)) this.save(productId);
   }
 
   seed(opts: {
@@ -72,11 +81,14 @@ export class MapRevisionStore {
     mapId: string;
     data: unknown;
     summary?: string[];
-  }): MapRevision {
+  }, save = true): MapRevision {
     this.load(opts.productId);
     const k = key(opts.productId, opts.mapId);
     const existing = this.revisions.get(k);
-    if (existing?.length) return structuredClone(existing[existing.length - 1]!);
+    if (existing?.length) {
+      if (save) this.keep(opts.productId);
+      return structuredClone(existing[existing.length - 1]!);
+    }
     const first: MapRevision = {
       productId: opts.productId,
       mapId: opts.mapId,
@@ -87,23 +99,25 @@ export class MapRevisionStore {
       publishedAt: new Date().toISOString(),
     };
     this.revisions.set(k, [first]);
-    this.save(opts.productId);
+    if (save) this.save(opts.productId);
+    else this.unsaved.add(opts.productId);
     return structuredClone(first);
   }
 
+  /** The latest revision. A map without one gets its first here, in memory only, because reading a map writes nothing. */
   ensure(productId: string, mapId: string, seedData?: unknown): MapRevision {
     this.load(productId);
     const k = key(productId, mapId);
     const existing = this.revisions.get(k);
     if (existing?.length) return structuredClone(existing[existing.length - 1]!);
     if (seedData !== undefined) {
-      return this.seed({ productId, mapId, data: seedData });
+      return this.seed({ productId, mapId, data: seedData }, false);
     }
     const catalog = getCatalogMap(mapId);
     if (!catalog || catalog.map.kind !== 'epic-map') {
       throw new RevisionError('revision_invalid', ['only epic maps have Archie revisions']);
     }
-    return this.seed({ productId, mapId, data: catalog.data });
+    return this.seed({ productId, mapId, data: catalog.data }, false);
   }
 
   list(productId: string, mapId: string, seedData?: unknown): MapRevision[] {
@@ -126,6 +140,12 @@ export class MapRevisionStore {
   stored(productId: string, mapId: string): MapRevision[] {
     this.load(productId);
     return structuredClone(this.revisions.get(key(productId, mapId)) ?? []);
+  }
+
+  /** What these revisions say, undefined for one that is not stored. The file is read once for all of them. */
+  dataOf(productId: string, wanted: Array<{ mapId: string; revision: number }>): unknown[] {
+    this.load(productId);
+    return wanted.map((w) => structuredClone(this.revisions.get(key(productId, w.mapId))?.find((r) => r.revision === w.revision)?.data));
   }
 
   /** True when this product map already has a stored revision. */

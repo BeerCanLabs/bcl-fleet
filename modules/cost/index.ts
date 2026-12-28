@@ -37,6 +37,8 @@ export {
   askFinleyEstimate,
   InMemoryEstimateStore,
 } from './estimates.ts';
+export { compareEstimate } from './compare.ts';
+export { FileBillingStore, FileEstimateStore } from './kept.ts';
 export {
   InMemoryFactorySource,
   parseRoleAgents,

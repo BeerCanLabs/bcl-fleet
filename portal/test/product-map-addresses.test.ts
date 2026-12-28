@@ -11,6 +11,8 @@ import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { FactorySignIn } from '../src/factory-signin.ts';
+import { freePort } from './helpers/free-port.ts';
+import '../../fleet/test/no-lookup.ts';
 
 async function fakeFactory() {
   const codes = new Map<string, { challenge: string }>();
@@ -63,13 +65,6 @@ async function fakeFactory() {
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   return { server, url: 'http://127.0.0.1:' + (server.address() as AddressInfo).port, runs };
-}
-
-async function freePort(): Promise<number> {
-  return new Promise<number>((resolve) => {
-    const p = createServer();
-    p.listen(0, '127.0.0.1', () => { const n = (p.address() as AddressInfo).port; p.close(() => resolve(n)); });
-  });
 }
 
 async function startPortal(factoryUrl: string | null) {

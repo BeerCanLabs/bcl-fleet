@@ -36,6 +36,33 @@ Checked in `BeerCanLabs/agent-factory` at `6a19d5c` (December 20, 2026). The fle
 - The fleet's harness contract ([../harness/contract.md](../harness/contract.md)) names `phase-start` as the
   event sent to Flo when "the owner starts a phase". That is the owner's "go".
 
+## Stories of an approved intent map
+
+The map the owner approves on its page is an intent map (`epic-map-v3`), and approval locks that revision. The Ready check
+(`POST /api/products/:id/ready`) takes that lock as the map's approval. The
+owner decided on December 28, 2026 that this approval is enough for work to start; an intent map needs no
+`epic-map:approved` label.
+
+
+- The map given with the story must have the content of the locked revision. Only its `approval` field, which writes the
+  approval down, may differ. The map may also be left out: the portal then reads the locked revision the story names.
+  A caller that has a map file sends it, so that a file that has moved on from the approved revision is noticed.
+- When the team approved a changed map of the same epic later, that one counts. A story that names the earlier map stays Ready
+  when its demo is the same on both; otherwise it is not Ready, and the reason names the demo and what is different
+  ([map-progress.md](map-progress.md#when-a-changed-map-is-approved)). The map file may be either of the two meanwhile.
+- The map is approved before the epic and its stories have issues, so it does not list them. The epic lists its stories,
+  and each story names the map's id in the portal (`map`, for example `epic-3`), the demo it is for (`demo`, the demo's
+  `id`) and that demo's slice (`slice`, its `lane_id`).
+- Rev's review of the epic and the signatures are checked as before. A YAML epic map (`epic-map-v1`) approved as a
+  grooming item counts as before.
+
+`GET /api/products/:id/map-approvals/:map` tells Archie and Flo whether a map is approved: `approved`, and when it is not, the
+`reason`. It is approved only when the locked revision is the current one and still says what was approved. The answer also
+has `revision`, `contentHash`, `epicNumber` (or null), `approvedBy`, `role` and `approvedAt`, and, only when it is approved, the map itself (`data`). Flo's tool
+saves that map in the repo. Archie's tool makes a story only when the map file there says the same.
+
+Code: `portal/src/quality/ready.ts`, `portal/src/dor/intent-map.ts`, `portal/src/maps/approval.ts`. Tests: `portal/test/ready-intent-map.test.ts`.
+
 ## Design
 
 ### 1. Approval locks the map and waits for the go
@@ -107,7 +134,9 @@ An explicit `PORTAL_FLOW_AGENT_ID` or `PORTAL_FLEET_COMPANY` is always used as s
     and deploy the product with Cody, Rev, Thanos and Tessa.
 - **Context for Save** (`input`): `event` `{ "type": "product-saved", "product": <product id> }`, `source`,
   `savedBy`, the same `product` block plus the team's tech lead and product manager, and a plain message
-  asking Flo to onboard the product. For a brand-new product, Flo creates the repo and board; the portal
+  asking Flo to onboard the product. For an existing product Flo is not woken by Save but once there is a code to check, and
+  the context then holds `repoAccess`: she onboards it after the repo is shown to be the team's
+  ([guided-setup.md](guided-setup.md), "A repo is registered only by someone who can write to it"). For a brand-new product, Flo creates the repo and board; the portal
   does not. For a brand-new product, the Save context also carries `fleetConfiguration`: the fleet
   configuration saved in guided setup (GitHub organization, repo naming rule, visibility, template, base
   branch, required checks, board naming rule, columns, board to copy and backlog tool), the same settings
@@ -193,10 +222,18 @@ restart, and the owner may go again after a `lost` run.
 | `PORTAL_FACTORY_SERVICE_TOKEN_FILE` | File holding a factory token the portal reads runs with. Read again each time, so it can be replaced while the portal runs. |
 | `PORTAL_FACTORY_SERVICE_TOKEN` | The same token as a value, when there is no file. |
 
-**The service token is off unless configured.** Give it only `runs.read` in the factory. The portal uses it only to read
-runs: it has no session, so it cannot start one. It is never written to a record, a log or a page. Without it
+**The service token is off unless configured.** Give it only `runs.read` and `ledger.read` in the factory. The portal uses it only to
+read: it has no session, so it cannot start a run. With `ledger.read` it also reads what each run cost
+([modules/cost/README.md](../modules/cost/README.md)); fleet setup shows whether it can, in the item **Run costs**. It is never written to a record, a log or a page. Without it
 the checks read nothing and judge each run by its stored times, so the alert still comes, but a run that finished may be
 reported as stuck until someone opens its page.
+
+**What a page view stores.** A page asks the factory how its runs are going and shows the answer. It writes no file for a
+run that is still going, moved on, is blocked, or is not known to the factory (`404`): the portal notes that in memory, and
+the next check, or the next change to the same file, stores it. After a restart the page asks again. One thing is stored by
+the view that sees it first, and only once: that a run ended, with its result, or that an unconfirmed start was found.
+Without a service token a view is the only time the portal can read a run, so a result not stored then would be lost.
+A page waits 2.5 seconds for these answers, then shows what it has; the read goes on and is there the next time.
 
 **States.**
 

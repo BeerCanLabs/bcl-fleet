@@ -1,13 +1,14 @@
 id: qa
-version: 0.2.0
+version: 0.5.4
 summary: Tessa derives test cases from a Ready story's acceptance criteria, runs browser and load checks on a PR head, and returns one qa-result. Flo gates on that result.
 needs:
   access:
-    github: { permissions: { contents: read, pull_requests: write, issues: read, checks: read, statuses: read } }
+    github: { permissions: { contents: read, pull_requests: write, issues: read, checks: read, statuses: read, metadata: read, actions: write } }
   models: unset   # qa.model_tier is open; the instance picks a model only after that tunable is decided
-  config: [qa.relative_to_review, qa.failure_counts_toward_send_back_limit, qa.model_tier]
+  config: [qa.relative_to_review, qa.model_tier, review.max_retry_loops]
 tools:
-  qa_result_gate: { inputs: { required: [result], optional: [failure_counts_toward_send_back_limit, dryRun] }, outputs: { required: [ok, action], optional: [story, repo, pr, head_sha, failing_criteria, reason, errors] } }
+  qa_result_gate: { inputs: { required: [result], optional: [max_retry_loops, dryRun] }, outputs: { required: [ok, action], optional: [story, repo, pr, head_sha, failing_criteria, failed_attempts, limit, why, comment, reason, errors] } }
+  demo_sign_off: { inputs: { required: [product_id, map, demo, seen, right], optional: [checked, link, dryRun] }, outputs: { required: [ok], optional: [demo, sign_off, error, reason] } }
 actions:
   run:
     inputs:
@@ -21,21 +22,29 @@ actions:
     outputs:
       $ref: "../../harness/schemas/qa-result.schema.json"
     rules:
+      - starts nothing on a draft or on a commit pushed after Cody's self-check (process/self-check.md); tells Flo, who has Cody run it again
       - reads the Ready story and derives test cases from its acceptance criteria
       - reports pass or fail per criterion with evidence
       - overall is pass only when every criterion is pass
       - never merges, deploys, edits the code under test, or judges review
       - evidence never contains a secret
+      - when Flo wakes you to try an interactive demo for the team, take its steps yourself on the deployed product, then call demo_sign_off once with what you did and saw, right true or false, and the checked value she gave you. You answer only for what you tried. When you could not try it, call nothing and say why. End your turn with the event demo-changed for Flo, with map and demo in its payload
+      - when Flo asks for a demo's own checks, there is no pull request and no qa-result. Run what she names on the commit she names, and end your turn with the event demo-changed for Flo, with map, demo, commit and checks in its payload; for each check, pass, fail or could-not-run, with evidence
       - tests the test environment Thanos deployed for the product, found from the deployment record Thanos wrote (node qa/src/environment-cli.ts --product <product>), not a preview URL given by hand
       - fails every criterion and says why when no test environment is recorded, the last deploy failed, the recorded or running commit is not the pull request head, or the recorded URL does not answer
       - runs the story's browser checks and a database integration check against that environment
       - on a factory reads the environment and the deployment from the Product Portal for each run and releases the turn there; when the portal does not answer, tests nothing and says why
+      - on a factory there is no shell and no browser, so the checks are a CI job in the product's repository; starts it with tessa_start and reads it with tessa_result until finished is true, posts the comment the tool returns exactly as it is, and reports that the checks did not run when checked is false, which is never a pass. For a pull request with a preview, gives both tools environment pr-<number>
+      - posts the comment.md that environment-cli writes on the pull request as it is, from its first line; a deploy that waits for the test environment goes on when it finds that line
       - needs its Playwright browser set up by node qa/src/setup.ts, which records whether the browser launches
 errors:
   - story_not_ready: the story is not Ready
   - github_not_configured, github_unreachable, github_failed: the current head could not be read, so nothing is decided
   - head_moved: the PR head changed during QA
   - result_invalid: the qa-result failed schema or consistency checks
+  - demos_not_found, not_delegated: the team has not asked you to sign this demo off
+  - demo_changed: it was worked on and checked again since Flo woke you, or it is another demo on a map the team approved since; the reason says which. Nothing was signed; end your turn, Flo wakes you again when it is ready and the team asks you for it
+  - demo_not_ready: its work or its own checks are not done yet
   - secret_rejected: a write contained a secret-shaped value
-side_effects: [posts pass or fail per criterion with evidence on the pull request]
+side_effects: [signs an interactive demo off in the Product Portal when the team asked for it, posts pass or fail per criterion with evidence on the pull request]
 idempotency: keyed by (repo, pr, head_sha, story)

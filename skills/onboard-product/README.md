@@ -28,6 +28,8 @@ Flo calls the tools in this order:
    which reports a check named `test`, so pull requests can merge from the start. It runs `npm test` when there is a
    `package.json` and otherwise passes with a warning; the product team replaces that step. A repo whose template
    already has workflows keeps those and gets none. The tool answers `workflow: {added, path, reason}`.
+   It also adds the two files Tessa and Thanos start their jobs with ([docs/agent-ci-jobs.md](../../docs/agent-ci-jobs.md)) and answers
+   `jobs: {repo, branch, state, url?, reason?}`. `failed` is said and does not stop onboarding.
 5. It then protects the default branch with the ruleset `fleet-default-branch`: a pull request with one approval,
    approvals dismissed on new commits, the status check `test`, no force push, no deletion and no bypass. It comes last
    so that it does not block the commits. The tool reads back the rules in force and answers `protection: {protected,
@@ -49,13 +51,13 @@ Every tool that changes a repo first finds out whose it is, and changes nothing 
 - **Anyone else's.** `repo_exists`, or `ownership_not_proven` when the check found no such issue or GitHub could not be
   asked. The answer says nothing else about the repo.
 
-A proven repo gets no workflow. `protection.protected` then only says whether the rules above are already in force, unless
+A proven repo gets no workflow. `protection.protected` then only says whether merging needs someone else's approval (as `check_default_branches` does), unless
 the portal set `protectExisting`: a person also said yes to protecting it, and Flo passes `protect_existing: true`.
 
 Flo then ends its final answer with one fenced json block:
 
 ```json
-{"onboarding": {"repo": "acme/acme-widgets", "repoExisted": false, "board": "acme/projects/7", "boardUrl": "https://github.com/orgs/acme/projects/7", "sdlcCommit": "<sha>", "branchProtected": true, "ownership": null}}
+{"onboarding": {"repo": "acme/acme-widgets", "repoExisted": false, "board": "acme/projects/7", "boardUrl": "https://github.com/orgs/acme/projects/7", "sdlcCommit": "<sha>", "branchProtected": true, "jobs": {"repo": "acme/acme-widgets", "branch": "main", "state": "ready"}, "ownership": null}}
 ```
 
 When a tool stopped onboarding, the block is `{"onboarding": {"repo", "stopped", "ownership"}}` with the tool's error code.
@@ -70,6 +72,27 @@ default branch. Only after a yes, and with the repo's ownership to check as abov
 `branchProtection: {repo, confirmedBy, confirmedAt, ownership}`, and Flo calls `protect_default_branch` `{repo, confirmed_by,
 ownership}`, which adds the ruleset above and changes nothing else.
 
+Without a yes, the wake holds `branchCheck: {repos}` instead, and so does the wake for the go on an approved map, so the answer
+is renewed. Flo calls `check_default_branches` `{repos}`. It only reads, so it needs no proof of ownership, and answers
+`branches: [{repo, protected, reason}]`. `protected` is true when merging needs a pull request, one approval, and a new
+approval after new commits; a missing status check is named but does not count. It is null when GitHub does not say, as
+for branch protection of the older kind (not a ruleset), whose approval rule GitHub does not show to Flo. An unprotected repo is a
+warning: the portal shows it, and work carries on.
+
+**The files Tessa and Thanos start their jobs with.** The wake of an existing product holds `fleetWorkflows: {repo}`, at each go too.
+Flo calls `add_fleet_workflows` `{repo, registered?, ownership?}`. The wake says that the
+repo is `registered` for the product, where agents open pull requests anyway, or holds `ownership`, and the tool checks that
+as `check_repo_access` does before it offers anything. When the default branch holds both files exactly, `jobs.state` is `ready`. Otherwise she opens one
+pull request with them (`pull-request`, with its `url`), which a person merges. A pull request a person closed is not opened again (`closed`).
+The text of the files is in `fleet_workflows.py`; a new text makes a new pull request.
+
+**Whose existing repo it is.** The portal registers an existing product's repo only after someone who may write to it posted
+the product's one-time code there. The wake then holds `repoAccess: {repo, ownership}`, and Flo calls `check_repo_access`
+`{repo, ownership}` before anything else. It makes the same check as above, reads only, and takes write permission as well
+as admin, because nothing in the repo changes. Its answer adds `permission` to `ownership`. A proof by someone who may only
+write does not count for the tools that change a repo: those check for admin themselves.
+The same wake holds `branchCheck` when no one said yes to protection, so Flo looks at that repo's branch right after the check.
+
 ## How the tools reach GitHub
 
 Each call goes to `$GITHUB_BASE_URL` (the factory's gatekeeper-egress) with `Authorization: Bearer
@@ -81,12 +104,14 @@ or prints a GitHub token. Calls time out after 20 seconds.
 
 Flo's GitHub App needs, on the organization:
 
-- **Administration (write)**, to create repos, set their topics and the default branch ruleset. Without it: "Flo's GitHub App cannot create repos in {org}: it needs
+- **Administration (write)**, only while she sets up a repo: to create it, set its topics and the default branch ruleset.
+  Nothing else she does needs it, so it can be removed on GitHub once the repo is set up. Without it: "Flo's GitHub App cannot create repos in {org}: it needs
   Administration (write) there."
 - **Organization projects (write)**, to create and link the board.
 - **Contents (write)**, to commit `sdlc.yaml`.
 - **Issues (read)** and Metadata (read), to check who posted a one-time code.
-- **Workflows (write)**, to add the starter workflow. New apps ask for it. An app that already exists
+- **Pull requests (write)**, to offer the two job files to a repo that existed already.
+- **Workflows (write)**, to add the starter workflow and the job files. New apps ask for it. An app that already exists
   needs it added by the person who manages the app and accepted by the organization's owner, both on GitHub. Without it
   everything else is done, and the answer says the workflow was not added and how to fix that.
 

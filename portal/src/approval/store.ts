@@ -1,6 +1,6 @@
 // In-memory grooming items and the approvals recorded against them.
 
-import { closeSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
@@ -59,8 +59,8 @@ export class InMemoryApprovalStore {
 
   private key(productId: string, itemId: string) { return `${productId}\0${itemId}`; }
 
-  /** Waits until another process is not changing the approvals. In memory there is no other process. */
-  async whenUnlocked(_waitMs: number): Promise<void> {}
+  /** Runs a change once no other process is changing the approvals. In memory there is no other process. */
+  async whenFree<T>(change: () => T, _waitMs: number, before?: () => Promise<void>): Promise<T> { await before?.(); return change(); }
 
   /** Forgets every product's items and approvals in memory. */
   protected clearAll(): void {
@@ -200,13 +200,6 @@ export class InMemoryApprovalStore {
     return added;
   }
 
-  /** Whether addMissing would add something. */
-  protected hasMissing(productId: string, snapshot: { items: GroomingItem[]; approvals: Record<string, RecordedApproval[]> }): boolean {
-    const added = new Set((snapshot.items ?? []).map((item) => item.id));
-    return [...added].some((id) => !this.items.has(this.key(productId, id)))
-      || Object.keys(snapshot.approvals ?? {}).some((id) => !this.approvals.has(this.key(productId, id)) && (added.has(id) || this.items.has(this.key(productId, id))));
-  }
-
   /** Every product's snapshot, by product id, read in one pass. */
   protected exportAll(): Record<string, { items: GroomingItem[]; approvals: Record<string, RecordedApproval[]> }> {
     const all = new Map<string, { items: GroomingItem[]; approvals: Record<string, RecordedApproval[]> }>();
@@ -245,6 +238,18 @@ export class InMemoryApprovalStore {
       this.approvals.set(this.key(productId, itemId), structuredClone(list));
     }
   }
+}
+
+/** File times move in steps of a few milliseconds, so a file someone else changed this recently is read once more. */
+const STAMP_SETTLES_MS = 50;
+
+/** What tells one version of an open file from another. */
+function stampOf(fd: number): { stamp: string; settled: boolean } {
+  const s = fstatSync(fd, { bigint: true });
+  return {
+    stamp: `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`,
+    settled: Date.now() - Number(s.ctimeNs / 1_000_000n) > STAMP_SETTLES_MS,
+  };
 }
 
 type ProductApprovals = { items: GroomingItem[]; approvals: Record<string, RecordedApproval[]> };
@@ -286,13 +291,18 @@ export class FileApprovalStore extends InMemoryApprovalStore {
   private readonly dir: string;
   private writing = false;
   private lastText: string | null = null;
+  /** The file as it was when lastText was read or written. Null when that cannot be told apart from a later write. */
+  private lastStamp: string | null = null;
   private lockDepth = 0;
+  /** What grooming records hold that approvals.json does not have yet, by product. Written with the next change. */
+  private readonly offered = new Map<string, { snapshot: ProductApprovals; contents: Array<{ id: string; content: ContentHashes }> }>();
 
   private readonly lockWaitMs: number;
 
   /**
-   * `lockWaitMs` is how long a change waits for another process that holds the lock. The wait holds up the thread, so
-   * the running portal, which answers everyone on that thread, waits less than a second; the command-line tool can wait.
+   * `lockWaitMs` is how long a change waits for another process that holds the lock. The wait holds up the thread, which
+   * suits the command-line tool. The running portal answers everyone on that thread, so it passes 0 and waits in
+   * `whenFree` instead.
    */
   constructor(dir: string, opts: { lockWaitMs?: number } = {}) {
     super();
@@ -309,17 +319,36 @@ export class FileApprovalStore extends InMemoryApprovalStore {
 
   private loadFile(): void {
     if (!existsSync(this.file)) { this.lastText = null; return; }
-    const text = readFileSync(this.file, 'utf8');
+    const { text, stamp } = this.readFile();
     this.loadText(text);
     this.lastText = text;
+    this.lastStamp = stamp;
+  }
+
+  /** The file's content and stamp, from one open file so that they belong together. */
+  private readFile(): { text: string; stamp: string | null } {
+    const fd = openSync(this.file, 'r');
+    try {
+      const { stamp, settled } = stampOf(fd);
+      return { text: readFileSync(fd, 'utf8'), stamp: settled ? stamp : null };
+    } finally {
+      closeSync(fd);
+    }
+  }
+
+  /** Whether the file is certainly the one last read or written. Opening it makes a network file system look again. */
+  private unchangedOnDisk(): boolean {
+    if (this.lastStamp === null) return false;
+    const fd = openSync(this.file, 'r');
+    try { return stampOf(fd).stamp === this.lastStamp; } finally { closeSync(fd); }
   }
 
   private loadText(text: string): void {
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
-    } catch (err) {
-      throw new ApprovalsFileError(this.file + ' cannot be read as JSON: ' + (err as Error).message);
+    } catch {
+      throw new ApprovalsFileError(this.file + ' cannot be read as JSON');
     }
     const products = (parsed as { products?: unknown })?.products;
     if (!products || typeof products !== 'object' || Array.isArray(products)) {
@@ -344,17 +373,21 @@ export class FileApprovalStore extends InMemoryApprovalStore {
    * copy back over them (docs/guided-setup.md, "A running portal lists approvals the grooming command-line tool records
    * without a restart"). The new content is checked before it replaces what is kept in memory. A file that cannot be
    * used throws ApprovalsFileUnreadable; a file that is gone leaves what is kept in memory.
+   *
+   * The file holds every product's approvals, so a read does not read it again while its stamp says it is the same
+   * file. A change passes `compare`: it is about to replace the file, so it goes by the content, never by the stamp.
    */
-  refreshFromDisk(): void {
-    // The content is compared, not the file stamp: a rename can reuse an inode, and two writes can share a timestamp.
+  refreshFromDisk(opts: { compare?: boolean } = {}): void {
     let text: string;
+    let stamp: string | null;
     try {
-      text = readFileSync(this.file, 'utf8');
+      if (!opts.compare && this.unchangedOnDisk()) return;
+      ({ text, stamp } = this.readFile());
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
       throw new ApprovalsFileUnreadable();
     }
-    if (text === this.lastText) return;
+    if (text === this.lastText) { this.lastStamp = stamp; return; }
     const fresh = new InMemoryApprovalStore();
     try {
       const parsed = JSON.parse(text) as { products?: unknown };
@@ -371,8 +404,49 @@ export class FileApprovalStore extends InMemoryApprovalStore {
     super.clearAll();
     for (const productId of fresh.allProducts()) super.importProduct(productId, fresh.exportProduct(productId));
     this.lastText = text;
+    this.lastStamp = stamp;
+    for (const productId of [...this.offered.keys()]) {
+      // What the new file has already need not be offered again. One product's bad record is not another's problem.
+      try { if (!this.adoptOffered(productId)) this.offered.delete(productId); } catch { this.offered.delete(productId); }
+    }
   }
 
+  /**
+   * Takes in what a product's grooming record holds that is not kept here yet: items and approvals from before
+   * approvals.json existed, and the content of items from before content was recorded. Reading a record writes nothing,
+   * so this is in memory only; the next change writes it.
+   */
+  offer(productId: string, snapshot: ProductApprovals, contents: Array<{ id: string; content: ContentHashes }>): void {
+    this.refreshFromDisk();
+    // With an earlier offer still in memory only, "nothing to add" does not mean that the file has it.
+    const unsaved = this.offered.get(productId);
+    this.offered.set(productId, { snapshot: structuredClone(snapshot), contents });
+    try {
+      if (!this.adoptOffered(productId) && !unsaved) this.offered.delete(productId);
+    } catch (err) {
+      // A record that cannot be taken in does not take away what an earlier one brought.
+      if (unsaved) this.offered.set(productId, unsaved);
+      else this.offered.delete(productId);
+      throw err;
+    }
+  }
+
+  /** Adds what was offered for a product to what is kept in memory. False when all of it was there already. */
+  private adoptOffered(productId: string): boolean {
+    const { snapshot, contents } = this.offered.get(productId)!;
+    const before = this.writing;
+    this.writing = true; // the changes below stay in memory
+    try {
+      let added = super.addMissing(productId, snapshot);
+      for (const { id, content } of contents) {
+        const item = super.getItem(productId, id);
+        if (item && !item.contentHash) { super.adoptContent(productId, id, content); added = true; }
+      }
+      return added;
+    } finally {
+      this.writing = before;
+    }
+  }
 
   /**
    * Whether the lock file was left by a process that has stopped. A lock is held for milliseconds. It names its process
@@ -421,12 +495,21 @@ export class FileApprovalStore extends InMemoryApprovalStore {
     }
   }
 
-  /** Waits for the lock without holding up other requests. withLock then waits only for a new holder. */
-  override async whenUnlocked(waitMs: number): Promise<void> {
-    const lock = this.file + '.lock';
+  /**
+   * Runs a change once the lock is free, and leaves other requests answered while it waits. The lock is taken before the
+   * change starts, so a change that finds it taken has done nothing yet and is tried again. `before` runs ahead of each
+   * try, for what must be true when the change happens and not when the wait began.
+   */
+  override async whenFree<T>(change: () => T, waitMs: number, before?: () => Promise<void>): Promise<T> {
     const start = Date.now();
-    while (!this.lockIsFree(lock)) {
-      if (Date.now() - start > waitMs) throw new ApprovalsLockTimeout();
+    for (;;) {
+      await before?.();
+      let started = false;
+      try {
+        return this.withLock(() => { started = true; return change(); }, 0);
+      } catch (err) {
+        if (started || !(err instanceof ApprovalsLockTimeout) || Date.now() - start >= waitMs) throw err;
+      }
       await new Promise((resolve) => { setTimeout(resolve, 20); });
     }
   }
@@ -435,7 +518,7 @@ export class FileApprovalStore extends InMemoryApprovalStore {
    * Runs fn while holding approvals.json.lock in the data folder, so the portal and the grooming command-line tool do
    * not read and write approvals.json at the same time. A lock left by a process that has stopped is removed.
    */
-  withLock<T>(fn: () => T): T {
+  withLock<T>(fn: () => T, waitMs = this.lockWaitMs): T {
     if (this.lockDepth > 0) return fn();
     const lock = this.file + '.lock';
     mkdirSync(this.dir, { recursive: true });
@@ -453,7 +536,7 @@ export class FileApprovalStore extends InMemoryApprovalStore {
         if (code !== 'EEXIST') throw err;
         if (this.lockIsFree(lock)) continue;
         // Waited too long for another live process: answer plainly, without the lock file path.
-        if (Date.now() - start > this.lockWaitMs) throw new ApprovalsLockTimeout();
+        if (Date.now() - start >= waitMs) throw new ApprovalsLockTimeout();
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
         continue;
       }
@@ -478,6 +561,13 @@ export class FileApprovalStore extends InMemoryApprovalStore {
     const text = JSON.stringify({ products: this.exportAll() }, null, 2) + '\n';
     writeDataFileSync(this.file, text, this.file + '.tmp'); // the lock is held, so nobody else uses this name
     this.lastText = text;
+    this.lastStamp = null;
+    try {
+      // The lock is still held, so this is the file just written.
+      const fd = openSync(this.file, 'r');
+      try { this.lastStamp = stampOf(fd).stamp; } finally { closeSync(fd); }
+    } catch { /* the next read reads it */ }
+    this.offered.clear(); // it is in the file now
   }
 
   private persistChange(productId: string, change: () => void): void {
@@ -486,7 +576,7 @@ export class FileApprovalStore extends InMemoryApprovalStore {
   }
 
   private persistChangeLocked(productId: string, change: () => void): void {
-    this.refreshFromDisk();
+    this.refreshFromDisk({ compare: true });
     const before = this.exportProduct(productId);
     change();
     try {
@@ -532,7 +622,7 @@ export class FileApprovalStore extends InMemoryApprovalStore {
     }
     // An approvals.json that cannot be used is left unchanged, not replaced by the state kept in memory.
     try {
-      this.refreshFromDisk();
+      this.refreshFromDisk({ compare: true });
     } catch (err) {
       if (err instanceof ApprovalsFileUnreadable) return;
       throw err;
@@ -555,15 +645,5 @@ export class FileApprovalStore extends InMemoryApprovalStore {
   override exportProduct(productId: string): ProductApprovals {
     if (!this.writing && this.lockDepth === 0) this.refreshFromDisk();
     return super.exportProduct(productId);
-  }
-
-  /** Adds items and approvals from a grooming record that are not kept yet; returns true when something was added. */
-  adoptMissing(productId: string, snapshot: ProductApprovals): boolean {
-    // Nothing to add is the usual case, and reading a grooming record then writes nothing.
-    this.refreshFromDisk();
-    if (!super.hasMissing(productId, snapshot)) return false;
-    let added = false;
-    this.persistChange(productId, () => { added = super.addMissing(productId, snapshot); });
-    return added;
   }
 }

@@ -14,6 +14,7 @@ async function copy(stateDir: string, env: EnvironmentRecord, up: boolean, exec:
   await mkdir(dirname(file), { recursive: true });
   const object = `${env.cloud === 'aws' ? 's3' : 'gs'}://${cicdNames(env).stateBucket}/environments/${env.product}/deployments/${env.environment}.json`;
   const c = await resolveCredentialAsync(env.cloud, env.credentialRef);
+  if (!c.ok && c.via === 'keymaster') throw new Error(c.reason);
   const paths = up ? [file, object] : [object, file];
   return env.cloud === 'aws'
     ? exec('aws', ['s3', 'cp', ...paths, '--region', env.region, ...c.args], { env: credentialChildEnv(c) })

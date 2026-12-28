@@ -213,12 +213,13 @@
     try { return JSON.parse(sessionStorage.getItem(storeKey()) || 'null'); } catch (e) { return null; }
   }
 
-  async function api(method, path, body) {
+  // `again` asks the portal not to use an answer it has shown already.
+  async function api(method, path, body, again) {
     var r = await fetch(path, {
       method: method,
       credentials: 'same-origin',
       redirect: 'error',
-      headers: body ? { 'content-type': 'application/json', accept: 'application/json' } : { accept: 'application/json' },
+      headers: Object.assign({ accept: 'application/json' }, body ? { 'content-type': 'application/json' } : {}, again ? { 'cache-control': 'no-cache' } : {}),
       body: body ? JSON.stringify(body) : undefined,
     });
     var j = null;
@@ -230,8 +231,8 @@
     }
     return { status: r.status, body: j };
   }
-  async function refreshContext() {
-    var r = await api('GET', '/portal-api/guided-setup');
+  async function refreshContext(first) {
+    var r = await api('GET', '/portal-api/guided-setup', undefined, !first);
     if (r.status === 200) { ctx = r.body; paintFleetCard(); }
     return r;
   }
@@ -843,8 +844,18 @@
       var n = NEXT_STEPS[nextKey];
       list.push({ label: n.label, cls: 'primary', go: n.go || function () { say(n.text); readinessChips(); markAsk(); } });
     }
+    if ((ctx.readiness || []).some(function (r) { return r.id === 'agent-jobs' && r.canAllow; })) list.push({ label: 'Let Tessa and Thanos start their CI jobs', go: function () { return allowAgentJobs(); } });
     if (!ctx.fleetTestProduct && nextKey !== 'testproduct') list.push({ label: 'Create the fleet\'s test product', go: function () { return showFleetTestProduct(); } });
     if (ctx.fleetTestProduct) list.push({ label: 'See the fleet\'s test product', go: function () { return showFleetTestProduct(); } });
+    if ((ctx.readiness || []).some(function (r) { return r.id === 'cody-workspace' && (r.needs || []).indexOf('repos') >= 0; })) {
+      list.push({ label: 'Let Cody work in the products\' repos', go: async function () {
+        clearAnswers();
+        var r = await api('POST', '/portal-api/cody-repos', {});
+        say((r.body && (r.body.message || (r.body.errors || [])[0])) || 'That did not work just now. Try again in a moment.');
+        await refreshContext();
+        showReadiness();
+      } });
+    }
     list.push({ label: 'Set up a product', cls: nextKey ? '' : 'primary', go: startProduct });
     list.push({ label: 'Change fleet configuration', go: startFleetConfig });
     // Thanos's environment is set up per product, so it is offered only once a product exists.
@@ -852,6 +863,18 @@
     if (ctx.productCount > 0) list.push({ label: "Set up Thanos's environment for a product", go: function () { goTo(THANOS_PAGE); } });
     list.push({ label: 'Check again', go: async function () { await refreshContext(); showReadiness(); } });
     chips(list);
+  }
+
+  // The entries the readiness list shows, for every product at once (docs/agent-ci-jobs.md).
+  async function allowAgentJobs() {
+    if (busy) return;
+    busy = true;
+    var r = await api('POST', '/portal-api/agent-jobs', {});
+    busy = false;
+    say((r.body && r.body.message) || 'That didn\'t work. Try again in a moment.', r.status === 200 ? {} : { cls: 'warn' });
+    await refreshContext();
+    showReadiness();
+    markAsk();
   }
 
   // Guided setup creates each fleet agent's GitHub App (map demo d8; docs/guided-setup.md, "Guided setup creates each
@@ -884,7 +907,7 @@
   }
   async function showGitHubApps() {
     step = 'readiness';
-    var r = await api('GET', '/portal-api/github-apps');
+    var r = await api('GET', '/portal-api/github-apps', undefined, true);
     if (r.status !== 200 || !r.body) {
       say(r.status === 403 ? 'Only a fleet admin can create the fleet agents\' GitHub Apps.' : 'I couldn\'t read the fleet agents\' GitHub Apps just now. Try again in a moment.', { cls: 'warn' });
       readinessChips();
@@ -937,12 +960,12 @@
   }
 
   // Guided setup sets the fleet budget (map demo d9; docs/guided-setup.md, "Guided setup sets the fleet budget"). The
-  // admin picks one monthly amount; the portal splits it evenly across the six agents on the factory and starts the
+  // admin picks one monthly amount; the portal splits it by each agent's expected use on the factory and starts the
   // deploy of each agent that waited for its budget.
   function usd(n) { return '$' + (Number.isInteger(n) ? String(n) : n.toFixed(2)); }
   async function showFleetBudget() {
     step = 'readiness';
-    var r = await api('GET', '/portal-api/fleet-budget');
+    var r = await api('GET', '/portal-api/fleet-budget', undefined, true);
     if (r.status !== 200 || !r.body) {
       say(r.status === 403 ? 'Only a fleet admin can set the fleet budget.' : 'I couldn\'t read the fleet budget just now. Try again in a moment.', { cls: 'warn' });
       readinessChips();
@@ -974,17 +997,18 @@
       readinessChips();
       return markAsk();
     }
-    say(typeof b.fleetMonthUsd === 'number' ? 'The fleet budget is ' + usd(b.fleetMonthUsd) + ' a month now. Pick a new monthly amount, or go back.' : 'Pick the fleet\'s monthly budget. I split it evenly across the six agents.');
+    say(typeof b.fleetMonthUsd === 'number' ? 'The fleet budget is ' + usd(b.fleetMonthUsd) + ' a month now. Pick a new monthly amount, or go back.' : 'Pick the fleet\'s monthly budget. I split it by how much each agent is expected to use.');
     var list = b.choices.map(function (amount) {
-      return { label: usd(amount) + ' a month', value: String(amount), go: function () { confirmFleetBudget(amount); } };
+      return { label: usd(amount) + ' a month', value: String(amount), go: function () { confirmFleetBudget(amount, b); } };
     });
     list.push({ label: 'Back to fleet readiness', go: async function () { await refreshContext(); showReadiness(); } });
     chips(list);
     markAsk();
   }
-  function confirmFleetBudget(amount) {
-    var each = Math.floor(amount * 100 / 6) / 100;
-    say('Set the fleet budget to ' + usd(amount) + ' a month? Each agent gets about ' + usd(each) + ' a month, and each agent waiting for its budget is then deployed.');
+  function confirmFleetBudget(amount, b) {
+    var split = (b.splits || {})[String(amount)] || {};
+    var shares = b.agents.map(function (a) { return a.name + ' ' + usd(split[a.role] || 0); }).join(', ');
+    say('Set the fleet budget to ' + usd(amount) + ' a month? Each month: ' + shares + '. Each agent waiting for its budget is then deployed.');
     chips([
       { label: 'Set ' + usd(amount) + ' a month', cls: 'primary', go: function () { setFleetBudget(amount); } },
       { label: 'Pick another amount', go: function () { return showFleetBudget(); } },
@@ -1013,13 +1037,18 @@
   function backToReadiness() { return { label: 'Back to fleet readiness', go: async function () { await refreshContext(); showReadiness(); } }; }
   // The portal starts nothing twice: after an unconfirmed start it looks for that run first (docs/flow-handoff.md, section 6).
   function mayStartFlowAgain(run) { return Boolean(run) && ['failed', 'unknown', 'lost'].indexOf(run.state) >= 0; }
+  // Whether an agent could merge its own work. The portal puts its warning in the run's progress.
+  function sayProtection(run) {
+    var report = (run.onboarding && run.onboarding.report) || {};
+    if (/Warning:/.test(run.progress || '')) say(run.progress.slice(run.progress.indexOf('Warning:')), { cls: 'warn' });
+    else if (report.branchProtected === true) say('The default branch is protected.');
+    else if (report.branchProtected === false) say('The default branch is not protected. A person who owns the repo protects it.', { cls: 'warn' });
+  }
   function sayFlowRun(run) {
     if (!run || !run.state) return;
     if (run.state === 'succeeded') {
       say(run.result || 'Flo finished setting up the fleet\'s test product.');
-      var report = (run.onboarding && run.onboarding.report) || {};
-      if (report.branchProtected === true) say('The default branch is protected.');
-      else if (report.branchProtected === false) say('The default branch is not protected. A person who owns the repo protects it.', { cls: 'warn' });
+      sayProtection(run);
     } else if (mayStartFlowAgain(run)) say(run.failure || run.progress || 'Flo could not finish setting up the fleet\'s test product.', { cls: 'warn' });
     else say(run.progress || 'Flo is still setting up the fleet\'s test product.');
   }
@@ -1355,6 +1384,7 @@
       return askProtect();
     }
     (b.apps || []).forEach(function (app) {
+      if (app.permissionHelp) return say(app.permissionHelp);
       if (app.state === 'validated' || !app.installUrl) return;
       say(app.identity + ' still needs to be installed on this repo.', { links: [{ label: 'Install ' + app.identity, url: app.installUrl }] });
     });
@@ -1503,16 +1533,17 @@
       var run = (r.body && r.body.flowRun) || product.flowRun || {};
       if (btn) { btn.disabled = true; btn.textContent = 'Saved'; }
       progress('saved');
-      say('Saved! ' + a.name + ' is registered. Flo is starting.', product.productId ? { links: [{ label: 'Open this product', url: '/ui/products/' + encodeURIComponent(product.productId) }] } : undefined);
+      var prove = r.body && r.body.repoQuestion && r.body.repoQuestion.kind === 'prove';
+      say('Saved! ' + a.name + ' is registered.' + (prove ? ' One thing is left: its repo.' : ' Flo is starting.'), product.productId ? { links: [{ label: 'Open this product', url: '/ui/products/' + encodeURIComponent(product.productId) }] } : undefined);
       var question = r.body && r.body.repoQuestion;
       if (run.progress && run.state !== 'succeeded' && run.state !== 'failed') say(run.progress);
-      if (run.state === 'succeeded') say(run.result || 'Flo finished onboarding.');
+      if (run.state === 'succeeded') { say(run.result || 'Flo finished onboarding.'); sayProtection(run); }
       else if (run.state === 'failed') say(run.failure || 'Flo could not finish onboarding.', { cls: 'warn' });
-      else if (product.productId) {
+      else if (product.productId && !prove) {
         var poll = await api('GET', '/portal-api/products/' + encodeURIComponent(product.productId));
         var later = (poll.body && (poll.body.flowRun || (poll.body.product && poll.body.product.flowRun))) || {};
         if (later.progress && later.state !== 'succeeded' && later.state !== 'failed') say(later.progress);
-        if (later.state === 'succeeded') say(later.result || 'Flo finished onboarding.');
+        if (later.state === 'succeeded') { say(later.result || 'Flo finished onboarding.'); sayProtection(later); }
         else if (later.state === 'failed') say(later.failure || 'Flo could not finish onboarding.', { cls: 'warn' });
         question = (poll.body && poll.body.repoQuestion) || question;
       }
@@ -1539,6 +1570,30 @@
   function renameChip(p, q) { return { label: 'Use another name', go: function () { return askRepoName(p, q); } }; }
   function askRepo(p, q) {
     clearAnswers();
+    if (q.kind === 'claimed' && p.kind === 'existing') {
+      say('The repo ' + q.repo + ' already belongs to another product in this fleet, so it can\'t be used here.');
+      return askOtherRepo(p, q);
+    }
+    if (q.kind === 'prove') {
+      say((q.tried ? 'I could not see that ' + q.repo + ' is your team\'s, so it is not registered yet.' : 'Before I register ' + q.repo + ' for this product, show that it is your team\'s.')
+        + ' I give you a one-time code, and someone who may write to the repo posts it there. Nothing in the repo is changed.');
+      chips([
+        { label: 'Get a code', cls: 'primary', go: function () { return getRepoCode(p, q); } },
+        { label: 'Use another repo', go: function () { return askOtherRepo(p, q); } },
+      ].concat(p.hasRepo ? [{ label: 'Go on without it', go: async function () {
+        var r = await repoApi(p, { action: 'drop-repo' });
+        if (r.status !== 200) { say(repoAnswerProblem(r), { cls: 'warn' }); return askRepo(p, q); }
+        say('Okay. ' + q.repo + ' is left out.');
+        return r.body.repoQuestion ? askRepo(p, r.body.repoQuestion) : repoDone(p);
+      } }] : [], p.protectYes ? [{ label: 'Leave its branch rules as they are', go: async function () {
+        var r = await repoApi(p, { action: 'leave' });
+        if (r.status !== 200) { say(repoAnswerProblem(r), { cls: 'warn' }); return askRepo(p, q); }
+        p.protectYes = false;
+        say('Okay. Flo will not protect the default branch of ' + q.repo + '.');
+        return r.body.repoQuestion ? askRepo(p, r.body.repoQuestion) : repoDone(p);
+      } }] : []));
+      return markAsk();
+    }
     if (q.kind === 'claimed') {
       say('The repo ' + q.repo + ' already belongs to another product in this fleet, so it can\'t be used here. Give this product\'s repo another name. The product\'s own name and ID stay as they are.');
       return askRepoName(p, q);
@@ -1557,6 +1612,19 @@
     }
     say((q.kind === 'not-proven' ? 'It is not proven that ' + q.repo + ' is yours.' : 'A repo named ' + q.repo + ' already exists.') + ' Flo changed nothing in it. What would you like to do?\n- If it is yours, prove it, and Flo goes on with it.\n- Or give this product\'s repo another name. The product\'s own name and ID stay as they are.');
     chips([{ label: 'It\'s ours', go: function () { return getRepoCode(p, q); } }, renameChip(p, q)]);
+    markAsk();
+  }
+  function askOtherRepo(p, q) {
+    chips(q.kind === 'prove' ? [{ label: 'Get a code for ' + q.repo, go: function () { return getRepoCode(p, q); } }] : []);
+    nameField({ label: 'Repository (owner/name)', check: function (v) { return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(v) ? '' : 'Write it as owner/name, like acme/widget-shop.'; },
+      go: async function (v) {
+        busy = true;
+        clearAnswers();
+        var r = await repoApi(p, { action: 'other-repo', repo: v });
+        busy = false;
+        if (r.status !== 200) { say(repoAnswerProblem(r), { cls: 'warn' }); markAsk(); return askOtherRepo(p, q); }
+        return r.body.repoQuestion ? askRepo(p, r.body.repoQuestion) : repoDone(p);
+      } });
     markAsk();
   }
   function askRepoName(p, q) {
@@ -1578,13 +1646,14 @@
     busy = false;
     var proof = r.status === 200 && r.body ? r.body.proof : null;
     if (!proof) { say(repoAnswerProblem(r), { cls: 'warn' }); return askRepo(p, q); }
-    say('Here is your code for ' + proof.repo + ':\n' + proof.code + '\nSomeone with admin permission on ' + proof.repo + ' opens a new issue there with this code in its description. By posting it they say that ' + (p.name || p.id) + ' may use the repo.\n- The code works once, only for this product, this repo and you, until ' + String(proof.expiresAt).replace('T', ' ').slice(0, 16) + ' UTC.\n- The issue must be new and not edited after it is opened.\n- Flo\'s GitHub App must be installed on the repo, and the repo\'s issues must be turned on.');
+    say('Here is your code for ' + proof.repo + ':\n' + proof.code + '\nSomeone ' + (q.kind === 'prove' ? 'who may write to ' : 'with admin permission on ') + proof.repo + ' opens a new issue there with this code in its description. By posting it they say that ' + (p.name || p.id) + ' may use the repo.\n- The code works once, only for this product, this repo and you, until ' + String(proof.expiresAt).replace('T', ' ').slice(0, 16) + ' UTC.\n- The issue must be new and not edited after it is opened.\n- Flo\'s GitHub App must be installed on the repo, and the repo\'s issues must be turned on.');
     return repoCodeChips(p, q);
   }
   function repoCodeChips(p, q) {
     var list = [{ label: 'It\'s posted, check it', cls: 'primary', go: function () { return p.kind === 'existing' ? checkRepoCode(p, q, true) : askProtectProven(p, q); } },
       { label: 'Get a new code', go: function () { return getRepoCode(p, q); } }];
     if (p.kind !== 'existing') list.push(renameChip(p, q));
+    if (q.kind === 'prove') list.push({ label: 'Use another repo', go: function () { return askOtherRepo(p, q); } });
     chips(list);
     markAsk();
   }
@@ -1608,11 +1677,13 @@
   function showRepoRun(p, b) {
     b = b || {};
     var run = b.flowRun || {};
-    if (b.product) { p.kind = b.product.kind; p.name = b.product.name; }
+    if (b.product) { p.kind = b.product.kind; p.name = b.product.name; p.hasRepo = (b.product.repos || []).length > 0; p.protectYes = Boolean(b.product.branchProtectionYes); }
     if (['queued', 'running', 'stuck'].indexOf(run.state) >= 0) {
       say(run.progress || 'Flo is working on it.');
       var list = [{ label: 'See how it went', cls: 'primary', go: function () { return openRepo(p); } }];
       if (b.repoQuestion && b.repoQuestion.kind === 'protect') list.push({ label: 'Prove that the repo is yours', go: function () { return askRepo(p, b.repoQuestion); } });
+      // A stuck check is not waited for: the server takes a new one, or another repo.
+      if (run.state === 'stuck' && b.repoQuestion && b.repoQuestion.kind === 'prove') list.push({ label: 'Try again or use another repo', go: function () { return askRepo(p, b.repoQuestion); } });
       chips(list);
       return markAsk();
     }
@@ -1661,7 +1732,7 @@
       { label: 'A service account key file named by an environment variable prefix', form: 'env', field: 'Environment variable prefix', prefix: 'env:', check: function (v) { return /^[A-Za-z0-9_./:@-]+$/.test(v) ? '' : 'Just the prefix, like THANOS.'; } },
     ],
   };
-  var ENV_LABELS = { source: 'Cloud, region and environment', cloud: 'Cloud', region: 'Region', environment: 'Environment name', account: 'Account or project', credential: 'Credential reference', access: 'Who may reach it', data: 'Data protection' };
+  var ENV_LABELS = { source: 'Cloud, region and environment', cloud: 'Cloud', region: 'Region', environment: 'Environment name', account: 'Account or project', number: 'Google Cloud project number', credential: 'Credential reference', access: 'Who may reach it', data: 'Data protection', https: 'Domain name for HTTPS' };
 
   function fleetDefault() {
     var c = (ctx.settings && ctx.settings.cloud) || {};
@@ -1686,8 +1757,10 @@
   }
   function envNext(after) {
     if (ev.changing) { ev.changing = false; return envAsk('recap'); }
-    var order = ev.source === 'default' ? ['start', 'account', 'credential', 'access', 'data', 'recap'] : ['start', 'cloud', 'region', 'environment', 'account', 'credential', 'access', 'data', 'recap'];
+    var order = ev.source === 'default' ? ['start', 'account', 'number', 'credential', 'access', 'data', 'https', 'recap'] : ['start', 'cloud', 'region', 'environment', 'account', 'number', 'credential', 'access', 'data', 'https', 'recap'];
     if (ev.cloud !== 'aws') order = order.filter(function (q) { return q !== 'access'; });
+    if (ev.cloud !== 'gcp') order = order.filter(function (q) { return q !== 'number'; });
+    if (!needsDomain()) order = order.filter(function (q) { return q !== 'https'; });
     var i = order.indexOf(after);
     envAsk(order[i + 1] || 'recap');
   }
@@ -1748,7 +1821,15 @@
     chips(keepButton(ev.account, '', function () { envNext('account'); }).concat([laterButton()]));
     nameField({ label: aws ? 'AWS account ID' : 'Google Cloud project ID', max: 30,
       check: function (v) { return aws ? (/^[0-9]{12}$/.test(v) ? '' : 'An AWS account ID is 12 digits.') : (/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(v) ? '' : 'A Google Cloud project ID is 6 to 30 lowercase letters, digits and hyphens, starting with a letter.'); },
-      go: function (v) { ev.account = v; envNext('account'); } });
+      go: function (v) { if (ev.account !== v) ev.projectNumber = ''; ev.account = v; envNext('account'); } });
+  };
+  // Google asks for the number, not only the id, when one of Thanos's CI jobs signs in (docs/agent-ci-jobs.md).
+  ENV.number = function () {
+    say('What is the number of the Google Cloud project ' + ev.account + '? It is on the project\'s welcome page in the Google Cloud console, under the project ID. Thanos needs it on a factory. When another product already uses this project, leave it out and I take it from there.');
+    var list = keepButton(ev.projectNumber, '', function () { envNext('number'); });
+    list.push({ label: 'Leave it out', go: function () { ev.projectNumber = ''; envNext('number'); } });
+    chips(list);
+    nameField({ label: 'Project number', max: 20, check: function (v) { return /^[1-9][0-9]{5,19}$/.test(v) ? '' : 'A project number has digits only, like 123456789012.'; }, go: function (v) { ev.projectNumber = v; envNext('number'); } });
   };
   ENV.credential = function () {
     if (sub === 'name' && ev.credChoice) return envCredentialName();
@@ -1794,18 +1875,34 @@
   };
   var DATA_PROTECTION = { yes: 'Yes, protect the data', no: 'No, it can be removed with its data' };
   function dataAnswer() { return ev.protectData === true ? 'yes' : ev.protectData === false ? 'no' : ''; }
+  // On AWS protected data is served over HTTPS only, which needs a name. Google Cloud gives each app one.
+  function needsDomain() { return ev.cloud === 'aws' && ev.protectData === true; }
+  function domainText() { return ev.domain ? ev.domain + ', ' + ev.hostedZone : ''; }
+  function domainParts(v) { var p = addressList(v); return { domain: (p[0] || '').toLowerCase(), hostedZone: p[1] || '', count: p.length }; }
+  ENV.https = function () {
+    say('Which domain name should people open for ' + ev.name + '? With its data protected it answers HTTPS only, so Thanos needs a name and the Route 53 hosted zone it is in. He makes the certificate, the address and a load balancer, which costs about $16 to $25 a month.');
+    var list = keepButton(domainText(), '', function () { envNext('https'); });
+    list.push({ label: "I'll give them later", go: function () { envNext('https'); } });
+    chips(list);
+    nameField({ label: 'Domain name and hosted zone id, separated by a comma', max: 120,
+      check: function (v) {
+        var p = domainParts(v);
+        return p.count === 2 && /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/.test(p.domain) && p.domain.length <= 64 && /^Z[A-Z0-9]{5,31}$/.test(p.hostedZone) ? '' : 'Like notes.example.com, Z0123456789ABCDEFGHIJ.';
+      },
+      go: function (v) { var p = domainParts(v); ev.domain = p.domain; ev.hostedZone = p.hostedZone; envNext('https'); } });
+  };
   ENV.data = function () {
-    say('Should the database of ' + ev.name + ' be protected from loss? Protected means it cannot be deleted until a person asks for that and Thanos turns the protection off first, and its backups are kept for 14 days.');
+    say('Should the database of ' + ev.name + ' be protected from loss? Protected means it cannot be deleted until a person asks for that and Thanos turns the protection off first, and its backups are kept for 14 days.' + (ev.cloud === 'aws' ? ' It is then also served over HTTPS only, which needs a domain name in Route 53.' : ''));
     say('Protected or not, pull requests deployed to this environment run against this database, so their code can change or delete what is in it. Keep data you cannot lose somewhere else.', { cls: 'warn' });
     var cur = dataAnswer();
     var list = keepButton(cur, DATA_PROTECTION[cur], function () { envNext('data'); });
     Object.keys(DATA_PROTECTION).forEach(function (k) {
-      if (k !== cur) list.push({ label: DATA_PROTECTION[k], value: k, go: function () { ev.protectData = k === 'yes'; envNext('data'); } });
+      if (k !== cur) list.push({ label: DATA_PROTECTION[k], value: k, go: function () { ev.protectData = k === 'yes'; if (needsDomain() && !ev.domain) ev.changing = false; envNext('data'); } });
     });
     chips(list);
   };
   function envQuestions() {
-    return (ev.source === 'default' ? ['source', 'account', 'credential'] : ['source', 'cloud', 'region', 'environment', 'account', 'credential']).concat(ev.cloud === 'aws' ? ['access'] : [], ['data']);
+    return (ev.source === 'default' ? ['source', 'account'] : ['source', 'cloud', 'region', 'environment', 'account']).concat(ev.cloud === 'gcp' ? ['number'] : [], ['credential'], ev.cloud === 'aws' ? ['access'] : [], ['data'], needsDomain() ? ['https'] : []);
   }
   function envValue(k) {
     switch (k) {
@@ -1814,8 +1911,10 @@
       case 'region': return ev.region || '(not set)';
       case 'environment': return ev.environment || '(not set)';
       case 'account': return ev.account || '(not set)';
+      case 'number': return ev.projectNumber || '(left out)';
       case 'credential': return ev.credentialRef || '(not set)';
       case 'data': return DATA_PROTECTION[dataAnswer()] || '(not answered: not protected)';
+      case 'https': return domainText() || '(not set: Thanos will not create it)';
       case 'access': return (ev.allowedFrom || []).join(', ') || '(not set: Thanos will not create it)';
     }
     return '';
@@ -1857,7 +1956,9 @@
     var btn = e && e.currentTarget;
     if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
     var body = { cloud: ev.cloud, account: ev.account, region: ev.region, environment: ev.environment, credentialRef: ev.credentialRef, allowedFrom: ev.cloud === 'aws' ? ev.allowedFrom || [] : [] };
+    if (ev.cloud === 'gcp' && ev.projectNumber) body.projectNumber = ev.projectNumber;
     if (dataAnswer()) body.protectData = ev.protectData;
+    if (needsDomain() && ev.domain) { body.domain = ev.domain; body.hostedZone = ev.hostedZone; }
     var r = await api('PUT', '/portal-api/thanos-environments/' + encodeURIComponent(ev.product), body);
     busy = false;
     if (r.status === 200) {
@@ -1881,15 +1982,15 @@
     ev = { product: productId, name: name || productId, q: 'start', source: '', cloud: '', region: '', environment: '', account: '', credentialRef: '', changing: false };
     if (cur && cur.recorded && cur.environment) {
       var c = cur.environment;
-      ev.cloud = c.cloud; ev.region = c.region; ev.environment = c.environment; ev.account = c.account; ev.credentialRef = c.credentialRef; ev.credentialCloud = c.cloud; ev.allowedFrom = c.allowedFrom || []; ev.protectData = c.protectData; ev.source = 'choose';
+      ev.cloud = c.cloud; ev.region = c.region; ev.environment = c.environment; ev.account = c.account; ev.projectNumber = c.projectNumber || ''; ev.credentialRef = c.credentialRef; ev.credentialCloud = c.cloud; ev.allowedFrom = c.allowedFrom || []; ev.protectData = c.protectData; ev.domain = c.domain; ev.hostedZone = c.hostedZone; ev.source = 'choose';
       say('An environment is already recorded for ' + ev.name + ': ' + CLOUD_NAMES[c.cloud] + ' ' + c.account + ' / ' + c.region + ' / environment ' + c.environment + ', credential reference ' + c.credentialRef + '.');
-      if (cur.needs) return envAsk('access');
+      if (cur.needs) return envAsk((ev.allowedFrom || []).length ? 'https' : 'access');
     } else if (prefillFromGuidelines && fleetDefault()) {
       // The fleet's test product: cloud, region and environment come from the saved guidelines; the account and
       // credential reference are not in them, so those are the questions left.
       var d = fleetDefault();
       ev.source = 'default'; ev.cloud = d.target; ev.region = d.region; ev.environment = d.environment;
-      say('Cloud, region and environment for ' + ev.name + ' come from the saved new-product guidelines: ' + CLOUD_NAMES[d.target] + ' / ' + d.region + ' / ' + d.environment + '. ' + (d.target === 'aws' ? 'Four questions are left: the cloud account, the credential reference, who may reach it and whether its data is protected.' : 'Three questions are left: the cloud account, the credential reference and whether its data is protected.'));
+      say('Cloud, region and environment for ' + ev.name + ' come from the saved new-product guidelines: ' + CLOUD_NAMES[d.target] + ' / ' + d.region + ' / ' + d.environment + '. ' + (d.target === 'aws' ? 'Four questions are left: the cloud account, the credential reference, who may reach it and whether its data is protected.' : 'Four questions are left: the project, its number, the credential reference and whether its data is protected.'));
       return envAsk('account');
     }
     envAsk('start');
@@ -1984,7 +2085,7 @@
   }
 
   (async function start() {
-    var r = await refreshContext();
+    var r = await refreshContext(true);
     if (r.status !== 200) {
       say('I can\'t start right now: ' + (r.status === 401 ? 'your sign-in has expired. Sign in again to continue.' : 'the portal didn\'t answer. Reload the page in a moment.'),
         r.status === 401 ? { links: [{ label: 'Sign in', url: '/auth/login' }] } : undefined);

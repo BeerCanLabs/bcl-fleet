@@ -23,6 +23,11 @@ export interface RegistrationInput {
   /** Opaque biller id. Defaults to the product id when charges are recorded. */
   biller?: string;
   repos: string[];
+  /**
+   * Repos someone asked for that are not shown to be the team's yet (docs/guided-setup.md, "A repo is registered only by
+   * someone who can write to it"). They count for nothing: another product may still prove and register them.
+   */
+  reposToProve?: string[];
   techLead: string; // person handle (directory id or GitHub login)
   pm: string;
   /** Optional explicit id from guided setup; otherwise slugified from name. */
@@ -84,6 +89,8 @@ export interface RepoOwnershipRecord {
   codeSha256: string;
   issuedAt: string;
   expiresAt: string;
+  /** `write` when that login may write to the repo but is not an admin of it. Then it is no proof for changing the repo. */
+  permission?: 'write';
 }
 
 export interface FlowOnboardingReport {
@@ -94,15 +101,27 @@ export interface FlowOnboardingReport {
   repoExisted?: boolean;
   /** Whether GitHub showed the default branch rules in force after onboarding. */
   branchProtected?: boolean;
+  /** What Flo saw on each repo she was asked to look at; null when GitHub did not say. */
+  branches?: Array<{ repo: string; protected: boolean | null }>;
+  jobs?: AgentJobsReport;
   /** The error code of the tool that stopped onboarding, such as repo_exists. */
   stopped?: string;
   /** What the tool read on GitHub about the one-time code. Dropped once the portal has checked it. */
-  ownership?: { login: string; issue: number; code: string };
+  ownership?: { login: string; issue: number; code: string; permission?: 'write' };
 }
 
+/** The two workflow files Tessa and Thanos start (docs/agent-ci-jobs.md), as Flo's tool found or put them. */
+export interface AgentJobsReport { repo: string; branch: string; state: 'ready' | 'pull-request' | 'closed' | 'failed'; url?: string }
+
 export interface FlowOnboardingRecord {
+  /** The product this run adds the workflow files of Tessa and Thanos for. */
+  jobsFor?: string;
+  /** The product whose repos' default branches this run was asked to look at, and to change nothing in. */
+  branchCheck?: { productId: string; repos: string[] };
   /** The person whose one-time code this run checks. */
   ownershipBy?: string;
+  /** The existing repo this run checks before it is registered. */
+  checksRepo?: string;
   planned?: { org: string; repo: string; boardTitle: string };
   report?: FlowOnboardingReport;
 }
@@ -118,8 +137,15 @@ export interface Product extends RegistrationInput {
   boardUrl?: string;
   /** SHA of the first commit that wrote sdlc.yaml. */
   sdlcCommit?: string;
-  /** Whether the default branch was protected when Flo onboarded the product. Not known when left out. */
+  /** Whether the default branch was protected when Flo set the product up or was asked to protect it. Not known when left out. */
   branchProtected?: boolean;
+  /**
+   * What Flo saw when she last looked at the repos: whether an agent could merge its own work, null when that is not
+   * known. Kept apart from branchProtected, which settles a person's yes to protecting the repo; a look does not.
+   */
+  branchLook?: { protected: boolean | null; repos: string[]; at: string };
+  /** What Flo last said about the workflow files of Tessa and Thanos in the product's first repo. */
+  agentJobs?: AgentJobsReport;
   /** The repo name the product team chose instead of the fleet's naming rule. The product's name and id do not follow it. */
   repoName?: string;
   /** Proof that a repo Flo did not create belongs to this product's team. */
@@ -135,6 +161,7 @@ export interface RepoChange {
   repoName?: string;
   repoOwnership?: RepoOwnershipRecord;
   branchProtectionYes?: Product['branchProtectionYes'] | null;
+  reposToProve?: string[];
 }
 
 export interface NewProductSetupRecord {
@@ -197,7 +224,7 @@ export function validateRegistration(input: Partial<RegistrationInput>, maxRepos
     e.push('costCenterOwner must be a person handle');
   if (input.biller !== undefined && input.biller !== '' && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/.test(input.biller))
     e.push('biller must be an id of 1-63 letters, digits, dot, dash or underscore');
-  const repos = Array.isArray(input.repos) ? input.repos : [];
+  const repos = [...(Array.isArray(input.repos) ? input.repos : []), ...(input.reposToProve ?? [])];
   if (repos.length === 0 && input.kind !== 'new') e.push('at least one repo is required');
   else if (repos.length > 0) {
     if (repos.length > maxRepos) e.push(`at most ${maxRepos} repo(s) per product`);
@@ -238,7 +265,7 @@ export class InMemoryProductRegistry implements ProductRegistry {
     else if (productId === FLEET_TEST_PRODUCT_ID && input.fleetTest !== true) {
       errors.push(`the product id ${FLEET_TEST_PRODUCT_ID} is kept for the fleet's test product; choose another id or name`);
     }
-    for (const r of input.repos ?? []) {
+    for (const r of [...(input.repos ?? []), ...(input.reposToProve ?? [])]) {
       const owner = await this.productForRepo(r);
       if (owner) errors.push(`repo ${r} is already claimed by ${owner.productId}`);
     }
@@ -257,6 +284,7 @@ export class InMemoryProductRegistry implements ProductRegistry {
     if (input.kind !== undefined) p.kind = input.kind;
     if (input.owner !== undefined) p.owner = input.owner;
     if (input.fleetTest === true) p.fleetTest = true;
+    if (input.reposToProve?.length) p.reposToProve = [...input.reposToProve];
     if (input.branchProtectionYes) p.branchProtectionYes = { ...input.branchProtectionYes };
     // Callers that register directly (not through the portal route) may still pass costCenter on the input.
     const inputCost = (input as { costCenter?: unknown }).costCenter;
@@ -314,6 +342,7 @@ export class InMemoryProductRegistry implements ProductRegistry {
     const current = this.products.get(productId);
     if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
     const next: Product = { ...current, ...setup };
+    delete next.branchLook;
     this.products.set(productId, next);
     return next;
   }
@@ -323,6 +352,25 @@ export class InMemoryProductRegistry implements ProductRegistry {
     const current = this.products.get(productId);
     if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
     const next: Product = { ...current, branchProtected };
+    delete next.branchLook;
+    this.products.set(productId, next);
+    return next;
+  }
+
+  /** What Flo saw when she looked at the product's repos and changed nothing. */
+  async recordBranchLook(productId: string, branchLook: NonNullable<Product['branchLook']>): Promise<Product> {
+    const current = this.products.get(productId);
+    if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
+    const next: Product = { ...current, branchLook: structuredClone(branchLook) };
+    this.products.set(productId, next);
+    return next;
+  }
+
+  /** What Flo said about the workflow files Tessa and Thanos start. */
+  async recordAgentJobs(productId: string, agentJobs: AgentJobsReport): Promise<Product> {
+    const current = this.products.get(productId);
+    if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
+    const next: Product = { ...current, agentJobs: structuredClone(agentJobs) };
     this.products.set(productId, next);
     return next;
   }
@@ -334,10 +382,32 @@ export class InMemoryProductRegistry implements ProductRegistry {
     if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
     const next: Product = { ...current };
     if (change.repoName !== undefined) next.repoName = change.repoName;
+    if (change.reposToProve?.length) next.reposToProve = [...change.reposToProve];
+    else if (change.reposToProve) delete next.reposToProve;
     if (change.repoOwnership) next.repoOwnership = { ...change.repoOwnership };
     if (change.branchProtectionYes === null) delete next.branchProtectionYes;
     else if (change.branchProtectionYes) next.branchProtectionYes = { ...change.branchProtectionYes };
     this.products.set(productId, next);
+    return structuredClone(next);
+  }
+
+  /** Registers a repo that is now shown to be the team's, together with the proof. */
+  async claimProvenRepo(productId: string, repo: string, proof: RepoOwnershipRecord): Promise<Product> {
+    assertNoSecrets({ repo, proof });
+    const current = this.products.get(productId);
+    if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
+    const same = (r: string) => r.toLowerCase() === repo.toLowerCase();
+    // Two people who read the same result at once both get here.
+    if (current.repos.some(same) && current.repoOwnership?.codeSha256 === proof.codeSha256) return structuredClone(current);
+    if (!current.reposToProve?.some(same)) throw new RegistrationError([`product ${productId} did not ask for the repo ${repo}`]);
+    const owner = await this.productForRepo(repo);
+    if (owner && owner.productId !== productId) throw new RegistrationError([`repo ${repo} is already claimed by another product`]);
+    const left = current.reposToProve.filter((r) => !same(r));
+    const next: Product = { ...current, repos: [...current.repos.filter((r) => !same(r)), repo], repoOwnership: { ...proof } };
+    if (left.length) next.reposToProve = left;
+    else delete next.reposToProve;
+    this.products.set(productId, next);
+    this.byRepo.set(repo.toLowerCase(), productId);
     return structuredClone(next);
   }
 
@@ -364,6 +434,14 @@ export class InMemoryProductRegistry implements ProductRegistry {
     this.products.set(productId, next);
     return next;
   }
+
+  /** What a page view learnt about a run that is still going: kept in memory until the next change is written. */
+  async noteFlowRun(productId: string, flowRun: FlowRunRecord): Promise<Product> {
+    return structuredClone(await InMemoryProductRegistry.prototype.recordFlowRun.call(this, productId, flowRun));
+  }
+
+  /** Writes what was noted, when there is anything. */
+  async saveNoted(): Promise<void> {}
 
   async productForRepo(repo: string): Promise<{ productId: string } | null> {
     const productId = this.byRepo.get(repo.toLowerCase());
@@ -445,6 +523,8 @@ export class FileProductRegistry extends InMemoryProductRegistry {
 
   /** Changes run one at a time, each written before the next starts, so a failed write can undo only its own change. */
   private queue: Promise<unknown> = Promise.resolve();
+  /** Something was noted that the file does not have. */
+  private noted = false;
 
   private change<T>(mutate: () => Promise<T>): Promise<T> {
     const run = async () => {
@@ -477,7 +557,13 @@ export class FileProductRegistry extends InMemoryProductRegistry {
       const products = [...this.products.values()];
       assertNoSecrets(products);
       await mkdir(dirname(this.file), { recursive: true });
-      await writeDataFile(this.file, JSON.stringify({ version: 1, products }, null, 2));
+      this.noted = false; // what is noted from here on is not in this text
+      try {
+        await writeDataFile(this.file, JSON.stringify({ version: 1, products: [...this.products.values()] }, null, 2));
+      } catch (err) {
+        this.noted = true;
+        throw err;
+      }
     };
     return write();
   }
@@ -502,8 +588,20 @@ export class FileProductRegistry extends InMemoryProductRegistry {
     return this.change(() => super.recordBranchProtection(productId, branchProtected));
   }
 
+  override async recordBranchLook(productId: string, branchLook: NonNullable<Product['branchLook']>): Promise<Product> {
+    return this.change(() => super.recordBranchLook(productId, branchLook));
+  }
+
+  override async recordAgentJobs(productId: string, agentJobs: AgentJobsReport): Promise<Product> {
+    return this.change(() => super.recordAgentJobs(productId, agentJobs));
+  }
+
   override async recordRepo(productId: string, change: RepoChange): Promise<Product> {
     return this.change(() => super.recordRepo(productId, change));
+  }
+
+  override async claimProvenRepo(productId: string, repo: string, proof: RepoOwnershipRecord): Promise<Product> {
+    return this.change(() => super.claimProvenRepo(productId, repo, proof));
   }
 
   override async claimRepo(productId: string, repo: string): Promise<Product> {
@@ -513,8 +611,18 @@ export class FileProductRegistry extends InMemoryProductRegistry {
   override async recordFlowRun(productId: string, flowRun: FlowRunRecord): Promise<Product> {
     // Looking at a product asks how its run is going; an answer that says nothing new is not written again.
     const current = this.products.get(productId);
-    if (current?.flowRun && isDeepStrictEqual(current.flowRun, flowRun)) return structuredClone(current);
+    if (!this.noted && current?.flowRun && isDeepStrictEqual(current.flowRun, flowRun)) return structuredClone(current);
     return this.change(() => super.recordFlowRun(productId, flowRun));
+  }
+
+  override async noteFlowRun(productId: string, flowRun: FlowRunRecord): Promise<Product> {
+    const product = await super.noteFlowRun(productId, flowRun);
+    this.noted = true;
+    return product;
+  }
+
+  override async saveNoted(): Promise<void> {
+    if (this.noted) await this.change(async () => {});
   }
 }
 

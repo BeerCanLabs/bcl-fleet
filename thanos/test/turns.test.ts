@@ -8,10 +8,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { fileStore, sharedStore, type SharedStore } from '../src/shared-store.ts';
-import { deployInTurn } from '../src/deploy-in-turn.ts';
+import { deployInTurn, releasedPath, turnStore } from '../src/deploy-in-turn.ts';
 import { endTurn, isActive, releaseTurn, startTesting, takeTurn, type Turn } from '../src/turns.ts';
 import { pullMovedOn } from '../src/pr-post.ts';
-import { readDeployment, validateEnvironment, writeInfra } from '../src/record.ts';
+import { readDeployment, validateEnvironment, writeInfra, writeJson } from '../src/record.ts';
 import type { Exec, ExecResult } from '../src/exec.ts';
 import { switchedOn } from './switched-on.ts';
 
@@ -135,6 +135,21 @@ test('a turn ends at its expiry; its old holder then cannot change or end the ne
   assert.equal(await endTurn(store, first), undefined);
   assert.equal((await store.read<Turn>())!.value.id, second.id);
   assert.ok(isActive({ ...second, expiresAt: 'unreadable' }), 'an unreadable expiry counts as in use');
+});
+
+test('without a portal, what Tessa told it comes with the job and frees the environment for the next version', async () => {
+  const dir = tmp();
+  const env = validateEnvironment({ product: 'notes', cloud: 'local', environment: 'test' }).record!;
+  const store = await turnStore({ stateDir: dir, env });
+  const first = (await takeTurn(store, { pr: 7, sha: A }, now) as { taken: Turn }).taken;
+  await startTesting(store, first, 60);
+  const say = (sha: string, at: number) => writeJson(releasedPath(dir, 'notes', 'test'), { pr: 7, sha, at: new Date(at).toISOString() });
+  for (const [sha, at] of [[B, Date.now() + 1_000], [A, Date.parse(first.takenAt) - 1]] as const) {
+    await say(sha, at);
+    assert.ok('busy' in await takeTurn(store, { pr: 8, sha: B }, now), 'another version, or an earlier turn of this one');
+  }
+  await say(A, Date.now() + 1_000);
+  assert.ok('taken' in await takeTurn(store, { pr: 8, sha: B }, now));
 });
 
 test('a pull request replaces its own version once it is up, not while it is being deployed', async () => {

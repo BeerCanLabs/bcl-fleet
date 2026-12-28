@@ -201,11 +201,12 @@ On #145, run on December 21, 2026 at about 1:44 AM MST in the same way: with a s
    The juror helper `<company>-juror` is registered for Rev. It is not a fleet agent.
 3. **Sets each agent's routes.** The fleet supports GitHub, so every agent gets the `github` route, and every agent
    gets the `models` route (and the route of each chat surface chosen). A route needs no answer from the fleet admin.
-4. **Registers the fleet's skills and adopts each agent's skills**: Flo `board-ops`, `epic-map`, `onboard-product` and `triage`; Archie
+4. **Registers the fleet's skills and adopts each agent's skills**: Flo `board-ops`, `epic-map`, `onboard-product`, `stories` and `triage`; Archie
    `triage` and `intent-map` (the intent map skill from `BeerCanLabs/intent-map`, not the fleet's `epic-map`; see "Archie and the
-   intent map skill" below); Cody `board-ops`; Rev `review` and `tally`; Tessa `qa`, `qa-browser` and `qa-load`;
+   intent map skill" below); Cody `board-ops` and `self-check`; Rev `review` and `tally`; Tessa `qa`, `qa-browser` and `qa-load`;
    Thanos `aws-deploy`, or `cloud-deploy` on a factory in GCP (see "Thanos's skill and GCP"). See "Each skill is
-   registered first" below. Adopting a skill may need a factory approval; the install reports that as an open step.
+   registered first" below. Every agent also adopts `rules`, which holds its rule sheet
+   ([RULE_OWNERS.md](../RULE_OWNERS.md#rule-sheets)). Adopting a skill may need a factory approval; the install reports that as an open step.
 5. **Plans each agent's GitHub App** (see below) and reports which apps, installations and Keymaster
    references are still missing. Creating an app and storing its key are setup steps; the install asks nothing
    about them.
@@ -216,11 +217,12 @@ On #145, run on December 21, 2026 at about 1:44 AM MST in the same way: with a s
    `<factory>/fleet` as the place the fleet admin signs in. See "The install puts the Portal at /fleet" below.
 
 **Who may wake whom.** Flo may wake Cody, Rev, Tessa and Thanos, the agents she builds and deploys with
-([../flow-handoff.md](../flow-handoff.md)), and Archie. When every agent wakes, verification asks Flo to confirm she
+([../flow-handoff.md](../flow-handoff.md)), and Archie. Archie, Cody, Rev and Tessa may wake Flo when their part is done, and Archie may
+wake Rev. When every agent wakes, verification asks Flo to confirm she
 reaches Rev, Cody, Tessa and Thanos, and fails when any of the four is not reached.
 
-**Definition versions.** A change to the fleet definition takes a new version (this list is version `0.2.0`; `0.1.0`
-did not let Flo wake Tessa or Thanos). See "What an upgrade notices" below.
+**Definition versions.** A change to the fleet definition takes a new version (`DEFINITION_VERSION` in
+`installer/src/definition.ts`; `0.1.0` did not let Flo wake Tessa or Thanos). See "What an upgrade notices" below.
 
 ### The install puts the Portal at /fleet (intent, December 22, 2026)
 
@@ -303,7 +305,7 @@ catalog held them. Map demo d6, "Fleet skills register on a factory".
   `<id>_instructions`, gives the agent `fleet-skill.yaml` and the skill's `SKILL.md` or `README.md`; the tools that
   do the skill's work follow it.
   `skills/<id>/tests/` holds its tests, which `python -m unittest discover` runs, as the factory's skill check does.
-  This holds for `board-ops`, `epic-map`, `review`, `tally`, `qa`, `qa-browser`, `qa-load`, `aws-deploy` and
+  This holds for `board-ops`, `epic-map`, `review`, `tally`, `qa`, `qa-browser`, `qa-load`, `rules`, `self-check`, `aws-deploy` and
   `cloud-deploy`. The intent map skill stays the unchanged `BeerCanLabs/intent-map` repository in
   `skills/intent-map`; its package is built by `node scripts/pack-intent-map.mjs`, as before.
 - **The install registers each skill version the agents adopt, before it adopts it**, through the same intake as
@@ -397,7 +399,7 @@ body ([archie-intent-map.md](../archie-intent-map.md), section 7). That does not
 refuses, or the download is not that commit), the fleet uses the newest copy it already holds: a copy downloaded
 by an earlier run, or else the vendored copy. It says so in the line it prints and keeps working. A copy
 downloaded by an earlier run is used only while the vendored copy has not been synced since that download.
-`BCL_INTENT_MAP_UPDATE=off` turns the lookup off and uses the vendored copy.
+The lookup and the download together take at most 45 seconds. `BCL_INTENT_MAP_UPDATE=off` turns the lookup off and uses the vendored copy.
 
 **Draft PR #122.** Draft [PR #122](https://github.com/BeerCanLabs/bcl-fleet/pull/122) built this on December 20,
 2026, and was held because the factory could not adopt `intent-map`. `main` has changed since then in the same
@@ -454,7 +456,7 @@ registered, passes the factory's skill check and is approved. No install has run
 ### Each agent's Portal actions
 
 Five agents call the Product Portal, through the factory: Thanos and Tessa for environments and deployments, Rev to record an
-epic's review, and Flo and Archie for small work. This needs a factory that supports agent calls
+epic's review, Flo and Archie for small work, and Flo for which stories may start. This needs a factory that supports agent calls
 to add-ons. No token for agents is asked for, made or stored.
 
 - **Declared once.** Each skill lists what it calls in `skills/<id>/skill.yaml` (`route: addon:fleet`). The fleet definition
@@ -462,7 +464,7 @@ to add-ons. No token for agents is asked for, made or stored.
 - **Checked first.** The install reads the factory's API description before it writes. A factory without the feature keeps the
   skill versions it has: those skills are not registered or adopted, no actions are granted, everything else is installed,
   and the open steps say that this fleet version needs a factory that supports agent calls to add-ons. The skills are `review`,
-  `triage`, `qa`, `aws-deploy` and `cloud-deploy`; what is new in those versions is not on such a factory either. When the description
+  `stories`, `triage`, `qa`, `aws-deploy` and `cloud-deploy`; what is new in those versions is not on such a factory either. When the description
   cannot be read, nothing is guessed: it is an open step to run the command again.
 - **Granted last,** after the Portal is installed, with `hold: false`. The policy is read with its revision and sent back
   whole with only `addons.fleet.actions` changed; when someone changed it in between, it is read again.
@@ -471,6 +473,117 @@ to add-ons. No token for agents is asked for, made or stored.
 - A refusal is an open step, not a failed install. A skill that nobody has approved yet is one: approve it, then run
   `factory fleet upgrade`. `factory fleet status` shows what each agent has.
 - A run that started before the grant does not have it. The agent's next run does.
+
+### Thanos's deploy hook
+
+A failed CI/CD deploy starts Thanos with a signed call to the factory ([thanos-environments.md](../thanos-environments.md), section
+4d). The fleet definition gives him, and no other agent, `triggers: [{type: webhook, secretRef: DEPLOY_HOOK_SECRET}]`. That is the
+name of the signing secret, never the secret.
+
+- **Set by install and upgrade,** as a change of its own after the agents are there. It needs `policy.set`, because it widens who
+  can start him. A Thanos that is already installed gets it on the next upgrade, and one that has it is not written again.
+- **It never fails an install** and does not change the exit code. When the factory does not know the field or refuses it, the report says so and who does
+  what next. (A person without `policy.set` cannot install or upgrade a fleet at all, and is told so before anything is written.) Until it works, a failed deploy is posted on the pull request.
+- **A webhook that somebody else set on him stays.** The report names it.
+- **The secret is a person's to enter,** on his credentials page in the factory. The report, `factory fleet status` and fleet setup
+  in the portal list the steps while it is missing. The install never asks for it, makes it or sees it.
+
+### Each agent's approved actions
+
+A factory from agent-factory TSK-722 on refuses every call to a connected system, reading included, unless a skill of the
+agent declares it and a person approved it. The fleet's skills declare every GitHub call the agents make
+([skills/ACCESS.md](../../skills/ACCESS.md)). An older factory has no such rule and nothing here applies.
+
+- **Who approves.** Approving a skill adoption also approves the actions of that version, when the person may set policy
+  (`policy.set`). From anyone else they wait. The install approves nothing.
+- **What waits is said.** `install` and `upgrade` list it for each agent, `status` shows it under "Approved actions" and
+  exits 3, and the setup page is not Ready until it is done.
+- **Upgrade the fleet before the factory.** On its first start such a factory approves, once, what the agents' skills
+  already declare. Fleet releases before 0.19.0 declare nothing for GitHub, so their agents could do nothing there. If the
+  factory came first, run the fleet upgrade and approve the adoptions; until then the factory setting
+  `FACTORY_ENFORCE_DECLARED_ACTIONS=false` only records what it would refuse.
+
+### Cody's workspace
+
+A factory with workspaces (agent-factory TSK-727) gives an agent a container with git and build tools for each job. Cody builds, tests
+and pushes there, and only in the repositories that his policy names (`workspace.repositories`, exact names, at most 50).
+
+- **The portal adds a product's repos,** when somebody who may set policy (`policy.set`) tells Flo to go on it, or with one press in
+  fleet setup. It never takes one away, and changes nothing else in the policy. The first repo makes the factory start Cody anew with a workspace.
+- **Packages** come from `registry.npmjs.org`, `pypi.org` and `files.pythonhosted.org`. A product that needs another site has it added by a factory admin,
+  in `workspace.packageSites` of Cody's policy. What an admin set there stays.
+- **The factory needs** the systems `github` and `github-git` (`factory connector add github-actions`) and a workspace image (`FACTORY_WORKSPACE_IMAGE`,
+  normally set by a factory release). The factory tells about a missing image only when somebody gives an agent a workspace, so fleet setup says it then.
+- **Google Cloud is not proven.** A workspace there needs a network of its own for each command, and the factory has not shown yet that Cloud Run allows it. When it
+  does not, Cody has no workspace there and says so.
+- **Before a pull request is ready,** the fleet's own code runs the repo's tests in the workspace on the pushed commit, instead of
+  believing what the agent says. They run in a new copy of that commit with an empty home folder, not in the folder Cody worked in. Beside the commit the copy
+  has only the packages Cody installed (`node_modules`, `.venv`, `venv`). Tests and checks that change files of the commit do not pass. A submodule that Cody
+  did not set up is left out, and so is one inside another submodule. As in any CI, the code under test can still influence its own result,
+  so CI, Tessa and Rev check again.
+- **One command gets at most 20 minutes.** Tests that need longer do not pass, and the pull request stays a draft. The image is Alpine
+  Linux; a tool built only for glibc does not run in it. Browser tests and deploys are CI jobs.
+- A workspace ends with its job, and what was not pushed is lost.
+
+### Stories at the same time
+
+A factory with teams (agent-factory TSK-726) runs the jobs of an agent side by side once the agent's policy names a team, and
+one after the other otherwise. Install and upgrade add one team for the fleet, `<company>-fleet`, and name it in the policies of
+Cody, Rev and Tessa. So two stories that do not depend on each other are built, reviewed and tested at the same time. How
+many stories are in progress is still the limit of the product ([workflow.md](../../process/workflow.md)).
+
+- **The team has no members, on purpose.** No job belongs to it, so what an agent may do and what it remembers stay as they were.
+  The install creates these agents without a memory that is kept between jobs, so two jobs have none to overwrite. Where a person gave
+  one a memory, the factory keeps both versions and the agent brings them together.
+- **Chat channels of other teams.** An agent that serves a team no longer answers in a channel that an admin gave to another
+  team. When the factory has such channels, the install does not set this and says so. Whoever gives a channel to a team later also chooses that team for
+  the agents that answer there; then only members of the team are answered in it, and their jobs belong to that team.
+- **Flo and Thanos stay one at a time.** Flo hands out the stories, and two of her jobs at once could start one twice. Two
+  deploys must not overlap. Archie stays one at a time for now.
+- **It takes `groups.manage` and `policy.set`.** When the person has not got them, or the factory has no teams yet, the report says so and who does what
+  next. The install goes on, and its exit code does not change.
+- An agent that serves a team already is left as it is. To opt out for good, take the fleet's team off the
+  agents and delete it: a deleted one is not made again, but one that is only taken off an agent is set again by the next upgrade.
+- `factory fleet status` and fleet setup in the portal say whether it is set.
+- **Limit of the account:** a factory puts no limit on such jobs. It warns its admins at 80% of the cloud account's limit when
+  that limit is entered on the factory (`cloud_task_limit`).
+- **Two jobs on the same story** do not wait for each other in the factory any more, so the fleet keeps them apart itself: the portal lets one commit
+  wake Cody once, and the merge gate does not take Rev's approval while another report of the same round kept a finding.
+
+**Later: one team for each product,** so that a product's jobs share a memory of their own. Two things are missing in the
+factory for it: a job that a GitHub event starts has no team, and `wake_agent` cannot name one for the job it starts. Without them
+one product's work would be split between two memories, and a person in several teams would be asked each time which one is meant.
+
+### What agents cannot do on a factory yet
+
+Every fleet agent runs in the factory's shared runtime. It has the tools of its skills and the runtime's own, such as memory
+and handoff. Git and a shell come only with a workspace, and there is no general GitHub tool (read in agent-factory at `a4f35fb7`; not
+tried on a running factory). So, whatever is set up:
+
+| Agent | Cannot do yet | Waits for |
+|---|---|---|
+| Cody | build, test or push code, or open a pull request, on a factory without workspaces (above) | a factory with workspaces |
+| Cody | leave the rethink note on a story | a tool for it in the fleet's skills |
+| Tessa, Thanos | write comments, statuses or tickets on GitHub | the same |
+
+Until then people do these steps. **Rev reviews and approves, and Flo merges, with tools of their own** (`review_run_round`,
+`flow_ops_merge`; not tried on a running factory). Rev wakes Flo with the outcome. A comment of the team on GitHub starts no agent yet, so
+tell Flo about it. Her check before a merge counts only an approval that Rev gave with a record of the round, so it says no to a person's approval; people can still
+review and merge themselves, by the repo's own branch protection. Flo's onboarding of a new
+product's repo and board has its tools, and those do write to GitHub. The actions for the missing steps are declared
+already, so tools that make the same calls need no new approval of them; the new skill version is still to be adopted.
+The setup page shows this as an item of its own
+that is not Ready, and no other step waits for it. The text is in `access/factory-limits.ts`.
+
+**Tessa's checks and Thanos's commands** run as GitHub Actions jobs of the product's repository
+([agent-ci-jobs.md](../agent-ci-jobs.md); not tried on a running factory). It needs a factory that can start CI jobs (agent-factory from pull request 1456 on),
+**Actions (write)** on both agents' GitHub Apps, and for deploys access to [AWS](cloud-access-for-ci-jobs-aws.md) or [Google Cloud](cloud-access-for-ci-jobs-gcp.md). The setup page item
+"Tessa and Thanos may start their CI jobs" says what is missing. Not supported: a product whose CI is not GitHub Actions. There a
+person still does these steps.
+
+**Chat.** The factory answers on Discord for every agent. On Slack and Microsoft Teams nothing in the fleet or the shared
+runtime reads or answers, so the installer does not offer them. A fleet that chose one before keeps the choice, and the
+installer and the setup page say that it does not work yet.
 
 ### Wake lists added by hand
 
@@ -510,6 +623,23 @@ then run the command again. Never do that for a version that is on `main`.
 `installer/src/tessa-definition.ts` and `installer/artifacts/tessa-definition.json` list Tessa's skill versions too
 and are edited by hand. The command
 refuses when content changed under a version already recorded.
+
+### Budgets need the runs' costs
+
+A budget holds only when the Portal knows what each run cost. It reads that from the factory's ledger with a token of its
+own, for an install and for an upgrade alike:
+
+- **A Portal you host yourself:** give it `PORTAL_FACTORY_SERVICE_TOKEN_FILE` (or `PORTAL_FACTORY_SERVICE_TOKEN`), a factory
+  token that may do `runs.read` and `ledger.read` and nothing else, and `PORTAL_FLEET_COMPANY`. A token from before this
+  upgrade may have only `runs.read`; give it `ledger.read` too.
+- **A Portal on the factory (`/fleet`):** the factory refuses a setting that holds a token, and has no other way to give an
+  add-on one, so this Portal cannot read the ledger yet. That needs a change in the factory.
+
+Without it, budgets count only the costs Flo reports, so a phase or round cap can be passed unnoticed. The hard stop is then
+the factory's own monthly budget for each agent, which fleet setup sets
+([guided-setup.md](../guided-setup.md), "Guided setup sets the fleet budget"): the factory itself stops an agent that has
+spent it, whatever the Portal knows. It is one amount for all products together. Fleet setup says so to the fleet
+admin, in the readiness item **Run costs**.
 
 ### What an upgrade notices
 
@@ -597,12 +727,23 @@ permissions, never remove these. Secret references are names only (`github-app-<
 
 | Agent | Minimum permissions | Why |
 |---|---|---|
-| Flo | metadata read, contents write, pull requests write, issues write, checks read, statuses read, administration write, organization projects write, workflows write | Moves work, updates issues and the board, merges when the gate passes; creates a brand-new product's repo and its default branch ruleset (administration) and its board (organization projects), and adds the starter workflow to that repo (workflows) |
+| Flo | metadata read, contents write, pull requests write, issues write, checks read, statuses read, organization projects write, workflows write. While she sets up a repo, also administration write | Moves work, updates issues and the board, merges when the gate passes; creates a brand-new product's repo and its default branch ruleset (administration) and its board (organization projects), and adds the starter workflow to that repo (workflows) |
 | Archie | metadata read, contents read, issues write | Reads the repo, writes epic and story issues |
-| Cody | metadata read, contents write, pull requests write, issues read | Pushes code and opens pull requests |
-| Rev | metadata read, contents read, pull requests write, checks read, statuses read | Reviews and approves; never writes code |
+| Cody | metadata read, contents write, pull requests write, issues write | Pushes code and opens pull requests; writes the rethink note on the story |
+| Rev | metadata read, contents read, pull requests write, issues write, checks read, statuses read | Reviews and approves, posts the report of a round on an epic; never writes code |
 | Tessa | metadata read, contents read, pull requests write, issues read, checks read, statuses read | Posts QA results; never merges or deploys |
 | Thanos | metadata read, contents read, pull requests read, issues write, checks read, statuses read, statuses write, actions read | Reads the merged code he deploys and the pull request it came from; reads check runs, commit statuses and workflow runs to watch deploys; writes a commit status to record a deploy result; opens and updates issues when he diagnoses a problem and files a ticket |
+
+**Flo's app and Administration (write).** Administration would let Flo change the rules that stop an agent from merging its
+own work, so she holds it only while she sets up a repo.
+
+- **On a factory**, Flo's token has every permission her app has, so the right lasts as long as the app holds it, and only
+  a person can take it away. A new app starts with it. Once the repo is set up, the person who manages the app removes
+  it on GitHub under **Permissions & events**; nobody has to accept a removal. Before the next brand-new product, that person adds it again and
+  an owner of the organization accepts. The run that set up the repo, the installer's `status` and the portal's
+  GitHub Apps step say so for as long as the app holds it. Without it everything else works, and creating a repo stops with a plain reason.
+- **On any other harness**, `access/` gives it only to the token that creates a repo, ends that token right after, and
+  refuses it for every token of a product's repo.
 
 **Flo's app and Workflows (write).** Apps created from now on ask for it. An app that already exists does not get it by
 itself, and neither the factory nor the installer can add it:
@@ -614,6 +755,9 @@ itself, and neither the factory nor the installer can add it:
 
 Until then the installer, readiness and the repo check report `workflows:write` as missing for Flo, and a repo she creates
 gets no starter workflow.
+
+**Rev's and Cody's apps and Issues (write).** Since fleet release 0.20.0 it is part of their minimum. Apps that exist already
+need one change each: [accept-app-permissions.md](accept-app-permissions.md).
 
 Thanos's app cannot push code, approve, merge or change workflows: it has no contents write, no pull requests
 write, no workflows write and no administration. His cloud credentials are separate from his GitHub App and are

@@ -1,3 +1,4 @@
+<!-- rule-for: flow, archie -->
 # Grooming: PRD proposals, role views, recorded decisions, and the approved-epics gate
 
 How a product team hands Archie a PRD, how Archie proposes epics and an epic map, how a product, design, or
@@ -8,6 +9,7 @@ approval) and [`skills/sdlc-trio`](../skills/sdlc-trio/) (role views and recorde
 implementation is `portal/src/grooming/`.
 
 ## Archie proposes epics from a PRD
+<!-- rule-for: archie -->
 
 A product team hands over a PRD ([templates/prd.md](templates/prd.md)). Archie proposes epics and an epic map and
 sends that packet to the team for approval.
@@ -30,6 +32,7 @@ node portal/src/grooming/cli.ts propose process/templates/examples/prd.example.m
 ```
 
 ## Roles
+<!-- rule-for: archie -->
 
 | Role | Also called | Decides |
 |---|---|---|
@@ -44,6 +47,7 @@ decision for a role the person does not hold.
 [tunables.md](tunables.md)). The default is `product_owner`. Role views still use product, design, and engineering.
 
 ## What each role sees
+<!-- rule-for: archie -->
 
 Opening a grooming item as a role shows the information that role needs to decide, and a one-line statement of the
 decision in front of them.
@@ -91,7 +95,8 @@ is the next step, and it runs only after that gate.
    capability, assigned to the matching slice. The stories are drafts: they are not Ready until they pass that
    product's Ready rules.
 5. **A change needs re-approval.** If the epic or map version moves, earlier approvals are stale and breakdown
-   is refused until the current version is approved again.
+   is refused until the current version is approved again. An intent map that waits for approval does not touch the approved
+   one, which counts until then ([definition-of-ready.md](definition-of-ready.md#the-epic-gate)).
 
 ```bash
 node portal/src/grooming/cli.ts propose process/templates/examples/prd.example.md --product widget-shop --team team.yaml --data .portal-data

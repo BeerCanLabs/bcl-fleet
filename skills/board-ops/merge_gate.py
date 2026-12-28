@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 
 import pin_check
-from fleet_github import assert_same_head, checks_not_green, read, read_all, read_pull, read_settings, rec, reviewer_login, same_login, segment, text
+from fleet_github import assert_same_head, checks_not_green, may_write, read_all, read_pull, read_settings, rec, reviewer_login, same_login, text
 from fleet_markers import is_int, parse_pin_check, parse_verdict
 
 _VERDICT_LIKE = re.compile(r"<!--[ \t\n\r\f\v]*fleet-verdict", re.IGNORECASE)
@@ -33,7 +33,7 @@ def _late_blockers(pull: dict, reviewer: str, posted: list[tuple[str, str]], com
             first.setdefault(fid, at)
             if record["head_sha"] == pull["head"]:
                 named.add(fid)
-        # At the round limit the jury voted on it for this head and did not keep it.
+        # On the last attempt the jury voted on it for this head and did not keep it.
         dropped = record.get("dropped_late_blocker_ids")
         if record["head_sha"] == pull["head"] and isinstance(dropped, list):
             named.difference_update(map(str, dropped))
@@ -47,8 +47,7 @@ def _late_blockers(pull: dict, reviewer: str, posted: list[tuple[str, str]], com
         if not _LATE_ACCEPT.match(text(c.get("body"))) or not who or user.get("type") != "User" or c.get("performed_via_github_app") or same_login(who, pull["author"]) or same_login(who, reviewer):
             continue
         if who not in allowed:
-            access = rec(read(f"/repos/{pull['repo']}/collaborators/{segment(who)}/permission", (404,)))
-            allowed[who] = access.get("permission") in ("admin", "write")
+            allowed[who] = may_write(pull["repo"], who)
         if allowed[who]:
             times.append(text(c.get("created_at")))
     ids = sorted(named)
@@ -117,6 +116,11 @@ def run(repo, pr) -> dict:
 
     # A verdict Rev posted after the approval, for the same head, replaces it.
     posted = [(text(r.get("submitted_at")), text(r.get("body"))) for r in reviews if r is not latest] + from_comments
+    # Two runs of Rev can hold the same round at once. What one of them kept is not settled by the other's approval.
+    for _, said in posted if verdict else ():
+        other = parse_verdict(said)
+        if other and other["pr"] == pull["number"] and other["head_sha"] == pull["head"] and other["outcome"] != "approve" and other.get("round") == verdict.get("round") and isinstance(other.get("kept"), list) and other["kept"]:
+            return hold("sent_back_in_the_same_round")
     for at, said in posted:
         if at < text(latest.get("submitted_at")) or not _VERDICT_LIKE.search(said):
             continue

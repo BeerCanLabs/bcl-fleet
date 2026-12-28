@@ -17,7 +17,9 @@ import { DraftStore } from '../src/intake/drafts.ts';
 import { ArchieRunStore } from '../src/intake/archie-runs.ts';
 import { MapRevisionStore } from '../src/maps/revisions.ts';
 import { archieAgentIdFromEnv } from '../src/intake/factory-archie.ts';
-import { intentMapFromResult } from '../src/intake/archie-result.ts';
+import { intentMapFromResult, saidBy } from '../src/intake/archie-result.ts';
+import { freePort } from './helpers/free-port.ts';
+import '../../fleet/test/no-lookup.ts';
 
 type Call = { method: string; path: string; auth: string; body: unknown };
 
@@ -92,13 +94,6 @@ async function fakeFactory(opts: FactoryOpts = {}) {
 
 const cookieOf = (res: Response, name: string) =>
   (res.headers.getSetCookie() ?? []).map((c) => (c.split(';')[0] ?? '')).find((c) => c.startsWith(name + '=')) ?? '';
-
-async function freePort(): Promise<number> {
-  return new Promise<number>((resolve) => {
-    const p = createServer();
-    p.listen(0, '127.0.0.1', () => { const n = (p.address() as AddressInfo).port; p.close(() => resolve(n)); });
-  });
-}
 
 async function startPortal(factoryUrl: string | null, dataDir?: string) {
   const port = await freePort();
@@ -266,6 +261,123 @@ test('submitting a PRD starts Archie in the factory with the PRD and the intent 
   } finally {
     await closeAll(p.app, ff.server);
   }
+});
+
+test('a second PRD of a product gives a map of its own, and the approved map stays on the list', async () => {
+  const ff = await fakeFactory();
+  const p = await startPortal(ff.url);
+  /** A map of an epic that has no issue yet, so it says no number. */
+  const unnumbered = (id: string, title: string) => {
+    const map = epic(1, title);
+    delete map.epic.number;
+    map.epic.id = id;
+    return map;
+  };
+  try {
+    const cookie = await factorySignIn(p.base);
+    await register(p.base, cookie);
+    const draw = async (...epics: unknown[]) => {
+      const sent = await submitForm(p.base, cookie, PRD + `\nAsked again: ${ff.runs.size}\n`);
+      const runId = [...ff.runs.keys()].at(-1)!;
+      ff.runs.set(runId, { runId, state: 'DONE', result: archieReply({ intentMap: { initiative: null, epics } }) });
+      return (await fetch(p.base + sent.headers.get('location')!, { headers: { cookie } })).text();
+    };
+    const listed = async () => [...(await (await fetch(p.base + '/ui/products/pantry-list/maps', { headers: { cookie } })).text()).matchAll(/<li><a href="[^"]*maps\/(epic-\d+)">([^<]*)</g)].map((m) => `${m[1]} ${m[2]}`);
+    const wake = ff.calls.length;
+    await draw(unnumbered('list', 'Keep a list'));
+    assert.match(JSON.stringify(ff.calls.slice(wake).find((c) => /-archie\/wake$/.test(c.path))!.body), /Leave epic\.number out/);
+    assert.deepEqual(await listed(), ['epic-1 Keep a list']);
+    await draw(unnumbered('list', 'Keep a list, redrawn'));
+    assert.deepEqual(await listed(), ['epic-1 Keep a list, redrawn'], 'nobody approved the first, so it is drawn again');
+    const approve = (map: string) => fetch(p.base + `/api/products/pantry-list/maps/${map}/approve`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: '{}' });
+    assert.equal((await approve('epic-1')).status, 201);
+
+    await draw(unnumbered('share', 'Share the list'), unnumbered('print', 'Print the list'));
+    assert.deepEqual((await listed()).sort(), ['epic-1 Keep a list, redrawn', 'epic-2 Share the list', 'epic-3 Print the list']);
+    assert.equal((await fetch(p.base + '/ui/products/pantry-list/maps/epic-1', { headers: { cookie } })).status, 200);
+    assert.equal(p.revisions.stored('pantry-list', 'epic-1').length, 2, 'the approved map got no new revision');
+
+    // A draft from before approved maps were kept: it has another epic's map in the approved one's place.
+    const stale = p.drafts.current('pantry-list')!;
+    stale.maps = [{ epicNumber: 1, file: 'epic-1.json', json: unnumbered('share', 'Share the list') }];
+    await draw(unnumbered('share', 'Share the list'));
+    assert.deepEqual((await listed()).sort(), ['epic-1 Keep a list, redrawn', 'epic-4 Share the list']);
+
+    // The approved map drawn again without a change is not kept twice, also when its epic has an issue by now.
+    const same = unnumbered('list', 'Keep a list, redrawn');
+    assert.match(await draw({ ...same, version: 7, epic: { ...same.epic, number: 41 } }), /epic-1 is locked by approval/);
+    assert.deepEqual((await listed()).sort(), ['epic-1 Keep a list, redrawn', 'epic-4 Share the list']);
+
+    // A changed one is kept beside it as a proposed change, and drawn again in its own place until it is approved.
+    const page = async (path: string) => (await fetch(p.base + '/ui/products/pantry-list/maps' + path, { headers: { cookie } })).text();
+    assert.match(await draw(unnumbered('list', 'Keep another list')), /epic-5 is a proposed change to epic-1, which stays as the team approved it/);
+    await draw(unnumbered('list', 'Keep two lists'));
+    assert.deepEqual((await listed()).sort(), ['epic-1 Keep a list, redrawn', 'epic-5 Keep two lists']);
+    assert.equal(p.revisions.stored('pantry-list', 'epic-1').length, 2);
+    assert.match(await page(''), /Keep two lists<\/a> · Epic map · proposed change to <a href="[^"]*\/epic-1">epic-1<\/a>/);
+    assert.match(await page('/epic-5'), /A proposed change to epic-1, which the team approved before/);
+    assert.doesNotMatch(await page('/epic-1'), /change to epic/);
+    assert.equal((await approve('epic-5')).status, 201);
+    assert.match(await page(''), /Keep two lists<\/a> · Epic map · approved change to <a href="[^"]*\/epic-1">/);
+    await draw(unnumbered('list', 'Keep three lists'), unnumbered('print', 'Print it in colour'));
+    assert.deepEqual((await listed()).sort(), ['epic-1 Keep a list, redrawn', 'epic-5 Keep two lists', 'epic-6 Keep three lists', 'epic-7 Print it in colour']);
+    assert.match(await page(''), /Keep three lists<\/a> · Epic map · proposed change to <a href="[^"]*\/epic-5">/);
+  } finally {
+    await closeAll(p.app, ff.server);
+  }
+});
+
+/** Five maps of epics without issues, and an initiative map whose epics name them with `name`. */
+function drawn(name: (id: string, place: number) => string, order = ['share', 'print', 'sort', 'scan', 'send']) {
+  const initiative = initiativeExample();
+  initiative.epics = initiative.epics.map((card: Record<string, unknown>, i: number) => { delete card.number; return { ...card, epic_map: name(['share', 'print', 'sort', 'scan', 'send'][i]!, i + 1) }; });
+  const epics = order.map((id) => { const map = epic(1, 'Epic ' + id); delete map.epic.number; map.epic.id = id; return map; });
+  return archieReply({ intentMap: { initiative, epics } });
+}
+/** Approved unless the last one is false; what they say is then the map given, or something no returned map says. */
+const known = (...maps: Array<[number, string, number?, (false | Record<string, unknown>)?]>) => ({ maps: maps.map(([n, epicId, issue, approved]) => ({ n, epicId, issue: issue ?? null, approved: approved === false ? null : approved ? saidBy(approved) : 'something else' })), used: (n: number) => maps.some((m) => m[0] === n) });
+
+test('an initiative map finds its epic maps by id, by the names Archie gave or by place, whatever numbers they are kept under', () => {
+  const cards = initiativeExample().epics.map((c: { id: string }) => c.id) as string[];
+  const linked = (out: ReturnType<typeof intentMapFromResult>) => cards.map((c) => out.epics.find((e) => e.mapId === out.links![c])!.json.epic as { id: string }).map((e) => e.id);
+  for (const name of [(id: string) => id + '.json', (_: string, n: number) => `epic-${n}.json`, () => 'some-file.json']) {
+    const out = intentMapFromResult(drawn(name), known([1, 'list'], [2, 'old']));
+    assert.deepEqual(out.epics.map((e) => e.mapId), ['epic-3', 'epic-4', 'epic-5', 'epic-6', 'epic-7']);
+    assert.deepEqual(linked(out), ['share', 'print', 'sort', 'scan', 'send']);
+  }
+  const mixed = intentMapFromResult(drawn((id) => id + '.json', ['print', 'share', 'scan', 'sort', 'send']));
+  assert.deepEqual(linked(mixed), ['share', 'print', 'sort', 'scan', 'send'], 'also when the maps come in another order');
+});
+
+test('an epic whose map has another name, or was not drawn again, does not take the map of another', () => {
+  const cards = initiativeExample().epics.map((c: { id: string }) => c.id) as string[];
+  // The first names nothing, and the maps start with the second's.
+  const odd = intentMapFromResult(drawn((id) => (id === 'share' ? 'sharing' : id) + '.json', ['print', 'share', 'sort', 'scan', 'send']));
+  assert.deepEqual(cards.map((c) => odd.links![c]), ['epic-2', 'epic-1', 'epic-3', 'epic-4', 'epic-5']);
+  const partly = intentMapFromResult(drawn((id) => id + '.json', ['print', 'sort', 'scan', 'send']), known([1, 'share']));
+  assert.deepEqual(cards.map((c) => partly.links![c]), ['epic-1', 'epic-2', 'epic-3', 'epic-4', 'epic-5'], 'the approved map of an epic that was not drawn again');
+  const gone = intentMapFromResult(drawn((id) => id + '.json', ['print', 'sort', 'scan', 'send']), known([1, 'share', undefined, false]));
+  assert.equal(gone.links![cards[0]!], undefined, 'a map nobody approved does not stay, so nothing links to it');
+});
+
+test('a map never takes the place of another epic\'s map', () => {
+  const map = (id: string, n?: number) => { const m = epic(n ?? 1, 'Epic ' + id); if (n === undefined) delete m.epic.number; m.epic.id = id; return m; };
+  const places = (maps: unknown[], has: ReturnType<typeof known>) => intentMapFromResult(archieReply({ intentMap: { initiative: null, epics: maps } }), has).epics.map((e) => e.mapId);
+  const has = known([1, 'list', undefined, map('list')], [2, 'draft', undefined, false], [18, 'grooming', 18, false], [19, 'done', 19]);
+  assert.deepEqual(places([map('new')], has), ['epic-3']);
+  assert.deepEqual(places([map('new'), map('draft'), map('list')], has), ['epic-3', 'epic-2', 'epic-1'], 'the same epics keep theirs');
+  assert.deepEqual(places([{ ...map('list'), epic: { ...map('list').epic, outcome: 'Another outcome than the one the team approved' } }], has), ['epic-3'], 'an approved map drawn differently');
+  const changed = map('list');
+  changed.epic.title = 'Keep two lists';
+  const twice = known([1, 'list', undefined, map('list')], [2, 'list', undefined, changed]);
+  assert.deepEqual(places([map('list')], twice), ['epic-3'], 'going back to a map that was approved before the last one is a change');
+  assert.deepEqual(places([changed], twice), ['epic-2']);
+  assert.deepEqual(places([map('new', 1)], has), ['epic-3'], 'an issue number under which the portal keeps another epic');
+  assert.deepEqual(places([map('new', 2)], has), ['epic-3'], 'also when nobody approved that one');
+  assert.deepEqual(places([map('renamed', 18)], has), ['epic-18'], 'the same issue is the same epic');
+  assert.deepEqual(places([map('made-up', 19)], has), ['epic-3'], 'unless its map is approved: the new one is not lost');
+  assert.deepEqual(places([map('new'), map('other', 3)], has), ['epic-4', 'epic-3'], 'a number that is known goes first');
+  assert.deepEqual(places([map('a'), map('b')], known()), ['epic-1', 'epic-2']);
 });
 
 test('a plain-language PRD is accepted for Archie in the factory; API answers 202 with the run', async () => {

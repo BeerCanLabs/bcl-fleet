@@ -15,7 +15,7 @@ from pathlib import Path
 from fleet_epic import hash_epic_text, sections
 from fleet_findings import FindingError, parse_ballot, parse_findings
 from fleet_markers import is_int, is_sha
-from round_tally import EPIC_OUTCOMES, MergeInvalid, carried_questions, epic_report, late_as_kept, late_list, late_needs_vote, merge, report, tally, voter_list, with_unique_ids
+from round_tally import EPIC_OUTCOMES, SHORTENED, MergeInvalid, carried_questions, epic_report, late_as_kept, late_list, late_needs_vote, merge, needs_vote, report, tally, voter_list, with_unique_ids
 
 HERE = Path(__file__).resolve().parent
 SKILL_ID = "tally"
@@ -26,7 +26,7 @@ JUROR = re.compile(r"juror-[1-5]")
 VOTER = re.compile(r"voter-[1-5]")
 STATUSES = ("ok", "replaced", "timeout", "invalid", "failed")
 #: Code defaults of process/tunables.md; the agent passes the product's resolved values.
-DEFAULTS = {"juror_count": 3, "max_retry_loops": 3, "keep_threshold": {"blocker": 1, "bug": 2}}
+DEFAULTS = {"juror_count": 3, "max_retry_loops": 5, "keep_threshold": {"blocker": 1, "bug": 2}}
 
 
 class InputError(ValueError):
@@ -112,13 +112,15 @@ def _merge_reviews(arguments: dict) -> dict:
     merged = merge(reviews, arguments.get("groups"))
     late = []
     if late_needs_vote(_config(arguments.get("config")), _int(arguments.get("prior_send_backs", 0), "prior_send_backs", 0)):
-        # At the round limit the late blockers are on the same ballot, so only the jury can close the pull request.
-        # Without a head it is an epic round, where late blockers are never voted on.
+        # On the last attempt the late blockers are on the same ballot, so only the jury can close the pull request.
         prior, accepted = _late(arguments, 1)
         if is_sha(arguments.get("head_sha")):
             late = late_as_kept(late_list(reviews, arguments["head_sha"], prior, accepted))
+        elif isinstance(arguments.get("text_sha256"), str):  # an epic
+            late = late_as_kept(late_list(reviews, arguments["text_sha256"]))
+    ballot = [*merged, *late]
     return {
-        "voter_list": voter_list([*merged, *late]),
+        "voter_list": voter_list(ballot) if needs_vote(ballot) else [],
         "sources": {m["id"]: {"source_ids": m["source_ids"], "raised_by": m["raised_by"]} for m in merged},
     }
 
@@ -162,17 +164,24 @@ def _votes(arguments: dict) -> dict:
 
 
 def _epic_votes(arguments: dict) -> dict:
-    text = arguments.get("epic_text")
-    if not isinstance(text, str) or not text.strip():
-        raise InputError("epic_text is required: the exact text the jurors reviewed")
-    try:
-        sha = hash_epic_text(text)
-    except UnicodeEncodeError:
-        raise InputError("epic_text is not valid text") from None
+    text, sha, names = (arguments.get(k) for k in ("epic_text", "text_sha256", "sections"))
+    if text is None and isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha) and isinstance(names, list) and names and all(isinstance(n, str) and n.strip() for n in names):
+        pass  # A long epic does not fit in this call with the answers, so review_run_epic_jurors names what it read.
+    elif not isinstance(text, str) or not text.strip():
+        raise InputError("epic_text is required: the exact text the jurors reviewed. Or give text_sha256 and sections as review_run_epic_jurors returned them")
+    else:
+        try:
+            sha, names = hash_epic_text(text), sections(text)
+        except UnicodeEncodeError:
+            raise InputError("epic_text is not valid text") from None
     head = {"epic": _int(arguments.get("epic"), "epic", 1), "text_sha256": sha, "round": _int(arguments.get("round"), "round", 1)}
     # The contradiction rule is for pull requests (process/review-loop.md), so an epic round has no earlier findings to give.
-    out = _count(arguments, head, _reviews({**arguments, "changed_files": None}, names=sections(text)), epic_report)
+    out = _count(arguments, head, _reviews({**arguments, "changed_files": None}, names=names), epic_report)
     return {**out, "outcome": EPIC_OUTCOMES[out["outcome"]], "text_sha256": sha}
+
+
+def _cut(said: str, most: int) -> str:
+    return said if len(said) <= most or said.endswith(SHORTENED) and len(said) <= most + len(SHORTENED) else said[:most].rstrip() + SHORTENED
 
 
 def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: str | None = None, earlier=((), ()), late=None) -> dict:
@@ -182,31 +191,55 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
     head = {**head, "config_version": _int(arguments.get("config_version", 0), "config_version", 0)}
     ballots_in = _panel(arguments.get("ballots") or [], "voter", VOTER, head_sha)
 
-    every_late = late_list(reviews, head_sha, *late) if late is not None else []
+    # An epic round has no list from before: what was found late went back to Archie with the kept findings.
+    every_late = late_list(reviews, head_sha, *late) if late is not None else late_list(reviews, head["text_sha256"])
 
-    def answer(outcome: str, kind: str, send_backs: int, merged=(), ballots=(), kept=(), questions=(), reason=None) -> dict:
+    def answer(outcome: str, kind: str, send_backs: int, *rest, reason=None) -> dict:
+        """The result, always with a report that can be posted: the jurors were paid, so the round has to leave a record."""
+        fits = lambda result: len(json.dumps({"ok": True, **result}, ensure_ascii=False)) <= MAX_RESULT
+        for short in (False, True):
+            result = written(outcome, kind, send_backs, *rest, reason=reason, short=short)
+            if fits(result):
+                return result
+        nonlocal reviews, every_late
+        reviews = [{**r, "status": "invalid", "findings": [], "late_blockers": []} for r in reviews]
+        # The merge gate and the next round know a late blocker by its id, so every one stays, with less text.
+        whole = every_late
+        for most in (100, 0):
+            every_late = [{**{k: v for k, v in f.items() if k not in ("suggested_fix", "rule", "change", "safe_placeholder")}, "finding": _cut(f["finding"], most)} for f in whole]
+            result = written("review_error", "error", prior + 1, reason="The round found more than one report can hold. Split what is reviewed.", short=True)
+            if fits(result):
+                break
+        return result
+
+    def written(outcome: str, kind: str, send_backs: int, merged=(), ballots=(), kept=(), questions=(), reason=None, short=False) -> dict:
         brief = lambda items: [{k: m[k] for k in ("id", "severity", "file", "line", "section", "rule", "change", "safe_placeholder", "open_question", "raised_by", "kept_by") if k in m} | ({"suggested_fix": m["suggested_fix"]} if "rule" in m and "change" not in m and "suggested_fix" in m else {}) for m in items]
-        done = {**head, "outcome": outcome, "kind": kind, "send_backs": send_backs}
+        done = {**head, "outcome": outcome, "kind": kind, "send_backs": send_backs, "max_retry_loops": config["max_retry_loops"], **({"short": True} if short else {})}
         why = {"reason": reason} if reason else {}
+        # The next round's jurors check these, so they need the words too.
+        cut = lambda said, most: _cut(said, most) if short else said
+        kept_full = [{**k, **{t: cut(m[t], most) for t, most in (("finding", 250), ("suggested_fix", 100)) if t in m}} for k, m in zip(brief(kept), kept)]
         if late is None:
-            text = write(done, reviews, list(merged), list(ballots), reason)
-            return {"outcome": outcome, "kind": kind, "send_backs": send_backs, "kept": brief(kept), "open_questions": brief(questions),
+            # Earlier questions are only shown: an epic round has no rule on contradictions.
+            carried = carried_questions(_earlier({"prior_open_questions": arguments.get("prior_open_questions")}, 1)[1], list(merged))
+            text = write(done, reviews, list(merged), list(ballots), reason, carried)
+            return {"outcome": outcome, "kind": kind, "send_backs": send_backs, "kept": kept_full, "open_questions": [{**q, "finding": cut(m["finding"], 250)} for q, m in zip(brief(questions), questions)] + carried,
                     "late_blockers": sum(len(r["late_blockers"]) for r in reviews), "report": text, **why}
         carried = carried_questions(earlier[1], list(merged))
         # One that the tally made an owner question is on that list instead, and holds nothing (process/review-loop.md).
         questioned = {m["id"] for m in merged if m.get("late") and "open_question" in m}
-        # Voted on and not kept: only a full vote at the round limit can do that.
+        # Voted on and not kept: only a full vote on the last attempt can do that.
         need = max(1, min(config["keep_threshold"]["blocker"], len(ballots)))
         lost = {m["id"] for m in merged if m.get("late") and len(m["kept_by"]) < need} if outcome != "review_error" and late_needs_vote(config, prior) else set()
         shown = [{**f, "open": False, "dropped": True} if f["id"] in lost else f for f in every_late if f["id"] not in questioned]
         text = write(done, reviews, list(merged), list(ballots), reason, shown, carried)
         asked = [{**q, "finding": m["finding"]} for q, m in zip(brief(questions), questions)]
-        return {"outcome": outcome, "kind": kind, "send_backs": send_backs, "kept": brief(kept), "open_questions": asked + carried,
+        return {"outcome": outcome, "kind": kind, "send_backs": send_backs, "kept": kept_full, "open_questions": asked + carried,
                 "late_blockers": shown, "report": text, **why}
 
     count = config["juror_count"]
     if sum(r["status"] in ("ok", "replaced") for r in reviews) != count or len(reviews) != count:
-        return answer("review_error", "error", prior, reason=f"the round needs {count} usable juror reviews")
+        return answer("review_error", "error", prior + (1 if reviews else 0), reason=f"the round needs {count} usable juror reviews")
     sent_back = late_as_kept(every_late)
     if not any(r["findings"] for r in reviews):
         if not sent_back:
@@ -216,13 +249,17 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
             result = tally(sent_back, [], config, prior, *earlier)
             return answer(result["outcome"], "tally", result["send_backs"], sent_back, (), result["kept"], result["open_questions"])
     merged = merge(reviews, arguments.get("groups"))
-    ids = [m["id"] for m in [*merged, *(sent_back if late_needs_vote(config, prior) else [])]]
+    ballot = [*merged, *(sent_back if late_needs_vote(config, prior) else [])]
+    if not needs_vote(ballot):
+        result = tally([*merged, *sent_back], [], config, prior, *earlier)
+        return answer(result["outcome"], "tally", result["send_backs"], [*merged, *sent_back], (), result["kept"], result["open_questions"])
+    ids = [m["id"] for m in ballot]
     ballots = []
     for b in ballots_in:
         status = b.get("status", "ok")
         ballots.append({"voter": b["voter"], "status": status, "votes": parse_ballot(b, ids) if status in ("ok", "replaced") else []})
     if sum(b["status"] in ("ok", "replaced") for b in ballots) != count or len(ballots) != count:
-        return answer("review_error", "error", prior, merged, ballots, reason=f"the round needs {count} usable ballots")
+        return answer("review_error", "error", prior + 1, merged, ballots, reason=f"the round needs {count} usable ballots")
     merged = [*merged, *sent_back]
     result = tally(merged, ballots, config, prior, *earlier)
     return answer(result["outcome"], "tally", result["send_backs"], merged, ballots, result["kept"], result["open_questions"])
@@ -263,7 +300,7 @@ GROUPS = {"type": "array", "items": {"type": "array", "items": {"type": "string"
 
 BALLOTS = {
     "type": "array",
-    "description": "One entry for each voter, with a vote for every id in voter_list. Leave out when voter_list was empty.",
+    "description": "One entry for each voter, with a vote for every id in voter_list. Leave out when voter_list was empty: nothing was found, or only nits, which are not voted on.",
     "items": {
         "type": "object",
         "properties": {
@@ -276,6 +313,7 @@ BALLOTS = {
     },
 }
 CONFIG = {"type": "object", "description": "The product's resolved review settings: juror_count, max_retry_loops, keep_threshold {blocker, bug}."}
+PRIOR = {"type": "integer", "minimum": 0, "description": "The story's failed attempts so far, of every kind: failed_attempts from review_attempts. For an epic, send_backs of its last round."}
 
 
 def tools() -> list[dict]:
@@ -288,9 +326,9 @@ def tools() -> list[dict]:
         },
         {
             "name": "tally_merge_reviews",
-            "description": "Merges the pass 1 juror reviews into one list without adding or dropping a finding. Give the returned voter_list to the pass 2 voters: it names no juror. For a pull request also give head_sha, prior_send_backs, prior_late_blockers, accepted_late_blockers and config: at the round limit the list also holds the late blockers, and it can then hold some when no juror found anything else.",
+            "description": "Merges the pass 1 juror reviews into one list without adding or dropping a finding. Give the returned voter_list to the pass 2 voters: it names no juror. An empty voter_list means no vote: nothing was found, or only nits. For an epic also give text_sha256, prior_send_backs and config; for a pull request head_sha, prior_send_backs, prior_late_blockers, accepted_late_blockers and config: on the last attempt the list also holds the late blockers, and it can then hold some when no juror found anything else.",
             "parameters": {"type": "object", "properties": {"reviews": REVIEWS, "groups": GROUPS, "changed_files": {"type": "array", "items": {"type": "string"}},
-                                                                 "head_sha": {"type": "string"}, "prior_send_backs": {"type": "integer", "minimum": 0}, "prior_late_blockers": {"type": "array", "items": {"type": "object"}},
+                                                                 "head_sha": {"type": "string"}, "text_sha256": {"type": "string"}, "prior_send_backs": PRIOR, "prior_late_blockers": {"type": "array", "items": {"type": "object"}},
                                                                  "accepted_late_blockers": {"type": "array", "items": {"type": "string"}}, "config": CONFIG}, "required": ["reviews"]},
             "handler": lambda a, c: _answer(_merge_reviews, a),
         },
@@ -304,7 +342,7 @@ def tools() -> list[dict]:
                     "head_sha": {"type": "string"},
                     "round": {"type": "integer", "minimum": 1},
                     "config_version": {"type": "integer", "minimum": 0},
-                    "prior_send_backs": {"type": "integer", "minimum": 0},
+                    "prior_send_backs": PRIOR,
                     "reviews": REVIEWS,
                     "groups": GROUPS,
                     "changed_files": {"type": "array", "items": {"type": "string"}},
@@ -326,16 +364,19 @@ def tools() -> list[dict]:
                 "type": "object",
                 "properties": {
                     "epic": {"type": "integer", "minimum": 1, "description": "The epic's issue number."},
-                    "epic_text": {"type": "string", "description": "The exact epic text the jurors reviewed."},
+                    "epic_text": {"type": "string", "description": "The exact epic text the jurors reviewed. Not needed with text_sha256 and sections."},
+                    "text_sha256": {"type": "string", "description": "From review_run_epic_jurors, unchanged, with sections: which text was reviewed."},
+                    "sections": {"type": "array", "items": {"type": "string"}, "description": "From review_run_epic_jurors, unchanged: the sections of that text."},
                     "round": {"type": "integer", "minimum": 1},
                     "config_version": {"type": "integer", "minimum": 0},
-                    "prior_send_backs": {"type": "integer", "minimum": 0},
+                    "prior_send_backs": PRIOR,
                     "reviews": REVIEWS,
                     "groups": GROUPS,
                     "ballots": BALLOTS,
+                    "prior_open_questions": {"type": "array", "items": {"type": "object"}, "description": "The open_questions of the last round that the owner has not answered. The report lists them again."},
                     "config": CONFIG,
                 },
-                "required": ["epic", "epic_text", "round", "reviews"],
+                "required": ["epic", "round", "reviews"],
             },
             "handler": lambda a, c: _answer(_epic_votes, a),
         },

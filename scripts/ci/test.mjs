@@ -14,13 +14,18 @@
 // there as an unprivileged user (CI_TEST_USER, default bcl-ci). CI_TEST_AS_ROOT=1 turns that off.
 
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
-import { basename, join, relative } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { basename, delimiter, join, relative } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../..', import.meta.url)).replace(/\/$/, '');
 const JOB_TIMEOUT_MS = 10 * 60 * 1000;
+
+/** Test files that need the network, with the reason. In every other one, a connection to another machine fails the file. */
+const NEEDS_NETWORK = {
+  'scripts/test/scan.test.ts': 'the scans download their rules, their list of known flaws and the base images',
+};
 
 // Longest first, so a long file does not start last and keep one CPU busy alone. Order only; every file still runs.
 const SLOW = [
@@ -130,11 +135,34 @@ function rerunUnprivileged(argv) {
   }
 }
 
-function runJob(job) {
+/** The settings that keep a test file off the network, and what they wrote down about it (scripts/ci/no-network.mjs). */
+function offline(env) {
+  const dir = mkdtempSync(join(tmpdir(), 'bcl-offline-'));
+  const outside = join(dir, 'outside');
+  mkdirSync(join(dir, 'bin'));
+  // The real git, also when these tests are themselves run by a test.
+  const standIn = join(root, 'scripts/ci/no-network-git');
+  const git = (env.PATH ?? '').split(delimiter).map((d) => join(d, 'git')).find((f) => existsSync(f) && basename(realpathSync(f)) !== basename(standIn));
+  if (git) {
+    writeFileSync(join(dir, 'real-git'), git);
+    symlinkSync(standIn, join(dir, 'bin', 'git'));
+  }
+  env.BCL_NO_NETWORK = outside;
+  env.PATH = [join(dir, 'bin'), env.PATH].join(delimiter);
+  env.NODE_OPTIONS = [env.NODE_OPTIONS, `--import=${pathToFileURL(join(root, 'scripts/ci/no-network.mjs')).href}`].filter(Boolean).join(' ');
+  return () => {
+    const seen = existsSync(outside) ? readFileSync(outside, 'utf8').split('\n').filter(Boolean) : [];
+    rmSync(dir, { recursive: true, force: true });
+    return [...new Set(seen)].map((address) => ({ address, times: seen.filter((s) => s === address).length }));
+  };
+}
+
+export function runJob(job) {
   return new Promise((done) => {
     const started = Date.now();
     const env = { ...process.env, PYTHONDONTWRITEBYTECODE: '1' };
     delete env.NODE_TEST_CONTEXT;
+    const reached = job.kind === 'typecheck' || NEEDS_NETWORK[job.name] ? () => [] : offline(env);
     // Its own process group, so a job that runs out of time takes its browsers and servers with it.
     const child = spawn(job.cmd, job.args, { cwd: job.cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     let out = '';
@@ -147,7 +175,7 @@ function runJob(job) {
     child.on('error', (err) => { out += `\n${err.message}\n`; });
     child.on('close', (code) => {
       clearTimeout(timer);
-      done({ job, code: code ?? 1, out, ms: Date.now() - started, ...counts(job, out) });
+      done({ job, code: code ?? 1, out, ms: Date.now() - started, outside: reached(), ...counts(job, out) });
     });
   });
 }
@@ -175,6 +203,45 @@ function counts(job, out) {
   return { tests: 0, skipped: 0, failed: 0, slow: [], skips: [] };
 }
 
+/** Each failed test of a job with the first line of its error, or the job's last line when no test reported the failure. */
+export function failures(job, out) {
+  const lines = out.split('\n');
+  const found = [];
+  if (job.kind === 'node') {
+    lines.forEach((line, i) => {
+      const name = /^\s*not ok \d+ - (.*)$/.exec(line)?.[1];
+      // "todo" tests may fail; a file or suite that fails only because of a test in it adds nothing.
+      if (!name || / # TODO\b/.test(name)) return;
+      const end = lines.findIndex((l, k) => k > i && /^\s*\.\.\.$/.test(l));
+      const block = lines.slice(i + 1, end < 0 ? i + 40 : end);
+      if (block.some((l) => /failureType: '(subtestsFailed|testCodeFailure)'/.test(l)) && block.some((l) => /error: '\d+ subtests? failed'/.test(l))) return;
+      const at = block.findIndex((l) => /^\s*error: /.test(l));
+      const said = at < 0 ? '' : block[at].replace(/^\s*error: /, '');
+      const error = /^\|-?$/.test(said) ? block.slice(at + 1).find((l) => l.trim()) ?? '' : said.replace(/^'|'$/g, '');
+      // A file that crashed says only "test failed"; what happened is in the comment lines before it, or in how it ended.
+      const crash = () => {
+        const why = lines.slice(0, i).filter((l) => /^# .*Error\b/.test(l)).at(-1)?.slice(2);
+        const ended = block.map((l) => /^\s*(exitCode|signal): (?!~)'?([^']+)'?$/.exec(l)).filter(Boolean).map((m) => `${m[1]} ${m[2]}`).join(', ');
+        return why ?? (ended ? `test failed (${ended})` : 'test failed');
+      };
+      found.push({ name, error: error.trim() === 'test failed' ? crash() : error.trim() });
+    });
+  } else if (job.kind === 'python') {
+    lines.forEach((line, i) => {
+      const name = /^(?:FAIL|ERROR): (.*)$/.exec(line)?.[1];
+      if (!name) return;
+      // The test's docstring, if any, comes before the dashes that start its traceback.
+      const start = lines.findIndex((l, k) => k > i && /^-{20,}/.test(l));
+      const next = lines.findIndex((l, k) => k > start && /^(={20,}|-{20,}|Ran \d+ tests?)/.test(l));
+      const last = lines.slice(start + 1, next < 0 ? undefined : next).filter((l) => /^\S/.test(l) && !l.startsWith('Traceback')).at(0);
+      found.push({ name, error: last ?? '' });
+    });
+  }
+  if (job.kind === 'typecheck') for (const l of lines.filter((x) => /error TS\d+/.test(x)).slice(0, 10)) found.push({ name: 'type error', error: l.trim() });
+  if (!found.length) found.push({ name: '(no failed test was reported)', error: lines.filter((l) => l.trim()).at(-1)?.trim() ?? 'no output' });
+  return found;
+}
+
 async function main(argv) {
   const { jobs: every, orphans } = allJobs();
   if (orphans.length) {
@@ -200,9 +267,10 @@ async function main(argv) {
     for (let job = queue.shift(); job; job = queue.shift()) {
       const r = await runJob(job);
       // A test job that reports no test did not run its tests, whatever its exit code.
-      r.ok = r.code === 0 && r.failed === 0 && (job.kind === 'typecheck' || r.tests > 0);
+      r.ok = r.code === 0 && r.failed === 0 && !r.outside.length && (job.kind === 'typecheck' || r.tests > 0);
       results.push(r);
       console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${(r.ms / 1000).toFixed(1).padStart(6)}s ${String(r.tests || '').padStart(4)}  ${job.name}`);
+      for (const o of r.outside) console.log(`     | reached for the network: ${o.address}, ${o.times} time(s)`);
       if (!r.ok) console.log(r.out.replace(/^/gm, '     | '));
     }
   }));
@@ -224,7 +292,14 @@ async function main(argv) {
   if (skips.length) console.log(`\nnot run:\n${skips.map((s) => `  ${s}`).join('\n')}`);
   const bad = results.filter((r) => !r.ok);
   console.log(`\n${bad.length ? `FAILED: ${bad.map((r) => r.job.name).join(', ')}` : 'all jobs passed'} in ${((Date.now() - started) / 1000).toFixed(1)}s`);
+  // Last, so the end of a build log is enough to see what failed.
+  for (const r of bad) {
+    for (const o of r.outside) console.log(`  ${r.job.name}: reached for the network: ${o.address}\n      give it a stand-in, or import fleet/test/no-lookup.ts when it is the intent map (docs/CODEBUILD_CI.md)`);
+    if (r.outside.length && r.code === 0) continue;
+    for (const f of failures(r.job, r.out)) console.log(`  ${r.job.name}: ${f.name}\n      ${f.error.slice(0, 300)}`);
+  }
   return bad.length ? 1 : 0;
 }
 
-process.exitCode = await main(process.argv.slice(2));
+// The real path: Node resolves a symlink in import.meta.url, and a script that took itself for imported would run nothing.
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) process.exitCode = await main(process.argv.slice(2));

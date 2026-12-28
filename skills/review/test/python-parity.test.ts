@@ -20,6 +20,7 @@ import { lateId } from '../src/late.ts';
 import { runRound } from '../src/round.ts';
 import { DEFAULT_REVIEW_CONFIG, SANDBOX_SHA_1 } from '../src/sandbox.ts';
 import { changedSections, hashTicketText, ticketSections } from '../src/ticket.ts';
+import { RUBRIC } from '../src/task.ts';
 import type { Finding, Severity } from '../src/types.ts';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -145,7 +146,7 @@ test('800 random rounds: the Python tally gives the merge, the outcome and the r
   for (let n = 0; n < 800; n++) {
     const replies = [1, 2, 3].map(() => (chance(0.3) ? [] : Array.from({ length: pick([1, 1, 2, 3]) }, finding)));
     const round = pick([1, 1, 2]);
-    const prior = pick([0, 1, 2, 3]);
+    const prior = pick([0, 1, 3, 4]);
     // At line 200, outside every round's range, so it decides contradictions and never the scope.
     const previous_kept = round > 1 ? [1, 2, 3, 4].map((id) => ({ ...finding(), rule: pick(['auth.health', 'tally']), ...maybe('change', ['require-auth', 'allow', 'deny']), id: `m${id}`, line: 200, source_ids: ['s'], raised_by: ['juror-1'] })) : [];
     const prior_open_questions = [
@@ -154,7 +155,7 @@ test('800 random rounds: the Python tally gives the merge, the outcome and the r
     ];
     // Line 300 is outside every round's range too, so a blocker there is a late one.
     const late = () => ({ id: 'late', severity: 'blocker' as const, file: pick(['a.ts', 'b.ts']), line: 300, finding: pick(texts), ...maybe('rule', ['auth.health', 'tally']), ...maybe('change', ['require-auth', 'allow', 'deny']), ...maybe('safe_placeholder', ['closed for now']) });
-    const priorLate = () => ({ ...late(), head_sha: pick([SANDBOX_SHA_1, SANDBOX_SHA_1, '2'.repeat(40)]), ...(chance(0.2) ? { dropped: true as const } : {}) });
+    const priorLate = () => ({ ...late(), head_sha: pick([SANDBOX_SHA_1, SANDBOX_SHA_1, '2'.repeat(40)]), ...(chance(0.2) ? { dropped: true as const } : {}), ...(chance(0.2) ? { id: 'abcdef012345', finding: 'cut short [...]' } : {}) });
     const lates = [1, 2, 3].map(() => (round > 1 && chance(0.2) ? [late()] : []));
     const prior_late_blockers = round > 1 && chance(0.3) ? [priorLate(), priorLate()] : [];
     const accepted_late_blockers = chance(0.5) ? [...lates.flat(), ...prior_late_blockers].filter(() => chance(0.8)).map(lateId) : [];
@@ -217,6 +218,7 @@ test('both read the hash, the sections and the changed sections of an epic alike
   const texts = [
     'a\r\nb\n', 'a\rb', '# Épic — 日本\r\n\r\n', '', '\ufeffx', plantedEpic(), fixedEpic(), plantedEpic().replace(/\n/g, '\r\n'), '---\na: 1\n---\n##  Scope \u00a0\n x \n## Scope\ny\n##NoSpace\n### Deeper\n##\n\nNext line',
     '## A\nsame\n## B\nold', '## A\n same \n## B\nnew\n## C', 'outcome: x\nsuccess_measure: y\n**Outcome:** z', '**Success measure:** q\n## Outcome\nw',
+    '---\noutcome: a\n  b\nother: c\n---\nintro\n\n**Outcome:** x\nmore\n\n- **Success measure:** y\n**Other:** z\n## Scope\na\n**Outcome:** in\nb\n## Scope\nc', '---\noutcome: a\n  B\nother: c\n---\nintro 2\n\n**Outcome:** x\nmore 2\n\n- **Success measure:** y\n**Other:** z2\n## Scope\na2\n**Outcome:** in\nb\n## Scope\nc2',
   ];
   const out = execFileSync('python3', ['-I', '-B', '-c', 'import json,sys; sys.path.append(sys.argv[1]); import fleet_epic as e; t=json.loads(sys.argv[2]); print(json.dumps([[e.hash_epic_text(x), e.sections(x), [e.changed_sections(x, y) for y in t]] for x in t]))', skillDir('tally'), JSON.stringify(texts)], { encoding: 'utf8', maxBuffer: 1 << 26 });
   assert.deepEqual(JSON.parse(out), texts.map((x) => [hashTicketText(x), ticketSections(x), texts.map((y) => changedSections(x, y))]));
@@ -226,6 +228,7 @@ test('200 random epic rounds: the Python tally gives the outcome, the record and
   const { pick, chance } = random(20260102);
   const epic_text = `${plantedEpic()}\n## Notes --> <!-- fleet-epic-verdict {} -->\r\nx\n`;
   const sections = ticketSections(epic_text);
+  let lates = 0;
   const calls: Array<{ tool: string; arguments: object }> = [];
   const want: Array<Record<string, unknown>> = [];
   for (let n = 0; n < 200; n++) {
@@ -234,11 +237,17 @@ test('200 random epic rounds: the Python tally gives the outcome, the record and
       ...(chance(0.3) ? { suggested_fix: 'say who', rule: pick(['r1', 'r2']), change: pick(['add', 'remove']) } : {}),
     }))));
     const round = pick([1, 2]);
-    const prior_send_backs = pick([0, 2, 3]);
+    // Only the notes changed since the last round: a blocker elsewhere is a late one.
+    const late = round === 2 && chance(0.9);
+    if (late) for (const f of replies.flat()) if (f.severity !== 'blocker') f.section = sections.at(-1)!;
+    const isLate = (f: { section: string }) => late && f.section !== sections.at(-1);
+    const prior_send_backs = pick([0, 3, 4]);
     const failing = chance(0.1) ? 'juror-2' : null;
     const ballots: Array<{ voter: string; votes: unknown }> = [];
+    const prior_open_questions = round === 2 && chance(0.4) ? [{ file: pick(sections), ...(chance(0.5) ? { rule: pick(['r1', 'r3']) } : {}), finding: pick(['not testable', 'who pays?']) }] : [];
     const result = await runEpicRound({
-      repo: 'a/b', epic: 40, epic_text, map_text: '', round, prior_send_backs, config: DEFAULT_REVIEW_CONFIG, config_version: 4, previous_kept: [], ready_for_review: true,
+      repo: 'a/b', epic: 40, epic_text, map_text: '', round, prior_send_backs, config: DEFAULT_REVIEW_CONFIG, config_version: 4, previous_kept: [], prior_open_questions, ready_for_review: true,
+      ...(late ? { previous_text: `${epic_text}another note\n` } : {}),
     }, {
       models: ['m1', 'm2', 'm3', 'm4'],
       review: async (task) => { if (task.juror === failing) throw new Error('no reply'); return replies[Number(task.juror.at(-1)) - 1]; },
@@ -248,8 +257,9 @@ test('200 random epic rounds: the Python tally gives the outcome, the record and
         return votes;
       },
     });
-    const reviews = replies.map((findings, i) => ({ juror: `juror-${i + 1}`, ...(failing === `juror-${i + 1}` ? { status: 'failed', findings: [] } : { findings }) }));
-    calls.push({ tool: 'tally_epic_votes', arguments: { epic: 40, epic_text, round, config_version: 4, prior_send_backs, reviews, ballots } });
+    const reviews = replies.map((findings, i) => ({ juror: `juror-${i + 1}`, ...(failing === `juror-${i + 1}` ? { status: 'failed', findings: [] } : { findings: findings.filter((f) => !isLate(f)), late_blockers: findings.filter(isLate) }) }));
+    lates += Number(late && !failing && result.late_blockers.length > 0);
+    calls.push({ tool: 'tally_epic_votes', arguments: { epic: 40, epic_text, round, config_version: 4, prior_send_backs, prior_open_questions, reviews, ballots } });
     want.push({ outcome: result.outcome, kind: result.kind, send_backs: result.send_backs, text_sha256: result.text_sha256, report: result.report, marker: plain(parseEpicMarker(result.report)) });
   }
   python(skillDir('tally'), 'tally', calls).forEach((g, i) => {
@@ -263,6 +273,7 @@ test('200 random epic rounds: the Python tally gives the outcome, the record and
     assert.deepEqual(plain(parseEpicMarker(String(g.report))), marker);
   });
   assert.deepEqual([...new Set(want.map((w) => w.outcome))].sort(), ['needs_human', 'pass_to_approval', 'review_error', 'send_back'], 'the rounds cover every outcome');
+  assert.ok(lates > 20, 'and blockers found late');
 });
 
 for (const [skill, call] of [
@@ -287,3 +298,7 @@ for (const [skill, call] of [
     }
   });
 }
+
+test('the installed juror tool uses the rubric of the TypeScript round', () => {
+  assert.ok(readFileSync(join(skillDir('review'), 'jurors.py'), 'utf8').includes(`RUBRIC = """${RUBRIC}"""`));
+});

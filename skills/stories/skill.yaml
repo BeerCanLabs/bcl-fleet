@@ -1,0 +1,73 @@
+# Factory skill package manifest (spec: 1). The fleet's own description of this skill (needs, actions,
+# rules, errors) is fleet-skill.yaml, in the format of skills/SKILL_SPEC.md; stories.py serves it to the agent.
+spec: 1
+id: stories
+version: 0.4.3
+name: Stories
+description: "Ask the Product Portal which Ready stories may start now, within the product's limit and budgets, record what each run cost, and give a story's place back."
+language: python
+entry: stories
+requires:
+  routes: [github, "addon:fleet"]
+actions:
+  - id: stories_list
+    route: addon:fleet
+    method: GET
+    path: /api/products/{product}/stories
+    hold: false
+  - id: stories_next
+    route: addon:fleet
+    method: POST
+    path: /api/products/{product}/stories/next
+    hold: false
+  - id: stories_next_round
+    route: addon:fleet
+    method: POST
+    path: /api/products/{product}/stories/next-round
+    hold: false
+  - id: stories_finish
+    route: addon:fleet
+    method: POST
+    path: /api/products/{product}/stories/finish
+    hold: false
+  - id: stories_record_cost
+    route: addon:fleet
+    method: POST
+    path: /api/runs/finish
+    hold: false
+  - id: stories_waiting
+    route: addon:fleet
+    method: POST
+    path: /api/products/{product}/stories/waiting
+    hold: false
+  - id: stories_demo_check
+    route: addon:fleet
+    method: POST
+    path: /api/products/{product}/stories/demo-check
+    hold: false
+  - id: stories_close_phase
+    route: addon:fleet
+    method: POST
+    path: /api/products/{product}/stories/close-phase
+    hold: false
+  # GitHub: written by scripts/skill-access.py from the code of the tools and skills/agent-calls.txt. Do not edit by hand.
+  - id: github-get-commits-check-runs-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/commits/{id}/check-runs
+    hold: false
+  - id: github-get-commits-status-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/commits/{id}/status
+    hold: false
+  - id: github-post-graphql
+    route: github
+    method: POST
+    path: /graphql
+    hold: false
+  # End of what scripts/skill-access.py writes.
+smoke:
+  action: stories_list
+  input: {}
+  dryRun: true

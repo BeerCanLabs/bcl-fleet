@@ -66,18 +66,20 @@ export async function writeSwitch(stateDir: string, s: ThanosSwitch): Promise<vo
 
 /**
  * Copies the switch as it is now to the state bucket, where the CI/CD job reads it. Works when it is off: that stops the
- * job. On a factory nobody has a state directory to upload, so the environment and its infrastructure record go too.
+ * job. On a factory nobody has a state directory to upload, so the environment and its infrastructure record go too, also from
+ * a CI job (agent-job.ts), which has no portal of its own.
  */
 export async function pushSwitch(stateDir: string, env: EnvironmentRecord, exec: Exec = run): Promise<string | undefined> {
   if (env.cloud === 'local') return undefined;
   const root = `${env.cloud === 'aws' ? 's3' : 'gs'}://${cicdStateBucket(env)}/environments/`;
   const files: Array<[string, string]> = [[switchPath(stateDir, env.product), `${env.product}/switch.json`]];
-  if (sinkOf(stateDir)) {
+  if (sinkOf(stateDir) || process.env.BCL_FLEET_JOB) {
     files.push([environmentPath(stateDir, env.product), `${env.product}.json`]);
     const infra = infraPath(stateDir, env.product, env.environment);
     if (existsSync(infra)) files.push([infra, `${env.product}/infra/${env.environment}.json`]);
   }
   const c = await resolveCredentialAsync(env.cloud, env.credentialRef);
+  if (!c.ok && c.via === 'keymaster') return `the setting could not be copied to the state bucket, so the CI/CD job does not have it: ${c.reason}`;
   for (const [file, to] of files) {
     const r = env.cloud === 'aws'
       ? await exec('aws', ['s3', 'cp', file, root + to, '--region', env.region, ...c.args], { env: credentialChildEnv(c) })

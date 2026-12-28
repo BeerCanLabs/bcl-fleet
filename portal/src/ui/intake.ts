@@ -128,11 +128,26 @@ function repoNotice(product: Product): string {
   const stopped = product.kind === 'new' && ['failed', 'unknown', 'lost'].includes(product.flowRun?.state ?? '');
   if (!q && !stopped) return '';
   const text = !q ? product.flowRun?.failure || product.flowRun?.progress || 'Flo did not finish setting this product up.'
-    : q.kind === 'claimed' ? `The repo ${q.repo} already belongs to another product in this fleet. Use another repo name.`
+    : q.kind === 'claimed' ? `The repo ${q.repo} already belongs to another product in this fleet. Use another repo${product.kind === 'new' ? ' name' : ''}.`
+      : q.kind === 'prove' ? `${q.repo} is not registered for this product yet. First someone who may write to it shows that it is your team's.`
       : q.kind === 'protect' ? `Flo protects the default branch of ${q.repo} only after you prove that the repo is yours.`
         : q.kind === 'not-proven' ? `It is not proven that ${q.repo} is yours, so nothing in it was changed.`
           : `A repo named ${q.repo} already exists, so Flo stopped before changing anything in it. Prove that it is yours, or use another repo name.`;
   return `<div class="alert" role="alert">${escapeHtml(text)} <a href="/ui/setup/product?repo=${encodeURIComponent(product.productId)}">Carry on with Flo</a></div>`;
+}
+
+/** Whether an agent could merge its own work, on every product that has a repo. Unknown is a warning too. */
+function protectionNotice(p: Product): string {
+  const look = p.branchLook;
+  if (!look && p.branchProtected === undefined && !p.repos.length) return '';
+  // A repo the product was given since then was not looked at. Before any look, what the setup said counts.
+  const known = !look ? p.branchProtected ?? null : p.repos.every((r) => look.repos.includes(r)) ? look.protected : null;
+  const many = p.repos.length > 1;
+  const when = look ? `when Flo last reported, on ${escapeHtml(look.at.slice(0, 10))}` : 'when Flo set the repo up or was asked to protect it';
+  if (known) return `<p class="branch-protection">${many ? 'The default branch of every repo' : 'The default branch'} was protected ${when}.</p>`;
+  const what = known === null ? 'Nobody has confirmed that the default branch of every repo is protected, so an agent may be able to merge its own work.'
+    : `${many ? 'The default branch of at least one repo' : 'The default branch'} was not protected ${when}, so an agent ${look ? 'could' : 'may be able to'} merge its own work.`;
+  return `<div class="alert branch-protection" role="alert">Warning: ${what} Work carries on. To close this gap, a person who owns the repo turns on a ruleset on GitHub that requires a pull request, one approval that new commits dismiss, and the test check. Flo looks again each time an approved map is started.</div>`;
 }
 
 export function productPage(opts: {
@@ -165,7 +180,7 @@ export function productPage(opts: {
       <p class="sub">Paste a PRD to open a session with Archie. Planning starts here, with Archie.</p>
       <p class="maps-link"><a href="/ui/products/${escapeHtml(opts.product.productId)}/maps">Open this product's maps list</a></p>
       ${repoNotice(opts.product)}
-      ${opts.product.branchProtected === undefined ? '' : `<p class="branch-protection">${opts.product.branchProtected ? 'The default branch was protected when Flo set the repo up.' : 'The default branch is not protected: Flo could not protect it when setting the repo up, or the repo already existed. A person who owns the repo protects it.'}</p>`}
+      ${protectionNotice(opts.product)}
       ${opts.error ? `<div class="alert" role="alert">${escapeHtml(opts.error)}</div>` : ''}
       ${draft}
       ${archieRunCard(opts.product.productId, opts.archieRun)}

@@ -19,7 +19,13 @@ export function gcpTerraform(env: EnvironmentRecord, opts: { deletable?: boolean
   const protect = env.protectData === true;
   const guarded = protect && !opts.deletable;
   const { prefix: p, runtimeAccount, connector } = namesOf(env);
-  const dbName = `${p}-db`.slice(0, 98);
+  // A preview uses the network parts of the product's main environment, which exists as long as it does. Google keeps the
+  // name of a deleted database for a while, and a pull request can get a preview twice, so its database has a name of its own.
+  const main = env.mainConnector;
+  const dbName = main ? `${p.slice(0, 80)}-db-\${random_id.db.hex}` : `${p}-db`.slice(0, 98);
+  const connectorId = main ? `"projects/${env.account}/locations/${env.region}/connectors/${main}"` : 'google_vpc_access_connector.connector.id';
+  // A user that owns tables cannot be deleted; both go with the preview's database server.
+  const withInstance = main ? '\n  deletion_policy = "ABANDON"' : '';
   const apis = APIS.map((a) => `resource "google_project_service" "${a}" {
   project            = "${env.account}"
   service            = "${a}.googleapis.com"
@@ -51,7 +57,10 @@ data "google_compute_network" "default" {
   name = "default"
 }
 
-# Networking: private services access so Cloud SQL gets a private IP.
+${main ? `# Networking: the private services access and the connector of this product's main environment.
+resource "random_id" "db" {
+  byte_length = 4
+}` : `${env.sharedPeering ? '# Networking: Cloud SQL gets a private IP from the private services access that the project has already.' : `# Networking: private services access so Cloud SQL gets a private IP.
 resource "google_compute_global_address" "private_services" {
   name          = "${p}-psa"
   purpose       = "VPC_PEERING"
@@ -67,7 +76,7 @@ resource "google_service_networking_connection" "private_services" {
   network                 = data.google_compute_network.default.id
   service                 = "servicenetworking.googleapis.com"
   reserved_peering_ranges = [google_compute_global_address.private_services.name]
-}
+}`}
 
 # Networking: Serverless VPC Access connector so Cloud Run reaches the private database.
 resource "google_vpc_access_connector" "connector" {
@@ -76,7 +85,7 @@ resource "google_vpc_access_connector" "connector" {
   ip_cidr_range = "${connectorRange(env)}"
   network       = data.google_compute_network.default.name
   depends_on    = [google_project_service.vpcaccess]
-}
+}`}
 
 # Database: Cloud SQL for PostgreSQL, private IP only.
 resource "google_sql_database_instance" "db" {
@@ -84,9 +93,11 @@ resource "google_sql_database_instance" "db" {
   database_version    = "POSTGRES_16"
   region              = "${env.region}"
   deletion_protection = ${guarded}
-  depends_on          = [google_service_networking_connection.private_services, google_project_service.sqladmin]
+  depends_on          = [${main || env.sharedPeering ? '' : 'google_service_networking_connection.private_services, '}google_project_service.sqladmin]
   settings {
-    tier = "db-f1-micro"${protect ? `
+    # Said, because PostgreSQL 16 otherwise gets Enterprise Plus, which costs more and does not have this small machine.
+    edition = "ENTERPRISE"
+    tier    = "db-f1-micro"${protect ? `
     deletion_protection_enabled = ${guarded}` : ''}
     ip_configuration {
       ipv4_enabled    = false
@@ -103,7 +114,7 @@ resource "google_sql_database_instance" "db" {
 
 resource "google_sql_database" "app" {
   name     = "app"
-  instance = google_sql_database_instance.db.name
+  instance = google_sql_database_instance.db.name${withInstance}
 }
 
 resource "random_password" "db" {
@@ -114,7 +125,7 @@ resource "random_password" "db" {
 resource "google_sql_user" "app" {
   name     = "app"
   instance = google_sql_database_instance.db.name
-  password = random_password.db.result
+  password = random_password.db.result${withInstance}
 }
 
 resource "google_secret_manager_secret" "db_password" {
@@ -144,7 +155,12 @@ resource "google_secret_manager_secret_iam_member" "app" {
 resource "google_project_iam_member" "app_cloudsql" {
   project = "${env.account}"
   role    = "roles/cloudsql.client"
-  member  = "serviceAccount:\${google_service_account.app.email}"
+  member  = "serviceAccount:\${google_service_account.app.email}"${main ? `
+  # It runs code nobody has approved: this database only, not the others of the project.
+  condition {
+    title      = "own-database"
+    expression = "resource.type == 'sqladmin.googleapis.com/Instance' && resource.name == 'projects/${env.account}/instances/\${google_sql_database_instance.db.name}'"
+  }` : ''}
 }
 
 # Deploy records: the fleet state directory the CI/CD deploy reads and writes.
@@ -174,7 +190,7 @@ resource "google_cloud_run_v2_service" "app" {
   template {
     service_account = google_service_account.app.email
     vpc_access {
-      connector = google_vpc_access_connector.connector.id
+      connector = ${connectorId}
       egress    = "PRIVATE_RANGES_ONLY"
     }
     volumes {
@@ -240,11 +256,14 @@ terraform {
 }
 
 export function gcpPlannedResources(env: EnvironmentRecord): PlannedResource[] {
-  void env;
   return [
-    { kind: 'google_compute_global_address', name: 'private_services', purpose: 'networking: private services access' },
-    { kind: 'google_service_networking_connection', name: 'private_services', purpose: 'networking: private services access' },
-    { kind: 'google_vpc_access_connector', name: 'connector', purpose: 'networking: Cloud Run to database' },
+    ...(env.mainConnector ? [{ kind: 'random_id', name: 'db', purpose: 'database: name' }] : [
+      ...(env.sharedPeering ? [] : [
+        { kind: 'google_compute_global_address', name: 'private_services', purpose: 'networking: private services access' },
+        { kind: 'google_service_networking_connection', name: 'private_services', purpose: 'networking: private services access' },
+      ]),
+      { kind: 'google_vpc_access_connector', name: 'connector', purpose: 'networking: Cloud Run to database' },
+    ]),
     { kind: 'google_sql_database_instance', name: 'db', purpose: 'database: PostgreSQL' },
     { kind: 'google_sql_database', name: 'app', purpose: 'database: app database' },
     { kind: 'random_password', name: 'db', purpose: 'database: generated password' },

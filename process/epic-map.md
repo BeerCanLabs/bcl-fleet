@@ -1,5 +1,7 @@
 <!-- rule-owner: agent -->
+<!-- rule-for: archie -->
 # Epic map
+<!-- rule-for: flow, archie -->
 
 An epic map lets the product team see **how many slices an epic has** and **how many phases it needs** before any
 work starts, and approve that picture. This file is the procedure for Archie (or whoever breaks work down when Archie
@@ -17,6 +19,7 @@ flowchart LR
 ```
 
 ## The three words
+<!-- rule-for: flow, archie -->
 
 | Word | Meaning |
 |---|---|
@@ -114,6 +117,7 @@ before phase planning.
 
 ## Parallel-build naming consistency
 <!-- rule-owner: agent -->
+<!-- rule-for: flow, archie, cody, rev -->
 
 When an epic map splits work into two or more slices that can run at the same time and later meet at a Merge row,
 every shared setting, variable, config key, schema field, API contract, or Terraform input/output that crosses
@@ -133,8 +137,19 @@ less than guaranteeing that parallel workers cannot invent divergent names for t
    directly in the Epic GitHub issue body. The table is never scattered across issue comments.
 
 ## Showing it on the epic issue
+<!-- rule-for: flow, archie -->
 
-Flo posts one comment on the epic issue that embeds the picture and links the table:
+On a factory Flo saves the map through a pull request, reviewed like any other (`flow_ops_save_map`):
+
+- An intent map (`epic-map-v3`) after the team approved it in the Product Portal, at `docs/epic-maps/epic-<number>.json`.
+  Her tool reads the approved map there by its ids and writes the ids on the epic. Archie does not hand it over on GitHub.
+- An `epic-map-v1` as Archie hands it over on the epic (`plan_ops_hand_over_map`), at `docs/epic-maps/epic-<number>.yaml`.
+
+After the merge she shows it with `flow_ops_show_map`: a comment with the table, a diagram that GitHub draws, and a link to
+the file at that commit. No SVG or table is committed there. For an `epic-map-v1` the same tool keeps the label true and
+takes an approval of an earlier version off.
+
+Elsewhere Flo posts one comment on the epic issue that embeds the picture and links the table:
 
 ```markdown
 ![Epic map](https://github.com/<org>/<repo>/blob/<commit>/docs/epic-maps/epic-<number>.svg?raw=true)
@@ -146,6 +161,7 @@ them. Flo also sets the label `epic-map:proposed`.
 
 ## Approval gate
 <!-- rule-owner: dale -->
+<!-- rule-for: flow, archie -->
 
 ```mermaid
 flowchart LR
@@ -155,6 +171,9 @@ flowchart LR
   P --> N["Stories are not Ready"]
 ```
 
+- An intent map (`epic-map-v3`) approved on its page in the Product Portal needs no label: that approval is the one that
+  counts ([definition-of-ready.md](definition-of-ready.md#the-epic-gate); decided by Dale Sackrider, December 28, 2026).
+  The rest of this section is about maps approved on GitHub.
 - The epic issue carries exactly one of `epic-map:proposed` or `epic-map:approved`.
 - **Only a human approves**: the person who applies `epic-map:approved` must hold a role that signs the product lens
   in the product's `dor.signers`. Flo reverts the label if an agent identity, or someone without that role, applies it.
@@ -172,6 +191,7 @@ flowchart LR
   Archie. A clean review passes the epic to the team. The team is asked to approve only after that clean review.
 
 ## Worked example
+<!-- rule-for: none -->
 
 [`templates/examples/epic-map-986.yaml`](templates/examples/epic-map-986.yaml) is a real epic: 8 stories become
 **10 slices in 4 phases**, and 4 is the longest chain of dependent slices, not a time box. Three stories were split because each half can be demoed alone. Its generated output:

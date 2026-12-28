@@ -28,19 +28,29 @@ def sections(epic_text: str) -> list[str]:
 
 
 def _bodies(epic_text: str) -> dict[str, str]:
-    source = epic_text.replace("\r\n", "\n")
-    end = source.find("\n---\n", 4) if source.startswith("---\n") else -1
-    out = {"Header": source[:end + 5] if end >= 0 else ""}
-    for label, _ in _LABELS:
-        line = next((x for x in source.split("\n") if x.startswith(f"**{label}:**")), None)
-        if line:
-            out[label] = line
-    found = list(_HEADING.finditer(source))
-    for m, after in zip(found, [*found[1:], None]):
-        out[m.group(1)] = source[m.end():after.start() if after else len(source)].strip(_STRIP)
-    return out
+    """{section: its lines}. Every line is in the section it stands in (Header before the first heading), and also under each
+    label it belongs to, because a juror may name either. Two headings with one name share their lines."""
+    out: dict[str, list[str]] = {"Header": []}
+    section, labels, plain = "Header", [], False
+    for line in epic_text.replace("\r\n", "\n").split("\n"):
+        heading = _HEADING.fullmatch(line)
+        named = [name for name, key in _LABELS if f"**{name}:**" in line or line.startswith(f"{key}:")]
+        if heading:
+            section, labels = heading.group(1), []
+        elif named:
+            labels, plain = named, not any(f"**{name}:**" in line for name in named)
+        elif labels and (line[:1] not in ("", " ", "\t") if plain else line.startswith("**") and ":**" in line):
+            labels = []
+        for name in dict.fromkeys([*labels, section]):
+            out.setdefault(name, []).append(line)
+    return {name: "\n".join(lines).strip(_STRIP) for name, lines in out.items()}
 
 
 def changed_sections(previous: str, current: str) -> list[str]:
+    """The sections an edit touched: more when in doubt, never fewer."""
     before, after = _bodies(previous), _bodies(current)
-    return [name for name in dict.fromkeys([*before, *after]) if before.get(name, "") != after.get(name, "")]
+    changed = [name for name in dict.fromkeys([*before, *after]) if before.get(name, "") != after.get(name, "")]
+    if previous.replace("\r\n", "\n") == current.replace("\r\n", "\n"):
+        return []
+    # A section that is gone cannot be named in a finding, and what is missing now may matter anywhere.
+    return changed if changed and set(changed) <= set(sections(current)) else sections(current)

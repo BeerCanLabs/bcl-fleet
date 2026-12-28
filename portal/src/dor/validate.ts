@@ -7,6 +7,7 @@ import { parseLimitedYaml, type YamlBudget } from '../limited-yaml.ts';
 import { type ProductConfig, DEFAULTS, LENSES } from '../config/schema.ts';
 import { type Schema, validateSchema } from './jsonschema.ts';
 import { type EpicMap, checkEpicMap } from '../epicmap/validate.ts';
+import { checkIntentMap, isIntentMap, type IntentMap } from './intent-map.ts';
 import { checkUxGrooming } from '../uxgroom/groom.ts';
 import { checkStoryLayer } from './frontend.ts';
 import { DRAFT_REQUIRED_MESSAGE, type FleetConfig, FLEET_DEFAULTS, isDraftAddonOn } from '../setup/fleet-config.ts';
@@ -21,7 +22,7 @@ export interface EpicContext {
   /** Parsed header of the epic (process/templates/epic.md). */
   epic?: Record<string, unknown>;
   /** The epic's map data file, parsed. */
-  map?: EpicMap;
+  map?: EpicMap | IntentMap;
   /** Approval state of the map: the epic issue's label and the map version the product team approved. */
   approval?: { label: 'epic-map:approved' | 'epic-map:proposed' | null; approved_version: number | null };
   /** Full epic markdown, hashed and compared with Rev's review record. */
@@ -160,16 +161,19 @@ export function checkEpicGate(
   }
   const map = ctx.map;
   if (!map) { e.push(`epic ${epicRef} has no epic map: write one (process/epic-map.md) and get it approved`); return e; }
-  const r = checkEpicMap(map, Array.isArray(epic.stories) ? (epic.stories as string[]) : undefined);
-  for (const x of r.errors) e.push(`epic map: ${x}`);
-  if (map.epic?.number !== epic.number) e.push(`epic map is for epic #${String(map.epic?.number)}, not ${epicRef}`);
+  if (isIntentMap(map)) e.push(...checkIntentMap(map, epic, kind === 'story' ? header : null));
+  else {
+    const r = checkEpicMap(map, Array.isArray(epic.stories) ? (epic.stories as string[]) : undefined);
+    for (const x of r.errors) e.push(`epic map: ${x}`);
+    if (map.epic?.number !== epic.number) e.push(`epic map is for epic #${String(map.epic?.number)}, not ${epicRef}`);
+  }
   if (requireApproval) {
     const ap = ctx.approval;
     if (ap?.label !== 'epic-map:approved') e.push(`epic map is not approved (label ${ap?.label ?? 'none'}): the product team must approve it first`);
     else if (ap.approved_version !== map.version) e.push(`epic map changed after approval (approved version ${ap.approved_version ?? 'none'}, map is version ${map.version}): not Ready until the product team approves it again`);
   }
   if (requireReview) e.push(...checkEpicReviewRecord(epicRef, ctx));
-  if (kind === 'story') {
+  if (kind === 'story' && !isIntentMap(map)) {
     const ref = String(header.ref ?? '');
     if (!map.stories.includes(ref)) e.push(`story ${ref} is not one of the epic map's stories`);
     const slice = map.slices.find((s) => s.id === header.slice);

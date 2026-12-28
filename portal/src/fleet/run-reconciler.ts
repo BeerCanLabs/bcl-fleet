@@ -57,6 +57,10 @@ export interface RunReconcilerOptions {
   runs: () => Promise<TrackedRun[]>;
   /** Whether a service credential is configured. */
   canRead: () => boolean;
+  /** Stores what page views noted about runs since the last check. */
+  saveNoted?: () => Promise<void>;
+  /** Reads what runs cost, at the end of each check. */
+  costs?: () => Promise<void>;
   onAlert?: (alert: RaisedAlert) => void | Promise<void>;
   log?: (line: string) => void;
   clock?: ReconcilerClock;
@@ -130,6 +134,16 @@ export class RunReconciler {
         }
       }
     }));
+    try {
+      await this.o.saveNoted?.();
+    } catch (e) {
+      this.log(`Run checks: what pages learnt about runs could not be stored (${e instanceof Error ? e.message : String(e)})`);
+    }
+    try {
+      await this.o.costs?.();
+    } catch (e) {
+      this.log(`Run costs: could not be stored (${e instanceof Error ? e.message : String(e)})`);
+    }
   }
 
   private async checkOne(t: TrackedRun): Promise<void> {

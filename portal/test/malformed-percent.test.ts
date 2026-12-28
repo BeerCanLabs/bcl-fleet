@@ -14,6 +14,7 @@ import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { FactorySignIn } from '../src/factory-signin.ts';
 import { InMemoryKnownPeopleStore } from '../src/setup/known-people.ts';
 import { cookieValue } from '../src/session.ts';
+import { freePort } from './helpers/free-port.ts';
 
 async function fakeFactory(state: { actor: string }) {
   const codes = new Map<string, string>();
@@ -61,15 +62,13 @@ const cookieOf = (res: Response, name: string) =>
   (res.headers.getSetCookie() ?? []).map((c) => (c.split(';')[0] ?? '')).find((c) => c.startsWith(name + '=')) ?? '';
 
 async function rig(withFactory: boolean, modules: string[] = []) {
-  const port = await new Promise<number>((resolve) => {
-    const p = createServer();
-    p.listen(0, '127.0.0.1', () => { const x = (p.address() as AddressInfo).port; p.close(() => resolve(x)); });
-  });
+  const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const state = { actor: 'user:dale.sackrider' };
   const factory = withFactory ? await fakeFactory(state) : null;
+  const registry = new InMemoryProductRegistry();
   const app: Server = createPortal({
-    registry: new InMemoryProductRegistry(),
+    registry,
     configs: new InMemoryConfigStore(),
     apps: [],
     inspector: unconfiguredInspector,
@@ -85,6 +84,7 @@ async function rig(withFactory: boolean, modules: string[] = []) {
   await new Promise<void>((r) => app.listen(port, '127.0.0.1', r));
   return {
     base,
+    registry,
     async signIn() {
       if (!factory) {
         const res = await fetch(base + '/auth/login', {
@@ -224,6 +224,8 @@ test('valid percent-encoding in a path segment is still decoded, and valid cooki
     const c = await r.signIn();
     const reg = await register(r.base, c);
     assert.equal(reg.status, 201, short(reg.text));
+    // On a factory the repo is registered once it is shown to be the team's (repo-ownership.test.ts).
+    await r.registry.claimProvenRepo('probe-one', 'acme/probe', { repo: 'acme/probe', provenBy: 'x', githubLogin: 'x', issue: 1, provenAt: '', codeSha256: '', issuedAt: '', expiresAt: '' });
     const repo = await raw(r.base, 'GET', '/api/repos/acme/probe', { cookie: c });
     assert.equal(repo.status, 200, short(repo.text));
     const enc = await raw(r.base, 'GET', '/api/repos/acme/pro%62e', { cookie: c });

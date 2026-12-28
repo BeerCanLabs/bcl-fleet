@@ -38,6 +38,7 @@ const roleAgents: RoleAgents = {
   conductor: 'example-flow',
   coder: 'example-cody',
   reviewer: 'example-rev',
+  qa: 'example-tessa',
 };
 
 function seedFactory(): InMemoryFactorySource {
@@ -48,6 +49,7 @@ function seedFactory(): InMemoryFactorySource {
     ['example-flow', 'model-flow'],
     ['example-cody', 'model-coder'],
     ['example-rev', 'model-rev'],
+    ['example-tessa', 'model-rev'],
   ] as const) {
     factory.setAgent({ agentId, currentModel: model, approvedModels: [model] });
     factory.setCatalogPrice({ name: model, inputPerMTok: 1, outputPerMTok: 2, subscription: false });

@@ -1,11 +1,15 @@
 <!-- rule-owner: agent -->
+<!-- rule-for: flow -->
 # Tunables (per-product configuration)
+<!-- rule-for: flow, cody, rev, archie, tessa, thanos -->
 
 Every setting below lives in the Product Portal as per-product configuration. The **default** column is what code
 ships; a product overrides any of them. Schema and defaults in code: `portal/src/config/schema.ts` (which must match
 this table; this table wins). Hard rule: [hard-rules.md](hard-rules.md#1-no-hard-coded-tunables).
 
 ## Quality dial (Rev gate)
+<!-- rule-owner: dale -->
+<!-- rule-for: flow, archie, cody, rev -->
 
 | Key | Type / range | Default | Meaning |
 |---|---|---|---|
@@ -14,17 +18,19 @@ this table; this table wins). Hard rule: [hard-rules.md](hard-rules.md#1-no-hard
 | `review.juror_model_tier` | `economy` \| `standard` \| `premium` | `economy` | Model tier for jurors (lower tier by design; diversity comes from count and vendors). |
 | `review.rev_model_tier` | `economy` \| `standard` \| `premium` | `premium` | Model tier for Rev's merge (and Rev's own review when `juror_count` is 0). |
 | `review.require_distinct_juror_models` | bool | `true` | Jurors run on different models (cross-vendor where available). |
-| `review.max_retry_loops` | int 1-10 | `3` | Send-backs to Cody before the PR is closed for a rethink. |
+| `review.max_retry_loops` | int 1-10 | `5` | Failed attempts of any kind that stop a story: review send-backs, QA failures and juror errors, counted together ([review-loop.md](review-loop.md#when-a-story-stops)). |
 | `review.keep_threshold.blocker` | int 1-5 | `1` | Pass 2 jurors who must vote keep on a blocker for it to be kept (clamped to the votes received). |
 | `review.keep_threshold.bug` | int 1-5 | `2` | Pass 2 jurors who must vote keep on a bug for it to be kept (clamped to the votes received). |
 | `review.diff_split_limit_bytes` | int | `60000` | Above this, Rev returns `needs-split` instead of reviewing. |
 | `review.juror_timeout_seconds` | int | `600` | A juror that has not answered by then is counted missing. |
 | `review.min_juror_reviews` | int 0-`juror_count` | `juror_count` | A failed juror review never shrinks the panel: the round needs a full panel of usable reviews, or it fails closed. |
-| `review.round_budget_usd` | number \| unset | unset | Spend cap per review round. |
+| `review.round_budget_usd` | number \| unset | unset | Spend cap per review round of one story: Rev's and the jurors' runs. A round that reaches it is finished, then that story stops until the product owner raises the cap. Other stories go on. Small work has no round budget. |
 
 Nits have no threshold: they are always notes and never block (hard rule 3).
 
 ## Phases
+<!-- rule-owner: dale -->
+<!-- rule-for: flow, archie -->
 
 A phase is one dependency layer of an approved epic map: the longest chain of dependent slices, not a time box (see [phases.md](phases.md) and [phase-breakdown.md](phase-breakdown.md)). An optional time box and the budget are read from these keys only; they are never hard-coded in process or code. `phase.duration_hours` has no preset. A time box exists only when the product owner sets one for that phase at phase start, and Flo records it on the phase issue. A stored block under the keys' earlier name is rejected with a pointer to `phase.*`.
 
@@ -32,10 +38,13 @@ A phase is one dependency layer of an approved epic map: the longest chain of de
 | Key | Type / range | Default | Meaning |
 |---|---|---|---|
 | `phase.duration_hours` | number 1-40 or unset | unset | Optional time box for one phase. Unset unless the product owner sets it for that phase at phase start; recorded on the phase issue. When unset, planning does not fit, trim, or split work to a clock. When set, it sizes what planning accepts for that phase. |
-| `phase.budget_usd` | number \| unset | unset | Hard spend cap for the phase. |
+| `phase.budget_usd` | number \| unset | unset | Hard spend cap for the phase: at 100% no new story starts, and each story in progress stops after its current review round ([phases.md](phases.md#budget-caps-spend)). Counted from the run costs Flo records. |
 | `phase.budget_warn_pct` | int 1-100 | `80` | Flo warns the PO at this share of the budget. |
+| `stories.max_parallel` | int 1-20 | `2` | How many stories of the product may be in progress at once ([workflow.md](workflow.md), step 7). `1` works through them one at a time. |
+| `stories.check_after_minutes` | int 5-1440 | `60` | A story in progress is given to Flo to check this long after it started or was last checked, so a run of Cody that was lost does not hold its place. |
 
 ## Definition of Ready and Done
+<!-- rule-for: flow, archie -->
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
@@ -43,12 +52,22 @@ A phase is one dependency layer of an approved epic map: the longest chain of de
 | `dor.signers` | list of `{role, lenses[], min}` | PO: product, design; tech lead: architecture, security, testability | Who signs which lens. Every lens must be covered. |
 | `dor.allow_same_person_multiple_roles` | bool | `false` | One person may sign as two roles. |
 
+## Tests of a repo
+<!-- rule-for: flow, cody -->
+
+Read from `sdlc.yaml` on the repo's default branch, not from the portal, because it belongs to the code.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `test_command` | one command on one line | unset | The repo's full test command, for example `npm test`. Cody's self-check runs it ([self-check.md](self-check.md)). Product setup writes it when the repo's files show one clear way to run its tests; otherwise add it when the repo has tests. Unset: Cody names the command, and the pull request says so. |
+
 ## Fleet roles
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `fleet.uxDesigner` | bool, agent id, or unset | unset | Optional UX Designer. Off when unset. When set, Flo brings the UX Designer into grooming for a story that adds a new screen ([ux-grooming.md](ux-grooming.md)). |
 ## Approvals
+<!-- rule-for: flow, archie -->
 
 Who may approve a grooming item is a per-product rule. The checker is in [approval.md](approval.md).
 
@@ -58,6 +77,7 @@ Who may approve a grooming item is a per-product rule. The checker is in [approv
 
 ## Deploy
 <!-- rule-owner: dale -->
+<!-- rule-for: flow, tessa, thanos -->
 
 The Definition of Done asks whether the product has a deploy environment, not whether it skips a step. v1 assumes
 DevSpace as that environment. Promotion from a lower environment to an upper environment is out of v1.
@@ -72,6 +92,7 @@ CD, belongs to the adopting company's CD pipeline
 
 ## QA load checks
 <!-- rule-owner: agent -->
+<!-- rule-for: tessa -->
 
 Tessa's smoke, load and performance checks read these defaults. A story may state tighter p95 or error-rate
 thresholds; the hard caps still apply. `qa.load.allowed_hosts` is empty until the product names its preview
@@ -94,6 +115,7 @@ hosts. An empty list refuses every target.
 
 ## QA (Tessa)
 <!-- rule-owner: agent -->
+<!-- rule-for: flow, tessa -->
 
 These keys stay **unset** (`null`) until a person decides them. See [qa-contract.md](qa-contract.md). Code ships no
 default that pretends the decision is already made.
@@ -101,15 +123,16 @@ default that pretends the decision is already made.
 | Key | Type / range | Default | Meaning |
 |---|---|---|---|
 | `qa.relative_to_review` | `before-review` \| `after-review` \| `parallel` \| unset | unset | Where Tessa's QA run sits relative to Rev. Open. |
-| `qa.failure_counts_toward_send_back_limit` | bool \| unset | unset | Whether a QA failure increments the send-back counter. Open. While unset, Flo still sends a failing result back to Cody and does not increment `review.max_retry_loops`. |
 | `qa.model_tier` | `economy` \| `standard` \| `premium` \| unset | unset | Model tier for Tessa. Open. The instance picks the model id after a tier is chosen. |
 ## QA browser checks
+<!-- rule-for: tessa -->
 
 | Key | Type / range | Default | Meaning |
 |---|---|---|---|
 | `qa.browser.check_timeout_seconds` | int 1-300 | `30` | Longest a single UI criterion may run before it fails. |
 | `qa.browser.run_timeout_seconds` | int 1-1800 | `180` | Longest a whole browser run may take. Remaining UI criteria fail with a timeout. |
 ## Fleet setup: DRAFT add-on
+<!-- rule-for: archie -->
 
 DRAFT is fleet-level, not per-product, and required: setup always turns it on. Setup writes `fleet.yaml`.
 
@@ -135,6 +158,7 @@ DRAFT is fleet-level, not per-product, and required: setup always turns it on. S
 | `recovery.prs_per_repo` | int 1-100 | `20` | Open pull requests one recovery wake may list in one repo. |
 
 ## Name mapping to draft PR #2
+<!-- rule-for: none -->
 
 Draft PR #2 (`process/runtime-config.md`) uses camelCase names with partly different meanings. Until one naming is
 chosen, this is the mapping:

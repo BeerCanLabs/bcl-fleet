@@ -3,20 +3,11 @@
 // Role models and prices are required inputs: there is no hard-coded default model or price table.
 // Live factory estimates (each agent's configured model and the factory model list) live in estimates.ts.
 
-import { JURY_PASSES_PER_ROUND } from './estimates.ts';
+import { PASSES_PER_STORY } from '../../portal/src/fleet/expected-use.ts';
 import { assertDisplayName, finopsName, ledgerEntry } from './names.ts';
+import { costOf, expectedTokens, validPrice, type ModelPrice } from './usage.ts';
 
-export const DEFAULT_TOKEN_BASELINE = Object.freeze({
-  chiefArchitect: Object.freeze({ input: 1_200_000, output: 110_000 }),
-  finops: Object.freeze({ input: 15_000, output: 1_500 }),
-  conductor: Object.freeze({ input: 12_000, output: 1_200 }),
-  coder: Object.freeze({ input: 380_000, output: 16_000 }),
-  reviewer: Object.freeze({ input: 190_000, output: 6_000 }),
-  juror: Object.freeze({ input: 95_000, output: 2_500 }),
-  opsLeader: Object.freeze({ input: 950_000, output: 60_000 }),
-});
-
-export const DEFAULT_PASSES_PER_STORY = 2.5;
+export const DEFAULT_PASSES_PER_STORY = PASSES_PER_STORY;
 export const DEFAULT_P90_PASSES_PER_STORY = 3.0;
 export const DEFAULT_P90_BUFFER = 1.15;
 export const DEFAULT_INFRA_USD_PER_STORY = 0.14;
@@ -31,6 +22,7 @@ const ROLE_LABELS: Record<string, string> = Object.freeze({
   'juror-1': 'Juror 1',
   'juror-2': 'Juror 2',
   'juror-3': 'Juror 3',
+  qa: 'QA Engineer',
   opsLeader: 'Ops Leader',
 });
 
@@ -55,7 +47,7 @@ export interface EstimateOptions {
   p90PassesPerStory?: number;
   p90Buffer?: number;
   roleModels?: Record<string, string>;
-  modelRates?: Record<string, { inputPerMTok: number; outputPerMTok: number }>;
+  modelRates?: Record<string, ModelPrice>;
   infraCostUsd?: number;
   infraUsdPerStory?: number;
   infraUsdPerDeployPoint?: number;
@@ -68,7 +60,6 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v);
 const roundN = (val: number, digits: number) =>
   Number((Math.floor(val * (10 ** digits) + 0.5 + 1e-9) / (10 ** digits)).toFixed(digits));
-const roundInt = (val: number) => Math.floor(val + 0.5 + 1e-9);
 const escMd = (s: unknown) => String(s)
   .replace(/&/g, '&amp;')
   .replace(/</g, '&lt;')
@@ -80,14 +71,12 @@ const fmtInt = (n: number) => n.toLocaleString('en-US');
 const fmtPasses = (p: number) => (Number.isInteger(p) ? p.toFixed(1) : String(p));
 
 function resolveRate(
-  rates: Record<string, { inputPerMTok: number; outputPerMTok: number }>,
+  rates: Record<string, ModelPrice>,
   model: string,
   role: string,
 ) {
   const rate = rates[model];
-  if (!isPlainObject(rate)
-    || typeof rate.inputPerMTok !== 'number' || !Number.isFinite(rate.inputPerMTok) || rate.inputPerMTok < 0
-    || typeof rate.outputPerMTok !== 'number' || !Number.isFinite(rate.outputPerMTok) || rate.outputPerMTok < 0) {
+  if (!isPlainObject(rate) || !validPrice(rate)) {
     throw new Error(`model ${String(model)} has no price (role ${role})`);
   }
   return rate;
@@ -113,48 +102,30 @@ function computeModelRows({
   deployPoints,
   roleModels,
   rates,
-  baseline,
 }: {
   stories: number;
   passesPerStory: number;
   deployPoints: number;
   roleModels: Record<string, string>;
-  rates: Record<string, { inputPerMTok: number; outputPerMTok: number }>;
-  baseline: typeof DEFAULT_TOKEN_BASELINE;
+  rates: Record<string, ModelPrice>;
 }) {
-  const storyPasses = stories * passesPerStory;
-  const juryPasses = stories * Math.max(0, passesPerStory - 1) * JURY_PASSES_PER_ROUND;
-  const specs: Array<[string, number, number]> = [
-    ['chiefArchitect', baseline.chiefArchitect.input, baseline.chiefArchitect.output],
-    ['finops', baseline.finops.input, baseline.finops.output],
-    ['conductor', storyPasses * baseline.conductor.input, storyPasses * baseline.conductor.output],
-    ['coder', storyPasses * baseline.coder.input, storyPasses * baseline.coder.output],
-    ['reviewer', storyPasses * baseline.reviewer.input, storyPasses * baseline.reviewer.output],
-  ];
-  if (juryPasses > 0) {
-    for (const j of ['juror-1', 'juror-2', 'juror-3'] as const) {
-      specs.push([j, juryPasses * baseline.juror.input, juryPasses * baseline.juror.output]);
-    }
-  }
-  if (deployPoints > 0) {
-    specs.push(['opsLeader', deployPoints * baseline.opsLeader.input, deployPoints * baseline.opsLeader.output]);
-  }
+  const roles = ['chiefArchitect', 'finops', 'conductor', 'coder', 'reviewer', 'juror-1', 'juror-2', 'juror-3', 'qa', ...(deployPoints > 0 ? ['opsLeader'] : [])];
   let rawModelCost = 0;
-  const models = specs.map(([role, rawIn, rawOut]) => {
+  const models = roles.map((role) => {
     const model = roleModels[role];
     if (typeof model !== 'string' || model.length === 0) {
       throw new Error(`missing model assignment for role "${role}"`);
     }
     const rate = resolveRate(rates, model, role);
-    const input_tokens = roundInt(rawIn);
-    const output_tokens = roundInt(rawOut);
-    const rawCost = (input_tokens * rate.inputPerMTok + output_tokens * rate.outputPerMTok) / 1_000_000;
+    const tokens = expectedTokens(role, { stories, passes: passesPerStory, deployPoints });
+    const rawCost = costOf(tokens, rate);
     rawModelCost += rawCost;
     return {
       role,
       model,
-      input_tokens,
-      output_tokens,
+      input_tokens: tokens.input,
+      cached_input_tokens: tokens.cachedInput,
+      output_tokens: tokens.output,
       cost_usd: roundN(rawCost, 4),
     };
   });
@@ -195,13 +166,13 @@ export function renderFinopsMarkdown(
   if (isPlainObject(b) && Array.isArray(b.models) && isPlainObject(b.tokens)) {
     lines.push(
       '',
-      '| Role | Model | Input Tokens | Output Tokens | Cost (USD) |',
-      '|---|---|---:|---:|---:|',
+      '| Role | Model | Input Tokens | From Cache | Output Tokens | Cost (USD) |',
+      '|---|---|---:|---:|---:|---:|',
     );
     for (const m of b.models as Array<Record<string, unknown>>) {
       const role = String(m.role);
       const label = ROLE_LABELS[role] ?? role;
-      lines.push(`| ${escMd(label)} | \`${escCode(m.model)}\` | ${fmtInt(Number(m.input_tokens))} | ${fmtInt(Number(m.output_tokens))} | $${Number(m.cost_usd).toFixed(4)} |`);
+      lines.push(`| ${escMd(label)} | \`${escCode(m.model)}\` | ${fmtInt(Number(m.input_tokens))} | ${fmtInt(Number(m.cached_input_tokens ?? 0))} | ${fmtInt(Number(m.output_tokens))} | $${Number(m.cost_usd).toFixed(4)} |`);
     }
     const stories = Number(b.stories);
     const epicNote = Number.isInteger(epicsCount) && (epicsCount as number) > 0
@@ -278,7 +249,7 @@ export function estimatePlanCost(plan: unknown, options: EstimateOptions = {}) {
   }
 
   const roleModels = options.roleModels as Record<string, string>;
-  const rates = options.modelRates as Record<string, { inputPerMTok: number; outputPerMTok: number }>;
+  const rates = options.modelRates as Record<string, ModelPrice>;
   const deployPoints = plan.epics.filter((e) => e.deploy_point === true).length;
 
   const { models, rawModelCost } = computeModelRows({
@@ -287,7 +258,6 @@ export function estimatePlanCost(plan: unknown, options: EstimateOptions = {}) {
     deployPoints,
     roleModels,
     rates,
-    baseline: DEFAULT_TOKEN_BASELINE,
   });
   const { rawModelCost: rawP90ModelCost } = computeModelRows({
     stories: storyCount,
@@ -295,7 +265,6 @@ export function estimatePlanCost(plan: unknown, options: EstimateOptions = {}) {
     deployPoints,
     roleModels,
     rates,
-    baseline: DEFAULT_TOKEN_BASELINE,
   });
 
   const inputTokens = models.reduce((s, m) => s + m.input_tokens, 0);

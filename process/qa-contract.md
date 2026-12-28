@@ -1,4 +1,5 @@
 <!-- rule-owner: agent -->
+<!-- rule-for: flow, tessa -->
 # QA contract (Tessa) and Flo gating
 
 Tessa is the fleet QA engineer. She independently runs a story's acceptance criteria and reports one
@@ -52,26 +53,27 @@ criteria is invalid. Flo fails closed on a missing, malformed, or stale result: 
 not move to review.
 
 ## What Flo does with the result
+<!-- rule-for: flow, cody, tessa -->
 
 Given a valid `qa-result` for the current head:
 
 - **Pass.** Flo moves the story to review.
 - **Fail.** Flo sends the story back to Cody and lists every failing criterion (`id`, `criterion`,
-  and the evidence summaries).
+  and the evidence summaries). The failure is one of the story's failed attempts. When it is the last one,
+  Flo stops the story instead and says why ([review-loop.md](review-loop.md#when-a-story-stops)).
 
 Flo does not invent a pass from a missing result, a result for another SHA, or a result whose
 `overall` disagrees with its criteria.
 
 ## Still open
 
-These three decisions are **not** made in this contract. They stay unset until a person decides
+These two decisions are **not** made in this contract. They stay unset until a person decides
 them. Product configuration may hold a value once it is decided; code ships no default that
 pretends the decision is already made. See [tunables.md](tunables.md).
 
 | Open question | Config key | Until decided |
 |---|---|---|
 | Where QA sits relative to review | `qa.relative_to_review` | `null`. Allowed values once chosen: `before-review`, `after-review`, `parallel`. |
-| Whether a QA failure counts toward the send-back limit | `qa.failure_counts_toward_send_back_limit` | `null`. Flo still sends a failing result back to Cody; it does not increment `review.max_retry_loops` while this is unset. |
 | Which model Tessa runs on | `qa.model_tier` | `null`. The instance picks the model id after a tier is chosen. This contract names no model. |
 
 ## Shared name

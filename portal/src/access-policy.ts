@@ -3,6 +3,7 @@
 // nothing until someone decides here who may use it.
 
 import type { FleetAgent } from './agent-assertion.ts';
+import { SIGNING_AGENTS } from './maps/progress-routes.ts';
 import { GITHUB_APP_CALLBACK_PATH, GITHUB_APP_START_PATH } from './setup/github-app-create.ts';
 
 export type Access =
@@ -113,11 +114,13 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'POST', path: '/api/products/:product/billing/approve', access: 'product', costOwner: true, confirm: true },
   { methods: 'POST', path: '/api/products/:product/billing/withdraw', access: 'product', costOwner: true, confirm: true },
   { methods: 'GET POST', path: '/api/products/:product/estimates', access: 'product' },
+  { methods: 'GET', path: '/api/products/:product/estimates/compare', access: 'product' },
   { methods: 'GET', path: '/api/products/:product/costs', access: 'product', costOwner: true },
   { methods: 'POST', path: '/api/products/:product/costs/:run/approve', access: 'product', confirm: true },
   { methods: 'POST', path: '/api/products/:product/maps/:map/approve', access: 'team', refusal: 'comment_forbidden', confirm: true },
   { methods: 'POST', path: '/api/products/:product/maps/:map/go', access: 'team', refusal: 'comment_forbidden', confirm: true },
   { methods: '*', path: '/api/products/:product/maps/**', access: 'team', refusal: 'comment_forbidden' },
+  { methods: 'GET', path: '/api/products/:product/map-approvals/:map', access: 'product', agents: ['archie', 'flow'] },
   { methods: 'GET', path: '/api/products/:product/team', access: 'product' },
   { methods: 'PUT', path: '/api/products/:product/team', access: 'handler', handler: 'the product owner (process/approval.md)', confirm: true },
   { methods: 'GET', path: '/api/products/:product/config', access: 'product' },
@@ -131,6 +134,19 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'POST', path: '/api/products/:product/grooming/epics/:epic/approve', access: 'team', confirm: true },
   { methods: 'POST', path: '/api/products/:product/grooming/epics/:epic/breakdown', access: 'team' },
   { methods: 'GET POST', path: '/api/products/:product/review-rounds', access: 'product', agents: ['flow', 'rev'] },
+  // An approved map's demos: for the team, and for whom it named to sign one off. An agent can only sign off.
+  { methods: 'GET', path: '/ui/demos/:product/:map', access: 'page' },
+  { methods: 'GET', path: '/api/demos/:product/:map', access: 'handler', handler: 'the product team, and whom it named to sign a demo of this map off' },
+  { methods: 'POST', path: '/api/demos/:product/:map/sign-offs', access: 'handler', agents: SIGNING_AGENTS, handler: 'the product team, and whom it named to sign this demo off', confirm: true },
+  { methods: 'POST', path: '/api/demos/:product/:map/**', access: 'handler', handler: 'the product team', confirm: true },
+  { methods: 'GET', path: '/api/products/:product/stories', access: 'product', agents: ['flow'] },
+  { methods: 'POST', path: '/api/products/:product/stories/next', access: 'agent', agents: ['flow'] },
+  { methods: 'POST', path: '/api/products/:product/stories/next-round', access: 'agent', agents: ['flow'] },
+  { methods: 'POST', path: '/api/products/:product/stories/finish', access: 'agent', agents: ['flow'] },
+  { methods: 'POST', path: '/api/products/:product/stories/waiting', access: 'agent', agents: ['flow'] },
+  { methods: 'POST', path: '/api/products/:product/stories/demo-check', access: 'agent', agents: ['flow'] },
+  { methods: 'POST', path: '/api/products/:product/stories/close-phase', access: 'agent', agents: ['flow'] },
+  { methods: 'POST', path: '/api/products/:product/stories/release', access: 'product' },
   { methods: 'GET', path: '/api/products/:product/install-links', access: 'product' },
   { methods: 'GET', path: '/api/products/:product/checks', access: 'product' },
   { methods: 'POST', path: '/api/products/:product/ready', access: 'product', agents: ['flow'] },
@@ -161,7 +177,9 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'GET', path: '/portal-api/github-org-access', access: 'admin', adminOnly: 'check the fleet\'s GitHub organization' },
   { methods: 'GET', path: '/portal-api/github-apps', access: 'admin', adminOnly: 'create the fleet agents\' GitHub Apps' },
   { methods: 'GET', path: '/portal-api/fleet-budget', access: 'admin', adminOnly: 'see or set the fleet budget' },
+  { methods: 'POST', path: '/portal-api/agent-jobs', access: 'admin', adminOnly: 'let Tessa and Thanos start their CI jobs', confirm: true },
   { methods: '*', path: '/portal-api/fleet-budget', access: 'admin', adminOnly: 'see or set the fleet budget', confirm: true },
+  { methods: '*', path: '/portal-api/cody-repos', access: 'admin', adminOnly: 'let Cody work in the products\' repos', confirm: true },
   { methods: 'GET', path: '/portal-api/thanos-environments/:id', access: 'admin', adminOnly: 'see or set up Thanos\'s environment for a product' },
   { methods: '*', path: '/portal-api/thanos-environments/:id', access: 'admin', adminOnly: 'see or set up Thanos\'s environment for a product', confirm: true },
   { methods: 'GET', path: '/portal-api/fleet-test-product', access: 'admin', adminOnly: 'see or create the fleet\'s test product' },

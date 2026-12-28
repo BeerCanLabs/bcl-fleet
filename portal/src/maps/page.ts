@@ -6,12 +6,14 @@ import type { DraftRevision, DraftStore } from '../intake/drafts.ts';
 import { holdsDecisionAuthority } from '../approval/authority.ts';
 import type { TeamMember } from '../registry/product.ts';
 import { getCatalogMap, type CatalogMap } from './catalog.ts';
-import { listProductMaps, parentProductInitiative, resolveProductMap } from './resolve.ts';
+import { changesMap, listProductMaps, parentProductInitiative, resolveProductMap } from './resolve.ts';
+import type { MapProgress } from './progress.ts';
+import { progressLine } from './progress-page.ts';
 import { MapLockStore, type MapLock } from './lock.ts';
 import { MapRevisionStore, RevisionError, revisionMap, type MapRevision } from './revisions.ts';
 
 /**
- * The stored epic map id for an epic on an initiative map Archie returned, when the epic's epic_map names
+ * For drafts from before their links were kept: the stored epic map id for an epic on an initiative map Archie returned, when the epic's epic_map names
  * a file other than the stored id. Matches Archie's epic_map name, then epic number, then position.
  */
 function linkedEpicMapId(
@@ -36,13 +38,19 @@ export function mapsIndexPage(opts: {
   actor: string;
   drafts?: DraftStore;
   locks?: MapLockStore;
+  /** What the demos of each approved map have come to. */
+  progress?: Map<string, MapProgress>;
 }): string {
   const maps = listProductMaps(opts.productId, opts.drafts);
+  const locks = opts.locks?.list(opts.productId) ?? [];
   const items = maps.map((m) => {
     const kind = m.map.kind === 'initiative-map' ? 'Initiative map' : 'Epic map';
     const lock = m.map.kind === 'epic-map' ? opts.locks?.get(opts.productId, m.mapId) : null;
-    const status = lock ? ` · locked at revision ${lock.revision}` : '';
-    return `<li><a href="/ui/products/${escapeHtml(opts.productId)}/maps/${escapeHtml(m.mapId)}">${escapeHtml(m.map.title)}</a> · ${kind}${status}</li>`;
+    const progress = opts.progress?.get(m.mapId);
+    const status = lock ? ` · locked at revision ${lock.revision}${progress ? ` · <a href="/ui/demos/${escapeHtml(opts.productId)}/${escapeHtml(m.mapId)}">${escapeHtml(progressLine(progress))}</a>` : ''}` : '';
+    const of = m.map.kind === 'epic-map' ? changesMap(m.mapId, maps, locks) : null;
+    const changed = of ? ` · ${lock ? 'approved' : 'proposed'} change to <a href="/ui/products/${escapeHtml(opts.productId)}/maps/${escapeHtml(of)}">${escapeHtml(of)}</a>` : '';
+    return `<li><a href="/ui/products/${escapeHtml(opts.productId)}/maps/${escapeHtml(m.mapId)}">${escapeHtml(m.map.title)}</a> · ${kind}${changed}${status}</li>`;
   }).join('');
   return `<!doctype html>
 <html lang="en">
@@ -157,6 +165,8 @@ export function renderPortalMap(opts: {
     );
   }
   if (found.map.kind === 'epic-map' && revision) {
+    const of = changesMap(opts.mapId, listProductMaps(opts.productId, opts.drafts), opts.locks?.list(opts.productId) ?? []);
+    if (of && links.revision) links.revision.summary = [`${lock ? 'An approved' : 'A proposed'} change to ${of}, which the team approved before. The map ${of} stays as it was approved.`, ...links.revision.summary];
     const authority = holdsDecisionAuthority(opts.team ?? [], opts.actor, opts.authorityRoles ?? []);
     links.approval = {
       revision: revision.revision,
@@ -180,8 +190,13 @@ export function renderPortalMap(opts: {
   if (map.kind === 'initiative-map') {
     const epicHrefs: Record<string, string> = {};
     const raw = data as { epics?: Array<{ id?: string; epic_map?: string; number?: number }> };
+    const known = opts.drafts?.current(opts.productId)?.links;
     for (const epic of raw.epics ?? []) {
       if (!epic.id) continue;
+      if (known) {
+        if (known[epic.id]) epicHrefs[epic.id] = `/ui/products/${opts.productId}/maps/${known[epic.id]}`;
+        continue;
+      }
       let child = String(epic.epic_map ?? '').replace(/\.json$/i, '') || (epic.number ? `epic-${epic.number}` : '');
       if (!child) continue;
       if (!resolveProductMap({ productId: opts.productId, mapId: child, drafts: opts.drafts })) {

@@ -10,14 +10,15 @@ import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { FactorySignIn } from '../src/factory-signin.ts';
+import { freePort } from './helpers/free-port.ts';
 
 const PERMS: Record<string, Record<string, string>> = {
   flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read', administration: 'write', organization_projects: 'write', workflows: 'write' },
   archie: { metadata: 'read', contents: 'read', issues: 'write' },
-  cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read' },
-  rev: { metadata: 'read', contents: 'read', pull_requests: 'write', checks: 'read', statuses: 'read' },
-  tessa: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'read', checks: 'read', statuses: 'read' },
-  thanos: { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'read' },
+  cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write' },
+  rev: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read' },
+  tessa: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'read', checks: 'read', statuses: 'read', actions: 'write' },
+  thanos: { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'write' },
 };
 const ROLES = Object.keys(PERMS);
 type App = { installedRepos?: string[]; permissions?: Record<string, string>; selection?: string; installed?: boolean };
@@ -116,10 +117,7 @@ const cookieOf = (res: Response, name: string) =>
   (res.headers.getSetCookie() ?? []).map((c) => (c.split(';')[0] ?? '')).find((c) => c.startsWith(name + '=')) ?? '';
 
 async function startPortal(factoryUrl: string | undefined, admin = true) {
-  const port = await new Promise<number>((resolve) => {
-    const p = createServer();
-    p.listen(0, '127.0.0.1', () => { const x = (p.address() as AddressInfo).port; p.close(() => resolve(x)); });
-  });
+  const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const app = createPortal({
     registry: new InMemoryProductRegistry(),
@@ -193,8 +191,17 @@ test('all six apps installed with their minimum permissions: the GitHub Apps ite
 test('an app missing minimum permissions is named, and the item is Not ready', async () => {
   await run({ apps: appsWith({ thanos: { installedRepos: ['acme/web'], permissions: { ...PERMS.thanos!, statuses: 'read', actions: undefined as unknown as string } } }) }, (item) => {
     assert.equal(item.state, 'not-ready', item.detail);
-    assert.match(item.detail, /Thanos \(acme-thanos\) missing permissions: statuses:write, actions:read/);
+    assert.match(item.detail, /Thanos \(acme-thanos\) missing permissions: statuses:write, actions:write/);
     assert.match(item.detail, /The other 5 of six have their minimum permissions/);
+  });
+});
+
+test('apps from before Rev and Cody needed Issues (write) are named with who adds it where', async () => {
+  const { issues: _none, ...rev } = PERMS.rev!;
+  await run({ apps: appsWith({ rev: { installedRepos: ['acme/web'], permissions: rev }, cody: { installedRepos: ['acme/web'], permissions: { ...PERMS.cody!, issues: 'read' } } }) }, (item) => {
+    assert.equal(item.state, 'not-ready', item.detail);
+    for (const who of ['Rev \\(acme-rev\\)', 'Cody \\(acme-cody\\)']) assert.match(item.detail, new RegExp(`${who}[^.]*issues:write`));
+    assert.match(item.detail, /accepts the request in the organization's Settings, GitHub Apps/);
   });
 });
 
