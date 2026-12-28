@@ -12,6 +12,7 @@ import { FactorySignIn } from '../src/factory-signin.ts';
 import { InMemoryKnownPeopleStore } from '../src/setup/known-people.ts';
 import { setupChoices } from '../src/setup/guided.ts';
 import { EMPTY_SETTINGS } from '../src/admin/schema.ts';
+import { freePort } from './helpers/free-port.ts';
 
 /** A stand-in for the factory. The next sign-in is for `state.actor`. */
 async function fakeFactory(state: { actor: string }) {
@@ -57,14 +58,6 @@ async function fakeFactory(state: { actor: string }) {
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
-}
-
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((r) => probe.listen(0, '127.0.0.1', r));
-  const port = (probe.address() as AddressInfo).port;
-  await new Promise<void>((r) => probe.close(() => r()));
-  return port;
 }
 
 const cookieOf = (res: Response, name: string) =>

@@ -2,30 +2,19 @@
 // (docs/guided-setup.md, "A running portal lists approvals the grooming command-line tool records without a restart").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createServer } from 'node:net';
+import { freePort } from './helpers/free-port.ts';
+import { runNode } from './helpers/run-command.ts';
 
 const serverTs = fileURLToPath(new URL('../src/server.ts', import.meta.url));
 const cliTs = fileURLToPath(new URL('../src/grooming/cli.ts', import.meta.url));
 const INSTR = 'I approve this epic and its map';
 const id = 'pantry-list';
 const P = '/api/products/' + id;
-
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const s = createServer();
-    s.listen(0, '127.0.0.1', () => {
-      const a = s.address();
-      const port = typeof a === 'object' && a ? a.port : 0;
-      s.close(() => resolve(port));
-    });
-    s.on('error', reject);
-  });
-}
 
 async function startPortal(dataDir: string): Promise<{ base: string; child: ChildProcess }> {
   const port = await freePort();
@@ -60,8 +49,8 @@ async function call(base: string, method: string, path: string, headers: Record<
   return { status: res.status, text: await res.text() };
 }
 
-function run(args: string[]) {
-  const r = spawnSync(process.execPath, [cliTs, ...args], { encoding: 'utf8', timeout: 30000 });
+async function run(args: string[]) {
+  const r = await runNode([cliTs, ...args]);
   return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() };
 }
 const cliApprove = (dir: string, who = 'pat.po', role = 'product_owner', product = id) =>
@@ -116,7 +105,7 @@ for (const warm of [false, true]) {
   test(`(${tag}) a running portal lists an approval the command-line approve records while it runs`, async () => {
     const { dir, portal } = await setup(warm);
     try {
-      assert.equal(cliApprove(dir).code, 0);
+      assert.equal((await cliApprove(dir)).code, 0);
       assert.deepEqual(await listed(portal, 'epic-1'), ['pat.po']);
       assert.deepEqual(await listed(portal, 'map-1'), ['pat.po']);
     } finally { await stopPortal(portal.child); }
@@ -127,7 +116,7 @@ for (const warm of [false, true]) {
     for (const next of ['epic approve', 'item approve', 'propose again', 'version change'] as const) {
       const { dir, portal } = await setup(warm);
       try {
-        assert.equal(cliApprove(dir).code, 0);
+        assert.equal((await cliApprove(dir)).code, 0);
         const tl = await signIn(portal.base, 'tl.lee');
         const po = await signIn(portal.base, 'pat.po');
         if (next === 'epic approve') assert.equal((await call(portal.base, 'POST', P + '/grooming/epics/1/approve', tl, { role: 'tech_lead' })).status, 201);
@@ -146,7 +135,7 @@ for (const warm of [false, true]) {
   test(`(${tag}) the running portal's breakdown counts a command-line approval recorded while it runs`, async () => {
     const { dir, portal } = await setup(warm);
     try {
-      assert.equal(cliApprove(dir).code, 0);
+      assert.equal((await cliApprove(dir)).code, 0);
       const po = await signIn(portal.base, 'pat.po');
       assert.equal((await call(portal.base, 'POST', P + '/grooming/epics/1/breakdown', po, {})).status, 200);
     } finally { await stopPortal(portal.child); }
@@ -155,8 +144,8 @@ for (const warm of [false, true]) {
   test(`(${tag}) a later portal write keeps a breakdown the command-line breakdown recorded`, async () => {
     const { dir, portal } = await setup(warm);
     try {
-      assert.equal(cliApprove(dir).code, 0);
-      assert.equal(cliBreakdown(dir).code, 0);
+      assert.equal((await cliApprove(dir)).code, 0);
+      assert.equal((await cliBreakdown(dir)).code, 0);
       assert.deepEqual(breakdowns(dir), ['1']);
       const tl = await signIn(portal.base, 'tl.lee');
       assert.equal((await call(portal.base, 'POST', P + '/grooming/epics/1/approve', tl, { role: 'tech_lead' })).status, 201);
@@ -174,7 +163,7 @@ for (const warm of [false, true]) {
       const po = await signIn(portal.base, 'pat.po');
       assert.equal((await call(portal.base, 'POST', P + '/grooming/epics/1/approve', po, { role: 'product_owner' })).status, 201);
       const before = aj(dir, 'second');
-      cliApprove(dir, 'tl.lee', 'tech_lead');
+      await cliApprove(dir, 'tl.lee', 'tech_lead');
       assert.deepEqual(await listed(portal, 'epic-1'), ['pat.po', 'tl.lee']);
       assert.deepEqual(await listed(portal, 'map-1'), ['pat.po', 'tl.lee']);
       assert.deepEqual(aj(dir, 'second'), before);
@@ -227,13 +216,13 @@ test('an approvals.json that becomes unreadable while the portal runs fails clos
   } finally { await stopPortal(portal.child); }
 });
 
-test('a data folder made only by the command-line tool gets no approvals.json and no lock file', () => {
+test('a data folder made only by the command-line tool gets no approvals.json and no lock file', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'cli-only-live-'));
   writeFileSync(join(dir, 'team.yaml'), '- id: pat.po\n  role: product_owner\n- id: tl.lee\n  role: tech_lead\n');
   writeFileSync(join(dir, 'PRD.md'), prdFor(id));
-  assert.equal(run(['propose', join(dir, 'PRD.md'), '--product', id, '--team', join(dir, 'team.yaml'), '--data', dir]).code, 0);
-  assert.equal(cliApprove(dir).code, 0);
-  assert.equal(cliBreakdown(dir).code, 0);
+  assert.equal((await run(['propose', join(dir, 'PRD.md'), '--product', id, '--team', join(dir, 'team.yaml'), '--data', dir])).code, 0);
+  assert.equal((await cliApprove(dir)).code, 0);
+  assert.equal((await cliBreakdown(dir)).code, 0);
   assert.ok(!existsSync(join(dir, 'approvals.json')));
   assert.ok(!existsSync(join(dir, 'approvals.json.lock')));
 });
