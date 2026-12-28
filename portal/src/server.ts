@@ -3322,7 +3322,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         : 500;
       if (status === 500) logError(req, err);
       // A parser's message quotes what it read, which may be a file of the data folder.
-      if (err instanceof SyntaxError) return send(res, 500, { error: 'error', errors: ['the portal read something it could not understand. The portal\'s log says more under this request\'s id.'] });
+      if (err instanceof SyntaxError) return send(res, 500, { error: 'error', errors: ['the portal read something it could not understand. The portal\'s log says where, under this request\'s id.'] });
       send(res, status, errorBody(err));
     }
   };

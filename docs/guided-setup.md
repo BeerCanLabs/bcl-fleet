@@ -1952,11 +1952,17 @@ meanwhile. The grooming command-line tool still waits up to 15 seconds.
 
 ## A damaged file is named, never quoted
 
-When a file in the portal's data folder is not valid JSON, the portal answers HTTP 500 with the code `data_file_damaged` and
-says which file it is, for example `map-locks/shop.json`, without the path of the data folder. It never quotes what is in
-the file: the JSON parser's own message does, and the file may hold what the person asking may not see. The same holds for the
-message with which a portal does not start. The file is left as it is. `parseDataFile` in `portal/src/kept-file.ts` reads
-these files. Tests: `portal/test/damaged-file.test.ts`.
+When a file the portal keeps is not valid JSON, no answer and no start-up message quotes what is in it. The JSON parser's own
+message does, and the file may hold what the person asking may not see. The file is left as it is.
+
+- Most files: HTTP 500 with the code `data_file_damaged`, naming the file without the path of the data folder, for example
+  `map-locks/shop.json` or `environments/shop/infra/test.json`. `parseDataFile` in `thanos/src/damaged-file.ts` reads them,
+  in the portal and in Thanos.
+- Grooming records and a running portal's approvals keep their own codes (`grooming_file_unreadable`,
+  `approvals_file_unreadable`).
+- A file the portal cannot start without stops the start. That message is for whoever runs the portal, and has the full path.
+
+Tests: `portal/test/damaged-file.test.ts`.
 
 ## A portal error when the data folder cannot be written or read leaves out the file path
 

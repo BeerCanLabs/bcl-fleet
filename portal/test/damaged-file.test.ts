@@ -6,6 +6,8 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { readEnvironment, readInfra } from '../../thanos/src/record.ts';
+import { saveProductEnvironment } from '../src/setup/thanos-env.ts';
 import { FileAdminSettingsStore } from '../src/admin/store.ts';
 import { FileApprovalStore } from '../src/approval/store.ts';
 import { FileConfigStore, InMemoryConfigStore } from '../src/config/store.ts';
@@ -34,19 +36,28 @@ test('every store names its damaged file and does not say what is in it', async 
     ['map-comments/shop.json', (d) => new MapCommentStore({ dataDir: d }).list('shop', 'epic-1', [{ id: 'a', role: 'r' }], 'a')],
     ['drafts.json', (d) => new DraftStore({ dataDir: d })],
     ['shop.config.json', (d) => new FileConfigStore(d).latest('shop')],
+    ['environments/shop.json', (d) => readEnvironment(d, 'shop')],
+    ['environments/shop/infra/test.json', (d) => readInfra(d, 'shop', 'test')],
     ['fleet-settings.json', (d) => new FileAdminSettingsStore(d).get()],
   ];
   for (const [file, read] of cases) {
     const dir = damaged(file);
     await assert.rejects(async () => read(dir), (err: unknown) => {
       assert.ok(err instanceof DamagedFileError, `${file}: ${String(err)}`);
-      assert.ok(err.message.startsWith(`the file ${file} in the portal's data folder is damaged`), err.message);
+      assert.ok(err.message.startsWith(`the file ${file} is damaged`), err.message);
       assert.ok(!err.message.includes(dir), 'without the path');
       assert.doesNotMatch(String(err.stack) + JSON.stringify(err), new RegExp(SECRET));
       return true;
     });
     assert.equal(readFileSync(join(dir, file), 'utf8'), SECRET, 'left as it is');
   }
+});
+
+test('a damaged infrastructure record is not quoted when an environment is saved over it', async () => {
+  const dir = damaged('environments/shop/infra/test.json');
+  const record = { product: 'shop', environment: 'test', cloud: 'aws', account: '123456789012', region: 'us-east-1', credentialRef: 'aws-default', protectData: true };
+  writeFileSync(join(dir, 'environments', 'shop.json'), JSON.stringify(record));
+  await assert.rejects(saveProductEnvironment(dir, 'shop', { ...record, protectData: false } as never), (err: unknown) => err instanceof DamagedFileError && /environments\/shop\/infra\/test\.json/.test(err.message));
 });
 
 test('a portal that does not start with a damaged file does not quote it either', () => {

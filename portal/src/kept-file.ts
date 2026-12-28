@@ -2,31 +2,10 @@
 // (docs/guided-setup.md, "Deploy freezes, small-work requests and review rounds survive a portal restart").
 
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { basename, dirname } from 'node:path';
+import { dirname } from 'node:path';
 import { writeDataFileSync } from './data-folder-write.ts';
 
-/** The folders in the data folder with one file for each product. Only these are named with the file. */
-const PRODUCT_FOLDERS = /^map-(?:locks|revisions|comments|progress)$/;
-
-/**
- * A file in the data folder that is not valid JSON. It says which file, never what is in it: the JSON parser's own message
- * quotes the text, and that would reach whoever asked (docs/guided-setup.md, "A damaged file is named, never quoted").
- */
-export class DamagedFileError extends Error {
-  readonly code = 'data_file_damaged';
-  readonly errors: string[];
-  constructor(file: string) {
-    const folder = basename(dirname(file));
-    const message = `the file ${PRODUCT_FOLDERS.test(folder) ? folder + '/' : ''}${basename(file)} in the portal's data folder is damaged: it is not valid JSON. It was left as it is. Correct it or restore it from a backup, then try again.`;
-    super(message);
-    this.errors = [message];
-  }
-}
-
-/** The JSON in a file of the data folder. */
-export function parseDataFile(text: string, file: string): unknown {
-  try { return JSON.parse(text); } catch { throw new DamagedFileError(file); }
-}
+export { DamagedFileError, parseDataFile } from '../../thanos/src/damaged-file.ts';
 
 /** A kept file the portal cannot read is left unchanged, and the portal does not start with it. */
 export class KeptFileError extends Error {
