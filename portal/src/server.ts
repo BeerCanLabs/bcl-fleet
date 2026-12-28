@@ -21,6 +21,10 @@ import { gateQaResult } from './qa/gate.ts';
 import { type ReviewRoundRecord, startReviewRound } from './config/review-round.ts';
 import { FileReviewRoundStore, InMemoryReviewRoundStore } from './config/review-rounds-store.ts';
 import { KeptFileError } from './kept-file.ts';
+import { FileStoryBoard, StoryBoard } from './stories/board.ts';
+import { smallWorkHold } from './stories/budget.ts';
+import { answerStories, recordRunCost } from './stories/routes.ts';
+import { FileRunCostStore, RunCostStore } from './stories/run-costs.ts';
 import { isDataFolderWrite, removeLeftoverTemporaryFiles } from './data-folder-write.ts';
 import { errorEntry, writeLog, type LogEntry } from './request-log.ts';
 import { FileProductRegistry, InMemoryProductRegistry, RegistryFileError, slugify, type FlowRunRecord, type Product, type RegistrationInput } from './registry/product.ts';
@@ -210,6 +214,10 @@ export interface PortalDeps {
   productStartState?: InMemoryProductStartState;
   /** Review rounds started for each product. Defaults to an in-memory store. */
   reviewRounds?: InMemoryReviewRoundStore;
+  /** The stories Flo has started for each product. Defaults to an in-memory board. */
+  stories?: StoryBoard;
+  /** What each finished run cost; with the cost module on, also its charges. Defaults to an in-memory store. */
+  runCosts?: RunCostStore;
   billing?: BillingStoreLike;
   estimates?: EstimateStoreLike;
   factory?: unknown;
@@ -1090,7 +1098,7 @@ export function createPortal(deps: PortalDeps) {
       return {
         fleet,
         ns,
-        charges: ns ? ((deps.charges as ChargeLedgerLike | undefined) ?? new (costCtor<ChargeLedgerLike>(ns, 'InMemoryChargeLedger'))()) : null,
+        charges: ns ? ((deps.charges as ChargeLedgerLike | undefined) ?? runCosts) : null,
         billing: ns ? ((deps.billing as BillingStoreLike | undefined) ?? new (costCtor<BillingStoreLike>(ns, 'InMemoryBillingStore'))()) : null,
         estimates: ns ? ((deps.estimates as EstimateStoreLike | undefined) ?? new (costCtor<EstimateStoreLike>(ns, 'InMemoryEstimateStore'))()) : null,
       };
@@ -1098,6 +1106,8 @@ export function createPortal(deps: PortalDeps) {
     return costState;
   };
   const moduleOffWork = new ModuleOffWork();
+  const stories = deps.stories ?? new StoryBoard();
+  const runCosts = deps.runCosts ?? new RunCostStore();
 
   async function billingDeps(productId?: string) {
     const st = await costStateFor();
@@ -1520,7 +1530,7 @@ export function createPortal(deps: PortalDeps) {
         }
         if (req.method === 'POST' && parts.length === 4 && parts[3] === 'start') {
           const recorded = await startSmallWork(
-            { store: smallWork, modules: startCheckModules, productState: productStartState },
+            { store: smallWork, modules: startCheckModules, productState: { isDeployFrozen: (p) => productStartState.isDeployFrozen(p), hold: async (p) => smallWorkHold(resolveConfig((await deps.configs.latest(p))?.overrides ?? {}), runCosts.listByProduct(p), stories.currentPhase(p)) } },
             parts[2] ?? '',
           );
           return send(res, 200, recorded);
@@ -2426,15 +2436,22 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       }
       if (parts[1] === 'runs' && req.method === 'POST' && parts[2] === 'finish' && parts.length === 3) {
         const payload = (await body(req)) as { runId?: string; productId?: string; costUsd?: number };
-        if (payload.productId && !mayUse(await deps.registry.get(payload.productId))) return send(res, 404, { error: 'product_not_found' });
+        if (!payload.productId) return send(res, 400, { error: 'run_invalid', errors: ['productId is required'] });
+        const product = await deps.registry.get(payload.productId);
+        if (!mayUse(product)) return send(res, 404, { error: 'product_not_found' });
+        if (!product) return send(res, 404, { error: 'product_not_found', errors: [`product ${payload.productId} not found`] });
+        const config = resolveConfig((await deps.configs.latest(product.productId))?.overrides ?? {});
+        // With the module off, a report that names no cost is only acknowledged, as before costs were recorded.
+        if (!st.ns && payload.costUsd === undefined) return send(res, 200, { run: { runId: payload.runId, productId: payload.productId }, charged: false, charge: null });
+        const recorded = await recordRunCost(stories, runCosts, product, config, payload);
+        if ('status' in recorded) return send(res, recorded.status, recorded.body);
+        const budget = recorded.budget && recorded.budget.state !== 'no-cap' ? { budget: recorded.budget } : recorded.note ? { note: recorded.note } : {};
         if (!st.ns) {
-          if (!payload.productId) return send(res, 400, { error: 'run_invalid', errors: ['productId is required'] });
-          const product = await deps.registry.get(payload.productId);
-          if (!product) return send(res, 404, { error: 'product_not_found', errors: [`product ${payload.productId} not found`] });
           return send(res, 200, {
             run: { runId: payload.runId, productId: payload.productId, costUsd: payload.costUsd },
             charged: false,
             charge: null,
+            ...budget,
           });
         }
         const result = await (costFn(st.ns, 'finishRun') as (input: unknown, d: unknown) => Promise<{
@@ -2450,7 +2467,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             await billingDeps(result.charge.productId),
           );
         }
-        return send(res, 200, result);
+        return send(res, 200, { ...result, ...budget });
       }
       if (parts[1] === 'cost-centers' && req.method === 'GET' && parts[3] === 'charges' && parts.length === 4) {
         if (!st.ns || !st.charges) return send(res, 404, { error: 'not_found' });
@@ -3111,6 +3128,10 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const notices = await thanosSwitches.copyToJobs(id);
         return send(res, 200, { productId: id, version: v.version, ...(notices.length ? { notices } : {}) });
       }
+      if (parts[3] === 'stories') {
+        const answer = await answerStories(stories, runCosts, { method: req.method ?? '', path: parts.slice(4), product, config, body: () => body(req) });
+        return send(res, answer.status, answer.body);
+      }
       if (req.method === 'POST' && parts[3] === 'review-rounds') {
         const payload = (await body(req)) as { bytes?: number; lines?: number; files?: string[]; round?: number };
         const history = rounds.history(id);
@@ -3324,7 +3345,14 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
           smallWork: new FileSmallWorkStore(dataDir),
           productStartState: new FileProductStartState(dataDir),
           reviewRounds: new FileReviewRoundStore(dataDir),
+          stories: new FileStoryBoard(dataDir),
+          runCosts: new FileRunCostStore(dataDir),
           epicReviews: new EpicReviewStore(dataDir),
+          // The cost module's own records, only when it is listed.
+          ...(() => {
+            const cost = fleet.modules.get('cost') as { FileBillingStore: new (dir: string) => BillingStoreLike; FileEstimateStore: new (dir: string) => EstimateStoreLike } | undefined;
+            return cost ? { billing: new cost.FileBillingStore(dataDir), estimates: new cost.FileEstimateStore(dataDir) } : {};
+          })(),
         };
       } catch (err) {
         // A kept file the portal cannot read: stop with a plain message, and leave the file unchanged.
