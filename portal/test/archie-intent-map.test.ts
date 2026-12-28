@@ -19,6 +19,7 @@ import { MapRevisionStore } from '../src/maps/revisions.ts';
 import { archieAgentIdFromEnv } from '../src/intake/factory-archie.ts';
 import { intentMapFromResult, saidBy } from '../src/intake/archie-result.ts';
 import { freePort } from './helpers/free-port.ts';
+import '../../fleet/test/no-lookup.ts';
 
 type Call = { method: string; path: string; auth: string; body: unknown };
 

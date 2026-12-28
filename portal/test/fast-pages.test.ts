@@ -26,6 +26,7 @@ import { FileProductRegistry, type FlowRunRecord } from '../src/registry/product
 import { createPortal, unconfiguredInspector, type PortalDeps } from '../src/server.ts';
 import { MemorySessionStore } from '../src/session.ts';
 import { SharedReads } from '../src/setup/shared-reads.ts';
+import '../../fleet/test/no-lookup.ts';
 
 const FACTORY = 'http://factory.test';
 const PAT = 'user:pat';
