@@ -6,6 +6,7 @@ section, so that round knows what changed since.
 from __future__ import annotations
 
 import hashlib
+import json
 import time
 
 import epic_jurors
@@ -56,6 +57,15 @@ def _still(repo: str, epic: int, sha: str) -> str | None:
             if err.error == "input_invalid":
                 return "text_changed"
     return None
+
+
+def _short(kept: list[dict], room: int = 9_000) -> list[dict]:
+    """What the next jurors check, with less text on each when it is much: every one stays, and the epic still fits in a prompt."""
+    for most in (None, 400, 150, 50):
+        said = kept if most is None else [{**{k: v for k, v in f.items() if k != "suggested_fix"}, "finding": tally._cut(text(f.get("finding")), most)} for f in kept]
+        if len(json.dumps(said, ensure_ascii=False)) <= room:
+            break
+    return said
 
 
 def _held(repo: str, epic: int, reviewer: str) -> list[dict]:
@@ -123,9 +133,9 @@ def run(repo, epic, config=None, config_version=0, product_id=None) -> dict:
 
     # After a failed round the next one still checks what was open before it, against the same earlier text.
     # A blocker found late in it is open too. No juror would look there again, because its section did not change.
-    late = [{k: v for k, v in f.items() if k in ("id", "severity", "file", "line", "section", "rule", "change", "finding", "suggested_fix")} for f in late_as_kept(late_list(first["reviews"], sha))]
+    late = [{k: v for k, v in f.items() if k in ("id", "severity", "file", "line", "section", "rule", "change", "finding", "suggested_fix")} for f in late_as_kept(first.get("late_found") or late_list(first["reviews"], sha))]
     late = [f for f in late if not any((f.get("section"), f["finding"]) == (k.get("section"), k.get("finding")) for k in kept)]
-    carry = {**before, "kept": [*kept, *late]} if result["outcome"] == "review_error" else {
+    carry = {**before, "kept": _short([*kept, *late])} if result["outcome"] == "review_error" else {
         "kept": result["kept"], "open_questions": [{k: v for k, v in q.items() if k != "line"} for q in result["open_questions"]], "text_sha256": sha, "sections": now, "map_sha256": map_sha}
     void = _still(repo, epic, sha)
     if void:

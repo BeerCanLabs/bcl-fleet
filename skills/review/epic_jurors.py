@@ -16,6 +16,7 @@ from fleet_github import REPO, GateReadError, may_write, read, read_all, read_se
 from fleet_markers import is_int, parse_epic_verdict
 from jurors import (HUNK_CHARS, LEAST_ANSWERS_CHARS, MAX_ANSWERS_CHARS, MAX_NEXT_CALL_CHARS, MAX_PARTS, MAX_PROMPT_CHARS, MAX_RESULT_CHARS,
                     ROOM_FOR_BALLOTS, _ask, _config, _fence, _helper, _objects, _TooBig, fill_panel, split)
+from round_tally import late_found
 
 RUBRIC = """Epic review questions:
 - Is the outcome one a client would pay for or expect?
@@ -247,5 +248,6 @@ def run(repo, epic, stage="review", map_text="", previous_text=None, previous_ma
     entries = [entry(m) for m in panel]
     result = {**about, "outcome": "answered" if all(m["value"] is not None for m in panel) else "panel_incomplete", key: entries}
     if len(json.dumps(entries, ensure_ascii=False)) > most or len(json.dumps(result, ensure_ascii=False)) > MAX_RESULT_CHARS:
-        return void("answers_too_large", "The answers are more than the next step can take. Post the failed round and shorten or split the epic.")
+        late = {} if voting else {"late_found": late_found(entries, sha)}
+        return {**void("answers_too_large", "The answers are more than the next step can take. Post the failed round and shorten or split the epic."), **late}
     return result

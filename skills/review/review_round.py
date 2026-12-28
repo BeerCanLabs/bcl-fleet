@@ -13,7 +13,7 @@ import pin_check
 import tally
 from fleet_github import GateReadError, assert_same_head, checks_not_green, read_all, read_pull, read_settings, rec, reviewer_login, same_login, text
 from fleet_markers import _SECRETS, format_marker, is_int, parse_pin_check, parse_verdict, redact, with_marker
-from round_tally import SHORTENED
+from round_tally import SHORTENED, late_as_kept, late_list
 from fleet_write import WriteLost, check_text, comment, send
 
 #: What a later round gets from the one before.
@@ -181,6 +181,9 @@ def run(repo, pr, config=None, config_version=0) -> dict:
                 **({"posted": True, **comment(repo, pr, said)} if missing else {})}
 
     before = _carry(records)
+    # Found late in a round that failed, on an earlier commit: it went back to nobody, so the jurors check it now.
+    lost = [f for f in before["late_blockers"] if f.get("open") and f.get("head_sha") != pull["head"] and not any(f.get("id") == k.get("id") for k in before["kept"])]
+    before["kept"] += [{k: v for k, v in f.items() if k not in ("late", "source_ids")} for f in late_as_kept(lost)]
     first = jurors.run(repo, pr, previous_kept=before["kept"], config=config)
     if "reviews" not in first:
         return _too_big(pull, first, records, int(config_version))
@@ -213,7 +216,11 @@ def run(repo, pr, config=None, config_version=0) -> dict:
 
     # After a failed round the next one still checks what was kept before it.
     kept = before["kept"] if result["outcome"] == "review_error" else result["kept"]
-    said = with_carry(result["report"], {"kept": kept, "open_questions": result["open_questions"], "late_blockers": result["late_blockers"]})
+    # The tally shortens many late blockers to fit in one answer. The record on GitHub has room for their words.
+    whole = {f["id"]: {k: v for k, v in f.items() if k not in ("open", "dropped")} for f in late_list(first["reviews"], head, before["late_blockers"])}
+    late = [{**f, **whole.get(f["id"], {})} for f in result["late_blockers"]]
+    late += [f for f in first.get("late_found") or [] if f["id"] not in whole]
+    said = with_carry(result["report"], {"kept": kept, "open_questions": result["open_questions"], "late_blockers": late})
     now = _open(repo, pr, head, pull["base"])
     approved = result["outcome"] == "approve"
     # Another run may have finished this round meanwhile. Its verdict stands, unless this one kept what that one let pass.

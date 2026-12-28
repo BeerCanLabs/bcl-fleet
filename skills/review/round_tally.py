@@ -6,6 +6,7 @@ inputs by skills/review/test/python-parity.test.ts.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 
 from fleet_findings import SEVERITY_RANK
@@ -234,6 +235,18 @@ def late_list(reviews: list[dict], head_sha: str, prior=(), accepted=()) -> list
         said = {k: f[k] for k in ("suggested_fix", "rule", "change", "safe_placeholder", "section") if f.get(k) is not None}
         out.setdefault(fid, {"id": fid, "file": f["file"], "line": int(f["line"]), "finding": f["finding"], **said, "head_sha": head_sha, "raised_by": by, "open": fid not in accepted and fid not in dropped, **({"dropped": True} if fid in dropped else {})})
     return list(out.values())
+
+
+def late_found(reviews: list[dict], head_sha: str, room: int = 14_000) -> list[dict]:
+    """The late blockers of answers that are too long to count, with less text on each: the round fails, and they stay open."""
+    whole = late_list(reviews, head_sha)
+    for most in (400, 150, 50, 0):
+        out = [{**{k: v for k, v in f.items() if k not in ("suggested_fix", "change", "safe_placeholder")}, "finding": f["finding"] if len(f["finding"]) <= most else f["finding"][:most].rstrip() + SHORTENED} for f in whole]
+        if len(json.dumps(out, ensure_ascii=False)) <= room:
+            return out
+    while len(json.dumps(out, ensure_ascii=False)) > room:
+        out.pop()
+    return out
 
 
 def late_as_kept(late: list[dict]) -> list[dict]:

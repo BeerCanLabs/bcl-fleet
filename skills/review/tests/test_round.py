@@ -15,7 +15,7 @@ import tally
 from fleet_markers import parse_pin_check, parse_verdict
 from tests.fake_factory import FakeFactory
 from tests.fake_github import FakeGitHub
-from tests.test_attempts import DEV, PAGE, PR, REPO, REV, STRANGER, verdict
+from tests.test_attempts import DEV, PAGE, PR, REPO, REV, STRANGER, sha, verdict
 from tests.test_jurors import BEFORE, HEAD, repo
 
 BUG = {"severity": "bug", "file": "src/a.py", "line": 5, "finding": "five is wrong"}
@@ -112,6 +112,28 @@ class RoundTest(unittest.TestCase):
         self.assertEqual(parse_verdict(live.writes[0][2]["body"])["carry"]["kept"][0]["finding"], "five is wrong")
         got, factory = run(live, juror())
         self.assertEqual((got["outcome"], got.get("already_reviewed")), ("approve", None), "a failed round is held again")
+
+    def test_a_late_blocker_of_a_failed_round_is_checked_on_the_next_commit(self):
+        late = lambda **more: {"id": "abcdef012345", "file": "src/b.py", "line": 9, "finding": "nine is wrong [...]", "raised_by": "juror-1", "head_sha": sha(2), "open": True, **more}  # noqa: E731
+        for blocker, asked in ((late(), True), (late(open=False), False), (late(head_sha=HEAD), False)):
+            carry = json.dumps({"kept": [], "open_questions": [], "late_blockers": [blocker]})
+            live = Live(repo([(REV, verdict("send_back", 1)), (REV, verdict("review_error", 2).replace('"v":1', f'"v":1,"carry":{carry}'))]))
+            _, factory = run(live, juror())
+            self.assertEqual("nine is wrong" in factory.started[0]["prompt"], asked, blocker)
+
+    def test_many_late_blockers_keep_their_words_in_the_record(self):
+        def panel(words):
+            some = lambda prompt: [{"severity": "blocker", "file": "src/a.py", "line": 400 + n, "finding": w, "suggested_fix": "s"} for n, w in enumerate(words) if n % 3 == int(re.search(r"juror-(\d)", prompt).group(1)) - 1]  # noqa: E731
+            return lambda prompt, model, n: juror(some(prompt) if "juror-" in prompt else [])(prompt, model, n)
+        for size, count, whole in ((9, 45, True), (30, 60, False)):
+            live = Live(repo([(REV, verdict("send_back", 1))]))
+            words = [f"{n} breaks " + "for this " * size for n in range(count)]
+            got, _ = run(live, panel(words))
+            carried = {f["line"]: f for f in parse_verdict(live.writes[0][2]["body"])["carry"]["late_blockers"]}
+            self.assertEqual((got["outcome"], len(carried), all(f["open"] for f in carried.values())), ("review_error", count, True), got)
+            for n, word in enumerate(words):
+                said = carried[400 + n]["finding"]
+                self.assertTrue(said.strip() == word.strip() if whole else said.endswith("[...]"), said)
 
     def test_nothing_is_posted_when_no_round_was_held(self):
         for change, want in (({"green": False}, "checks_not_green"),):

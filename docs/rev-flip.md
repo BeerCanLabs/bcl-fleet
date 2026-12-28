@@ -114,7 +114,7 @@ record stays plain text. A reader that finds no record, two records, a record th
 pull request or head refuses it. The epic record (`fleet-epic-verdict`) and the pin-check record
 (`fleet-pin-check`) follow the same contract.
 
-The marker holds no secret. `carry`, which only `review_run_round` writes, holds what jurors wrote for the next round; no gate reads it. The merge gate requires `outcome: approve` with `pr` equal to
+The marker holds no secret. `carry`, which `review_run_round` and `review_run_epic_round` write, holds what jurors wrote for the next round; no gate reads it. The merge gate requires `outcome: approve` with `pr` equal to
 the pull request and `head_sha` equal to the PR head, posted by the Rev identity. It accepts a clean round of either kind: three reviews that
 found nothing, or a full tally with no kept blocker or bug.
 

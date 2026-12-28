@@ -83,6 +83,31 @@ class EpicRoundTest(unittest.TestCase):
         for said in (LATE["finding"], BUG["finding"]):
             self.assertEqual(factory.started[0]["prompt"].count(said), 1, said)
 
+    def test_a_late_blocker_of_the_last_attempt_is_not_lost_when_that_round_fails(self):
+        for n in range(1, 5):
+            self.assertEqual(self.round(juror([BUG]))[0]["failed_attempts"], n)
+            self.edit("## Scope\n\n", f"## Scope\n\n{n} ")
+        found = juror([LATE])
+        got, _ = self.round(lambda prompt, model, k: (0, "no ballot") if "MERGED LIST" in prompt else found(prompt, model, k))
+        self.assertEqual((got["outcome"], got["failed_attempts"]), ("review_error", 5), got)
+        self.assertEqual(self.round(juror())[0]["outcome"], "epic_held")
+        self.answers[COMMENTS].append({"id": 99, "user": DEV, "body": "go on", "created_at": "2026-03-01T00:00:00Z"})
+        _, factory = self.round(juror())
+        self.assertIn(LATE["finding"], factory.started[0]["prompt"])
+
+    def test_many_late_blockers_of_a_failed_round_leave_room_for_the_next(self):
+        self.assertEqual(self.round(juror([BUG]))[0]["outcome"], "send_back")
+        self.edit("Only new orders.", "Orders and returns.")
+        many = juror([{**LATE, "finding": f"blocker number {n} " + "x" * 60, "suggested_fix": "y" * 60} for n in range(18)])
+        got, _ = self.round(lambda prompt, model, k: (0, "no ballot") if "MERGED LIST" in prompt or k > 99 else many(prompt, model, k) if "juror-1" in prompt else (0, "no findings"))
+        self.assertEqual(got["outcome"], "review_error", got)
+        kept = parse_epic_verdict(self.answers[COMMENTS][-1]["body"])["carry"]["kept"]
+        self.assertEqual((len(kept), len(json.dumps(kept)) <= 9_000), (19, True))
+        got, factory = self.round(juror())
+        self.assertEqual((got["outcome"], [n for n in range(18) if f"number {n} " not in factory.started[0]["prompt"]]), ("pass_to_approval", []), got)
+        big = epic_round._short([{"id": str(n), "finding": "z" * 900, "suggested_fix": "y"} for n in range(40)])
+        self.assertEqual((len(big), len(json.dumps(big)) <= 9_000, big[0]["finding"].endswith("[...]")), (40, True, True))
+
     def test_a_changed_map_puts_every_section_in_question(self):
         path = f"/repos/{REPO}/contents/docs/epic-maps/epic-{EPIC}.json?ref=main"
         self.answers[path] = {"content": "e30="}

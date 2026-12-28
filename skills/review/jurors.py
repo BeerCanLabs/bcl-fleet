@@ -24,6 +24,7 @@ import fleet_attempts
 from fleet_findings import FindingError, parse_ballot, parse_findings, scope_later_round
 from fleet_github import GateReadError, NoRedirect, checks_not_green, read, read_all, read_pull, read_settings, rec, reviewer_login, same_login, text
 from fleet_markers import is_int, parse_verdict
+from round_tally import late_found
 
 #: Code defaults of process/tunables.md; the agent passes the product's resolved values.
 DEFAULTS = {"juror_count": 3, "juror_timeout_seconds": 600, "diff_split_limit_bytes": 60_000, "require_distinct_juror_models": True, "max_retry_loops": fleet_attempts.DEFAULT_LIMIT}
@@ -554,5 +555,6 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
         return void("head_unknown", "GitHub could not say whether the head is still the one the jurors read.")
     result = {**about, "outcome": "answered" if all(m["value"] is not None for m in panel) else "panel_incomplete", key: entries}
     if len(json.dumps(entries, ensure_ascii=False)) > most or len(json.dumps(result, ensure_ascii=False)) > MAX_RESULT_CHARS:
-        return void("answers_too_large", "The answers are more than the next step can take. Post the failed round and split the pull request.")
+        late = {} if voting else {"late_found": late_found(entries, pull["head"])}
+        return {**void("answers_too_large", "The answers are more than the next step can take. Post the failed round and split the pull request."), **late}
     return result
