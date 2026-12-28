@@ -1,5 +1,5 @@
 id: onboard-product
-version: 0.3.0
+version: 0.4.0
 summary: Flo onboards a brand-new product on a factory. It creates the repo, creates a board linked to it, commits the sdlc.yaml the portal built, adds a starter workflow and protects the default branch. Each step is safe to repeat.
 needs:
   access:
@@ -13,17 +13,17 @@ needs:
 tools:
   create_product_repo:  { inputs: { required: [org, name, visibility, mark], optional: [description, template, base_branch, ownership, dryRun] }, outputs: { required: [ok, existed, repo, ownership], optional: [note] } }
   create_linked_board:  { inputs: { required: [org, repo, title, mark], optional: [columns, template_project, ownership, dryRun] }, outputs: { required: [ok, existed, board] } }
-  commit_sdlc_yaml:     { inputs: { required: [repo, content, message, mark], optional: [branch, board, protect_existing, ownership, dryRun] }, outputs: { required: [ok, unchanged, commit, workflow, protection] } }
+  commit_sdlc_yaml:     { inputs: { required: [repo, content, message, mark], optional: [branch, board, protect_existing, ownership, dryRun] }, outputs: { required: [ok, unchanged, commit, workflow, protection, test_command], optional: [test_command_note] } }
   protect_default_branch: { inputs: { required: [repo, confirmed_by, ownership], optional: [dryRun] }, outputs: { required: [ok, repo, ownership, protection] } }
   check_repo_access:      { inputs: { required: [repo, ownership], optional: [dryRun] }, outputs: { required: [ok, repo, ownership] } }
 order:
   - create_product_repo with onboarding.org, onboarding.repoName, onboarding.visibility, onboarding.description, onboarding.template, base_branch onboarding.baseBranch, and onboarding.mark and onboarding.ownership unchanged
   - create_linked_board with onboarding.org, the repo's fullName, onboarding.boardTitle, onboarding.boardColumns, onboarding.boardTemplate, and the same mark and ownership
   - commit_sdlc_yaml with the repo's fullName, onboarding.baseBranch, onboarding.sdlcYaml unchanged, onboarding.commitMessage, the board's board, protect_existing onboarding.protectExisting, and the same mark and ownership
-  - 'end the final answer with one fenced json block {"onboarding": {"repo", "repoExisted", "board", "boardUrl", "sdlcCommit", "branchProtected", "ownership"}} from the three results; ownership is the one create_product_repo returned, unchanged; branchProtected is protection.protected; when it is false, say so above the block with protection.reason, and when workflow.added is false, say workflow.reason there too'
+  - 'end the final answer with one fenced json block {"onboarding": {"repo", "repoExisted", "board", "boardUrl", "sdlcCommit", "branchProtected", "ownership"}} from the three results; ownership is the one create_product_repo returned, unchanged; branchProtected is protection.protected; when it is false, say so above the block with protection.reason, and when workflow.added is false, say workflow.reason there too, and when test_command is null, test_command_note'
 rules:
   - use only the values in the wake's onboarding object; never invent a repo name, board title, column or sdlc.yaml line
-  - pass onboarding.sdlcYaml to commit_sdlc_yaml exactly as given; the tool replaces __board__ with the board
+  - pass onboarding.sdlcYaml to commit_sdlc_yaml exactly as given; the tool replaces __board__ with the board and adds test_command itself when the repo shows it; never make one up
   - 'a tool that answers ok false stops onboarding; report its reason plainly, do not report that step as done, and end with {"onboarding": {"repo", "stopped": the tool''s error, "ownership": the one create_product_repo returned, or null}}'
   - pass mark and ownership exactly as the wake gives them; when the wake has no ownership, leave it out and never make one up
   - a repo Flo did not make for this product is left alone (repo_exists) until its ownership is proven (ownership_not_proven otherwise); never look for another way in, and never repeat what an issue says

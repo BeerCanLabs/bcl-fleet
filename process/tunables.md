@@ -59,7 +59,7 @@ Read from `sdlc.yaml` on the repo's default branch, not from the portal, because
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `test_command` | one command on one line | unset | The repo's full test command, for example `npm test`. Cody's self-check runs it ([self-check.md](self-check.md)). Unset: Cody names the command, and the pull request says so. |
+| `test_command` | one command on one line | unset | The repo's full test command, for example `npm test`. Cody's self-check runs it ([self-check.md](self-check.md)). Product setup writes it when the repo's files show one clear way to run its tests; otherwise add it when the repo has tests. Unset: Cody names the command, and the pull request says so. |
 
 ## Fleet roles
 
