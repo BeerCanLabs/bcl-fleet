@@ -14,13 +14,13 @@ this table; this table wins). Hard rule: [hard-rules.md](hard-rules.md#1-no-hard
 | `review.juror_model_tier` | `economy` \| `standard` \| `premium` | `economy` | Model tier for jurors (lower tier by design; diversity comes from count and vendors). |
 | `review.rev_model_tier` | `economy` \| `standard` \| `premium` | `premium` | Model tier for Rev's merge (and Rev's own review when `juror_count` is 0). |
 | `review.require_distinct_juror_models` | bool | `true` | Jurors run on different models (cross-vendor where available). |
-| `review.max_retry_loops` | int 1-10 | `3` | Send-backs to Cody before the PR is closed for a rethink. |
+| `review.max_retry_loops` | int 1-10 | `5` | Failed attempts of any kind that stop a story: review send-backs, QA failures and juror errors, counted together ([review-loop.md](review-loop.md#when-a-story-stops)). |
 | `review.keep_threshold.blocker` | int 1-5 | `1` | Pass 2 jurors who must vote keep on a blocker for it to be kept (clamped to the votes received). |
 | `review.keep_threshold.bug` | int 1-5 | `2` | Pass 2 jurors who must vote keep on a bug for it to be kept (clamped to the votes received). |
 | `review.diff_split_limit_bytes` | int | `60000` | Above this, Rev returns `needs-split` instead of reviewing. |
 | `review.juror_timeout_seconds` | int | `600` | A juror that has not answered by then is counted missing. |
 | `review.min_juror_reviews` | int 0-`juror_count` | `juror_count` | A failed juror review never shrinks the panel: the round needs a full panel of usable reviews, or it fails closed. |
-| `review.round_budget_usd` | number \| unset | unset | Spend cap per review round. |
+| `review.round_budget_usd` | number \| unset | unset | Spend cap per review round of one story: Rev's and the jurors' runs. A round that reaches it is finished, then that story stops until the product owner raises the cap. Other stories go on. Small work has no round budget. |
 
 Nits have no threshold: they are always notes and never block (hard rule 3).
 
@@ -32,8 +32,10 @@ A phase is one dependency layer of an approved epic map: the longest chain of de
 | Key | Type / range | Default | Meaning |
 |---|---|---|---|
 | `phase.duration_hours` | number 1-40 or unset | unset | Optional time box for one phase. Unset unless the product owner sets it for that phase at phase start; recorded on the phase issue. When unset, planning does not fit, trim, or split work to a clock. When set, it sizes what planning accepts for that phase. |
-| `phase.budget_usd` | number \| unset | unset | Hard spend cap for the phase. |
+| `phase.budget_usd` | number \| unset | unset | Hard spend cap for the phase: at 100% no new story starts, and each story in progress stops after its current review round ([phases.md](phases.md#budget-caps-spend)). Counted from the run costs Flo records. |
 | `phase.budget_warn_pct` | int 1-100 | `80` | Flo warns the PO at this share of the budget. |
+| `stories.max_parallel` | int 1-20 | `2` | How many stories of the product may be in progress at once ([workflow.md](workflow.md), step 7). `1` works through them one at a time. |
+| `stories.check_after_minutes` | int 5-1440 | `60` | A story in progress is given to Flo to check this long after it started or was last checked, so a run of Cody that was lost does not hold its place. |
 
 ## Definition of Ready and Done
 
@@ -101,7 +103,6 @@ default that pretends the decision is already made.
 | Key | Type / range | Default | Meaning |
 |---|---|---|---|
 | `qa.relative_to_review` | `before-review` \| `after-review` \| `parallel` \| unset | unset | Where Tessa's QA run sits relative to Rev. Open. |
-| `qa.failure_counts_toward_send_back_limit` | bool \| unset | unset | Whether a QA failure increments the send-back counter. Open. While unset, Flo still sends a failing result back to Cody and does not increment `review.max_retry_loops`. |
 | `qa.model_tier` | `economy` \| `standard` \| `premium` \| unset | unset | Model tier for Tessa. Open. The instance picks the model id after a tier is chosen. |
 ## QA browser checks
 

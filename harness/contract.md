@@ -20,10 +20,11 @@ Every wake carries exactly one event (`schemas/event.schema.json`). No polling, 
 | `review-requested` | Rev | Flo hands a PR to review, or to the pin check when the pull request is in the deploy repo |
 | `ux-review-requested` | UX Designer | Flo hands a screen-changing PR to the UX Designer, only when `fleet.uxDesigner` is set |
 | `helper-ended` | Rev | A juror run ends |
+| `coder-ended` | Flo | A run of Cody ends, whatever its outcome. The event names the `repo`, the story (`issue`) and the run (`payload.run`). Flo asks which stories may start and checks at once whether this story waits for something or its run was lost (process/workflow.md, step 7). With a harness that does not send it, a story whose run was lost is checked at Flo's next event, or a person on the product gives its place back in the portal |
 | `check-completed` | Flo | Required CI finishes on a head |
 | `review-outcome` | Flo, Cody | Rev posts a verdict |
 | `ux-verdict` | Flo | The UX Designer posts approve, or changes requested with the failed checklist rows. This is not a `review-outcome` and does not start a Rev round |
-| `pr-comment` | Flo | A comment lands on a fleet pull request. A person's comment on a blocked story's pull request wakes the story and resets its round count ([process/review-loop.md](../process/review-loop.md)). A comment `late blocker: accept` makes Flo run the merge gate, which says whether Rev counts the round again ([process/severity-rubric.md](../process/severity-rubric.md#a-blocker-found-late)) |
+| `pr-comment` | Flo | A comment lands on a fleet pull request, or on the story it closes while that story is stopped; the event names the pull request in both cases. A comment from someone on the team on a stopped or blocked story's pull request wakes the story and resets its count of failed attempts ([process/review-loop.md](../process/review-loop.md#when-a-story-stops)). A comment `late blocker: accept` makes Flo run the merge gate, which says whether Rev counts the round again ([process/severity-rubric.md](../process/severity-rubric.md#a-blocker-found-late)) |
 | `deploy-completed` | Flo | A deploy to the product's configured environment after a merge finishes (success or failure, with smoke-check result). Emitted only when `deploy.enabled` is true. |
 | `deploy-failed` | Thanos | A CI/CD deploy of the product failed. Sent once by the deploy job itself, with the commit, the environment and the reason ([thanos-environments.md](../docs/thanos-environments.md), section 4d). A deploy that works sends nothing |
 | `fleet-paused` / `fleet-resumed` | all | Kill switch toggled |
@@ -55,6 +56,9 @@ themselves.
 
 ## Guarantees a harness must give
 
+- Runs one agent several times at once when it can, each run with its own workspace, so Flo can have
+  `stories.max_parallel` stories in progress (process/workflow.md, step 7). A harness that runs an agent once at a time
+  queues the next run, or refuses it plainly; the stories then run one after the other.
 - Delivers each event at least once; agents are idempotent by the keys skills declare.
 - Applies the access layer: agents never receive raw credentials.
 - Enforces the secrets rule on anything it persists (transcripts, memory, logs).

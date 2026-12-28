@@ -18,12 +18,13 @@ export const MAP_SKILLS = ['epic-map', 'initiative-map'];
 /** Shared file -> the copy to edit, and the skills that hold a copy of it. */
 export const SHARED_FILES = {
   'fleet_markers.py': { from: 'skills/review/fleet_markers.py', to: ['tally', 'board-ops', 'qa'] },
+  'fleet_attempts.py': { from: 'skills/review/fleet_attempts.py', to: ['board-ops', 'qa'] },
   'fleet_epic.py': { from: 'skills/review/fleet_epic.py', to: ['tally'] },
   'fleet_findings.py': { from: 'skills/review/fleet_findings.py', to: ['tally'] },
   'tests/fake_github.py': { from: 'skills/review/tests/fake_github.py', to: ['board-ops', 'qa'] },
   'fleet_github.py': { from: 'skills/review/fleet_github.py', to: ['board-ops', 'qa'] },
-  'fleet_portal.py': { from: 'skills/cloud-deploy/fleet_portal.py', to: ['aws-deploy', 'qa', 'review', 'triage'] },
-  'tests/test_fleet_portal.py': { from: 'skills/cloud-deploy/tests/test_fleet_portal.py', to: ['aws-deploy', 'qa', 'review', 'triage'] },
+  'fleet_portal.py': { from: 'skills/cloud-deploy/fleet_portal.py', to: ['aws-deploy', 'qa', 'review', 'stories', 'triage'] },
+  'tests/test_fleet_portal.py': { from: 'skills/cloud-deploy/tests/test_fleet_portal.py', to: ['aws-deploy', 'qa', 'review', 'stories', 'triage'] },
   'pin_check.py': { from: 'skills/review/pin_check.py', to: ['board-ops'] },
   'qa_gate.py': { from: 'skills/qa/qa_gate.py', to: ['board-ops'] },
   'qa-result.schema.json': { from: 'harness/schemas/qa-result.schema.json', to: ['qa', 'board-ops'] },
