@@ -2,7 +2,7 @@
 # is fleet-skill.yaml, in the format of skills/SKILL_SPEC.md; onboard_product.py serves it to the agent.
 spec: 1
 id: onboard-product
-version: 0.5.0
+version: 0.5.1
 name: Onboard Product
 description: "Flo onboards a brand-new product on a factory: creates its repo, a board linked to it, commits the sdlc.yaml the Product Portal built, adds a starter workflow and protects the default branch. Each step is safe to repeat."
 language: python
