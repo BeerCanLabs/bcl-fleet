@@ -187,7 +187,7 @@
       "name": "Rev's jurors work together",
       "lane_id": "agents",
       "phase": 1,
-      "status": "Planned",
+      "status": "On main",
       "status_tone": "neutral",
       "stories": [
         "P5",
@@ -225,7 +225,8 @@
           ],
           "intervention": "none"
         }
-      ]
+      ],
+      "completed": true
     },
     {
       "id": "r2",
@@ -233,7 +234,7 @@
       "name": "Every fix loop has an end",
       "lane_id": "agents",
       "phase": 1,
-      "status": "Planned",
+      "status": "On main",
       "status_tone": "neutral",
       "stories": [
         "R11"
@@ -267,7 +268,8 @@
           ],
           "intervention": "none"
         }
-      ]
+      ],
+      "completed": true
     },
     {
       "id": "r3",
@@ -275,7 +277,7 @@
       "name": "Each agent gets only its rules",
       "lane_id": "agents",
       "phase": 1,
-      "status": "Planned",
+      "status": "On main",
       "status_tone": "neutral",
       "stories": [
         "S5",
@@ -312,7 +314,8 @@
           ],
           "intervention": "none"
         }
-      ]
+      ],
+      "completed": true
     },
     {
       "id": "r4",
@@ -320,7 +323,7 @@
       "name": "Cody checks before asking for review",
       "lane_id": "agents",
       "phase": 2,
-      "status": "Planned",
+      "status": "On main",
       "status_tone": "neutral",
       "stories": [
         "C9"
@@ -354,7 +357,8 @@
           ],
           "intervention": "none"
         }
-      ]
+      ],
+      "completed": true
     },
     {
       "id": "s1",
@@ -362,7 +366,7 @@
       "name": "Flo runs stories side by side",
       "lane_id": "stories",
       "phase": 1,
-      "status": "Planned",
+      "status": "On main",
       "status_tone": "neutral",
       "stories": [
         "P11"
@@ -396,7 +400,8 @@
           ],
           "intervention": "none"
         }
-      ]
+      ],
+      "completed": true
     },
     {
       "id": "s2",
@@ -404,7 +409,7 @@
       "name": "Budgets stop new work in time",
       "lane_id": "stories",
       "phase": 1,
-      "status": "Planned",
+      "status": "On main",
       "status_tone": "neutral",
       "stories": [
         "C7",
@@ -440,7 +445,8 @@
           ],
           "intervention": "none"
         }
-      ]
+      ],
+      "completed": true
     },
     {
       "id": "s3",
@@ -448,7 +454,7 @@
       "name": "Estimates match what was spent",
       "lane_id": "stories",
       "phase": 2,
-      "status": "Planned",
+      "status": "On main",
       "status_tone": "neutral",
       "stories": [
         "C6",
@@ -483,7 +489,8 @@
           ],
           "intervention": "none"
         }
-      ]
+      ],
+      "completed": true
     },
     {
       "id": "p1",
@@ -491,7 +498,7 @@
       "name": "Portal answers fast at any size",
       "lane_id": "portal",
       "phase": 1,
-      "status": "Planned",
+      "status": "On main",
       "status_tone": "neutral",
       "stories": [
         "P1",
@@ -529,7 +536,8 @@
           ],
           "intervention": "none"
         }
-      ]
+      ],
+      "completed": true
     },
     {
       "id": "p2",
@@ -537,7 +545,7 @@
       "name": "A busy save never stalls anyone",
       "lane_id": "portal",
       "phase": 1,
-      "status": "Planned",
+      "status": "On main",
       "status_tone": "neutral",
       "stories": [
         "R2",
@@ -571,7 +579,8 @@
           ],
           "intervention": "none"
         }
-      ]
+      ],
+      "completed": true
     },
     {
       "id": "p3",
@@ -579,7 +588,7 @@
       "name": "Fair use and rightful repos",
       "lane_id": "portal",
       "phase": 1,
-      "status": "Planned",
+      "status": "On main",
       "status_tone": "neutral",
       "stories": [
         "S22",
@@ -614,7 +623,8 @@
           ],
           "intervention": "none"
         }
-      ]
+      ],
+      "completed": true
     },
     {
       "id": "t1",
@@ -622,7 +632,7 @@
       "name": "Routine deploys need no agent",
       "lane_id": "deploy",
       "phase": 1,
-      "status": "Planned",
+      "status": "On main",
       "status_tone": "neutral",
       "stories": [
         "C2"
@@ -655,7 +665,8 @@
           ],
           "intervention": "none"
         }
-      ]
+      ],
+      "completed": true
     },
     {
       "id": "t2",
@@ -663,7 +674,7 @@
       "name": "Google Cloud PRs get previews",
       "lane_id": "deploy",
       "phase": 2,
-      "status": "Planned",
+      "status": "On main",
       "status_tone": "neutral",
       "stories": [
         "P6"
@@ -697,7 +708,8 @@
           ],
           "intervention": "none"
         }
-      ]
+      ],
+      "completed": true
     },
     {
       "id": "t3",
@@ -705,7 +717,7 @@
       "name": "Products can run on HTTPS",
       "lane_id": "deploy",
       "phase": 1,
-      "status": "Planned",
+      "status": "On main",
       "status_tone": "neutral",
       "stories": [
         "S12"
@@ -739,7 +751,8 @@
           ],
           "intervention": "none"
         }
-      ]
+      ],
+      "completed": true
     },
     {
       "id": "t4",
@@ -747,7 +760,7 @@
       "name": "Deploys hold no lasting keys",
       "lane_id": "deploy",
       "phase": 1,
-      "status": "Planned",
+      "status": "On main",
       "status_tone": "neutral",
       "stories": [
         "S9",
@@ -781,7 +794,8 @@
           ],
           "intervention": "none"
         }
-      ]
+      ],
+      "completed": true
     },
     {
       "id": "i1",
@@ -789,7 +803,7 @@
       "name": "Repo protection is always known",
       "lane_id": "install",
       "phase": 1,
-      "status": "Planned",
+      "status": "On main",
       "status_tone": "neutral",
       "stories": [
         "S8"
@@ -822,7 +836,8 @@
           ],
           "intervention": "none"
         }
-      ]
+      ],
+      "completed": true
     },
     {
       "id": "i3",
@@ -830,7 +845,7 @@
       "name": "CI checks code and images",
       "lane_id": "install",
       "phase": 1,
-      "status": "Planned",
+      "status": "On main",
       "status_tone": "neutral",
       "stories": [
         "S28",
@@ -865,7 +880,8 @@
           ],
           "intervention": "none"
         }
-      ]
+      ],
+      "completed": true
     },
     {
       "id": "i4",
@@ -873,7 +889,7 @@
       "name": "Small faults fix themselves",
       "lane_id": "install",
       "phase": 1,
-      "status": "Planned",
+      "status": "On main",
       "status_tone": "neutral",
       "stories": [
         "R18",
@@ -908,7 +924,8 @@
           ],
           "intervention": "none"
         }
-      ]
+      ],
+      "completed": true
     },
     {
       "id": "m1",
