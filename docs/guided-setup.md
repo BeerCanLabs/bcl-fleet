@@ -1950,6 +1950,14 @@ and in factory sign-in mode, with a local factory fake.
 Since December 27, 2026 the running portal waits up to 3 seconds for the lock instead of 15, never holding up its thread (December 28), and answers other requests
 meanwhile. The grooming command-line tool still waits up to 15 seconds.
 
+## A damaged file is named, never quoted
+
+When a file in the portal's data folder is not valid JSON, the portal answers HTTP 500 with the code `data_file_damaged` and
+says which file it is, for example `map-locks/shop.json`, without the path of the data folder. It never quotes what is in
+the file: the JSON parser's own message does, and the file may hold what the person asking may not see. The same holds for the
+message with which a portal does not start. The file is left as it is. `parseDataFile` in `portal/src/kept-file.ts` reads
+these files. Tests: `portal/test/damaged-file.test.ts`.
+
 ## A portal error when the data folder cannot be written or read leaves out the file path
 
 Since December 27, 2026 every one of these files is replaced through a temporary file, so none is written directly any

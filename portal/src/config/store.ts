@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { ChangeQueue, writeDataFile } from '../data-folder-write.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
 import { type ConfigOverrides, type ProductConfig, resolveConfig, validateConfig } from './schema.ts';
+import { parseDataFile } from '../kept-file.ts';
 
 export interface ConfigVersion {
   productId: string;
@@ -63,7 +64,7 @@ export class FileConfigStore implements ConfigStore {
     return join(this.dir, `${productId}.config.json`);
   }
   async history(productId: string): Promise<ConfigVersion[]> {
-    try { return JSON.parse(await readFile(this.file(productId), 'utf8')) as ConfigVersion[]; }
+    try { return parseDataFile(await readFile(this.file(productId), 'utf8'), this.file(productId)) as ConfigVersion[]; }
     catch (err) { if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []; throw err; }
   }
   async latest(productId: string) { return (await this.history(productId)).at(-1) ?? null; }
