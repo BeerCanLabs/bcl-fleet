@@ -371,14 +371,17 @@ test('a setup page answers within its one time limit, whatever the factory and t
 
 test('a model list that never answers does not hold the page: the jurors are not checked, the rest is', inFolder(async (dir) => {
   await new FileAdminSettingsStore(dir).put(FLEET, PAT);
-  const p = await portalOn(dir, (path) => (path === '/api/v1/models' ? new Promise<Response>(() => {}) : working(path)), { setupLimitMs: 1_000 });
+  const p = await portalOn(dir, (path) => (path === '/api/v1/models' ? new Promise<Response>(() => {})
+    : path.endsWith('/models') ? json(200, { currentModel: 'm1', models: ['m1'] }) : working(path)), { setupLimitMs: 1_000 });
   try {
     const r = await p.call('GET', '/portal-api/guided-setup');
     assert.equal(r.status, 200, r.text);
     assert.ok(r.ms < 1_900, `${Math.round(r.ms)} ms`);
-    const jurors = (r.json().readiness as Array<{ id: string; state: string; detail: string }>).find((i) => i.id === 'jurors')!;
-    assert.equal(jurors.state, 'not-checked');
-    assert.match(jurors.detail, /^Not checked: /);
+    const items = r.json().readiness as Array<{ id: string; state: string; detail: string }>;
+    const [jurors, finley] = ['jurors', 'finley'].map((id) => items.find((i) => i.id === id)!);
+    assert.equal(jurors!.state, 'not-checked');
+    assert.match(jurors!.detail, /^Not checked: the factory's model list could not be read/);
+    assert.equal(finley!.state, 'ready', finley!.detail);
     assert.ok(p.asked.includes('GET /api/v1/models'), 'the model list was asked for');
   } finally { p.close(); }
 }));
