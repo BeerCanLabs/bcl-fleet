@@ -22,8 +22,9 @@ The FinOps engine, skill, agent registration and name setting live in this packa
 |---|---|
 | Engine | [`finops.ts`](finops.ts) |
 | Live factory estimates | [`estimates.ts`](estimates.ts), [`factory.ts`](factory.ts) |
-| Charges | [`charges.ts`](charges.ts) |
+| Charges | [`charges.ts`](charges.ts); the running portal keeps them in `run-costs.json` |
 | Billing approval | [`billing.ts`](billing.ts) |
+| Billing and estimates kept across a restart | [`kept.ts`](kept.ts): `billing.json`, `estimates.json` |
 | Skill | [`skills/finops/`](skills/finops/) |
 | Agent registration | [`registration.ts`](registration.ts) |
 | Name setting | `module_config.cost.finops.name` (default `Finley`), read by [`names.ts`](names.ts) |
