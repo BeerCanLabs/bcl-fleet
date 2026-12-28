@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { applyUxGrooming } from '../../../portal/src/uxgroom/groom.ts';
-import { DEFAULTS } from '../../../portal/src/config/schema.ts';
+import { resolveConfig } from '../../../portal/src/config/schema.ts';
 
 const examples = new URL('../../../process/templates/examples/', import.meta.url);
 const read = (body: string) => {
@@ -13,7 +13,7 @@ const read = (body: string) => {
 };
 
 test('the self-check reads every criterion of a story the fleet wrote, also after UX grooming', () => {
-  const config = { ...DEFAULTS, fleet: { ...DEFAULTS.fleet, uxDesigner: 'ux-designer' } };
+  const config = resolveConfig({ fleet: { uxDesigner: {} } });
   const stories = readdirSync(examples).filter((f) => f.startsWith('story-'));
   let groomed = 0;
   for (const file of stories) {
