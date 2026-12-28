@@ -106,7 +106,7 @@ Every fleet agent has a fixed name and title. The display name is `<Name> (Fleet
 
 | Role | Display name | Required | Does | Never does |
 |---|---|---|---|---|
-| Conductor / Scrum Master | **Flo** | yes | Moves work through gates on events; opens and closes the phase issue, runs phase planning and each slice's demo; assigns a slice only once the demos it needs are green; enforces the epic-map gate (posts the map on the epic, keeps the `epic-map:*` label true, takes stories out of Ready when an approved map changes); sends deploy-repo pull requests to Rev's pin check first; asks Tessa to QA a story PR; on a passing `qa-result` moves the story to review; on a failing `qa-result` sends the story back to Cody with the failing criteria listed; moves each item on the project board so the column matches the real state; writes the handoff note on the issue after each coder session; runs the start check before ad hoc small work starts and records a refusal on the request ([small-work.md](small-work.md)); merges when the gate passes, including a pin-check approval on a pin-only head | Write code, review, design, approve a map, invent a QA pass, rename board columns |
+| Conductor / Scrum Master | **Flo** | yes | Moves work through gates on events; opens and closes the phase issue, runs phase planning and each slice's demo; assigns a slice only once the demos it needs are green; enforces the epic-map gate (posts the map on the epic, keeps the `epic-map:*` label true, takes stories out of Ready when the [epic gate](definition-of-ready.md#the-epic-gate) says so after a map changed); sends deploy-repo pull requests to Rev's pin check first; asks Tessa to QA a story PR; on a passing `qa-result` moves the story to review; on a failing `qa-result` sends the story back to Cody with the failing criteria listed; moves each item on the project board so the column matches the real state; writes the handoff note on the issue after each coder session; runs the start check before ad hoc small work starts and records a refusal on the request ([small-work.md](small-work.md)); merges when the gate passes, including a pin-check approval on a pin-only head | Write code, review, design, approve a map, invent a QA pass, rename board columns |
 
 ## roles.md: The six agents and Finley [owner]
 
@@ -202,8 +202,9 @@ flowchart TD
    approval counts: team member, role held, current version. Missing items go back to the author as a single comment listing them.
 4. **Sign.** Every signer the product requires signs the **current version** of the story. Any edit to the goal,
    acceptance criteria or scope after signing voids the signatures for the lenses it touches.
-5. **Ready.** The story is Ready. Only Ready stories can enter a phase. If the epic map later changes, the story loses
-   Ready until the product team approves the new version.
+5. **Ready.** The story is Ready. Only Ready stories can enter a phase. If the epic map later changes, the
+   [epic gate](definition-of-ready.md#the-epic-gate) says what holds: with an intent map, work goes on from the last approved
+   one until the product team approves the change; with a map approved on GitHub, the story loses Ready until then.
 6. **Plan.** At phase planning ([phases.md](phases.md)) the product owner has chosen to start the phase. Flo
    proposes the Ready stories of this phase's slices whose needed demos are already [green](phases.md#when-a-demo-is-green). Flo
    checks `phase.budget_usd`. Flo checks `phase.duration_hours` only when the owner set a time box for this phase
@@ -611,7 +612,13 @@ With an intent map (`epic-map-v3`), points 4 and 5 read: the product team approv
 Portal, which locks that revision; and the story names the map, its demo and that demo's slice, and its epic lists the
 story. A map that differs from the approved revision is not approved. (Decided by Dale Sackrider, December 28, 2026.)
 
-A map changed after approval loses Ready for every story of the epic until the product team approves it again.
+**While a changed intent map waits for approval, work goes on from the last approved one:** its stories stay Ready, and new
+ones may start. (Decided by Dale Sackrider, December 28, 2026.) Once the team approves the changed map, that one counts:
+demos that are the same on both go on with their stories, and changed ones start anew, so a story whose demo was changed or
+is gone is not Ready.
+
+A map approved on GitHub with the label has no earlier version to go on from: when it changes after approval, every story
+of the epic loses Ready until the product team approves it again.
 Flo re-checks the gate on every `epic-map-changed` and `epic-map-approved` event, and the reference checker applies
 it with the epic, the map and the approval it is given; with none of them, a story is **not** Ready (fail closed).
 Nothing here defines how the product team grooms or collaborates on a map; only that its approval is required.
@@ -889,7 +896,8 @@ is the next step, and it runs only after that gate.
    capability, assigned to the matching slice. The stories are drafts: they are not Ready until they pass that
    product's Ready rules.
 5. **A change needs re-approval.** If the epic or map version moves, earlier approvals are stale and breakdown
-   is refused until the current version is approved again.
+   is refused until the current version is approved again. An intent map that waits for approval does not touch the approved
+   one, which counts until then ([definition-of-ready.md](definition-of-ready.md#the-epic-gate)).
 
 ```bash
 node portal/src/grooming/cli.ts propose process/templates/examples/prd.example.md --product widget-shop --team team.yaml --data .portal-data

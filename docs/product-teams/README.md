@@ -69,6 +69,10 @@ epic issue, with the label `epic-map:proposed`. Read it, then apply `epic-map:ap
 changes later, the label goes back to `proposed` and the epic's stories wait until you approve again. Details:
 [`process/epic-map.md`](../../process/epic-map.md).
 
+An intent map is approved on its page in the Product Portal instead, without a label. When such a map is changed later, work
+goes on from the one you approved last until you approve the change
+([`process/definition-of-ready.md`](../../process/definition-of-ready.md#the-epic-gate)).
+
 ## Following the work
 
 The fleet works online. Every epic and story is a GitHub issue. A project board shows each item, and the card

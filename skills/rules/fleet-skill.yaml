@@ -1,5 +1,5 @@
 id: rules
-version: 0.4.2
+version: 0.4.3
 summary: The fleet's rules, one sheet for each role, and the check of who may change a rule.
 needs:
   access:
