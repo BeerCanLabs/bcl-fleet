@@ -66,22 +66,33 @@ class PlanOpsTest(unittest.TestCase):
 
     def test_an_epic_saved_with_its_map_as_the_key_is_found_too(self):
         maps = {"epic-1": a_map(), "epic-2": a_map(2), "epic-3": a_map(epic={"id": "returns", "title": "Returns"})}
-        hub, given, away = Hub(ARCHIE), {"repo": REPO, "title": "Guest checkout", "text": "Pay."}, []
+        hub, given, away, broken = Hub(ARCHIE), {"repo": REPO, "title": "Guest checkout", "text": "Pay."}, [], []
 
         def portal(method, where):
             one = where.rsplit("/", 1)[1]
             if one in away:
                 raise fleet_portal.PortalError("portal_unreachable", "away")
-            return (200, {"productId": "shop", "map": one, "approved": True, "data": maps[one]}) if one in maps else (404, {})
+            if one in broken:
+                return 503, {}
+            return (200, {"productId": where.split("/")[3], "map": one, "approved": True, "data": maps[one]}) if one in maps else (404, {})
         self.assertEqual([call(hub, "plan_ops_save_epic", **given, key=k)["number"] for k in ("epic-9", "epic-1")], [41, 42])
         with mock.patch.object(fleet_portal, "call", portal):
+            for one in ("epic-1", "epic-2"):
+                got = call(hub, "plan_ops_save_epic", **given, product_id="shop", map=one)
+                self.assertEqual((got["error"], "#42 " in got["reason"], max(hub.issues)), ("epic_known", True, 42), "it does not say which map it is of")
+            with hub:
+                epic_maps.note_portal(REPO, 42, {"product": "shop", "map": "epic-1"})
             for one in ("epic-1", "epic-2"):
                 got = call(hub, "plan_ops_save_epic", **given, product_id="shop", map=one)
                 self.assertEqual((got["number"], got["created"]), (42, False))
             away.append("epic-1")
             self.assertEqual((call(hub, "plan_ops_save_epic", **given, product_id="shop", map="epic-3")["error"], max(hub.issues)), ("portal_unreachable", 42), "nobody knows, so nothing is made")
             away.clear()
+            broken.append("epic-1")
+            self.assertEqual((call(hub, "plan_ops_save_epic", **given, product_id="shop", map="epic-3")["error"], max(hub.issues)), ("epic_unapproved", 42), "nor when it answers with an error")
+            broken.clear()
             self.assertEqual(call(hub, "plan_ops_save_epic", **given, product_id="shop", map="epic-3")["number"], 43)
+            self.assertEqual(call(hub, "plan_ops_save_epic", **given, product_id="other", map="epic-1")["number"], 44, "the epic of another product is not this one")
 
     def test_a_person_s_issue_with_the_same_record_is_not_taken_over(self):
         hub, given = Hub(ARCHIE), {"repo": REPO, "key": "k", "title": "T", "text": "x"}
