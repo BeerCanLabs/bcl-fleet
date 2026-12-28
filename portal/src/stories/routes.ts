@@ -108,7 +108,7 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
     const left = records.left.find((l) => l.story === story);
     return left ? `is not Ready: ${left.reason}` : null;
   };
-  const holdRound = (s: StoryRecord): string | null => behind(s.story) ?? roundHold(config, costs.listByProduct(productId), s.story, roundOf(s));
+  const holdRound = (s: StoryRecord): string | null => roundHold(config, costs.listByProduct(productId), s.story, roundOf(s));
 
   /** The demos to check now: of these stories, or that no story is linked to. */
   const toCheck = (of: string[]) => {
@@ -144,6 +144,8 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
     // A place that is not on an approved map is reported and left out; it holds no work up.
     const approved = maps();
     const onMap = (p: Place) => approved.some((m) => m.mapId === p.map && demosOf(m.data).some((d) => d.id === p.demo));
+    // One that stopped on a demo that was changed gives its place back before it can get a new one: on the new demo it is a new story.
+    for (const s of board.list(productId)) if (s.state === 'stopped' && behind(s.story) !== null) await board.release(productId, s.story);
     // A story that already has this place keeps it, whether it names the map that counts now or an earlier one with the same demo.
     const now = placeNow(approved);
     const has = (p: Place) => store.get(productId).links.some((l) => l.story === p.story && l.demo === p.demo && now(l.map, l.demo).map === now(p.map, p.demo).map);
@@ -176,10 +178,14 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
     if (!story) return invalid('story must be the number of a story issue in this product');
     if (typeof input.head_sha !== 'string' || !/^[0-9a-f]{40}$/.test(input.head_sha)) return invalid('head_sha must be the full commit id of the pull request head that was sent back');
     let budget: PhaseBudget | undefined;
+    const over = behind(story);
     const next = await board.nextRound(productId, story, input.head_sha, (s) => {
       budget = budgetOf(s.phase);
-      return phaseHold(budget) ?? holdRound(s);
+      return over ?? phaseHold(budget) ?? holdRound(s);
     }, input.no_live_run === true);
+    // Its round is over and there is no next one for a demo that was changed, so it gives its place back.
+    if (over !== null && next && !next.go && !next.again) await board.release(productId, story);
+    if (over !== null && !next && board.list(productId).some((s) => s.story === story && s.state === 'released')) return { status: 200, body: { productId, story, go: false, reason: over, budget: budgetOf(board.list(productId).find((s) => s.story === story)!.phase) } };
     if (!next && input.small_work === true && !board.list(productId).some((s) => s.story === story)) {
       // Small work (process/small-work.md) has no place on the board. Only the phase budget holds it.
       const phase = board.currentPhase(productId);

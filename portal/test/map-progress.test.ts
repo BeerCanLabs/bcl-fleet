@@ -510,7 +510,11 @@ test('work on a demo that was changed ends with its round, and the new demo is n
     assert.deepEqual((await p.flow('finish', { story: 14, outcome: 'lost' })).body, { productId: 'shop', story: '14', outcome: 'released', retry: false });
     const next = await p.next([{ story: 13, ...at('d3') }, { story: 14, ...at('d3') }]);
     assert.deepEqual([next.start, next.resumed, next.waiting.map((w: Body) => w.story).sort()], [[], [], ['13', '14']]);
-    // Its text was changed for the new demo and signed again: it goes on there.
+    const again = await p.flow('next-round', { story: 13, head_sha: COMMIT });
+    assert.deepEqual([again.status, again.body.go], [200, false], 'Rev and Tessa can both send it back');
+    // Its text names the new demo, and nobody has signed that yet: it waits, like any new story.
+    assert.deepEqual((await p.next([{ story: 13, ready: false, map: NEW, demo: 'd3' }])).start, []);
+    // Signed: it goes on there.
     assert.deepEqual((await p.next([{ story: 13, map: NEW, demo: 'd3' }])).start, ['13']);
     assert.equal((await demoNow(p, 'd3')).state, 'in_progress');
   } finally { p.close(); }
@@ -528,5 +532,24 @@ test('a page of the earlier map that is still open gives nobody more than the te
     assert.equal((await p.as('out.sider', 'GET', `/api/demos/shop/${NEW}`)).status, 200);
     assert.equal((await p.as('pat.po', 'POST', `/api/demos/shop/${NEW}/delegations/${first.id}/end`, {})).status, 200);
     assert.equal((await p.as('out.sider', 'GET', `/api/demos/shop/${NEW}`)).status, 404);
+  } finally { p.close(); }
+});
+
+test('a story that stopped before its demo was changed waits on the new demo for what that one needs', async () => {
+  const p = await portal();
+  try {
+    await p.next([{ story: 11, ...at('d1') }, { story: 13, ...at('d3') }]);
+    const cap = async (usd: number) => assert.equal((await p.as('pat.po', 'PUT', '/api/products/shop/config', { review: { round_budget_usd: usd } })).status, 200);
+    const state = async () => ((await p.as('agent:flow', 'GET', '/api/products/shop/stories')).body.stories as Body[]).find((x) => x.story === '13')!.state;
+    await cap(1);
+    assert.equal((await p.as('agent:flow', 'POST', '/api/runs/finish', { productId: 'shop', runId: 'rev-1', costUsd: 2, agent: 'rev', story: 13 })).status, 200);
+    assert.equal((await p.flow('next-round', { story: 13, head_sha: COMMIT })).body.go, false);
+    assert.equal(await state(), 'stopped', 'its budget is spent');
+    await p.change(105, (m) => { m.demos[2].name = 'Replay twice'; m.edges.push({ from: 'd1', to: 'd3', label: 'delivers', intent: 'A replay needs a delivery that works' }); });
+    await cap(9);
+    assert.deepEqual((await p.next([{ story: 13, ready: false, map: NEW, demo: 'd3' }])).start, [], 'not Ready yet');
+    assert.equal(await state(), 'released');
+    const next = await p.next([{ story: 13, map: NEW, demo: 'd3' }]);
+    assert.deepEqual([next.start, next.waiting.map((w: Body) => w.reason)], [[], ['waits for the demo "Sign and deliver an event", which is not green yet']]);
   } finally { p.close(); }
 });

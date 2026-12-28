@@ -142,7 +142,7 @@ const SCRIPT = `
         // The team approved a changed map while this page was open: it goes on with that one.
         said.textContent = 'The team approved a changed map after ' + map + '. This page now shows ' + view.map + '. ' + said.textContent;
         map = view.map; url = base + encodeURIComponent(map);
-        history.replaceState(null, '', encodeURIComponent(map));
+        history.replaceState(null, '', url.replace('/api/', '/ui/'));
         var link = document.getElementById('map'); if (link) link.href = link.href.replace(/[^/]+$/, encodeURIComponent(map));
       }
       draw();

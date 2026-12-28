@@ -48,7 +48,8 @@ signature changes: `portal/src/maps/changed-map.ts` works out what holds now, ea
 - **The same** means the whole demo as it stands on the map, with its slice (`lane_id`). Only its number, its phase and its
   progress (`status`, `status_tone`, `completed`, `progress`, `sign_off`) may differ. A reworded demo is a changed one.
 - **A changed demo starts anew,** and is signed off anew. A story of the old one is not Ready, and the reason names the demo and
-  what is different. Such a story is not offered to start. One that runs goes on until its round ends, and gets no next one. The
+  what is different. Such a story is not offered to start. One that runs goes on until its round ends; then it gives
+  its place back, and starts on the new demo like any new story. The
   new map's page lists those that are not done (`left_behind`). Nothing is closed or deleted. The changed demo is not checked
   before a story is linked to it as it is now.
 - **Changed and changed back** by a third map: its first stories count again, but it is checked and signed off again, because
