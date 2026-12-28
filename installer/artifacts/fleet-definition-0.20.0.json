@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.20.0",
-  "bclFleetCommit": "e333e5d2ec2f9e2ccd5d4b7d7e0e1c935a1d39fe",
+  "bclFleetCommit": "fceb710e47452029b60bf34052dfd16b8d70143f",
   "roles": [
     {
       "role": "flow",
@@ -25,7 +25,7 @@
         },
         {
           "id": "stories",
-          "version": "0.4.0",
+          "version": "0.3.1",
           "addon": "fleet"
         },
         {
@@ -35,7 +35,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.0"
+          "version": "0.3.2"
         }
       ],
       "routes": [
@@ -109,16 +109,6 @@
             },
             {
               "method": "POST",
-              "path": "/api/products/{product}/stories/waiting",
-              "hold": false
-            },
-            {
-              "method": "POST",
-              "path": "/api/products/{product}/stories/demo-check",
-              "hold": false
-            },
-            {
-              "method": "POST",
               "path": "/api/products/{product}/stories/close-phase",
               "hold": false
             },
@@ -160,11 +150,11 @@
         },
         {
           "id": "rules",
-          "version": "0.4.0"
+          "version": "0.3.2"
         },
         {
           "id": "self-check",
-          "version": "0.2.2"
+          "version": "0.2.1"
         }
       ],
       "routes": [
@@ -184,7 +174,7 @@
           "metadata": "read",
           "contents": "write",
           "pull_requests": "write",
-          "issues": "read"
+          "issues": "write"
         },
         "optional": {
           "workflows": "write"
@@ -220,7 +210,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.0"
+          "version": "0.3.2"
         }
       ],
       "routes": [
@@ -290,7 +280,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.0"
+          "version": "0.3.2"
         }
       ],
       "routes": [
@@ -355,7 +345,7 @@
       "skills": [
         {
           "id": "qa",
-          "version": "0.5.0",
+          "version": "0.4.2",
           "addon": "fleet"
         },
         {
@@ -368,7 +358,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.0"
+          "version": "0.3.2"
         }
       ],
       "routes": [
@@ -423,11 +413,6 @@
               "hold": false
             },
             {
-              "method": "POST",
-              "path": "/api/demos/{product}/{map}/sign-offs",
-              "hold": false
-            },
-            {
               "method": "PUT",
               "path": "/api/agent/tessa-setup",
               "hold": false
@@ -451,7 +436,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.0"
+          "version": "0.3.2"
         }
       ],
       "routes": [
