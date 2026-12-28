@@ -63,7 +63,7 @@ NEEDS = [
     (r"PUT /repos/\{\}/contents/.*", {"contents": "write"}),
     (r"GET /repos/\{\}/(contents/.*|compare/.*|commits|branches/\{\})", {"contents": "read"}),
     (r"POST /repos/\{\}/actions/workflows/\{\}/dispatches", {"actions": "write"}),
-    (r"GET /repos/\{\}/actions/.*", {"actions": "read"}),
+    (r"GET /repos/\{\}/actions/(runs/\{\}(/artifacts)?|artifacts/\{\}/zip|workflows/\{\}/runs)", {"actions": "read"}),
     (r"GET /repos/\{\}/commits/\{\}/check-runs", {"checks": "read"}),
     (r"GET /repos/\{\}/commits/\{\}/status", {"statuses": "read"}),
     (r"GET /repos/\{\}/pulls(/.*)?", {"pull_requests": "read"}),

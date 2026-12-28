@@ -22,7 +22,7 @@ test('Thanos has his own GitHub App secret references and minimum permissions fo
   const thanos = definition.roles.find((r) => r.role === 'thanos')!;
   assert.deepEqual(thanos.secretRefs.map((s) => s.name), ['github-app-thanos-id', 'github-app-thanos-private-key', 'AWS_ROLE', 'GCP']);
   assert.deepEqual(thanos.github?.required, {
-    metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'read',
+    metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'write',
   });
   assert.equal(thanos.github?.required.contents, 'read');
   assert.deepEqual(thanos.skills.map((s) => s.id), ['aws-deploy', 'rules']);

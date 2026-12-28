@@ -97,7 +97,7 @@ test('GCP plan only lists cloud-deploy for Thanos and writes nothing', async () 
   await withFactory({ cloudProviders: GCP }, async (f) => {
     const io = captureIo();
     await runFleet(['install', '--url', f.url, '--plan-only'], io.io, { env: env(), request: factoryRequest(f.url) });
-    assert.match(io.stdout, /adopt cloud-deploy 0\.1\.3 on acme-thanos/);
+    assert.match(io.stdout, /adopt cloud-deploy 0\.1\.4 on acme-thanos/);
     assert.doesNotMatch(io.stdout, /adopt aws-deploy/);
     assert.equal(f.agents.size, 0);
   });
