@@ -176,6 +176,8 @@ def result(repo: str, workflow: str, run_id: object, wait_seconds: object, outpu
         run = _object(_ci("GET", f"/repos/{repo}/actions/runs/{run_id}"))
         if not _run(run, workflow, branch):
             raise JobError("other_run", f"Run {run_id} is not a run of the fleet's {workflow} on {branch}, so its result is not used.")
+        if not _app(run.get("actor") or {}):
+            raise JobError("other_run", f"Run {run_id} was not started by an agent, so its result is not used.")
         if run.get("status") == "completed" or time.monotonic() >= until:
             break
         time.sleep(min(POLL_SECONDS, max(until - time.monotonic(), 0)))

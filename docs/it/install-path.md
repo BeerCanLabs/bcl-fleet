@@ -577,9 +577,9 @@ that is not Ready, and no other step waits for it. The text is in `access/factor
 
 **Tessa's checks and Thanos's commands** run as GitHub Actions jobs of the product's repository
 ([agent-ci-jobs.md](../agent-ci-jobs.md); not tried on a running factory). It needs a factory that can start CI jobs (agent-factory from pull request 1456 on),
-**Actions (write)** on both agents' GitHub Apps, and for deploys the [AWS role](cloud-access-for-ci-jobs-aws.md). The setup page item
-"Tessa and Thanos may start their CI jobs" says what is missing. Not supported: a product whose CI is not GitHub Actions, and
-deploys to Google Cloud. There a person still does these steps.
+**Actions (write)** on both agents' GitHub Apps, and for deploys access to [AWS](cloud-access-for-ci-jobs-aws.md) or [Google Cloud](cloud-access-for-ci-jobs-gcp.md). The setup page item
+"Tessa and Thanos may start their CI jobs" says what is missing. Not supported: a product whose CI is not GitHub Actions. There a
+person still does these steps.
 
 **Chat.** The factory answers on Discord for every agent. On Slack and Microsoft Teams nothing in the fleet or the shared
 runtime reads or answers, so the installer does not offer them. A fleet that chose one before keeps the choice, and the

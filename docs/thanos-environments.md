@@ -61,6 +61,7 @@ environment record (`thanos/src/record.ts`) names:
 | `allowedFrom` | AWS: the IPv4 addresses or ranges that may reach the app. Required before `apply` on AWS (section 3). |
 | `protectData` | Whether the database is protected from loss, and on AWS the app is served over HTTPS only. Off unless the company chooses it (section 3). |
 | `domain`, `hostedZone` | AWS with `protectData`: the name people open and the Route 53 hosted zone it is in (section 3). |
+| `projectNumber` | Google Cloud: the number of the project in `account`. A CI job needs it to sign in ([agent-ci-jobs.md](agent-ci-jobs.md)). |
 
 Defaults come from the fleet admin cloud settings (cloud target, region, environment), which hold names only.
 A product can override any of them.

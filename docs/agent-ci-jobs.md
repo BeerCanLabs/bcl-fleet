@@ -5,7 +5,7 @@
 1. The owner of this repository protects the tag, then creates it ([steps](#the-tag), in that order).
 2. The factory can start CI jobs (agent-factory pull request 1456).
 3. Tessa's and Thanos's GitHub Apps have **Actions (write)**, and an owner of the organization accepted it.
-4. For deploys, the [role in AWS](it/cloud-access-for-ci-jobs-aws.md).
+4. For deploys, access to [AWS](it/cloud-access-for-ci-jobs-aws.md) or [Google Cloud](it/cloud-access-for-ci-jobs-gcp.md), once per account or project.
 
 ## Why
 
@@ -13,7 +13,7 @@ On a factory the agents share a runtime with no shell, no browser and no cloud t
 browser and load checks cannot run there. The product's own GitHub Actions can run them. The agent starts a job, waits for it and
 reads what it leaves, through the factory's CI connector. Outside a factory the commands stay as they are.
 
-A product whose CI is not GitHub Actions is **not supported** for this yet. Neither are deploys to Google Cloud.
+A product whose CI is not GitHub Actions is **not supported** for this yet.
 
 ## The two workflows
 
@@ -23,7 +23,7 @@ Each product gets two small files, `fleet-tessa.yml` and `fleet-thanos.yml`, the
 | | Tessa | Thanos |
 |---|---|---|
 | Runs | Browser checks with the database check, or with the load checks | One command of `thanos/cli.ts` from a fixed list |
-| Cloud access | None | A role for one hour, through GitHub's own identity token; no key is stored |
+| Cloud access | None | AWS or Google Cloud, as the product's environment says, for one hour, through GitHub's own identity token; no key is stored |
 | GitHub access | Read the repository | Read the repository, and ask for the identity token |
 | Leaves | `result.json` with the qa-result and the comment, screenshots and logs | `result.json` with what the command said and the records after it |
 
@@ -70,8 +70,8 @@ an interrupted `apply` is not lost.
 
 ## What the cloud must have
 
-One role for each cloud account, made once ([AWS steps](it/cloud-access-for-ci-jobs-aws.md)). Adding a product needs nothing there. The
-role lets in a job only when all of these are true, and GitHub signs each of them:
+One role for each AWS account ([steps](it/cloud-access-for-ci-jobs-aws.md)), or one identity pool with one provider and one service account for each Google Cloud
+project ([steps](it/cloud-access-for-ci-jobs-gcp.md)), made once. A job gets in only when all of these are true, and GitHub signs each of them:
 
 | Claim | Must be |
 |---|---|
@@ -83,11 +83,13 @@ role lets in a job only when all of these are true, and GitHub signs each of the
   ([keys](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_iam-condition-keys.html),
   [history](https://docs.aws.amazon.com/IAM/latest/UserGuide/document-history.html)). The template of `sub` in a repository is not changed, so
   other cloud roles of a product go on working. AWS's pages disagree on whether a policy may leave `sub` out; the steps say what to add if it is refused. `sub` is not relied on: its form differs for repositories made after July 15, 2026.
-- Google Cloud can map any claim of the token and test it
-  ([guide](https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines)). The steps for it are not written yet.
+- On Google Cloud the three tests stand on the provider, so another token never becomes an identity there. The identity is Thanos's number, and only it may
+  use the service account. Google asks for the number of the project, which the product's environment record holds beside its ID (`projectNumber`).
 - These statements come from search results of those pages, which could not be opened from where this was written. Read them again before
   the first real setup.
-- An hour is the limit of the access. An `apply` that takes longer fails and is run again.
+- An hour is the limit of the access. On Google Cloud Terraform is asked to stop some minutes before, so it saves what it did and is run again; nothing is
+  started when less than half an hour is left. A job that a person cancels on GitHub can leave Terraform's lock behind. When a later job says that the state is
+  locked and no other runs, a person removes the lock (`terraform force-unlock`, or the `default.tflock` file in the product's `-tfstate` bucket).
 
 ## Approval on the factory
 
@@ -98,15 +100,15 @@ fleet writes the entries as part of adding it. Otherwise setup shows an admin th
 
 ## The agents' tools
 
-`thanos_start` and `thanos_result` (`skills/cloud-deploy/thanos_jobs.py`), `tessa_start` and `tessa_result` (`skills/qa/tessa_jobs.py`).
+`thanos_start`, `thanos_result` and `thanos_previews` (`skills/cloud-deploy/thanos_jobs.py`), `tessa_start` and `tessa_result` (`skills/qa/tessa_jobs.py`).
 
 - The records go from the portal into the request and from the result to the portal in code, never through the model. So does the
   story, which is read from GitHub. The factory's own `github-actions` skill shows at most 12,000 characters of an output file, which
   would cut a record, so these tools read the file themselves. They are held to the same approvals.
-- A result is used only from a run of the fleet's workflow file, started by a dispatch on the default branch, and only when the file at that commit is the
+- A result is used only from a run of the fleet's workflow file that an app started by a dispatch on the default branch, and only when the file at that commit is the
   fleet's letter for letter. A changed file could leave anything.
 - **Thanos's result** is written to the portal only where the portal still has the record the job started from. So an old result, or one of a run with
-  made-up records, changes nothing. He starts no second job while one runs, and a start first writes what an unread job left.
+  made-up records, changes nothing. A job that worked in another cloud account than the recorded one is not used either. He starts no second job while one runs, and a start first writes what an unread job left.
 - **Tessa's result** counts only when the job was asked for the same checks of the same pull request and commit, the story as it is on GitHub now, and the address where the version is
   deployed now. A version that a CI/CD job deployed is found by Thanos's own status on the commit. When nothing was tested, it is no result.
 - A deploy does not wait in the job for the test environment, because its cloud access ends after an hour. It answers that another version is being tested,
@@ -116,6 +118,9 @@ fleet writes the entries as part of adding it. Otherwise setup shows an admin th
 
 ## Still to do
 
-- The steps and the values for Google Cloud.
-- Previews (`thanos/cli.ts preview`): the command asks GitHub which pull requests are open, and the job has no access of Thanos's to ask with.
+- `preview sync` as a job: the command asks GitHub which pull requests are open, and the job has no access of Thanos's to ask with. He names each pull request
+  instead (`preview-up`, `preview-down`), and `preview-sweep` removes the ones past their age.
+- On Google Cloud pull requests are built only while previews are on
+  ([thanos-environments.md](thanos-environments.md), section 4a). Without previews Tessa can test only what is merged.
+- Terraform downloads its Google provider by version range, not pinned to one build. Terraform checks its publisher's signature.
 - Entries of a product whose repository changed stay in the policy until an admin removes them.

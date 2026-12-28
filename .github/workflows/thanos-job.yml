@@ -1,5 +1,5 @@
 # Thanos's plans, infrastructure and deploys. A product's own repository calls this file (docs/agent-ci-jobs.md); nothing here
-# runs for this repository. It runs the fleet's code only, never the product's. The cloud lets in this file at this tag, for
+# runs for this repository. It runs the fleet's code only, never the product's. AWS or Google Cloud lets in this file at this tag, for
 # one organization, started by its Thanos, for an hour. No key is stored.
 name: Thanos job
 on:
@@ -55,6 +55,40 @@ jobs:
             echo "${pair%%:*}=$value" >> "$GITHUB_ENV"
           done
           echo "AWS_REGION=$AWS_REGION" >> "$GITHUB_ENV"
+      - name: Terraform, for Google Cloud
+        if: steps.cloud.outputs.gcp_provider != ''
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/terraform.zip" https://releases.hashicorp.com/terraform/1.17.3/terraform_1.17.3_linux_amd64.zip
+          echo "c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510  $RUNNER_TEMP/terraform.zip" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/terraform" && unzip -q "$RUNNER_TEMP/terraform.zip" terraform -d "$RUNNER_TEMP/terraform"
+          echo "$RUNNER_TEMP/terraform" >> "$GITHUB_PATH"
+          gcloud --version
+      - name: Google Cloud access for one hour
+        if: steps.cloud.outputs.gcp_provider != ''
+        env:
+          PROVIDER: ${{ steps.cloud.outputs.gcp_provider }}
+          ACCOUNT: ${{ steps.cloud.outputs.gcp_account }}
+        run: |
+          set -euo pipefail
+          jwt=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://iam.googleapis.com/$PROVIDER" | jq -er .value)
+          echo "::add-mask::$jwt"
+          # What GitHub says about this job and Google tests. Never the token itself.
+          echo "GitHub's claims about this job:"
+          jq -rR 'split(".")[1] | gsub("-"; "+") | gsub("_"; "/") | @base64d | fromjson | {aud, sub, job_workflow_ref, repository_owner_id, actor_id}' <<< "$jwt" 2>/dev/null || echo "They could not be read."
+          # GitHub's word becomes an identity of the pool, and that one asks for the account's key of one hour. Bodies go by standard input.
+          said=$(jq -Rc --arg audience "//iam.googleapis.com/$PROVIDER" '{audience: $audience, subjectToken: ., grantType: "urn:ietf:params:oauth:grant-type:token-exchange", requestedTokenType: "urn:ietf:params:oauth:token-type:access_token", subjectTokenType: "urn:ietf:params:oauth:token-type:jwt", scope: "https://www.googleapis.com/auth/cloud-platform"}' <<< "$jwt" \
+            | curl -sS -H 'Content-Type: application/json' --data-binary @- https://sts.googleapis.com/v1/token)
+          pool=$(jq -r '.access_token // empty' <<< "$said")
+          if [ -z "$pool" ]; then echo "Google did not accept this job: $(jq -r '.error_description // .error.message // .error // "no reason given"' <<< "$said" | head -c 600)"; exit 1; fi
+          echo "::add-mask::$pool"
+          said=$(printf 'Authorization: Bearer %s\n' "$pool" | curl -sS -H @- -H 'Content-Type: application/json' --data '{"scope":["https://www.googleapis.com/auth/cloud-platform"],"lifetime":"3600s"}' "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/$ACCOUNT:generateAccessToken")
+          token=$(jq -r '.accessToken // empty' <<< "$said")
+          if [ -z "$token" ]; then echo "Google gave no access as $ACCOUNT: $(jq -r '.error.message // "no reason given"' <<< "$said" | head -c 600)"; exit 1; fi
+          echo "::add-mask::$token"
+          echo "CLOUDSDK_AUTH_ACCESS_TOKEN=$token" >> "$GITHUB_ENV"
+          echo "GOOGLE_OAUTH_ACCESS_TOKEN=$token" >> "$GITHUB_ENV"
+          echo "BCL_ACCESS_UNTIL=$(date -u -d '+58 minutes' +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
       - name: Run the command
         run: node fleet/thanos/agent-job.ts run --state-dir "$RUNNER_TEMP/state" --out "$RUNNER_TEMP/out"
       - name: Add the records

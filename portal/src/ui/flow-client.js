@@ -1732,7 +1732,7 @@
       { label: 'A service account key file named by an environment variable prefix', form: 'env', field: 'Environment variable prefix', prefix: 'env:', check: function (v) { return /^[A-Za-z0-9_./:@-]+$/.test(v) ? '' : 'Just the prefix, like THANOS.'; } },
     ],
   };
-  var ENV_LABELS = { source: 'Cloud, region and environment', cloud: 'Cloud', region: 'Region', environment: 'Environment name', account: 'Account or project', credential: 'Credential reference', access: 'Who may reach it', data: 'Data protection', https: 'Domain name for HTTPS' };
+  var ENV_LABELS = { source: 'Cloud, region and environment', cloud: 'Cloud', region: 'Region', environment: 'Environment name', account: 'Account or project', number: 'Google Cloud project number', credential: 'Credential reference', access: 'Who may reach it', data: 'Data protection', https: 'Domain name for HTTPS' };
 
   function fleetDefault() {
     var c = (ctx.settings && ctx.settings.cloud) || {};
@@ -1757,8 +1757,9 @@
   }
   function envNext(after) {
     if (ev.changing) { ev.changing = false; return envAsk('recap'); }
-    var order = ev.source === 'default' ? ['start', 'account', 'credential', 'access', 'data', 'https', 'recap'] : ['start', 'cloud', 'region', 'environment', 'account', 'credential', 'access', 'data', 'https', 'recap'];
+    var order = ev.source === 'default' ? ['start', 'account', 'number', 'credential', 'access', 'data', 'https', 'recap'] : ['start', 'cloud', 'region', 'environment', 'account', 'number', 'credential', 'access', 'data', 'https', 'recap'];
     if (ev.cloud !== 'aws') order = order.filter(function (q) { return q !== 'access'; });
+    if (ev.cloud !== 'gcp') order = order.filter(function (q) { return q !== 'number'; });
     if (!needsDomain()) order = order.filter(function (q) { return q !== 'https'; });
     var i = order.indexOf(after);
     envAsk(order[i + 1] || 'recap');
@@ -1820,7 +1821,15 @@
     chips(keepButton(ev.account, '', function () { envNext('account'); }).concat([laterButton()]));
     nameField({ label: aws ? 'AWS account ID' : 'Google Cloud project ID', max: 30,
       check: function (v) { return aws ? (/^[0-9]{12}$/.test(v) ? '' : 'An AWS account ID is 12 digits.') : (/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(v) ? '' : 'A Google Cloud project ID is 6 to 30 lowercase letters, digits and hyphens, starting with a letter.'); },
-      go: function (v) { ev.account = v; envNext('account'); } });
+      go: function (v) { if (ev.account !== v) ev.projectNumber = ''; ev.account = v; envNext('account'); } });
+  };
+  // Google asks for the number, not only the id, when one of Thanos's CI jobs signs in (docs/agent-ci-jobs.md).
+  ENV.number = function () {
+    say('What is the number of the Google Cloud project ' + ev.account + '? It is on the project\'s welcome page in the Google Cloud console, under the project ID. Thanos needs it on a factory. When another product already uses this project, leave it out and I take it from there.');
+    var list = keepButton(ev.projectNumber, '', function () { envNext('number'); });
+    list.push({ label: 'Leave it out', go: function () { ev.projectNumber = ''; envNext('number'); } });
+    chips(list);
+    nameField({ label: 'Project number', max: 20, check: function (v) { return /^[1-9][0-9]{5,19}$/.test(v) ? '' : 'A project number has digits only, like 123456789012.'; }, go: function (v) { ev.projectNumber = v; envNext('number'); } });
   };
   ENV.credential = function () {
     if (sub === 'name' && ev.credChoice) return envCredentialName();
@@ -1893,7 +1902,7 @@
     chips(list);
   };
   function envQuestions() {
-    return (ev.source === 'default' ? ['source', 'account', 'credential'] : ['source', 'cloud', 'region', 'environment', 'account', 'credential']).concat(ev.cloud === 'aws' ? ['access'] : [], ['data'], needsDomain() ? ['https'] : []);
+    return (ev.source === 'default' ? ['source', 'account'] : ['source', 'cloud', 'region', 'environment', 'account']).concat(ev.cloud === 'gcp' ? ['number'] : [], ['credential'], ev.cloud === 'aws' ? ['access'] : [], ['data'], needsDomain() ? ['https'] : []);
   }
   function envValue(k) {
     switch (k) {
@@ -1902,6 +1911,7 @@
       case 'region': return ev.region || '(not set)';
       case 'environment': return ev.environment || '(not set)';
       case 'account': return ev.account || '(not set)';
+      case 'number': return ev.projectNumber || '(left out)';
       case 'credential': return ev.credentialRef || '(not set)';
       case 'data': return DATA_PROTECTION[dataAnswer()] || '(not answered: not protected)';
       case 'https': return domainText() || '(not set: Thanos will not create it)';
@@ -1946,6 +1956,7 @@
     var btn = e && e.currentTarget;
     if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
     var body = { cloud: ev.cloud, account: ev.account, region: ev.region, environment: ev.environment, credentialRef: ev.credentialRef, allowedFrom: ev.cloud === 'aws' ? ev.allowedFrom || [] : [] };
+    if (ev.cloud === 'gcp' && ev.projectNumber) body.projectNumber = ev.projectNumber;
     if (dataAnswer()) body.protectData = ev.protectData;
     if (needsDomain() && ev.domain) { body.domain = ev.domain; body.hostedZone = ev.hostedZone; }
     var r = await api('PUT', '/portal-api/thanos-environments/' + encodeURIComponent(ev.product), body);
@@ -1971,7 +1982,7 @@
     ev = { product: productId, name: name || productId, q: 'start', source: '', cloud: '', region: '', environment: '', account: '', credentialRef: '', changing: false };
     if (cur && cur.recorded && cur.environment) {
       var c = cur.environment;
-      ev.cloud = c.cloud; ev.region = c.region; ev.environment = c.environment; ev.account = c.account; ev.credentialRef = c.credentialRef; ev.credentialCloud = c.cloud; ev.allowedFrom = c.allowedFrom || []; ev.protectData = c.protectData; ev.domain = c.domain; ev.hostedZone = c.hostedZone; ev.source = 'choose';
+      ev.cloud = c.cloud; ev.region = c.region; ev.environment = c.environment; ev.account = c.account; ev.projectNumber = c.projectNumber || ''; ev.credentialRef = c.credentialRef; ev.credentialCloud = c.cloud; ev.allowedFrom = c.allowedFrom || []; ev.protectData = c.protectData; ev.domain = c.domain; ev.hostedZone = c.hostedZone; ev.source = 'choose';
       say('An environment is already recorded for ' + ev.name + ': ' + CLOUD_NAMES[c.cloud] + ' ' + c.account + ' / ' + c.region + ' / environment ' + c.environment + ', credential reference ' + c.credentialRef + '.');
       if (cur.needs) return envAsk((ev.allowedFrom || []).length ? 'https' : 'access');
     } else if (prefillFromGuidelines && fleetDefault()) {
@@ -1979,7 +1990,7 @@
       // credential reference are not in them, so those are the questions left.
       var d = fleetDefault();
       ev.source = 'default'; ev.cloud = d.target; ev.region = d.region; ev.environment = d.environment;
-      say('Cloud, region and environment for ' + ev.name + ' come from the saved new-product guidelines: ' + CLOUD_NAMES[d.target] + ' / ' + d.region + ' / ' + d.environment + '. ' + (d.target === 'aws' ? 'Four questions are left: the cloud account, the credential reference, who may reach it and whether its data is protected.' : 'Three questions are left: the cloud account, the credential reference and whether its data is protected.'));
+      say('Cloud, region and environment for ' + ev.name + ' come from the saved new-product guidelines: ' + CLOUD_NAMES[d.target] + ' / ' + d.region + ' / ' + d.environment + '. ' + (d.target === 'aws' ? 'Four questions are left: the cloud account, the credential reference, who may reach it and whether its data is protected.' : 'Four questions are left: the project, its number, the credential reference and whether its data is protected.'));
       return envAsk('account');
     }
     envAsk('start');
