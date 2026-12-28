@@ -6,7 +6,7 @@ import type { DraftRevision, DraftStore } from '../intake/drafts.ts';
 import { holdsDecisionAuthority } from '../approval/authority.ts';
 import type { TeamMember } from '../registry/product.ts';
 import { getCatalogMap, type CatalogMap } from './catalog.ts';
-import { listProductMaps, parentProductInitiative, resolveProductMap } from './resolve.ts';
+import { changesMap, listProductMaps, parentProductInitiative, resolveProductMap } from './resolve.ts';
 import type { MapProgress } from './progress.ts';
 import { progressLine } from './progress-page.ts';
 import { MapLockStore, type MapLock } from './lock.ts';
@@ -42,12 +42,15 @@ export function mapsIndexPage(opts: {
   progress?: Map<string, MapProgress>;
 }): string {
   const maps = listProductMaps(opts.productId, opts.drafts);
+  const locks = opts.locks?.list(opts.productId) ?? [];
   const items = maps.map((m) => {
     const kind = m.map.kind === 'initiative-map' ? 'Initiative map' : 'Epic map';
     const lock = m.map.kind === 'epic-map' ? opts.locks?.get(opts.productId, m.mapId) : null;
     const progress = opts.progress?.get(m.mapId);
     const status = lock ? ` · locked at revision ${lock.revision}${progress ? ` · <a href="/ui/demos/${escapeHtml(opts.productId)}/${escapeHtml(m.mapId)}">${escapeHtml(progressLine(progress))}</a>` : ''}` : '';
-    return `<li><a href="/ui/products/${escapeHtml(opts.productId)}/maps/${escapeHtml(m.mapId)}">${escapeHtml(m.map.title)}</a> · ${kind}${status}</li>`;
+    const of = m.map.kind === 'epic-map' ? changesMap(m.mapId, maps, locks) : null;
+    const changed = of ? ` · ${lock ? 'approved' : 'proposed'} change to <a href="/ui/products/${escapeHtml(opts.productId)}/maps/${escapeHtml(of)}">${escapeHtml(of)}</a>` : '';
+    return `<li><a href="/ui/products/${escapeHtml(opts.productId)}/maps/${escapeHtml(m.mapId)}">${escapeHtml(m.map.title)}</a> · ${kind}${changed}${status}</li>`;
   }).join('');
   return `<!doctype html>
 <html lang="en">
@@ -162,6 +165,8 @@ export function renderPortalMap(opts: {
     );
   }
   if (found.map.kind === 'epic-map' && revision) {
+    const of = changesMap(opts.mapId, listProductMaps(opts.productId, opts.drafts), opts.locks?.list(opts.productId) ?? []);
+    if (of && links.revision) links.revision.summary = [`${lock ? 'An approved' : 'A proposed'} change to ${of}, which the team approved before. The map ${of} stays as it was approved.`, ...links.revision.summary];
     const authority = holdsDecisionAuthority(opts.team ?? [], opts.actor, opts.authorityRoles ?? []);
     links.approval = {
       revision: revision.revision,

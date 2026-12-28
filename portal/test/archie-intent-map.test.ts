@@ -17,7 +17,7 @@ import { DraftStore } from '../src/intake/drafts.ts';
 import { ArchieRunStore } from '../src/intake/archie-runs.ts';
 import { MapRevisionStore } from '../src/maps/revisions.ts';
 import { archieAgentIdFromEnv } from '../src/intake/factory-archie.ts';
-import { intentMapFromResult } from '../src/intake/archie-result.ts';
+import { intentMapFromResult, saidBy } from '../src/intake/archie-result.ts';
 import { freePort } from './helpers/free-port.ts';
 
 type Call = { method: string; path: string; auth: string; body: unknown };
@@ -281,7 +281,7 @@ test('a second PRD of a product gives a map of its own, and the approved map sta
       ff.runs.set(runId, { runId, state: 'DONE', result: archieReply({ intentMap: { initiative: null, epics } }) });
       return (await fetch(p.base + sent.headers.get('location')!, { headers: { cookie } })).text();
     };
-    const listed = async () => [...(await (await fetch(p.base + '/ui/products/pantry-list/maps', { headers: { cookie } })).text()).matchAll(/maps\/(epic-\d+)">([^<]*)</g)].map((m) => `${m[1]} ${m[2]}`);
+    const listed = async () => [...(await (await fetch(p.base + '/ui/products/pantry-list/maps', { headers: { cookie } })).text()).matchAll(/<li><a href="[^"]*maps\/(epic-\d+)">([^<]*)</g)].map((m) => `${m[1]} ${m[2]}`);
     const wake = ff.calls.length;
     await draw(unnumbered('list', 'Keep a list'));
     assert.match(JSON.stringify(ff.calls.slice(wake).find((c) => /-archie\/wake$/.test(c.path))!.body), /Leave epic\.number out/);
@@ -302,12 +302,25 @@ test('a second PRD of a product gives a map of its own, and the approved map sta
     await draw(unnumbered('share', 'Share the list'));
     assert.deepEqual((await listed()).sort(), ['epic-1 Keep a list, redrawn', 'epic-4 Share the list']);
 
-    // The same epic again keeps its map, and an approved one is not changed.
-    const again = await draw(unnumbered('list', 'Keep another list'));
-    assert.match(again, /epic-1 is locked by approval/);
+    // The approved map drawn again without a change is not kept twice, also when its epic has an issue by now.
+    const same = unnumbered('list', 'Keep a list, redrawn');
+    assert.match(await draw({ ...same, version: 7, epic: { ...same.epic, number: 41 } }), /epic-1 is locked by approval/);
+    assert.deepEqual((await listed()).sort(), ['epic-1 Keep a list, redrawn', 'epic-4 Share the list']);
+
+    // A changed one is kept beside it as a proposed change, and drawn again in its own place until it is approved.
+    const page = async (path: string) => (await fetch(p.base + '/ui/products/pantry-list/maps' + path, { headers: { cookie } })).text();
+    assert.match(await draw(unnumbered('list', 'Keep another list')), /epic-5 is a proposed change to epic-1, which stays as the team approved it/);
+    await draw(unnumbered('list', 'Keep two lists'));
+    assert.deepEqual((await listed()).sort(), ['epic-1 Keep a list, redrawn', 'epic-5 Keep two lists']);
     assert.equal(p.revisions.stored('pantry-list', 'epic-1').length, 2);
-    await draw(unnumbered('print', 'Print it in colour'));
-    assert.deepEqual((await listed()).sort(), ['epic-1 Keep a list, redrawn', 'epic-5 Print it in colour']);
+    assert.match(await page(''), /Keep two lists<\/a> · Epic map · proposed change to <a href="[^"]*\/epic-1">epic-1<\/a>/);
+    assert.match(await page('/epic-5'), /A proposed change to epic-1, which the team approved before/);
+    assert.doesNotMatch(await page('/epic-1'), /change to epic/);
+    assert.equal((await approve('epic-5')).status, 201);
+    assert.match(await page(''), /Keep two lists<\/a> · Epic map · approved change to <a href="[^"]*\/epic-1">/);
+    await draw(unnumbered('list', 'Keep three lists'), unnumbered('print', 'Print it in colour'));
+    assert.deepEqual((await listed()).sort(), ['epic-1 Keep a list, redrawn', 'epic-5 Keep two lists', 'epic-6 Keep three lists', 'epic-7 Print it in colour']);
+    assert.match(await page(''), /Keep three lists<\/a> · Epic map · proposed change to <a href="[^"]*\/epic-5">/);
   } finally {
     await closeAll(p.app, ff.server);
   }
@@ -320,7 +333,8 @@ function drawn(name: (id: string, place: number) => string, order = ['share', 'p
   const epics = order.map((id) => { const map = epic(1, 'Epic ' + id); delete map.epic.number; map.epic.id = id; return map; });
   return archieReply({ intentMap: { initiative, epics } });
 }
-const known = (...maps: Array<[number, string, number?, boolean?]>) => ({ maps: maps.map(([n, epicId, issue, approved]) => ({ n, epicId, issue: issue ?? null, approved: approved ?? true })), used: (n: number) => maps.some((m) => m[0] === n) });
+/** Approved unless the last one is false; what they say is then the map given, or something no returned map says. */
+const known = (...maps: Array<[number, string, number?, (false | Record<string, unknown>)?]>) => ({ maps: maps.map(([n, epicId, issue, approved]) => ({ n, epicId, issue: issue ?? null, approved: approved === false ? null : approved ? saidBy(approved) : 'something else' })), used: (n: number) => maps.some((m) => m[0] === n) });
 
 test('an initiative map finds its epic maps by id, by the names Archie gave or by place, whatever numbers they are kept under', () => {
   const cards = initiativeExample().epics.map((c: { id: string }) => c.id) as string[];
@@ -348,9 +362,15 @@ test('an epic whose map has another name, or was not drawn again, does not take 
 test('a map never takes the place of another epic\'s map', () => {
   const map = (id: string, n?: number) => { const m = epic(n ?? 1, 'Epic ' + id); if (n === undefined) delete m.epic.number; m.epic.id = id; return m; };
   const places = (maps: unknown[], has: ReturnType<typeof known>) => intentMapFromResult(archieReply({ intentMap: { initiative: null, epics: maps } }), has).epics.map((e) => e.mapId);
-  const has = known([1, 'list'], [2, 'draft', undefined, false], [18, 'grooming', 18, false], [19, 'done', 19]);
+  const has = known([1, 'list', undefined, map('list')], [2, 'draft', undefined, false], [18, 'grooming', 18, false], [19, 'done', 19]);
   assert.deepEqual(places([map('new')], has), ['epic-3']);
   assert.deepEqual(places([map('new'), map('draft'), map('list')], has), ['epic-3', 'epic-2', 'epic-1'], 'the same epics keep theirs');
+  assert.deepEqual(places([{ ...map('list'), epic: { ...map('list').epic, outcome: 'Another outcome than the one the team approved' } }], has), ['epic-3'], 'an approved map drawn differently');
+  const changed = map('list');
+  changed.epic.title = 'Keep two lists';
+  const twice = known([1, 'list', undefined, map('list')], [2, 'list', undefined, changed]);
+  assert.deepEqual(places([map('list')], twice), ['epic-3'], 'going back to a map that was approved before the last one is a change');
+  assert.deepEqual(places([changed], twice), ['epic-2']);
   assert.deepEqual(places([map('new', 1)], has), ['epic-3'], 'an issue number under which the portal keeps another epic');
   assert.deepEqual(places([map('new', 2)], has), ['epic-3'], 'also when nobody approved that one');
   assert.deepEqual(places([map('renamed', 18)], has), ['epic-18'], 'the same issue is the same epic');
