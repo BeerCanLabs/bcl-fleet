@@ -17,19 +17,26 @@ export const MAP_SKILLS = ['epic-map', 'initiative-map'];
 
 /** Shared file -> the copy to edit, and the skills that hold a copy of it. */
 export const SHARED_FILES = {
-  'fleet_markers.py': { from: 'skills/review/fleet_markers.py', to: ['tally', 'board-ops', 'qa', 'rules', 'self-check'] },
-  'fleet_attempts.py': { from: 'skills/review/fleet_attempts.py', to: ['board-ops', 'qa', 'self-check'] },
-  'rule_change.py': { from: 'skills/rules/rule_change.py', to: ['board-ops', 'self-check'] },
-  'rule_sections.py': { from: 'skills/rules/rule_sections.py', to: ['board-ops', 'self-check'] },
+  'fleet_markers.py': { from: 'skills/review/fleet_markers.py', to: ['tally', 'board-ops', 'flow-ops', 'qa', 'rules', 'self-check'] },
+  'fleet_write.py': { from: 'skills/review/fleet_write.py', to: ['flow-ops'] },
+  'tally.py': { from: 'skills/tally/tally.py', to: ['review'] },
+  'round_tally.py': { from: 'skills/tally/round_tally.py', to: ['review'] },
+  'merge_rules.py': { from: 'skills/board-ops/merge_rules.py', to: ['flow-ops'] },
+  'merge_gate.py': { from: 'skills/board-ops/merge_gate.py', to: ['flow-ops', 'review'] },
+  'fleet_attempts.py': { from: 'skills/review/fleet_attempts.py', to: ['board-ops', 'flow-ops', 'qa', 'self-check'] },
+  'rule_change.py': { from: 'skills/rules/rule_change.py', to: ['board-ops', 'flow-ops', 'self-check'] },
+  'rule_sections.py': { from: 'skills/rules/rule_sections.py', to: ['board-ops', 'flow-ops', 'self-check'] },
   'fleet_epic.py': { from: 'skills/review/fleet_epic.py', to: ['tally'] },
   'fleet_findings.py': { from: 'skills/review/fleet_findings.py', to: ['tally'] },
-  'tests/fake_github.py': { from: 'skills/review/tests/fake_github.py', to: ['board-ops', 'qa', 'rules'] },
-  'fleet_github.py': { from: 'skills/review/fleet_github.py', to: ['board-ops', 'qa', 'rules', 'self-check'] },
+  'tests/fixtures/merge_gate.json': { from: 'skills/board-ops/tests/fixtures/merge_gate.json', to: ['flow-ops'] },
+  'tests/fixtures/qa_gate.json': { from: 'skills/qa/tests/fixtures/qa_gate.json', to: ['flow-ops'] },
+  'tests/fake_github.py': { from: 'skills/review/tests/fake_github.py', to: ['board-ops', 'flow-ops', 'qa', 'rules'] },
+  'fleet_github.py': { from: 'skills/review/fleet_github.py', to: ['board-ops', 'flow-ops', 'qa', 'rules', 'self-check'] },
   'fleet_portal.py': { from: 'skills/cloud-deploy/fleet_portal.py', to: ['aws-deploy', 'qa', 'review', 'stories', 'triage'] },
   'tests/test_fleet_portal.py': { from: 'skills/cloud-deploy/tests/test_fleet_portal.py', to: ['aws-deploy', 'qa', 'review', 'stories', 'triage'] },
-  'pin_check.py': { from: 'skills/review/pin_check.py', to: ['board-ops'] },
-  'qa_gate.py': { from: 'skills/qa/qa_gate.py', to: ['board-ops'] },
-  'qa-result.schema.json': { from: 'harness/schemas/qa-result.schema.json', to: ['qa', 'board-ops'] },
+  'pin_check.py': { from: 'skills/review/pin_check.py', to: ['board-ops', 'flow-ops'] },
+  'qa_gate.py': { from: 'skills/qa/qa_gate.py', to: ['board-ops', 'flow-ops'] },
+  'qa-result.schema.json': { from: 'harness/schemas/qa-result.schema.json', to: ['qa', 'board-ops', 'flow-ops'] },
 };
 
 /** Paths of the copies that differ from their source, or are missing. With `write`, each is replaced by its source. */

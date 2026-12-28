@@ -1,0 +1,264 @@
+"""A whole review round against stand-ins for GitHub, which keeps what is posted, and for the factory's helper runs."""
+import json
+import re
+import unittest
+from http.server import ThreadingHTTPServer
+from unittest import mock
+
+import fleet_write
+import jurors
+import merge_gate
+import pin_check
+import review
+import review_round
+import tally
+from fleet_markers import parse_pin_check, parse_verdict
+from tests.fake_factory import FakeFactory
+from tests.fake_github import FakeGitHub
+from tests.test_attempts import DEV, PAGE, PR, REPO, REV, STRANGER, verdict
+from tests.test_jurors import BEFORE, HEAD, repo
+
+BUG = {"severity": "bug", "file": "src/a.py", "line": 5, "finding": "five is wrong"}
+COMMENTS, REVIEWS = f"/repos/{REPO}/issues/{PR}/comments", f"/repos/{REPO}/pulls/{PR}/reviews"
+
+
+class Live(FakeGitHub):
+    """Keeps what is posted, so the next read shows it. `lose` drops the answers to that many writes after they happened."""
+
+    def __init__(self, answers, lose=0, drop=0, refuse=None):
+        super().__init__(answers, {"FLEET_REVIEWER_LOGIN": REV["login"]})
+        self.used = False
+        self.writes, self.lose, self.drop, self.refuse = [], lose, drop, refuse
+        self.real = fleet_write.send
+
+    def __enter__(self):
+        if self.used:  # a second call meets the same GitHub
+            self.server = ThreadingHTTPServer(("127.0.0.1", 0), self.server.RequestHandlerClass)
+            self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.used = True
+        return super().__enter__()
+
+    def send(self, method, path, body):
+        self.writes.append((method, path.rsplit("/", 1)[-1], body))
+        if self.refuse and path.endswith(self.refuse[0]):
+            return self.refuse[1], {}
+        if self.drop:
+            self.drop -= 1
+            raise fleet_write.WriteLost("GitHub gave no usable answer")
+        n, at = len(self.writes), f"2026-01-02T00:{len(self.writes):02}:00Z"
+        if path == REVIEWS:
+            made = {"id": n, "user": REV, "state": "APPROVED", "commit_id": body["commit_id"], "body": body["body"], "submitted_at": at}
+        else:
+            made = {"id": n, "user": REV, "body": body["body"], "created_at": at, "updated_at": at, "html_url": f"https://github.example/{n}"}
+        self.answers[path + PAGE] = [*self.answers[path + PAGE], made]
+        if self.lose:
+            self.lose -= 1
+            raise fleet_write.WriteLost("GitHub gave no usable answer")
+        return 201, made
+
+
+def juror(findings=(), vote="keep"):
+    def reply(prompt, model, n):
+        if "MERGED LIST" in prompt:
+            return 0, {"votes": [{"finding_id": i, "vote": vote} for i in dict.fromkeys(re.findall(r'"id": "([^"]+)"', prompt))]}
+        return 0, {"findings": list(findings)}
+    return reply
+
+
+def run(live, answer, **more):
+    with live, FakeFactory(answer) as factory, mock.patch.object(review_round, "send", live.send), mock.patch.object(fleet_write, "send", live.send):
+        got = json.loads(next(t for t in review.tools() if t["name"] == "review_run_round")["handler"]({"repo": REPO, "pr": PR, **more}, {}))
+    return got, factory
+
+
+def kinds(live):
+    return [w[1] for w in live.writes]
+
+
+class RoundTest(unittest.TestCase):
+    def test_a_clean_round_approves_the_commit_and_posts_the_report(self):
+        live = Live(repo())
+        got, factory = run(live, juror())
+        self.assertEqual((got["outcome"], got["approved"], got["posted"], got["started"], kinds(live)), ("approve", True, True, 3, ["reviews", "comments"]), got)
+        self.assertEqual((live.writes[0][2]["commit_id"], live.writes[0][2]["event"]), (HEAD, "APPROVE"))
+        said = live.writes[1][2]["body"]
+        record = parse_verdict(said)
+        self.assertEqual((record["outcome"], record["kind"], record["head_sha"], record["pr"]), ("approve", "no_findings", HEAD, PR))
+        again, factory = run(live, juror())
+        self.assertEqual((again["already_reviewed"], again["outcome"], factory.started, len(live.writes)), (True, "approve", [], 2), "a second wake pays for nothing")
+
+    def test_what_the_jury_keeps_goes_back_and_is_never_approved(self):
+        live = Live(repo())
+        got, factory = run(live, juror([BUG]))
+        self.assertEqual((got["outcome"], got["approved"], got["failed_attempts"], len(factory.started), kinds(live)), ("send_back", False, 1, 6, ["comments"]), got)
+        self.assertEqual(got["kept"][0]["finding"], BUG["finding"])
+        live = Live(repo())
+        got, _ = run(live, juror([BUG], "drop"))
+        self.assertEqual((got["outcome"], kinds(live)), ("approve", ["reviews", "comments"]))
+
+    def test_the_next_round_knows_the_last_one_from_github_alone(self):
+        live = Live(repo())
+        run(live, juror([BUG]))
+        first = live.answers[COMMENTS + PAGE][-1]
+        first["body"] = first["body"].replace(HEAD, BEFORE)  # It was about the commit before.
+        got, factory = run(live, juror())
+        self.assertEqual((got["outcome"], got["round"], got["failed_attempts"]), ("approve", 2, 1), got)
+        self.assertIn("five is wrong", factory.started[0]["prompt"], "the jurors check what was kept")
+
+    def test_a_failed_round_is_posted_and_keeps_what_was_open(self):
+        live = Live(repo([(REV, verdict("send_back", 1).replace('"v":1', '"v":1,"carry":{"kept":[{"id":"m1","severity":"bug","file":"src/a.py","line":5,"finding":"five is wrong"}],"open_questions":[],"late_blockers":[]}'))]))
+        got, _ = run(live, lambda p, m, n: (0, "no idea"))
+        self.assertEqual((got["outcome"], got["approved"], kinds(live)), ("review_error", False, ["comments"]), got)
+        self.assertEqual(parse_verdict(live.writes[0][2]["body"])["carry"]["kept"][0]["finding"], "five is wrong")
+        got, factory = run(live, juror())
+        self.assertEqual((got["outcome"], got.get("already_reviewed")), ("approve", None), "a failed round is held again")
+
+    def test_nothing_is_posted_when_no_round_was_held(self):
+        for change, want in (({"green": False}, "checks_not_green"),):
+            live = Live(repo(**change))
+            got, factory = run(live, juror())
+            self.assertEqual((got["outcome"], got["posted"], factory.started, live.writes), (want, False, [], []))
+        live = Live(repo())
+        live.answers[f"/repos/{REPO}/pulls/{PR}"]["draft"] = True
+        got, factory = run(live, juror())
+        self.assertEqual((got["outcome"], got["posted"], factory.started, live.writes), ("pull_request_is_draft", False, [], []))
+        got, factory = run(Live(repo()), juror(), config={"juror_count": 0})
+        self.assertEqual((got["outcome"], got["posted"], factory.started), ("no_jurors", False, []), "without jurors there is no approval")
+
+    def test_a_push_or_a_draft_meanwhile_voids_the_verdict(self):
+        path = f"/repos/{REPO}/pulls/{PR}"
+        for change in ({"head": {"sha": BEFORE}}, {"draft": True}, {"state": "closed"}):
+            live = Live(repo())
+            now = live.answers[path]
+            reads = {"n": 0}
+            real = review_round._open
+
+            def late(*args):
+                live.answers[path] = {**now, **change}
+                return real(*args)
+            with mock.patch.object(review_round, "_open", late):
+                got, _ = run(live, juror())
+            self.assertEqual((got["ok"], live.writes), (False, []), change)
+
+    def test_a_lost_answer_is_looked_up_and_not_sent_twice(self):
+        live = Live(repo(), lose=2)
+        got, _ = run(live, juror())
+        self.assertEqual((got["outcome"], got["approved"], kinds(live)), ("approve", True, ["reviews", "comments"]), got)
+        live = Live(repo(), drop=1)
+        got, _ = run(live, juror())
+        self.assertEqual((got["error"], kinds(live)), ("approval_not_given", ["reviews"]), "no report says approve when the approval is not there")
+        live = Live(repo(), refuse=("/comments", 403))
+        got, _ = run(live, juror())
+        self.assertEqual(got["error"], "comment_not_posted")
+        live.refuse = None
+        got, factory = run(live, juror())
+        self.assertEqual((got["already_reviewed"], factory.started, kinds(live)), (True, [], ["reviews", "comments", "comments"]), "the report follows without a new round")
+
+    def test_only_revs_own_records_count(self):
+        live = Live(repo([(STRANGER, verdict("approve", 1).replace(BEFORE, HEAD))]))
+        got, factory = run(live, juror([BUG]))
+        self.assertEqual((got["outcome"], got["round"], len(factory.started)), ("send_back", 1, 6))
+
+    def test_nobody_reviews_their_own_work(self):
+        live = Live(repo())
+        live.answers[f"/repos/{REPO}/pulls/{PR}"]["user"] = REV
+        got, factory = run(live, juror())
+        self.assertEqual((got["error"], factory.started, live.writes), ("author_cannot_approve", [], []))
+
+    def late(self, **more):
+        """A pull request sent back for a late blocker alone, which a person then accepted."""
+        said = verdict("send_back", 1).replace(BEFORE, HEAD).replace('"v":1', '"v":1,"kind":"tally","kept":[],"late_blockers":1,"late_blocker_ids":["abcdef012345"]')
+        live = Live(repo([(REV, said), (DEV, "late blocker: accept\nknown")]), **more)
+        self.assertEqual(parse_verdict(said)["late_blocker_ids"], ["abcdef012345"])
+        return live
+
+    def test_an_accepted_late_blocker_is_counted_out_without_a_new_juror(self):
+        live = self.late()
+        got, factory = run(live, juror([BUG]))
+        self.assertEqual((got["outcome"], got["approved"], got["round"], factory.started, kinds(live)), ("approve", True, 1, [], ["reviews", "comments"]), got)
+        with live:
+            self.assertNotIn(merge_gate.run(REPO, PR)["reason"], ("late_blocker_to_fix", "late_blocker_accepted", "replaced_by_later_verdict", "verdict_is_not_approve"))
+        got, factory = run(live, juror([BUG]))
+        self.assertEqual((got["already_reviewed"], len(live.writes), factory.started), (True, 2, []))
+        live = self.late(refuse=("/comments", 403))
+        self.assertEqual(run(live, juror())[0]["error"], "comment_not_posted")
+        live.refuse = None
+        self.assertEqual((run(live, juror())[0]["posted"], kinds(live)), (True, ["reviews", "comments", "comments"]), "the report of the approval follows")
+
+    def test_only_a_pull_request_into_the_default_branch_is_reviewed(self):
+        path = f"/repos/{REPO}/pulls/{PR}"
+        live = Live(repo())
+        live.answers[path]["base"] = {**live.answers[path]["base"], "ref": "feature"}
+        got, factory = run(live, juror())
+        self.assertEqual((got["outcome"], factory.started, live.writes), ("not_the_default_branch", [], []))
+        live, real = Live(repo()), review_round._open
+
+        def moved(*args):
+            live.answers[path] = {**live.answers[path], "base": {**live.answers[path]["base"], "ref": "feature"}}
+            return real(*args)
+        with mock.patch.object(review_round, "_open", moved):
+            self.assertEqual((run(live, juror())[0]["error"], live.writes), ("head_moved", []))
+
+    def test_a_dismissed_approval_is_not_given_again(self):
+        live = Live(repo())
+        run(live, juror())
+        live.answers[REVIEWS + PAGE][-1]["state"] = "DISMISSED"
+        got, factory = run(live, juror())
+        self.assertEqual((got["approved"], "dismissed" in got["reason"], factory.started, len(live.writes)), (False, True, [], 2), got)
+
+    def test_a_change_too_big_is_said_once_and_can_be_tried_again(self):
+        live, small = Live(repo()), {"diff_split_limit_bytes": 1024}
+        with mock.patch.object(jurors, "_diff", lambda pieces: "x" * 2000):
+            for _ in range(2):
+                got, factory = run(live, juror(), config=small)
+                self.assertEqual((got["outcome"], factory.started, kinds(live)), ("needs_split", [], ["comments"]), got)
+        self.assertEqual(run(live, juror())[0]["outcome"], "approve")
+
+    def test_a_change_too_big_does_not_forget_what_was_kept(self):
+        live = Live(repo())
+        run(live, juror([BUG]))
+        first = live.answers[COMMENTS + PAGE][-1]
+        first["body"] = first["body"].replace(HEAD, BEFORE)
+        with mock.patch.object(jurors, "_diff", lambda pieces: "x" * 2000):
+            self.assertEqual(run(live, juror(), config={"diff_split_limit_bytes": 1024})[0]["outcome"], "needs_split")
+        _, factory = run(live, juror())
+        self.assertIn("five is wrong", factory.started[0]["prompt"])
+
+    def test_a_base_that_changed_while_the_jurors_ran_voids_the_round(self):
+        live, real = Live(repo()), jurors.run
+        with mock.patch.object(jurors, "run", lambda *a, **k: {**real(*a, **k), "base": "feature"}):
+            got, _ = run(live, juror())
+        self.assertEqual((got["error"], live.writes), ("head_moved", []))
+
+    def test_a_setting_nobody_can_use_is_refused_before_anyone_is_paid(self):
+        got, factory = run(Live(repo()), juror([BUG]), config={"keep_threshold": {"blocker": 0}})
+        self.assertEqual((got["error"], factory.started), ("input_invalid", []))
+
+    def test_a_pin_pull_request_gets_the_pin_check_and_no_jurors(self):
+        live, record = Live(repo()), {"v": 1, "pr": PR, "head_sha": HEAD, "repo": REPO, "pin_path": "pin", "pinned_sha": "a" * 40, "outcome": "approve"}
+        with mock.patch.object(pin_check, "check", lambda *a: {"outcome": "approve", "record": record}):
+            got, factory = run(live, juror())
+            self.assertEqual((got["kind"], got["approved"], factory.started, kinds(live), live.writes[0][2]["commit_id"]), ("pin_check", True, [], ["reviews"], HEAD))
+            self.assertEqual(parse_pin_check(live.writes[0][2]["body"])["pinned_sha"], "a" * 40)
+            self.assertTrue(run(live, juror())[0]["already_reviewed"])
+            live.answers[REVIEWS + PAGE][-1]["state"] = "DISMISSED"
+            self.assertEqual(run(live, juror())[0]["approved"], False, "a person stopped it")
+        self.assertEqual(len(live.writes), 1)
+
+    def test_a_file_name_like_a_secret_does_not_lose_a_paid_round(self):
+        leak = "sk" + "-" + "a" * 30
+        with mock.patch.object(tally, "_votes", (lambda real: lambda a: {**real(a), "report": real(a)["report"].replace("## Round", f"docs/{leak}.md\n## Round")})(tally._votes)):
+            live = Live(repo())
+            got, _ = run(live, juror([BUG]))
+        self.assertEqual((got["outcome"], leak in json.dumps(live.writes)), ("send_back", False))
+
+    def test_a_secret_in_a_finding_is_not_posted(self):
+        live = Live(repo())
+        leak = "gh" + "p_" + "a" * 36
+        got, _ = run(live, juror([{**BUG, "finding": f"{leak} is in the file"}]))
+        self.assertNotIn(leak, json.dumps(live.writes))
+        self.assertEqual(kinds(live), ["comments"])
+
+
+if __name__ == "__main__":
+    unittest.main()

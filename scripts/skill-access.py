@@ -23,7 +23,7 @@ VERBS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 #: Functions that read from GitHub, with the path first (fleet_github.py).
 READS = ("read", "read_all", "read_file")
 #: The functions that send a request whose method and path they are given. Any other use of urllib is an error.
-SENDERS = {("fleet_github.py", "_request"), ("fleet_portal.py", "call"), ("onboard_product.py", "_request"), ("jurors.py", "_factory"), ("open_checked.py", "_write")}
+SENDERS = {("fleet_github.py", "_request"), ("fleet_portal.py", "call"), ("onboard_product.py", "_request"), ("jurors.py", "_factory"), ("open_checked.py", "_write"), ("fleet_write.py", "send")}
 #: Functions that pass a method and path on to those. Their callers are read instead of them.
 PASS_ON = {("open_checked.py", "_send"), ("stories.py", "_ask"), ("triage.py", "_ask"), ("portal_record.py", "_portal"), ("onboard_product.py", "_graphql")}
 #: Senders that reach the factory's own API for the agent's run, which needs no declaration.
@@ -64,6 +64,12 @@ NEEDS = [
     (r"GET /repos/\{\}/(contents/.*|compare/.*|commits|branches/\{\})", {"contents": "read"}),
     (r"GET /repos/\{\}/commits/\{\}/check-runs", {"checks": "read"}),
     (r"GET /repos/\{\}/commits/\{\}/status", {"statuses": "read"}),
+    # On a pull request GitHub takes pull_requests: write for a comment; on an issue it wants issues: write, which the skill that
+    # comments there needs for its labels too.
+    (r"POST /repos/\{\}/issues/\{\}/comments", {"pull_requests": "write"}),
+    (r"POST /repos/\{\}/issues/\{\}/labels|DELETE /repos/\{\}/issues/\{\}/labels/.*", {"issues": "write"}),
+    (r"PUT /repos/\{\}/pulls/\{\}/merge", {"contents": "write"}),
+    (r"POST /repos/\{\}/pulls/\{\}/reviews", {"pull_requests": "write"}),
     (r"GET /repos/\{\}/pulls(/.*)?", {"pull_requests": "read"}),
     (r"(POST|PATCH) /repos/\{\}/pulls(/\{\})?", {"pull_requests": "write"}),
     # Also for the comments of a pull request, where GitHub takes pull_requests too: the path does not say which it is.
@@ -463,11 +469,13 @@ def with_actions(text: str, found: list[tuple[str, str]]) -> str:
         return text
     smoke = re.search(r"^smoke:\n  action: (\S+)$", text, re.M)[1]
     lines, taken = [BEGIN], set(re.findall(r"^  - id: (\S+)", text, re.M))
+    # A person who approves the actions sees their names, so the smoke test's harmless one goes to a read.
+    first = next((i for i, (method, _) in enumerate(found) if method == "GET"), 0)
     for i, (method, path) in enumerate(found):
         name = "-".join(["github", method.lower(), *(re.sub(r"[^a-z0-9]+", "-", p.lower()).strip("-") for p in path.removeprefix("/repos/{owner}/{repo}").split("/") if p and not p.startswith(("{", "*")))])
         name = name if path.count("{id}") == 0 else f"{name}-one"
         name = "github-get-repo" if name == "github-get" else name
-        if i == 0 and smoke not in taken:
+        if i == first and smoke not in taken:
             name = smoke  # the factory wants the smoke test to be one of the actions
         while name in taken:
             name += "-x"
@@ -523,7 +531,7 @@ its `skill.yaml` are not exactly the calls its tools and commands make.
 `{}` stands for a value. Every GraphQL call is `POST /graphql`; its operations are listed by name.
 
 **Every call is also an action in the `skill.yaml` of a skill the agent adopts**, for a factory that refuses what is not declared.
-What an agent is told to do without a tool (comments, labels, merges) is in the skill named for it under "What agents are
+What an agent is told to do without a tool (stories, card moves, the report on an epic) is in the skill named for it under "What agents are
 told to do without a tool"; in the factory's shared runtime it needs a tool first. A factory looks at all actions of an agent's skills together, so a call left out here is refused there. `**` in an
 action stands for the rest of a path.
 
