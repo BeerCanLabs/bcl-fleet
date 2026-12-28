@@ -7,6 +7,7 @@ A read that fails, or that GitHub cut short, raises GateReadError and the gate h
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import os
 import re
@@ -51,7 +52,7 @@ def _request(path: str) -> tuple[int, object]:
     except urllib.error.HTTPError as err:
         with err:
             return err.code, None
-    except (urllib.error.URLError, OSError):
+    except (urllib.error.URLError, http.client.HTTPException, OSError):
         raise GateReadError("github_unreachable", "GitHub could not be reached through the factory. Try again in a moment.") from None
     try:
         return status, json.loads(raw.decode("utf-8"))

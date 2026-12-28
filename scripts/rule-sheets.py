@@ -19,6 +19,8 @@ sys.dont_write_bytecode = True
 from rule_sections import AGENT, AGENTS, RuleError, left_open, sections  # noqa: E402
 
 PROCESS = ROOT / "process"
+#: The self-check skill reads the checks to make from Cody's sheet.
+CODY_COPY = ROOT / "skills" / "self-check" / "cody-sheet.md"
 #: An index of the files, not a rule.
 NOT_RULES = ("README.md",)
 #: First on every sheet, in this order; the rest follows by name.
@@ -76,13 +78,14 @@ def build(agent: str) -> str:
 def main(check: bool) -> int:
     stale = []
     for agent in AGENTS:
-        path, text = SKILL / "sheets" / f"{agent}.md", build(agent)
-        if path.is_file() and path.read_text(encoding="utf-8") == text:
-            continue
-        stale.append(path.name)
-        if not check:
-            path.parent.mkdir(exist_ok=True)
-            path.write_text(text, encoding="utf-8")
+        text = build(agent)
+        for path in (SKILL / "sheets" / f"{agent}.md", *([CODY_COPY] if agent == "cody" else [])):
+            if path.is_file() and path.read_text(encoding="utf-8") == text:
+                continue
+            stale.append(path.name)
+            if not check:
+                path.parent.mkdir(exist_ok=True)
+                path.write_text(text, encoding="utf-8")
     if stale:
         print(("not current, run python3 scripts/rule-sheets.py: " if check else "wrote ") + ", ".join(stale))
     return 1 if check and stale else 0
