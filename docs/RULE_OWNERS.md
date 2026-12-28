@@ -36,9 +36,10 @@ Education, budgets, and spending money.
 | epic-map.md | agent | Approval gate |
 | phases.md | agent | Budget caps spend |
 | quality-dial.md | agent | Rev quality gate; Merge gate |
+| review-loop.md | agent | When a story stops |
 | pin-pull-requests.md | agent | none |
 | tunables.md | agent | Deploy; Access and repos |
-| definition-of-done.md, phase-breakdown.md, roles.md, workflow.md, grooming.md, qa-contract.md, frontend.md, review-loop.md, severity-rubric.md, working-agreement.md, dor.epic.yaml | agent | Recording a decision; Only approved epics move on |
+| definition-of-done.md, phase-breakdown.md, roles.md, workflow.md, grooming.md, qa-contract.md, frontend.md, severity-rubric.md, working-agreement.md, dor.epic.yaml | agent | Recording a decision; Only approved epics move on |
 | approval-comment.md | dale | the whole file |
 | README.md, templates/ | not marked, so Dale's | |
 

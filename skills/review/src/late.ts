@@ -27,7 +27,7 @@ export function lateList(reviews: JurorReview[], head_sha: string, prior: PriorL
   return [...out.values()];
 }
 
-/** The open ones as findings for the tally: the same send-back, round limit and owner questions as any kept blocker. */
+/** The open ones as findings for the tally: the same send-back, limit and owner questions as any kept blocker. */
 export function lateAsKept(late: LateBlocker[]): MergedFinding[] {
   return late.filter((f) => f.open).map(({ head_sha: _head, open: _open, raised_by, ...f }) => ({ ...f, severity: 'blocker' as const, source_ids: [], raised_by: [raised_by], late: true as const }));
 }

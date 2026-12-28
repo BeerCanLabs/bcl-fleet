@@ -9,8 +9,6 @@ import { DEFINITION_VERSION, REPO_ROOT } from '../src/definition.ts';
 
 const gitEnv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' };
 const PUBLISHED = join('installer', 'artifacts', `fleet-definition-${DEFINITION_VERSION}.json`);
-/** The current definition version, written for a regular expression. */
-const VERSION = DEFINITION_VERSION.replace(/\./g, '\\.');
 const SKILL_YAML = join('adapters', 'github-issues', 'skill.yaml');
 
 /** A copy of this repository that a sync may change, without .git or installed packages. */
@@ -109,7 +107,7 @@ test('--check detects a published fleet definition that disagrees with the vendo
   setPublishedIntentMap(fleet, '2.9.0');
   const r = sync(fleet, src.dir, '--check');
   assert.equal(r.status, 3, r.out);
-  assert.match(r.out, new RegExp(`installer/artifacts/fleet-definition-${VERSION}\\.json lists intent-map 2\\.9\\.0 for Archie, but the vendored skill is intent-map 3\\.0\\.0`));
+  assert.ok(r.out.includes(`installer/artifacts/fleet-definition-${DEFINITION_VERSION}.json lists intent-map 2.9.0 for Archie, but the vendored skill is intent-map 3.0.0`), r.out);
   assert.equal(publishedIntentMap(fleet), '2.9.0', '--check changes nothing');
 });
 
@@ -121,7 +119,7 @@ test('after a sync left the published fleet definition behind, --check detects i
   setPublishedIntentMap(fleet, '3.0.0');
   const check = sync(fleet, src.dir, '--check');
   assert.equal(check.status, 3, check.out);
-  assert.match(check.out, new RegExp(`fleet-definition-${VERSION}\\.json lists intent-map 3\\.0\\.0 for Archie, but the vendored skill is intent-map 3\\.1\\.0`));
+  assert.ok(check.out.includes(`fleet-definition-${DEFINITION_VERSION}.json lists intent-map 3.0.0 for Archie, but the vendored skill is intent-map 3.1.0`), check.out);
   const fix = sync(fleet, src.dir);
   assert.equal(fix.status, 0, fix.out);
   assert.equal(publishedIntentMap(fleet), '3.1.0');

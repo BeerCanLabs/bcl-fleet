@@ -1,0 +1,528 @@
+{
+ "about": "Shared by skills/review/tests/test_attempts.py and portal/test/review-loop.test.ts.",
+ "cases": [
+  {
+   "name": "nothing failed",
+   "events": [],
+   "limit": 5,
+   "expect": {
+    "failed_attempts": 0,
+    "limit": 5,
+    "by": {
+     "review": 0,
+     "qa": 0,
+     "juror": 0
+    },
+    "stopped": false
+   }
+  },
+  {
+   "name": "four failures of different kinds go on",
+   "events": [
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "qa",
+     "id": "a"
+    },
+    {
+     "kind": "juror"
+    },
+    {
+     "kind": "review"
+    }
+   ],
+   "limit": 5,
+   "expect": {
+    "failed_attempts": 4,
+    "limit": 5,
+    "by": {
+     "review": 2,
+     "qa": 1,
+     "juror": 1
+    },
+    "stopped": false
+   }
+  },
+  {
+   "name": "the fifth stops the story, whatever kind each was",
+   "events": [
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "qa",
+     "id": "a"
+    },
+    {
+     "kind": "juror"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "qa",
+     "id": "b"
+    }
+   ],
+   "limit": 5,
+   "expect": {
+    "failed_attempts": 5,
+    "limit": 5,
+    "by": {
+     "review": 2,
+     "qa": 2,
+     "juror": 1
+    },
+    "stopped": true,
+    "why": "Stopped after 5 failed attempts (limit 5): 2 review send-backs, 2 QA failures, 1 juror error. A comment from someone on the team starts it again with a fresh count."
+   }
+  },
+  {
+   "name": "five QA failures alone stop it",
+   "events": [
+    {
+     "kind": "qa",
+     "id": "a"
+    },
+    {
+     "kind": "qa",
+     "id": "b"
+    },
+    {
+     "kind": "qa",
+     "id": "c"
+    },
+    {
+     "kind": "qa",
+     "id": "d"
+    },
+    {
+     "kind": "qa",
+     "id": "e"
+    }
+   ],
+   "limit": 5,
+   "expect": {
+    "failed_attempts": 5,
+    "limit": 5,
+    "by": {
+     "review": 0,
+     "qa": 5,
+     "juror": 0
+    },
+    "stopped": true,
+    "why": "Stopped after 5 failed attempts (limit 5): 0 review send-backs, 5 QA failures, 0 juror errors. A comment from someone on the team starts it again with a fresh count."
+   }
+  },
+  {
+   "name": "five juror errors alone stop it",
+   "events": [
+    {
+     "kind": "juror"
+    },
+    {
+     "kind": "juror"
+    },
+    {
+     "kind": "juror"
+    },
+    {
+     "kind": "juror"
+    },
+    {
+     "kind": "juror"
+    }
+   ],
+   "limit": 5,
+   "expect": {
+    "failed_attempts": 5,
+    "limit": 5,
+    "by": {
+     "review": 0,
+     "qa": 0,
+     "juror": 5
+    },
+    "stopped": true,
+    "why": "Stopped after 5 failed attempts (limit 5): 0 review send-backs, 0 QA failures, 5 juror errors. A comment from someone on the team starts it again with a fresh count."
+   }
+  },
+  {
+   "name": "one head that failed QA counts once",
+   "events": [
+    {
+     "kind": "qa",
+     "id": "a"
+    },
+    {
+     "kind": "qa",
+     "id": "a"
+    },
+    {
+     "kind": "qa",
+     "id": "a"
+    }
+   ],
+   "limit": 5,
+   "expect": {
+    "failed_attempts": 1,
+    "limit": 5,
+    "by": {
+     "review": 0,
+     "qa": 1,
+     "juror": 0
+    },
+    "stopped": false
+   }
+  },
+  {
+   "name": "a comment from the team before the stop changes nothing",
+   "events": [
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "comment",
+     "team": true
+    },
+    {
+     "kind": "review"
+    }
+   ],
+   "limit": 5,
+   "expect": {
+    "failed_attempts": 3,
+    "limit": 5,
+    "by": {
+     "review": 3,
+     "qa": 0,
+     "juror": 0
+    },
+    "stopped": false
+   }
+  },
+  {
+   "name": "a comment from outside the team does not restart a stopped story",
+   "events": [
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "comment",
+     "team": false
+    }
+   ],
+   "limit": 5,
+   "expect": {
+    "failed_attempts": 5,
+    "limit": 5,
+    "by": {
+     "review": 5,
+     "qa": 0,
+     "juror": 0
+    },
+    "stopped": true,
+    "why": "Stopped after 5 failed attempts (limit 5): 5 review send-backs, 0 QA failures, 0 juror errors. A comment from someone on the team starts it again with a fresh count."
+   }
+  },
+  {
+   "name": "a comment from the team starts a stopped story with a fresh count",
+   "events": [
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "comment",
+     "team": false
+    },
+    {
+     "kind": "comment",
+     "team": true
+    },
+    {
+     "kind": "qa",
+     "id": "a"
+    }
+   ],
+   "limit": 5,
+   "expect": {
+    "failed_attempts": 1,
+    "limit": 5,
+    "by": {
+     "review": 0,
+     "qa": 1,
+     "juror": 0
+    },
+    "stopped": false
+   }
+  },
+  {
+   "name": "the same head may fail QA again after a restart",
+   "events": [
+    {
+     "kind": "qa",
+     "id": "a"
+    },
+    {
+     "kind": "qa",
+     "id": "b"
+    },
+    {
+     "kind": "qa",
+     "id": "c"
+    },
+    {
+     "kind": "qa",
+     "id": "d"
+    },
+    {
+     "kind": "qa",
+     "id": "e"
+    },
+    {
+     "kind": "comment",
+     "team": true
+    },
+    {
+     "kind": "qa",
+     "id": "e"
+    }
+   ],
+   "limit": 5,
+   "expect": {
+    "failed_attempts": 1,
+    "limit": 5,
+    "by": {
+     "review": 0,
+     "qa": 1,
+     "juror": 0
+    },
+    "stopped": false
+   }
+  },
+  {
+   "name": "a product can change the number",
+   "events": [
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "juror"
+    }
+   ],
+   "limit": 2,
+   "expect": {
+    "failed_attempts": 2,
+    "limit": 2,
+    "by": {
+     "review": 1,
+     "qa": 0,
+     "juror": 1
+    },
+    "stopped": true,
+    "why": "Stopped after 2 failed attempts (limit 2): 1 review send-back, 0 QA failures, 1 juror error. A comment from someone on the team starts it again with a fresh count."
+   }
+  },
+  {
+   "name": "a stop recorded under a lower limit still ends at the team's comment",
+   "events": [
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "stop"
+    },
+    {
+     "kind": "comment",
+     "team": true
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "review"
+    }
+   ],
+   "limit": 5,
+   "expect": {
+    "failed_attempts": 2,
+    "limit": 5,
+    "by": {
+     "review": 2,
+     "qa": 0,
+     "juror": 0
+    },
+    "stopped": false
+   }
+  },
+  {
+   "name": "raising the limit lets a stopped story go on with its count",
+   "events": [
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "stop"
+    }
+   ],
+   "limit": 5,
+   "expect": {
+    "failed_attempts": 3,
+    "limit": 5,
+    "by": {
+     "review": 3,
+     "qa": 0,
+     "juror": 0
+    },
+    "stopped": false
+   }
+  },
+  {
+   "name": "the same review posted twice counts once",
+   "events": [
+    {
+     "kind": "review",
+     "id": "a"
+    },
+    {
+     "kind": "review",
+     "id": "a"
+    }
+   ],
+   "limit": 5,
+   "expect": {
+    "failed_attempts": 1,
+    "limit": 5,
+    "by": {
+     "review": 1,
+     "qa": 0,
+     "juror": 0
+    },
+    "stopped": false
+   }
+  },
+  {
+   "name": "once another attempt failed under the raised limit, a comment changes nothing",
+   "events": [
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "stop"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "comment",
+     "team": true
+    }
+   ],
+   "limit": 5,
+   "expect": {
+    "failed_attempts": 4,
+    "limit": 5,
+    "by": {
+     "review": 4,
+     "qa": 0,
+     "juror": 0
+    },
+    "stopped": false
+   }
+  },
+  {
+   "name": "a stop posted after the restart does not make the next comment a restart",
+   "events": [
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "comment",
+     "team": true
+    },
+    {
+     "kind": "stop"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "review"
+    },
+    {
+     "kind": "comment",
+     "team": true
+    }
+   ],
+   "limit": 5,
+   "expect": {
+    "failed_attempts": 2,
+    "limit": 5,
+    "by": {
+     "review": 2,
+     "qa": 0,
+     "juror": 0
+    },
+    "stopped": false
+   }
+  }
+ ]
+}

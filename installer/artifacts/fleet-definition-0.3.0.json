@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.3.0",
-  "bclFleetCommit": "44a0d5b5a35f8961414b7c519bc0a7c432a55d19",
+  "bclFleetCommit": "8969de784b102c27699a809c958f28d61b6b6324",
   "roles": [
     {
       "role": "flow",
@@ -13,7 +13,7 @@
       "skills": [
         {
           "id": "board-ops",
-          "version": "0.2.0"
+          "version": "0.3.0"
         },
         {
           "id": "epic-map",
@@ -22,11 +22,6 @@
         {
           "id": "onboard-product",
           "version": "0.2.0"
-        },
-        {
-          "id": "stories",
-          "version": "0.1.0",
-          "addon": "fleet"
         },
         {
           "id": "triage",
@@ -79,21 +74,6 @@
           "actions": [
             {
               "method": "GET",
-              "path": "/api/products/{product}/stories",
-              "hold": false
-            },
-            {
-              "method": "POST",
-              "path": "/api/products/{product}/stories/next",
-              "hold": false
-            },
-            {
-              "method": "POST",
-              "path": "/api/products/{product}/stories/finish",
-              "hold": false
-            },
-            {
-              "method": "GET",
               "path": "/api/small-work",
               "hold": false
             },
@@ -126,7 +106,7 @@
       "skills": [
         {
           "id": "board-ops",
-          "version": "0.2.0"
+          "version": "0.3.0"
         }
       ],
       "routes": [
@@ -173,12 +153,12 @@
       "skills": [
         {
           "id": "review",
-          "version": "0.3.0",
+          "version": "0.4.0",
           "addon": "fleet"
         },
         {
           "id": "tally",
-          "version": "0.3.0"
+          "version": "0.4.0"
         }
       ],
       "routes": [
@@ -309,7 +289,7 @@
       "skills": [
         {
           "id": "qa",
-          "version": "0.2.0",
+          "version": "0.3.0",
           "addon": "fleet"
         },
         {
