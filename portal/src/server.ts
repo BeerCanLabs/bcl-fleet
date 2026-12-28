@@ -1566,7 +1566,7 @@ export function createPortal(deps: PortalDeps) {
       const withFreshFlowRun = async (saved: Product, signedIn: PortalSession): Promise<Product> => {
         const now = await freshFlowRun(saved, signedIn);
         // The product is added: with the rights of the person who added it, never of someone else who looks at it. Once.
-        const key = [signedIn.principal, now.productId, now.repos[0], now.agentJobs?.branch].join(' ');
+        const key = [signedIn.principal, now.productId, ...now.repos, now.agentJobs?.branch].join(' ');
         if (now.flowRun?.state === 'succeeded' && now.flowRun.startedBy === signedIn.principal && now.repos.length && !(Date.now() < (jobsTried.get(key) ?? 0))) {
           // Asked again after ten minutes when it did not work, for example because the factory did not answer.
           jobsTried.set(key, Date.now() + 10 * 60_000);

@@ -159,6 +159,17 @@ cases('telling Flo to go on a map allows the jobs of a product from before, with
   assert.deepEqual(w.policies['acme-thanos']!.ciJobs, [entry('acme/old-shop', 'thanos', 'master')]);
 });
 
+cases('a second repo that is registered later is allowed for Cody too', async (w) => {
+  w.maySet.add('tok-pat');
+  const { productId } = await w.registry.register({ name: 'Old Shop', kind: 'existing', repos: ['acme/old-shop'], techLead: 'user:pat', pm: 'user:pat' });
+  await w.registry.recordFlowRun(productId, { runId: 'run-0', state: 'succeeded', progress: '', startedBy: 'user:pat' });
+  const repos = async () => { await w.call('pat', 'GET', '/portal-api/products/old-shop'); return (w.policies['acme-cody']!.workspace as { repositories: string[] }).repositories; };
+  assert.deepEqual(await repos(), ['acme/old-shop']);
+  await w.registry.recordRepo(productId, { reposToProve: ['acme/old-api'] });
+  await w.registry.claimProvenRepo(productId, 'acme/old-api', { repo: 'acme/old-api', provenBy: 'user:pat', githubLogin: 'octo-dev', issue: 1, provenAt: '2026-12-28T01:00:00.000Z', codeSha256: 'a'.repeat(64), issuedAt: '2026-12-28T00:00:00.000Z', expiresAt: '2026-12-29T00:00:00.000Z' });
+  assert.deepEqual(await repos(), ['acme/old-shop', 'acme/old-api']);
+});
+
 cases('an admin whose factory sign-in may not set policy is told so', async (w) => {
   w.maySet.clear();
   await w.registry.register({ name: 'Old Shop', kind: 'existing', repos: ['acme/old-shop'], techLead: 'user:lee', pm: 'user:lee' });
