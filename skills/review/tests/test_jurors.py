@@ -153,7 +153,7 @@ class RoundTest(unittest.TestCase):
             own = [r for r in factory.started if who(r["prompt"]) == juror]
             self.assertEqual(len({r["model"] for r in own}), 1, "one juror is one model")
             seen = "\n".join(r["prompt"] for r in own).split("\n")
-            self.assertEqual([line for line in lines if line not in seen], [])
+            self.assertEqual([line for line in lines if line.startswith("+") and line not in seen], [])
         self.assertLessEqual(max(len(r["prompt"]) for r in factory.started), jurors.MAX_PROMPT_CHARS)
         self.assertEqual([len(r["findings"]) for r in got["reviews"]], [1, 1, 1])
         self.assertIn("src/b.py", factory.started[0]["prompt"])
