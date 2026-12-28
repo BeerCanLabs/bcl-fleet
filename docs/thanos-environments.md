@@ -92,7 +92,8 @@ add-ons. The commands are the same; `--state-dir` is refused there.
   job, because nobody has a state directory to upload.
 - **Turns** (section 5a) are kept in the state bucket, which the CI/CD job uses too. Tessa tells the portal that she has
   finished; Thanos frees the environment in the bucket the next time he looks (`turn show`, `turn release` or any deploy).
-  Until then a waiting CI/CD job goes on waiting, unless the turn ends by itself or its pull request is closed or moves on.
+  A waiting CI/CD job needs neither: it goes on as soon as Tessa's result for that commit is on the pull request, or the pull
+  request is closed or moves on, or the turn ends by itself.
 - A deploy made by the CI/CD job is in the bucket. `deployment --refresh` brings it to the portal. Tessa does not need that:
   she also reads the job's commit status (section 6).
 
@@ -598,7 +599,8 @@ keeps the environment while she tests it, and other versions wait.
   no lock on any machine. A record that cannot be read is an error, never "free".
 - The CI/CD deploy jobs use `deploy ... --take-turn`. They wait up to 120 minutes (`--wait-minutes`), then report on
   the pull request who has the environment. A waiting version whose pull request has moved on or closed gives up,
-  and a version under test whose pull request has done so is replaced.
+  and a version under test whose pull request has done so is replaced. So is one that Tessa has reported on: the job looks for
+  a comment of an app, newer than the turn, that begins with her marker for that commit.
   Who goes next is not ordered: it is the first to look after the environment is free.
 - While a version is being deployed nobody can take the environment, not even a newer commit of the same pull request.
   Once it is up, its turn lasts 60 minutes (`--turn-minutes`), and a newer commit of the **same** pull request may
