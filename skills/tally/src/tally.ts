@@ -5,9 +5,14 @@ export function effectiveThreshold(config: ReviewConfig, severity: 'blocker' | '
   return Math.max(1, Math.min(config.keep_threshold[severity], votesReceived));
 }
 
-/** At the round limit a kept blocker closes the pull request, so the jury votes on one found late (process/severity-rubric.md). */
+/** Whether one more failure stops the story. `priorSendBacks` is its failed attempts so far, of every kind (process/review-loop.md). */
+export function lastAttempt(config: ReviewConfig, priorSendBacks: number): boolean {
+  return priorSendBacks + 1 >= config.max_retry_loops;
+}
+
+/** On the last attempt a kept blocker closes the pull request, so the jury votes on one found late (process/severity-rubric.md). */
 export function lateNeedsVote(config: ReviewConfig, priorSendBacks: number): boolean {
-  return priorSendBacks >= config.max_retry_loops;
+  return lastAttempt(config, priorSendBacks);
 }
 
 export function tallyVotes(
@@ -43,10 +48,7 @@ export function tallyVotes(
   if (kept.length === 0) {
     return { outcome: 'approve', kept: decided.filter((f) => (f.kept_by ?? []).length > 0 && f.severity === 'nit'), send_backs: priorSendBacks, votes, open_questions, merged: decided };
   }
-  // max_retry_loops is the number of "send-backs to Cody before the PR is closed for a rethink" (process/tunables.md);
-  // process/workflow.md step 12 closes it after that many. portal/src/review/loop.ts counts the same way.
-  if (priorSendBacks >= config.max_retry_loops) {
-    return { outcome: 'close_rethink', kept, send_backs: priorSendBacks, votes, open_questions, merged: decided };
-  }
-  return { outcome: 'send_back', kept, send_backs: priorSendBacks + 1, votes, open_questions, merged: decided };
+  // The last of max_retry_loops failed attempts closes it (process/tunables.md, process/workflow.md step 12).
+  // portal/src/review/loop.ts counts the same way.
+  return { outcome: lastAttempt(config, priorSendBacks) ? 'close_rethink' : 'send_back', kept, send_backs: priorSendBacks + 1, votes, open_questions, merged: decided };
 }

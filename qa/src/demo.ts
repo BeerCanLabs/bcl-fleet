@@ -86,7 +86,6 @@ export async function runDemo(outDir: string, opts: { load_defaults?: unknown } 
       },
       open_decisions: {
         relative_to_review: null,
-        failure_counts_toward_send_back_limit: null,
         model_tier: null,
       },
     };

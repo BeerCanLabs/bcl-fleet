@@ -1,12 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   blockStory,
+  countAttempts,
   decideGate,
   mayBlockStory,
   onPrComment,
   questionsListed,
   renderDigest,
+  type AttemptEvent,
   type Finding,
   type GateInput,
   type StoryState,
@@ -42,7 +45,7 @@ function base(over: Partial<GateInput> = {}): GateInput {
     prBody: 'Closes #20\n',
     ciGreen: true,
     sendBacks: 0,
-    maxRetryLoops: 3,
+    maxRetryLoops: 5,
     ...over,
   };
 }
@@ -150,25 +153,26 @@ test('nits stay notes and never send back', () => {
 const blocked = (over: Partial<StoryState> = {}): StoryState => ({
   story: 19,
   status: 'blocked',
-  rounds: 3,
-  sendBacks: 3,
+  rounds: 5,
+  sendBacks: 5,
   openPr: true,
   coderReply: 'ok',
   coderRetries: 1,
   ...over,
 });
 
-test('a person comment on a blocked story pull request wakes it and resets the round count', () => {
-  const woken = onPrComment(blocked(), { human: true });
+test('a comment from the team on a blocked story pull request wakes it and resets the round count', () => {
+  const woken = onPrComment(blocked(), { human: true, team: true });
   assert.equal(woken.status, 'active');
   assert.equal(woken.rounds, 0);
   assert.equal(woken.sendBacks, 0);
 });
 
-test('an agent comment does not wake a blocked story', () => {
-  const same = onPrComment(blocked(), { human: false });
-  assert.equal(same.status, 'blocked');
-  assert.equal(same.rounds, 3);
+test('a comment from an agent or from outside the team does not wake a blocked story', () => {
+  for (const who of [{ human: false, team: true }, { human: true, team: false }]) {
+    const same = onPrComment(blocked(), who);
+    assert.deepEqual([same.status, same.rounds, same.sendBacks], ['blocked', 5, 5]);
+  }
 });
 
 test('a truncated or failed coder reply is retried once before blocking', () => {
@@ -197,4 +201,9 @@ test('gate results and the digest hold no secret-shaped values', () => {
   const result = decideGate(base({ findings: [ownerFinding] }));
   assert.deepEqual(findSecrets(result), []);
   assert.deepEqual(findSecrets(renderDigest('widget-shop', result.openQuestions)), []);
+});
+
+test('skills/review/tests/fixtures/attempts.json: the story count gives the answers the Python tests expect', () => {
+  const shared = JSON.parse(readFileSync(new URL('../../skills/review/tests/fixtures/attempts.json', import.meta.url), 'utf8')) as { cases: Array<{ name: string; events: AttemptEvent[]; limit: number; expect: unknown }> };
+  for (const c of shared.cases) assert.deepEqual(countAttempts(c.events, c.limit), c.expect, c.name);
 });

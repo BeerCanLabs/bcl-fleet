@@ -34,13 +34,13 @@ flowchart TD
   G --> H[CI runs]
   H --> QA[Tessa QA<br/>qa-result]
   QA --> QG{qa-result}
-  QG -- fail --> K
+  QG -- fail --> J
   QG -- pass --> I[Rev quality gate<br/>jurors review, Rev merges, jurors vote]
   H --> UX{fleet.uxDesigner set<br/>and PR changes a screen?}
   UX -- yes --> UV[UX Designer verdict<br/>browser tests, screenshots, a11y]
-  I -- kept blocker or bug --> J{send-backs<br/>< max_retry_loops?}
+  I -- kept blocker or bug --> J{failed attempts<br/>< max_retry_loops?}
   J -- yes --> K[Cody fixes on same PR] --> H
-  J -- no --> L[Cody closes PR,<br/>writes rethink note] --> F
+  J -- no --> L[Story stops and says why] -- comment from the team --> F
   I -- owner-decision or contradiction,<br/>no kept blocker or bug --> Qn[Safe placeholder,<br/>open question on PR<br/>and digest] --> M
   I -- clean, nits are notes --> M{CI green on<br/>reviewed head?}
   M -- no --> K
@@ -101,8 +101,7 @@ flowchart TD
    ([qa-contract.md](qa-contract.md)): pass or fail per acceptance criterion, with evidence. Flo gates on that
    result: a **pass** moves the story to review; a **fail** sends the story back to Cody with the failing criteria
    listed. A missing, invalid, or stale result does not move the story to review. Where this QA run sits relative
-   to Rev, whether a QA failure counts toward `max_retry_loops`, and which model Tessa runs on are still open
-   (`qa.relative_to_review`, `qa.failure_counts_toward_send_back_limit`, `qa.model_tier`; all unset until decided).
+   to Rev and which model Tessa runs on are still open (`qa.relative_to_review`, `qa.model_tier`; unset until decided).
    The diagram shows the pass path into review because that is the action Flo takes on a passing result; it does
    not settle the open placement decision.
 11. **Review.** Rev runs the quality gate ([quality-dial.md](quality-dial.md), full design in
@@ -119,11 +118,12 @@ flowchart TD
 12. **Send-back loop.** A kept blocker or bug returns the PR to Cody with the findings. Nits are posted as notes and
     never return the PR. An `owner-decision` finding never returns the PR: Cody writes the safe placeholder and
     lists the question on the PR ([review-loop.md](review-loop.md)). A finding that contradicts the previous round
-    (same file and rule, opposite change) also becomes an open question instead of another send-back. After `max_retry_loops` send-backs (default 3) Cody closes the PR, writes a rethink note on
-    the story, and the story goes back to step 7. Before a story is blocked, the gate retries a truncated or failed coder reply once and
-    checks for an open pull request. A person's comment on the pull request of a blocked story wakes the story and
-    resets its round count. A QA failure sends the story back to Cody with the failing
-    criteria listed; whether that failure increments this counter is still open. A UX verdict is not a Rev send-back.
+    (same file and rule, opposite change) also becomes an open question instead of another send-back. Review send-backs, QA failures and juror errors share one limit, `max_retry_loops` (default 5).
+    At the limit the story stops and says why; when a kept blocker or bug was the last failure, Cody also closes the PR and writes a rethink note on
+    the story. A comment from someone on the team sends the story back to step 7 with a fresh count
+    ([review-loop.md](review-loop.md#when-a-story-stops)). Before a story is blocked, the gate retries a truncated or failed coder reply once and
+    checks for an open pull request. A QA failure sends the story back to Cody with the failing
+    criteria listed. A UX verdict is not a Rev send-back.
 13. **Merge.** On a clean verdict and green required checks on the same head SHA, Flo merges at that SHA. Open
     owner questions do not block the merge; they wait on the digest for a person. A
     pin-only pull request merges on Rev's pin-check approval of that head. Nobody merges an unreviewed head. A

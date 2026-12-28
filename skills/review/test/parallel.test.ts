@@ -92,19 +92,18 @@ test('a later round lists the changed lines in the prompt', () => {
   assert.doesNotMatch(task(1), /CHANGED LINES/);
 });
 
-test('both gates send back max_retry_loops times and close on the next kept bug', () => {
-  // process/tunables.md: "Send-backs to Cody before the PR is closed for a rethink". process/workflow.md step 12:
-  // "After `max_retry_loops` send-backs (default 3) Cody closes the PR".
+test('both gates close on the failed attempt with number max_retry_loops', () => {
+  // process/tunables.md: "Failed attempts of any kind that stop a story", 5 by default (process/review-loop.md).
   const bug: MergedFinding = { id: 'm1', severity: 'bug', file: 'a.ts', line: 1, finding: 'wrong', source_ids: ['a'], raised_by: ['juror-1'] };
   const ballots = [1, 2, 3].map((n) => ({ voter: `voter-${n}`, model: 'm', head_sha: SANDBOX_SHA_1, status: 'ok' as const, pass: 2 as const, votes: [{ voter: `voter-${n}`, finding_id: 'm1', vote: 'keep' as const }] }));
   const tally: string[] = [];
   const loop: string[] = [];
-  for (let prior = 0; prior <= 3; prior++) {
+  for (let prior = 0; prior < 5; prior++) {
     const t = tallyVotes([bug], ballots, DEFAULT_REVIEW_CONFIG, prior);
     tally.push(`${t.outcome}:${t.send_backs}`);
-    const g = decideGate({ story: 1, pr: 1, findings: [bug], prBody: '', ciGreen: true, sendBacks: prior, maxRetryLoops: 3 });
+    const g = decideGate({ story: 1, pr: 1, findings: [bug], prBody: '', ciGreen: true, sendBacks: prior, maxRetryLoops: DEFAULT_REVIEW_CONFIG.max_retry_loops });
     loop.push(`${g.outcome}:${g.sendBacks}`);
   }
-  assert.deepEqual(loop, ['send_back:1', 'send_back:2', 'send_back:3', 'close_rethink:3']);
+  assert.deepEqual(loop, ['send_back:1', 'send_back:2', 'send_back:3', 'send_back:4', 'close_rethink:5']);
   assert.deepEqual(tally, loop);
 });

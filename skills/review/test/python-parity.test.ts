@@ -145,7 +145,7 @@ test('800 random rounds: the Python tally gives the merge, the outcome and the r
   for (let n = 0; n < 800; n++) {
     const replies = [1, 2, 3].map(() => (chance(0.3) ? [] : Array.from({ length: pick([1, 1, 2, 3]) }, finding)));
     const round = pick([1, 1, 2]);
-    const prior = pick([0, 1, 2, 3]);
+    const prior = pick([0, 1, 3, 4]);
     // At line 200, outside every round's range, so it decides contradictions and never the scope.
     const previous_kept = round > 1 ? [1, 2, 3, 4].map((id) => ({ ...finding(), rule: pick(['auth.health', 'tally']), ...maybe('change', ['require-auth', 'allow', 'deny']), id: `m${id}`, line: 200, source_ids: ['s'], raised_by: ['juror-1'] })) : [];
     const prior_open_questions = [
@@ -234,7 +234,7 @@ test('200 random epic rounds: the Python tally gives the outcome, the record and
       ...(chance(0.3) ? { suggested_fix: 'say who', rule: pick(['r1', 'r2']), change: pick(['add', 'remove']) } : {}),
     }))));
     const round = pick([1, 2]);
-    const prior_send_backs = pick([0, 2, 3]);
+    const prior_send_backs = pick([0, 3, 4]);
     const failing = chance(0.1) ? 'juror-2' : null;
     const ballots: Array<{ voter: string; votes: unknown }> = [];
     const result = await runEpicRound({
