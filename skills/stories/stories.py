@@ -49,7 +49,7 @@ def list_stories(arguments: dict, context: dict) -> str:
 
 
 def next_stories(arguments: dict, context: dict) -> str:
-    return _ask(arguments, context, "POST", f"{STORIES}/next", _pick(arguments, "phase", "stories"))
+    return _ask(arguments, context, "POST", f"{STORIES}/next", _pick(arguments, "phase", "stories", "ended"))
 
 
 def next_round(arguments: dict, context: dict) -> str:
@@ -61,7 +61,7 @@ def finish_story(arguments: dict, context: dict) -> str:
 
 
 def record_cost(arguments: dict, context: dict) -> str:
-    body = {"productId": arguments.get("product_id"), "runId": arguments.get("run"), "costUsd": arguments.get("cost_usd"), **_pick(arguments, "agent", "story", "phase")}
+    body = {"productId": arguments.get("product_id"), "runId": arguments.get("run"), "costUsd": arguments.get("cost_usd"), **_pick(arguments, "agent", "story", "phase", "round")}
     return _ask(arguments, context, "POST", "/api/runs/finish", body)
 
 
@@ -88,13 +88,15 @@ def tools() -> list[dict]:
             "stories": {"type": "array", "description": "Every Ready story of the phase, most important first, and every Done story that one of them needs. Never one that is neither Ready nor Done.", "items": {
                 "type": "object", "required": ["story"], "properties": {
                     "story": STORY, "depends_on": {"type": "array", "items": STORY, "description": "Stories that must be done first."},
-                    "done": {"type": "boolean", "description": "true when the story is already Done."}}}}}, ["phase", "stories"]),
+                    "done": {"type": "boolean", "description": "true when the story is already Done."}}}},
+            "ended": {"type": "object", "description": "Only when a run of Cody ended: its story and run id.", "required": ["story", "run"], "properties": {"story": STORY, "run": {"type": "string"}}}}, ["phase", "stories"]),
         _tool("stories_next_round", "Before a story goes back to Cody: asks whether it may go on to another review round. `go` false means a budget is spent and the story stops, with the reason.", next_round, {
             "story": STORY, "head_sha": {"type": "string", "description": "The pull request head that was sent back, 40 characters."}}, ["story", "head_sha"]),
-        _tool("stories_finish", "Gives a story's place back: done when the story is Done, released when it stops without being done and may start again.", finish_story, {
-            "story": STORY, "outcome": {"type": "string", "enum": ["done", "released"]}}, ["story", "outcome"]),
+        _tool("stories_finish", "Gives a story's place back: done when the story is Done, released when it stops without being done and may start again, lost when its run of Cody ended with nothing to show and nothing to wait for (`retry` says whether to wake Cody once more).", finish_story, {
+            "story": STORY, "outcome": {"type": "string", "enum": ["done", "released", "lost"]}}, ["story", "outcome"]),
         _tool("stories_record_cost", "Records what one finished run cost, as the factory reports it. A run counts once. The answer has the phase budget when one is set.", record_cost, {
             "run": {"type": "string", "description": "The factory's run id."}, "cost_usd": {"type": "number", "description": "US dollars."},
             "agent": {"type": "string", "enum": ["flow", "archie", "cody", "rev", "juror", "tessa", "thanos", "finley"]},
-            "story": STORY, "phase": {"type": "integer", "description": "The phase issue's number, for a run that was for no story."}}, ["run", "cost_usd", "agent"]),
+            "story": STORY, "phase": {"type": "integer", "description": "The phase issue's number. Always for a run that was for no story."},
+            "round": {"type": "integer", "description": "The review round the run was for, when the story has gone on since."}}, ["run", "cost_usd", "agent"]),
     ]

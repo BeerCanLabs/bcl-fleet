@@ -33,7 +33,7 @@ class StoriesSkillTest(unittest.TestCase):
         listed = [{"story": 11}, {"story": 12, "depends_on": [11]}]
         for tool, arguments, want in (
             ("stories_list", {}, ("GET", "/api/products/shop/stories", None)),
-            ("stories_next", {"phase": 7, "stories": listed, "other": 1}, ("POST", "/api/products/shop/stories/next", {"phase": 7, "stories": listed})),
+            ("stories_next", {"phase": 7, "stories": listed, "ended": {"story": 11, "run": "r1"}, "other": 1}, ("POST", "/api/products/shop/stories/next", {"phase": 7, "stories": listed, "ended": {"story": 11, "run": "r1"}})),
             ("stories_next_round", {"story": 11, "head_sha": "a" * 40, "other": 1}, ("POST", "/api/products/shop/stories/next-round", {"story": 11, "head_sha": "a" * 40})),
             ("stories_record_cost", {"run": "run-1", "cost_usd": 1.5, "agent": "rev", "story": 11}, ("POST", "/api/runs/finish", {"productId": "shop", "runId": "run-1", "costUsd": 1.5, "agent": "rev", "story": 11})),
             ("stories_finish", {"story": 11, "outcome": "done"}, ("POST", "/api/products/shop/stories/finish", {"story": 11, "outcome": "done"})),

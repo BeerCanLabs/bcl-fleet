@@ -20,6 +20,7 @@ node thanos/cli.ts preview up --product notes --pr 7 --sha <40 hex> --build-dir 
 node thanos/cli.ts preview sweep --product notes  # remove previews past their age
 node thanos/cli.ts cicd --product notes           # CodeBuild build and deploy specs (AWS) or cloudbuild.yaml (GCP)
 node thanos/cli.ts cicd --product notes --create [--repo <owner/repo>] [--allow-real-cloud]   # create the CI/CD job and its permissions
+node thanos/cli.ts cicd --product notes --create ... --wake-url <factory> --wake-agent <thanos id> --wake-token-secret <secret>   # a failed deploy starts Thanos
 node thanos/cli.ts cicd --product notes --status  # does the CI/CD job exist?
 node thanos/cli.ts deploy --product notes --sha <40 hex> --build-dir thanos/sample-product --pr 7 --repo <owner/repo>   # also posts the deploy record on the pull request
 node thanos/cli.ts readiness --product notes      # honest Thanos and Tessa readiness

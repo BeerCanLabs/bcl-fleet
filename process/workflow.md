@@ -86,7 +86,8 @@ flowchart TD
 7. **Assign.** Flo asks the Product Portal which Ready stories may start (`stories_next`,
    [skills/stories](../skills/stories/)) and wakes Cody once for each, one story in each run. Independent stories
    start side by side, up to `stories.max_parallel` (default 2, [tunables.md](tunables.md)); a story that needs another
-   one waits until that one is done. Flo asks when a phase starts, when a story becomes Ready, and each time a story
+   one waits until that one is done. A story whose run of Cody was lost is started again once; the second time it waits
+   for a person. Flo asks when a phase starts, when a story becomes Ready, when a run of Cody ends, and each time a story
    gives its place back. When the phase budget is spent, no story starts ([phases.md](phases.md#budget-caps-spend)).
    On a factory that runs one Cody at a time, the second run is queued and the stories run one
    after the other. Cody never picks up work on its own. When the optional cost module is listed, Flo starts the work only if the product is active and billing is approved on that cost center ([cost.md](cost.md)). Cody is one coder

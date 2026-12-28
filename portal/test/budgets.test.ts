@@ -15,9 +15,9 @@ import { DEFAULTS, resolveConfig } from '../src/config/schema.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { KeptFileError } from '../src/kept-file.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
-import { StoryBoard } from '../src/stories/board.ts';
+import { FileStoryBoard } from '../src/stories/board.ts';
 import { phaseBudget } from '../src/stories/budget.ts';
-import { FileRunCostStore, RunCostStore } from '../src/stories/run-costs.ts';
+import { FileRunCostStore } from '../src/stories/run-costs.ts';
 import { FileBillingStore, FileEstimateStore } from '../../modules/cost/kept.ts';
 import { startFleet, type StartedFleet } from '../../harness/fleet.ts';
 import { sessionCookieFor } from './helpers/signed-in.ts';
@@ -194,7 +194,78 @@ test('giving a place back does not get a story past a spent round budget', async
     await waits(11);
     await waits(12);
     await p.configs.put('shop', { review: { round_budget_usd: 3 } }, 'pat.po');
-    assert.deepEqual((await p.next([story(12)])).body.start, ['11', '12']);
+    assert.deepEqual((await p.next([story(11), story(12)])).body.start, ['11', '12']);
+  } finally { p.close(); }
+});
+
+test('a stopped story that is withdrawn does not start by itself when the cap is raised', async () => {
+  const p = await portal({ phase: { budget_usd: 1 } });
+  try {
+    await p.next([story(11), story(12)]);
+    await p.cost('run-1', 1, { agent: 'cody', story: 11 });
+    assert.equal((await p.sentBack(11, head('a'))).body.go, false);
+    assert.equal((await p.sentBack(12, head('a'))).body.go, false);
+    await p.finish(11, 'released'); // back to the backlog
+    const pat = { cookie: await sessionCookieFor(p.base, 'pat.po') };
+    assert.equal((await p.call('POST', '/api/products/shop/stories/release', story(12), pat)).status, 200);
+    await p.configs.put('shop', { phase: { budget_usd: 9 } }, 'pat.po');
+    assert.deepEqual((await p.next([])).body.start, []);
+    assert.deepEqual((await p.next([story(12)])).body.start, ['12'], 'it starts once it is Ready and listed again');
+  } finally { p.close(); }
+});
+
+test('a late cost counts toward the round it names', async () => {
+  const p = await portal({ review: { round_budget_usd: 2 } });
+  try {
+    await p.next([story(11)]);
+    await p.sentBack(11, head('a'));
+    await p.cost('run-1', 5, { agent: 'rev', story: 11, round: 1 });
+    assert.equal((await p.sentBack(11, head('b'))).body.go, true, 'round 2 cost nothing');
+  } finally { p.close(); }
+});
+
+test('small work waits while the phase budget is spent, and stops at a send-back', async () => {
+  const p = await portal({ phase: { budget_usd: 10 } });
+  try {
+    const small = async (title: string) => {
+      const { id } = (await p.call('POST', '/api/small-work', { repo: 'acme/shop', title })).body;
+      await p.call('POST', `/api/small-work/${id}/size-check`, { scope: 'single-change', effort: 'hours', risk: 'low', rationale: 'one label' });
+      return (await p.call('POST', `/api/small-work/${id}/start`, {})).body;
+    };
+    assert.equal((await p.sentBack(90, head('a'))).body.go, true, 'no phase has started');
+    await p.next([story(11)]);
+    assert.equal((await small('First')).status, 'started');
+    assert.equal((await p.sentBack(90, head('a'))).body.go, true);
+    await p.cost('run-1', 10, { agent: 'cody', story: 90 });
+    const waits = await small('Second');
+    assert.deepEqual([waits.status, waits.startCheck.reason], ['waiting', 'the phase budget is spent ($10.00 of $10.00); only the product owner can raise phase.budget_usd; small work waits']);
+    const stopped = (await p.sentBack(90, head('b'))).body;
+    assert.deepEqual([stopped.go, 'round' in stopped], [false, false]);
+    assert.match(stopped.reason, /^the phase budget is spent/);
+  } finally { p.close(); }
+});
+
+test('a cost from before the first story is never left out of the budget unnoticed', async () => {
+  const p = await portal({ phase: { budget_usd: 10 } });
+  try {
+    assert.equal((await p.cost('run-1', 50, { agent: 'archie' })).body.error, 'phase_required');
+    assert.equal((await p.cost('run-1', 50, { agent: 'archie', phase: PHASE })).body.budget.state, 'spent');
+    assert.deepEqual((await p.next([story(11)])).body.start, []);
+  } finally { p.close(); }
+  // With no cap it is recorded, and gets its phase when it is recorded again with one.
+  const q = await portal({});
+  try {
+    assert.equal((await q.cost('run-1', 5, { agent: 'archie' })).status, 200);
+    await q.configs.put('shop', { phase: { budget_usd: 10 } }, 'pat.po');
+    assert.equal((await q.cost('run-1', 5, { agent: 'archie', phase: PHASE })).body.budget.spentUsd, 5);
+  } finally { q.close(); }
+});
+
+test('with the cost module off, a report of a finished run that names no cost is acknowledged as before', async () => {
+  const p = await portal({ phase: { budget_usd: 10 } });
+  try {
+    const res = await p.call('POST', '/api/runs/finish', { productId: 'shop', runId: 'run-1' });
+    assert.deepEqual([res.status, res.body], [200, { run: { runId: 'run-1', productId: 'shop' }, charged: false, charge: null }]);
   } finally { p.close(); }
 });
 
@@ -318,11 +389,10 @@ test('a cost, a round or a billing record that cannot be saved does not count', 
 });
 
 test('a record from before rounds were counted is in round 1', async () => {
-  const board = new StoryBoard();
-  const costs = new RunCostStore();
-  await board.next('shop', { phase: 7, stories: [{ story: '11', dependsOn: [] }], finished: [], limit: 2, checkAfterMinutes: 60 });
-  assert.equal(board.list('shop')[0]!.round, 1);
+  const dir = mkdtempSync(join(tmpdir(), 'budgets-old-'));
+  writeFileSync(join(dir, 'stories.json'), JSON.stringify({ products: { shop: [{ story: '11', phase: 7, state: 'running', startedAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' }] } }));
+  const board = new FileStoryBoard(dir);
   assert.deepEqual(await board.nextRound('shop', '11', head('a'), () => null), { go: true, round: 2 });
   assert.equal(await board.nextRound('shop', '99', head('a'), () => null), null);
-  assert.deepEqual(costs.listByProduct('shop'), []);
+  rmSync(dir, { recursive: true, force: true });
 });

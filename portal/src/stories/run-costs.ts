@@ -30,16 +30,20 @@ export class RunCostStore {
   private readonly changes = new ChangeQueue();
 
   /**
-   * Records a run once: a run already recorded keeps its row. Only a cost center and biller it did not have yet are
-   * added. A row counts once it is saved.
+   * Records a run once: a run already recorded keeps its row. Only a phase, or a cost center and its biller, that it did
+   * not have yet are added. A row counts once it is saved.
    */
   record<T extends RunCost>(row: T): Promise<T> {
     assertNoSecrets(row);
     return this.changes.run(async () => {
       const known = this.rows.get(row.runId);
       const next: RunCost = known ? { ...known } : structuredClone(row);
-      if (known && !known.costCenter && row.costCenter) Object.assign(next, { costCenter: row.costCenter, biller: row.biller });
-      else if (known) return structuredClone(known) as T;
+      if (known) {
+        if (known.productId !== row.productId) return structuredClone(known) as T;
+        if (!known.costCenter && row.costCenter) Object.assign(next, { costCenter: row.costCenter, biller: row.biller });
+        if (known.phase === undefined && row.phase !== undefined) next.phase = row.phase;
+        if (next.costCenter === known.costCenter && next.phase === known.phase) return structuredClone(known) as T;
+      }
       const rows = new Map(this.rows).set(row.runId, next);
       await this.save(rows);
       this.rows = rows;

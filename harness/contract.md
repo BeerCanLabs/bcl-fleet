@@ -20,12 +20,13 @@ Every wake carries exactly one event (`schemas/event.schema.json`). No polling, 
 | `review-requested` | Rev | Flo hands a PR to review, or to the pin check when the pull request is in the deploy repo |
 | `ux-review-requested` | UX Designer | Flo hands a screen-changing PR to the UX Designer, only when `fleet.uxDesigner` is set |
 | `helper-ended` | Rev | A juror run ends |
-| `coder-ended` | Flo | A run of Cody ends, whatever its outcome. Flo asks which stories may start and checks on the ones that are due (process/workflow.md, step 7). With a harness that does not send it, a story whose run was lost is checked at Flo's next event, or a person on the product gives its place back in the portal |
+| `coder-ended` | Flo | A run of Cody ends, whatever its outcome. The event names the `repo`, the story (`issue`) and the run (`payload.run`). Flo asks which stories may start and checks at once whether this story waits for something or its run was lost (process/workflow.md, step 7). With a harness that does not send it, a story whose run was lost is checked at Flo's next event, or a person on the product gives its place back in the portal |
 | `check-completed` | Flo | Required CI finishes on a head |
 | `review-outcome` | Flo, Cody | Rev posts a verdict |
 | `ux-verdict` | Flo | The UX Designer posts approve, or changes requested with the failed checklist rows. This is not a `review-outcome` and does not start a Rev round |
 | `pr-comment` | Flo | A comment lands on a fleet pull request. A person's comment on a blocked story's pull request wakes the story and resets its round count ([process/review-loop.md](../process/review-loop.md)). A comment `late blocker: accept` makes Flo run the merge gate, which says whether Rev counts the round again ([process/severity-rubric.md](../process/severity-rubric.md#a-blocker-found-late)) |
 | `deploy-completed` | Flo | A deploy to the product's configured environment after a merge finishes (success or failure, with smoke-check result). Emitted only when `deploy.enabled` is true. |
+| `deploy-failed` | Thanos | A CI/CD deploy of the product failed. Sent once by the deploy job itself, with the commit, the environment and the reason ([thanos-environments.md](../docs/thanos-environments.md), section 4d). A deploy that works sends nothing |
 | `fleet-paused` / `fleet-resumed` | all | Kill switch toggled |
 | `recovery-scan` | Flo | Catch-up after un-pause. Names one product (or a resume `cursor`) and a `limit`. Touches only that bound, then emits the next cursor if work remains |
 
