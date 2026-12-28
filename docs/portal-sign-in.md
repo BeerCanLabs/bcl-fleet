@@ -375,7 +375,8 @@ that is itself a quoted portal path inside a page's embedded data (for example a
   build step (Node runs the TypeScript directly).
 - Runs as a non-root user. It writes only to `ADDON_DATA_DIR` (default `/data` in the image) and `/tmp`, so it runs
   with a read-only root file system.
-- Listens on `8080`. `HEALTHCHECK` calls `<base path>/healthz`.
+- Listens on `8080`. `HEALTHCHECK` calls `<base path>/healthz` with the image's own `wget`, so it starts no second Node
+  process.
 - No secrets, keys or company names are in the image. The factory supplies everything at run time.
 
 Publishing the image from bcl-fleet CI, pinned by digest, is the install's part of the map (demo d11), not this
