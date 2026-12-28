@@ -33,8 +33,13 @@ def call(name: str, arguments: dict) -> dict:
         said = rec(ask(name, arguments)) if ask else {}
     except Exception:  # whatever goes wrong in the factory's code, the check did not pass
         said = {}
-    if said.get("error") is not None or not said:
-        raise GateReadError("workspace_failed", f"The workspace did not do {name}: {text(said.get('error'))[:300] or 'it gave no usable answer'}. If this agent has no workspace, a factory admin allows it one for {arguments.get('repository')}.")
+    # `code` says that there is no workspace to ask; an error of the tool itself has none.
+    code = said.get("code")
+    if code == "no_workspace":
+        raise GateReadError("no_workspace", f"This agent has no workspace on the factory. A factory admin allows it one for {arguments.get('repository')}; until then nothing here can run the tests.")
+    if code is not None or said.get("error") is not None or not said:
+        again = " Run the check again." if code == "workspace_unavailable" or not said else ""
+        raise GateReadError("workspace_failed", f"The workspace did not do {name}: {text(said.get('error'))[:300] or 'it gave no usable answer'}.{again}")
     return said
 
 

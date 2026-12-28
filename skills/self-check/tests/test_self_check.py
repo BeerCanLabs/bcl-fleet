@@ -541,8 +541,10 @@ class SelfCheckTest(unittest.TestCase):
             with self.subTest(name), Workspace(self.work, lambda said, body=body: body if tests(said) else None):
                 got, writes = self.check(head, checkout=None, pulls=[{**DRAFT, "draft": False}])
                 self.assertEqual((got["ok"], got["error"], moves(writes)), (False, "workspace_failed", ["draft"]), got)
-        got = self.failed_in_workspace(head, lambda said: {"error": "this run has no workspace"})
-        self.assertEqual(got["error"], "workspace_failed")
+        got = self.failed_in_workspace(head, lambda said: {"error": "it did not answer", "code": "workspace_unavailable"})
+        self.assertEqual((got["error"], got["reason"].endswith("Run the check again.")), ("workspace_failed", True))
+        got = self.failed_in_workspace(head, lambda said: {"error": "this run has no workspace", "code": "no_workspace"})
+        self.assertEqual(got["error"], "no_workspace")
         self.assertIn(f"a factory admin allows it one for {REPO}", got["reason"])
 
     def test_what_the_workspace_stopped_does_not_pass_and_the_draft_says_why(self):
