@@ -19,7 +19,7 @@ export const IMAGES = {
 } as const;
 
 /** Programs the deploy jobs download, with the checksum their publisher lists. */
-const NODE = { url: 'https://nodejs.org/dist/v22.18.0/node-v22.18.0-linux-x64.tar.gz', sha256: 'a2e703725d8683be86bb5da967bf8272f4518bdaf10f21389e2b2c9eaeae8c8a' };
+export const NODE = { url: 'https://nodejs.org/dist/v22.18.0/node-v22.18.0-linux-x64.tar.gz', sha256: 'a2e703725d8683be86bb5da967bf8272f4518bdaf10f21389e2b2c9eaeae8c8a' };
 /** crane pushes an image file to a registry without running it, so the deploy job needs no Docker and no privileged mode. */
 const CRANE = { url: 'https://github.com/google/go-containerregistry/releases/download/v0.20.6/go-containerregistry_Linux_x86_64.tar.gz', sha256: 'c1d593d01551f2c9a3df5ca0a0be4385a839bd9b86d4a76e18d7b17d16559127' };
 

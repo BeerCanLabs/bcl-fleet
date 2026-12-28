@@ -1,0 +1,49 @@
+# Tessa's browser and load checks, started by Tessa on the Agent Factory. The fleet wrote this file and keeps it up to date
+# (BeerCanLabs/bcl-fleet, docs/agent-ci-jobs.md). It runs the fleet's code only, never this repository's, and holds no key.
+name: Fleet Tessa
+on:
+  workflow_dispatch:
+    inputs:
+      request:
+        description: What to check, as JSON. Tessa fills it in.
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: fleet-tessa
+  cancel-in-progress: false
+jobs:
+  run:
+    # Only Tessa's own GitHub App, and only the workflow as it is on the default branch.
+    if: github.actor == '__TESSA_APP__[bot]' && github.ref == 'refs/heads/__BRANCH__'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: BeerCanLabs/bcl-fleet
+          ref: __FLEET_COMMIT__
+          path: fleet
+          persist-credentials: false
+      - name: Node and the browser
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/node.tar.gz" __NODE_URL__
+          echo "__NODE_SHA256__  $RUNNER_TEMP/node.tar.gz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/node" && tar -xzf "$RUNNER_TEMP/node.tar.gz" -C "$RUNNER_TEMP/node" --strip-components=1
+          echo "$RUNNER_TEMP/node/bin" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/node/bin:$PATH"
+          npm ci --prefix fleet/qa --ignore-scripts --no-audit --no-fund
+          npm ci --prefix fleet/portal --ignore-scripts --no-audit --no-fund
+          (cd fleet/qa && npx --no-install playwright install --with-deps chromium)
+      - name: Run the checks
+        env:
+          REQUEST: ${{ inputs.request }}
+        run: node fleet/qa/src/agent-job.ts --out "$RUNNER_TEMP/out"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fleet-tessa
+          path: ${{ runner.temp }}/out
+          retention-days: 14

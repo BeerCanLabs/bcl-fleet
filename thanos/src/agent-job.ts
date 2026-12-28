@@ -1,0 +1,156 @@
+// One command of Thanos as a CI job (docs/agent-ci-jobs.md). On a factory he has no shell, so he starts this job in the
+// product's repository and reads what it leaves. The job cannot ask the portal: he sends the records it needs and
+// writes back the ones it returns. The commands and their checks are those of cli.ts; nothing here decides anything.
+
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { run, type Exec } from './exec.ts';
+import { jobFile, type CicdJobRecord } from './cicd-job.ts';
+import { previewSettingsPath, type PreviewSettings } from './previews.ts';
+import { deploymentPath, infraPath, readDeployment, readInfra, validateEnvironment, writeEnvironment, writeJson, type DeploymentRecord, type EnvironmentRecord, type InfraRecord } from './record.ts';
+import { scrub } from './secrets.ts';
+import { switchPath } from './switch.ts';
+
+const CLI = fileURLToPath(new URL('../cli.ts', import.meta.url));
+/** GitHub takes 65,535 characters for all inputs of a workflow together. */
+export const MAX_REQUEST = 60_000;
+
+const sha = /^[0-9a-f]{40}$/;
+const digestImage = /^[a-z0-9][A-Za-z0-9._/:-]{0,300}@sha256:[0-9a-f]{64}$/;
+const slug = /^[a-z0-9][a-z0-9-]{0,40}$/;
+const name = /^[A-Za-z0-9_][A-Za-z0-9_./:-]{0,254}$/;
+
+type Take = 'sha' | 'pr' | 'image' | 'allowDelete' | 'takeTurn' | 'wake' | 'githubApp';
+interface Action { args: string[]; takes?: Take[]; needs?: Take[]; real?: boolean; repo?: boolean }
+/** Everything the job can do. A field that an action does not take is refused, so no request is half understood. */
+const ACTIONS: Record<string, Action> = {
+  check: { args: ['check'] },
+  plan: { args: ['plan'] },
+  apply: { args: ['apply'], takes: ['allowDelete'], real: true },
+  destroy: { args: ['destroy'], real: true },
+  deploy: { args: ['deploy', '--job-identity', '--publish'], takes: ['pr', 'takeTurn'], needs: ['sha', 'image'], real: true, repo: true },
+  deployment: { args: ['deployment', '--refresh'] },
+  'turn-show': { args: ['turn', 'show'] },
+  'turn-release': { args: ['turn', 'release'], needs: ['pr', 'sha'] },
+  'preview-sync': { args: ['preview', 'sync'], real: true, repo: true },
+  'preview-list': { args: ['preview', 'list'] },
+  'preview-down': { args: ['preview', 'down'], needs: ['pr'], real: true },
+  'cicd-create': { args: ['cicd', '--create'], takes: ['wake', 'githubApp'], real: true, repo: true },
+  'cicd-status': { args: ['cicd', '--status'] },
+  'switch-push': { args: ['switch', 'push'] },
+};
+
+export interface Records {
+  environment: EnvironmentRecord;
+  switch: { thanos: string; deploy: boolean };
+  infrastructure?: InfraRecord;
+  deployment?: DeploymentRecord;
+  previewSettings?: PreviewSettings;
+  cicdJob?: CicdJobRecord;
+}
+export interface ThanosRequest { action: string; product: string; args: string[]; records: Records }
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+function only(v: unknown, what: string, keys: string[]): Record<string, unknown> {
+  if (!isObject(v)) throw new Error(`${what} must be an object`);
+  const extra = Object.keys(v).filter((k) => !keys.includes(k));
+  if (extra.length) throw new Error(`${what} has an unknown field: ${extra.map((k) => JSON.stringify(k.slice(0, 40))).join(', ')}`);
+  return v;
+}
+const matching = (v: unknown, re: RegExp, what: string): string => {
+  if (typeof v !== 'string' || !re.test(v)) throw new Error(`${what} is not usable`);
+  return v;
+};
+
+const FLAGS: Record<Take, (v: unknown) => string[]> = {
+  sha: (v) => ['--sha', matching(v, sha, 'sha')],
+  pr: (v) => { if (!Number.isInteger(v) || (v as number) < 1 || (v as number) > 999_999_999) throw new Error('pr is not usable'); return ['--pr', String(v)]; },
+  image: (v) => ['--image', matching(v, digestImage, 'image (name it with its digest)')],
+  allowDelete: (v) => { if (v !== true) throw new Error('allowDelete can only be true'); return ['--allow-delete']; },
+  takeTurn: (v) => { if (v !== true) throw new Error('takeTurn can only be true'); return ['--take-turn']; },
+  wake: (v) => { const w = only(v, 'wake', ['url', 'agent', 'secret']); return ['--wake-url', matching(w.url, /^https:\/\/[A-Za-z0-9:/._-]{1,290}$/, 'wake.url'), '--wake-agent', matching(w.agent, /^[a-z0-9][a-z0-9-]{0,99}$/, 'wake.agent'), '--wake-secret', matching(w.secret, name, 'wake.secret')]; },
+  githubApp: (v) => {
+    const g = only(v, 'githubApp', ['appId', 'keySecret', 'installationId']);
+    return ['--github-app-id', matching(g.appId, /^[0-9]{1,20}$/, 'githubApp.appId'), '--github-key-secret', matching(g.keySecret, name, 'githubApp.keySecret'), ...(g.installationId === undefined ? [] : ['--github-installation-id', matching(g.installationId, /^[0-9]{1,20}$/, 'githubApp.installationId')])];
+  },
+};
+
+/** The request as the job will run it, or an error that says what is wrong. `repo` is the repository the job runs in. */
+export function readRequest(text: string | undefined, repo: string | undefined): ThanosRequest {
+  if (!text?.trim()) throw new Error('the request is empty');
+  if (text.length > MAX_REQUEST) throw new Error(`the request is longer than ${MAX_REQUEST} characters`);
+  let given: unknown;
+  try { given = JSON.parse(text); } catch { throw new Error('the request is not JSON'); }
+  const r = only(given, 'the request', ['action', 'product', 'records', ...Object.keys(FLAGS)]);
+  const action = typeof r.action === 'string' && Object.hasOwn(ACTIONS, r.action) ? ACTIONS[r.action]! : undefined;
+  if (!action) throw new Error(`action must be one of ${Object.keys(ACTIONS).join(', ')}`);
+  const product = matching(r.product, slug, 'product');
+  const takes = [...(action.needs ?? []), ...(action.takes ?? [])];
+  for (const k of Object.keys(FLAGS) as Take[]) {
+    if (r[k] !== undefined && !takes.includes(k)) throw new Error(`${r.action} does not take ${k}`);
+    if (r[k] === undefined && action.needs?.includes(k)) throw new Error(`${r.action} needs ${k}`);
+  }
+  const args = [...action.args, '--product', product, ...takes.filter((k) => r[k] !== undefined).flatMap((k) => FLAGS[k](r[k]))];
+  if (action.repo) args.push('--repo', matching(repo, /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, 'the repository of the job'));
+  if (action.real) args.push('--allow-real-cloud');
+
+  const records = only(r.records, 'records', ['environment', 'switch', 'infrastructure', 'deployment', 'previewSettings', 'cicdJob']);
+  const { record, errors } = validateEnvironment(isObject(records.environment) ? records.environment : {});
+  if (!record) throw new Error(`the environment record is not usable: ${errors.join('; ')}`);
+  if (record.product !== product) throw new Error('the environment record is of another product');
+  if (record.cloud === 'local') throw new Error('a CI job is for AWS and Google Cloud');
+  const s = only(records.switch, 'records.switch', ['thanos', 'deploy']);
+  if (typeof s.thanos !== 'string' || typeof s.deploy !== 'boolean') throw new Error('records.switch must say thanos and deploy');
+  for (const k of ['infrastructure', 'deployment', 'cicdJob'] as const) {
+    const v = records[k];
+    if (v === undefined) continue;
+    if (!isObject(v) || v.product !== product || v.environment !== record.environment || v.cloud !== record.cloud) throw new Error(`records.${k} is not about ${product}/${record.environment}`);
+  }
+  if (records.previewSettings !== undefined && !isObject(records.previewSettings)) throw new Error('records.previewSettings must be an object');
+  // The job signs in with its own short-lived identity. The reference in the record is for where Thanos himself runs.
+  return { action: r.action as string, product, args, records: { ...records, environment: { ...record, credentialRef: record.cloud === 'aws' ? 'aws-default' : 'gcp-default' } } as unknown as Records };
+}
+
+async function writeRecords(dir: string, { product, records: r }: ThanosRequest): Promise<void> {
+  const environment = r.environment.environment;
+  await writeEnvironment(dir, r.environment);
+  await writeJson(switchPath(dir, product), { product, ...r.switch });
+  if (r.infrastructure) await writeJson(infraPath(dir, product, environment), r.infrastructure);
+  if (r.deployment) await writeJson(deploymentPath(dir, product, environment), r.deployment);
+  if (r.previewSettings) await writeJson(previewSettingsPath(dir, product), r.previewSettings);
+  if (r.cicdJob) await writeJson(jobFile(dir, product), r.cicdJob);
+}
+
+const parsed = (text: string): unknown => { try { return JSON.parse(text); } catch { return undefined; } };
+
+/** Runs the request. What is known is in `out`/result.json even when the command fails; `collect` adds the records. */
+export async function runRequest(text: string | undefined, o: { repo?: string; stateDir: string; out: string; exec?: Exec }): Promise<number> {
+  mkdirSync(o.out, { recursive: true });
+  mkdirSync(o.stateDir, { recursive: true });
+  const save = (result: object) => writeFileSync(join(o.out, 'result.json'), JSON.stringify(result, null, 2) + '\n');
+  let request: ThanosRequest;
+  try { request = readRequest(text, o.repo); } catch (e) {
+    save({ ok: false, refused: true, reason: scrub((e as Error).message) });
+    return 2;
+  }
+  const about = { action: request.action, product: request.product, environment: request.records.environment.environment };
+  // In place before anything starts, so a job that is stopped halfway does not look finished.
+  save({ ok: false, ...about, reason: 'the job stopped before the command ended' });
+  await writeRecords(o.stateDir, request);
+  // Arguments go to the program as they are; there is no shell between.
+  const r = await (o.exec ?? run)(process.execPath, [CLI, ...request.args, '--state-dir', o.stateDir], { timeoutMs: 85 * 60_000 });
+  save({ ok: r.code === 0, ...about, exitCode: r.code, output: parsed(scrub(r.stdout)) ?? scrub(r.stdout).slice(-20_000), ...(r.code === 0 ? {} : { reason: scrub(r.stderr).trim().slice(-4_000) || 'the command failed and gave no reason' }) });
+  return r.code;
+}
+
+/** Adds the records as they are now, for Thanos to write to the portal. Also runs after a job that was stopped. */
+export async function collect(o: { stateDir: string; out: string }): Promise<void> {
+  const file = join(o.out, 'result.json');
+  const result = parsed(readFileSync(file, 'utf8')) as { product?: string; environment?: string };
+  if (!result?.product || !result.environment) return;
+  const [infrastructure, deployment] = [await readInfra(o.stateDir, result.product, result.environment), await readDeployment(o.stateDir, result.product, result.environment)];
+  let cicdJob: unknown;
+  try { cicdJob = parsed(readFileSync(jobFile(o.stateDir, result.product), 'utf8')); } catch { /* there is none */ }
+  writeFileSync(file, scrub(JSON.stringify({ ...result, records: { infrastructure: infrastructure ?? null, deployment: deployment ?? null, cicdJob: cicdJob ?? null } }, null, 2)) + '\n');
+}
