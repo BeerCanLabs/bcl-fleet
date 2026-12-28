@@ -205,7 +205,8 @@ On #145, run on December 21, 2026 at about 1:44 AM MST in the same way: with a s
    `triage` and `intent-map` (the intent map skill from `BeerCanLabs/intent-map`, not the fleet's `epic-map`; see "Archie and the
    intent map skill" below); Cody `board-ops`; Rev `review` and `tally`; Tessa `qa`, `qa-browser` and `qa-load`;
    Thanos `aws-deploy`, or `cloud-deploy` on a factory in GCP (see "Thanos's skill and GCP"). See "Each skill is
-   registered first" below. Adopting a skill may need a factory approval; the install reports that as an open step.
+   registered first" below. Every agent also adopts `rules`, which holds its rule sheet
+   ([RULE_OWNERS.md](../RULE_OWNERS.md#rule-sheets)). Adopting a skill may need a factory approval; the install reports that as an open step.
 5. **Plans each agent's GitHub App** (see below) and reports which apps, installations and Keymaster
    references are still missing. Creating an app and storing its key are setup steps; the install asks nothing
    about them.
@@ -303,7 +304,7 @@ catalog held them. Map demo d6, "Fleet skills register on a factory".
   `<id>_instructions`, gives the agent `fleet-skill.yaml` and the skill's `SKILL.md` or `README.md`; the tools that
   do the skill's work follow it.
   `skills/<id>/tests/` holds its tests, which `python -m unittest discover` runs, as the factory's skill check does.
-  This holds for `board-ops`, `epic-map`, `review`, `tally`, `qa`, `qa-browser`, `qa-load`, `aws-deploy` and
+  This holds for `board-ops`, `epic-map`, `review`, `tally`, `qa`, `qa-browser`, `qa-load`, `rules`, `aws-deploy` and
   `cloud-deploy`. The intent map skill stays the unchanged `BeerCanLabs/intent-map` repository in
   `skills/intent-map`; its package is built by `node scripts/pack-intent-map.mjs`, as before.
 - **The install registers each skill version the agents adopt, before it adopts it**, through the same intake as
