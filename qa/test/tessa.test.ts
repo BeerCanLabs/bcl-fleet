@@ -73,7 +73,7 @@ test('Flo sends a failing UI story back to Cody with the failing criterion liste
     assert.equal(outcome.decision.action, 'send-back-to-cody');
     if (outcome.decision.action === 'send-back-to-cody') {
       assert.deepEqual(outcome.decision.failing_criteria?.map((c) => c.id), ['AC1']);
-      assert.equal(outcome.decision.counts_toward_send_back_limit, null);
+      assert.equal(outcome.decision.failed_attempts, undefined, 'this local loop does not count; Flo\'s tool does');
     }
   } finally {
     await preview.close();

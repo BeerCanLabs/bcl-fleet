@@ -43,7 +43,7 @@ class TallyToolTest(unittest.TestCase):
         record = fleet_markers.parse_verdict(got["report"])
         self.assertEqual((record["outcome"], record["pr"], record["head_sha"]), ("send_back", 7, HEAD))
         self.assertEqual(votes(reviews=reviews([quoted], [], []), ballots=ballots(["m1"], "drop"))["outcome"], "approve")
-        self.assertEqual([votes(reviews=reviews([quoted], [], []), ballots=ballots(["m1"]), prior_send_backs=n)["outcome"] for n in (2, 3)], ["send_back", "close_rethink"])
+        self.assertEqual([votes(reviews=reviews([quoted], [], []), ballots=ballots(["m1"]), prior_send_backs=n)["outcome"] for n in (3, 4)], ["send_back", "close_rethink"])
 
     def test_the_opposite_of_the_last_round_is_an_open_question(self):
         asks = lambda change: reviews([finding(rule="auth", change=change)], [], [])
@@ -71,7 +71,7 @@ class TallyToolTest(unittest.TestCase):
         self.assertEqual(votes(**again)["outcome"], "send_back", "the same head is not fixed")
         fixed = votes(**{**again, "head_sha": "2" * 40})
         self.assertEqual((fixed["outcome"], fixed["send_backs"], fixed["late_blockers"]), ("approve", 1, []))
-        self.assertEqual(votes(reviews=late, **base, prior_send_backs=2)["outcome"], "send_back")
+        self.assertEqual(votes(reviews=late, **base, prior_send_backs=3)["outcome"], "send_back")
         done = votes(reviews=late, **base, accepted_late_blockers=[got["late_blockers"][0]["id"]])
         self.assertEqual((done["outcome"], done["send_backs"], done["late_blockers"][0]["open"]), ("approve", 0, False))
         record = fleet_markers.parse_verdict(done["report"])
@@ -83,17 +83,17 @@ class TallyToolTest(unittest.TestCase):
 
     def test_at_the_limit_the_jury_votes_on_a_late_blocker_and_only_a_kept_one_closes(self):
         late = [{"juror": "juror-1", "findings": [], "late_blockers": [finding("blocker", "drops the check", line=90)]}, *reviews([], [], [])[1:]]
-        limit = {"round": 4, "prior_send_backs": 3, "previous_kept": [], "prior_late_blockers": []}
-        listed = call("tally_merge_reviews", reviews=late, head_sha=HEAD, prior_send_backs=3)["voter_list"]
+        limit = {"round": 5, "prior_send_backs": 4, "previous_kept": [], "prior_late_blockers": []}
+        listed = call("tally_merge_reviews", reviews=late, head_sha=HEAD, prior_send_backs=4)["voter_list"]
         self.assertEqual([(m["line"], "raised_by" in m, "late" in m) for m in listed], [(90, False, False)])
-        self.assertEqual(call("tally_merge_reviews", reviews=late, head_sha=HEAD, prior_send_backs=2)["voter_list"], [])
+        self.assertEqual(call("tally_merge_reviews", reviews=late, head_sha=HEAD, prior_send_backs=3)["voter_list"], [])
         fid = listed[0]["id"]
         kept = votes(reviews=late, **limit, ballots=ballots([fid]))
-        self.assertEqual((kept["outcome"], kept["send_backs"]), ("close_rethink", 3))
+        self.assertEqual((kept["outcome"], kept["send_backs"]), ("close_rethink", 5))
         lost = votes(reviews=late, **limit, ballots=ballots([fid], "drop"))
         self.assertEqual((lost["outcome"], lost["late_blockers"][0]["open"], lost["late_blockers"][0]["dropped"]), ("approve", False, True))
         self.assertEqual(fleet_markers.parse_verdict(lost["report"])["dropped_late_blocker_ids"], [fid])
-        again = votes(**{**limit, "round": 5, "prior_late_blockers": lost["late_blockers"]}, reviews=late)
+        again = votes(**{**limit, "round": 6, "prior_late_blockers": lost["late_blockers"]}, reviews=late)
         self.assertEqual(again["outcome"], "approve", "settled for this head without another vote")
         self.assertEqual(votes(reviews=late, **limit)["outcome"], "review_error", "no vote, no decision")
         self.assertEqual(votes(reviews=late, **limit, ballots=ballots(["m1"]))["error"], "input_invalid")
@@ -121,7 +121,7 @@ class TallyToolTest(unittest.TestCase):
         self.assertEqual((record["epic"], record["outcome"], record["text_sha256"]), (40, "send_back", got["text_sha256"]))
         self.assertIsNone(fleet_markers.parse_verdict(got["report"]), "an epic record never passes for a pull request's")
         self.assertEqual(epic(reviews=reviews([], [], []))["outcome"], "pass_to_approval")
-        self.assertEqual(epic(reviews=reviews([on("Scope")], [], []), ballots=ballots(["m1"]), prior_send_backs=3)["outcome"], "needs_human")
+        self.assertEqual(epic(reviews=reviews([on("Scope")], [], []), ballots=ballots(["m1"]), prior_send_backs=4)["outcome"], "needs_human")
         self.assertEqual(fleet_markers.parse_epic_verdict(epic(reviews=reviews([], []))["report"])["outcome"], "review_error")
         for bad in ({"reviews": reviews([on("Budget")], [], [])}, {"reviews": reviews([finding()], [], [])}, {"reviews": reviews([], [], []), "epic_text": " "}, {"reviews": reviews([], [], []), "epic": 0}, {"reviews": reviews([], [], []), "epic_text": "\ud800"}):
             self.assertEqual(epic(**bad)["error"], "input_invalid", bad)

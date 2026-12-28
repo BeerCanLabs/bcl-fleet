@@ -129,13 +129,30 @@ test('Flo asks once per text, hands send-back to Archie, and holds after the sen
   assert.equal(third.decision.action, 'send_back');
   const rewritten2 = planted.replace('customers are happier', 'customers are happier yet');
   const fourth = await handleEpicReview(third.state, { ...input, epic_text: rewritten2, ready_for_review: readinessForReview(rewritten2).ready }, epicSandboxRuntime());
-  // Three send-backs are allowed (review.max_retry_loops, process/tunables.md); the next kept bug holds the epic.
+  // The fifth failed attempt holds the epic (review.max_retry_loops, process/tunables.md).
   assert.equal(fourth.decision.action, 'send_back');
   assert.equal(fourth.state.send_backs, 3);
   const rewritten3 = planted.replace('customers are happier', 'customers are happier now');
-  const fifth = await handleEpicReview(fourth.state, { ...input, epic_text: rewritten3, ready_for_review: readinessForReview(rewritten3).ready }, epicSandboxRuntime());
+  const nearly = await handleEpicReview(fourth.state, { ...input, epic_text: rewritten3, ready_for_review: readinessForReview(rewritten3).ready }, epicSandboxRuntime());
+  assert.deepEqual([nearly.decision.action, nearly.state.send_backs], ['send_back', 4]);
+  const rewritten4 = planted.replace('customers are happier', 'customers are happier again');
+  const fifth = await handleEpicReview(nearly.state, { ...input, epic_text: rewritten4, ready_for_review: readinessForReview(rewritten4).ready }, epicSandboxRuntime());
   assert.equal(fifth.decision.action, 'needs_human');
   assert.equal(fifth.state.held_for_human, true);
+});
+
+test('juror errors count toward the epic\'s limit too, so an epic review always ends', async () => {
+  const epic_text = plantedEpic();
+  const broken = { ...epicSandboxRuntime(), review: async () => ({ findings: 'none' }) };
+  let state = emptyEpicFlow(40);
+  const seen: string[] = [];
+  for (let i = 0; i < DEFAULT_REVIEW_CONFIG.max_retry_loops; i++) {
+    const next = await handleEpicReview(state, { repo: 'sandbox/epic', epic: 40, epic_text, map_text: '', ready_for_review: true, config: DEFAULT_REVIEW_CONFIG, config_version: 1 }, broken);
+    state = next.state;
+    seen.push(`${next.decision.action}:${state.send_backs}`);
+  }
+  assert.deepEqual(seen, ['review_error:1', 'review_error:2', 'review_error:3', 'review_error:4', 'needs_human:5']);
+  assert.match(state.last_result?.report ?? '', /The epic is held for a person: it reached the limit of failed attempts\./);
 });
 
 test('process docs describe the epic two-pass review before team approval', async () => {

@@ -26,7 +26,7 @@ JUROR = re.compile(r"juror-[1-5]")
 VOTER = re.compile(r"voter-[1-5]")
 STATUSES = ("ok", "replaced", "timeout", "invalid", "failed")
 #: Code defaults of process/tunables.md; the agent passes the product's resolved values.
-DEFAULTS = {"juror_count": 3, "max_retry_loops": 3, "keep_threshold": {"blocker": 1, "bug": 2}}
+DEFAULTS = {"juror_count": 3, "max_retry_loops": 5, "keep_threshold": {"blocker": 1, "bug": 2}}
 
 
 class InputError(ValueError):
@@ -112,7 +112,7 @@ def _merge_reviews(arguments: dict) -> dict:
     merged = merge(reviews, arguments.get("groups"))
     late = []
     if late_needs_vote(_config(arguments.get("config")), _int(arguments.get("prior_send_backs", 0), "prior_send_backs", 0)):
-        # At the round limit the late blockers are on the same ballot, so only the jury can close the pull request.
+        # On the last attempt the late blockers are on the same ballot, so only the jury can close the pull request.
         # Without a head it is an epic round, where late blockers are never voted on.
         prior, accepted = _late(arguments, 1)
         if is_sha(arguments.get("head_sha")):
@@ -186,7 +186,7 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
 
     def answer(outcome: str, kind: str, send_backs: int, merged=(), ballots=(), kept=(), questions=(), reason=None) -> dict:
         brief = lambda items: [{k: m[k] for k in ("id", "severity", "file", "line", "section", "rule", "change", "safe_placeholder", "open_question", "raised_by", "kept_by") if k in m} | ({"suggested_fix": m["suggested_fix"]} if "rule" in m and "change" not in m and "suggested_fix" in m else {}) for m in items]
-        done = {**head, "outcome": outcome, "kind": kind, "send_backs": send_backs}
+        done = {**head, "outcome": outcome, "kind": kind, "send_backs": send_backs, "max_retry_loops": config["max_retry_loops"]}
         why = {"reason": reason} if reason else {}
         if late is None:
             text = write(done, reviews, list(merged), list(ballots), reason)
@@ -195,7 +195,7 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
         carried = carried_questions(earlier[1], list(merged))
         # One that the tally made an owner question is on that list instead, and holds nothing (process/review-loop.md).
         questioned = {m["id"] for m in merged if m.get("late") and "open_question" in m}
-        # Voted on and not kept: only a full vote at the round limit can do that.
+        # Voted on and not kept: only a full vote on the last attempt can do that.
         need = max(1, min(config["keep_threshold"]["blocker"], len(ballots)))
         lost = {m["id"] for m in merged if m.get("late") and len(m["kept_by"]) < need} if outcome != "review_error" and late_needs_vote(config, prior) else set()
         shown = [{**f, "open": False, "dropped": True} if f["id"] in lost else f for f in every_late if f["id"] not in questioned]
@@ -206,7 +206,7 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
 
     count = config["juror_count"]
     if sum(r["status"] in ("ok", "replaced") for r in reviews) != count or len(reviews) != count:
-        return answer("review_error", "error", prior, reason=f"the round needs {count} usable juror reviews")
+        return answer("review_error", "error", prior + (1 if reviews else 0), reason=f"the round needs {count} usable juror reviews")
     sent_back = late_as_kept(every_late)
     if not any(r["findings"] for r in reviews):
         if not sent_back:
@@ -222,7 +222,7 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
         status = b.get("status", "ok")
         ballots.append({"voter": b["voter"], "status": status, "votes": parse_ballot(b, ids) if status in ("ok", "replaced") else []})
     if sum(b["status"] in ("ok", "replaced") for b in ballots) != count or len(ballots) != count:
-        return answer("review_error", "error", prior, merged, ballots, reason=f"the round needs {count} usable ballots")
+        return answer("review_error", "error", prior + 1, merged, ballots, reason=f"the round needs {count} usable ballots")
     merged = [*merged, *sent_back]
     result = tally(merged, ballots, config, prior, *earlier)
     return answer(result["outcome"], "tally", result["send_backs"], merged, ballots, result["kept"], result["open_questions"])
@@ -276,6 +276,7 @@ BALLOTS = {
     },
 }
 CONFIG = {"type": "object", "description": "The product's resolved review settings: juror_count, max_retry_loops, keep_threshold {blocker, bug}."}
+PRIOR = {"type": "integer", "minimum": 0, "description": "The story's failed attempts so far, of every kind: failed_attempts from review_attempts. For an epic, send_backs of its last round."}
 
 
 def tools() -> list[dict]:
@@ -288,9 +289,9 @@ def tools() -> list[dict]:
         },
         {
             "name": "tally_merge_reviews",
-            "description": "Merges the pass 1 juror reviews into one list without adding or dropping a finding. Give the returned voter_list to the pass 2 voters: it names no juror. For a pull request also give head_sha, prior_send_backs, prior_late_blockers, accepted_late_blockers and config: at the round limit the list also holds the late blockers, and it can then hold some when no juror found anything else.",
+            "description": "Merges the pass 1 juror reviews into one list without adding or dropping a finding. Give the returned voter_list to the pass 2 voters: it names no juror. For a pull request also give head_sha, prior_send_backs, prior_late_blockers, accepted_late_blockers and config: on the last attempt the list also holds the late blockers, and it can then hold some when no juror found anything else.",
             "parameters": {"type": "object", "properties": {"reviews": REVIEWS, "groups": GROUPS, "changed_files": {"type": "array", "items": {"type": "string"}},
-                                                                 "head_sha": {"type": "string"}, "prior_send_backs": {"type": "integer", "minimum": 0}, "prior_late_blockers": {"type": "array", "items": {"type": "object"}},
+                                                                 "head_sha": {"type": "string"}, "prior_send_backs": PRIOR, "prior_late_blockers": {"type": "array", "items": {"type": "object"}},
                                                                  "accepted_late_blockers": {"type": "array", "items": {"type": "string"}}, "config": CONFIG}, "required": ["reviews"]},
             "handler": lambda a, c: _answer(_merge_reviews, a),
         },
@@ -304,7 +305,7 @@ def tools() -> list[dict]:
                     "head_sha": {"type": "string"},
                     "round": {"type": "integer", "minimum": 1},
                     "config_version": {"type": "integer", "minimum": 0},
-                    "prior_send_backs": {"type": "integer", "minimum": 0},
+                    "prior_send_backs": PRIOR,
                     "reviews": REVIEWS,
                     "groups": GROUPS,
                     "changed_files": {"type": "array", "items": {"type": "string"}},
@@ -329,7 +330,7 @@ def tools() -> list[dict]:
                     "epic_text": {"type": "string", "description": "The exact epic text the jurors reviewed."},
                     "round": {"type": "integer", "minimum": 1},
                     "config_version": {"type": "integer", "minimum": 0},
-                    "prior_send_backs": {"type": "integer", "minimum": 0},
+                    "prior_send_backs": PRIOR,
                     "reviews": REVIEWS,
                     "groups": GROUPS,
                     "ballots": BALLOTS,

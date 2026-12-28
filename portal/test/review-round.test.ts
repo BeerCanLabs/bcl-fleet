@@ -25,7 +25,7 @@ test('changing juror count, juror model tier, or retry loop count is used by the
   const first = await startReviewRound(resolver, 'widget-shop', diff, 1);
   assert.equal(first.juror_count, 3);
   assert.equal(first.juror_model_tier, 'economy');
-  assert.equal(first.max_retry_loops, 3);
+  assert.equal(first.max_retry_loops, 5);
   assert.equal(first.config_version, 0);
 
   const v1 = await store.put('widget-shop', {
