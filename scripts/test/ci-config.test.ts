@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -124,4 +124,41 @@ test('the secret scan passes a clean repository and fails on a value in the hist
 test('the portal image is built from an allow list', () => {
   const rules = read('portal/Dockerfile.dockerignore').split('\n').filter((l) => l && !l.startsWith('#'));
   assert.equal(rules[0], '*');
+});
+
+test('the end of a build log names each failed test with the first line of its error', async () => {
+  const { failures } = await import('../ci/test.mjs' as string) as { failures(job: { kind: string }, out: string): Array<{ name: string; error: string }> };
+  const dir = mkdtempSync(join(tmpdir(), 'ci-failures-'));
+  try {
+    writeFileSync(join(dir, 'a.test.mjs'), `import { test } from 'node:test'; import assert from 'node:assert/strict';
+test('fine', () => {});
+test('one line', () => { throw new Error('the port is taken'); });
+test('many lines', () => assert.deepEqual([1], [2], undefined));
+test('outer', async (t) => { await t.test('inner', () => { throw new Error('deep'); }); });`);
+    const env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
+    const node = spawnSync(process.execPath, ['--test', '--test-reporter=tap', join(dir, 'a.test.mjs')], { encoding: 'utf8', env });
+    assert.deepEqual(failures({ kind: 'node' }, node.stdout), [
+      { name: 'one line', error: 'the port is taken' }, { name: 'many lines', error: 'Expected values to be strictly deep-equal:' }, { name: 'inner', error: 'deep' },
+    ]);
+    writeFileSync(join(dir, 'test_a.py'), `import unittest
+class T(unittest.TestCase):
+    def test_no(self): self.assertEqual(1, 2)
+    def test_doc(self):
+        """Says what it checks."""
+        self.fail('documented')
+    def test_boom(self): raise ValueError("bad\\nmore")
+`);
+    const python = spawnSync('python3', ['-B', '-m', 'unittest', 'discover', '-s', dir], { encoding: 'utf8' });
+    assert.deepEqual(failures({ kind: 'python' }, python.stdout + python.stderr).map((f) => f.error), ['ValueError: bad', 'AssertionError: documented', 'AssertionError: 1 != 2']);
+    for (const [name, text, error] of [['crash', "import './missing.mjs';", /Cannot find module/], ['exit', 'process.exit(3);', /^test failed \(exitCode 3\)$/]] as const) {
+      writeFileSync(join(dir, `${name}.test.mjs`), text);
+      const run = spawnSync(process.execPath, ['--test', '--test-reporter=tap', join(dir, `${name}.test.mjs`)], { encoding: 'utf8', env });
+      assert.match(failures({ kind: 'node' }, run.stdout)[0]!.error, error);
+    }
+    // Started through a symlink, the script still runs.
+    symlinkSync(root, join(dir, 'link'));
+    assert.match(spawnSync(process.execPath, [join(dir, 'link/scripts/ci/test.mjs'), '--list', 'ci'], { encoding: 'utf8' }).stdout, /ci-config\.test\.ts/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  assert.deepEqual(failures({ kind: 'typecheck' }, 'src/a.ts(1,1): error TS1: no\n  detail\n\n'), [{ name: 'type error', error: 'src/a.ts(1,1): error TS1: no' }]);
+  assert.deepEqual(failures({ kind: 'node' }, 'no result after 600s; stopped\n'), [{ name: '(no failed test was reported)', error: 'no result after 600s; stopped' }]);
 });

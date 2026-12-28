@@ -7,22 +7,11 @@ import { mkdtempSync, readFileSync, writeFileSync, existsSync, chmodSync, mkdirS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createServer } from 'node:net';
+import { freePort } from './helpers/free-port.ts';
+import { runNode } from './helpers/run-command.ts';
 
 const serverTs = fileURLToPath(new URL('../src/server.ts', import.meta.url));
 const prd = readFileSync(new URL('../../docs/ga-test-product/PRD.md', import.meta.url), 'utf8').replace('product: pantry-list\n', 'product: pantry-list\nrepo: acme/pantry\n');
-
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const s = createServer();
-    s.listen(0, '127.0.0.1', () => {
-      const a = s.address();
-      const port = typeof a === 'object' && a ? a.port : 0;
-      s.close(() => resolve(port));
-    });
-    s.on('error', reject);
-  });
-}
 
 async function startPortal(dataDir: string): Promise<{ base: string; child: ChildProcess }> {
   const port = await freePort();
@@ -229,8 +218,7 @@ test('the grooming command-line tool still keeps and reads a product with --data
   const teamFile = join(dataDir, 'team.yaml');
   writeFileSync(teamFile, '- id: pat.po\n  role: product\n');
   const cli = fileURLToPath(new URL('../src/grooming/cli.ts', import.meta.url));
-  const { spawnSync } = await import('node:child_process');
-  const run = spawnSync(process.execPath, [cli, 'propose', prdFile, '--product', 'widget-shop', '--team', teamFile, '--data', dataDir], { encoding: 'utf8', timeout: 30000 });
+  const run = await runNode([cli, 'propose', prdFile, '--product', 'widget-shop', '--team', teamFile, '--data', dataDir]);
   assert.equal(run.status, 0, run.stderr);
   assert.ok(existsSync(join(dataDir, 'grooming', 'widget-shop.json')));
   assert.ok(!existsSync(join(dataDir, 'approvals.json')), 'the command-line tool does not write approvals.json');
