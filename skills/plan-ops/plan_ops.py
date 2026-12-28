@@ -13,7 +13,7 @@ import epic_maps
 import issue_text
 from fleet_github import GateReadError, answer, is_dry, read_file, segment
 from fleet_markers import is_int
-from fleet_issues import checked, digest, read_issue, save
+from fleet_issues import checked, digest, labels_of, read_issue, save
 
 HERE = Path(__file__).resolve().parent
 SKILL_ID = "plan-ops"
@@ -63,8 +63,22 @@ def _key(value) -> str:
     return value
 
 
-def _save_epic(repo, key, title, said, replaces=None) -> dict:
-    return save(checked(repo, 1)[0], "epic", "fleet-epic", {"key": _key(key)}, title, said, replaces)
+def _save_epic(repo, key, title, said, replaces=None, product=None, map_id=None) -> dict:
+    repo, ids = checked(repo, 1)[0], epic_maps.portal_ids(product, map_id)
+    if (ids is None) == (key is None):
+        raise GateReadError("input_invalid", "give either key, or product_id and map for the epic of a map from the Product Portal")
+    if ids is None:
+        return save(repo, "epic", "fleet-epic", {"key": _key(key)}, title, said, replaces)
+    # A changed map of an epic gets an id of its own in the portal. The epic's id on the map stays, so it finds the issue that is there.
+    epic = epic_maps.approved_map(ids).get("epic")
+    epic = epic if isinstance(epic, dict) else {}
+    if not isinstance(epic.get("id"), str) or not epic["id"]:
+        raise GateReadError("map_invalid", f"the map {map_id} does not say which epic it is of (epic.id)")
+
+    def may_create():
+        if is_int(epic.get("number")) and epic["number"] > 0 and "epic" in labels_of(read_issue(repo, int(epic["number"]))):
+            raise GateReadError("epic_known", f"the map {map_id} is of the epic {repo}#{int(epic['number'])}, which is there already. Give Flo that number; no epic is made.")
+    return save(repo, "epic", "fleet-epic", {"product": product, "epic": epic["id"]}, title, said, replaces, may_create=may_create)
 
 
 def _save_story(repo, epic, key, title, said, replaces=None, product=None, map_id=None) -> dict:
@@ -134,9 +148,9 @@ def tools() -> list[dict]:
         },
         {
             "name": "plan_ops_save_epic",
-            "description": "Makes an epic issue, or changes the text of the one with this key. The same key never makes a second epic.",
-            "parameters": {"type": "object", "properties": {"repo": repo, "key": {"type": "string", "description": "A short name for this epic that stays the same."}, **texts, **dry}, "required": ["repo", "key", "title", "text"]},
-            "handler": _tool(_save_epic, "repo", "key", "title", "text", "replaces_sha256"),
+            "description": "Makes an epic issue, or changes the text of the one that is there. The same key never makes a second epic. For a map approved in the Product Portal give product_id and map instead of key: every map of the same epic, a changed one too, finds the same issue.",
+            "parameters": {"type": "object", "properties": {"repo": repo, "key": {"type": "string", "description": "A short name for this epic that stays the same. Leave it out with product_id and map."}, "product_id": {"type": "string", "description": "The product's id in the portal, with map."}, "map": {"type": "string", "description": "The map's id there, for example epic-3."}, **texts, **dry}, "required": ["repo", "title", "text"]},
+            "handler": _tool(_save_epic, "repo", "key", "title", "text", "replaces_sha256", "product_id", "map"),
         },
         {
             "name": "plan_ops_hand_over_map",
