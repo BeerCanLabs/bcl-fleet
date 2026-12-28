@@ -6,6 +6,7 @@ import { writeDataFileSync } from '../data-folder-write.ts';
 import { join } from 'node:path';
 import { sameRun } from '../fleet/run-watch.ts';
 import type { ArchieRunRecord } from './factory-archie.ts';
+import { parseDataFile } from '../kept-file.ts';
 
 export class ArchieRunStore {
   private runs = new Map<string, ArchieRunRecord>();
@@ -18,7 +19,7 @@ export class ArchieRunStore {
     const path = this.file();
     if (!path) return;
     try {
-      const snap = JSON.parse(readFileSync(path, 'utf8')) as { runs?: ArchieRunRecord[] };
+      const snap = parseDataFile(readFileSync(path, 'utf8'), path) as { runs?: ArchieRunRecord[] };
       for (const run of snap.runs ?? []) this.runs.set(run.sessionId, run);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
