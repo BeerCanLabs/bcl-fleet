@@ -2,8 +2,10 @@ import json
 import re
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import epic_maps
+import fleet_portal
 import plan_ops
 from fleet_issues import digest
 from fleet_markers import format_marker
@@ -56,6 +58,25 @@ class PlanOpsTest(unittest.TestCase):
         show()
         self.assertEqual(call(hub, "plan_ops_save_story", **{**STORY, "key": "tax"})["error"], "epic_unapproved", "and came before this one was shown")
         self.assertTrue(call(hub, "plan_ops_save_story", **{**STORY, "text": "fixed"}, replaces_sha256=got["text_sha256"])["changed"], "one that is there may be fixed while a new map waits")
+
+    def test_for_a_map_in_the_portal_the_approval_there_counts(self):
+        yes = {"productId": "shop", "map": "epic-3", "approved": True, "revision": 2, "epicNumber": None}
+        given, asked = {**STORY, "product_id": "shop", "map": "epic-3"}, []
+        for answer, number in (((200, yes), 41), ((200, {**yes, "epicNumber": EPIC}), 41), ((200, {**yes, "epicNumber": 7}), None), ((200, {**yes, "approved": False, "reason": "a newer revision"}), None),
+                               ((200, {**yes, "map": "epic-4"}), None), ((200, {**yes, "approved": "true"}), None), ((200, []), None), ((404, {}), None), ((500, yes), None)):
+            hub = Hub(ARCHIE)
+            with mock.patch.object(fleet_portal, "call", lambda method, path: asked.append((method, path)) or answer):  # noqa: B023
+                got = call(hub, "plan_ops_save_story", **given)
+            self.assertEqual((got.get("number"), got.get("error")), (number, None if number else "epic_unapproved"), answer)
+        self.assertEqual(set(asked), {("GET", "/api/products/shop/map-approvals/epic-3")})
+
+        def away(method, path):
+            raise fleet_portal.PortalError("portal_unreachable", "away")
+        hub.label(EPIC, "epic-map:approved", PO)
+        with mock.patch.object(fleet_portal, "call", away):
+            self.assertEqual((call(hub, "plan_ops_save_story", **given)["error"], hub.writes), ("portal_unreachable", []), "the label does not stand in for it")
+        for bad in ({"map": None}, {"product_id": None}, {"map": "../x"}, {"product_id": "a/b"}):
+            self.assertEqual(call(hub, "plan_ops_save_story", **{**given, **bad})["error"], "input_invalid")
 
     def test_a_map_is_handed_over_once_and_only_when_it_is_right(self):
         hub = Hub(ARCHIE)

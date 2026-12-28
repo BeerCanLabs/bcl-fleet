@@ -10,6 +10,7 @@ import secrets
 from pathlib import Path
 
 import epic_maps
+import fleet_portal
 import issue_text
 from fleet_github import GateReadError, answer, is_dry, read_file, segment
 from fleet_markers import is_int
@@ -20,6 +21,7 @@ SKILL_ID = "plan-ops"
 DOC_FILES = ("fleet-skill.yaml", "SKILL.md", "README.md")
 KEY = re.compile(r"[a-z0-9][a-z0-9-]{0,48}")
 MAX_PART = 15_000
+PORTAL_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 
 
 def instructions(arguments: dict, context: dict) -> str:
@@ -55,10 +57,30 @@ def _save_epic(repo, key, title, said, replaces=None) -> dict:
     return save(checked(repo, 1)[0], "epic", "fleet-epic", {"key": _key(key)}, title, said, replaces)
 
 
-def _save_story(repo, epic, key, title, said, replaces=None) -> dict:
+def _approved_in_portal(product: str, map_id: str, epic: int) -> None:
+    """Raises unless the team approved this map in the Product Portal, as it is there now. Every doubt is a no."""
+    no = lambda why: GateReadError("epic_unapproved", f"the Product Portal does not say that the map {map_id} is approved: {why}. It gets no stories yet")  # noqa: E731
+    try:
+        status, got = fleet_portal.call("GET", f"/api/products/{product}/map-approvals/{map_id}")
+    except fleet_portal.PortalError as err:
+        raise GateReadError(err.error, err.reason) from None
+    got = got if isinstance(got, dict) else {}
+    if status != 200:
+        raise no(f"it answered {status}")
+    if got.get("approved") is not True or got.get("map") != map_id or got.get("productId") != product:
+        raise no(str(got.get("reason") or "nobody approved it")[:300])
+    if got.get("epicNumber") not in (None, epic):
+        raise no(f"it is the map of epic #{got['epicNumber']}, not of #{epic}")
+
+
+def _save_story(repo, epic, key, title, said, replaces=None, product=None, map_id=None) -> dict:
     repo, epic = checked(repo, epic)
+    if (product is None) != (map_id is None) or not all(v is None or (isinstance(v, str) and PORTAL_ID.fullmatch(v)) for v in (product, map_id)):
+        raise GateReadError("input_invalid", "product_id and map are given together: the product's id and the map's id in the portal")
 
     def may_create():
+        if map_id is not None:
+            return _approved_in_portal(product, map_id, epic)
         there = epic_maps.map_file(repo, epic, epic_maps.default_branch(repo))
         if not epic_maps.approved(repo, epic, there and there[1]):
             raise GateReadError("epic_unapproved", f"a person of the product team has not approved the current map of {repo}#{epic} (label {epic_maps.APPROVED}, given after Flo showed it), so it gets no stories yet")
@@ -117,8 +139,8 @@ def tools() -> list[dict]:
         },
         {
             "name": "plan_ops_save_story",
-            "description": "Makes one story issue of an epic, or changes the text of the one with this key. It makes a new one only when a person of the product team has approved the epic's map.",
-            "parameters": {"type": "object", "properties": {"repo": repo, "epic": epic, "key": {"type": "string", "description": "A short name for this story within the epic that stays the same."}, **texts, **dry}, "required": ["repo", "epic", "key", "title", "text"]},
-            "handler": _tool(_save_story, "repo", "epic", "key", "title", "text", "replaces_sha256"),
+            "description": "Makes one story issue of an epic, or changes the text of the one with this key. It makes a new one only when the product team has approved the epic's map: in the Product Portal for a map that is there (give product_id and map), else with the label epic-map:approved.",
+            "parameters": {"type": "object", "properties": {"repo": repo, "epic": epic, "key": {"type": "string", "description": "A short name for this story within the epic that stays the same."}, "product_id": {"type": "string", "description": "The product's id in the portal, with map."}, "map": {"type": "string", "description": "The id of the epic's map in the portal, for example epic-3, as Flo gives it."}, **texts, **dry}, "required": ["repo", "epic", "key", "title", "text"]},
+            "handler": _tool(_save_story, "repo", "epic", "key", "title", "text", "replaces_sha256", "product_id", "map"),
         },
     ]
