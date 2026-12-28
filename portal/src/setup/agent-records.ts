@@ -101,7 +101,7 @@ export class AgentRecords {
   }
 
   async tessaSetup(given: unknown): Promise<Answer> {
-    return this.kept(TESSA_SETUP, given, tessaSetupPath(this.stateDir));
+    return this.changes.run(() => this.kept(TESSA_SETUP, given, tessaSetupPath(this.stateDir)));
   }
 
   private async kept(check: Check, given: unknown, file: string): Promise<Answer> {

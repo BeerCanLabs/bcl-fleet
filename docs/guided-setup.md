@@ -273,6 +273,14 @@ The readiness list has "A failed deploy starts Thanos". It is read from the fact
 webhook is set and its secret is stored. While the secret is missing it lists the steps, which are on the factory and in the
 product's cloud; the portal never takes the value. When the webhook is not set, it says who sets it.
 
+### Setup shows whether stories run at the same time
+
+The readiness list has "Stories run at the same time" on a factory with teams: ready when the policies of Cody, Rev and Tessa name
+a team ([it/install-path.md](it/install-path.md), "Stories at the same time"). When one does not, it says which, and that a factory
+admin runs `factory fleet upgrade`. When the factory has chat channels that belong to a team, it says that instead, because an upgrade
+would not change it. On a factory without teams, or while one of the three is
+missing there, the item is not shown.
+
 ### Setup shows each juror's model and price
 
 The readiness list has the item **Review jurors** (`jurors` in `GET /portal-api/guided-setup`, fleet admin only, on a

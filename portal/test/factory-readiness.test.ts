@@ -30,6 +30,10 @@ interface Opts {
   revPolicyStatus?: number;
   /** GET /agents/:id/action-grants by agent; a factory without approved actions answers 404. A number is a status. */
   actionGrants?: Record<string, unknown>;
+  /** Teams in the policies, by agent. Absent: a factory without teams. A number: how the list of teams answers. */
+  teams?: Record<string, string[]>;
+  teamsStatus?: number;
+  teamList?: unknown[];
   models?: Record<string, { status?: number; currentModel?: string | null; policyModel?: string; allowed?: string[] }>;
 }
 
@@ -96,9 +100,11 @@ async function fakeFactory(opts: Opts = {}) {
     if (m && req.method === 'GET') {
       const id = decodeURIComponent(m[1]!);
       const o = opts.models?.[id];
+      if (opts.teams?.[id]) return json(200, { teams: opts.teams[id] });
       if (id === `${company}-rev`) return json(opts.revPolicyStatus ?? 200, opts.revPolicy ?? { subagents: [`${company}-juror`], env: { SDLC_JUROR_ID: `${company}-juror` }, ...(o?.policyModel ? { currentModel: o.policyModel } : {}) });
       return json(200, o?.policyModel ? { currentModel: o.policyModel } : {});
     }
+    if (url.pathname === '/api/v1/teams' && opts.teams) return json(opts.teamsStatus ?? 200, { teams: opts.teamList ?? [] });
     m = /^\/api\/v1\/agents\/([^/]+)\/action-grants$/.exec(url.pathname);
     const grants = m && req.method === 'GET' ? opts.actionGrants?.[decodeURIComponent(m[1]!)] : undefined;
     if (grants !== undefined) return typeof grants === 'number' ? json(grants, { error: 'refused' }) : json(200, grants);
@@ -365,6 +371,23 @@ test('the setup data says whether a failed deploy can start Thanos', async () =>
     assert.equal(item.state, 'not-checked', item.detail);
     assert.match(item.detail, /the settings of acme-thanos could not be read from the factory/);
   }, { PORTAL_FLEET_COMPANY: 'acme' });
+});
+
+test('the setup data says when stories cannot run at the same time; on a factory without teams it says nothing', async () => {
+  const of = (...ids: string[]) => Object.fromEntries(ids.map((id) => [id, ['acme-fleet']]));
+  await run({ teams: of('acme-cody', 'acme-rev', 'acme-tessa') }, (r) => assert.equal(r.items['side-by-side']!.state, 'ready', r.items['side-by-side']!.detail));
+  for (const teamsStatus of [200, 403]) {
+    await run({ teams: of('acme-rev', 'acme-tessa'), teamsStatus }, (r) => {
+      assert.equal(r.items['side-by-side']!.state, 'not-ready');
+      assert.match(r.items['side-by-side']!.detail, /^Not ready: acme-cody does one job at a time\. A factory admin runs factory fleet upgrade, which sets it\. .*Nothing else changes\.$/);
+    });
+  }
+  await run({ teams: { 'acme-rev': ['x'] }, teamList: [{ id: 'payments', channels: ['discord:1'] }] }, (r) => {
+    assert.equal(r.items['side-by-side']!.state, 'not-ready');
+    assert.match(r.items['side-by-side']!.detail, /chat channels that belong to a team \(payments\), and there acme-cody, acme-tessa would no longer answer/);
+    assert.doesNotMatch(r.items['side-by-side']!.detail, /runs factory fleet upgrade/, 'an upgrade would not change it');
+  });
+  await run({}, (r) => assert.equal(r.items['side-by-side'], undefined));
 });
 
 test('the setup data has each juror\'s model and price, and says when Rev may not start them', async () => {

@@ -13,6 +13,7 @@ import { checkAdmitAgents, factoryRelease, httpTransport, listChatSurfaces, read
 import { fleetSkillPackage, packageContentHash } from './skill-package.ts';
 import { checkFinley, findEarlierAgents, renderEarlier, renderFinley, type FinleyCheck } from './setup-checks.ts';
 import { agentTriggers, renderAgentTriggers } from './agent-triggers.ts';
+import { renderSideBySide, sideBySide } from './side-by-side.ts';
 import { companyOf } from '../../fleet/company.ts';
 import { factoryCliKeychainKey, factoryCliSavedKey, savedSessionStored, savedSignInCandidates } from '../../fleet/auth.ts';
 import { agentId, planFleet, renderPlan, selectedRoles } from './plan.ts';
@@ -407,6 +408,8 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
     const earlier = await findEarlierAgents(transport, answers.company);
     const triggers = await agentTriggers({ transport, definition, company: answers.company, write: false });
     report.agentTriggers = triggers;
+    const together = await sideBySide({ transport, definition, company: answers.company, write: false });
+    report.sideBySide = together;
     report.setup = { finley };
     report.cloud = cloud;
     report.thanosCloudCredentials = thanosCreds;
@@ -419,6 +422,7 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
         renderThanosSkill(cloud.cloud).trimEnd(),
         renderThanosCloudCredentials(thanosCreds).trimEnd(),
         renderAgentTriggers(triggers).trimEnd(),
+        renderSideBySide(together).trimEnd(),
         ...fails,
         renderEarlier(earlier).trimEnd(),
         renderFinley(finley).trimEnd(),
@@ -426,7 +430,7 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
       ].filter(Boolean).join('\n'));
       ctx.oneCommand.onResult?.({ code: plan.summary.blocked ? EXIT.check : EXIT.ok, company: answers.company });
     } else if (!o.json) {
-      out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud)}${renderThanosCloudCredentials(thanosCreds)}${renderAgentTriggers(triggers)}${renderEarlier(earlier)}${renderFinley(finley)}\n${renderAppPermissions(appPermissions)}`);
+      out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud)}${renderThanosCloudCredentials(thanosCreds)}${renderAgentTriggers(triggers)}${renderSideBySide(together)}${renderEarlier(earlier)}${renderFinley(finley)}\n${renderAppPermissions(appPermissions)}`);
     }
     if (o.json && !ctx.oneCommand) out(io, `${JSON.stringify(report, null, 2)}\n`);
     return plan.summary.blocked ? EXIT.check : EXIT.ok;
@@ -490,6 +494,8 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   // It widens who can start an agent, and nothing else depends on it, so it is a step of its own that fails no install.
   const triggers = await agentTriggers({ transport, definition, company: answers.company, write: true });
   report.agentTriggers = triggers;
+  const together = await sideBySide({ transport, definition, company: answers.company, write: true });
+  report.sideBySide = together;
   const setup = await setupReport(transport, answers.company, definition);
   const refused = refusedSkillLines(applied.steps);
   report.setup = { finley: setup.finley, agents: setup.agents, reviewerLogins: setup.reviewerLogins };
@@ -518,10 +524,10 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
     code = EXIT.parked;
   }
   if (ctx.oneCommand) {
-    ctx.oneCommand.say(oneCommandSummary(factory, admit.actor, applied.status, openSteps, `${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${renderThanosCloudCredentials(thanosCreds)}${renderAgentTriggers(triggers)}${refused}${intentMap.line}${intentMap.packageLine}\n${setup.text}${renderAppPermissions(appPermissions)}${renderPortal(portal)}${renderPortalGrants(grants)}`, code, anyAppPermissionsMissing(appPermissions)));
+    ctx.oneCommand.say(oneCommandSummary(factory, admit.actor, applied.status, openSteps, `${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${renderThanosCloudCredentials(thanosCreds)}${renderAgentTriggers(triggers)}${renderSideBySide(together)}${refused}${intentMap.line}${intentMap.packageLine}\n${setup.text}${renderAppPermissions(appPermissions)}${renderPortal(portal)}${renderPortalGrants(grants)}`, code, anyAppPermissionsMissing(appPermissions)));
     ctx.oneCommand.onResult?.({ code, company: answers.company });
   } else if (!o.json) {
-    out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${renderThanosCloudCredentials(thanosCreds)}${renderAgentTriggers(triggers)}${refused}${intentMap.line}${intentMap.packageLine}\n${setup.text}\n${renderAppPermissions(appPermissions)}\n${renderPortal(portal)}${renderPortalGrants(grants)}`);
+    out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${renderThanosCloudCredentials(thanosCreds)}${renderAgentTriggers(triggers)}${renderSideBySide(together)}${refused}${intentMap.line}${intentMap.packageLine}\n${setup.text}\n${renderAppPermissions(appPermissions)}\n${renderPortal(portal)}${renderPortalGrants(grants)}`);
   }
   report.intentMap = intentMap.json;
   report.githubAppPermissions = appPermissions;
@@ -582,7 +588,9 @@ async function statusCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: Comm
   payload.thanosCloudCredentials = statusThanosCreds;
   const statusTriggers = await agentTriggers({ transport, definition, company: record.company, write: false });
   payload.agentTriggers = statusTriggers;
-  if (!o.json) out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, statusSetup.thanosSkills)}${renderThanosCloudCredentials(statusThanosCreds)}${renderAgentTriggers(statusTriggers)}${statusIntentMap.line}${statusIntentMap.packageLine}\n`);
+  const statusTogether = await sideBySide({ transport, definition, company: record.company, write: false });
+  payload.sideBySide = statusTogether;
+  if (!o.json) out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, statusSetup.thanosSkills)}${renderThanosCloudCredentials(statusThanosCreds)}${renderAgentTriggers(statusTriggers)}${renderSideBySide(statusTogether)}${statusIntentMap.line}${statusIntentMap.packageLine}\n`);
   let code: number = report.healthy ? EXIT.ok : EXIT.check;
   if (o.verify) {
     if (!o.yes && ctx.confirm && !(await ctx.confirm('Verification wakes every agent and opens a smoke PR. Continue?'))) {
