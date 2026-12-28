@@ -435,8 +435,9 @@ not matter here, because nothing is created or changed, unless the repo is to be
 
 **What this rests on.** The portal cannot read GitHub on a factory. The code shows that Flo's answer belongs to this
 request; that its author may write to the repo is what Flo's tool found, and Flo passes that on. A Flo who was misled into
-making up an answer, and who was told the code, could register a repo wrongly. She could not change it: the tools that change
-a repo ask GitHub themselves each time. The same trust holds for a brand-new product's repo, where Flo says whether it was
+making up an answer, and who was told the code, could register a repo wrongly, and registering a repo is what
+lets the fleet's other agents work in it, as far as their GitHub Apps are installed there. Her own tools that change a repo ask
+GitHub themselves each time. The same trust holds for a brand-new product's repo, where Flo says whether it was
 there before.
 
 The products API (`POST /api/products`) follows the same rule and answers with `repoQuestion`. Repos registered before this
@@ -481,7 +482,7 @@ portal keeps for each product and never shows. A repo with this product's mark i
 on with it. A repo with another product's mark, or only the topic `fleet-created`, is not. A product team can start Flo
 again itself after a failed run.
 
-The answers go to `POST /portal-api/products/<id>/repo`, with `action` `code`, `check`, `rename`, `retry` or `leave`. Only
+The answers go to `POST /portal-api/products/<id>/repo`, with `action` `code`, `check`, `rename`, `other-repo`, `drop-repo`, `retry` or `leave`. Only
 the product's own team may use it, never an agent, and the factory is asked again who the person is. Marks and code hashes
 are kept in `repo-ownership.json` in the portal data folder. If that file is lost, Flo treats repos from unfinished tries
 as someone else's, and the team proves them or picks another name.

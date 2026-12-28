@@ -621,6 +621,35 @@ cases('choosing another repo ends an unfinished check: its late answer registers
   }
 });
 
+cases('what Flo answers about a repo is kept without a code, and a protection she could not have made is not believed', ANY, async (w) => {
+  w.theirs('acme/old-shop');
+  await w.save('pat', { ...OLD, protectBranch: true });
+  const code = await codeFor(w, 'pat', 'old-shop');
+  // An answer in the wrong shape, and one that is cut where the code is.
+  for (const answer of [{ repo: 'acme/old-shop', ownership: { login: 'a-dev', issue: '5', code } }, { repo: 'acme/old-shop', note: 'x'.repeat(1_930), more: code, stopped: 'github_failed' }]) {
+    w.flo.answer = () => answer;
+    await w.say('pat', { action: 'check' }, 'old-shop');
+    assert.doesNotMatch(JSON.stringify((await w.look('old-shop')).product), /fleet-owner-/);
+  }
+  w.flo.answer = () => ({ repo: 'acme/old-shop', branchProtected: true, ownership: { proven: true, login: 'a-dev', issue: 5, code, permission: 'write' } });
+  await w.say('pat', { action: 'check' }, 'old-shop');
+  const seen = await w.look('old-shop');
+  assert.deepEqual([seen.product.repos, seen.product.branchProtected, seen.repoQuestion.kind], [['acme/old-shop'], false, 'protect']);
+});
+
+cases('a stop between registering the repo and storing its protection loses neither', ANY, async (w) => {
+  w.theirs('acme/old-shop');
+  await w.save('pat', { ...OLD, protectBranch: true });
+  w.post(await codeFor(w, 'pat', 'old-shop'), 'octo-admin', 'acme/old-shop');
+  await w.say('pat', { action: 'check' }, 'old-shop');
+  const real = w.registry.recordBranchProtection;
+  w.registry.recordBranchProtection = async () => { throw new Error('stopped'); };
+  assert.equal((await w.call('pat', 'GET', '/portal-api/products/old-shop')).status, 500);
+  w.registry.recordBranchProtection = real;
+  const seen = await w.look('old-shop');
+  assert.deepEqual([seen.product.repos, seen.product.branchProtected, seen.flowRun.state], [['acme/old-shop'], true, 'succeeded']);
+});
+
 test('of several repos one that cannot be shown can be left out, and the rest is used meanwhile', async () => {
   const registry = new InMemoryProductRegistry();
   const w = await world(ANY, registry);

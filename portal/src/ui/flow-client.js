@@ -1556,6 +1556,12 @@
         if (r.status !== 200) { say(repoAnswerProblem(r), { cls: 'warn' }); return askRepo(p, q); }
         say('Okay. ' + q.repo + ' is left out.');
         return r.body.repoQuestion ? askRepo(p, r.body.repoQuestion) : repoDone(p);
+      } }] : [], p.protectYes ? [{ label: 'Leave its branch rules as they are', go: async function () {
+        var r = await repoApi(p, { action: 'leave' });
+        if (r.status !== 200) { say(repoAnswerProblem(r), { cls: 'warn' }); return askRepo(p, q); }
+        p.protectYes = false;
+        say('Okay. Flo will not protect the default branch of ' + q.repo + '.');
+        return r.body.repoQuestion ? askRepo(p, r.body.repoQuestion) : repoDone(p);
       } }] : []));
       return markAsk();
     }
@@ -1642,7 +1648,7 @@
   function showRepoRun(p, b) {
     b = b || {};
     var run = b.flowRun || {};
-    if (b.product) { p.kind = b.product.kind; p.name = b.product.name; p.hasRepo = (b.product.repos || []).length > 0; }
+    if (b.product) { p.kind = b.product.kind; p.name = b.product.name; p.hasRepo = (b.product.repos || []).length > 0; p.protectYes = Boolean(b.product.branchProtectionYes); }
     if (['queued', 'running', 'stuck'].indexOf(run.state) >= 0) {
       say(run.progress || 'Flo is working on it.');
       var list = [{ label: 'See how it went', cls: 'primary', go: function () { return openRepo(p); } }];

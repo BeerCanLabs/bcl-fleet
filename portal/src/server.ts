@@ -2034,6 +2034,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             if (!drop && !mine && await claimedByOther(repo)) return no(409, 'repo_claimed', repoClaimedText(repo));
             const rest = saved.reposToProve!.slice(1).filter((r) => r.toLowerCase() !== repo.toLowerCase());
             // What the last check said was about the other repo. A result that comes later finds no run to belong to.
+            if (isFactoryFlowRunner(flowRunner)) flowRunner.forgetStart(saved.productId);
             if (saved.flowRun) {
               await deps.registry.recordFlowRun(saved.productId, { runId: '', state: 'failed', progress: 'The product\'s repo was changed.', startedBy: session.principal });
             }
@@ -2795,6 +2796,9 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (!catalog || catalog.map.kind !== 'epic-map') return send(res, 404, { error: 'not_found' });
         if (!team.some((member) => member.id === actor))
           return send(res, 404, { error: 'comment_forbidden' });
+        if (product.flowRun?.onboarding?.checksRepo && product.reposToProve?.includes(product.flowRun.onboarding.checksRepo) && isUnfinished(product.flowRun.state)) {
+          return send(res, 409, { error: 'flow_running', errors: [`Flo is still checking ${product.flowRun.onboarding.checksRepo} for this product. Tell her to go when she is done.`] });
+        }
         if (product.reposToProve?.length && !product.repos.length) {
           return send(res, 409, { error: 'repo_not_registered', errors: [`${product.reposToProve[0]} is not registered for this product yet. First show that it is your team's: open the product and carry on with Flo.`] });
         }
