@@ -55,5 +55,6 @@ fleet writes the entries as part of adding it. Otherwise setup shows an admin th
 
 1. Put the workflows into the repository when a product is added, and keep them up to date.
 2. The tools in Tessa's and Thanos's skills that start a job, wait, read the result and write the records back.
-3. The `ciJobs` entries and the setup item that is ready only when they are there.
+3. Writing the `ciJobs` entries when a product is added (`changePolicy` and `allowCiJob` in `access/agent-policy.ts` do the
+   change), and the setup item that is ready only when they are there.
 4. A stand-in for the factory's connector, made from its source, and the tests against it.
