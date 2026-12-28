@@ -70,7 +70,7 @@ export function costAgentsFrom(env: Record<string, string | undefined>): Map<str
 /** The setup item on where run costs come from (docs/it/install-path.md, "Budgets need the runs' costs"). `onFactory`: the portal runs as a factory add-on. */
 export function runCostsItem(costs: Pick<FactoryCosts, 'on' | 'problem'> | null, onFactory: boolean): ReadinessItem {
   const item = (state: ReadinessItem['state'], detail: string): ReadinessItem => ({ id: 'run-costs', label: 'Run costs: read from the factory', state, detail });
-  const instead = 'Until then a budget counts only the costs Flo reports, so a cap can be passed unnoticed';
+  const instead = 'Until then a budget counts only the costs Flo reports, so a phase or round cap can be passed unnoticed; the hard stop is each agent\'s monthly budget on the factory';
   if (!costs?.on) {
     return item('not-ready', onFactory
       ? `Not ready: the factory does not yet let a Portal that runs on it hold the token it needs to read what runs cost. ${instead}.`

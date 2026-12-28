@@ -288,7 +288,7 @@ test('the factory\'s amount is the one in a run\'s row; what an agent said stays
 test('fleet setup says plainly when run costs cannot be read, and why', async () => {
   const none = runCostsItem(null, false);
   assert.equal(none.state, 'not-ready');
-  assert.match(none.detail, /has no factory token.*runs\.read and ledger\.read.*counts only the costs Flo reports, so a cap can be passed unnoticed/);
+  assert.match(none.detail, /has no factory token.*runs\.read and ledger\.read.*counts only the costs Flo reports, so a phase or round cap can be passed unnoticed; the hard stop is each agent's monthly budget on the factory/);
   assert.match(runCostsItem(null, true).detail, /the factory does not yet let a Portal that runs on it hold the token/);
   const { factory, reader } = costs();
   assert.equal(runCostsItem(reader, false).state, 'not-checked');
