@@ -131,9 +131,9 @@ test('a run that does not say whose it is stays in the total, under unknown', as
 
 test('the comparison says when the estimate, the stories or the recorded runs do not match', async () => {
   const estimate = await ask({ stories: 9, phase: 8 });
-  assert.match(compareEstimate(estimate, 99, []).summary, /^Phase #99: \$\d+\.\d\d estimated for agent runs, nothing recorded yet\.$/);
+  assert.match(compareEstimate(estimate, 99, []).summary, /^Phase #99: \$\d+\.\d\d estimated for agent runs, nothing recorded yet\. The estimate was not made for this phase: it is the product's latest one, for phase #8\.$/);
   const other = compareEstimate(estimate, 99, [{ costUsd: 3, agent: 'cody', phase: 99, story: '1' }]).summary;
-  assert.match(other, /The estimate was not made for this phase: it is the product's latest one, for phase #8, so the gap says little\. It counts 9 stories; costs are recorded for 1\./);
+  assert.match(other, /The estimate was not made for this phase: it is the product's latest one, for phase #8, so the gap says little\. The estimate counts 9 stories; costs are recorded for 1\./);
   // Archie's planning, recorded before any story started and with no phase.
   const early = compareEstimate(estimate, 8, [{ costUsd: 3, agent: 'archie' }]);
   assert.deepEqual(early.withoutPhase, { runs: 1, recordedUsd: 3 });

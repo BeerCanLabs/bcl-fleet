@@ -80,13 +80,14 @@ export function compareEstimate(estimate: CostEstimate, phase: number, costs: Re
   const stories = { estimated: estimate.stories, recorded: new Set(rows.flatMap((r) => r.story ?? [])).size };
   const estimatedForPhase = estimate.phase === phase;
   const notRecorded = all.filter((a) => a.estimatedUsd > 0 && a.runs === 0).map((a) => a.agent);
+  const other = estimatedForPhase ? '' : ` The estimate was not made for this phase: it is the product's latest one${estimate.phase ? `, for phase #${estimate.phase}` : ''}${rows.length ? ', so the gap says little' : ''}.`;
   const gap = Math.abs(total.gapUsd) < 0.005 ? 'the same' : `${usd(Math.abs(total.gapUsd))}${total.gapPct === null ? '' : ` (${Math.abs(total.gapPct)}%)`} ${total.gapUsd > 0 ? 'more' : 'less'}`;
   return {
     estimateId: estimate.estimateId, phase, estimatedForPhase, stories,
     agents: all, total, infraEstimatedUsd: estimate.infraCostUsd, notRecorded, withoutPhase,
-    summary: !rows.length ? `Phase #${phase}: ${usd(total.estimatedUsd)} estimated for agent runs, nothing recorded yet.${unphased(withoutPhase)}` : `Phase #${phase}: ${usd(total.estimatedUsd)} estimated for agent runs, ${usd(total.recordedUsd)} recorded, ${gap}.`
-      + (estimatedForPhase ? '' : ` The estimate was not made for this phase: it is the product's latest one${estimate.phase ? `, for phase #${estimate.phase}` : ''}, so the gap says little.`)
-      + (stories.estimated === stories.recorded ? '' : ` It counts ${stories.estimated} ${stories.estimated === 1 ? 'story' : 'stories'}; costs are recorded for ${stories.recorded}.`)
+    summary: !rows.length ? `Phase #${phase}: ${usd(total.estimatedUsd)} estimated for agent runs, nothing recorded yet.${other}${unphased(withoutPhase)}` : `Phase #${phase}: ${usd(total.estimatedUsd)} estimated for agent runs, ${usd(total.recordedUsd)} recorded, ${gap}.`
+      + other
+      + (stories.estimated === stories.recorded ? '' : ` The estimate counts ${stories.estimated} ${stories.estimated === 1 ? 'story' : 'stories'}; costs are recorded for ${stories.recorded}.`)
       + (notRecorded.length ? ` No cost is recorded for ${notRecorded.join(', ')}.` : '') + unphased(withoutPhase),
   };
 }
