@@ -15,3 +15,4 @@ javascript.lang.security.detect-child-process scripts/ci/test.mjs  # runs its ow
 javascript.lang.security.detect-child-process skills/map-skill.ts  # runs this skill's own command with an argument list, without a shell
 javascript.lang.security.detect-child-process thanos/src/exec.ts  # Thanos's one way to run a program: an argument list, without a shell
 javascript.express.security.audit.express-path-join-resolve-traversal qa/src/preview.ts  # the next line refuses a path outside the folder
+javascript.lang.security.detect-child-process thanos/src/local.ts  # starts Node or the sandbox with an argument list, without a shell
