@@ -160,6 +160,18 @@ test('a map approved as a grooming item, or a value of the wrong type, does not 
   } finally { p.close(); }
 });
 
+test('a lock file that cannot be read is reported as the portal\'s problem, not as a fault of the story', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ready-map-'));
+  const p = await portal(v3(), dir);
+  try {
+    await p.approveMap();
+    writeFileSync(join(dir, 'map-locks', 'widget-shop.json'), 'private-content');
+    const answer = await p.call('POST', '/api/products/widget-shop/ready', { stories: [{ markdown: onMap, epic: epicMd }] });
+    assert.equal(answer.status, 500);
+    assert.doesNotMatch(JSON.stringify(answer.body), /private/);
+  } finally { p.close(); }
+});
+
 test('the agents can ask whether a map is approved, and why not', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'ready-map-'));
   const p = await portal(v3(), dir);
