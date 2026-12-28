@@ -1,7 +1,7 @@
 // Runs a product's code on this machine without the person's files (docs/thanos-environments.md section 4,
 // "Product code on this machine"). Linux only, with util-linux. The program gets a disk of its own that holds the
 // system's programs, Node and what is named here. Everything else is not there: no home folder, no Thanos state, no
-// sockets of other programs, no terminal, no other process.
+// socket file of another program, no terminal, no other process. The network is the machine's own.
 
 import { existsSync, realpathSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
@@ -21,7 +21,7 @@ export function nodeAndNpm(env: NodeJS.ProcessEnv = process.env): { npmDir?: str
 
 /** What must not be seen even where it lies inside a folder of the system: home, `also`, and every credential file Thanos's own variables name. */
 export function privatePaths(also: string[], env: NodeJS.ProcessEnv = process.env): string[] {
-  const named = Object.entries(env).filter(([k]) => /(_FILE|PASSFILE|CREDENTIALS|_CONFIG|KUBECONFIG|_KEYFILE|_USERCONFIG)$/i.test(k) && !/CERTS?_FILE$/i.test(k)).flatMap(([, v]) => (v ?? '').split(':')).filter((v) => v.startsWith('/'));
+  const named = Object.entries(env).filter(([k]) => /(_FILE|PASSFILE|CREDENTIALS|_CONFIG|KUBECONFIG|_KEYFILE|_USERCONFIG)$/i.test(k) && !/CERTS?_FILE$|^PKG_CONFIG$/i.test(k)).flatMap(([, v]) => (v ?? '').split(':')).filter((v) => v.startsWith('/'));
   let account: string | undefined;
   try { account = userInfo().homedir; } catch { /* a user id without an account */ }
   const all = [homedir(), account, env.HOME, ...also, ...named].filter((p): p is string => Boolean(p)).map(real);
@@ -53,6 +53,8 @@ mkdir -p $new/tmp $new/dev $new/proc
 chmod 1777 $new/tmp
 for d in null zero full random urandom; do : > $new/dev/$d; mount --bind /dev/$d $new/dev/$d; done
 ln -s /proc/self/fd $new/dev/fd
+ln -s /proc/self/fd/0 $new/dev/stdin; ln -s /proc/self/fd/1 $new/dev/stdout; ln -s /proc/self/fd/2 $new/dev/stderr
+mkdir -m 1777 $new/dev/shm
 mount -t proc proc $new/proc
 read_only=
 while [ "$1" != -- ]; do read_only="$read_only x"; eval "ro$(echo $read_only | wc -w)=\\$1"; shift; done
@@ -96,9 +98,9 @@ export function sandboxed(v: View, cmd: string, args: string[]): { cmd: string; 
 
 /**
  * In a session of its own: a program that shares the person's terminal could type into it. For a command that is waited
- * for; one that is started detached has its own session already.
+ * for: it ends when this process does, also when that is interrupted. One that is started detached has its own session.
  */
-export const ownSession = (s: { cmd: string; args: string[] }) => ({ cmd: 'setsid', args: ['--wait', s.cmd, ...s.args] });
+export const ownSession = (s: { cmd: string; args: string[] }) => ({ cmd: 'setsid', args: ['--wait', 'setpriv', '--pdeathsig', 'KILL', s.cmd, ...s.args] });
 
 /** Whether this machine can do it, tried with the same view. A container without user namespaces cannot. */
 export async function canSandbox(v: View, cwd: string): Promise<boolean> {

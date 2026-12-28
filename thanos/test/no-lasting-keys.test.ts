@@ -11,7 +11,7 @@ import { createCicdJob } from '../src/cicd-job.ts';
 import type { Exec } from '../src/exec.ts';
 import { localDir, validateEnvironment, writeEnvironment, writeInfra } from '../src/record.ts';
 import { findPgBin } from '../src/local.ts';
-import { canSandbox, nodeAndNpm, privatePaths, sandboxed } from '../src/sandbox.ts';
+import { canSandbox, nodeAndNpm, ownSession, privatePaths, sandboxed } from '../src/sandbox.ts';
 import { switchedOn } from './switched-on.ts';
 
 const cli = join(import.meta.dirname, '..', 'cli.ts');
@@ -204,6 +204,42 @@ net.connect(${JSON.stringify(socket)}).on('error', (e) => { out.socket = e.code;
     assert.equal(readFileSync(join(tools, 'npm-cli.js'), 'utf8'), 'original');
     assert.ok(existsSync(join(work, 'made')));
   } finally { other.close(); }
+});
+
+test('a build whose packages are links inside it runs, and finds a folder for temporary files', { skip: process.platform !== 'linux' && 'Linux only' }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'thanos-linked-'));
+  const [build, state, temporary] = [join(dir, 'build'), join(dir, 'state'), join(dir, 'home/tmp')];
+  for (const d of [join(build, 'lib'), state, temporary]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(build, 'lib/package.json'), JSON.stringify({ name: 'lib', version: '1.0.0', type: 'module', exports: './index.js' }));
+  writeFileSync(join(build, 'lib/index.js'), "export const answer = 'from the linked package';\n");
+  writeFileSync(join(build, 'package.json'), JSON.stringify({ name: 'notes', version: '1.0.0', private: true, type: 'module', dependencies: { lib: 'file:./lib' } }));
+  writeFileSync(join(build, 'server.ts'), "import { createServer } from 'node:http';\nimport { mkdtempSync } from 'node:fs';\nimport { tmpdir } from 'node:os';\nimport { answer } from 'lib';\ncreateServer((q, r) => { let temp = ''; try { temp = mkdtempSync(tmpdir() + '/x-') ? 'yes' : ''; } catch { temp = 'no'; } r.setHeader('content-type', 'application/json'); r.end(JSON.stringify({ database: 'reachable', sha: process.env.BUILD_SHA, answer, temp })); }).listen(Number(process.env.PORT), '127.0.0.1');\n");
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: join(dir, 'home'), TMPDIR: temporary };
+  for (const k of ['CODEBUILD_BUILD_ID', 'BCL_CI_REPO']) delete env[k];
+  const at = ['--state-dir', state];
+  try {
+    for (const args of [['env', 'set', '--cloud', 'local', '--environment', 'test'], ['apply']]) { const r = await thanos([...args, ...at], env); assert.equal(r.code, 0, r.err); }
+    const d = await thanos(['deploy', '--sha', SHA, '--build-dir', build, ...at], env);
+    assert.equal(d.code, 0, d.out + d.err);
+    const seen = await (await fetch(new URL('/health', JSON.parse(d.out).url as string))).json() as { answer: string; temp: string };
+    assert.deepEqual([seen.answer, seen.temp], ['from the linked package', 'yes']);
+  } finally { await thanos(['destroy', ...at], env); }
+});
+
+test('separated code that is waited for ends with the process that waits', async (t) => {
+  const work = mkdtempSync(join(tmpdir(), 'thanos-ends-'));
+  const view = { read: nodeAndNpm().keep, write: [work], hide: [] };
+  if (!await canSandbox(view, work)) { t.diagnostic('this machine cannot separate product code'); return; }
+  const s = ownSession(sandboxed(view, process.execPath, ['-e', "setInterval(() => require('fs').appendFileSync('beat', '.'), 50)"]));
+  const parent = spawn(process.execPath, ['-e', `require('child_process').spawn(${JSON.stringify(s.cmd)}, ${JSON.stringify(s.args)}, { cwd: ${JSON.stringify(work)}, stdio: 'ignore' })`], { env: { PATH: `${process.env.PATH}:/usr/sbin:/sbin` } });
+  const beats = () => (existsSync(join(work, 'beat')) ? readFileSync(join(work, 'beat'), 'utf8').length : 0);
+  for (let i = 0; i < 100 && beats() < 3; i++) await new Promise((r) => setTimeout(r, 100));
+  assert.ok(beats() >= 3, 'it runs');
+  parent.kill('SIGINT');
+  await new Promise((r) => setTimeout(r, 500));
+  const then = beats();
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(beats(), then, 'and has stopped');
 });
 
 test('credential files named in any usual way are private', () => {

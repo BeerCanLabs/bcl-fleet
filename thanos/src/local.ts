@@ -205,7 +205,7 @@ async function installPackages(dir: string, stored: string, view: View, isolated
   if (npmDir) for (const n of ['npm', 'npx']) await symlink(join(npmDir, 'bin', n + '-cli.js'), join(bin, n));
   const args = [(await exists(join(stored, 'package-lock.json'))) ? 'ci' : 'install', '--omit=dev', '--no-audit', '--no-fund', ...(isolated ? [] : ['--ignore-scripts'])];
   const s = isolated ? ownSession(sandboxed({ ...view, write: [stored, home, cache] }, 'npm', args)) : { cmd: 'npm', args };
-  const r = await run(s.cmd, s.args, { cwd: stored, env: { ...only(INSTALL_VARIABLES), PATH: [bin, SYSTEM_PATH].join(':'), HOME: home, npm_config_cache: cache }, timeoutMs: 300_000 });
+  const r = await run(s.cmd, s.args, { cwd: stored, env: { ...only(INSTALL_VARIABLES), PATH: [bin, SYSTEM_PATH].join(':'), HOME: home, npm_config_cache: cache, ...(isolated ? { TMPDIR: '/tmp' } : {}) }, timeoutMs: 300_000 });
   await rm(home, { recursive: true, force: true });
   if (r.code !== 0) throw new Error('could not install the build dependencies: ' + (r.stderr || r.stdout).trim().split('\n').slice(-2).join(' '));
 }
@@ -225,7 +225,8 @@ export async function localDeploy(stateDir: string, env: EnvironmentRecord, buil
   // Image store: keep the build by SHA.
   const stored = join(dir, 'builds', sha);
   await rm(stored, { recursive: true, force: true });
-  await cp(buildDir, stored, { recursive: true });
+  // Links stay as they are written: a package linked inside the build must not point back to where it was copied from.
+  await cp(buildDir, stored, { recursive: true, verbatimSymlinks: true });
   // Product code runs from here on. It sees the build and Node, and nothing else of the home folder or of Thanos's state.
   const runDir = join(dir, 'current');
   const certificates = CERTIFICATE_FILES.map((n) => process.env[n]).filter((f): f is string => Boolean(f));
@@ -239,11 +240,11 @@ export async function localDeploy(stateDir: string, env: EnvironmentRecord, buil
   await localStopHosting(stateDir, env);
   // Hosting: run the stored build against the environment database.
   await rm(runDir, { recursive: true, force: true });
-  await cp(stored, runDir, { recursive: true });
+  await cp(stored, runDir, { recursive: true, verbatimSymlinks: true });
   const server = isolated ? sandboxed({ ...view, write: [runDir] }, process.execPath, ['server.ts']) : { cmd: process.execPath, args: ['server.ts'] };
   const child = spawn(server.cmd, server.args, {
     cwd: runDir, detached: true, stdio: 'ignore',
-    env: { ...only(APP_VARIABLES), PATH: SYSTEM_PATH, PORT: String(infra.port), BUILD_SHA: sha, DB_HOST: '127.0.0.1', DB_PORT: String(pg.port), DB_NAME: 'app', DB_USER: 'app', DB_PASSWORD: pg.password, HOST: '127.0.0.1' },
+    env: { ...only(APP_VARIABLES), PATH: SYSTEM_PATH, ...(isolated ? { TMPDIR: '/tmp' } : {}), PORT: String(infra.port), BUILD_SHA: sha, DB_HOST: '127.0.0.1', DB_PORT: String(pg.port), DB_NAME: 'app', DB_USER: 'app', DB_PASSWORD: pg.password, HOST: '127.0.0.1' },
   });
   child.unref();
   await writeFile(join(dir, 'server.pid'), String(child.pid));

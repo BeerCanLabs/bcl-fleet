@@ -302,17 +302,18 @@ product's process, and the installation of its dependencies, get a short allow-l
 **Product code on this machine.** Installing packages runs the product's own scripts, and those could read your files. On Linux
 the install and the running product therefore get a disk of their own. It holds the system's folders (`/usr`, `/etc`, `/opt` and
 the like), Node and npm, all read-only, and the build, which they may change. There is no home folder, no Thanos state, no file
-his variables name as a credential, no terminal, no other process, and none of the sockets other programs listen on.
+his variables name as a credential, no terminal, no other process, and no socket file of another program.
 
 - The product's database user may use its own database and nothing else. A local database made before December 28, 2026 gave it
   the rights of an administrator, through which it could read your files, so `apply` and `deploy` refuse it: run `destroy`,
   then `apply`. The data in it is lost.
-- This uses `unshare`, `setsid` and `pivot_root` from util-linux and needs no administrator rights. Some containers and Linux
+- This uses `unshare`, `setsid`, `setpriv` and `pivot_root` from util-linux and needs no administrator rights. Some containers and Linux
   settings do not allow it, and macOS does not have it. **There the install scripts do not run** (`npm --ignore-scripts`), and
   `deploy` says so. The product itself still runs there, with your files in reach, so deploy only code you trust on such a machine.
 - `~/.npmrc` is not read. For another package registry set `npm_config_registry`. A registry that needs a sign-in does not work
   for a local deploy.
-- The network stays in reach, and with it whatever listens on this machine without asking who calls.
+- The network stays in reach, and with it whatever listens on this machine without asking who calls. That includes sockets
+  without a file (abstract sockets), which some Linux desktops use for the display: on a desktop, deploy only code you trust.
 
 ### 4a. The CI/CD job and its permissions (GA gap 6)
 
