@@ -65,7 +65,8 @@ class Workspace:
 
     def git(self, *args: str, then: str = "") -> str:
         """`then` makes long output short in the workspace: its answers are cut in the middle, and a cut could hide a line."""
-        git = shlex.join(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", *args])
+        # Commands of the job share a home folder, and settings there could hide files from git.
+        git = shlex.join(["env", "GIT_CONFIG_GLOBAL=/dev/null", "git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", *args])
         tail = f' | {then}' if then else ""
         done = self._shell(f'said=$({git}) || exit 97; printf "%s\\n" "$said"{tail}; exit 0', 60)
         if not done["passed"]:
