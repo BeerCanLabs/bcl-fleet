@@ -102,7 +102,7 @@ class EpicRoundTest(unittest.TestCase):
         sections = "".join(f"\n\n## Part {n} {'long name ' * 4}\n\ntext" for n in range(60))
         junk = lambda some: lambda prompt, model, k: (0, "junk") if some in prompt else (0, {"findings": found})  # noqa: E731
         for lines, more, found, fails in ((0, "", many, "juror-2"), (640, "", many, "juror-2"), (320, "", [LATE], "part 2 of"), (0, sections, [{**LATE, "section": f"Part {n} {'long name ' * 4}".strip()} for n in range(60)], "juror-2"),
-                                          (0, "", [LATE, {"severity": "nit", "section": "Outcome", "finding": "a nit on what did not change"}], ""), (0, "", [LATE], None)):
+                                          (0, f"\n\n## {'<' * 600}\n\ntext", [{**LATE, "section": "<" * 600}], "juror-2"), (0, "", [LATE, {"severity": "nit", "section": "Outcome", "finding": "a nit on what did not change"}], ""), (0, "", [LATE], None)):
             self.answers, self.posts = dict(start), 0
             self.edit("## Slices\n\n", "## Slices\n\n" + filler * lines)
             self.answers[ISSUE] = {**self.answers[ISSUE], "body": self.answers[ISSUE]["body"] + more}

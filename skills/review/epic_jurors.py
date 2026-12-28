@@ -15,8 +15,7 @@ from fleet_findings import parse_ballot, parse_findings
 from fleet_github import REPO, GateReadError, may_write, read, read_all, read_settings, rec, reviewer_login, same_login, text
 from fleet_markers import is_int, parse_epic_verdict
 from jurors import (HUNK_CHARS, LEAST_ANSWERS_CHARS, MAX_ANSWERS_CHARS, MAX_NEXT_CALL_CHARS, MAX_PARTS, MAX_PROMPT_CHARS, MAX_RESULT_CHARS,
-                    ROOM_FOR_BALLOTS, _ask, _config, _fence, _helper, _objects, _TooBig, fill_panel, read_scoped, split, LOOK_AGAIN)
-from round_tally import late_hints
+                    ROOM_FOR_BALLOTS, _ask, _config, _fence, _helper, _objects, _TooBig, fill_panel, read_scoped, split, uncounted, LOOK_AGAIN)
 
 RUBRIC = """Epic review questions:
 - Is the outcome one a client would pay for or expect?
@@ -243,7 +242,7 @@ def run(repo, epic, stage="review", map_text="", previous_text=None, previous_ma
 
     def void(outcome: str, reason: str) -> dict:
         """The round as the tally can count it: jurors were paid and gave nothing it can use."""
-        return {**about, "outcome": outcome, "reason": reason, **({"late_seen": late_hints(seen)} if seen else {}), key: [entry(m, usable=False) for m in panel]}
+        return {**about, "outcome": outcome, "reason": reason, **uncounted(seen, []), key: [entry(m, usable=False) for m in panel]}
 
     if now is None:
         return void("text_unknown", "GitHub could not say whether the epic still has the text the jurors read.")
@@ -251,4 +250,4 @@ def run(repo, epic, stage="review", map_text="", previous_text=None, previous_ma
     result = {**about, "outcome": "answered" if all(m["value"] is not None for m in panel) else "panel_incomplete", key: entries}
     if len(json.dumps(entries, ensure_ascii=False)) > most or len(json.dumps(result, ensure_ascii=False)) > MAX_RESULT_CHARS:
         return void("answers_too_large", "The answers are more than the next step can take. Post the failed round and shorten or split the epic.")
-    return result if result["outcome"] == "answered" or not seen else {**result, "late_seen": late_hints(seen)}
+    return {**result, **uncounted(seen, [] if voting else entries)}

@@ -127,8 +127,9 @@ def run(repo, epic, config=None, config_version=0, product_id=None) -> dict:
         raise GateReadError("tally_refused", f"The round could not be counted: {str(err)[:300]}") from None
 
     # After a failed round the next one still checks what was open before it, against the same earlier text.
-    late = first.get("late_seen") or late_hints([f for r in first["reviews"] for f in r["late_blockers"]]) or hints
-    carry = {**before, "kept": kept, **({"everything": True, "late_seen": late} if late or everything else {})} if result["outcome"] == "review_error" else {
+    named = [f for r in first["reviews"] for f in r["late_blockers"]]
+    late = late_hints([*(first.get("late_seen") or []), *named]) or hints
+    carry = {**before, "kept": kept, **({"everything": True, "late_seen": late} if named or "late_seen" in first or everything else {})} if result["outcome"] == "review_error" else {
         "kept": result["kept"], "open_questions": [{k: v for k, v in q.items() if k != "line"} for q in result["open_questions"]], "text_sha256": sha, "sections": now, "map_sha256": map_sha}
     void = _still(repo, epic, sha)
     if void:

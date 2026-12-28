@@ -360,6 +360,14 @@ def read_scoped(found: list[dict], round_no: int, changed: list[dict], previous_
     return ([f for f in found if f not in late], late) if everything else scope_later_round(found, round_no, changed, previous_kept)
 
 
+def uncounted(seen: list[dict], entries: list[dict]) -> dict:
+    """late_seen: hints of the late blockers that no answer of the panel holds, for the round after when this one fails. The key alone
+    says that there are some; the words are there as far as they fit."""
+    held = {(f["file"], f["line"], f["finding"]) for e in entries for f in e.get("late_blockers") or []}
+    rest = [f for f in seen if (f["file"], f["line"], f["finding"]) not in held]
+    return {"late_seen": late_hints(rest)} if rest else {}
+
+
 #: The last round failed after it named a blocker on something that did not change, and nobody else would look there.
 LOOK_AGAIN = "Check that each previous finding is fixed. The last round failed after it found a blocker outside these changes, so review everything again."
 
@@ -564,11 +572,11 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
         """The round as the tally can count it: jurors were paid and gave nothing it can use."""
         empty = {"votes": []} if voting else {"findings": [], "late_blockers": []}
         kept = {k: v for k, v in about.items() if k not in ("changed_files", "changed_lines")}
-        return {**kept, "outcome": outcome, "reason": reason, **({"late_seen": late_hints(seen)} if seen else {}), key: [{prefix: e[prefix], "status": "invalid", "head_sha": e["head_sha"], **empty} for e in entries]}
+        return {**kept, "outcome": outcome, "reason": reason, **uncounted(seen, []), key: [{prefix: e[prefix], "status": "invalid", "head_sha": e["head_sha"], **empty} for e in entries]}
 
     if now is None:
         return void("head_unknown", "GitHub could not say whether the head is still the one the jurors read.")
     result = {**about, "outcome": "answered" if all(m["value"] is not None for m in panel) else "panel_incomplete", key: entries}
     if len(json.dumps(entries, ensure_ascii=False)) > most or len(json.dumps(result, ensure_ascii=False)) > MAX_RESULT_CHARS:
         return void("answers_too_large", "The answers are more than the next step can take. Post the failed round and split the pull request.")
-    return result if result["outcome"] == "answered" or not seen else {**result, "late_seen": late_hints(seen)}
+    return {**result, **uncounted(seen, [] if voting else entries)}

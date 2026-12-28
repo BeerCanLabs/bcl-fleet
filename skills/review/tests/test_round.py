@@ -161,13 +161,53 @@ class RoundTest(unittest.TestCase):
         with live:
             self.assertNotEqual(merge_gate.run(REPO, PR)["reason"], "late_blocker_to_fix")
 
-    def test_a_record_too_long_for_a_comment_goes_out_without_the_list(self):
-        late = [{"id": f"{n:012x}", "file": "src/a.py", "line": 9_000 + n, "finding": "<" * 900, "raised_by": "juror-1", "head_sha": sha(2), "open": True} for n in range(12)]
-        carry = json.dumps({"kept": [], "open_questions": [], "late_blockers": late})
+    def test_a_record_too_long_for_a_comment_keeps_the_ids_the_merge_gate_asks_for(self):
+        old = [{"id": f"{n:012x}", "file": "src/a.py", "line": 8_000 + n, "finding": "<" * 900, "raised_by": "juror-1", "head_sha": sha(2), "open": True} for n in range(12)]
+        carry = json.dumps({"kept": [], "open_questions": [], "late_blockers": old})
         live = Live(repo([(REV, verdict("send_back", 1)), (REV, verdict("review_error", 2).replace('"v":1', f'"v":1,"carry":{carry}'))]))
-        self.assertEqual(run(live, lambda prompt, model, n: (0, "junk"))[0]["outcome"], "review_error")
-        said = parse_verdict(live.writes[-1][2]["body"])["carry"]
-        self.assertEqual((said["late_blockers"], said["everything"]), ([], True))
+        found = juror([BUG, *({"severity": "blocker", "file": "src/a.py", "line": 9_000 + n, "finding": f"{n} is wrong"} for n in range(5))])
+        got, _ = run(live, lambda prompt, model, n: (0, "no ballot") if "MERGED LIST" in prompt else found(prompt, model, n))
+        self.assertEqual(got["outcome"], "review_error", got)
+        record = parse_verdict(live.writes[-1][2]["body"])
+        late = record["carry"]["late_blockers"]
+        self.assertEqual(({f["id"] for f in late}, len(late), {f["head_sha"] for f in late}, record["carry"]["everything"]), (set(record["late_blocker_ids"]), 5, {HEAD}, True))
+        before = copy.deepcopy(live.answers)
+        self.assertEqual(run(live, juror())[0]["outcome"], "send_back", "they are counted, so nothing is approved that the gate then refuses")
+        live.answers.clear()
+        live.answers.update(before)
+        live.answers[COMMENTS + PAGE].append({"id": 900, "user": DEV, "body": "late blocker: accept", "created_at": "2026-01-02T00:01:30Z", "updated_at": "2026-01-02T00:01:30Z"})
+        self.assertEqual(run(live, juror())[0]["outcome"], "approve")
+        with live:
+            self.assertNotEqual(merge_gate.run(REPO, PR)["reason"], "late_blocker_to_fix")
+
+    def test_a_long_report_of_a_verdict_does_not_say_that_the_round_failed(self):
+        live = Live(repo([(REV, verdict("send_back", 1))]))
+        got, _ = run(live, juror([{"severity": "blocker", "file": "src/a.py", "line": 9_000 + n, "finding": f"{n} " + "<" * 900} for n in range(4)]))
+        self.assertEqual((got["outcome"], "everything" in parse_verdict(live.writes[-1][2]["body"])["carry"], "This round failed" in live.writes[-1][2]["body"]), ("send_back", False, False))
+
+    def test_an_accepted_one_is_no_hint_when_the_panel_was_incomplete(self):
+        found = juror([{"severity": "blocker", "file": "src/a.py", "line": 400, "finding": "four hundred is wrong"}])
+        for new in (False, True):
+            live = Live(repo([(REV, verdict("send_back", 1))]))
+            self.assertEqual(run(live, lambda prompt, model, n: (0, "junk") if "juror-3" in prompt else found(prompt, model, n))[0]["outcome"], "review_error")
+            live.answers[COMMENTS + PAGE].append({"id": 900, "user": DEV, "body": "late blocker: accept", "created_at": "2026-01-02T01:00:00Z", "updated_at": "2026-01-02T01:00:00Z"})
+            if new:
+                self.commit(live, sha(98))
+            got, factory = run(live, juror())
+            self.assertEqual((got["outcome"], "four hundred" in factory.started[0]["prompt"], "review everything again" in factory.started[0]["prompt"]), ("approve", False, False))
+
+    def test_one_named_in_a_refused_answer_counts_when_the_vote_fails(self):
+        first = [{"severity": "blocker", "file": "src/a.py", "line": 9_000, "finding": "nine thousand is wrong"}, {"severity": "nit", "file": "src/a.py", "line": 9_500, "finding": "a nit"}]
+        asked = []
+
+        def answer(prompt, model, n):
+            if "MERGED LIST" in prompt:
+                return 0, "no ballot"
+            asked.extend([1] if "juror-1" in prompt else [])
+            return 0, {"findings": first if "juror-1" in prompt and len(asked) == 1 else [BUG]}
+        live = Live(repo([(REV, verdict("send_back", 1))]))
+        self.assertEqual(run(live, answer)[0]["outcome"], "review_error")
+        self.assertIn("nine thousand is wrong", run(live, juror())[1].started[0]["prompt"])
 
     def test_what_a_person_accepted_after_a_failed_round_does_not_come_back(self):
         for by, asked in ((DEV, False), (STRANGER, True)):

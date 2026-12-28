@@ -65,13 +65,17 @@ def _clean(value, where: str = "the carried findings"):
 
 def with_carry(report: str, carry: dict, name: str = "fleet-verdict", parse=parse_verdict) -> str:
     """The report as it is posted: the same text, with what the next round needs in its record. The round was paid for, so when that is
-    too long for a comment, the late blockers of a failed round stay out. The next round then reviews everything again."""
+    too long for a comment, the late blockers of this commit keep only their ids, by which the merge gate knows them, and those of
+    earlier commits stay out. After a failed round the next one then reviews everything again."""
     try:
         return _with_carry(report, carry, name, parse)
     except GateReadError as err:
         if err.error != "input_invalid" or not (carry.get("late_blockers") or carry.get("late_seen")):
             raise
-        return _with_carry(report, {**carry, "late_blockers": [], "late_seen": [], "everything": True}, name, parse)
+        record = rec(parse(report))
+        ids = [{**{k: v for k, v in f.items() if k not in ("suggested_fix", "rule", "change", "safe_placeholder")}, "finding": SHORTENED} for f in carry.get("late_blockers") or [] if f.get("head_sha") == record.get("head_sha")]
+        failed = {"everything": True} if record.get("outcome") == "review_error" else {}
+        return _with_carry(report, {**carry, "late_blockers": ids, "late_seen": [], **failed}, name, parse)
 
 
 def _with_carry(report: str, carry: dict, name: str, parse) -> str:
@@ -250,7 +254,7 @@ def run(repo, pr, config=None, config_version=0) -> dict:
         known = {f["id"] for f in result["late_blockers"]}
         carry["late_blockers"] = [*carry["late_blockers"], *(f for f in before["late_blockers"] if f.get("head_sha") != head and f.get("id") not in known)]
         # What this round named and could not count has no id anywhere, so the next one has to find it again.
-        if first.get("late_seen") or before["everything"]:
+        if "late_seen" in first or before["everything"]:
             carry.update(everything=True, late_seen=first.get("late_seen") or before["late_seen"])
     said = with_carry(result["report"], carry)
     now = _open(repo, pr, head, pull["base"])
