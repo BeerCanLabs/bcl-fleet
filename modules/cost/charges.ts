@@ -131,7 +131,8 @@ export async function finishRun(
   if (!costCenter) throw new ChargeError('cost_center_required', [`product ${product.productId} has no cost center`]);
 
   const existing = await deps.ledger.getByRunId(run.runId);
-  if (existing) return { run, charged: true, charge: existing };
+  // The portal records what a run cost before it is charged; that row has no cost center yet.
+  if (existing?.costCenter) return { run, charged: true, charge: existing };
 
   const charge = await deps.ledger.record({
     costCenter,

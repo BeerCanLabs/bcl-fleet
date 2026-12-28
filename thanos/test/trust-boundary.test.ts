@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { generateKeyPairSync } from 'node:crypto';
 import { validateEnvironment, type EnvironmentRecord } from '../src/record.ts';
@@ -162,7 +163,7 @@ test('local: the deployed app and its dependency install get an allow-list of va
   const build = join(dir, 'build');
   mkdirSync(build);
   writeFileSync(join(build, 'package.json'), JSON.stringify({ name: 'x', version: '1.0.0', type: 'module', scripts: { preinstall: 'node -e "require(\'fs\').writeFileSync(\'install-env.json\', JSON.stringify(Object.keys(process.env)))"' } }));
-  writeFileSync(join(build, 'server.ts'), "import { createServer } from 'node:http';\nimport { readFileSync } from 'node:fs';\ncreateServer((q, r) => { r.setHeader('content-type', 'application/json'); r.end(q.url === '/env' ? JSON.stringify({ app: Object.keys(process.env), install: JSON.parse(readFileSync('install-env.json', 'utf8')) }) : JSON.stringify({ database: 'reachable', sha: process.env.BUILD_SHA })); }).listen(Number(process.env.PORT), '127.0.0.1');\n");
+  writeFileSync(join(build, 'server.ts'), "import { createServer } from 'node:http';\nimport { existsSync, readFileSync } from 'node:fs';\ncreateServer((q, r) => { r.setHeader('content-type', 'application/json'); r.end(q.url === '/env' ? JSON.stringify({ app: Object.keys(process.env), install: existsSync('install-env.json') ? JSON.parse(readFileSync('install-env.json', 'utf8')) : null }) : JSON.stringify({ database: 'reachable', sha: process.env.BUILD_SHA })); }).listen(Number(process.env.PORT), '127.0.0.1');\n");
   const env = envOf({ product: 'notes', cloud: 'local', environment: 'test' });
   const planted = ['THANOS_GITHUB_APP_PRIVATE_KEY', 'AWS_SECRET_ACCESS_KEY', 'BCL_SOME_FUTURE_SECRET'];
   const saved = Object.fromEntries(planted.map((k) => [k, process.env[k]]));
@@ -171,8 +172,11 @@ test('local: the deployed app and its dependency install get an allow-list of va
     await apply(dir, env);
     const d = await deploy({ stateDir: dir, env, sha: SHA, buildDir: build });
     assert.equal(d.status, 'deployed', d.reason);
-    const seen = await (await fetch(new URL('/env', d.url!))).json() as { app: string[]; install: string[] };
-    for (const k of planted) { assert.ok(!seen.app.includes(k), 'app sees ' + k); assert.ok(!seen.install.includes(k), 'install sees ' + k); }
+    const seen = await (await fetch(new URL('/env', d.url!))).json() as { app: string[]; install: string[] | null };
+    // Where product code cannot be kept away from the person's files, its install scripts do not run (no-lasting-keys.test.ts).
+    const possible = spawnSync('unshare', ['--user', '--map-root-user', '--mount', '--pid', '--fork', '--mount-proc', 'true']).status === 0;
+    assert.equal(seen.install !== null, possible);
+    for (const k of planted) { assert.ok(!seen.app.includes(k), 'app sees ' + k); assert.ok(!seen.install?.includes(k), 'install sees ' + k); }
     for (const k of ['PATH', 'PORT', 'DB_PASSWORD', 'BUILD_SHA']) assert.ok(seen.app.includes(k), k);
   } finally {
     for (const k of planted) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
