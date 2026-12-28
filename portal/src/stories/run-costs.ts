@@ -62,8 +62,9 @@ export class RunCostStore {
    * amount is never refused. What somebody said the run was for stays; `guess` fills what nobody said. A row whose product
    * was only a guess moves to the product the run turned out to be for, until it is charged.
    */
-  measure(row: RunCost, guess: RunGuess = {}): Promise<RunCost> {
-    return this.change(row.runId, (known) => {
+  async measure(row: RunCost, guess: RunGuess = {}): Promise<RunCost> {
+    const before = this.rows.get(row.runId)?.productId;
+    const now = await this.change(row.runId, (known) => {
       const moved = known && known.productId !== row.productId && known.guessed?.includes('productId') && !known.costCenter;
       const { chargedAt: _at, ...fresh } = row;
       const next: RunCost = known && !moved ? { ...fresh, ...known, costUsd: row.costUsd, factory: row.factory } : { ...row };
@@ -78,6 +79,8 @@ export class RunCostStore {
       }
       return withGuessed(next, guessed);
     });
+    if (before !== undefined && before !== now.productId) await this.follow(now);
+    return now;
   }
 
   /**
@@ -87,16 +90,25 @@ export class RunCostStore {
   async describe(runId: string, place: Pick<RunCost, 'story' | 'phase' | 'round'>): Promise<RunCost | null> {
     if (!this.rows.has(runId)) return null;
     const said = await this.change(runId, (known) => fill(known!, place, false));
-    const todo = [said];
+    await this.follow(said);
+    return said;
+  }
+
+  /** The runs that did the same work as `run` take over its product and what it was for, where that was only a guess and not charged. */
+  private async follow(run: RunCost): Promise<void> {
+    const todo = [run];
     for (let of = todo.shift(); of; of = todo.shift()) {
       const { story, phase, round, productId } = of;
-      for (const row of [...this.rows.values()]) {
-        if (row.parent !== of.runId || row.productId !== productId) continue;
-        const next = await this.change(row.runId, (known) => fill(known!, { story, phase, round }, true));
+      for (const row of [...this.rows.values()].filter((r) => r.parent === of!.runId)) {
+        const next = await this.change(row.runId, (known) => {
+          if (known!.productId === productId) return fill(known!, { story, phase, round }, true);
+          if (!known!.guessed?.includes('productId') || known!.costCenter) return known!;
+          const { story: _s, phase: _p, round: _r, guessed: _g, ...rest } = known!;
+          return fill({ ...rest, productId, guessed: ['productId'] }, { story, phase, round }, true);
+        });
         if (!isDeepStrictEqual(next, row)) todo.push(next);
       }
     }
-    return said;
   }
 
   private change(runId: string, make: (known: RunCost | undefined) => RunCost): Promise<RunCost> {

@@ -51,7 +51,7 @@ export interface FactoryCostsOptions {
   /** The installed fleet agents' ids and what each is. */
   agents: ReadonlyMap<string, CostAgent>;
   /** The product and phase of a run that is known elsewhere: started by the portal, or recorded before. */
-  known: (runId: string) => Promise<RunPlace | null>;
+  known: (runId: string) => Promise<(RunPlace & { guessed?: string[] }) | null>;
   /** Stores a run's cost so far. Called again with the same amount changes nothing. */
   record: (run: MeasuredRun) => Promise<void>;
   log?: (line: string) => void;
@@ -264,23 +264,28 @@ export class FactoryCosts {
     let at = runId;
     let live = first;
     let sameStory = true;
+    // A product that was itself only taken over is worked out again, because the run it came from may be known better now.
+    let guess: { from: string; productId: string; place: RunPlace } | null = null;
     for (let hops = 0; hops < 8; hops++) {
       const open = this.open.get(at);
       const known = open?.productId ? open : await this.o.known(at);
+      const guessed = known && 'guessed' in known ? known.guessed : undefined;
       if (known?.productId) {
         // A run that was only woken may be for another story.
         const { productId, story, phase, round } = known;
-        return { from: at, productId, place: { productId, ...(phase ? { phase } : {}), ...(sameStory && story ? { story } : {}), ...(sameStory && round ? { round } : {}) } };
+        const found = { from: at, productId, place: { productId, ...(phase ? { phase } : {}), ...(sameStory && story ? { story } : {}), ...(sameStory && round ? { round } : {}) } };
+        if (!guessed?.includes('productId')) return found;
+        guess ??= found;
       }
       live ??= await this.runOf(at) ?? {};
       const helped = open?.parentRunId ?? live.parentRunId;
       const before = helped ?? /^run:[^:]+:(.+)$/.exec(String(live.actor ?? ''))?.[1];
-      if (typeof before !== 'string' || !RUN.test(before)) return null;
+      if (typeof before !== 'string' || !RUN.test(before)) return guess;
       sameStory &&= helped !== undefined;
       at = before;
       live = undefined;
     }
-    return null;
+    return guess;
   }
 
   /** A run as the factory shows it; null when it knows no such run. */

@@ -344,6 +344,23 @@ test('jurors that ended before Flo named the story of their round count toward i
   assert.deepEqual(store.listByProduct('shop').filter((r) => r.story === '11' && r.round === 1).map((r) => [r.agent, r.costUsd]).sort(), [['juror', 6], ['rev', 1]]);
 });
 
+test('jurors follow their run of Rev to another product, whether they go on or have ended', async () => {
+  const { store, factory, reader, settle } = await stored();
+  factory.start('flo-1', 'acme-flow');
+  await reader.seen('flo-1', 'shop');
+  factory.start('rev-1', 'acme-rev', { by: 'flo-1' });
+  factory.call('rev-1', 1);
+  for (const id of ['juror-1', 'juror-2']) { factory.start(id, `acme-juror.helper.${id}`, { of: 'rev-1' }); factory.call(id, 6); }
+  await settle('juror-1');
+  assert.equal(store.listByProduct('shop').length, 3);
+  await reader.seen('rev-1', 'other');
+  factory.call('rev-1', 1);
+  factory.call('juror-2', 4);
+  await settle('rev-1', 'juror-2');
+  assert.deepEqual(store.listByProduct('other').map((r) => [r.runId, r.costUsd, r.phase]).sort(), [['juror-1', 6, undefined], ['juror-2', 10, undefined], ['rev-1', 2, undefined]]);
+  assert.equal(store.listByProduct('shop').length, 0);
+});
+
 test('in the portal: a cap stops new stories although Flo reports no cost, and each run is charged once', async () => {
   const gateway = await factoryGateway();
   const factory = ledger(Date.now);
