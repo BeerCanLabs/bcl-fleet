@@ -18,7 +18,7 @@ function check(at = root) {
 function copy(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'skill-access-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  for (const d of ['skills', 'thanos/src', 'qa/src']) cpSync(join(root, d), join(dir, d), { recursive: true });
+  for (const d of ['skills', 'process', 'thanos/src', 'qa/src', 'portal/src/github/identities.ts', 'installer/src/definition.ts']) cpSync(join(root, d), join(dir, d), { recursive: true });
   return (file: string, from: string, to: string) => {
     const was = readFileSync(join(dir, file), 'utf8');
     assert.ok(was.includes(from), `${file} holds ${from}`);
@@ -47,6 +47,10 @@ test('a call or a declaration that does not match the other fails, and so does a
     // The portal: a call not declared, by a tool and by a command, and a declaration nothing uses.
     ['skills/triage/triage.py', '/size-check"', '/close"', /triage: a tool calls POST \/api\/small-work\/\{\}\/close[\s\S]*triage: skill\.yaml declares POST \/api\/small-work\/\{\}\/size-check in the portal, which nothing calls/],
     ['qa/src/setup.ts', "'/api/agent/tessa-setup'", "'/api/agent/other-setup'", /qa: a command calls PUT \/api\/agent\/other-setup/],
+    // The agent's own writes, against the least its GitHub App holds.
+    ['skills/agent-writes.txt', 'thanos | POST /repos/{}/statuses/{} | statuses: write', 'thanos | git push | contents: write', /thanos: its work needs contents: write/],
+    ['portal/src/github/identities.ts', "archie: { metadata: 'read', contents: 'read', issues: 'write' }", "archie: { metadata: 'read', contents: 'read', issues: 'read' }", /archie: its work needs issues: write/],
+    ['portal/src/github/identities.ts', "pull_requests: 'write', issues: 'read' },\n  rev:", "pull_requests: 'write', issues: 'write' },\n  rev:", /cody: issues: write is no longer missing/],
     // What cannot be read is not a pass.
     [selfCheck, '_send("POST", f"/repos/{repo}/pulls"', '_send(VERB, f"/repos/{repo}/pulls"', /the method of this request is not written out/],
     ['skills/rules/rule_change.py', 'read(f"/repos/{repo}")', 'read(somewhere(repo))', /the path of this request cannot be read/],

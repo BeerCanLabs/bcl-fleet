@@ -86,3 +86,56 @@ Its tools ask nothing of GitHub, the portal or the factory.
 
 - Product Portal, tools: `GET /api/small-work`, `GET /api/small-work/{}`, `POST /api/small-work`, `POST /api/small-work/{}/size-check`, `POST /api/small-work/{}/start`
 - Declared beyond the tools: `issues: read`
+
+## What agents write without a tool
+
+From `skills/agent-writes.txt`, kept by hand from the agents' instructions. With the tools' writes above, this is what would
+have to be declared before a factory may refuse undeclared GitHub writes. "Lacks" compares all of an agent's work, tools
+included, with the least its GitHub App is created with. An app can hold more.
+
+### flow
+
+- `POST /repos/{}/issues` (issues: write): opens the phase issue ([phases.md](../process/phases.md))
+- `PATCH /repos/{}/issues/{}` (issues: write): closes the phase issue and keeps its record ([phases.md](../process/phases.md))
+- `POST /repos/{}/issues/{}/comments` (issues: write): handoff notes, the map on the epic, why a story stopped, budget messages ([roles.md](../process/roles.md))
+- `POST /repos/{}/issues/{}/labels` (issues: write): epic-map:proposed, blocked ([epic-map.md](../process/epic-map.md))
+- `DELETE /repos/{}/issues/{}/labels/{}` (issues: write): takes back an approval label nobody allowed gave; takes off blocked ([epic-map.md](../process/epic-map.md))
+- `PUT /repos/{}/pulls/{}/merge` (contents: write): merges when the gate passes ([workflow.md](../process/workflow.md))
+- `GraphQL addProjectV2ItemById` (organization_projects: write): puts epics and stories on the board ([work-online.md](../process/work-online.md))
+- `GraphQL updateProjectV2ItemFieldValue` (organization_projects: write): moves cards ([work-online.md](../process/work-online.md))
+- `git push` (contents: write): the map's data file, picture and table ([fleet-skill.yaml](../skills/epic-map/fleet-skill.yaml))
+- `POST /repos/{}/pulls` (pull_requests: write): the pull request with the map ([fleet-skill.yaml](../skills/epic-map/fleet-skill.yaml))
+
+### cody
+
+- `git push` (contents: write): the branch of a story ([work-online.md](../process/work-online.md))
+- `POST /repos/{}/pulls` (pull_requests: write): a draft pull request on the first push ([workflow.md](../process/workflow.md))
+- `PATCH /repos/{}/pulls/{}` (pull_requests: write): the handoff note and the open questions in its text; closes it for a rethink ([workflow.md](../process/workflow.md))
+- `POST /repos/{}/issues/{}/comments` (issues: write): the rethink note on the story ([workflow.md](../process/workflow.md))
+- **The minimum of its GitHub App lacks:** `checks: read` (only for the merge gate of board-ops, which is Flo's to call); `issues: write` (writes the rethink note on the story); `statuses: read` (only for the merge gate of board-ops, which is Flo's to call)
+
+### rev
+
+- `POST /repos/{}/pulls/{}/reviews` (pull_requests: write): approves the reviewed head ([quality-dial.md](../process/quality-dial.md))
+- `POST /repos/{}/issues/{}/comments` (pull_requests: write): the round report on a pull request ([quality-dial.md](../process/quality-dial.md))
+- `POST /repos/{}/issues/{}/comments` (issues: write): the round report on an epic ([fleet-skill.yaml](../skills/review/fleet-skill.yaml))
+- **The minimum of its GitHub App lacks:** `issues: read` (reads the story and the epic it reviews); `issues: write` (posts the round report on an epic)
+
+### archie
+
+- `POST /repos/{}/issues` (issues: write): epics and stories ([roles.md](../process/roles.md))
+- `PATCH /repos/{}/issues/{}` (issues: write): fixes an epic a review sent back ([roles.md](../process/roles.md))
+- `POST /repos/{}/issues/{}/comments` (issues: write): answers on an epic ([roles.md](../process/roles.md))
+- **The minimum of its GitHub App lacks:** `pull_requests: read` (only when rules_check_change is given a pull request; Archie opens none)
+
+### tessa
+
+- `POST /repos/{}/issues/{}/comments` (pull_requests: write): pass or fail for each criterion, on the pull request ([fleet-skill.yaml](../skills/qa/fleet-skill.yaml))
+- `PATCH /repos/{}/issues/comments/{}` (pull_requests: write): the same comment on a second run ([fleet-skill.yaml](../skills/qa-browser/fleet-skill.yaml))
+
+### thanos
+
+- `POST /repos/{}/statuses/{}` (statuses: write): the result of a deploy ([pr-post.ts](../thanos/src/pr-post.ts))
+- `POST /repos/{}/issues/{}/comments` (issues: write): the deploy record on the pull request ([pr-post.ts](../thanos/src/pr-post.ts))
+- `PATCH /repos/{}/issues/comments/{}` (issues: write): the same comment after the next deploy ([pr-post.ts](../thanos/src/pr-post.ts))
+- `POST /repos/{}/issues` (issues: write): a ticket for a problem ([roles.md](../process/roles.md))

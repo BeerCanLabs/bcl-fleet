@@ -31,6 +31,17 @@ FACTORY = ("_factory",)
 COMMANDS = {"aws-deploy": "thanos/src", "cloud-deploy": "thanos/src", "qa": "qa/src"}
 COMMAND_CALL = re.compile(r"\b(?:send|callPortal(?:<[^(]*>)?)\('(GET|POST|PUT|PATCH|DELETE)', (?:portalPath\(\w+, |[\w.]+, )?([`'])(.*?)\2")
 
+#: What an agent's work needs and the minimum of its GitHub App does not hold, with what that means. Only the owner may give an
+#: app more, so these are shown in ACCESS.md and nothing is changed here. A new one fails.
+KNOWN_GAPS = {
+    ("rev", "issues: read"): "reads the story and the epic it reviews",
+    ("rev", "issues: write"): "posts the round report on an epic",
+    ("cody", "issues: write"): "writes the rethink note on the story",
+    ("cody", "checks: read"): "only for the merge gate of board-ops, which is Flo's to call",
+    ("cody", "statuses: read"): "only for the merge gate of board-ops, which is Flo's to call",
+    ("archie", "pull_requests: read"): "only when rules_check_change is given a pull request; Archie opens none",
+}
+
 LEVEL = {"read": 1, "write": 2}
 #: The GitHub App permission each call needs, first match first. A path no line knows is an error.
 NEEDS = [
@@ -237,6 +248,55 @@ def by_command(root: Path, skill: str) -> set[tuple[str, str]]:
     return found
 
 
+def apps(root: Path) -> dict[str, dict[str, str]]:
+    """The minimum permissions of each agent's GitHub App."""
+    text = (root / "portal/src/github/identities.ts").read_text(encoding="utf-8")
+    table = text[text.index("REQUIRED_PERMISSIONS"):]
+    return {name: dict(re.findall(r"(\w+): '(\w+)'", given)) for name, given in re.findall(r"^  (\w+): \{ (.*?) \},$", table[:table.index("\n};")], re.M)}
+
+
+def roles(root: Path) -> dict[str, list[str]]:
+    """The skills each agent adopts."""
+    text = (root / "installer/src/definition.ts").read_text(encoding="utf-8")
+    return {role: re.findall(r"skill\('([\w-]+)'\)", skills) for role, skills in re.findall(r"role: '(\w+)', identity:.*?\n\s+skills: \[(.*?)\],\n", text, re.S)}
+
+
+def agent_writes(root: Path) -> list[list[str]]:
+    lines = [n for n in (root / "skills/agent-writes.txt").read_text(encoding="utf-8").splitlines() if n.strip() and not n.startswith("#")]
+    rows = [[part.strip() for part in line.split(" | ")] for line in lines]
+    for row in rows:
+        if len(row) != 5 or not re.fullmatch(r"\w+: write", row[2]) or not (root / row[4]).is_file():
+            raise AccessError(f"skills/agent-writes.txt: {' | '.join(row)}: wants agent | call | permission: write | what for | an existing file")
+    return rows
+
+
+def by_agent(root: Path, needs: dict[str, dict[str, str]]) -> tuple[str, list[str]]:
+    minimum, adopted, rows, out, wrong = apps(root), roles(root), agent_writes(root), [AGENTS_INTRO], []
+    if len(adopted) != 6 or not all(adopted.values()):
+        raise AccessError("the agents and their skills cannot be read from installer/src/definition.ts")
+    gaps = set()
+    for agent, skills in adopted.items():
+        own = [r for r in rows if r[0] == agent]
+        wants = {(n, level) for skill in skills for n, level in needs.get(skill, {}).items()} | {tuple(r[2].split(": ")) for r in own}
+        if agent == "flow":
+            wants.discard(("administration", "write"))  # held only while a repo is set up
+        lacks = sorted(f"{n}: {level}" for n, level in wants if LEVEL.get(minimum[agent].get(n, ""), 0) < LEVEL[level])
+        gaps |= {(agent, g) for g in lacks}
+        out.append(f"### {agent}\n\n" + "\n".join(f"- `{call}` ({permission}): {what} ([{source.split('/')[-1]}](../{source}))" for _, call, permission, what, source in own)
+                   + (f"\n- **The minimum of its GitHub App lacks:** {'; '.join(f'`{g}` ({KNOWN_GAPS.get((agent, g), "new")})' for g in lacks)}" if lacks else "") + "\n")
+    wrong += [f"{a}: its work needs {g}, which the minimum of its GitHub App (portal/src/github/identities.ts) does not hold" for a, g in sorted(gaps - KNOWN_GAPS.keys())]
+    wrong += [f"{a}: {g} is no longer missing; take it out of KNOWN_GAPS (scripts/skill-access.py)" for a, g in sorted(KNOWN_GAPS.keys() - gaps)]
+    wrong += [f"skills/agent-writes.txt: no agent {r[0]}" for r in rows if r[0] not in adopted]
+    return "\n".join(out), wrong
+
+
+AGENTS_INTRO = """## What agents write without a tool
+
+From `skills/agent-writes.txt`, kept by hand from the agents' instructions. With the tools' writes above, this is what would
+have to be declared before a factory may refuse undeclared GitHub writes. "Lacks" compares all of an agent's work, tools
+included, with the least its GitHub App is created with. An app can hold more.
+"""
+
 INTRO = """# What the fleet's skills ask for
 
 Written by `python3 scripts/skill-access.py` from the code of each skill's tools. Do not edit by hand. CI fails when it is
@@ -253,7 +313,7 @@ writes would stop them. "Declared beyond the tools" names the permissions for th
 
 
 def report(root: Path) -> tuple[str, list[str]]:
-    out, wrong = [INTRO], []
+    out, wrong, all_needs = [INTRO], [], {}
     for file in sorted((root / "skills").glob("*/skill.yaml")):
         text = file.read_text(encoding="utf-8")
         entry = re.search(r"^entry: (\w+)$", text, re.M)
@@ -266,6 +326,7 @@ def report(root: Path) -> tuple[str, list[str]]:
         except AccessError as err:
             wrong.append(str(err))
             continue
+        all_needs[name] = needs
         allowed = permissions((file.parent / "fleet-skill.yaml").read_text(encoding="utf-8"))
         # Every GitHub App can read metadata, so no skill has to say so.
         short = [f"{k}: {v}" for k, v in sorted(needs.items()) if k != "metadata" and LEVEL.get(allowed.get(k, ""), 0) < LEVEL[v]]
@@ -291,7 +352,11 @@ def report(root: Path) -> tuple[str, list[str]]:
         if len(lines) == 2:
             lines.append("Its tools ask nothing of GitHub, the portal or the factory.")
         out.append("\n".join(lines) + "\n")
-    return "\n".join(out), wrong
+    try:
+        text, more = by_agent(root, all_needs)
+        return "\n".join([*out, text]), wrong + more
+    except AccessError as err:
+        return "\n".join(out), [*wrong, str(err)]
 
 
 def main(argv: list[str]) -> int:
