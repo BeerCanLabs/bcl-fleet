@@ -19,7 +19,8 @@ export interface FactoryCatalogPrice {
 export interface FactoryEstimateSource {
   getAgentConfig(agentId: string): Promise<FactoryAgentConfig>;
   listCatalog(): Promise<FactoryCatalogPrice[]>;
-  latestLedgerModel(agentId: string): Promise<string | null>;
+  /** null: the ledger has none. undefined: the ledger was not asked. */
+  latestLedgerModel(agentId: string): Promise<string | null | undefined>;
   /** Models Rev actually picks jurors from (the juror helper grant / live helper configs). */
   jurorGrantModels(reviewerAgentId: string): Promise<string[]>;
 }

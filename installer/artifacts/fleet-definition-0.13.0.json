@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.13.0",
-  "bclFleetCommit": "5cb076b896c1893c43890ef4d96d0424071008dd",
+  "bclFleetCommit": "d838840d8e1811f661705581d5ca91d4632ff0db",
   "roles": [
     {
       "role": "flow",
@@ -21,7 +21,7 @@
         },
         {
           "id": "onboard-product",
-          "version": "0.4.0"
+          "version": "0.5.0"
         },
         {
           "id": "stories",
@@ -62,11 +62,12 @@
           "contents": "write",
           "pull_requests": "write",
           "issues": "write",
-          "administration": "write",
           "organization_projects": "write",
           "workflows": "write"
         },
-        "optional": {}
+        "optional": {
+          "administration": "write"
+        }
       },
       "secretRefs": [
         {
@@ -339,7 +340,7 @@
       "skills": [
         {
           "id": "qa",
-          "version": "0.4.1",
+          "version": "0.4.0",
           "addon": "fleet"
         },
         {
@@ -425,7 +426,7 @@
       "skills": [
         {
           "id": "aws-deploy",
-          "version": "0.0.3",
+          "version": "0.0.2",
           "addon": "fleet"
         },
         {

@@ -15,7 +15,7 @@ export const REPO_ROOT = join(INSTALLER_ROOT, '..');
  * The published definition is versioned: a change to what it says (roles, skills, permissions, soul text, defaults)
  * takes a new version and a new artifact; a published artifact is not rewritten (installer/README.md).
  */
-export const DEFINITION_VERSION = '0.13.0';
+export const DEFINITION_VERSION = '0.17.0';
 
 const READ = { checks: 'read', statuses: 'read', metadata: 'read' } as const;
 
@@ -88,9 +88,9 @@ function roles(): FleetRole[] {
       subagents: [],
       env: ['SDLC_FLEET_CONFIG'],
       modelTier: 'economy',
-      // Administration (write) creates a brand-new product's repo; Organization projects (write) creates its board (#202);
-      // Workflows (write) adds the starter workflow to it.
-      github: { required: { ...READ, contents: 'write', pull_requests: 'write', issues: 'write', administration: 'write', organization_projects: 'write', workflows: 'write' }, optional: {} },
+      // Organization projects (write) creates a brand-new product's board (#202); Workflows (write) adds the starter
+      // workflow to its repo. Administration (write) creates that repo and is needed only then, so it is optional.
+      github: { required: { ...READ, contents: 'write', pull_requests: 'write', issues: 'write', organization_projects: 'write', workflows: 'write' }, optional: { administration: 'write' } },
       secretRefs: githubAppSecrets('flow'),
     },
     {

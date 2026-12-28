@@ -512,6 +512,23 @@ then run the command again. Never do that for a version that is on `main`.
 and are edited by hand. The command
 refuses when content changed under a version already recorded.
 
+### Budgets need the runs' costs
+
+A budget holds only when the Portal knows what each run cost. It reads that from the factory's ledger with a token of its
+own, for an install and for an upgrade alike:
+
+- **A Portal you host yourself:** give it `PORTAL_FACTORY_SERVICE_TOKEN_FILE` (or `PORTAL_FACTORY_SERVICE_TOKEN`), a factory
+  token that may do `runs.read` and `ledger.read` and nothing else, and `PORTAL_FLEET_COMPANY`. A token from before this
+  upgrade may have only `runs.read`; give it `ledger.read` too.
+- **A Portal on the factory (`/fleet`):** the factory refuses a setting that holds a token, and has no other way to give an
+  add-on one, so this Portal cannot read the ledger yet. That needs a change in the factory.
+
+Without it, budgets count only the costs Flo reports, so a phase or round cap can be passed unnoticed. The hard stop is then
+the factory's own monthly budget for each agent, which fleet setup sets
+([guided-setup.md](../guided-setup.md), "Guided setup sets the fleet budget"): the factory itself stops an agent that has
+spent it, whatever the Portal knows. It is one amount for all products together. Fleet setup says so to the fleet
+admin, in the readiness item **Run costs**.
+
 ### What an upgrade notices
 
 - **The definition.** `upgrade` and `status` use the definition published with the installer, also when its version
@@ -598,12 +615,23 @@ permissions, never remove these. Secret references are names only (`github-app-<
 
 | Agent | Minimum permissions | Why |
 |---|---|---|
-| Flo | metadata read, contents write, pull requests write, issues write, checks read, statuses read, administration write, organization projects write, workflows write | Moves work, updates issues and the board, merges when the gate passes; creates a brand-new product's repo and its default branch ruleset (administration) and its board (organization projects), and adds the starter workflow to that repo (workflows) |
+| Flo | metadata read, contents write, pull requests write, issues write, checks read, statuses read, organization projects write, workflows write. While she sets up a repo, also administration write | Moves work, updates issues and the board, merges when the gate passes; creates a brand-new product's repo and its default branch ruleset (administration) and its board (organization projects), and adds the starter workflow to that repo (workflows) |
 | Archie | metadata read, contents read, issues write | Reads the repo, writes epic and story issues |
 | Cody | metadata read, contents write, pull requests write, issues read | Pushes code and opens pull requests |
 | Rev | metadata read, contents read, pull requests write, checks read, statuses read | Reviews and approves; never writes code |
 | Tessa | metadata read, contents read, pull requests write, issues read, checks read, statuses read | Posts QA results; never merges or deploys |
 | Thanos | metadata read, contents read, pull requests read, issues write, checks read, statuses read, statuses write, actions read | Reads the merged code he deploys and the pull request it came from; reads check runs, commit statuses and workflow runs to watch deploys; writes a commit status to record a deploy result; opens and updates issues when he diagnoses a problem and files a ticket |
+
+**Flo's app and Administration (write).** Administration would let Flo change the rules that stop an agent from merging its
+own work, so she holds it only while she sets up a repo.
+
+- **On a factory**, Flo's token has every permission her app has, so the right lasts as long as the app holds it, and only
+  a person can take it away. A new app starts with it. Once the repo is set up, the person who manages the app removes
+  it on GitHub under **Permissions & events**; nobody has to accept a removal. Before the next brand-new product, that person adds it again and
+  an owner of the organization accepts. The run that set up the repo, the installer's `status` and the portal's
+  GitHub Apps step say so for as long as the app holds it. Without it everything else works, and creating a repo stops with a plain reason.
+- **On any other harness**, `access/` gives it only to the token that creates a repo, ends that token right after, and
+  refuses it for every token of a product's repo.
 
 **Flo's app and Workflows (write).** Apps created from now on ask for it. An app that already exists does not get it by
 itself, and neither the factory nor the installer can add it:

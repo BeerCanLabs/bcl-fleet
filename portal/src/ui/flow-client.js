@@ -1015,13 +1015,18 @@
   function backToReadiness() { return { label: 'Back to fleet readiness', go: async function () { await refreshContext(); showReadiness(); } }; }
   // The portal starts nothing twice: after an unconfirmed start it looks for that run first (docs/flow-handoff.md, section 6).
   function mayStartFlowAgain(run) { return Boolean(run) && ['failed', 'unknown', 'lost'].indexOf(run.state) >= 0; }
+  // Whether an agent could merge its own work. The portal puts its warning in the run's progress.
+  function sayProtection(run) {
+    var report = (run.onboarding && run.onboarding.report) || {};
+    if (/Warning:/.test(run.progress || '')) say(run.progress.slice(run.progress.indexOf('Warning:')), { cls: 'warn' });
+    else if (report.branchProtected === true) say('The default branch is protected.');
+    else if (report.branchProtected === false) say('The default branch is not protected. A person who owns the repo protects it.', { cls: 'warn' });
+  }
   function sayFlowRun(run) {
     if (!run || !run.state) return;
     if (run.state === 'succeeded') {
       say(run.result || 'Flo finished setting up the fleet\'s test product.');
-      var report = (run.onboarding && run.onboarding.report) || {};
-      if (report.branchProtected === true) say('The default branch is protected.');
-      else if (report.branchProtected === false) say('The default branch is not protected. A person who owns the repo protects it.', { cls: 'warn' });
+      sayProtection(run);
     } else if (mayStartFlowAgain(run)) say(run.failure || run.progress || 'Flo could not finish setting up the fleet\'s test product.', { cls: 'warn' });
     else say(run.progress || 'Flo is still setting up the fleet\'s test product.');
   }
@@ -1509,13 +1514,13 @@
       say('Saved! ' + a.name + ' is registered.' + (prove ? ' One thing is left: its repo.' : ' Flo is starting.'), product.productId ? { links: [{ label: 'Open this product', url: '/ui/products/' + encodeURIComponent(product.productId) }] } : undefined);
       var question = r.body && r.body.repoQuestion;
       if (run.progress && run.state !== 'succeeded' && run.state !== 'failed') say(run.progress);
-      if (run.state === 'succeeded') say(run.result || 'Flo finished onboarding.');
+      if (run.state === 'succeeded') { say(run.result || 'Flo finished onboarding.'); sayProtection(run); }
       else if (run.state === 'failed') say(run.failure || 'Flo could not finish onboarding.', { cls: 'warn' });
       else if (product.productId && !prove) {
         var poll = await api('GET', '/portal-api/products/' + encodeURIComponent(product.productId));
         var later = (poll.body && (poll.body.flowRun || (poll.body.product && poll.body.product.flowRun))) || {};
         if (later.progress && later.state !== 'succeeded' && later.state !== 'failed') say(later.progress);
-        if (later.state === 'succeeded') say(later.result || 'Flo finished onboarding.');
+        if (later.state === 'succeeded') { say(later.result || 'Flo finished onboarding.'); sayProtection(later); }
         else if (later.state === 'failed') say(later.failure || 'Flo could not finish onboarding.', { cls: 'warn' });
         question = (poll.body && poll.body.repoQuestion) || question;
       }

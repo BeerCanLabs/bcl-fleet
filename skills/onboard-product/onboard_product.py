@@ -658,12 +658,55 @@ def _finish_repo(repo: str, made: bool, protect_existing: bool) -> dict:
                   "reason": f"{repo} is not a repo Flo created, and nobody said yes to protecting it, so its branch rules were not changed."}
     if branch:
         try:
-            status, rules = _request("GET", f"/repos/{repo}/rules/branches/{urllib.parse.quote(branch, safe='')}?per_page=100")
-            if status == 200 and isinstance(rules, list) and not _missing_protection(rules):
-                protection = {"protected": True, "branch": branch, "ruleset": RULESET_NAME}
+            protection["protected"] = _look_at_branch(repo, branch)["protected"]
         except GitHubError:
-            pass
+            protection["protected"] = None
+        if protection["protected"]:
+            del protection["reason"]
     return {"workflow": workflow, "protection": protection}
+
+
+#: Without these an agent could merge its own work. The rest of _missing_protection is wanted, and named, but not this.
+NEEDS_SOMEONE_ELSE = ("a pull request", "one approval", "dismissing approvals on new commits")
+
+
+def _look_at_branch(repo: str, branch: str) -> dict:
+    """Whether merging into the branch needs someone else's approval: True, False, or None when GitHub does not say."""
+    ref = urllib.parse.quote(branch, safe="")
+    status, rules = _request("GET", f"/repos/{repo}/rules/branches/{ref}?per_page=100")
+    if status != 200 or not isinstance(rules, list):
+        return {"protected": None, "reason": f"GitHub did not say which rules {repo} has (status {status})."}
+    missing = _missing_protection(rules)
+    if not any(m in NEEDS_SOMEONE_ELSE for m in missing):
+        return {"protected": True, **({"reason": f"The default branch of {repo} also does not require {', '.join(missing)}."} if missing else {})}
+    got, body = _request("GET", f"/repos/{repo}/branches/{ref}")
+    if got != 200 or not isinstance(body, dict):
+        return {"protected": None, "reason": f"GitHub did not say whether {repo} has an older branch protection rule (status {got})."}
+    older = body.get("protection")
+    if older.get("enabled") is True if isinstance(older, dict) else body.get("protected") is True and not rules:
+        # protection.enabled is about the older kind only; protected may be true for a ruleset too. GitHub shows the
+        # approval rule of the older kind only to an app that may administer the repo.
+        return {"protected": None, "reason": f"{repo} has an older branch protection rule, whose settings Flo cannot read. A ruleset can be read."}
+    return {"protected": False, "reason": f"The default branch of {repo} does not require {', '.join(missing)}."}
+
+
+def _check_default_branches(arguments: dict, context: dict) -> str:
+    """Reads only, so it needs no yes and no proof of ownership. One repo that cannot be read does not hide the others."""
+    repos = arguments.get("repos")
+    if not isinstance(repos, list) or not 1 <= len(repos) <= 50 or not all(isinstance(r, str) and FULL_REPO.match(r) for r in repos):
+        return _fail("input_invalid", "repos must be a list of 1 to 50 repos, each owner/name.")
+    if _dry(arguments, context):
+        return _ok(dryRun=True, repos=repos)
+    branches = []
+    for repo in repos:
+        try:
+            status, info = _request("GET", f"/repos/{repo}")
+            branch = str(info.get("default_branch") or "") if status == 200 and isinstance(info, dict) else ""
+            seen = _look_at_branch(repo, branch) if branch else {"protected": None, "reason": f"Flo's GitHub App cannot see {repo} (status {status})."}
+        except GitHubError as err:
+            seen = {"protected": None, "reason": err.reason}
+        branches.append({"repo": repo, **seen, **({"reason": _scrub(seen["reason"])} if "reason" in seen else {})})
+    return _ok(branches=branches)
 
 
 def _protect_default_branch(repo: str) -> dict:
@@ -958,6 +1001,16 @@ def tools() -> list[dict]:
                 "required": ["repo", "content", "message", "mark"],
             },
             "handler": lambda a, c: _run(_commit_sdlc, a, c),
+        },
+        {
+            "name": "check_default_branches",
+            "description": "Say for each repo whether merging into its default branch needs someone else's approval (protected: true, false, or null when GitHub does not say), and why not. Reads only and changes nothing, so it needs no yes and no proof of ownership. Use it when the wake holds branchCheck.",
+            "parameters": {
+                "type": "object",
+                "properties": {"repos": {"type": "array", "items": {"type": "string"}, "description": "branchCheck.repos from the wake, exactly."}, "dryRun": {"type": "boolean"}},
+                "required": ["repos"],
+            },
+            "handler": lambda a, c: _run(_check_default_branches, a, c),
         },
         {
             "name": "protect_default_branch",

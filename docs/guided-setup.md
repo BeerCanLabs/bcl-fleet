@@ -271,13 +271,22 @@ Code: `portal/src/setup/fleet-budget.ts`, the expected use in `portal/src/fleet/
 
 The readiness list has the item **Review jurors** (`jurors` in `GET /portal-api/guided-setup`, fleet admin only, on a
 portal pointed at a factory). For each juror it names the model and its price for input and output. The models are the
-ones approved for the fleet's juror helper (`<company>-juror`), in the order Rev's juror tool takes them
-([rev-flip.md](rev-flip.md)). The item is not ready when the helper is missing, a juror has no model of its own, a model is
-listed twice, or a model is not approved, not of the jurors' tier or without a price in the factory's model list. That
-holds for each of the helper's models, because votes and replacements use the later ones too; the item names those as well.
-It is not checked when the factory's helper list does not name the helper's models. The item does not check that Rev may
-start the helper. It is checked for the shipped juror count and tier; a product may set its own
-([tunables.md](../process/tunables.md)). Code: `portal/src/setup/juror-models.ts`.
+ones granted to the fleet's juror helper (`<company>-juror`) that the factory still offers, in the factory's order, which is
+how Rev's juror tool takes them ([rev-flip.md](rev-flip.md)). Votes and replacements use the later ones too, so the item
+names and checks those as well.
+
+It is **not ready** when:
+
+- the helper is missing, or a juror has no model of its own;
+- a model has no price in the factory's model list, or is no economy model while the jurors' tier is `economy`. The factory
+  has no tiers, so an economy model is one whose output costs at most $2 for a million tokens, the fleet definition's
+  `fleet.models.economy_max_output_usd_per_mtok`. For the other tiers the fleet has no price rule, and nothing is checked;
+- Rev may not start the helper: its policy on the factory does not list it, or its setting `SDLC_JUROR_ID` does not name it.
+  The install sets both.
+
+It is **not checked**, never ready, when the factory does not let the portal read one of these. It is checked for the shipped
+juror count and tier; a product may set its own ([tunables.md](../process/tunables.md)). Code:
+`portal/src/setup/juror-models.ts`. Tests: `portal/test/factory-readiness.test.ts`, `portal/test/estimate-vs-recorded.test.ts`.
 
 ### The fleet's test product (intent, December 23, 2026)
 
@@ -363,10 +372,14 @@ never calls GitHub for it.
    dismissed on new commits, status check `test`, no force push or deletion) and reads it back. When the GitHub plan
    or permission does not allow a ruleset or the workflow, Flo's answer says so and why. A repo that already existed
    is not touched until it is proven to be the team's (below). Then it gets no workflow, and its branch is protected only if a person says yes to that. The portal records `branchProtected` on the
-   product, and the product page and the run's progress say whether the default branch is protected.
-3. **Flo's GitHub App permissions.** Flo's minimum permissions include Administration (write) and Organization
-   projects (write) on the organization, so readiness ("GitHub Apps with the permissions correct for that agent") and
-   the GitHub App guided setup creates both ask for them. They ask for Workflows (write) too, for
+   product. For existing repos nobody asked to protect, the wake holds `branchCheck` and Flo only looks
+   (`check_default_branches`). She looks again at every go on an approved map, since rules change. The product page and the run's progress always say whether the default branch is protected
+   and when Flo looked. When it is not, or nobody has confirmed it, they, and the setup chat if the run ends while it is
+   open, warn that an agent could merge its own work, and work carries on.
+3. **Flo's GitHub App permissions.** Flo's minimum permissions include Organization projects (write) on the
+   organization, so readiness ("GitHub Apps with the permissions correct for that agent") and the GitHub App guided setup
+   creates both ask for it. The app also starts with Administration (write), which Flo needs only while she sets up a
+   repo and which is then removed ([it/install-path.md](it/install-path.md#github-app-for-each-fleet-agent)). They ask for Workflows (write) too, for
    the starter workflow; an app that already exists needs it added and accepted on GitHub ([it/install-path.md](it/install-path.md)). Without Administration (write), the skill answers "Flo's
    GitHub App cannot create repos in <org>: it needs Administration (write) there."
 4. **Success only when it happened (#203).** When the factory reports Flo's run DONE, the portal reads Flo's
