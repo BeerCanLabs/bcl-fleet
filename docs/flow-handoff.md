@@ -196,7 +196,8 @@ restart, and the owner may go again after a `lost` run.
 | `PORTAL_FACTORY_SERVICE_TOKEN` | The same token as a value, when there is no file. |
 
 **The service token is off unless configured.** Give it only `runs.read` and `ledger.read` in the factory. The portal uses it only to
-read: it has no session, so it cannot start a run. It is never written to a record, a log or a page. Without it
+read: it has no session, so it cannot start a run. With `ledger.read` it also reads what each run cost
+([modules/cost/README.md](../modules/cost/README.md)); fleet setup shows whether it can, in the item **Run costs**. It is never written to a record, a log or a page. Without it
 the checks read nothing and judge each run by its stored times, so the alert still comes, but a run that finished may be
 reported as stuck until someone opens its page.
 

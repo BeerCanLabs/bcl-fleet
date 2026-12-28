@@ -11,7 +11,7 @@ import { createPortal, unconfiguredInspector, type PortalDeps } from '../src/ser
 import { ASSERTION_HEADER } from '../src/agent-assertion.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
-import { costAgentsFrom, FactoryCosts, SETTLE_MS, type MeasuredRun, type RunPlace } from '../src/stories/factory-costs.ts';
+import { costAgentsFrom, FactoryCosts, runCostsItem, SETTLE_MS, type MeasuredRun, type RunPlace } from '../src/stories/factory-costs.ts';
 import { StoryBoard } from '../src/stories/board.ts';
 import { recordMeasured } from '../src/stories/routes.ts';
 import { RunCostStore } from '../src/stories/run-costs.ts';
@@ -283,6 +283,22 @@ test('the factory\'s amount is the one in a run\'s row; what an agent said stays
   assert.deepEqual([said.story, said.phase, said.round, said.guessed], ['12', 8, 3, undefined], 'what was said first stays');
   assert.equal(await store.describe('none', { phase: 1 }), null);
   assert.equal(store.listByProduct('shop').length, 2);
+});
+
+test('fleet setup says plainly when run costs cannot be read, and why', async () => {
+  const none = runCostsItem(null, false);
+  assert.equal(none.state, 'not-ready');
+  assert.match(none.detail, /has no factory token.*runs\.read and ledger\.read.*counts only the costs Flo reports, so a cap can be passed unnoticed/);
+  assert.match(runCostsItem(null, true).detail, /the factory does not yet let a Portal that runs on it hold the token/);
+  const { factory, reader } = costs();
+  assert.equal(runCostsItem(reader, false).state, 'not-checked');
+  factory.state.status = 403;
+  await reader.check();
+  const refused = runCostsItem(reader, false);
+  assert.deepEqual([refused.state, refused.detail], ['not-ready', 'Not ready: the ledger could not be read from the factory (HTTP 403; its token needs runs.read and ledger.read), so budgets count only what Flo reports.']);
+  factory.state.status = 200;
+  await reader.check();
+  assert.equal(runCostsItem(reader, false).state, 'ready');
 });
 
 /** The reader with the real stores behind it. */

@@ -52,7 +52,9 @@ not this module is on (`portal/src/stories/factory-costs.ts`):
   and people cannot report runs here.
 - A cost that an agent names is used only until the factory's is known.
 
-When the ledger cannot be read, the portal logs why, and budgets count what Flo reports, as without a service token. A run
+When the ledger cannot be read, budgets count what Flo reports, as without a service token. The portal says why in its log
+and to the fleet admin, in the setup item **Run costs**. A portal that runs on the factory cannot be given a token yet
+([install-path.md](../../docs/it/install-path.md), "Budgets need the runs' costs"). A run
 that is not settled yet is kept in `open-runs.json`. Finley works for the whole factory, so his runs are not read; Flo
 reports them. Infrastructure is not in the ledger. Tests: `portal/test/factory-costs.test.ts`.
 

@@ -346,6 +346,13 @@ test('with no factory configured, both items stay Not checked yet', async () => 
   } finally { await close(app); }
 });
 
+test('the setup data tells the fleet admin that run costs are not read from the factory', async () => {
+  await run({}, (r) => {
+    assert.equal(r.items['run-costs']!.state, 'not-ready');
+    assert.match(r.items['run-costs']!.detail, /PORTAL_FACTORY_SERVICE_TOKEN_FILE/);
+  }, { PORTAL_FLEET_COMPANY: 'acme' });
+});
+
 test('the setup data has each juror\'s model and price, and says when Rev may not start them', async () => {
   const prices = { 'eco-a': [0.1, 0.5], 'eco-b': [0.2, 0.8], 'eco-c': [0.3, 1.2], 'eco-d': [0.4, 1.6], big: [3, 9] } as const;
   const catalog: NonNullable<Opts['catalog']> = [{ name: 'model-economy' }, ...Object.entries(prices).map(([name, [inputPerMTok, outputPerMTok]]) => ({ name, provider: 'p', id: `p/${name}`, price: { inputPerMTok, outputPerMTok } }))];

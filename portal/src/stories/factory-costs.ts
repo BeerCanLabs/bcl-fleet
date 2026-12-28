@@ -10,6 +10,7 @@ import { ChangeQueue, writeDataFile } from '../data-folder-write.ts';
 import { KeptFileError, readKeptJson } from '../kept-file.ts';
 import { rec, type FactoryAnswer } from '../setup/factory-client.ts';
 import { roleAgentsFrom } from '../setup/factory-prices.ts';
+import type { ReadinessItem } from '../setup/guided.ts';
 import type { CostAgent } from './run-costs.ts';
 
 /** What is known about a run that is not settled yet. */
@@ -66,6 +67,19 @@ export function costAgentsFrom(env: Record<string, string | undefined>): Map<str
   return new Map(r ? [[r.conductor!, 'flow'], [r.chiefArchitect!, 'archie'], [r.coder!, 'cody'], [r.reviewer!, 'rev'], [r.qa!, 'tessa'], [r.opsLeader!, 'thanos']] : []);
 }
 
+/** The setup item on where run costs come from (docs/it/install-path.md, "Budgets need the runs' costs"). `onFactory`: the portal runs as a factory add-on. */
+export function runCostsItem(costs: Pick<FactoryCosts, 'on' | 'problem'> | null, onFactory: boolean): ReadinessItem {
+  const item = (state: ReadinessItem['state'], detail: string): ReadinessItem => ({ id: 'run-costs', label: 'Run costs: read from the factory', state, detail });
+  const instead = 'Until then a budget counts only the costs Flo reports, so a cap can be passed unnoticed';
+  if (!costs?.on) {
+    return item('not-ready', onFactory
+      ? `Not ready: the factory does not yet let a Portal that runs on it hold the token it needs to read what runs cost. ${instead}.`
+      : `Not ready: the portal has no factory token to read what runs cost with. Set PORTAL_FACTORY_SERVICE_TOKEN_FILE to a token with runs.read and ledger.read, and PORTAL_FLEET_COMPANY. ${instead}.`);
+  }
+  if (costs.problem === null) return item('not-checked', 'Not checked yet: the portal reads what runs cost at its next run check.');
+  return costs.problem ? item('not-ready', `Not ready: ${costs.problem.replace(/^Run costs: /, '')}.`) : item('ready', 'Ready: the portal reads what each run cost from the factory\'s ledger.');
+}
+
 const ENDED = new Set(['DONE', 'FAILED', 'TIMED_OUT', 'CANCELLED', 'PRE_FLIGHT_MISSING_SECRET']);
 /** A run's last model calls can reach the ledger just after it ended. */
 export const SETTLE_MS = 2 * 60_000;
@@ -91,6 +105,7 @@ export class FactoryCosts {
   private readonly measuring = new Map<string, Promise<unknown>>();
   private since: number;
   private said = '';
+  private checked = false;
 
   constructor(o: FactoryCostsOptions) {
     this.o = o;
@@ -116,6 +131,9 @@ export class FactoryCosts {
     this.note(runId, { productId });
     await this.save();
   }
+
+  /** What the last check found: null before the first one, '' when all was read. */
+  get problem(): string | null { return this.checked ? this.said : null; }
 
   /**
    * An agent says what a run was for. Answers false, and keeps nothing, when the run is another product's. Its cost is
@@ -160,6 +178,7 @@ export class FactoryCosts {
       }
     }
     this.say(problem);
+    this.checked = true;
     for (const [runId, at] of this.settled) if (at < from - FORGET_MS) this.settled.delete(runId);
     await this.save();
   }
