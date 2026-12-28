@@ -302,7 +302,7 @@ before any product team registers a product (#197).
    them. The route's answer carries `prefill` (cloud, region and environment from the saved cloud settings) while no
    environment is recorded, and the chat's button **Answer Thanos's questions for the fleet's test product** opens the
    Thanos environment questions (`/ui/setup/product?thanos=1&product=fleet-test-product`) with cloud, region and
-   environment already filled in from the guidelines, asking only what is not in them (E5 to E8).
+   environment already filled in from the guidelines, asking only what is not in them (E5 to E9).
 7. **Readiness from the test product.** The Thanos and Tessa readiness items are checked against the fleet's test
    product, not the product teams' products, and name it:
    - no test product: "Not configured: the fleet's test product has not been created yet. Create it from the saved
@@ -964,7 +964,8 @@ After **Save** on a product (P8), once the chat has shown Flo's status for the r
 | E6 | Which credential should Thanos use for <cloud>? Only a reference is stored, never the credential itself. | Buttons for the reference forms of that cloud: AWS **Keymaster secret for Thanos**, **Default AWS credentials where Thanos runs**, **A named AWS profile**, **AWS keys in environment variables with a prefix**; GCP **Keymaster secret for Thanos**, **Default Google credentials where Thanos runs**, **A named gcloud account**, **A service account key file named by an environment variable prefix**. A choice that needs a name shows a name field for that one name: "Keymaster secret name", "AWS profile name", "gcloud account", or "Environment variable prefix". | environment `credentialRef` (`keymaster:thanos/<name>`, `aws-default`, `aws-profile:<name>`, `gcp-default`, `gcp-account:<name>`, `env:<PREFIX>`) |
 | E7 (AWS) | Which addresses may reach <product> on AWS? | A name field "Allowed addresses, separated by commas", or **I'll give them later**. No address is suggested. | environment `allowedFrom` |
 | E8 | Should the database of <product> be protected from loss? With a plain warning: protected or not, pull requests deployed to this environment run against this database, so their code can change or delete what is in it. | Buttons: **Yes, protect the data**, **No, it can be removed with its data**. No answer is suggested or marked. | environment `protectData` |
-| E9 | Recap of the environment. | Buttons: **Save environment**, **Change** for each answer, **Set up later**. | writes the environment record |
+| E9 (AWS, data protected) | Which domain name should people open for <product>? With its data protected it answers HTTPS only. | A name field "Domain name and hosted zone id, separated by a comma", or **I'll give them later**. | environment `domain`, `hostedZone` |
+| E10 | Recap of the environment. | Buttons: **Save environment**, **Change** for each answer, **Set up later**. | writes the environment record |
 
 Rules:
 

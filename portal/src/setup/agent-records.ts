@@ -36,7 +36,7 @@ const INFRA = shape({
   product: isSlug, environment: isSlug, cloud, stack: oneOf('database-website'),
   resources: list(500, shape({ kind: names, name: names, id: optional(text(500)) })), appliedAt: (v) => v === '' || time(v),
   status: optional(oneOf('applying', 'ready', 'failed', 'destroying', 'destroy-failed')), reason: optional(text(600)),
-  names: optional(shape({ prefix: names, runtimeAccount: names, connector: names })), deletable: optional((v) => v === true),
+  names: optional(shape({ prefix: names, runtimeAccount: names, connector: names })), deletable: optional((v) => v === true), domain: optional(names), firstTry: optional((v) => v === true),
 });
 const DEPLOYMENT = shape({
   product: isSlug, environment: isSlug, cloud, url: webAddress, sha, pr: optional(pr), deployedBy: oneOf('thanos'), via: oneOf('codebuild', 'cloud-build'),

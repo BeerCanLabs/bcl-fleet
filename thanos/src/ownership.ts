@@ -14,7 +14,13 @@ export function assertOwner(what: string, owner: Owner | undefined, env: Environ
 
 const lastLine = (s: string) => (s.trim().split('\n').pop() ?? '').slice(0, 300);
 
-export interface StackInfo { status: string; statusReason?: string; owner?: Owner }
+export interface StackInfo {
+  status: string;
+  statusReason?: string;
+  owner?: Owner;
+  /** The domain and hosted zone its load balancer was made with, as the stack itself says; not there without one. */
+  https?: { domain: string; hostedZone: string };
+}
 
 export type Cli = (args: string[], opts?: { timeoutMs?: number; graceMs?: number }) => ReturnType<Exec>;
 
@@ -25,14 +31,16 @@ export async function readStack(aws: Cli, name: string): Promise<StackInfo | und
     if (/does not exist/.test(r.stderr)) return undefined;
     throw new Error(`the owner of stack ${name} could not be checked: ${lastLine(r.stderr)}`);
   }
-  let s: { StackStatus?: string; StackStatusReason?: string; Description?: string; Tags?: Array<{ Key: string; Value: string }> } | undefined;
+  let s: { StackStatus?: string; StackStatusReason?: string; Description?: string; Outputs?: Array<{ OutputKey?: string; OutputValue?: string }>; Tags?: Array<{ Key: string; Value: string }> } | undefined;
   try { s = (JSON.parse(r.stdout) as { Stacks?: Array<typeof s> }).Stacks?.[0]; } catch { /* reported below */ }
   if (!s?.StackStatus) throw new Error(`the owner of stack ${name} could not be checked: AWS did not describe it`);
   // The tag is set since stacks are tagged; the description is Thanos's own text and is on every stack he made.
   const tag = /^([^/]+)\/([^/]+)$/.exec(s.Tags?.find((t) => t.Key === 'bcl:owner')?.Value ?? '');
   const text = /^BCL Fleet product (\S+), environment ([^\s:]+):/.exec(s.Description ?? '');
   const m = tag ?? text;
-  return { status: s.StackStatus, statusReason: s.StackStatusReason, ...(m ? { owner: { product: m[1]!, environment: m[2]! } } : {}) };
+  const out = (key: string) => s!.Outputs?.find((o) => o.OutputKey === key)?.OutputValue;
+  const [domain, hostedZone] = [out('Domain'), out('HostedZone')];
+  return { status: s.StackStatus, statusReason: s.StackStatusReason, ...(domain && hostedZone ? { https: { domain, hostedZone } } : {}), ...(m ? { owner: { product: m[1]!, environment: m[2]! } } : {}) };
 }
 
 function labelOwner(labels: Record<string, string> | undefined): Owner | undefined {
