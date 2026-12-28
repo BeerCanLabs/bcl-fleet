@@ -17,7 +17,7 @@ import { gzipSync } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import { type ConfigStore, ConfigResolver, FileConfigStore, InMemoryLastResolvedLog, type LastResolvedLog } from './config/store.ts';
 import { resolveConfig, uxDesignerEnabled, type ConfigOverrides } from './config/schema.ts';
-import { gateQaResult } from './qa/gate.ts';
+import { gateCountedQaResult } from './qa/gate.ts';
 import { type ReviewRoundRecord, startReviewRound } from './config/review-round.ts';
 import { FileReviewRoundStore, InMemoryReviewRoundStore } from './config/review-rounds-store.ts';
 import { KeptFileError } from './kept-file.ts';
@@ -2503,7 +2503,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         return html(res, 200, SETTINGS);
       }
       if (req.method === 'POST' && url.pathname === '/api/qa/gate') {
-        const payload = (await body(req)) as { result?: unknown; current_head_sha?: string; productId?: string };
+        const payload = (await body(req)) as { result?: unknown; current_head_sha?: string; productId?: string; attempt_events?: unknown };
         let config: ReturnType<typeof resolveConfig> | undefined;
         if (payload.productId) {
           const named = await deps.registry.get(payload.productId);
@@ -2511,8 +2511,9 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const latest = await deps.configs.latest(payload.productId);
           config = resolveConfig(latest?.overrides ?? {});
         }
-        const decision = gateQaResult({
+        const decision = gateCountedQaResult({
           result: payload.result,
+          attempt_events: payload.attempt_events,
           current_head_sha: payload.current_head_sha,
           config,
         });
