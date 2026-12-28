@@ -18,3 +18,5 @@ javascript.express.security.audit.express-path-join-resolve-traversal qa/src/pre
 javascript.lang.security.detect-child-process thanos/src/local.ts  # starts Node or the sandbox with an argument list, without a shell
 python.lang.correctness.list-modify-while-iterate skills/intent-map/core/derive.py  # a work list read while it grows, on purpose; each demo joins it once, so the loop ends
 python.lang.correctness.common-mistakes.string-concat-in-list skills/review/jurors.py  # one sentence written over two lines
+python.lang.correctness.common-mistakes.string-concat-in-list skills/rules/rules.py  # one sentence written over two lines
+python.lang.security.audit.dangerous-subprocess-use-audit skills/self-check/open_checked.py  # runs git and the product's own test command, each an argument list, without a shell

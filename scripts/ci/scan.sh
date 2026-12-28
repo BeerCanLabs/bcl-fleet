@@ -97,6 +97,8 @@ scan_templates() {
   copy_tree
   mkdir "$work/generated"
   if [ -d "$target/thanos/templates" ]; then node "$here/render-templates.ts" "$target" "$work/generated" || exit 2; fi
+  # Copies of what Thanos generates, which its tests compare with: read by the same rules as the rest of its output.
+  if [ -d "$work/tree/thanos/test/fixtures" ]; then mv "$work/tree/thanos/test/fixtures" "$work/generated/thanos-test-fixtures"; fi
   # Text in a template can tell Trivy to ignore it, in several forms and not only in a comment. None does here. An image
   # name in a Dockerfile and a key named Trivy stay as they are.
   find "$work/tree" "$work/generated" -type f -exec perl -pi -e \

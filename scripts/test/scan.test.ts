@@ -103,10 +103,12 @@ test('templates: a fault in a cloud template, in one Thanos generates, or in a D
   const aws = s.read('thanos/templates/aws.ts');
   assert.ok(aws.includes('PubliclyAccessible: false'));
   s.put('thanos/templates/aws.ts', aws.replace('PubliclyAccessible: false', 'PubliclyAccessible: true'));
+  s.put('thanos/test/fixtures/copy.json', JSON.stringify({ Resources: { Files: { Type: 'AWS::S3::Bucket', Properties: { AccessControl: 'PublicReadWrite' } } } }));
   const generated = s.scan('templates');
   assert.equal(generated.status, 1, generated.out);
-  assert.match(generated.out, /aws-plain\.json/);
+  for (const file of [/aws-plain\.json/, /aws-protected\.json/, /aws-https\.json/, /thanos-test-fixtures\/copy\.json/]) assert.match(generated.out, file);
   s.put('thanos/templates/aws.ts', aws);
+  s.put('thanos/test/fixtures/copy.json', '{ "Resources": {} }');
 
   s.put('app/Dockerfile', `FROM node:22-slim@sha256:${'a'.repeat(64)}\nCMD ["node"]\n`);
   const asRoot = s.scan('templates');

@@ -3,3 +3,4 @@ AWS-0031  # image tags can move, but a deploy runs the image by digest
 AWS-0132  # the bucket is encrypted with the AWS-managed key; a customer key adds cost and no separation here
 AWS-0164  # tasks sit in public subnets to avoid a paid NAT gateway; only the listed addresses reach them
 GCP-0015  # the database has no public address; the app reaches it over the private network only
+AWS-0053  # the load balancer is the way in from outside; its security group lets in only the listed addresses, on 443
