@@ -1,22 +1,56 @@
 #!/bin/sh
-# git for the tests, first on their PATH (scripts/ci/test.mjs): a command that names an address outside this machine is
-# refused and written down beside it. Everything else goes to the real git.
+# git for the tests, first on their PATH (scripts/ci/test.mjs): a command that would talk to another machine is refused, and
+# the address is written down beside it. Everything else goes to the real git, whose path is in the file real-git.
 here=$(dirname "$0")
-case " $* " in
-  *" ls-remote "*|*" fetch "*|*" clone "*|*" pull "*|*" push "*|*" submodule "*)
-    for a in "$@"; do
-      case $a in
-        *://localhost[:/]*|*://127.*|file://*) ;;
-        http://*|https://*|ssh://*|git://*|git@*:*)
-          echo "$a (git)" >> "$here/../outside"
-          echo "fatal: unable to access '$a': tests do not reach the network" >&2
-          exit 128 ;;
-      esac
-    done ;;
-esac
-IFS=:
-for dir in $PATH; do
-  [ "$dir" = "$here" ] || [ ! -x "$dir/git" ] || { unset IFS; exec "$dir/git" "$@"; }
+real=$(cat "$here/../real-git")
+
+# The subcommand, and the folder it works in.
+sub= at=. skip=
+n=0
+for a in "$@"; do
+  n=$((n + 1))
+  case $skip in
+    C) at=$a; skip=; continue ;;
+    other) skip=; continue ;;
+  esac
+  case $a in
+    -C) skip=C ;;
+    -c|--git-dir|--work-tree|--namespace|--exec-path|--config-env) skip=other ;;
+    -*) ;;
+    *) sub=$a; break ;;
+  esac
 done
-echo "git: not found" >&2
-exit 127
+
+refuse() {
+  case $1 in
+    *://localhost|*://localhost[:/]*|*://127.*|*'://[::1]'*|file://*) return ;;
+    http://*|https://*|ssh://*|git://*|git@*:*|*@*.*:*) ;;
+    *) return ;;
+  esac
+  echo "$1 (git)" >> "$here/../outside"
+  echo "fatal: unable to access '$1': tests do not reach the network" >&2
+  exit 128
+}
+
+case $sub in
+  ls-remote|fetch|clone|pull|push|submodule|remote)
+    i=0 named= second=
+    for a in "$@"; do
+      i=$((i + 1))
+      [ "$i" -gt "$n" ] || continue
+      case $a in -*) continue ;; esac
+      [ -n "$second" ] || second=$a
+      # "remote add" and the like only write an address down.
+      [ "$sub" != remote ] || continue
+      named=1
+      # A remote's name becomes its address; an address stays as it is.
+      refuse "$("$real" -C "$at" ls-remote --get-url "$a" 2>/dev/null || echo "$a")"
+    done
+    case $sub:$second in
+      submodule:update|remote:update)
+        for url in $("$real" -C "$at" config --get-regexp '^(submodule|remote)\..*\.url$' 2>/dev/null | cut -d' ' -f2); do refuse "$url"; done ;;
+      fetch:|pull:|push:|ls-remote:)
+        [ -n "$named" ] || refuse "$("$real" -C "$at" ls-remote --get-url 2>/dev/null)" ;;
+    esac ;;
+esac
+exec "$real" "$@"

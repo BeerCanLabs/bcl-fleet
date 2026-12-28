@@ -135,7 +135,7 @@ const within = (ms: number, until: number): number => Math.max(1, Math.min(ms, u
 export async function latestMainCommit(env: NodeJS.ProcessEnv = process.env, fetchImpl: typeof fetch = fetch, until = Date.now() + LOOKUP_MS): Promise<string> {
   const local = env.BCL_INTENT_MAP_SOURCE?.trim();
   if (local) {
-    const r = await run('git', ['-C', local, 'rev-parse', 'refs/heads/main'], { timeout: ASK_MS });
+    const r = await run('git', ['-C', local, 'rev-parse', 'refs/heads/main'], { timeout: within(ASK_MS, until) });
     if (r.status !== 0) throw new Error(`could not read main in ${local}: ${r.stderr.trim() || r.error?.message || 'git failed'}`);
     return r.stdout.toString('utf8').trim();
   }
@@ -145,14 +145,15 @@ export async function latestMainCommit(env: NodeJS.ProcessEnv = process.env, fet
   if (r.status === 0 && m) return m[1]!;
   if (!env.BCL_INTENT_MAP_GIT_URL) {
     try {
-      const res = await withTimeout(within(ASK_MS, until), (signal) => fetchImpl(`https://api.github.com/repos/${INTENT_MAP_REPO}/commits/main`, {
-        signal, headers: { accept: 'application/vnd.github+json', 'user-agent': 'bcl-fleet' },
-      }));
-      if (res.ok) {
-        const sha = String(((await res.json()) as { sha?: string }).sha ?? '');
-        if (/^[0-9a-f]{40}$/.test(sha)) return sha;
-      }
-      throw new Error(`GitHub did not return the latest intent-map commit (git ls-remote exit ${r.status ?? 'none'}, API HTTP ${res.status})`);
+      // The answer is read inside the limit too: a server that starts to answer and then stalls is given up.
+      const [status, sha] = await withTimeout(within(ASK_MS, until), async (signal) => {
+        const res = await fetchImpl(`https://api.github.com/repos/${INTENT_MAP_REPO}/commits/main`, {
+          signal, headers: { accept: 'application/vnd.github+json', 'user-agent': 'bcl-fleet' },
+        });
+        return [res.status, res.ok ? String(((await res.json()) as { sha?: string }).sha ?? '') : ''] as const;
+      });
+      if (/^[0-9a-f]{40}$/.test(sha)) return sha;
+      throw new Error(`GitHub did not return the latest intent-map commit (git ls-remote exit ${r.status ?? 'none'}, API HTTP ${status})`);
     } catch (e) {
       if (e instanceof Error && e.message.startsWith('GitHub did not')) throw e;
       throw new Error(`GitHub could not be reached for the latest intent-map commit (git ls-remote exit ${r.status ?? 'none'})`);
@@ -171,10 +172,10 @@ export async function downloadCommit(commit: string, dest: string, env: NodeJS.P
     mkdirSync(tree);
     const local = env.BCL_INTENT_MAP_SOURCE?.trim();
     if (local) {
-      const r = await run('git', ['-C', local, 'archive', '--format=tar', commit]);
+      const r = await run('git', ['-C', local, 'archive', '--format=tar', commit], { timeout: within(LOOKUP_MS, until) });
       if (r.status !== 0) throw new Error(`git archive ${short(commit)} failed: ${r.stderr.trim()}`);
       writeFileSync(tarFile, r.stdout);
-      const x = await run('tar', ['-xf', tarFile, '-C', tree]);
+      const x = await run('tar', ['-xf', tarFile, '-C', tree], { timeout: within(LOOKUP_MS, until) });
       if (x.status !== 0) throw new Error(`could not unpack intent-map ${short(commit)}`);
     } else {
       const url = env.BCL_INTENT_MAP_ARCHIVE_URL?.trim().replace('{commit}', commit)
@@ -194,7 +195,7 @@ export async function downloadCommit(commit: string, dest: string, env: NodeJS.P
       writeFileSync(tarFile, Buffer.from(archive));
       const un = join(work, 'unpacked');
       mkdirSync(un);
-      const x = await run('tar', ['-xzf', tarFile, '-C', un]);
+      const x = await run('tar', ['-xzf', tarFile, '-C', un], { timeout: within(LOOKUP_MS, until) });
       if (x.status !== 0) throw new Error(`could not unpack intent-map ${short(commit)}`);
       const tops = readdirSync(un).filter((n) => statSync(join(un, n)).isDirectory());
       if (tops.length !== 1) throw new Error(`the intent-map ${short(commit)} archive has an unexpected layout`);
@@ -237,7 +238,8 @@ export interface ResolveOptions {
 export async function resolveIntentMap(opts: ResolveOptions = {}): Promise<IntentMapResolution> {
   const env = opts.env ?? process.env;
   const now = opts.now ?? Date.now;
-  const key = JSON.stringify([configHome(env), env.BCL_INTENT_MAP_SOURCE, env.BCL_INTENT_MAP_UPDATE, env.BCL_INTENT_MAP_GIT_URL]);
+  const update = env.BCL_INTENT_MAP_UPDATE ?? process.env.BCL_INTENT_MAP_UPDATE;
+  const key = JSON.stringify([configHome(env), env.BCL_INTENT_MAP_SOURCE, update, env.BCL_INTENT_MAP_GIT_URL]);
   if (memo && memo.key === key && now() - memo.at < (opts.maxAgeMs ?? 5 * 60_000)) return memo.value;
   const vendored = vendoredCopy();
   const held = downloadedCopies(env);
@@ -253,7 +255,7 @@ export async function resolveIntentMap(opts: ResolveOptions = {}): Promise<Inten
     return copy;
   };
   let value: IntentMapResolution;
-  if ((env.BCL_INTENT_MAP_UPDATE ?? process.env.BCL_INTENT_MAP_UPDATE)?.trim().toLowerCase() === 'off') {
+  if (update?.trim().toLowerCase() === 'off') {
     value = { copy: vendored, upToDate: false, vendoredCommit: vendored.commit, checked: false, problem: 'automatic update is off (BCL_INTENT_MAP_UPDATE=off)' };
   } else {
     try {

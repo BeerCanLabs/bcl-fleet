@@ -39,7 +39,7 @@ build on a new host starts empty.
 **No test reaches the network.** A connection from a test file to another machine is refused at once, and the file fails with
 the address, even when the code under test carries on without an answer: a slow GitHub must not decide a build. Give the test a
 stand-in. For the lookup of the newest intent map, import `fleet/test/no-lookup.ts`. `scripts/ci/no-network.mjs` does this for
-Node and `scripts/ci/no-network-git` for git; Python and browsers are not covered. Two kinds of test do use the network:
+Node and `scripts/ci/no-network-git` for git. Python, browsers and programs started without `NODE_OPTIONS` are not covered. Two kinds of test do use the network:
 
 - the tests of the scans, which download their rules and base images (`NEEDS_NETWORK` in `scripts/ci/test.mjs`);
 - the tests that build the sample product, where Thanos's sandbox runs a real `npm ci` against the npm registry.

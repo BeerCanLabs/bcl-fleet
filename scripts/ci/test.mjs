@@ -14,7 +14,7 @@
 // there as an unprivileged user (CI_TEST_USER, default bcl-ci). CI_TEST_AS_ROOT=1 turns that off.
 
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import { basename, delimiter, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -140,7 +140,13 @@ function offline(env) {
   const dir = mkdtempSync(join(tmpdir(), 'bcl-offline-'));
   const outside = join(dir, 'outside');
   mkdirSync(join(dir, 'bin'));
-  symlinkSync(join(root, 'scripts/ci/no-network-git'), join(dir, 'bin', 'git'));
+  // The real git, also when these tests are themselves run by a test.
+  const standIn = join(root, 'scripts/ci/no-network-git');
+  const git = (env.PATH ?? '').split(delimiter).map((d) => join(d, 'git')).find((f) => existsSync(f) && basename(realpathSync(f)) !== basename(standIn));
+  if (git) {
+    writeFileSync(join(dir, 'real-git'), git);
+    symlinkSync(standIn, join(dir, 'bin', 'git'));
+  }
   env.BCL_NO_NETWORK = outside;
   env.PATH = [join(dir, 'bin'), env.PATH].join(delimiter);
   env.NODE_OPTIONS = [env.NODE_OPTIONS, `--import=${pathToFileURL(join(root, 'scripts/ci/no-network.mjs')).href}`].filter(Boolean).join(' ');
