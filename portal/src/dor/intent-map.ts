@@ -1,0 +1,28 @@
+// The epic gate for an intent map (epic-map-v3, or v2): the map Archie draws and the team approves on its page
+// (docs/flow-handoff.md, "Stories of an approved intent map"). It is approved before the epic and its stories have
+// issues, so it cannot list them: the epic lists its stories, and each story names its demo.
+
+import { checkMap } from '../../../packages/map-design-system/src/validate.ts';
+
+export interface IntentMap {
+  version: number;
+  demos: Array<{ id: string; lane_id: string }>;
+}
+
+export function isIntentMap(map: unknown): map is IntentMap {
+  const template = (map as { template?: unknown } | null)?.template;
+  return template === 'epic-map-v3' || template === 'epic-map-v2';
+}
+
+/** What keeps a map from being used, and, for a story, its place on the map. */
+export function checkIntentMap(map: IntentMap, epic: Record<string, unknown>, story: Record<string, unknown> | null): string[] {
+  const errors = checkMap(map).errors.map((x) => `epic map: ${x}`);
+  if (errors.length || !story) return errors;
+  const ref = String(story.ref ?? '');
+  if (!(Array.isArray(epic.stories) && epic.stories.includes(ref))) errors.push(`story ${ref} is not one of the epic's stories`);
+  const demo = map.demos.find((d) => d.id === story.demo);
+  if (story.demo === undefined) errors.push('demo is missing: the story names the demo of the epic map it is for');
+  else if (!demo) errors.push(`story is for demo ${String(story.demo)}, which is not on the epic map`);
+  else if (demo.lane_id !== story.slice) errors.push(`demo ${demo.id} is in slice ${demo.lane_id} of the epic map, not ${String(story.slice)}`);
+  return errors;
+}

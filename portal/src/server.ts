@@ -3280,7 +3280,10 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (req.method === 'POST' && parts[3] === 'ready' && parts.length === 4) {
         const input = (await body(req)) as { stories?: unknown };
         try { grooming.peek(id); } catch { /* as for items */ }
-        const results = checkReady(input.stories, { productId: id, config, team: product.team ?? [] }, { approvals, reviews: epicReviews });
+        const results = checkReady(input.stories, { productId: id, config, team: product.team ?? [] }, {
+          approvals, reviews: epicReviews,
+          lockedMaps: locks.list(id).map((l) => ({ mapId: l.mapId, revision: l.revision, contentHash: l.contentHash, data: revisions.stored(id, l.mapId).find((r) => r.revision === l.revision)?.data })),
+        });
         return send(res, 200, {
           productId: id,
           ready: results.every((r) => r.ready),

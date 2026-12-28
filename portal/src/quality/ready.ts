@@ -1,9 +1,10 @@
 // The Ready check the portal answers (POST /api/products/:id/ready). The request brings the documents. Who approved the
 // epic map, whether Rev reviewed the epic and who signed are read from the portal's own records, never from the request:
 // a claim in the request that the portal has no record of is listed as unverified, and the story is not ready.
+// An epic map is approved on its page, which locks that revision, or, in the older YAML format, as a grooming item.
 
 import type { InMemoryApprovalStore } from '../approval/store.ts';
-import { hashEpicMap, hashMarkdown } from '../approval/content.ts';
+import { hashContent, hashEpicMap, hashMarkdown } from '../approval/content.ts';
 import { parseFrontMatter, type EpicContext } from '../dor/validate.ts';
 import { parseEpicMap } from '../epicmap/validate.ts';
 import { epicItemId, itemApproved, mapItemId, storyItemId, storyNumber } from '../grooming/gate.ts';
@@ -38,9 +39,25 @@ export class ReadyInputError extends Error {
   constructor(errors: string[]) { super(`ready_invalid: ${errors.join('; ')}`); this.errors = errors; }
 }
 
+/** An epic map the team approved on its page: the locked revision, as it is stored. */
+export interface LockedMap {
+  mapId: string;
+  revision: number;
+  /** What was approved. Missing on locks from before it was recorded. */
+  contentHash?: string;
+  data: unknown;
+}
+
 export interface ReadyRecords {
   approvals: InMemoryApprovalStore;
   reviews: EpicReviewStore;
+  lockedMaps?: LockedMap[];
+}
+
+/** A map without the field that only writes its approval down: the lock says whether it is approved. */
+function agreedContent(map: unknown): string {
+  const { approval: _approval, ...rest } = map as Record<string, unknown>;
+  return hashContent(rest);
 }
 
 export function checkReady(input: unknown, product: ProductReadyRules, records: ReadyRecords): PortalReadyResult[] {
@@ -49,11 +66,15 @@ export function checkReady(input: unknown, product: ProductReadyRules, records: 
   if (list.length > MAX_READY_STORIES) throw new ReadyInputError([`at most ${MAX_READY_STORIES} stories in one check`]);
   // Every document in the request shares one parsing budget, so the whole check stays short.
   const budget = new YamlBudget();
+  // A stored revision that is not what was approved approves nothing.
+  const locked = (records.lockedMaps ?? []).filter((m) => isRecord(m.data) && (m.contentHash === undefined || hashContent(m.data) === m.contentHash));
   return list.map((story, i) => {
-    const r = checkOne(story && typeof story === 'object' ? story : {}, product, records, budget);
+    const r = checkOne(story && typeof story === 'object' ? story : {}, product, { ...records, lockedMaps: locked }, budget);
     return r.ref === '(story)' || r.ref === '(missing)' ? { ...r, ref: `(story ${i + 1})` } : r;
   });
 }
+
+const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 
 function checkOne(s: ReadyStoryInput, product: ProductReadyRules, records: ReadyRecords, budget: YamlBudget): PortalReadyResult {
   let header: Record<string, unknown> | undefined;
@@ -65,6 +86,7 @@ function checkOne(s: ReadyStoryInput, product: ProductReadyRules, records: Ready
     else if (s.epic) documents.epic = s.epic;
     if (typeof s.map === 'string') documents.map = parseEpicMap(s.map, budget);
     else if (s.map) documents.map = s.map as never;
+    else if (header?.map !== undefined) documents.map = records.lockedMaps?.find((m) => m.mapId === header!.map)?.data as never;
   } catch (err) {
     const checked = checkStoryForProduct({ header: s.header, unreadable: (err as Error).message }, product);
     return { ...checked, unverified: [], ready_if_claims_hold: false };
@@ -83,10 +105,13 @@ function checkOne(s: ReadyStoryInput, product: ProductReadyRules, records: Ready
 
   // The map's approval: the same count the breakdown gate uses.
   const mapApprovals = epicNumber && documents.map ? recorded(mapItemId(epicNumber), hashEpicMap(documents.map)) : null;
-  const mapApproved = mapApprovals !== null && itemApproved(mapApprovals, roles);
+  const groomed = mapApprovals !== null && itemApproved(mapApprovals, roles);
+  // Or the team approved this content on the map's page, which locked it.
+  const lock = isRecord(documents.map) ? records.lockedMaps?.find((m) => (header?.map === undefined || m.mapId === header.map) && agreedContent(m.data) === agreedContent(documents.map)) : undefined;
+  const mapApproved = groomed || lock !== undefined;
   const approval: EpicContext['approval'] = {
     label: mapApproved ? 'epic-map:approved' : mapApprovals ? 'epic-map:proposed' : null,
-    approved_version: mapApproved ? records.approvals.getItem(product.productId, mapItemId(epicNumber!))!.version : null,
+    approved_version: groomed ? records.approvals.getItem(product.productId, mapItemId(epicNumber!))!.version : lock ? (lock.data as { version: number }).version : null,
   };
   const review = epicNumber ? records.reviews.get(product.productId, epicNumber) : null;
 
@@ -102,7 +127,7 @@ function checkOne(s: ReadyStoryInput, product: ProductReadyRules, records: Ready
 
   const unverified: string[] = [];
   if ((s.mapLabel === 'epic-map:approved' || typeof s.mapApprovedVersion === 'number')
-    && (!mapApproved || (typeof s.mapApprovedVersion === 'number' && s.mapApprovedVersion !== approval.approved_version))) {
+    && (!mapApproved || (typeof s.mapApprovedVersion === 'number' && ![approval.approved_version, lock?.revision].includes(s.mapApprovedVersion)))) {
     unverified.push('the epic map approval in the request is not recorded in the portal for this map');
   }
   if (s.epicReview && (!review || review.outcome !== s.epicReview.outcome || review.text_sha256 !== s.epicReview.text_sha256)) {

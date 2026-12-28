@@ -36,6 +36,21 @@ Checked in `BeerCanLabs/agent-factory` at `6a19d5c` (December 20, 2026). The fle
 - The fleet's harness contract ([../harness/contract.md](../harness/contract.md)) names `phase-start` as the
   event sent to Flo when "the owner starts a phase". That is the owner's "go".
 
+## Stories of an approved intent map
+
+The map the owner approves on its page is an intent map (`epic-map-v3`), and approval locks that revision. The Ready check
+(`POST /api/products/:id/ready`) takes that lock as the map's approval:
+
+- The map given with the story must have the content of the locked revision. Only its `approval` field, which writes the
+  approval down, may differ. The map may also be left out: the portal then reads the locked revision the story names.
+- The map is approved before the epic and its stories have issues, so it does not list them. The epic lists its stories,
+  and each story names the map's id in the portal (`map`, for example `epic-3`), the demo it is for (`demo`, the demo's
+  `id`) and that demo's slice (`slice`, its `lane_id`).
+- Rev's review of the epic and the signatures are checked as before. A YAML epic map (`epic-map-v1`) approved as a
+  grooming item counts as before.
+
+Code: `portal/src/quality/ready.ts`, `portal/src/dor/intent-map.ts`. Tests: `portal/test/ready-intent-map.test.ts`.
+
 ## Design
 
 ### 1. Approval locks the map and waits for the go
