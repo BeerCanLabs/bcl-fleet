@@ -16,12 +16,35 @@ export type GitHubFetch = (
 /** How long one GitHub request may take before it fails. */
 export const GITHUB_TIMEOUT_MS = 20_000;
 
+/** Waits before the second and the third try of a safe request. Every try together stays inside the request's time limit. */
+export const RETRY_WAITS_MS: readonly number[] = [250, 1000];
+
+const TEMPORARY = new Set([500, 502, 503, 504]);
+
+/**
+ * Sends a request that only reads, and sends it again after a dropped connection or a temporary server error.
+ * Never use it for a request that changes something: a failed answer does not say whether the change was made.
+ */
+export async function retrySafe<T extends { status: number }>(send: () => Promise<T>, signal: AbortSignal, waits = RETRY_WAITS_MS): Promise<T> {
+  for (let tries = 0; ; tries++) {
+    const last = tries >= waits.length;
+    try {
+      const res = await send();
+      if (last || signal.aborted || !TEMPORARY.has(res.status)) return res;
+    } catch (err) {
+      if (last || signal.aborted) throw err;
+    }
+    await new Promise((ok) => setTimeout(ok, waits[tries]));
+    signal.throwIfAborted();
+  }
+}
+
 export const defaultGitHubFetch: GitHubFetch = (url, init) => fetch(url, init);
 
 export async function githubJson(
   fetchFn: GitHubFetch,
   url: string,
-  init: { method?: string; token: string; body?: unknown; jwt?: boolean; timeoutMs?: number },
+  init: { method?: string; token: string; body?: unknown; jwt?: boolean; timeoutMs?: number; /** Only reads, whatever its method. A GET always does. */ safe?: boolean },
 ): Promise<{ status: number; body: unknown }> {
   const headers: Record<string, string> = {
     accept: 'application/vnd.github+json',
@@ -30,6 +53,7 @@ export async function githubJson(
   };
   if (init.body !== undefined) headers['content-type'] = 'application/json';
   const method = init.method ?? 'GET';
+  const safe = init.safe ?? method === 'GET';
   const ms = init.timeoutMs ?? GITHUB_TIMEOUT_MS;
   const stop = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -37,7 +61,7 @@ export async function githubJson(
   const late = new Promise<never>((_, fail) => {
     timer = setTimeout(() => {
       stop.abort();
-      const after = method === 'GET' ? '' : '; it may or may not have been applied';
+      const after = safe ? '' : '; it may or may not have been applied';
       fail(new AccessLayerError('github_timeout', `GitHub did not answer ${method} ${new URL(url).pathname} within ${ms / 1000} seconds${after}`, 504));
     }, ms);
   });
@@ -48,7 +72,7 @@ export async function githubJson(
     return { status: res.status, body };
   };
   try {
-    return await Promise.race([answer(), late]);
+    return await Promise.race([safe ? retrySafe(answer, stop.signal) : answer(), late]);
   } finally {
     clearTimeout(timer);
   }
@@ -66,6 +90,7 @@ export async function githubGraphql(
     method: 'POST',
     token,
     body: { query, variables },
+    safe: !/\bmutation\b/.test(query),
   });
   const envelope = body as { data?: unknown; errors?: unknown } | null;
   return { status, data: envelope?.data ?? null, errors: envelope?.errors ?? null };

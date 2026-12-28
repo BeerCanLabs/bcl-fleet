@@ -1,5 +1,6 @@
 // Post or update Tessa's evidence comment. The token stays in memory and is never logged.
 
+import { retrySafe } from '../../access/http.ts';
 import { commentMarker } from './comment.ts';
 import { assertNoSecrets } from './secrets.ts';
 
@@ -18,7 +19,7 @@ function tokenFromEnv(): string | undefined {
   return process.env.GITHUB_TOKEN || process.env.GH_TOKEN || undefined;
 }
 
-/** How long one GitHub call, its response body included, may take. */
+/** How long one GitHub call, its response body and any further tries included, may take. */
 export const GITHUB_TIMEOUT_MS = 15_000;
 
 async function githubFetch(path: string, timeoutMs: number, init: RequestInit = {}): Promise<Response> {
@@ -29,7 +30,10 @@ async function githubFetch(path: string, timeoutMs: number, init: RequestInit = 
   headers.set('authorization', `Bearer ${token}`);
   headers.set('user-agent', 'bcl-fleet-qa-browser');
   headers.set('x-github-api-version', '2022-11-28');
-  return fetch(`https://api.github.com${path}`, { ...init, headers, signal: AbortSignal.timeout(timeoutMs) });
+  const signal = AbortSignal.timeout(timeoutMs);
+  const send = () => fetch(`https://api.github.com${path}`, { ...init, headers, signal });
+  // Only a read is sent again: a comment whose answer was lost may have been posted.
+  return (init.method ?? 'GET') === 'GET' ? retrySafe(send, signal) : send();
 }
 
 export function githubPoster(timeoutMs = GITHUB_TIMEOUT_MS): CommentPoster {
