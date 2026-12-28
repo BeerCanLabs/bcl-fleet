@@ -14,11 +14,16 @@ Every fleet agent has a fixed name and title. The display name is `<Name> (Fleet
 | Ops | Thanos | yes | Creates each product's environment and the CI/CD job that deploys to it (`deploy.environment`). The job makes routine deploys without him; when one fails it starts him with the details, and he diagnoses, repairs the infrastructure or the job, and files tickets | Push code, approve or merge; wait for an approval beyond being enabled in fleet setup; destroy an environment nobody asked to remove ([workflow.md](workflow.md#thanos-is-approved-by-being-enabled)) |
 | Treasurer | Finley | house staff | Cost reporting and budget holds | Spend |
 
+## The six agents and Finley
+<!-- rule-owner: dale -->
+
 The one install path ([docs/it/install-path.md](../docs/it/install-path.md)) installs six fleet agents with fixed
 display names: Flo (Fleet Scrum Master), Archie (Fleet Architect), Cody (Fleet Software Engineer),
 Rev (Fleet Code Reviewer), Tessa (Fleet QA Engineer) and Thanos (Fleet CloudOps). Chuck Finley is factory house
 staff for budget governance, not a fleet agent the fleet installs. Setup confirms he is available. The Treasurer row
 above describes that house staff role, which the factory provides.
+
+## Optional role, identity and models
 
 UX Designer is optional and **off unless configured**. The enablement key is `fleet.uxDesigner` ([tunables.md](tunables.md)): unset or `null` means the role is off, and a fleet that does not set it works as it does today ([ux-designer-optional.md](ux-designer-optional.md)). Setting `fleet.uxDesigner` to an object turns the role on. The instance picks the model; `fleet.uxDesigner.model` stays unset until the product or instance chooses one. Whether a UX verdict is required or advisory is still undecided: `fleet.uxDesigner.verdict` stays unset until that choice is made. When the role is on, Flo can wake it: the agent starts, loads [skills/ux-designer](../skills/ux-designer/), and replies ([ux-designer-live.md](ux-designer-live.md)). Its permissions cannot merge or deploy.
 

@@ -122,6 +122,15 @@ function overlaps(a: Rect, b: Rect, pad = 0): boolean {
   return a.x < b.x + b.w + pad && a.x + a.w + pad > b.x && a.y < b.y + b.h + pad && a.y + a.h + pad > b.y;
 }
 
+/** `box` moved down in steps of 8 to the first place where it overlaps none of `taken`. */
+function clearOf(taken: Rect[], box: Rect, pad: number): Rect {
+  const at = { ...box };
+  for (let hit = taken.find((t) => overlaps(at, t, pad)); hit; hit = taken.find((t) => overlaps(at, t, pad))) {
+    at.y += 8 * Math.ceil((hit.y + hit.h + pad - at.y) / 8);
+  }
+  return at;
+}
+
 export function layoutMap(
   map: NormalizedMap,
   colors: { slice: string[]; track: string[]; merge: string },
@@ -185,56 +194,49 @@ export function layoutMap(
     }
   }
 
-  // Merge points: centered choke among feeding lanes, in the merge demo's phase column.
+  // Merge points: centered choke among feeding lanes, in the merge demo's phase column. A card moves down in steps of
+  // 8 until it is clear of every card and merge label already placed, however many share the column.
+  const mergeLabels: LaidLabel[] = [];
   for (const mergeLane of mergeLanes) {
     const mergeCards = map.cards
       .filter((c) => c.lane_id === mergeLane.id)
       .sort((a, b) => a.phase - b.phase || a.index - b.index);
+    if (!mergeCards.length) continue;
     const feedIds = feedingLaneIds(map, mergeLane, mergeCards);
     const feedRows = feedIds.map((id) => rowByLane.get(id)).filter((r): r is NonNullable<typeof r> => !!r);
     const spanTop = feedRows.length ? Math.min(...feedRows.map((r) => r.y)) : mapTop;
     const spanBot = feedRows.length ? Math.max(...feedRows.map((r) => r.y + r.h)) : y;
-    const labelLines = wrap(`Merge point: ${mergeLane.name}`, LABEL_W, LABEL_SIZE, true);
 
-    for (const card of mergeCards) {
+    const laid = mergeCards.map((card): LaidCard => {
       const m = measured.get(card.id)!;
-      const pi = phaseIndex.get(card.phase) ?? 0;
-      const x = colX(pi);
-      let cy = Math.round((spanTop + spanBot) / 2 - m.h / 2);
-      const trial = (): Rect => ({ x, y: cy, w: CARD_W, h: m.h });
-      let guard = 0;
-      while (cards.some((c) => overlaps(trial(), c, 8)) && guard < 40) {
-        cy += 8;
-        guard += 1;
-      }
-      cards.push({
+      const x = colX(phaseIndex.get(card.phase) ?? 0);
+      const start = Math.round((spanTop + spanBot) / 2 - m.h / 2);
+      const placed = {
         card,
         title: m.title,
         kicker: m.kicker,
         laneColor: colors.merge,
         merge: true,
-        x,
-        y: cy,
-        w: CARD_W,
-        h: m.h,
-      });
-    }
+        ...clearOf([...cards, ...mergeLabels], { x, y: start, w: CARD_W, h: m.h }, 8),
+      };
+      cards.push(placed);
+      return placed;
+    });
 
-    const mergeLaid = cards.filter((c) => c.card.lane_id === mergeLane.id);
-    if (mergeLaid.length) {
-      const top = Math.min(...mergeLaid.map((c) => c.y));
-      rows.push({
-        lane: mergeLane,
-        y: top,
-        h: Math.max(...mergeLaid.map((c) => c.y + c.h)) - top,
-        labelLines,
-      });
-    }
+    // The merge name sits under the choke card, so it cannot cover the card or the incoming arrows.
+    const lines = ['Merge point', ...wrap(mergeLane.name, CARD_W, LABEL_SIZE, true)];
+    const under = Math.max(...laid.map((c) => c.y + c.h)) + 8;
+    mergeLabels.push({
+      lane_id: mergeLane.id,
+      lines,
+      color: colors.merge,
+      merge: true,
+      ...clearOf([...cards, ...mergeLabels], { x: laid[0]!.x, y: under, w: CARD_W, h: textBlockHeight(lines, LABEL_LH) }, 0),
+    });
   }
 
   const labels: LaidLabel[] = [];
   for (const row of rows) {
-    if (row.lane.kind === 'merge') continue;
     const lh = textBlockHeight(row.labelLines, LABEL_LH);
     labels.push({
       lane_id: row.lane.id,
@@ -247,27 +249,7 @@ export function layoutMap(
       h: lh,
     });
   }
-  // Merge labels sit with the choke card so the merge point stays readable beside the lanes that feed it.
-  for (const row of rows) {
-    if (row.lane.kind !== 'merge') continue;
-    const mergeLaid = cards.filter((c) => c.card.lane_id === row.lane.id);
-    if (!mergeLaid.length) continue;
-    const lines = ['Merge point', ...wrap(row.lane.name, CARD_W, LABEL_SIZE, true)];
-    const lh = textBlockHeight(lines, LABEL_LH);
-    const anchor = mergeLaid[0]!;
-    // Keep the merge name under the choke card so it cannot cover the card or the incoming arrows.
-    const y = Math.max(...mergeLaid.map((c) => c.y + c.h)) + 8;
-    labels.push({
-      lane_id: row.lane.id,
-      lines,
-      color: colors.merge,
-      merge: true,
-      x: anchor.x,
-      y,
-      w: CARD_W,
-      h: lh,
-    });
-  }
+  labels.push(...mergeLabels);
 
   const phases: LaidPhase[] = map.phases.map((p, i) => ({
     phase: p.phase,
@@ -314,7 +296,7 @@ export function layoutMap(
     phases,
     cards,
     edges,
-    rows: rows.filter((r) => r.lane.kind !== 'merge').map((r) => ({ lane_id: r.lane.id, y: r.y, h: r.h })),
+    rows: rows.map((r) => ({ lane_id: r.lane.id, y: r.y, h: r.h })),
   };
 }
 

@@ -1,5 +1,5 @@
 id: tally
-version: 0.4.0
+version: 0.5.0
 summary: Merge juror findings without adding or dropping one, then tally pass 2 keep/drop votes into the verdict record.
 needs:
   access: {}
@@ -55,7 +55,7 @@ rules:
   epic_record: post the report of tally_epic_votes unchanged on the epic; review_record_epic reads the outcome from it
   limit: review send-backs, QA failures and juror errors share review.max_retry_loops (process/review-loop.md). prior_send_backs is failed_attempts from review_attempts; a kept blocker or bug on the last attempt answers close_rethink (process/workflow.md step 12)
   required_checks: this skill does not read them; Rev approves only when they are green, and the merge gate reads them again
-  nits: notes only; never block
+  nits: notes only; never block. A list of nits alone is not voted on, so voter_list is empty and tally_votes needs no ballots
   owner_decision: kept owner-decision findings become open questions; they never send the pull request back and never block merge
   contradiction: from round 2 on, pass previous_kept and the questions already open; same file and rule with the opposite change stops send-backs, applies the safe default, and records an owner question (process/review-loop.md)
   carry: from round 2 on, pass what the last round returned - kept as previous_kept, open_questions as prior_open_questions, late_blockers as prior_late_blockers, unchanged. Drop an open question only when the owner answered it. After a review_error, keep the previous_kept you had and add the late blockers it returned

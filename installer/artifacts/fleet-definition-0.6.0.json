@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.6.0",
-  "bclFleetCommit": "fed7f753ebdd83ffaa16d1d7c6889fa88d864ddd",
+  "bclFleetCommit": "92568167dcd49f6ff78a9669654d259eae55c836",
   "roles": [
     {
       "role": "flow",
@@ -21,7 +21,7 @@
         },
         {
           "id": "onboard-product",
-          "version": "0.3.0"
+          "version": "0.2.0"
         },
         {
           "id": "stories",
@@ -183,12 +183,12 @@
       "skills": [
         {
           "id": "review",
-          "version": "0.4.0",
+          "version": "0.5.0",
           "addon": "fleet"
         },
         {
           "id": "tally",
-          "version": "0.4.0"
+          "version": "0.5.0"
         }
       ],
       "routes": [

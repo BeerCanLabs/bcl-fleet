@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { renderMap, renderMapHtml } from '../../packages/map-design-system/src/render.ts';
 import { rectsOverlap } from '../../packages/map-design-system/src/layout.ts';
+import { checkMap } from '../../packages/map-design-system/src/validate.ts';
 import { defaultTheme } from '../../packages/map-design-system/src/theme.ts';
 
 const EX = new URL('../../packages/map-design-system/examples/', import.meta.url);
@@ -87,6 +88,30 @@ test('long lane labels and demo titles wrap, and laid-out boxes do not overlap',
     for (let j = i + 1; j < items.length; j++) {
       assert.equal(rectsOverlap(items[i]!, items[j]!), false, `${items[i]!.id} overlaps ${items[j]!.id}`);
     }
+  }
+});
+
+test('six merge demos in one phase do not overlap, in one merge lane or in several', () => {
+  type Epic = { lanes: Array<{ id: string; kind: string }>; demos: Array<{ id: string; lane_id: string }>; edges: Array<{ from: string; to: string }> };
+  const base = load('../conformance/cases.json') as { bases: Record<string, Epic> };
+  for (const laneCount of [1, 2, 6]) {
+    const map = structuredClone(base.bases['epic-v3']!);
+    const lane = map.lanes.find((l) => l.kind === 'merge')!;
+    const demo = map.demos.find((d) => d.lane_id === lane.id)!;
+    const edges = map.edges.filter((e) => e.to === demo.id);
+    const six = Array.from({ length: 6 }, (_, i) => i);
+    map.lanes = [...map.lanes.filter((l) => l !== lane), ...six.slice(0, laneCount).map((i) => ({ ...lane, id: `merge-${i}` }))];
+    map.demos = [...map.demos.filter((d) => d !== demo), ...six.map((i) => ({
+      ...structuredClone(demo), id: `join-${i}`, demo: map.demos.length + i, lane_id: `merge-${i % laneCount}`,
+      name: 'A merge demo with a name long enough to need two lines',
+    }))];
+    map.edges = six.flatMap((i) => edges.map((e) => ({ ...e, to: `join-${i}` })));
+    assert.deepEqual(checkMap(map).errors, []);
+    const { layout } = renderMap(map);
+    assert.equal(layout.cards.filter((c) => c.merge).length, 6);
+    const items = boxes(layout);
+    items.forEach((a, i) => items.slice(i + 1).forEach((b) => assert.equal(rectsOverlap(a, b), false, `${laneCount} lanes: ${a.id} overlaps ${b.id}`)));
+    assert.ok(items.every((b) => b.y + b.h <= layout.height), 'the page is tall enough');
   }
 });
 
