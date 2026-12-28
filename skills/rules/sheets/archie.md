@@ -379,6 +379,10 @@ A story is Ready only when **all** of these hold, on top of the fields, lenses a
    map's current version.
 5. **The story is assigned to a slice** in that map, and that slice lists the story.
 
+With an intent map (`epic-map-v3`), points 4 and 5 read: the product team approved the map on its page in the Product
+Portal, which locks that revision; and the story names the map, its demo and that demo's slice, and its epic lists the
+story. A map that differs from the approved revision is not approved. (Decided by Dale Sackrider, December 28, 2026.)
+
 A map changed after approval loses Ready for every story of the epic until the product team approves it again.
 Flo re-checks the gate on every `epic-map-changed` and `epic-map-approved` event, and the reference checker applies
 it with the epic, the map and the approval it is given; with none of them, a story is **not** Ready (fail closed).
