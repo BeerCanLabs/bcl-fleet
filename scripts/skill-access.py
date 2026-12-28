@@ -533,7 +533,7 @@ action stands for the rest of a path.
 
 
 def report(root: Path, write: bool = False) -> tuple[str, list[str]]:
-    out, wrong, all_needs = [INTRO], [], {}
+    out, wrong, stale, all_needs = [INTRO], [], [], {}
     try:
         rows = agent_calls(root)
         wrong = _too_much(rows, roles(root))
@@ -559,7 +559,7 @@ def report(root: Path, write: bool = False) -> tuple[str, list[str]]:
         if write:
             file.write_text(wanted, encoding="utf-8")
         elif wanted != text:
-            wrong.append(f"{name}: the GitHub actions in skill.yaml are not what its tools call and its agent does; raise its version and run python3 scripts/skill-access.py")
+            stale.append(f"{name}: the GitHub actions in skill.yaml are not what its tools call and its agent does; raise its version and run python3 scripts/skill-access.py")
         allowed = permissions((file.parent / "fleet-skill.yaml").read_text(encoding="utf-8"))
         # Every GitHub App can read metadata, so no skill has to say so.
         short = [f"{k}: {v}" for k, v in sorted(needs.items()) if k != "metadata" and LEVEL.get(allowed.get(k, ""), 0) < LEVEL[v]]
@@ -585,12 +585,12 @@ def report(root: Path, write: bool = False) -> tuple[str, list[str]]:
             lines.append("Its tools ask nothing of GitHub, the portal or the factory.")
         out.append("\n".join(lines) + "\n")
     if wrong:
-        return "", wrong
+        return "", [*wrong, *stale]
     try:
         text, more = by_agent(root, all_needs)
-        return "\n".join([*out, text]), wrong + more
+        return "\n".join([*out, text]), stale + more
     except AccessError as err:
-        return "", [str(err)]
+        return "", [*stale, str(err)]
 
 
 def main(argv: list[str]) -> int:
