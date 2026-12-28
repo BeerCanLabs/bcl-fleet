@@ -198,7 +198,7 @@ test('status and upgrade: Thanos declares AWS_ROLE but the Keymaster read fails,
       s = await status(url, e);
       assert.match(s.out, /declared, not stored\s+acme-thanos\s+AWS_ROLE/);
     } finally {
-      await new Promise<void>((ok) => proxy.close(() => ok()));
+      await new Promise<void>((ok) => { proxy.close(() => ok()); proxy.closeAllConnections(); });
     }
   });
 });
