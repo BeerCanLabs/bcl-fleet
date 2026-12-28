@@ -985,6 +985,25 @@ test('"Use another name": the chat takes a repo name only, and the product keeps
   } finally { c.close(); }
 });
 
+test('a stuck check of a repo is no dead end: the chat goes on to a new code or another repo; a running one is waited for', async () => {
+  for (const state of ['stuck', 'running'] as const) {
+    const registry = new InMemoryProductRegistry();
+    await registry.register({ name: 'Pantry', kind: 'existing', repos: [], reposToProve: ['acme/pantry'], techLead: 'user:admin', pm: 'user:admin' });
+    await registry.recordFlowRun('pantry', { runId: 'run-1', state, progress: 'Flo is checking.', startedBy: 'user:admin', purpose: 'onboarding' });
+    const c = await startChat({ mode: 'product', admin: false, saved: complete, search: '?repo=pantry', registry });
+    try {
+      if (state === 'running') { assert.deepEqual(c.chipLabels(), ['See how it went']); continue; }
+      assert.deepEqual(c.chipLabels(), ['See how it went', 'Try again or use another repo']);
+      await c.click('Try again or use another repo');
+      assert.deepEqual(c.chipLabels(), ['Get a code', 'Use another repo']);
+      await c.click('Use another repo');
+      await c.fill('acme/larder');
+      assert.deepEqual((await registry.get('pantry'))!.reposToProve, ['acme/larder']);
+      assert.match(c.lastSaid(), /acme\/larder/);
+    } finally { c.close(); }
+  }
+});
+
 test('the product page\'s link asks the same question again, and tells someone outside the team nothing', async () => {
   const flow = stoppingFlow();
   for (const owner of ['user:admin', 'user:someone']) {

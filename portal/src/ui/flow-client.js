@@ -1654,6 +1654,8 @@
       say(run.progress || 'Flo is working on it.');
       var list = [{ label: 'See how it went', cls: 'primary', go: function () { return openRepo(p); } }];
       if (b.repoQuestion && b.repoQuestion.kind === 'protect') list.push({ label: 'Prove that the repo is yours', go: function () { return askRepo(p, b.repoQuestion); } });
+      // A stuck check is not waited for: the server takes a new one, or another repo.
+      if (run.state === 'stuck' && b.repoQuestion && b.repoQuestion.kind === 'prove') list.push({ label: 'Try again or use another repo', go: function () { return askRepo(p, b.repoQuestion); } });
       chips(list);
       return markAsk();
     }
