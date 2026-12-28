@@ -417,16 +417,19 @@ const notConnected = (env: EnvironmentRecord, p: TriggerPlace) => p.refused ? ` 
 async function triggerPlace(env: EnvironmentRecord, repo: string, recorded: string | undefined, g: Gcloud, steps: string[]): Promise<TriggerPlace> {
   const [owner = '', name = ''] = repo.split('/');
   const byHand: TriggerPlace = { region: 'global', source: ['--repo-owner', owner, '--repo-name', name] };
+  let said = '';
   const there = async (what: string, args: string[]) => {
     const r = await g(args);
+    said = firstLine(r.stderr);
     if (r.code !== 0 && !/not.?found|may not exist/i.test(r.stderr)) throw new Error(`could not look for ${what}, so no trigger was changed: ${firstLine(r.stderr)}`);
     return r.code === 0;
   };
   if (!recorded && await there('the trigger ' + cicdNames(env).gcpTrigger, ['builds', 'triggers', 'describe', cicdNames(env).gcpTrigger, '--region', 'global'])) return byHand;
   const at = ['--connection', GCP_CONNECTION, '--region', env.region];
   if (!await there('the Cloud Build connection ' + GCP_CONNECTION, ['builds', 'connections', 'describe', GCP_CONNECTION, '--region', env.region])) {
-    if (recorded) throw new Error(`the Cloud Build connection ${GCP_CONNECTION} in ${env.region}, which the triggers of ${repo} use, is gone. A person makes it again`);
-    return byHand;
+    if (recorded) throw new Error(`the Cloud Build connection ${GCP_CONNECTION} in ${env.region}, which the triggers of ${repo} use, is gone or may not be read: ${said}`);
+    // Google words a refusal as "denied (or it may not exist)": say so, because the repair is another one.
+    return /denied/i.test(said) ? { ...byHand, refused: `the Cloud Build connection ${GCP_CONNECTION} in ${env.region} may not be read, or there is none: ${said}` } : byHand;
   }
   // Two repositories never get one name: what is left out of the name is in the checksum.
   const id = `${`${owner}-${name}`.toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 50)}-${createHash('sha256').update(repo.toLowerCase()).digest('hex').slice(0, 8)}`;

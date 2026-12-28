@@ -38,7 +38,7 @@ function google() {
   const accounts = new Set<string>();
   const builds: object[] = [];
   const calls: string[] = [];
-  const state = { failApply: '', failDestroy: '', failTriggerDelete: false, connected: false, peered: [] as string[], unanswered: '', refuseLink: false };
+  const state = { failApply: '', failDestroy: '', failTriggerDelete: false, connected: false, peered: [] as string[], unanswered: '', denied: false, refuseLink: false };
   const linked = new Map<string, string>();
   const where = new Map<string, string>();
   let gen = 0;
@@ -81,7 +81,7 @@ function google() {
     if (state.unanswered && a.startsWith(state.unanswered)) return no('UNAVAILABLE: 503 try again');
     if (a.startsWith('builds repositories create') && state.refuseLink) return no('ALREADY_EXISTS: linked under another name');
     if (a.startsWith('services vpc-peerings list')) return ok(JSON.stringify(state.peered.length ? [{ network: 'default', reservedPeeringRanges: state.peered }] : []));
-    if (a.startsWith('builds connections describe')) return state.connected ? ok('{}') : no('NOT_FOUND');
+    if (a.startsWith('builds connections describe')) return state.denied ? no("PERMISSION_DENIED: Permission denied on resource (or it may not exist)") : state.connected ? ok('{}') : no('NOT_FOUND');
     if (a.startsWith('builds repositories describe')) return linked.has(args[3]!) ? ok('{}') : no('NOT_FOUND');
     if (a.startsWith('builds repositories create')) { linked.set(args[3]!, opt('--remote-uri')); return ok(); }
     if (a.startsWith('builds triggers describe')) return triggers.has(args[3]!) && where.get(args[3]!) === opt('--region') ? ok(JSON.stringify({ id: 'id-of-' + args[3] })) : no('NOT_FOUND');
@@ -261,6 +261,10 @@ test('when Google does not answer, nothing about the triggers is changed or forg
   g.state.connected = true;
   await apply(dir, env, real, g.exec);
   await setPreviewSettings(dir, 'notes', { enabled: true });
+  g.state.unanswered = 'builds triggers describe';
+  assert.match((await createCicdJob(dir, env, { repo: REPO, ...real }, g.exec)).detail, /could not look for the trigger/);
+  assert.equal(g.triggers.size, 0);
+  g.state.unanswered = '';
   await createCicdJob(dir, env, { repo: REPO, ...real }, g.exec);
   await setPreviewSettings(dir, 'notes', { enabled: false });
   for (const what of ['builds connections describe', 'builds repositories describe']) {
@@ -275,7 +279,7 @@ test('when Google does not answer, nothing about the triggers is changed or forg
   assert.equal((await createCicdJob(dir, env, { ...real }, g.exec)).status, 'updated');
   assert.equal(g.triggers.has('bcl-notes-test-pr'), false, 'removed in its region');
   g.state.connected = false;
-  assert.match((await createCicdJob(dir, env, { ...real }, g.exec)).detail, /is gone/);
+  assert.match((await createCicdJob(dir, env, { ...real }, g.exec)).detail, /is gone or may not be read: NOT_FOUND/);
   g.state.unanswered = 'services vpc-peerings list';
   await assert.rejects(apply(dir, env, real, g.exec), /could not look for a private database connection/);
   assert.match((await plan(dir, env, g.exec)).notes.join(' '), /private database connection .* assumes that there is none/);
@@ -290,6 +294,8 @@ test('a repository Google does not let Thanos link is named with the reason', as
   const r = await createCicdJob(dir, env, { repo: REPO, ...real }, exec);
   assert.equal(r.status, 'failed');
   assert.match(r.job!.notes!.join(' '), /not created: INVALID_ARGUMENT \(could not link .*linked under another name\)/);
+  g.state.denied = true;
+  assert.match((await createCicdJob(dir, env, { repo: REPO, ...real }, exec)).job!.notes!.join(' '), /may not be read, or there is none: PERMISSION_DENIED/);
 });
 
 test('in a job Terraform is asked to stop before its access ends, and is not started when too little is left', async () => {
