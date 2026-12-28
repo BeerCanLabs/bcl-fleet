@@ -27,7 +27,7 @@ function ledger(now: () => number) {
   const runs = new Map<string, Record<string, unknown>>();
   const rows: Array<Record<string, unknown>> = [];
   const iso = (t = now()) => new Date(t).toISOString();
-  const state = { status: 200 as number | null, reads: [] as string[], broken: '' };
+  const state = { status: 200 as number | null, reads: [] as string[], broken: '', noRuns: false };
   return {
     state, runs, rows,
     /** `by`: the run that woke it. `of`: the run it helps. */
@@ -49,6 +49,7 @@ function ledger(now: () => number) {
       state.reads.push(path);
       if (state.status === null) return null;
       if (state.status !== 200) return { status: state.status, body: { error: 'refused' } };
+      if (url.pathname === '/api/v1/runs') return state.noRuns ? { status: 403, body: {} } : { status: 200, body: [...runs.values()].slice(0, 1) };
       const one = /^\/api\/v1\/runs\/(.+)$/.exec(url.pathname);
       if (one && one[1] === state.broken) return { status: 500, body: {} };
       if (one) return runs.has(one[1]!) ? { status: 200, body: runs.get(one[1]!) } : { status: 404, body: { error: 'not_found' } };
@@ -298,6 +299,27 @@ test('fleet setup says plainly when run costs cannot be read, and why', async ()
   assert.deepEqual([refused.state, refused.detail], ['not-ready', 'Not ready: the ledger could not be read from the factory (HTTP 403; its token needs runs.read and ledger.read), so budgets count only what Flo reports.']);
   factory.state.status = 200;
   await reader.check();
+  assert.equal(runCostsItem(reader, false).state, 'ready');
+  factory.state.noRuns = true;
+  await reader.check();
+  assert.match(runCostsItem(reader, false).detail, /^Not ready: the list of runs could not be read from the factory \(HTTP 403/);
+});
+
+test('a cost that cannot be stored is not Ready, does not stop the others, and is tried again', async () => {
+  const factory = ledger(Date.now);
+  const got: string[] = [];
+  let full = true;
+  const reader = new FactoryCosts({ read: factory.read, canRead: () => true, agents, log: () => {}, known: async () => null, record: async (run) => {
+    if (full && run.runId === 'flo-1') throw Object.assign(new Error('/data/run-costs.json: no space'), { code: 'ENOSPC' });
+    got.push(run.runId);
+  } });
+  for (const id of ['flo-1', 'flo-2']) { factory.start(id, 'acme-flow'); factory.call(id, 1); await reader.seen(id, 'shop'); }
+  await reader.check();
+  assert.deepEqual(got, ['flo-2']);
+  assert.equal(runCostsItem(reader, false).detail, 'Not ready: the cost of run flo-1 could not be stored or charged (ENOSPC); it is tried again.', 'and no file path is shown');
+  full = false;
+  await reader.check();
+  assert.ok(got.includes('flo-1'));
   assert.equal(runCostsItem(reader, false).state, 'ready');
 });
 

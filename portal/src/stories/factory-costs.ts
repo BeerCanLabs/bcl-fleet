@@ -74,7 +74,7 @@ export function runCostsItem(costs: Pick<FactoryCosts, 'on' | 'problem'> | null,
   if (!costs?.on) {
     return item('not-ready', onFactory
       ? `Not ready: the factory does not yet let a Portal that runs on it hold the token it needs to read what runs cost. ${instead}.`
-      : `Not ready: the portal has no factory token to read what runs cost with. Set PORTAL_FACTORY_SERVICE_TOKEN_FILE to a token with runs.read and ledger.read, and PORTAL_FLEET_COMPANY. ${instead}.`);
+      : `Not ready: the portal has no factory token to read what runs cost with, or does not know the fleet's company. Set PORTAL_FACTORY_SERVICE_TOKEN_FILE to a token with runs.read and ledger.read, and PORTAL_FLEET_COMPANY. ${instead}.`);
   }
   if (costs.problem === null) return item('not-checked', 'Not checked yet: the portal reads what runs cost at its next run check.');
   return costs.problem ? item('not-ready', `Not ready: ${costs.problem.replace(/^Run costs: /, '')}.`) : item('ready', 'Ready: the portal reads what each run cost from the factory\'s ledger.');
@@ -172,9 +172,14 @@ export class FactoryCosts {
       // One run that cannot be read does not keep the others from being counted.
       for (const runId of [...this.open.keys()]) {
         try { await this.measure(runId); } catch (e) {
-          if (!(e instanceof Unreadable)) throw e;
-          problem = `Run costs: ${e.message}, so the cost of run ${runId} is not known yet`;
+          problem = e instanceof Unreadable ? `Run costs: ${e.message}, so the cost of run ${runId} is not known yet`
+            : `Run costs: the cost of run ${runId} could not be stored or charged (${(e as { code?: string }).code ?? (e as Error).name}); it is tried again`;
         }
+      }
+      // With no run to read, a token that may not read runs would go unnoticed.
+      if (!this.open.size) {
+        const a = await this.o.read('/api/v1/runs?limit=1');
+        if (a?.status !== 200) problem = `Run costs: ${this.unreadable('the list of runs', a).message}, so budgets count only what Flo reports`;
       }
     }
     this.say(problem);
