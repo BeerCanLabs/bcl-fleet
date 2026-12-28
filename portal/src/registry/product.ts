@@ -345,7 +345,8 @@ export class InMemoryProductRegistry implements ProductRegistry {
     if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
     const next: Product = { ...current };
     if (change.repoName !== undefined) next.repoName = change.repoName;
-    if (change.reposToProve) next.reposToProve = [...change.reposToProve];
+    if (change.reposToProve?.length) next.reposToProve = [...change.reposToProve];
+    else if (change.reposToProve) delete next.reposToProve;
     if (change.repoOwnership) next.repoOwnership = { ...change.repoOwnership };
     if (change.branchProtectionYes === null) delete next.branchProtectionYes;
     else if (change.branchProtectionYes) next.branchProtectionYes = { ...change.branchProtectionYes };

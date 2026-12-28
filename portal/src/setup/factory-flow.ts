@@ -139,11 +139,13 @@ function protectionMessage(yes: { repo: string; confirmedBy: string }): string {
     `If the tool answers ok: false, end with ${STOPPED_ANSWER} instead.`;
 }
 
-function accessMessage(repo: string): string {
+function accessMessage(repo: string, protect: boolean): string {
   return ` The portal has not registered ${repo} for this product yet, because it is not known whether it is the team's. Call check_repo_access of the onboard-product skill ` +
-    'with repo and ownership exactly as in repoAccess, and do nothing else with that repo. ' +
-    'When it answers ok, end your final answer with one fenced json block, {"onboarding": {"repo": "<owner/name>", "ownership": <the ownership it returned, unchanged>}}. ' +
-    `If it answers ok: false, end with ${STOPPED_ANSWER} instead.`;
+    'first, with repo and ownership exactly as in repoAccess, and do nothing with that repo before it answers ok. ' +
+    `If it answers ok: false, stop and end with ${STOPPED_ANSWER}. ` +
+    (protect ? 'When it answers ok, go on: onboard the product, and call protect_default_branch with repo, confirmed_by and ownership exactly as in branchProtection, because ' +
+      'someone said yes to that in the portal. If that tool refuses, say its reason; the repo stays registered. ' : 'When it answers ok, go on and onboard the product. Change nothing in the repo. ') +
+    `End your final answer with one fenced json block, {"onboarding": {"repo": "<owner/name>", ${protect ? '"branchProtected": <protection.protected, or false when the tool refused>, ' : ''}"ownership": <the ownership check_repo_access returned, unchanged>}}.`;
 }
 
 const NO_ACCESS_HELP = 'Either GitHub could not be asked, or no one who may write to the repo has posted the code in a new issue there. ' +
@@ -370,7 +372,7 @@ export class FactoryFlowRunner implements FlowRunner {
     if (asked && !ownership) throw new FlowRunError('There is no code to check for this repo, or it has expired. Get a new one.');
     if (input.proveOwnership && !ownership) throw new FlowRunError('There is no code to check for this repo, or it has expired. Get a new one.');
     const ownershipBy = code ? { ownershipBy: by } : {};
-    const saidYes = !asked && p.branchProtectionYes && sameRepo(p.branchProtectionYes.repo, repo) && ownership ? p.branchProtectionYes : undefined;
+    const saidYes = p.branchProtectionYes && sameRepo(p.branchProtectionYes.repo, repo) && ownership ? p.branchProtectionYes : undefined;
     const yes = p.kind === 'existing' ? saidYes : undefined;
     const payload = {
       event: { type: 'product-saved', product: p.productId },
@@ -387,7 +389,7 @@ export class FactoryFlowRunner implements FlowRunner {
       message: onboarding
         ? onboardingMessage(by, p.name)
         : (input.proveOwnership ? `This is about the product ${p.productId}, which is already saved in the Product Portal.`
-          : `${by} saved the product ${p.name} in the Product Portal. Onboard it for the fleet.`) + (yes ? protectionMessage(yes) : '') + (asked ? accessMessage(asked) : ''),
+          : `${by} saved the product ${p.name} in the Product Portal. Onboard it for the fleet.`) + (asked ? accessMessage(asked, Boolean(yes)) : yes ? protectionMessage(yes) : ''),
     };
     const marks: Partial<FlowRunRecord> = onboarding
       ? { purpose: 'onboarding', onboarding: { planned: { org: onboarding.org, repo: onboarding.repo, boardTitle: onboarding.boardTitle }, ...ownershipBy } }
@@ -395,7 +397,7 @@ export class FactoryFlowRunner implements FlowRunner {
       : yes ? { purpose: 'onboarding', onboarding: { ...ownershipBy } } : {};
     let run = await this.wake(input.authorization, payload, 'start', `save:${p.productId}`, marks);
     if (asked && run.state === 'succeeded') run = await this.finishRepoAccess(p, { ...marks, ...run });
-    if (yes && run.state === 'succeeded') run = await this.finishProtection(p, { ...marks, ...run });
+    else if (yes && run.state === 'succeeded') run = await this.finishProtection(p, { ...marks, ...run });
     if (onboarding) {
       run = { ...marks, ...run };
       if (run.state === 'succeeded') run = await this.finishOnboarding(p, run);
@@ -503,7 +505,12 @@ export class FactoryFlowRunner implements FlowRunner {
     const no = (stopped: string, failure: string): FlowRunRecord =>
       ({ ...run, state: 'failed', progress: `${repo} is not registered for ${p.name}.`, onboarding: { ...run.onboarding, report: { ...report, stopped } }, failure });
     const now = await this.o.registry.get(p.productId) ?? p;
-    const done = { ...run, progress: `${repo} is shown to be the team's, so it is registered for ${p.name}.` };
+    const yes = now.branchProtectionYes && sameRepo(now.branchProtectionYes.repo, repo);
+    const said = yes && sameRepo(report?.repo, repo) ? report?.branchProtected : undefined;
+    const done = { ...run, progress: `${repo} is shown to be the team's, so it is registered for ${p.name}.${yes ? ` ${branchProtectionText(said)}` : ''}` };
+    // The person chose another repo while this one was looked at.
+    const chosen = now.reposToProve?.some((r) => sameRepo(r, repo)) || now.repos.some((r) => sameRepo(r, repo));
+    if (!chosen) return { ...run, state: 'failed', progress: `${repo} is not registered for ${p.name}.`, failure: `${p.name} asked for another repo meanwhile.`, onboarding: {} };
     // The same result read a second time, for example by two people at once.
     if (seen && now.repos.some((r) => sameRepo(r, repo)) && RepoOwnership.matches(now.repoOwnership, repo, seen.code)) return done;
     const record = seen && by ? this.ownership.accept(p.productId, repo, by, seen) : null;
@@ -513,10 +520,10 @@ export class FactoryFlowRunner implements FlowRunner {
     try {
       await this.o.registry.claimProvenRepo(p.productId, repo, record);
     } catch (e) {
-      // Another product registered it, or this one asked for another repo, just now.
-      if (e instanceof RegistrationError) return no('repo_claimed', `${repo} could not be registered for ${p.name}: another product has it, or this product asked for another repo meanwhile.`);
+      if (e instanceof RegistrationError) return no('repo_claimed', repoClaimedText(repo)); // just now
       throw e;
     }
+    if (said !== undefined) await this.o.registry.recordBranchProtection(p.productId, said);
     this.ownership.spend(record);
     return done;
   }
@@ -590,7 +597,7 @@ export class FactoryFlowRunner implements FlowRunner {
     if (record.purpose === 'onboarding' && product?.kind === 'new' && next.state === 'succeeded') return this.finishOnboarding(product, next);
     if (record.purpose === 'onboarding' && product && record.onboarding?.checksRepo && next.state === 'succeeded') return this.finishRepoAccess(product, next);
     if (record.purpose === 'onboarding' && product?.branchProtectionYes && next.state === 'succeeded') return this.finishProtection(product, next);
-    return next;
+    return this.withoutCode(next); // whatever became of the run, a code in its answer is not kept
   }
 }
 

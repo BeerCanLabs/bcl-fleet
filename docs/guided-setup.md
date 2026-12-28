@@ -422,13 +422,22 @@ product may still show that the repo is theirs.
 2. Someone who may write to the repo opens a new issue there with the code in it.
 3. **It's posted, check it** wakes Flo with the code's hash. Her tool `check_repo_access` finds the issue and asks GitHub for
    its author's permission: write or admin counts. It reads only.
-4. The portal compares the code she brings back with the one it gave out, registers the repo and records who asked, which
+4. Flo then onboards the product, and protects the default branch if someone said yes to that and an admin posted the code.
+5. The portal compares the code she brings back with the one it gave out, registers the repo and records who asked, which
    GitHub login posted it, and when.
 
 When the check does not show it, the repo is not registered, and the person can check again, get a new code or choose
-**Use another repo** (`action: "other-repo"`). A fleet admin's own product is asked the same. A proof by someone who may only
+**Use another repo** (`action: "other-repo"`), also while a check is stuck. A product that has another repo already can go on
+without this one (`action: "drop-repo"`). A brand-new product cannot be saved with a repo: Flo creates it.
+ A fleet admin's own product is asked the same. A proof by someone who may only
 write does not count for branch protection, which still takes an admin's. The company's answer to who may create repos does
-not matter here, because nothing is created or changed.
+not matter here, because nothing is created or changed, unless the repo is to be protected as well.
+
+**What this rests on.** The portal cannot read GitHub on a factory. The code shows that Flo's answer belongs to this
+request; that its author may write to the repo is what Flo's tool found, and Flo passes that on. A Flo who was misled into
+making up an answer, and who was told the code, could register a repo wrongly. She could not change it: the tools that change
+a repo ask GitHub themselves each time. The same trust holds for a brand-new product's repo, where Flo says whether it was
+there before.
 
 The products API (`POST /api/products`) follows the same rule and answers with `repoQuestion`. Repos registered before this
 stay registered. A portal with no factory has nobody to ask, and registers a repo as it is given: use it for development only.

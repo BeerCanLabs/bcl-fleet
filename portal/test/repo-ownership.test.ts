@@ -92,7 +92,13 @@ def onboard():
     if not o and wake.get("repoAccess"):
         a = wake["repoAccess"]
         r = call["check_repo_access"](repo=a["repo"], ownership=a["ownership"])
-        return {"repo": a["repo"], "ownership": r["ownership"]} if r["ok"] else {"repo": a["repo"], "stopped": r["error"]}
+        if not r["ok"]:
+            return {"repo": a["repo"], "stopped": r["error"]}
+        b = wake.get("branchProtection")
+        if not b:
+            return {"repo": a["repo"], "ownership": r["ownership"]}
+        p = call["protect_default_branch"](repo=b["repo"], confirmed_by=b["confirmedBy"], ownership=b["ownership"])
+        return {"repo": a["repo"], "branchProtected": p["ok"] and p["protection"]["protected"], "ownership": r["ownership"]}
     if not o:
         b = wake.get("branchProtection")
         if not b:
@@ -118,7 +124,7 @@ interface Hub {
   files: Record<string, string>; boards: string[]; calls: string[][]; down?: boolean; noBoards?: boolean;
 }
 
-async function world(who?: string) {
+async function world(who?: string, registry = new InMemoryProductRegistry()) {
   let now = Date.now();
   const hub: Hub = { repos: {}, issues: {}, admins: {}, files: {}, boards: [], calls: [] };
   const wakes: Array<Record<string, any>> = [];
@@ -146,7 +152,6 @@ async function world(who?: string) {
     return run ? reply(200, run) : reply(404, {});
   }) as typeof fetch;
 
-  const registry = new InMemoryProductRegistry();
   const sessions = new MemorySessionStore();
   const settings = new InMemoryAdminSettingsStore();
   await settings.put({ ...FLEET, ...(who ? { repo_creation: { who } } : {}) }, 'user:boss');
@@ -451,13 +456,14 @@ cases('a yes to protecting an existing repo waits until the repo is proven, for 
   // Someone who may only write is enough to register the repo, and not to protect it.
   w.post(await codeFor(w, 'pat', 'old-shop'), 'a-writer', 'acme/old-shop');
   await w.say('pat', { action: 'check' }, 'old-shop');
-  assert.equal(w.wakes[0]!.branchProtection, undefined);
-  assert.doesNotMatch(w.wakes[0]!.message, /protect/);
+  assert.match(w.wakes[0]!.message, /check_repo_access .*first.*onboard the product, and call protect_default_branch/);
+  assert.equal((await w.look('old-shop')).product.repos[0], 'acme/old-shop');
+  assert.equal(w.hub.repos['acme/old-shop']!.rules, undefined);
   assert.deepEqual((await w.look('old-shop')).repoQuestion, { kind: 'protect', repo: 'acme/old-shop' });
   const code = await codeFor(w, 'pat', 'old-shop');
   await w.say('pat', { action: 'check' }, 'old-shop');
   let seen = await w.look('old-shop');
-  assert.deepEqual([seen.repoQuestion.kind, seen.product.branchProtected, w.hub.repos['acme/old-shop']!.rules], ['not-proven', undefined, undefined]);
+  assert.deepEqual([seen.repoQuestion.kind, seen.product.branchProtected, w.hub.repos['acme/old-shop']!.rules], ['not-proven', false, undefined]);
   w.post(code, 'octo-admin', 'acme/old-shop');
   await w.say('pat', { action: 'check' }, 'old-shop');
   seen = await w.look('old-shop');
@@ -575,6 +581,83 @@ cases('another repo can be chosen until one is registered; the products API asks
   assert.deepEqual((await w.look('old-shop')).product.repos, ['acme/right']);
   assert.equal((await w.say('pat', { action: 'other-repo', repo: 'acme/more' }, 'old-shop')).body.error, 'nothing_to_decide');
   assert.match((await w.call('pat', 'GET', '/ui/products/api-shop')).text, /acme\/api-shop is not registered for this product yet.*repo=api-shop/);
+});
+
+cases('a brand-new product cannot bring a repo with it', ANY, async (w) => {
+  for (const as of ['outsider', 'boss'] as const) {
+    const r = await w.save(as, { name: 'Evil', repos: ['acme/old-shop'], techLead: `user:${as}`, pm: `user:${as}` });
+    assert.deepEqual([r.status, r.body.error], [400, 'registration_invalid']);
+  }
+  assert.deepEqual([await w.registry.list(), await w.registry.productForRepo('acme/old-shop')], [[], null]);
+});
+
+cases('an admin\'s code registers the repo and protects it in one go, when someone said yes', ANY, async (w) => {
+  w.theirs('acme/old-shop');
+  await w.save('pat', { ...OLD, protectBranch: true });
+  w.post(await codeFor(w, 'pat', 'old-shop'), 'octo-admin', 'acme/old-shop');
+  await w.say('pat', { action: 'check' }, 'old-shop');
+  const seen = await w.look('old-shop');
+  assert.deepEqual([seen.product.repos, seen.product.branchProtected, seen.repoQuestion], [['acme/old-shop'], true, null]);
+  assert.match(seen.flowRun.progress, /is registered for Old Shop\. The default branch is protected\./);
+  assert.ok(w.hub.repos['acme/old-shop']!.rules);
+});
+
+cases('choosing another repo ends an unfinished check: its late answer registers nothing and its code is never shown', ANY, async (w) => {
+  for (const state of ['stuck', 'lost', 'unknown'] as const) {
+    const id = `shop-${state}`;
+    w.theirs(`acme/${id}`);
+    await w.save('pat', { ...OLD, name: `Shop ${state}`, repos: [`acme/${id}`] });
+    const code = await codeFor(w, 'pat', id);
+    w.post(code, 'a-dev', `acme/${id}`);
+    await w.say('pat', { action: 'check' }, id);
+    const run = (await w.registry.get(id))!.flowRun!;
+    await w.registry.recordFlowRun(id, { ...run, state, watch: { since: new Date().toISOString(), factoryState: 'WORKING' } });
+    if (state === 'stuck') w.runs.set(run.runId, { runId: run.runId, state: 'WORKING' });
+    else w.runs.delete(run.runId);
+    const r = await w.say('pat', { action: 'other-repo', repo: 'acme/free' }, id);
+    assert.deepEqual([r.status, r.body.repoQuestion, r.body.flowRun.runId], [200, { kind: 'prove', repo: 'acme/free' }, '']);
+    assert.equal((await w.say('pat', { action: 'code' }, id)).status, 200);
+    assert.doesNotMatch(JSON.stringify((await w.look(id)).product), new RegExp(code));
+  }
+});
+
+test('of several repos one that cannot be shown can be left out, and the rest is used meanwhile', async () => {
+  const registry = new InMemoryProductRegistry();
+  const w = await world(ANY, registry);
+  try {
+    await registry.register({ name: 'Two', kind: 'existing', repos: [], reposToProve: ['acme/one', 'acme/two'], techLead: 'user:pat', pm: 'user:pat' }, 2);
+    w.theirs('acme/one');
+    w.post(await codeFor(w, 'pat', 'two'), 'a-dev', 'acme/one');
+    await w.say('pat', { action: 'check' }, 'two');
+    assert.deepEqual((await w.look('two')).repoQuestion, { kind: 'prove', repo: 'acme/two' });
+    const dropped = await w.say('pat', { action: 'drop-repo' }, 'two');
+    assert.deepEqual([dropped.status, dropped.body.product.repos, dropped.body.product.reposToProve, dropped.body.repoQuestion], [200, ['acme/one'], undefined, null]);
+    assert.equal((await w.say('pat', { action: 'drop-repo' }, 'two')).status, 409);
+  } finally { w.close(); }
+});
+
+cases('only admins may have repos protected: a team member shows whose the repo is, and does not start the protection', ADMINS, async (w) => {
+  w.theirs('acme/old-shop');
+  await w.save('boss', { ...OLD, protectBranch: true });
+  for (const action of ['code', 'check', 'retry']) assert.equal((await w.say('pat', { action }, 'old-shop')).body.error, 'repo_creation_not_allowed', action);
+  assert.equal((await w.say('pat', { action: 'leave' }, 'old-shop')).status, 200);
+  w.post(await codeFor(w, 'pat', 'old-shop'), 'a-dev', 'acme/old-shop');
+  assert.equal((await w.say('pat', { action: 'check' }, 'old-shop')).status, 200);
+  assert.deepEqual((await w.look('old-shop')).product.repos, ['acme/old-shop']);
+});
+
+test('repos still to be shown, and one that was, are kept across a restart', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'to-prove-'));
+  const registry = new FileProductRegistry(dir);
+  await registry.register({ name: 'Two', kind: 'existing', repos: [], reposToProve: ['acme/one', 'acme/two'], techLead: 'user:pat', pm: 'user:pat' }, 2);
+  const proof = { repo: 'acme/one', provenBy: 'user:pat', githubLogin: 'a-dev', issue: 1, provenAt: '', codeSha256: 'x', issuedAt: '', expiresAt: '', permission: 'write' as const };
+  const again = new FileProductRegistry(dir);
+  assert.equal(await again.productForRepo('acme/one'), null);
+  await again.claimProvenRepo('two', 'ACME/one', proof);
+  await again.claimProvenRepo('two', 'ACME/one', proof); // read twice
+  await assert.rejects(again.claimProvenRepo('two', 'acme/three', proof), /did not ask/);
+  const kept = (await new FileProductRegistry(dir).get('two'))!;
+  assert.deepEqual([kept.repos, kept.reposToProve, kept.repoOwnership], [['ACME/one'], ['acme/two'], proof]);
 });
 
 // ---- the local stand-in, with no factory

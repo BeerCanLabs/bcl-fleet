@@ -1433,6 +1433,9 @@ export function createPortal(deps: PortalDeps) {
         registration: RegistrationInput,
         maxRepos: number,
       ): Promise<{ status: number; body: Record<string, unknown> }> => {
+        if (registration.kind === 'new' && registration.repos.length && isFactoryFlowRunner(flowRunner)) {
+          return { status: 400, body: { error: 'registration_invalid', errors: ['a brand-new product has no repo yet: Flo creates it. For a repo that is already there, register an existing product.'] } };
+        }
         if (registration.kind === 'new' || registration.branchProtectionYes) {
           const refusal = repoCreationRefusal(settings, admin);
           if (refusal) return { status: 403, body: { error: 'repo_creation_not_allowed', errors: [refusal] } };
@@ -1972,11 +1975,15 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const answer = (product: Product, more: Record<string, unknown> = {}) =>
             send(res, 200, { product, flowRun: product.flowRun ?? null, repoQuestion: repoQuestion(product), ...more });
           const refusal = repoCreationRefusal(settings, await isAdmin(req));
-          // Showing that an existing repo is the team's neither creates a repo nor changes one.
-          if (refusal && input.action !== 'leave' && !found.reposToProve?.length) return no(403, 'repo_creation_not_allowed', refusal);
+          const mayAlways = ['leave', 'other-repo', 'drop-repo'].includes(String(input.action));
+          if (refusal && !mayAlways && !found.reposToProve?.length) return no(403, 'repo_creation_not_allowed', refusal);
           const saved = await withFreshFlowRun(found, session);
-          const working = Boolean(saved.flowRun && isUnfinished(saved.flowRun.state));
           const question = repoQuestion(saved);
+          const asksForRepo = Boolean(saved.reposToProve?.length);
+          // Showing that an existing repo is the team's neither creates a repo nor changes one, unless it is to be protected.
+          if (refusal && !mayAlways && (!asksForRepo || saved.branchProtectionYes)) return no(403, 'repo_creation_not_allowed', refusal);
+          // A check that got stuck does not keep the team from trying again; what it answers later is not used.
+          const working = Boolean(saved.flowRun && isUnfinished(saved.flowRun.state) && !(asksForRepo && saved.flowRun.state === 'stuck'));
           const start = async (product: Product, prove: boolean) => {
             const flowRun = await flowRunner.start({
               product, authorization: { principal: session.principal, sessionId: session.id }, defaults: await defaults(),
@@ -2018,21 +2025,25 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             // Whether the name is free on GitHub is known when Flo creates the repo; if it is not, she stops again.
             return start(await deps.registry.recordRepo(saved.productId, { repoName, branchProtectionYes: null }), false);
           }
-          if (input.action === 'other-repo') {
-            if (question?.kind !== 'prove' && !(question?.kind === 'claimed' && saved.kind !== 'new')) return no(409, 'nothing_to_decide', 'There is nothing to decide about this repo now.');
+          if (input.action === 'other-repo' || input.action === 'drop-repo') {
+            const drop = input.action === 'drop-repo';
+            if (!asksForRepo || (drop && !saved.repos.length && saved.reposToProve!.length < 2)) return no(409, 'nothing_to_decide', 'There is nothing to decide about this repo now.');
             const repo = typeof input.repo === 'string' ? input.repo.trim() : '';
-            if (!isRepoName(repo)) return no(400, 'validation_failed', 'repo must be owner/name');
-            if (await deps.registry.productForRepo(repo)) return no(409, 'repo_claimed', repoClaimedText(repo));
-            const rest = (saved.reposToProve ?? []).slice(1).filter((r) => r.toLowerCase() !== repo.toLowerCase());
+            if (!drop && !isRepoName(repo)) return no(400, 'validation_failed', 'repo must be owner/name');
+            const mine = saved.repos.some((r) => r.toLowerCase() === repo.toLowerCase());
+            if (!drop && !mine && await claimedByOther(repo)) return no(409, 'repo_claimed', repoClaimedText(repo));
+            const rest = saved.reposToProve!.slice(1).filter((r) => r.toLowerCase() !== repo.toLowerCase());
+            // What the last check said was about the other repo. A result that comes later finds no run to belong to.
+            if (saved.flowRun) {
+              await deps.registry.recordFlowRun(saved.productId, { runId: '', state: 'failed', progress: 'The product\'s repo was changed.', startedBy: session.principal });
+            }
             await deps.registry.recordRepo(saved.productId, {
-              reposToProve: [repo, ...rest],
+              // A repo the product has already is not asked for again.
+              reposToProve: drop || mine ? rest : [repo, ...rest],
               // A yes to protecting the other repo says nothing about this one.
               ...(saved.branchProtectionYes ? { branchProtectionYes: null } : {}),
             });
-            // What the last check said was about the other repo.
-            const run = saved.flowRun?.onboarding?.checksRepo ? { ...saved.flowRun, progress: 'Another repo was chosen.', onboarding: {} } : null;
-            if (run) delete run.failure;
-            return answer(run ? await deps.registry.recordFlowRun(saved.productId, run) : (await deps.registry.get(saved.productId))!);
+            return answer((await deps.registry.get(saved.productId))!);
           }
           if (input.action === 'retry') {
             if (question?.kind === 'prove') return no(409, 'code_needed', 'First show that the repo is your team\'s. Get a code for it.');
@@ -2040,7 +2051,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             if (!unprotected && !['failed', 'unknown', 'lost'].includes(saved.flowRun?.state ?? '')) return no(409, 'nothing_to_decide', 'Flo has nothing to start again for this product.');
             return start(saved, false);
           }
-          return no(400, 'validation_failed', 'action must be code, check, rename, other-repo, retry or leave');
+          return no(400, 'validation_failed', 'action must be code, check, rename, other-repo, drop-repo, retry or leave');
         }
         if (req.method === 'POST' && parts[1] === 'products' && parts[2] && parts[3] === 'prd' && parts.length === 4) {
           const saved = await deps.registry.get(parts[2]);
@@ -2784,7 +2795,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (!catalog || catalog.map.kind !== 'epic-map') return send(res, 404, { error: 'not_found' });
         if (!team.some((member) => member.id === actor))
           return send(res, 404, { error: 'comment_forbidden' });
-        if (product.reposToProve?.length) {
+        if (product.reposToProve?.length && !product.repos.length) {
           return send(res, 409, { error: 'repo_not_registered', errors: [`${product.reposToProve[0]} is not registered for this product yet. First show that it is your team's: open the product and carry on with Flo.`] });
         }
         const config = resolveConfig((await deps.configs.latest(id))?.overrides ?? {});

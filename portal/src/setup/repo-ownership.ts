@@ -1,7 +1,8 @@
 // Proof that an existing repo belongs to a product's team (docs/guided-setup.md, "When a new product's repo already
 // exists"). The portal gives the signed-in person a one-time code for one product and one repo. Someone with admin
 // permission on the repo opens an issue there with the code in it. Flo's onboard-product tools read the issue and the
-// author's permission on GitHub; the portal sends them only the code's hash, so the code they bring back was read there.
+// author's permission on GitHub; the portal sends them only the code's hash, so a code they bring back was not made up. That its author may do so is what the tools
+// report; the tools that change a repo check it again themselves.
 //
 // This also holds each product's mark: a random value Flo puts on a repo she makes for the product, so that a later try
 // knows her own repo from someone else's. Neither is ever part of the product record or of an answer to the browser.

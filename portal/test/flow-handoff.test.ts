@@ -253,12 +253,9 @@ test('go is refused before approval, and for a team member without decision auth
   const { app, base, registry } = await startPortal(ff.url);
   try {
     const cookie = await factorySignIn(base);
-    const reg = await fetch(base + '/portal-api/products', {
-      method: 'POST', headers: { cookie, 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'user:pat.po', pm: 'user:pat.po', team }),
-    });
-    assert.equal(reg.status, 201);
-    assert.equal((await go(base, cookie)).status, 409);
+    await saveWithProvenRepo(base, cookie, registry, { name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'user:pat.po', pm: 'user:pat.po', team });
+    const early = await go(base, cookie);
+    assert.deepEqual([early.status, (await early.json() as { error: string }).error], [409, 'map_not_approved']);
     assert.equal((await fetch(base + `/api/products/widget-shop/maps/${MAP}/go`, { method: 'POST' })).status, 401);
     assert.equal(ff.calls.filter((c) => c.path.includes(MAP)).length, 0);
   } finally { await closeAll(app, ff.server); }

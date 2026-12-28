@@ -1551,7 +1551,12 @@
       chips([
         { label: 'Get a code', cls: 'primary', go: function () { return getRepoCode(p, q); } },
         { label: 'Use another repo', go: function () { return askOtherRepo(p, q); } },
-      ]);
+      ].concat(p.hasRepo ? [{ label: 'Go on without it', go: async function () {
+        var r = await repoApi(p, { action: 'drop-repo' });
+        if (r.status !== 200) { say(repoAnswerProblem(r), { cls: 'warn' }); return askRepo(p, q); }
+        say('Okay. ' + q.repo + ' is left out.');
+        return r.body.repoQuestion ? askRepo(p, r.body.repoQuestion) : repoDone(p);
+      } }] : []));
       return markAsk();
     }
     if (q.kind === 'claimed') {
@@ -1583,7 +1588,7 @@
         var r = await repoApi(p, { action: 'other-repo', repo: v });
         busy = false;
         if (r.status !== 200) { say(repoAnswerProblem(r), { cls: 'warn' }); markAsk(); return askOtherRepo(p, q); }
-        return askRepo(p, r.body.repoQuestion);
+        return r.body.repoQuestion ? askRepo(p, r.body.repoQuestion) : repoDone(p);
       } });
     markAsk();
   }
@@ -1637,7 +1642,7 @@
   function showRepoRun(p, b) {
     b = b || {};
     var run = b.flowRun || {};
-    if (b.product) { p.kind = b.product.kind; p.name = b.product.name; }
+    if (b.product) { p.kind = b.product.kind; p.name = b.product.name; p.hasRepo = (b.product.repos || []).length > 0; }
     if (['queued', 'running', 'stuck'].indexOf(run.state) >= 0) {
       say(run.progress || 'Flo is working on it.');
       var list = [{ label: 'See how it went', cls: 'primary', go: function () { return openRepo(p); } }];
