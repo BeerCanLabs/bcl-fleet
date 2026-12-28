@@ -11,11 +11,11 @@ import time
 
 import fleet_attempts
 from fleet_epic import _HEADING, changed_sections, hash_epic_text, sections
-from fleet_findings import parse_ballot, parse_findings, scope_later_round
+from fleet_findings import parse_ballot, parse_findings
 from fleet_github import REPO, GateReadError, may_write, read, read_all, read_settings, rec, reviewer_login, same_login, text
 from fleet_markers import is_int, parse_epic_verdict
 from jurors import (HUNK_CHARS, LEAST_ANSWERS_CHARS, MAX_ANSWERS_CHARS, MAX_NEXT_CALL_CHARS, MAX_PARTS, MAX_PROMPT_CHARS, MAX_RESULT_CHARS,
-                    ROOM_FOR_BALLOTS, _ask, _config, _fence, _helper, _objects, _TooBig, fill_panel, split)
+                    ROOM_FOR_BALLOTS, _ask, _config, _fence, _helper, _objects, _TooBig, fill_panel, read_scoped, split, uncounted, LOOK_AGAIN)
 
 RUBRIC = """Epic review questions:
 - Is the outcome one a client would pay for or expect?
@@ -106,8 +106,8 @@ def _plain(items: list[dict]) -> str:
 
 def review_prompt(juror: str, given: dict) -> str:
     note, fence = _fence()
-    later = [fence("PREVIOUS FINDINGS", _plain(given["previous_kept"])), fence("CHANGED SECTIONS", "\n".join(given["changed"]) or "none"),
-             "Check that each previous finding is fixed, and review only the changed sections. When a change there causes a problem elsewhere, name the changed section."] if given["round"] > 1 else []
+    later = [fence("PREVIOUS FINDINGS", _plain([*given["previous_kept"], *(given.get("look_again") or [])])), fence("CHANGED SECTIONS", "\n".join(given["changed"]) or "none"),
+             LOOK_AGAIN if given.get("look_again") is not None else "Check that each previous finding is fixed, and review only the changed sections. When a change there causes a problem elsewhere, name the changed section."] if given["round"] > 1 else []
     return "\n".join([f"Pass 1 epic review for {juror}. Do not look at other jurors.", note, RUBRIC, *later, *_body(fence, given),
                       'Answer with JSON only: {"findings": [{"severity": "", "section": "", "finding": "", "suggested_fix": ""}]}. An empty list means you found nothing.'])
 
@@ -130,7 +130,7 @@ def _sha_now(repo: str, epic: int) -> str | None:
     return None
 
 
-def run(repo, epic, stage="review", map_text="", previous_text=None, previous_map_text=None, previous_kept=None, voter_list=None, text_sha256=None, config=None, changed=None) -> dict:
+def run(repo, epic, stage="review", map_text="", previous_text=None, previous_map_text=None, previous_kept=None, voter_list=None, text_sha256=None, config=None, look_again=None, changed=None) -> dict:
     """Pass 1 (`review`) or pass 2 (`vote`) of a round on an epic. Nothing is started until every check that can refuse it has passed."""
     if stage not in ("review", "vote") or not isinstance(repo, str) or not REPO.fullmatch(repo) or not is_int(epic) or epic < 1 or not isinstance(map_text, str):
         raise GateReadError("input_invalid", "repo must be owner/name, epic a number, stage review or vote and map_text text")
@@ -167,7 +167,7 @@ def run(repo, epic, stage="review", map_text="", previous_text=None, previous_ma
         known = isinstance(previous_text, str) and last is not None and _hash(previous_text) == last["text_sha256"] and (not map_text.strip() or previous_map_text == map_text)
         # epic_round.py knows the changed sections from the last report.
         changed = [n for n in names_of if n in changed] if last and isinstance(changed, list) else changed_sections(previous_text, said) if known else names_of
-        given.update(round=round_no, previous_kept=kept, changed=changed)
+        given.update(look_again=look_again, round=round_no, previous_kept=kept, changed=changed)
         about.update(round=round_no, **({"changed_sections": changed} if last else {}))
 
     prefix, write = ("voter", vote_prompt) if voting else ("juror", review_prompt)
@@ -208,12 +208,14 @@ def run(repo, epic, stage="review", map_text="", previous_text=None, previous_ma
 
     rows = [{"file": name, "line": 1} for name in given.get("changed", [])]
 
+    seen: list[dict] = []
+
     def read_reply(name: str, part: int, reply):
         if voting:
             return parse_ballot(reply, [m["id"] for m in shares[part]])
         source = name if len(parts) == 1 else f"{name}-part-{part + 1}"
         found = [{**f, "id": f"{source}-{i + 1}"} for i, f in enumerate(parse_findings(reply, source, None, names_of))]
-        return scope_later_round(found, given["round"], rows, given["previous_kept"])
+        return read_scoped(found, given["round"], rows, given["previous_kept"], look_again is not None, seen)
 
     def join(answers: list):
         if voting:
@@ -240,7 +242,7 @@ def run(repo, epic, stage="review", map_text="", previous_text=None, previous_ma
 
     def void(outcome: str, reason: str) -> dict:
         """The round as the tally can count it: jurors were paid and gave nothing it can use."""
-        return {**about, "outcome": outcome, "reason": reason, key: [entry(m, usable=False) for m in panel]}
+        return {**about, "outcome": outcome, "reason": reason, **uncounted(seen, []), key: [entry(m, usable=False) for m in panel]}
 
     if now is None:
         return void("text_unknown", "GitHub could not say whether the epic still has the text the jurors read.")
@@ -248,4 +250,4 @@ def run(repo, epic, stage="review", map_text="", previous_text=None, previous_ma
     result = {**about, "outcome": "answered" if all(m["value"] is not None for m in panel) else "panel_incomplete", key: entries}
     if len(json.dumps(entries, ensure_ascii=False)) > most or len(json.dumps(result, ensure_ascii=False)) > MAX_RESULT_CHARS:
         return void("answers_too_large", "The answers are more than the next step can take. Post the failed round and shorten or split the epic.")
-    return result
+    return {**result, **uncounted(seen, [] if voting else entries)}

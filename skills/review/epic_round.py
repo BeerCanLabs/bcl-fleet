@@ -16,6 +16,7 @@ from fleet_github import REPO, GateReadError, read, read_all, read_file, read_se
 from fleet_markers import is_int, parse_epic_verdict
 from fleet_write import comment
 from review_round import with_carry
+from round_tally import late_hints
 
 VERDICTS = ("pass_to_approval", "send_back", "needs_human")
 
@@ -96,7 +97,12 @@ def run(repo, epic, config=None, config_version=0, product_id=None) -> dict:
     changed = _changed(before, sha, now, same_map, sections(said))
     # A question about a section whose own text changed since may be answered there. A new map alone answers none.
     questions = [q for q in map(rec, before.get("open_questions") or []) if isinstance(q.get("file"), str) and rec(before.get("sections")).get(q["file"]) == now.get(q["file"], "")]
-    first = epic_jurors.run(repo, epic, map_text=map_text, previous_kept=kept, changed=changed, config=config)
+    # A failed round found a blocker in a section that did not change, and no juror would look there again.
+    everything = before.get("everything") is True
+    hints = [f for f in map(rec, before.get("late_seen") or []) if text(f.get("finding")).strip()] if isinstance(before.get("late_seen"), list) else []
+    first = epic_jurors.run(repo, epic, map_text=map_text, previous_kept=kept, changed=changed, config=config, look_again=hints if everything else None)
+    if everything and hints and first["outcome"] == "needs_split":  # nobody was started, and the hints are not needed
+        first = epic_jurors.run(repo, epic, map_text=map_text, previous_kept=kept, changed=changed, config=config, look_again=[])
     if "reviews" not in first:
         return {**first, "posted": False}
     counted = {"epic": epic, "text_sha256": sha, "sections": first["sections"], "round": first["round"], "config_version": int(config_version), "prior_send_backs": first["prior_send_backs"],
@@ -121,7 +127,9 @@ def run(repo, epic, config=None, config_version=0, product_id=None) -> dict:
         raise GateReadError("tally_refused", f"The round could not be counted: {str(err)[:300]}") from None
 
     # After a failed round the next one still checks what was open before it, against the same earlier text.
-    carry = {**before, "kept": kept} if result["outcome"] == "review_error" else {
+    named = [f for r in first["reviews"] for f in r["late_blockers"]]
+    late = late_hints([*(first.get("late_seen") or []), *named]) or hints
+    carry = {**before, "kept": kept, **({"everything": True, "late_seen": late} if named or "late_seen" in first or everything else {})} if result["outcome"] == "review_error" else {
         "kept": result["kept"], "open_questions": [{k: v for k, v in q.items() if k != "line"} for q in result["open_questions"]], "text_sha256": sha, "sections": now, "map_sha256": map_sha}
     void = _still(repo, epic, sha)
     if void:

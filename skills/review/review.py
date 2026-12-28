@@ -85,10 +85,15 @@ def attempts_tool(arguments: dict, context: dict) -> str:
     return answer(fleet_attempts.run, repo, pr, arguments.get("max_retry_loops"), dry=is_dry(arguments, context), plan={"repo": repo, "pr": pr})
 
 
+def _one_pass(result: dict) -> dict:
+    """late_seen is for the tools that hold a whole round: only those can have the next one review everything again."""
+    return {k: v for k, v in result.items() if k != "late_seen"}
+
+
 def run_jurors(arguments: dict, context: dict) -> str:
     keys = ("repo", "pr", "stage", "previous_kept", "voter_list", "head_sha", "config")
     given = {k: arguments[k] for k in keys if arguments.get(k) is not None}
-    return answer(lambda: jurors.run(given.pop("repo", None), given.pop("pr", None), **given), dry=is_dry(arguments, context), plan={k: given.get(k) for k in ("repo", "pr")})
+    return answer(lambda: _one_pass(jurors.run(given.pop("repo", None), given.pop("pr", None), **given)), dry=is_dry(arguments, context), plan={k: given.get(k) for k in ("repo", "pr")})
 
 
 def run_epic_round(arguments: dict, context: dict) -> str:
@@ -99,7 +104,7 @@ def run_epic_round(arguments: dict, context: dict) -> str:
 def run_epic_jurors(arguments: dict, context: dict) -> str:
     keys = ("repo", "epic", "stage", "map_text", "previous_text", "previous_map_text", "previous_kept", "voter_list", "text_sha256", "config")
     given = {k: arguments[k] for k in keys if arguments.get(k) is not None}
-    return answer(lambda: epic_jurors.run(given.pop("repo", None), given.pop("epic", None), **given), dry=is_dry(arguments, context), plan={k: given.get(k) for k in ("repo", "epic")})
+    return answer(lambda: _one_pass(epic_jurors.run(given.pop("repo", None), given.pop("epic", None), **given)), dry=is_dry(arguments, context), plan={k: given.get(k) for k in ("repo", "epic")})
 
 
 def run_round(arguments: dict, context: dict) -> str:

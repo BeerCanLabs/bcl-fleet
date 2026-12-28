@@ -66,10 +66,62 @@ class EpicRoundTest(unittest.TestCase):
         self.assertEqual((got["outcome"], len(factory.started)), ("pass_to_approval", 6), "on the last attempt only the jury can hold the epic")
         self.answers[COMMENTS] = before
         self.assertEqual(self.round(juror([LATE]))[0]["outcome"], "needs_human")
+        self.assertRegex(self.answers[COMMENTS][-1]["body"], r"(?s)### Merged findings.*nobody can tell when it is done.*votes: [^\n]*=keep.*kept by: voter-1", "a person has to see what the jury kept")
         got, factory = self.round(juror())
         self.assertEqual((got["outcome"], factory.started), ("epic_held", []))
         self.answers[COMMENTS].append({"id": 99, "user": DEV, "body": "go on", "created_at": "2026-03-01T00:00:00Z"})
         self.assertEqual(self.round(juror())[0]["outcome"], "pass_to_approval", "a person started it again")
+
+    def test_a_blocker_found_late_in_a_failed_round_is_checked_in_the_next(self):
+        self.assertEqual(self.round(juror([BUG]))[0]["outcome"], "send_back")
+        self.edit("Only new orders.", "Orders and returns.")
+        for n in (2, 3):
+            found = juror([LATE, BUG])
+            got, _ = self.round(lambda prompt, model, k: (0, "no ballot") if "MERGED LIST" in prompt else found(prompt, model, k))
+            self.assertEqual((got["outcome"], got["failed_attempts"]), ("review_error", n), got)
+        got, factory = self.round(juror())
+        for said in (LATE["finding"], BUG["finding"]):
+            self.assertEqual(factory.started[0]["prompt"].count(said), 1, said)
+
+    def test_a_late_blocker_of_the_last_attempt_is_not_lost_when_that_round_fails(self):
+        for n in range(1, 5):
+            self.assertEqual(self.round(juror([BUG]))[0]["failed_attempts"], n)
+            self.edit("## Scope\n\n", f"## Scope\n\n{n} ")
+        found = juror([LATE])
+        got, _ = self.round(lambda prompt, model, k: (0, "no ballot") if "MERGED LIST" in prompt else found(prompt, model, k))
+        self.assertEqual((got["outcome"], got["failed_attempts"]), ("review_error", 5), got)
+        self.assertEqual(self.round(juror())[0]["outcome"], "epic_held")
+        self.answers[COMMENTS].append({"id": 99, "user": DEV, "body": "go on", "created_at": "2026-03-01T00:00:00Z"})
+        _, factory = self.round(juror())
+        self.assertIn(LATE["finding"], factory.started[0]["prompt"])
+
+    def test_after_a_late_blocker_in_a_failed_round_the_next_reviews_everything(self):
+        """Whatever made the round fail, however much was found, and also when the epic needs most of the runs a juror may have."""
+        filler, start = "slice text " + "y" * 80 + "\n", dict(self.answers)
+        many = [{**LATE, "finding": f"blocker number {n} " + "<" * 300, "rule": "r" * 2_000} for n in range(18)]
+        sections = "".join(f"\n\n## Part {n} {'long name ' * 4}\n\ntext" for n in range(60))
+        junk = lambda some: lambda prompt, model, k: (0, "junk") if some in prompt else (0, {"findings": found})  # noqa: E731
+        for lines, more, found, fails in ((0, "", many, "juror-2"), (640, "", many, "juror-2"), (320, "", [LATE], "part 2 of"), (0, sections, [{**LATE, "section": f"Part {n} {'long name ' * 4}".strip()} for n in range(60)], "juror-2"),
+                                          (0, f"\n\n## {'<' * 600}\n\ntext", [{**LATE, "section": "<" * 600}], "juror-2"), (0, "", [LATE, {"severity": "nit", "section": "Outcome", "finding": "a nit on what did not change"}], ""), (0, "", [LATE], None)):
+            self.answers, self.posts = dict(start), 0
+            self.edit("## Slices\n\n", "## Slices\n\n" + filler * lines)
+            self.answers[ISSUE] = {**self.answers[ISSUE], "body": self.answers[ISSUE]["body"] + more}
+            self.assertEqual(self.round(juror([BUG]))[0]["outcome"], "send_back")
+            self.edit("Only new orders.", "Orders and returns.")
+            if fails is None:
+                with mock.patch.object(epic_jurors, "_sha_now", lambda *a: None):
+                    got, _ = self.round(juror(found))
+            else:
+                got, _ = self.round(junk(fails) if fails else juror(found))
+            self.assertEqual(got["outcome"], "review_error", got)
+            carry = parse_epic_verdict(self.answers[COMMENTS][-1]["body"])["carry"]
+            self.assertEqual((carry["everything"], [k["finding"] for k in carry["kept"]]), (True, [BUG["finding"]]))
+            before = list(self.answers[COMMENTS])
+            got, factory = self.round(juror([{"severity": "nit", "section": "Outcome", "finding": "a nit"}]))
+            self.assertEqual((got["outcome"], all("review everything again" in s["prompt"] for s in factory.started)), ("pass_to_approval", True), "nothing is out of scope, and nothing is too long")
+            self.assertNotIn("everything", parse_epic_verdict(self.answers[COMMENTS][-1]["body"])["carry"], "a round that gave a verdict ends it")
+            self.answers[COMMENTS] = before
+            self.assertEqual(self.round(juror([{**LATE, "section": found[0]["section"]}]))[0]["outcome"], "send_back", "found again it goes back to Archie")
 
     def test_a_changed_map_puts_every_section_in_question(self):
         path = f"/repos/{REPO}/contents/docs/epic-maps/epic-{EPIC}.json?ref=main"
