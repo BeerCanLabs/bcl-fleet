@@ -4,10 +4,10 @@ import os
 import re
 import subprocess
 import sys
-import socketserver
 import tempfile
 import time
 import threading
+import types
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -16,7 +16,6 @@ from unittest import mock
 import fleet_attempts
 import open_checked
 import self_check
-import workspace
 from fleet_markers import read_marker
 
 HERE = Path(self_check.__file__).resolve().parent
@@ -116,46 +115,30 @@ class GitHub:
 
 
 class Workspace:
-    """Answers POST /call on a Unix socket as the factory's workspace does, and runs the commands in `where`."""
+    """Stands in for the factory's `runtime.workspace`, and runs the commands in `where`."""
 
     def __init__(self, where: Path, answer=None):
-        self.calls, fake = [], self
+        self.calls, self.where, self.answer = [], where, answer
 
-        class Handler(BaseHTTPRequestHandler):
-            def log_message(self, *args):
-                pass
-
-            def address_string(self):
-                return "socket"
-
-            def do_POST(self):
-                said = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                fake.calls.append((self.path, said["name"], said["arguments"]))
-                body = answer(said) if answer else None
-                if body is None:
-                    done = subprocess.run(["sh", "-c", said["arguments"]["command"]], cwd=where, capture_output=True, text=True, check=False)
-                    body = {"exitCode": done.returncode, "output": done.stdout + done.stderr}
-                raw = body if isinstance(body, bytes) else json.dumps(body).encode()
-                self.send_response(200)
-                self.send_header("Content-Length", str(len(raw)))
-                self.end_headers()
-                self.wfile.write(raw)
-
-        self.folder = tempfile.TemporaryDirectory()
-        self.path = str(Path(self.folder.name) / "w.sock")
-        self.server = socketserver.ThreadingUnixStreamServer(self.path, Handler)
+    def call(self, name, arguments):
+        self.calls.append((name, arguments))
+        body = self.answer(arguments) if self.answer else None
+        if isinstance(body, Exception):
+            raise body
+        if body is not None:
+            return body
+        done = subprocess.run(["sh", "-c", arguments["command"]], cwd=self.where, capture_output=True, text=True, check=False)
+        return {"exitCode": done.returncode, "output": done.stdout + done.stderr}
 
     def __enter__(self):
-        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
-        self.env = mock.patch.dict(os.environ, {"FACTORY_WORKSPACE_SOCKET": self.path})
-        self.env.start()
+        module = types.ModuleType("runtime.workspace")
+        module.workspace_call = self.call
+        self.there = mock.patch.dict(sys.modules, {"runtime": types.ModuleType("runtime"), "runtime.workspace": module})
+        self.there.start()
         return self
 
     def __exit__(self, *exc):
-        self.env.stop()
-        self.server.shutdown()
-        self.server.server_close()
-        self.folder.cleanup()
+        self.there.stop()
 
 
 def ci(head: str, *runs, required=("test",)) -> dict:
@@ -525,8 +508,8 @@ class SelfCheckTest(unittest.TestCase):
             with Workspace(self.work) as place, mock.patch.object(open_checked, "_run", side_effect=AssertionError), mock.patch.object(open_checked, "_git", side_effect=AssertionError):
                 got, writes = self.check(head, checkout=None)
             self.assertEqual((got["passed"], got["isolated"], moves(writes)), (passed, True, ["text", "ready"] if passed else ["text"]), got)
-            self.assertEqual({(path, name, a["repository"]) for path, name, a in place.calls}, {("/call", "workspace_run", REPO)})
-            self.assertTrue(all(0 < a["timeout_seconds"] <= 1200 for _, _, a in place.calls), "the factory's own limit")
+            self.assertEqual({(name, a["repository"]) for name, a in place.calls}, {("workspace_run", REPO)})
+            self.assertTrue(all(0 < a["timeout_seconds"] <= 1200 for _, a in place.calls), "the factory's own limit")
             self.assertEqual(read_marker(body_of(writes), "fleet-self-check")["tests_by"], "self-check")
             self.assertNotIn(TOKEN, json.dumps(place.calls))
         self.assertIn("AssertionError: -1 != 5", json.dumps(self.failed_in_workspace(self.commit(WRONG))))
@@ -562,17 +545,18 @@ class SelfCheckTest(unittest.TestCase):
 
     def test_an_answer_of_the_workspace_that_is_none_is_never_a_pass(self):
         head = self.commit(RIGHT)
-        tests = lambda said: "unittest" in said["arguments"]["command"]
-        for name, body in {"refused": {"error": "repository_not_allowed"}, "nothing": {}, "no exit code": {"output": "OK"}, "a yes for a number": {"exitCode": False, "output": ""}, "not JSON": b"<html>", "a list": b"[]"}.items():
+        tests = lambda said: "unittest" in said["command"]
+        for name, body in {"refused": {"error": "repository_not_allowed"}, "nothing": {}, "no exit code": {"output": "OK"}, "a yes for a number": {"exitCode": False, "output": ""}, "a list": [1], "it broke": RuntimeError("x")}.items():
             with self.subTest(name), Workspace(self.work, lambda said, body=body: body if tests(said) else None):
                 got, writes = self.check(head, checkout=None, pulls=[{**DRAFT, "draft": False}])
                 self.assertEqual((got["ok"], got["error"], moves(writes)), (False, "workspace_failed", ["draft"]), got)
-        with mock.patch.dict(os.environ, {"FACTORY_WORKSPACE_SOCKET": "/nowhere/w.sock"}):
-            self.assertEqual(self.check(head)[0]["error"], "workspace_failed", "a checkout on this machine is not used instead")
+        got = self.failed_in_workspace(head, lambda said: {"error": "this run has no workspace"}, contents=ci(head, ("test", "completed", "success")))
+        self.assertEqual(got["error"], "workspace_failed", "CI does not stand in for a workspace that an admin has to allow")
+        self.assertIn(f"a factory admin allows it one for {REPO}", got["reason"])
 
     def test_tests_too_long_for_the_workspace_are_judged_by_ci_for_the_same_commit(self):
         head = self.commit(RIGHT)
-        long = lambda said: {"exitCode": None, "output": "still going", "stopped": True} if "unittest" in said["arguments"]["command"] else None
+        long = lambda said: {"exitCode": None, "output": "still going", "stopped": True} if "unittest" in said["command"] else None
         for name, runs, passed in (("green", [("test", "completed", "success")], True), ("red", [("test", "completed", "failure")], False), ("running", [("test", "in_progress", None)], False), ("none", [], False), ("another check", [("lint", "completed", "success")], False)):
             with self.subTest(name), Workspace(self.work, long):
                 got, writes = self.check(head, checkout=None, contents=ci(head, *runs))
@@ -580,7 +564,7 @@ class SelfCheckTest(unittest.TestCase):
                 self.assertIn("so the result is CI's, for this same commit.", body_of(writes))
                 self.assertEqual(read_marker(body_of(writes), "fleet-self-check")["tests_by"], "ci")
                 self.assertRegex(body_of(writes), r"\| AC1 \| passed \|", "the criteria were still run in the workspace")
-        with Workspace(self.work, lambda said: {"exitCode": 0, "output": "", "stopped": True} if "assert" in said["arguments"]["command"] else None):
+        with Workspace(self.work, lambda said: {"exitCode": 0, "output": "", "stopped": True} if "assert" in said["command"] else None):
             got = self.check(head, checkout=None, contents=ci(head, ("test", "completed", "success")))[0]
         self.assertEqual((got["passed"], got["failed"][0]["check"]), (False, "criteria"), "a criterion's own check has no such way out")
 

@@ -292,11 +292,9 @@ class Checkout:
 
 
 def _place(repo: str, checkout):
-    """Where the checks run: the run's workspace, else the checkout that was named, else nowhere (None)."""
-    if workspace.socket_path():
-        return workspace.Workspace(repo)
+    """Where the checks run: the checkout that was named, else the run's workspace, else nowhere (None)."""
     if checkout is None or checkout == "":
-        return None
+        return workspace.Workspace(repo) if workspace.available() else None
     where = Path(str(checkout))
     if not where.is_absolute() or not (where / ".git").exists():
         raise GateReadError("input_invalid", "checkout must be the full path of the repo's working copy")

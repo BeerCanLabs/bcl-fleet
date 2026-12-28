@@ -1,15 +1,11 @@
 """The factory's workspace of this run: a container of its own with git and build tools, where Cody's checkout is.
 
-Everything about the factory's side is here, in one place: it is internal to the factory and may still change
-(agent-factory TSK-727). The socket is there only when an admin gave the agent a workspace.
+Everything about the factory's side is here, in one place. `runtime.workspace` is the factory's contract for skill code
+(agent-factory docs/design/workspaces.md, TSK-727); it is there only in the factory's shared runtime.
 """
 from __future__ import annotations
 
-import http.client
-import json
-import os
 import shlex
-import socket
 
 from fleet_github import GateReadError, rec, text
 
@@ -17,33 +13,28 @@ from fleet_github import GateReadError, rec, text
 MOST_SECONDS = 1200
 
 
-class _Socket(http.client.HTTPConnection):
-    def __init__(self, path: str, timeout: float):
-        super().__init__("workspace", timeout=timeout)
-        self.path = path
-
-    def connect(self) -> None:
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.settimeout(self.timeout)
-        self.sock.connect(self.path)
-
-
-def socket_path() -> str:
-    return (os.environ.get("FACTORY_WORKSPACE_SOCKET") or "").strip()
-
-
-def call(name: str, arguments: dict, seconds: float = 60) -> dict:
-    """The workspace's own answer. Anything that is not one is an error, never a pass."""
-    connection = _Socket(socket_path(), seconds)
+def _factory_call():
+    """The factory's function, or None outside a factory that has workspaces."""
     try:
-        connection.request("POST", "/call", json.dumps({"name": name, "arguments": arguments}), {"Content-Type": "application/json"})
-        said = rec(json.loads(connection.getresponse().read().decode("utf-8")))
-    except (OSError, http.client.HTTPException, ValueError):
-        raise GateReadError("workspace_failed", f"The workspace gave no usable answer to {name}. Run the check again.") from None
-    finally:
-        connection.close()
+        from runtime.workspace import workspace_call
+    except ImportError:
+        return None
+    return workspace_call
+
+
+def available() -> bool:
+    return _factory_call() is not None
+
+
+def call(name: str, arguments: dict) -> dict:
+    """The workspace's own answer. Anything that is not one is an error, never a pass."""
+    ask = _factory_call()
+    try:
+        said = rec(ask(name, arguments)) if ask else {}
+    except Exception:  # whatever goes wrong in the factory's code, the check did not pass
+        said = {}
     if said.get("error") is not None or not said:
-        raise GateReadError("workspace_failed", f"The workspace refused {name}: {text(said.get('error'))[:300] or 'it gave no reason'}")
+        raise GateReadError("workspace_failed", f"The workspace did not do {name}: {text(said.get('error'))[:300] or 'it gave no usable answer'}. If this agent has no workspace, a factory admin allows it one for {arguments.get('repository')}.")
     return said
 
 
@@ -57,7 +48,7 @@ class Workspace:
 
     def _shell(self, command: str, seconds: float) -> dict:
         seconds = min(max(1, int(seconds)), MOST_SECONDS)
-        said = call("workspace_run", {"repository": self.repo, "command": command, "timeout_seconds": seconds}, seconds + 60)
+        said = call("workspace_run", {"repository": self.repo, "command": command, "timeout_seconds": seconds})
         code = said.get("exitCode")
         stopped = bool(said.get("stopped"))
         if not stopped and (not isinstance(code, int) or isinstance(code, bool)):
