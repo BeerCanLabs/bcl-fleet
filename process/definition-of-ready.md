@@ -52,7 +52,13 @@ With an intent map (`epic-map-v3`), points 4 and 5 read: the product team approv
 Portal, which locks that revision; and the story names the map, its demo and that demo's slice, and its epic lists the
 story. A map that differs from the approved revision is not approved. (Decided by Dale Sackrider, December 28, 2026.)
 
-A map changed after approval loses Ready for every story of the epic until the product team approves it again.
+**While a changed intent map waits for approval, work goes on from the last approved one:** its stories stay Ready, and new
+ones may start. (Decided by Dale Sackrider, December 28, 2026.) Once the team approves the changed map, that one counts:
+demos that are the same on both go on with their stories, and changed ones start anew, so a story whose demo was changed or
+is gone is not Ready.
+
+A map approved on GitHub with the label has no earlier version to go on from: when it changes after approval, every story
+of the epic loses Ready until the product team approves it again.
 Flo re-checks the gate on every `epic-map-changed` and `epic-map-approved` event, and the reference checker applies
 it with the epic, the map and the approval it is given; with none of them, a story is **not** Ready (fail closed).
 Nothing here defines how the product team grooms or collaborates on a map; only that its approval is required.

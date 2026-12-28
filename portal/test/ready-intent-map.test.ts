@@ -61,9 +61,10 @@ async function portal(map: unknown = v3(), dataDir?: string) {
   return {
     locks, call, base, flowToken, archieToken,
     /** The team approves another map of the same epic, as epic-<n>. */
-    change: async (n: number, to: unknown) => {
+    change: async (n: number, to: unknown, approve = true) => {
       const approved = drafts.current('widget-shop')!.maps.map((m) => ({ epicNumber: m.epicNumber, json: m.json as unknown as Record<string, unknown> }));
       drafts.publishFromArchie({ productId: 'widget-shop', sessionId: 's', actor: 'archie', prdTitle: 'PRD', runId: `r${n}`, initiative: null, epics: [{ epicNumber: n, json: to }], approved } as never);
+      if (!approve) return;
       assert.equal((await call('POST', `/api/products/widget-shop/maps/epic-${n}/approve`, {})).status, 201);
     },
     close: () => server.close(),
@@ -206,6 +207,20 @@ test('the agents can ask whether a map is approved, and why not', async () => {
   };
   await change('map-locks', (k) => { k.locks[0].contentHash = '0'.repeat(64); }, /not the one the team approved/);
   await change('map-revisions', (k) => { k.revisions.push({ ...k.revisions[0], revision: 2 }); }, /approved revision 1, and there is a newer one, 2/);
+});
+
+test('while a changed map waits for approval, the stories of the last approved one stay Ready', async () => {
+  const p = await portal();
+  try {
+    await p.approveMap();
+    const next = v3();
+    next.demos[0]!.demo_line = 'A signed delivery arrives and the log shows who sent it';
+    await p.change(105, next, false);
+    for (const more of [{}, { map: v3() }]) assert.deepEqual((await p.ready(onMap, more)).errors, []);
+    assert.match((await p.ready(onMap, { map: next })).errors.join(), /epic map is not approved/, 'the changed one itself is not approved yet');
+    assert.equal((await p.call('POST', '/api/products/widget-shop/maps/epic-105/approve', {})).status, 201);
+    assert.match((await p.ready(onMap, {})).errors.join(), /^demo d1 of epic-104 was changed on epic-105/);
+  } finally { p.close(); }
 });
 
 test('a story of an earlier approved map counts for the changed one when its demo is the same, and is not Ready with the reason when it is not', async () => {

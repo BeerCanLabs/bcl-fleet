@@ -40,7 +40,8 @@ for its stories.
 
 ## When a changed map is approved
 
-Of the approved maps of one epic, the last one approved counts. No stored record is rewritten, and no story text or
+Of the approved maps of one epic, the last one approved counts. While a changed map waits for approval, work goes on from that one
+([definition-of-ready.md](../process/definition-of-ready.md#the-epic-gate)). No stored record is rewritten, and no story text or
 signature changes: `portal/src/maps/changed-map.ts` works out what holds now, each time somebody looks.
 
 - **A demo that is the same on both maps goes on.** Its stories, checks, sign-off, the team's own words and whom the team named
