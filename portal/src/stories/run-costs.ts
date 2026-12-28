@@ -23,11 +23,31 @@ export interface RunCost {
   phase?: number;
   story?: string;
   round?: number;
+  /** Set when the cost was read from the factory's ledger: `so-far` while the run may still spend. */
+  factory?: 'so-far' | 'final';
 }
 
 export class RunCostStore {
   private rows = new Map<string, RunCost>();
   private readonly changes = new ChangeQueue();
+
+  /**
+   * Sets what the factory says a run cost so far, in the run's one row. A charge that was made stays as it was made. What
+   * the row says about the run's phase, story and round stays; gaps are filled.
+   */
+  measure(row: RunCost): Promise<RunCost> {
+    assertNoSecrets(row);
+    return this.changes.run(async () => {
+      const known = this.rows.get(row.runId);
+      if (known && known.productId !== row.productId) return structuredClone(known);
+      const next: RunCost = known ? { ...row, ...known, ...(known.costCenter ? {} : { costUsd: row.costUsd }), factory: row.factory } : structuredClone(row);
+      if (known && JSON.stringify(next) === JSON.stringify(known)) return structuredClone(known);
+      const rows = new Map(this.rows).set(row.runId, next);
+      await this.save(rows);
+      this.rows = rows;
+      return structuredClone(next);
+    });
+  }
 
   /**
    * Records a run once: a run already recorded keeps its row. Only a phase, or a cost center and its biller, that it did
@@ -42,7 +62,9 @@ export class RunCostStore {
         if (known.productId !== row.productId) return structuredClone(known) as T;
         if (!known.costCenter && row.costCenter) Object.assign(next, { costCenter: row.costCenter, biller: row.biller });
         if (known.phase === undefined && row.phase !== undefined) next.phase = row.phase;
-        if (next.costCenter === known.costCenter && next.phase === known.phase) return structuredClone(known) as T;
+        // The factory knows what a run cost, and an agent knows what it was for.
+        if (known.factory) for (const field of ['story', 'round'] as const) if (known[field] === undefined && row[field] !== undefined) Object.assign(next, { [field]: row[field] });
+        if (next.costCenter === known.costCenter && next.phase === known.phase && next.story === known.story && next.round === known.round) return structuredClone(known) as T;
       }
       const rows = new Map(this.rows).set(row.runId, next);
       await this.save(rows);

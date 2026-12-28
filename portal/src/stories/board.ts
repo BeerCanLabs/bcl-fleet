@@ -57,6 +57,8 @@ type Products = Map<string, Map<string, StoryRecord>>;
 
 export class StoryBoard {
   private products: Products = new Map();
+  /** The phases that are over, for each product. */
+  private closed = new Map<string, number[]>();
   private readonly changes = new ChangeQueue();
   private readonly now: () => string;
 
@@ -68,10 +70,26 @@ export class StoryBoard {
     return structuredClone([...(this.products.get(productId)?.values() ?? [])]);
   }
 
-  /** The phase of the story started last, or null when none was. */
+  /** The phase in progress: that of the story started last, or null when none was or that phase is closed. */
   currentPhase(productId: string): number | null {
     const latest = [...(this.products.get(productId)?.values() ?? [])].reduce<StoryRecord | null>((a, b) => (!a || b.startedAt >= a.startedAt ? b : a), null);
-    return latest?.phase ?? null;
+    return latest && !this.closed.get(productId)?.includes(latest.phase) ? latest.phase : null;
+  }
+
+  /** The phase is over. Answers the stories that are still in progress in it, which keep it open; none: it is closed. */
+  closePhase(productId: string, phase: number): Promise<string[]> {
+    return this.changes.run(async () => {
+      const going = this.list(productId).filter((s) => s.phase === phase && s.state === 'running').map((s) => s.story);
+      if (!going.length) await this.setClosed(productId, [...(this.closed.get(productId) ?? []).filter((p) => p !== phase), phase]);
+      return going;
+    });
+  }
+
+  private async setClosed(productId: string, phases: number[]): Promise<void> {
+    if (JSON.stringify(this.closed.get(productId) ?? []) === JSON.stringify(phases)) return;
+    const closed = new Map(this.closed).set(productId, phases);
+    await this.save(this.products, closed);
+    this.closed = closed;
   }
 
   /**
@@ -186,15 +204,20 @@ export class StoryBoard {
       const same = stories.size === before.size && [...stories].every(([id, record]) => before.get(id) === record);
       if (!same) {
         const products = new Map(this.products).set(productId, stories);
-        await this.save(products);
+        // A phase in which a story starts is open again.
+        const started = [...stories.values()].filter((s) => s.state === 'running' && before.get(s.story)?.state !== 'running').map((s) => s.phase);
+        const closed = new Map(this.closed);
+        if (started.length) closed.set(productId, (closed.get(productId) ?? []).filter((p) => !started.includes(p)));
+        await this.save(products, closed);
+        this.closed = closed;
         this.products = products;
       }
       return result;
     });
   }
 
-  protected load(products: Products): void { this.products = products; }
-  protected async save(_products: Products): Promise<void> { /* in memory only */ }
+  protected load(products: Products, closed: Map<string, number[]>): void { this.products = products; this.closed = closed; }
+  protected async save(_products: Products, _closed: Map<string, number[]>): Promise<void> { /* in memory only */ }
 }
 
 const isRecord = (v: unknown): v is StoryRecord => {
@@ -220,11 +243,13 @@ export class FileStoryBoard extends StoryBoard {
       if (!Array.isArray(list) || !list.every(isRecord)) throw new KeptFileError(this.file + ' holds an entry for ' + productId + ' that is not a list of stories');
       loaded.set(productId, new Map(list.map((r) => [r.story, r])));
     }
-    this.load(loaded);
+    const closed = (kept as { closed_phases?: unknown }).closed_phases ?? {};
+    if (typeof closed !== 'object' || Array.isArray(closed) || !Object.values(closed as object).every((l) => Array.isArray(l) && l.every((p) => Number.isSafeInteger(p)))) throw new KeptFileError(this.file + ' does not hold a list of closed phases');
+    this.load(loaded, new Map(Object.entries(closed as Record<string, number[]>)));
   }
 
-  protected override async save(products: Products): Promise<void> {
+  protected override async save(products: Products, closed: Map<string, number[]>): Promise<void> {
     const out = Object.fromEntries([...products].map(([id, stories]) => [id, [...stories.values()]]));
-    await writeDataFile(this.file, JSON.stringify({ products: out }, null, 2) + '\n');
+    await writeDataFile(this.file, JSON.stringify({ products: out, closed_phases: Object.fromEntries([...closed].filter(([, phases]) => phases.length)) }, null, 2) + '\n');
   }
 }
