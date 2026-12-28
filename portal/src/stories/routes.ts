@@ -5,6 +5,7 @@ import type { ProductConfig } from '../config/schema.ts';
 import { phaseBudget, phaseHold, roundHold, type PhaseBudget } from './budget.ts';
 import { findLoop, storyName, type PlannedStory } from './plan.ts';
 import { roundOf, type StoryBoard, type StoryRecord } from './board.ts';
+import type { MeasuredRun } from './factory-costs.ts';
 import { COST_AGENTS, type RunCost, type RunCostStore } from './run-costs.ts';
 
 export interface StoryAnswer { status: number; body: unknown }
@@ -16,6 +17,8 @@ export interface StoryRequest {
   product: { productId: string; repos: string[] };
   config: ProductConfig;
   body: () => Promise<unknown>;
+  /** Told which story a run of Cody was for, so the run's cost counts toward it. */
+  ranFor?: (run: string, story: string) => Promise<void>;
 }
 
 const MAX_STORIES = 500;
@@ -87,6 +90,7 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
       const story = storyKey(e.story, repos);
       if (!story || typeof e.run !== 'string' || !RUN_ID.test(e.run)) return invalid('ended must have the story and the run of Cody that ended');
       ended = { story, run: e.run };
+      await req.ranFor?.(e.run, story);
     }
     const next = await board.next(productId, { phase, ...read, limit, checkAfterMinutes: config.stories.check_after_minutes, ...(ended ? { ended } : {}), hold: () => phaseHold(budgetOf(phase)), holdStopped: holdRound });
     return { status: 200, body: { productId, phase, limit, ...next, budget: budgetOf(phase) } };
@@ -122,6 +126,15 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
     return { status: 200, body: { productId, story, outcome: 'released' } };
   }
 
+  if (req.method === 'POST' && action === 'close-phase') {
+    const input = await req.body();
+    const phase = isObject(input) ? input.phase : null;
+    if (!Number.isSafeInteger(phase) || (phase as number) < 1) return invalid('phase must be the number of the phase issue');
+    const going = await board.closePhase(productId, phase as number);
+    if (going.length) return { status: 409, body: { error: 'phase_in_progress', errors: [`phase #${phase} still has stories in progress: ${going.map(storyName).join(', ')}`] } };
+    return { status: 200, body: { productId, phase, closed: true, budget: budgetOf(phase as number) } };
+  }
+
   if (req.method === 'POST' && action === 'finish') {
     const input = await req.body();
     if (!isObject(input)) return invalid('the request body must be a JSON object');
@@ -143,6 +156,19 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
 
 export interface FinishedRunInput { runId?: unknown; productId?: unknown; costUsd?: unknown; agent?: unknown; story?: unknown; phase?: unknown; round?: unknown }
 
+/** The parts of the request that say what a run was for, or what is wrong with them. */
+export function runPlace(product: { repos: string[] }, input: FinishedRunInput): { story?: string; phase?: number; round?: number; errors: string[] } {
+  const errors: string[] = [];
+  if (typeof input.runId !== 'string' || !RUN_ID.test(input.runId)) errors.push('runId is required');
+  if (input.agent !== undefined && !(COST_AGENTS as readonly unknown[]).includes(input.agent)) errors.push(`agent must be one of ${COST_AGENTS.join(', ')}`);
+  const story = input.story === undefined ? undefined : storyKey(input.story, product.repos);
+  if (story === null) errors.push('story must be the number of a story issue in this product');
+  for (const field of ['phase', 'round'] as const) {
+    if (input[field] !== undefined && (!Number.isSafeInteger(input[field]) || (input[field] as number) < 1)) errors.push(`${field} must be a whole number of at least 1`);
+  }
+  return { ...(story ? { story } : {}), ...(input.phase !== undefined ? { phase: input.phase as number } : {}), ...(input.round !== undefined ? { round: input.round as number } : {}), errors };
+}
+
 /**
  * Records what a finished run cost, with the cost module on or off. A run of a story counts toward the story's phase and
  * current review round, and any other run toward the phase in progress, unless the request says otherwise. A run that was
@@ -156,15 +182,8 @@ export async function recordRunCost(
   input: FinishedRunInput,
   now: () => string = () => new Date().toISOString(),
 ): Promise<{ row: RunCost; budget: PhaseBudget | null; note?: string } | { status: number; body: { error: string; errors: string[] } }> {
-  const errors: string[] = [];
-  if (typeof input.runId !== 'string' || !RUN_ID.test(input.runId)) errors.push('runId is required');
+  const { errors, story } = runPlace(product, input);
   if (typeof input.costUsd !== 'number' || !Number.isFinite(input.costUsd) || input.costUsd < 0) errors.push('costUsd must be a non-negative finite number');
-  if (input.agent !== undefined && !(COST_AGENTS as readonly unknown[]).includes(input.agent)) errors.push(`agent must be one of ${COST_AGENTS.join(', ')}`);
-  const story = input.story === undefined ? undefined : storyKey(input.story, product.repos);
-  if (story === null) errors.push('story must be the number of a story issue in this product');
-  for (const field of ['phase', 'round'] as const) {
-    if (input[field] !== undefined && (!Number.isSafeInteger(input[field]) || (input[field] as number) < 1)) errors.push(`${field} must be a whole number of at least 1`);
-  }
   if (errors.length) return { status: 400, body: { error: 'run_invalid', errors } };
 
   const { productId } = product;
@@ -183,4 +202,24 @@ export async function recordRunCost(
     return { row, budget: null, ...(config.phase.budget_usd === null ? {} : { note: 'no story has started yet and the run names no phase, so its cost counts toward no phase budget; record the run again with its phase once there is one' }) };
   }
   return { row, budget: phaseBudget(config, costs.listByProduct(productId), row.phase) };
+}
+
+/** Stores what the factory's ledger says a run cost. What nobody said is guessed: from the run it belongs to, else from the work in progress. */
+export async function recordMeasured(board: StoryBoard, costs: RunCostStore, run: MeasuredRun, now: () => string = () => new Date().toISOString()): Promise<RunCost> {
+  const { productId, final, inherited, ...measured } = run;
+  const name = run.story ?? inherited.story;
+  const story = name ? board.list(productId).find((s) => s.story === name) : undefined;
+  const guess = {
+    story: inherited.story,
+    phase: story?.phase ?? inherited.phase ?? board.currentPhase(productId) ?? undefined,
+    round: inherited.round ?? (story ? roundOf(story) : undefined),
+    productId: inherited.productId !== undefined,
+  };
+  return costs.measure({ ...measured, productId, chargedAt: now(), factory: final ? 'final' : 'so-far' }, guess);
+}
+
+/** What an agent says a run was for, with the story's own phase and current round where it names none. */
+export function placeSaid(board: StoryBoard, productId: string, place: Pick<RunCost, 'story' | 'phase' | 'round'>): Pick<RunCost, 'story' | 'phase' | 'round'> {
+  const story = place.story ? board.list(productId).find((s) => s.story === place.story) : undefined;
+  return story ? { phase: story.phase, round: roundOf(story), ...place } : place;
 }

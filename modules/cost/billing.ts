@@ -402,7 +402,11 @@ export async function startWork(
 export async function noteChargeForApproval(charge: CostCharge, deps: BillingDeps): Promise<CostApproval | null> {
   if (!costModuleOn(deps.modules)) return null;
   const existing = await deps.store.getCostApproval(charge.runId);
-  if (existing) return existing;
+  if (existing) {
+    // What is still to be approved follows the run's cost; what was approved stays as it was approved.
+    if (existing.status !== 'pending' || existing.costUsd === charge.costUsd) return existing;
+    return deps.store.putCostApproval({ ...existing, costUsd: charge.costUsd, updatedAt: nowOf(deps) });
+  }
   return deps.store.putCostApproval({
     runId: charge.runId,
     productId: charge.productId,
