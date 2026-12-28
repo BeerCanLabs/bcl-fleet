@@ -1,4 +1,5 @@
 <!-- rule-owner: agent -->
+<!-- rule-for: flow, ux-designer -->
 # UX verdict on UI pull requests
 
 When the optional UX Designer is configured, a pull request that changes a screen gets a **UX verdict** next to
@@ -22,6 +23,7 @@ path only. Rev still runs.
 A non-screen pull request does not get a UX verdict, even when the role is configured.
 
 ## What the UX Designer runs
+<!-- rule-for: ux-designer -->
 
 On the current head SHA the UX Designer gathers four kinds of evidence, then scores the checklist:
 
@@ -35,6 +37,7 @@ On the current head SHA the UX Designer gathers four kinds of evidence, then sco
 Missing evidence fails the matching checklist row. The verdict is never approve on an incomplete run.
 
 ## Checklist
+<!-- rule-for: ux-designer -->
 
 Every UX verdict scores these rows. A row fails when its evidence is missing or does not pass.
 
@@ -58,6 +61,7 @@ The comment always states that Rev's code review is separate.
 If the head moves during the run, the verdict is discarded and a new run starts on the new head.
 
 ## Alongside Rev, not instead
+<!-- rule-for: flow, rev, ux-designer -->
 
 - Rev is still woken and still runs the quality gate in [quality-dial.md](quality-dial.md). Juror count, synthesis,
   and Rev's approval are unchanged.
@@ -73,6 +77,7 @@ not add the verdict to the merge gate, and it does not declare the verdict optio
 reviewer identity distinct from the author.
 
 ## Reference implementation
+<!-- rule-for: none -->
 
 `portal/src/ux/` plans the wake, scores the checklist, and formats the comment. The skill contract is
 [`skills/ux-verdict/skill.yaml`](../skills/ux-verdict/skill.yaml).

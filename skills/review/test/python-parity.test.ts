@@ -20,6 +20,7 @@ import { lateId } from '../src/late.ts';
 import { runRound } from '../src/round.ts';
 import { DEFAULT_REVIEW_CONFIG, SANDBOX_SHA_1 } from '../src/sandbox.ts';
 import { changedSections, hashTicketText, ticketSections } from '../src/ticket.ts';
+import { RUBRIC } from '../src/task.ts';
 import type { Finding, Severity } from '../src/types.ts';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -154,7 +155,7 @@ test('800 random rounds: the Python tally gives the merge, the outcome and the r
     ];
     // Line 300 is outside every round's range too, so a blocker there is a late one.
     const late = () => ({ id: 'late', severity: 'blocker' as const, file: pick(['a.ts', 'b.ts']), line: 300, finding: pick(texts), ...maybe('rule', ['auth.health', 'tally']), ...maybe('change', ['require-auth', 'allow', 'deny']), ...maybe('safe_placeholder', ['closed for now']) });
-    const priorLate = () => ({ ...late(), head_sha: pick([SANDBOX_SHA_1, SANDBOX_SHA_1, '2'.repeat(40)]), ...(chance(0.2) ? { dropped: true as const } : {}) });
+    const priorLate = () => ({ ...late(), head_sha: pick([SANDBOX_SHA_1, SANDBOX_SHA_1, '2'.repeat(40)]), ...(chance(0.2) ? { dropped: true as const } : {}), ...(chance(0.2) ? { id: 'abcdef012345', finding: 'cut short [...]' } : {}) });
     const lates = [1, 2, 3].map(() => (round > 1 && chance(0.2) ? [late()] : []));
     const prior_late_blockers = round > 1 && chance(0.3) ? [priorLate(), priorLate()] : [];
     const accepted_late_blockers = chance(0.5) ? [...lates.flat(), ...prior_late_blockers].filter(() => chance(0.8)).map(lateId) : [];
@@ -287,3 +288,7 @@ for (const [skill, call] of [
     }
   });
 }
+
+test('the installed juror tool uses the rubric of the TypeScript round', () => {
+  assert.ok(readFileSync(join(skillDir('review'), 'jurors.py'), 'utf8').includes(`RUBRIC = """${RUBRIC}"""`));
+});
