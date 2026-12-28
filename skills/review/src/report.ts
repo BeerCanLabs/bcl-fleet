@@ -21,8 +21,12 @@ export function carriedQuestions(prior: PriorQuestion[], merged: MergedFinding[]
   return prior.filter((q) => !raised.some((m) => m.file === q.file && (q.rule ? m.rule === q.rule : m.finding === q.finding)));
 }
 
-/** A late blocker has its own part of the report, unless it became a question for the owner. */
-const listed = (m: MergedFinding) => !m.late || m.open_question !== undefined;
+/**
+ * A late blocker has its own part of the report, unless it became a question for the owner. That part shows no votes for an
+ * epic (a round without `late`), so one the jury voted on is listed too.
+ */
+const listedIn = (round: { late?: LateBlocker[]; ballots: Ballot[] }) => (m: MergedFinding): boolean =>
+  !m.late || m.open_question !== undefined || (round.late === undefined && round.ballots.some((b) => b.votes.some((v) => v.finding_id === m.id)));
 
 const STORY_STOPS = 'The story stops here: it reached the limit of failed attempts. A comment from someone on the team starts it again with a fresh count.';
 export const EPIC_STOPS = 'The epic is held for a person: it reached the limit of failed attempts. A comment from someone on the team starts it again with a fresh count.';
@@ -59,6 +63,7 @@ export function renderReport(input: {
   }
   if (input.reason) lines.push(`Reason: ${oneLine(input.reason)}`);
   if ((input.outcome === 'close_rethink' || input.outcome === 'review_error') && input.send_backs >= input.max_retry_loops) lines.push(input.stops ?? STORY_STOPS);
+  const listed = listedIn(input);
   lines.push('', '### Pass 1 reviews', '');
   for (const review of input.reviews) {
     lines.push(`- ${review.juror} (${review.status}): ${review.findings.length} finding(s)`);

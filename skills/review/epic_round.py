@@ -16,6 +16,7 @@ from fleet_github import REPO, GateReadError, read, read_all, read_file, read_se
 from fleet_markers import is_int, parse_epic_verdict
 from fleet_write import comment
 from review_round import with_carry
+from round_tally import late_as_kept, late_list
 
 VERDICTS = ("pass_to_approval", "send_back", "needs_human")
 
@@ -121,7 +122,10 @@ def run(repo, epic, config=None, config_version=0, product_id=None) -> dict:
         raise GateReadError("tally_refused", f"The round could not be counted: {str(err)[:300]}") from None
 
     # After a failed round the next one still checks what was open before it, against the same earlier text.
-    carry = {**before, "kept": kept} if result["outcome"] == "review_error" else {
+    # A blocker found late in it is open too. No juror would look there again, because its section did not change.
+    late = [{k: v for k, v in f.items() if k in ("id", "severity", "file", "line", "section", "rule", "change", "finding", "suggested_fix")} for f in late_as_kept(late_list(first["reviews"], sha))]
+    late = [f for f in late if not any((f.get("section"), f["finding"]) == (k.get("section"), k.get("finding")) for k in kept)]
+    carry = {**before, "kept": [*kept, *late]} if result["outcome"] == "review_error" else {
         "kept": result["kept"], "open_questions": [{k: v for k, v in q.items() if k != "line"} for q in result["open_questions"]], "text_sha256": sha, "sections": now, "map_sha256": map_sha}
     void = _still(repo, epic, sha)
     if void:

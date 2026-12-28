@@ -66,10 +66,22 @@ class EpicRoundTest(unittest.TestCase):
         self.assertEqual((got["outcome"], len(factory.started)), ("pass_to_approval", 6), "on the last attempt only the jury can hold the epic")
         self.answers[COMMENTS] = before
         self.assertEqual(self.round(juror([LATE]))[0]["outcome"], "needs_human")
+        self.assertRegex(self.answers[COMMENTS][-1]["body"], r"(?s)### Merged findings.*nobody can tell when it is done.*votes: [^\n]*=keep.*kept by: voter-1", "a person has to see what the jury kept")
         got, factory = self.round(juror())
         self.assertEqual((got["outcome"], factory.started), ("epic_held", []))
         self.answers[COMMENTS].append({"id": 99, "user": DEV, "body": "go on", "created_at": "2026-03-01T00:00:00Z"})
         self.assertEqual(self.round(juror())[0]["outcome"], "pass_to_approval", "a person started it again")
+
+    def test_a_blocker_found_late_in_a_failed_round_is_checked_in_the_next(self):
+        self.assertEqual(self.round(juror([BUG]))[0]["outcome"], "send_back")
+        self.edit("Only new orders.", "Orders and returns.")
+        for n in (2, 3):
+            found = juror([LATE, BUG])
+            got, _ = self.round(lambda prompt, model, k: (0, "no ballot") if "MERGED LIST" in prompt else found(prompt, model, k))
+            self.assertEqual((got["outcome"], got["failed_attempts"]), ("review_error", n), got)
+        got, factory = self.round(juror())
+        for said in (LATE["finding"], BUG["finding"]):
+            self.assertEqual(factory.started[0]["prompt"].count(said), 1, said)
 
     def test_a_changed_map_puts_every_section_in_question(self):
         path = f"/repos/{REPO}/contents/docs/epic-maps/epic-{EPIC}.json?ref=main"

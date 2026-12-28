@@ -276,8 +276,9 @@ def _body(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dic
         lines += [f"  - {f['severity']} {one_line(_place(f)) if head.get('short') else _line(f)}" for f in r["findings"]]
     if head["kind"] == "no_findings":
         lines += ["", "All juror reviews found nothing. No vote ran."]
-    elif listed := [m for m in merged if not m.get("late") or "open_question" in m]:
-        # A late blocker has its own part of the report, unless it became a question for the owner.
+    elif listed := [m for m in merged if not m.get("late") or "open_question" in m or (late_all is None and any(v["finding_id"] == m["id"] for b in ballots for v in b["votes"]))]:
+        # A late blocker has its own part of the report, unless it became a question for the owner. That part shows no votes
+        # for an epic, so one the jury voted on is here too.
         lines += ["", "### Merged findings", ""]
         if head["kind"] == "tally" and not ballots and not needs_vote(merged):
             lines += ["Only nits remained. No vote ran.", ""]
