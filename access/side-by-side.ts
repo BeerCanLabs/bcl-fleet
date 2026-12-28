@@ -1,7 +1,7 @@
 // Whether an agent does several jobs at the same time (docs/it/install-path.md, "Stories at the same time"). A factory
 // with teams (agent-factory TSK-726) runs the jobs of an agent side by side once its policy names a team, and one at a time otherwise.
-// The fleet has one team for this, without members, so no job belongs to it: a job
-// may do and remembers what it did before.
+// The fleet has one team for this, without members, so no job belongs to it, and what a job
+// may do and remembers stays as it was.
 // Used by the installer, which sets it, and by the portal's setup page, which only reads.
 
 import { changePolicy, type PolicyAnswer } from './agent-policy.ts';
@@ -33,13 +33,14 @@ async function look(read: Read, ids: string[]): Promise<{ done: SideBySide } | {
   const gone = ids.filter((_, i) => policies[i]?.status === 404);
   if (gone.length) return { done: { state: 'unknown', detail: `${gone.join(', ')} ${gone.length === 1 ? 'is' : 'are'} not on the factory yet` } };
   const lacking = ids.filter((_, i) => policies[i]?.status !== 200 || !teamsOf(policies[i]!.body).length);
+  if (!lacking.length && teams?.status !== 200 && may(teams ?? null)) return { done: { state: 'unknown', detail: `the factory did not list its teams (${said(teams ?? null)}), so it is not known whether ${ids.join(', ')} do several jobs at the same time` } };
   if (!lacking.length) return { done: { state: 'ready', detail: `${ids.join(', ')} do several jobs at the same time, so independent stories do not wait for each other` } };
   const unread = policies.findIndex((p) => p?.status !== 200);
   if (unread >= 0) return { done: { state: 'unknown', detail: `the policy of ${ids[unread]} could not be read (${said(policies[unread]!)}), so it is not known whether it does several jobs at the same time` } };
   // An agent that serves a team no longer answers in a chat channel that an admin gave to another one.
   const list = rec(teams?.body).teams;
   const chats = (Array.isArray(list) ? list : []).map(rec).filter((t) => Array.isArray(t.channels) && t.channels.length > 0);
-  if (chats.length) return { done: { state: 'chat-of-a-team', detail: `not set, because the factory has chat channels that belong to a team (${chats.slice(0, 5).map((t) => String(t.id)).join(', ')}), and there ${lacking.join(', ')} would stop answering. To have both, choose those teams for these agents on the factory. ${WITHOUT}` } };
+  if (chats.length) return { done: { state: 'chat-of-a-team', detail: `not set, because the factory has chat channels that belong to a team (${chats.slice(0, 5).map((t) => String(t.id)).join(', ')}), and there ${lacking.join(', ')} would no longer answer, if they do now. To have both, choose those teams for these agents on the factory; then only members of a team are answered in its channels, and their jobs belong to that team. ${WITHOUT}` } };
   return { lacking, teams: teams ?? null };
 }
 

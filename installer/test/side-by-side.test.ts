@@ -106,7 +106,7 @@ test('where another team has a chat channel, these agents go on answering there:
   await withFleet({ teams: true }, async (f, run) => {
     f.teams.set('payments', { id: 'payments', name: 'Payments', members: ['user:a'], channels: ['discord:1'] });
     const r = await run(...INSTALL);
-    assert.match(r.text, /left as it is {2}not set, because the factory has chat channels that belong to a team \(payments\), and there acme-cody, acme-rev, acme-tessa would stop answering/);
+    assert.match(r.text, /left as it is {2}not set, because the factory has chat channels that belong to a team \(payments\), and there acme-cody, acme-rev, acme-tessa would no longer answer, if they do now\. To have both, choose those teams/);
     assert.deepEqual([[...f.teams.keys()], ...TOGETHER.map((id) => teams(f, id))], [['payments'], undefined, undefined, undefined]);
   });
 });
@@ -127,6 +127,7 @@ test('what the setup page says: missing, set, not known; on an older factory not
     assert.equal((await readSideBySide(async () => null, TOGETHER)).state, 'unknown');
     for (const id of TOGETHER) f.agents.get(id)!.policy.teams = ['acme-fleet'];
     assert.equal((await readSideBySide(async (p) => (p === '/api/v1/teams' ? { status: 403, body: {} } : read(p)), TOGETHER)).state, 'ready', 'a person who may not list teams still sees it');
+    assert.equal((await readSideBySide(async (p) => (p === '/api/v1/teams' ? { status: 503, body: {} } : read(p)), TOGETHER)).state, 'unknown');
     assert.equal((await readSideBySide(async (p) => (p === '/api/v1/teams' ? { status: 404, body: {} } : read(p)), TOGETHER)).state, 'factory-too-old', 'a factory that was put back to an older version');
   });
 });

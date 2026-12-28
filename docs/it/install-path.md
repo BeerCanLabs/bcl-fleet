@@ -514,7 +514,7 @@ many stories are in progress is still the limit of the product ([workflow.md](..
   one a memory, the factory keeps both versions and the agent brings them together.
 - **Chat channels of other teams.** An agent that serves a team no longer answers in a channel that an admin gave to another
   team. When the factory has such channels, the install does not set this and says so. Whoever gives a channel to a team later also chooses that team for
-  the agents that answer there.
+  the agents that answer there; then only members of the team are answered in it, and their jobs belong to that team.
 - **Flo and Thanos stay one at a time.** Flo hands out the stories, and two of her jobs at once could start one twice. Two
   deploys must not overlap. Archie stays one at a time for now.
 - **It takes `groups.manage` and `policy.set`.** When the person has not got them, or the factory has no teams yet, the report says so and who does what

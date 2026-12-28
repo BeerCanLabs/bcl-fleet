@@ -384,7 +384,7 @@ test('the setup data says when stories cannot run at the same time; on a factory
   }
   await run({ teams: { 'acme-rev': ['x'] }, teamList: [{ id: 'payments', channels: ['discord:1'] }] }, (r) => {
     assert.equal(r.items['side-by-side']!.state, 'not-ready');
-    assert.match(r.items['side-by-side']!.detail, /chat channels that belong to a team \(payments\), and there acme-cody, acme-tessa would stop answering/);
+    assert.match(r.items['side-by-side']!.detail, /chat channels that belong to a team \(payments\), and there acme-cody, acme-tessa would no longer answer/);
     assert.doesNotMatch(r.items['side-by-side']!.detail, /runs factory fleet upgrade/, 'an upgrade would not change it');
   });
   await run({}, (r) => assert.equal(r.items['side-by-side'], undefined));
