@@ -3,11 +3,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { IMAGES } from '../../thanos/src/cicd.ts';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const read = (p: string) => readFileSync(join(root, p), 'utf8');
@@ -37,6 +38,7 @@ test('the commit status is still named test', () => {
 test('the build scans, audits, installs from lockfiles, and repeats no command', () => {
   assert.ok(commands.some((c) => c.includes('scripts/ci/secret-scan.sh')));
   assert.ok(commands.some((c) => c.includes('scripts/ci/audit.sh')));
+  assert.match(read('scripts/ci/audit.sh'), /^bash scripts\/ci\/scan\.sh all .*\n(.*\n)*wait "\$scan" \|\| status=1$/m, 'the audit step runs the scans and fails with them');
   assert.deepEqual(commands.filter((c) => /npm (install|i)\b/.test(c)), []);
   assert.equal(new Set(commands).size, commands.length, 'a command appears twice');
 });
@@ -61,10 +63,33 @@ test('a test file that no suite runs fails the run', () => {
   }
 });
 
-test('every base image of the portal is pinned by digest', () => {
-  const from = read('portal/Dockerfile').split('\n').filter((l) => l.startsWith('FROM '));
-  assert.ok(from.length > 0);
-  for (const line of from) assert.match(line, /^FROM \S+@sha256:[0-9a-f]{64}( AS \S+)?$/);
+test('every base image is pinned to an exact version', () => {
+  const files = spawnSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8' }).stdout.split('\n');
+  const all = files.length > 1 ? files : readdirSync(root, { recursive: true, encoding: 'utf8' }).filter((f) => !f.includes('node_modules'));
+  const dockerfiles = all.filter((f) => /(^|\/)Dockerfile$/.test(f));
+  assert.ok(dockerfiles.includes('portal/Dockerfile') && dockerfiles.includes('thanos/sample-product/Dockerfile'), dockerfiles.join());
+  for (const file of dockerfiles) {
+    const text = read(file);
+    const from = text.split('\n').filter((l) => /^FROM /i.test(l));
+    assert.ok(from.length > 0, file);
+    for (const line of from) assert.match(line, /^FROM \S+@sha256:[0-9a-f]{64}( AS \S+)?$/, file);
+    assert.doesNotMatch(text, /^# *syntax=/m, `${file}: a syntax line pulls one more image`);
+  }
+  for (const image of Object.values(IMAGES)) assert.match(image, /@sha256:[0-9a-f]{64}$/);
+});
+
+test('the CI image must be given at an exact version', () => {
+  assert.deepEqual(project.Environment.Image, 'BuildImage'); // !Ref
+  const p = template.Parameters.BuildImage;
+  assert.equal(p.Default, undefined);
+  const allowed = new RegExp(p.AllowedPattern);
+  for (const ok of ['aws/codebuild/standard:7.0-1.0.0', 'aws/codebuild/standard:7.0-26.03.25', `registry.example/ci@sha256:${'a'.repeat(64)}`]) assert.match(ok, allowed);
+  for (const no of ['aws/codebuild/standard:7.0', 'aws/codebuild/standard:latest', 'aws/codebuild/standard:7.0-', 'registry.example/ci:1.2.3', 'registry.example/ci@sha256:abc']) assert.doesNotMatch(no, allowed);
+});
+
+test('the portal image holds no npm, which its scan leaves out', () => {
+  const last = read('portal/Dockerfile').split(/^FROM /m).at(-1)!;
+  assert.match(last, /^RUN rm -rf \/usr\/local\/lib\/node_modules /m);
 });
 
 test('the secret scan passes a clean repository and fails on a value in the history or the working tree', () => {

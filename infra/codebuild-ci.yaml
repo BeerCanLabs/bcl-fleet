@@ -3,8 +3,9 @@ Description: >-
   bcl-fleet PR and main CI on AWS CodeBuild (docs/CODEBUILD_CI.md). One project, a least-privilege
   service role, and its log group. A GitHub webhook starts a build on pull requests against main and
   on pushes to main. A pull request from a fork by someone without write access to the repository builds
-  only after a collaborator approves it in a comment. The build scans for secrets, audits dependencies,
-  runs the tests and type checks, and reports a GitHub commit status named test. The role has no AWS
+  only after a collaborator approves it in a comment. The build scans for secrets, audits dependencies, scans the
+  code, cloud templates and base images, runs the tests and type checks, and reports a GitHub commit
+  status named test. The role has no AWS
   rights beyond its own logs and the GitHub connection. Costs nothing while idle.
 
 Parameters:
@@ -22,6 +23,13 @@ Parameters:
     Type: String
     Default: test
     Description: The GitHub commit status context the build reports (required_checks name is test).
+  BuildImage:
+    Type: String
+    AllowedPattern: "^(aws/codebuild/standard:7\\.0-[0-9][0-9A-Za-z.-]*|[^@ ]+@sha256:[0-9a-f]{64})$"
+    ConstraintDescription: an exact version (aws/codebuild/standard:7.0-<version>) or a digest, never a tag that moves
+    Description: >-
+      The build image at an exact version. No default: AWS lists the versions only to an account
+      (docs/CODEBUILD_CI.md, "The build image").
   LogRetentionDays:
     Type: Number
     Default: 90
@@ -178,7 +186,7 @@ Resources:
       Environment:
         Type: LINUX_CONTAINER
         ComputeType: BUILD_GENERAL1_SMALL
-        Image: aws/codebuild/standard:7.0
+        Image: !Ref BuildImage
         ImagePullCredentialsType: CODEBUILD
         PrivilegedMode: false
       LogsConfig:

@@ -8,7 +8,8 @@ Each build, on Node 22:
 
 1. scans the history and working tree for secrets (`scripts/ci/secret-scan.sh`, gitleaks pinned by version and checksum);
 2. installs `portal/`, `installer/` and `qa/` dependencies with `npm ci`, and Playwright Chromium;
-3. audits every committed lockfile (`scripts/ci/audit.sh`, fails on high or critical);
+3. audits every committed lockfile (`scripts/ci/audit.sh`, fails on high or critical) and, at the same time, scans the
+   code, the cloud templates and the base images (`scripts/ci/scan.sh`, below);
 4. runs every test suite and type check with `scripts/ci/test.mjs`.
 
 The buildspec is inline in the template, and it calls scripts from the branch under test. A branch cut before those
@@ -19,7 +20,8 @@ scripts existed fails with a message saying to merge `main` into it. Costs nothi
 ```bash
 npm run deps                      # npm ci in portal/, installer/ and qa/
 bash scripts/ci/secret-scan.sh    # needs the full git history
-bash scripts/ci/audit.sh
+bash scripts/ci/audit.sh          # also runs the scans
+bash scripts/ci/scan.sh code      # one scan: code, templates or images
 npm test                          # every suite and type check, in parallel
 node scripts/ci/test.mjs qa       # one suite: portal, skills-node, fleet, installer, qa, thanos, ci, python, typecheck
 ```
@@ -56,14 +58,46 @@ The role has two log actions on its own log group, and `GetConnectionToken` and 
 Those two are what the CodeBuild user guide lists for a service role using a GitHub connection, so the build needs them
 and they cannot be taken from the code it runs. The approval rule is what limits who reaches them.
 
-## Not scanned
+## Scans
 
-- **Container images.** CI does not build the portal image (the project has no privileged mode), so no image is scanned.
-  Turn on scan-on-push in the registry that receives the image. The base image is pinned by digest, so base updates are
-  deliberate: change the digest in `portal/Dockerfile`.
-- **CloudFormation.** `scripts/test/ci-config.test.ts` checks the safety properties of this template. There is no general
-  template linter in CI; run `cfn-lint infra/codebuild-ci.yaml` when you change the template.
-- **Static analysis of the code.** Not added. GitHub code scanning is free for public repositories and is a setting.
+`scripts/ci/scan.sh` runs three scans. Each finding is printed with its reason and fails the build; a scan that could not
+run fails it too. The tools are pinned by version and checksum and the code rules by commit, and nothing in the scanned
+tree (an ignore file, a settings file, a comment) turns a scan off. `scripts/test/scan.test.ts` plants a fault of each
+kind in a scratch copy and checks that the scan fails.
+
+| Scan | What it reads | What fails |
+|---|---|---|
+| `code` | TypeScript, JavaScript and Python, tests left out | any warning or error of the Semgrep community rules, run by Opengrep |
+| `templates` | every Dockerfile, `infra/`, and the AWS and Google Cloud templates Thanos generates, with and without data protection | a high or critical misconfiguration (Trivy) |
+| `images` | every Dockerfile's base images | one not pinned by digest, or a critical flaw with a fix in the operating system packages of the base that ships (Trivy). High ones are printed |
+
+**To accept a finding,** add a line with the reason: `scripts/ci/code-accepted.txt` for code,
+`scripts/ci/generated-templates.trivyignore` for the templates Thanos generates. Nothing is accepted for `infra/` or the
+Dockerfiles. Two code rules match nearly every file call here and are off, so **path traversal is not covered by the
+scan**; the tests of each server cover it.
+
+**The image scan reads what the portal image is made of, not the built image.** CI has no privileged mode, so it cannot
+build one. The base image's system packages are scanned here, the production packages by the lockfile audit, and the
+Dockerfile by the template scan. npm, which comes with the base image, is removed from the portal image. Turn on
+scan-on-push in the registry that receives the image to scan the result as well. The sample product's image keeps npm, and
+its npm packages are not scanned.
+
+A new flaw can be published at any time, so the image scan can start to fail without a change here. Take the newer
+digest of the same tag, in every `FROM` line that names it.
+
+The scans take about 40 seconds and run beside the dependency audit.
+
+## The build image
+
+The template takes the build image as the parameter `BuildImage` and refuses a tag that moves, such as
+`aws/codebuild/standard:7.0`. AWS lists the exact versions only to an account, so the template has no default. To read them:
+
+```bash
+aws codebuild list-curated-environment-images --region us-east-1 \
+  --query "platforms[].languages[].images[?name=='aws/codebuild/standard:7.0'].versions[]" --output text
+```
+
+Set `BUILD_IMAGE` to the newest one before you run the deploy commands below. An exact version is not the one AWS keeps ready on its build hosts, so a build may wait longer to start.
 
 This follows the same CloudFormation pattern as `BeerCanLabs/submind-aws` and
 `BeerCanLabs/agentic-sdlc`. GitHub Actions is what those repos also use, but this repo's write
@@ -83,6 +117,7 @@ aws cloudformation deploy --region us-east-1 \
   --template-file infra/codebuild-ci.yaml \
   --parameter-overrides \
     ConnectionArn=arn:aws:codeconnections:us-east-1:566332862296:connection/1f9d7c45-eb71-44d5-a4fa-d7479a4fb1fd \
+    BuildImage="$BUILD_IMAGE" \
   --capabilities CAPABILITY_NAMED_IAM
 ```
 
@@ -113,6 +148,7 @@ Then, after a change to `infra/codebuild-ci.yaml` is merged to `main`:
    aws cloudformation deploy --region us-east-1 --stack-name bcl-fleet-ci \
      --template-file infra/codebuild-ci.yaml \
      --parameter-overrides ConnectionArn=arn:aws:codeconnections:us-east-1:566332862296:connection/1f9d7c45-eb71-44d5-a4fa-d7479a4fb1fd \
+    BuildImage="$BUILD_IMAGE" \
      --capabilities CAPABILITY_NAMED_IAM --no-execute-changeset
    ```
 
