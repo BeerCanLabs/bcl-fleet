@@ -23,7 +23,7 @@ Layout and page behavior:
 
 - Phases are columns, one card wide. Initiative maps use a wide desktop layout.
 - Parallel demos in the same phase stack vertically.
-- A merge point is a centered choke among the lanes that feed it.
+- A merge point is a centered choke among the lanes that feed it. Merge demos that share a phase stack below it without overlapping.
 - Lane labels and titles wrap.
 - Clicking a demo shows its text in the visible sidebar and does not scroll the page.
 - Clicking a slice or a dependency arrow shows that text in the same sidebar.
