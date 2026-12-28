@@ -42,6 +42,8 @@ import { ARCHIE_END_FAILED, FactoryArchieRunner, archieAgentIdFromEnv, type Arch
 import { IntentMapUpdater } from './intake/intent-map-updater.ts';
 import { portalRuns, reconcilerSettings, RunReconciler, type RaisedAlert, type ReconcilerSettings } from './fleet/run-reconciler.ts';
 import { isUnfinished, mayStartAgain, viewStores } from './fleet/run-watch.ts';
+import { FactoryClient } from './setup/factory-client.ts';
+import { factoryPrices, roleAgentsFrom } from './setup/factory-prices.ts';
 import { SERVICE_READER, type FlowRunAuthorization } from './setup/flow-run.ts';
 import { StartAttempts } from './setup/start-attempts.ts';
 import { IntentMapResultError, intentMapFromResult } from './intake/archie-result.ts';
@@ -1206,6 +1208,13 @@ export function createPortal(deps: PortalDeps) {
   const comments = deps.comments ?? new MapCommentStore();
   const revisions = deps.revisions ?? new MapRevisionStore();
   const locks = deps.locks ?? new MapLockStore();
+  /** Models and prices for an estimate, read as the person who asks. Without their factory authorization every read is refused, which the answer then says. */
+  const estimateSource = (sessionId: string) => {
+    if (!factoryUrl) return undefined;
+    const client = new FactoryClient({ factoryUrl, sessions, ...factoryFetchOpt });
+    const grant = client.grant(sessionId);
+    return factoryPrices(async (path) => (grant ? client.read(sessionId, grant, path) : { status: 401, body: null }));
+  };
   // With a factory configured, a submitted PRD starts Archie in the factory (docs/archie-intent-map.md).
   // The local stand-in drafts the map itself only when no factory is configured.
   const archieRunner: FactoryArchieRunner | null = deps.archieRunner ?? (factoryUrl
@@ -2568,7 +2577,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           },
           {
             registry: deps.registry,
-            factory: deps.factory,
+            factory: deps.factory ?? estimateSource(session?.id ?? ''),
             roleAgents: deps.roleAgents,
             store: st.estimates,
             modules: st.fleet.moduleNames,
@@ -3386,7 +3395,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       const parse = costNsLoaded && typeof costNsLoaded.parseRoleAgents === 'function'
         ? costNsLoaded.parseRoleAgents as (raw: unknown) => unknown
         : null;
-      return parse ? parse(process.env.PORTAL_ROLE_AGENTS ? JSON.parse(process.env.PORTAL_ROLE_AGENTS) : null) ?? undefined : undefined;
+      return parse ? parse(process.env.PORTAL_ROLE_AGENTS ? JSON.parse(process.env.PORTAL_ROLE_AGENTS) : roleAgentsFrom(process.env)) ?? undefined : undefined;
     })(),
   });
   // As process 1 in a container, node does nothing on SIGTERM unless told to. Requests in progress are finished, new

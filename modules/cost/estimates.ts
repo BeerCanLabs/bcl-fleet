@@ -178,7 +178,7 @@ async function resolveRoleModel(
     ? (ledgerModel === model
       ? `factory ledger confirms ${agentId} last ran ${ledgerModel}`
       : `factory ledger last billed ${agentId} on ${ledgerModel}; estimate uses live factory configuration ${model}`)
-    : `factory ledger has no model sighting for ${agentId}`;
+    : `no recent model sighting for ${agentId} in the factory ledger`;
   return {
     role,
     agentId,

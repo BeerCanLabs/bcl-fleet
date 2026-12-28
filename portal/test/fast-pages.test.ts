@@ -329,7 +329,7 @@ const AGENTS = ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'];
 const working = (path: string): Response =>
   path === '/api/v1/registry/agents' ? json(200, { agents: [...AGENTS.map((r) => ({ id: `factory-${r}`, name: r, state: 'SLEEPING' })), { id: 'finley', name: 'Chuck Finley', houseStaff: true, state: 'SLEEPING' }] })
   : path === '/api/v1/models' ? json(200, { models: [{ name: 'm1' }] })
-  : path === '/api/v1/registry/subagents' ? json(200, { subagents: [{ id: 'factory-juror', approvedModels: ['m1'] }] })
+  : path === '/api/v1/registry/subagents' ? json(200, [{ id: 'factory-juror', approvedModels: ['m1'] }])
   : path.endsWith('/models') ? json(200, { currentModel: 'm1' })
   : path.endsWith('/installations') ? json(200, { configured: true, owners: [{ org: 'acme', installed: true, repositories: [], permissions: {} }] })
   : path.endsWith('/policy') ? json(200, { budgetUsd: { perMonth: 10 } })
