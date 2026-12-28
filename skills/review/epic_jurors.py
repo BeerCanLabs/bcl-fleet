@@ -28,9 +28,9 @@ Severity rubric:
 - nit: style or suggestion; never blocks
 - owner-decision: only the product owner can settle it and a safe placeholder can stand; never sends back, never blocks
 Each finding names one severity and one section from SECTION NAMES."""
-#: What each outcome of a round is for the count of failed attempts. A clean round and one that was not ready are none.
 #: Every part votes on every finding, so a vote needs more parts than the review it follows, which is paid for already.
 MAX_VOTE_PARTS = 2 * MAX_PARTS
+#: What each outcome of a round is for the count of failed attempts. A clean round and one that was not ready are none.
 FAILED = ("send_back", "needs_human", "review_error")
 
 
@@ -107,7 +107,7 @@ def _plain(items: list[dict]) -> str:
 def review_prompt(juror: str, given: dict) -> str:
     note, fence = _fence()
     later = [fence("PREVIOUS FINDINGS", _plain(given["previous_kept"])), fence("CHANGED SECTIONS", "\n".join(given["changed"]) or "none"),
-             "Check that each previous finding is fixed, and review only the changed sections."] if given["round"] > 1 else []
+             "Check that each previous finding is fixed, and review only the changed sections. When a change there causes a problem elsewhere, name the changed section."] if given["round"] > 1 else []
     return "\n".join([f"Pass 1 epic review for {juror}. Do not look at other jurors.", note, RUBRIC, *later, *_body(fence, given),
                       'Answer with JSON only: {"findings": [{"severity": "", "section": "", "finding": "", "suggested_fix": ""}]}. An empty list means you found nothing.'])
 
@@ -130,7 +130,7 @@ def _sha_now(repo: str, epic: int) -> str | None:
     return None
 
 
-def run(repo, epic, stage="review", map_text="", previous_text=None, previous_kept=None, voter_list=None, text_sha256=None, config=None) -> dict:
+def run(repo, epic, stage="review", map_text="", previous_text=None, previous_map_text=None, previous_kept=None, voter_list=None, text_sha256=None, config=None) -> dict:
     """Pass 1 (`review`) or pass 2 (`vote`) of a round on an epic. Nothing is started until every check that can refuse it has passed."""
     if stage not in ("review", "vote") or not isinstance(repo, str) or not REPO.fullmatch(repo) or not is_int(epic) or epic < 1 or not isinstance(map_text, str):
         raise GateReadError("input_invalid", "repo must be owner/name, epic a number, stage review or vote and map_text text")
@@ -163,8 +163,8 @@ def run(repo, epic, stage="review", map_text="", previous_text=None, previous_ke
         kept = _objects(previous_kept, "previous_kept") if last else []
         if not all(text(k.get("finding")).strip() for k in kept):
             raise GateReadError("input_invalid", "previous_kept must be the kept list of tally_epic_votes with the finding's text: a juror cannot check a finding without it")
-        # Without the text that was reviewed last, every section counts as changed: more, never fewer.
-        known = isinstance(previous_text, str) and last is not None and _hash(previous_text) == last["text_sha256"]
+        # Without the text and the map that were reviewed last, every section counts as changed: more, never fewer.
+        known = isinstance(previous_text, str) and last is not None and _hash(previous_text) == last["text_sha256"] and (not map_text.strip() or previous_map_text == map_text)
         changed = changed_sections(previous_text, said) if known else names_of
         given.update(round=round_no, previous_kept=kept, changed=changed)
         about.update(round=round_no, **({"changed_sections": changed} if last else {}))

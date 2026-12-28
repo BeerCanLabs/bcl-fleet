@@ -86,7 +86,10 @@ class EpicRoundTest(unittest.TestCase):
         self.assertIn("returns are missing", factory.started[0]["prompt"])
 
     def test_without_the_text_reviewed_last_every_section_is_named(self):
-        for previous in ({}, {"previous_text": "another text"}):
+        same = {"previous_text": TEXT, "map_text": "a: 1"}
+        got, _ = run(github([(REV, record("send_back"))]), nothing, previous_kept=[], **same, previous_map_text="a: 1")
+        self.assertEqual(got["changed_sections"], [])
+        for previous in ({}, {"previous_text": "another text"}, same, {**same, "previous_map_text": "a: 2"}):
             got, _ = run(github([(REV, record("send_back"))]), nothing, previous_kept=[], **previous)
             self.assertEqual(got["changed_sections"], got["sections"])
 
