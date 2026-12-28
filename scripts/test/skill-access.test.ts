@@ -130,6 +130,8 @@ test('every call of a tool and every call an agent makes on its own is an action
     ['skills/agent-calls.txt', 'rev | POST /repos/{}/pulls/{}/reviews | pull_requests: write | approves the reviewed head | process/quality-dial.md\n', '', stale('review')],
     ['skills/agent-calls.txt', 'flow | PUT /repos/{}/pulls/{}/merge |', 'flow | PUT /repos/{}/pulls/{}/update-branch |', stale('stories')],
     ['skills/board-ops/pin_check.py', 'rec(read(f"/repos/{source}"))', 'rec(read(f"/repos/{source}/issues/{source}"))', stale('board-ops')],
+    // A tool that writes, in a skill two agents have: both could make that write.
+    ['installer/src/definition.ts', "skills: [skill('review'), skill('tally')", "skills: [skill('review'), skill('onboard-product'), skill('tally')", /onboard-product: its tools write to GitHub \(POST [\s\S]*updateProjectV2Field\) and flow and rev adopt it/],
     // Archie's calls are in a skill Flo has too, so a write only Archie makes would be Flo's as well.
     ['skills/agent-calls.txt', 'archie | POST /repos/{}/issues |', 'archie | POST /repos/{}/pulls/{}/reviews |', /of archie is in the skill triage, so flow gets it too/],
   ];
@@ -140,7 +142,7 @@ test('every call of a tool and every call an agent makes on its own is an action
   }
 });
 
-test('only Flo may merge and only Rev may approve, whatever skills an agent has', () => {
+test('only Flo has the REST call that merges and only Rev the one that approves, whatever skills an agent has (GraphQL is one address for all: skills/ACCESS.md)', () => {
   const definition = readFileSync(join(root, 'installer/src/definition.ts'), 'utf8');
   const skills = new Map([...definition.matchAll(/role: '(\w+)', identity:[\s\S]*?skills: \[([\s\S]*?)\],\n/g)].map((m) => [m[1]!, [...m[2]!.matchAll(/skill\('([\w-]+)'\)/g)].map((s) => s[1]!)]));
   assert.equal(skills.size, 6);

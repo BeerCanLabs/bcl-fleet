@@ -58,3 +58,15 @@ test('upgrade and status name the actions that wait and who can approve them; st
     assert.match((await run('upgrade', '--plan-only')).out, /Approve the skill adoptions of this fleet release before the factory is upgraded/);
   });
 });
+
+test('a system that is only proposed is named as missing; when the list may not be read, that is said', async () => {
+  await withFactory({ realKeymasterShapes: true }, async (f) => {
+    const env = { BCL_FLEET_HOME: tempHome(), FACTORY_TOKEN: 'test-token', BCL_FACTORY_DEPLOYMENTS_DIR: join(tempHome(), 'no-deployments') };
+    const plan = async () => { const io = captureIo(); await installFleet({ factoryUrl: f.url, token: 'test-token', env, io: { say: (x) => io.io.stdout.write(`${x}\n`), err: (x) => io.io.stderr.write(`${x}\n`) } }); return io.stdout + io.stderr; };
+    f.proposedSystems = ['github'];
+    assert.match(await plan(), /add the system github to the factory and approve it: acme-flow/);
+    f.proposedSystems = [];
+    f.systems = null;
+    assert.match(await plan(), /could not confirm that the factory has the systems github/);
+  });
+});

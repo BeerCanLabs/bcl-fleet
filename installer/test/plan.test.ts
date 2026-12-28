@@ -76,10 +76,11 @@ test('a system an agent needs and the factory does not have is named, with who c
     definition, answers: parseAnswers(sampleAnswers), catalog, live: { ...emptyLive, ...(systems ? { systems } : {}) }, factory: 'https://factory.example', actor: 'user:admin',
   });
   const missing = planWith(['models']);
-  assert.deepEqual(missing.humanSteps.filter((s) => s.kind === 'system').map((s) => [s.id, s.approver]), [['github', 'factory admin']]);
+  assert.deepEqual(missing.humanSteps.filter((s) => s.kind === 'system').map((s) => [s.id, s.approver]), [['github', 'factory admin'], ['discord', 'factory admin']]);
   assert.match(renderPlan(missing), /add the system github to the factory and approve it: acme-flow, acme-cody, acme-rev[^\n]* cannot reach it until then/);
   assert.ok(missing.writes.some((w) => w.id === 'acme-cody' && JSON.stringify(w).includes('"github"')), 'the route is given all the same, so it works once the system is there');
-  const there = planWith(['github', 'models']);
+  assert.match(renderPlan(planWith(['github', 'models'])), /add the system discord to the factory/, 'the chat system the company chose');
+  const there = planWith(['github', 'models', 'discord']);
   assert.equal(there.items.some((i) => i.kind === 'system'), false);
   assert.equal(there.checks.some((c) => c.id === 'systems'), false);
   assert.match(planWith().checks.find((c) => c.id === 'systems')!.detail, /could not confirm that the factory has the systems github/);

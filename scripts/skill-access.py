@@ -448,7 +448,7 @@ def github_actions(skill: Skill, rows: list[list[str]]) -> list[tuple[str, str]]
     for call in calls:
         method, path = call.split(" ", 1)
         # A file path, a branch or a range of commits can hold slashes, written out or encoded.
-        path = re.sub(r"/(contents|branches|compare|labels|git|actions)/(refs/)?\{\}(\.\.\.\{\})?$|/contents/$", lambda m: f"/{m[1] or 'contents'}/{m[2] or ''}**", path)
+        path = re.sub(r"/(contents|branches|compare|labels|git|actions/runs|actions/jobs)/(refs/)?\{\}(\.\.\.\{\})?$|/contents/$", lambda m: f"/{m[1] or 'contents'}/{m[2] or ''}**", path)
         path = re.sub(r"^/repos/\{\}", "/repos/{owner}/{repo}", path)
         path = re.sub(r"^/orgs/\{\}", "/orgs/{org}", path)
         # Everything about one issue or pull request, for the agents' own reads.
@@ -528,14 +528,19 @@ its `skill.yaml` are not exactly the calls its tools and commands make.
 What an agent does without a tool (comments, labels, merges) is in the skill named for it under "What agents do without a
 tool". A factory looks at all actions of an agent's skills together, so a call left out here is refused there. `**` in an
 action stands for the rest of a path.
+
+**`POST /graphql` is one action for everything GitHub offers there.** A factory looks at the address and not at the
+operation, so an agent that has it could also send a merge or an approval that way, as far as its GitHub App's permissions
+allow. Branch protection is what stops that. Flo and Cody have it.
 """
 
 
 def report(root: Path, write: bool = False) -> tuple[str, list[str]]:
-    out, wrong, stale, all_needs = [INTRO], [], [], {}
+    out, wrong, stale, all_needs, to_write = [INTRO], [], [], {}, {}
     try:
         rows = agent_calls(root)
-        wrong = _too_much(rows, roles(root))
+        adopted = roles(root)
+        wrong = _too_much(rows, adopted)
     except AccessError as err:
         wrong = [str(err)]
     if wrong:
@@ -554,9 +559,13 @@ def report(root: Path, write: bool = False) -> tuple[str, list[str]]:
             wrong.append(str(err))
             continue
         all_needs[name] = needs
+        shared = [agent for agent, has in adopted.items() if name in has]
+        made = sorted({f"{m} {p}" for w, m, p in skill.calls if w == "github" and m != "GET"} | {n for k, n in skill.operations if k == "mutation"})
+        if made and len(shared) > 1:
+            wrong.append(f"{name}: its tools write to GitHub ({', '.join(made)}) and {' and '.join(shared)} adopt it, so each of them may do that; put such a tool in a skill of one agent")
         wanted = with_actions(text, github_actions(skill, rows))
         if write:
-            file.write_text(wanted, encoding="utf-8")
+            to_write[file] = wanted
         elif wanted != text:
             stale.append(f"{name}: the GitHub actions in skill.yaml are not what its tools call and its agent does; raise its version and run python3 scripts/skill-access.py")
         allowed = permissions((file.parent / "fleet-skill.yaml").read_text(encoding="utf-8"))
@@ -587,6 +596,8 @@ def report(root: Path, write: bool = False) -> tuple[str, list[str]]:
         return "", [*wrong, *stale]
     try:
         text, more = by_agent(root, all_needs)
+        for file, wanted in to_write.items() if not more else ():
+            file.write_text(wanted, encoding="utf-8")
         return "\n".join([*out, text]), stale + more
     except AccessError as err:
         return "", [*stale, str(err)]

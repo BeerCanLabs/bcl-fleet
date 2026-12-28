@@ -11,6 +11,10 @@ What an agent does without a tool (comments, labels, merges) is in the skill nam
 tool". A factory looks at all actions of an agent's skills together, so a call left out here is refused there. `**` in an
 action stands for the rest of a path.
 
+**`POST /graphql` is one action for everything GitHub offers there.** A factory looks at the address and not at the
+operation, so an agent that has it could also send a merge or an approval that way, as far as its GitHub App's permissions
+allow. Branch protection is what stops that. Flo and Cody have it.
+
 ## aws-deploy
 
 - Product Portal, tools: `GET /api/agent/products/{}/environment`
@@ -152,7 +156,7 @@ In the actions of `qa`, with what every agent reads in `rules`.
 
 - `POST /repos/{}/issues/{}/comments` (pull_requests: write): pass or fail for each criterion, on the pull request ([fleet-skill.yaml](../skills/qa/fleet-skill.yaml))
 - `PATCH /repos/{}/issues/comments/{}` (pull_requests: write): the same comment on a second run ([fleet-skill.yaml](../skills/qa-browser/fleet-skill.yaml))
-- `GET /repos/{}/commits/{}/status` (statuses: read): where the preview of a pull request is ([github.ts](../qa/src/github.ts))
+- `GET /repos/{}/statuses/{}` (statuses: read): where the preview of a pull request is ([github.ts](../qa/src/github.ts))
 
 ### thanos
 
@@ -162,6 +166,7 @@ In the actions of `aws-deploy` and `cloud-deploy`, with what every agent reads i
 - `POST /repos/{}/issues/{}/comments` (issues: write): the deploy record on the pull request ([pr-post.ts](../thanos/src/pr-post.ts))
 - `PATCH /repos/{}/issues/comments/{}` (issues: write): the same comment after the next deploy ([pr-post.ts](../thanos/src/pr-post.ts))
 - `POST /repos/{}/issues` (issues: write): a ticket for a problem ([roles.md](../process/roles.md))
-- `GET /repos/{}/actions/{}` (actions: read): workflow runs, when a deploy fails ([roles.md](../process/roles.md))
+- `GET /repos/{}/actions/runs/{}` (actions: read): workflow runs and their jobs, when a deploy fails ([roles.md](../process/roles.md))
+- `GET /repos/{}/actions/jobs/{}` (actions: read): one job and its log ([roles.md](../process/roles.md))
 - `GET /repos/{}/commits/{}/status` (statuses: read): the state of a commit ([roles.md](../process/roles.md))
 - `GET /repos/{}/commits/{}/check-runs` (checks: read): the same, for checks ([roles.md](../process/roles.md))

@@ -162,6 +162,7 @@ export class FakeFactory {
   /** What GET /agents/:id/action-grants answers for an agent; a factory without approved actions has none (404). */
   actionGrants = new Map<string, unknown>();
   /** The approved systems; null when this person may not read them. */
+  proposedSystems: string[] = [];
   systems: string[] | null = ['github', 'models', 'discord', 'slack', 'teams', 'buzz'];
   readonly helpers = new Map<string, Record<string, unknown>>();
   readonly runs = new Map<string, Record<string, unknown>>();
@@ -483,7 +484,7 @@ export class FakeFactory {
       this.agents.set(id, { id, name: String(body.name ?? id), state: 'SLEEPING', soul: String(body.soul ?? ''), policy: {}, models: { models: [] }, skills: [], credentials: [] });
       return this.json(res, 201, { id });
     }
-    if (path === '/api/v1/systems' && method === 'GET') return this.systems ? this.json(res, 200, { systems: this.systems.map((id) => ({ id, status: 'approved', approvedVersion: 1 })) }) : this.json(res, 403, { error: 'forbidden' });
+    if (path === '/api/v1/systems' && method === 'GET') return this.systems ? this.json(res, 200, { systems: this.systems.map((id) => ({ id, ...(this.proposedSystems.includes(id) ? { status: 'pending' } : { status: 'approved', approvedVersion: 1 }) })) }) : this.json(res, 403, { error: 'forbidden' });
     if (path === '/api/v1/registry/subagents' && method === 'GET') return this.json(res, 200, { items: [...this.helpers.values()] });
     if (path === '/api/v1/registry/subagents' && method === 'POST') {
       this.writes.push({ method, path });

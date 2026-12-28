@@ -52,10 +52,15 @@ actions:
     path: /api/agent/products/{product}/cicd-job
     hold: false
   # GitHub: written by scripts/skill-access.py from the code of the tools and skills/agent-calls.txt. Do not edit by hand.
-  - id: github-get-actions
+  - id: github-get-actions-jobs
     route: github
     method: GET
-    path: /repos/{owner}/{repo}/actions/**
+    path: /repos/{owner}/{repo}/actions/jobs/**
+    hold: false
+  - id: github-get-actions-runs
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/actions/runs/**
     hold: false
   - id: github-get-commits-check-runs-one
     route: github

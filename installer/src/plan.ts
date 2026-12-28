@@ -168,7 +168,7 @@ export function planFleet(opts: {
         items.push({ op: 'needs', kind: 'addon-calls', id, summary: `${s.id} ${s.version} was not put on ${id}: ${problem}`, approver: 'factory admin' });
         continue;
       }
-      items.push({ op: 'needs', kind: 'skill-adoption', id, summary: `adopt ${s.id} ${s.version} on ${id}`, approver: 'person holding skills.adopt.decide' });
+      items.push({ op: 'needs', kind: 'skill-adoption', id, summary: `adopt ${s.id} ${s.version} on ${id}`, approver: 'person holding skills.adopt.decide; one who may also set policy (policy.set) approves its actions with it' });
       // A skill must be in the factory's skill catalog before an agent can adopt it, so the install registers the
       // fleet's package for it first (once per skill version), then asks for the adoption.
       if (!writes.some((w) => w.kind === 'skill-register' && w.skill?.id === s.id && w.skill.version === s.version)) {
@@ -234,7 +234,8 @@ export function planFleet(opts: {
 
   // A route goes to a system an admin approved on the factory. Without it the agent's calls are refused there, one by one.
   const wanted = new Map<string, string[]>();
-  for (const role of definition.roles) for (const route of role.routes) if (route !== 'models') wanted.set(route, [...(wanted.get(route) ?? []), ids[role.role]!]);
+  const chat = answers.chatSurfaces.map((s) => definition.chatSurfaces.find((c) => c.id === s)?.route ?? s);
+  for (const role of definition.roles) for (const route of new Set([...role.routes, ...chat])) if (route !== 'models') wanted.set(route, [...(wanted.get(route) ?? []), ids[role.role]!]);
   const absent = live.systems ? [...wanted].filter(([route]) => !live.systems!.includes(route)) : [];
   for (const [route, agents] of absent) {
     items.push({ op: 'needs', kind: 'system', id: route, summary: `add the system ${route} to the factory and approve it: ${agents.join(', ')} cannot reach it until then${SYSTEM_FOR[route] ? ` (${SYSTEM_FOR[route]})` : ''}`, approver: 'factory admin' });
