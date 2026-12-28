@@ -8,10 +8,10 @@ BCL Fleet only. Checked against the code on `main` (`c6395c96`) on 28 December 2
 | Area | Found | Done | Partly | Not done | Kept by choice |
 |---|---|---|---|---|---|
 | Security | 32 | 29 | 1 | 0 | 2 |
-| Resilience | 19 | 19 | 0 | 0 | 0 |
+| Resilience | 19 | 18 | 1 | 0 | 0 |
 | Performance | 11 | 10 | 1 | 0 | 0 |
 | Cost | 9 | 8 | 1 | 0 | 0 |
-| **Total** | **71** | **66** | **3** | **0** | **2** |
+| **Total** | **71** | **65** | **4** | **0** | **2** |
 
 ## Security
 
@@ -21,10 +21,10 @@ BCL Fleet only. Checked against the code on `main` (`c6395c96`) on 28 December 2
 | S2 | Review verdicts cannot be forged by quoted text | Done |  |
 | S3 | Archie's intent-map code is reviewed before use | Kept by choice | The owner's decision: always use the latest |
 | S4 | Story sign-offs come from signed-in approvals, not typed names | Done | Flo needs the current skills |
-| S5 | Agents cannot set aside approval, review or QA rules | Kept by choice | The owner's decision: agents may set aside only rules agents wrote. The approval and QA contract rules are among those. The merge and quality gates are owner rules, and a change to an owner rule needs a person's approval to merge |
+| S5 | Agents cannot set aside approval, review or QA rules | Kept by choice | The owner's decision: agents may set aside only rules agents wrote. The approval and QA contract rules are among those. The review, epic and merge gates are owner rules, and Flo's merge tool refuses an agent's change to an owner rule until a person approves it |
 | S6 | AWS product CI never runs PR code beside deploy credentials | Done | Existing jobs change only after rerunning `thanos cicd --create` |
 | S7 | Untrusted text is marked as data for every agent | Done | Outside the review tools it is an instruction, not a block. Existing fleets must upgrade |
-| S8 | The agent that writes code cannot also merge it | Partly done | By the owner's choice an unprotected repo gives a warning only, so protect the repos. Flo's administration right stays on existing factories until a person removes it |
+| S8 | The agent that writes code cannot also merge it | Partly done | By the owner's choice an unprotected repo gives a warning only, so protect the repos. Flo's app starts with the administration right for setting up repos, and keeps it on a factory until a person removes it |
 | S9 | Local deploys do not expose Thanos's secrets | Done | On Linux. Elsewhere install scripts are skipped, but the product itself still runs with the person's files in reach, with a warning |
 | S10 | Tessa's browser stays on allowed addresses | Done |  |
 | S11 | Similar product names cannot share stacks or identities | Done | Existing environments keep their old names |
@@ -71,7 +71,7 @@ BCL Fleet only. Checked against the code on `main` (`c6395c96`) on 28 December 2
 | R15 | CI runs every test as a normal user | Done | Live since the CodeBuild update |
 | R16 | Timing test no longer flaky | Done |  |
 | R17 | All of Thanos is type-checked | Done |  |
-| R18 | Network calls have time limits and retries | Done | Some helper scripts still do not retry reads |
+| R18 | Network calls have time limits and retries | Partly done | The portal, the installer and QA try reads again. The clients inside the agents' skills and Thanos's posts on pull requests try once |
 | R19 | Small map drawing bugs | Done | One of the fixes is a local patch, see S27 |
 
 ## Performance
@@ -94,7 +94,7 @@ BCL Fleet only. Checked against the code on `main` (`c6395c96`) on 28 December 2
 
 | ID | Improvement | Status | What is left, or needed to take effect |
 |---|---|---|---|
-| C2 | Routine deploys run as a script, not through an agent | Done | Existing products need their CI/CD job created again |
+| C2 | Routine deploys run as a script, not through an agent | Done | Existing products need their CI/CD job created again, with the wake settings. Without those a failed deploy starts nobody |
 | C3 | No reviewers paid for when CI is red or only nits remain | Done |  |
 | C4 | Second reviews look only at what changed | Done | Reviewers still receive the full change, so the saving is limited |
 | C5 | Each agent gets only the rules for its role | Done | Delivered as clearer rules per role. It is not a cost saving |
@@ -125,6 +125,7 @@ BCL Fleet only. Checked against the code on `main` (`c6395c96`) on 28 December 2
 | R3 | Accept a start key when waking an agent, so a repeated request starts one run. Not proven on a live factory |
 | P11 | Teams, so that several runs of one agent can go at once |
 | P10 | Report which version of a skill is installed (a setting works until then) |
+| C7 | Let a portal on the factory read the recorded costs. Until then it counts what Flo reports, and a cap can be passed unnoticed |
 | Cody's workspace | Built; its separation from other work is not proven on Cloud Run |
 | Tessa and Thanos's jobs in GitHub | Built for AWS and Google Cloud. A person sets up cloud access once and protects the `ci-jobs-v1` tag before it is made |
 | Agents signing in to the portal | Built; needs proving on a live factory |
