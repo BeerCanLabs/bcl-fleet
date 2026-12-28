@@ -2,13 +2,14 @@
 // <dataDir>/map-progress (docs/map-progress.md). Which stories run or are done stays in stories.json.
 
 import { randomUUID } from 'node:crypto';
+import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { KeptFileError, readKeptJson, writeKeptJson } from '../kept-file.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
-import type { Delegation, DemoCheck, Interaction, ProgressRecords, SignOff, StoryHold } from './progress.ts';
+import type { Delegation, DemoChange, DemoCheck, Interaction, ProgressRecords, SignOff, StoryHold } from './progress.ts';
 
-const LISTS = ['links', 'waits', 'holds', 'checks', 'signOffs', 'delegations', 'interactions'] as const;
-const empty = (): ProgressRecords => ({ links: [], waits: [], holds: [], checks: [], signOffs: [], delegations: [], interactions: [] });
+const LISTS = ['links', 'changes', 'waits', 'holds', 'checks', 'signOffs', 'delegations', 'interactions'] as const;
+const empty = (): ProgressRecords => ({ links: [], changes: [], waits: [], holds: [], checks: [], signOffs: [], delegations: [], interactions: [] });
 
 export class MapProgressStore {
   private readonly products = new Map<string, ProgressRecords>();
@@ -18,6 +19,8 @@ export class MapProgressStore {
   constructor(opts: { dataDir?: string; now?: () => string } = {}) {
     this.dir = opts.dataDir ? join(opts.dataDir, 'map-progress') : undefined;
     this.now = opts.now ?? (() => new Date().toISOString());
+    // A file that cannot be read stops the start, like the portal's other kept files.
+    if (this.dir && existsSync(this.dir)) for (const f of readdirSync(this.dir)) if (f.endsWith('.json')) this.get(f.slice(0, -5));
   }
 
   /** Read only: change it through the methods below. */
@@ -45,13 +48,32 @@ export class MapProgressStore {
     this.products.set(productId, next);
   }
 
-  /** Gives stories their places. A story that keeps its place keeps the time it got it. */
+  /** Gives stories their places. A demo that gets or loses a story has changed. */
   link(productId: string, places: Array<{ story: string; map: string; demo: string }>): void {
     const { links } = this.get(productId);
     const fresh = places.filter((p) => !links.some((l) => l.story === p.story && l.map === p.map && l.demo === p.demo));
     if (!fresh.length) return;
+    const moved = links.filter((l) => fresh.some((p) => p.story === l.story));
+    this.change(productId, {
+      links: [...links.filter((l) => !moved.includes(l)), ...fresh.map((p) => ({ story: p.story, map: p.map, demo: p.demo }))],
+      changes: this.changed(productId, [...moved, ...fresh]),
+    });
+  }
+
+  /** The story is not going to be built: its demo no longer waits for it. */
+  drop(productId: string, story: string): void {
+    const { links, waits, holds } = this.get(productId);
+    const gone = links.filter((l) => l.story === story);
+    this.change(productId, {
+      links: links.filter((l) => l.story !== story), changes: this.changed(productId, gone),
+      waits: waits.filter((w) => w.story !== story), holds: holds.filter((h) => h.story !== story),
+    });
+  }
+
+  private changed(productId: string, demos: Array<{ map: string; demo: string }>): DemoChange[] {
     const at = this.now();
-    this.change(productId, { links: [...links.filter((l) => !fresh.some((p) => p.story === l.story)), ...fresh.map((p) => ({ story: p.story, map: p.map, demo: p.demo, linkedAt: at }))] });
+    const now = [...new Map(demos.map((d) => [`${d.map}/${d.demo}`, { map: d.map, demo: d.demo, at }])).values()];
+    return [...this.get(productId).changes.filter((c) => !now.some((n) => n.map === c.map && n.demo === c.demo)), ...now];
   }
 
   /** Whom a story waits for, or null when it waits for nobody any more. */
@@ -63,7 +85,7 @@ export class MapProgressStore {
     this.change(productId, { waits: [...waits.filter((w) => w.story !== story), ...(wait ? [{ story, on: wait.on, reason: wait.reason, since: this.now() }] : [])] });
   }
 
-  /** What Flo was just answered: these stories started, and these wait. A started story waits for nobody. */
+  /** What Flo was just answered: these stories started or are done, and these wait. The first wait for nobody. */
   planned(productId: string, started: string[], waiting: Array<{ story: string; reason: string }>): void {
     const { holds, waits } = this.get(productId);
     const at = this.now();
@@ -75,8 +97,12 @@ export class MapProgressStore {
   }
 
   check(productId: string, check: Omit<DemoCheck, 'at'>): DemoCheck {
-    const made = { ...check, at: this.now() };
-    this.change(productId, { checks: [...this.get(productId).checks.filter((c) => c.map !== check.map || c.demo !== check.demo), made] });
+    const { checks } = this.get(productId);
+    const was = checks.find((c) => c.map === check.map && c.demo === check.demo);
+    const at = this.now();
+    const failedAt = check.passed ? was?.failedAt : at;
+    const made = { ...check, at, ...(failedAt ? { failedAt } : {}) };
+    this.change(productId, { checks: [...checks.filter((c) => c !== was), made] });
     return made;
   }
 

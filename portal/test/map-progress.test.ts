@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,6 +15,7 @@ import type { DemoProgress, MapProgress } from '../src/maps/progress.ts';
 import { MapProgressStore } from '../src/maps/progress-store.ts';
 import { MapRevisionStore } from '../src/maps/revisions.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
+import type { FlowRunner } from '../src/setup/flow-run.ts';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { inlineScripts } from '../src/security-headers.ts';
 import { FileStoryBoard } from '../src/stories/board.ts';
@@ -42,14 +43,14 @@ function map() {
 let now = Date.parse('2026-12-28T10:00:00Z');
 const clock = () => new Date((now += 1000)).toISOString();
 
-async function portal(dir = mkdtempSync(join(tmpdir(), 'map-progress-'))) {
+async function portal(dir = mkdtempSync(join(tmpdir(), 'map-progress-')), flowRunner?: FlowRunner) {
   const drafts = new DraftStore();
   const registry = new InMemoryProductRegistry();
   await registry.register({ name: 'Shop', repos: ['acme/shop'], techLead: 'tl.lee', pm: 'pat.po', team: [{ id: 'pat.po', role: 'product_owner' }, { id: 'dev.kim', role: 'developer' }] });
   drafts.publishFromArchie({ productId: 'shop', sessionId: 's', actor: 'archie', prdTitle: 'PRD', runId: 'r', initiative: null, epics: [{ epicNumber: 104, json: map() }] });
   const secret = (n: string) => `${n}-test-credential-0123456789abcdef`;
   const server = createPortal({
-    registry, drafts, configs: new InMemoryConfigStore(), apps: [], inspector: unconfiguredInspector, actor: () => 'tester',
+    registry, drafts, configs: new InMemoryConfigStore(), apps: [], inspector: unconfiguredInspector, actor: () => 'tester', ...(flowRunner ? { flowRunner } : {}),
     stories: new FileStoryBoard(dir, { now: clock }), locks: new MapLockStore({ dataDir: dir }), revisions: new MapRevisionStore({ dataDir: dir }),
     mapProgress: new MapProgressStore({ dataDir: dir, now: clock }),
     agentCredentials: new AgentCredentials(['flow', 'tessa', 'rev'].map((a) => `${a}=${secret(a)}`).join('\n')),
@@ -122,8 +123,8 @@ test('a demo goes from not started to green as its story runs, waits, is done an
 });
 
 /** d2 built and checked, so it is ready to try. */
-async function readyToTry() {
-  const p = await portal();
+async function readyToTry(flowRunner?: FlowRunner) {
+  const p = await portal(undefined, flowRunner);
   await p.next([{ story: 11, ...at('d1') }]);
   await p.done(11);
   await p.check('d1');
@@ -243,4 +244,94 @@ test('it is all there after a restart, looking writes nothing, and the approved 
     const stored = JSON.parse(readFileSync(join(first.dir, 'map-revisions', 'shop.json'), 'utf8')) as { revisions: Array<{ data: unknown }> };
     assert.deepEqual(stored.revisions.map((r) => r.data), [map()]);
   } finally { p.close(); }
+});
+
+test('a demo waits for a story that is not Ready yet, until it is built or dropped', async () => {
+  const p = await portal();
+  try {
+    assert.deepEqual((await p.next([{ story: 11, ...at('d1') }, { story: 13, ready: false, ...at('d1') }])).start, ['11'], 'a story that is not Ready is not offered');
+    assert.equal((await p.done(11)).body.demos_to_check, undefined);
+    assert.equal((await p.check('d1')).status, 409);
+    assert.equal((await p.flow('finish', { story: 13, outcome: 'dropped' })).status, 200);
+    assert.equal((await p.see('d1')).to_check, true);
+    assert.equal((await p.flow('finish', { story: 11, outcome: 'dropped' })).status, 409, 'what is done cannot be dropped');
+    await p.check('d1');
+    assert.equal((await p.see('d1')).state, 'done');
+    // One that had started and was given back no longer holds the demo either.
+    await p.next([{ story: 14, ...at('d3') }]);
+    await p.flow('finish', { story: 14, outcome: 'released' });
+    assert.equal((await p.see('d3')).waiting_on, 'Flo');
+    await p.flow('finish', { story: 14, outcome: 'dropped' });
+    assert.equal((await p.see('d3')).state, 'not_started');
+  } finally { p.close(); }
+});
+
+test('a demo nobody linked a story to is named when work waits for it, and turns green by its checks', async () => {
+  const p = await portal();
+  try {
+    const next = await p.next([{ story: 12, ...at('d2') }]);
+    assert.deepEqual([next.start, next.demos_without_stories], [[], [{ map: MAP, demo: 'd1' }]]);
+    await p.check('d1');
+    const after = await p.next([{ story: 12, ...at('d2') }]);
+    assert.deepEqual([after.start, after.demos_without_stories], [['12'], undefined]);
+  } finally { p.close(); }
+});
+
+test('an old check or sign-off does not come back when a story moves away or the checks failed in between', async () => {
+  const p = await readyToTry();
+  try {
+    const signed = () => p.demos('pat.po', 'sign-offs', { demo: 'd2', seen: 'Fine.' });
+    await signed();
+    await p.check('d2', false);
+    await p.check('d2');
+    assert.equal((await p.see('d2')).state, 'waiting', 'tried again after its checks failed');
+    await signed();
+    assert.equal((await p.see('d2')).state, 'done');
+    await p.flow('finish', { story: 12, outcome: 'reopened' });
+    await p.next([{ story: 12, ready: false, ...at('d3') }]);
+    assert.notEqual((await p.see('d2')).state, 'done');
+  } finally { p.close(); }
+});
+
+test('a sign-off for work that has changed since the page was opened is refused, and a wait does not come back after a story is done', async () => {
+  const p = await readyToTry();
+  try {
+    const { checked } = (await p.see('d2')).try_it!;
+    await p.check('d2');
+    assert.equal((await p.demos('pat.po', 'sign-offs', { demo: 'd2', seen: 'x', checked })).body.error, 'demo_changed');
+    assert.equal((await p.demos('pat.po', 'sign-offs', { demo: 'd2', seen: 'x', checked: (await p.see('d2')).try_it!.checked })).status, 201);
+    assert.equal((await p.flow('waiting', { story: 12, on: 'pat.po', reason: 'x' })).status, 409);
+    await p.flow('waiting', { story: 40, on: 'pat.po', reason: 'x' });
+    await p.next([{ story: 40, done: true, ...at('d3') }]);
+    await p.flow('finish', { story: 40, outcome: 'reopened' });
+    assert.equal((await p.see('d3')).waiting_on, 'Flo');
+  } finally { p.close(); }
+});
+
+test('Flo is woken when a person signs off, takes it back, or gives an agent something to try; a failed wake loses nothing', async () => {
+  const told: string[] = [];
+  let fails = false;
+  const run = (state: 'running' | 'failed') => ({ runId: 'r', state, progress: 'Flo was not started.', startedBy: 'x', ...(state === 'failed' ? { failure: 'Flo is paused.' } : {}) });
+  const p = await readyToTry({
+    start: async () => run('running'),
+    demoChanged: async ({ change, authorization, product }) => { told.push(`${product.productId} ${change.map} ${change.demo ?? 'all'} ${change.change} by ${authorization.principal}`); return run(fails ? 'failed' : 'running'); },
+  });
+  try {
+    await p.demos('pat.po', 'delegations', { demo: 'd2', to: { kind: 'person', id: 'out.sider' } });
+    assert.deepEqual(told, [], 'a person is not Flo\'s to wake');
+    await p.demos('pat.po', 'delegations', { to: { kind: 'agent', id: 'tessa' } });
+    assert.equal((await p.demos('pat.po', 'sign-offs', { demo: 'd2', seen: 'Fine.' })).body.flo_not_told, undefined);
+    fails = true;
+    const back = await p.demos('dev.kim', 'withdraw', { demo: 'd2', reason: 'Not fine.' });
+    assert.deepEqual([back.status, back.body.flo_not_told, (await p.see('d2')).state], [200, 'Flo is paused.', 'waiting']);
+    assert.deepEqual(told, [`shop ${MAP} all delegated by pat.po`, `shop ${MAP} d2 signed-off by pat.po`, `shop ${MAP} d2 taken-back by dev.kim`]);
+  } finally { p.close(); }
+});
+
+test('a file that cannot be read stops the start and is left as it is', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'map-progress-'));
+  mkdirSync(join(dir, 'map-progress'));
+  writeFileSync(join(dir, 'map-progress', 'shop.json'), '{ "links": 5 }');
+  assert.throws(() => new MapProgressStore({ dataDir: dir }), /shop\.json does not hold a list of links/);
+  assert.equal(readFileSync(join(dir, 'map-progress', 'shop.json'), 'utf8'), '{ "links": 5 }');
 });

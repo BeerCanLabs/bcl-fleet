@@ -34,29 +34,39 @@ const SCRIPT = `
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; }
   function when(at) { return at ? new Date(at).toLocaleString() : ''; }
   function who(s) { return s.kind === 'agent' ? 'the agent ' + s.id : s.id; }
-  function typing() {
-    return Array.prototype.some.call(root.querySelectorAll('textarea, input'), function (f) { return f.value !== f.defaultValue || f === document.activeElement; });
+  // A redraw would take the cursor away, so it waits while somebody is in a field. What is typed elsewhere is kept.
+  function typing() { var a = document.activeElement; return Boolean(a && root.contains(a) && /^(TEXTAREA|INPUT)$/.test(a.tagName)); }
+  function fields() { return Array.prototype.slice.call(root.querySelectorAll('[data-key]')); }
+  function kept() { var k = {}; fields().forEach(function (f) { if (f.value) k[f.getAttribute('data-key')] = f.value; }); return k; }
+  function restore(k) {
+    fields().forEach(function (f) {
+      var v = k[f.getAttribute('data-key')], d = f.parentNode;
+      if (!v) return;
+      f.value = v;
+      while (d && d !== root) { if (d.tagName === 'DETAILS') d.open = true; d = d.parentNode; }
+    });
   }
-  function send(path, body) {
+  function send(path, body, sent) {
     said.textContent = '';
     return fetch(url + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
-      .then(function (r) { return r.json().then(function (b) { if (!r.ok) throw new Error((b.errors || [b.message || b.error]).join(' ')); }); })
-      .then(function () { last = ''; return load(true); })
+      .then(function (r) { return r.json().then(function (b) { if (!r.ok) throw new Error((b.errors || [b.message || b.error]).join(' '));
+        if (b.flo_not_told) said.textContent = 'This is saved, but Flo could not be told now: ' + b.flo_not_told + ' She sees it the next time she works on this product.';
+        (sent || []).forEach(function (f) { f.value = ''; }); last = ''; return load(true); }); })
       .catch(function (e) { said.textContent = e.message || 'That did not work. Try again in a moment.'; });
   }
-  function form(box, title, label, button, go) {
+  function form(box, key, title, label, button, go) {
     var d = el('details'), s = el('summary', '', title), f = el('form'), l = el('label', '', label), t = el('textarea'), b = el('button', '', button);
-    t.rows = 3; t.required = true; t.maxLength = 2000; l.appendChild(t); f.appendChild(l); f.appendChild(b); d.appendChild(s); d.appendChild(f); box.appendChild(d);
-    f.addEventListener('submit', function (ev) { ev.preventDefault(); go(t.value); });
-    return d;
+    t.rows = 3; t.maxLength = 2000; t.setAttribute('data-key', key); t.required = !/^words/.test(key); l.appendChild(t); f.appendChild(l); f.appendChild(b); d.appendChild(s); d.appendChild(f); box.appendChild(d);
+    f.addEventListener('submit', function (ev) { ev.preventDefault(); go(t.value, [t]); });
+    d.form = f; return d;
   }
   function delegate(box, demo) {
     var d = el('details'), f = el('form'), l = el('label', '', 'Who? A person, by the name they sign in with, or an agent: ' + view.agents.join(', ') + '.'), i = el('input'), b = el('button', '', 'Let them sign off');
-    i.required = true; l.appendChild(i); f.appendChild(l); f.appendChild(b); d.appendChild(el('summary', '', demo ? 'Let somebody else do this' : 'Let somebody else sign off every demo of this map')); d.appendChild(f); box.appendChild(d);
+    i.required = true; i.setAttribute('data-key', 'to ' + (demo || '')); l.appendChild(i); f.appendChild(l); f.appendChild(b); d.appendChild(el('summary', '', demo ? 'Let somebody else do this' : 'Let somebody else sign off every demo of this map')); d.appendChild(f); box.appendChild(d);
     f.addEventListener('submit', function (ev) {
       ev.preventDefault();
-      var name = i.value.trim(), to = { kind: view.agents.indexOf(name) >= 0 ? 'agent' : 'person', id: name };
-      send('/delegations', demo ? { demo: demo, to: to } : { to: to });
+      var name = i.value.trim(), agent = view.agents.indexOf(name.toLowerCase()) >= 0, to = { kind: agent ? 'agent' : 'person', id: agent ? name.toLowerCase() : name };
+      send('/delegations', demo ? { demo: demo, to: to } : { to: to }, [i]);
     });
   }
   function delegated(box, demo) {
@@ -67,6 +77,7 @@ const SCRIPT = `
     });
   }
   function draw() {
+    var typed = kept();
     root.textContent = '';
     root.appendChild(el('p', '', view.done + ' of ' + view.total + ' demos are done.'));
     view.demos.forEach(function (d) {
@@ -76,15 +87,22 @@ const SCRIPT = `
       if (d.reason) box.appendChild(el('p', '', d.reason));
       if (d.signed_off) {
         box.appendChild(el('p', '', 'Signed off by ' + who(d.signed_off.by) + (d.signed_off.delegation ? ', for the team' : '') + ', ' + when(d.signed_off.at) + ': ' + d.signed_off.note));
-        if (view.on_team) form(box, 'Take the sign-off back', 'Why?', 'Take it back', function (v) { send('/withdraw', { demo: d.demo, reason: v }); });
+        if (d.signed_off.link) { var a = el('a', '', 'What was seen'); a.href = d.signed_off.link; a.rel = 'noreferrer noopener'; box.appendChild(a); }
+        if (view.on_team) form(box, 'back ' + d.demo, 'Take the sign-off back', 'Why?', 'Take it back', function (v, f) { send('/withdraw', { demo: d.demo, reason: v }, f); });
       }
       if (d.try_it) {
         if (d.try_it.steps.length) { var ul = el('ul'); d.try_it.steps.forEach(function (s) { ul.appendChild(el('li', '', s)); }); box.appendChild(ul); }
-        if (signer) form(box, 'I tried it', 'What did you do and see?', 'Sign it off', function (v) { send('/sign-offs', { demo: d.demo, seen: v }); }).open = true;
+        if (signer) {
+          var link = el('input'), label = el('label', '', 'A link to a picture or recording, if there is one');
+          var seen = form(box, 'seen ' + d.demo, 'I tried it', 'What did you do and see?', 'Sign it off', function (v, f) {
+            send('/sign-offs', { demo: d.demo, seen: v, link: link.value.trim(), checked: d.try_it.checked }, f.concat(link));
+          });
+          link.type = 'url'; link.setAttribute('data-key', 'link ' + d.demo); label.appendChild(link); seen.form.insertBefore(label, seen.form.lastChild); seen.open = true;
+        }
       }
       if (view.on_team && d.interactive && d.state !== 'done') {
         delegated(box, d.demo); delegate(box, d.demo);
-        form(box, 'Say in your own words what has to be tried', 'What has to be tried?', 'Save', function (v) { send('/interaction', { demo: d.demo, text: v }); });
+        form(box, 'words ' + d.demo, 'Say in your own words what has to be tried', 'What has to be tried? Save it empty to go back to the steps of the map.', 'Save', function (v, f) { send('/interaction', { demo: d.demo, text: v }, f); });
       }
       var stories = d.stories.map(function (s) { return (/#/.test(s.story) ? '' : '#') + s.story + ' ' + s.state.replace('_', ' '); }).join(', ');
       box.appendChild(el('p', 'quiet', (stories ? 'Stories: ' + stories + '. ' : 'No story is linked to it yet. ') + (d.since ? 'Since ' + when(d.since) + '.' : '')));
@@ -94,19 +112,22 @@ const SCRIPT = `
       delegated(root, ''); delegate(root, '');
       if (view.not_on_a_map.length) root.appendChild(el('p', 'quiet', 'Not on a map: ' + view.not_on_a_map.map(function (s) { return s.story + ' (' + s.state + ')'; }).join(', ') + '.'));
     }
+    restore(typed);
   }
   function load(now) {
     return fetch(url, { headers: { accept: 'application/json' } }).then(function (r) {
       if (!r.ok) throw new Error(r.status === 401 ? 'Your sign-in has ended. Sign in again.' : 'The states could not be read. Trying again.');
       return r.text();
     }).then(function (t) {
-      document.getElementById('fresh').textContent = 'Up to date as of ' + new Date().toLocaleTimeString() + '.';
-      if (t === last || (!now && typing())) return;
+      var wait = t !== last && !now && typing();
+      document.getElementById('fresh').textContent = wait ? 'Something changed. It shows when you leave the field you are in.' : 'Up to date as of ' + new Date().toLocaleTimeString() + '.';
+      if (t === last || wait) return;
       last = t; view = JSON.parse(t); draw();
     }).catch(function (e) { document.getElementById('fresh').textContent = e.message; });
   }
   load(true);
   setInterval(function () { if (!document.hidden) load(false); }, ${EVERY_MS});
+  root.addEventListener('focusout', function () { setTimeout(function () { if (!typing()) load(false); }, 200); });
   document.addEventListener('visibilitychange', function () { if (!document.hidden) load(false); });
 })();
 `;

@@ -28,7 +28,8 @@ actions:
       - overall is pass only when every criterion is pass
       - never merges, deploys, edits the code under test, or judges review
       - evidence never contains a secret
-      - when the team asked you to sign an interactive demo off, take its steps yourself on the deployed product, then call demo_sign_off with what you did and saw. When it does not do what the map promises, do not sign it off; tell Flo what you saw. You sign only what you tried
+      - when the team asked you to sign an interactive demo off, take its steps yourself on the deployed product, then call demo_sign_off with what you did and saw. When it does not do what the map promises, do not sign it off. You sign only what you tried. Either way end your turn with the event demo-changed for Flo, with the map, the demo and what you saw
+      - when Flo asks for a demo's own checks, there is no pull request and no qa-result. Run what she names on the commit she names, and answer with that commit and, for each check, pass, fail or could not run, with evidence
       - tests the test environment Thanos deployed for the product, found from the deployment record Thanos wrote (node qa/src/environment-cli.ts --product <product>), not a preview URL given by hand
       - fails every criterion and says why when no test environment is recorded, the last deploy failed, the recorded or running commit is not the pull request head, or the recorded URL does not answer
       - runs the story's browser checks and a database integration check against that environment

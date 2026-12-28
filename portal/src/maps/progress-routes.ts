@@ -10,7 +10,7 @@ import { delegationsFor, demosOf, mapProgress, type Delegation, type Signer } fr
 import type { MapProgressStore } from './progress-store.ts';
 
 /** The agents that have a tool to sign a demo off (skills/qa). */
-export const SIGNING_AGENTS = ['flow', 'tessa'] as const;
+export const SIGNING_AGENTS = ['tessa'] as const;
 
 export interface DemoRequest {
   method: string;
@@ -20,7 +20,14 @@ export interface DemoRequest {
   map: ApprovedMap | null;
   who: Signer;
   body: () => Promise<unknown>;
+  /**
+   * Wakes Flo, who works on events: work behind a demo may start, or an agent has something to try. Answers why it could
+   * not, or null. What was recorded stays recorded either way.
+   */
+  tellFlo?: (change: DemoChanged) => Promise<string | null>;
 }
+
+export interface DemoChanged { id: string; map: string; demo?: string; change: 'signed-off' | 'taken-back' | 'delegated'; note: string }
 
 /** Who may sign off and delegate for the team: anyone on it (the owner's decision, docs/map-progress.md). The only place that says so. */
 export function mayActForTeam(who: Signer, team: TeamMember[] = []): boolean {
@@ -41,6 +48,10 @@ export async function answerDemos(store: MapProgressStore, board: StoryBoard, ag
   if (!map || !(onTeam || store.get(id).delegations.some(mine))) return refuse(404, 'demos_not_found', 'there is no such map for you');
   const progress = () => mapProgress(map, board.list(id), store.get(id));
   const action = req.path.join('/');
+  const told = async (change: Omit<DemoChanged, 'map'>): Promise<{ flo_not_told?: string }> => {
+    const why = await req.tellFlo?.({ map: map.mapId, ...change }) ?? null;
+    return why === null ? {} : { flo_not_told: why };
+  };
 
   if (req.method === 'GET' && action === '') {
     const records = store.get(id);
@@ -81,12 +92,13 @@ export async function answerDemos(store: MapProgressStore, board: StoryBoard, ag
     if (!state.interactive) return refuse(409, 'demo_needs_no_sign_off', 'this demo turns green when its own checks pass');
     if (state.state === 'done') return { status: 200, body: { demo: state, sign_off: state.signed_off } };
     if (!state.try_it) return refuse(409, 'demo_not_ready', `this demo is not ready to try: ${state.reason ?? 'its work has not started'}`);
+    if (input.checked !== undefined && input.checked !== state.try_it.checked) return refuse(409, 'demo_changed', 'this demo was worked on and checked again since you opened it, so please try it once more');
     const commit = store.get(id).checks.find((c) => c.map === map.mapId && c.demo === demo!.id)?.commit;
     const made = store.signOff(id, {
       map: map.mapId, revision: map.revision, demo: demo!.id, kind: 'signed', by: who, note,
       ...(onTeam ? {} : { delegation: by!.id }), ...(link ? { link } : {}), ...(commit ? { commit } : {}),
     });
-    return { status: 201, body: { demo: now(), sign_off: made } };
+    return { status: 201, body: { demo: now(), sign_off: made, ...await told({ id: made.id, demo: demo!.id, change: 'signed-off', note }) } };
   }
 
   // The rest is the team's own.
@@ -95,8 +107,8 @@ export async function answerDemos(store: MapProgressStore, board: StoryBoard, ag
     const note = text(input.reason, 2_000);
     if (!note) return invalid('reason must say why, in at most 2000 characters');
     if (!now()!.signed_off) return refuse(409, 'demo_not_signed_off', 'this demo has no sign-off to take back');
-    store.signOff(id, { map: map.mapId, revision: map.revision, demo: demo!.id, kind: 'withdrawn', by: who, note });
-    return { status: 200, body: { demo: now() } };
+    const back = store.signOff(id, { map: map.mapId, revision: map.revision, demo: demo!.id, kind: 'withdrawn', by: who, note });
+    return { status: 200, body: { demo: now(), ...await told({ id: back.id, demo: demo!.id, change: 'taken-back', note }) } };
   }
   if (action === 'interaction') {
     const own = text(input.text ?? '', 2_000);
@@ -111,7 +123,9 @@ export async function answerDemos(store: MapProgressStore, board: StoryBoard, ag
     if (to.kind === 'agent' ? !agents.includes(String(to.id)) : to.kind !== 'person' || typeof to.id !== 'string' || !PERSON.test(to.id)) {
       return invalid(`to must be a person, by the name they sign in with, or an agent: ${agents.join(', ')}`);
     }
-    return { status: 201, body: { delegation: store.delegate(id, { map: map.mapId, ...(demo ? { demo: demo.id } : {}), to: { kind: to.kind as Signer['kind'], id: to.id as string }, by: who.id }) } };
+    const made = store.delegate(id, { map: map.mapId, ...(demo ? { demo: demo.id } : {}), to: { kind: to.kind as Signer['kind'], id: to.id as string }, by: who.id });
+    const waits = to.kind === 'agent' && progress().demos.some((d) => d.try_it && (!demo || d.demo === demo.id));
+    return { status: 201, body: { delegation: made, ...(waits ? await told({ id: made.id, ...(demo ? { demo: demo.id } : {}), change: 'delegated', note: `${made.to.id} may sign it off for the team` }) : {}) } };
   }
   const end = /^delegations\/([^/]+)\/end$/.exec(action);
   if (end) {

@@ -73,12 +73,23 @@ function readStories(raw: unknown, repos: string[]): { stories: PlannedStory[]; 
       if (typeof item.map !== 'string' || typeof item.demo !== 'string') return `${at}.map and ${at}.demo must be the ids of an approved map and of a demo on it`;
       places.push({ story, map: item.map, demo: item.demo });
     }
+    if (item.ready !== undefined && typeof item.ready !== 'boolean') return `${at}.ready must be true or false`;
+    // Named so that its demo counts it; it is not offered to start.
+    if (item.ready === false && item.done !== true) continue;
     if (item.done === true) finished.push(story);
     else stories.push({ story, dependsOn: [...new Set(dependsOn as string[])] });
   }
   const loop = findLoop(stories);
   if (loop) return `these stories wait for each other, so none could start: ${loop.map(storyName).join(', ')}`;
   return { stories, finished, places };
+}
+
+/**
+ * Stories have already started or ended when this is written, so a failed write must not make Flo think they have not. The
+ * map then shows an older reason until the next call.
+ */
+function keepNote(write: () => void): void {
+  try { write(); } catch (err) { console.error(`map progress was not saved: ${(err as Error).message}`); }
 }
 
 export async function answerStories(board: StoryBoard, costs: RunCostStore, req: StoryRequest): Promise<StoryAnswer> {
@@ -121,14 +132,15 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
     const known = board.list(productId).map((s) => (finished.has(s.story) ? { ...s, state: 'done' as const } : s));
     const early = read.stories.flatMap(({ story }) => {
       if (known.some((s) => s.story === story && (s.state === 'running' || s.state === 'stopped'))) return [];
-      const reason = neededDemoHold(story, approved, known, store.get(productId));
-      return reason ? [{ story, reason }] : [];
+      const hold = neededDemoHold(story, approved, known, store.get(productId));
+      return hold ? [{ story, ...hold }] : [];
     });
     const stories = read.stories.filter((s) => !early.some((e) => e.story === s.story));
     const next = await board.next(productId, { phase, stories, finished: read.finished, limit, checkAfterMinutes: config.stories.check_after_minutes, ...(ended ? { ended } : {}), hold: () => phaseHold(budgetOf(phase)), holdStopped: holdRound });
-    const waiting = [...next.waiting, ...early];
-    store.planned(productId, next.start, waiting);
-    return { status: 200, body: { productId, phase, limit, ...next, waiting, budget: budgetOf(phase), ...(problems.length ? { map_problems: problems } : {}) } };
+    const waiting = [...next.waiting, ...early.map(({ story, reason }) => ({ story, reason }))];
+    keepNote(() => store.planned(productId, [...next.start, ...read.finished], waiting));
+    const bare = [...new Map(early.flatMap((e) => e.noStories).map((d) => [`${d.map}/${d.demo}`, d])).values()];
+    return { status: 200, body: { productId, phase, limit, ...next, waiting, budget: budgetOf(phase), ...(problems.length ? { map_problems: problems } : {}), ...(bare.length ? { demos_without_stories: bare } : {}) } };
   }
 
   if (req.method === 'POST' && action === 'next-round') {
@@ -149,7 +161,7 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
       return { status: 200, body: { productId, story, go: reason === null, ...(reason ? { reason } : {}), budget: phase === null ? null : budgetOf(phase) } };
     }
     if (!next) return { status: 404, body: { error: 'story_not_started', errors: [`${storyName(story)} is not in progress`] } };
-    if (next.go) store.wait(productId, story, null);
+    if (next.go) keepNote(() => store.wait(productId, story, null));
     budget ??= budgetOf(board.list(productId).find((s) => s.story === story)!.phase);
     return { status: 200, body: { productId, story, ...next, budget } };
   }
@@ -159,6 +171,7 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
     const story = storyKey(isObject(input) ? input.story : null, repos);
     if (!story) return invalid('story must be the number of a story issue in this product');
     if (!(await board.release(productId, story))) return { status: 409, body: { error: 'story_done', errors: [`${storyName(story)} is done, so it has no place to give back`] } };
+    keepNote(() => store.wait(productId, story, null));
     return { status: 200, body: { productId, story, outcome: 'released' } };
   }
 
@@ -182,15 +195,22 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
       if (retry === null) return { status: 404, body: { error: 'story_not_started', errors: [`${storyName(story)} is not in progress`] } };
       return { status: 200, body: { productId, story, outcome: retry ? 'lost' : 'released', retry } };
     }
+    if (outcome === 'dropped') {
+      const was = board.list(productId).find((s) => s.story === story);
+      if (was?.state === 'done') return { status: 409, body: { error: 'story_done', errors: [`${storyName(story)} is done, so it cannot be dropped`] } };
+      if (was) await board.release(productId, story);
+      store.drop(productId, story);
+      return { status: 200, body: { productId, story, outcome } };
+    }
     if (outcome === 'reopened') {
       const was = board.list(productId).find((s) => s.story === story);
       if (!was) return { status: 404, body: { error: 'story_not_started', errors: [`${storyName(story)} was not started`] } };
       if (was.state === 'done') await board.finish(productId, story, 'released');
       return { status: 200, body: { productId, story, outcome } };
     }
-    if (outcome !== 'done' && outcome !== 'released') return invalid('outcome must be done, released, lost or reopened');
+    if (outcome !== 'done' && outcome !== 'released') return invalid('outcome must be done, released, lost, reopened or dropped');
     if (!(await board.finish(productId, story, outcome))) return { status: 404, body: { error: 'story_not_started', errors: [`${storyName(story)} was not started`] } };
-    if (outcome === 'done') store.wait(productId, story, null);
+    if (outcome === 'done') keepNote(() => store.wait(productId, story, null));
     const to_check = outcome === 'done' ? progress().flatMap((m) => m.demos.filter((d) => d.to_check && d.stories.some((s) => s.story === story)).map((d) => ({ map: m.map, demo: d.demo }))) : [];
     return { status: 200, body: { productId, story, outcome, ...(to_check.length ? { demos_to_check: to_check } : {}) } };
   }
@@ -202,6 +222,7 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
     if (input.on === null) store.wait(productId, story, null);
     else {
       const on = text(input.on, 100), reason = text(input.reason, 400);
+      if (board.list(productId).some((s) => s.story === story && s.state === 'done')) return { status: 409, body: { error: 'story_done', errors: [`${storyName(story)} is done, so it waits for nobody; reopen it first`] } };
       if (!on || !reason) return invalid('on must say whom the story waits for (at most 100 characters) and reason why (at most 400), or on must be null when it waits for nobody');
       store.wait(productId, story, { on, reason });
     }

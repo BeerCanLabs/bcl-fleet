@@ -97,18 +97,19 @@ def tools() -> list[dict]:
         _tool("stories_list", "Lists the stories the Product Portal has recorded as in progress or done, and the product's limit.", list_stories, {}, []),
         _tool("stories_next", "Asks which Ready stories may start now. Wake Cody once for each story in `start`; check on each in `check`; the others wait, each with its reason.", next_stories, {
             "phase": {"type": "integer", "description": "The phase issue's number."},
-            "stories": {"type": "array", "description": "Every Ready story of the phase, most important first, and every Done story that one of them needs. Never one that is neither Ready nor Done.", "items": {
+            "stories": {"type": "array", "description": "Every Ready story of the phase, most important first, and every Done story that one of them needs. And every other story of the map's demos, with ready false.", "items": {
                 "type": "object", "required": ["story"], "properties": {
                     "story": STORY, "depends_on": {"type": "array", "items": STORY, "description": "Stories that must be done first."},
                     "done": {"type": "boolean", "description": "true when the story is already Done."},
+                    "ready": {"type": "boolean", "description": "false for a story of one of the map's demos that is neither Ready nor Done. It is not offered to start; its demo waits for it."},
                     "map": {"type": "string", "description": "The approved map the story is on, from its header."},
                     "demo": {"type": "string", "description": "The demo on that map the story is for, from its header. Always together with map."}}}},
             "ended": {"type": "object", "description": "Only when a run of Cody ended: its story and run id.", "required": ["story", "run"], "properties": {"story": STORY, "run": {"type": "string"}}}}, ["phase", "stories"]),
         _tool("stories_next_round", "Before a story goes back to Cody: asks whether it may go on to another review round. `go` false means a budget is spent and the story stops, with the reason.", next_round, {
             "story": STORY, "head_sha": {"type": "string", "description": "The pull request head that was sent back, 40 characters."},
             "small_work": {"type": "boolean", "description": "true for small work, which stories_next never offers."}}, ["story", "head_sha"]),
-        _tool("stories_finish", "Gives a story's place back: done when the story is Done, released when it stops without being done and may start again, lost when its run of Cody ended with nothing to show and nothing to wait for (`retry` says whether to wake Cody once more), reopened when a Done story is open again. `demos_to_check` names the demos whose stories are now all done.", finish_story, {
-            "story": STORY, "outcome": {"type": "string", "enum": ["done", "released", "lost", "reopened"]}}, ["story", "outcome"]),
+        _tool("stories_finish", "Gives a story's place back: done when the story is Done, released when it stops without being done and may start again, lost when its run of Cody ended with nothing to show and nothing to wait for (`retry` says whether to wake Cody once more), reopened when a Done story is open again, dropped when a story will not be built. `demos_to_check` names the demos whose stories you listed are now all done.", finish_story, {
+            "story": STORY, "outcome": {"type": "string", "enum": ["done", "released", "lost", "reopened", "dropped"]}}, ["story", "outcome"]),
         _tool("stories_record_cost", "Says what one finished run was for, so its cost counts toward the right story and round. The portal reads the cost itself from the factory where it can. A run counts once. The answer has the phase budget when one is set.", record_cost, {
             "run": {"type": "string", "description": "The factory's run id."}, "cost_usd": {"type": "number", "description": "US dollars, only when you know it."},
             "agent": {"type": "string", "enum": ["flow", "archie", "cody", "rev", "juror", "tessa", "thanos", "finley"]},

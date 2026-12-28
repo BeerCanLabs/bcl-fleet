@@ -7,7 +7,10 @@ import { storyName } from '../stories/plan.ts';
 import type { StoryRecord } from '../stories/board.ts';
 
 /** A story's place on an approved map. */
-export interface StoryLink { story: string; map: string; demo: string; linkedAt: string }
+export interface StoryLink { story: string; map: string; demo: string }
+
+/** When a demo last got a story or lost one. */
+export interface DemoChange { map: string; demo: string; at: string }
 
 /** Whom a story waits for and why, as Flo reported it. */
 export interface StoryWait { story: string; on: string; reason: string; since: string }
@@ -16,7 +19,7 @@ export interface StoryWait { story: string; on: string; reason: string; since: s
 export interface StoryHold { story: string; reason: string; since: string }
 
 /** The demo's own checks, run once its stories were done. */
-export interface DemoCheck { map: string; demo: string; passed: boolean; commit: string; evidence: string; at: string }
+export interface DemoCheck { map: string; demo: string; passed: boolean; commit: string; evidence: string; at: string; /** When they last failed. */ failedAt?: string }
 
 export interface Signer { kind: 'person' | 'agent'; id: string }
 
@@ -42,6 +45,7 @@ export interface Interaction { map: string; demo: string; text: string; by: stri
 
 export interface ProgressRecords {
   links: StoryLink[];
+  changes: DemoChange[];
   waits: StoryWait[];
   holds: StoryHold[];
   checks: DemoCheck[];
@@ -69,7 +73,7 @@ export interface DemoProgress {
   /** Its stories are done and nobody has said yet whether the demo's own checks pass. */
   to_check?: true;
   /** For an interactive demo that is ready to try: what to do, and who may do it besides the team. */
-  try_it?: { steps: string[]; delegates: Signer[] };
+  try_it?: { steps: string[]; delegates: Signer[]; /** Which check it is about, sent back with a sign-off. */ checked: string };
   signed_off?: SignOff;
 }
 
@@ -125,23 +129,23 @@ export function demoProgress(mapId: string, demo: MapDemo, stories: StoryRecord[
 
   const check = records.checks.find((c) => c.map === mapId && c.demo === demo.id);
   if (!check && !links.length) return { ...base, state: 'not_started' };
-  // A check counts for the work it saw: a story finished or added since asks for a new one.
-  const changed = links.flatMap((l) => [l.linkedAt, known.get(l.story)!.updatedAt]).sort().at(-1);
+  // A check counts for the work it saw: a story finished, added or taken away since asks for a new one.
+  const changed = [...records.changes.filter((c) => c.map === mapId && c.demo === demo.id).map((c) => c.at), ...links.map((l) => known.get(l.story)!.updatedAt)].sort().at(-1);
   if (!check || (changed !== undefined && check.at < changed)) {
     return { ...base, state: 'in_progress', reason: 'Its stories are done. Its own checks have not been run on them yet.', since: changed!, to_check: true };
   }
   if (!check.passed) return { ...base, state: 'in_progress', reason: `Its own checks failed: ${check.evidence}`, since: check.at };
   if (demo.interactive) {
-    // A sign-off, like a check, counts for the work it was about.
+    // A sign-off, like a check, counts for the work it was about. Checks that failed since mean that work was not right.
     const last = records.signOffs.filter((x) => x.map === mapId && x.demo === demo.id).at(-1);
-    if (last?.kind === 'signed' && (changed === undefined || last.at >= changed)) return { ...base, state: 'done', since: last.at, signed_off: last };
+    if (last?.kind === 'signed' && (changed === undefined || last.at >= changed) && !(check.failedAt && check.failedAt > last.at)) return { ...base, state: 'done', since: last.at, signed_off: last };
     const own = records.interactions.find((x) => x.map === mapId && x.demo === demo.id);
     const delegates = delegationsFor(records, mapId, demo.id).map((d) => d.to);
     return {
       ...base, state: 'waiting', waiting_on: [YOUR_TEAM, ...new Set(delegates.map((d) => d.id))].join(' or '),
       reason: last?.kind === 'withdrawn' ? `The sign-off was taken back: ${last.note}` : 'Ready to try.',
       since: last?.kind === 'withdrawn' && last.at > check.at ? last.at : check.at,
-      try_it: { steps: own ? [own.text] : demo.steps, delegates },
+      try_it: { checked: check.at, steps: own ? [own.text] : demo.steps, delegates },
     };
   }
   return { ...base, state: 'done', since: check.at };
@@ -156,13 +160,15 @@ export function mapProgress(map: { mapId: string; revision: number; data: unknow
 
 /**
  * Why a story may not start yet: a demo its own demo needs is not green (process/phases.md). Null when it may, or when
- * the story has no place on an approved map.
+ * the story has no place on an approved map. `noStories`: those of them that no story is linked to.
  */
-export function neededDemoHold(story: string, maps: Array<{ mapId: string; data: unknown }>, stories: StoryRecord[], records: ProgressRecords): string | null {
+export function neededDemoHold(story: string, maps: Array<{ mapId: string; data: unknown }>, stories: StoryRecord[], records: ProgressRecords): { reason: string; noStories: Array<{ map: string; demo: string }> } | null {
   const link = records.links.find((l) => l.story === story);
   const map = link && maps.find((m) => m.mapId === link.map);
   if (!map) return null;
   const demos = new Map(demosOf(map.data).map((d) => [d.id, d]));
   const open = (demos.get(link.demo)?.needs ?? []).filter((id) => demos.has(id) && demoProgress(link.map, demos.get(id)!, stories, records).state !== 'done');
-  return open.length ? `waits for ${open.length === 1 ? 'the demo' : 'the demos'} ${open.map((id) => `"${demos.get(id)!.name}"`).join(', ')}, which ${open.length === 1 ? 'is' : 'are'} not green yet` : null;
+  if (!open.length) return null;
+  const reason = `waits for ${open.length === 1 ? 'the demo' : 'the demos'} ${open.map((id) => `"${demos.get(id)!.name}"`).join(', ')}, which ${open.length === 1 ? 'is' : 'are'} not green yet`;
+  return { reason, noStories: open.filter((id) => !records.links.some((l) => l.map === link.map && l.demo === id)).map((demo) => ({ map: link.map, demo })) };
 }
