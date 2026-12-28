@@ -32,6 +32,23 @@ async function githubFetch(path: string, timeoutMs: number, init: RequestInit = 
   return fetch(`https://api.github.com${path}`, { ...init, headers, signal: AbortSignal.timeout(timeoutMs) });
 }
 
+export interface DeployStatus { url: string; at: string }
+
+/**
+ * What a CI/CD deploy said on this commit: the newest status `thanos/deploy/<environment>`, when it is a success posted
+ * by a GitHub App. Undefined when there is none or GitHub cannot be asked.
+ */
+export async function deployStatus(repo: string, sha: string, environment: string, timeoutMs = GITHUB_TIMEOUT_MS): Promise<DeployStatus | undefined> {
+  try {
+    const res = await githubFetch(`/repos/${repo}/commits/${sha}/statuses?per_page=100`, timeoutMs);
+    if (!res.ok) return undefined;
+    const all = await res.json() as Array<{ context?: string; state?: string; target_url?: string | null; created_at?: string; creator?: { type?: string } | null }>;
+    const s = all.find((x) => x.context === `thanos/deploy/${environment}`);
+    if (s?.state !== 'success' || s.creator?.type !== 'Bot' || !s.target_url || !/^https?:\/\//.test(s.target_url) || !s.created_at) return undefined;
+    return { url: s.target_url, at: s.created_at };
+  } catch { return undefined; }
+}
+
 export function githubPoster(timeoutMs = GITHUB_TIMEOUT_MS): CommentPoster {
   return {
     async list(repo, pr) {

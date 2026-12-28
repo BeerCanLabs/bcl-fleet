@@ -14,6 +14,7 @@ import { awsBuildspec, awsImageBuildspec, gcpCloudBuild, IMAGES, UNTRUSTED_PREFI
 import { packTool, type PackedTool } from './tool.ts';
 import { sinkOf } from './results.ts';
 import { assertMayCreate, pushSwitch } from './switch.ts';
+import { factoryAddress, wakeRefProblem, type WakeRef } from './wake.ts';
 
 export type { GitHubAppRef };
 
@@ -31,6 +32,8 @@ export interface CicdJobRecord {
   notes?: string[];
   /** Thanos's GitHub App given to the job by reference (names only). */
   githubApp?: GitHubAppRef;
+  /** The agent a failed deploy starts, and the name of the secret with the token for it. */
+  wake?: WakeRef;
   /** AWS: the job that builds repository code, and its role, which has no deploy permissions. */
   buildJob?: string;
   buildIdentity?: string;
@@ -89,10 +92,12 @@ export function buildRolePolicy(env: EnvironmentRecord): Record<string, unknown>
 }
 
 /** Least-privilege policy for the CodeBuild deploy role: only this product environment's resources. */
-export function codebuildPolicy(env: EnvironmentRecord, github?: GitHubAppRef, taskRole?: string): Record<string, unknown> {
+export function codebuildPolicy(env: EnvironmentRecord, github?: GitHubAppRef, taskRole?: string, wake?: WakeRef): Record<string, unknown> {
   const n = cicdNames(env);
   const acct = env.account;
   const region = env.region;
+  // Secrets Manager adds a random suffix to the ARN.
+  const readSecret = (Sid: string, name: string) => ({ Sid, Effect: 'Allow', Action: ['secretsmanager:GetSecretValue'], Resource: name.startsWith('arn:') ? name : 'arn:aws:secretsmanager:' + region + ':' + acct + ':secret:' + name + '-*' });
   return {
     Version: '2012-10-17',
     Statement: [
@@ -108,8 +113,9 @@ export function codebuildPolicy(env: EnvironmentRecord, github?: GitHubAppRef, t
       // Read-only; DescribeNetworkInterfaces does not support resource-level permissions.
       { Sid: 'ReadTaskAddress', Effect: 'Allow', Action: ['ec2:DescribeNetworkInterfaces'], Resource: '*' },
       { Sid: 'TaskDefinitions', Effect: 'Allow', Action: ['ecs:DescribeTaskDefinition', 'ecs:RegisterTaskDefinition'], Resource: '*' },
-      // Only the secret that holds Thanos's GitHub App private key (Secrets Manager adds a random suffix to the ARN).
-      ...(github ? [{ Sid: 'ReadGitHubAppKey', Effect: 'Allow', Action: ['secretsmanager:GetSecretValue'], Resource: github.keySecret.startsWith('arn:') ? github.keySecret : 'arn:aws:secretsmanager:' + region + ':' + acct + ':secret:' + github.keySecret + '-*' }] : []),
+      // Only the secrets that hold Thanos's GitHub App private key and the token that starts him.
+      ...(github ? [readSecret('ReadGitHubAppKey', github.keySecret)] : []),
+      ...(wake ? [readSecret('ReadWakeToken', wake.tokenSecret)] : []),
       { Sid: 'PassTaskRole', Effect: 'Allow', Action: ['iam:PassRole'], Resource: 'arn:aws:iam::' + acct + ':role/' + (taskRole ?? n.prefix + '*'), Condition: { StringEquals: { 'iam:PassedToService': 'ecs-tasks.amazonaws.com' } } },
     ],
   };
@@ -128,11 +134,14 @@ const escapeRe = (s: string) => s.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&');
 
 export const NO_GITHUB_NOTE = "the CI/CD job has no GitHub App credentials, so its deploys cannot post the record on the pull request; give them with --github-app-id <id> --github-key-secret <secret>";
 
+export const NO_WAKE_NOTE = 'a failed deploy starts nobody; to have it start Thanos, give --wake-url <factory> --wake-agent <agent id> --wake-token-secret <secret>';
+const canWake = (w: WakeRef) => `read the secret ${w.tokenSecret} holding the token that starts ${w.agent} when a deploy fails`;
+
 interface AwsProject { name: string; webhook?: unknown; source?: { type?: string } }
 
 /** AWS: a build job without the deploy role, a deploy job without a source, and a rule that starts the second after the first. */
-async function createAwsJobs(stateDir: string, env: EnvironmentRecord, opts: { repo?: string; branch: string; github?: GitHubAppRef }, before: CicdJobRecord | undefined, exec: Exec): Promise<CicdResult> {
-  const { repo, branch, github } = opts;
+async function createAwsJobs(stateDir: string, env: EnvironmentRecord, opts: { repo?: string; branch: string; github?: GitHubAppRef; wake?: WakeRef }, before: CicdJobRecord | undefined, exec: Exec): Promise<CicdResult> {
+  const { repo, branch, github, wake } = opts;
   const n = cicdNames(env);
   const steps: string[] = [];
   const c = await resolveCredentialAsync('aws', env.credentialRef);
@@ -204,20 +213,24 @@ async function createAwsJobs(stateDir: string, env: EnvironmentRecord, opts: { r
   }
 
   const taskRole = (await readInfra(stateDir, env.product, env.environment))?.resources.find((r) => r.name === 'TaskExecutionRole')?.id;
-  err = await role(n.codebuildRole, 'codebuild.amazonaws.com', arn('codebuild', 'project/' + n.codebuildProject), `BCL Fleet CI/CD deploy role for ${env.product} ${env.environment}`, 'deploy-' + n.prefix, codebuildPolicy(env, github, taskRole))
+  err = await role(n.codebuildRole, 'codebuild.amazonaws.com', arn('codebuild', 'project/' + n.codebuildProject), `BCL Fleet CI/CD deploy role for ${env.product} ${env.environment}`, 'deploy-' + n.prefix, codebuildPolicy(env, github, taskRole, wake))
     ?? await putProject({
       name: n.codebuildProject,
       description: 'BCL Fleet deploy of ' + env.product + ' to ' + env.environment,
-      source: { type: 'NO_SOURCE', buildspec: awsBuildspec(env, { toolSha256: tool.sha256, repo, branch, buildProject: n.buildProject }) },
+      source: { type: 'NO_SOURCE', buildspec: awsBuildspec(env, { toolSha256: tool.sha256, repo, branch, buildProject: n.buildProject, wake: Boolean(wake) }) },
       ...(oldDeploy ? { sourceVersion: '' } : {}),
       artifacts: { type: 'NO_ARTIFACTS' },
       environment: {
         type: 'LINUX_CONTAINER', image: IMAGES.codebuild, computeType: 'BUILD_GENERAL1_SMALL', privilegedMode: false,
-        environmentVariables: github ? [
+        environmentVariables: [...(github ? [
           { name: 'THANOS_GITHUB_APP_ID', value: github.appId, type: 'PLAINTEXT' },
           ...(github.installationId ? [{ name: 'THANOS_GITHUB_APP_INSTALLATION_ID', value: github.installationId, type: 'PLAINTEXT' }] : []),
           { name: 'THANOS_GITHUB_APP_PRIVATE_KEY', value: github.keySecret, type: 'SECRETS_MANAGER' },
-        ] : [],
+        ] : []), ...(wake ? [
+          { name: 'THANOS_WAKE_URL', value: factoryAddress(wake.url), type: 'PLAINTEXT' },
+          { name: 'THANOS_WAKE_AGENT', value: wake.agent, type: 'PLAINTEXT' },
+          { name: 'THANOS_WAKE_TOKEN', value: wake.tokenSecret, type: 'SECRETS_MANAGER' },
+        ] : [])],
       },
       serviceRole: roleArn(n.codebuildRole),
       // Long enough to wait for the test environment (section 5a) and then deploy.
@@ -232,13 +245,14 @@ async function createAwsJobs(stateDir: string, env: EnvironmentRecord, opts: { r
     const deployArn = arn('codebuild', 'project/' + n.codebuildProject);
     err = await role(n.startRole, 'events.amazonaws.com', rule, `BCL Fleet: start the deploy job of ${env.product} ${env.environment}`, 'start-' + n.prefix, { Version: '2012-10-17', Statement: [{ Effect: 'Allow', Action: ['codebuild:StartBuild'], Resource: deployArn }] });
     if (err) return failed(err);
-    const pr = await aws(['events', 'put-rule', '--name', n.codebuildProject, '--description', `Start ${n.codebuildProject} after ${n.buildProject} succeeds`, '--event-pattern', JSON.stringify({ source: ['aws.codebuild'], 'detail-type': ['CodeBuild Build State Change'], detail: { 'build-status': ['SUCCEEDED'], 'project-name': [n.buildProject] } })]);
+    const pr = await aws(['events', 'put-rule', '--name', n.codebuildProject, '--description', `Start ${n.codebuildProject} after ${n.buildProject} ${wake ? 'ends' : 'succeeds'}`, '--event-pattern', JSON.stringify({ source: ['aws.codebuild'], 'detail-type': ['CodeBuild Build State Change'], // A failed build of a merge is a failed deploy: the deploy job then deploys nothing and starts Thanos.
+      detail: { 'build-status': ['SUCCEEDED', ...(wake ? ['FAILED', 'FAULT', 'TIMED_OUT'] : [])], 'project-name': [n.buildProject] } })]);
     const target = [{ Id: 'deploy', Arn: deployArn, RoleArn: roleArn(n.startRole), InputTransformer: { InputPathsMap: { build: '$.detail.build-id' }, InputTemplate: '{"environmentVariablesOverride":[{"name":"BCL_BUILD_ID","value":<build>,"type":"PLAINTEXT"}]}' } }];
     const pt = pr.code === 0 ? await aws(['events', 'put-targets', '--rule', n.codebuildProject, '--targets', JSON.stringify(target), '--output', 'json']) : pr;
     let refused = 0;
     try { refused = (JSON.parse(pt.stdout) as { FailedEntryCount?: number }).FailedEntryCount ?? 0; } catch { /* no body */ }
     if (pt.code !== 0 || refused) return failed('could not create the rule that starts ' + n.codebuildProject + ': ' + (firstLine(pt.stderr) || 'the target was refused'));
-    steps.push('rule ' + n.codebuildProject + ' starts the deploy job after a successful build');
+    steps.push('rule ' + n.codebuildProject + ' starts the deploy job after a ' + (wake ? 'finished' : 'successful') + ' build');
 
     // Last, so no build starts before both jobs are in place.
     const hook = ['--project-name', n.buildProject,
@@ -254,11 +268,12 @@ async function createAwsJobs(stateDir: string, env: EnvironmentRecord, opts: { r
   } else notes.push('no --repo given: only the deploy job exists, and nothing builds images for it');
 
   if (!github) notes.push(NO_GITHUB_NOTE);
+  if (!wake) notes.push(NO_WAKE_NOTE);
   const rec: CicdJobRecord = {
     product: env.product, environment: env.environment, cloud: 'aws', job: n.codebuildProject, kind: 'codebuild-project', serviceIdentity: roleArn(n.codebuildRole), repo, branch,
     ...(repo ? { buildJob: n.buildProject, buildIdentity: roleArn(n.buildRole) } : {}), toolSha256: tool.sha256,
-    permissions: [...CODEBUILD_PERMISSIONS, ...(github ? ['read the secret ' + github.keySecret + " holding Thanos's GitHub App private key"] : [])],
-    ...(github ? { githubApp: github } : {}), createdAt: new Date().toISOString(), ...(notes.length ? { notes } : {}),
+    permissions: [...CODEBUILD_PERMISSIONS, ...(github ? ['read the secret ' + github.keySecret + " holding Thanos's GitHub App private key"] : []), ...(wake ? [canWake(wake)] : [])],
+    ...(github ? { githubApp: github } : {}), ...(wake ? { wake } : {}), createdAt: new Date().toISOString(), ...(notes.length ? { notes } : {}),
   };
   await writeCicdJob(stateDir, rec);
   const did = oldDeploy || before ? 'updated' : 'created';
@@ -276,19 +291,22 @@ async function storeTool(tool: PackedTool, upload: (file: string) => Promise<Exe
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
-export async function createCicdJob(stateDir: string, env: EnvironmentRecord, opts: { repo?: string; branch?: string; allowRealCloud?: boolean; githubApp?: GitHubAppRef } = {}, exec: Exec = run): Promise<CicdResult> {
+export async function createCicdJob(stateDir: string, env: EnvironmentRecord, opts: { repo?: string; branch?: string; allowRealCloud?: boolean; githubApp?: GitHubAppRef; wake?: WakeRef } = {}, exec: Exec = run): Promise<CicdResult> {
   env = await withNames(stateDir, env);
   const n = cicdNames(env);
   const before = await readCicdJob(stateDir, env.product);
   // A later --create without the GitHub flags keeps what an earlier one gave the job.
   const github = opts.githubApp ?? before?.githubApp;
+  const wake = opts.wake ?? before?.wake;
+  const badWake = wake && wakeRefProblem(wake);
+  if (badWake) throw new Error(badWake);
   const repo = opts.repo ?? before?.repo;
   const branch = opts.branch ?? before?.branch ?? 'main';
   // Both are written into the job's commands.
   if (repo && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) throw new Error('--repo must be owner/repo');
   if (!/^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$/.test(branch)) throw new Error('--branch may hold letters, digits, dots, slashes, hyphens and underscores');
   if (env.cloud === 'local') {
-    const rec: CicdJobRecord = { product: env.product, environment: env.environment, cloud: 'local', job: n.prefix + '-deploy', kind: 'local-job', serviceIdentity: 'this machine', repo, branch, permissions: ['runs the deploy steps on this machine'], ...(github ? { githubApp: github } : {}), createdAt: new Date().toISOString() };
+    const rec: CicdJobRecord = { product: env.product, environment: env.environment, cloud: 'local', job: n.prefix + '-deploy', kind: 'local-job', serviceIdentity: 'this machine', repo, branch, permissions: ['runs the deploy steps on this machine'], ...(github ? { githubApp: github } : {}), ...(wake ? { wake } : {}), createdAt: new Date().toISOString() };
     await writeCicdJob(stateDir, rec);
     return { status: before ? 'updated' : 'created', job: rec, detail: 'local CI job ' + rec.job + ' recorded' };
   }
@@ -297,7 +315,7 @@ export async function createCicdJob(stateDir: string, env: EnvironmentRecord, op
   const cred = await checkCredential(env, exec);
   if (cred.status !== 'reachable') return { status: 'failed', detail: 'cannot create the CI/CD job: ' + cred.detail };
   const steps: string[] = [];
-  if (env.cloud === 'aws') return createAwsJobs(stateDir, env, { repo, branch, github }, before, exec);
+  if (env.cloud === 'aws') return createAwsJobs(stateDir, env, { repo, branch, github, wake }, before, exec);
 
   // GCP
   const notes: string[] = [];
@@ -333,8 +351,9 @@ export async function createCicdJob(stateDir: string, env: EnvironmentRecord, op
   const specDir = join(stateDir, 'cicd', env.product);
   await mkdir(specDir, { recursive: true });
   const spec = join(specDir, 'cloudbuild.yaml');
-  await writeFile(spec, gcpCloudBuild(env, tool.sha256, repo, github));
+  await writeFile(spec, gcpCloudBuild(env, tool.sha256, repo, github, wake));
   if (github) await bind("read the secret " + github.keySecret + " holding Thanos's GitHub App private key", ['secrets', 'add-iam-policy-binding', github.keySecret, '--member', member, '--role', 'roles/secretmanager.secretAccessor', '--format=none']);
+  if (wake) await bind(canWake(wake), ['secrets', 'add-iam-policy-binding', wake.tokenSecret, '--member', member, '--role', 'roles/secretmanager.secretAccessor', '--format=none']);
   let present = false;
   if (repo) {
     const [owner, name] = repo.split('/');
@@ -352,7 +371,8 @@ export async function createCicdJob(stateDir: string, env: EnvironmentRecord, op
   }
   if (before?.cloud === 'gcp' && before.serviceIdentity.includes('@') && before.serviceIdentity !== sa) notes.push('the job no longer runs as ' + before.serviceIdentity + '; remove the roles it was given for builds' + (before.serviceIdentity === appSa ? ' (the app still runs as it)' : ' and then the account'));
   if (!github) notes.push(NO_GITHUB_NOTE);
-  const rec: CicdJobRecord = { product: env.product, environment: env.environment, cloud: 'gcp', job: repo ? n.gcpTrigger : sa, kind: 'cloud-build-trigger', serviceIdentity: sa, toolSha256: tool.sha256, repo, branch, permissions: [...GCP_BUILD_ROLES.map((x) => x.role + ' on the ' + x.scope), 'service account user on the Cloud Run runtime service account', ...(github ? ["secret accessor on " + github.keySecret + " holding Thanos's GitHub App private key"] : [])], ...(github ? { githubApp: github } : {}), createdAt: new Date().toISOString(), ...(notes.length ? { notes } : {}) };
+  if (!wake) notes.push(NO_WAKE_NOTE);
+  const rec: CicdJobRecord = { product: env.product, environment: env.environment, cloud: 'gcp', job: repo ? n.gcpTrigger : sa, kind: 'cloud-build-trigger', serviceIdentity: sa, toolSha256: tool.sha256, repo, branch, permissions: [...GCP_BUILD_ROLES.map((x) => x.role + ' on the ' + x.scope), 'service account user on the Cloud Run runtime service account', ...(github ? ["secret accessor on " + github.keySecret + " holding Thanos's GitHub App private key"] : []), ...(wake ? [canWake(wake)] : [])], ...(github ? { githubApp: github } : {}), ...(wake ? { wake } : {}), createdAt: new Date().toISOString(), ...(notes.length ? { notes } : {}) };
   await writeCicdJob(stateDir, rec);
   return { status: notes.some((x) => /not granted|trigger .* not (created|updated)/.test(x)) ? 'failed' : present ? 'updated' : 'created', job: rec, detail: 'Cloud Build service account ' + sa + ' set up for ' + env.product + '/' + env.environment, steps };
 }
