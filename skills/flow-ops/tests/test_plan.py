@@ -259,6 +259,10 @@ class ReadyTest(unittest.TestCase):
         got, _ = self.ask(hub, (200, {"stories": [long, {"ready": True}]}), (52, 51))
         self.assertEqual(([s["ready"] for s in got["stories"]], got["stories"][0]["errors_left_out"] > 0), ([False, True], True))
         self.assertLess(len(json.dumps(got)), 20_000)
+        hub.files["docs/epic-maps/epic-40.json"], sizes = "x" * 150_000, []
+        with mock.patch.object(fleet_portal, "call", lambda method, path, body: sizes.append(len(body["stories"])) or (200, {"stories": [{"ready": True}] * len(body["stories"])})):
+            got = call(hub, "flow_ops_check_ready", repo=REPO, product_id="shop", stories=[51] * 5)
+        self.assertEqual((sizes, len(got["stories"])), ([2, 2, 1], 5), "a long map is sent in several requests")
         for answer in ((500, {}), (200, {"stories": []}), (200, {"ready": True})):
             self.assertFalse(self.ask(hub, answer)[0]["ok"], "no answer is no yes")
 
