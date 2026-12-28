@@ -58,7 +58,7 @@ test('a rule that names an agent is on its sheet, unless it only mentions the ag
   const MENTION = new Set([
     'cost.md|Estimates|rev', 'definition-of-ready.md|Ready checks use the approval count|rev', 'epic-map.md|Epic map|rev', 'epic-map.md|Approval gate|rev',
     'phase-breakdown.md|Pipeline|rev', 'qa-browser.md|Browser and UI acceptance checks|flow', 'qa-contract.md|When Tessa runs|rev',
-    'quality-dial.md|Rev quality gate (see docs/rev-flip.md)|cody', 'tunables.md|Fleet roles|ux-designer', 'tunables.md|QA (Tessa)|rev', 'tunables.md|Phases|cody',
+    'quality-dial.md|Rev quality gate (see docs/rev-flip.md)|cody', 'self-check.md|What is checked|rev', 'self-check.md|What is checked|tessa', 'tunables.md|Fleet roles|ux-designer', 'tunables.md|QA (Tessa)|rev', 'tunables.md|Phases|cody',
     'tunables.md|Access and repos|archie', 'tunables.md|Access and repos|tessa', 'tunables.md|Access and repos|ux-designer', 'tunables.md|Name mapping to draft PR #2|rev',
     ...['cody', 'rev', 'archie', 'tessa', 'thanos'].map((a) => `ux-designer-optional.md|What stays the same when the role is off|${a}`),
     'ux-designer-optional.md|What the live fleet does when the role is on|rev', 'ux-designer-optional.md|Demo|rev', 'ux-designer-live.md|Demo|flow', 'ux-designer-live.md|Demo|ux-designer', 'ux-grooming.md|Demo|flow',

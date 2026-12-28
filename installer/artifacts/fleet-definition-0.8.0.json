@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.8.0",
-  "bclFleetCommit": "e337ec9496097147db592f0bddd27c3cec8f45ad",
+  "bclFleetCommit": "3aabb19582b000d0d764e2f85ee7ff55a7c75320",
   "roles": [
     {
       "role": "flow",
@@ -13,7 +13,7 @@
       "skills": [
         {
           "id": "board-ops",
-          "version": "0.4.0"
+          "version": "0.5.0"
         },
         {
           "id": "epic-map",
@@ -21,7 +21,7 @@
         },
         {
           "id": "onboard-product",
-          "version": "0.3.0"
+          "version": "0.2.0"
         },
         {
           "id": "stories",
@@ -35,7 +35,7 @@
         },
         {
           "id": "rules",
-          "version": "0.1.0"
+          "version": "0.2.0"
         }
       ],
       "routes": [
@@ -140,10 +140,14 @@
       "skills": [
         {
           "id": "board-ops",
-          "version": "0.4.0"
+          "version": "0.5.0"
         },
         {
           "id": "rules",
+          "version": "0.2.0"
+        },
+        {
+          "id": "self-check",
           "version": "0.1.0"
         }
       ],
@@ -191,7 +195,7 @@
       "skills": [
         {
           "id": "review",
-          "version": "0.5.0",
+          "version": "0.6.0",
           "addon": "fleet"
         },
         {
@@ -200,7 +204,7 @@
         },
         {
           "id": "rules",
-          "version": "0.1.0"
+          "version": "0.2.0"
         }
       ],
       "routes": [
@@ -270,7 +274,7 @@
         },
         {
           "id": "rules",
-          "version": "0.1.0"
+          "version": "0.2.0"
         }
       ],
       "routes": [
@@ -335,7 +339,7 @@
       "skills": [
         {
           "id": "qa",
-          "version": "0.3.0",
+          "version": "0.4.0",
           "addon": "fleet"
         },
         {
@@ -348,7 +352,7 @@
         },
         {
           "id": "rules",
-          "version": "0.1.0"
+          "version": "0.2.0"
         }
       ],
       "routes": [
@@ -426,7 +430,7 @@
         },
         {
           "id": "rules",
-          "version": "0.1.0"
+          "version": "0.2.0"
         }
       ],
       "routes": [
