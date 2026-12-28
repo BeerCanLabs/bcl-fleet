@@ -1,10 +1,10 @@
 // Flo gating on a qa-result (process/qa-contract.md).
 // Pass → move the story to review. Fail → send the story back to Cody with the failing criteria listed, or stop the
-// story when that was its last failed attempt (process/review-loop.md). It judges one result: the caller gives the count.
-// Flo's packaged tool reads the count from GitHub; a caller that gives none gets no stop.
+// story when that was its last failed attempt (process/review-loop.md). `gateQaResult` judges one result with the count
+// it is given; `gateCountedQaResult` counts first, with the count every other gate uses, and holds a result without it.
 
-import type { ProductConfig } from '../config/schema.ts';
-import type { Attempts } from '../review/loop.ts';
+import { DEFAULTS, type ProductConfig } from '../config/schema.ts';
+import { type AttemptEvent, type Attempts, countAttempts } from '../review/loop.ts';
 import { checkQaResult, failingCriteria, type QaCriterion, type QaResult } from './result.ts';
 
 export interface FailingCriterion {
@@ -20,6 +20,8 @@ export type QaGateDecision =
       repo: string;
       pr: number;
       head_sha: string;
+      /** Set when the caller named no product, so the default limit was used. */
+      limit_note?: string;
     }
   | {
       action: 'send-back-to-cody' | 'stop-story';
@@ -31,6 +33,7 @@ export type QaGateDecision =
       /** The story's failed attempts, this one included, when the caller counted them. */
       failed_attempts?: number;
       limit?: number;
+      limit_note?: string;
       /** Set on stop-story. */
       why?: string;
     }
@@ -92,4 +95,35 @@ export function gateQaResult(input: QaGateInput): QaGateDecision {
     failing_criteria: listFailing(result),
     ...(attempts ? { failed_attempts: attempts.failed_attempts, limit: attempts.limit, ...(attempts.stopped ? { why: attempts.why } : {}) } : input.config ? { limit: input.config.review.max_retry_loops } : {}),
   };
+}
+
+const FAILURES = ['review', 'qa', 'juror'];
+
+function isAttemptEvent(value: unknown): value is AttemptEvent {
+  if (!value || typeof value !== 'object') return false;
+  const e = value as Record<string, unknown>;
+  if (e.id !== undefined && typeof e.id !== 'string') return false;
+  return e.kind === 'stop' || (e.kind === 'comment' && typeof e.team === 'boolean') || FAILURES.includes(String(e.kind));
+}
+
+/**
+ * The gate of `POST /api/qa/gate`. The portal cannot read GitHub, so the caller passes what happened to the story, in time
+ * order, and the portal counts it against the product's limit. Without that nothing is decided: a story past its limit
+ * would otherwise go on. A failure of this result is added here, and counts once when the list has it already.
+ */
+export function gateCountedQaResult(input: Omit<QaGateInput, 'attempts'> & { attempt_events?: unknown }): QaGateDecision {
+  const checked = checkQaResult(input.result);
+  if (!checked.ok || !checked.result) return gateQaResult(input);
+  const { attempt_events: events } = input;
+  if (!Array.isArray(events) || !events.every(isAttemptEvent)) {
+    return {
+      action: 'hold',
+      reason: 'attempts_not_counted',
+      errors: ['attempt_events is required: the story\'s failed attempts, stops and comments in time order, [] when there are none. Each is {kind: review|qa|juror, id?}, {kind: comment, team} or {kind: stop}. A QA failure has the id qa:<pr>:<head_sha>, so it counts once'],
+    };
+  }
+  const { pr, head_sha, overall } = checked.result;
+  const all: AttemptEvent[] = overall === 'fail' ? [...events, { kind: 'qa', id: `qa:${pr}:${head_sha}` }] : events;
+  const decision = gateQaResult({ ...input, attempts: countAttempts(all, (input.config ?? DEFAULTS).review.max_retry_loops) });
+  return input.config || decision.action === 'hold' ? decision : { ...decision, limit_note: `No productId was given, so the default limit of ${DEFAULTS.review.max_retry_loops} was used.` };
 }

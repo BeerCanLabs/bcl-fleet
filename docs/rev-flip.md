@@ -179,7 +179,7 @@ wakes Rev when each helper ends (`helper-run-ended`); such a wake has nothing le
 - `needs_split` before that limit is left for a single line, or a story and pull request text, that alone do not fit.
 - The factory does not yet let an agent cancel its own helper. A juror over its time is no longer waited for and its answer
   is ignored; its run ends by the factory's own limits.
-- Epic rounds still start their jurors one call at a time.
+- Epic rounds do the same with `review_run_epic_jurors` (section 7).
 
 A `helper-ended` event carries `repo`, `pr`, `head_sha` and the helper run id. Rev reads that one pull request's
 round record and confirms the pointer before acting. It does not list pull requests in every configured repo to
@@ -205,7 +205,11 @@ product team is asked to approve it. The round is the story round, on the epic t
    Ready. Rev needs its GitHub login configured (section 4), and a factory that supports agent calls
    to add-ons ([portal-sign-in.md](portal-sign-in.md#agents-on-a-factory)). When the portal cannot be reached that way the
    tool says why and records nothing.
-6. At `max_retry_loops` failed attempts (send-backs and juror errors) the epic is held for a person.
+   Rev starts the jurors of both passes with `review_run_epic_jurors`: all at the same time, with the same time limit,
+   replacement and parts for a long text as for a pull request (section 6). It reads the epic from GitHub, so the text that is
+   reviewed is the one that is there, and it counts the failed attempts from Rev's reports on the epic.
+6. At `max_retry_loops` failed attempts (send-backs and juror errors) the epic is held for a person. A comment on the epic from
+   someone who may write to the repo starts it again with a fresh count.
 7. A story is not Ready until its epic carries a clean review record for the epic's current text.
 
 The epic text and map are fenced as untrusted data. If the text changes during the round, the verdict is discarded.
