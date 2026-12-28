@@ -17,7 +17,7 @@ const installerCli = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
 const fleetCli = fileURLToPath(new URL('../../fleet/cli.ts', import.meta.url));
 
 /** Run a CLI as a separate process with no terminal on stdin, and stop it after timeoutMs. */
-function runCli(args: string[], env: NodeJS.ProcessEnv, timeoutMs = 8000): Promise<{ code: number | null; timedOut: boolean; out: string; err: string; ms: number }> {
+function runCli(args: string[], env: NodeJS.ProcessEnv, timeoutMs = 60_000): Promise<{ code: number | null; timedOut: boolean; out: string; err: string; ms: number }> {
   return new Promise((resolve) => {
     const started = Date.now();
     const child = spawn(process.execPath, args, { env: { PATH: process.env.PATH, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });

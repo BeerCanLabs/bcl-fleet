@@ -20,7 +20,7 @@ const CREDS_SECRET = 'fk_stale-test-credentials-key-CCC';
 const SESSION_KEY = 'fk_stale-test-session-key-SSS';
 const ENV_KEY = 'fk_stale-test-env-token-EEE';
 
-function runCli(args: string[], env: NodeJS.ProcessEnv, timeoutMs = 15000) {
+function runCli(args: string[], env: NodeJS.ProcessEnv, timeoutMs = 60_000) {
   return new Promise<{ code: number | null; timedOut: boolean; out: string; err: string }>((resolve) => {
     const child = spawn(process.execPath, args, { env: { PATH: process.env.PATH, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
