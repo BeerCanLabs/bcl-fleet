@@ -166,6 +166,9 @@ export function inboundProblem(env: EnvironmentRecord): string | undefined {
     `Record them with: node thanos/cli.ts env set --product ${env.product} ... --allow-from <address or range>[,<more>] (docs/thanos-environments.md section 3)`;
 }
 
+/** The bucket a product environment's CI/CD job reads its state from. */
+export const cicdStateBucket = (env: EnvironmentRecord): string => `${namesOf(env).prefix}-fleet-state`;
+
 export function validateEnvironment(input: Record<string, unknown>): { record?: EnvironmentRecord; errors: string[] } {
   const errors: string[] = [];
   const s = (k: string) => (typeof input[k] === 'string' ? (input[k] as string).trim() : '');

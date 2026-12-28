@@ -266,6 +266,7 @@
     if (!s.new_product) s.new_product = {};
     if (!s.draft) s.draft = { answer: '', drafting_table: '' };
     if (!s.repo_creation) s.repo_creation = { who: '' };
+    if (!s.thanos) s.thanos = { deploys: '' };
     // The answer and the drafting table go together; either one without the other is not answered (as the server reads it).
     if (DRAFT_ANSWERS.indexOf(s.draft.answer) < 0 || !s.draft.drafting_table) s.draft = { answer: '', drafting_table: '' };
     var n = s.new_product;
@@ -293,7 +294,7 @@
 
   // The questions the chat asks: only what the fleet can't decide.
   function fleetQuestions() {
-    return ['company', 'cloud', 'region', 'org', 'repoCreators', 'boardTool', 'draftingTable'];
+    return ['company', 'cloud', 'region', 'org', 'repoCreators', 'boardTool', 'draftingTable', 'thanos'];
   }
   // The fleet defaults, shown under Advanced options in the recap and never asked unless the admin picks Change.
   function advancedQuestions() {
@@ -508,6 +509,11 @@
   FLEET.repoCreators = pickQuestion('repoCreators', 'repo_creation.who', 'Who at your company may create product repos? The same answer decides who may have an existing repo\'s default branch protected.', function () {
     return Object.keys(REPO_CREATORS).map(function (k) { return { label: REPO_CREATORS[k], value: k }; });
   }, { keepLabel: function (v) { return REPO_CREATORS[v]; } });
+  // The approval for everything Thanos creates and deploys. The fleet suggests no answer (docs/thanos-environments.md section 3).
+  var THANOS_DEPLOYS = { yes: 'Yes, Thanos may create and deploy', no: 'No, Thanos creates and deploys nothing' };
+  FLEET.thanos = pickQuestion('thanos', 'thanos.deploys', 'Let Thanos create and deploy? Yes is your approval for him to create cloud infrastructure, deploy, and create or recreate the CI/CD job, in the environment recorded for each product, without asking again. That costs money in your cloud. A product whose own deploys are off is left alone. With no, he can still read, plan, and remove an environment when a person asks.', function () {
+    return Object.keys(THANOS_DEPLOYS).map(function (k) { return { label: THANOS_DEPLOYS[k], value: k }; });
+  }, { keepLabel: function (v) { return THANOS_DEPLOYS[v]; } });
   FLEET.boardTool = pickQuestion('boardTool', 'new_product.backlog_tool', 'Where does a new product\'s backlog live?', function () {
     return [{ label: 'GitHub Projects', value: 'github' }, { label: 'Jira', value: 'jira' }];
   }, { keepLabel: function (v) { return v === 'jira' ? 'Jira' : 'GitHub Projects'; } });
@@ -638,7 +644,7 @@
 
   var FLEET_LABELS = {
     company: 'Company name', cloud: 'Cloud', region: 'Cloud region', org: 'GitHub organization', repoCreators: 'Who may create product repos', boardTool: 'Backlog',
-    draftingTable: 'DRAFT drafting table',
+    draftingTable: 'DRAFT drafting table', thanos: 'Let Thanos create and deploy',
     environment: 'Environment', repoRule: 'Repo names', visibility: 'Repo visibility', template: 'New repos', branch: 'Base branch',
     checks: 'Required checks', boardTitle: 'Board names', boardColumns: 'Board columns',
     boardCopy: 'Copy columns and fields from an existing board (optional)', jiraKey: 'Jira project keys',
@@ -656,6 +662,12 @@
         // Who answered belongs to the saved answer, not to one changed since.
         var was = (ctx.settings && ctx.settings.repo_creation) || {};
         return REPO_CREATORS[rc.who] + (was.who === rc.who && was.answered_by ? ' (answered by ' + was.answered_by + ' on ' + String(was.answered_at).slice(0, 10) + ')' : '');
+      }
+      case 'thanos': {
+        var th = f.thanos;
+        if (!THANOS_DEPLOYS[th.deploys]) return '(not answered: Thanos creates and deploys nothing)';
+        var before = (ctx.settings && ctx.settings.thanos) || {};
+        return THANOS_DEPLOYS[th.deploys] + (before.deploys === th.deploys && before.answered_by ? ' (answered by ' + before.answered_by + ' on ' + String(before.answered_at).slice(0, 10) + ')' : '');
       }
       case 'boardTool': return n.backlog_tool === 'jira' ? 'Jira' : (n.backlog_tool ? 'GitHub Projects' : '(not set)');
       case 'draftingTable': return f.draft.drafting_table
@@ -683,13 +695,18 @@
     changing = false;
     openAdvanced = false;
     if (first === 'missing' && f.draft.drafting_table) {
-      say('One question about the fleet has no answer yet. Everything else is saved.');
+      var open = [];
+      if (!f.repo_creation.who) open.push('repoCreators');
+      if (!f.thanos.deploys) open.push('thanos');
+      say(open.length > 1 ? 'Two questions about the fleet have no answer yet. Everything else is saved.' : 'One question about the fleet has no answer yet. Everything else is saved.');
+      // The recap asks the next one that is open.
       changing = true;
-      return askFleet('repoCreators');
+      return askFleet(open[0] || 'repoCreators');
     }
     if (first === 'missing') {
       // Everything else is saved; only the drafting table is missing (DRAFT is required).
       say('DRAFT is required, and the fleet configuration has no drafting table yet. Everything else is saved.');
+      changing = true;
       return askFleet('draftingTable');
     }
     say('Let\'s set up the fleet configuration. I only ask what the fleet can\'t decide; you can change its defaults at the end.');
@@ -726,12 +743,16 @@
     }
     // DRAFT is required: a recap with no drafting table (such as a session kept from before) asks for it first.
     if (!f.draft.drafting_table) {
-      changing = false;
+      changing = true;
       return askFleet('draftingTable');
     }
     if (!f.repo_creation.who) {
       changing = true;
       return askFleet('repoCreators');
+    }
+    if (!f.thanos.deploys) {
+      changing = true;
+      return askFleet('thanos');
     }
     step = 'fleet:recap';
     progress('fleet');
@@ -775,6 +796,7 @@
       await refreshContext();
       paintBrand(ctx.company);
       say('Saved the fleet configuration.');
+      (r.body.notices || []).forEach(function (n) { say(n, { cls: 'warn' }); });
       return showReadiness();
     }
     if (btn) { btn.disabled = false; btn.textContent = 'Save fleet configuration'; }
@@ -1639,7 +1661,7 @@
       { label: 'A service account key file named by an environment variable prefix', form: 'env', field: 'Environment variable prefix', prefix: 'env:', check: function (v) { return /^[A-Za-z0-9_./:@-]+$/.test(v) ? '' : 'Just the prefix, like THANOS.'; } },
     ],
   };
-  var ENV_LABELS = { source: 'Cloud, region and environment', cloud: 'Cloud', region: 'Region', environment: 'Environment name', account: 'Account or project', credential: 'Credential reference', access: 'Who may reach it' };
+  var ENV_LABELS = { source: 'Cloud, region and environment', cloud: 'Cloud', region: 'Region', environment: 'Environment name', account: 'Account or project', credential: 'Credential reference', access: 'Who may reach it', data: 'Data protection' };
 
   function fleetDefault() {
     var c = (ctx.settings && ctx.settings.cloud) || {};
@@ -1664,7 +1686,7 @@
   }
   function envNext(after) {
     if (ev.changing) { ev.changing = false; return envAsk('recap'); }
-    var order = ev.source === 'default' ? ['start', 'account', 'credential', 'access', 'recap'] : ['start', 'cloud', 'region', 'environment', 'account', 'credential', 'access', 'recap'];
+    var order = ev.source === 'default' ? ['start', 'account', 'credential', 'access', 'data', 'recap'] : ['start', 'cloud', 'region', 'environment', 'account', 'credential', 'access', 'data', 'recap'];
     if (ev.cloud !== 'aws') order = order.filter(function (q) { return q !== 'access'; });
     var i = order.indexOf(after);
     envAsk(order[i + 1] || 'recap');
@@ -1770,8 +1792,20 @@
       },
       go: function (v) { ev.allowedFrom = addressList(v); envNext('access'); } });
   };
+  var DATA_PROTECTION = { yes: 'Yes, protect the data', no: 'No, it can be removed with its data' };
+  function dataAnswer() { return ev.protectData === true ? 'yes' : ev.protectData === false ? 'no' : ''; }
+  ENV.data = function () {
+    say('Should the database of ' + ev.name + ' be protected from loss? Protected means it cannot be deleted until a person asks for that and Thanos turns the protection off first, and its backups are kept for 14 days.');
+    say('Protected or not, pull requests deployed to this environment run against this database, so their code can change or delete what is in it. Keep data you cannot lose somewhere else.', { cls: 'warn' });
+    var cur = dataAnswer();
+    var list = keepButton(cur, DATA_PROTECTION[cur], function () { envNext('data'); });
+    Object.keys(DATA_PROTECTION).forEach(function (k) {
+      if (k !== cur) list.push({ label: DATA_PROTECTION[k], value: k, go: function () { ev.protectData = k === 'yes'; envNext('data'); } });
+    });
+    chips(list);
+  };
   function envQuestions() {
-    return (ev.source === 'default' ? ['source', 'account', 'credential'] : ['source', 'cloud', 'region', 'environment', 'account', 'credential']).concat(ev.cloud === 'aws' ? ['access'] : []);
+    return (ev.source === 'default' ? ['source', 'account', 'credential'] : ['source', 'cloud', 'region', 'environment', 'account', 'credential']).concat(ev.cloud === 'aws' ? ['access'] : [], ['data']);
   }
   function envValue(k) {
     switch (k) {
@@ -1781,6 +1815,7 @@
       case 'environment': return ev.environment || '(not set)';
       case 'account': return ev.account || '(not set)';
       case 'credential': return ev.credentialRef || '(not set)';
+      case 'data': return DATA_PROTECTION[dataAnswer()] || '(not answered: not protected)';
       case 'access': return (ev.allowedFrom || []).join(', ') || '(not set: Thanos will not create it)';
     }
     return '';
@@ -1821,13 +1856,15 @@
     busy = true;
     var btn = e && e.currentTarget;
     if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
-    var r = await api('PUT', '/portal-api/thanos-environments/' + encodeURIComponent(ev.product),
-      { cloud: ev.cloud, account: ev.account, region: ev.region, environment: ev.environment, credentialRef: ev.credentialRef, allowedFrom: ev.cloud === 'aws' ? ev.allowedFrom || [] : [] });
+    var body = { cloud: ev.cloud, account: ev.account, region: ev.region, environment: ev.environment, credentialRef: ev.credentialRef, allowedFrom: ev.cloud === 'aws' ? ev.allowedFrom || [] : [] };
+    if (dataAnswer()) body.protectData = ev.protectData;
+    var r = await api('PUT', '/portal-api/thanos-environments/' + encodeURIComponent(ev.product), body);
     busy = false;
     if (r.status === 200) {
       var s = (r.body && r.body.saved && r.body.saved.environment) || {};
       say('Saved. Thanos will use ' + CLOUD_NAMES[s.cloud] + ' ' + s.account + ' / ' + s.region + ' / environment ' + s.environment + ' for ' + ev.name + ', with credential reference ' + s.credentialRef + '. The readiness list now checks whether that credential reaches the cloud.');
       if (r.body.saved.needs) say('One thing is left before Thanos can create it: ' + r.body.saved.needs, { cls: 'warn' });
+      if (!ctx.settings || !ctx.settings.thanos || ctx.settings.thanos.deploys !== 'yes') say('Thanos creates and deploys nothing yet: "Let Thanos create and deploy" is not turned on in fleet setup.', { cls: 'warn', links: [{ label: 'Open fleet setup', url: FLEET_PAGE }] });
       endEnv();
       return;
     }
@@ -1844,7 +1881,7 @@
     ev = { product: productId, name: name || productId, q: 'start', source: '', cloud: '', region: '', environment: '', account: '', credentialRef: '', changing: false };
     if (cur && cur.recorded && cur.environment) {
       var c = cur.environment;
-      ev.cloud = c.cloud; ev.region = c.region; ev.environment = c.environment; ev.account = c.account; ev.credentialRef = c.credentialRef; ev.credentialCloud = c.cloud; ev.allowedFrom = c.allowedFrom || []; ev.source = 'choose';
+      ev.cloud = c.cloud; ev.region = c.region; ev.environment = c.environment; ev.account = c.account; ev.credentialRef = c.credentialRef; ev.credentialCloud = c.cloud; ev.allowedFrom = c.allowedFrom || []; ev.protectData = c.protectData; ev.source = 'choose';
       say('An environment is already recorded for ' + ev.name + ': ' + CLOUD_NAMES[c.cloud] + ' ' + c.account + ' / ' + c.region + ' / environment ' + c.environment + ', credential reference ' + c.credentialRef + '.');
       if (cur.needs) return envAsk('access');
     } else if (prefillFromGuidelines && fleetDefault()) {
@@ -1852,7 +1889,7 @@
       // credential reference are not in them, so those are the questions left.
       var d = fleetDefault();
       ev.source = 'default'; ev.cloud = d.target; ev.region = d.region; ev.environment = d.environment;
-      say('Cloud, region and environment for ' + ev.name + ' come from the saved new-product guidelines: ' + CLOUD_NAMES[d.target] + ' / ' + d.region + ' / ' + d.environment + '. ' + (d.target === 'aws' ? 'Three questions are left: the cloud account, the credential reference and who may reach it.' : 'Two questions are left: the cloud account and the credential reference.'));
+      say('Cloud, region and environment for ' + ev.name + ' come from the saved new-product guidelines: ' + CLOUD_NAMES[d.target] + ' / ' + d.region + ' / ' + d.environment + '. ' + (d.target === 'aws' ? 'Four questions are left: the cloud account, the credential reference, who may reach it and whether its data is protected.' : 'Three questions are left: the cloud account, the credential reference and whether its data is protected.'));
       return envAsk('account');
     }
     envAsk('start');

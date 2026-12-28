@@ -8,9 +8,10 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, statS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { switchedOn } from './switched-on.ts';
 
 const cli = join(import.meta.dirname, '..', 'cli.ts');
-const tmp = () => mkdtempSync(join(tmpdir(), 'thanos-keymaster-'));
+const tmp = () => { const dir = mkdtempSync(join(tmpdir(), 'thanos-keymaster-')); switchedOn(join(dir, 'state'), ['pantry-list', 'pantry-gcp']); return dir; };
 
 // Fake values, not real credentials, and not shaped like a known secret format.
 const AWS_ID = 'fakekeyid-for-thanos';

@@ -15,11 +15,13 @@ outputs:
 errors: [target_unknown, health_check_failed]
 side_effects: [deploys to the declared target; records a deploy result]
 steps:
-  - "Enabling Thanos in fleet setup is the approval to create infrastructure, deploy, and create or recreate the CI/CD job. Never ask for another one and never wait for one. On aws and gcp pass --allow-real-cloud to those commands yourself. It is a guard against a mistyped command, not a permission"
-  - "A fleet admin enables Thanos for a product by recording its environment and credential reference in setup. Without that record create and deploy nothing for the product, and never record one yourself"
+  - "The fleet admin's setting 'Let Thanos create and deploy' is the approval to create infrastructure, deploy, and create or recreate the CI/CD job. Never ask for another one and never wait for one. On aws and gcp pass --allow-real-cloud to those commands yourself. It is a guard against a mistyped command, not a permission"
+  - "When a command refuses because that setting is off or not answered, or because deploys are off for the product, stop, report what it says, and go on with other work. Never edit the setting's file and never look for another way to create or deploy"
+  - "A fleet admin records each product's environment and credential reference in setup. Without that record create and deploy nothing for the product, and never record one yourself"
+  - "After the setting changed for a product with a CI/CD job, copy it to the job (node thanos/cli.ts switch push --product <product>), also when it was turned off"
   - "When the company's own pipeline holds a deploy, report that state and go on with other work"
   - For a product with an environment record, use the thanos/ commands (docs/thanos-environments.md), not hand-written AWS calls, so names, owners and records stay right.
   - On AWS the app accepts only the addresses recorded with env set --allow-from. When apply refuses because there are none, ask a person which addresses; never record a wide range to get past it.
-  - "Destroy an environment, or turn its data protection off (apply --allow-delete), only when a person asked for that environment to be removed. Enabling Thanos does not cover that"
+  - "Destroy an environment, or turn its data protection off (apply --allow-delete), only when a person asked for that environment to be removed. The setting does not cover that, and it works while the setting is off"
   - Pull requests take turns in the one test environment. Deploy a pull request with node thanos/cli.ts deploy --pr <n> --take-turn. When Tessa has reported on that version, pass or fail, release it (node thanos/cli.ts turn release --product <product> --pr <n> --sha <sha>). Never use --ignore-turn unless a person asks for it.
   - If node thanos/cli.ts cicd --product <product> --status reports the CI/CD job as outdated, run cicd --create again.

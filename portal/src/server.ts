@@ -90,6 +90,7 @@ import { FactoryGitHubApps } from './github/factory-installations.ts';
 import { assertNoSecrets } from './secrets/detect.ts';
 import { type AdminSettingsStore, FileAdminSettingsStore, InMemoryAdminSettingsStore } from './admin/store.ts';
 import { MemoryFleetSettingsStore, type FleetSettingsStore } from './setup/settings.ts';
+import { ThanosSwitches, ThanosSwitchNotWrittenError } from './setup/thanos-switch.ts';
 import { fillSettings, repoCreationRefusal, withFleetDefaults, withoutFleetDefaults } from './admin/schema.ts';
 import { configuredAppsText, fleetReadiness, orgAccessNotChecked, setupChoices, type ReadinessItem } from './setup/guided.ts';
 import { FactoryReadiness } from './setup/factory-readiness.ts';
@@ -102,6 +103,7 @@ import {
 } from './setup/thanos-env.ts';
 import type { EnvironmentRecord } from '../../thanos/src/record.ts';
 import type { CredentialCheck } from '../../thanos/src/provision.ts';
+import type { Exec } from '../../thanos/src/exec.ts';
 import { type KnownPeopleStore, FileKnownPeopleStore, InMemoryKnownPeopleStore } from './setup/known-people.ts';
 import { knownFactoryIdentities, unknownTeamIds, unknownTeamIdsMessage } from './setup/team-identities.ts';
 import { beforeRepair, repairedLeads, unknownStoredIds } from './setup/team-repair.ts';
@@ -196,6 +198,8 @@ export interface PortalDeps {
   fleetStateDir?: string;
   /** Credential check used by the readiness list. Default: Thanos's check against the cloud. Tests inject one. */
   thanosCredentialCheck?: (env: EnvironmentRecord) => Promise<CredentialCheck>;
+  /** Runs the cloud command line that copies Thanos's setting to a CI/CD job. Tests inject one. */
+  thanosExec?: Exec;
   /** Optional start-check modules. Empty means the start check allows a sized request. */
   startCheckModules?: StartCheckModule[];
   /** Per-product deploy freeze. Defaults to an in-memory store with no product frozen. */
@@ -1025,6 +1029,10 @@ export function createPortal(deps: PortalDeps) {
   const archieRevisions = deps.archieRevisions ?? new ArchieRevisionStore();
   const settings = deps.settings ?? new MemoryFleetSettingsStore();
   const adminStore = deps.adminSettings ?? new InMemoryAdminSettingsStore();
+  const stateDir = deps.fleetStateDir ?? fleetStateDir();
+  const thanosSwitches = new ThanosSwitches(stateDir, adminStore, deps.configs, deps.thanosExec);
+  // An install from before the setting, and settings changed while the portal was stopped.
+  void thanosSwitches.write().catch((err: Error) => console.error(`Thanos's setting: ${err.message}`));
   const knownPeople = deps.knownPeople ?? new InMemoryKnownPeopleStore();
   const fetchFn = deps.fetch ?? globalThis.fetch;
   const startCheckModules = deps.startCheckModules ?? [];
@@ -1286,7 +1294,6 @@ export function createPortal(deps: PortalDeps) {
       }
       // The grooming command-line tool may be changing the approvals. Waiting for it here leaves other requests answered.
       if (req.method !== 'GET' && /^\/api\/products\/:product\/(items|grooming)/.test(rule.path)) await approvals.whenUnlocked(3_000);
-  const stateDir = deps.fleetStateDir ?? fleetStateDir();
   // Readiness list with Thanos and Tessa from the real checks (#108, #111).
   // Readiness of the fleet agents and Chuck Finley from the factory, on a portal pointed at a factory
   // (docs/guided-setup.md, "Readiness checks the fleet agents and Chuck Finley from the factory").
@@ -1637,7 +1644,9 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           if (req.method === 'PUT') {
             try {
               const saved = await adminStore.put(withoutFleetDefaults(await jsonBody(req)), session.principal);
-              return send(res, 200, { settings: withFleetDefaults(saved), readiness: await readinessFor(withFleetDefaults(saved), session) });
+              await thanosSwitches.write();
+              const notices = await thanosSwitches.copyToJobs();
+              return send(res, 200, { settings: withFleetDefaults(saved), readiness: await readinessFor(withFleetDefaults(saved), session), ...(notices.length ? { notices } : {}) });
             } catch (err) {
               const e = err as { code?: string; errors?: string[]; message?: string };
               if (e.code === 'settings_invalid' || e.code === 'secret_rejected') {
@@ -1704,6 +1713,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
               return send(res, 400, { error: 'environment_invalid', errors: ['the request body must be JSON'] });
             }
             const out = await saveProductEnvironment(stateDir, productId, bodyJson);
+            if (out.status === 200) await thanosSwitches.write(productId);
             return send(res, out.status, out.body);
           }
           return send(res, 405, { error: 'method_not_allowed' });
@@ -2225,7 +2235,9 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (req.method === 'GET') return send(res, 200, settings);
         if (req.method === 'PUT') {
           const saved = await adminStore.put(withoutFleetDefaults(await jsonBody(req)), session.principal);
-          return send(res, 200, saved);
+          await thanosSwitches.write();
+          const notices = await thanosSwitches.copyToJobs();
+          return send(res, 200, { ...saved, ...(notices.length ? { notices } : {}) });
         }
         return send(res, 404, { error: 'not_found' });
       }
@@ -2972,7 +2984,9 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (!mayManageTeam(session.principal))
           return send(res, 403, { error: 'forbidden', errors: ['only the product owner or the recorded owner of this product may change the product config'] });
         const v = await deps.configs.put(id, (await body(req)) as ConfigOverrides, session.principal);
-        return send(res, 200, { productId: id, version: v.version });
+        await thanosSwitches.write(id);
+        const notices = await thanosSwitches.copyToJobs(id);
+        return send(res, 200, { productId: id, version: v.version, ...(notices.length ? { notices } : {}) });
       }
       if (req.method === 'POST' && parts[3] === 'review-rounds') {
         const payload = (await body(req)) as { bytes?: number; lines?: number; files?: string[]; round?: number };
@@ -3018,6 +3032,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       return send(res, 404, { error: 'not_found' });
     } catch (err) {
       if (err instanceof AccessLayerError) return send(res, err.status, errorBody(err));
+      if (err instanceof ThanosSwitchNotWrittenError) return send(res, 500, { error: err.code, errors: err.errors });
       if (err instanceof RequestBodyError) return send(res, 400, { error: 'invalid_json', errors: [err.message] });
       if (err instanceof RequestBodyNotObjectError) return send(res, 400, { error: 'body_not_object', errors: [err.message] });
       if (err instanceof RequestBodyTooDeepError) return send(res, 400, { error: 'body_too_deep', errors: [err.message] });

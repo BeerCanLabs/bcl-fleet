@@ -76,8 +76,8 @@ Reference implementation of the round: `skills/review/` and `skills/tally/`.
    - Contradiction: a kept finding that asks for the opposite of the last round's change, for the same file and rule,
      becomes an open question with its safe placeholder. It is not a send-back and is not counted as one, and neither
      is a later finding on a question that is already open (`process/review-loop.md`). Pull requests only, not epics.
-   - Late blocker: counted as a kept blocker without a vote, so it sends the pull request back, or closes it at the round
-     limit (`process/severity-rubric.md`, "A blocker found late").
+   - Late blocker: counted as a kept blocker without a vote, so it sends the pull request back. At the round limit it is on the
+     pass 2 ballot, also when no juror found anything else, and closes the pull request only when the vote keeps it (`process/severity-rubric.md`, "A blocker found late").
    - Incomplete panel: `review-error`, no approval and no send-back.
 9. **Later rounds.** Round 2 and later give jurors the previous kept findings and a list of the lines changed since the
    previously reviewed head, and ask them to review only those. A new finding on an unchanged line is refused unless it is a kept finding still not
@@ -102,7 +102,7 @@ The round report is Markdown for people plus one machine-readable marker the mer
   "jurors":[{"id":"juror-1","pass":1,"status":"ok|timeout|invalid|replaced"}],
   "voters":[{"id":"voter-1","pass":2,"status":"ok"}],
   "kept":[{"id":"m1","severity":"bug","raised_by":["juror-1","juror-3"],"kept_by":["voter-1","voter-2"]}],
-  "notes":1,"late_blockers":0,"late_blocker_ids":[],"send_backs":1} -->
+  "notes":1,"late_blockers":0,"late_blocker_ids":[],"dropped_late_blocker_ids":[],"send_backs":1} -->
 ```
 
 **One record, on the last line.** The comment holds exactly one fleet record, alone on its last line, and it names
@@ -126,7 +126,8 @@ current head, when that approval does not carry the one record described above, 
 request, when Rev posted another verdict for the same head later, or when a required check is not green.
 It also holds (`late_blocker_to_fix`) when a record Rev posted for the current head names a late blocker, unless a person
 accepted it before the approval. It reads that comment, and whether the person may write to the repo, from GitHub, and
-takes no one's word for it. A late blocker of an earlier head holds nothing: the approved head was reviewed since.
+takes no one's word for it. A late blocker of an earlier head holds nothing: the approved head was reviewed since. Neither does one that Rev's record
+for this head lists in `dropped_late_blocker_ids`: the jury voted on it at the round limit and did not keep it.
 When a person has accepted every late blocker of a head that was sent back for nothing else, it answers
 `late_blocker_accepted` with their ids. Flo hands the pull request to Rev again with those ids, and Rev counts the same round
 once more. Nobody has to ask for that, and no step waits for an acceptance.

@@ -8,9 +8,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync, spawn, type ChildProcess } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
+import { switchedOn } from './switched-on.ts';
 
 const cli = join(import.meta.dirname, '..', 'cli.ts');
-const tmp = () => mkdtempSync(join(tmpdir(), 'thanos-plan-tf-'));
+const tmp = () => switchedOn(mkdtempSync(join(tmpdir(), 'thanos-plan-tf-')));
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const PEM = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
 const MINTED = 'minted-fake-access-token-from-local-stub-5T';

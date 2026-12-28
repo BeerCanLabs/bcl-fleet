@@ -2112,6 +2112,105 @@
    }
   },
   {
+   "name": "at the round limit the jury did not keep the late blocker of this head",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/issues/7/comments?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]",
+       "type": "Bot"
+      },
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":2,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z"
+     }
+    ],
+    "/repos/example/widget/pulls/7/reviews?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]"
+      },
+      "state": "APPROVED",
+      "commit_id": "1111111111111111111111111111111111111111",
+      "submitted_at": "2026-01-02T00:00:00Z",
+      "body": "ok\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":4,\"outcome\":\"approve\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":0,\"late_blocker_ids\":[],\"dropped_late_blocker_ids\":[\"aa\"]} -->"
+     }
+    ]
+   },
+   "expect": {
+    "merge": true,
+    "reason": "jury_approval",
+    "head_sha": "1111111111111111111111111111111111111111",
+    "approved_by": "example-rev[bot]"
+   }
+  },
+  {
+   "name": "a vote about another late blocker does not clear this one",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/issues/7/comments?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]",
+       "type": "Bot"
+      },
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":2,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z"
+     }
+    ],
+    "/repos/example/widget/pulls/7/reviews?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]"
+      },
+      "state": "APPROVED",
+      "commit_id": "1111111111111111111111111111111111111111",
+      "submitted_at": "2026-01-02T00:00:00Z",
+      "body": "ok\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":4,\"outcome\":\"approve\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":0,\"late_blocker_ids\":[],\"dropped_late_blocker_ids\":[\"bb\"]} -->"
+     }
+    ]
+   },
+   "expect": {
+    "merge": false,
+    "reason": "late_blocker_to_fix"
+   }
+  },
+  {
+   "name": "somebody else's record of a vote clears nothing",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/issues/7/comments?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]",
+       "type": "Bot"
+      },
+      "body": "## Round 2 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":2,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":1,\"late_blocker_ids\":[\"aa\"]} -->",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z"
+     },
+     {
+      "user": {
+       "login": "sam",
+       "type": "User"
+      },
+      "body": "x\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":4,\"outcome\":\"approve\",\"kind\":\"tally\",\"kept\":[],\"late_blockers\":0,\"late_blocker_ids\":[],\"dropped_late_blocker_ids\":[\"aa\"]} -->",
+      "created_at": "2026-01-01T12:00:00Z",
+      "updated_at": "2026-01-01T12:00:00Z"
+     }
+    ]
+   },
+   "expect": {
+    "merge": false,
+    "reason": "late_blocker_to_fix"
+   }
+  },
+  {
    "name": "an approval that still counts an open late blocker holds",
    "repo": "example/widget",
    "pr": 7,

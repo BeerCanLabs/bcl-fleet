@@ -14,12 +14,13 @@ import { validateEnvironment, writeEnvironment, writeInfra, type EnvironmentReco
 import { pushVerifiedImage, readBuild, verifyBuild } from '../src/handoff.ts';
 import { packTool } from '../src/tool.ts';
 import { run, type Exec } from '../src/exec.ts';
+import { switchedOn } from './switched-on.ts';
 
 const SHA = '1'.repeat(40);
 const DIGEST = 'sha256:' + '9'.repeat(64);
 const BUILD_ID = 'arn:aws:codebuild:us-east-1:123456789012:build/bcl-notes-test-build:0a1b2c3d-0000-4000-8000-000000000001';
 const LOCATION = 'arn:aws:s3:::bcl-notes-test-fleet-state/untrusted-builds/0a1b2c3d-0000-4000-8000-000000000001/image.zip';
-const tmp = () => mkdtempSync(join(tmpdir(), 'thanos-handoff-'));
+const tmp = () => switchedOn(mkdtempSync(join(tmpdir(), 'thanos-handoff-')));
 const env = validateEnvironment({ product: 'notes', cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'test', credentialRef: 'aws-default' }).record as EnvironmentRecord;
 const want = { project: 'bcl-notes-test-build', repo: 'example-org/notes', branch: 'main' };
 const good = {
@@ -114,7 +115,7 @@ esac
 `);
   writeFileSync(join(bin, 'crane'), `#!/bin/bash\necho "$3@${DIGEST}"\n`);
   for (const f of ['aws', 'crane']) chmodSync(join(bin, f), 0o755);
-  const state = join(dir, 'state');
+  const state = switchedOn(join(dir, 'state'));
   // The record names a credential that only exists where Thanos runs; the job uses its own identity.
   await writeEnvironment(state, { ...env, credentialRef: 'keymaster:thanos/aws-role' });
   await writeInfra(state, { product: 'notes', environment: 'test', cloud: 'aws', stack: 'database-website', resources: [{ kind: 'x', name: 'y' }], appliedAt: new Date().toISOString() });

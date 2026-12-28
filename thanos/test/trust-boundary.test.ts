@@ -17,9 +17,10 @@ import { findSecretKinds, scrub } from '../src/secrets.ts';
 import { awsTemplate } from '../templates/aws.ts';
 import type { Exec, ExecResult } from '../src/exec.ts';
 import { cpuTime } from './cpu-time.ts';
+import { switchedOn } from './switched-on.ts';
 
 const SHA = 'e'.repeat(40);
-const tmp = () => mkdtempSync(join(tmpdir(), 'thanos-trust-'));
+const tmp = () => switchedOn(mkdtempSync(join(tmpdir(), 'thanos-trust-')));
 export function envOf(input: Record<string, unknown>): EnvironmentRecord {
   const { record, errors } = validateEnvironment(input);
   assert.deepEqual(errors, []);

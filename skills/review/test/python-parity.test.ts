@@ -154,10 +154,11 @@ test('800 random rounds: the Python tally gives the merge, the outcome and the r
     ];
     // Line 300 is outside every round's range too, so a blocker there is a late one.
     const late = () => ({ id: 'late', severity: 'blocker' as const, file: pick(['a.ts', 'b.ts']), line: 300, finding: pick(texts), ...maybe('rule', ['auth.health', 'tally']), ...maybe('change', ['require-auth', 'allow', 'deny']), ...maybe('safe_placeholder', ['closed for now']) });
-    const priorLate = () => ({ ...late(), head_sha: pick([SANDBOX_SHA_1, SANDBOX_SHA_1, '2'.repeat(40)]) });
+    const priorLate = () => ({ ...late(), head_sha: pick([SANDBOX_SHA_1, SANDBOX_SHA_1, '2'.repeat(40)]), ...(chance(0.2) ? { dropped: true as const } : {}) });
     const lates = [1, 2, 3].map(() => (round > 1 && chance(0.2) ? [late()] : []));
     const prior_late_blockers = round > 1 && chance(0.3) ? [priorLate(), priorLate()] : [];
     const accepted_late_blockers = chance(0.5) ? [...lates.flat(), ...prior_late_blockers].filter(() => chance(0.8)).map(lateId) : [];
+    let seen: unknown[] | undefined;
     const ballots: Array<{ voter: string; votes: Array<{ finding_id: string; vote: string }> }> = [];
     const result = await runRound({
       repo: 'a/b', pr: 7, head_sha: SANDBOX_SHA_1, round, prior_send_backs: prior, config: DEFAULT_REVIEW_CONFIG, config_version: 4,
@@ -167,6 +168,7 @@ test('800 random rounds: the Python tally gives the merge, the outcome and the r
       models: ['m1', 'm2', 'm3', 'm4'],
       review: async (task) => { const i = Number(task.juror.at(-1)) - 1; return [...replies[i]!, ...lates[i]!]; },
       vote: async (task) => {
+        seen = task.merged;
         const votes = task.merged.map((m) => ({ finding_id: m.id, vote: pick(['keep', 'keep', 'drop']) }));
         ballots.push({ voter: task.voter, votes });
         return votes;
@@ -175,8 +177,8 @@ test('800 random rounds: the Python tally gives the merge, the outcome and the r
     const reviews = replies.map((findings, i) => ({ juror: `juror-${i + 1}`, findings, late_blockers: lates[i] }));
     calls.push({ tool: 'tally_votes', arguments: { pr: 7, head_sha: SANDBOX_SHA_1, round, config_version: 4, prior_send_backs: prior, reviews, ballots, previous_kept, prior_open_questions, prior_late_blockers, accepted_late_blockers } });
     want.push({ outcome: result.outcome, kind: result.kind, send_backs: result.send_backs, late_blockers: plain(result.late_blockers), report: result.report });
-    calls.push({ tool: 'tally_merge_reviews', arguments: { reviews } });
-    want.push({ voter_list: plain(mergeReviews(result.record.reviews).voter_list) });
+    calls.push({ tool: 'tally_merge_reviews', arguments: { reviews, head_sha: SANDBOX_SHA_1, prior_send_backs: prior, prior_late_blockers, accepted_late_blockers } });
+    want.push({ voter_list: plain(seen ?? mergeReviews(result.record.reviews).voter_list) });
   }
   const got = python(skillDir('tally'), 'tally', calls);
   got.forEach((g, i) => {
@@ -186,7 +188,7 @@ test('800 random rounds: the Python tally gives the merge, the outcome and the r
   const outcomes = new Set(want.map((w) => w.outcome).filter(Boolean));
   const reports = want.map((w) => String(w.report)).join('\n');
   for (const why of ['owner-decision', 'contradiction', 'already-open']) assert.ok(reports.includes(`owner (${why})`), `the rounds cover ${why}`);
-  for (const shown of ['### Open questions from earlier rounds', '(open) juror-', '(open) an earlier round', '(accepted) ']) assert.ok(reports.includes(shown), `the rounds cover ${shown}`);
+  for (const shown of ['### Open questions from earlier rounds', '(open) juror-', '(open) an earlier round', '(accepted) ', '(not kept by the vote) ']) assert.ok(reports.includes(shown), `the rounds cover ${shown}`);
   assert.deepEqual([...outcomes].sort(), ['approve', 'close_rethink', 'send_back'], 'the rounds cover every outcome');
 });
 

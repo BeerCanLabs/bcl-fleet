@@ -6,10 +6,10 @@ import { join } from 'node:path';
 import { ChangeQueue, writeDataFile } from '../data-folder-write.ts';
 import { checkedSettings, EMPTY_SETTINGS, fillSettings, type FleetAdminSettings } from './schema.ts';
 
-/** A write that leaves out the DRAFT answer or who may create repos keeps the saved one, so older clients do not erase it. */
+/** A write that leaves out the DRAFT answer, who may create repos or whether Thanos may deploy keeps the saved one, so older clients do not erase it. */
 function keepAnswers(input: unknown, current: FleetAdminSettings): unknown {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
-  return { draft: { ...current.draft }, repo_creation: { ...current.repo_creation }, ...(input as Record<string, unknown>) };
+  return { draft: { ...current.draft }, repo_creation: { ...current.repo_creation }, thanos: { ...current.thanos }, ...(input as Record<string, unknown>) };
 }
 
 /** Who answered and when come from the portal: an unchanged answer keeps its record, whatever the request says. */
@@ -17,7 +17,10 @@ function stamped(clean: FleetAdminSettings, current: FleetAdminSettings, by: str
   const who = clean.repo_creation.who;
   const repo_creation = !who ? { who: '', answered_by: '', answered_at: '' }
     : who === current.repo_creation.who ? { ...current.repo_creation } : { who, answered_by: by, answered_at: at };
-  return { ...clean, repo_creation };
+  const deploys = clean.thanos.deploys;
+  const thanos = !deploys ? { deploys: '', answered_by: '', answered_at: '' }
+    : deploys === current.thanos.deploys ? { ...current.thanos } : { deploys, answered_by: by, answered_at: at };
+  return { ...clean, repo_creation, thanos };
 }
 
 export interface AdminSettingsRecord extends FleetAdminSettings {

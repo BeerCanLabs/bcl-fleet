@@ -9,6 +9,7 @@ import { localApply, localAssertOwner, localDestroy, localPlan, LOCAL_RESOURCES 
 import { assertOwner, readBucket, readRunService, readStack, type Cli, type Owner } from './ownership.ts';
 import { clearRecords, earlierNames, inboundProblem, namesOf, readEnvironment, readInfra, withNames, writeInfra, type EnvironmentRecord, type InfraRecord, type InfraStatus, type ResourceNames } from './record.ts';
 import { scrub } from './secrets.ts';
+import { assertMayCreate } from './switch.ts';
 import { awsPlannedResources, awsTemplate } from '../templates/aws.ts';
 import { gcpBackend, gcpPlannedResources, gcpTerraform } from '../templates/gcp.ts';
 
@@ -281,6 +282,8 @@ async function clearFailedCreate(aws: Cli, name: string): Promise<void> {
 
 export async function apply(stateDir: string, env: EnvironmentRecord, opts: { allowRealCloud?: boolean; allowDelete?: boolean } = {}, exec: Exec = run): Promise<InfraRecord> {
   if (env.cloud !== 'local' && !opts.allowRealCloud) throw new RealCloudRefused(`refusing to create real ${env.cloud.toUpperCase()} resources without --allow-real-cloud (real databases and hosting cost money while they exist)`);
+  // Turning data protection off belongs to a destroy a person asked for, which works while Thanos is off.
+  if (!(opts.allowDelete && await readInfra(stateDir, env.product, env.environment))) await assertMayCreate(stateDir, env);
   const closed = inboundProblem(env);
   if (closed) throw new Error(`cannot apply: ${closed}`);
   if (opts.allowDelete && !env.protectData) throw new Error('--allow-delete is only for an environment with data protection; others can be destroyed as they are');

@@ -110,6 +110,7 @@ DRAFT answer. The chat now asks only these, one at a time:
 | F4a | Who at your company may create product repos? | Buttons: **Any product team**, **Fleet admins only**. No answer is suggested or marked. | `repo_creation.who` (`any-product-team`, `fleet-admins`) |
 | F5 | Where does a new product's backlog live? | Buttons: **GitHub Projects**, **Jira**. | `new_product.backlog_tool` |
 | F6 | "DRAFT keeps the company's architecture work in a repo called the drafting table. I suggest `<org>/<company-slug>-drafting-table`. If DRAFT is already installed in another repo, name that one instead." | Primary button **Use "`<org>/<company-slug>-drafting-table`"** (the company name made into a slug, so "Acme" gives `acme/acme-drafting-table`), the repos already registered in the portal, and a name field "Repo where DRAFT is already installed". | `draft.drafting_table`, `draft.answer` |
+| F7 | Let Thanos create and deploy? (Yes is the approval to create cloud infrastructure, deploy, and create or recreate the CI/CD job.) | Buttons: **Yes, Thanos may create and deploy**, **No, Thanos creates and deploys nothing**. No answer is suggested or marked. Not answered means no. | `thanos.deploys` (`yes`, `no`); the portal adds who answered and when. See [thanos-environments.md](thanos-environments.md#let-thanos-create-and-deploy) |
 
 DRAFT is required (owner decision, December 23, 2026), so the chat never asks whether the company uses it. Accepting
 the proposal records `want-to-adopt`; naming any other repo records `already-adopted`. The portal cannot see whether
@@ -300,7 +301,7 @@ before any product team registers a product (#197).
    them. The route's answer carries `prefill` (cloud, region and environment from the saved cloud settings) while no
    environment is recorded, and the chat's button **Answer Thanos's questions for the fleet's test product** opens the
    Thanos environment questions (`/ui/setup/product?thanos=1&product=fleet-test-product`) with cloud, region and
-   environment already filled in from the guidelines, asking only the account and the credential reference.
+   environment already filled in from the guidelines, asking only what is not in them (E5 to E8).
 7. **Readiness from the test product.** The Thanos and Tessa readiness items are checked against the fleet's test
    product, not the product teams' products, and name it:
    - no test product: "Not configured: the fleet's test product has not been created yet. Create it from the saved
@@ -404,7 +405,7 @@ it, and the fleet recommends no answer and marks none.
   sign-in, never from the request; saving the same answer again keeps the record. The fleet installer asks no company
   settings, so the portal is the only place where this is answered.
 - **Not answered.** An install from before the question has no answer. Until there is one, only a fleet admin may create a
-  product repo. Nothing is assumed: readiness lists the question as missing, and fleet setup asks just that question.
+  product repo. Nothing is assumed: readiness lists the question as missing, and fleet setup asks just the questions that are open.
 - **Where it holds.** The server decides, whatever the chat shows: when a brand-new product is saved, when a yes to
   protecting an existing repo is saved, and each time Flo is started again for either. A product team that may not is
   answered 403 `repo_creation_not_allowed`, with a sentence that says the company limits this and that a fleet admin can do
@@ -909,7 +910,9 @@ After **Save** on a product (P8), once the chat has shown Flo's status for the r
 | E4 (choose) | What is the environment name for <product>? | Buttons: **devspace**, **dev**, **test**, **staging**, **prod**, plus a name field "Another environment name". | environment `environment` |
 | E5 | Which <AWS account / Google Cloud project> should Thanos create <product>'s infrastructure in? | A name field "AWS account ID" (12 digits) or "Google Cloud project ID", for that one name only. | environment `account` |
 | E6 | Which credential should Thanos use for <cloud>? Only a reference is stored, never the credential itself. | Buttons for the reference forms of that cloud: AWS **Keymaster secret for Thanos**, **Default AWS credentials where Thanos runs**, **A named AWS profile**, **AWS keys in environment variables with a prefix**; GCP **Keymaster secret for Thanos**, **Default Google credentials where Thanos runs**, **A named gcloud account**, **A service account key file named by an environment variable prefix**. A choice that needs a name shows a name field for that one name: "Keymaster secret name", "AWS profile name", "gcloud account", or "Environment variable prefix". | environment `credentialRef` (`keymaster:thanos/<name>`, `aws-default`, `aws-profile:<name>`, `gcp-default`, `gcp-account:<name>`, `env:<PREFIX>`) |
-| E7 | Recap of the environment. | Buttons: **Save environment**, **Change** for each answer, **Set up later**. | writes the environment record |
+| E7 (AWS) | Which addresses may reach <product> on AWS? | A name field "Allowed addresses, separated by commas", or **I'll give them later**. No address is suggested. | environment `allowedFrom` |
+| E8 | Should the database of <product> be protected from loss? With a plain warning: protected or not, pull requests deployed to this environment run against this database, so their code can change or delete what is in it. | Buttons: **Yes, protect the data**, **No, it can be removed with its data**. No answer is suggested or marked. | environment `protectData` |
+| E9 | Recap of the environment. | Buttons: **Save environment**, **Change** for each answer, **Set up later**. | writes the environment record |
 
 Rules:
 
@@ -925,6 +928,8 @@ Rules:
 - If Thanos has already created infrastructure for the product, changing its cloud, account or environment name
   is refused until that infrastructure is destroyed, as `env set` refuses it.
 - The local cloud fake (`local`) is for testing Thanos himself and is never offered in the chat.
+- When the fleet has not said yes to **Let Thanos create and deploy** (F7), the chat says after the save that Thanos creates
+  and deploys nothing yet, with a link to fleet setup.
 
 When a product is saved, the chat shows whether an environment is recorded for it, so a fleet admin can see
 that Thanos has somewhere to create infrastructure.

@@ -82,8 +82,8 @@ export function renderReport(input: {
   }
   if (input.late) {
     if (input.late.length) {
-      lines.push('', '### Late blockers', '', 'Found on lines the round did not change, so not voted on. An open one sends the pull request back to Cody like any kept blocker. A person who may write to the repo can comment `late blocker: accept` instead; nothing waits for that.', '');
-      for (const f of input.late) lines.push(`- ${f.id} (${f.open ? 'open' : 'accepted'}) ${f.raised_by}: ${locationOf(f)} — ${textOf(f)}`);
+      lines.push('', '### Late blockers', '', 'Found on lines the round did not change, so not voted on. An open one sends the pull request back to Cody like any kept blocker. A person who may write to the repo can comment `late blocker: accept` instead; nothing waits for that. At the round limit the jury votes on it, and only a kept one closes the pull request.', '');
+      for (const f of input.late) lines.push(`- ${f.id} (${f.open ? 'open' : f.dropped ? 'not kept by the vote' : 'accepted'}) ${f.raised_by}: ${locationOf(f)} — ${textOf(f)}`);
     }
     return lines.join('\n');
   }
@@ -111,11 +111,12 @@ export function renderMarker(artifact: RoundArtifact, reviews: JurorReview[], ba
     jurors: reviews.map((r) => ({ id: r.juror, pass: 1, status: r.status })),
     voters: ballots.map((b) => ({ id: b.voter, pass: 2, status: b.status })),
     kept: artifact.merged
-      .filter((m) => m.open_question === undefined && (m.kept_by ?? []).length > 0 && (m.severity === 'blocker' || m.severity === 'bug'))
+      .filter((m) => !m.late && m.open_question === undefined && (m.kept_by ?? []).length > 0 && (m.severity === 'blocker' || m.severity === 'bug'))
       .map((m) => ({ id: m.id, severity: m.severity, raised_by: m.raised_by, kept_by: m.kept_by ?? [] })),
     notes: artifact.merged.filter((m) => m.severity === 'nit').length,
     late_blockers: late.filter((f) => f.open).length,
-    late_blocker_ids: late.map((f) => f.id),
+    late_blocker_ids: late.filter((f) => !f.dropped).map((f) => f.id),
+    dropped_late_blocker_ids: late.filter((f) => f.dropped).map((f) => f.id),
     send_backs: artifact.send_backs,
   };
   return formatMarker('fleet-verdict', body);

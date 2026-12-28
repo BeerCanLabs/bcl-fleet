@@ -6,6 +6,7 @@ import { checkHealth, localDeploy } from './local.ts';
 import { resolveCredentialAsync, credentialChildEnv } from './credentials.ts';
 import { run, type Exec } from './exec.ts';
 import { RealCloudRefused } from './provision.ts';
+import { assertMayCreate } from './switch.ts';
 
 export interface DeployInput {
   stateDir: string;
@@ -34,6 +35,8 @@ export async function deploy(input: DeployInput, exec: Exec = run): Promise<Depl
 
   // Refuse real-cloud deploys before anything is recorded, whether or not the infrastructure exists yet.
   if (env.cloud !== 'local' && !input.allowRealCloud) throw new RealCloudRefused(`refusing to deploy to real ${env.cloud.toUpperCase()} resources without --allow-real-cloud`);
+
+  await assertMayCreate(stateDir, env);
 
   const infra = await readInfra(stateDir, env.product, env.environment);
   if (!infraUsable(infra)) return fail(`infrastructure for ${env.product}/${env.environment} is not created; Thanos must apply it before deploying`);

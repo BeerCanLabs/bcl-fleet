@@ -164,15 +164,19 @@ being realized in a runtime environment. (Dale Sackrider, December 27, 2026.)
 
 ### Thanos is approved by being enabled
 
-Decided by Dale Sackrider, December 27, 2026.
+Decided by Dale Sackrider, December 27, 2026; the setting itself, December 28, 2026.
 
-- **Enabling Thanos in fleet setup is the approval** to create infrastructure, to deploy, and to create or recreate the
+- **"Let Thanos create and deploy" in fleet setup is the approval** to create infrastructure, to deploy, and to create or recreate the
   CI/CD job. Thanos asks for no other approval and waits for none. He plans before he creates, as a check.
-  Setup does this for each product: a fleet admin records the product's environment and credential reference. Without
-  that record Thanos creates and deploys nothing for the product.
+  Only a fleet admin gives it, and until one does, Thanos creates and deploys nothing. His commands check it and refuse.
+- **Where he may do it** is each product's environment, which a fleet admin also records in setup. Without that record, or
+  with the product's `deploy.enabled` off, Thanos creates and deploys nothing for the product.
+  See [thanos-environments.md](../docs/thanos-environments.md#let-thanos-create-and-deploy).
 - **The fleet does not classify environments.** It cannot know whether an environment is production; it knows only that it
   can deploy there. How the deployment pipeline is set up is the company's decision, and Thanos deploys to the runtime
   environment recorded for the product. When the company's pipeline holds a deploy, Thanos reports that.
+- **Tessa tests the recorded environment whatever its name** (December 28, 2026). A name such as `prod` is not a reason to
+  refuse it, because a fleet admin recorded it. See [qa-browser.md](qa-browser.md).
 - **Destroying is not covered.** Thanos destroys an environment, or turns off its data protection, only when a person asked
   for that.
 

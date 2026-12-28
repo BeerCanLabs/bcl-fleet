@@ -11,6 +11,7 @@ import { run, type Exec } from './exec.ts';
 import { apply, destroy, RealCloudRefused } from './provision.ts';
 import { assertProductSlug, infraUsable, namesOf, readInfra, withNames, writeJson, type DeploymentRecord, type EnvironmentRecord } from './record.ts';
 import { sharedStore } from './shared-store.ts';
+import { assertMayCreate } from './switch.ts';
 
 export interface PreviewSettings { enabled: boolean; max: number; maxAgeHours: number }
 export interface Preview { pr: number; environment: string; sha: string; createdAt: string; expiresAt: string }
@@ -107,6 +108,7 @@ export async function previewUp(input: PreviewUpInput, exec: Exec = run): Promis
   const settings = await previewSettings(stateDir, env.product);
   if (!settings.enabled) throw new Error(`previews are off for ${env.product}; turn them on with: thanos preview config --product ${env.product} --enable`);
   allowed(env, allowRealCloud, 'create');
+  await assertMayCreate(stateDir, env);
   if (!infraUsable(await readInfra(stateDir, env.product, env.environment))) throw new Error(`the main environment ${env.product}/${env.environment} is not created; previews are counted there`);
   const image = env.cloud === 'aws' ? input.image ?? await storedImage(env, sha, exec) : undefined;
 

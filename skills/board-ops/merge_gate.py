@@ -33,6 +33,10 @@ def _late_blockers(pull: dict, reviewer: str, posted: list[tuple[str, str]], com
             first.setdefault(fid, at)
             if record["head_sha"] == pull["head"]:
                 named.add(fid)
+        # At the round limit the jury voted on it for this head and did not keep it.
+        dropped = record.get("dropped_late_blocker_ids")
+        if record["head_sha"] == pull["head"] and isinstance(dropped, list):
+            named.difference_update(map(str, dropped))
     if not named:
         return [], []
     allowed: dict[str, bool] = {}

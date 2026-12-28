@@ -68,12 +68,26 @@ export interface RepoCreationSettings {
   answered_at: string;
 }
 
+/**
+ * "Let Thanos create and deploy": the fleet admin's approval for Thanos to create infrastructure, deploy, and create or
+ * recreate the CI/CD job, for every product whose own deploys are on. Until it is answered he does none of it.
+ */
+export const THANOS_DEPLOYS = ['yes', 'no'] as const;
+
+export interface ThanosSettings {
+  deploys: string;
+  /** Set by the portal when the answer is given or changed, never taken from the request. */
+  answered_by: string;
+  answered_at: string;
+}
+
 export interface FleetAdminSettings {
   company_name: string;
   cloud: CloudSettings;
   new_product: NewProductSettings;
   draft: DraftSettings;
   repo_creation: RepoCreationSettings;
+  thanos: ThanosSettings;
 }
 
 export interface MissingSetting {
@@ -99,6 +113,7 @@ export const EMPTY_SETTINGS: FleetAdminSettings = Object.freeze({
   },
   draft: { answer: '', drafting_table: '' },
   repo_creation: { who: '', answered_by: '', answered_at: '' },
+  thanos: { deploys: '', answered_by: '', answered_at: '' },
 }) as FleetAdminSettings;
 
 /**
@@ -135,6 +150,7 @@ export function withFleetDefaults(settings: FleetAdminSettings): FleetAdminSetti
     },
     draft: { ...settings.draft },
     repo_creation: { ...settings.repo_creation },
+    thanos: { ...settings.thanos },
   };
 }
 
@@ -229,6 +245,7 @@ export function fillSettings(input: unknown): FleetAdminSettings {
   const np = isPlainObject(src.new_product) ? src.new_product : {};
   const draft = isPlainObject(src.draft) ? src.draft : {};
   const rc = isPlainObject(src.repo_creation) ? src.repo_creation : {};
+  const th = isPlainObject(src.thanos) ? src.thanos : {};
   const out: FleetAdminSettings = {
     company_name: str(src.company_name).slice(0, 80),
     cloud: {
@@ -256,6 +273,7 @@ export function fillSettings(input: unknown): FleetAdminSettings {
       ? { answer: '', drafting_table: '' }
       : { answer: str(draft.answer), drafting_table: str(draft.drafting_table) },
     repo_creation: { who: str(rc.who), answered_by: str(rc.answered_by), answered_at: str(rc.answered_at) },
+    thanos: { deploys: str(th.deploys), answered_by: str(th.answered_by), answered_at: str(th.answered_at) },
   };
   return out;
 }
@@ -279,7 +297,7 @@ export function validateSettings(input: unknown): string[] {
     return errors;
   }
   const src = isPlainObject(input) ? input : {};
-  rejectUnknown(src, ['company_name', 'cloud', 'new_product', 'draft', 'repo_creation'], '', errors);
+  rejectUnknown(src, ['company_name', 'cloud', 'new_product', 'draft', 'repo_creation', 'thanos'], '', errors);
   if (src.cloud !== undefined) rejectUnknown(src.cloud, ['target', 'region', 'environment'], 'cloud.', errors);
   if (src.new_product !== undefined) {
     rejectUnknown(src.new_product, Object.keys(EMPTY_SETTINGS.new_product), 'new_product.', errors);
@@ -327,6 +345,14 @@ export function validateSettings(input: unknown): string[] {
   }
   if (s.repo_creation.who && !(REPO_CREATORS as readonly string[]).includes(s.repo_creation.who))
     errors.push('Who may create product repos must be any-product-team or fleet-admins.');
+  if (src.thanos !== undefined) {
+    if (!isPlainObject(src.thanos)) errors.push('thanos must be an object');
+    rejectUnknown(src.thanos, ['deploys', 'answered_by', 'answered_at'], 'thanos.', errors);
+    // A value that is not text would otherwise be read as not answered, and saved as that.
+    if (isPlainObject(src.thanos) && src.thanos.deploys !== undefined && typeof src.thanos.deploys !== 'string') errors.push('Whether Thanos may create and deploy must be yes or no.');
+  }
+  if (s.thanos.deploys && !(THANOS_DEPLOYS as readonly string[]).includes(s.thanos.deploys))
+    errors.push('Whether Thanos may create and deploy must be yes or no.');
   return errors;
 }
 

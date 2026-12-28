@@ -12,6 +12,7 @@ import { RealCloudRefused, checkCredential } from './provision.ts';
 import { assertNoSecrets } from './secrets.ts';
 import { awsBuildspec, awsImageBuildspec, gcpCloudBuild, IMAGES, UNTRUSTED_PREFIX, type GitHubAppRef } from './cicd.ts';
 import { packTool, type PackedTool } from './tool.ts';
+import { assertMayCreate, pushSwitch } from './switch.ts';
 
 export type { GitHubAppRef };
 
@@ -180,6 +181,8 @@ async function createAwsJobs(stateDir: string, env: EnvironmentRecord, opts: { r
   const tool = packTool();
   const stored = await storeTool(tool, (file) => aws(['s3', 'cp', file, `s3://${n.stateBucket}/tools/${tool.file}`]));
   if (stored) return failed(stored);
+  const switched = await pushSwitch(stateDir, env, exec);
+  if (switched) return failed(switched);
   steps.push('stored the deploy tool ' + tool.sha256.slice(0, 12) + ' in the state bucket');
 
   let err: string | undefined;
@@ -288,6 +291,7 @@ export async function createCicdJob(stateDir: string, env: EnvironmentRecord, op
     return { status: before ? 'updated' : 'created', job: rec, detail: 'local CI job ' + rec.job + ' recorded' };
   }
   if (!opts.allowRealCloud) throw new RealCloudRefused('refusing to create real ' + env.cloud.toUpperCase() + ' CI/CD resources without --allow-real-cloud');
+  await assertMayCreate(stateDir, env);
   const cred = await checkCredential(env, exec);
   if (cred.status !== 'reachable') return { status: 'failed', detail: 'cannot create the CI/CD job: ' + cred.detail };
   const steps: string[] = [];
@@ -321,6 +325,8 @@ export async function createCicdJob(stateDir: string, env: EnvironmentRecord, op
   const tool = packTool();
   const stored = await storeTool(tool, (file) => g(['storage', 'cp', file, `gs://${n.stateBucket}/tools/${tool.file}`]));
   if (stored) return { status: 'failed', detail: stored, steps };
+  const switched = await pushSwitch(stateDir, env, exec);
+  if (switched) return { status: 'failed', detail: switched, steps };
   steps.push('stored the deploy tool ' + tool.sha256.slice(0, 12) + ' in the state bucket');
   const specDir = join(stateDir, 'cicd', env.product);
   await mkdir(specDir, { recursive: true });

@@ -67,7 +67,7 @@ CD, belongs to the adopting company's CD pipeline
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `deploy.enabled` | bool | `true` | The product deploys. If `true`, Done includes deploy to `deploy.environment` plus a passing smoke check. If `false`, Done ends at merged with green CI and the remaining DoD items. |
+| `deploy.enabled` | bool | `true` | The product deploys. If `true`, Done includes deploy to `deploy.environment` plus a passing smoke check. If `false`, Done ends at merged with green CI and the remaining DoD items, and Thanos creates, deploys and sets up nothing for the product, even with an environment recorded. If `true`, he does so only when a fleet admin has turned on "Let Thanos create and deploy". |
 | `deploy.environment` | lowercase slug | `devspace` | The product's (single) deploy environment. Required and must match `^[a-z][a-z0-9-]{0,62}$` when `deploy.enabled` is true; ignored for Done when disabled, but still stored as a slug. |
 
 ## QA load checks

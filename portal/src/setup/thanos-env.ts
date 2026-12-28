@@ -3,8 +3,7 @@
 // docs/thanos-environments.md section 7; #108, #111).
 // Records hold names and a credential reference only. Secret-shaped values are refused, never repeated.
 
-import { readdir, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readFile } from 'node:fs/promises';
 import {
   defaultStateDir, isSlug, readDeployment, readEnvironment, readInfra, inboundProblem, keepChoices, validateEnvironment, writeEnvironment,
   type EnvironmentRecord,
@@ -15,6 +14,7 @@ import { checkCredential, type CredentialCheck } from '../../../thanos/src/provi
 import { tessaReadiness, thanosReadiness, type TessaSetupRecord } from '../../../thanos/src/readiness.ts';
 import { tessaSetupPath } from '../../../thanos/src/record.ts';
 import type { ReadinessItem } from './guided.ts';
+import { recordedProducts } from './thanos-switch.ts';
 
 export const fleetStateDir = (env: NodeJS.ProcessEnv = process.env): string => defaultStateDir(env);
 
@@ -99,14 +99,6 @@ export interface ProductReadiness {
 }
 
 const WORST: Record<string, number> = { ready: 0, 'not-checked': 1, 'not-reachable': 2, 'not-configured': 3 };
-
-async function recordedProducts(stateDir: string): Promise<string[]> {
-  try {
-    return (await readdir(join(stateDir, 'environments'))).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)).filter((p) => isSlug(p));
-  } catch {
-    return [];
-  }
-}
 
 function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
   return new Promise((resolve) => {

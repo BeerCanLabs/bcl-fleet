@@ -215,7 +215,10 @@ async function testEnvironment(input: EnvironmentRunInput, stale: string | undef
   // The local cloud fake deploys to loopback on this machine; anything else needs the explicit setting.
   const loopback = host === 'localhost' || host === '::1' || /^127\.\d+\.\d+\.\d+$/.test(host);
   const policy: NetworkPolicy = { allowed_hosts: [host], allow_private_network: input.allow_private_network === true || (problem.env!.cloud === 'local' && loopback) };
-  const production = input.production ?? (/^prod(uction)?$/.test(envName!) ? true : undefined);
+  // A fleet admin recorded this environment for the product, so its address is accepted whatever its name says. Another
+  // environment, such as a preview, keeps the rule for names. A run that states production: true is refused either way.
+  const recorded = envName === problem.env!.environment;
+  const production = input.production ?? (recorded ? false : /^prod(uction)?$/.test(envName!) ? true : undefined);
   const healthUrl = URL.canParse(url) ? new URL(input.health_path ?? '/health', url).toString() : url;
   const refused = await refusal([url, healthUrl], policy, production);
   if (refused) {

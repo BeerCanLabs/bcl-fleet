@@ -13,10 +13,11 @@ import { endTurn, isActive, releaseTurn, startTesting, takeTurn, type Turn } fro
 import { pullMovedOn } from '../src/pr-post.ts';
 import { readDeployment, validateEnvironment, writeInfra } from '../src/record.ts';
 import type { Exec, ExecResult } from '../src/exec.ts';
+import { switchedOn } from './switched-on.ts';
 
 const cli = join(import.meta.dirname, '..', 'cli.ts');
 const sample = join(import.meta.dirname, '..', 'sample-product');
-const tmp = () => mkdtempSync(join(tmpdir(), 'thanos-turn-'));
+const tmp = () => switchedOn(mkdtempSync(join(tmpdir(), 'thanos-turn-')));
 const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
 

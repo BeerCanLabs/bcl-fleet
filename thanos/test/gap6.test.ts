@@ -11,10 +11,11 @@ import { deploy } from '../src/deploy.ts';
 import { createCicdJob, cicdStatus, codebuildPolicy } from '../src/cicd-job.ts';
 import { postDeployRecord, deployComment } from '../src/pr-post.ts';
 import type { Exec } from '../src/exec.ts';
+import { switchedOn } from './switched-on.ts';
 
 const SHA = 'c'.repeat(40);
 const sample = join(import.meta.dirname, '..', 'sample-product');
-const tmp = () => mkdtempSync(join(tmpdir(), 'thanos-gap6-'));
+const tmp = () => switchedOn(mkdtempSync(join(tmpdir(), 'thanos-gap6-')));
 function envOf(input: Record<string, unknown>): EnvironmentRecord {
   const { record, errors } = validateEnvironment(input);
   assert.deepEqual(errors, []);

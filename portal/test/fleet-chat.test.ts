@@ -217,6 +217,12 @@ test('the fleet chat asks only what the fleet can\'t decide, shows its defaults 
     await c.click('Use "acme/acme-drafting-table"');
     assert.equal(c.lastSaid(), 'Is DRAFT already installed in acme/acme-drafting-table?');
     await c.click('No, set DRAFT up there');
+    // The approval for everything Thanos creates and deploys: both answers are offered alike, and none is suggested.
+    assert.match(c.lastSaid(), /^Let Thanos create and deploy\? Yes is your approval for him to create cloud infrastructure, deploy, and create or recreate the CI\/CD job/);
+    assert.deepEqual(c.chipLabels(), ['Yes, Thanos may create and deploy', 'No, Thanos creates and deploys nothing']);
+    assert.ok(c.chipEls().every((x) => x.className === 'chip'), 'neither answer is marked');
+    assert.doesNotMatch(c.lastSaid(), /recommend|suggest/i);
+    await c.click('Yes, Thanos may create and deploy');
 
     const all = c.p.log.textContent;
     for (const never of [/Does this company use DRAFT/, /No DRAFT/, /How should new repos be named/, /start from a template/, /Which CI checks/, /How should a new product's board be named/,
@@ -260,6 +266,8 @@ test('the fleet chat asks only what the fleet can\'t decide, shows its defaults 
     assert.equal(saved.new_product.repo_name_rule, 'app-{scope_id}');
     assert.deepEqual([saved.repo_creation.who, saved.repo_creation.answered_by], ['any-product-team', 'user:admin']);
     assert.ok(Date.parse(saved.repo_creation.answered_at));
+    assert.deepEqual([saved.thanos.deploys, saved.thanos.answered_by], ['yes', 'user:admin']);
+    assert.ok(Date.parse(saved.thanos.answered_at));
     // A setting equal to its fleet default is saved empty, so a later change to the defaults reaches this fleet;
     // the server fills it on read.
     assert.equal(saved.cloud.environment, '');
@@ -305,7 +313,9 @@ test('a drafting table DRAFT is already installed in is named instead of the pro
     assert.equal(err, 'Enter a repo name, like widget-co-drafting-table, or owner/name.');
     assert.equal(await c.fill('other-org/architecture'), '');
     await c.click('Yes, DRAFT is installed there');
+    await c.click('No, Thanos creates and deploys nothing');
     const text = c.recap().textContent;
+    assert.match(text, /Let Thanos create and deployNo, Thanos creates and deploys nothing/);
     assert.match(text, /other-org\/architecture \(DRAFT is already installed there\)/);
     assert.match(text, /Jira keys are the product ID in capitals, e\.g\. WIDGETSHOP/);
     assert.doesNotMatch(text, /Boards are named/, 'board defaults are for GitHub Projects only');
@@ -391,6 +401,7 @@ const savedFleet = {
   new_product: { github_org: 'acme', backlog_tool: 'github' },
   draft: { answer: 'want-to-adopt', drafting_table: 'acme/acme-drafting-table' },
   repo_creation: { who: 'fleet-admins' },
+  thanos: { deploys: 'yes' },
 };
 const recapOf = (c: Awaited<ReturnType<typeof startChat>>) => c.recap().textContent;
 const change = async (c: Awaited<ReturnType<typeof startChat>>, key: string) => {
@@ -483,6 +494,7 @@ const complete = {
   },
   draft: { answer: 'already-adopted', drafting_table: 'acme/drafting-table' },
   repo_creation: { who: 'any-product-team' },
+  thanos: { deploys: 'yes' },
 };
 
 test('fleet setup, once ready, offers product onboarding as its own screen and asks no product questions', async () => {
@@ -682,7 +694,7 @@ test('the fleet\'s test product step shows the plan, confirms, creates it, and l
 test('Thanos\'s questions for the fleet\'s test product start with cloud, region and environment from the guidelines', async () => {
   const c = await startChat({ mode: 'product', saved: complete, search: '?thanos=1&product=fleet-test-product' });
   try {
-    assert.ok(c.messages().some((m) => /come from the saved new-product guidelines: AWS \/ us-east-1 \/ dev\. Three questions are left: the cloud account, the credential reference and who may reach it\./.test(m)), c.messages().join('\n'));
+    assert.ok(c.messages().some((m) => /come from the saved new-product guidelines: AWS \/ us-east-1 \/ dev\. Four questions are left: the cloud account, the credential reference, who may reach it and whether its data is protected\./.test(m)), c.messages().join('\n'));
     assert.equal(c.lastSaid(), "Which AWS account should Thanos create the fleet's test product's infrastructure in?");
   } finally { c.close(); }
 });
@@ -803,6 +815,13 @@ test('the chat asks who may reach an AWS environment, refuses what Thanos refuse
     }
     // Left for later: it is saved, and the chat says Thanos will not create it.
     await c.click("I'll give them later");
+    // Data protection: nothing is suggested, and the warning is plain whatever the answer.
+    assert.ok(c.messages().some((m) => /^Should the database of Widget Shop be protected from loss\?/.test(m)));
+    assert.match(c.lastSaid(), /^Protected or not, pull requests deployed to this environment run against this database, so their code can change or delete what is in it\./);
+    assert.deepEqual(c.chipLabels(), ['Yes, protect the data', 'No, it can be removed with its data']);
+    assert.ok(c.chipEls().every((x) => x.className === 'chip'));
+    await c.click('Yes, protect the data');
+    assert.match(c.recap().textContent, /Data protectionYes, protect the data/);
     assert.match(c.recap().textContent, /Who may reach it\(not set: Thanos will not create it\)/);
     c.recap().querySelector('button.save')!.click();
     await c.settle();
@@ -814,9 +833,11 @@ test('the chat asks who may reach an AWS environment, refuses what Thanos refuse
     await again.click(/Widget Shop/);
     assert.match(again.lastSaid(), /^Which addresses may reach Widget Shop on AWS\?/);
     for (const good of ['10.0.0.0/8, 203.0.113.7,198.51.100.9/24']) assert.equal(await again.fill(good), '');
+    await again.click('Keep "Yes, protect the data"');
     again.recap().querySelector('button.save')!.click();
     await again.settle();
     assert.deepEqual((await readEnvironment(process.env.BCL_FLEET_STATE_DIR!, 'widget-shop'))?.allowedFrom, ['10.0.0.0/8', '203.0.113.7/32', '198.51.100.0/24']);
+    assert.equal((await readEnvironment(process.env.BCL_FLEET_STATE_DIR!, 'widget-shop'))?.protectData, true);
     assert.ok(!again.messages().some((m) => /One thing is left/.test(m)));
   } finally { again.close(); delete process.env.BCL_FLEET_STATE_DIR; }
 });
@@ -833,9 +854,51 @@ test('with only who may create product repos unanswered, fleet setup asks just t
     await c.settle();
     assert.equal((await c.settings.get()).repo_creation.who, 'fleet-admins');
     await c.click('Change fleet configuration');
-    for (const label of [/^Keep "Acme"/, /^Keep "AWS"/, /^Keep "us-east-1"/, /^Keep "acme"/, /^Keep "Fleet admins only"/, /^Keep "GitHub/, /^Keep "acme/]) await c.click(label);
+    for (const label of [/^Keep "Acme"/, /^Keep "AWS"/, /^Keep "us-east-1"/, /^Keep "acme"/, /^Keep "Fleet admins only"/, /^Keep "GitHub/, /^Keep "acme/, /^Keep "Yes, Thanos/]) await c.click(label);
     assert.match(recapOf(c), /Fleet admins only \(answered by user:admin on \d{4}-\d\d-\d\d\)/);
   } finally { c.close(); }
+});
+
+// "Let Thanos create and deploy" (docs/thanos-environments.md section 3).
+test('an install from before the question is asked it, and until then the recap and readiness say Thanos does nothing', async () => {
+  const { thanos: _t, repo_creation, ...older } = complete;
+  const c = await startChat({ saved: { ...older, repo_creation } });
+  try {
+    assert.ok(c.messages().some((m) => /^One question about the fleet has no answer yet/.test(m)), c.messages().join('\n'));
+    assert.match(c.lastSaid(), /^Let Thanos create and deploy\?/);
+    await c.click('No, Thanos creates and deploys nothing');
+    c.recap().querySelector('button.save')!.click();
+    await c.settle();
+    assert.deepEqual([(await c.settings.get()).thanos.deploys, (await c.settings.get()).thanos.answered_by], ['no', 'user:admin']);
+  } finally { c.close(); }
+  const both = await startChat({ saved: older });
+  try {
+    assert.ok(both.messages().some((m) => /^Two questions about the fleet have no answer yet/.test(m)), both.messages().join('\n'));
+    assert.match(both.lastSaid(), /^Who at your company may create product repos\?/);
+    await both.click('Fleet admins only');
+    assert.match(both.lastSaid(), /^Let Thanos create and deploy\?/);
+    await both.click('Yes, Thanos may create and deploy');
+    assert.match(recapOf(both), /Let Thanos create and deployYes, Thanos may create and deploy Change/);
+  } finally { both.close(); }
+});
+
+test('recording an environment while Thanos is not turned on says that he creates and deploys nothing yet', async () => {
+  for (const deploys of ['no', 'yes']) {
+    process.env.BCL_FLEET_STATE_DIR = mkdtempSync(join(tmpdir(), 'chat-env-'));
+    const c = await startChat({ mode: 'product', saved: { ...complete, cloud: { target: 'gcp', region: 'us-central1', environment: 'dev' }, thanos: { deploys } }, products: true, search: '?thanos=1' });
+    try {
+      await c.click(/Widget Shop/);
+      await c.click(/^The fleet default/);
+      assert.equal(await c.fill('my-project-1'), '');
+      await c.click(/^Default Google|^Default gcloud|^Default GCP/);
+      assert.match(c.lastSaid(), /run against this database/, 'asked on Google Cloud too');
+      await c.click('No, it can be removed with its data');
+      c.recap().querySelector('button.save')!.click();
+      await c.settle();
+      assert.equal(c.messages().some((m) => /^Thanos creates and deploys nothing yet/.test(m)), deploys === 'no', c.messages().join('\n'));
+      assert.equal((await readEnvironment(process.env.BCL_FLEET_STATE_DIR, 'widget-shop'))?.protectData, false);
+    } finally { c.close(); delete process.env.BCL_FLEET_STATE_DIR; }
+  }
 });
 
 test('a product team the company does not let create repos is told so, and is not asked about protection', async () => {

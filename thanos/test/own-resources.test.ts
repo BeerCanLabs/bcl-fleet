@@ -12,8 +12,9 @@ import { deploy } from '../src/deploy.ts';
 import { awsTemplate } from '../templates/aws.ts';
 import { gcpTerraform } from '../templates/gcp.ts';
 import { run, type Exec, type ExecResult } from '../src/exec.ts';
+import { switchedOn } from './switched-on.ts';
 
-const tmp = () => mkdtempSync(join(tmpdir(), 'thanos-own-'));
+const tmp = () => switchedOn(mkdtempSync(join(tmpdir(), 'thanos-own-')));
 const ok = (stdout = ''): ExecResult => ({ code: 0, stdout, stderr: '', missing: false });
 const no = (stderr: string): ExecResult => ({ code: 255, stdout: '', stderr, missing: false });
 const real = { allowRealCloud: true };

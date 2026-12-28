@@ -10,9 +10,10 @@ import { validateEnvironment, type EnvironmentRecord } from '../src/record.ts';
 import { createCicdJob, cicdStatus, codebuildPolicy } from '../src/cicd-job.ts';
 import { postDeployRecord } from '../src/pr-post.ts';
 import type { Exec } from '../src/exec.ts';
+import { switchedOn } from './switched-on.ts';
 
 const SHA = 'c'.repeat(40);
-const tmp = () => mkdtempSync(join(tmpdir(), 'thanos-review124-'));
+const tmp = () => switchedOn(mkdtempSync(join(tmpdir(), 'thanos-review124-')));
 function envOf(input: Record<string, unknown>): EnvironmentRecord {
   const { record, errors } = validateEnvironment(input);
   assert.deepEqual(errors, []);

@@ -1,4 +1,5 @@
 // Guided setup records Thanos's per-product environment; readiness shows Thanos and Tessa from the real checks (#108, #111).
+import { writeSwitch } from '../../thanos/src/switch.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
@@ -22,10 +23,12 @@ const registerTestProduct = (registry: InMemoryProductRegistry) => registry.regi
 async function withPortal(opts: { admin?: boolean; check?: (env: EnvironmentRecord) => Promise<CredentialCheck>; realCheck?: boolean } = {}) {
   const registry = new InMemoryProductRegistry();
   const stateDir = await mkdtemp(join(tmpdir(), 'fleet-state-'));
+  const adminSettings = new InMemoryAdminSettingsStore();
+  await adminSettings.put({ thanos: { deploys: 'yes' } }, 'user:admin');
   const server = createPortal({
     registry,
     configs: new InMemoryConfigStore(),
-    adminSettings: new InMemoryAdminSettingsStore(),
+    adminSettings,
     apps: [],
     inspector: unconfiguredInspector,
     actor: () => 'tester',
@@ -106,6 +109,7 @@ test('the fleet\'s test product whose credential the cloud accepts is Ready, and
 test('per-product readiness still lists every product it is given, and one product without an environment keeps it Not configured', async () => {
   const stateDir = await mkdtemp(join(tmpdir(), 'fleet-state-'));
   assert.equal((await saveProductEnvironment(stateDir, 'notes', { ...notes, credentialRef: 'gcp-default' })).status, 200);
+  await writeSwitch(stateDir, { product: 'notes', thanos: 'on', deploy: true });
   const ok = async () => ({ status: 'reachable' as const, detail: 'test cloud accepts the credential' });
   assert.equal((await thanosAndTessaReadiness(stateDir, ['notes'], ok)).thanos.state, 'ready');
   const r = await thanosAndTessaReadiness(stateDir, ['notes', 'shop'], ok);

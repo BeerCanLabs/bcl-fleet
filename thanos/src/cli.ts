@@ -5,6 +5,7 @@
 //   node thanos/cli.ts plan --product <id>
 //   node thanos/cli.ts apply --product <id> [--allow-delete] [--allow-real-cloud]      (--allow-delete: turns data protection off before destroy; only when a person asked for the environment to be removed)
 //   node thanos/cli.ts destroy --product <id> [--allow-real-cloud]
+//   node thanos/cli.ts switch show|push --product <id>      (may Thanos create and deploy? push copies the answer to the CI/CD job; only the portal changes it)
 //   node thanos/cli.ts deploy --product <id> --sha <40 hex> [--build-dir <dir> | --image <image>] [--pr <n>] [--allow-real-cloud]
 //   node thanos/cli.ts deploy-build --product <id> --build-id <id> --build-project <name> [--repo <owner/repo>] [--branch <name>] --allow-real-cloud
 //     (the AWS deploy job runs this: it checks a finished image build with CodeBuild, then deploys it)
@@ -35,6 +36,7 @@ import { pushVerifiedImage, readBuild } from './handoff.ts';
 import { fetchDeployment, publishDeployment } from './publish.ts';
 import { assertNoOtherTurn, deployInTurn, turnStore } from './deploy-in-turn.ts';
 import { assertNoPreviews, listPreviews, previewDown, previewSettings, previewSweep, previewUp, pullClosed, setPreviewSettings } from './previews.ts';
+import { assertMayCreate, pushSwitch, switchProblem } from './switch.ts';
 import { DEFAULT_TEST_MINUTES, DEFAULT_WAIT_MINUTES, isActive, releaseTurn, type Turn } from './turns.ts';
 import { defaultStateDir, inboundProblem, readDeployment, readEnvironment, readInfra, keepChoices, validateEnvironment, writeEnvironment, type DeploymentRecord, type EnvironmentRecord } from './record.ts';
 
@@ -113,6 +115,11 @@ function minutes(name: string, fallback: number, least: number): number {
 async function main(): Promise<number> {
   const [cmd, sub] = positional;
   if (cmd === 'env' && sub === 'set') {
+    // The factory gives every agent run this variable. An agent's own word about where it may deploy counts for nothing.
+    if (process.env.FACTORY_RUN_TOKEN) {
+      console.error('refused: an agent does not record an environment. A fleet admin records it in the Product Portal (product onboarding, Thanos environment).');
+      return 1;
+    }
     const cloud = need('cloud');
     const { record, errors } = validateEnvironment({
       product: need('product'), cloud, account: flag('account') ?? (cloud === 'local' ? 'local' : ''),
@@ -142,6 +149,19 @@ async function main(): Promise<number> {
     out(r);
     return 0;
   }
+  if (cmd === 'switch') {
+    const env = await loadEnvironment(stateDir, need('product'));
+    const problem = env.cloud === 'local' ? undefined : await switchProblem(stateDir, env.product);
+    if (sub === 'show') { out({ product: env.product, mayCreateAndDeploy: !problem, ...(problem ? { reason: problem } : {}) }); return problem ? 1 : 0; }
+    if (sub === 'push') {
+      const failed = await pushSwitch(stateDir, env);
+      if (failed) { console.error(failed); return 1; }
+      out({ product: env.product, mayCreateAndDeploy: !problem, copiedToCicdJob: env.cloud !== 'local' });
+      return 0;
+    }
+    console.error('usage: node thanos/cli.ts switch show|push --product <id>');
+    return 2;
+  }
   if (cmd === 'check') {
     const env = await loadEnvironment(stateDir, need('product'));
     const c = await checkCredential(env);
@@ -169,6 +189,8 @@ async function main(): Promise<number> {
     const recorded = await loadEnvironment(stateDir, need('product'));
     const env = cmd === 'deploy-build' || flags.get('job-identity') === true ? asJob(recorded) : recorded;
     const allowRealCloud = flags.get('allow-real-cloud') === true;
+    // Before a build is read, an image pushed or a turn taken.
+    if (allowRealCloud) await assertMayCreate(stateDir, env);
     let input: DeployInput;
     if (cmd === 'deploy-build') {
       if (env.cloud !== 'aws') { console.error('deploy-build is for AWS environments'); return 2; }
@@ -244,6 +266,7 @@ async function main(): Promise<number> {
   }
   if (cmd === 'cicd') {
     const env = await loadEnvironment(stateDir, need('product'));
+    if (flags.get('create') === true && flags.get('allow-real-cloud') === true) await assertMayCreate(stateDir, env);
     const dir = resolve(flag('out') ?? join(stateDir, 'cicd', env.product));
     await mkdir(dir, { recursive: true });
     const recordedJob = await readCicdJob(stateDir, env.product);
@@ -283,7 +306,7 @@ async function main(): Promise<number> {
     out(items);
     return items.every((i) => i.state === 'ready') ? 0 : 1;
   }
-  console.error('usage: node thanos/cli.ts env set|env show|check|plan|apply|destroy|deploy|deploy-build|turn|preview|deployment|cicd|readiness ...');
+  console.error('usage: node thanos/cli.ts env set|env show|switch|check|plan|apply|destroy|deploy|deploy-build|turn|preview|deployment|cicd|readiness ...');
   return 2;
 }
 

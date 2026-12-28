@@ -4,6 +4,7 @@
 import { readFile } from 'node:fs/promises';
 import { checkCredential, type CredentialCheck } from './provision.ts';
 import { inboundProblem, readDeployment, readEnvironment, readInfra, tessaSetupPath } from './record.ts';
+import { switchProblem } from './switch.ts';
 
 export interface ReadinessItem {
   id: 'thanos' | 'tessa';
@@ -43,8 +44,8 @@ export async function thanosReadiness(stateDir: string, product?: string, checke
   const infraText = infra?.status === 'failed' || infra?.status === 'destroy-failed' ? ` The last ${infra.status === 'failed' ? 'apply' : 'destroy'} failed: ${endSentence(infra.reason ?? 'no reason recorded')}`
     : infra?.status === 'applying' || infra?.status === 'destroying' ? ` Infrastructure is being ${infra.status === 'applying' ? 'created or updated' : 'destroyed'}, or that was interrupted.`
     : infra ? ` Infrastructure created ${infra.appliedAt} (${infra.resources.length} resources).` : ' Infrastructure not created yet.';
-  const closed = inboundProblem(env);
-  if (c.status === 'reachable' && closed) return item('thanos', label, 'not-configured', `Not configured: ${where}. ${endSentence(c.detail)} But ${endSentence(closed)}${infraText}`);
+  const blockers = [env.cloud === 'local' ? undefined : await switchProblem(stateDir, product), inboundProblem(env)].filter((x) => x !== undefined);
+  if (c.status === 'reachable' && blockers.length) return item('thanos', label, 'not-configured', `Not configured: ${where}. ${endSentence(c.detail)} But ${blockers.map((x) => endSentence(x)).join(' Also, ')}${infraText}`);
   if (c.status === 'reachable') return item('thanos', label, 'ready', `Ready: ${where}. ${endSentence(c.detail)}${infraText}`);
   if (c.status === 'not-checked') return item('thanos', label, 'not-checked', `Not checked: ${where}. ${endSentence(c.detail)}${infraText}`);
   return item('thanos', label, 'not-reachable', `Not reachable: ${where}. ${endSentence(c.detail)} Thanos cannot create infrastructure there.`);

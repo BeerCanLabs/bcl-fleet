@@ -92,6 +92,38 @@ local fake its running site, would be left behind with nothing recording it.
 
 ## 3. What Thanos creates
 
+### Let Thanos create and deploy
+
+Decided by Dale Sackrider, December 28, 2026. A fleet admin answers one question in fleet setup, **Let Thanos create and
+deploy**. Yes is the approval for everything Thanos creates and deploys. The fleet suggests no answer.
+
+| | `apply`, `deploy`, `deploy-build`, `preview up`, `cicd --create` | Reading, `plan`, and removing an environment a person asked for |
+|---|---|---|
+| Yes, and the product's `deploy.enabled` is on | Work, in the product's recorded environment | Work |
+| No | Refuse, write nothing, and say where to turn it on | Work |
+| Not answered, or the answer cannot be read | Refuse, as with no | Work |
+| Yes, but the product's `deploy.enabled` is off | Refuse for that product, even with an environment recorded | Work |
+
+- **Where it is kept.** The portal saves the answer with who gave it and when. It writes
+  `environments/<product>/switch.json` in the state directory for every product with an environment, when the answer, the
+  product's `deploy.enabled` or the environment is saved, and when the portal starts. The commands read that file before
+  they do anything. A save that cannot be written there is reported to the admin as an error.
+- **An install from before the question** has no answer, so Thanos creates and deploys nothing there, even where an
+  environment is recorded. Nothing that runs is touched. Fleet setup asks the question, the readiness list shows it as
+  missing, and every refusal says so.
+- **The CI/CD job reads its own copy** in the state bucket. `cicd --create` puts it there. After a change the portal tries to
+  copy it again and tells the admin which jobs it could not reach; `node thanos/cli.ts switch push --product <id>` does the
+  same and also works when the answer is no. A job created before this setting existed runs an earlier version of the deploy
+  tool, which does not read the answer: it goes on deploying until `cicd --create` runs again or the job is removed.
+- **Another state directory** (below, "Data protection") is not written by the portal. Copy `switch.json` into it, and again
+  after each change.
+- **Thanos does not turn it on.** His command line shows it (`switch show`) and has no command that changes it, and in an
+  agent run (`FACTORY_RUN_TOKEN` is set) `env set` refuses, so he does not record an environment either. The portal accepts
+  both only from a signed-in fleet admin. This is a check in his tools, not a wall around them: a program that can write the
+  state directory, change its own environment variables, or call the cloud directly with Thanos's credential can get past it. Where that matters, give Thanos's runtime the
+  state directory's `environments/<product>.json` and `switch.json` read-only, and limit what the credential may do.
+- The local fake makes nothing in any cloud and is not held by the setting.
+
 For a **database-backed website** (`database-website`), per product and environment:
 
 | Part | AWS | GCP | local fake |
@@ -147,7 +179,7 @@ environment. This is not built. Cloud Run has HTTPS, and is open to the internet
 
 ### Data protection
 
-An environment is cheap and quick to remove. `env set --protect-data` makes its data hard to lose. The company chooses it;
+An environment is cheap and quick to remove. `env set --protect-data` makes its data hard to lose. The company chooses it, also in the setup chat;
 the fleet does not suggest it and does not treat such an environment as another kind: pull requests, previews and deploys
 work the same.
 
@@ -161,7 +193,8 @@ work the same.
   `apply --product <id> --allow-delete --allow-real-cloud`, then `destroy`. Any later `apply` without `--allow-delete`
   turns it on again.
 - `--no-protect-data` is refused once the environment exists.
-- A pull request deployed there runs on the protected database, as in any environment. A preview has a database of its own,
+- A pull request deployed there runs on the protected database, as in any environment, so its code can change or delete
+  what is in it. The setup chat says so when it asks. A preview has a database of its own,
   which is not protected, because a preview is removed again.
 - **A state directory holds one environment for a product** (accepted for now, December 27, 2026). A company that wants a
   second one gives it another name and passes its own directory to every command: `--state-dir <directory>`. Back up both.
@@ -202,8 +235,8 @@ while they exist), so `apply`, `deploy` and `destroy` on `aws` or `gcp` refuse u
 given, whether or not the infrastructure has been created yet. `plan` never creates anything.
 
 The flag guards against a mistyped command. It is not an approval and no person has to supply it: Thanos and the CI/CD job
-pass it themselves. Enabling Thanos in fleet setup is the approval to create infrastructure, deploy, and create or recreate
-the CI/CD job ([workflow.md](../process/workflow.md#thanos-is-approved-by-being-enabled)). Destroying is not covered: Thanos
+pass it themselves. "Let Thanos create and deploy" in fleet setup (section 3) is the approval to create infrastructure, deploy, and create or
+recreate the CI/CD job ([workflow.md](../process/workflow.md#thanos-is-approved-by-being-enabled)). Destroying is not covered: Thanos
 does it only when a person asked.
 
 ## 4. How deploys happen through CI/CD
@@ -534,7 +567,9 @@ AWS (AWS with stand-in tools only, not yet in a real account). Remaining:
 3. Otherwise runs her Playwright browser checks for the story's UI acceptance criteria against that URL, with
    the environment's host on the allow-list and `target_kind` `non-prod`. The browser and the checks reach no other host.
    A private or loopback address is accepted only for the local cloud, or with `--allow-private-network`
-   ([`process/qa-browser.md`](../process/qa-browser.md), "Safety").
+   ([`process/qa-browser.md`](../process/qa-browser.md), "Safety"). The address of the environment recorded for the product
+   is accepted whatever its name, `prod` included; `--production true` refuses it, and any other environment or address keeps
+   the rule for names.
 4. Runs an **integration check** against the database-backed app: the app's health endpoint must report the
    database reachable, and a record written through the app (the UI in the browser, or its API) must be read
    back afterwards, which only works if the build is really connected to its database.
@@ -555,7 +590,7 @@ shape as the portal's fleet readiness list (label, state, detail):
 
 | Item | States |
 |---|---|
-| Thanos cloud credentials and environment | **Ready**: an environment is recorded, the credential reference resolves and the cloud accepts it. **Not configured**: no environment is recorded. **Not reachable**: an environment is recorded but the credential is missing or refused, with the reason. **Not checked**: the check could not run. |
+| Thanos cloud credentials and environment | **Ready**: an environment is recorded, the credential reference resolves and the cloud accepts it. **Not configured**: no environment is recorded, or Thanos may not create and deploy there (section 3), with the reason. **Not reachable**: an environment is recorded but the credential is missing or refused, with the reason. **Not checked**: the check could not run. |
 | Tessa Playwright and test infrastructure | **Ready**: Tessa's setup ran and the browser launches. **Not set up**: setup has not run or the browser does not launch, with the reason. Also says whether a test environment deployed by Thanos is recorded for the product. |
 
 It never reports **Ready** for something it did not check.
@@ -565,8 +600,9 @@ It never reports **Ready** for something it did not check.
 Guided setup in the Product Portal chat ([guided-setup.md](guided-setup.md), "Thanos environment questions for a
 product") asks a fleet admin on product onboarding, after a product is saved or for a product already registered,
 where Thanos should create that product's infrastructure:
-the fleet default cloud, region and environment or the product's own; the AWS account or GCP project; and which
-credential Thanos uses, offered as the reference forms in section 1 for that cloud. Every answer is a button or a
+the fleet default cloud, region and environment or the product's own; the AWS account or GCP project; which
+credential Thanos uses, offered as the reference forms in section 1 for that cloud; on AWS, who may reach it; and whether
+its data is protected (section 3). Every answer is a button or a
 labelled name field. It writes the same record `env set` writes, with the same validation, secret refusal (the
 value is never repeated), cloud-specific reference check, and refusal to move a product whose infrastructure
 exists. **Set up later** writes nothing, and readiness then shows **Not configured** for that product.

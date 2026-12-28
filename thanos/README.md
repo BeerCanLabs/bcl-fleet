@@ -6,6 +6,8 @@ CI/CD, and records the test environment URL that Tessa tests. Design: [`docs/tha
 
 ```
 node thanos/cli.ts env set --product notes --cloud local --environment test      # or --cloud aws|gcp --account ... --region ... --credential-ref ...
+node thanos/cli.ts switch show --product notes    # may Thanos create and deploy? only a fleet admin changes it, in fleet setup
+node thanos/cli.ts switch push --product notes    # copies that answer to the CI/CD job
 node thanos/cli.ts check --product notes          # is the credential reference reachable?
 node thanos/cli.ts plan --product notes           # dry run: what would be created; creates nothing
 node thanos/cli.ts apply --product notes          # create (aws/gcp also need --allow-real-cloud, which Thanos passes himself)
@@ -25,6 +27,9 @@ node thanos/cli.ts destroy --product notes        # waits until everything is go
 node --test thanos/test/*.test.ts
 portal/node_modules/.bin/tsc -p thanos/tsconfig.json   # type check; needs npm install --prefix portal first
 ```
+
+On AWS and Google Cloud, `apply`, `deploy`, `preview up` and `cicd --create` refuse until a fleet admin has answered yes to
+"Let Thanos create and deploy" in fleet setup and the product's deploys are on (section 3 of the design).
 
 State lives in `--state-dir` (or `BCL_FLEET_STATE_DIR`, default `.bcl-fleet-state/`). Records hold credential
 references only, never secret values. `thanos/sample-product/` is a small notes website backed by PostgreSQL, with a `Dockerfile` for the cloud

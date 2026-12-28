@@ -228,6 +228,8 @@ async function lateBlockers(get: GitHubGet, pull: PullFacts, reviewer: string, p
       if (!first.has(id)) first.set(id, p.at);
       if (record.head_sha === pull.head) named.add(id);
     }
+    // At the round limit the jury voted on it for this head and did not keep it.
+    if (record.head_sha === pull.head && Array.isArray(record.dropped_late_blocker_ids)) for (const id of record.dropped_late_blocker_ids.map(String)) named.delete(id);
   }
   if (!named.size) return { named: [], accepted: [] };
   const allowed = new Map<string, boolean>();

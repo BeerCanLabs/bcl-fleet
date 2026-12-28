@@ -155,10 +155,67 @@ test('an accepted late blocker costs no send-back and is still named for the gat
   assert.equal(acceptApproval({ comment: accepted.report.replace('"late_blockers":0', '"late_blockers":1'), pr: 1, head_sha: SANDBOX_SHA_1, author: 'rev', rev_identity: 'rev', ci_green: true }).ok, false);
 });
 
-test('at the round limit a late blocker closes the pull request for a rethink, as any kept blocker does', async () => {
-  const limit = input().config.max_retry_loops;
-  const result = await runRound(input({ round: limit + 1, prior_send_backs: limit }), lateRuntime());
-  assert.deepEqual([result.outcome, result.send_backs], ['close_rethink', limit]);
+/** Every voter answers `vote` for the late blocker at line 90, and keeps the rest. */
+const voting = (runtime: ReturnType<typeof sandboxRuntime>, vote: 'keep' | 'drop') => {
+  const ballots: string[][] = [];
+  runtime.vote = async (task) => { ballots.push(task.merged.map((m) => `${m.file}:${m.line}`)); return { votes: task.merged.map((m) => ({ finding_id: m.id, vote: m.line === 90 ? vote : 'keep' })) }; };
+  return ballots;
+};
+const LIMIT = DEFAULT_REVIEW_CONFIG.max_retry_loops;
+const atLimit = { round: LIMIT + 1, prior_send_backs: LIMIT };
+const verdict = (r: { report: string }) => parseMarker(r.report) as unknown as Record<string, unknown>;
+
+test('at the round limit the jury votes on a late blocker, and one it keeps closes the pull request', async () => {
+  const runtime = lateRuntime();
+  const ballots = voting(runtime, 'keep');
+  const result = await runRound(input(atLimit), runtime);
+  assert.deepEqual([result.outcome, result.send_backs], ['close_rethink', LIMIT]);
+  assert.deepEqual(ballots, Array(DEFAULT_REVIEW_CONFIG.juror_count).fill(['src/add.ts:90']), 'one vote, by the whole panel');
+  assert.deepEqual([verdict(result).late_blocker_ids, verdict(result).dropped_late_blocker_ids], [[result.late_blockers[0]!.id], []]);
+});
+
+test('one the jury does not keep is dropped, and is not voted on again on the same head', async () => {
+  const runtime = lateRuntime();
+  voting(runtime, 'drop');
+  const result = await runRound(input(atLimit), runtime);
+  assert.deepEqual([result.outcome, result.send_backs, result.kept], ['approve', LIMIT, []]);
+  assert.deepEqual([verdict(result).late_blockers, verdict(result).late_blocker_ids, verdict(result).dropped_late_blocker_ids], [0, [], [result.late_blockers[0]!.id]]);
+  assert.match(result.report, /\(not kept by the vote\) juror-2: src\/add\.ts:90/);
+  // The same juror says it again on the same head: settled, so no vote runs.
+  const again = lateRuntime();
+  const votes = voting(again, 'keep');
+  const second = await runRound(input({ ...atLimit, round: LIMIT + 2, prior_late_blockers: result.late_blockers }), again);
+  assert.deepEqual([second.outcome, votes.length], ['approve', 0]);
+});
+
+test('below the limit a late blocker is not voted on', async () => {
+  const runtime = lateRuntime();
+  const votes = voting(runtime, 'drop');
+  assert.equal((await runRound(input({ round: 2, prior_send_backs: LIMIT - 1 }), runtime)).outcome, 'send_back');
+  assert.equal(votes.length, 0);
+});
+
+test('a vote that fails at the limit closes nothing and approves nothing', async () => {
+  for (const broken of [async () => { throw new Error('no answer'); }, async () => ({ votes: [] })]) {
+    const runtime = lateRuntime();
+    runtime.vote = broken;
+    const result = await runRound(input(atLimit), runtime);
+    assert.deepEqual([result.outcome, result.send_backs], ['review_error', LIMIT]);
+    assert.deepEqual([verdict(result).late_blocker_ids, verdict(result).dropped_late_blocker_ids], [[result.late_blockers[0]!.id], []], 'it still holds this head');
+  }
+});
+
+test('at the limit an ordinary kept blocker closes the pull request whatever the vote says about a late one', async () => {
+  for (const vote of ['keep', 'drop'] as const) {
+    const runtime = lateRuntime();
+    const review = runtime.review;
+    runtime.review = async (task, model, signal) => (task.juror === 'juror-1' ? { findings: [finding({ severity: 'blocker' })] } : review(task, model, signal));
+    const ballots = voting(runtime, vote);
+    const result = await runRound(input(atLimit), runtime);
+    assert.equal(result.outcome, 'close_rethink', vote);
+    assert.deepEqual(ballots[0], ['src/add.ts:2', 'src/add.ts:90'], 'both are on one ballot');
+    assert.deepEqual(result.late_blockers.map((f) => f.open), [vote === 'keep']);
+  }
 });
 
 test('a late blocker on a question that is already open sends nothing back', async () => {

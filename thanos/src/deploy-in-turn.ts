@@ -7,6 +7,7 @@ import { publishDeployment } from './publish.ts';
 import { infraUsable, readInfra, withNames, writeDeployment, type DeploymentRecord } from './record.ts';
 import { sharedStore, type SharedStore } from './shared-store.ts';
 import { endTurn, holderName, isActive, startTesting, takeTurn, type Turn } from './turns.ts';
+import { assertMayCreate } from './switch.ts';
 
 export interface TurnOptions {
   testMinutes: number;
@@ -25,6 +26,7 @@ export const turnStore = (input: Pick<DeployInput, 'stateDir' | 'env'>, exec: Ex
 export async function deployInTurn(input: DeployInput, opts: TurnOptions, exec: Exec = run): Promise<TurnResult> {
   const env = await withNames(input.stateDir, input.env);
   input = { ...input, env };
+  await assertMayCreate(input.stateDir, env);
   // Without infrastructure there is nothing to share; deploy records why it cannot start.
   if (!infraUsable(await readInfra(input.stateDir, env.product, env.environment))) return { record: await deploy(input, exec) };
   const store = await turnStore(input, exec);

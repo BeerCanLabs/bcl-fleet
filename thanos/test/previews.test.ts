@@ -10,10 +10,11 @@ import { apply, destroy } from '../src/provision.ts';
 import { infraPath, readDeployment, readInfra, validateEnvironment, writeEnvironment, writeInfra, type EnvironmentRecord } from '../src/record.ts';
 import { sharedStore } from '../src/shared-store.ts';
 import type { Exec, ExecResult } from '../src/exec.ts';
+import { switchedOn } from './switched-on.ts';
 
 const sample = join(import.meta.dirname, '..', 'sample-product');
 const cli = join(import.meta.dirname, '..', 'cli.ts');
-const tmp = () => mkdtempSync(join(tmpdir(), 'thanos-preview-'));
+const tmp = () => switchedOn(mkdtempSync(join(tmpdir(), 'thanos-preview-')));
 const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
 const HOUR = 3_600_000;

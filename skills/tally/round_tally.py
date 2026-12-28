@@ -130,7 +130,7 @@ def merge(reviews: list[dict], groups=None) -> list[dict]:
 
 
 def voter_list(merged: list[dict]) -> list[dict]:
-    return [{k: v for k, v in m.items() if k not in ("source_ids", "raised_by", "kept_by")} for m in merged]
+    return [{k: v for k, v in m.items() if k not in ("source_ids", "raised_by", "kept_by", "late")} for m in merged]
 
 
 _OPPOSITES = {frozenset(pair) for pair in (
@@ -160,11 +160,16 @@ def _placeholder(finding: dict, prior: dict | None = None) -> str:
     return "false" if change in ("true", "false") else "TBD"
 
 
+def late_needs_vote(config: dict, prior_send_backs: int) -> bool:
+    """At the round limit a kept blocker closes the pull request, so the jury votes on one found late."""
+    return prior_send_backs >= config["max_retry_loops"]
+
+
 def tally(merged: list[dict], ballots: list[dict], config: dict, prior_send_backs: int, previous_kept=(), prior_open_questions=()) -> dict:
     """`merged` gets kept_by, and open_question where a finding waits for the owner (process/review-loop.md).
 
-    Every ballot given counts; the caller has checked that the panel is full. A blocker found late has no vote: it counts
-    as kept, so one is enough to send the pull request back (process/severity-rubric.md).
+    Every ballot given counts; the caller has checked that the panel is full. A blocker found late sends
+    the pull request back without a vote, but closes it only when the jury keeps it (process/severity-rubric.md).
     """
     kept = []
 
@@ -174,7 +179,7 @@ def tally(merged: list[dict], ballots: list[dict], config: dict, prior_send_back
 
     for m in merged:
         m["kept_by"] = [b["voter"] for b in ballots if any(v["finding_id"] == m["id"] and v["vote"] == "keep" for v in b["votes"])]
-        if m["severity"] in ("blocker", "bug") and (m.get("late") or len(m["kept_by"]) >= max(1, min(config["keep_threshold"][m["severity"]], len(ballots)))):
+        if m["severity"] in ("blocker", "bug") and ((m.get("late") and not late_needs_vote(config, prior_send_backs)) or len(m["kept_by"]) >= max(1, min(config["keep_threshold"][m["severity"]], len(ballots)))):
             prior = next((p for p in previous_kept if _contradicts(p, m)), None)
             if any(q.get("rule") and q["file"] == m["file"] and q["rule"] == m.get("rule") for q in prior_open_questions):
                 ask(m, "already-open")
@@ -206,16 +211,17 @@ def late_list(reviews: list[dict], head_sha: str, prior=(), accepted=()) -> list
 
     One found on another head went back to Cody with the kept findings, so this round's jurors check the fix.
     """
+    dropped = {late_id(f) for f in prior if f["head_sha"] == head_sha and f.get("dropped") is True} - set(accepted)
     out: dict[str, dict] = {}
     for f, by in [(f, r["juror"]) for r in reviews for f in r.get("late_blockers") or []] + [(f, "an earlier round") for f in prior if f["head_sha"] == head_sha]:
         fid = late_id(f)
         said = {k: f[k] for k in ("suggested_fix", "rule", "change", "safe_placeholder") if f.get(k) is not None}
-        out.setdefault(fid, {"id": fid, "file": f["file"], "line": int(f["line"]), "finding": f["finding"], **said, "head_sha": head_sha, "raised_by": by, "open": fid not in accepted})
+        out.setdefault(fid, {"id": fid, "file": f["file"], "line": int(f["line"]), "finding": f["finding"], **said, "head_sha": head_sha, "raised_by": by, "open": fid not in accepted and fid not in dropped, **({"dropped": True} if fid in dropped else {})})
     return list(out.values())
 
 
 def late_as_kept(late: list[dict]) -> list[dict]:
-    """The open ones as findings the tally counts as kept: the same send-back, round limit and owner questions as any kept blocker."""
+    """The open ones as findings for the tally: the same send-back, round limit and owner questions as any kept blocker."""
     return [{**{k: v for k, v in f.items() if k not in ("head_sha", "open")}, "severity": "blocker", "source_ids": [], "raised_by": [f["raised_by"]], "late": True}
             for f in late if f["open"]]
 
@@ -268,8 +274,8 @@ def _body(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dic
             lines.append(f"- {one_line(place)}{' (' + one_line(q['rule']) + ')' if q.get('rule') else ''}{said}; placeholder: {one_line(redact(held, at))}")
     if late_all is not None:
         if late_all:
-            lines += ["", "### Late blockers", "", "Found on lines the round did not change, so not voted on. An open one sends the pull request back to Cody like any kept blocker. A person who may write to the repo can comment `late blocker: accept` instead; nothing waits for that.", ""]
-            lines += [f"- {f['id']} ({'open' if f['open'] else 'accepted'}) {f['raised_by']}: {_line(f)}" for f in late_all]
+            lines += ["", "### Late blockers", "", "Found on lines the round did not change, so not voted on. An open one sends the pull request back to Cody like any kept blocker. A person who may write to the repo can comment `late blocker: accept` instead; nothing waits for that. At the round limit the jury votes on it, and only a kept one closes the pull request.", ""]
+            lines += [f"- {f['id']} ({'open' if f['open'] else 'not kept by the vote' if f.get('dropped') else 'accepted'}) {f['raised_by']}: {_line(f)}" for f in late_all]
         return "\n".join(lines)
     late = [f"- {r['juror']}: {_line(f)}" for r in reviews for f in r.get("late_blockers") or []]
     if late:
@@ -285,10 +291,11 @@ def _counts(head: dict, reviews: list[dict], merged: list[dict], ballots: list[d
         "jurors": [{"id": r["juror"], "pass": 1, "status": r["status"]} for r in reviews],
         "voters": [{"id": b["voter"], "pass": 2, "status": b["status"]} for b in ballots],
         "kept": [{"id": m["id"], "severity": m["severity"], **where(m), "raised_by": m["raised_by"], "kept_by": m["kept_by"]}
-                 for m in merged if "open_question" not in m and m.get("kept_by") and m["severity"] in ("blocker", "bug")],
+                 for m in merged if not m.get("late") and "open_question" not in m and m.get("kept_by") and m["severity"] in ("blocker", "bug")],
         "notes": sum(1 for m in merged if m["severity"] == "nit"),
         **({"late_blockers": sum(len(r.get("late_blockers") or []) for r in reviews)} if epic else
-           {"late_blockers": sum(1 for f in late_all if f["open"]), "late_blocker_ids": [f["id"] for f in late_all]}),
+           {"late_blockers": sum(1 for f in late_all if f["open"]), "late_blocker_ids": [f["id"] for f in late_all if not f.get("dropped")],
+            "dropped_late_blocker_ids": [f["id"] for f in late_all if f.get("dropped")]}),
         "send_backs": head["send_backs"],
     }
 

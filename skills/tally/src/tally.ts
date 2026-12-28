@@ -5,6 +5,11 @@ export function effectiveThreshold(config: ReviewConfig, severity: 'blocker' | '
   return Math.max(1, Math.min(config.keep_threshold[severity], votesReceived));
 }
 
+/** At the round limit a kept blocker closes the pull request, so the jury votes on one found late (process/severity-rubric.md). */
+export function lateNeedsVote(config: ReviewConfig, priorSendBacks: number): boolean {
+  return priorSendBacks >= config.max_retry_loops;
+}
+
 export function tallyVotes(
   merged: MergedFinding[],
   ballots: Ballot[],
@@ -25,8 +30,8 @@ export function tallyVotes(
     if (finding.severity === 'nit') return next;
     if (finding.severity === 'owner-decision') return keptBy.length ? ask('owner-decision') : next;
     const need = effectiveThreshold(config, finding.severity, usable.length);
-    // A blocker found late has no vote: one is enough to send the pull request back (process/severity-rubric.md).
-    if (!finding.late && keptBy.length < need) return next;
+    // A blocker found late sends the pull request back without a vote, but closes it only when the jury keeps it.
+    if (!(finding.late && !lateNeedsVote(config, priorSendBacks)) && keptBy.length < need) return next;
     // process/review-loop.md: no send-back for a question that is open, or for the opposite of the last round's change.
     if (earlier.prior_open_questions?.some((q) => q.rule && q.file === finding.file && q.rule === finding.rule)) return ask('already-open');
     const prior = earlier.previous_kept?.find((p) => contradicts(p, finding) || contradicts(finding, p));

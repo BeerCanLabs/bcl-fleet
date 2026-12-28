@@ -1,5 +1,5 @@
 import { mergeReviews, MergeInvalidError, voterList, withUniqueIds } from '../../tally/src/merge.ts';
-import { tallyVotes } from '../../tally/src/tally.ts';
+import { effectiveThreshold, lateNeedsVote, tallyVotes } from '../../tally/src/tally.ts';
 import { parseFindings, parseBallot, scopeLaterRound } from './parse.ts';
 import { fillPanel } from './panel.ts';
 import { withMarker } from './marker.ts';
@@ -50,9 +50,9 @@ function lateOf(input: RoundInput, record: RoundRecord) {
   return lateList(record.reviews, input.head_sha, input.prior_late_blockers, input.accepted_late_blockers);
 }
 
-/** Counts the votes, and every open late blocker as kept without one. */
+/** Counts the votes. An open late blocker is kept without one, unless the round is at its limit. */
 function count(input: RoundInput, record: RoundRecord): RoundResult {
-  const tallied = tallyVotes([...record.merged, ...lateAsKept(lateOf(input, record))], record.ballots, input.config, input.prior_send_backs, {
+  const tallied = tallyVotes([...record.merged.filter((m) => !m.late), ...lateAsKept(lateOf(input, record))], record.ballots, input.config, input.prior_send_backs, {
     previous_kept: input.previous_kept, prior_open_questions: input.prior_open_questions,
   });
   const kind = 'tally';
@@ -74,7 +74,11 @@ function count(input: RoundInput, record: RoundRecord): RoundResult {
 function write(input: RoundInput, record: RoundRecord, artifact: RoundArtifact, ballots: Ballot[], reason?: string) {
   // One that the tally made an owner question is on that list instead, and holds nothing (process/review-loop.md).
   const asked = new Set(artifact.merged.filter((m) => m.late && m.open_question !== undefined).map((m) => m.id));
-  const late_blockers = lateOf(input, record).filter((f) => !asked.has(f.id));
+  // Voted on and not kept: only a full vote at the round limit can do that.
+  const voted = artifact.outcome !== 'review_error' && lateNeedsVote(input.config, input.prior_send_backs);
+  const need = effectiveThreshold(input.config, 'blocker', ballots.length);
+  const lost = new Set(voted ? artifact.merged.filter((m) => m.late && (m.kept_by ?? []).length < need).map((m) => m.id) : []);
+  const late_blockers = lateOf(input, record).filter((f) => !asked.has(f.id)).map((f) => (lost.has(f.id) ? { ...f, open: false, dropped: true as const } : f));
   const carried = carriedQuestions(input.prior_open_questions ?? [], artifact.merged);
   const marker = renderMarker(artifact, record.reviews, ballots, late_blockers, carried);
   const report = renderReport({ ...artifact, reviews: record.reviews, ballots, reason, late: late_blockers, carried });
@@ -156,8 +160,10 @@ export async function runRound(input: RoundInput, runtime: JurorRuntime): Promis
 
   const anyFindings = record.reviews.some((r) => r.findings.length > 0);
   // Nothing to vote on, but a late blocker still sends the pull request back.
-  if (!anyFindings && lateOf(input, record).some((f) => f.open)) return count(input, record);
-  if (!anyFindings) {
+  const late = lateAsKept(lateOf(input, record));
+  const voteOnLate = lateNeedsVote(input.config, input.prior_send_backs) ? late : [];
+  if (!anyFindings && late.length && !voteOnLate.length) return count(input, record);
+  if (!anyFindings && !late.length) {
     const artifact = artifactOf({
       pr: input.pr, head_sha: input.head_sha, round: input.round, config_version: input.config_version,
       outcome: 'approve', kind: 'no_findings', reviews: record.reviews, merged: [], votes: [], send_backs: input.prior_send_backs,
@@ -175,15 +181,16 @@ export async function runRound(input: RoundInput, runtime: JurorRuntime): Promis
   record.stage = 'merging';
   let merged: MergedFinding[];
   try {
-    merged = await mergeWithRetry(record.reviews, runtime);
+    merged = anyFindings ? await mergeWithRetry(record.reviews, runtime) : [];
   } catch (err) {
     return fail(input, record, err instanceof Error ? err.message : 'merge failed');
   }
   record.merged = merged;
 
   record.stage = 'voting';
-  const voters = voterList(merged);
-  const mergedIds = merged.map((m) => m.id);
+  // One vote for everything: at the round limit the late blockers are on the same ballot.
+  const voters = voterList([...merged, ...voteOnLate]);
+  const mergedIds = voters.map((m) => m.id);
   const pass2Models = [...runtime.models].reverse();
   const pass2 = await fillPanel(jurors, 'voter', {
     models: pass2Models.length ? pass2Models : runtime.models,

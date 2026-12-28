@@ -13,8 +13,9 @@ import { apply, destroy, plan } from '../src/provision.ts';
 import { addressRange, readInfra, validateEnvironment, writeInfra, type EnvironmentRecord } from '../src/record.ts';
 import { awsTemplate } from '../templates/aws.ts';
 import { gcpTerraform } from '../templates/gcp.ts';
+import { switchedOn } from './switched-on.ts';
 
-const tmp = () => mkdtempSync(join(tmpdir(), 'thanos-profile-'));
+const tmp = () => switchedOn(mkdtempSync(join(tmpdir(), 'thanos-profile-')));
 const env = (over: Record<string, unknown> = {}): EnvironmentRecord => {
   const { record, errors } = validateEnvironment({ product: 'notes', cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'test', credentialRef: 'aws-default', ...over });
   assert.deepEqual(errors, []);
@@ -122,7 +123,7 @@ test('env set keeps the addresses and the data protection it is not given, and n
 });
 
 test('without a recorded environment Thanos creates and deploys nothing; with one, no command asks for an approval', () => {
-  const dir = tmp();
+  const dir = mkdtempSync(join(tmpdir(), 'thanos-profile-'));
   const cli = fileURLToPath(new URL('../cli.ts', import.meta.url));
   const run = (...args: string[]) => spawnSync(process.execPath, [cli, ...args, '--state-dir', dir, '--product', 'notes'], { encoding: 'utf8', input: '' });
   for (const args of [['plan'], ['apply', '--allow-real-cloud'], ['deploy', '--sha', 'a'.repeat(40), '--allow-real-cloud'], ['cicd', '--create', '--allow-real-cloud']]) {

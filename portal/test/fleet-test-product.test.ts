@@ -26,6 +26,7 @@ const complete = fillSettings({
     board_columns: ['Backlog', 'Done'],
   },
   draft: { answer: 'already-adopted', drafting_table: 'example-org/drafting-table' },
+  thanos: { deploys: 'yes' },
 });
 
 const NOT_CREATED = "Not configured: the fleet's test product has not been created yet. Create it from the saved new-product guidelines.";

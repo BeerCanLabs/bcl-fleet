@@ -34,6 +34,10 @@ checks fill the same result.
 - `production` is stated apart from `target_kind`. A host whose name looks like production is refused unless the run
   states `production: false`; `production: true` refuses the target whatever its name. The `non-prod` label alone does
   not permit a production-looking host.
+- The environment run tests the environment a fleet admin recorded for the product, so its address is accepted whatever its
+  name, in the browser checks and the database check (decided by Dale Sackrider, December 28, 2026). `production: true` still
+  refuses it. Another environment, a preview included, and an address from anywhere else keep the rule above. A load test
+  accepts a production-looking host only when it is on the run's allow-list.
 - The environment run's database check writes a record, and applies these same rules before requesting anything.
 - Each check and the whole run have timeouts (`qa.browser.check_timeout_seconds`, `qa.browser.run_timeout_seconds`).
   Each GitHub call has its own timeout.

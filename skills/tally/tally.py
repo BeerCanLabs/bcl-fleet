@@ -15,7 +15,7 @@ from pathlib import Path
 from fleet_epic import hash_epic_text, sections
 from fleet_findings import FindingError, parse_ballot, parse_findings
 from fleet_markers import is_int, is_sha
-from round_tally import EPIC_OUTCOMES, MergeInvalid, carried_questions, epic_report, late_as_kept, late_list, merge, report, tally, voter_list, with_unique_ids
+from round_tally import EPIC_OUTCOMES, MergeInvalid, carried_questions, epic_report, late_as_kept, late_list, late_needs_vote, merge, report, tally, voter_list, with_unique_ids
 
 HERE = Path(__file__).resolve().parent
 SKILL_ID = "tally"
@@ -108,9 +108,17 @@ def _config(raw) -> dict:
 
 
 def _merge_reviews(arguments: dict) -> dict:
-    merged = merge(_reviews(arguments, either=arguments.get("changed_files") is None), arguments.get("groups"))
+    reviews = _reviews(arguments, either=arguments.get("changed_files") is None)
+    merged = merge(reviews, arguments.get("groups"))
+    late = []
+    if late_needs_vote(_config(arguments.get("config")), _int(arguments.get("prior_send_backs", 0), "prior_send_backs", 0)):
+        # At the round limit the late blockers are on the same ballot, so only the jury can close the pull request.
+        # Without a head it is an epic round, where late blockers are never voted on.
+        prior, accepted = _late(arguments, 1)
+        if is_sha(arguments.get("head_sha")):
+            late = late_as_kept(late_list(reviews, arguments["head_sha"], prior, accepted))
     return {
-        "voter_list": voter_list(merged),
+        "voter_list": voter_list([*merged, *late]),
         "sources": {m["id"]: {"source_ids": m["source_ids"], "raised_by": m["raised_by"]} for m in merged},
     }
 
@@ -187,7 +195,10 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
         carried = carried_questions(earlier[1], list(merged))
         # One that the tally made an owner question is on that list instead, and holds nothing (process/review-loop.md).
         questioned = {m["id"] for m in merged if m.get("late") and "open_question" in m}
-        shown = [f for f in every_late if f["id"] not in questioned]
+        # Voted on and not kept: only a full vote at the round limit can do that.
+        need = max(1, min(config["keep_threshold"]["blocker"], len(ballots)))
+        lost = {m["id"] for m in merged if m.get("late") and len(m["kept_by"]) < need} if outcome != "review_error" and late_needs_vote(config, prior) else set()
+        shown = [{**f, "open": False, "dropped": True} if f["id"] in lost else f for f in every_late if f["id"] not in questioned]
         text = write(done, reviews, list(merged), list(ballots), reason, shown, carried)
         asked = [{**q, "finding": m["finding"]} for q, m in zip(brief(questions), questions)]
         return {"outcome": outcome, "kind": kind, "send_backs": send_backs, "kept": brief(kept), "open_questions": asked + carried,
@@ -200,11 +211,12 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
     if not any(r["findings"] for r in reviews):
         if not sent_back:
             return answer("approve", "no_findings", prior)
-        # Nothing to vote on, but a late blocker still sends the pull request back.
-        result = tally(sent_back, [], config, prior, *earlier)
-        return answer(result["outcome"], "tally", result["send_backs"], sent_back, (), result["kept"], result["open_questions"])
+        if not late_needs_vote(config, prior):
+            # Nothing to vote on, but a late blocker still sends the pull request back.
+            result = tally(sent_back, [], config, prior, *earlier)
+            return answer(result["outcome"], "tally", result["send_backs"], sent_back, (), result["kept"], result["open_questions"])
     merged = merge(reviews, arguments.get("groups"))
-    ids = [m["id"] for m in merged]
+    ids = [m["id"] for m in [*merged, *(sent_back if late_needs_vote(config, prior) else [])]]
     ballots = []
     for b in ballots_in:
         status = b.get("status", "ok")
@@ -251,7 +263,7 @@ GROUPS = {"type": "array", "items": {"type": "array", "items": {"type": "string"
 
 BALLOTS = {
     "type": "array",
-    "description": "One entry for each voter. Leave out when no juror found anything.",
+    "description": "One entry for each voter, with a vote for every id in voter_list. Leave out when voter_list was empty.",
     "items": {
         "type": "object",
         "properties": {
@@ -276,8 +288,10 @@ def tools() -> list[dict]:
         },
         {
             "name": "tally_merge_reviews",
-            "description": "Merges the pass 1 juror reviews into one list without adding or dropping a finding. Give the returned voter_list to the pass 2 voters: it names no juror.",
-            "parameters": {"type": "object", "properties": {"reviews": REVIEWS, "groups": GROUPS, "changed_files": {"type": "array", "items": {"type": "string"}}}, "required": ["reviews"]},
+            "description": "Merges the pass 1 juror reviews into one list without adding or dropping a finding. Give the returned voter_list to the pass 2 voters: it names no juror. For a pull request also give head_sha, prior_send_backs, prior_late_blockers, accepted_late_blockers and config: at the round limit the list also holds the late blockers, and it can then hold some when no juror found anything else.",
+            "parameters": {"type": "object", "properties": {"reviews": REVIEWS, "groups": GROUPS, "changed_files": {"type": "array", "items": {"type": "string"}},
+                                                                 "head_sha": {"type": "string"}, "prior_send_backs": {"type": "integer", "minimum": 0}, "prior_late_blockers": {"type": "array", "items": {"type": "object"}},
+                                                                 "accepted_late_blockers": {"type": "array", "items": {"type": "string"}}, "config": CONFIG}, "required": ["reviews"]},
             "handler": lambda a, c: _answer(_merge_reviews, a),
         },
         {
