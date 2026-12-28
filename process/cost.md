@@ -1,4 +1,5 @@
 <!-- rule-owner: agent -->
+<!-- rule-for: flow -->
 # Optional cost module
 
 Cost estimation and budget approval are an optional module. The fleet works the same with the module switched off.

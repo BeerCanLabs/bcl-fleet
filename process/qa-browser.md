@@ -1,4 +1,5 @@
 <!-- rule-owner: agent -->
+<!-- rule-for: tessa -->
 # Browser and UI acceptance checks
 
 Tessa, the fleet QA engineer, runs a story's UI acceptance criteria in a real browser against a preview or other
@@ -20,6 +21,7 @@ checks fill the same result.
    A re-run on the same head updates the marked comment.
 
 ## Safety
+<!-- rule-owner: dale -->
 
 - The target URL must be `preview` or `non-prod` and its host must be on the run's allow-list. Otherwise the run is
   `blocked` and the browser makes no request.

@@ -1,4 +1,5 @@
 <!-- rule-owner: agent -->
+<!-- rule-for: flow, rev -->
 # Review loop: owner questions, contradicting rounds, blocked stories
 
 The quality gate in [quality-dial.md](quality-dial.md) still sends a pull request back for a kept blocker or bug.
@@ -9,6 +10,7 @@ Reference implementation: `portal/src/review/loop.ts`. Skill contracts: `skills/
 `skills/open-questions/`.
 
 ## Finding classes
+<!-- rule-for: flow, rev, cody -->
 
 Every review finding carries exactly one class:
 
@@ -24,6 +26,7 @@ which owner-only field value the product should use. Rev marks it separately fro
 class. A finding that is really a bug stays a bug.
 
 ## Owner-decision path
+<!-- rule-for: flow, rev, cody -->
 
 1. Rev records the finding as `owner-decision` and does **not** send the pull request back for it.
 2. Cody applies the **safe placeholder** the schema or the finding names (an explicit open / TBD / fail-closed
@@ -37,6 +40,7 @@ class. A finding that is really a bug stays a bug.
 Nits stay notes. Kept blockers and bugs still send the pull request back.
 
 ## Contradicting rounds
+<!-- rule-for: flow, rev, cody -->
 
 A finding **contradicts** the previous round when it names the **same file and the same rule** and asks for the
 **opposite change** (for example `require-auth` after the last round asked for `allow-unauthenticated`, or the
@@ -53,17 +57,20 @@ When that happens the gate:
 The same file and rule with the **same** change is not a contradiction; a kept blocker or bug still sends back.
 
 ## Carrying questions between rounds
+<!-- rule-for: rev -->
 
 Every round is given the questions earlier rounds left open, and its report on the pull request lists the ones it did not
 raise again. Rev passes the `open_questions` a round returned to the next round, without those the owner has answered.
 
 ## Digest
+<!-- rule-for: flow -->
 
 Flo keeps one digest of open questions per product. Each entry names the story, the pull request, the file,
 the rule, the question, and the placeholder in use. The digest is how a person sees questions that survived
 merge. It holds no secrets.
 
 ## Blocked stories
+<!-- rule-for: flow, cody -->
 
 A story is **blocked** only after the gate has decided it cannot proceed. Before that decision:
 
@@ -77,6 +84,7 @@ A comment from someone on the team wakes a blocked story in the same way as a st
 
 ## When a story stops
 <!-- rule-owner: dale -->
+<!-- rule-for: flow, rev, cody, tessa -->
 
 Decided by Dale Sackrider, December 28, 2026.
 
@@ -94,6 +102,7 @@ Decided by Dale Sackrider, December 28, 2026.
 A round that starts no juror (checks not green, `needs-split`) is not an attempt.
 
 ## What this file does not change
+<!-- rule-for: none -->
 
 Juror count, keep thresholds, pin-only pull requests, and per-product quality settings stay
 in their own specs. This file only adds the owner-question path, the contradiction stop, the blocked-story

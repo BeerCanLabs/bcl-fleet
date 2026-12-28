@@ -1,5 +1,7 @@
 <!-- rule-owner: agent -->
+<!-- rule-for: cody -->
 # Front-end work
+<!-- rule-for: flow, cody -->
 
 Cody is one coder. Front-end stories and back-end stories are the same role, the same identity, and the same
 delivery loop. This file is the front-end skill pack Cody follows, the layer tags that keep API work ahead of
@@ -58,6 +60,7 @@ A front-end story is reviewed against a **preview** of that PR head, not only ag
 - Secrets never go in the preview URL, the PR body, or screenshots ([secrets-rule.md](secrets-rule.md)).
 
 ## Layer tags and dependency order
+<!-- rule-for: flow, archie, cody -->
 
 Every story carries `layer`: `frontend` or `backend`. Work that is neither UI nor an API (docs, process,
 a job) is `backend` unless it changes what a person sees in a browser.
@@ -84,6 +87,7 @@ Archie (or whoever breaks work down) splits a mixed feature into at least two st
 contract and the UI can be accepted on their own: first the contract, then the UI that consumes it.
 
 ## Front-end stories: Ready and Done
+<!-- rule-for: flow, cody, rev -->
 
 On top of the usual Definition of Ready, a `frontend` story:
 

@@ -1,4 +1,5 @@
 <!-- rule-owner: agent -->
+<!-- rule-for: flow, archie -->
 # Definition of Ready
 
 A story may start only when it passes every **required field** and every **lens** below, and every signer the product
@@ -34,6 +35,7 @@ form: [templates/story.schema.json](templates/story.schema.json) (checked by `pr
 
 ## The epic gate
 <!-- rule-owner: dale -->
+<!-- rule-for: flow, archie, rev -->
 
 A story is Ready only when **all** of these hold, on top of the fields, lenses and signatures:
 

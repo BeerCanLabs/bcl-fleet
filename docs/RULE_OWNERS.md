@@ -12,7 +12,8 @@ One comment line, as an HTML comment in Markdown:
 - rule-owner: agent  (an agent wrote it; an agent may adjust or set it aside when it blocks work)
 - rule-owner: dale  (Dale set it, or it carries one of the stops below; only a person changes it)
 
-Before the first heading it covers the file. On the line right after a heading it covers that section, and wins over the file's.
+Before the first heading it covers the file. On the lines right after a heading it covers that section and the ones under it, and wins
+over the file's. After the title of a file it covers only the lines up to the next heading.
 **No marker means Dale's.** Git history cannot show who wrote a rule (the agents' commits and the sessions Dale directs look alike),
 so the safe default protects the rule and a rule becomes agent-owned only by being marked.
 
@@ -31,16 +32,38 @@ Education, budgets, and spending money.
 
 | File | Owner | Dale's sections inside it |
 |---|---|---|
-| hard-rules.md, secrets-rule.md, scale.md, work-online.md | dale | the whole file |
+| hard-rules.md, secrets-rule.md, scale.md, work-online.md, severity-rubric.md, untrusted-text.md | dale | the whole file |
 | definition-of-ready.md | agent | The epic gate; Signers are configurable per product |
 | epic-map.md | agent | Approval gate |
 | phases.md | agent | Budget caps spend |
 | quality-dial.md | agent | Rev quality gate; Merge gate |
 | review-loop.md | agent | When a story stops |
 | pin-pull-requests.md | agent | none |
-| tunables.md | agent | Deploy; Access and repos |
-| definition-of-done.md, phase-breakdown.md, roles.md, workflow.md, grooming.md, qa-contract.md, frontend.md, severity-rubric.md, working-agreement.md, dor.epic.yaml | agent | Recording a decision; Only approved epics move on |
+| tunables.md | agent | Quality dial; Deploy; Access and repos |
+| workflow.md | agent | Principle: the fleet checks intent (with "Thanos is approved by being enabled") |
+| roles.md | agent | The six agents and Finley |
+| qa-browser.md | agent | Safety |
+| approval.md, cost.md, definition-of-done.md, frontend.md, phase-breakdown.md, qa-contract.md, small-work.md, ux-designer-live.md, ux-designer-optional.md, ux-grooming.md, ux-verdict.md, working-agreement.md, dor.epic.yaml | agent | none |
 | approval-comment.md | dale | the whole file |
-| README.md, templates/ | not marked, so Dale's | |
+| grooming.md, README.md, templates/ | not marked, so Dale's | |
 
 The first split (what is agent-owned) is the fleet's best reading. Dale can move any rule either way by changing its marker.
+
+Dale's decision, December 28, 2026: agents may go on adjusting rules that agents wrote, and only those. A section he set is his, also
+inside a file agents wrote. When it is unclear who wrote a rule, it is his.
+
+## The check
+
+`rules_check_change` (skills/rules) reads a pull request or a branch from GitHub and says which of its changes to `process/` an agent may
+not make. It reads the owner from the text before the change, so a change cannot first make a rule the agent's own. Changing this file,
+adding a rule in Dale's name, and moving or deleting one of his rules are refused too. It judges ownership only: whether a change touches
+one of the stops above is still for the agent and the reviewer to see.
+
+## Rule sheets
+
+Each agent reads one sheet with the rules for its role in place of all of `process/`. The second marker says who a rule is for:
+
+- rule-for: cody, rev  (the names are flow, cody, rev, archie, tessa, thanos, ux-designer; `none` is for text that is not a rule, such as a demo)
+
+It works like the owner marker. **No marker means every agent**, so a new rule is never missing from a sheet. After a change in
+`process/`, run `python3 scripts/rule-sheets.py`; a test fails when a sheet is not current. Agents get their sheet with `rules_sheet`.

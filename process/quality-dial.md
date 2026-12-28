@@ -1,4 +1,5 @@
 <!-- rule-owner: agent -->
+<!-- rule-for: flow, rev -->
 # Quality dial
 
 The **written spec is the source of truth**: the story's acceptance criteria plus this file. Any harness, including
@@ -20,6 +21,7 @@ jurors, and a pin pull request with any extra change takes this jury path. See
 
 ## Rev quality gate (see docs/rev-flip.md)
 <!-- rule-owner: dale -->
+<!-- rule-for: rev -->
 
 A story pull request is reviewed in two passes. Jurors raise findings; Rev merges and tallies. No jury reviews
 Rev's own review, because Rev does not review.
@@ -59,6 +61,7 @@ The round report names, for each finding, who raised it, each vote, and who kept
 
 ## Epic review
 <!-- rule-owner: dale -->
+<!-- rule-for: flow, rev, archie -->
 
 An epic that passes the rest of its readiness check is reviewed in the same two passes before the product team is
 asked to approve it. Jurors review the epic text. Each finding names a section of the epic. Rev merges, new jurors

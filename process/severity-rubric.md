@@ -1,4 +1,5 @@
 <!-- rule-owner: dale -->
+<!-- rule-for: flow, cody, rev, ux-designer -->
 # Severity rubric
 
 Jurors review a story pull request, or an epic ticket, against this rubric and return findings. Rev merges those
@@ -19,6 +20,7 @@ since the previously reviewed head. A new finding on an unchanged line is refuse
 findings still not fixed, or a **blocker**.
 
 ## A blocker found late
+<!-- rule-for: flow, cody, rev -->
 
 A blocker that a later round finds on an unchanged line is not voted on. It **sends the pull request back to Cody like
 any kept blocker**: it counts as a send-back, Cody fixes it, and Rev reviews the new head. No person is asked, and nothing
