@@ -2,7 +2,9 @@
 // "Stories of an approved intent map"). The approval that counts is the map's lock: that revision, with that content.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -37,9 +39,10 @@ async function portal(map: unknown = v3(), dataDir?: string) {
   const locks = new MapLockStore({ dataDir });
   const revisions = new MapRevisionStore({ dataDir });
   const revToken = 'rev-test-credential-0123456789abcdef';
+  const flowToken = 'flow-test-credential-0123456789abcdef';
   const server = createPortal({
     registry, drafts, locks, revisions, configs: new InMemoryConfigStore(), apps: [], inspector: unconfiguredInspector,
-    actor: () => 'tester', agentCredentials: new AgentCredentials(`rev=${revToken}`),
+    actor: () => 'tester', agentCredentials: new AgentCredentials(`rev=${revToken}\nflow=${flowToken}`),
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -55,7 +58,7 @@ async function portal(map: unknown = v3(), dataDir?: string) {
     method: 'PUT', headers: { authorization: `Bearer ${revToken}` }, body: JSON.stringify({ outcome: 'pass_to_approval', text_sha256: hashTicketText(epicMd) }),
   })).status, 200);
   return {
-    locks, call,
+    locks, call, base, flowToken,
     close: () => server.close(),
     approveMap: async () => assert.equal((await call('POST', '/api/products/widget-shop/maps/epic-104/approve', {})).status, 201),
     /** The product owner signs the story in the portal, then Flo asks whether it is Ready. */
@@ -196,4 +199,112 @@ test('the agents can ask whether a map is approved, and why not', async () => {
   };
   await change('map-locks', (k) => { k.locks[0].contentHash = '0'.repeat(64); }, /not the one the team approved/);
   await change('map-revisions', (k) => { k.revisions.push({ ...k.revisions[0], revision: 2 }); }, /approved revision 1, and there is a newer one, 2/);
+});
+
+// ---- Flo's own tool (skills/flow-ops, flow_ops_check_ready), with a stand-in GitHub that has the issues and the map file.
+
+const FLO = `
+import json, sys, urllib.request, urllib.error
+given = json.load(sys.stdin)
+sys.path.insert(0, given["skill"])
+from unittest import mock
+import fleet_portal, flow_ops
+from tests.fake_hub import REPO, EPIC, Hub, call
+requests = []
+def portal(method, path, body=None):
+    data = json.dumps(body).encode("utf-8")
+    requests.append(len(data))
+    req = urllib.request.Request(given["base"] + path, data=data, method=method, headers={"Authorization": "Bearer " + given["token"], "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req) as res:
+            return res.status, json.loads(res.read())
+    except urllib.error.HTTPError as err:
+        return err.code, json.loads(err.read())
+hub = Hub()
+hub.issue(EPIC, given["epic"])
+for number, body in given["stories"].items():
+    hub.issue(int(number), body)
+if given.get("map"):
+    hub.files["docs/epic-maps/epic-%d.json" % EPIC] = given["map"]
+with mock.patch.object(fleet_portal, "call", portal):
+    out = call(hub, flow_ops.tools, "flow_ops_check_ready", repo=REPO, product_id="widget-shop", stories=[int(n) for n in given["stories"]])
+print(json.dumps({"out": out, "requests": requests}))
+`;
+
+async function floAsks(p: { base: string; flowToken: string }, stories: Record<string, string>, map: string | null, epic = epicMd) {
+  const child = spawn('python3', ['-B', '-c', FLO], { stdio: ['pipe', 'pipe', 'pipe'], timeout: 60_000 });
+  let said = '', wrong = '';
+  child.stdout.setEncoding('utf8').on('data', (d: string) => { said += d; });
+  child.stderr.setEncoding('utf8').on('data', (d: string) => { wrong += d; });
+  child.stdin.end(JSON.stringify({ skill: fileURLToPath(new URL('../../skills/flow-ops', import.meta.url)), base: p.base, token: p.flowToken, epic, stories, map }));
+  await new Promise((r) => child.on('close', r));
+  assert.notEqual(said, '', wrong);
+  return JSON.parse(said) as { out: { stories?: Array<{ story: number; ready: boolean; errors: string[] }>; error?: string; reason?: string }; requests: number[] };
+}
+
+test('Flo\'s own tool gets the same answer: Ready with the approved map from the repo, and not with one that has moved on', async () => {
+  const p = await portal();
+  try {
+    const file = (m: IntentMap) => JSON.stringify(m, null, 2) + '\n';
+    await p.ready(onMap); // the product owner signs the story
+    assert.match((await floAsks(p, { 42: onMap }, file(v3()))).out.stories![0]!.errors.join(), /epic map is not approved/);
+    await p.approveMap();
+    const oneLine = JSON.stringify(v3()).replaceAll('":', '": ').replaceAll(',"', ', "'); // as Python writes it
+    for (const map of [file(v3()), oneLine, null]) {
+      const { out } = await floAsks(p, { 42: onMap }, map);
+      assert.deepEqual(out.stories, [{ story: 42, ready: true, errors: [] }], JSON.stringify(out));
+    }
+    const newer = v3();
+    newer.version += 1;
+    assert.match((await floAsks(p, { 42: onMap }, file(newer))).out.stories![0]!.errors.join(), /epic map is not approved/);
+  } finally { p.close(); }
+});
+
+test('Flo can check many stories of a large map: it is read once, and every story gets its answer', async () => {
+  const big = v3() as IntentMap & { phases: unknown[]; edges: unknown[] };
+  const first = big.demos[0]!;
+  big.demos = Array.from({ length: 80 }, (_, i) => ({ ...structuredClone(first), id: `d${i + 1}`, demo: i + 1, phase: 1, observable: `Demo ${i + 1}: ${'the row shows what was sent, and the log says when. '.repeat(20)}` }));
+  big.phases = big.phases.slice(0, 1);
+  big.edges = [];
+  const p = await portal(big);
+  try {
+    await p.ready(onMap);
+    await p.approveMap();
+    const stories = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [i ? 100 + i : 42, i ? onMap.replace('ref: "#42"', `ref: "#${100 + i}"`) : onMap]));
+    let slowest = 0, going = true;
+    const health = (async () => { while (going) { const at = performance.now(); await (await fetch(p.base + '/healthz')).arrayBuffer(); slowest = Math.max(slowest, performance.now() - at); await new Promise((r) => setTimeout(r, 5)); } })();
+    const { out, requests } = await floAsks(p, stories, JSON.stringify(big, null, 2) + '\n');
+    going = false;
+    await health;
+    assert.ok(slowest < 1000, `the health check took ${Math.round(slowest)} ms`);
+    assert.ok(requests.length > 1 && requests.every((n) => n <= 512_000), `${requests}`);
+    assert.equal(out.stories?.length, 20, JSON.stringify(out).slice(0, 500));
+    assert.deepEqual(out.stories!.find((s) => s.story === 42), { story: 42, ready: true, errors: [] });
+    for (const s of out.stories!.filter((x) => x.story !== 42)) {
+      assert.match(s.errors.join('\n'), /is not one of the epic's stories/);
+      assert.doesNotMatch(s.errors.join('\n'), /limit|too long|time|keys|epic map/);
+    }
+  } finally { p.close(); }
+});
+
+test('a map made to be slow, as JSON text, is refused quickly', async () => {
+  const p = await portal();
+  try {
+    await p.approveMap();
+    const old = { kind: 'epic-map', template: 'epic-map-v1', version: 1, epic: { number: 40, title: 'An old map' }, stories: ['#42', '#43'],
+      phases: [{ phase: 1, working: 'the first part works' }, { phase: 2, working: 'the second part works' }],
+      slices: [{ id: 'A', demo: 1, name: 'First', phase: 1, stories: ['#42'], demo_line: 'You see the first', depends_on: [] },
+        { id: 'B', demo: 2, name: 'Second', phase: 2, stories: ['#43'], demo_line: 'You see the second', depends_on: Array.from({ length: 49_000 }, () => 'A') }] };
+    const wide = v3() as unknown as { edges: unknown[] };
+    wide.edges = Array.from({ length: 6_000 }, () => ({ from: 'd1', to: 'd2', label: 'x', intent: 'y' }));
+    const deep = '{"template": "epic-map-v3", "a": ' + '['.repeat(200_000) + ']'.repeat(200_000) + '}';
+    for (const [name, map] of [['repeated', JSON.stringify(old)], ['wide', JSON.stringify(wide)], ['deep', deep]] as const) {
+      const at = performance.now();
+      const answer = await p.call('POST', '/api/products/widget-shop/ready', { stories: [{ markdown: onMap, epic: epicMd, map, mapLabel: 'epic-map:approved' }] });
+      const ms = performance.now() - at;
+      assert.equal(answer.status, 200, name);
+      assert.equal((answer.body as unknown as Ready).stories[0]!.ready, false, name);
+      assert.ok(ms < 1000, `${name} took ${Math.round(ms)} ms`);
+    }
+  } finally { p.close(); }
 });

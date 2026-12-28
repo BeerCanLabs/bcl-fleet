@@ -1,0 +1,107 @@
+import json
+import re
+import unittest
+from pathlib import Path
+
+import epic_maps
+import plan_ops
+from fleet_issues import digest
+from fleet_markers import format_marker
+from tests import fake_hub
+from tests.fake_hub import ARCHIE, EPIC, FLO, PO, REPO, STRANGER, Hub, a_map
+
+HERE = Path(plan_ops.__file__).resolve().parent
+STORY = {"repo": REPO, "epic": EPIC, "key": "pay", "title": "Pay as a guest", "text": '---\nkind: story\nref: "#{{number}}"\nepic: "#40"\n---\nPay.'}
+
+
+def call(hub, name, **arguments):
+    return fake_hub.call(hub, plan_ops.tools, name, **arguments)
+
+
+class PlanOpsTest(unittest.TestCase):
+    def test_an_epic_is_made_once_and_names_itself(self):
+        hub, given = Hub(ARCHIE), {"repo": REPO, "key": "guest-checkout", "title": "Guest checkout", "text": "---\nkind: epic\nnumber: {{number}}\n---\n"}
+        got = call(hub, "plan_ops_save_epic", **given)
+        self.assertEqual((got["number"], got["created"], hub.labels(41)), (41, True, ["epic"]))
+        self.assertIn("\nnumber: 41\n", hub.issues[41]["body"])
+        self.assertEqual(call(hub, "plan_ops_save_epic", **given)["created"], False)
+        seen = call(hub, "plan_ops_read_issue", repo=REPO, number=41)["text_sha256"]
+        self.assertEqual(seen, got["text_sha256"])
+        self.assertEqual(call(hub, "plan_ops_save_epic", **{**given, "text": "b"})["error"], "text_changed")
+        self.assertTrue(call(hub, "plan_ops_save_epic", **{**given, "text": "b"}, replaces_sha256=seen)["changed"])
+        self.assertEqual(call(hub, "plan_ops_save_epic", **{**given, "key": "Other Name"})["error"], "input_invalid")
+
+    def test_a_person_s_issue_with_the_same_record_is_not_taken_over(self):
+        hub, given = Hub(ARCHIE), {"repo": REPO, "key": "k", "title": "T", "text": "x"}
+        hub.issue(41, 'mine\n\n<!-- fleet-epic {"v":1,"key":"k"} -->', ["epic"], STRANGER)
+        self.assertEqual(call(hub, "plan_ops_save_epic", **given)["number"], 42)
+
+    def test_stories_come_only_after_a_person_approved_the_map(self):
+        hub, path = Hub(ARCHIE), "docs/epic-maps/epic-40.json"
+        show = lambda: hub.comments[EPIC].append({"id": hub.now(), "user": FLO, "body": format_marker(epic_maps.SHOWN, {"v": 1, "epic": EPIC, "sha256": digest(hub.files[path])}), "created_at": hub.now()})  # noqa: E731
+        hub.label(EPIC, "epic-map:approved", PO)
+        self.assertEqual(call(hub, "plan_ops_save_story", **STORY)["error"], "epic_unapproved", "there is no map")
+        hub.issues[EPIC]["labels"], hub.files[path] = [], "{}"
+        show()
+        for who in (FLO, STRANGER):
+            hub.label(EPIC, "epic-map:approved", who)
+            self.assertEqual(call(hub, "plan_ops_save_story", **STORY)["error"], "epic_unapproved", who)
+            hub.issues[EPIC]["labels"] = []
+        self.assertEqual((hub.writes, max(hub.issues)), ([], EPIC))
+        hub.label(EPIC, "epic-map:approved", PO)
+        got = call(hub, "plan_ops_save_story", **STORY)
+        self.assertEqual((got["number"], hub.labels(41)), (41, ["story"]))
+        hub.files[path] = "{ }"
+        self.assertEqual(call(hub, "plan_ops_save_story", **{**STORY, "key": "tax"})["error"], "epic_unapproved", "the approval is for the map before")
+        show()
+        self.assertEqual(call(hub, "plan_ops_save_story", **{**STORY, "key": "tax"})["error"], "epic_unapproved", "and came before this one was shown")
+        self.assertTrue(call(hub, "plan_ops_save_story", **{**STORY, "text": "fixed"}, replaces_sha256=got["text_sha256"])["changed"], "one that is there may be fixed while a new map waits")
+
+    def test_a_map_is_handed_over_once_and_only_when_it_is_right(self):
+        hub = Hub(ARCHIE)
+        self.assertEqual(call(hub, "plan_ops_hand_over_map", repo=REPO, epic=EPIC, map=a_map(edges=[]))["error"], "map_invalid")
+        self.assertEqual(call(hub, "plan_ops_hand_over_map", repo=REPO, epic=EPIC, map={})["error"], "map_invalid")
+        self.assertEqual(hub.writes, [])
+        self.assertEqual(call(hub, "plan_ops_hand_over_map", repo=REPO, epic=EPIC, map=a_map())["version"], 1)
+        self.assertTrue(call(hub, "plan_ops_hand_over_map", repo=REPO, epic=EPIC, map=a_map())["already"])
+        with hub:
+            self.assertEqual(epic_maps.handed(REPO, EPIC)[1], a_map())
+        hub.comments[EPIC][0]["body"] = hub.comments[EPIC][0]["body"].replace("guests can pay", "x")
+        self.assertEqual(call(hub, "plan_ops_hand_over_map", repo=REPO, epic=EPIC, map=a_map())["version"], 1, "a damaged one is replaced")
+        with hub:
+            self.assertEqual(epic_maps.handed(REPO, EPIC)[1], a_map())
+        hub.issue(60)
+        hub.issues[60]["pull_request"] = {}
+        self.assertEqual(call(hub, "plan_ops_hand_over_map", repo=REPO, epic=60, map=a_map())["error"], "input_invalid")
+
+    def test_a_long_prd_is_read_in_parts(self):
+        hub, prd = Hub(ARCHIE), "".join(f'{n} "x"\n' for n in range(9_000))
+        hub.issue(41, prd)
+        hub.files["docs/prd.md"] = prd
+        for name, ask in (("plan_ops_read_issue", {"number": 41}), ("plan_ops_read_file", {"path": "docs/prd.md"})):
+            read, left = "", 1
+            while left:
+                got = call(hub, name, repo=REPO, start=len(read), **ask)
+                self.assertLessEqual(len(json.dumps(got)), 20_000)
+                read, left = read + got["text"].split("\n", 1)[1].rsplit("\n", 1)[0], got["text_cut"]
+            self.assertEqual(read, prd, name)
+        hub.branches["fix/a b"] = {"m.json": "{}"}
+        self.assertEqual(call(hub, "plan_ops_read_file", repo=REPO, path="m.json", branch="fix/a b")["text_sha256"], digest("{}"))
+        for path in ("../x", "/etc/passwd", "a//b", "", None, "docs/none.md"):
+            self.assertFalse(call(hub, "plan_ops_read_file", repo=REPO, path=path)["ok"], path)
+
+    def test_no_text_carries_a_record_or_a_secret(self):
+        for said, error in (("<!-- fleet-verdict {} -->", "input_invalid"), ("gh" + "p_" + "a" * 36, "secret_rejected")):
+            hub = Hub(ARCHIE)
+            self.assertEqual((call(hub, "plan_ops_save_epic", repo=REPO, key="k", title="T", text=said)["error"], hub.writes), (error, []))
+            self.assertEqual((call(hub, "plan_ops_save_epic", repo=REPO, key="k", title=said, text="x")["error"], hub.writes), (error, []))
+
+    def test_manifest_and_fleet_spec_agree(self):
+        field = lambda name, key: re.search(rf"(?m)^{key}:\s*(\S+)", (HERE / name).read_text(encoding="utf-8")).group(1)  # noqa: E731
+        self.assertEqual((field("skill.yaml", "id"), field("skill.yaml", "version")), (field("fleet-skill.yaml", "id"), field("fleet-skill.yaml", "version")))
+        for tool in plan_ops.tools()[1:]:
+            self.assertTrue(json.loads(tool["handler"]({}, {"dryRun": True}))["dryRun"])
+
+
+if __name__ == "__main__":
+    unittest.main()

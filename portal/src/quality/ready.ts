@@ -9,7 +9,7 @@ import { parseFrontMatter, type EpicContext } from '../dor/validate.ts';
 import { isIntentMap } from '../dor/intent-map.ts';
 import { parseEpicMap } from '../epicmap/validate.ts';
 import { epicItemId, itemApproved, mapItemId, storyItemId, storyNumber } from '../grooming/gate.ts';
-import { assertWithinLimits, YamlBudget } from '../limited-yaml.ts';
+import { assertWithinLimits, parseLimitedJson, YamlBudget } from '../limited-yaml.ts';
 import type { EpicReviewStore } from './epic-reviews.ts';
 import { checkStoryForProduct, type ProductReadyRules, type StoryReadyResult } from './loop.ts';
 
@@ -62,9 +62,11 @@ function agreedContent(map: Record<string, unknown>): string {
   return hashContent(rest);
 }
 
-/** The approved maps, each read and hashed at most once in a request. */
+/** The maps of a request: every story brings its own copy, so each text is read once and each map is hashed once. */
 class ApprovedMaps {
   private readonly read = new Map<string, { data: Record<string, unknown>; agreed: string } | null>();
+  private readonly texts = new Map<string, unknown>();
+  private readonly agreed = new WeakMap<object, string>();
   private readonly from: ReadyRecords['lockedMaps'];
   constructor(from: ReadyRecords['lockedMaps']) { this.from = from; }
 
@@ -81,9 +83,19 @@ class ApprovedMaps {
     return found;
   }
 
+  /** A map given as text: an intent map is JSON and may be large, an older one is YAML within the usual limits. */
+  parse(text: string, budget: YamlBudget): unknown {
+    if (!this.texts.has(text)) {
+      const json = parseLimitedJson(text)?.value;
+      this.texts.set(text, isIntentMap(json) ? json : parseEpicMap(text, budget));
+    }
+    return this.texts.get(text);
+  }
+
   /** The approval of this content: of the map a story names, or, for an epic, of any map of the product. */
   of(map: Record<string, unknown>, mapId: unknown, isEpic: boolean): { data: Record<string, unknown> } | null {
-    const agreed = agreedContent(map);
+    let agreed = this.agreed.get(map);
+    if (agreed === undefined) this.agreed.set(map, agreed = agreedContent(map));
     const ids = isEpic ? this.from?.ids() ?? [] : [mapId];
     return ids.map((id) => this.get(id)).find((m) => m?.agreed === agreed) ?? null;
   }
@@ -121,7 +133,7 @@ function checkOne(s: ReadyStoryInput, product: ProductReadyRules, records: Ready
     header = typeof s.markdown === 'string' ? parseFrontMatter(s.markdown, budget) : s.header;
     if (typeof s.epic === 'string') { documents.epic = parseFrontMatter(s.epic, budget); documents.epic_markdown = s.epic; }
     else if (s.epic) documents.epic = s.epic;
-    if (typeof s.map === 'string') documents.map = parseEpicMap(s.map, budget);
+    if (typeof s.map === 'string') documents.map = approved.parse(s.map, budget) as never;
     else if (s.map) documents.map = s.map as never;
   } catch (err) {
     const checked = checkStoryForProduct({ header: s.header, unreadable: (err as Error).message }, product);
