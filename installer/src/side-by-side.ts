@@ -25,7 +25,7 @@ export async function sideBySide(opts: { transport: FactoryTransport; definition
 }
 
 const LABEL: Record<SideBySideState, string> = {
-  ready: 'ready', 'not-set': 'not set', 'factory-too-old': 'not possible yet', 'not-allowed': 'open step', 'team-deleted': 'left as it is', unknown: 'could not confirm',
+  ready: 'ready', 'not-set': 'not set', 'factory-too-old': 'not possible yet', 'not-allowed': 'open step', 'team-deleted': 'left as it is', 'chat-of-a-team': 'left as it is', unknown: 'could not confirm',
 };
 
 export const renderSideBySide = (s: SideBySide): string => `Stories at the same time (Cody, Rev and Tessa):\n  ${LABEL[s.state]}  ${s.detail}\n`;

@@ -28,7 +28,7 @@ const teams = (f: FakeFactory, id: string) => f.agents.get(id)!.policy.teams;
 
 test('an install adds one team without members, for Cody, Rev and Tessa only; again, nothing is written', async () => {
   await withFleet({ teams: true }, async (f, run) => {
-    assert.match((await run('install', '--plan-only')).text, /Stories at the same time/);
+    assert.match((await run('install', '--plan-only')).text, /acme-cody, acme-rev, acme-tessa are not on the factory yet/);
     assert.equal(f.teams.size, 0, 'a plan sets nothing');
     const first = await run(...INSTALL);
     assert.deepEqual([...f.teams.values()], [{ id: 'acme-fleet', name: 'acme fleet: jobs at the same time', members: [], channels: [] }]);
@@ -102,6 +102,15 @@ test('a team that somebody chose or deleted is respected', async () => {
   });
 });
 
+test('where another team has a chat channel, these agents go on answering there: nothing is set, and the report says why', async () => {
+  await withFleet({ teams: true }, async (f, run) => {
+    f.teams.set('payments', { id: 'payments', name: 'Payments', members: ['user:a'], channels: ['discord:1'] });
+    const r = await run(...INSTALL);
+    assert.match(r.text, /left as it is {2}not set, because the factory has chat channels that belong to a team \(payments\), and there acme-cody, acme-rev, acme-tessa would stop answering/);
+    assert.deepEqual([[...f.teams.keys()], ...TOGETHER.map((id) => teams(f, id))], [['payments'], undefined, undefined, undefined]);
+  });
+});
+
 test('what the setup page says: missing, set, not known; on an older factory nothing', async () => {
   await withFleet({ teams: true }, async (f, run) => {
     const read = async (path: string) => {
@@ -116,5 +125,8 @@ test('what the setup page says: missing, set, not known; on an older factory not
     assert.match(missing.detail, /^acme-tessa does one job at a time\. A factory admin runs factory fleet upgrade/);
     assert.equal((await readSideBySide(async (p) => (/policy/.test(p) ? { status: 403, body: {} } : read(p)), TOGETHER)).state, 'unknown');
     assert.equal((await readSideBySide(async () => null, TOGETHER)).state, 'unknown');
+    for (const id of TOGETHER) f.agents.get(id)!.policy.teams = ['acme-fleet'];
+    assert.equal((await readSideBySide(async (p) => (p === '/api/v1/teams' ? { status: 403, body: {} } : read(p)), TOGETHER)).state, 'ready', 'a person who may not list teams still sees it');
+    assert.equal((await readSideBySide(async (p) => (p === '/api/v1/teams' ? { status: 404, body: {} } : read(p)), TOGETHER)).state, 'factory-too-old', 'a factory that was put back to an older version');
   });
 });

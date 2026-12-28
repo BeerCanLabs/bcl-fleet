@@ -234,7 +234,7 @@ export class FactoryReadiness {
     if (picks.some((p) => p.ambiguous || !rows.some((x) => String(x.id ?? x.agentId ?? '') === p.id))) return undefined;
     const got = await readSideBySide(call, picks.map((p) => p.id!));
     if (got.state === 'factory-too-old') return undefined;
-    const [state, word] = got.state === 'ready' ? ['ready', 'Ready'] as const : got.state === 'not-set' ? ['not-ready', 'Not ready'] as const : ['not-checked', 'Not checked'] as const;
+    const [state, word] = got.state === 'ready' ? ['ready', 'Ready'] as const : got.state === 'not-set' || got.state === 'chat-of-a-team' ? ['not-ready', 'Not ready'] as const : ['not-checked', 'Not checked'] as const;
     return { id: 'side-by-side', label: 'Stories run at the same time', state, detail: `${word}: ${got.detail}.`.replace(/\.\.$/, '.') };
   }
 

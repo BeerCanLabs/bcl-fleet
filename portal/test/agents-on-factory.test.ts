@@ -20,7 +20,7 @@ import type { Exec } from '../../thanos/src/exec.ts';
 import { deployInTurn, turnStore } from '../../thanos/src/deploy-in-turn.ts';
 import { setPreviewSettings } from '../../thanos/src/previews.ts';
 import { openPortalState } from '../../thanos/src/portal-state.ts';
-import { clearRecords, readDeployment, readEnvironment, readInfra, writeDeployment, writeInfra, type DeploymentRecord } from '../../thanos/src/record.ts';
+import { clearRecords, readDeployment, readEnvironment, readInfra, tessaSetupPath, writeDeployment, writeInfra, type DeploymentRecord } from '../../thanos/src/record.ts';
 import { assertMayCreate } from '../../thanos/src/switch.ts';
 import { isActive, type Turn } from '../../thanos/src/turns.ts';
 import { jobFile } from '../../thanos/src/cicd-job.ts';
@@ -363,6 +363,18 @@ test('several jobs of Rev at the same time each keep their own record', async ()
     assert.deepEqual(kept.map((k) => [k.epic, k.text_sha256]), epics.map((epic) => [epic, hash(epic)]));
     const onDisk = new EpicReviewStore(f.stateDir);
     assert.deepEqual(epics.map((epic) => onDisk.get('notes', epic)?.text_sha256), epics.map(hash), 'also in the file');
+  } finally { f.close(); }
+});
+
+test('several jobs of Tessa may record her setup at the same time', async () => {
+  const f = await factory();
+  try {
+    f.gateway.state.grants = grants;
+    const setup = (n: number) => ({ browser: 'chromium', installed: true, launches: true, version: `1.${n}`, checkedAt: '2026-12-28T00:00:00Z' });
+    const answers = await Promise.all(Array.from({ length: 12 }, (_, n) => callPortal('PUT', '/api/agent/tessa-setup', setup(n), { env: f.tessa, ...NO_WAIT })));
+    assert.deepEqual(answers.map((a) => a.recorded), Array(12).fill(true));
+    const kept = JSON.parse(readFileSync(tessaSetupPath(f.stateDir), 'utf8')) as { version: string };
+    assert.match(kept.version, /^1\.\d+$/);
   } finally { f.close(); }
 });
 

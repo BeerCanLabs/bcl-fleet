@@ -1,6 +1,7 @@
 // Whether an agent does several jobs at the same time (docs/it/install-path.md, "Stories at the same time"). A factory
 // with teams (agent-factory TSK-726) runs the jobs of an agent side by side once its policy names a team, and one at a time otherwise.
-// The fleet has one team for this, without members, so no job belongs to it and everything else about a job stays as it was.
+// The fleet has one team for this, without members, so no job belongs to it: a job
+// may do and remembers what it did before.
 // Used by the installer, which sets it, and by the portal's setup page, which only reads.
 
 import { changePolicy, type PolicyAnswer } from './agent-policy.ts';
@@ -15,7 +16,7 @@ export const fleetTeamId = (company: string): string => `${company}-fleet`;
 const TEAMS = '/api/v1/teams';
 const WITHOUT = 'Until then each of them does one job after the other, so stories wait for each other. Nothing else changes.';
 
-export type SideBySideState = 'ready' | 'not-set' | 'factory-too-old' | 'not-allowed' | 'team-deleted' | 'unknown';
+export type SideBySideState = 'ready' | 'not-set' | 'factory-too-old' | 'not-allowed' | 'team-deleted' | 'chat-of-a-team' | 'unknown';
 export interface SideBySide { state: SideBySideState; detail: string }
 export type TeamRequest = (method: 'GET' | 'PUT' | 'POST', path: string, body?: unknown) => Promise<PolicyAnswer | null>;
 type Read = (path: string) => Promise<PolicyAnswer | null>;
@@ -27,14 +28,19 @@ const may = (a: PolicyAnswer | null) => a?.status !== 401 && a?.status !== 403;
 
 /** What is so now. `lacking`: the agents that still do one job at a time. */
 async function look(read: Read, ids: string[]): Promise<{ done: SideBySide } | { lacking: string[]; teams: PolicyAnswer | null }> {
-  const policies = await Promise.all(ids.map((id) => read(`/api/v1/agents/${encodeURIComponent(id)}/policy?include=revision`)));
+  const [teams, ...policies] = await Promise.all([read(TEAMS), ...ids.map((id) => read(`/api/v1/agents/${encodeURIComponent(id)}/policy?include=revision`))]);
+  if (teams?.status === 404) return { done: { state: 'factory-too-old', detail: `this factory gives every agent one job at a time. After a factory update, run factory fleet upgrade. ${WITHOUT}` } };
+  const gone = ids.filter((_, i) => policies[i]?.status === 404);
+  if (gone.length) return { done: { state: 'unknown', detail: `${gone.join(', ')} ${gone.length === 1 ? 'is' : 'are'} not on the factory yet` } };
   const lacking = ids.filter((_, i) => policies[i]?.status !== 200 || !teamsOf(policies[i]!.body).length);
   if (!lacking.length) return { done: { state: 'ready', detail: `${ids.join(', ')} do several jobs at the same time, so independent stories do not wait for each other` } };
-  const teams = await read(TEAMS);
-  if (teams?.status === 404) return { done: { state: 'factory-too-old', detail: `this factory gives every agent one job at a time. After a factory update, run factory fleet upgrade. ${WITHOUT}` } };
   const unread = policies.findIndex((p) => p?.status !== 200);
   if (unread >= 0) return { done: { state: 'unknown', detail: `the policy of ${ids[unread]} could not be read (${said(policies[unread]!)}), so it is not known whether it does several jobs at the same time` } };
-  return { lacking, teams };
+  // An agent that serves a team no longer answers in a chat channel that an admin gave to another one.
+  const list = rec(teams?.body).teams;
+  const chats = (Array.isArray(list) ? list : []).map(rec).filter((t) => Array.isArray(t.channels) && t.channels.length > 0);
+  if (chats.length) return { done: { state: 'chat-of-a-team', detail: `not set, because the factory has chat channels that belong to a team (${chats.slice(0, 5).map((t) => String(t.id)).join(', ')}), and there ${lacking.join(', ')} would stop answering. To have both, choose those teams for these agents on the factory. ${WITHOUT}` } };
+  return { lacking, teams: teams ?? null };
 }
 
 const notAllowed = (lacking: string[], what: string): SideBySide => ({

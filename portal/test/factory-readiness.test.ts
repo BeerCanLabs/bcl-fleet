@@ -33,6 +33,7 @@ interface Opts {
   /** Teams in the policies, by agent. Absent: a factory without teams. A number: how the list of teams answers. */
   teams?: Record<string, string[]>;
   teamsStatus?: number;
+  teamList?: unknown[];
   models?: Record<string, { status?: number; currentModel?: string | null; policyModel?: string; allowed?: string[] }>;
 }
 
@@ -103,7 +104,7 @@ async function fakeFactory(opts: Opts = {}) {
       if (id === `${company}-rev`) return json(opts.revPolicyStatus ?? 200, opts.revPolicy ?? { subagents: [`${company}-juror`], env: { SDLC_JUROR_ID: `${company}-juror` }, ...(o?.policyModel ? { currentModel: o.policyModel } : {}) });
       return json(200, o?.policyModel ? { currentModel: o.policyModel } : {});
     }
-    if (url.pathname === '/api/v1/teams' && opts.teams) return json(opts.teamsStatus ?? 200, { teams: [] });
+    if (url.pathname === '/api/v1/teams' && opts.teams) return json(opts.teamsStatus ?? 200, { teams: opts.teamList ?? [] });
     m = /^\/api\/v1\/agents\/([^/]+)\/action-grants$/.exec(url.pathname);
     const grants = m && req.method === 'GET' ? opts.actionGrants?.[decodeURIComponent(m[1]!)] : undefined;
     if (grants !== undefined) return typeof grants === 'number' ? json(grants, { error: 'refused' }) : json(200, grants);
@@ -381,6 +382,11 @@ test('the setup data says when stories cannot run at the same time; on a factory
       assert.match(r.items['side-by-side']!.detail, /^Not ready: acme-cody does one job at a time\. A factory admin runs factory fleet upgrade, which sets it\. .*Nothing else changes\.$/);
     });
   }
+  await run({ teams: { 'acme-rev': ['x'] }, teamList: [{ id: 'payments', channels: ['discord:1'] }] }, (r) => {
+    assert.equal(r.items['side-by-side']!.state, 'not-ready');
+    assert.match(r.items['side-by-side']!.detail, /chat channels that belong to a team \(payments\), and there acme-cody, acme-tessa would stop answering/);
+    assert.doesNotMatch(r.items['side-by-side']!.detail, /runs factory fleet upgrade/, 'an upgrade would not change it');
+  });
   await run({}, (r) => assert.equal(r.items['side-by-side'], undefined));
 });
 
