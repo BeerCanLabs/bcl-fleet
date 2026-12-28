@@ -126,8 +126,8 @@ Each epic map is stored as a map revision the owner can review at `/ui/products/
 and the initiative map, when there is one, at `/ui/products/:id/maps/initiative`. The stored maps are
 Archie's maps as returned, unchanged. Which epic map each epic of an initiative map links to is settled when Archie
 answers and kept with the draft ("A product's next maps" below). A new map from Archie for an epic map that already has revisions is stored as
-the next revision of that map, unless that map is locked by approval; then the portal records that the map
-is locked and does not change it. When every map in Archie's intent map is locked, no new draft revision is
+the next revision of that map, unless that map is locked by approval; then the portal does not change it, and keeps a map that
+says something else beside it ("A product's next maps" below). When every map in Archie's intent map is locked, no new draft revision is
 published. A session that did not publish a draft shows the product's latest draft marked as an earlier draft
 from a previous PRD.
 
@@ -192,11 +192,15 @@ A map is made before its epic has an issue, so Archie leaves `epic.number` out u
 `epic.id` that says what it is about. The id says which epic a map is of. The portal keeps each map under a number:
 
 1. the one the same epic had before, by its id, while its map is on the product's list, or by its issue, unless that map is
-   approved under another id;
+   approved and the new one says something else;
 2. else the epic's own number, unless a map of another epic has it;
 3. else the first number that was never used.
 
 An approved map is never changed or dropped. It stays on the product's list, as it was approved, whatever later PRDs bring.
+When Archie draws the same epic again and the map says something else, the new map is kept beside the approved one, and the list
+and its page call it a proposed change to that map. The team comments on it and approves it like any other map; that does not
+take the approved one back. A map that says the same as the last approved one of its epic is not kept twice: its version, its approval and the number of the epic's
+issue do not count.
 Maps nobody approved make way for new ones and stay in the draft history. Which epic map each epic of an initiative map means
 is settled when Archie answers, by the names he used, and kept with the draft.
 

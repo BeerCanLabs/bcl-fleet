@@ -3,6 +3,7 @@
 // The portal also accepts that block as an object, or a bare epic map or initiative map.
 
 import { checkMap } from '../../../packages/map-design-system/src/validate.ts';
+import { hashEpicMap } from '../approval/content.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
 
 type Obj = Record<string, unknown>;
@@ -63,8 +64,8 @@ function jsonBlocks(text: string): unknown[] {
 
 /** The maps a product has already. */
 export interface KnownMaps {
-  /** Each with the id of its epic, the number of the epic's issue when the map says one, and whether the team approved it. */
-  maps: Array<{ n: number; epicId: string | null; issue: number | null; approved: boolean }>;
+  /** The approved ones in the order they were approved. Each with the id of its epic, the number of the epic's issue when the map says one, and, when the team approved it, what it says (`saidBy`). */
+  maps: Array<{ n: number; epicId: string | null; issue: number | null; approved: string | null }>;
   /** Whether something was ever kept under this number. */
   used(n: number): boolean;
 }
@@ -75,21 +76,30 @@ export const epicNumberIn = (map: unknown): number | null => { const n = isObj(m
 /** The id of a map's epic. It says which epic a map is of; a number may still be missing. */
 export const epicIdOf = (map: unknown): string | null => { const id = isObj(map) ? epicOf(map).id : undefined; return typeof id === 'string' && id ? id : null; };
 
+/** What a map says, to tell a changed one from one drawn again: without its version, its approval and the number its epic got since. */
+export function saidBy(map: Obj): string {
+  const { approval: _approval, ...rest } = map;
+  return hashEpicMap({ ...rest, epic: { ...epicOf(map), number: undefined } });
+}
+
 /**
- * The number each map is kept under: that of the same epic's map before, by the epic's id or its issue; else its own epic's
+ * The number each map is kept under: that of the same epic's map before, by the epic's id or its issue, unless that one is
+ * approved and says something else (an approved map cannot change, so the new one is kept beside it); else its own epic's
  * number, unless a map of another epic has it; else the first that was never used.
  */
 function placesOf(maps: Obj[], known?: KnownMaps): number[] {
   const places = new Map<number, number>(); // index to number
   const taken = new Set<number>();
   const give = (i: number, n: number) => { places.set(i, n); taken.add(n); };
+  // Only the last approved map of an epic counts: going back to an earlier one is a change too.
+  const replaced = (known?.maps ?? []).filter((m, i, all) => m.approved !== null && m.epicId !== null && all.slice(i + 1).some((x) => x.approved !== null && x.epicId === m.epicId));
+  const same = (m: KnownMaps['maps'][number], map: Obj) => m.approved === null || (!replaced.includes(m) && m.approved === saidBy(map));
   const sameAs = (fits: (m: KnownMaps['maps'][number], map: Obj) => boolean) => maps.forEach((map, i) => {
-    const same = places.has(i) ? undefined : known?.maps.find((m) => !taken.has(m.n) && fits(m, map));
-    if (same) give(i, same.n);
+    const before = places.has(i) ? undefined : known?.maps.find((m) => !taken.has(m.n) && fits(m, map) && same(m, map));
+    if (before) give(i, before.n);
   });
   sameAs((m, map) => m.epicId !== null && m.epicId === epicIdOf(map));
-  // An approved map is not drawn again, so a map of another id with its number gets a place of its own: seen twice is better than lost.
-  sameAs((m, map) => m.issue !== null && m.issue === epicNumberIn(map) && !(m.approved && m.epicId !== null && epicIdOf(map) !== null));
+  sameAs((m, map) => m.issue !== null && m.issue === epicNumberIn(map));
   maps.forEach((map, i) => {
     const n = epicNumberIn(map);
     if (n !== null && !places.has(i) && !taken.has(n) && !known?.maps.some((m) => m.n === n)) give(i, n);
@@ -114,7 +124,7 @@ function linksOf(cards: Obj[], maps: ArchieEpicMap[], known?: KnownMaps): Array<
     const ids = [ref, ...(typeof card.id === 'string' ? [card.id] : [])].filter(Boolean);
     const find = (fits: (map: Obj, at: number) => boolean) => maps.find((m, at) => fits(m.json, at))?.mapId;
     const byId = (id: string) => find((m) => fileStem(epicIdOf(m) ?? '') === id);
-    const before = known?.maps.find((m) => m.approved && m.epicId !== null && ids.includes(fileStem(m.epicId)));
+    const before = known?.maps.findLast((m) => m.approved !== null && m.epicId !== null && ids.includes(fileStem(m.epicId)));
     return (ref ? byId(ref) ?? find((m) => epicNumberIn(m) !== null && ref === `epic-${epicNumberIn(m)}`) : undefined)
       ?? (typeof card.number === 'number' ? find((m) => epicNumberIn(m) === card.number) : undefined)
       ?? (typeof card.id === 'string' ? byId(card.id) : undefined)

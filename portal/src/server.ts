@@ -47,7 +47,7 @@ import { FactoryClient } from './setup/factory-client.ts';
 import { factoryPrices, roleAgentsFrom } from './setup/factory-prices.ts';
 import { SERVICE_READER, type FlowRunAuthorization } from './setup/flow-run.ts';
 import { StartAttempts } from './setup/start-attempts.ts';
-import { IntentMapResultError, intentMapFromResult, epicIdOf, epicNumberIn } from './intake/archie-result.ts';
+import { IntentMapResultError, intentMapFromResult, epicIdOf, epicNumberIn, saidBy } from './intake/archie-result.ts';
 import { archieSessionPage, draftPage, intakeForbiddenPage, productPage, productsPage } from './ui/intake.ts';
 import { renderMapHtml, type PageLinks } from '../../packages/map-design-system/src/render.ts';
 import { ApprovalError, ApprovalsFileError, FileApprovalStore, InMemoryApprovalStore } from './approval/store.ts';
@@ -164,7 +164,7 @@ import { mapProgress, mapTitle } from './maps/progress.ts';
 import { progressPage, progressPanel } from './maps/progress-page.ts';
 import { answerDemos, mayActForTeam, SIGNING_AGENTS } from './maps/progress-routes.ts';
 import { MapProgressStore } from './maps/progress-store.ts';
-import { draftMapId, resolveProductMap } from './maps/resolve.ts';
+import { changesMap, draftMapId, listProductMaps, resolveProductMap } from './maps/resolve.ts';
 import { holdsDecisionAuthority } from './approval/authority.ts';
 import { classifyApproval } from './approval/count.ts';
 
@@ -737,8 +737,8 @@ async function refreshArchieRunOnce(opts: {
       });
       const map = intentMapFromResult(read.result, {
         maps: [
-          ...approved.map((a) => ({ n: a.epicNumber, epicId: epicIdOf(a.json), issue: epicNumberIn(a.json), approved: true })),
-          ...(opts.drafts.current(run.productId)?.maps ?? []).filter((m) => !approved.some((a) => a.epicNumber === m.epicNumber)).map((m) => ({ n: m.epicNumber, epicId: epicIdOf(m.json), issue: epicNumberIn(m.json), approved: false })),
+          ...approved.map((a) => ({ n: a.epicNumber, epicId: epicIdOf(a.json), issue: epicNumberIn(a.json), approved: saidBy(a.json) })),
+          ...(opts.drafts.current(run.productId)?.maps ?? []).filter((m) => !approved.some((a) => a.epicNumber === m.epicNumber)).map((m) => ({ n: m.epicNumber, epicId: epicIdOf(m.json), issue: epicNumberIn(m.json), approved: null })),
         ],
         used: (n) => opts.revisions.has(run.productId, draftMapId(n)) || opts.locks.isLocked(run.productId, draftMapId(n)),
       });
@@ -787,11 +787,16 @@ async function refreshArchieRunOnce(opts: {
         ? 'an initiative map with ' + count + ' epic map' + (count === 1 ? '' : 's')
         : count + ' epic map' + (count === 1 ? '' : 's');
       const lockNote = locked.length ? ' ' + locked.join(', ') + ' ' + (locked.length === 1 ? 'is' : 'are') + ' locked by approval, so the approved revision is unchanged.' : '';
+      const now = listProductMaps(run.productId, opts.drafts);
+      const changes = map.epics.filter((e) => !opts.locks.isLocked(run.productId, e.mapId)).flatMap((e) => {
+        const of = changesMap(e.mapId, now, opts.locks.list(run.productId));
+        return of ? [' ' + e.mapId + ' is a proposed change to ' + of + ', which stays as the team approved it.'] : [];
+      }).join('');
       next = {
         ...run,
         state: 'succeeded',
         draftRevision: draft.revision,
-        progress: 'Archie finished in the factory (run ' + id + ') and published draft revision ' + draft.revision + ': ' + what + '.' + lockNote,
+        progress: 'Archie finished in the factory (run ' + id + ') and published draft revision ' + draft.revision + ': ' + what + '.' + lockNote + changes,
       };
     } catch (err) {
       const reason = err instanceof IntentMapResultError || err instanceof DraftError
