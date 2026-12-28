@@ -106,12 +106,13 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
     const next = await board.nextRound(productId, story, input.head_sha, (s) => {
       budget = budgetOf(s.phase);
       return phaseHold(budget) ?? holdRound(s);
-    });
+    }, input.no_live_run === true);
     if (!next && input.small_work === true && !board.list(productId).some((s) => s.story === story)) {
       // Small work (process/small-work.md) has no place on the board. Only the phase budget holds it.
       const phase = board.currentPhase(productId);
       const reason = phase === null ? null : phaseHold(budgetOf(phase));
-      return { status: 200, body: { productId, story, go: reason === null, ...(reason ? { reason } : {}), budget: phase === null ? null : budgetOf(phase) } };
+      const again = reason === null ? await board.smallSendBack(productId, story, input.head_sha, input.no_live_run === true) : null;
+      return { status: 200, body: { productId, story, go: reason === null && again === null, ...(reason ? { reason } : again ? { again: true, reason: again } : {}), budget: phase === null ? null : budgetOf(phase) } };
     }
     if (!next) return { status: 404, body: { error: 'story_not_started', errors: [`${storyName(story)} is not in progress`] } };
     budget ??= budgetOf(board.list(productId).find((s) => s.story === story)!.phase);

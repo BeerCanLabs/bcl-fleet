@@ -127,7 +127,9 @@ the same without merging) and merges into the default branch at exactly the head
 GitHub through `access/`: the author, the reviews, the head, the comments and the required checks. It answers `merge`
 with the head to merge, or a reason to hold. It holds when the latest review by the reviewer is not an approval of the
 current head, when that approval does not carry the one record described above, when the reviewer wrote the pull
-request, when Rev posted another verdict for the same head later, or when a required check is not green.
+request, when Rev posted another verdict for the same head later, or when a required check is not green. It also holds
+(`sent_back_in_the_same_round`) when another report of the same round and head kept a finding, whichever came first: two runs of Rev can hold
+one round at the same time, and the approval of one does not settle what the other kept. A new commit does.
 The packaged tool also holds (`story_stopped`) when the story has reached its limit of failed attempts; the TypeScript reference does not
 read that count. It also holds (`late_blocker_to_fix`) when a record Rev posted for the current head names a late blocker, unless a person
 accepted it before the approval. It reads that comment, and whether the person may write to the repo, from GitHub, and

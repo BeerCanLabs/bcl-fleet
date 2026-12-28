@@ -7,6 +7,9 @@ export interface VerdictMarker {
   outcome: string;
   kind?: string;
   late_blockers?: number;
+  round?: number;
+  /** What the jury kept, each with its place. */
+  kept?: unknown[];
 }
 
 /** The verdict record of a round report. Null unless it is the only fleet record and alone on the last line. */

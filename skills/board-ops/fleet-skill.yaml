@@ -1,5 +1,5 @@
 id: board-ops
-version: 0.7.0
+version: 0.7.1
 summary: Phase issue lifecycle and card moves on the product's board. Every item's column matches its real state. Never edits board views.
 needs:
   access:
@@ -21,6 +21,7 @@ rules:
   - reason owners_rule_changed means the pull request changes a rule only a person may change (docs/RULE_OWNERS.md); send it back to Cody to take that part out, and put the wanted change to the owner as a decision brief
   - the merge gate reads the author, the approval, the verdict record, the head and the required checks from GitHub; it takes no claim about them
   - 'reason late_blocker_to_fix means a blocker found late is still in this head: the pull request goes back to Cody like any send-back (process/severity-rubric.md). Never ask a person to decide on it and never wait for one'
+  - 'reason sent_back_in_the_same_round means that two rounds ran for this head at once and one of them kept a finding: the pull request goes back to Cody like any send-back, and the approval does not count'
   - 'on a pr-comment whose first line is "late blocker: accept", call board_ops_merge_gate. Reason late_blocker_accepted means every late blocker of this head was accepted: hand the pull request to Rev again at once (review-requested). Rev reads the acceptance from GitHub too. Never write that comment yourself'
   - the reviewer it accepts is FLEET_REVIEWER_LOGIN (instance setting) or review.reviewer_login in sdlc.yaml on the default branch; with neither it holds
   - gate every qa-result with flow_ops_record_qa before moving a story to review; it asks board_ops_qa_gate and posts the record of a failure, which the count of failed attempts reads
