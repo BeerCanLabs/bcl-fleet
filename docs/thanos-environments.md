@@ -240,7 +240,7 @@ node thanos/cli.ts env set --product <id> ... --protect-data --domain notes.exam
 - A deploy uses the domain of the last `apply`. The certificate's proof record stays in the hosted zone after `destroy`.
 - On a factory, upgrade the portal together with Thanos: a portal from before this refuses an infrastructure record that names a
   domain.
-- A preview is never protected, so it answers plain HTTP.
+- A preview is never protected, so on AWS it answers plain HTTP. On Google Cloud it answers HTTPS, as every address there does.
 
 - **To remove one**, turn the protection off first, only when a person asked for the environment to be removed:
   `apply --product <id> --allow-delete --allow-real-cloud`, then `destroy`. Any later `apply` without `--allow-delete`
