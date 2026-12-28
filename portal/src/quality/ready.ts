@@ -57,7 +57,7 @@ export interface ReadyRecords {
 const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 
 /** A map without the field that only writes its approval down: the lock says whether it is approved. */
-export function agreedContent(map: Record<string, unknown>): string {
+function agreedContent(map: Record<string, unknown>): string {
   const { approval: _approval, ...rest } = map;
   return hashContent(rest);
 }

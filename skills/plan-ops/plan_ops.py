@@ -68,7 +68,9 @@ def _save_story(repo, epic, key, title, said, replaces=None, product=None, map_i
             where = given or epic_maps.from_portal(repo, epic)
             if where is None:
                 raise GateReadError("epic_unapproved", f"the map of {repo}#{epic} is approved in the Product Portal and nowhere else, and Flo did not save it from there, so its ids are not on the epic. Tell Flo.")
-            return epic_maps.approved_in_portal(where, epic_maps.as_data(there[1]), there[0])
+            if not epic_maps.same_map(epic_maps.approved_map(where), epic_maps.as_data(there[1])):
+                raise GateReadError("epic_unapproved", f"{there[0]} is not the map {where['map']} that was approved in the Product Portal: it is another map, or one of the two changed since. Tell Flo to save the approved one (flow_ops_save_map with product_id and map_id) and merge it.")
+            return None
         if not epic_maps.approved(repo, epic, there[1]):
             raise GateReadError("epic_unapproved", f"a person of the product team has not approved the current map of {repo}#{epic} (label {epic_maps.APPROVED}, given after Flo showed it), so it gets no stories yet")
     return save(repo, "story", "fleet-story", {"epic": epic, "key": _key(key)}, title, said, replaces, may_create=may_create)

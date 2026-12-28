@@ -120,12 +120,11 @@ class MapTest(unittest.TestCase):
     def test_the_map_approved_in_the_portal_takes_the_place_of_what_is_there(self):
         path, at = "docs/epic-maps/epic-40.json", "docs/epic-maps/epic-40.yaml"
         given = a_map(epic={"id": "e", "number": 104, "title": "Guest checkout", "outcome": "guests can pay"})
-        answer = {"productId": "shop", "map": "epic-3", "approved": True, "agreedHash": epic_maps.agreed_hash(given)}
-        ask = {"repo": REPO, "epic": EPIC, "map": given, "product_id": "shop", "map_id": "epic-3"}
+        answer = {"productId": "shop", "map": "epic-3", "approved": True, "data": given}
+        ask = {"repo": REPO, "epic": EPIC, "product_id": "shop", "map_id": "epic-3"}
         for there in ({}, {path: epic_maps.file_text(a_map(1))}, {path: epic_maps.file_text(a_map(3))}, {at: "version: 2\n"}):
             hub = Hub()
             hub.files.update(there)
-            hub.branches["fleet/epic-map-40-v1"] = {path: "an earlier map, merged long ago"}
             with mock.patch.object(fleet_portal, "call", lambda method, where: (200, answer)):
                 got = call(hub, "flow_ops_save_map", **ask)
                 self.assertEqual((got.get("pr"), got.get("branch"), got.get("path")), (90, "fleet/epic-map-40-v1-epic-3", path), got)
@@ -135,27 +134,40 @@ class MapTest(unittest.TestCase):
                 hub.files.update(hub.branches[got["branch"]])
                 self.assertTrue(call(hub, "flow_ops_save_map", repo=REPO, epic=EPIC)["saved"])
                 self.assertEqual(call(hub, "flow_ops_show_map", repo=REPO, epic=EPIC)["approved_in"], "portal")
-            self.assertIn("epic-3 of the product shop", hub.comments[EPIC][0]["body"])
+                # It was merged, and then another map took its place: the branch of the merged one has nothing left to merge.
+                hub.pulls[0]["state"], hub.files[path] = "closed", epic_maps.file_text(a_map(4))
+                got = call(hub, "flow_ops_save_map", repo=REPO, epic=EPIC)
+                self.assertEqual((got["pr"], got["branch"], json.loads(hub.branches[got["branch"]][path])), (91, "fleet/epic-map-40-v1-epic-3-2", given))
+            self.assertIn("`epic-3` of the product `shop`", hub.comments[EPIC][0]["body"])
 
-    def test_only_the_map_that_was_approved_is_saved_from_the_portal(self):
-        given = a_map(2)
-        yes = {"productId": "shop", "map": "epic-3", "approved": True, "agreedHash": epic_maps.agreed_hash(given)}
-        ask = {"repo": REPO, "epic": EPIC, "map": given, "product_id": "shop", "map_id": "epic-3"}
-        for answer, change in (((200, {**yes, "approved": False}), {}), ((404, {}), {}), ((200, {k: v for k, v in yes.items() if k != "agreedHash"}), {}), ((200, yes), {"map": a_map(2, note="x")})):
+    def test_a_branch_whose_pull_request_was_never_made_is_used_again(self):
+        hub = handed()
+        hub.branches["fleet/epic-map-40-v1"] = {}
+        self.assertEqual(call(hub, "flow_ops_save_map", repo=REPO, epic=EPIC)["branch"], "fleet/epic-map-40-v1")
+
+    def test_an_open_pull_request_of_an_earlier_map_gets_the_approved_one(self):
+        hub, path, other = handed(), "docs/epic-maps/epic-40.json", {}
+        call(hub, "flow_ops_save_map", repo=REPO, epic=EPIC)
+        maps = {"epic-3": a_map(1, note="x"), "epic-4": a_map(1, note="y")}
+        with mock.patch.object(fleet_portal, "call", lambda method, where: (200, {"productId": "shop", "map": where.rsplit("/", 1)[1], "approved": True, "data": maps[where.rsplit("/", 1)[1]], **other})):
+            for one, data in maps.items():
+                got = call(hub, "flow_ops_save_map", repo=REPO, epic=EPIC, product_id="shop", map_id=one)
+                self.assertEqual((got.get("pr"), json.loads(hub.branches["fleet/epic-map-40-v1"][path])), (90, data), got)
+            hub.branches["fleet/epic-map-40-v1"][path] = "{}"
+            got = call(hub, "flow_ops_save_map", repo=REPO, epic=EPIC)
+            self.assertEqual((got["error"], "cannot take a change" in got["reason"]), ("map_changed_by_someone", True))
+            other["approved"] = False
+            self.assertEqual(call(hub, "flow_ops_save_map", repo=REPO, epic=EPIC)["error"], "epic_unapproved", "it is asked again each time")
+
+    def test_only_an_approved_map_is_saved_from_the_portal(self):
+        yes = {"productId": "shop", "map": "epic-3", "approved": True, "data": a_map(2)}
+        ask = {"repo": REPO, "epic": EPIC, "product_id": "shop", "map_id": "epic-3"}
+        for answer in ((200, {**yes, "approved": False}), (200, {**yes, "productId": "other"}), (404, {}), (200, {k: v for k, v in yes.items() if k != "data"})):
             hub = Hub()
             with mock.patch.object(fleet_portal, "call", lambda method, where: answer):  # noqa: B023
-                self.assertEqual((call(hub, "flow_ops_save_map", **{**ask, **change})["error"], hub.writes), ("epic_unapproved", []))
-        for bad in ({"map": None}, {"map_id": None}, {"product_id": None}, {"map_id": "../x"}):
+                self.assertEqual((call(hub, "flow_ops_save_map", **ask)["error"], hub.writes), ("epic_unapproved", []))
+        for bad in ({"map": a_map(2)}, {"map_id": None}, {"product_id": None}, {"map_id": "../x"}):
             self.assertEqual(call(Hub(), "flow_ops_save_map", **{**ask, **bad})["error"], "input_invalid")
-        hub, head = Hub(), {k: given[k] for k in ("kind", "template", "version", "epic")}
-        shares = [{**head, "phases": given["phases"], "demos": given["demos"][:2]}, {**head, "demos": given["demos"][2:], "edges": given["edges"]}]
-        with mock.patch.object(fleet_portal, "call", lambda method, where: (200, yes)):
-            call(hub, "flow_ops_save_map", **{**ask, "map": shares[0]}, part=1, parts=2)
-            self.assertEqual(call(hub, "flow_ops_save_map", **{**ask, "map": shares[1]}, part=2, parts=2)["pr"], 90)
-        with hub:
-            self.assertEqual(epic_maps.from_portal(REPO, EPIC), {"product": "shop", "map": "epic-3"})
-        with mock.patch.object(fleet_portal, "call", lambda method, where: (200, {**yes, "approved": False})):
-            self.assertEqual(call(hub, "flow_ops_save_map", repo=REPO, epic=EPIC)["error"], "epic_unapproved", "it is asked again each time")
 
     def test_an_older_map_does_not_replace_a_newer_one(self):
         hub = handed(2)

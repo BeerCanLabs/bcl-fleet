@@ -43,19 +43,30 @@ def _done(write, good: tuple[int, ...], what: str) -> dict:
     return made
 
 
+def _branch(repo: str, name: str) -> tuple[str, bool]:
+    """(a branch no pull request used before, whether it is there). One of a merged pull request has nothing left to merge."""
+    for n in range(1, 100):
+        branch = name if n == 1 else f"{name}-{n}"
+        if read(f"/repos/{repo}/git/ref/heads/{segment(branch)}", (404,)) is None:
+            return branch, False
+        if not any(rec(p.get("head")).get("ref") == branch for p in read_all(f"/repos/{repo}/pulls?state=all&head={segment(repo.split('/')[0])}:{segment(branch)}")):
+            return branch, True
+    raise GateReadError("map_not_saved", f"{repo} has too many branches named {name}. A person has to delete the merged ones.")
+
+
 def save_map(repo, epic, data=None, part=None, parts=None, product=None, map_id=None) -> dict:
     """Puts the map on a branch with a pull request, which Rev reviews and the merge gate decides like any other."""
     repo, epic = checked(repo, epic)
     ids = epic_maps.portal_ids(product, map_id)
-    if ids and data is None:
-        raise GateReadError("input_invalid", "product_id and map_id go with map: the approved map as it came with your wake")
+    if ids and data is not None:
+        raise GateReadError("input_invalid", "with product_id and map_id leave map out: the tool reads the approved map in the Product Portal itself")
+    if ids:
+        epic_maps.note_portal(repo, epic, ids)
     if data is not None:
-        made = epic_maps.hand_over(repo, epic, data, part or 1, parts or 1, portal=ids)
+        made = epic_maps.hand_over(repo, epic, data, part or 1, parts or 1)
         if (part or 1) != (parts or 1):
             return {"saved": False, **made}
     shape, data, ids = epic_maps.handed(repo, epic)
-    if ids:
-        epic_maps.approved_in_portal(ids, data, "the map on the epic")
     default = epic_maps.default_branch(repo)
     there = epic_maps.map_file(repo, epic, default)
     if there:
@@ -69,8 +80,8 @@ def save_map(repo, epic, data=None, part=None, parts=None, product=None, map_id=
             raise GateReadError("map_version_not_raised", f"version {_version(there[1])} is on {default} already; a changed map needs a higher one")
     start = f"fleet/epic-map-{epic}-v"
     mine = [p for p in read_all(f"/repos/{repo}/pulls") if text(rec(p.get("head")).get("ref")).startswith(start) and rec(rec(p.get("head")).get("repo")).get("full_name", "").lower() == repo.lower() and trusted(repo, p)]
-    branch = text(rec(mine[0]["head"]).get("ref")) if mine else f"{start}{shape['version']}{'-' + ids['map'] if ids else ''}"
-    if not mine and read(f"/repos/{repo}/git/ref/heads/{segment(branch)}", (404,)) is None:
+    branch, there_is = (text(rec(mine[0]["head"]).get("ref")), True) if mine else _branch(repo, f"{start}{shape['version']}{'-' + ids['map'] if ids else ''}")
+    if not there_is:
         head = text(rec(rec(read(f"/repos/{repo}/git/ref/heads/{segment(default)}")).get("object")).get("sha"))
         _done(lambda: send("POST", f"/repos/{repo}/git/refs", {"ref": f"refs/heads/{branch}", "sha": head}), (201,), "the branch of the map")
     file, wanted = rec(read(f"/repos/{repo}/contents/{shape['file']}?ref={segment(branch)}", (404,))), epic_maps.file_text(data)

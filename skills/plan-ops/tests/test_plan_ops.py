@@ -69,8 +69,7 @@ class PlanOpsTest(unittest.TestCase):
 
     def test_for_a_map_in_the_portal_the_approval_there_counts(self):
         path, here = "docs/epic-maps/epic-40.json", a_map(epic={"id": "e", "title": "Guest checkout"})
-        agreed = epic_maps.agreed_hash(here)
-        yes = {"productId": "shop", "map": "epic-3", "approved": True, "revision": 2, "epicNumber": None, "agreedHash": agreed}
+        yes = {"productId": "shop", "map": "epic-3", "approved": True, "revision": 2, "epicNumber": None, "data": here}
         given, asked = {**STORY, "product_id": "shop", "map": "epic-3"}, []
 
         def ask(answer, file=json.dumps(here), at=path):
@@ -83,7 +82,7 @@ class PlanOpsTest(unittest.TestCase):
             return got
         for answer, number in (((200, yes), 41), ((200, {**yes, "epicNumber": 7}), 41), ((200, {**yes, "approved": False, "reason": "a newer revision"}), None),
                                ((200, {**yes, "map": "epic-4"}), None), ((200, {**yes, "productId": "other"}), None), ((200, {**yes, "approved": "true"}), None),
-                               ((200, {**yes, "agreedHash": None}), None), ((200, {**yes, "agreedHash": "0" * 64}), None), ((200, []), None), ((404, {}), None), ((500, yes), None)):
+                               ((200, {**yes, "data": None}), None), ((200, {**yes, "data": a_map()}), None), ((200, []), None), ((404, {}), None), ((500, yes), None)):
             got = ask(answer)
             self.assertEqual((got.get("number"), got.get("error")), (number, None if number else "epic_unapproved"), answer)
         self.assertEqual(set(asked), {("GET", "/api/products/shop/map-approvals/epic-3")})
@@ -95,9 +94,8 @@ class PlanOpsTest(unittest.TestCase):
             hub.user = ARCHIE
             epic_maps.hand_over(REPO, EPIC, here)
             self.assertIn("not save it from there", call(hub, "plan_ops_save_story", **STORY)["reason"], "nobody wrote its ids down")
-            epic_maps.hand_over(REPO, EPIC, here, portal={"product": "shop", "map": "epic-3"})
+            epic_maps.note_portal(REPO, EPIC, {"product": "shop", "map": "epic-3"})
             self.assertEqual(call(hub, "plan_ops_save_story", **STORY)["number"], 41, "the ids are on the epic")
-        self.assertEqual(ask((200, {**yes, "agreedHash": ""}), "{").get("error"), "epic_unapproved", "no hash is no match")
         self.assertEqual(ask((200, yes), "{}", "docs/epic-maps/epic-40.yaml").get("error"), "epic_unapproved", "the portal does not stand in for the label of an old map")
 
         def away(method, where):

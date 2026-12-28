@@ -106,7 +106,7 @@
     "rules@0.3.4": "sha256:5b3c3730eca1d30139837edc8a50058db7b8e611d6caacfd4a88818c68931642",
     "self-check@0.3.1": "sha256:233953d5ee9d885ad765dde345d358014fb362d67a7afc27ea48b6ce98c8c7b0",
     "tally@0.6.2": "sha256:57cb2f9e5f6ef28bf460df5369b2178509966eb08b1988f0da48dc8958f87617",
-    "flow-ops@0.3.0": "sha256:ec46d92f98fb7fab95b5a4162b1c4a5bbd9059617bac3db8c34383fee5c378fa",
-    "plan-ops@0.2.0": "sha256:d47bfb771b9dd17a08e798287e72d14098cc4fb447f0dbb2c75c316d5408bd9f"
+    "flow-ops@0.3.0": "sha256:3f4d515e3153ec654d6416273ddce0f8a4fb4b8f495fecabc06c3dd4d223a2ea",
+    "plan-ops@0.2.0": "sha256:9ef3f25e4c2d455d28b5c034de5aea7d5d98d12108fca96864ee0f636e4db1c7"
   }
 }

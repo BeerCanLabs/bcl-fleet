@@ -90,49 +90,41 @@ def _join(parts: list[dict]) -> dict:
     return {**whole, **{k: [i for part in parts for i in part.get(k) or []] for k in LISTS if any(k in part for part in parts)}}
 
 
-def hand_over(repo: str, epic: int, data, part=1, parts=1, replaces=None, portal=None) -> dict:
+def hand_over(repo: str, epic: int, data, part=1, parts=1, replaces=None) -> dict:
     """Puts the map on the epic as data, so nobody has to repeat it. The factory takes 20,000 characters in a call, so a long map comes in
     parts: each has kind, template, version and epic, and a share of the lists. The whole is checked with the last. `replaces`
-    names a file on the map's branch, by its sha256, whose changes this map has taken over. `portal`: the ids of a map that was approved
-    in the Product Portal. It cannot be changed any more, so its number and its version are taken as they are."""
+    names a file on the map's branch, by its sha256, whose changes this map has taken over."""
     data = rec(data)
     if not is_int(part) or not is_int(parts) or not 1 <= part <= parts <= 20:
         raise GateReadError("input_invalid", "part and parts are whole numbers, 1 to 20")
     if not (replaces is None or (isinstance(replaces, str) and re.fullmatch(r"[0-9a-f]{64}", replaces))):
         raise GateReadError("input_invalid", "replaces_sha256 is the text_sha256 of the file that was read")
     part, parts, version = int(part), int(parts), data.get("version")
-    if not is_int(version) or not (portal or rec(data.get("epic")).get("number", epic) == epic):
+    if rec(data.get("epic")).get("number", epic) != epic or not is_int(version):
         raise GateReadError("map_invalid", f"every part needs a version, and epic.number is {epic} where it is given")
     newest = max((m["version"] for m, _ in _posted(repo, epic) if is_int(m.get("version"))), default=0)
-    if version < newest and not portal:
+    if version < newest:
         raise GateReadError("map_version_not_raised", f"version {newest} was handed over already, so this one is older")
     said = f"Part {part} of {parts} of the map of this epic."
     if part == parts:
         whole = _join([*_earlier(repo, epic, version, parts, None), data]) if parts > 1 else data
-        shape = _shape(whole, epic, portal)
-        if portal:
-            approved_in_portal(portal, whole, "what you gave")
+        shape = view(whole, epic)
         try:
-            if replaces is None and (last := handed(repo, epic, False)) and last[1] == whole and last[2] == portal:
+            if replaces is None and (last := handed(repo, epic, False)) and last[1] == whole:
                 return {"version": shape["version"], "already": True}
         except GateReadError as err:
             if err.error not in ("map_unreadable", "map_not_handed_over", "map_invalid"):
                 raise  # one that is damaged is replaced by this one
-        said = f"Map of this epic for Flo to save{', approved in the Product Portal as ' + portal['map'] + ' of the product ' + portal['product'] if portal else ''}.\n\n{as_text(shape)}"
+        said = f"Map of this epic for Flo to save.\n\n{as_text(shape)}"
     # No "<" and no line break in it, so it cannot end the block or look like a record.
     raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
-    record = {"v": 1, "epic": epic, "version": int(version), "sha256": digest(raw), "part": part, "parts": parts, **({"replaces": replaces} if replaces else {}), **({"portal": portal} if portal else {})}
+    record = {"v": 1, "epic": epic, "version": int(version), "sha256": digest(raw), "part": part, "parts": parts, **({"replaces": replaces} if replaces else {})}
     if part < parts:
         same = next((m for m, _ in _posted(repo, epic) if (m.get("version"), m.get("part"), m.get("parts")) == (version, part, parts)), {})
         if same.get("sha256") == record["sha256"]:
             return {"version": int(version), "part": part, "parts": parts, "already": True}
     said = f"{said}\n\n<details><summary>Data</summary>\n\n{OPEN}{raw}{CLOSE}\n\n</details>"
     return {"version": int(version), **({"part": part, "parts": parts} if parts > 1 else {}), **comment(repo, epic, with_marker(said, format_marker(HANDED, record)))}
-
-
-def _shape(data: dict, epic: int, portal) -> dict:
-    """A map from the portal was drawn before its epic had an issue, so the epic it is saved for decides and not a number on it."""
-    return view({**data, "epic": {**rec(data.get("epic")), "number": epic}} if portal else data, epic)
 
 
 def _portal(mark: dict) -> dict | None:
@@ -170,18 +162,24 @@ def _earlier(repo: str, epic: int, version: int, parts: int, posted) -> list[dic
 
 
 def handed(repo: str, epic: int, needed: bool = True) -> tuple[dict, dict, dict | None] | None:
-    """(shape, data, its ids in the portal) of the last map handed over on this epic. The ids are there when Flo saved it from the portal."""
+    """(shape, data, ids in the portal) of the last map handed over on this epic. One from the portal is read there, and only when it is needed.
+    It was drawn before its epic had an issue, so the epic it is saved for decides and not a number on it."""
     posted = _posted(repo, epic)
     if not posted:
         if needed:
             raise GateReadError("map_not_handed_over", f"nobody handed a map over on {repo}#{epic}. Archie does that with plan_ops_hand_over_map.")
         return None
     mark, said = posted[0]
+    if ids := _portal(mark):
+        if not needed:
+            return None
+        data = approved_map(ids)
+        return view({**data, "epic": {**rec(data.get("epic")), "number": epic}}, epic), data, ids
     parts = mark["parts"] if is_int(mark.get("parts")) else 1
     if parts > 1 and mark.get("part") != parts:
         raise GateReadError("map_not_handed_over", f"the last map on {repo}#{epic} is not complete: part {mark.get('part')} of {parts} came last")
     data = _join([*_earlier(repo, epic, mark.get("version"), parts, posted[1:]), _data(mark, said)]) if parts > 1 else _data(mark, said)
-    return _shape(data, epic, _portal(mark)), data, _portal(mark)
+    return view(data, epic), data, None
 
 
 def known(repo: str, epic: int) -> tuple[list[dict], set[str]]:
@@ -191,7 +189,7 @@ def known(repo: str, epic: int) -> tuple[list[dict], set[str]]:
         parts = mark["parts"] if is_int(mark.get("parts")) else 1
         if mark.get("part", 1) == parts:
             try:
-                maps.append(_join([*_earlier(repo, epic, mark.get("version"), parts, posted[n + 1:]), _data(mark, said)]) if parts > 1 else _data(mark, said))
+                maps.append(approved_map(ids) if (ids := _portal(mark)) else _join([*_earlier(repo, epic, mark.get("version"), parts, posted[n + 1:]), _data(mark, said)]) if parts > 1 else _data(mark, said))
             except GateReadError:
                 continue
     return maps, {text(m.get("replaces")) for m, _ in posted[:1]}
@@ -220,25 +218,8 @@ def as_data(said: str) -> dict | None:
         return None
 
 
-def _plain(value):
-    """As JavaScript writes what a map holds: keys in order of their UTF-16 units and a whole number without its .0."""
-    if isinstance(value, dict):
-        return {k: _plain(value[k]) for k in sorted(value, key=lambda k: k.encode("utf-16-be", "surrogatepass"))}
-    if isinstance(value, list):
-        return [_plain(v) for v in value]
-    return int(value) if isinstance(value, float) and value.is_integer() else value
-
-
-def agreed_hash(data: dict | None) -> str:
-    """The fingerprint of a map without its approval field, as portal/src/quality/ready.ts (agreedContent) makes it. "" when there is none."""
-    try:
-        return digest(json.dumps(_plain({k: v for k, v in data.items() if k != "approval"}), ensure_ascii=False, separators=(",", ":"))) if data else ""
-    except (ValueError, RecursionError):  # also a text that is no UTF-8
-        return ""
-
-
-def approved_in_portal(ids: dict, data: dict | None, what: str) -> None:
-    """Raises unless this map is the one the team approved in the Product Portal, as it is there now. Every doubt is a no."""
+def approved_map(ids: dict) -> dict:
+    """The map the team approved in the Product Portal, as it is there now. Raises unless it is approved. Every doubt is a no."""
     product, map_id = ids["product"], ids["map"]
     no = lambda why: GateReadError("epic_unapproved", f"{why.rstrip('.')}.")  # noqa: E731
     try:
@@ -252,11 +233,24 @@ def approved_in_portal(ids: dict, data: dict | None, what: str) -> None:
         raise no(f"The Product Portal answered {status} on the map {map_id}")
     if got.get("approved") is not True or got.get("map") != map_id or got.get("productId") != product:
         raise no(f"The Product Portal does not say that the map {map_id} is approved: {str(got.get('reason') or 'nobody approved it')[:300]}")
-    if not text(got.get("agreedHash")):
-        raise no("The Product Portal does not say what was approved (agreedHash). It has to be updated")
-    # The content decides, not a number on the map: a map is drawn before its epic has an issue, and issue numbers repeat between repos.
-    if agreed_hash(data) != got["agreedHash"]:
-        raise no(f"{what} is not the map {map_id} that was approved in the Product Portal: it is another map, or one of the two changed since. Flo saves the approved one with flow_ops_save_map (map, product_id and map_id)")
+    if not rec(got.get("data")):
+        raise no("The Product Portal does not give the approved map (data). It has to be updated")
+    return got["data"]
+
+
+def same_map(a: dict | None, b: dict | None) -> bool:
+    """Whether two maps say the same. Only the approval field, which writes the approval down, may differ, as for the Ready check."""
+    plain = lambda m: json.dumps({k: v for k, v in m.items() if k != "approval"}, sort_keys=True)  # noqa: E731
+    return bool(a) and bool(b) and plain(a) == plain(b)
+
+
+def note_portal(repo: str, epic: int, ids: dict) -> None:
+    """Writes on the epic which map of the portal is its map, for Flo's and Archie's later runs."""
+    approved_map(ids)
+    posted = _posted(repo, epic)
+    if not posted or _portal(posted[0][0]) != ids:
+        said = f"The map of this epic is `{ids['map']}` of the product `{ids['product']}`, approved in the Product Portal. Flo saves it in the repo."
+        comment(repo, epic, with_marker(said, format_marker(HANDED, {"v": 1, "epic": epic, "portal": ids})))
 
 
 # --- the map on the default branch, and its approval ----------------------------------------------------------------
