@@ -55,14 +55,10 @@ def save_map(repo, epic, data=None, part=None, parts=None) -> dict:
     """Puts the map on a branch with a pull request, which Rev reviews and the merge gate decides like any other."""
     repo, epic = checked(repo, epic)
     if data is not None:
-        # A map from the Product Portal need not know the number of its issue.
-        data = {**rec(data), "epic": {"number": epic, **rec(rec(data).get("epic"))}}
         made = epic_maps.hand_over(repo, epic, data, part or 1, parts or 1)
         if (part or 1) != (parts or 1):
             return {"saved": False, **made}
     shape, data = epic_maps.handed(repo, epic)
-    if shape["epic"] != epic:
-        raise GateReadError("map_invalid", f"the map says it is for epic #{shape['epic']}")
     default = epic_maps.default_branch(repo)
     there = epic_maps.map_file(repo, epic, default)
     if there:
@@ -112,7 +108,7 @@ def show_map(repo, epic, take_back=None) -> dict:
         raise GateReadError("map_not_on_default_branch", f"{default} has no map for epic #{epic}; save it with flow_ops_save_map and merge its pull request first")
     path, said = there
     sha, data = digest(said), _as_data(said)
-    shape = epic_maps.view(data) if data else None
+    shape = epic_maps.view(data, epic) if data else None
     out: dict = {"path": path, "posted": False}
 
     def settle(force: bool = False) -> bool:
@@ -209,8 +205,8 @@ def check_ready(repo, product, stories) -> dict:
         if epic and epic not in epics:
             try:
                 file = epic_maps.map_file(repo, epic, default)
-                # The portal has the map that was approved on its page itself; one in the old format it does not.
-                epics[epic] = {"epic": text(read_issue(repo, epic).get("body")), **({"map": file[1]} if file and file[0].endswith(".yaml") else {})}
+                # Also a map the portal knows: it has to be the one that was approved there, and not a later one.
+                epics[epic] = {"epic": text(read_issue(repo, epic).get("body")), **({"map": file[1]} if file else {})}
             except GateReadError as err:
                 if err.error != "input_invalid" and " 404 " not in err.reason:
                     raise

@@ -14,13 +14,13 @@ APPROVED = "epic-map:approved"
 OPEN, CLOSE = "```json\n", "\n```"
 
 
-def view(data) -> dict:
-    """The slices of an epic map (v1, v2 or v3) in demo order. Refuses a map whose picture would be wrong."""
+def view(data, number=None) -> dict:
+    """`number`: the epic issue, for a map that does not name it. The slices of an epic map (v1, v2 or v3) in demo order. Refuses a map whose picture would be wrong."""
     data, wrong = rec(data), []
     old = data.get("template") == "epic-map-v1"
     if data.get("kind") != "epic-map" or data.get("template") not in ("epic-map-v1", "epic-map-v2", "epic-map-v3"):
         raise GateReadError("map_invalid", "this is no epic map (kind epic-map, template epic-map-v1, -v2 or -v3)")
-    epic, version = rec(data.get("epic")), data.get("version")
+    epic, version = {**({"number": number} if number else {}), **rec(data.get("epic"))}, data.get("version")
     if not is_int(version) or version < 1 or not is_int(epic.get("number")) or epic["number"] < 1 or not text(epic.get("title")).strip():
         raise GateReadError("map_invalid", "the map needs a version, epic.number (the epic issue) and epic.title")
     slices = [{"id": text(s.get("id")), "demo": s.get("demo"), "name": one_line(text(s.get("name"))), "phase": s.get("phase"), "demo_line": one_line(text(s.get("demo_line"))),
@@ -98,12 +98,15 @@ def hand_over(repo: str, epic: int, data, part=1, parts=1, replaces=None) -> dic
     if not (replaces is None or (isinstance(replaces, str) and re.fullmatch(r"[0-9a-f]{64}", replaces))):
         raise GateReadError("input_invalid", "replaces_sha256 is the text_sha256 of the file that was read")
     part, parts, version = int(part), int(parts), data.get("version")
-    if rec(data.get("epic")).get("number") != epic or not is_int(version):
-        raise GateReadError("map_invalid", f"every part needs a version and epic.number {epic}")
+    if rec(data.get("epic")).get("number", epic) != epic or not is_int(version):
+        raise GateReadError("map_invalid", f"every part needs a version, and epic.number is {epic} where it is given")
+    newest = max((m["version"] for m, _ in _posted(repo, epic) if is_int(m.get("version"))), default=0)
+    if version < newest:
+        raise GateReadError("map_version_not_raised", f"version {newest} was handed over already, so this one is older")
     said = f"Part {part} of {parts} of the map of this epic."
     if part == parts:
         whole = _join([*_earlier(repo, epic, version, parts, None), data]) if parts > 1 else data
-        shape = view(whole)
+        shape = view(whole, epic)
         try:
             if replaces is None and (last := handed(repo, epic, False)) and last[1] == whole:
                 return {"version": shape["version"], "already": True}
@@ -163,7 +166,7 @@ def handed(repo: str, epic: int, needed: bool = True) -> tuple[dict, dict] | Non
     if parts > 1 and mark.get("part") != parts:
         raise GateReadError("map_not_handed_over", f"the last map on {repo}#{epic} is not complete: part {mark.get('part')} of {parts} came last")
     data = _join([*_earlier(repo, epic, mark.get("version"), parts, posted[1:]), _data(mark, said)]) if parts > 1 else _data(mark, said)
-    return view(data), data
+    return view(data, epic), data
 
 
 def known(repo: str, epic: int) -> tuple[list[dict], set[str]]:

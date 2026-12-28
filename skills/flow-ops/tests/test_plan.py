@@ -109,9 +109,19 @@ class MapTest(unittest.TestCase):
         self.assertTrue(call(hub, "flow_ops_save_map", **given, part=1, map=shares[0])["already"])
         self.assertEqual(call(hub, "flow_ops_save_map", repo=REPO, epic=EPIC)["pr"], 90, "a part sent twice breaks nothing")
 
-    def test_a_map_from_the_portal_gets_the_number_of_its_issue(self):
+    def test_a_map_from_the_portal_need_not_name_its_issue(self):
         given = a_map(epic={"id": "e", "title": "Guest checkout", "outcome": "guests can pay"})
-        self.assertEqual(call(Hub(), "flow_ops_save_map", repo=REPO, epic=EPIC, map=given)["pr"], 90)
+        hub = Hub()
+        self.assertEqual(call(hub, "flow_ops_save_map", repo=REPO, epic=EPIC, map=given)["pr"], 90)
+        self.assertEqual(json.loads(hub.branches["fleet/epic-map-40-v1"]["docs/epic-maps/epic-40.json"]), given, "it stays the map that was approved")
+        hub.files.update(hub.branches["fleet/epic-map-40-v1"])
+        self.assertEqual(len(call(hub, "flow_ops_show_map", repo=REPO, epic=EPIC)["slices"]), 3)
+
+    def test_an_older_map_does_not_replace_a_newer_one(self):
+        hub = handed(2)
+        call(hub, "flow_ops_save_map", repo=REPO, epic=EPIC)
+        self.assertEqual(call(hub, "flow_ops_save_map", repo=REPO, epic=EPIC, map=a_map(1))["error"], "map_version_not_raised")
+        self.assertIn("version 2", hub.pulls[0]["title"])
 
     def test_it_goes_on_where_an_answer_was_lost(self):
         for steps in range(3):
@@ -243,7 +253,7 @@ class ReadyTest(unittest.TestCase):
         self.assertEqual((got["stories"][0]["ready"], got["stories"][0]["errors"]), (False, ["no goal"]))
         self.assertEqual(sent, [("POST", "/api/products/shop/ready", {"stories": [{"markdown": hub.issues[51]["body"], "epic": "epic text", "map": "{}"}]})])
         hub.files["docs/epic-maps/epic-40.json"] = "{}"
-        self.assertNotIn("map", self.ask(hub, (200, {"stories": [{}]}))[1][0][2]["stories"][0], "the portal knows this one")
+        self.assertEqual(self.ask(hub, (200, {"stories": [{}]}))[1][0][2]["stories"][0]["map"], "{}", "the portal compares it with the approved one")
         hub.issue(52, '---\nkind: story\nepic: "#999"\n---\n')
         long = {"ready": False, "errors": ["e" * 900] * 60, "unverified": ["u"]}
         got, _ = self.ask(hub, (200, {"stories": [long, {"ready": True}]}), (52, 51))
