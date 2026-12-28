@@ -18,7 +18,7 @@ changed. `portal/src/maps/progress.ts` holds the rules; the first one that fits 
 | In progress | A story of the demo is being worked on |
 | Waiting on other work | A story cannot start yet: it needs another story or demo, or the limit of stories at once is reached |
 | Waiting on Flo | A story is not Ready yet while others are done, or was given back or reopened, and nobody works on it |
-| In progress | Its stories are done, but the demo's own checks have not run on them yet, or they failed |
+| In progress | Its stories are done, but the demo's own checks have not run on them yet or failed, or somebody tried the demo and it was not right |
 | Done | A demo that needs no person (DETERMINISTIC): its checks passed |
 | Waiting on your team: ready to try | A demo that needs a person (INTERACTIVE): its checks passed |
 | Done | The same demo, once it is signed off |
@@ -34,8 +34,9 @@ started as before. The team sees it under "Not on a map".
 
 Flo names every story of a demo, also one that is not Ready yet (`ready: false`), so a demo is not called finished while one
 of its stories is still to come. A story that will not be built is `dropped`, and its demo no longer waits for it. A demo
-no story is linked to is named in `demos_without_stories` when other work waits for it; Flo then looks for its stories, or
-has its checks run.
+that only shows what others built has no story. It is checked once the demos it needs are green, and again when one of them
+is checked again. A demo without a story that other work waits for is named in `demos_without_stories`, so that Flo looks
+for its stories.
 
 ## Signing off
 
@@ -45,16 +46,16 @@ The rule is the owner's: [process/phases.md](../process/phases.md#when-a-demo-is
   the one place that decides who acts for the team.
 - **What is recorded:** the demo, the map's revision, who signed, for the team directly or by which delegation, when, what
   was seen, the commit the checks ran on, and a link if there is one. Records are only added. Taking a sign-off back is a
-  record too.
+  record too, and so is "it is not right yet": the demo is then in progress until it was checked again.
 - **What has to be tried:** the interactive steps on the map, unless the team writes its own words.
 - **Delegating:** to a person, by the name they sign in with, or to an agent that has a tool for it (Tessa,
   `demo_sign_off` in `skills/qa`); for one demo or for every demo of the map. Anyone on the team can end it. What was
   signed before stays signed.
-- **Not what you tried any more:** when the demo was worked on and checked again after the page was opened, the sign-off is
-  refused and the page shows the new state.
+- **Not what you tried any more:** when the demo was worked on and checked again after the page was opened, the page says so
+  and the sign-off is refused once, so that it is tried again.
 - **Flo is told at once** when somebody signs off, takes it back, or gives a demo that is ready to an agent (event
-  `demo-changed`, with that person's own factory authorization). When she cannot be told, the record stays, and the page
-  says so; she sees it the next time she works on the product. An agent that signs off tells her itself.
+  `demo-changed`, with that person's own factory authorization). Not everybody may start Flo on the factory. When she
+  cannot be told, the record stays, the page says so, and anyone on the team who may can press **Tell Flo**. An agent that signs off tells her itself.
 - **Somebody outside the team** sees the demos of that map and nothing else of the product, as long as the delegation lasts.
 
 ## Addresses
@@ -62,8 +63,9 @@ The rule is the owner's: [process/phases.md](../process/phases.md#when-a-demo-is
 | Address | Who | What |
 |---|---|---|
 | `GET /api/demos/:product/:map` | the team, whom it asked | The states, and for the team the delegations |
-| `POST /api/demos/:product/:map/sign-offs` | the team, whom it asked | `demo`, `seen`, `link`, and `checked` from `try_it` to be sure nothing changed |
+| `POST /api/demos/:product/:map/sign-offs` | the team, whom it asked | `demo`, `seen`, `right` (false: it is not right yet), `link`, and `checked` from `try_it` to be sure nothing changed |
 | `POST /api/demos/:product/:map/withdraw` | the team | `demo`, `reason` |
+| `POST /api/demos/:product/:map/tell-flo` | the team | Wakes Flo |
 | `POST /api/demos/:product/:map/interaction` | the team | `demo`, `text`; empty text goes back to the map's steps |
 | `POST /api/demos/:product/:map/delegations` | the team | `to` (`kind`, `id`), and `demo` for one demo |
 | `POST /api/demos/:product/:map/delegations/:id/end` | the team | |

@@ -8,7 +8,7 @@ needs:
   config: [qa.relative_to_review, qa.model_tier, review.max_retry_loops]
 tools:
   qa_result_gate: { inputs: { required: [result], optional: [max_retry_loops, dryRun] }, outputs: { required: [ok, action], optional: [story, repo, pr, head_sha, failing_criteria, failed_attempts, limit, why, comment, reason, errors] } }
-  demo_sign_off: { inputs: { required: [product_id, map, demo, seen], optional: [link, dryRun] }, outputs: { required: [ok], optional: [demo, sign_off, error, reason] } }
+  demo_sign_off: { inputs: { required: [product_id, map, demo, seen, right], optional: [checked, link, dryRun] }, outputs: { required: [ok], optional: [demo, sign_off, error, reason] } }
 actions:
   run:
     inputs:
@@ -28,8 +28,8 @@ actions:
       - overall is pass only when every criterion is pass
       - never merges, deploys, edits the code under test, or judges review
       - evidence never contains a secret
-      - when the team asked you to sign an interactive demo off, take its steps yourself on the deployed product, then call demo_sign_off with what you did and saw. When it does not do what the map promises, do not sign it off. You sign only what you tried. Either way end your turn with the event demo-changed for Flo, with the map, the demo and what you saw
-      - when Flo asks for a demo's own checks, there is no pull request and no qa-result. Run what she names on the commit she names, and answer with that commit and, for each check, pass, fail or could not run, with evidence
+      - when Flo wakes you to try an interactive demo for the team, take its steps yourself on the deployed product, then call demo_sign_off once with what you did and saw, right true or false, and the checked value she gave you. You answer only for what you tried. When you could not try it, call nothing and say why. End your turn with the event demo-changed for Flo, with map and demo in its payload
+      - when Flo asks for a demo's own checks, there is no pull request and no qa-result. Run what she names on the commit she names, and end your turn with the event demo-changed for Flo, with map, demo, commit and checks in its payload; for each check, pass, fail or could-not-run, with evidence
       - tests the test environment Thanos deployed for the product, found from the deployment record Thanos wrote (node qa/src/environment-cli.ts --product <product>), not a preview URL given by hand
       - fails every criterion and says why when no test environment is recorded, the last deploy failed, the recorded or running commit is not the pull request head, or the recorded URL does not answer
       - runs the story's browser checks and a database integration check against that environment
@@ -42,6 +42,7 @@ errors:
   - head_moved: the PR head changed during QA
   - result_invalid: the qa-result failed schema or consistency checks
   - demos_not_found, not_delegated: the team has not asked you to sign this demo off
+  - demo_changed: it was worked on and checked again since Flo woke you; end your turn, Flo wakes you again
   - demo_not_ready: its work or its own checks are not done yet
   - secret_rejected: a write contained a secret-shaped value
 side_effects: [signs an interactive demo off in the Product Portal when the team asked for it, posts pass or fail per criterion with evidence on the pull request]

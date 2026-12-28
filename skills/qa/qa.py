@@ -40,7 +40,7 @@ def demo_sign_off(arguments: dict, context: dict) -> str:
     product, epic_map = arguments.get("product_id"), arguments.get("map")
     if not all(isinstance(v, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", v) for v in (product, epic_map)):
         return json.dumps({"ok": False, "error": "input_invalid", "reason": "product_id and map are their lowercase ids in the portal"})
-    body = {k: arguments[k] for k in ("demo", "seen", "link") if k in arguments}
+    body = {k: arguments[k] for k in ("demo", "seen", "link", "right", "checked") if k in arguments}
     try:
         status, answer = fleet_portal.call("POST", f"/api/demos/{product}/{epic_map}/sign-offs", body)
     except fleet_portal.PortalError as err:
@@ -77,7 +77,7 @@ def tools() -> list[dict]:
         {**fleet_portal.ENVIRONMENT_TOOL, "handler": fleet_portal.read_environment},
         {
             "name": "demo_sign_off",
-            "description": "Signs an interactive demo of an approved map off for the product team, after you took its steps yourself and saw what they promise. Works only when the team asked you to, and only when the demo is ready to try.",
+            "description": "Says for the product team what came out when you tried an interactive demo of an approved map yourself: right signs it off, right false says it does not do what it should. Works only when the team asked you to, and only when the demo is ready to try.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -85,10 +85,12 @@ def tools() -> list[dict]:
                     "map": {"type": "string"},
                     "demo": {"type": "string"},
                     "seen": {"type": "string", "description": "What you did and what you saw, in plain words. The team reads it."},
+                    "right": {"type": "boolean", "description": "true when it does what the map promises; false when it does not."},
+                    "checked": {"type": "string", "description": "try_it.checked as Flo gave it to you, so that nothing is signed off that changed meanwhile."},
                     "link": {"type": "string", "description": "An https address of a screenshot or recording, when there is one."},
                     "dryRun": {"type": "boolean"},
                 },
-                "required": ["product_id", "map", "demo", "seen"],
+                "required": ["product_id", "map", "demo", "seen", "right"],
             },
             "handler": demo_sign_off,
         },

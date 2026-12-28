@@ -8,8 +8,8 @@ import { KeptFileError, readKeptJson, writeKeptJson } from '../kept-file.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
 import type { Delegation, DemoChange, DemoCheck, Interaction, ProgressRecords, SignOff, StoryHold } from './progress.ts';
 
-const LISTS = ['links', 'changes', 'waits', 'holds', 'checks', 'signOffs', 'delegations', 'interactions'] as const;
-const empty = (): ProgressRecords => ({ links: [], changes: [], waits: [], holds: [], checks: [], signOffs: [], delegations: [], interactions: [] });
+const LISTS = ['links', 'changes', 'waits', 'holds', 'checks', 'signOffs', 'delegations', 'interactions', 'dropped'] as const;
+const empty = (): ProgressRecords => ({ links: [], changes: [], waits: [], holds: [], checks: [], signOffs: [], delegations: [], interactions: [], dropped: [] });
 
 export class MapProgressStore {
   private readonly products = new Map<string, ProgressRecords>();
@@ -49,24 +49,29 @@ export class MapProgressStore {
   }
 
   /** Gives stories their places. A demo that gets or loses a story has changed. */
-  link(productId: string, places: Array<{ story: string; map: string; demo: string }>): void {
-    const { links } = this.get(productId);
-    const fresh = places.filter((p) => !links.some((l) => l.story === p.story && l.map === p.map && l.demo === p.demo));
+  link(productId: string, places: Array<{ story: string; map: string; demo: string; ready?: boolean }>): void {
+    const { links, dropped } = this.get(productId);
+    const back = places.filter((p) => p.ready !== false);
+    const isDropped = (story: string) => dropped.some((d) => d.story === story) && !back.some((p) => p.story === story);
+    const fresh = places.filter((p) => !isDropped(p.story) && !links.some((l) => l.story === p.story && l.map === p.map && l.demo === p.demo));
     if (!fresh.length) return;
     const moved = links.filter((l) => fresh.some((p) => p.story === l.story));
     this.change(productId, {
       links: [...links.filter((l) => !moved.includes(l)), ...fresh.map((p) => ({ story: p.story, map: p.map, demo: p.demo }))],
       changes: this.changed(productId, [...moved, ...fresh]),
+      dropped: dropped.filter((d) => !fresh.some((p) => p.story === d.story)),
     });
   }
 
   /** The story is not going to be built: its demo no longer waits for it. */
   drop(productId: string, story: string): void {
-    const { links, waits, holds } = this.get(productId);
+    const { links, waits, holds, dropped } = this.get(productId);
+    if (dropped.some((d) => d.story === story)) return;
     const gone = links.filter((l) => l.story === story);
     this.change(productId, {
       links: links.filter((l) => l.story !== story), changes: this.changed(productId, gone),
       waits: waits.filter((w) => w.story !== story), holds: holds.filter((h) => h.story !== story),
+      dropped: [...dropped, { story, at: this.now() }],
     });
   }
 

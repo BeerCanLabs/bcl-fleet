@@ -26,7 +26,8 @@ export interface Signer { kind: 'person' | 'agent'; id: string }
 /** Somebody took the interactive part of a demo and says it is right, or the team took that back. Only ever added to. */
 export interface SignOff {
   id: string; map: string; revision: number; demo: string;
-  kind: 'signed' | 'withdrawn';
+  /** `not-right`: tried, and it does not do what it should. */
+  kind: 'signed' | 'withdrawn' | 'not-right';
   by: Signer;
   /** For the team: directly, or because this delegation named them. */
   delegation?: string;
@@ -52,6 +53,8 @@ export interface ProgressRecords {
   signOffs: SignOff[];
   delegations: Delegation[];
   interactions: Interaction[];
+  /** Stories that will not be built. One counts again once it is Ready or Done. */
+  dropped: Array<{ story: string; at: string }>;
 }
 
 /** Who may sign a demo off for the team now. */
@@ -94,7 +97,8 @@ export const mapTitle = (data: unknown): string => normalizeMap(data).title;
 /** The team is told by this name; it is the reader. */
 export const YOUR_TEAM = 'your team';
 
-export function demoProgress(mapId: string, demo: MapDemo, stories: StoryRecord[], records: ProgressRecords): DemoProgress {
+/** `needs`: what the demos it needs have come to. */
+function demoProgress(mapId: string, demo: MapDemo, needs: DemoProgress[], stories: StoryRecord[], records: ProgressRecords): DemoProgress {
   const links = records.links.filter((l) => l.map === mapId && l.demo === demo.id);
   const known = new Map(stories.map((s) => [s.story, s]));
   const base = {
@@ -124,13 +128,20 @@ export function demoProgress(mapId: string, demo: MapDemo, stories: StoryRecord[
     if (holds.length) return { ...base, state: 'waiting', waiting_on: 'other work', reason: `${storyName(holds[0]!.story)} ${holds[0]!.reason}`, since: holds[0]!.since };
     const back = started.filter((s) => s.state === 'released');
     if (back.length) return { ...base, state: 'waiting', waiting_on: 'Flo', reason: `${storyName(back[0]!.story)} is open and not being worked on`, since: back[0]!.updatedAt };
-    return started.length ? { ...base, state: 'in_progress', since: started.map((s) => s.startedAt).sort()[0]! } : { ...base, state: 'not_started' };
+    // Some of its stories are done and the others are not Ready.
+    if (started.length) return { ...base, state: 'waiting', waiting_on: 'Flo', reason: `${storyName(open[0]!.story)} is not Ready yet`, since: started.map((s) => s.updatedAt).sort().at(-1)! };
+    return { ...base, state: 'not_started' };
   }
 
   const check = records.checks.find((c) => c.map === mapId && c.demo === demo.id);
-  if (!check && !links.length) return { ...base, state: 'not_started' };
+  if (!links.length) {
+    // It only shows what others built, so it comes after them, and is checked again when they were.
+    if (needs.some((n) => n.state !== 'done')) return { ...base, state: 'not_started' };
+    if (!check) return needs.length ? { ...base, state: 'not_started', to_check: true } : { ...base, state: 'not_started' };
+  }
   // A check counts for the work it saw: a story finished, added or taken away since asks for a new one.
-  const changed = [...records.changes.filter((c) => c.map === mapId && c.demo === demo.id).map((c) => c.at), ...links.map((l) => known.get(l.story)!.updatedAt)].sort().at(-1);
+  const changed = [...records.changes.filter((c) => c.map === mapId && c.demo === demo.id).map((c) => c.at), ...links.map((l) => known.get(l.story)!.updatedAt),
+    ...(links.length ? [] : needs.flatMap((n) => records.checks.filter((c) => c.map === mapId && c.demo === n.demo).map((c) => c.at)))].sort().at(-1);
   if (!check || (changed !== undefined && check.at < changed)) {
     return { ...base, state: 'in_progress', reason: 'Its stories are done. Its own checks have not been run on them yet.', since: changed!, to_check: true };
   }
@@ -139,6 +150,8 @@ export function demoProgress(mapId: string, demo: MapDemo, stories: StoryRecord[
     // A sign-off, like a check, counts for the work it was about. Checks that failed since mean that work was not right.
     const last = records.signOffs.filter((x) => x.map === mapId && x.demo === demo.id).at(-1);
     if (last?.kind === 'signed' && (changed === undefined || last.at >= changed) && !(check.failedAt && check.failedAt > last.at)) return { ...base, state: 'done', since: last.at, signed_off: last };
+    // Tried after its last check: the work goes on until it is checked again.
+    if (last?.kind === 'not-right' && last.at >= check.at) return { ...base, state: 'in_progress', reason: `Tried by ${last.by.id}, and it is not right yet: ${last.note}`, since: last.at };
     const own = records.interactions.find((x) => x.map === mapId && x.demo === demo.id);
     const delegates = delegationsFor(records, mapId, demo.id).map((d) => d.to);
     return {
@@ -153,22 +166,37 @@ export function demoProgress(mapId: string, demo: MapDemo, stories: StoryRecord[
 
 export interface MapProgress { map: string; revision: number; demos: DemoProgress[]; done: number; total: number }
 
+function progressById(map: { mapId: string; data: unknown }, stories: StoryRecord[], records: ProgressRecords): Map<string, DemoProgress> {
+  const demos = demosOf(map.data);
+  const byId = new Map(demos.map((d) => [d.id, d]));
+  const found = new Map<string, DemoProgress>();
+  const visiting = new Set<string>();
+  const visit = (d: MapDemo): void => {
+    if (found.has(d.id) || visiting.has(d.id)) return;
+    visiting.add(d.id);
+    const needs = d.needs.flatMap((id) => { const n = byId.get(id); if (n) visit(n); const p = found.get(id); return p ? [p] : []; });
+    found.set(d.id, demoProgress(map.mapId, d, needs, stories, records));
+  };
+  demos.forEach(visit);
+  return new Map(demos.map((d) => [d.id, found.get(d.id)!]));
+}
+
 export function mapProgress(map: { mapId: string; revision: number; data: unknown }, stories: StoryRecord[], records: ProgressRecords): MapProgress {
-  const demos = demosOf(map.data).map((d) => demoProgress(map.mapId, d, stories, records));
+  const demos = [...progressById(map, stories, records).values()];
   return { map: map.mapId, revision: map.revision, demos, done: demos.filter((d) => d.state === 'done').length, total: demos.length };
 }
 
 /**
  * Why a story may not start yet: a demo its own demo needs is not green (process/phases.md). Null when it may, or when
- * the story has no place on an approved map. `noStories`: those of them that no story is linked to.
+ * the story has no place on an approved map. `noStories`: those of them that no story is linked to and that need nothing else first.
  */
 export function neededDemoHold(story: string, maps: Array<{ mapId: string; data: unknown }>, stories: StoryRecord[], records: ProgressRecords): { reason: string; noStories: Array<{ map: string; demo: string }> } | null {
   const link = records.links.find((l) => l.story === story);
   const map = link && maps.find((m) => m.mapId === link.map);
   if (!map) return null;
-  const demos = new Map(demosOf(map.data).map((d) => [d.id, d]));
-  const open = (demos.get(link.demo)?.needs ?? []).filter((id) => demos.has(id) && demoProgress(link.map, demos.get(id)!, stories, records).state !== 'done');
+  const demos = progressById(map, stories, records);
+  const open = (demosOf(map.data).find((d) => d.id === link.demo)?.needs ?? []).filter((id) => demos.has(id) && demos.get(id)!.state !== 'done');
   if (!open.length) return null;
   const reason = `waits for ${open.length === 1 ? 'the demo' : 'the demos'} ${open.map((id) => `"${demos.get(id)!.name}"`).join(', ')}, which ${open.length === 1 ? 'is' : 'are'} not green yet`;
-  return { reason, noStories: open.filter((id) => !records.links.some((l) => l.map === link.map && l.demo === id)).map((demo) => ({ map: link.map, demo })) };
+  return { reason, noStories: open.filter((id) => !demos.get(id)!.stories.length && !demosOf(map.data).find((d) => d.id === id)!.needs.some((n) => demos.get(n)?.state !== 'done')).map((demo) => ({ map: link.map, demo })) };
 }

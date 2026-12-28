@@ -47,7 +47,7 @@ export function storyKey(raw: unknown, repos: string[]): string | null {
   return repos.length === 1 ? m[2]! : `${repo}#${m[2]}`;
 }
 
-interface Place { story: string; map: string; demo: string }
+interface Place { story: string; map: string; demo: string; ready: boolean }
 
 function readStories(raw: unknown, repos: string[]): { stories: PlannedStory[]; finished: string[]; places: Place[] } | string {
   if (!Array.isArray(raw) || raw.length > MAX_STORIES) return `stories must be a list of at most ${MAX_STORIES} stories`;
@@ -71,7 +71,7 @@ function readStories(raw: unknown, repos: string[]): { stories: PlannedStory[]; 
     if ((item.map === undefined) !== (item.demo === undefined)) return `${at} must name both map and demo, or neither`;
     if (item.map !== undefined) {
       if (typeof item.map !== 'string' || typeof item.demo !== 'string') return `${at}.map and ${at}.demo must be the ids of an approved map and of a demo on it`;
-      places.push({ story, map: item.map, demo: item.demo });
+      places.push({ story, map: item.map, demo: item.demo, ready: item.ready !== false || item.done === true });
     }
     if (item.ready !== undefined && typeof item.ready !== 'boolean') return `${at}.ready must be true or false`;
     // Named so that its demo counts it; it is not offered to start.
@@ -100,6 +100,11 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
   const holdRound = (s: StoryRecord): string | null => roundHold(config, costs.listByProduct(productId), s.story, roundOf(s));
 
   const { store, maps } = req.progress;
+  /** The demos to check now: of these stories, or that no story is linked to. */
+  const toCheck = (of: string[]) => {
+    const list = progress().flatMap((m) => m.demos.filter((d) => d.to_check && (!d.stories.length || d.stories.some((s) => of.includes(s.story)))).map((d) => ({ map: m.map, demo: d.demo })));
+    return list.length ? { demos_to_check: list } : {};
+  };
   const progress = (): MapProgress[] => maps().map((m) => mapProgress(m, board.list(productId), store.get(productId)));
 
   if (req.method === 'GET' && action === '') {
@@ -140,7 +145,7 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
     const waiting = [...next.waiting, ...early.map(({ story, reason }) => ({ story, reason }))];
     keepNote(() => store.planned(productId, [...next.start, ...read.finished], waiting));
     const bare = [...new Map(early.flatMap((e) => e.noStories).map((d) => [`${d.map}/${d.demo}`, d])).values()];
-    return { status: 200, body: { productId, phase, limit, ...next, waiting, budget: budgetOf(phase), ...(problems.length ? { map_problems: problems } : {}), ...(bare.length ? { demos_without_stories: bare } : {}) } };
+    return { status: 200, body: { productId, phase, limit, ...next, waiting, budget: budgetOf(phase), ...(problems.length ? { map_problems: problems } : {}), ...(bare.length ? { demos_without_stories: bare } : {}), ...toCheck(read.finished) } };
   }
 
   if (req.method === 'POST' && action === 'next-round') {
@@ -198,9 +203,11 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
     if (outcome === 'dropped') {
       const was = board.list(productId).find((s) => s.story === story);
       if (was?.state === 'done') return { status: 409, body: { error: 'story_done', errors: [`${storyName(story)} is done, so it cannot be dropped`] } };
+      const demoOf = store.get(productId).links.filter((l) => l.story === story);
       if (was) await board.release(productId, story);
       store.drop(productId, story);
-      return { status: 200, body: { productId, story, outcome } };
+      const others = store.get(productId).links.filter((l) => demoOf.some((d) => d.map === l.map && d.demo === l.demo)).map((l) => l.story);
+      return { status: 200, body: { productId, story, outcome, ...toCheck(others) } };
     }
     if (outcome === 'reopened') {
       const was = board.list(productId).find((s) => s.story === story);
@@ -211,8 +218,7 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
     if (outcome !== 'done' && outcome !== 'released') return invalid('outcome must be done, released, lost, reopened or dropped');
     if (!(await board.finish(productId, story, outcome))) return { status: 404, body: { error: 'story_not_started', errors: [`${storyName(story)} was not started`] } };
     if (outcome === 'done') keepNote(() => store.wait(productId, story, null));
-    const to_check = outcome === 'done' ? progress().flatMap((m) => m.demos.filter((d) => d.to_check && d.stories.some((s) => s.story === story)).map((d) => ({ map: m.map, demo: d.demo }))) : [];
-    return { status: 200, body: { productId, story, outcome, ...(to_check.length ? { demos_to_check: to_check } : {}) } };
+    return { status: 200, body: { productId, story, outcome, ...(outcome === 'done' ? toCheck([story]) : {}) } };
   }
 
   if (req.method === 'POST' && action === 'waiting') {
@@ -239,10 +245,14 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
     if (typeof input.passed !== 'boolean') return invalid('passed must be true or false');
     if (typeof input.commit !== 'string' || !/^[0-9a-f]{40}$/.test(input.commit)) return invalid('commit must be the full commit id the checks ran on');
     if (!evidence) return invalid('evidence must say where the result can be seen, in at most 500 characters');
-    const open = mapProgress(map, board.list(productId), store.get(productId)).demos.find((d) => d.demo === demo.id)!.stories.filter((s) => s.state !== 'done');
+    const states = mapProgress(map, board.list(productId), store.get(productId)).demos;
+    const mine = states.find((d) => d.demo === demo.id)!;
+    const open = mine.stories.filter((s) => s.state !== 'done');
+    const early = mine.stories.length ? [] : states.filter((d) => demo.needs.includes(d.demo) && d.state !== 'done');
+    if (early.length) return { status: 409, body: { error: 'demo_not_built', errors: [`this demo shows what others built, and ${early.map((d) => `"${d.name}"`).join(', ')} ${early.length === 1 ? 'is' : 'are'} not green yet`] } };
     if (open.length) return { status: 409, body: { error: 'demo_not_built', errors: [`${open.map((s) => storyName(s.story)).join(', ')} of this demo ${open.length === 1 ? 'is' : 'are'} not done yet`] } };
     store.check(productId, { map: map.mapId, demo: demo.id, passed: input.passed, commit: input.commit, evidence });
-    return { status: 200, body: { productId, map: map.mapId, demo: mapProgress(map, board.list(productId), store.get(productId)).demos.find((d) => d.demo === demo.id) } };
+    return { status: 200, body: { productId, map: map.mapId, demo: mapProgress(map, board.list(productId), store.get(productId)).demos.find((d) => d.demo === demo.id), ...toCheck([]) } };
   }
 
   return { status: 404, body: { error: 'not_found' } };

@@ -29,7 +29,7 @@ const CSS = `
 const SCRIPT = `
 (function () {
   var root = document.getElementById('demos'), said = document.getElementById('said'), url = root.getAttribute('data-url');
-  var last = '', view = null;
+  var last = '', view = null, drafts = {}, opened = {};
   var NAMES = { done: 'Done', in_progress: 'In progress', waiting: 'Waiting', not_started: 'Not started' };
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; }
   function when(at) { return at ? new Date(at).toLocaleString() : ''; }
@@ -37,10 +37,11 @@ const SCRIPT = `
   // A redraw would take the cursor away, so it waits while somebody is in a field. What is typed elsewhere is kept.
   function typing() { var a = document.activeElement; return Boolean(a && root.contains(a) && /^(TEXTAREA|INPUT)$/.test(a.tagName)); }
   function fields() { return Array.prototype.slice.call(root.querySelectorAll('[data-key]')); }
-  function kept() { var k = {}; fields().forEach(function (f) { if (f.value) k[f.getAttribute('data-key')] = f.value; }); return k; }
-  function restore(k) {
+  // Also kept when the form goes away for a while, because the demo is being worked on again.
+  function keep() { fields().forEach(function (f) { drafts[f.getAttribute('data-key')] = f.value; }); }
+  function restore() {
     fields().forEach(function (f) {
-      var v = k[f.getAttribute('data-key')], d = f.parentNode;
+      var v = drafts[f.getAttribute('data-key')], d = f.parentNode;
       if (!v) return;
       f.value = v;
       while (d && d !== root) { if (d.tagName === 'DETAILS') d.open = true; d = d.parentNode; }
@@ -49,8 +50,12 @@ const SCRIPT = `
   function send(path, body, sent) {
     said.textContent = '';
     return fetch(url + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
-      .then(function (r) { return r.json().then(function (b) { if (!r.ok) throw new Error((b.errors || [b.message || b.error]).join(' '));
-        if (b.flo_not_told) said.textContent = 'This is saved, but Flo could not be told now: ' + b.flo_not_told + ' She sees it the next time she works on this product.';
+      .then(function (r) { return r.json().then(function (b) { if (!r.ok) { var why = new Error((b.errors || [b.message || b.error]).join(' ')); if (b.error !== 'demo_changed') throw why; opened = {}; last = ''; return load(true).then(function () { throw why; }); }
+        if (b.flo_not_told) {
+          said.textContent = (path === '/tell-flo' ? '' : 'This is saved, but ') + 'Flo could not be told now: ' + b.flo_not_told + ' Until she is, work behind this demo may not start. ';
+          if (view.on_team) { var again = el('button', '', 'Tell Flo'); again.type = 'button'; again.addEventListener('click', function () { send('/tell-flo', {}); }); said.appendChild(again); }
+        }
+        if (path === '/sign-offs') delete opened[body.demo];
         (sent || []).forEach(function (f) { f.value = ''; }); last = ''; return load(true); }); })
       .catch(function (e) { said.textContent = e.message || 'That did not work. Try again in a moment.'; });
   }
@@ -77,7 +82,7 @@ const SCRIPT = `
     });
   }
   function draw() {
-    var typed = kept();
+    keep();
     root.textContent = '';
     root.appendChild(el('p', '', view.done + ' of ' + view.total + ' demos are done.'));
     view.demos.forEach(function (d) {
@@ -93,11 +98,16 @@ const SCRIPT = `
       if (d.try_it) {
         if (d.try_it.steps.length) { var ul = el('ul'); d.try_it.steps.forEach(function (s) { ul.appendChild(el('li', '', s)); }); box.appendChild(ul); }
         if (signer) {
+          // What was tried is what was on the page when it was opened, not what came since.
+          if (!opened[d.demo]) opened[d.demo] = d.try_it.checked;
+          else if (opened[d.demo] !== d.try_it.checked) box.appendChild(el('p', 'problem', 'This was worked on and checked again since you opened the page. Please try it once more.'));
           var link = el('input'), label = el('label', '', 'A link to a picture or recording, if there is one');
-          var seen = form(box, 'seen ' + d.demo, 'I tried it', 'What did you do and see?', 'Sign it off', function (v, f) {
-            send('/sign-offs', { demo: d.demo, seen: v, link: link.value.trim(), checked: d.try_it.checked }, f.concat(link));
-          });
-          link.type = 'url'; link.setAttribute('data-key', 'link ' + d.demo); label.appendChild(link); seen.form.insertBefore(label, seen.form.lastChild); seen.open = true;
+          var answer = function (right) { return { demo: d.demo, right: right, seen: drafts['seen ' + d.demo] || '', link: link.value.trim(), checked: opened[d.demo] }; };
+          var seen = form(box, 'seen ' + d.demo, 'I tried it', 'What did you do and see?', 'Sign it off', function (v, f) { keep(); send('/sign-offs', answer(true), f.concat(link)); });
+          var wrong = el('button', '', 'It is not right yet'); wrong.type = 'button';
+          wrong.addEventListener('click', function () { keep(); send('/sign-offs', answer(false), [seen.form.querySelector('textarea'), link]); });
+          seen.form.appendChild(wrong);
+          link.type = 'url'; link.setAttribute('data-key', 'link ' + d.demo); label.appendChild(link); seen.form.insertBefore(label, seen.form.querySelector('button')); seen.open = true;
         }
       }
       if (view.on_team && d.interactive && d.state !== 'done') {
@@ -112,7 +122,7 @@ const SCRIPT = `
       delegated(root, ''); delegate(root, '');
       if (view.not_on_a_map.length) root.appendChild(el('p', 'quiet', 'Not on a map: ' + view.not_on_a_map.map(function (s) { return s.story + ' (' + s.state + ')'; }).join(', ') + '.'));
     }
-    restore(typed);
+    restore();
   }
   function load(now) {
     return fetch(url, { headers: { accept: 'application/json' } }).then(function (r) {

@@ -263,6 +263,15 @@ test('a demo waits for a story that is not Ready yet, until it is built or dropp
     assert.equal((await p.see('d3')).waiting_on, 'Flo');
     await p.flow('finish', { story: 14, outcome: 'dropped' });
     assert.equal((await p.see('d3')).state, 'not_started');
+    // Named again only because its issue still says which demo it was for: it stays dropped. Ready again, it counts.
+    await p.next([{ story: 14, ready: false, ...at('d3') }]);
+    assert.deepEqual((await p.see('d3')).stories, []);
+    await p.next([{ story: 14, ...at('d3') }]);
+    assert.equal((await p.see('d3')).state, 'in_progress');
+    await p.next([{ story: 15, ready: false, ...at('d3') }]);
+    await p.done(14);
+    assert.deepEqual([(await p.see('d3')).waiting_on, (await p.see('d3')).reason], ['Flo', '#15 is not Ready yet']);
+    assert.deepEqual((await p.flow('finish', { story: 15, outcome: 'dropped' })).body.demos_to_check.map((d: Body) => d.demo), ['d2', 'd3'], 'd2 has no story, and d1, which it needs, is green');
   } finally { p.close(); }
 });
 
@@ -334,4 +343,40 @@ test('a file that cannot be read stops the start and is left as it is', () => {
   writeFileSync(join(dir, 'map-progress', 'shop.json'), '{ "links": 5 }');
   assert.throws(() => new MapProgressStore({ dataDir: dir }), /shop\.json does not hold a list of links/);
   assert.equal(readFileSync(join(dir, 'map-progress', 'shop.json'), 'utf8'), '{ "links": 5 }');
+});
+
+test('a demo that only shows what others built is checked after them, and again when they were', async () => {
+  const p = await portal();
+  try {
+    assert.equal((await p.check('d2')).status, 409, 'd1 is not green');
+    await p.next([{ story: 11, ...at('d1') }]);
+    await p.done(11);
+    assert.deepEqual((await p.check('d1')).body.demos_to_check, [{ map: MAP, demo: 'd2' }], 'named although no story waits for it');
+    await p.check('d2');
+    await p.demos('pat.po', 'sign-offs', { demo: 'd2', seen: 'Fine.' });
+    assert.equal((await p.see('d2')).state, 'done');
+    await p.flow('finish', { story: 11, outcome: 'reopened' });
+    assert.notEqual((await p.see('d2')).state, 'done');
+    await p.next([{ story: 11 }]);
+    await p.done(11);
+    await p.check('d1');
+    assert.deepEqual([(await p.see('d2')).state, (await p.see('d2')).to_check], ['in_progress', true]);
+  } finally { p.close(); }
+});
+
+test('a demo that was tried and is not right goes back to work, and nobody is asked to try it until it was checked again', async () => {
+  const told: string[] = [];
+  const p = await readyToTry({ start: async () => { throw new Error('unused'); }, demoChanged: async ({ change }) => { told.push(change.change); return { runId: 'r', state: 'running', progress: '', startedBy: 'x' }; } });
+  try {
+    await p.demos('pat.po', 'delegations', { demo: 'd2', to: { kind: 'agent', id: 'tessa' } });
+    await p.demos('dev.kim', 'delegations', { demo: 'd2', to: { kind: 'agent', id: 'tessa' } });
+    assert.equal((await p.demos('agent:tessa', 'sign-offs', { demo: 'd2', seen: 'The log stays empty.', right: false })).status, 201);
+    const state = await p.see('d2');
+    assert.deepEqual([state.state, state.reason, state.try_it], ['in_progress', 'Tried by tessa, and it is not right yet: The log stays empty.', undefined]);
+    assert.equal((await p.demos('agent:tessa', 'sign-offs', { demo: 'd2', seen: 'x' })).body.error, 'demo_not_ready');
+    await p.check('d2');
+    assert.ok((await p.see('d2')).try_it);
+    await p.demos('pat.po', 'tell-flo', {});
+    assert.deepEqual(told, ['delegated', 'asked'], 'naming the same agent twice tells Flo once');
+  } finally { p.close(); }
 });
