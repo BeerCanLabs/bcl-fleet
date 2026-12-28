@@ -29,6 +29,8 @@ Severity rubric:
 - owner-decision: only the product owner can settle it and a safe placeholder can stand; never sends back, never blocks
 Each finding names one severity and one section from SECTION NAMES."""
 #: What each outcome of a round is for the count of failed attempts. A clean round and one that was not ready are none.
+#: Every part votes on every finding, so a vote needs more parts than the review it follows, which is paid for already.
+MAX_VOTE_PARTS = 2 * MAX_PARTS
 FAILED = ("send_back", "needs_human", "review_error")
 
 
@@ -112,7 +114,7 @@ def review_prompt(juror: str, given: dict) -> str:
 
 def vote_prompt(voter: str, given: dict) -> str:
     note, fence = _fence()
-    part = ["Vote drop on a finding when this part does not show what it is about: the other parts vote on it too, and one keep counts."] if given["part"][1] > 1 else []
+    part = ["The other parts vote on every finding too, and one keep counts. Vote drop when the passage a finding is about is in another part. Vote keep on a finding about something missing, or about more than one part, unless this part shows that it is wrong."] if given["part"][1] > 1 else []
     return "\n".join([f"Pass 2 vote for {voter}. Vote keep or drop on each merged finding. Do not look at other votes.", note, *part, *_body(fence, given),
                       fence("MERGED LIST", _plain(given["voter_list"])), 'Answer with JSON only: {"votes": [{"finding_id": "", "vote": "keep"}]}, with one vote for every finding id.'])
 
@@ -195,8 +197,9 @@ def run(repo, epic, stage="review", map_text="", previous_text=None, previous_ke
             parts, shares = [part for part, _ in pairs], [some for _, some in pairs]
     except _TooBig as err:
         return refuse(f"One piece of the epic ({err}) does not fit in a prompt with what a juror must read with it.")
-    if len(parts) > MAX_PARTS:
-        return refuse(f"Each juror would need {len(parts)} runs to read everything, and {MAX_PARTS} is the most.")
+    allowed = MAX_VOTE_PARTS if voting else MAX_PARTS
+    if len(parts) > allowed:
+        return refuse(f"Each juror would need {len(parts)} runs to read everything, and {allowed} is the most.")
     prompts = {name: [write(name, {**given, "pieces": part, "part": (n + 1, len(parts)), **({"voter_list": shares[n]} if voting else {})}) for n, part in enumerate(parts)] for name in names}
     helper, models = _helper()
     if not models or (config["require_distinct_juror_models"] and len(set(models)) < config["juror_count"]):

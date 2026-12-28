@@ -124,12 +124,15 @@ class EpicRoundTest(unittest.TestCase):
 
     def test_every_edit_names_a_section(self):
         base = "# Epic\n\nIntro.\n\n**Outcome:** ship\nsecond line\n\n**Success measure:** fast\nmore\n\n## Scope\n\na\n\n## Scope\n\nb\n"
-        for old, new, want in (("Intro.", "Intro, changed.", ["Header"]), ("second line", "other line", ["Outcome"]), ("more", "Card numbers go to the log", ["Success measure"]), ("\na\n", "\nchanged\n", ["Scope"]), ("\nb\n", "\nchanged\n", ["Scope"])):
+        for old, new, want in (("Intro.", "Intro, changed.", ["Header"]), ("second line", "other line", ["Header", "Outcome"]), ("more", "Card numbers go to the log", ["Header", "Success measure"]), ("**Success measure:** fast\nmore", "", None), ("## Scope\n\na\n\n## Scope\n\nb\n", "", ["Header", "Outcome", "Success measure"]), ("\na\n", "\nchanged\n", ["Scope"]), ("\nb\n", "\nchanged\n", ["Scope"])):
             got, factory = run(github([(REV, record("send_back", base))], base.replace(old, new, 1)), nothing, previous_kept=[], previous_text=base)
-            self.assertEqual(got["changed_sections"], want, new)
+            self.assertEqual(got["changed_sections"], want or got["sections"], new)
+            self.assertLessEqual(set(got["changed_sections"]), set(got["sections"]), "a juror can name each of them")
         lines = base.split("\n")
         for n in range(len(lines) + 1):
             self.assertTrue(set(changed_sections(base, "\n".join([*lines[:n], "new text", *lines[n:]]))), n)
+        both = "**Outcome:** a **Success measure:** b\n\n## Scope\n"
+        self.assertEqual(changed_sections(both, both.replace(" b", " c")), ["Header", "Outcome", "Success measure"])
         for head in ("outcome: a\n  b\nother: c", "success_measure: >\n  a\n\n  b"):
             text = f"---\n{head}\n---\n\n## Scope\n"
             self.assertIn("Outcome" if head.startswith("outcome") else "Success measure", changed_sections(text, text.replace("  b", "  B")))

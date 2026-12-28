@@ -24,23 +24,22 @@ export function ticketSections(markdown: string): string[] {
 }
 
 /**
- * Each section with its lines. Every line is in at least one, so no edit can go unnamed: before the first heading in
- * Header or under its label, after it under its heading. Two headings with one name share their lines.
+ * Each section with its lines. Every line is in the section it stands in (Header before the first heading), and also under
+ * each label it belongs to, because a juror may name either. Two headings with one name share their lines.
  */
 export function sectionBodies(markdown: string): Map<string, string> {
   const lines = new Map<string, string[]>([['Header', []]]);
   const add = (name: string, line: string) => lines.set(name, [...(lines.get(name) ?? []), line]);
   let section = 'Header';
-  let label: string | undefined;
+  let labels: string[] = [];
   let plain = false;
   for (const line of markdown.replace(/\r\n/g, '\n').split('\n')) {
     const heading = /^##\s+(.+?)\s*$/.exec(line);
-    const named = LABELED.find((l) => line.includes(`**${l}:**`) || line.startsWith(`${l === 'Outcome' ? 'outcome' : 'success_measure'}:`));
-    if (heading?.[1]) [section, label] = [heading[1], undefined];
-    else if (named) [label, plain] = [named, !line.includes(`**${named}:**`)];
-    else if (label && (plain ? !['', ' ', '\t'].includes(line.slice(0, 1)) : line.startsWith('**') && line.includes(':**'))) label = undefined;
-    if (label) add(label, line);
-    if (!label || plain || section !== 'Header') add(section, line);
+    const named = LABELED.filter((l) => line.includes(`**${l}:**`) || line.startsWith(`${l === 'Outcome' ? 'outcome' : 'success_measure'}:`));
+    if (heading?.[1]) [section, labels] = [heading[1], []];
+    else if (named.length) [labels, plain] = [named, !named.some((l) => line.includes(`**${l}:**`))];
+    else if (labels.length && (plain ? !['', ' ', '\t'].includes(line.slice(0, 1)) : line.startsWith('**') && line.includes(':**'))) labels = [];
+    for (const name of new Set([...labels, section])) add(name, line);
   }
   return new Map([...lines].map(([name, said]) => [name, said.join('\n').trim()]));
 }
@@ -51,5 +50,8 @@ export function changedSections(previous: string, current: string): string[] {
   const after = sectionBodies(current);
   const names = new Set([...before.keys(), ...after.keys()]);
   const changed = [...names].filter((name) => (before.get(name) ?? '') !== (after.get(name) ?? ''));
-  return changed.length || previous.replace(/\r\n/g, '\n') === current.replace(/\r\n/g, '\n') ? changed : ticketSections(current);
+  if (previous.replace(/\r\n/g, '\n') === current.replace(/\r\n/g, '\n')) return [];
+  // A section that is gone cannot be named in a finding, and what is missing now may matter anywhere.
+  const now = ticketSections(current);
+  return changed.length && changed.every((name) => now.includes(name)) ? changed : now;
 }
