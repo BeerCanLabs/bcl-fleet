@@ -63,6 +63,10 @@ start that triage or the size check would not allow.
 5. Given a **deploy freeze** on the product, small work **waits**: it does not start, the wait is recorded on
    the request (`status: waiting`), and the request stays in the backlog. When the freeze lifts, Flo may run
    the start check again.
+   Small work **waits** in the same way while the budget of the phase in progress is spent
+   ([phases.md](phases.md#budget-caps-spend)), because its cost counts toward that budget. The portal
+   is not told when a phase closes, so the phase in progress is the one that started a story last, until the next phase
+   starts one. Small work has no round budget.
 6. The cost module's refusal is out of scope for this path. The start check is the seam that module will use
    later; this slice does not implement billing.
 7. Starting a request that already started returns that record unchanged.

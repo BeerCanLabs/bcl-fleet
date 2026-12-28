@@ -141,7 +141,10 @@ async function startChat(opts: { products?: boolean; saved?: Record<string, unkn
       return new Response(JSON.stringify(opts.githubApps()), { status: 200, headers: { 'content-type': 'application/json' } });
     }
     try {
-      return await fetch(base + path, { ...init, redirect: 'manual', headers: { ...(init.headers as Record<string, string>), cookie } });
+      const res = await fetch(base + path, { ...init, redirect: 'manual', headers: { ...(init.headers as Record<string, string>), cookie } });
+      // The request is not over before its body is here: a compressed one arrives a little after its headers.
+      const body = await res.arrayBuffer();
+      return new Response(body.byteLength ? body : null, { status: res.status, headers: { 'content-type': res.headers.get('content-type') ?? '' } });
     } finally { pending -= 1; }
   };
   const store = new Map<string, string>(Object.entries(opts.storedRaw ?? {}));
@@ -634,17 +637,17 @@ test('the fleet budget step offers monthly amounts, confirms the split, and sets
     saved: savedFleet, search: '?budget=1',
     fleetBudget: (method, body) => {
       if (method === 'POST') { posted.push(body); return { status: 200, body: { message: 'The fleet budget is $100 a month, split across the six agents. Their deploys have started; check again in a minute or two.' } }; }
-      return { status: 200, body: { agents, factoryMonthUsd: 300, choices: [50, 100, 150, 200, 300], fleetMonthUsd: null } };
+      return { status: 200, body: { agents, factoryMonthUsd: 300, choices: [50, 100, 150, 200, 300], fleetMonthUsd: null, splits: { 100: { flo: 5, archie: 11.09, cody: 36.5, rev: 25.62, tessa: 13.87, thanos: 7.92 } } } };
     },
   });
   try {
     const list = c.p.log.querySelectorAll('ul.status').pop()!;
     assert.match(list.textContent, /No budget yetFloWaiting for its budget/);
     assert.match(c.p.log.textContent, /This factory allows \$300 a month in all/);
-    assert.equal(c.lastSaid(), 'Pick the fleet\'s monthly budget. I split it evenly across the six agents.');
+    assert.equal(c.lastSaid(), 'Pick the fleet\'s monthly budget. I split it by how much each agent is expected to use.');
     assert.deepEqual(c.chipLabels(), ['$50 a month', '$100 a month', '$150 a month', '$200 a month', '$300 a month', 'Back to fleet readiness']);
     await c.click('$100 a month');
-    assert.equal(c.lastSaid(), 'Set the fleet budget to $100 a month? Each agent gets about $16.66 a month, and each agent waiting for its budget is then deployed.');
+    assert.equal(c.lastSaid(), 'Set the fleet budget to $100 a month? Each month: Flo $5, Archie $11.09, Cody $36.50, Rev $25.62, Tessa $13.87, Thanos $7.92. Each agent waiting for its budget is then deployed.');
     assert.deepEqual(posted, [], 'nothing is set before the admin confirms');
     await c.click('Set $100 a month');
     assert.deepEqual(posted, [{ monthlyUsd: 100 }]);

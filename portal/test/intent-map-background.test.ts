@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { archieAgentIdFromEnv } from '../src/intake/factory-archie.ts';
 import { intentMapFromResult } from '../src/intake/archie-result.ts';
+import { freePort } from './helpers/free-port.ts';
 
 type Call = { method: string; path: string; auth: string; body: unknown };
 
@@ -88,13 +89,6 @@ async function fakeFactory(opts: FactoryOpts = {}) {
 
 const cookieOf = (res: Response, name: string) =>
   (res.headers.getSetCookie() ?? []).map((c) => (c.split(';')[0] ?? '')).find((c) => c.startsWith(name + '=')) ?? '';
-
-async function freePort(): Promise<number> {
-  return new Promise<number>((resolve) => {
-    const p = createServer();
-    p.listen(0, '127.0.0.1', () => { const n = (p.address() as AddressInfo).port; p.close(() => resolve(n)); });
-  });
-}
 
 async function factorySignIn(base: string): Promise<string> {
   const start = await fetch(base + '/auth/factory/start?returnTo=%2Fui%2Fproducts', { redirect: 'manual' });

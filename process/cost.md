@@ -12,10 +12,13 @@ in the cost module. Core does not import that package. The fleet loads it only w
 - No FinOps agent, skill or estimate step.
 - The registration form and product record have no cost center, cost-center owner or biller.
 - A product activates and starts work with no billing check.
-- Finished runs are not charged.
+- Finished runs are not charged. What they cost is still recorded, because the phase and round budgets
+  ([tunables.md](tunables.md)) are counted from it and do not need this module.
 - Estimate, billing-approval and charge routes are absent. The rest of the run matches a fleet that never listed the module.
 
 ## Module on
+
+Billing approvals, cost approvals, estimates and charges are kept in the portal's data folder, so a restart keeps them.
 
 Each product bills against a cost center. Finished-run costs are charged to that product's cost center.
 The FinOps agent appears on the fleet. Cost steps appear: estimate, billing approval, and charge.

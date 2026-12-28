@@ -240,7 +240,8 @@ product is registered, since that environment is per product) and **Check again*
 
 ### Guided setup sets the fleet budget (map demo d9, December 23, 2026)
 
-The fleet admin picks one monthly budget for the whole fleet. The portal splits it across the six fleet agents and
+The fleet admin picks one monthly budget for the whole fleet. The portal splits it across the six fleet agents by how
+much each is expected to use (Cody most, then Rev with the jurors; none less than 5%) and
 sets each agent's monthly budget on the factory, which is the budget Chuck Finley holds each agent to. An agent stays
 held for its budget until then.
 
@@ -253,8 +254,8 @@ held for its budget until then.
    read, so an amount is never offered uncapped). No amount is typed in.
 3. **Confirm.** The portal says the amount and each agent's share before anything is set.
 4. **Set.** `POST /portal-api/fleet-budget` with `{ "monthlyUsd": <an offered amount> }` (a JSON body only; any other
-   amount is refused with the offered list). The portal splits the amount evenly in cents (the leftover cents go to
-   Cody, who writes the code) and sets each agent's monthly budget with the admin's own factory authorization
+   amount is refused with the offered list). The portal splits the amount by expected use, in cents (the leftover cents go to
+   Cody, who writes the code), and sets each agent's monthly budget with the admin's own factory authorization
    (`PUT /api/v1/budget/agents/:id`, body `{ "budgetUsd": { "perMonth": <share> } }`). The factory then moves each
    agent held for its budget to waiting for a deploy, and the portal starts that deploy
    (`POST /api/v1/registry/agents/:id/deploy`). An agent already running is not deployed again.
@@ -263,7 +264,7 @@ held for its budget until then.
    answer names who has the new share. An agent that was not deployed (the factory did not move it to waiting for a
    deploy, or its deploy was refused) is named too, and the answer is never a plain success.
 
-Code: `portal/src/setup/fleet-budget.ts`, the routes in `portal/src/server.ts`, and the step in
+Code: `portal/src/setup/fleet-budget.ts`, the expected use in `portal/src/fleet/expected-use.ts`, the routes in `portal/src/server.ts`, and the step in
 `portal/src/ui/flow-client.js`. Tests: `portal/test/fleet-budget.test.ts`, `portal/test/fleet-chat.test.ts`.
 
 ### The fleet's test product (intent, December 23, 2026)
@@ -571,6 +572,21 @@ The portal tests add 18 cases for this (`portal/test/factory-readiness.test.ts`)
 not that it has answered with its model, as for `factory fleet status` without `--verify`.
 
 **#148 is on `main`.** [PR #148](https://github.com/BeerCanLabs/bcl-fleet/pull/148) was merged on December 21, 2026 at 3:24 AM MST (reviewed head `a930f43`, merge commit `2cf54c1`). Since then, on `main`, a portal pointed at a factory checks the six fleet agents and Chuck Finley in the readiness list as described above.
+
+### Setup pages answer within one time limit (December 28, 2026)
+
+Fleet setup asks the factory a dozen things, and Thanos's credentials are checked with the cloud. Each has a time limit of
+its own, but one after another they could keep a page waiting for most of a minute.
+
+- **One limit.** Everything a setup page asks, from the start of the request, gets 8 seconds together: the readiness list,
+  the organization access check, the GitHub Apps list, the fleet budget and the repo check. What has not answered by then is
+  shown as not checked, and the rest as usual. Changes, such as setting the fleet budget, are never cut short.
+- **Late answers count.** A read goes on after its page has given up, and the next **Check again** takes its answer.
+- **Shared answers.** An answer from the factory is used again for 10 seconds by the same sign-in, so moving between setup
+  pages does not ask everything again. A refusal is not kept. **Check again** asks again (`Cache-Control: no-cache`), and a
+  change made through the portal drops what was read before it.
+
+Code: `portal/src/setup/shared-reads.ts`. Tests: `portal/test/fast-pages.test.ts`.
 
 ### Readiness checks each fleet agent's GitHub App from the factory (intent, December 21, 2026)
 
@@ -1864,7 +1880,7 @@ where before it answered exit 1 `approvals_file_unwritable`. After the process h
 lock it left was removed and the next portal write answered 201. The same results were seen in development sign-in
 and in factory sign-in mode, with a local factory fake.
 
-Since December 27, 2026 the running portal waits up to 3 seconds for the lock instead of 15, and answers other requests
+Since December 27, 2026 the running portal waits up to 3 seconds for the lock instead of 15, never holding up its thread (December 28), and answers other requests
 meanwhile. The grooming command-line tool still waits up to 15 seconds.
 
 ## A portal error when the data folder cannot be written or read leaves out the file path
