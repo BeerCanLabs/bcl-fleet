@@ -98,6 +98,7 @@ export interface PreviewUpInput extends PreviewInput {
 /** The image the deploy job stored for this commit (section 4a), by digest. Only that job can write to the image store. */
 async function storedImage(env: EnvironmentRecord, sha: string, exec: Exec): Promise<string> {
   const c = await resolveCredentialAsync('aws', env.credentialRef);
+  if (!c.ok && c.via === 'keymaster') throw new Error(c.reason);
   const repo = namesOf(env).prefix;
   const r = await exec('aws', ['ecr', 'describe-images', '--repository-name', repo, '--image-ids', 'imageTag=' + sha, '--region', env.region, '--output', 'json', ...c.args], { env: credentialChildEnv(c) });
   let digest: string | undefined;
