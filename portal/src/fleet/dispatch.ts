@@ -33,6 +33,7 @@ const SINGLE_REPO_EVENTS = new Set([
   'pr-comment',
   'helper-ended',
   'deploy-completed',
+  'deploy-failed',
   'epic-map-changed',
   'epic-map-approved',
   'phase-start',
