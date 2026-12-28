@@ -57,14 +57,14 @@ trivy() {
   (cd "$work" && ./trivy "$@")
 }
 
-# The target's files, without installed packages, in $work/tree: what the code and template scans read and may change.
+# The target's files, without installed packages and with links followed, in $work/tree: what the code and template scans read and may change.
 copy_tree() {
   mkdir "$work/tree"
   if [ "$(git -C "$target" rev-parse --show-toplevel 2>/dev/null)" = "$target" ]; then
     git -C "$target" ls-files -z --cached --others --exclude-standard | (cd "$target" && while IFS= read -r -d '' f; do if [ -f "$f" ]; then printf '%s\0' "$f"; fi; done) >"$work/files"
-    tar -C "$target" --null -T "$work/files" -cf - | tar -C "$work/tree" -xf -
+    tar -C "$target" -h --null -T "$work/files" -cf - | tar -C "$work/tree" -xf -
   else
-    tar -C "$target" --exclude node_modules --exclude .git -cf - . | tar -C "$work/tree" -xf -
+    tar -C "$target" -h --exclude node_modules --exclude .git -cf - . | tar -C "$work/tree" -xf -
   fi
 }
 
@@ -85,7 +85,7 @@ scan_code() {
   local ignore=".scan-$RANDOM$RANDOM"
   printf '%s\n' 'test/' 'tests/' '*.test.*' >"$work/tree/$ignore"
   # The report decides, not the exit code: Opengrep can exit 0 with findings even with --error.
-  (cd "$work" && ./opengrep scan --quiet --disable-nosem --semgrepignore-filename "$ignore" --max-target-bytes 0 --severity ERROR --severity WARNING \
+  (cd "$work" && ./opengrep scan --quiet --disable-nosem --semgrepignore-filename "$ignore" --max-target-bytes 0 --timeout 120 --timeout-threshold 0 --severity ERROR --severity WARNING \
     --config rules/javascript --config rules/typescript --config rules/python --json --output code.json tree >/dev/null) \
     || { echo "scan: the code scan did not finish" >&2; exit 2; }
   node "$here/findings.mjs" code "$work/code.json" "$work/tree" "$here/code-accepted.txt"
@@ -97,15 +97,15 @@ scan_templates() {
   copy_tree
   mkdir "$work/generated"
   if [ -d "$target/thanos/templates" ]; then node "$here/render-templates.ts" "$target" "$work/generated" || exit 2; fi
-  # A comment in a template can tell Trivy to ignore it. Not here.
-  find "$work/tree" "$work/generated" -type f -exec perl -pi -e 's/(trivy|tfsec):(?=\s*ignore)/$1 /gi' {} +
+  # A comment in a template can tell Trivy to ignore it, in several forms. No comment speaks to it here.
+  find "$work/tree" "$work/generated" -type f -exec perl -pi -e 's/(trivy|tfsec)\s*:/$1 /gi' {} +
   # --skip-check-update: the checks built into the pinned release, so the answer changes only when the pin does.
   for each in tree generated; do
     if [ "$each" = generated ] && [ -z "$(ls "$work/generated")" ]; then continue; fi
-    trivy config --quiet --severity HIGH,CRITICAL --skip-check-update --skip-files '**/*.dockerignore' \
-      --ignorefile "$here/$([ "$each" = tree ] && echo none || echo generated-templates).trivyignore" --format json --output "$work/$each.json" "$each" \
-      || { echo "scan: the template scan did not finish" >&2; exit 2; }
-    node "$here/findings.mjs" templates "$work/$each.json" "$work/$each" || { [ $? = 1 ] && status=1 || exit 2; }
+    trivy config --severity HIGH,CRITICAL --skip-check-update --skip-files '**/*.dockerignore' --file-patterns 'dockerfile:(?i)(docker|container)file' \
+      --ignorefile "$here/$([ "$each" = tree ] && echo none || echo generated-templates).trivyignore" --format json --output "$work/$each.json" "$each" 2>"$work/$each.log" \
+      || { cat "$work/$each.log" >&2; echo "scan: the template scan did not finish" >&2; exit 2; }
+    node "$here/findings.mjs" templates "$work/$each.json" "$work/$each" "$work/$each.log" || { [ $? = 1 ] && status=1 || exit 2; }
   done
   return "$status"
 }

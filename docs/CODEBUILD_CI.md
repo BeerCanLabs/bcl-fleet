@@ -72,7 +72,8 @@ kind in a scratch copy and checks that the scan fails.
 | `images` | every Dockerfile's base images | any image not pinned by digest, or a critical flaw with a fix in the operating system packages of the base that ships (Trivy). High ones are printed |
 
 **To accept a finding,** add a line with the reason: `scripts/ci/code-accepted.txt` for code,
-`scripts/ci/generated-templates.trivyignore` for the templates Thanos generates. Nothing is accepted for `infra/` or the
+`scripts/ci/generated-templates.trivyignore` for the templates Thanos generates. `not-read <file>` in the first list accepts a
+file the tool cannot parse. Nothing is accepted for `infra/` or the
 Dockerfiles. Two code rules match nearly every file call here and are off, so **path traversal is not covered by the
 scan**; the tests of each server cover it.
 
@@ -85,7 +86,7 @@ its npm packages are not scanned.
 A new flaw can be published at any time, so the image scan can start to fail without a change here. Take the newer
 digest of the same tag, in every `FROM` line that names it.
 
-The scans take about 40 seconds and run beside the dependency audit.
+The scans take about 40 seconds on two CPUs, longer on a busy host, and run beside the dependency audit.
 
 ## The build image
 
@@ -108,8 +109,8 @@ aws cloudformation deploy --region us-east-1 --stack-name bcl-fleet-ci \
   --capabilities CAPABILITY_NAMED_IAM --no-execute-changeset
 ```
 
-Then follow "Updating the live project" from step 2. Until the owner does this, the live project keeps the image it has and
-everything else in CI works as described: the scans run from `scripts/ci/audit.sh`, which the live build already calls.
+Then follow "Updating the live project" from step 2. Until the owner does this, the live project keeps the image
+and the build limit it has, and everything else in CI works as described: the scans run from `scripts/ci/audit.sh`, which the live build already calls.
 
 An exact version is not the one AWS keeps ready on its build hosts, so a build may wait longer to start.
 

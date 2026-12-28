@@ -1,5 +1,5 @@
 # Findings of the code scan that do not fail CI, one a line: a rule, optionally one file it is off for, and the reason.
-# A rule with no file is off everywhere.
+# A rule with no file is off everywhere. "not-read <file>" accepts a file the tool cannot parse.
 javascript.lang.security.html-in-template-string  # matches every template string that holds HTML (169 of them), escaped or not
 javascript.lang.security.audit.detect-non-literal-regexp  # every pattern built here comes from our own schemas, markers and numbers
 javascript.lang.security.audit.detect-redos  # matches any repeated group; the ones here start with a separator, so they stay linear

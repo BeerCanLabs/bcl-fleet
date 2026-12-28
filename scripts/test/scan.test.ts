@@ -84,10 +84,12 @@ test('templates: a fault in a cloud template, in one Thanos generates, or in a D
   const open = s.scan('templates');
   assert.equal(open.status, 1, open.out);
   assert.match(open.out, /open\.yaml[\s\S]*AWS-0092/);
-  // A comment does not turn it off, and a template that cannot be read is not a pass.
-  s.put('infra/open.yaml', "Resources:\n  # trivy:ignore:*\n  Files:\n    # tfsec:ignore:*\n    Type: AWS::S3::Bucket\n    Properties:\n      AccessControl: PublicReadWrite\n");
+  // No comment turns it off, and a template that cannot be read is not a pass.
+  const comments = ['trivy:ignore:*', 'tfsec:ignore:*', 'trivy:exp:2099-01-01:ignore:*', 'trivy:ws:x:ignore:*', 'TRIVY:ignore:AWS-0092'];
+  comments.forEach((c, i) => s.put(`infra/c${i}.yaml`, `Resources:\n  # ${c}\n  Files:\n    Type: AWS::S3::Bucket\n    Properties:\n      AccessControl: PublicReadWrite\n`));
   const commented = s.scan('templates');
-  assert.equal(commented.status, 1, commented.out);
+  comments.forEach((c, i) => assert.match(commented.out, new RegExp(`^infra/c${i}\\.yaml:\\d+  AWS-0092`, 'm'), `${c}: ${commented.out}`));
+  comments.forEach((_, i) => s.put(`infra/c${i}.yaml`, 'Resources: {}\n'));
   s.put('infra/open.yaml', "Resources:\n  Files:\n    Type: AWS::S3::Bucket\n    Properties:\n      AccessControl: PublicReadWrite\n  bad: [unclosed\n");
   const broken = s.scan('templates');
   assert.equal(broken.status, 2, broken.out);
@@ -106,6 +108,22 @@ test('templates: a fault in a cloud template, in one Thanos generates, or in a D
   const asRoot = s.scan('templates');
   assert.equal(asRoot.status, 1, asRoot.out);
   assert.match(asRoot.out, /app\/Dockerfile[\s\S]*root/);
+});
+
+test('templates: ordinary Terraform passes, a fault in it fails, and a file that does not parse is not a pass', (t) => {
+  const s = scratch(t);
+  s.put('tf/variables.tf', 'variable "region" {\n  type = string\n}\n');
+  s.put('tf/outputs.tf', 'output "region" {\n  value = var.region\n}\n');
+  s.put('tf/main.tf', 'resource "aws_ecs_cluster" "c" {\n  name = "c"\n}\n');
+  const clean = s.scan('templates');
+  assert.equal(clean.status, 0, clean.out);
+  s.put('tf/open.tf', '# tfsec:ignore:*\nresource "aws_security_group" "g" {\n  ingress {\n    from_port   = 22\n    to_port     = 22\n    protocol    = "tcp"\n    cidr_blocks = ["0.0.0.0/0"]\n  }\n}\n');
+  const open = s.scan('templates');
+  assert.equal(open.status, 1, open.out);
+  s.put('tf/open.tf', 'resource "aws_ecs_cluster" "d" {\n  name =\n');
+  const broken = s.scan('templates');
+  assert.equal(broken.status, 2, broken.out);
+  assert.match(broken.out, /not read: tf\/open\.tf: it does not parse/);
 });
 
 test('images: an outdated base image fails with its flaws, and so does one that is not pinned', (t) => {
@@ -141,6 +159,20 @@ COPY --from=deps /a /b
 RUN --mount=type=bind,from=busybox:1,target=/x true
 FROM build
 `), { pulls: ['docker/dockerfile:1', `node:22${pin}`, 'nginx:latest', 'busybox:1'], ships: `node:22${pin}` });
+  // Text that only looks like an instruction is not one, and a comment between continued lines hides nothing.
+  assert.deepEqual(imagesOf(`FROM old:1${pin}
+RUN python3 <<EOF && cat <<-'TWO'
+from os import path
+FROM good:2${pin}
+EOF
+FROM better:3
+\tTWO
+COPY \\
+# a comment
+  --from=nginx:latest /a /b
+ONBUILD COPY --from=redis:7 /a /b
+RUN cat <<<FROM
+`), { pulls: [`old:1${pin}`, 'nginx:latest', 'redis:7'], ships: `old:1${pin}` });
   assert.equal(isPinned(`node:22${pin}`), true);
   for (const no of ['node:22', 'node', '${BASE}', 'node@sha256:abc']) assert.equal(isPinned(no), false, no);
 });
