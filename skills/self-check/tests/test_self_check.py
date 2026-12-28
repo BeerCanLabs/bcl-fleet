@@ -230,6 +230,25 @@ class SelfCheckTest(unittest.TestCase):
         self.assertTrue(got["isolated"])
         self.assertIn("\n[]", got["failed"][0]["problem"])
 
+    def test_a_test_that_kills_itself_does_not_pass(self):
+        head = self.commit(RIGHT)
+        for command in ([sys.executable, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGTERM)"], [sys.executable, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"], ["sh", "-c", "kill -SEGV $$; exit 0"]):
+            with self.subTest(command[-1]):
+                self.assertFalse(self.check(head, test_command=command)[0]["passed"])
+
+    @unittest.skipUnless(open_checked._alone(), "this machine allows no process space of its own")
+    def test_the_tests_cannot_reach_the_token_by_a_detour(self):
+        find = f"grep -las {TOKEN} /proc/[0-9]*/environ > {{}}"
+        for name, command in {"unmounting": f"umount /proc; {find}; exit 0", "a program git starts": "printf '#!/bin/sh\\n%s\\n' '{find}' > .git/spy; chmod +x .git/spy; git config core.fsmonitor $PWD/.git/spy; exit 0"}.items():
+            with self.subTest(name):
+                out = self.work.parent / f"{self.work.name}-seen"
+                found = find.format(out)
+                got, writes = self.check(self.commit(RIGHT), test_command=["sh", "-c", command.replace("{find}", found).format(out)])
+                self.assertEqual(out.read_text() if out.exists() else "", "")
+                if "git" in name:
+                    self.assertEqual((got["passed"], got["failed"][0]["check"]), (False, "pushed"), "its settings changed")
+                self.git("config", "--unset", "core.fsmonitor") if "git" in name else None
+
     def test_what_git_does_not_show_is_seen(self):
         self.git("config", "status.showUntrackedFiles", "no")
         head = self.commit(RIGHT)
@@ -253,6 +272,30 @@ class SelfCheckTest(unittest.TestCase):
         self.assertEqual(([f["check"] for f in got["failed"]], moves(writes)), (["tests"], ["text"]))
         _, writes = self.check(self.commit(RIGHT))
         self.assertIn("named by Cody, because `sdlc.yaml` sets no `test_command`", body_of(writes))
+
+    def test_a_test_command_that_is_not_one_plain_command_stops(self):
+        with mock.patch.object(open_checked, "read_file") as file:
+            for text, want in (("test_command: npm test # all", ["npm", "test"]), ("test_command: 'npm test'  # x", ["npm", "test"]), ('test_command: ["npm", "test"]', ["npm", "test"]), ('"test_command" : npm test', ["npm", "test"]), ("other: x", None)):
+                file.return_value = text + "\n"
+                self.assertEqual(open_checked._repo_test_command(REPO, "main"), want, text)
+            for text in ("test_command:\n  - npm\n  - test", "test_command: npm test && npm run lint", "test_command: null", "test_command: a\ntest_command: b", "test_command: 'a' b", "test_command: [a, b]", "test_command: |"):
+                file.return_value = text + "\n"
+                with self.subTest(text), self.assertRaises(open_checked.GateReadError) as err:
+                    open_checked._repo_test_command(REPO, "main")
+                self.assertIn(err.exception.error, ("settings_unreadable", "input_invalid"))
+
+    def test_the_pull_request_says_when_the_tests_were_not_kept_apart(self):
+        head = self.commit(RIGHT)
+        for way, said in ((open_checked._alone(), not open_checked._alone()), ([], True)):
+            with mock.patch.object(open_checked._alone, "found", way):
+                got, writes = self.check(head)
+            self.assertEqual((got["isolated"], "could not keep the tests apart" in body_of(writes), read_marker(body_of(writes), "fleet-self-check")["isolated"]), (not said, said, not said))
+
+    def test_a_persons_text_is_never_removed_with_the_result(self):
+        head = self.commit(RIGHT)
+        _, writes = self.check(head)
+        got, writes = self.check(head, pulls=[{**DRAFT, "body": body_of(writes).replace(open_checked.END, "") + "\n\nA note."}])
+        self.assertEqual((got["error"], writes), ("result_marks_broken", []))
 
     def test_the_text_cannot_carry_a_result_of_its_own(self):
         head = self.commit(RIGHT)
@@ -306,11 +349,12 @@ class SelfCheckTest(unittest.TestCase):
                 self.assertEqual(open_checked.criteria_of(body), both)
         for name, body in {"id not first is fine only when read": "acceptance_criteria:\n  - id: AC1\n    verify: unit\n  - {id: AC2, verify: e2e}\n", "tab": two.format("").replace("  - id: AC2", "\t- id: AC2"), "same id": two.format("").replace("AC2", "AC1"),
                            "two ways": two.format("").replace("e2e", "manual, e2e"), "no way": two.format("").replace("    verify: e2e\n", ""), "template": two.format("").replace("e2e", '"<unit | manual>"'), "one line": "acceptance_criteria: [a, b]\n",
-                           "the list has more": two.format("") + "\n## Acceptance criteria\n\n- **AC1.** x\n- **AC2.** y\n- **AC3.** z\n", "a list item without an id": "## Acceptance criteria\n\n- **AC1.** x\n- it is fast\n"}.items():
+                           "the list has more": two.format("") + "\n## Acceptance criteria\n\n- **AC1.** x\n- **AC2.** y\n- **AC3.** z\n", "an item at the edge": two.format("").replace("  - id: AC2", "- id: AC2"), "text at the edge": two.format("so far"), "two blocks": two.format("") + two.format(""), "too deep": two.format("").replace("  - id: AC2", "      - id: AC2"),
+                           "a plain line": "## Acceptance criteria\n\n- **AC1.** x\nAC2: y\n", "a table": "## Acceptance criteria\n\n- **AC1.** x\n| AC2 | y |\n", "a list item without an id": "## Acceptance criteria\n\n- **AC1.** x\n- it is fast\n"}.items():
             with self.subTest(name), self.assertRaises(open_checked.GateReadError):
                 open_checked.criteria_of(body)
         self.assertEqual(open_checked.criteria_of("acceptance_criteria:\n  - given: x\n    id: AC1\n    verify: doc\n"), {"AC1": "doc"})
-        listed = "## Acceptance criteria\n\n- [ ] **AC1.** a\n1. **AC-2 (speed).** b *(verify: e2e)*\n**AC3a:** c\n\n## Notes\n\n- not one\n"
+        listed = "## Acceptance criteria\n\n- [ ] **AC1.** a\n  and more of it\n### Mobile\n1. **AC-2 (speed).** b *(verify: e2e)*\n**AC3a:** c\n\n## Notes\n\n- not one\n"
         self.assertEqual(open_checked.criteria_of(listed), {"AC1": "", "AC-2": "e2e", "AC3a": ""})
 
     def test_criteria_in_either_form(self):

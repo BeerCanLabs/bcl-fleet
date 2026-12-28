@@ -583,7 +583,9 @@ request back into a draft.
 Cody names the check of each criterion, so the pull request shows it and Rev's jurors judge whether it proves the criterion.
 
 The result is attached to the pull request: the commit, each check, and for each criterion the command or evidence. It
-does not replace CI, Tessa or Rev, who check again on their own.
+does not replace CI, Tessa or Rev, who check again on their own. It also names files that git ignores and the tests could use, except
+installed packages. The tests run without the run token and apart from other processes. Where the machine does not allow the
+second, the result says so.
 
 ## self-check.md: Nobody reviews a draft [owner]
 
@@ -657,6 +659,14 @@ this table; this table wins). Hard rule: [hard-rules.md](hard-rules.md#1-no-hard
 | `review.round_budget_usd` | number \| unset | unset | Spend cap per review round. |
 
 Nits have no threshold: they are always notes and never block (hard rule 3).
+
+## tunables.md: Tests of a repo [agent]
+
+Read from `sdlc.yaml` on the repo's default branch, not from the portal, because it belongs to the code.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `test_command` | one command on one line | unset | The repo's full test command, for example `npm test`. Cody's self-check runs it ([self-check.md](self-check.md)). Unset: Cody names the command, and the pull request says so. |
 
 ## work-online.md: Work online [owner]
 

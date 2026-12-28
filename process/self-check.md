@@ -20,7 +20,9 @@ request back into a draft.
 Cody names the check of each criterion, so the pull request shows it and Rev's jurors judge whether it proves the criterion.
 
 The result is attached to the pull request: the commit, each check, and for each criterion the command or evidence. It
-does not replace CI, Tessa or Rev, who check again on their own.
+does not replace CI, Tessa or Rev, who check again on their own. It also names files that git ignores and the tests could use, except
+installed packages. The tests run without the run token and apart from other processes. Where the machine does not allow the
+second, the result says so.
 
 ## Nobody reviews a draft
 <!-- rule-for: flow, cody, rev, tessa -->

@@ -6,7 +6,7 @@ needs:
     # Marking a draft ready is a GraphQL change; GitHub asks an app for contents: write too.
     github: { permissions: { contents: write, issues: read, pull_requests: write } }
   models: none
-  runtime: the agent's working copy of the repo, git, and whatever the repo's own tests need. The factory's shared runtime has only Node and Python today
+  runtime: the agent's working copy of the repo, git, and whatever the repo's own tests need, installed outside the home folder (tests get an empty one; browser caches there are not seen). The factory's shared runtime has only Node and Python today
 tools:
   self_check_ready_for_review: { inputs: { required: [repo, story, branch, checkout, title, body, test_command, criteria], optional: [timeout_seconds, dryRun] }, outputs: { required: [ok, passed, ready_for_review, pr, head_sha, checks, isolated], optional: [failed] } }
 rules:
@@ -14,7 +14,7 @@ rules:
   - test_command is the repo's own full test command. Never weaken it, skip a test or name a command that checks nothing to get a pass
   - give every acceptance criterion of the story its own check. When one cannot be checked by a command although the story asks for a test, stop and say so on the story
   - passed false keeps or makes the pull request a draft, and nobody reviews a draft. Fix what failed, push, and run it again. It is not one of the story's failed attempts
-  - the tests get an environment without the run token and an empty home folder. Where the machine allows it they also run in a process space of their own (isolated true). Where it does not, code under test could still read another process's environment, so do not run code you have not read
-errors: [input_invalid, secret_rejected, checkout_unusable, rule_sheet_unusable, story_without_criteria, story_criteria_unreadable, story_mismatch, other_pull_request, settings_unreadable, pull_request_not_changed, draft_state_not_changed, github_not_configured, github_unreachable, github_failed, incomplete_diff, incomplete_read]
+  - the tests get an environment without the run token and an empty home folder. Where the machine allows it they also run in a process space of their own (isolated true). Where it does not, code under test could still read another process's environment, so do not run code you have not read. They can always write to the checkout, .git/hooks included
+errors: [input_invalid, secret_rejected, checkout_unusable, rule_sheet_unusable, story_without_criteria, story_criteria_unreadable, other_pull_request, result_marks_broken, settings_unreadable, pull_request_not_changed, draft_state_not_changed, github_not_configured, github_unreachable, github_failed, incomplete_diff, incomplete_read]
 side_effects: [runs the repo's tests in the checkout; opens the draft when there is none; replaces the self-check part of its text; marks it ready for review or a draft again]
 idempotency: a branch with an open pull request gets no second one
