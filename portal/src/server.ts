@@ -2813,7 +2813,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (!catalog || catalog.map.kind !== 'epic-map') return send(res, 404, { error: 'not_found' });
         if (!team.some((member) => member.id === actor))
           return send(res, 404, { error: 'comment_forbidden' });
-        if (product.flowRun?.onboarding?.checksRepo && product.reposToProve?.includes(product.flowRun.onboarding.checksRepo) && isUnfinished(product.flowRun.state)) {
+        if (product.flowRun?.onboarding?.checksRepo && product.reposToProve?.includes(product.flowRun.onboarding.checksRepo)
+          && isUnfinished(product.flowRun.state) && product.flowRun.state !== 'stuck') {
           return send(res, 409, { error: 'flow_running', errors: [`Flo is still checking ${product.flowRun.onboarding.checksRepo} for this product. Tell her to go when she is done.`] });
         }
         if (product.reposToProve?.length && !product.repos.length) {

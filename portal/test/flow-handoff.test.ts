@@ -261,6 +261,22 @@ test('go is refused before approval, and for a team member without decision auth
   } finally { await closeAll(app, ff.server); }
 });
 
+test('go waits while Flo checks another repo of the product, and not when that check is stuck', async () => {
+  const ff = await fakeFactory();
+  const { app, base, registry } = await startPortal(ff.url);
+  try {
+    const cookie = await factorySignIn(base);
+    await registerAndApprove(base, cookie, registry);
+    await registry.recordRepo('widget-shop', { reposToProve: ['example-org/second'] });
+    const check = { runId: 'check', progress: 'x', startedBy: 'user:pat.po', purpose: 'onboarding' as const, onboarding: { checksRepo: 'example-org/second' } };
+    await registry.recordFlowRun('widget-shop', { ...check, state: 'running' });
+    const early = await go(base, cookie);
+    assert.deepEqual([early.status, (await early.json() as { error: string }).error], [409, 'flow_running']);
+    await registry.recordFlowRun('widget-shop', { ...check, state: 'stuck' });
+    assert.equal((await go(base, cookie)).status, 200);
+  } finally { await closeAll(app, ff.server); }
+});
+
 test('go is refused while the product\'s repo is not registered', async () => {
   const ff = await fakeFactory();
   const { app, base } = await startPortal(ff.url);

@@ -130,13 +130,14 @@ async function world(who?: string, registry = new InMemoryProductRegistry()) {
   const wakes: Array<Record<string, any>> = [];
   const runs = new Map<string, Record<string, unknown>>();
   /** What Flo answers; a test may play a Flo who makes something up. */
-  const flo = { answer: undefined as ((wake: Record<string, any>) => unknown) | undefined, working: false };
+  const flo = { answer: undefined as ((wake: Record<string, any>) => unknown) | undefined, working: false, silent: false };
   const factory = (async (url: string | URL, init?: RequestInit) => {
     const path = new URL(String(url)).pathname;
     const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
     if (path.endsWith('/wake')) {
       const wake = (JSON.parse(String(init!.body)) as { input: Record<string, any> }).input;
       wakes.push(wake);
+      if (flo.silent) return reply(504, {});
       const runId = `run-${wakes.length}`;
       if (flo.working) { runs.set(runId, { runId, state: 'WORKING' }); return reply(202, { runId, state: 'STARTING' }); }
       let onboarding = flo.answer?.(wake);
@@ -635,6 +636,21 @@ cases('what Flo answers about a repo is kept without a code, and a protection sh
   await w.say('pat', { action: 'check' }, 'old-shop');
   const seen = await w.look('old-shop');
   assert.deepEqual([seen.product.repos, seen.product.branchProtected, seen.repoQuestion.kind], [['acme/old-shop'], false, 'protect']);
+});
+
+cases('a start that was never confirmed is not taken for the check of another repo', ANY, async (w) => {
+  await w.save('pat', OLD);
+  await codeFor(w, 'pat', 'old-shop');
+  w.flo.silent = true;
+  assert.equal((await w.say('pat', { action: 'check' }, 'old-shop')).body.flowRun.state, 'unknown');
+  w.flo.silent = false;
+  const before = w.wakes.length;
+  w.theirs('acme/right');
+  await w.say('pat', { action: 'other-repo', repo: 'acme/right' }, 'old-shop');
+  w.post(await codeFor(w, 'pat', 'old-shop'), 'a-dev', 'acme/right');
+  await w.say('pat', { action: 'check' }, 'old-shop');
+  assert.equal(w.wakes.length, before + 1, 'Flo is asked about the new repo');
+  assert.deepEqual((await w.look('old-shop')).product.repos, ['acme/right']);
 });
 
 cases('a stop between registering the repo and storing its protection loses neither', ANY, async (w) => {
