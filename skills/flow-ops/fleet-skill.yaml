@@ -20,7 +20,7 @@ tools:
 rules:
   - merge only with flow_ops_merge. When merged is false nothing was merged; act on the reason as the rules of board-ops say for board_ops_merge_gate, and never look for another way to merge
   - give every qa-result of Tessa to flow_ops_record_qa and do the action it returns. Do not post a QA failure yourself
-  - before you hand a story to Cody, Tessa or Rev again, after every round report of Rev, and on a pr-comment for a stopped story, call flow_ops_sync_stop. Start no agent on the story while stopped is true. It posts why, and sets and takes off the label blocked
+  - before you hand a story to Cody, Tessa or Rev again, after every round report of Rev, and on a pr-comment for a stopped story, call flow_ops_sync_stop. Start no agent on the story while stopped is true. It posts why, and sets and takes off the label blocked. A blocked label a person put there stays
   - flow_ops_comment is for your own words, such as a handoff note, a decision brief or a budget message. A record of a verdict, a QA result or a stop comes only from the tool that decides it
   - when Archie wakes you with a map, call flow_ops_save_map with the epic; it takes the map from his comment. Hand its pull request to Rev and merge it like any other. A map that came with your wake from the Product Portal goes in as map, unchanged
   - after every merge that changed a map, call flow_ops_show_map. It posts the map once for each version and takes an approval of an earlier version off. You never approve a map; give take_back_approval true when an agent, or a person without a role that signs the product lens, put the label there

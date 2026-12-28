@@ -113,7 +113,7 @@ record stays plain text. A reader that finds no record, two records, a record th
 pull request or head refuses it. The epic record (`fleet-epic-verdict`) and the pin-check record
 (`fleet-pin-check`) follow the same contract.
 
-The marker holds no secret and no model output text. The merge gate requires `outcome: approve` with `pr` equal to
+The marker holds no secret. `carry`, which only `review_run_round` writes, holds what jurors wrote for the next round; no gate reads it. The merge gate requires `outcome: approve` with `pr` equal to
 the pull request and `head_sha` equal to the PR head, posted by the Rev identity. It accepts a clean round of either kind: three reviews that
 found nothing, or a full tally with no kept blocker or bug.
 
@@ -133,8 +133,8 @@ accepted it before the approval. It reads that comment, and whether the person m
 takes no one's word for it. A late blocker of an earlier head holds nothing: the approved head was reviewed since. Neither does one that Rev's record
 for this head lists in `dropped_late_blocker_ids`: the jury voted on it on the last attempt and did not keep it.
 When a person has accepted every late blocker of a head that was sent back for nothing else, it answers
-`late_blocker_accepted` with their ids. Flo hands the pull request to Rev again with those ids, and Rev holds a new round
-in which they no longer block. Nobody has to ask for that, and no step waits for an acceptance.
+`late_blocker_accepted` with their ids. Flo hands the pull request to Rev again, and Rev counts the same round
+once more without them. On a factory `review_run_round` does that by itself, with no new juror. Nobody has to ask for that, and no step waits for an acceptance.
 
 - **Who counts as the reviewer** is the instance setting `FLEET_REVIEWER_LOGIN`, or `review.reviewer_login` in
   `sdlc.yaml` on the default branch, for example `acme-rev[bot]`. With neither, the gate holds.
@@ -162,8 +162,9 @@ On a factory, Rev calls `review_run_round` once for each round of a pull request
 and, only when the outcome is `approve`, approves exactly the commit the jurors read. No review, vote or report passes through
 Rev's own model, so an approval cannot come from a round that was not held. What the next round needs (kept findings, open
 questions, late blockers) is in the record it posts (`carry`), and it reads that record back from GitHub. A commit that has
-a verdict starts no second round, so a wake that comes twice costs nothing. The report also holds the mark `sdlc-review`, for which the
-factory wakes Flo.
+a verdict starts no second round, so a wake that comes twice costs nothing. It reviews a pull request only when it goes
+into the default branch, because an approval would outlive a change of the base. A pin-only pull request of the deploy repo gets the
+pin check instead of jurors. With `juror_count: 0` it approves nothing: without jurors there is no vote it could stand on.
 
 For each pass it uses `review_run_jurors`. That starts the jurors together as runs of the
 juror helper (`SDLC_JUROR_ID`), each on another of the models an admin approved for that helper, waits for them and returns

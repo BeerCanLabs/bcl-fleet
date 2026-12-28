@@ -44,9 +44,17 @@ def labels_of(issue: dict) -> list[str]:
     return [text(rec(i).get("name")) for i in issue.get("labels") or []]
 
 
-def set_label(repo: str, number: int, name: str, on: bool) -> bool:
-    """Puts a label on an issue or takes it off. True when it changed."""
+def _who_labelled(repo: str, number: int, name: str) -> dict:
+    """The account that put this label on last."""
+    given = [e for e in read_all(f"/repos/{repo}/issues/{number}/timeline") if e.get("event") == "labeled" and rec(e.get("label")).get("name") == name]
+    return rec(given[-1].get("actor")) if given else {}
+
+
+def set_label(repo: str, number: int, name: str, on: bool, own: bool = False) -> bool:
+    """Puts a label on an issue or takes it off. True when it changed. With `own` it takes off only what an app put on."""
     if (name in labels_of(rec(read(f"/repos/{repo}/issues/{number}")))) == on:
+        return False
+    if own and not on and _who_labelled(repo, number, name).get("type") != "Bot":
         return False
     try:
         status, _ = send("POST", f"/repos/{repo}/issues/{number}/labels", {"labels": [name]}) if on else send("DELETE", f"/repos/{repo}/issues/{number}/labels/{segment(name)}", {})
@@ -62,8 +70,7 @@ def label_given_by_person(repo: str, number: int, name: str) -> bool:
     """Whether the issue has this label and the last to put it there is a person who may write to the repo."""
     if name not in labels_of(read_issue(repo, number)):
         return False
-    given = [e for e in read_all(f"/repos/{repo}/issues/{number}/timeline") if e.get("event") == "labeled" and rec(e.get("label")).get("name") == name]
-    who = rec(given[-1].get("actor")) if given else {}
+    who = _who_labelled(repo, number, name)
     return who.get("type") == "User" and may_write(repo, text(who.get("login")))
 
 

@@ -6,12 +6,16 @@ from http.server import ThreadingHTTPServer
 from unittest import mock
 
 import fleet_write
+import jurors
+import merge_gate
+import pin_check
 import review
 import review_round
-from fleet_markers import parse_verdict
+import tally
+from fleet_markers import parse_pin_check, parse_verdict
 from tests.fake_factory import FakeFactory
 from tests.fake_github import FakeGitHub
-from tests.test_attempts import PAGE, PR, REPO, REV, STRANGER, verdict
+from tests.test_attempts import DEV, PAGE, PR, REPO, REV, STRANGER, verdict
 from tests.test_jurors import BEFORE, HEAD, repo
 
 BUG = {"severity": "bug", "file": "src/a.py", "line": 5, "finding": "five is wrong"}
@@ -80,7 +84,6 @@ class RoundTest(unittest.TestCase):
         said = live.writes[1][2]["body"]
         record = parse_verdict(said)
         self.assertEqual((record["outcome"], record["kind"], record["head_sha"], record["pr"]), ("approve", "no_findings", HEAD, PR))
-        self.assertIn("<!-- sdlc-review:", said, "this is what makes the factory wake Flo")
         again, factory = run(live, juror())
         self.assertEqual((again["already_reviewed"], again["outcome"], factory.started, len(live.writes)), (True, "approve", [], 2), "a second wake pays for nothing")
 
@@ -162,11 +165,74 @@ class RoundTest(unittest.TestCase):
         got, factory = run(live, juror())
         self.assertEqual((got["error"], factory.started, live.writes), ("author_cannot_approve", [], []))
 
-    def test_an_accepted_late_blocker_gets_a_new_round_on_the_same_commit(self):
+    def late(self, **more):
+        """A pull request sent back for a late blocker alone, which a person then accepted."""
+        said = verdict("send_back", 1).replace(BEFORE, HEAD).replace('"v":1', '"v":1,"kind":"tally","kept":[],"late_blockers":1,"late_blocker_ids":["abcdef012345"]')
+        live = Live(repo([(REV, said), (DEV, "late blocker: accept\nknown")]), **more)
+        self.assertEqual(parse_verdict(said)["late_blocker_ids"], ["abcdef012345"])
+        return live
+
+    def test_an_accepted_late_blocker_is_counted_out_without_a_new_juror(self):
+        live = self.late()
+        got, factory = run(live, juror([BUG]))
+        self.assertEqual((got["outcome"], got["approved"], got["round"], factory.started, kinds(live)), ("approve", True, 1, [], ["reviews", "comments"]), got)
+        with live:
+            self.assertNotIn(merge_gate.run(REPO, PR)["reason"], ("late_blocker_to_fix", "late_blocker_accepted", "replaced_by_later_verdict", "verdict_is_not_approve"))
+        got, factory = run(live, juror([BUG]))
+        self.assertEqual((got["already_reviewed"], len(live.writes), factory.started), (True, 2, []))
+        live = self.late(refuse=("/comments", 403))
+        self.assertEqual(run(live, juror())[0]["error"], "comment_not_posted")
+        live.refuse = None
+        self.assertEqual((run(live, juror())[0]["posted"], kinds(live)), (True, ["reviews", "comments", "comments"]), "the report of the approval follows")
+
+    def test_only_a_pull_request_into_the_default_branch_is_reviewed(self):
+        path = f"/repos/{REPO}/pulls/{PR}"
         live = Live(repo())
-        run(live, juror([BUG]))
-        got, factory = run(live, juror(), accepted_late_blockers=["abcdef012345"])
-        self.assertEqual((got["round"], len(factory.started)), (2, 3), got)
+        live.answers[path]["base"] = {**live.answers[path]["base"], "ref": "feature"}
+        got, factory = run(live, juror())
+        self.assertEqual((got["outcome"], factory.started, live.writes), ("not_the_default_branch", [], []))
+        live, real = Live(repo()), review_round._open
+
+        def moved(*args):
+            live.answers[path] = {**live.answers[path], "base": {**live.answers[path]["base"], "ref": "feature"}}
+            return real(*args)
+        with mock.patch.object(review_round, "_open", moved):
+            self.assertEqual((run(live, juror())[0]["error"], live.writes), ("head_moved", []))
+
+    def test_a_dismissed_approval_is_not_given_again(self):
+        live = Live(repo())
+        run(live, juror())
+        live.answers[REVIEWS + PAGE][-1]["state"] = "DISMISSED"
+        got, factory = run(live, juror())
+        self.assertEqual((got["approved"], "dismissed" in got["reason"], factory.started, len(live.writes)), (False, True, [], 2), got)
+
+    def test_a_change_too_big_is_said_once_and_can_be_tried_again(self):
+        live, small = Live(repo()), {"diff_split_limit_bytes": 1024}
+        with mock.patch.object(jurors, "_diff", lambda pieces: "x" * 2000):
+            for _ in range(2):
+                got, factory = run(live, juror(), config=small)
+                self.assertEqual((got["outcome"], factory.started, kinds(live)), ("needs_split", [], ["comments"]), got)
+        self.assertEqual(run(live, juror())[0]["outcome"], "approve")
+
+    def test_a_setting_nobody_can_use_is_refused_before_anyone_is_paid(self):
+        got, factory = run(Live(repo()), juror([BUG]), config={"keep_threshold": {"blocker": 0}})
+        self.assertEqual((got["error"], factory.started), ("input_invalid", []))
+
+    def test_a_pin_pull_request_gets_the_pin_check_and_no_jurors(self):
+        live, record = Live(repo()), {"v": 1, "pr": PR, "head_sha": HEAD, "repo": REPO, "pin_path": "pin", "pinned_sha": "a" * 40, "outcome": "approve"}
+        with mock.patch.object(pin_check, "check", lambda *a: {"outcome": "approve", "record": record}):
+            got, factory = run(live, juror())
+            self.assertEqual((got["kind"], got["approved"], factory.started, kinds(live), live.writes[0][2]["commit_id"]), ("pin_check", True, [], ["reviews"], HEAD))
+            self.assertEqual(parse_pin_check(live.writes[0][2]["body"])["pinned_sha"], "a" * 40)
+            self.assertTrue(run(live, juror())[0]["already_reviewed"])
+        self.assertEqual(len(live.writes), 1)
+
+    def test_a_file_name_like_a_secret_does_not_lose_a_paid_round(self):
+        leak = "sk" + "-" + "a" * 30
+        with mock.patch.object(tally, "_votes", (lambda real: lambda a: {**real(a), "report": real(a)["report"].replace("## Round", f"docs/{leak}.md\n## Round")})(tally._votes)):
+            live = Live(repo())
+            got, _ = run(live, juror([BUG]))
+        self.assertEqual((got["outcome"], leak in json.dumps(live.writes)), ("send_back", False))
 
     def test_a_secret_in_a_finding_is_not_posted(self):
         live = Live(repo())
