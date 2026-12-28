@@ -1,13 +1,13 @@
 // The review jurors' models and prices, shown and checked in fleet setup (docs/guided-setup.md, "Setup shows each
-// juror's model and price"). Read from the factory with the signed-in fleet admin's own authorization: the models Rev is
-// allowed, and the factory's model list with its tiers and prices. Reads only; no model is named in this repository.
+// juror's model and price"). Read from the factory with the signed-in fleet admin's own authorization: the models
+// approved for the fleet's juror helper, and the factory's model list with its tiers and prices. Reads only; no model is named in this repository.
 
 import { DEFAULTS, type ModelTier } from '../config/schema.ts';
 import type { ReadinessItem } from './guided.ts';
 
 export interface JurorModel {
   juror: string;
-  /** null: Rev is allowed no further model for this juror. */
+  /** null: the juror helper has no further approved model for this juror. */
   model: string | null;
   tier: string | null;
   /** US dollars for a million tokens; null when the factory names no price. */
@@ -22,21 +22,22 @@ const LABEL = 'Review jurors: a model and a price for each';
 const rec = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {});
 const price = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
 
-/** A model for each juror: those Rev is allowed, in that order, that are approved and of the jurors' tier. */
-export function pickJurors(revModels: string[], catalog: unknown[], count: number, tier: ModelTier): JurorModel[] {
+/** What each juror runs on: Rev's juror tool takes the helper's approved models in their order (skills/review/jurors.py). */
+export function pickJurors(helperModels: string[], catalog: unknown[], count: number, tier: ModelTier): JurorModel[] {
   const known = new Map(catalog.map(rec).map((m) => [String(m.name ?? m.id ?? ''), m]));
-  const fits = [...new Set(revModels)].map((name) => ({ name, entry: known.get(name) }))
-    .filter(({ entry }) => entry && entry.approved !== false && !entry.blocked && entry.tier === tier);
+  const models = [...new Set(helperModels)];
   return Array.from({ length: count }, (_, i): JurorModel => {
     const juror = `juror-${i + 1}`;
-    const found = fits[i];
-    if (!found) return { juror, model: null, tier: null, inputPerMTok: null, outputPerMTok: null, problem: `Rev is allowed no ${fits.length ? 'other ' : ''}approved ${tier} model for it` };
-    const p = rec(found.entry!.price);
+    const model = models[i];
+    if (!model) return { juror, model: null, tier: null, inputPerMTok: null, outputPerMTok: null, problem: `the juror helper has no ${models.length ? 'other ' : ''}approved model for it` };
+    const entry = known.get(model);
+    const p = rec(entry?.price);
     const [inputPerMTok, outputPerMTok] = [price(p.inputPerMTok), price(p.outputPerMTok)];
-    return {
-      juror, model: found.name, tier, inputPerMTok, outputPerMTok,
-      ...(inputPerMTok === null || outputPerMTok === null ? { problem: 'the factory\'s model list names no full price for it' } : {}),
-    };
+    const problem = !entry ? 'it is not in the factory\'s model list'
+      : entry.approved === false || entry.blocked ? 'the factory does not approve it'
+      : entry.tier !== tier ? `the factory's model list does not name it as ${tier}`
+      : inputPerMTok === null || outputPerMTok === null ? 'the factory\'s model list names no full price for it' : '';
+    return { juror, model, tier: typeof entry?.tier === 'string' ? entry.tier : null, inputPerMTok, outputPerMTok, ...(problem ? { problem } : {}) };
   });
 }
 
@@ -51,13 +52,17 @@ export const jurorsNotChecked = (why: string): JurorsItem => item('not-checked',
 
 /** Checked for the shipped juror count and tier; a product may set its own. `read` reads one factory address. */
 export async function jurorsItem(
-  revId: string,
+  helperId: string,
   read: (path: string) => Promise<{ status: number; body: unknown } | null>,
   review: { juror_count: number; juror_model_tier: ModelTier } = DEFAULTS.review,
 ): Promise<JurorsItem> {
-  const [allowed, catalog] = await Promise.all([read(`/api/v1/agents/${encodeURIComponent(revId)}/models`), read('/api/v1/models')]);
-  const models = rec(allowed?.body).models;
-  if (allowed?.status !== 200 || !Array.isArray(models)) return jurorsNotChecked('the models Rev is allowed could not be read from the factory.');
+  const [helpers, catalog] = await Promise.all([read('/api/v1/registry/subagents'), read('/api/v1/models')]);
+  const all = Array.isArray(helpers?.body) ? helpers.body : rec(helpers?.body).items ?? rec(helpers?.body).subagents;
+  if (helpers?.status !== 200 || !Array.isArray(all)) return jurorsNotChecked('the factory\'s helper list could not be read.');
+  const helper = all.map(rec).find((h) => h.id === helperId);
+  if (!helper) return item('not-ready', `Not ready: the juror helper ${helperId} is not on the factory. Run the fleet install or upgrade again.`);
+  const models = helper.approvedModels;
+  if (!Array.isArray(models)) return jurorsNotChecked(`the factory's helper list does not say which models ${helperId} may use.`);
   const listed = Array.isArray(catalog?.body) ? catalog.body : rec(catalog?.body).items ?? rec(catalog?.body).models;
   if (catalog?.status !== 200 || !Array.isArray(listed)) return jurorsNotChecked('the factory\'s model list could not be read.');
   const jurors = pickJurors(models.filter((m): m is string => typeof m === 'string'), listed, review.juror_count, review.juror_model_tier);

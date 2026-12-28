@@ -271,8 +271,10 @@ Code: `portal/src/setup/fleet-budget.ts`, the expected use in `portal/src/fleet/
 
 The readiness list has the item **Review jurors** (`jurors` in `GET /portal-api/guided-setup`, fleet admin only, on a
 portal pointed at a factory). For each juror it names the model and its price for input and output. The models are the
-ones Rev is allowed on the factory that are approved and of the jurors' tier, in Rev's order, each used once. The item is
-not ready when a juror has no model of its own or a model has no price in the factory's model list. It is checked for the
+ones approved for the fleet's juror helper (`<company>-juror`), in the order Rev's juror tool takes them
+([rev-flip.md](rev-flip.md)). The item is not ready when the helper is missing, a juror has no model of its own, or a model
+is not approved, not of the jurors' tier or without a price in the factory's model list. It is not checked when the
+factory's helper list does not name the helper's models. It is checked for the
 shipped juror count and tier; a product may set its own ([tunables.md](../process/tunables.md)). Code:
 `portal/src/setup/juror-models.ts`.
 

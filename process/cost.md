@@ -46,7 +46,8 @@ default model table and no hard-coded price table.
 3. Prices come from the factory model list, the same catalog the ledger bills from. The estimate names that source.
 4. Jurors are priced as the models Rev actually picks jurors from. Every pass of a story is reviewed by each juror, and
    every pass but the clean last one is voted on by as many new jurors ([../docs/rev-flip.md](../docs/rev-flip.md)):
-   with three jurors, 12 juror runs a story. The product's own juror count is used.
+   with three jurors, 12 juror runs a story. A diff too long for one prompt is read in parts, a run for each; the
+   estimate counts one part. The product's own juror count is used.
    Tessa tests every pass. An estimate is refused when no agent is named for her (`qa` in `PORTAL_ROLE_AGENTS`).
    Input that is read again from the prompt cache is priced at the model list's price for cached input. When the list
    has none, it is priced as other input, and the estimate says so.

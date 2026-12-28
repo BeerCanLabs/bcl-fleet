@@ -22,6 +22,8 @@ interface Opts {
   listBody?: unknown;
   catalogStatus?: number;
   catalog?: Row[];
+  /** The factory's helper list; by default it has the fleet's juror helper with no model. */
+  helpers?: unknown;
   models?: Record<string, { status?: number; currentModel?: string | null; policyModel?: string; allowed?: string[] }>;
 }
 
@@ -72,6 +74,7 @@ async function fakeFactory(opts: Opts = {}) {
       const finley = opts.finley === undefined ? { id: 'finley', name: 'Chuck Finley', houseStaff: true, state: 'SLEEPING' } : opts.finley;
       return json(200, [...(opts.agents ?? ROLES.map((r) => ({ id: `${company}-${r}`, state: 'SLEEPING' }))), ...(finley ? [finley] : [])]);
     }
+    if (url.pathname === '/api/v1/registry/subagents') return json(200, opts.helpers ?? [{ id: `${company}-juror`, approvedModels: [] }]);
     if (url.pathname === '/api/v1/models') {
       if (opts.catalogStatus && opts.catalogStatus !== 200) return json(opts.catalogStatus, { error: 'refused' });
       return json(200, { items: opts.catalog ?? [{ id: 'model-economy', approved: true }, { id: 'model-old', approved: false }] });
@@ -340,16 +343,27 @@ test('with no factory configured, both items stay Not checked yet', async () => 
 test('the setup data has each juror\'s model and price, read from the factory', async () => {
   const prices = { 'eco-a': [0.1, 0.5], 'eco-b': [0.2, 0.8], 'eco-c': [0.3, 1.2] } as const;
   const catalog = [{ id: 'model-economy', approved: true }, ...Object.entries(prices).map(([name, [inputPerMTok, outputPerMTok]]) => ({ name, tier: 'economy', approved: true, price: { inputPerMTok, outputPerMTok } }))];
-  const rev = (allowed: string[]) => ({ 'acme-rev': { currentModel: 'model-economy', allowed } });
-  await run({ catalog, models: rev(['eco-a', 'eco-b', 'eco-c']) }, (r) => {
+  const helpers = (...approvedModels: string[]) => [{ id: 'other-juror', approvedModels: ['eco-c'] }, { id: 'acme-juror', approvedModels }];
+  const env = { PORTAL_FLEET_COMPANY: 'acme' };
+  // What Rev itself may run on says nothing about its jurors.
+  const models = { 'acme-rev': { currentModel: 'model-economy', allowed: ['model-economy'] } };
+  await run({ catalog, models, helpers: helpers('eco-a', 'eco-b', 'eco-c') }, (r) => {
     const item = r.items.jurors as Item & { jurors: unknown[] };
     assert.equal(item.state, 'ready', item.detail);
     assert.deepEqual(item.jurors, Object.entries(prices).map(([model, [inputPerMTok, outputPerMTok]], i) => ({ juror: `juror-${i + 1}`, model, tier: 'economy', inputPerMTok, outputPerMTok })));
     assert.match(item.detail, /Juror 2: eco-b, \$0\.2 in and \$0\.8 out for a million tokens/);
   }, { PORTAL_FLEET_COMPANY: 'acme' });
-  await run({ catalog, models: rev(['eco-a']) }, (r) => {
+  await run({ catalog, models, helpers: helpers('eco-a') }, (r) => {
     assert.equal(r.items.jurors!.state, 'not-ready');
-    assert.match(r.items.jurors!.detail, /Juror 3: Rev is allowed no other approved economy model for it/);
+    assert.match(r.items.jurors!.detail, /Juror 3: the juror helper has no other approved model for it/);
   }, { PORTAL_FLEET_COMPANY: 'acme' });
+  // A model the jurors would run on is named with what is wrong with it, not passed over.
+  const odd = [...catalog, { name: 'big', tier: 'premium', approved: true, price: { inputPerMTok: 3, outputPerMTok: 9 } }, { name: 'free', tier: 'economy', approved: true }];
+  await run({ catalog: odd, helpers: helpers('big', 'free', 'gone') }, (r) => {
+    assert.equal(r.items.jurors!.state, 'not-ready');
+    assert.match(r.items.jurors!.detail, /Juror 1: big, .*does not name it as economy; Juror 2: free, .*no full price for it; Juror 3: gone, it is not in the factory's model list/);
+  }, env);
+  await run({ catalog, helpers: [] }, (r) => assert.match(r.items.jurors!.detail, /^Not ready: the juror helper acme-juror is not on the factory/), env);
+  await run({ catalog, helpers: [{ id: 'acme-juror' }] }, (r) => assert.match(r.items.jurors!.detail, /^Not checked: .*does not say which models acme-juror may use/), env);
   await run({ catalogStatus: 500 }, (r) => assert.match(r.items.jurors!.detail, /^Not checked: the factory's model list could not be read/), { PORTAL_FLEET_COMPANY: 'acme' });
 });

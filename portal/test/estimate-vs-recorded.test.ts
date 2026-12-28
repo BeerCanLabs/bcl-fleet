@@ -140,14 +140,22 @@ test('the comparison says when the estimate, the stories or the recorded runs do
   assert.match(early.summary, /1 run \(\$3\.00\) of the product was recorded for no phase and is left out\.$/);
 });
 
-test('each juror gets its own approved model of the right tier, with its price; what is missing is said', () => {
+test('each juror has the model Rev\'s juror tool gives it, with its price; what is wrong or missing is said', () => {
   const catalog = [
     { name: 'eco-a', tier: 'economy', price: { inputPerMTok: 0.1, outputPerMTok: 0.5 } }, { name: 'eco-b', tier: 'economy', price: { outputPerMTok: 1 } },
-    { name: 'eco-blocked', tier: 'economy', blocked: true }, { name: 'eco-old', tier: 'economy', approved: false }, { name: 'std', tier: 'standard' },
+    { name: 'eco-blocked', tier: 'economy', blocked: true }, { name: 'eco-old', tier: 'economy', approved: false }, { name: 'std', tier: 'standard', price: { inputPerMTok: 1, outputPerMTok: 2 } },
   ];
-  assert.deepEqual(pickJurors(['std', 'eco-blocked', 'eco-a', 'eco-old', 'eco-a', 'eco-b', 'gone'], catalog, 3, 'economy'), [
+  const none = { inputPerMTok: null, outputPerMTok: null };
+  assert.deepEqual(pickJurors(['eco-a', 'eco-a', 'eco-b'], catalog, 3, 'economy'), [
     { juror: 'juror-1', model: 'eco-a', tier: 'economy', inputPerMTok: 0.1, outputPerMTok: 0.5 },
     { juror: 'juror-2', model: 'eco-b', tier: 'economy', inputPerMTok: null, outputPerMTok: 1, problem: 'the factory\'s model list names no full price for it' },
-    { juror: 'juror-3', model: null, tier: null, inputPerMTok: null, outputPerMTok: null, problem: 'Rev is allowed no other approved economy model for it' },
+    { juror: 'juror-3', model: null, tier: null, ...none, problem: 'the juror helper has no other approved model for it' },
   ]);
+  assert.deepEqual(pickJurors(['std', 'eco-blocked', 'eco-old', 'gone', 'eco-a'], catalog, 4, 'economy'), [
+    { juror: 'juror-1', model: 'std', tier: 'standard', inputPerMTok: 1, outputPerMTok: 2, problem: 'the factory\'s model list does not name it as economy' },
+    { juror: 'juror-2', model: 'eco-blocked', tier: 'economy', ...none, problem: 'the factory does not approve it' },
+    { juror: 'juror-3', model: 'eco-old', tier: 'economy', ...none, problem: 'the factory does not approve it' },
+    { juror: 'juror-4', model: 'gone', tier: null, ...none, problem: 'it is not in the factory\'s model list' },
+  ]);
+  assert.equal(pickJurors([], catalog, 1, 'economy')[0]!.problem, 'the juror helper has no approved model for it');
 });
