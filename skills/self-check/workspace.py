@@ -69,7 +69,7 @@ PACKAGES = ("node_modules", ".venv", "venv")
 #: Makes the new copy in $d: the commit, an empty home folder, and the packages that were installed beside the checkout.
 #: The files are compared with the commit before the packages come in, because a setting can leave some out. Only submodules that
 #: were set up in the checkout are fetched. Packages are linked, not copied, so big ones cost no room; those of Python name their
-#: folder in full, and are pointed to the new one.
+#: folder in full, and are pointed to the new one; a folder whose name only begins the same is another one.
 COPY = """d=$(mktemp -d) || exit 97
 from=$(pwd -P)
 trap '[ $? -eq 0 ] || {{ git worktree remove --force "$d/src"; rm -rf "${{d:?}}"; }} >/dev/null 2>&1' EXIT
@@ -81,7 +81,7 @@ find . -name .git -prune -o -type d '(' {names} ')' -prune -print | while IFS= r
   [ -e "$d/src/$p" ] && continue
   mkdir -p "$d/src/$(dirname "$p")" && {{ cp -al "$p" "$d/src/$p" 2>/dev/null || cp -aT "$p" "$d/src/$p"; }} || exit 97
   case "$p" in *node_modules) continue ;; esac
-  {{ grep -lIF "$from" "$d/src/$p"/bin/*; grep -rlIF --include='*.pth' --include='__editable__*.py' "$from" "$d/src/$p/lib"; }} 2>/dev/null | while IFS= read -r f; do sed -i "s|$from|$d/src|g" "$f" || exit 97; done || exit 97
+  {{ grep -lIF "$from" "$d/src/$p"/bin/*; grep -rlIF --include='*.pth' --include='__editable__*.py' "$from" "$d/src/$p/lib"; }} 2>/dev/null | while IFS= read -r f; do sed -i -e 's|'"$from"'\\([^A-Za-z0-9._-]\\)|'"$d"'/src\\1|g' -e 's|'"$from"'$|'"$d"'/src|' "$f" || exit 97; done || exit 97
 done || exit 97
 printf '%s\\n' "$d"
 """
@@ -95,7 +95,7 @@ class Workspace:
 
     def __init__(self, repo: str):
         #: `fresh`: a new copy was made, so what ran, ran there.
-        self.repo, self.copy, self.fresh = repo, "", False
+        self.repo, self.commit, self.copy, self.fresh = repo, "", "", False
 
     def start(self, commit: str) -> None:
         git = shlex.join(["env", *(f"{k}={v}" for k, v in GIT_ENV.items()), "git", *GIT_SAFE, *GIT_NO_HOME, "-c", "core.sparseCheckout=false"])
@@ -104,15 +104,16 @@ class Workspace:
         where = done["output"].strip().splitlines()[-1:] or [""]
         if not done["passed"] or not re.fullmatch(r"/[A-Za-z0-9._/-]+", where[0]):
             raise GateReadError("workspace_failed", f"The workspace could not make a new copy of the commit for the checks: {done['output'][-500:].strip() or 'it said nothing'}. Run the check once more. If it says the same, stop, and tell the person who asked.")
-        self.copy, self.fresh = where[0], True
+        self.commit, self.copy, self.fresh = commit, where[0], True
 
     def changed(self) -> list[str]:
-        """Files of the commit that a command changed in the copy: what runs after it would check something else."""
-        git = shlex.join(["env", *(f"{k}={v}" for k, v in GIT_ENV.items()), "git", *GIT_SAFE, *GIT_NO_HOME])
-        done = self._shell(f'cd {self.copy}/src && export GIT_INDEX_FILE={self.copy}/after && {git} read-tree HEAD && said=$({git} status --porcelain --untracked-files=no --ignore-submodules=none) || exit 97; printf "%s\n" "$said" | head -n 5', 300)
+        """Files of the commit that a command changed in the copy: what runs after it would check something else. Compared with
+        the pushed commit, not with the copy's own HEAD, which a command can move. New files are allowed."""
+        git = shlex.join(["env", *(f"{k}={v}" for k, v in GIT_ENV.items()), "git", *GIT_SAFE, *GIT_NO_HOME, "-c", "core.sparseCheckout=false", "-c", "diff.autoRefreshIndex=true"])
+        done = self._shell(f'cd {self.copy}/src && export GIT_INDEX_FILE={self.copy}/after && {git} read-tree {shlex.quote(self.commit)} && said=$({git} diff --no-ext-diff --name-only --ignore-submodules=untracked) || exit 97; printf "%s\n" "$said" | head -n 5', 300)
         if not done["passed"]:
-            raise GateReadError("workspace_failed", "The workspace could not say which files the tests changed. Run the check once more. If it says the same, stop, and tell the person who asked.")
-        return [line[3:] for line in done["output"].splitlines() if line.strip()]
+            raise GateReadError("workspace_failed", "The workspace could not say which files a command changed. Run the check once more. If it says the same, stop, and tell the person who asked.")
+        return [line for line in done["output"].splitlines() if line.strip()]
 
     def end(self) -> None:
         if self.copy:

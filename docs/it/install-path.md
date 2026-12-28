@@ -518,8 +518,8 @@ and pushes there, and only in the repositories that his policy names (`workspace
   does not, Cody has no workspace there and says so.
 - **Before a pull request is ready,** the fleet's own code runs the repo's tests in the workspace on the pushed commit, instead of
   believing what the agent says. They run in a new copy of that commit with an empty home folder, not in the folder Cody worked in. Beside the commit the copy
-  has only the packages Cody installed (`node_modules`, `.venv`, `venv`). Tests that change files of the commit do not pass. A submodule that Cody
-  did not set up is left out. As in any CI, the code under test can still influence its own result,
+  has only the packages Cody installed (`node_modules`, `.venv`, `venv`). Tests and checks that change files of the commit do not pass. A submodule that Cody
+  did not set up is left out, and so is one inside another submodule. As in any CI, the code under test can still influence its own result,
   so CI, Tessa and Rev check again.
 - **One command gets at most 20 minutes.** Tests that need longer do not pass, and the pull request stays a draft. The image is Alpine
   Linux; a tool built only for glibc does not run in it. Browser tests and deploys are CI jobs.

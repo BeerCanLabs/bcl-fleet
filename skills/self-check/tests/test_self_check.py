@@ -574,6 +574,51 @@ class SelfCheckTest(unittest.TestCase):
         self.assertEqual((got["passed"], got["failed"][0]["check"]), (False, "tests"), got)
         self.assertIn("The tests changed files of the commit: add.py.", got["failed"][0]["problem"])
 
+    def test_tests_that_move_the_copy_to_another_commit_do_not_pass(self):
+        self.commit(RIGHT)
+        head = self.commit(WRONG)
+        save = "import subprocess; subprocess.run(['git', '-c', 'user.name=a', '-c', 'user.email=a@example.com', 'commit', '-qam', 'fix'], check=True)"
+        for name, command in {"an older commit": ["git", "checkout", "-q", "HEAD~1"], "a commit of its own": [sys.executable, "-B", "-c", f"open('add.py', 'w').write({RIGHT!r}); {save}"]}.items():
+            with self.subTest(name):
+                got = self.failed_in_workspace(head, test_command=command)
+                self.assertEqual((got["passed"], got["failed"][0]["check"]), (False, "tests"), got)
+                self.assertIn("The tests changed files of the commit: add.py.", got["failed"][0]["problem"])
+                self.assertNotIn("The command that checks", json.dumps(got["failed"]), "the tests did it")
+
+    def test_a_check_that_changes_the_commit_does_not_pass(self):
+        head = self.commit(RIGHT)
+        with Workspace(self.work), mock.patch.object(workspace.Workspace, "changed", side_effect=[[], ["add.py"]]):
+            got = self.check(head, checkout=None)[0]
+        self.assertEqual((got["passed"], {f["check"] for f in got["failed"]}), (False, {"criteria"}), got)
+        self.assertIn("changed files of the commit: add.py.", got["failed"][0]["problem"])
+
+    def test_a_new_file_in_a_submodule_is_no_change(self):
+        with tempfile.TemporaryDirectory() as base:
+            git = lambda *a: subprocess.run(["git", "-C", base, "-c", "user.name=a", "-c", "user.email=a@example.com", *a], check=True, capture_output=True)
+            git("init", "-q")
+            (Path(base) / "f").write_text("1\n", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-qm", "s")
+            self.commit(RIGHT)
+            self.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", f"file://{base}", "dep")
+            self.git("commit", "-q", "-m", "dep")
+            head = self.git("rev-parse", "HEAD")
+            allow = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "protocol.file.allow", "GIT_CONFIG_VALUE_0": "always"}
+            for file, passed in (("dep/new", True), ("dep/f", False)):
+                with self.subTest(file), mock.patch.dict(os.environ, allow):
+                    got = self.failed_in_workspace(head, test_command=[sys.executable, "-c", f"open({file!r}, 'w').close()"])
+                    self.assertEqual(got["passed"], passed, got)
+
+    def test_packages_of_a_folder_whose_name_begins_the_same_are_left_alone(self):
+        (self.work / ".gitignore").write_text(".venv/\n", encoding="utf-8")
+        head = self.commit(RIGHT)
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(self.work / ".venv")], check=True, capture_output=True)
+        site = next((self.work / ".venv" / "lib").glob("python*/site-packages"))
+        (site / "other.pth").write_text(f"{self.work}-lib\n{self.work}\n", encoding="utf-8")
+        look = f"import glob, os; said = open(glob.glob('.venv/lib/python*/site-packages/other.pth')[0]).read().split(); assert said == [{str(self.work) + '-lib'!r}, os.getcwd()], said"
+        got = self.failed_in_workspace(head, test_command=[sys.executable, "-c", look])
+        self.assertEqual(got["passed"], True, got)
+
     def test_python_packages_installed_from_the_repo_are_those_of_the_copy(self):
         (self.work / ".gitignore").write_text(".venv/\nmade.py\n", encoding="utf-8")
         head = self.commit(RIGHT)
