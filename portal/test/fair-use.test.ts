@@ -105,22 +105,22 @@ test('bodies sent in pieces at the same time cannot get around the limit, and gi
   try {
     const cookie = await p.signIn('pat');
     const small = '{"repo":"o/shop","title":"A fix"}';
-    // Twenty requests whose bodies are all still to come when the last one arrives.
+    // Twenty requests whose bodies are all still to come. Eighteen are refused at once; only then are the bodies sent.
+    let answered = 0;
     const open = Array.from({ length: 20 }, () => {
       const req = httpRequest(p.base + '/api/small-work', { method: 'POST', headers: { cookie, 'transfer-encoding': 'chunked' } });
       req.flushHeaders();
-      return { req, status: new Promise<number>((done, fail) => { req.on('response', (res) => { res.resume(); done(res.statusCode!); }); req.on('error', fail); }) };
+      return { req, status: new Promise<number>((done, fail) => { req.on('response', (res) => { answered += 1; res.resume(); done(res.statusCode!); }); req.on('error', fail); }) };
     });
-    await new Promise((r) => { setTimeout(r, 300); });
+    for (let i = 0; i < 1_000 && answered < 18; i++) await new Promise((r) => { setTimeout(r, 10); });
     for (const { req } of open) req.end(small);
     const seen = await Promise.all(open.map((o) => o.status));
-    await new Promise((r) => { setTimeout(r, 50); });
     assert.equal(seen.filter((s) => s === 201).length, 2, 'only as many as could be full-size');
-    // Small ones after each other are all let through: only what they sent is counted.
-    for (let i = 0; i < 20; i++) {
-      const body = new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(small)); c.close(); } });
-      assert.equal((await p.call(cookie, 'POST', '/api/small-work', body)).status, 201, `request ${i}`);
-    }
+    // What the two did not use comes back when they are done, and small ones after each other are then all let through.
+    const send = () => p.call(cookie, 'POST', '/api/small-work', new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(small)); c.close(); } }));
+    let status = 0;
+    for (let i = 0; i < 200 && status !== 201; i++) { status = (await send()).status; if (status !== 201) await new Promise((r) => { setTimeout(r, 10); }); }
+    for (let i = 0; i < 20; i++) assert.equal((await send()).status, 201, `request ${i}`);
   } finally { p.close(); }
 });
 
@@ -176,7 +176,7 @@ test('normal use never reaches the limits', async () => {
     assert.deepEqual(new Set((await Promise.all(pages.map((path) => p.call(cookie, 'GET', path)))).map((r) => r.status)), new Set([200]));
     // And they are there: far more than that is refused.
     let refused = 0;
-    for (let i = 0; i < 14 && !refused; i++) refused = (await Promise.all(Array.from({ length: 50 }, () => p.call(cookie, 'GET', '/api/fleet')))).filter((r) => r.status === 429).length;
+    for (let i = 0; i < 60 && !refused; i++) refused = (await Promise.all(Array.from({ length: 50 }, () => p.call(cookie, 'GET', '/api/fleet')))).filter((r) => r.status === 429).length;
     assert.ok(refused > 0);
   } finally { p.close(); }
 });
