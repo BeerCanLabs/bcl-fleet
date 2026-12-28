@@ -47,6 +47,9 @@ owner decided on December 28, 2026 that this approval is enough for work to star
 - The map given with the story must have the content of the locked revision. Only its `approval` field, which writes the
   approval down, may differ. The map may also be left out: the portal then reads the locked revision the story names.
   A caller that has a map file sends it, so that a file that has moved on from the approved revision is noticed.
+- When the team approved a changed map of the same epic later, that one counts. A story that names the earlier map stays Ready
+  when its demo is the same on both; otherwise it is not Ready, and the reason names the demo and what is different
+  ([map-progress.md](map-progress.md#when-a-changed-map-is-approved)). The map file may be either of the two meanwhile.
 - The map is approved before the epic and its stories have issues, so it does not list them. The epic lists its stories,
   and each story names the map's id in the portal (`map`, for example `epic-3`), the demo it is for (`demo`, the demo's
   `id`) and that demo's slice (`slice`, its `lane_id`).

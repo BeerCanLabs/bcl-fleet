@@ -4,6 +4,7 @@
 import type { ProductConfig } from '../config/schema.ts';
 import { phaseBudget, phaseHold, roundHold, type PhaseBudget } from './budget.ts';
 import { mapProgress, demosOf, neededDemoHold, planMap, type MapProgress } from '../maps/progress.ts';
+import { currentMaps, currentRecords, placeNow } from '../maps/changed-map.ts';
 import type { MapProgressStore } from '../maps/progress-store.ts';
 import { findLoop, storyName, type PlannedStory } from './plan.ts';
 import { roundOf, type StoryBoard, type StoryRecord } from './board.ts';
@@ -12,6 +13,7 @@ import { COST_AGENTS, type RunCost, type RunCostStore } from './run-costs.ts';
 
 /** The product's approved maps and what was recorded about them (docs/map-progress.md). */
 export interface ApprovedMap { mapId: string; revision: number; data: unknown }
+/** `maps`: in the order they were approved. */
 export interface MapRecords { store: MapProgressStore; maps: () => ApprovedMap[] }
 
 export interface StoryAnswer { status: number; body: unknown }
@@ -94,18 +96,32 @@ function keepNote(write: () => void): void {
 
 export async function answerStories(board: StoryBoard, costs: RunCostStore, req: StoryRequest): Promise<StoryAnswer> {
   const { product: { productId, repos }, config } = req;
+  const { store } = req.progress;
+  let read: ApprovedMap[] | undefined;
+  /** Read once for each request. */
+  const maps = () => (read ??= req.progress.maps());
   const limit = config.stories.max_parallel;
   const action = req.path.join('/');
   const budgetOf = (phase: number): PhaseBudget => phaseBudget(config, costs.listByProduct(productId), phase);
+  const going = (story: string): boolean => board.list(productId).some((s) => s.story === story && (s.state === 'running' || s.state === 'stopped'));
+  /** Its demo is another one on the map that counts now, so it is not Ready (quality/ready.ts), or it runs its last round on the old one. */
+  const behind = (story: string, records = currentRecords(store.get(productId), maps())): string | null => {
+    const left = records.left.find((l) => l.story === story);
+    if (left) return `is not Ready: ${left.reason}`;
+    return (going(story) && records.links.find((l) => l.story === story)?.ends) || null;
+  };
   const holdRound = (s: StoryRecord): string | null => roundHold(config, costs.listByProduct(productId), s.story, roundOf(s));
 
-  const { store, maps } = req.progress;
   /** The demos to check now: of these stories, or that no story is linked to. */
   const toCheck = (of: string[]) => {
     const list = progress().flatMap((m) => m.demos.filter((d) => d.to_check && (!d.stories.length || d.stories.some((s) => of.includes(s.story)))).map((d) => ({ map: m.map, demo: d.demo })));
     return list.length ? { demos_to_check: list } : {};
   };
-  const progress = (): MapProgress[] => maps().map((m) => mapProgress(m, board.list(productId), store.get(productId)));
+  const progress = (): MapProgress[] => {
+    const all = maps();
+    const records = currentRecords(store.get(productId), all);
+    return currentMaps(all).map((m) => mapProgress(m, board.list(productId), records));
+  };
 
   if (req.method === 'GET' && action === '') {
     const phase = board.currentPhase(productId);
@@ -130,15 +146,26 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
     // A place that is not on an approved map is reported and left out; it holds no work up.
     const approved = maps();
     const onMap = (p: Place) => approved.some((m) => m.mapId === p.map && demosOf(m.data).some((d) => d.id === p.demo));
-    store.link(productId, read.places.filter(onMap));
+    // One that stopped on a demo that was changed gives its place back before it can get a new one: on the new demo it is a new story.
+    for (const s of board.list(productId)) if (s.state === 'stopped' && behind(s.story) !== null) await board.release(productId, s.story);
+    // A story that already has this place keeps it, whether it names the map that counts now or an earlier one with the same demo.
+    const now = placeNow(approved);
+    const has = (p: Place) => store.get(productId).links.some((l) => l.story === p.story && l.demo === p.demo && now(l.map, l.demo).map === now(p.map, p.demo).map);
+    // One that still runs on a demo that was changed can name the new one by now. That demo waits for it, and its round there ends first.
+    store.roundsOver(productId, store.get(productId).links.filter((l) => l.ends && (!going(l.story) || read.finished.includes(l.story))).map((l) => l.story));
+    const ends = (p: Place) => (going(p.story) && !read.finished.includes(p.story) ? behind(p.story) : null);
+    store.link(productId, read.places.filter((p) => onMap(p) && !has(p)).map((p) => { const why = ends(p); return why ? { ...p, ends: why } : p; }));
     const problems = read.places.filter((p) => !onMap(p)).map((p) => `${storyName(p.story)}: demo ${p.demo.slice(0, 60)} is not on an approved map ${p.map.slice(0, 60)} of this product`);
     // A story that has started goes on. A new one waits until the demos its own demo needs are green.
     const finished = new Set(read.finished);
     const known = board.list(productId).map((s) => (finished.has(s.story) ? { ...s, state: 'done' as const } : s));
-    const planned = approved.map((m) => planMap(m, known, store.get(productId)));
+    const records = currentRecords(store.get(productId), approved);
+    const planned = currentMaps(approved).map((m) => planMap(m, known, records));
     const early = read.stories.flatMap(({ story }) => {
       if (known.some((s) => s.story === story && (s.state === 'running' || s.state === 'stopped'))) return [];
-      const hold = neededDemoHold(story, planned, store.get(productId));
+      const reason = behind(story, records);
+      if (reason) return [{ story, reason, noStories: [] }];
+      const hold = neededDemoHold(story, planned, records);
       return hold ? [{ story, ...hold }] : [];
     });
     const stories = read.stories.filter((s) => !early.some((e) => e.story === s.story));
@@ -156,10 +183,14 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
     if (!story) return invalid('story must be the number of a story issue in this product');
     if (typeof input.head_sha !== 'string' || !/^[0-9a-f]{40}$/.test(input.head_sha)) return invalid('head_sha must be the full commit id of the pull request head that was sent back');
     let budget: PhaseBudget | undefined;
+    const over = behind(story);
     const next = await board.nextRound(productId, story, input.head_sha, (s) => {
       budget = budgetOf(s.phase);
-      return phaseHold(budget) ?? holdRound(s);
+      return over ?? phaseHold(budget) ?? holdRound(s);
     }, input.no_live_run === true);
+    // Its round is over and there is no next one for a demo that was changed, so it gives its place back.
+    if (over !== null && next && !next.go && !next.again) await board.release(productId, story);
+    if (over !== null && !next && board.list(productId).some((s) => s.story === story && s.state === 'released')) return { status: 200, body: { productId, story, go: false, reason: over, budget: budgetOf(board.list(productId).find((s) => s.story === story)!.phase) } };
     if (!next && input.small_work === true && !board.list(productId).some((s) => s.story === story)) {
       // Small work (process/small-work.md) has no place on the board. Only the phase budget holds it.
       const phase = board.currentPhase(productId);
@@ -198,17 +229,20 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
     if (!story) return invalid('story must be the number of a story issue in this product');
     const { outcome } = input;
     if (outcome === 'lost') {
-      const retry = await board.lost(productId, story);
+      // The round it was in is over, and there is no next one for a demo that is another one now.
+      const over = behind(story) !== null && board.list(productId).some((s) => s.story === story && s.state === 'running');
+      const retry = over ? !(await board.release(productId, story)) : await board.lost(productId, story);
       if (retry === null) return { status: 404, body: { error: 'story_not_started', errors: [`${storyName(story)} is not in progress`] } };
       return { status: 200, body: { productId, story, outcome: retry ? 'lost' : 'released', retry } };
     }
     if (outcome === 'dropped') {
       const was = board.list(productId).find((s) => s.story === story);
       if (was?.state === 'done') return { status: 409, body: { error: 'story_done', errors: [`${storyName(story)} is done, so it cannot be dropped`] } };
-      const demoOf = store.get(productId).links.filter((l) => l.story === story);
+      const links = () => currentRecords(store.get(productId), maps()).links;
+      const demoOf = links().filter((l) => l.story === story);
       if (was) await board.release(productId, story);
       store.drop(productId, story);
-      const others = store.get(productId).links.filter((l) => demoOf.some((d) => d.map === l.map && d.demo === l.demo)).map((l) => l.story);
+      const others = links().filter((l) => demoOf.some((d) => d.map === l.map && d.demo === l.demo)).map((l) => l.story);
       return { status: 200, body: { productId, story, outcome, ...toCheck(others) } };
     }
     if (outcome === 'reopened') {
@@ -240,21 +274,26 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
   if (req.method === 'POST' && action === 'demo-check') {
     const input = await req.body();
     if (!isObject(input)) return invalid('the request body must be a JSON object');
-    const map = maps().find((m) => m.mapId === input.map);
+    const all = maps();
+    const asked = all.find((m) => m.mapId === input.map);
+    const place = asked && typeof input.demo === 'string' && demosOf(asked.data).some((d) => d.id === input.demo) ? placeNow(all)(asked.mapId, input.demo) : null;
+    if (place?.reason) return { status: 409, body: { error: 'demo_changed', errors: [place.reason] } };
+    const map = place && all.find((m) => m.mapId === place.map);
     const demo = map && demosOf(map.data).find((d) => d.id === input.demo);
     if (!map || !demo) return invalid('map and demo must be the ids of an approved map of this product and of a demo on it');
     const evidence = text(input.evidence, 500);
     if (typeof input.passed !== 'boolean') return invalid('passed must be true or false');
     if (typeof input.commit !== 'string' || !/^[0-9a-f]{40}$/.test(input.commit)) return invalid('commit must be the full commit id the checks ran on');
     if (!evidence) return invalid('evidence must say where the result can be seen, in at most 500 characters');
-    const states = mapProgress(map, board.list(productId), store.get(productId)).demos;
+    const states = progress().find((m) => m.map === map.mapId)!.demos;
     const mine = states.find((d) => d.demo === demo.id)!;
     const open = mine.stories.filter((s) => s.state !== 'done');
     const early = mine.stories.length ? [] : states.filter((d) => demo.needs.includes(d.demo) && d.state !== 'done');
+    if (mine.changed) return { status: 409, body: { error: 'demo_not_built', errors: [mine.reason!] } };
     if (early.length) return { status: 409, body: { error: 'demo_not_built', errors: [`this demo shows what others built, and ${early.map((d) => `"${d.name}"`).join(', ')} ${early.length === 1 ? 'is' : 'are'} not green yet`] } };
     if (open.length) return { status: 409, body: { error: 'demo_not_built', errors: [`${open.map((s) => storyName(s.story)).join(', ')} of this demo ${open.length === 1 ? 'is' : 'are'} not done yet`] } };
     store.check(productId, { map: map.mapId, demo: demo.id, passed: input.passed, commit: input.commit, evidence });
-    return { status: 200, body: { productId, map: map.mapId, demo: mapProgress(map, board.list(productId), store.get(productId)).demos.find((d) => d.demo === demo.id), ...toCheck([]) } };
+    return { status: 200, body: { productId, map: map.mapId, demo: progress().find((m) => m.map === map.mapId)!.demos.find((d) => d.demo === demo.id), ...toCheck([]) } };
   }
 
   return { status: 404, body: { error: 'not_found' } };
