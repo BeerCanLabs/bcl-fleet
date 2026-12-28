@@ -120,7 +120,6 @@ async function fakeFactory(opts: { revocation?: 'yes' | 'no' | 'elsewhere' } = {
 
 async function rig(factory?: Awaited<ReturnType<typeof fakeFactory>>, extra: Partial<PortalDeps> = {}) {
   const registry = new InMemoryProductRegistry();
-  const probe = createServer();
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const server = createPortal({
@@ -325,7 +324,6 @@ test('with the development sign-in on, only this machine can reach the portal', 
   });
   try {
     for (const typed of [true, false]) {
-      const probe = createServer();
       const port = await freePort();
       const env: NodeJS.ProcessEnv = { ...process.env, PORTAL_PORT: String(port), PORTAL_DATA_DIR: dir, PORTAL_DEV_TYPED_LOGIN: typed ? '1' : '' };
       for (const k of ['NODE_TEST_CONTEXT', 'PORTAL_FACTORY_URL', 'PORTAL_PUBLIC_URL']) delete env[k];
