@@ -1301,7 +1301,9 @@ export function createPortal(deps: PortalDeps) {
     },
     record: async (run) => {
       const row = await recordMeasured(stories, runCosts, run);
-      if (run.final && (await deps.registry.get(run.productId))?.costCenter && (await costStateFor()).ns) await chargeRun(row);
+      if (!run.final || !(await costStateFor()).ns) return;
+      if ((await deps.registry.get(row.productId))?.costCenter) await chargeRun(row);
+      else console.log(`Run costs: run ${row.runId} is not charged, because product ${row.productId} has no cost center`);
     },
     log: (line) => console.log(line),
   }) : null;

@@ -30,9 +30,14 @@ export interface OpenRun {
 
 export type RunPlace = Pick<OpenRun, 'productId' | 'story' | 'phase' | 'round'>;
 
+/** `story`, `phase` and `round` are what somebody said about this run itself. */
 export interface MeasuredRun extends RunPlace {
   runId: string;
   productId: string;
+  /** What it has from the run it helps or that woke it. It gives way to what somebody says. */
+  inherited: RunPlace;
+  /** The run it helps, or whose helper's end woke it: the same work. */
+  parent?: string;
   agent: CostAgent;
   costUsd: number;
   /** The run has ended and its last call is in: this is what it cost. */
@@ -47,7 +52,7 @@ export interface FactoryCostsOptions {
   agents: ReadonlyMap<string, CostAgent>;
   /** The product and phase of a run that is known elsewhere: started by the portal, or recorded before. */
   known: (runId: string) => Promise<RunPlace | null>;
-  /** Stores a run's cost so far. Called again with the same amount changes nothing. `phase` and `round` are missing when nobody said them. */
+  /** Stores a run's cost so far. Called again with the same amount changes nothing. */
   record: (run: MeasuredRun) => Promise<void>;
   log?: (line: string) => void;
   now?: () => number;
@@ -210,6 +215,9 @@ export class FactoryCosts {
     if (!run.changed && !final) return;
     if (run.changed) this.open.set(runId, (({ changed: _changed, ...rest }) => rest)(run));
     try {
+      const found = await this.placeOf(runId, live);
+      // Its calls are read once it is known where they count.
+      if (!found && !unplaced) return this.note(runId, { changed: true });
       const agentId = run.agentId ?? String(live.agentId ?? '');
       let costUsd = 0;
       let agent = this.o.agents.get(agentId);
@@ -221,12 +229,12 @@ export class FactoryCosts {
         if (typeof row.costUsd === 'number' && row.costUsd > 0) costUsd += row.costUsd;
       }
       costUsd = Math.round(costUsd * 1e6) / 1e6;
-      const found = await this.placeOf(runId, live);
       // What was said about the run while this was read counts too.
-      const { story, phase, round, productId = found?.productId } = this.open.get(runId) ?? run;
+      const { story, phase, round, productId = found?.productId, parentRunId: parent } = this.open.get(runId) ?? run;
       if (productId && agent) {
-        const place = { ...(found?.productId === productId ? found : {}), ...(story ? { story } : {}), ...(phase ? { phase } : {}), ...(round ? { round } : {}) };
-        if (calls || final) await this.o.record({ ...place, productId, runId, agent, costUsd, final });
+        const said = { ...(story ? { story } : {}), ...(phase ? { phase } : {}), ...(round ? { round } : {}) };
+        const inherited = found && found.from !== runId && found.productId === productId ? found.place : {};
+        if (calls || final) await this.o.record({ ...said, productId, runId, agent, costUsd, final, inherited, ...(parent ? { parent } : {}) });
         if (final && !this.open.get(runId)?.changed) settle();
       } else if (unplaced) {
         if (costUsd > 0) this.o.log?.(`Run costs: run ${runId} of ${agentId} cost $${costUsd.toFixed(2)} and nothing says which product it was for, so it counts toward no budget`);
@@ -252,7 +260,7 @@ export class FactoryCosts {
   }
 
   /** The product of a run: what it asked about, else that of the run it helps, or whose helper's end woke it, else that of the run that woke it. */
-  private async placeOf(runId: string, first?: Record<string, unknown>): Promise<RunPlace | null> {
+  private async placeOf(runId: string, first?: Record<string, unknown>): Promise<{ from: string; productId: string; place: RunPlace } | null> {
     let at = runId;
     let live = first;
     let sameStory = true;
@@ -262,7 +270,7 @@ export class FactoryCosts {
       if (known?.productId) {
         // A run that was only woken may be for another story.
         const { productId, story, phase, round } = known;
-        return { productId, ...(phase ? { phase } : {}), ...(sameStory && story ? { story } : {}), ...(sameStory && round ? { round } : {}) };
+        return { from: at, productId, place: { productId, ...(phase ? { phase } : {}), ...(sameStory && story ? { story } : {}), ...(sameStory && round ? { round } : {}) } };
       }
       live ??= await this.runOf(at) ?? {};
       const helped = open?.parentRunId ?? live.parentRunId;

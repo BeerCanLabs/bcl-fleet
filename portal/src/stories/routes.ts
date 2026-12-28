@@ -204,12 +204,18 @@ export async function recordRunCost(
   return { row, budget: phaseBudget(config, costs.listByProduct(productId), row.phase) };
 }
 
-/** Stores what the factory's ledger says a run cost. Where nobody said its phase or round, those in progress are taken. */
+/** Stores what the factory's ledger says a run cost. What nobody said is guessed: from the run it belongs to, else from the work in progress. */
 export async function recordMeasured(board: StoryBoard, costs: RunCostStore, run: MeasuredRun, now: () => string = () => new Date().toISOString()): Promise<RunCost> {
-  const { productId, runId, agent, costUsd, final, ...said } = run;
-  const story = said.story ? board.list(productId).find((s) => s.story === said.story) : undefined;
-  const phase = story?.phase ?? board.currentPhase(productId) ?? undefined;
-  return costs.measure({ runId, productId, costUsd, chargedAt: now(), agent, factory: final ? 'final' : 'so-far', ...said }, { ...(phase !== undefined ? { phase } : {}), ...(story ? { round: roundOf(story) } : {}) });
+  const { productId, final, inherited, ...measured } = run;
+  const name = run.story ?? inherited.story;
+  const story = name ? board.list(productId).find((s) => s.story === name) : undefined;
+  const guess = {
+    story: inherited.story,
+    phase: story?.phase ?? inherited.phase ?? board.currentPhase(productId) ?? undefined,
+    round: inherited.round ?? (story ? roundOf(story) : undefined),
+    productId: inherited.productId !== undefined,
+  };
+  return costs.measure({ ...measured, productId, chargedAt: now(), factory: final ? 'final' : 'so-far' }, guess);
 }
 
 /** What an agent says a run was for, with the story's own phase and current round where it names none. */

@@ -26,8 +26,31 @@ export interface RunCost {
   round?: number;
   /** Set when the cost was read from the factory's ledger: `so-far` while the run may still spend. */
   factory?: 'so-far' | 'final';
-  /** What the portal took from the work in progress, because nobody said it. */
-  guessed?: Array<'phase' | 'round'>;
+  /** The run it helped, or whose helper's end woke it: the same work. */
+  parent?: string;
+  /** What the portal took from the run it belongs to or the work in progress, because nobody said it. */
+  guessed?: Guessed[];
+}
+
+const WHAT_FOR = ['story', 'phase', 'round'] as const;
+type Guessed = 'productId' | (typeof WHAT_FOR)[number];
+export type RunGuess = Pick<RunCost, 'story' | 'phase' | 'round'> & { productId?: boolean };
+
+function withGuessed({ guessed: _was, ...row }: RunCost, guessed: ReadonlySet<Guessed>): RunCost {
+  return guessed.size ? { ...row, guessed: [...guessed].sort() } : row;
+}
+
+/** The row with what is given in the place of gaps and guesses. `asGuess`: it is itself a guess. */
+function fill(row: RunCost, place: Pick<RunCost, 'story' | 'phase' | 'round'>, asGuess: boolean): RunCost {
+  const guessed = new Set(row.guessed);
+  const next = { ...row };
+  for (const field of WHAT_FOR) {
+    if (place[field] === undefined || (row[field] !== undefined && !guessed.has(field))) continue;
+    Object.assign(next, { [field]: place[field] });
+    if (asGuess) guessed.add(field); else guessed.delete(field);
+  }
+  if (!asGuess) guessed.delete('productId');
+  return withGuessed(next, guessed);
 }
 
 export class RunCostStore {
@@ -35,46 +58,54 @@ export class RunCostStore {
   private readonly changes = new ChangeQueue();
 
   /**
-   * Sets what the factory says a run cost so far, in the run's one row, also when it was reported or charged before. What an
-   * agent said the run was for stays; `guess` fills what nobody said, and is replaced when somebody does.
+   * Sets what the factory says a run cost so far, in the run's one row, also when it was reported or charged before. The
+   * amount is never refused. What somebody said the run was for stays; `guess` fills what nobody said. A row whose product
+   * was only a guess moves to the product the run turned out to be for, until it is charged.
    */
-  measure(row: RunCost, guess: Pick<RunCost, 'phase' | 'round'> = {}): Promise<RunCost> {
-    return this.change(row, (known) => {
+  measure(row: RunCost, guess: RunGuess = {}): Promise<RunCost> {
+    return this.change(row.runId, (known) => {
+      const moved = known && known.productId !== row.productId && known.guessed?.includes('productId') && !known.costCenter;
       const { chargedAt: _at, ...fresh } = row;
-      const next: RunCost = known ? { ...fresh, ...known, costUsd: row.costUsd, factory: row.factory } : { ...row };
-      for (const field of ['phase', 'round'] as const) {
-        if (next[field] !== undefined || guess[field] === undefined) continue;
-        next[field] = guess[field];
-        next.guessed = [...(next.guessed ?? []), field];
+      const next: RunCost = known && !moved ? { ...fresh, ...known, costUsd: row.costUsd, factory: row.factory } : { ...row };
+      const guessed = new Set(next.guessed);
+      if ((!known || moved) && guess.productId) guessed.add('productId');
+      if (next.productId === row.productId) {
+        for (const field of WHAT_FOR) {
+          if (next[field] !== undefined || guess[field] === undefined) continue;
+          Object.assign(next, { [field]: guess[field] });
+          guessed.add(field);
+        }
       }
-      return next;
+      return withGuessed(next, guessed);
     });
   }
 
-  /** What an agent says a recorded run was for: it fills gaps and replaces guesses, and never changes the cost. */
-  describe(runId: string, place: Pick<RunCost, 'story' | 'phase' | 'round'>): Promise<RunCost | null> {
-    const row = this.rows.get(runId);
-    if (!row) return Promise.resolve(null);
-    return this.change(row, (known) => {
-      const next = { ...known! };
-      for (const field of ['story', 'phase', 'round'] as const) {
-        if (place[field] === undefined || (known![field] !== undefined && !(known!.guessed as string[] | undefined)?.includes(field))) continue;
-        Object.assign(next, { [field]: place[field] });
-        const left = next.guessed?.filter((g) => g !== field);
-        if (left?.length) next.guessed = left; else delete next.guessed;
+  /**
+   * What an agent says a recorded run was for: it fills gaps and replaces guesses, and never changes the cost. The runs that
+   * did the same work, such as the jurors of a run of Rev, follow it where nobody said otherwise.
+   */
+  async describe(runId: string, place: Pick<RunCost, 'story' | 'phase' | 'round'>): Promise<RunCost | null> {
+    if (!this.rows.has(runId)) return null;
+    const said = await this.change(runId, (known) => fill(known!, place, false));
+    const todo = [said];
+    for (let of = todo.shift(); of; of = todo.shift()) {
+      const { story, phase, round, productId } = of;
+      for (const row of [...this.rows.values()]) {
+        if (row.parent !== of.runId || row.productId !== productId) continue;
+        const next = await this.change(row.runId, (known) => fill(known!, { story, phase, round }, true));
+        if (!isDeepStrictEqual(next, row)) todo.push(next);
       }
-      return next;
-    });
+    }
+    return said;
   }
 
-  private change(row: RunCost, make: (known: RunCost | undefined) => RunCost): Promise<RunCost> {
-    assertNoSecrets(row);
+  private change(runId: string, make: (known: RunCost | undefined) => RunCost): Promise<RunCost> {
     return this.changes.run(async () => {
-      const known = this.rows.get(row.runId);
-      if (known && known.productId !== row.productId) return structuredClone(known);
+      const known = this.rows.get(runId);
       const next = make(known);
+      assertNoSecrets(next);
       if (known && isDeepStrictEqual(next, known)) return structuredClone(known);
-      const rows = new Map(this.rows).set(row.runId, structuredClone(next));
+      const rows = new Map(this.rows).set(runId, structuredClone(next));
       await this.save(rows);
       this.rows = rows;
       return structuredClone(next);
