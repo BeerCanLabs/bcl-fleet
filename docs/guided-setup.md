@@ -273,12 +273,27 @@ The readiness list has "A failed deploy starts Thanos". It is read from the fact
 webhook is set and its secret is stored. While the secret is missing it lists the steps, which are on the factory and in the
 product's cloud; the portal never takes the value. When the webhook is not set, it says who sets it.
 
+### Setup shows whether Tessa and Thanos may start their CI jobs
+
+The readiness list has "Tessa and Thanos may start their CI jobs" as soon as a product has a repo ([agent-ci-jobs.md](agent-ci-jobs.md)). It is ready when
+both agents' policies on the factory list the job of every product, and Flo last found the two workflow files in each repository.
+
+- **The portal writes the entries itself**, with the rights of the person who added the product, when Flo has finished with it, and again with
+  the rights of whoever tells Flo to go on a map. Nobody is asked, and nobody else's rights are used. A refusal stops neither.
+- **What is missing is shown** with its exact repository, workflow and branch, also for products from before an upgrade. **Let Tessa and Thanos start
+  their CI jobs** writes all of it at once, as the signed-in admin (`POST /portal-api/agent-jobs`). The rest of each policy is kept.
+- Until Flo has named a repo's default branch, the base branch of the fleet configuration stands for it, or `main`. When she names
+  another one, the entry is replaced.
+- The factory lets one agent have 50 such entries, so one of each for 50 products. The item says when there is no room.
+
+Code: `portal/src/setup/agent-jobs.ts` and `access/agent-policy.ts`. Tests: `portal/test/agent-jobs.test.ts`.
+
 ### Setup shows whether Cody can work in each product's repo
 
 The readiness list has "Cody can work in the products' repos" as soon as a product has a repo. It compares those repos with the ones
 in Cody's policy on the factory ([it/install-path.md](it/install-path.md), "Cody's workspace") and names each that is missing, with the exact
 values an admin can enter there. **Let Cody work in the products' repos** adds them with the signed-in admin's own rights on the factory
-(`POST /portal-api/cody-repos`). Telling Flo to go does the same for that product's repos when the person may; when not, Flo starts all the same.
+(`POST /portal-api/cody-repos`). Adding a product, and telling Flo to go, do the same for that product's repos when the person may; when not, Flo starts all the same.
 
 ### Setup shows whether stories run at the same time
 

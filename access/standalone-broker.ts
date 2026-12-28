@@ -22,8 +22,8 @@ export const ROLE_CEILINGS: Readonly<Record<string, GitHubPermissions>> = {
   cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read' },
   rev: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read' },
   archie: { metadata: 'read', contents: 'read', issues: 'write', checks: 'read', statuses: 'read', organization_projects: 'write' },
-  tessa: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'read', checks: 'read', statuses: 'read' },
-  thanos: { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'read' },
+  tessa: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'read', checks: 'read', statuses: 'read', actions: 'write' },
+  thanos: { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'write' },
   uxDesigner: { metadata: 'read', contents: 'read', issues: 'write', pull_requests: 'write' },
 };
 

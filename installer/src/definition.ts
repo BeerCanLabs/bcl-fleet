@@ -15,7 +15,7 @@ export const REPO_ROOT = join(INSTALLER_ROOT, '..');
  * The published definition is versioned: a change to what it says (roles, skills, permissions, soul text, defaults)
  * takes a new version and a new artifact; a published artifact is not rewritten (installer/README.md).
  */
-export const DEFINITION_VERSION = '0.31.0';
+export const DEFINITION_VERSION = '0.32.0';
 
 const READ = { checks: 'read', statuses: 'read', metadata: 'read' } as const;
 
@@ -138,7 +138,7 @@ function roles(): FleetRole[] {
       subagents: [],
       env: ['SDLC_FLEET_CONFIG'],
       modelTier: 'standard',
-      github: { required: { ...READ, contents: 'read', pull_requests: 'write', issues: 'read' }, optional: {} },
+      github: { required: { ...READ, contents: 'read', pull_requests: 'write', issues: 'read', actions: 'write' }, optional: {} },
       secretRefs: githubAppSecrets('tessa'),
     },
     {
@@ -151,7 +151,7 @@ function roles(): FleetRole[] {
       env: ['SDLC_FLEET_CONFIG'],
       modelTier: 'standard',
       github: {
-        required: { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'read' },
+        required: { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'write' },
         optional: {},
       },
       secretRefs: [...githubAppSecrets('thanos'), ...THANOS_CLOUD_CREDENTIALS.map((c) => ({ name: c.name, purpose: c.purpose }))],

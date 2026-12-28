@@ -1,0 +1,45 @@
+# Tessa's browser and load checks. A product's own repository calls this file (docs/agent-ci-jobs.md); nothing here runs for
+# this repository. It runs the fleet's code only, never the product's, and holds no key.
+name: Tessa job
+on:
+  workflow_call:
+permissions: {}
+# The request is read from GitHub's own record of the start, never from what the calling file passes on.
+jobs:
+  run:
+    # Only from the product's own small file on its default branch, started by a dispatch, and only its first run. Whoever starts a run
+    # again keeps the name of the one who started it first, and another workflow could be started by something this agent does.
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      github.workflow_ref == format('{0}/.github/workflows/fleet-tessa.yml@{1}', github.repository, github.ref)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: BeerCanLabs/bcl-fleet
+          ref: refs/tags/ci-jobs-v1
+          path: fleet
+          persist-credentials: false
+      - name: Node and the browser
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/node.tar.gz" https://nodejs.org/dist/v22.18.0/node-v22.18.0-linux-x64.tar.gz
+          echo "a2e703725d8683be86bb5da967bf8272f4518bdaf10f21389e2b2c9eaeae8c8a  $RUNNER_TEMP/node.tar.gz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/node" && tar -xzf "$RUNNER_TEMP/node.tar.gz" -C "$RUNNER_TEMP/node" --strip-components=1
+          echo "$RUNNER_TEMP/node/bin" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/node/bin:$PATH"
+          npm ci --prefix fleet/qa --ignore-scripts --no-audit --no-fund
+          npm ci --prefix fleet/portal --ignore-scripts --no-audit --no-fund
+          (cd fleet/qa && npx --no-install playwright install --with-deps chromium)
+      - name: Run the checks
+        run: node fleet/qa/src/agent-job.ts --out "$RUNNER_TEMP/out"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fleet-tessa
+          path: ${{ runner.temp }}/out
+          retention-days: 14

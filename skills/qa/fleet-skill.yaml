@@ -1,9 +1,9 @@
 id: qa
-version: 0.5.0
+version: 0.5.1
 summary: Tessa derives test cases from a Ready story's acceptance criteria, runs browser and load checks on a PR head, and returns one qa-result. Flo gates on that result.
 needs:
   access:
-    github: { permissions: { contents: read, pull_requests: write, issues: read, checks: read, statuses: read } }
+    github: { permissions: { contents: read, pull_requests: write, issues: read, checks: read, statuses: read, metadata: read, actions: write } }
   models: unset   # qa.model_tier is open; the instance picks a model only after that tunable is decided
   config: [qa.relative_to_review, qa.model_tier, review.max_retry_loops]
 tools:
@@ -34,6 +34,7 @@ actions:
       - fails every criterion and says why when no test environment is recorded, the last deploy failed, the recorded or running commit is not the pull request head, or the recorded URL does not answer
       - runs the story's browser checks and a database integration check against that environment
       - on a factory reads the environment and the deployment from the Product Portal for each run and releases the turn there; when the portal does not answer, tests nothing and says why
+      - on a factory there is no shell and no browser, so the checks are a CI job in the product's repository; starts it with tessa_start and reads it with tessa_result until finished is true, posts the comment the tool returns exactly as it is, and reports that the checks did not run when checked is false, which is never a pass
       - posts the comment.md that environment-cli writes on the pull request as it is, from its first line; a deploy that waits for the test environment goes on when it finds that line
       - needs its Playwright browser set up by node qa/src/setup.ts, which records whether the browser launches
 errors:

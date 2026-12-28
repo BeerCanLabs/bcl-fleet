@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { openPulls, pullMovedOn } from './pr-post.ts';
 import { pullImage } from './cicd.ts';
+import { parseDataFile } from './damaged-file.ts';
 import { cicdNames, readCicdJob } from './cicd-job.ts';
 import { credentialChildEnv, resolveCredentialAsync } from './credentials.ts';
 import { deployInTurn } from './deploy-in-turn.ts';
@@ -31,7 +32,8 @@ function within(name: string, v: unknown, most: number): void {
 export async function previewSettings(stateDir: string, product: string): Promise<PreviewSettings> {
   assertProductSlug(product);
   let s: Partial<PreviewSettings>;
-  try { s = JSON.parse(await readFile(previewSettingsPath(stateDir, product), 'utf8')) as Partial<PreviewSettings>; } catch (e) {
+  const file = previewSettingsPath(stateDir, product);
+  try { s = parseDataFile(await readFile(file, 'utf8'), file) as Partial<PreviewSettings>; } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { ...DEFAULTS };
     throw e;
   }

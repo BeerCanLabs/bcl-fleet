@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import fleet_portal
+import thanos_jobs
 
 HERE = Path(__file__).resolve().parent
 SKILL_ID = "aws-deploy"
@@ -34,4 +35,5 @@ def tools() -> list[dict]:
             "handler": instructions,
         },
         {**fleet_portal.ENVIRONMENT_TOOL, "handler": fleet_portal.read_environment},
+        *thanos_jobs.tools(),
     ]

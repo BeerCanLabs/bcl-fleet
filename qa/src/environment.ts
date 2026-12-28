@@ -38,6 +38,8 @@ export interface EnvironmentRecord { product: string; environment: string; cloud
 export interface EnvironmentRunInput {
   /** Where the records are. On a factory they are read from the Product Portal instead, for each run. */
   stateDir: string;
+  /** The caller read the records just now and releases the turn itself (agent-job.ts), so Thanos is not asked again. */
+  recordsGiven?: boolean;
   product: string;
   /** Environment name; default: the one recorded for the product. */
   environment?: string;
@@ -233,7 +235,7 @@ export async function runTessaOnEnvironment(input: EnvironmentRunInput): Promise
   if (onFactory()) return runFromPortal(input);
   const cli = input.thanos_cli ?? THANOS_CLI;
   // Thanos is asked only about a product he has a record of.
-  const known = environmentProblem(input.stateDir, input.product, input.head_sha, input.environment).env !== undefined;
+  const known = !input.recordsGiven && environmentProblem(input.stateDir, input.product, input.head_sha, input.environment).env !== undefined;
   let output: EnvironmentRunOutput | undefined;
   try {
     const stale = known ? await refreshDeployment(cli, input.stateDir, input.product) : undefined;

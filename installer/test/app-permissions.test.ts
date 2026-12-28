@@ -52,7 +52,7 @@ for (const shapes of [true, false]) {
       setPerms(f, 'thanos', { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'read' });
       const st = await run(['status', '--url', f.url], e);
       assert.equal(st.code, 3, st.out);
-      assert.match(st.out, /missing\s+acme-thanos: GitHub App is missing minimum permissions statuses:write, actions:read/);
+      assert.match(st.out, /missing\s+acme-thanos: GitHub App is missing minimum permissions statuses:write, actions:write/);
       assert.match(st.out, /Not healthy: a GitHub App is missing minimum permissions/);
       assert.doesNotMatch(st.out, /\nHealthy\./);
       const js = await run(['status', '--url', f.url, '--json'], e);
@@ -60,7 +60,7 @@ for (const shapes of [true, false]) {
       const payload = JSON.parse(js.out.slice(js.out.indexOf('\n{') + 1, js.out.lastIndexOf('}') + 1));
       const thanos = payload.githubAppPermissions.find((c: { id: string }) => c.id === 'acme-thanos');
       assert.equal(thanos.state, 'missing');
-      assert.deepEqual(thanos.missing, ['statuses:write', 'actions:read']);
+      assert.deepEqual(thanos.missing, ['statuses:write', 'actions:write']);
     });
   });
 }

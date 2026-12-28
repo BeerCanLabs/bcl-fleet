@@ -2,7 +2,7 @@
 # rules, errors) is fleet-skill.yaml, in the format of skills/SKILL_SPEC.md; qa.py serves it to the agent.
 spec: 1
 id: qa
-version: 0.5.0
+version: 0.5.1
 name: QA
 description: "Tessa derives test cases from a Ready story's acceptance criteria, runs browser and load checks on a PR head, and returns one qa-result. Flo gates on that result."
 language: python
@@ -37,6 +37,21 @@ actions:
     path: /api/agent/tessa-setup
     hold: false
   # GitHub: written by scripts/skill-access.py from the code of the tools and skills/agent-calls.txt. Do not edit by hand.
+  - id: github-get-repo
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}
+    hold: false
+  - id: github-get-actions-artifacts-zip-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/actions/artifacts/{id}/zip
+    hold: false
+  - id: github-get-actions-runs
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/actions/runs/**
+    hold: false
   - id: github-get-collaborators-permission-one
     route: github
     method: GET
@@ -46,6 +61,16 @@ actions:
     route: github
     method: GET
     path: /repos/{owner}/{repo}/commits/{id}/statuses
+    hold: false
+  - id: github-get-contents-github-workflows-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/contents/.github/workflows/{id}
+    hold: false
+  - id: github-get-issues-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/issues/{id}
     hold: false
   - id: github-get-issues-comments-one
     route: github
@@ -71,6 +96,11 @@ actions:
     route: github
     method: PATCH
     path: /repos/{owner}/{repo}/issues/comments/{id}
+    hold: false
+  - id: github-post-actions-workflows-dispatches-one
+    route: github
+    method: POST
+    path: /repos/{owner}/{repo}/actions/workflows/{id}/dispatches
     hold: false
   - id: github-post-issues-comments-one
     route: github
