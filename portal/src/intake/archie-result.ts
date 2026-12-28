@@ -64,7 +64,7 @@ function jsonBlocks(text: string): unknown[] {
 
 /** The maps a product has already. */
 export interface KnownMaps {
-  /** Each with the id of its epic, the number of the epic's issue when the map says one, and, when the team approved it, what it says (`saidBy`). */
+  /** The approved ones in the order they were approved. Each with the id of its epic, the number of the epic's issue when the map says one, and, when the team approved it, what it says (`saidBy`). */
   maps: Array<{ n: number; epicId: string | null; issue: number | null; approved: string | null }>;
   /** Whether something was ever kept under this number. */
   used(n: number): boolean;
@@ -91,9 +91,12 @@ function placesOf(maps: Obj[], known?: KnownMaps): number[] {
   const places = new Map<number, number>(); // index to number
   const taken = new Set<number>();
   const give = (i: number, n: number) => { places.set(i, n); taken.add(n); };
+  // Only the last approved map of an epic counts: going back to an earlier one is a change too.
+  const replaced = (known?.maps ?? []).filter((m, i, all) => m.approved !== null && m.epicId !== null && all.slice(i + 1).some((x) => x.approved !== null && x.epicId === m.epicId));
+  const same = (m: KnownMaps['maps'][number], map: Obj) => m.approved === null || (!replaced.includes(m) && m.approved === saidBy(map));
   const sameAs = (fits: (m: KnownMaps['maps'][number], map: Obj) => boolean) => maps.forEach((map, i) => {
-    const same = places.has(i) ? undefined : known?.maps.find((m) => !taken.has(m.n) && fits(m, map) && (m.approved === null || m.approved === saidBy(map)));
-    if (same) give(i, same.n);
+    const before = places.has(i) ? undefined : known?.maps.find((m) => !taken.has(m.n) && fits(m, map) && same(m, map));
+    if (before) give(i, before.n);
   });
   sameAs((m, map) => m.epicId !== null && m.epicId === epicIdOf(map));
   sameAs((m, map) => m.issue !== null && m.issue === epicNumberIn(map));

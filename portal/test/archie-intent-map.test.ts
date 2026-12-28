@@ -366,6 +366,11 @@ test('a map never takes the place of another epic\'s map', () => {
   assert.deepEqual(places([map('new')], has), ['epic-3']);
   assert.deepEqual(places([map('new'), map('draft'), map('list')], has), ['epic-3', 'epic-2', 'epic-1'], 'the same epics keep theirs');
   assert.deepEqual(places([{ ...map('list'), epic: { ...map('list').epic, outcome: 'Another outcome than the one the team approved' } }], has), ['epic-3'], 'an approved map drawn differently');
+  const changed = map('list');
+  changed.epic.title = 'Keep two lists';
+  const twice = known([1, 'list', undefined, map('list')], [2, 'list', undefined, changed]);
+  assert.deepEqual(places([map('list')], twice), ['epic-3'], 'going back to a map that was approved before the last one is a change');
+  assert.deepEqual(places([changed], twice), ['epic-2']);
   assert.deepEqual(places([map('new', 1)], has), ['epic-3'], 'an issue number under which the portal keeps another epic');
   assert.deepEqual(places([map('new', 2)], has), ['epic-3'], 'also when nobody approved that one');
   assert.deepEqual(places([map('renamed', 18)], has), ['epic-18'], 'the same issue is the same epic');
