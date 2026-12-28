@@ -167,7 +167,7 @@ class SelfCheckTest(unittest.TestCase):
         for owner, passed in (("agent", True), ("dale", False)):
             rule = f"<!-- rule-owner: {owner} -->\n# R\n\nsix\n"
             path = f"/repos/{REPO}/contents/process/r.md?ref="
-            got, writes = self.check(head, changed=[{"filename": "process/r.md", "status": "modified"}], contents={path + "a" * 40: said(rule), path + head: said(rule.replace("six", "ten"))})
+            got, writes = self.check(head, changed=[{"filename": "process/r.md", "status": "modified"}], contents={path + "a" * 40: said(rule), path + "main": said(rule), path + head: said(rule.replace("six", "ten")), f"/repos/{REPO}/contents/process?ref={head}": [{"name": "r.md", "type": "file"}]})
             self.assertEqual((got["passed"], len(writes)), (passed, int(passed)), owner)
 
     def test_the_tests_never_see_the_run_token(self):
