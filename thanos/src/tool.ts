@@ -16,7 +16,7 @@ function toolFiles(): Array<{ path: string; body: Buffer }> {
   const dir = (d: string) => readdirSync(join(ROOT, d)).filter((f) => f.endsWith('.ts')).sort().map((f) => read(d + '/' + f));
   return [
     { path: 'package.json', body: Buffer.from('{"private":true,"type":"module"}\n') },
-    read('access/jwt.ts'), read('thanos/cli.ts'), ...dir('thanos/src'), ...dir('thanos/templates'),
+    read('access/jwt.ts'), read('access/factory-addon.ts'), read('thanos/cli.ts'), ...dir('thanos/src'), ...dir('thanos/templates'),
   ];
 }
 

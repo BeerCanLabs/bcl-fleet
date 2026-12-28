@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.2.0",
-  "bclFleetCommit": "87522079a7b402fb9971b2c6126e93b0bf811342",
+  "bclFleetCommit": "bc19b3c579b2154578dcf28914e8c19f50f81970",
   "roles": [
     {
       "role": "flow",
@@ -225,7 +225,8 @@
       "skills": [
         {
           "id": "qa",
-          "version": "0.2.0"
+          "version": "0.2.0",
+          "addon": "fleet"
         },
         {
           "id": "qa-browser",
@@ -268,7 +269,33 @@
           "name": "github-app-tessa-private-key",
           "purpose": "GitHub App private key for this identity; stored in the factory Keymaster"
         }
-      ]
+      ],
+      "addons": {
+        "fleet": {
+          "actions": [
+            {
+              "method": "GET",
+              "path": "/api/agent/products/{product}/environment",
+              "hold": false
+            },
+            {
+              "method": "GET",
+              "path": "/api/agent/products/{product}/deployments/{environment}",
+              "hold": false
+            },
+            {
+              "method": "POST",
+              "path": "/api/agent/products/{product}/turns/{environment}/release",
+              "hold": false
+            },
+            {
+              "method": "PUT",
+              "path": "/api/agent/tessa-setup",
+              "hold": false
+            }
+          ]
+        }
+      }
     },
     {
       "role": "thanos",
@@ -280,7 +307,8 @@
       "skills": [
         {
           "id": "aws-deploy",
-          "version": "0.0.2"
+          "version": "0.0.2",
+          "addon": "fleet"
         }
       ],
       "routes": [
@@ -322,7 +350,53 @@
           "name": "GCP",
           "purpose": "GCP cloud credential for Thanos, held in the factory Keymaster and delivered by the factory harness; named by keymaster:<thanos>/gcp"
         }
-      ]
+      ],
+      "addons": {
+        "fleet": {
+          "actions": [
+            {
+              "method": "GET",
+              "path": "/api/agent/products/{product}/environment",
+              "hold": false
+            },
+            {
+              "method": "GET",
+              "path": "/api/agent/products/{product}/results",
+              "hold": false
+            },
+            {
+              "method": "PUT",
+              "path": "/api/agent/products/{product}/infrastructure/{environment}",
+              "hold": false
+            },
+            {
+              "method": "DELETE",
+              "path": "/api/agent/products/{product}/infrastructure/{environment}",
+              "hold": false
+            },
+            {
+              "method": "PUT",
+              "path": "/api/agent/products/{product}/deployments/{environment}",
+              "hold": false
+            },
+            {
+              "method": "PUT",
+              "path": "/api/agent/products/{product}/turns/{environment}",
+              "hold": false
+            },
+            {
+              "method": "PUT",
+              "path": "/api/agent/products/{product}/previews",
+              "hold": false
+            },
+            {
+              "method": "PUT",
+              "path": "/api/agent/products/{product}/cicd-job",
+              "hold": false
+            }
+          ]
+        }
+      }
     }
   ],
   "helpers": [

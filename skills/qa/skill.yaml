@@ -7,9 +7,31 @@ name: QA
 description: "Tessa derives test cases from a Ready story's acceptance criteria, runs browser and load checks on a PR head, and returns one qa-result. Flo gates on that result."
 language: python
 entry: qa
+# What this skill calls in the Product Portal, through the factory. The install grants exactly these.
 requires:
-  routes: [github]
+  routes: [github, "addon:fleet"]
+actions:
+  - id: read_environment
+    route: addon:fleet
+    method: GET
+    path: /api/agent/products/{product}/environment
+    hold: false
+  - id: read_deployment
+    route: addon:fleet
+    method: GET
+    path: /api/agent/products/{product}/deployments/{environment}
+    hold: false
+  - id: release_turn
+    route: addon:fleet
+    method: POST
+    path: /api/agent/products/{product}/turns/{environment}/release
+    hold: false
+  - id: write_setup
+    route: addon:fleet
+    method: PUT
+    path: /api/agent/tessa-setup
+    hold: false
 smoke:
-  action: qa_instructions
+  action: read_environment
   input: {}
   dryRun: true

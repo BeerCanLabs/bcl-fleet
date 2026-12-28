@@ -55,15 +55,20 @@ export class ThanosSwitches {
     return next;
   }
 
+  /** What the settings say now for a product. Settings that cannot be read count as off. */
+  async answerFor(product: string): Promise<ThanosSwitch> {
+    try {
+      const thanos = ({ yes: 'on', no: 'off' } as const)[(await this.settings.get()).thanos.deploys as 'yes' | 'no'] ?? 'unanswered';
+      return { product, thanos, deploy: resolveConfig((await this.configs.latest(product))?.overrides ?? {}).deploy.enabled };
+    } catch { return { product, thanos: 'unreadable', deploy: false }; }
+  }
+
   private async writeNow(only?: string): Promise<void> {
     let products: string[];
     try { products = (await recordedProducts(this.stateDir)).filter((p) => !only || p === only); } catch { throw new ThanosSwitchNotWrittenError([only ?? 'every product']); }
     const failed: string[] = [];
-    let answer: ThanosSwitch['thanos'];
-    try { answer = ({ yes: 'on', no: 'off' } as const)[(await this.settings.get()).thanos.deploys] ?? 'unanswered'; } catch { answer = 'unreadable'; }
     for (const product of products) {
-      let s: ThanosSwitch = { product, thanos: 'unreadable', deploy: false };
-      try { s = { product, thanos: answer, deploy: resolveConfig((await this.configs.latest(product))?.overrides ?? {}).deploy.enabled }; } catch { /* unreadable, so off */ }
+      const s = await this.answerFor(product);
       try { await writeSwitch(this.stateDir, s); } catch { failed.push(product); }
     }
     if (failed.length) throw new ThanosSwitchNotWrittenError(failed);

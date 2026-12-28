@@ -2,11 +2,13 @@
 // deploy"). The Product Portal writes one file next to each product's environment record: the fleet admin's choice, and
 // the product's own deploy setting. Thanos only reads it. No file, or one that cannot be read, means off.
 
+import { existsSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { credentialChildEnv, resolveCredentialAsync } from './credentials.ts';
 import { run, type Exec } from './exec.ts';
-import { assertProductSlug, cicdStateBucket, writeJson, type EnvironmentRecord } from './record.ts';
+import { assertProductSlug, cicdStateBucket, environmentPath, infraPath, writeJson, type EnvironmentRecord } from './record.ts';
+import { sinkOf } from './results.ts';
 
 export interface ThanosSwitch {
   product: string;
@@ -49,6 +51,8 @@ export async function switchProblem(stateDir: string, product: string): Promise<
 /** Called before anything is written or created. The local fake makes nothing in any cloud, so it is always allowed. */
 export async function assertMayCreate(stateDir: string, env: Pick<EnvironmentRecord, 'product' | 'cloud'>): Promise<void> {
   if (env.cloud === 'local') return;
+  // On a factory the portal is asked again each time: a wait for a turn can be long.
+  await sinkOf(stateDir)?.refreshSwitch(env.product);
   const problem = await switchProblem(stateDir, env.product);
   if (problem) throw new ThanosOff(`refused, and nothing was changed: ${problem}`);
 }
@@ -60,14 +64,25 @@ export async function writeSwitch(stateDir: string, s: ThanosSwitch): Promise<vo
   await writeJson(switchPath(stateDir, s.product), s);
 }
 
-/** Copies the switch as it is now to the state bucket, where the CI/CD job reads it. Works when it is off: that stops the job. */
+/**
+ * Copies the switch as it is now to the state bucket, where the CI/CD job reads it. Works when it is off: that stops the
+ * job. On a factory nobody has a state directory to upload, so the environment and its infrastructure record go too.
+ */
 export async function pushSwitch(stateDir: string, env: EnvironmentRecord, exec: Exec = run): Promise<string | undefined> {
   if (env.cloud === 'local') return undefined;
-  const file = switchPath(stateDir, env.product);
-  const to = `${env.cloud === 'aws' ? 's3' : 'gs'}://${cicdStateBucket(env)}/environments/${env.product}/switch.json`;
+  const root = `${env.cloud === 'aws' ? 's3' : 'gs'}://${cicdStateBucket(env)}/environments/`;
+  const files: Array<[string, string]> = [[switchPath(stateDir, env.product), `${env.product}/switch.json`]];
+  if (sinkOf(stateDir)) {
+    files.push([environmentPath(stateDir, env.product), `${env.product}.json`]);
+    const infra = infraPath(stateDir, env.product, env.environment);
+    if (existsSync(infra)) files.push([infra, `${env.product}/infra/${env.environment}.json`]);
+  }
   const c = await resolveCredentialAsync(env.cloud, env.credentialRef);
-  const r = env.cloud === 'aws'
-    ? await exec('aws', ['s3', 'cp', file, to, '--region', env.region, ...c.args], { env: credentialChildEnv(c) })
-    : await exec('gcloud', ['storage', 'cp', file, to, '--project', env.account, ...c.args], { env: credentialChildEnv(c) });
-  return r.code === 0 ? undefined : `the setting could not be copied to the state bucket, so the CI/CD job does not have it: ${r.stderr.trim().split('\n').pop() ?? ''}`;
+  for (const [file, to] of files) {
+    const r = env.cloud === 'aws'
+      ? await exec('aws', ['s3', 'cp', file, root + to, '--region', env.region, ...c.args], { env: credentialChildEnv(c) })
+      : await exec('gcloud', ['storage', 'cp', file, root + to, '--project', env.account, ...c.args], { env: credentialChildEnv(c) });
+    if (r.code !== 0) return `the setting could not be copied to the state bucket, so the CI/CD job does not have it: ${r.stderr.trim().split('\n').pop() ?? ''}`;
+  }
+  return undefined;
 }

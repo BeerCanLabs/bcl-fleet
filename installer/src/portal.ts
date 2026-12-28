@@ -17,13 +17,6 @@ export function portalImageIssue(image: string): string | undefined {
   return PINNED_IMAGE.test(image) ? undefined : `the Portal image must be pinned by digest (<repository>@sha256:<64 hex>), got ${image}`;
 }
 
-/**
- * The Portal lets no agent in without PORTAL_AGENT_TOKENS. An add-on definition takes plain settings only, and the
- * factory refuses a secret in one, so the install cannot give it (docs/it/install-path.md, "Agent tokens").
- */
-export const AGENT_TOKENS_MISSING = 'PORTAL_AGENT_TOKENS is not set on the Portal add-on, so no agent can call the Portal: '
-  + 'the factory\'s add-on definition takes no secret reference, and a token must not go in a plain setting.';
-
 /** The plain settings the Portal needs from the install. Everything else the factory sets (ADDON_*, FACTORY_*). */
 export function portalSettings(company: string): Record<string, string> {
   return { PORTAL_FLEET_COMPANY: company };
@@ -174,7 +167,7 @@ export function renderPortal(r: PortalResult): string {
   if (r.status === 'open-step') return `Portal: open step: ${r.step}\n`;
   if (r.status === 'failed') return `Portal: failed: ${r.reason}\n`;
   const what = r.status === 'unchanged' ? 'running, unchanged' : `${r.status}, running`;
-  return `Portal: ${what} (${r.image}). The fleet admin signs in at ${r.url}\nPortal agents: ${AGENT_TOKENS_MISSING}\n`;
+  return `Portal: ${what} (${r.image}). The fleet admin signs in at ${r.url}\n`;
 }
 
 export type PortalStatus =
@@ -198,5 +191,5 @@ export async function portalStatus(transport: FactoryTransport, factory: string)
 export function renderPortalStatus(s: PortalStatus): string {
   if (s.installed === false) return `Portal: not installed at ${s.url}. Open step: ${BUILD_PORTAL_STEP}.\n`;
   if (s.installed === 'unknown') return `Portal: could not be read (${s.reason}).\n`;
-  return `Portal: installed, state ${s.state}${s.health ? ` (health: ${s.health})` : ''}, at ${s.url}${s.image ? ` (${s.image})` : ''}\nPortal agents: ${AGENT_TOKENS_MISSING}\n`;
+  return `Portal: installed, state ${s.state}${s.health ? ` (health: ${s.health})` : ''}, at ${s.url}${s.image ? ` (${s.image})` : ''}\n`;
 }

@@ -4,10 +4,12 @@
 
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { onFactory } from '../../access/factory-addon.ts';
 import { checkTarget, bareHost } from './allowlist.ts';
 import { launchGuardedBrowser } from './guard.ts';
 import { refreshDeployment, releaseTurn, THANOS_CLI, type TurnRelease } from './thanos.ts';
 import { guardedGet, resolveHost, type NetworkPolicy } from './network.ts';
+import { readFromPortal, releaseInPortal } from './portal.ts';
 import { runBrowserChecks } from './runner.ts';
 import { criterionText, parseStory } from './story.ts';
 import { assembleQaResult, type QaCriterion, type QaResult } from './assemble.ts';
@@ -33,6 +35,7 @@ export interface DeploymentRecord {
 export interface EnvironmentRecord { product: string; environment: string; cloud: string }
 
 export interface EnvironmentRunInput {
+  /** Where the records are. On a factory they are read from the Product Portal instead, for each run. */
   stateDir: string;
   product: string;
   /** Environment name; default: the one recorded for the product. */
@@ -178,8 +181,36 @@ function failAll(input: EnvironmentRunInput, reason: string): QaResult {
   };
 }
 
+/** On a factory. The portal is asked every time; when it cannot be, nothing is tested and the result says why. */
+async function runFromPortal(input: EnvironmentRunInput): Promise<EnvironmentRunOutput> {
+  let records: Awaited<ReturnType<typeof readFromPortal>>;
+  try { records = await readFromPortal(input.product, input.environment); } catch (e) {
+    const reason = `the test environment could not be read from the Product Portal: ${(e as Error).message}`;
+    const result = failAll(input, reason);
+    const output: EnvironmentRunOutput = { result, environment: { product: input.product, environment: input.environment, status: 'not-tested', reason }, comment: renderEnvironmentComment(result, input.product, input.environment, undefined, reason) };
+    await input.post?.(output);
+    return output;
+  }
+  const here = { ...input, stateDir: records.stateDir };
+  const env = environmentProblem(here.stateDir, input.product, input.head_sha, input.environment).env;
+  let output: EnvironmentRunOutput | undefined;
+  try {
+    output = await testEnvironment(here, undefined);
+    await input.post?.(output);
+  } finally {
+    records.done();
+    if (env) {
+      const turn = await releaseInPortal(input.product, input.environment ?? env.environment, input.pr, input.head_sha);
+      if (output) output.turn = turn;
+      if (!turn.released) console.error(`test environment turn: ${turn.detail}`);
+    }
+  }
+  return output;
+}
+
 export async function runTessaOnEnvironment(input: EnvironmentRunInput): Promise<EnvironmentRunOutput> {
   mkdirSync(input.artifact_dir, { recursive: true });
+  if (onFactory()) return runFromPortal(input);
   const cli = input.thanos_cli ?? THANOS_CLI;
   // Thanos is asked only about a product he has a record of.
   const known = environmentProblem(input.stateDir, input.product, input.head_sha, input.environment).env !== undefined;

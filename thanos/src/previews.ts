@@ -10,6 +10,7 @@ import { deployInTurn } from './deploy-in-turn.ts';
 import { run, type Exec } from './exec.ts';
 import { apply, destroy, RealCloudRefused } from './provision.ts';
 import { assertProductSlug, infraUsable, namesOf, readInfra, withNames, writeJson, type DeploymentRecord, type EnvironmentRecord } from './record.ts';
+import { sinkOf } from './results.ts';
 import { sharedStore } from './shared-store.ts';
 import { assertMayCreate } from './switch.ts';
 
@@ -18,7 +19,7 @@ export interface Preview { pr: number; environment: string; sha: string; created
 interface PreviewList { previews: Preview[] }
 
 const DEFAULTS: PreviewSettings = { enabled: false, max: 2, maxAgeHours: 24 };
-const settingsPath = (stateDir: string, product: string) => join(stateDir, 'environments', product, 'previews.json');
+export const previewSettingsPath = (stateDir: string, product: string) => join(stateDir, 'environments', product, 'previews.json');
 
 function within(name: string, v: unknown, most: number): void {
   if (!Number.isInteger(v) || (v as number) < 1 || (v as number) > most) throw new Error(`${name} must be a whole number between 1 and ${most}`);
@@ -27,7 +28,7 @@ function within(name: string, v: unknown, most: number): void {
 export async function previewSettings(stateDir: string, product: string): Promise<PreviewSettings> {
   assertProductSlug(product);
   let s: Partial<PreviewSettings>;
-  try { s = JSON.parse(await readFile(settingsPath(stateDir, product), 'utf8')) as Partial<PreviewSettings>; } catch (e) {
+  try { s = JSON.parse(await readFile(previewSettingsPath(stateDir, product), 'utf8')) as Partial<PreviewSettings>; } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { ...DEFAULTS };
     throw e;
   }
@@ -41,7 +42,8 @@ export async function setPreviewSettings(stateDir: string, product: string, chan
   const next = { ...await previewSettings(stateDir, product), ...change };
   within('the maximum number of previews', next.max, 10);
   within('the maximum age in hours', next.maxAgeHours, 168);
-  await writeJson(settingsPath(stateDir, product), next);
+  await writeJson(previewSettingsPath(stateDir, product), next);
+  await sinkOf(stateDir)?.previews(product, { settings: next });
   return next;
 }
 
@@ -69,7 +71,11 @@ async function changeList(stateDir: string, env: EnvironmentRecord, exec: Exec, 
   const store = await listStore(stateDir, env, exec);
   for (;;) {
     const now = await store.read<PreviewList>();
-    if (await store.write({ previews: change(now?.value.previews ?? []) }, now?.version ?? null)) return;
+    const previews = change(now?.value.previews ?? []);
+    if (!await store.write({ previews }, now?.version ?? null)) continue;
+    // The list in the state bucket is the one that counts; the portal's copy is for people to read.
+    await sinkOf(stateDir)?.previews(env.product, { previews }).catch((e: Error) => console.error(e.message));
+    return;
   }
 }
 

@@ -10,6 +10,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { AgentAssertions } from '../../portal/src/agent-assertion.ts';
 import { ROUTES } from '../../portal/src/access-policy.ts';
 import { InMemoryConfigStore } from '../../portal/src/config/store.ts';
 import { gateQaResult } from '../../portal/src/qa/gate.ts';
@@ -75,6 +76,8 @@ test('approve, start once, review, merge gate, turn, deploy, QA, release', { tim
   const registry = new InMemoryProductRegistry();
   await registry.register({ name: 'Widget Shop', repos: [REPO], techLead: 'user:pat.po', pm: 'user:pat.po', team: [{ id: 'user:pat.po', role: 'product_owner' }] } as never);
   const portal = createPortal({
+    // As on a factory, so that the addresses for agents are there; nobody here is an agent.
+    agentAssertions: new AgentAssertions({ issuer: 'agent-factory', audience: 'addon:fleet', jwksUrl: 'http://127.0.0.1:9/jwks', agents: new Map() }),
     registry, sessions, configs: new InMemoryConfigStore(), apps: [], inspector: unconfiguredInspector, actor: () => 'unused',
     drafts: draftsWithOwnMaps(PRODUCT), factoryUrl: factory.url,
   });

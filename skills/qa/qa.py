@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import fleet_portal
 import qa_gate
 from fleet_github import answer, is_dry
 
@@ -52,4 +53,5 @@ def tools() -> list[dict]:
             },
             "handler": qa_gate_tool,
         },
+        {**fleet_portal.ENVIRONMENT_TOOL, "handler": fleet_portal.read_environment},
     ]

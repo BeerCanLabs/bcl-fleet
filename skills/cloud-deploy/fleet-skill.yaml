@@ -18,7 +18,9 @@ side_effects: [creates, changes or destroys infrastructure in the product's reco
 steps:
   - "The fleet admin's setting 'Let Thanos create and deploy' is the approval to create infrastructure, deploy, and create or recreate the CI/CD job. Never ask for another one and never wait for one. On aws and gcp pass --allow-real-cloud to those commands yourself. It is a guard against a mistyped command, not a permission"
   - "When a command refuses because that setting is off or not answered, or because deploys are off for the product, stop, report what it says, and go on with other work. Never edit the setting's file and never look for another way to create or deploy"
+  - "On a factory the commands read the environment, the setting and earlier results from the Product Portal and write results back there. When the portal does not answer, that counts as off: stop and report what the command says. Never pass --state-dir there"
   - "A fleet admin records each product's environment and credential reference in setup. Without that record create and deploy nothing for the product, and never record one yourself"
+  - "Tessa records in the portal that she has finished with a version. Free the environment for the next pull request with node thanos/cli.ts turn show --product <product>. After a CI/CD job deployed, run node thanos/cli.ts deployment --product <product> --refresh so that Tessa can see it"
   - "After the setting changed for a product with a CI/CD job, copy it to the job (node thanos/cli.ts switch push --product <product>), also when it was turned off"
   - "When the company's own pipeline holds a deploy, report that state and go on with other work"
   - Read the product's environment record (node thanos/cli.ts readiness --product <product>). If there is none, stop and report environment_missing.

@@ -92,7 +92,8 @@ function bodyFor(rule: RouteRule): unknown {
   return {};
 }
 
-const walked = ROUTES.filter((r) => !r.factoryOnly).flatMap((rule) =>
+// The addresses for a portal on a factory are asked for in agent-assertion.test.ts.
+const walked = ROUTES.filter((r) => !r.factoryOnly && !r.onFactory).flatMap((rule) =>
   (rule.methods === '*' ? ['GET', 'POST', 'PUT'] : rule.methods.split(' ').filter((m) => m !== 'HEAD')).map((method) => ({ rule, method })));
 
 const PUBLIC = ['GET /auth/callback', 'GET /auth/factory/start', 'GET /auth/login', 'GET /healthz', 'GET /readyz', 'GET /ui/flow-client.js', 'GET /ui/flow-mascot.webp', 'POST /auth/login', 'POST /auth/logout'];
@@ -166,7 +167,7 @@ test('an agent reaches only the addresses agents need', async () => {
     if (rule.access === 'public') continue;
     const r = await call('agent', method, addressOf(rule), method === 'GET' ? undefined : bodyFor(rule));
     const label = `agent: ${method} ${rule.path} answered ${r.status} ${r.text.slice(0, 200)}`;
-    if (rule.agents) {
+    if (rule.agents && rule.access !== 'agent') {
       allowed.push(`${method} ${rule.path}`);
       assert.ok(![401, 403].includes(r.status), label);
       assert.doesNotMatch(r.text, /"product_not_found"|"repo_not_registered"|"request_not_found"/, label);

@@ -137,6 +137,8 @@ import { checkReady } from './quality/ready.ts';
 import { EpicReviewStore } from './quality/epic-reviews.ts';
 import { matchRoute } from './access-policy.ts';
 import { AgentCredentialError, AgentCredentials, agentCredentialsFromEnv } from './agent-credential.ts';
+import { AgentAssertions, AgentAssertionSettingsError, agentAssertionsFromEnv, type FleetAgent } from './agent-assertion.ts';
+import { AgentRecords } from './setup/agent-records.ts';
 import { MapCommentStore, assertCanComment, type CommentTarget } from './maps/comments.ts';
 import { listCatalogMaps, targetExists } from './maps/catalog.ts';
 import { mapsIndexPage, portalMapForComments, renderPortalMap } from './maps/page.ts';
@@ -240,6 +242,8 @@ export interface PortalDeps {
   locks?: MapLockStore;
   /** Service credentials the fleet's agents call the portal with. Default: none, so no agent is let in. */
   agentCredentials?: AgentCredentials;
+  /** On a portal that runs as a factory add-on: how the factory says which agent is calling. Shared tokens then count for nothing. */
+  agentAssertions?: AgentAssertions | null;
   /** Rev's recorded epic reviews, read by the Ready check. Default: in memory. */
   epicReviews?: EpicReviewStore;
   /** Where request and error entries go. Default: nowhere. The process entrypoint writes them to standard error. */
@@ -294,8 +298,6 @@ const HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9._@:-]{0,99}$/;
 const SCOPE_RE = /^[a-z0-9][a-z0-9-]*$/;
 const GITHUB_ORG_RE = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 
-/** The agent name whose credential may record epic reviews. */
-const REV_AGENT = 'rev';
 
 /** The largest request body the portal reads. */
 const MAX_BODY_BYTES = 512_000;
@@ -1021,7 +1023,8 @@ export function createPortal(deps: PortalDeps) {
     loginPage(returnTo, { factory: Boolean(factorySignIn), typed: devTypedLogin, error });
   const grooming = deps.grooming ?? new GroomingWorkspace({ approvals: deps.approvals });
   const approvals = deps.approvals ?? grooming.approvals;
-  const agentCredentials = deps.agentCredentials ?? new AgentCredentials();
+  const agentAssertions = deps.agentAssertions ?? null;
+  const agentCredentials = agentAssertions ? new AgentCredentials() : deps.agentCredentials ?? new AgentCredentials();
   const epicReviews = deps.epicReviews ?? new EpicReviewStore();
   const intake = deps.intake ?? new ArchieIntakeStore();
   const drafts = deps.drafts ?? new DraftStore();
@@ -1031,6 +1034,7 @@ export function createPortal(deps: PortalDeps) {
   const adminStore = deps.adminSettings ?? new InMemoryAdminSettingsStore();
   const stateDir = deps.fleetStateDir ?? fleetStateDir();
   const thanosSwitches = new ThanosSwitches(stateDir, adminStore, deps.configs, deps.thanosExec);
+  const agentRecords = new AgentRecords(stateDir, thanosSwitches);
   // An install from before the setting, and settings changed while the portal was stopped.
   void thanosSwitches.write().catch((err: Error) => console.error(`Thanos's setting: ${err.message}`));
   const knownPeople = deps.knownPeople ?? new InMemoryKnownPeopleStore();
@@ -1217,7 +1221,10 @@ export function createPortal(deps: PortalDeps) {
         return send(res, ready ? 200 : 503, { ready });
       }
       const parts = url.pathname.split('/').filter(Boolean);
-      const session = sessionFromRequest(sessions, req);
+      // On a factory the factory says which agent is calling. Such a request is that agent's and nobody else's: a person's
+      // sign-in on the same request is not looked at, so an agent never passes for a person or a fleet admin.
+      const caller = await agentAssertions?.callerOf(req) ?? null;
+      const session = caller ? null : sessionFromRequest(sessions, req);
       // On a portal pointed at a factory, links to the old registration form at `/` lead to guided setup instead
       // (`/ui/setup` sends a person who is not a fleet admin on to product onboarding).
       const guidedLinks = (page: string) => (factoryUrl ? page.replaceAll('href="/">', 'href="/ui/setup">') : page);
@@ -1234,17 +1241,20 @@ export function createPortal(deps: PortalDeps) {
       // Every address is closed unless the access table opens it, and the table is checked before any handler runs
       // (access-policy.ts; docs/portal-sign-in.md, "Who may use each address").
       const matched = matchRoute(req.method ?? '', parts);
-      if (!matched || (matched.rule.factoryOnly && !factoryUrl)) return send(res, 404, { error: 'not_found' });
+      if (!matched || (matched.rule.factoryOnly && !factoryUrl) || (matched.rule.onFactory && !agentAssertions)) return send(res, 404, { error: 'not_found' });
       const { rule, params } = matched;
       routes.set(req, rule.path);
       if (req.method !== 'GET' && req.method !== 'HEAD' && !sameOriginWrite(req, publicOrigin)) {
         return send(res, 403, { error: 'cross_site_request', errors: ['a change must come from the portal\'s own pages'] });
       }
+      if (caller?.kind === 'invalid') return send(res, 401, { error: 'agent_assertion_invalid' });
+      if (caller?.kind === 'other') return send(res, 403, { error: 'agent_not_in_fleet', errors: ['this agent is not one of the fleet\'s'] });
       // A signed-in person is judged as themselves; an agent credential counts only without a session.
-      const agent = session ? null : agentCredentials.agentFor(req);
+      const agent = caller ? caller.agent : session ? null : agentCredentials.agentFor(req);
       if (rule.access !== 'public' && !session) {
         if (agent) {
-          if (!rule.agents && rule.access !== 'agent') return send(res, 403, { error: 'agent_not_allowed', errors: ['an agent may not use this address'] });
+          const may = rule.agents && (rule.agents.includes(agent as FleetAgent) || (!caller && rule.access !== 'agent'));
+          if (!may) return send(res, 403, { error: 'agent_not_allowed', errors: ['an agent may not use this address'] });
         } else {
           const back = signInReturn(url, req);
           if (rule.access === 'page' || back.page) return html(res, 401, signInPage(back.to), { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
@@ -2229,6 +2239,13 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const product = await deps.registry.repairTeam(id, { team: newTeam, ...repairedLeads(target, newTeam, known) });
         return send(res, 200, { productId: id, product, before, repairedBy: session.principal });
       }
+      // Thanos and Tessa on a factory; the access table lets each use only its own addresses.
+      if (rule.onFactory) {
+        if (rule.path === '/api/agent/tessa-setup') { const out = await agentRecords.tessaSetup(await body(req)); return send(res, out.status, out.body); }
+        if (!(await deps.registry.get(params.product!))) return send(res, 404, { error: 'product_not_found' });
+        const out = await agentRecords.answer(req.method ?? '', params.product!, parts.slice(4), () => body(req));
+        return send(res, out.status, out.body);
+      }
       if (parts[0] === 'api' && parts[1] === 'admin' && parts[2] === 'settings' && parts.length === 3) {
         if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
         if (!admin) return send(res, 403, { error: 'forbidden', errors: ['only a fleet admin can read or change the settings'] });
@@ -3025,7 +3042,6 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           return review ? send(res, 200, { productId: id, epic: epicNumber, ...review }) : send(res, 404, { error: 'epic_review_not_found' });
         }
         if (req.method === 'PUT') {
-          if (agent !== REV_AGENT) return send(res, 403, { error: 'agent_not_allowed', errors: ['only Rev records an epic review'] });
           return send(res, 200, { productId: id, epic: epicNumber, ...epicReviews.put(id, epicNumber, (await body(req)) as Record<string, unknown>) });
         }
       }
@@ -3212,9 +3228,23 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
         process.exit(1);
       }
     })(),
+    agentAssertions: (() => {
+      try {
+        const known = agentAssertionsFromEnv();
+        if (known && (process.env.PORTAL_AGENT_TOKENS?.trim() || process.env.PORTAL_AGENT_TOKENS_FILE?.trim())) {
+          console.error('PORTAL_AGENT_TOKENS is not used on a factory: the factory says which agent is calling. Remove the setting.');
+        }
+        return known;
+      } catch (err) {
+        if (!(err instanceof AgentAssertionSettingsError)) throw err;
+        console.error(`The portal did not start: ${err.message}.`);
+        process.exit(1);
+      }
+    })(),
     agentCredentials: (() => {
       try {
-        return agentCredentialsFromEnv();
+        // On a factory these are not read at all.
+        return process.env.ADDON_NAME?.trim() ? new AgentCredentials() : agentCredentialsFromEnv();
       } catch (err) {
         if (!(err instanceof AgentCredentialError)) throw err;
         console.error(`The portal did not start: ${err.message}.`);

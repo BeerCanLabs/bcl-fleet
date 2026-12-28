@@ -451,20 +451,24 @@ registered, passes the factory's skill check and is approved. No install has run
 - A first install that stops part way is recorded as unfinished. `factory fleet upgrade`, or `install` again,
   finishes it without creating anything twice, and `status` says the install did not finish.
 
-### Agent tokens for the Portal
+### Each agent's Portal actions
 
-The Portal admits an agent only with a token it knows (`PORTAL_AGENT_TOKENS`, [portal-sign-in.md](../portal-sign-in.md)).
-The install does not set it: an add-on definition holds `image`, `port`, `healthPath`, `settings` and `egress`, a
-setting is plain text, and the factory refuses one whose name or value is a secret. The plan has a
-`warn portal-agent-tokens` check, and install, upgrade, status and verification say it is not set. No token goes in a
-setting, `fleet.json`, the plan or a log. For the install to set it, the factory would need:
+Thanos and Tessa read and record in the Product Portal, through the factory. This needs a factory that supports agent calls
+to add-ons. No token for agents is asked for, made or stored.
 
-- A secret reference in the add-on definition, for example `secrets: [{ "env": "PORTAL_AGENT_TOKENS", "name": "<name>" }]`,
-  delivered to the add-on as that environment variable (or as a file, with `PORTAL_AGENT_TOKENS_FILE`).
-- A Keymaster store for an add-on's secrets (today it holds them per agent): write-only values, names and presence
-  readable, kept across a `PUT` of the definition.
-- For the other side, a way to declare a `PORTAL_AGENT_TOKEN` secret on each agent the install creates, delivered into
-  its runs, so the agent can send it as `X-Portal-Agent-Token`.
+- **Declared once.** Each skill lists what it calls in `skills/<id>/skill.yaml` (`route: addon:fleet`). The fleet definition
+  takes each agent's list from its skills, and a test checks that the Portal lets exactly that agent use each one.
+- **Checked first.** The install reads the factory's API description before it writes. A factory without the feature keeps the
+  skill versions it has: those skills are not registered or adopted, no actions are granted, everything else is installed,
+  and the open steps say that this fleet version needs a factory that supports agent calls to add-ons. When the description
+  cannot be read, nothing is guessed: it is an open step to run the command again.
+- **Granted last,** after the Portal is installed, with `hold: false`. The policy is read with its revision and sent back
+  whole with only `addons.fleet.actions` changed; when someone changed it in between, it is read again.
+- **Safe to run again.** An agent that has exactly its actions is left alone. Removing the Portal removes its grants, and the
+  next install or upgrade puts them back.
+- A refusal is an open step, not a failed install. A skill that nobody has approved yet is one: approve it, then run
+  `factory fleet upgrade`. `factory fleet status` shows what each agent has.
+- A run that started before the grant does not have it. The agent's next run does.
 
 ### Wake lists added by hand
 

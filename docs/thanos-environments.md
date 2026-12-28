@@ -68,6 +68,32 @@ Records live in a **state directory** (`--state-dir`, or `BCL_FLEET_STATE_DIR`, 
 one file per product: `environments/<product>.json`. On a deployed portal the state directory is on the
 portal's persistent volume. Records never contain secrets.
 
+### On a factory
+
+In an agent's run on a factory the Product Portal keeps these records, and the run reads them from it every time, through the
+factory ([portal-sign-in.md](portal-sign-in.md#agents-on-a-factory)). This needs a factory that supports agent calls to
+add-ons. The commands are the same; `--state-dir` is refused there.
+
+| | Thanos | Tessa |
+|---|---|---|
+| Reads | The environment record and "Let Thanos create and deploy" (section 3); his own earlier results | The environment record; the deployment she tests |
+| Writes | Infrastructure, deployments, turns, previews, the CI/CD job | That she has finished with a version; her browser setup |
+
+- Neither can write the environment record or the setting. The portal has no address for it, and the pages where a fleet admin
+  does it do not take an agent.
+- The portal checks each result before it keeps it: it is about the product and environment in the address, has only the
+  fields such a record has, and holds no secret.
+- **No answer means off.** When the portal does not answer, or refuses, Thanos creates, deploys and removes nothing and says
+  why. The setting is asked again right before a deploy, so turning it off during a wait counts.
+- A command works on a copy that goes when it ends. Each result is written back as soon as it is known: that an `apply` has
+  begun before anything is created, and how it ended. One that cannot be written back is an error; run the command again.
+- `cicd --create` and `switch push` also put the environment and infrastructure records in the state bucket for the CI/CD
+  job, because nobody has a state directory to upload.
+- **Turns** (section 5a) are kept in the state bucket, which the CI/CD job uses too. Tessa tells the portal that she has
+  finished; Thanos frees the environment in the bucket the next time he looks (`turn show`, `turn release` or any deploy).
+  Until then, or until the turn ends by itself, a waiting CI/CD job goes on waiting.
+- A deploy made by the CI/CD job is in the bucket. `deployment --refresh` brings it to the portal, where Tessa reads it.
+
 Resource names are `bcl-<product>-<environment>`, made safe for each cloud's naming rules. A name that is too long is
 cut and ends in a hash of the whole name, so two products or two environments never share resources by accident:
 40 characters for the prefix, and on GCP 30 for a service account and 25 for the VPC connector.
@@ -122,6 +148,7 @@ deploy**. Yes is the approval for everything Thanos creates and deploys. The fle
   both only from a signed-in fleet admin. This is a check in his tools, not a wall around them: a program that can write the
   state directory, change its own environment variables, or call the cloud directly with Thanos's credential can get past it. Where that matters, give Thanos's runtime the
   state directory's `environments/<product>.json` and `switch.json` read-only, and limit what the credential may do.
+- On a factory Thanos reads the setting from the portal (section 2, "On a factory").
 - The local fake makes nothing in any cloud and is not held by the setting.
 
 For a **database-backed website** (`database-website`), per product and environment:
@@ -575,6 +602,9 @@ AWS (AWS with stand-in tools only, not yet in a real account). Remaining:
    back afterwards, which only works if the build is really connected to its database.
 5. Returns one contract `qa-result` with pass or fail per acceptance criterion, plus the integration check,
    naming the environment URL and SHA it tested. Flo gates on that result.
+
+On a factory (section 2) she reads both records from the Product Portal for each run and releases the turn there. When the
+portal does not answer, she tests nothing and every criterion fails with that reason.
 
 ### Tessa's test infrastructure
 

@@ -12,6 +12,7 @@ import { RealCloudRefused, checkCredential } from './provision.ts';
 import { assertNoSecrets } from './secrets.ts';
 import { awsBuildspec, awsImageBuildspec, gcpCloudBuild, IMAGES, UNTRUSTED_PREFIX, type GitHubAppRef } from './cicd.ts';
 import { packTool, type PackedTool } from './tool.ts';
+import { sinkOf } from './results.ts';
 import { assertMayCreate, pushSwitch } from './switch.ts';
 
 export type { GitHubAppRef };
@@ -44,7 +45,7 @@ export interface CicdResult {
   steps?: string[];
 }
 
-const jobFile = (stateDir: string, product: string) => join(stateDir, 'cicd', product, 'job.json');
+export const jobFile = (stateDir: string, product: string) => join(stateDir, 'cicd', product, 'job.json');
 
 export async function readCicdJob(stateDir: string, product: string): Promise<CicdJobRecord | undefined> {
   try { return JSON.parse(await readFile(jobFile(stateDir, product), 'utf8')) as CicdJobRecord; } catch { return undefined; }
@@ -54,6 +55,7 @@ async function writeCicdJob(stateDir: string, rec: CicdJobRecord): Promise<void>
   assertNoSecrets(rec);
   await mkdir(join(stateDir, 'cicd', rec.product), { recursive: true });
   await writeFile(jobFile(stateDir, rec.product), JSON.stringify(rec, null, 2) + '\n');
+  await sinkOf(stateDir)?.job(rec);
 }
 
 export function cicdNames(env: EnvironmentRecord) {

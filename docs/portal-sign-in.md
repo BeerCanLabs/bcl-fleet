@@ -154,7 +154,29 @@ claims can be read by the person who submitted it, and sized or started only by 
 `portal/test/route-access.test.ts` asks for every address in the table as someone not signed in, an outsider, a member, a
 fleet admin and an agent.
 
-### Agents
+### Agents on a factory
+
+On a portal that runs as a factory add-on, the factory says which agent is calling. This needs a factory that supports
+agent calls to add-ons.
+
+1. The agent's run sends its run token to the address in `FACTORY_ADDON_FLEET_URL`, followed by the portal's own path.
+2. The factory checks the run and the agent's grant, removes every credential from the request, and adds
+   `X-Factory-Agent-Assertion`: an ES256 statement, valid for a minute, of the agent's full id, its run and the add-on.
+3. The portal checks the statement with the factory's keys (`$FACTORY_URL/jwks`, kept for at most five minutes) and finds
+   the agent by its full installed id. Each agent may use only the addresses that name it in
+   `portal/src/access-policy.ts`.
+
+- A statement that is wrong in any way, or keys that cannot be read, is 401 `agent_assertion_invalid`. An agent that is not
+  one of this fleet's is 403 `agent_not_in_fleet`; one at another agent's address is 403 `agent_not_allowed`.
+- A request with a statement is the agent's and nobody else's. A person's sign-in on it is not looked at, no session is
+  started, and an agent never counts as a person or a fleet admin.
+- `PORTAL_AGENT_TOKENS` is not read there. A portal that finds it set says so in its log.
+- The ids are `<PORTAL_FLEET_COMPANY>-<agent>`, as the install gives them. `PORTAL_FLOW_AGENT_ID`, `PORTAL_REV_AGENT_ID`,
+  `PORTAL_ARCHIE_AGENT_ID`, `PORTAL_TESSA_AGENT_ID` and `PORTAL_THANOS_AGENT_ID` name another one.
+- What each agent is granted: [install-path.md](it/install-path.md#each-agents-portal-actions). Agents call through one helper
+  for each language: `access/factory-addon.ts` and `fleet_portal.py` in the skills.
+
+### Agents on a portal that is not on a factory
 
 The fleet's agents have no portal session. An agent that calls the portal sends a service credential, which the deploying
 team makes and gives to both sides. **With none configured, no agent is let in.**
@@ -164,8 +186,7 @@ team makes and gives to both sides. **With none configured, no agent is let in.*
 | `PORTAL_AGENT_TOKENS` | `name=token` entries separated by commas or new lines, for example `rev=<token>,flow=<token>`. Names are lowercase. A token is at least 32 characters with no spaces, for example from `openssl rand -hex 32`. Give each agent its own. |
 | `PORTAL_AGENT_TOKENS_FILE` | A file with the same entries, for a deployment that mounts secrets as files. |
 
-- The agent sends the token as `Authorization: Bearer <token>`, or in the `X-Portal-Agent-Token` header. **Through the
-  factory's front door use `X-Portal-Agent-Token`**: the front door removes `Authorization` from requests to an add-on.
+- The agent sends the token as `Authorization: Bearer <token>`, or in the `X-Portal-Agent-Token` header.
 - It opens only these addresses: `GET /api/repos/{owner}/{name}`, `/api/small-work` and what is under it,
   `GET /api/start-state/:id`, `POST /api/runs/start` and `/finish`, `POST /api/qa/gate`, and, for a product,
   `review-rounds`, `ready` and reading `epic-reviews`. Any other address answers 403.

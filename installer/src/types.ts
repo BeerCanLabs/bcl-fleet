@@ -6,6 +6,10 @@ export interface SecretRef {
   purpose: string;
 }
 
+/** One call an agent may make to an add-on, in the shape the factory's policy takes. `{name}` in a path is one segment. */
+export interface AddonAction { method: string; path: string; hold: boolean }
+export type AddonCallSupport = 'supported' | 'unsupported' | 'unknown';
+
 export interface FleetRole {
   role: string;
   identity: string;
@@ -13,7 +17,8 @@ export interface FleetRole {
   required: boolean;
   kind: 'config-only';
   soul: string;
-  skills: Array<{ id: string; version: string }>;
+  /** `addon`: the skill declares calls to that add-on, so only a factory that supports them takes it. */
+  skills: Array<{ id: string; version: string; addon?: string }>;
   routes: string[];
   wakeAgents: string[];
   subagents: string[];
@@ -21,6 +26,8 @@ export interface FleetRole {
   modelTier: ModelTier;
   github: { required: Record<string, GitHubLevel>; optional: Record<string, GitHubLevel> } | null;
   secretRefs: SecretRef[];
+  /** Exactly what the agent may call in each add-on, from the skills that declare it. */
+  addons?: Record<string, { actions: AddonAction[] }>;
 }
 
 export interface FleetHelper {
@@ -90,6 +97,8 @@ export interface LiveApp {
 }
 
 export interface LiveState {
+  /** Whether the factory lets agents call add-ons; read before anything that needs it is written. */
+  addonCalls?: AddonCallSupport;
   agents: Record<string, LiveAgent>;
   helpers: string[];
   apps: Record<string, LiveApp>;

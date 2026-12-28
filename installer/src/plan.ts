@@ -4,7 +4,7 @@ import { THANOS_CLOUD_CREDENTIALS } from './definition.ts';
 
 import { envBudget } from './factory.ts';
 import { approvedModels } from './setup-checks.ts';
-import { AGENT_TOKENS_MISSING } from './portal.ts';
+import { addonCallProblem } from './portal-grants.ts';
 import { REVIEWER_LOGIN_ENV, REVIEWER_LOGIN_ROLES, reviewerLoginMissing } from './reviewer-login.ts';
 import { assertNoSecrets } from './secrets.ts';
 import { referenceNames } from './cloud.ts';
@@ -158,6 +158,12 @@ export function planFleet(opts: {
         items.push({ op: 'needs', kind: 'skill-version', id: key, summary: `${s.id} changed without a new version: the factory keeps the ${s.version} it has, so publish the change under a new version`, approver: 'fleet maintainer' });
       }
       if (haveSkills.get(s.id) === s.version) continue;
+      // A factory without the feature refuses this version of the skill, so the agent keeps the one it has.
+      const problem = s.addon ? addonCallProblem(live.addonCalls) : undefined;
+      if (problem) {
+        items.push({ op: 'needs', kind: 'addon-calls', id, summary: `${s.id} ${s.version} was not put on ${id}: ${problem}`, approver: 'factory admin' });
+        continue;
+      }
       items.push({ op: 'needs', kind: 'skill-adoption', id, summary: `adopt ${s.id} ${s.version} on ${id}`, approver: 'person holding skills.adopt.decide' });
       // A skill must be in the factory's skill catalog before an agent can adopt it, so the install registers the
       // fleet's package for it first (once per skill version), then asks for the adoption.
@@ -206,8 +212,6 @@ export function planFleet(opts: {
       }
     }
   }
-
-  checks.push({ id: 'portal-agent-tokens', status: 'warn', detail: AGENT_TOKENS_MISSING });
 
   const helperId = `${answers.company}-juror`;
   if (!live.helpers.includes(helperId) && !live.helpers.includes('juror')) {

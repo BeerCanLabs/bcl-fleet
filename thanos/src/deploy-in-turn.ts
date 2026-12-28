@@ -5,6 +5,7 @@ import { deploy, type DeployInput } from './deploy.ts';
 import { run, type Exec } from './exec.ts';
 import { publishDeployment } from './publish.ts';
 import { infraUsable, readInfra, withNames, writeDeployment, type DeploymentRecord } from './record.ts';
+import { sinkOf } from './results.ts';
 import { sharedStore, type SharedStore } from './shared-store.ts';
 import { endTurn, holderName, isActive, startTesting, takeTurn, type Turn } from './turns.ts';
 import { assertMayCreate } from './switch.ts';
@@ -21,7 +22,37 @@ export interface TurnOptions {
 /** not-deployed: this version did not get the environment, and nothing was changed or recorded. */
 export type TurnResult = { record: DeploymentRecord } | { notDeployed: 'busy' | 'superseded'; reason: string };
 
-export const turnStore = (input: Pick<DeployInput, 'stateDir' | 'env'>, exec: Exec = run) => sharedStore(input.stateDir, input.env, 'turns', exec);
+/**
+ * The turn in the state bucket is the one that counts: the CI/CD job uses it too. On a factory Tessa cannot reach the
+ * bucket, so she tells the portal that she has finished with a version, and Thanos frees the environment for her when he
+ * next looks. The portal also gets a copy of each turn, for people to read.
+ */
+export async function turnStore(input: Pick<DeployInput, 'stateDir' | 'env'>, exec: Exec = run): Promise<SharedStore> {
+  const store = await sharedStore(input.stateDir, input.env, 'turns', exec);
+  const sink = sinkOf(input.stateDir);
+  if (!sink) return store;
+  const { product, environment } = input.env;
+  const write: SharedStore['write'] = async (value, replaces) => {
+    if (!await store.write(value, replaces)) return false;
+    await sink.turn(product, environment, value as Turn).catch((e: Error) => console.error(e.message));
+    return true;
+  };
+  return {
+    write,
+    read: async <T>() => {
+      const now = await store.read<Turn>();
+      if (now && isActive(now.value) && now.value.phase === 'testing') {
+        // A portal that does not answer leaves the turn as it is: it ends at its time.
+        const r = await sink.released(product, environment).catch(() => undefined);
+        if (r && r.pr === now.value.holder.pr && r.sha === now.value.holder.sha && Date.parse(r.at) > Date.parse(now.value.takenAt)) {
+          await write({ ...now.value, phase: 'ended', expiresAt: new Date().toISOString() }, now.version);
+          return store.read<T>();
+        }
+      }
+      return now as Awaited<ReturnType<typeof store.read<T>>>;
+    },
+  };
+}
 
 export async function deployInTurn(input: DeployInput, opts: TurnOptions, exec: Exec = run): Promise<TurnResult> {
   const env = await withNames(input.stateDir, input.env);

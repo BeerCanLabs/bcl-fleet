@@ -28,6 +28,7 @@ import { renderVerify, verifyFleet } from './verify.ts';
 import { checkAgentsRunning, renderAgentsRunning } from './agents-running.ts';
 import { checkThanosCloudCredentials, renderThanosCloudCredentials } from './thanos-credentials.ts';
 import { definitionForCloud, detectCloud, renderCloud, renderThanosSkill, type CloudDetection } from './cloud.ts';
+import { addonCallSupport, portalGrants, renderPortalGrants } from './portal-grants.ts';
 import { installPortal, portalImageIssue, portalStatus, renderPortal, renderPortalStatus } from './portal.ts';
 
 export interface CommandIo {
@@ -371,6 +372,7 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   const answers: Answers = { ...answersRaw, agents: definition.roles.map((r) => r.role), ...(reviewerLogin ? { reviewerLogin } : {}) };
   const ids = selectedRoles(definition, answers).map((r) => agentId(answers.company, r.role));
   const { live, catalog } = await readLive(transport, ids);
+  if (definition.roles.some((r) => r.addons)) live.addonCalls = await addonCallSupport(transport);
   // The intent map skill's package is built from the copy in use (installer/src/intent-map.ts); the others are the
   // fleet's skills/<id> folders (installer/src/skill-package.ts).
   const archieIntentMap = definition.roles.flatMap((r) => r.skills).find((k) => k.id === INTENT_MAP_SKILL.id);
@@ -492,18 +494,26 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
     timeoutMs: ctx.portalTimeoutMs, pollMs: ctx.portalPollMs,
   });
   report.portal = portal;
-  const openSteps = [...applied.humanSteps, ...(portal.status === 'open-step' ? [{ summary: `Portal: ${portal.step}` }] : [])];
+  // Last: the factory grants an add-on's actions only once the add-on is installed and the skill that declares them is
+  // adopted. Every run does it, so a Portal that was removed and installed again gets its agents back.
+  const grants = await portalGrants({
+    transport, definition, company: answers.company, support: live.addonCalls ?? 'unknown', write: true, tokens: tokensInUse,
+    portalInstalled: portal.status !== 'failed' && portal.image !== undefined,
+  });
+  report.portalGrants = grants;
+  const openGrants = grants.filter((g) => g.status === 'open-step');
+  const openSteps = [...applied.humanSteps, ...(portal.status === 'open-step' ? [{ summary: `Portal: ${portal.step}` }] : []), ...openGrants.map((g) => ({ summary: `${g.id}: ${g.detail}` }))];
   if (portal.status === 'failed') {
     err(io, `Portal: failed: ${portal.reason}\n`);
     code = EXIT.error;
-  } else if (portal.status === 'open-step' && code === EXIT.ok) {
+  } else if ((portal.status === 'open-step' || openGrants.length) && code === EXIT.ok) {
     code = EXIT.parked;
   }
   if (ctx.oneCommand) {
-    ctx.oneCommand.say(oneCommandSummary(factory, admit.actor, applied.status, openSteps, `${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${renderThanosCloudCredentials(thanosCreds)}${refused}${intentMap.line}${intentMap.packageLine}\n${setup.text}${renderAppPermissions(appPermissions)}${renderPortal(portal)}`, code, anyAppPermissionsMissing(appPermissions)));
+    ctx.oneCommand.say(oneCommandSummary(factory, admit.actor, applied.status, openSteps, `${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${renderThanosCloudCredentials(thanosCreds)}${refused}${intentMap.line}${intentMap.packageLine}\n${setup.text}${renderAppPermissions(appPermissions)}${renderPortal(portal)}${renderPortalGrants(grants)}`, code, anyAppPermissionsMissing(appPermissions)));
     ctx.oneCommand.onResult?.({ code, company: answers.company });
   } else if (!o.json) {
-    out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${renderThanosCloudCredentials(thanosCreds)}${refused}${intentMap.line}${intentMap.packageLine}\n${setup.text}\n${renderAppPermissions(appPermissions)}\n${renderPortal(portal)}`);
+    out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${renderThanosCloudCredentials(thanosCreds)}${refused}${intentMap.line}${intentMap.packageLine}\n${setup.text}\n${renderAppPermissions(appPermissions)}\n${renderPortal(portal)}${renderPortalGrants(grants)}`);
   }
   report.intentMap = intentMap.json;
   report.githubAppPermissions = appPermissions;
@@ -593,7 +603,13 @@ async function statusCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: Comm
   // Map d11: the Product Portal add-on at <factory>/fleet (read only).
   const portal = await portalStatus(transport, factory);
   payload.portal = portal;
-  if (!o.json) out(io, `\n${renderPortalStatus(portal)}`);
+  const grants = await portalGrants({
+    transport, definition, company: record.company, write: false, portalInstalled: portal.installed === true,
+    support: definition.roles.some((r) => r.addons) ? await addonCallSupport(transport) : 'unknown',
+  });
+  payload.portalGrants = grants;
+  if (grants.some((g) => g.status === 'missing') && code === EXIT.ok) code = EXIT.check;
+  if (!o.json) out(io, `\n${renderPortalStatus(portal)}${renderPortalGrants(grants)}`);
   if (o.json) out(io, `${JSON.stringify(payload, null, 2)}\n`);
   return code;
 }

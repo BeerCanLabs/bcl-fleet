@@ -7,7 +7,51 @@ name: AWS Deploy
 description: "Deploy a merged head SHA to an AWS target the adopter declares, then report health."
 language: python
 entry: aws_deploy
+# What this skill calls in the Product Portal, through the factory. The install grants exactly these.
+requires:
+  routes: ["addon:fleet"]
+actions:
+  - id: read_environment
+    route: addon:fleet
+    method: GET
+    path: /api/agent/products/{product}/environment
+    hold: false
+  - id: read_results
+    route: addon:fleet
+    method: GET
+    path: /api/agent/products/{product}/results
+    hold: false
+  - id: write_infrastructure
+    route: addon:fleet
+    method: PUT
+    path: /api/agent/products/{product}/infrastructure/{environment}
+    hold: false
+  - id: clear_infrastructure
+    route: addon:fleet
+    method: DELETE
+    path: /api/agent/products/{product}/infrastructure/{environment}
+    hold: false
+  - id: write_deployment
+    route: addon:fleet
+    method: PUT
+    path: /api/agent/products/{product}/deployments/{environment}
+    hold: false
+  - id: write_turn
+    route: addon:fleet
+    method: PUT
+    path: /api/agent/products/{product}/turns/{environment}
+    hold: false
+  - id: write_previews
+    route: addon:fleet
+    method: PUT
+    path: /api/agent/products/{product}/previews
+    hold: false
+  - id: write_cicd_job
+    route: addon:fleet
+    method: PUT
+    path: /api/agent/products/{product}/cicd-job
+    hold: false
 smoke:
-  action: aws_deploy_instructions
+  action: read_environment
   input: {}
   dryRun: true

@@ -2,6 +2,7 @@
 // against this table before any handler runs. An address that is not in the table is answered 404, so a new route does
 // nothing until someone decides here who may use it.
 
+import type { FleetAgent } from './agent-assertion.ts';
 import { GITHUB_APP_CALLBACK_PATH, GITHUB_APP_START_PATH } from './setup/github-app-create.ts';
 
 export type Access =
@@ -21,7 +22,7 @@ export type Access =
   | 'member'
   /** Someone on the product's current team list. */
   | 'team'
-  /** Only an agent with a service credential. */
+  /** Only a fleet agent named in `agents`. */
   | 'agent';
 
 export interface RouteRule {
@@ -30,8 +31,13 @@ export interface RouteRule {
   /** `:name` matches one segment; a last `**` matches the rest, or nothing. `:product` is the product the rule is about. */
   path: string;
   access: Access;
-  /** An agent with a service credential may use this address too. */
-  agents?: true;
+  /**
+   * The fleet agents that may use this address. On a factory exactly these. A portal that is not on a factory lets any
+   * agent with a service credential use the ones that are not for agents only.
+   */
+  agents?: readonly FleetAgent[];
+  /** Only on a portal that runs as a factory add-on; otherwise 404. Elsewhere Thanos and Tessa use the state directory. */
+  onFactory?: true;
   /** What the handler checks, for access 'handler'. */
   handler?: string;
   /** The error code someone outside the product gets, always with 404. Default: product_not_found. */
@@ -85,17 +91,17 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'PUT', path: '/api/admin/products/:id/team-repair', access: 'admin', adminOnly: repair, factoryOnly: true, confirm: true },
 
   // Small work, start state, repo lookup, runs and the QA gate: the addresses agents use.
-  { methods: 'GET', path: '/api/small-work', access: 'handler', agents: true, handler: 'lists only requests the person may see' },
-  { methods: 'POST', path: '/api/small-work', access: 'handler', agents: true, handler: 'the product that claims the repo' },
-  { methods: 'GET', path: '/api/small-work/:request', access: 'handler', agents: true, handler: 'the request\'s product' },
-  { methods: 'POST', path: '/api/small-work/:request/size-check', access: 'handler', agents: true, handler: 'the request\'s product' },
-  { methods: 'POST', path: '/api/small-work/:request/start', access: 'handler', agents: true, handler: 'the request\'s product' },
-  { methods: 'GET', path: '/api/start-state/:product', access: 'product', agents: true, unregistered: true },
+  { methods: 'GET', path: '/api/small-work', access: 'handler', agents: ['flow', 'archie'], handler: 'lists only requests the person may see' },
+  { methods: 'POST', path: '/api/small-work', access: 'handler', agents: ['flow'], handler: 'the product that claims the repo' },
+  { methods: 'GET', path: '/api/small-work/:request', access: 'handler', agents: ['flow', 'archie'], handler: 'the request\'s product' },
+  { methods: 'POST', path: '/api/small-work/:request/size-check', access: 'handler', agents: ['archie'], handler: 'the request\'s product' },
+  { methods: 'POST', path: '/api/small-work/:request/start', access: 'handler', agents: ['flow'], handler: 'the request\'s product' },
+  { methods: 'GET', path: '/api/start-state/:product', access: 'product', agents: ['flow'], unregistered: true },
   { methods: 'PUT', path: '/api/start-state/:product', access: 'product', unregistered: true },
-  { methods: 'GET', path: '/api/repos/:owner/:repo', access: 'handler', agents: true, handler: 'the product that claims the repo' },
-  { methods: 'POST', path: '/api/runs/start', access: 'handler', agents: true, handler: 'the product in the body' },
-  { methods: 'POST', path: '/api/runs/finish', access: 'handler', agents: true, handler: 'the product in the body' },
-  { methods: 'POST', path: '/api/qa/gate', access: 'handler', agents: true, handler: 'the product in the body, when one is named' },
+  { methods: 'GET', path: '/api/repos/:owner/:repo', access: 'handler', agents: ['flow', 'archie'], handler: 'the product that claims the repo' },
+  { methods: 'POST', path: '/api/runs/start', access: 'handler', agents: ['flow'], handler: 'the product in the body' },
+  { methods: 'POST', path: '/api/runs/finish', access: 'handler', agents: ['flow'], handler: 'the product in the body' },
+  { methods: 'POST', path: '/api/qa/gate', access: 'handler', agents: ['flow'], handler: 'the product in the body, when one is named' },
   { methods: 'GET', path: '/api/cost-centers/:center/charges', access: 'handler', handler: 'only charges of products the person may see' },
 
   // Products.
@@ -124,12 +130,25 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'POST', path: '/api/products/:product/grooming/propose', access: 'team' },
   { methods: 'POST', path: '/api/products/:product/grooming/epics/:epic/approve', access: 'team', confirm: true },
   { methods: 'POST', path: '/api/products/:product/grooming/epics/:epic/breakdown', access: 'team' },
-  { methods: 'GET POST', path: '/api/products/:product/review-rounds', access: 'product', agents: true },
+  { methods: 'GET POST', path: '/api/products/:product/review-rounds', access: 'product', agents: ['flow', 'rev'] },
   { methods: 'GET', path: '/api/products/:product/install-links', access: 'product' },
   { methods: 'GET', path: '/api/products/:product/checks', access: 'product' },
-  { methods: 'POST', path: '/api/products/:product/ready', access: 'product', agents: true },
-  { methods: 'GET', path: '/api/products/:product/epic-reviews/:epic', access: 'product', agents: true },
-  { methods: 'PUT', path: '/api/products/:product/epic-reviews/:epic', access: 'agent' },
+  { methods: 'POST', path: '/api/products/:product/ready', access: 'product', agents: ['flow'] },
+  { methods: 'GET', path: '/api/products/:product/epic-reviews/:epic', access: 'product', agents: ['flow', 'rev', 'archie'] },
+  { methods: 'PUT', path: '/api/products/:product/epic-reviews/:epic', access: 'agent', agents: ['rev'] },
+
+  // What Thanos and Tessa read and record on a factory (setup/agent-records.ts). None of these changes what a fleet
+  // admin decides: the environment record and "Let Thanos create and deploy" are only read.
+  { methods: 'GET', path: '/api/agent/products/:product/environment', access: 'agent', agents: ['thanos', 'tessa'], onFactory: true },
+  { methods: 'GET', path: '/api/agent/products/:product/results', access: 'agent', agents: ['thanos'], onFactory: true },
+  { methods: 'PUT DELETE', path: '/api/agent/products/:product/infrastructure/:environment', access: 'agent', agents: ['thanos'], onFactory: true },
+  { methods: 'GET', path: '/api/agent/products/:product/deployments/:environment', access: 'agent', agents: ['tessa'], onFactory: true },
+  { methods: 'PUT', path: '/api/agent/products/:product/deployments/:environment', access: 'agent', agents: ['thanos'], onFactory: true },
+  { methods: 'PUT', path: '/api/agent/products/:product/turns/:environment', access: 'agent', agents: ['thanos'], onFactory: true },
+  { methods: 'POST', path: '/api/agent/products/:product/turns/:environment/release', access: 'agent', agents: ['tessa'], onFactory: true },
+  { methods: 'PUT', path: '/api/agent/products/:product/previews', access: 'agent', agents: ['thanos'], onFactory: true },
+  { methods: 'PUT', path: '/api/agent/products/:product/cicd-job', access: 'agent', agents: ['thanos'], onFactory: true },
+  { methods: 'PUT', path: '/api/agent/tessa-setup', access: 'agent', agents: ['tessa'], onFactory: true },
 
   // Guided setup and intake, used by the portal's own pages.
   { methods: 'GET', path: '/portal-api/setup-context', access: 'session' },

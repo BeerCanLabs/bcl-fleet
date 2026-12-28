@@ -5,7 +5,8 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { FleetDefinition, FleetRole } from './types.ts';
+import type { AddonAction, FleetDefinition, FleetRole } from './types.ts';
+import { addonActionsOf } from './skill-package.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const INSTALLER_ROOT = join(HERE, '..');
@@ -25,8 +26,18 @@ function skillVersion(id: string): string {
   return m[1]!.replace(/^['"]|['"]$/g, '');
 }
 
+/** The Portal's name as a factory add-on. */
+const PORTAL = 'fleet';
+
 function skill(id: string) {
-  return { id, version: skillVersion(id) };
+  return { id, version: skillVersion(id), ...(addonActionsOf(id, PORTAL).length ? { addon: PORTAL } : {}) };
+}
+
+/** Each agent is granted exactly the Portal actions its skills declare. */
+function withPortalActions(role: FleetRole): FleetRole {
+  const all = role.skills.filter((s) => s.addon === PORTAL).flatMap((s) => addonActionsOf(s.id, PORTAL));
+  const actions: AddonAction[] = [...new Map(all.map((a) => [`${a.method} ${a.path}`, a])).values()];
+  return actions.length ? { ...role, addons: { [PORTAL]: { actions } } } : role;
 }
 
 // The intent map skill is vendored from BeerCanLabs/intent-map at 1525ddb (skills/intent-map: the whole repository,
@@ -148,7 +159,7 @@ export function buildDefinition(opts: { version?: string; commit: string }): Fle
     schema: 1,
     version: opts.version ?? DEFINITION_VERSION,
     bclFleetCommit: opts.commit,
-    roles: roles(),
+    roles: roles().map(withPortalActions),
     helpers: [{
       id: 'juror',
       name: 'Juror',

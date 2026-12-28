@@ -5,6 +5,7 @@ import { mkdir, readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { assertNoSecrets } from './secrets.ts';
+import { sinkOf } from './results.ts';
 import { credentialRefFitsCloud, credentialRefValid } from './credentials.ts';
 
 export const CLOUDS = ['aws', 'gcp', 'local'] as const;
@@ -230,16 +231,23 @@ export async function keepChoices(stateDir: string, record: EnvironmentRecord): 
 }
 
 export const readInfra = (stateDir: string, product: string, environment: string) => readChecked<InfraRecord>(infraPath(stateDir, product, environment), product, environment);
-export const writeInfra = (stateDir: string, r: InfraRecord) => writeJson(infraPath(stateDir, r.product, r.environment), r);
+export async function writeInfra(stateDir: string, r: InfraRecord): Promise<void> {
+  await writeJson(infraPath(stateDir, r.product, r.environment), r);
+  await sinkOf(stateDir)?.infra(r);
+}
 /** Forget an environment that no longer exists: what was created and what was deployed there. */
 export async function clearRecords(stateDir: string, product: string, environment: string): Promise<void> {
   assertProductSlug(product);
   if (!isSlug(environment)) throw new Error('environment must be a lowercase slug, for example test');
   await rm(infraPath(stateDir, product, environment), { force: true });
   await rm(deploymentPath(stateDir, product, environment), { force: true });
+  await sinkOf(stateDir)?.cleared(product, environment);
 }
 export const readDeployment = (stateDir: string, product: string, environment: string) => readChecked<DeploymentRecord>(deploymentPath(stateDir, product, environment), product, environment);
-export const writeDeployment = (stateDir: string, r: DeploymentRecord) => writeJson(deploymentPath(stateDir, r.product, r.environment), r);
+export async function writeDeployment(stateDir: string, r: DeploymentRecord): Promise<void> {
+  await writeJson(deploymentPath(stateDir, r.product, r.environment), r);
+  await sinkOf(stateDir)?.deployment(r);
+}
 
 /** Whether the environment was created and is not being removed, so a build can be deployed to it. */
 export function infraUsable(r: InfraRecord | undefined): r is InfraRecord {

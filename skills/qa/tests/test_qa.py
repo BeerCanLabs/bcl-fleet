@@ -23,8 +23,8 @@ class QaSkillTest(unittest.TestCase):
 
     def test_the_tools_and_the_smoke_action(self):
         names = [t["name"] for t in qa.tools()]
-        self.assertEqual(names, ["qa_instructions", "qa_result_gate"])
-        self.assertIn("qa_instructions", (HERE / "skill.yaml").read_text(encoding="utf-8"))
+        self.assertEqual(names, ["qa_instructions", "qa_result_gate", "read_environment"])
+        self.assertRegex((HERE / "skill.yaml").read_text(encoding="utf-8"), r"(?m)^  action: read_environment$")
 
     def test_instructions_carry_the_fleet_spec(self):
         text = qa.tools()[0]["handler"]({}, {})

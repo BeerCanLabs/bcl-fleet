@@ -31,6 +31,8 @@ portal/node_modules/.bin/tsc -p thanos/tsconfig.json   # type check; needs npm i
 On AWS and Google Cloud, `apply`, `deploy`, `preview up` and `cicd --create` refuse until a fleet admin has answered yes to
 "Let Thanos create and deploy" in fleet setup and the product's deploys are on (section 3 of the design).
 
+In an agent's run on a factory the Product Portal keeps the state (section 2 of the design, "On a factory"). Anywhere else:
+
 State lives in `--state-dir` (or `BCL_FLEET_STATE_DIR`, default `.bcl-fleet-state/`). Records hold credential
 references only, never secret values. `thanos/sample-product/` is a small notes website backed by PostgreSQL, with a `Dockerfile` for the cloud
 hosting, used to test Thanos and Tessa. The local cloud fake uses PostgreSQL too, so the PostgreSQL server

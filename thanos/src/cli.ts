@@ -23,6 +23,7 @@
 //   node thanos/cli.ts readiness [--product <id>]
 // Prints names and references only, never secret values.
 
+import { rmSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { awsBuildspec, awsImageBuildspec, gcpCloudBuild } from './cicd.ts';
@@ -36,6 +37,8 @@ import { pushVerifiedImage, readBuild } from './handoff.ts';
 import { fetchDeployment, publishDeployment } from './publish.ts';
 import { assertNoOtherTurn, deployInTurn, turnStore } from './deploy-in-turn.ts';
 import { assertNoPreviews, listPreviews, previewDown, previewSettings, previewSweep, previewUp, pullClosed, setPreviewSettings } from './previews.ts';
+import { onFactory } from '../../access/factory-addon.ts';
+import { openPortalState } from './portal-state.ts';
 import { assertMayCreate, pushSwitch, switchProblem } from './switch.ts';
 import { DEFAULT_TEST_MINUTES, DEFAULT_WAIT_MINUTES, isActive, releaseTurn, type Turn } from './turns.ts';
 import { defaultStateDir, inboundProblem, readDeployment, readEnvironment, readInfra, keepChoices, validateEnvironment, writeEnvironment, type DeploymentRecord, type EnvironmentRecord } from './record.ts';
@@ -51,7 +54,8 @@ for (let i = 0; i < argv.length; i++) {
   } else positional.push(a);
 }
 const flag = (n: string) => { const v = flags.get(n); return typeof v === 'string' ? v : undefined; };
-const stateDir = resolve(flag('state-dir') ?? defaultStateDir());
+/** On a factory: a working copy of what the portal holds, opened in main. Anywhere else: the state directory. */
+let stateDir = resolve(flag('state-dir') ?? defaultStateDir());
 const out = (v: unknown) => console.log(JSON.stringify(v, null, 2));
 
 function need(n: string): string {
@@ -116,7 +120,7 @@ async function main(): Promise<number> {
   const [cmd, sub] = positional;
   if (cmd === 'env' && sub === 'set') {
     // The factory gives every agent run this variable. An agent's own word about where it may deploy counts for nothing.
-    if (process.env.FACTORY_RUN_TOKEN) {
+    if (onFactory()) {
       console.error('refused: an agent does not record an environment. A fleet admin records it in the Product Portal (product onboarding, Thanos environment).');
       return 1;
     }
@@ -142,6 +146,12 @@ async function main(): Promise<number> {
     const note = inboundProblem(kept);
     out({ recorded: kept, stateDir, ...(note ? { note } : {}) });
     return 0;
+  }
+  if (onFactory()) {
+    if (flags.has('state-dir')) { console.error('refused: on a factory Thanos reads his records from the Product Portal, not from a directory (--state-dir)'); return 1; }
+    stateDir = await openPortalState(flag('product'));
+    // The files cicd writes are for reading afterwards; every other working copy goes with the command.
+    if (cmd !== 'cicd') process.on('exit', () => rmSync(stateDir, { recursive: true, force: true }));
   }
   if (cmd === 'env' && sub === 'show') {
     const r = await readEnvironment(stateDir, need('product'));

@@ -11,6 +11,7 @@ import { join, relative } from 'node:path';
 import { createHash } from 'node:crypto';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { REPO_ROOT } from './definition.ts';
+import type { AddonAction } from './types.ts';
 
 /** The top-level keys a factory skill package manifest may hold (agent-factory packages/contract/src/skill.ts). */
 const MANIFEST_KEYS = new Set(['spec', 'id', 'version', 'name', 'description', 'language', 'entry', 'dataClass', 'dataCategory', 'requires', 'actions', 'smoke']);
@@ -36,6 +37,56 @@ export function readManifest(dir: string): { id?: string; version?: string } {
   if (!existsSync(file)) return {};
   const keys = topLevel(readFileSync(file, 'utf8'));
   return { id: keys.get('id'), version: keys.get('version') };
+}
+
+export interface SkillAction { id: string; route: string; method: string; path: string; hold: boolean }
+
+const ACTION_KEYS = ['id', 'route', 'method', 'path', 'hold'];
+const ACTION_ID = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/;
+const ACTION_PATH = /^\/$|^(?:\/(?:[A-Za-z0-9._~-]+|\{[A-Za-z][A-Za-z0-9_]*\}))+$/;
+
+/** The lines under a top-level key of a manifest, up to the next top-level key. */
+function blockOf(text: string, key: string): string[] {
+  const lines = text.split(/\r?\n/);
+  const at = lines.findIndex((l) => l.startsWith(`${key}:`));
+  if (at < 0) return [];
+  const end = lines.findIndex((l, i) => i > at && /^[A-Za-z_]/.test(l));
+  return lines.slice(at + 1, end < 0 ? undefined : end).filter((l) => l.trim() && !l.trim().startsWith('#'));
+}
+
+/** The actions a manifest lists, one `key: value` a line as the fleet writes them. Anything else in the list is an issue. */
+export function readActions(manifest: string): { actions: SkillAction[]; issues: string[] } {
+  const issues: string[] = [];
+  const items: Array<Record<string, string>> = [];
+  for (const line of blockOf(manifest, 'actions')) {
+    const m = /^ {2}(- |  )([a-z]+): (\S+)$/.exec(line);
+    if (!m || (m[1] === '  ' && !items.length)) { issues.push(`manifest.actions: could not read "${line.trim()}"`); continue; }
+    if (m[1] === '- ') items.push({});
+    items.at(-1)![m[2]!] = m[3]!;
+  }
+  const routes = blockOf(manifest, 'requires').map((l) => /^ +routes: \[(.*)\]$/.exec(l)?.[1]).find((r) => r !== undefined)?.split(',').map((r) => r.trim().replace(/^"|"$/g, '')) ?? [];
+  const ids = new Set<string>();
+  items.forEach((a, i) => {
+    const bad = (field: string, message: string) => issues.push(`manifest.actions.${i}.${field}: ${message}`);
+    for (const k of Object.keys(a)) if (!ACTION_KEYS.includes(k)) bad(k, 'unknown field');
+    for (const k of ACTION_KEYS) if (a[k] === undefined) bad(k, 'Required');
+    if (a.id && (!ACTION_ID.test(a.id) || ids.has(a.id))) bad('id', 'an id is unique, in kebab-case or snake_case');
+    ids.add(a.id ?? '');
+    if (a.route && !routes.includes(a.route)) bad('route', `${a.route} is not in requires.routes`);
+    if (a.method && !['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].includes(a.method)) bad('method', 'not a method');
+    if (a.path && !ACTION_PATH.test(a.path)) bad('path', 'a path is plain segments or whole {name} segments');
+    if (a.hold && a.hold !== 'true' && a.hold !== 'false') bad('hold', 'true or false');
+  });
+  const smoke = blockOf(manifest, 'smoke').map((l) => /^ +action: (\S+)$/.exec(l)?.[1]).find(Boolean);
+  if (items.length && !ids.has(smoke ?? '')) issues.push('manifest.smoke.action: must be one of the actions');
+  return { issues, actions: issues.length ? [] : items.map((a) => ({ id: a.id!, route: a.route!, method: a.method!, path: a.path!, hold: a.hold === 'true' })) };
+}
+
+/** What a fleet skill calls in the add-on `name`. */
+export function addonActionsOf(id: string, name: string, root = REPO_ROOT): AddonAction[] {
+  const { actions, issues } = readActions(readFileSync(join(skillDir(id, root), 'skill.yaml'), 'utf8'));
+  if (issues.length) throw new Error(`skills/${id}/skill.yaml: ${issues.join('; ')}`);
+  return actions.filter((a) => a.route === `addon:${name}`).map(({ method, path, hold }) => ({ method, path, hold }));
 }
 
 function files(dir: string): string[] {
@@ -72,6 +123,7 @@ export function skillPackageIssues(dir: string): string[] {
   if (id && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) issues.push('manifest.id: skill id must be kebab-case');
   const version = keys.get('version') ?? '';
   if (version && !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+][0-9A-Za-z.-]+)?$/.test(version)) issues.push('manifest.version: version must be a semantic version');
+  issues.push(...readActions(readFileSync(file, 'utf8')).issues);
   const all = files(dir);
   const entry = keys.get('entry') ?? '';
   if (entry && !all.some((f) => f === entry || f === `${entry.replace(/\./g, '/')}.py` || f === `${entry.replace(/\./g, '/')}/__init__.py`)) {

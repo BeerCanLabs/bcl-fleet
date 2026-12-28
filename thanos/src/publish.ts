@@ -6,7 +6,8 @@ import { dirname } from 'node:path';
 import { cicdNames } from './cicd-job.ts';
 import { credentialChildEnv, resolveCredentialAsync } from './credentials.ts';
 import { run, type Exec, type ExecResult } from './exec.ts';
-import { deploymentPath, type EnvironmentRecord } from './record.ts';
+import { deploymentPath, readDeployment, writeDeployment, type EnvironmentRecord } from './record.ts';
+import { sinkOf } from './results.ts';
 
 async function copy(stateDir: string, env: EnvironmentRecord, up: boolean, exec: Exec): Promise<ExecResult> {
   const file = deploymentPath(stateDir, env.product, env.environment);
@@ -22,8 +23,14 @@ async function copy(stateDir: string, env: EnvironmentRecord, up: boolean, exec:
 /** Bring the record a CI/CD job wrote to this machine, where Tessa reads it. */
 export async function fetchDeployment(stateDir: string, env: EnvironmentRecord, exec: Exec = run): Promise<void> {
   if (env.cloud === 'local') return;
+  const had = sinkOf(stateDir) ? await readDeployment(stateDir, env.product, env.environment) : undefined;
   const r = await copy(stateDir, env, false, exec);
   if (r.code !== 0) throw new Error('the deployment record could not be read from the state bucket: ' + (r.stderr.trim().split('\n').pop() ?? ''));
+  if (!sinkOf(stateDir)) return;
+  // On a factory the portal may hold a later deploy that Thanos made himself; the later one is kept.
+  const got = await readDeployment(stateDir, env.product, env.environment);
+  const latest = had && got && Date.parse(had.deployedAt) > Date.parse(got.deployedAt) ? had : got;
+  if (latest) await writeDeployment(stateDir, latest);
 }
 
 export async function publishDeployment(stateDir: string, env: EnvironmentRecord, exec: Exec = run): Promise<void> {
