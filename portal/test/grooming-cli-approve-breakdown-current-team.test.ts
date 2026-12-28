@@ -2,28 +2,17 @@
 // (docs/guided-setup.md, "The grooming command-line tool's approve and breakdown use the product's current team and approval rule").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync, rmSync, cpSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createServer } from 'node:net';
+import { freePort } from './helpers/free-port.ts';
+import { runNode } from './helpers/run-command.ts';
 
 const serverTs = fileURLToPath(new URL('../src/server.ts', import.meta.url));
 const cliTs = fileURLToPath(new URL('../src/grooming/cli.ts', import.meta.url));
 const INSTR = 'I approve this epic and its map';
-
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const s = createServer();
-    s.listen(0, '127.0.0.1', () => {
-      const a = s.address();
-      const port = typeof a === 'object' && a ? a.port : 0;
-      s.close(() => resolve(port));
-    });
-    s.on('error', reject);
-  });
-}
 
 async function startPortal(dataDir: string): Promise<{ base: string; child: ChildProcess }> {
   const port = await freePort();
@@ -58,8 +47,8 @@ async function call(base: string, method: string, path: string, headers: Record<
   return { status: res.status, text: await res.text() };
 }
 
-function run(args: string[]) {
-  const r = spawnSync(process.execPath, [cliTs, ...args], { encoding: 'utf8', timeout: 30000 });
+async function run(args: string[]) {
+  const r = await runNode([cliTs, ...args]);
   return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() };
 }
 const approve = (dir: string, product: string, actor: string, role: string) =>
@@ -120,8 +109,8 @@ test('after a team change, the command-line approve by the new product owner cou
     assert.equal((await call(base, 'PUT', P + '/team', await as('olive.owner'), { team: [{ id: 'pat.po', role: 'product_owner' }] })).status, 200);
   } });
   const products = readFileSync(join(dir, 'products.json'), 'utf8');
-  assertCounted(approve(dir, 'shelf-notes', 'pat.po', 'product_owner'));
-  assertBrokenDown(breakdown(dir, 'shelf-notes'));
+  assertCounted(await approve(dir, 'shelf-notes', 'pat.po', 'product_owner'));
+  assertBrokenDown(await breakdown(dir, 'shelf-notes'));
   assert.equal(readFileSync(join(dir, 'products.json'), 'utf8'), products, 'products.json unchanged');
 });
 
@@ -129,33 +118,33 @@ test('after a role change, the command-line approve by the person made product o
   const dir = await portalData({ id: 'role-swap', team: pantry, owner: 'pat.po', change: async (base, as, P) => {
     assert.equal((await call(base, 'PUT', P + '/team', await as('pat.po'), { team: [{ id: 'pat.po', role: 'tech_lead' }, { id: 'tl.lee', role: 'product_owner' }] })).status, 200);
   } });
-  assertCounted(approve(dir, 'role-swap', 'tl.lee', 'product_owner'));
-  assertNotCounted(approve(dir, 'role-swap', 'pat.po', 'product_owner'), /holds tech_lead, not product_owner/);
-  assertBrokenDown(breakdown(dir, 'role-swap'));
+  assertCounted(await approve(dir, 'role-swap', 'tl.lee', 'product_owner'));
+  assertNotCounted(await approve(dir, 'role-swap', 'pat.po', 'product_owner'), /holds tech_lead, not product_owner/);
+  assertBrokenDown(await breakdown(dir, 'role-swap'));
 });
 
 test('after the approver is removed from the team, the command-line breakdown is refused', async () => {
   const dir = await portalData({ id: 'pantry-list', team: pantry, owner: 'pat.po', preApprove: { who: 'pat.po', role: 'product_owner' }, change: async (base, as, P) => {
     assert.equal((await call(base, 'PUT', P + '/team', await as('pat.po'), { team: [{ id: 'tl.lee', role: 'product_owner' }] })).status, 200);
   } });
-  assertUnapproved(breakdown(dir, 'pantry-list'));
+  assertUnapproved(await breakdown(dir, 'pantry-list'));
 });
 
 test('after an approval rule change, the command-line approve and breakdown use the current rule', async () => {
   const dir = await portalData({ id: 'rule-notes', team: shelf, owner: 'olive.owner', change: async (base, as, P) => {
     assert.equal((await call(base, 'PUT', P + '/config', await as('olive.owner'), { approval_rule: { roles: ['tech_lead'] } })).status, 200);
   } });
-  assertCounted(approve(dir, 'rule-notes', 'pat.po', 'tech_lead'));
-  assertBrokenDown(breakdown(dir, 'rule-notes'));
+  assertCounted(await approve(dir, 'rule-notes', 'pat.po', 'tech_lead'));
+  assertBrokenDown(await breakdown(dir, 'rule-notes'));
 });
 
 test('with no team or rule change, the command-line approve and breakdown answer as before', async () => {
   const dir = await portalData({ id: 'plain-list', team: pantry, owner: 'pat.po' });
-  assertNotCounted(approve(dir, 'plain-list', 'tl.lee', 'product_owner'), /holds tech_lead, not product_owner/);
-  assertUnapproved(breakdown(dir, 'plain-list'));
-  assertCounted(approve(dir, 'plain-list', 'pat.po', 'product_owner'));
-  assertBrokenDown(breakdown(dir, 'plain-list'));
-  const unknown = approve(dir, 'no-such', 'pat.po', 'product_owner');
+  assertNotCounted(await approve(dir, 'plain-list', 'tl.lee', 'product_owner'), /holds tech_lead, not product_owner/);
+  assertUnapproved(await breakdown(dir, 'plain-list'));
+  assertCounted(await approve(dir, 'plain-list', 'pat.po', 'product_owner'));
+  assertBrokenDown(await breakdown(dir, 'plain-list'));
+  const unknown = await approve(dir, 'no-such', 'pat.po', 'product_owner');
   assert.equal(unknown.code, 1);
   assert.match(unknown.err, /^grooming_not_found/);
 });
@@ -164,10 +153,10 @@ test('with no products.json, or a product not listed in it, the command-line app
   const cliDir = mkdtempSync(join(tmpdir(), 'cli-only-approve-'));
   writeFileSync(join(cliDir, 'prd.md'), prdFor('pantry-list'));
   writeFileSync(join(cliDir, 'team.yaml'), pantry.map((m) => `- id: ${m.id}\n  role: ${m.role}\n`).join(''));
-  assert.equal(run(['propose', join(cliDir, 'prd.md'), '--product', 'pantry-list', '--team', join(cliDir, 'team.yaml'), '--data', cliDir]).code, 0);
+  assert.equal((await run(['propose', join(cliDir, 'prd.md'), '--product', 'pantry-list', '--team', join(cliDir, 'team.yaml'), '--data', cliDir])).code, 0);
   assert.ok(!existsSync(join(cliDir, 'products.json')));
-  assertCounted(approve(cliDir, 'pantry-list', 'pat.po', 'product_owner'));
-  assertBrokenDown(breakdown(cliDir, 'pantry-list'));
+  assertCounted(await approve(cliDir, 'pantry-list', 'pat.po', 'product_owner'));
+  assertBrokenDown(await breakdown(cliDir, 'pantry-list'));
 
   const portalDir = await portalData({ id: 'shelf-notes', team: shelf, owner: 'olive.owner', change: async (base, as, P) => {
     assert.equal((await call(base, 'PUT', P + '/team', await as('olive.owner'), { team: [{ id: 'pat.po', role: 'product_owner' }] })).status, 200);
@@ -181,10 +170,10 @@ test('with no products.json, or a product not listed in it, the command-line app
   pj.products = pj.products.filter((p: any) => p.productId !== 'shelf-notes');
   writeFileSync(join(notListed, 'products.json'), JSON.stringify(pj));
   for (const dir of [noRegistry, notListed]) {
-    assertNotCounted(approve(dir, 'shelf-notes', 'pat.po', 'product_owner'), /holds tech_lead, not product_owner/);
-    assertUnapproved(breakdown(dir, 'shelf-notes'));
-    assertCounted(approve(dir, 'shelf-notes', 'olive.owner', 'product_owner'));
-    assertBrokenDown(breakdown(dir, 'shelf-notes'));
+    assertNotCounted(await approve(dir, 'shelf-notes', 'pat.po', 'product_owner'), /holds tech_lead, not product_owner/);
+    assertUnapproved(await breakdown(dir, 'shelf-notes'));
+    assertCounted(await approve(dir, 'shelf-notes', 'olive.owner', 'product_owner'));
+    assertBrokenDown(await breakdown(dir, 'shelf-notes'));
   }
 });
 
@@ -194,12 +183,12 @@ test('a products.json or product config that cannot be used makes the command-li
     const dir = mkdtempSync(join(tmpdir(), 'bad-registry-approve-'));
     cpSync(portalDir, dir, { recursive: true });
     writeFileSync(join(dir, 'products.json'), content);
-    const a = approve(dir, 'plain-list', 'pat.po', 'product_owner');
+    const a = await approve(dir, 'plain-list', 'pat.po', 'product_owner');
     assert.equal(a.code, 1, content);
     assert.equal(a.out, '');
     assert.match(a.err, /^registry_file_unreadable: products\.json.*Nothing was approved\.$/, a.err);
     assert.ok(!a.err.includes(dir), 'no file path: ' + a.err);
-    const b = breakdown(dir, 'plain-list');
+    const b = await breakdown(dir, 'plain-list');
     assert.equal(b.code, 1, content);
     assert.match(b.err, /^registry_file_unreadable: products\.json.*Nothing was broken down\.$/, b.err);
     assert.ok(!b.err.includes(dir), 'no file path: ' + b.err);
@@ -207,11 +196,11 @@ test('a products.json or product config that cannot be used makes the command-li
   const dir = mkdtempSync(join(tmpdir(), 'bad-config-approve-'));
   cpSync(portalDir, dir, { recursive: true });
   writeFileSync(join(dir, 'plain-list.config.json'), '{not json');
-  const a = approve(dir, 'plain-list', 'pat.po', 'product_owner');
+  const a = await approve(dir, 'plain-list', 'pat.po', 'product_owner');
   assert.equal(a.code, 1);
   assert.match(a.err, /^config_file_unreadable: plain-list\.config\.json.*Nothing was approved\.$/, a.err);
   assert.ok(!a.err.includes(dir), 'no file path: ' + a.err);
-  const b = breakdown(dir, 'plain-list');
+  const b = await breakdown(dir, 'plain-list');
   assert.equal(b.code, 1);
   assert.match(b.err, /^config_file_unreadable: plain-list\.config\.json.*Nothing was broken down\.$/, b.err);
   assert.ok(!b.err.includes(dir), 'no file path: ' + b.err);
