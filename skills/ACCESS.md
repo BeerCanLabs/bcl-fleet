@@ -97,9 +97,14 @@ included, with the least its GitHub App is created with. An app can hold more.
 
 - `POST /repos/{}/issues` (issues: write): opens the phase issue ([phases.md](../process/phases.md))
 - `PATCH /repos/{}/issues/{}` (issues: write): closes the phase issue and keeps its record ([phases.md](../process/phases.md))
-- `POST /repos/{}/issues/{}/comments` (issues: write): handoff notes, the map on the epic, why a story stopped, budget messages ([roles.md](../process/roles.md))
-- `POST /repos/{}/issues/{}/labels` (issues: write): epic-map:proposed, blocked ([epic-map.md](../process/epic-map.md))
-- `DELETE /repos/{}/issues/{}/labels/{}` (issues: write): takes back an approval label nobody allowed gave; takes off blocked ([epic-map.md](../process/epic-map.md))
+- `PATCH /repos/{}/issues/{}` (issues: write): opens a story again after a failed deploy ([workflow.md](../process/workflow.md))
+- `POST /repos/{}/issues/{}/comments` (issues: write): handoff notes, and the map on the epic ([roles.md](../process/roles.md))
+- `POST /repos/{}/issues/{}/comments` (issues: write): why a story stopped, and a failed QA run on the pull request ([fleet-skill.yaml](../skills/board-ops/fleet-skill.yaml))
+- `POST /repos/{}/issues/{}/comments` (issues: write): budget messages on the phase issue ([fleet-skill.yaml](../skills/stories/fleet-skill.yaml))
+- `POST /repos/{}/issues/{}/labels` (issues: write): epic-map:proposed ([epic-map.md](../process/epic-map.md))
+- `POST /repos/{}/issues/{}/labels` (issues: write): blocked ([work-online.md](../process/work-online.md))
+- `DELETE /repos/{}/issues/{}/labels/{}` (issues: write): takes back an approval label from someone who may not give it ([epic-map.md](../process/epic-map.md))
+- `DELETE /repos/{}/issues/{}/labels/{}` (issues: write): takes off blocked ([fleet-skill.yaml](../skills/board-ops/fleet-skill.yaml))
 - `PUT /repos/{}/pulls/{}/merge` (contents: write): merges when the gate passes ([workflow.md](../process/workflow.md))
 - `GraphQL addProjectV2ItemById` (organization_projects: write): puts epics and stories on the board ([work-online.md](../process/work-online.md))
 - `GraphQL updateProjectV2ItemFieldValue` (organization_projects: write): moves cards ([work-online.md](../process/work-online.md))
@@ -119,13 +124,12 @@ included, with the least its GitHub App is created with. An app can hold more.
 - `POST /repos/{}/pulls/{}/reviews` (pull_requests: write): approves the reviewed head ([quality-dial.md](../process/quality-dial.md))
 - `POST /repos/{}/issues/{}/comments` (pull_requests: write): the round report on a pull request ([quality-dial.md](../process/quality-dial.md))
 - `POST /repos/{}/issues/{}/comments` (issues: write): the round report on an epic ([fleet-skill.yaml](../skills/review/fleet-skill.yaml))
-- **The minimum of its GitHub App lacks:** `issues: read` (reads the story and the epic it reviews); `issues: write` (posts the round report on an epic)
+- **The minimum of its GitHub App lacks:** `issues: read` (reads the story and the epic it reviews; installer/src/definition.ts does list Issues: write as required for Rev); `issues: write` (posts the round report on an epic)
 
 ### archie
 
 - `POST /repos/{}/issues` (issues: write): epics and stories ([roles.md](../process/roles.md))
 - `PATCH /repos/{}/issues/{}` (issues: write): fixes an epic a review sent back ([roles.md](../process/roles.md))
-- `POST /repos/{}/issues/{}/comments` (issues: write): answers on an epic ([roles.md](../process/roles.md))
 - **The minimum of its GitHub App lacks:** `pull_requests: read` (only when rules_check_change is given a pull request; Archie opens none)
 
 ### tessa

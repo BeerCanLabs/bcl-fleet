@@ -39,7 +39,7 @@ SHARED = {"portalEnvironment": ("GET", "/api/agent/products/{}/environment")}
 #: What an agent's work needs and the minimum of its GitHub App does not hold, with what that means. Only the owner may give an
 #: app more, so these are shown in ACCESS.md and nothing is changed here. A new one fails.
 KNOWN_GAPS = {
-    ("rev", "issues: read"): "reads the story and the epic it reviews",
+    ("rev", "issues: read"): "reads the story and the epic it reviews; installer/src/definition.ts does list Issues: write as required for Rev",
     ("rev", "issues: write"): "posts the round report on an epic",
     ("cody", "issues: write"): "writes the rethink note on the story",
     ("cody", "checks: read"): "only for the merge gate of board-ops, which is Flo's to call",
@@ -81,7 +81,7 @@ GRAPHQL = {
 WITHIN = ("nodes", "projectV2", "projectsV2", "repository", "field", "options", "owner", "repositories", "author", "pullRequest", "projectV2Field",
           "ProjectV2", "ProjectV2SingleSelectField", "pageInfo", "items")
 #: Ways to reach the network that are not ours.
-CLIENTS = ("requests", "httpx", "aiohttp", "urllib3", "socket", "websocket", "websockets", "ftplib", "smtplib")
+CLIENTS = ("requests", "httpx", "aiohttp", "urllib3", "socket", "websocket", "websockets", "ftplib", "smtplib", "github", "pycurl")
 OPENS = ("Request", "urlopen", "urlretrieve", "build_opener", "HTTPConnection", "HTTPSConnection", "create_connection")
 PROGRAMS = ("gh", "curl", "wget")
 
@@ -95,6 +95,9 @@ class Skill:
 
     def __init__(self, folder: Path, entry: str):
         self.folder, self.modules, self.functions, self.constants = folder, {}, {}, {}
+        below = [f for f in sorted(folder.glob("*/**/*.py")) if "tests" not in f.relative_to(folder).parts]
+        if below:
+            raise AccessError(f"{folder.name}/{below[0].relative_to(folder)}: Python in a folder of a skill is not read; put it beside skill.yaml")
         for file in sorted(folder.glob("*.py")):
             tree = ast.parse(file.read_text(encoding="utf-8"), str(file))
             self.modules[file.name] = tree
@@ -145,8 +148,16 @@ class Skill:
                     raise self._wrong(file, part, "sends a request of its own; send it through one of the functions in SENDERS (scripts/skill-access.py)")
                 if self._called(part) in ours and id(part) not in direct and isinstance(part.ctx, ast.Load) and self.functions.get(name):
                     raise self._wrong(file, part, f"{name} is handed on and not called, so its request cannot be read")
-            elif isinstance(part, (ast.List, ast.Tuple)) and part.elts and getattr(part.elts[0], "value", None) in PROGRAMS and isinstance(part.elts[0], ast.Constant):
-                raise self._wrong(file, part, f"starts {part.elts[0].value}, which can send a request of its own")
+            elif isinstance(part, ast.Constant) and isinstance(part.value, str) and part.value.rsplit("/", 1)[-1] in PROGRAMS and part.value.count(" ") == 0:
+                raise self._wrong(file, part, f"names the program {part.value}, which can send a request of its own")
+            if isinstance(part, ast.Call):
+                words = [n.value for n in ast.walk(part) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+                to = getattr(getattr(part.func, "value", None), "id", "")
+                if to in ("subprocess", "os") and any(re.search(rf"(^|[\s;&|/])({'|'.join(PROGRAMS)}|git push)\s", w + " ") for w in words):
+                    raise self._wrong(file, part, "starts a program that can send a request of its own")
+                name = part.func.id if isinstance(part.func, ast.Name) else getattr(part.func, "attr", "")
+                if "push" in words and ("git" in name or "git" in words):
+                    raise self._wrong(file, part, "pushes with git, a write to GitHub this check does not list")
 
     def _walk(self) -> None:
         # The entry module's own statements name its tools; from there, every function or constant a reached one mentions.
@@ -199,7 +210,8 @@ class Skill:
     def _add(self, file, part, scope, called, method, path, whole=None) -> None:
         for text in self._texts(path, scope):
             text = re.sub(r"\{[^{}]*\}", "{}", text.split("?")[0])
-            text = re.sub(r"(\{\})+", "{}", text)
+            if "{}{}" in text:  # where one value ends and the next begins cannot be told
+                raise self._wrong(file, part, f"the path of this request cannot be read from the code: {text}")
             if text == "/graphql":
                 query = next((v for a in whole.args if isinstance(a, ast.Dict) for k, v in zip(a.keys, a.values) if getattr(k, "value", None) == "query"), None)
                 self._graphql(file, part, scope, query)
@@ -215,6 +227,8 @@ class Skill:
             kind = "mutation" if text.startswith("mutation") else "query"
             if not text.startswith(("mutation", "query")) or "{" not in text or CHANGED in text:
                 raise self._wrong(file, part, f"the GraphQL operation cannot be read from the code: {text[:80]}")
+            if re.search(r"\.\.\. *(?!on\b)\w", text) or not _one_block(text):
+                raise self._wrong(file, part, "a GraphQL text with a fragment or more than one operation cannot be read")
             for root, under in _fields(text[text.index("{"):]):
                 asked = [f for f, _ in under]
                 names = [root] if kind == "mutation" else [f"{root}.{f}" for f, more in under if more] or [f"{root}.{f}" for f in asked]
@@ -234,8 +248,10 @@ class Skill:
         if isinstance(node, ast.Constant):
             return [node.value if isinstance(node.value, str) else "{}"]
         if isinstance(node, ast.JoinedStr):
-            # A value made of owner and name ("acme/web") is one value.
-            parts = [[re.sub(r"^\{\w*\}/\{\w*\}$", "{}", t) for t in again(v.value)] if isinstance(v, ast.FormattedValue) else [str(v.value)] for v in node.values]
+            names = [getattr(v.value, "id", "") if isinstance(v, ast.FormattedValue) else v.value for v in node.values]
+            if len(names) == 3 and names[0] in ("org", "owner") and names[1] == "/" and names[2] == "name":
+                return ["{}"]  # a repo's full name is one value
+            parts = [again(v.value) if isinstance(v, ast.FormattedValue) else [str(v.value)] for v in node.values]
             return ["".join(p) for p in itertools.product(*parts)]
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
             return [a + b for a in again(node.left) for b in again(node.right)]
@@ -251,8 +267,9 @@ class Skill:
                 for t in n.targets if isinstance(n, ast.Assign) and isinstance(n.value, ast.Tuple) else []:
                     given += [v for one, v in zip(t.elts, n.value.elts) if isinstance(one, ast.Name) and one.id == node.id] if isinstance(t, ast.Tuple) else []
             args = getattr(scope, "args", None)
-            known = given or ([] if args and any(a.arg == node.id for a in args.args) else [v for _, v in self.constants.get(node.id, [])])
-            found = [t for v in known for t in again(v)]
+            is_given = bool(args) and any(a.arg == node.id for a in (*args.posonlyargs, *args.args, *args.kwonlyargs))
+            known = given or ([] if is_given else [v for _, v in self.constants.get(node.id, [])])
+            found = [t for v in known for t in again(v)] + (["{}"] if is_given else [])
             return list(dict.fromkeys(found)) or ["{}"]
         return ["{}"]
 
@@ -272,6 +289,16 @@ def _fields(text: str) -> list[tuple[str, list]]:
         else:
             stack[-1].append((m[1] or m[2], []))
     return stack[0][0][1]
+
+
+def _one_block(text: str) -> bool:
+    """Whether nothing follows the first selection."""
+    depth = 0
+    for i, c in enumerate(re.sub(r"\([^()]*\)", lambda m: " " * len(m[0]), text)):
+        depth += (c == "{") - (c == "}")
+        if c == "}" and depth == 0:
+            return not text[i + 1:].strip()
+    return False
 
 
 def _all(fields: list) -> list[tuple[str, list]]:
@@ -316,10 +343,13 @@ def by_command(root: Path, skill: str) -> set[tuple[str, str]]:
     for file in sorted((root / COMMANDS[skill]).glob("**/*.ts")) if skill in COMMANDS else []:
         text = file.read_text(encoding="utf-8")
         found |= {call for name, call in SHARED.items() if re.search(rf"\b{name}\(", text)}
+        if re.search(r"\bcallPortal\s+as\b", text):
+            raise AccessError(f"{file.relative_to(root)}: callPortal is imported under another name, so its calls cannot be followed")
+        # Comments and imports go, with the lines kept.
+        text = re.sub(r"/\*.*?\*/|(?:^|(?<=\s))//[^\n]*|^import\b[^;]*?from\b[^\n]*", lambda m: "\n" * m[0].count("\n"), text, flags=re.S | re.M)
         # Every mention is a call that can be read, the import, or an error. "send" is a portal call in one file only.
         for m in re.finditer(r"\bcallPortal\b" + (r"|\bsend\(" if file.name == "portal-state.ts" else ""), text):
-            line = text[text.rfind("\n", 0, m.start()) + 1:].split("\n", 1)[0]
-            if line.startswith(("import ", "//", " *")) or text.startswith(FORWARDS, m.start()):
+            if text.startswith(FORWARDS, m.start()):
                 continue
             call = COMMAND_CALL.match(text, m.start())
             if not call:
@@ -363,8 +393,11 @@ def by_agent(root: Path, needs: dict[str, dict[str, str]]) -> tuple[str, list[st
             wants.discard(("administration", "write"))  # held only while a repo is set up
         lacks = sorted(f"{n}: {level}" for n, level in wants if LEVEL.get(minimum[agent].get(n, ""), 0) < LEVEL[level])
         gaps |= {(agent, g) for g in lacks}
-        out.append(f"### {agent}\n\n" + "\n".join(f"- `{call}` ({permission}): {what} ([{source.split('/')[-1]}](../{source}))" for _, call, permission, what, source in own)
-                   + (f"\n- **The minimum of its GitHub App lacks:** {'; '.join(f'`{g}` ({KNOWN_GAPS.get((agent, g), "new")})' for g in lacks)}" if lacks else "") + "\n")
+        lines = [f"- `{call}` ({permission}): {what} ([{source.split('/')[-1]}](../{source}))" for _, call, permission, what, source in own]
+        if lacks:
+            said = [f"`{g}` ({KNOWN_GAPS.get((agent, g), 'new')})" for g in lacks]
+            lines.append(f"- **The minimum of its GitHub App lacks:** {'; '.join(said)}")
+        out.append("\n".join([f"### {agent}", "", *lines, ""]))
     wrong += [f"{a}: its work needs {g}, which the minimum of its GitHub App (portal/src/github/identities.ts) does not hold" for a, g in sorted(gaps - KNOWN_GAPS.keys())]
     wrong += [f"{a}: {g} is no longer missing; take it out of KNOWN_GAPS (scripts/skill-access.py)" for a, g in sorted(KNOWN_GAPS.keys() - gaps)]
     wrong += [f"skills/agent-writes.txt: no agent {r[0]}" for r in rows if r[0] not in adopted]

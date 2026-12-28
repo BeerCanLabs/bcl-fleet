@@ -2,9 +2,9 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -19,11 +19,13 @@ function copy(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'skill-access-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const d of ['skills', 'process', 'thanos/src', 'qa/src', 'portal/src/github/identities.ts', 'installer/src/definition.ts']) cpSync(join(root, d), join(dir, d), { recursive: true });
-  return (file: string, from: string, to: string) => {
+  return (file: string, from: string, to: string, extra?: string) => {
     const was = readFileSync(join(dir, file), 'utf8');
     assert.ok(was.includes(from), `${file} holds ${from}`);
     writeFileSync(join(dir, file), was.replace(from, () => to));
+    if (extra) { mkdirSync(dirname(join(dir, extra)), { recursive: true }); writeFileSync(join(dir, extra), ''); }
     const out = check(dir);
+    if (extra) rmSync(join(dir, extra));
     writeFileSync(join(dir, file), was);
     return out;
   };
@@ -40,6 +42,7 @@ test('a new request cannot hide in the way it is written', (t) => {
   const line = '    base = text(rec(read(f"/repos/{repo}")).get("default_branch"))';
   const imports = 'import urllib.request\n';
   const own = /which can send a request of its own|sends a request of its own/;
+  const program = /names the program|starts a program/;
   const cases: Array<[string, RegExp, string?]> = [
     // A reader or sender under another name, or handed on.
     ['read(path=f"/repos/{repo}/issues/1/labels")', /is not its first argument/],
@@ -52,10 +55,20 @@ test('a new request cannot hide in the way it is written', (t) => {
     ['urlopen("https://api.github.com")', own, 'from urllib.request import urlopen\n'],
     ['http.client.HTTPSConnection("api.github.com").request("POST", "/")', own],
     ['requests.post("https://api.github.com")', own, 'import requests\n'],
-    ['subprocess.run(["gh", "api", "-X", "POST", "/repos/a/b/merges"])', /starts gh/],
+    ['subprocess.run(["gh", "api", "-X", "POST", "/repos/a/b/merges"])', program],
+    ['subprocess.run(["env", "/usr/bin/gh", "api"])', program],
+    ['tool = "curl"; subprocess.run([tool, "https://api.github.com"])', program],
+    ['subprocess.run("cd x && gh pr merge 1", shell=True)', program],
+    ['subprocess.run(["sh", "-c", "gh pr merge 1"])', program],
+    ['os.system("curl https://api.github.com")', program],
+    ['_git(Path("."), "push", "origin", "HEAD")', /pushes with git/],
     // A path that is not all there.
     ['[read(f"/repos/{repo}/{k}") for k in ("actions/secrets", "hooks")]', /GET \/repos\/\{\}\/\{\} has no permission/],
     ['p = f"/repos/{repo}"; p += "/actions/secrets"; read(p)', /the path of this request cannot be read/],
+    ['_get(repo, "/actions/secrets")', /the path of this request cannot be read/, 'def _get(repo, rest):\n    return read(f"/repos/{repo}{rest}")\n\n\n'],
+    ['_get(repo, "/actions/secrets")', /the path of this request cannot be read/, 'def _get(repo, rest):\n    return read("/repos/" + repo + rest)\n\n\n'],
+    ['_get(repo, f"/repos/{repo}/actions/secrets")', /the path of this request cannot be read/, 'def _get(repo, path=None):\n    if path is None:\n        path = f"/repos/{repo}"\n    return read(path)\n\n\n'],
+    ['target = f"{repo}/{story}"; read(f"/repos/{target}")', /GET \/repos\/\{\}\/\{\} has no permission/],
     // Where the call is.
     ['asyncio.run(_later(repo))', /ACCESS\.md is out of date/, 'async def _later(repo):\n    read(f"/repos/{repo}/issues/1/labels")\n\n\n'],
     ['_TABLE["x"](repo)', /ACCESS\.md is out of date/, '_TABLE: dict = {"x": lambda repo: read(f"/repos/{repo}/issues/1/labels")}\n'],
@@ -63,6 +76,8 @@ test('a new request cannot hide in the way it is written', (t) => {
     ['_write("POST", "/graphql", {"query": "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { x } mergePullRequest(input: {pullRequestId: $id}) { x } }"})', /mergePullRequest has no permission/],
     ['_write("POST", "/graphql", {"query": "query($l:String!){organization(login:$l){id} viewer{login}}"})', /viewer\.login has no permission/],
     ['_write("POST", "/graphql", {"query": "query($l:String!){organization(login:$l){projectsV2(first:5){nodes{items(first:5){nodes{content{... on PullRequest{reviews(first:5){nodes{body}}}}}}}}}}"})', /organization…PullRequest has no permission/],
+    ['_write("POST", "/graphql", {"query": "query A($l:String!){organization(login:$l){id}} query B{viewer{login}}"})', /more than one operation/],
+    ['_write("POST", "/graphql", {"query": "query A($l:String!){organization(login:$l){...More projectsV2(first:5){nodes{id}}}}"})', /with a fragment/],
   ];
   for (const [call, expected, top] of cases) {
     const was = readFileSync(join(root, file), 'utf8');
@@ -71,6 +86,9 @@ test('a new request cannot hide in the way it is written', (t) => {
     assert.equal(status, 1, `${call}\n${said}`);
     assert.match(said, expected);
   }
+  // Python the check does not look at.
+  const folder = change('skills/self-check/skill.yaml', 'id: self-check', 'id: self-check', 'skills/self-check/lib/gh.py');
+  assert.match(folder.said, /self-check\/lib\/gh\.py: Python in a folder of a skill is not read/);
   // A forwarding function with a request of its own.
   const forward = change('skills/triage/triage.py', '    if callable(path):\n', '    fleet_portal.call("POST", "/api/audit", {})\n    if callable(path):\n');
   assert.match(forward.said, /triage: a tool calls POST \/api\/audit/);
@@ -90,6 +108,10 @@ test('a new request cannot hide in the way it is written', (t) => {
     assert.equal(status, 1, `${to}\n${said}`);
     assert.match(said, expected);
   }
+  assert.match(change('qa/src/setup.ts', 'import { callPortal, ', 'import { callPortal as portal, ').said, /imported under another name/);
+  // An import over several lines and a comment are no calls.
+  assert.equal(change('qa/src/setup.ts', 'import { callPortal, onFactory }', 'import {\n  callPortal,\n  onFactory,\n}').status, 0);
+  assert.equal(change('qa/src/setup.ts', setup, `${setup} /* callPortal is asked once */`).status, 0);
 });
 
 test('a call or a declaration that does not match the other fails, and so does a call the check cannot read', (t) => {
