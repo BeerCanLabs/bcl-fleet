@@ -23,7 +23,7 @@ class BoardOpsSkillTest(unittest.TestCase):
 
     def test_the_tools_and_the_smoke_action(self):
         names = [t["name"] for t in board_ops.tools()]
-        self.assertEqual(names, ["board_ops_instructions", "board_ops_merge_gate", "board_ops_qa_gate"])
+        self.assertEqual(names, ["board_ops_instructions", "board_ops_merge_gate", "board_ops_qa_gate", "board_ops_attempts"])
         self.assertIn("board_ops_instructions", (HERE / "skill.yaml").read_text(encoding="utf-8"))
 
     def test_instructions_carry_the_fleet_spec(self):
